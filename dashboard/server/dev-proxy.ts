@@ -255,7 +255,9 @@ export function kratosDevProxy(
  * browser attaches the localhost session cookie, which this forwards to bex-api
  * (auth.go reads `ory_kratos_session` and re-checks it against Kratos). The `/v1/*`
  * path also carries the live-log SSE stream, so response bodies must be streamed
- * instead of buffered. Opt in with:
+ * instead of buffered. A redirect goes to the browser, as from bex-api itself: an
+ * agent session's attachment opens from storage, never from this origin (ADR095
+ * D7). Opt in with:
  *
  *   VITE_API_URL=http://localhost:5173/graphql yarn dev
  *
@@ -279,6 +281,7 @@ export function apiDevProxy(target = "https://api.bex.co/graphql"): Plugin {
             method: req.method,
             headers: forwardedHeaders(req),
             signal: abort.signal,
+            redirect: "manual",
             body:
               req.method === "GET" || req.method === "HEAD"
                 ? undefined

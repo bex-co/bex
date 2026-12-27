@@ -14,11 +14,11 @@ const answer = (method: string, path: string) =>
 
 // The type the plugin's response hook leaves on an answer for LINKS.
 function typeAfterHook(res: Response): string | null {
-  let hook: ((res: Response, event: { req: Request }) => void) | undefined;
+  let hook: ((res: Response, event: { url: URL }) => void) | undefined;
   mobileAssociationContentType({
     hooks: { hook: (_: string, fn: typeof hook) => (hook = fn) },
   } as never);
-  hook!(res, { req: new Request(`https://dashboard.bex.co${LINKS}`) });
+  hook!(res, { url: new URL(`https://dashboard.bex.co${LINKS}`) });
   return res.headers.get("content-type");
 }
 

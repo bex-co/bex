@@ -6563,7 +6563,7 @@ __metadata:
     knip: "npm:6.48.0"
     lowlight: "npm:^3.3.0"
     lucide-react: "npm:^1.77.0"
-    nitro: "npm:nitro-nightly@latest"
+    nitro: "npm:nitro-nightly@3.0.1-20260310-233855-5ea3e153"
     prettier: "npm:3.10.1"
     react: "npm:^19.3.0"
     react-dom: "npm:^19.3.0"
@@ -9214,7 +9214,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"nitro@npm:nitro-nightly@latest":
+"nitro@npm:nitro-nightly@3.0.1-20260310-233855-5ea3e153":
   version: 3.0.1-20260310-233855-5ea3e153
   resolution: "nitro-nightly@npm:3.0.1-20260310-233855-5ea3e153"
   dependencies:

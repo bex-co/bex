@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import assetsMiss from "../middleware/assets-miss";
 import htmlNeverPublic from "../plugins/html-never-public";
 
-const middlewareEvent = (path: string) => ({
+const eventFor = (path: string) => ({
   url: new URL(`https://dashboard.bex.co${path}`),
 });
 
@@ -14,7 +14,7 @@ function applyHook(
   body: string,
   init: ResponseInit & { headers: Record<string, string> },
 ): Response {
-  let hook: ((res: Response, event: { req: Request }) => void) | undefined;
+  let hook: ((res: Response, event: { url: URL }) => void) | undefined;
   htmlNeverPublic({
     hooks: {
       hook: (name: string, fn: typeof hook) => {
@@ -24,7 +24,7 @@ function applyHook(
   } as never);
   if (!hook) throw new Error("the plugin registered no response hook");
   const res = new Response(body, init);
-  hook(res, { req: new Request(`https://dashboard.bex.co${path}`) });
+  hook(res, eventFor(path));
   return res;
 }
 
@@ -39,7 +39,7 @@ describe("the asset-directory miss handler", () => {
     "/assets/",
     "/assets",
   ])("answers %s with 404, no-store and no page body", async (path) => {
-    const res = assetsMiss(middlewareEvent(path))!;
+    const res = assetsMiss(eventFor(path))!;
     expect(res.status).toBe(404);
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(res.headers.get("content-type")).not.toMatch(/html/);
@@ -50,7 +50,7 @@ describe("the asset-directory miss handler", () => {
   it.each(["/services", "/assetsx/a.css", "/_assetsx/a.js", "/static/srv-1"])(
     "leaves %s to the renderer",
     (path) => {
-      expect(assetsMiss(middlewareEvent(path))).toBeUndefined();
+      expect(assetsMiss(eventFor(path))).toBeUndefined();
     },
   );
 });

@@ -1,4 +1,5 @@
 import { definePlugin } from "nitro";
+import type { H3Event } from "nitro/h3";
 
 import { isAssetsPath } from "../assets-paths";
 import { NEVER_STORED } from "../security-headers";
@@ -12,6 +13,9 @@ import { NEVER_STORED } from "../security-headers";
 // the cookies are those it was stored under, so a page never comes back to
 // another sign-in (docs/ADR012-auth.md § 8c-2). Only pages say so: an asset is
 // the same for everyone.
+//
+// The path is the event's own, decoded, as the middlewares read it. The hook's
+// declared event type leaves `url` out.
 export default definePlugin((nitroApp) => {
   nitroApp.hooks?.hook("response", (response, event) => {
     const isHTML = /\btext\/html\b/i.test(
@@ -25,7 +29,7 @@ export default definePlugin((nitroApp) => {
       response.headers.set("cache-control", NEVER_STORED);
     } else if (
       response.status === 404 &&
-      isAssetsPath(new URL(event.req.url).pathname)
+      isAssetsPath((event as H3Event).url.pathname)
     ) {
       response.headers.set("cache-control", "no-store");
     }

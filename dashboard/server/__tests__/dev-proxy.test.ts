@@ -26,6 +26,8 @@ type Middleware = (
   next: () => void,
 ) => void;
 
+const STORAGE_URL = "https://storage.example.test/file?signature=1";
+
 const servers: Server[] = [];
 let received: Array<{ method: string; url: string; cookie?: string }> = [];
 let upstream: string;
@@ -91,6 +93,7 @@ beforeAll(async () => {
       cookie: req.headers.cookie,
     });
     res.setHeader("content-type", "application/json");
+    if (req.url === "/v1/moved") res.writeHead(302, { location: STORAGE_URL });
     res.end('{"ok":true}');
   });
   upstream = `http://127.0.0.1:${port}`;
@@ -159,6 +162,12 @@ describe.each(PROXIED)("a request for %s", (path, upstreamPath) => {
     expect(answer.headers["content-type"]).toBe("text/plain; charset=utf-8");
     expect(answer.headers["x-content-type-options"]).toBe("nosniff");
   });
+});
+
+it("hands the API's redirect to the browser instead of following it", async () => {
+  const answer = await send(dev, "/v1/moved", {}, "GET");
+  expect(answer.status).toBe(302);
+  expect(answer.headers.location).toBe(STORAGE_URL);
 });
 
 describe("the path a proxy matches", () => {

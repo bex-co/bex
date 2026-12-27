@@ -8,20 +8,21 @@ import { writeServerLog, type ServerLogWriter } from "@/common/lib/server-log";
  *
  * Anyone can post here, signed in or not, so nothing sent is trusted: every
  * field must match a narrow pattern, a report that does not is dropped, the
- * body is capped, and a pod writes at most `MAX_LINES` a minute. The line says
- * no more than the report may: no message, no address with an id in it, and
- * nothing about who sent it.
+ * body is capped, and a pod writes at most `MAX_LINES` a minute of each type.
+ * The line says no more than the report may: no message, no address with an id
+ * in it, and nothing about who sent it.
  */
 const MAX_BODY_BYTES = 8 * 1024;
 const MAX_LINES = 30;
 const WINDOW_MS = 60_000;
 
-let windowStart = -Infinity;
-let lines = 0;
+// This minute's reports. Each type has a limit of its own, so a page that
+// reports many policy refusals leaves the crashes theirs.
+const reports = { client_error: 0, csp_refused: 0 };
 
 /** Test seam: start a fresh minute. */
 export function resetClientErrorLimitForTests(): void {
-  windowStart = -Infinity;
+  reports.client_error = reports.csp_refused = 0;
 }
 
 const NAME = /^\w{1,60}$/;
@@ -65,7 +66,11 @@ function crashLine(report: Fields) {
     at && `at ${at}`,
     build && `on ${build}`,
   ];
-  return { msg: msg.filter(Boolean).join(" "), path };
+  return {
+    type: "client_error" as const,
+    msg: msg.filter(Boolean).join(" "),
+    path,
+  };
 }
 
 /** What a policy refused: a keyword (`inline`, `eval`, `data`) or an origin,
@@ -89,7 +94,11 @@ function policyLine(report: Fields) {
   const extension =
     typeof source === "string" && /^[a-z-]+-extension/.test(source);
   if (!directive || !blocked || extension) return undefined;
-  return { msg: `csp_refused ${directive} ${blocked}`, path: undefined };
+  return {
+    type: "csp_refused" as const,
+    msg: `csp_refused ${directive} ${blocked}`,
+    path: undefined,
+  };
 }
 
 /** The body as text, or undefined once it passes the cap. */
@@ -111,10 +120,28 @@ async function boundedText(request: Request): Promise<string | undefined> {
   }
 }
 
+type Line = NonNullable<ReturnType<typeof crashLine | typeof policyLine>>;
+
+/** Write a line within its type's limit. A type's minute starts at its first
+ * report, and says at its end how many were dropped. */
+function writeLimited({ type, ...line }: Line, out?: ServerLogWriter): void {
+  if (reports[type]++ === 0) {
+    setTimeout(() => {
+      const dropped = reports[type] - MAX_LINES;
+      reports[type] = 0;
+      if (dropped <= 0) return;
+      const msg = `${type} reports over the limit dropped: ${dropped}`;
+      writeServerLog({ level: "warn", msg }, out);
+    }, WINDOW_MS).unref();
+  }
+  if (reports[type] <= MAX_LINES) {
+    writeServerLog({ level: "warn", ...line }, out);
+  }
+}
+
 export async function receiveClientError(
   request: Request,
   out?: ServerLogWriter,
-  now: number = Date.now(),
 ): Promise<Response> {
   const text = await boundedText(request);
   if (text === undefined) return new Response(null, { status: 413 });
@@ -127,20 +154,6 @@ export async function receiveClientError(
   if (!isFields(body)) return new Response(null, { status: 400 });
   const policy = body["csp-report"];
   const line = isFields(policy) ? policyLine(policy) : crashLine(body);
-  if (line) {
-    if (now - windowStart >= WINDOW_MS) {
-      windowStart = now;
-      lines = 0;
-    }
-    lines++;
-    if (lines <= MAX_LINES) {
-      writeServerLog({ level: "warn", ...line }, out);
-    } else if (lines === MAX_LINES + 1) {
-      writeServerLog(
-        { level: "warn", msg: "client_error reports over the limit dropped" },
-        out,
-      );
-    }
-  }
+  if (line) writeLimited(line, out);
   return new Response(null, { status: 204 });
 }

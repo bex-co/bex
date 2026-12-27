@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
+import { get } from "node:http";
 import { createServer } from "node:net";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -75,16 +76,13 @@ before(async () => {
 
 after(() => server?.kill());
 
-// The miss middleware answers with its own Response, which carries only
-// `nosniff` of the route rules' security headers; a text/plain 404 needs no
-// CSP or frame policy.
-async function head(path, required = SECURITY_HEADERS) {
+async function head(path) {
   // HEAD, as `curl -I` and a CDN revalidation send it; GET answers the same.
   const res = await fetch(origin + path, {
     method: "HEAD",
     redirect: "manual",
   });
-  for (const name of required) {
+  for (const name of SECURITY_HEADERS) {
     assert.ok(res.headers.get(name), `${path} lacks ${name}`);
   }
   return res;
@@ -153,12 +151,28 @@ test("a missing asset answers 404 no-store, never the HTML shell", async () => {
     `/assets/${chunk}`,
     "/assets/qa-missing.css",
   ]) {
-    const res = await head(path, ["x-content-type-options"]);
+    const res = await head(path);
     assert.equal(res.status, 404, path);
     assert.equal(res.headers.get("cache-control"), "no-store", path);
     assert.doesNotMatch(res.headers.get("content-type") ?? "", /html/, path);
     const body = await (await fetch(origin + path)).text();
     assert.equal(body, "Not found", path);
+  }
+});
+
+test("a missing asset keeps the security headers whatever Host the request names", async () => {
+  const res = await new Promise((resolve, reject) => {
+    // `fetch` would send the Host of its URL.
+    get(
+      `${origin}/${ASSETS}/qa-missing.js`,
+      { headers: { Host: "x:99999" } },
+      (answer) => resolve(answer.resume()),
+    ).on("error", reject);
+  });
+  assert.equal(res.statusCode, 404);
+  assert.equal(res.headers["cache-control"], "no-store");
+  for (const name of SECURITY_HEADERS) {
+    assert.ok(res.headers[name], `the answer lacks ${name}`);
   }
 });
 
@@ -236,6 +250,7 @@ test("an unrouted path opens the home fallback (redirecting unauthenticated visi
 test("the association documents keep their public lifetime", async () => {
   for (const path of [
     "/.well-known/apple-app-site-association",
+    "/.well-known/%61pple-app-site-association",
     "/.well-known/assetlinks.json",
   ]) {
     const res = await head(path);
@@ -650,7 +665,7 @@ async function assertLinkedStylesheetsServe(path, html) {
   assert.ok(hrefs.length > 0, `${path} HTML links no stylesheet`);
   for (const href of hrefs) {
     assert.ok(href, `${path} HTML links a stylesheet without an href`);
-    const res = await head(href, ["x-content-type-options"]);
+    const res = await head(href);
     assert.equal(
       res.status,
       200,

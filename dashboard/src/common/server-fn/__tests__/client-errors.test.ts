@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   receiveClientError,
   resetClientErrorLimitForTests,
@@ -8,12 +8,12 @@ let written: string[];
 const out = { write: (chunk: string) => void written.push(chunk) };
 const lines = () => written.map((line) => JSON.parse(line));
 
-async function post(body: unknown, now = 0): Promise<number> {
+async function post(body: unknown): Promise<number> {
   const request = new Request("https://d.test/api/client-errors", {
     method: "POST",
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
-  return (await receiveClientError(request, out, now)).status;
+  return (await receiveClientError(request, out)).status;
 }
 
 const crash = {
@@ -23,10 +23,17 @@ const crash = {
   at: "logs-1a2b3c4d.js:1:234",
 };
 
+const refusal = {
+  "csp-report": { "effective-directive": "script-src", "blocked-uri": "eval" },
+};
+
 beforeEach(() => {
   written = [];
   resetClientErrorLimitForTests();
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
 });
+
+afterEach(() => void vi.useRealTimers());
 
 it("logs a crash as one warning", async () => {
   expect(await post(crash)).toBe(204);
@@ -132,10 +139,33 @@ it("writes nothing a stranger made up", async () => {
   expect(await post({ ...crash, name: "x".repeat(9_000) })).toBe(413);
 });
 
-it("writes thirty lines a minute, then says once that it dropped some", async () => {
-  for (let i = 0; i < 50; i++) await post(crash, 1_000);
-  expect(written).toHaveLength(31);
-  expect(lines().at(-1).msg).toMatch(/over the limit/);
-  await post(crash, 61_000);
-  expect(written).toHaveLength(32);
+it.each([
+  ["client_error", crash],
+  ["csp_refused", refusal],
+])(
+  "writes thirty %s lines a minute, then how many it dropped",
+  async (kind, report) => {
+    for (let i = 0; i < 50; i++) await post(report);
+    expect(written).toHaveLength(30);
+    vi.advanceTimersByTime(60_000);
+    expect(written).toHaveLength(31);
+    expect(lines().at(-1)).toEqual({
+      level: "warn",
+      msg: `${kind} reports over the limit dropped: 20`,
+    });
+    await post(report);
+    expect(written).toHaveLength(32);
+    vi.advanceTimersByTime(60_000);
+    expect(written).toHaveLength(32);
+  },
+);
+
+it("still logs a crash in a minute full of policy refusals, and the reverse", async () => {
+  for (let i = 0; i < 31; i++) await post(refusal);
+  await post(crash);
+  expect(lines().at(-1).msg).toMatch(/^client_error route TypeError/);
+  vi.advanceTimersByTime(60_000);
+  for (let i = 0; i < 31; i++) await post(crash);
+  await post(refusal);
+  expect(lines().at(-1).msg).toBe("csp_refused script-src eval");
 });
