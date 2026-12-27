@@ -91,7 +91,7 @@ func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurn
 		Takeover int `json:"x,omitempty"`
 		// The pull request a review session reviews; omitted otherwise.
 		Review int `json:"v,omitempty"`
-	}{workspaceID, deref(req.Repo), req.Branch, req.AgentConfig, egress, req.Title, sortedIDsOf(req.Tags), sortedIDsOf(req.AttachmentIDs), output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), req.Skills, req.parent(), req.parent() != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
+	}{workspaceID, deref(req.Repo), req.Branch, req.AgentConfig, egress, req.Title, sortedIDsOf(req.Tags), sortedIDsOf(req.AttachmentIDs), output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), sortedSkillsOf(req.Skills), req.parent(), req.parent() != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
 	if err != nil {
 		return "", "", err
 	}
@@ -147,6 +147,24 @@ func sortedDestinations(in []string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// sortedSkillsOf is the digest spelling of a turn's invoked skills: sorted
+// by name (then arguments), so a retry that only reorders them hashes as
+// the first send did. The stored request keeps its order; only the digest
+// normalizes. Skill names are unique (validateSkillInvocations refuses a
+// duplicate) and dispatch keys invoked skills by name, so their sent order
+// shapes nothing the session receives. A nil list stays nil, so a request
+// that invoked none keeps the digest it was recorded with.
+func sortedSkillsOf(in []SkillInvocation) []SkillInvocation {
+	out := slices.Clone(in)
+	slices.SortFunc(out, func(a, b SkillInvocation) int {
+		if c := strings.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Arguments, b.Arguments)
+	})
+	return out
 }
 
 // secretNamesOf is the sorted, distinct names a request attaches.

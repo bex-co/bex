@@ -56,13 +56,16 @@ func TestSteerRequestHashKeepsItsStoredEncoding(t *testing.T) {
 }
 
 // The digest covers the normalized request (ADR047 D12, as idempotencyOf
-// does for a create): reordering attachmentIds or egressAllowlist, or
-// repeating an egress entry the effective allowlist dedupes, is the same
-// message and hashes the same; a different attachment or destination does not.
+// does for a create): reordering attachmentIds, egressAllowlist or the
+// invoked skills (unique by name, dispatched by name), or repeating an
+// egress entry the effective allowlist dedupes, is the same message and
+// hashes the same; a different attachment, destination or skill argument
+// does not.
 func TestSteerRequestHashNormalizesSetLikeLists(t *testing.T) {
 	base := SteerRequest{
 		EgressAllowlist: []string{"a.example.com", "b.example.com"},
 		AttachmentIDs:   []string{"att-1", "att-2"},
+		Skills:          []SkillInvocation{{Name: "release", Arguments: "v1"}, {Name: "deploy", Arguments: "api"}},
 	}
 	output, err := parseTurnOutput(base.OutputSchema, base.OutputRequired)
 	if err != nil {
@@ -76,14 +79,17 @@ func TestSteerRequestHashNormalizesSetLikeLists(t *testing.T) {
 		"reordered": {
 			EgressAllowlist: []string{"b.example.com", "a.example.com"},
 			AttachmentIDs:   []string{"att-2", "att-1"},
+			Skills:          []SkillInvocation{{Name: "deploy", Arguments: "api"}, {Name: "release", Arguments: "v1"}},
 		},
 		"respelt egress case": {
 			EgressAllowlist: []string{"A.Example.Com", "B.EXAMPLE.COM"},
 			AttachmentIDs:   []string{"att-1", "att-2"},
+			Skills:          []SkillInvocation{{Name: "release", Arguments: "v1"}, {Name: "deploy", Arguments: "api"}},
 		},
 		"duplicated egress": {
 			EgressAllowlist: []string{"a.example.com", "a.example.com", "b.example.com"},
 			AttachmentIDs:   []string{"att-1", "att-2"},
+			Skills:          []SkillInvocation{{Name: "release", Arguments: "v1"}, {Name: "deploy", Arguments: "api"}},
 		},
 	}
 	for name, req := range variants {
@@ -101,5 +107,10 @@ func TestSteerRequestHashNormalizesSetLikeLists(t *testing.T) {
 	different.EgressAllowlist = []string{"a.example.com", "c.example.com"}
 	if got, err := steerRequestHash("go", different, output); err != nil || got == want {
 		t.Errorf("different egressAllowlist digest = %s, %v; want a change from %s", got, err, want)
+	}
+	different = base
+	different.Skills = []SkillInvocation{{Name: "release", Arguments: "v2"}, {Name: "deploy", Arguments: "api"}}
+	if got, err := steerRequestHash("go", different, output); err != nil || got == want {
+		t.Errorf("different skill arguments digest = %s, %v; want a change from %s", got, err, want)
 	}
 }
