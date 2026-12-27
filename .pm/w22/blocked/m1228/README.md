@@ -1,6 +1,6 @@
 # w22 · m1228 — Six bex-only aliases are retired: each operation keeps one name on REST, GraphQL and MCP
 
-**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** todo
+**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** blocked (nothing built yet, no stash: the ship of this Go and dashboard change needs the pre-push gate's suites, and gate 29 refuses to start them with under 20 GiB free; worker22's host had 15 GiB on 2026-12-26)
 
 ## Tasks (in order)
 
@@ -43,6 +43,23 @@ Total: **10 tasks, ~4h**.
 - The proposal also listed `get_datastore_metrics` and every `idleTTLSeconds`. Both were wrong and stay: see t004 and t007.
 - In a trial the deletions broke a wide set of tests. Moving them is most of the work.
 
+## Triage (2026-12-26, at `6e4eb844d6`)
+
+The premise holds, so this is work, but it was parked before any code: the dispatch found 15 GiB free on worker22's host, and a Go or dashboard change cannot pass the pre-push gate there. t001 was not run either: its counts are meant to be fresh on the day of the deletion.
+
+- Every name is still served: `list_service_events` at `internal/events/mcp.go:166`, `get_git_connection` at `internal/github/mcp.go:78`, `gitConnection` at `internal/github/graphql.go:84`, `GET` and `DELETE /v1/git/connection` at `internal/github/rest.go:242, 251`, `Service.idleTTLSeconds` and `setIdleTimeout` at `internal/apps/graphql.go:432, 2254`, `instanceCountFrom` and `instanceCountTo` at `internal/events/graphql.go:358, 359`. The schema golden and `token_reach.txt` list each.
+- The keepers are where the tasks say: `Service.GetConnection` at `internal/github/service.go:816`, read at `agentsessions/service.go:1252`; `get_datastore_metrics` at `internal/metrics/mcp.go:706`; `IdleTTLFixedMessage` at `settings_check.go:254`.
+- The dashboard still asks for and reads the two event fields at the lines t005 names, and `local-bex.mjs:2433` still mocks `gitConnection`. Nothing in `lego/cli`, `mobile` or `plugins` names any of the six.
+- 20 test files under `lego/backend` name `list_service_events`. `internal/apps/idle_ttl_validation_test.go:199, 226` calls `setIdleTimeout` too, which t004 does not list.
+- Line numbers in the tasks moved a little: `rest.go:239` is 242, ADR012:690 is 699 and ADR012:219 is 221. The rest hold.
+
+### Plan on resume
+
+1. Check `df -h /System/Volumes/Data` shows more than 20 GiB free. If not, park again with the same gate.
+2. Run t001 that day, then t002 to t005 in order. Test with `go test` on `./internal/events/`, `./internal/github/`, `./internal/apps/` and `./internal/api/` (regenerate the schema golden there), and `yarn vitest related --run` on the dashboard files t005 touches, after regenerating its types.
+3. Ship t002 to t005 with their board moves through the gate. t006 waits for production to run t005: park again with ``pin must carry `<sha>` `` naming the pushed commit and a `date gate:` one day later, as its own `docs(pm)` ship.
+4. On resume after that gate, t006, then t007 to t010 as written. t007 checks the shipped `bex-cli` and `bex-mobile` tags against the new schema.
+
 ## Not in this milestone
 
 - `fromCount` and `toCount`, which the released mobile app reads.
@@ -51,7 +68,7 @@ Total: **10 tasks, ~4h**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm deletion and cleanup, simplification opportunities` 2026-12-26, item 3, checked by an independent agent told to refute it, reshaped to what held up, and filed at the user's request.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): the names that stay are Render's where Render has the operation. It is the second round of w1/m55, which retired the first aliases on 2026-07-27.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): the names that stay are Render's where Render has the operation. It is the second round of w1/m55, which retired the first aliases on 2026-07-27.
 - **Expected outcome:** two fewer tools in every agent's context, and seven fewer deprecated entries to keep working through each change of events, Git and services.
 - **Why now:** most of today's calls look like bex's own QA. Each week of outside use makes a removal dearer, and ADR078 calls the Git one "ours to schedule".
 - **Render parity:** included; REST, GraphQL and MCP all change.
