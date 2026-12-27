@@ -1,6 +1,6 @@
 # w22 · m1227 — bex-api refuses to start without its control-plane database, and `api mcp-stdio` is gone
 
-**Worker:** worker22 **Goal:** one bex-api, the one production runs, so no request is ever served with authorization off because a variable is missing. **Status:** todo (t001 to t008 done 2026-12-27; t009 waits for a production pin that carries them)
+**Worker:** worker22 **Goal:** one bex-api, the one production runs, so no request is ever served with authorization off because a variable is missing. **Status:** blocked (t001 to t008 done, shipped in `84d53cc139`; t009 waits for production's pin to carry it)
 
 ## Tasks (in order)
 
@@ -58,6 +58,13 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 - **Remaining gates:** none before the code ships. w22/m1227/t009 then waits for a production pin that carries it.
 - **Next:** work w22/m1227/t001 to w22/m1227/t008 in order, ship, then park for w22/m1227/t009 with ``pin must carry `<sha>` ``.
 
+## Decision record (2026-12-27): the code shipped
+
+- **Affected:** w22/m1227/t001 to w22/m1227/t008 (done), w22/m1227/t009 (gated).
+- **What was done.** Shipped in `84d53cc139`: bex-api refuses to start without `BEX_CP_DB_URI` and serves no stdio MCP; `apps.Restart` has one path; the three scripts start a database of their own (`auth-obs-e2e.sh` passes on the mock cluster; `logs-verify.sh`'s run is [w22/146](../../146.md), `secrets-verify.sh`'s [w36/023](../../../w36/blocked/023.md)); Render's own stdio MCP server ran against bex, recorded in ADR025 and ADR018. `main`'s gocyclo exception is gone (41).
+- **Remaining gate:** production's pin must carry `84d53cc139`. `/loopx` resumes this milestone when the pin carries it, with nobody touching the board.
+- **Next:** w22/m1227/t009. On that pin, check that both bex-api pods are Ready with 0 restarts (Definition of done 5), then close the milestone.
+
 ## Not in this milestone
 
 - The 503 and 404 guards. Remove them when a package is edited for another reason.
@@ -70,7 +77,7 @@ Nobody outside this repository launches `api mcp-stdio`. It needs a kubeconfig w
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm deletion and cleanup, simplification opportunities` 2026-12-26, item 2, checked by an independent agent told to refute it, reshaped to what held up, and filed at the user's request.
-- **Goal linkage:** Postgres is the source of truth ([ADR003](../../../docs/ADR003-control-plane.md)) and tenants stay isolated ([ADR012](../../../docs/ADR012-auth.md)).
+- **Goal linkage:** Postgres is the source of truth ([ADR003](../../../../docs/ADR003-control-plane.md)) and tenants stay isolated ([ADR012](../../../../docs/ADR012-auth.md)).
 - **Expected outcome:** a deployment that loses the variable fails its rollout and leaves the old pods serving, where today the new pods would start and serve without rows, audit or, with OpenFGA also missing, authorization.
-- **Why now:** every feature since w1/m9 has had to answer "and without a database?", and three scripts test a server that production does not run. The self-host release train ([ADR058](../../../docs/ADR058-release-engineering.md)) has not launched, so nobody has to migrate.
+- **Why now:** every feature since w1/m9 has had to answer "and without a database?", and three scripts test a server that production does not run. The self-host release train ([ADR058](../../../../docs/ADR058-release-engineering.md)) has not launched, so nobody has to migrate.
 - **Render parity:** included, for the MCP transport that goes away.
