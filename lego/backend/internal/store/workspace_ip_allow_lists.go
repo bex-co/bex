@@ -98,7 +98,7 @@ func (s *PGStore) SetWorkspaceIPAllowList(ctx context.Context, workspaceID strin
 	_, err = s.Pool.Exec(ctx, `
 		INSERT INTO workspace_ip_allow_lists (tenant_id, ip_allow_list) VALUES ($1, $2)
 		ON CONFLICT (tenant_id) DO UPDATE SET ip_allow_list = EXCLUDED.ip_allow_list, updated_at = now()`,
-		workspaceID, raw)
+		workspaceID, storableJSON(raw))
 	return classify("workspace ip allow list", err)
 }
 

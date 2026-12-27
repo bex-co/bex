@@ -53,7 +53,7 @@ func (s *PGStore) RecordSandboxExecution(ctx context.Context, e SandboxExecution
 	_, err := s.Pool.Exec(ctx, `
 		INSERT INTO sandbox_executions (id, workspace_id, sandbox_id, type, operation, command, subject, started_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		e.ID, e.WorkspaceID, e.SandboxID, e.Type, e.Operation, e.Command, e.Subject, e.StartedAt)
+		e.ID, e.WorkspaceID, e.SandboxID, e.Type, e.Operation, storable(e.Command), e.Subject, e.StartedAt)
 	return classify("sandbox execution", err)
 }
 
@@ -74,7 +74,7 @@ func (s *PGStore) SetSandboxExecutionCommand(ctx context.Context, workspaceID, e
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE sandbox_executions SET command = $3
 		WHERE workspace_id = $1 AND id = $2 AND command = ''`,
-		workspaceID, executionID, command)
+		workspaceID, executionID, storable(command))
 	return err
 }
 

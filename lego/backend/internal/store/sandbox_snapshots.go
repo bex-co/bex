@@ -388,7 +388,7 @@ func (s *PGStore) MarkSandboxSnapshotAvailable(ctx context.Context, id, imageDig
 // its `error` reports; false when it was settled meanwhile.
 func (s *PGStore) FailSandboxSnapshot(ctx context.Context, id, reason string) (bool, error) {
 	tag, err := s.Pool.Exec(ctx, `UPDATE sandbox_snapshots SET status = 'failed', error = $2, claimed_until = NULL
-		WHERE id = $1 AND status = 'creating'`, id, reason)
+		WHERE id = $1 AND status = 'creating'`, id, storable(reason))
 	return tag.RowsAffected() == 1, err
 }
 

@@ -49,7 +49,7 @@ var tenantScopeRetention = map[string]string{
 }
 
 func tenantScopeDispositions(ctx context.Context, db schemaQuerier) ([]string, map[string]string, error) {
-	columns, err := schemaColumns(ctx, db, "^(tenant_id|workspace_id|owner_id)$")
+	columns, err := schemaColumns(ctx, db, "c.column_name ~ $1", "^(tenant_id|workspace_id|owner_id)$")
 	if err != nil {
 		return nil, nil, err
 	}

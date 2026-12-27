@@ -573,7 +573,7 @@ func (f ServiceEventFact) insertArgs() []any {
 		f.SourceKey, f.AppID, f.Type, f.At, f.DeployID, f.Image,
 		f.ReasonCode, f.InstanceID, f.FromCount, f.ToCount,
 		f.BranchFrom, f.BranchTo, f.CommitID, f.CommitURL, f.Status,
-		f.ExitCode, f.RunID, f.BuildID, f.Message, f.MemoryLimit,
+		f.ExitCode, f.RunID, f.BuildID, storable(f.Message), f.MemoryLimit,
 		currentCPU, targetCPU, currentMemory, targetMemory,
 		containerStartedAt, containerStartTracked,
 	}

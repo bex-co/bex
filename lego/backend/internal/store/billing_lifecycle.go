@@ -363,7 +363,7 @@ func normalizeBillingOverride(actor, reason string) (string, string, error) {
 	if actor == "" {
 		actor = "control-plane"
 	}
-	reason = strings.TrimSpace(reason)
+	reason = strings.TrimSpace(storable(reason))
 	if reason == "" {
 		return "", "", fmt.Errorf("billing override reason is required")
 	}

@@ -156,6 +156,7 @@ const heldSandboxReapAfter = 2 * time.Minute
 // next save and the next message treat the sandbox as turn's own. ErrNotFound
 // when the session is no longer provisioning turn.
 func (s *PGStore) HoldAgentSessionSandbox(ctx context.Context, sessionID string, turn int, sandboxID string, failure AgentSessionFailure, now time.Time) (TerminalTurnFact, error) {
+	failure.Reason = storable(failure.Reason)
 	fact := TerminalTurnFact{Turn: turn, TerminalAt: now}
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE agent_sessions
@@ -614,6 +615,6 @@ func (s *PGStore) AgentSessionsSavingRetainedImage(ctx context.Context, sessionI
 // delivery note when it finishes: it started from a fresh sandbox although
 // the stopped turn's disk was kept.
 func (s *PGStore) SetAgentSessionTurnStartNote(ctx context.Context, sessionID string, turn int, note string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE agent_session_turns SET start_note = $3 WHERE session_id = $1 AND turn = $2`, sessionID, turn, note)
+	_, err := s.Pool.Exec(ctx, `UPDATE agent_session_turns SET start_note = $3 WHERE session_id = $1 AND turn = $2`, sessionID, turn, storable(note))
 	return err
 }

@@ -154,6 +154,8 @@ func (s *PGStore) InsertPlannedBlueprintSync(ctx context.Context, p PlannedBluep
 	if (p.State != BlueprintSyncStateCreated && p.State != BlueprintSyncStateError) || p.Path == "" {
 		return PlannedBlueprintSync{}, fmt.Errorf("planned sync state %q path %q: %w", p.State, p.Path, ErrInvalid)
 	}
+	p.ErrorMessage, p.Note, p.CommitMessage = storablePtr(p.ErrorMessage), storable(p.Note), storable(p.CommitMessage)
+	p.PlanActions, p.ErrorNotices = storableJSON(p.PlanActions), storableJSON(p.ErrorNotices)
 	required := p.RequiredManualEnvVars
 	if len(required) == 0 {
 		required = json.RawMessage("[]")

@@ -201,7 +201,7 @@ func (s *PGStore) CreateSandboxBuild(ctx context.Context, in NewSandboxBuild, ma
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9::bigint, 0), $10)
 			RETURNING `+sandboxBuildColumns,
 			ids.New(ids.SandboxBuild), in.WorkspaceID, in.SandboxGroupID, in.Name,
-			in.SourceRepository, in.SourceImage, in.SourceReference, in.SourceDigest, in.SizeBytes, in.WorkingDir))
+			in.SourceRepository, in.SourceImage, in.SourceReference, in.SourceDigest, in.SizeBytes, storablePtr(in.WorkingDir)))
 		created = err == nil
 		return err
 	})
@@ -291,7 +291,7 @@ func (s *PGStore) SucceedSandboxBuild(ctx context.Context, id, imageDigest strin
 // from Postgres without inspecting the sandbox registry again (w3-routine/m833).
 func (s *PGStore) SetSandboxBuildWorkingDir(ctx context.Context, id, workingDir string) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE sandbox_builds SET working_dir = $2, updated_at = now()
-		WHERE id = $1 AND working_dir IS NULL`, id, workingDir)
+		WHERE id = $1 AND working_dir IS NULL`, id, storable(workingDir))
 	return err
 }
 
@@ -300,7 +300,7 @@ func (s *PGStore) SetSandboxBuildWorkingDir(ctx context.Context, id, workingDir 
 func (s *PGStore) FailSandboxBuild(ctx context.Context, id, code, reason string) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE sandbox_builds
 		SET status = 'failed', size_bytes = NULL, failure_code = $2, failure_reason = $3, updated_at = now(), finished_at = now()
-		WHERE id = $1 AND status IN ('pending', 'running')`, id, code, reason)
+		WHERE id = $1 AND status IN ('pending', 'running')`, id, code, storable(reason))
 	return err
 }
 

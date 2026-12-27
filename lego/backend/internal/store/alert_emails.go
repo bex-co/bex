@@ -219,7 +219,7 @@ func (s *PGStore) EnqueueAlertEmails(ctx context.Context, watermark string, item
 					ELSE GREATEST(EXCLUDED.due_at, st.last_mailed_at + $10::interval)
 				END`,
 			item.TenantID, item.Subject, item.SourceKey, item.ResourceID, item.Event,
-			item.ResourceName, item.Detail, item.OccurredAt, AlertEmailOccurrenceCap, window)
+			item.ResourceName, storable(item.Detail), item.OccurredAt, AlertEmailOccurrenceCap, window)
 	}
 	if watermark != "" {
 		// Never let a stale concurrent dispatcher move the durable cursor backward.

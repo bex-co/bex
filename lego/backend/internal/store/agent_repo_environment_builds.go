@@ -406,7 +406,7 @@ type AgentRepoEnvironmentBuildImage struct {
 func (s *PGStore) SucceedAgentRepoEnvironmentBuild(ctx context.Context, id string, image AgentRepoEnvironmentBuildImage) (bool, error) {
 	tag, err := s.Pool.Exec(ctx, `UPDATE agent_repo_environment_builds
 		SET status = `+buildSuccessSQL+`, image_digest = $2, size_bytes = $3, head_sha = NULLIF($4, ''), steps = $5, finished_at = now()
-		WHERE id = $1 AND status = `+buildBuildingSQL, id, image.Digest, image.SizeBytes, image.HeadSHA, orEmptyJSON(image.Steps, "[]"))
+		WHERE id = $1 AND status = `+buildBuildingSQL, id, image.Digest, image.SizeBytes, image.HeadSHA, storableJSON(orEmptyJSON(image.Steps, "[]")))
 	return tag.RowsAffected() == 1, err
 }
 
@@ -415,7 +415,7 @@ func (s *PGStore) SucceedAgentRepoEnvironmentBuild(ctx context.Context, id strin
 func (s *PGStore) FailAgentRepoEnvironmentBuild(ctx context.Context, id, code, reason string, steps json.RawMessage) (bool, error) {
 	tag, err := s.Pool.Exec(ctx, `UPDATE agent_repo_environment_builds
 		SET status = `+buildFailedSQL+`, failure_code = $2, failure_reason = $3, steps = $4, size_bytes = NULL, finished_at = now()
-		WHERE id = $1 AND status = `+buildBuildingSQL, id, code, reason, orEmptyJSON(steps, "[]"))
+		WHERE id = $1 AND status = `+buildBuildingSQL, id, code, storable(reason), storableJSON(orEmptyJSON(steps, "[]")))
 	return tag.RowsAffected() == 1, err
 }
 

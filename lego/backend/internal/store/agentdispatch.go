@@ -96,6 +96,7 @@ type AgentSessionFailure struct {
 // Turn means no session terminalization occurred (tombstone-only or already
 // bound — the latter returns ErrNotFound).
 func (s *PGStore) AbandonAgentDispatch(ctx context.Context, d AgentDispatch, now time.Time, failure AgentSessionFailure) (TerminalTurnFact, error) {
+	failure.Reason = storable(failure.Reason)
 	bound := false
 	terminalized := false
 	var fact TerminalTurnFact

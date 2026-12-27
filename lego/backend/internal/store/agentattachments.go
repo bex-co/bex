@@ -144,7 +144,7 @@ func (s *PGStore) BeginAgentAttachment(ctx context.Context, in AgentAttachment) 
 				(id, workspace_id, session_id, turn, direction, name, media_type,
 				 size_bytes, sha256, object_key, state, created_by, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, 'pending', $10, now() + $11::interval)`,
-			in.ID, in.WorkspaceID, session, turn, in.Direction, in.Name, in.MediaType,
+			in.ID, in.WorkspaceID, session, turn, in.Direction, storable(in.Name), in.MediaType,
 			in.SizeBytes, in.ObjectKey, in.CreatedBy, attachmentPendingTTL.String()); err != nil {
 			return err
 		}

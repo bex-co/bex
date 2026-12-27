@@ -4,7 +4,6 @@
 
 ## Milestones
 
-- [ ] **m1142** — [Text Postgres cannot store is refused in a Blueprint and cannot fail a write](m1142/README.md) (8 tasks) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 1
 - [ ] **m1143** — [An action reads as available only where it works, and a new action without that check fails a test](m1143/README.md) (8 tasks) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 5
 
 
@@ -17,6 +16,7 @@
 
 ## Closed
 
+- [x] **m1142** — [Text Postgres cannot store is refused in a Blueprint and cannot fail a write](done/m1142/README.md) (8 tasks) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 1 — **DONE 2026-12-27**: validate, deploy and sync refuse a NUL by field and line; every store writer of the 74 free-text columns drops what Postgres refuses, each proved on Postgres; and a migration that adds a text or `jsonb` column nobody has classified fails a test that names it
 - [x] **014** — [A deploy that fails because the platform's own image pull path is down blames the user's registry, and a failed deploy still says the pull is retried](done/014.md) (~1h) ← found on production after w41/030, 2026-12-25 — **DONE 2026-12-25**: a pull bex itself failed reads as an internal system error and never names the registry, for a user's image and a build alike, and a failed deploy asks for a new deploy; tested with containerd's and the proxy's own errors, not on production
 - [x] **m1140** — [The finished data migrations are deleted from bex-api and the operator](done/m1140/README.md) (7 tasks) ← from `/pm-brainstorm biggest opportunities for simplification`, 2026-12-24, item 4 — **DONE 2026-12-25** (`53700fc778`): eight finished startup passes, the operator's dual-read and `registry-migrate` are gone, and a new one-time pass must name the open item that deletes it; on production every service that was Running still is, no image pull fails, and bex-api starts without them
 - [x] **013** — [One node that cannot start a platform DaemonSet's Pod keeps new bex-api, operator and dashboard images from production](done/013.md) (~1h) ← found by w27/m1140/t007 on production, 2026-12-25 — **DONE 2026-12-25**: every DaemonSet but the agent image pre-pull is in its app's last sync wave, which Argo does not wait for, a check keeps them there, and an app out of sync for an hour pages; proved on kind with one node that cannot pull. A sync that is already stuck still ends only with its node

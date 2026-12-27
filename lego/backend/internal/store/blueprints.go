@@ -335,7 +335,7 @@ func (s *PGStore) InsertBlueprintSync(ctx context.Context, run BlueprintSync) (B
 		`INSERT INTO blueprint_syncs (id, blueprint_id, commit_id, state, started_at, completed_at, error_message, execution_generation, note, commit_message, failure_reason)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		 RETURNING id, blueprint_id, commit_id, state, started_at, completed_at, created_at, error_message, execution_generation, note, commit_message, failure_reason`,
-		run.ID, run.BlueprintID, run.CommitID, run.State, run.StartedAt, run.CompletedAt, run.ErrorMessage, run.ExecutionGeneration, run.Note, run.CommitMessage, run.FailureReason,
+		run.ID, run.BlueprintID, run.CommitID, run.State, run.StartedAt, run.CompletedAt, storablePtr(run.ErrorMessage), run.ExecutionGeneration, storable(run.Note), storable(run.CommitMessage), run.FailureReason,
 	).Scan(&out.ID, &out.BlueprintID, &out.CommitID, &out.State,
 		&out.StartedAt, &out.CompletedAt, &out.CreatedAt, &out.ErrorMessage, &out.ExecutionGeneration, &out.Note, &out.CommitMessage, &out.FailureReason)
 	if err != nil {
@@ -352,7 +352,7 @@ func (s *PGStore) UpdateBlueprintSync(ctx context.Context, id, state string, com
 		`UPDATE blueprint_syncs SET state = $2, completed_at = $3, error_message = $4
 		 WHERE id = $1
 		 RETURNING id, blueprint_id, commit_id, state, started_at, completed_at, created_at, error_message`,
-		id, state, completedAt, errMsg,
+		id, state, completedAt, storablePtr(errMsg),
 	).Scan(&out.ID, &out.BlueprintID, &out.CommitID, &out.State,
 		&out.StartedAt, &out.CompletedAt, &out.CreatedAt, &out.ErrorMessage)
 	if err != nil {

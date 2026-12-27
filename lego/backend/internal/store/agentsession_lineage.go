@@ -163,7 +163,7 @@ func (s *PGStore) ListUnfinishedAgentSessionDescendants(ctx context.Context, wor
 func (s *PGStore) SetAgentSessionCancelCause(ctx context.Context, id, reason, code string) error {
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE agent_sessions SET failure_reason = $2, failure_reason_code = $3
-		WHERE id = $1 AND phase = 'canceled' AND failure_reason = ''`, id, reason, code)
+		WHERE id = $1 AND phase = 'canceled' AND failure_reason = ''`, id, storable(reason), code)
 	return err
 }
 

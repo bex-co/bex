@@ -24,20 +24,22 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Both censuses inspect migrated PostgreSQL, including schema changes made in
+// The censuses inspect migrated PostgreSQL, including schema changes made in
 // later migrations. A transaction lets mutation proofs roll back their DDL.
 type schemaQuerier interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
-func schemaColumns(ctx context.Context, db schemaQuerier, pattern string) ([]string, error) {
+// schemaColumns reads the "table.column" names of the columns c that where, a
+// condition in SQL, selects.
+func schemaColumns(ctx context.Context, db schemaQuerier, where string, args ...any) ([]string, error) {
 	rows, err := db.Query(ctx, `
 		SELECT c.table_name || '.' || c.column_name
 		FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_catalog, table_schema, table_name)
 		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
-		  AND c.column_name ~ $1
-		ORDER BY c.table_name, c.column_name`, pattern)
+		  AND `+where+`
+		ORDER BY c.table_name, c.column_name`, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -369,7 +369,7 @@ var accountDeletionDispositions = map[string]string{
 }
 
 func accountDeletionInventory(ctx context.Context, db schemaQuerier) error {
-	columns, err := schemaColumns(ctx, db, `(^|_)(subject|email|identity_id|user_id|client_id)$|_by$|^(caller.*|actor.*)$`)
+	columns, err := schemaColumns(ctx, db, "c.column_name ~ $1", `(^|_)(subject|email|identity_id|user_id|client_id)$|_by$|^(caller.*|actor.*)$`)
 	if err != nil {
 		return err
 	}

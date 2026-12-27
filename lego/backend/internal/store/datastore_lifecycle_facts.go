@@ -31,17 +31,6 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// storableBackupError is s as the datastore_event_facts.backup_error text
-// column can store it: NUL and invalid bytes dropped, as core.BoundText at
-// full length. The three sources it bounds — status.lastBackup.error, an
-// export's reason, and the WALArchiving condition message — quote backup
-// tooling and object-store errors, whose bytes Postgres refuses at bind
-// time (SQLSTATE 22021), failing the whole observation transaction every
-// pass. Valid messages are unchanged.
-func storableBackupError(s string) string {
-	return core.BoundText(s, len(s))
-}
-
 // observedDatastoreLifecycleFacts returns backup, restore, and major-upgrade
 // edges crossed between the previous checkpoint extras and this observation
 // (w3/m82 t002). Availability edges live in observedDatastoreStateFacts —
@@ -337,7 +326,7 @@ func backupFacts(obs ObservedDatastoreState, previous datastoreCheckpointExtras,
 		Type:           typ,
 		At:             at,
 		BackupName:     obs.LastBackupName,
-		BackupError:    storableBackupError(obs.LastBackupError),
+		BackupError:    storable(obs.LastBackupError),
 		Scheduled:      &scheduled,
 		RuntimeSeconds: observedRuntimeSeconds(obs.LastBackupStartedAt, obs.LastBackupAt),
 	})
@@ -423,7 +412,7 @@ func exportFacts(obs ObservedDatastoreState, previous datastoreCheckpointExtras,
 			At:             export.CompletedAt,
 			ReasonCode:     reasonCode,
 			BackupName:     export.ID,
-			BackupError:    storableBackupError(export.Reason),
+			BackupError:    storable(export.Reason),
 			RuntimeSeconds: observedRuntimeSeconds(export.StartedAt, export.CompletedAt),
 		})
 	}
@@ -450,7 +439,7 @@ func walArchiveFacts(obs ObservedDatastoreState, previous datastoreCheckpointExt
 		Kind:           obs.Kind,
 		Type:           DatastoreFactPostgresWALArchiveFailed,
 		At:             obs.At,
-		BackupError:    storableBackupError(obs.WALArchivingMessage),
+		BackupError:    storable(obs.WALArchivingMessage),
 		WALCoverageEnd: nullTime(obs.WALCoverageEnd.UTC()),
 	}}
 }

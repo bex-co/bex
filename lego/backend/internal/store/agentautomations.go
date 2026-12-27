@@ -576,7 +576,7 @@ func (s *PGStore) SettleRun(ctx context.Context, automationID string, fireAt tim
 			UPDATE agent_automation_runs
 			SET outcome=$3, session_id=NULLIF($4, ''), error=$5, claimed_until=NULL, settled_at=now()
 			WHERE automation_id=$1 AND fire_at=$2 AND outcome='claimed'`,
-			automationID, fireAt, outcome, sessionID, errText)
+			automationID, fireAt, outcome, sessionID, storable(errText))
 		if err != nil {
 			return err
 		}

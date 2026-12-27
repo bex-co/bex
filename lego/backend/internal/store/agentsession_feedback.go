@@ -158,7 +158,7 @@ func insertAgentSessionFeedback(ctx context.Context, q interface {
 		INSERT INTO agent_session_feedback (session_id, source_key, kind, actor, author, url, body, head_sha, base_failing_ref, delivered_turn, delivered_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, 0), CASE WHEN $10 > 0 THEN now() END)
 		ON CONFLICT (session_id, source_key) DO NOTHING`,
-		f.SessionID, f.SourceKey, f.Kind, f.Actor, f.Author, f.URL, f.Body, f.HeadSHA, f.BaseFailingRef, deliveredTurn)
+		f.SessionID, f.SourceKey, f.Kind, f.Actor, f.Author, f.URL, storable(f.Body), f.HeadSHA, f.BaseFailingRef, deliveredTurn)
 	if err != nil {
 		return false, err
 	}
@@ -254,7 +254,7 @@ func (s *PGStore) MarkFeedbackDelivered(ctx context.Context, sessionID string, s
 func (s *PGStore) DropFeedback(ctx context.Context, sessionID string, sourceKeys []string, reason string) error {
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE agent_session_feedback SET dropped_reason=$3, claimed_until=NULL
-		WHERE session_id=$1 AND source_key = ANY($2)`, sessionID, sourceKeys, reason)
+		WHERE session_id=$1 AND source_key = ANY($2)`, sessionID, sourceKeys, storable(reason))
 	return err
 }
 

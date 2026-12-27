@@ -1817,7 +1817,7 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 				// so BuildSucceeded promotes it in place with no canceled row.
 				`INSERT INTO deploys (id, app_id, trigger, image, repo, branch, runtime, generation, commit, commit_message, commit_author_at, build_id, status, awaiting_build, triggered_by, plan, registry_credential_name)
 				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16, $17)`,
-				deployID, a.ID, TriggerCreate, a.Image, deployRepo, deployBranch, deployRuntime, firstGen, firstCommit.Hash, firstCommit.Message,
+				deployID, a.ID, TriggerCreate, a.Image, deployRepo, deployBranch, deployRuntime, firstGen, firstCommit.Hash, storable(firstCommit.Message),
 				firstCommit.AuthorAt, firstCommit.BuildID, DeployCreated, awaitingBuild, core.SubjectFrom(ctx), a.Tier, credentialName); err != nil {
 				return err
 			}
@@ -2306,7 +2306,7 @@ func (s *PGStore) RecordDomainVerificationAttempt(ctx context.Context, appID, id
 		 SET verification_attempts = verification_attempts + 1,
 		     last_verification_at = $3,
 		     verification_reason = $4
-		 WHERE app_id = $1 AND id = $2 AND claim_state = 'pending'`, appID, id, at, reason)
+		 WHERE app_id = $1 AND id = $2 AND claim_state = 'pending'`, appID, id, at, storable(reason))
 	return err
 }
 
@@ -3388,6 +3388,7 @@ func (s *PGStore) createDeploy(ctx context.Context, appID, trigger, image string
 
 func insertDeploy(ctx context.Context, tx pgx.Tx, d *Deploy, replacedReason string) error {
 	stampTriggerOrigin(ctx, d)
+	d.CommitMessage = storable(d.CommitMessage)
 	status, cancelReason, appRepo, appBranch, err := prepareDeployCreate(ctx, tx, d.AppID, d.Generation, replacedReason)
 	if err != nil {
 		return err
@@ -3725,7 +3726,7 @@ func (s *PGStore) promoteDeferredDeploy(ctx context.Context, id, appID, image, r
 			     updated_at = GREATEST(updated_at + interval '1 microsecond', clock_timestamp())
 			 WHERE id = $1
 			 RETURNING `+deployColumns,
-			id, image, generation, commit.Hash, commit.Message, commit.AuthorAt, commit.BuildID, DeployCreated, TriggerRollback, TriggerRestart, promoRepo, promoBranch, BuildDeployScopeFrom(ctx), promoRuntime,
+			id, image, generation, commit.Hash, storable(commit.Message), commit.AuthorAt, commit.BuildID, DeployCreated, TriggerRollback, TriggerRestart, promoRepo, promoBranch, BuildDeployScopeFrom(ctx), promoRuntime,
 			FreePlanTransition(ctx), ReleasePlan(ctx), resolved, credentialName, commit.Chosen))
 		return err
 	})
@@ -3816,12 +3817,10 @@ func (s *PGStore) CheckDeferredDeploy(ctx context.Context, id, appID string) err
 
 // CancelDeferredDeploy closes a deferred deploy only while it still waits,
 // recording who asked for the cancel; false means it already ran or closed.
-// The reason is a text column Postgres refuses NUL or invalid UTF-8 in, and
-// a deferred deploy that could not run passes an error's own text (which
-// can quote build output), so the write makes it storable first
-// (core.BoundText) or the row stays queued on every pass.
+// A deferred deploy that could not run passes an error's own text as the
+// reason, which can quote build output.
 func (s *PGStore) CancelDeferredDeploy(ctx context.Context, id, reason string, by DeployCanceler) (bool, error) {
-	reason = core.BoundText(reason, len(reason))
+	reason = storable(reason)
 	tag, err := s.Pool.Exec(ctx,
 		`UPDATE deploys
 		 SET status = $2, cancel_reason = $3, overlap_pending = false,
@@ -4117,7 +4116,7 @@ func (s *PGStore) CreateRollbackDeploy(ctx context.Context, appID, image, resolv
 	if id := DeferredDeployID(ctx); id != "" {
 		return s.promoteDeferredDeploy(ctx, id, appID, image, resolved, generation, commit)
 	}
-	d := Deploy{ID: ids.New(ids.Deploy), AppID: appID, Trigger: TriggerRollback, Image: image, ResolvedImage: resolved, RollbackOf: rollbackOf, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, BuildID: commit.BuildID, TriggeredBy: triggeredBy,
+	d := Deploy{ID: ids.New(ids.Deploy), AppID: appID, Trigger: TriggerRollback, Image: image, ResolvedImage: resolved, RollbackOf: rollbackOf, Generation: generation, Commit: commit.Hash, CommitMessage: storable(commit.Message), CommitAuthorAt: commit.AuthorAt, BuildID: commit.BuildID, TriggeredBy: triggeredBy,
 		FreePlanTransition: FreePlanTransition(ctx), Plan: ReleasePlan(ctx), Status: DeployCreated}
 	stampTriggerOrigin(ctx, &d)
 	if err := s.awaitDeployAheadRecorded(ctx, appID); err != nil {
@@ -4225,10 +4224,8 @@ func clampHistoryLimit(n int) int {
 // One clock reading stamps all three, so a scan that starts with a finding
 // finds it at its first line.
 func (s *PGStore) SetDeployStallReason(ctx context.Context, id, reason string) error {
-	// The diagnosis quotes the Ready condition's message; stall_reason is a
-	// text column Postgres refuses to hold NUL or invalid UTF-8 in, so the
-	// write makes it storable first (as deployCloseFailureReason does).
-	reason = core.BoundText(reason, len(reason))
+	// The diagnosis quotes the Ready condition's message.
+	reason = storable(reason)
 	scan, found := appv1alpha1.ReadPortScan(reason)
 	_, err := s.Pool.Exec(ctx,
 		`UPDATE deploys SET stall_reason = $2,
@@ -4347,7 +4344,7 @@ func (s *PGStore) SetDeployRollout(ctx context.Context, id string, rollout Deplo
 		     OR deploys.app_restart_instances IS DISTINCT FROM merged.restart_instances
 		     OR deploys.app_restart_observed_at IS DISTINCT FROM merged.restart_observed_at
 		     OR ($8::timestamptz IS NOT NULL AND (deploys.rollout_first_exit_at IS NULL OR $8::timestamptz < deploys.rollout_first_exit_at)))`,
-		id, *rollout.StartedAt, rollout.Command, rollout.WebConcurrency, rollout.AppStarts, appv1alpha1.MaxReleaseRolloutAppStarts, rollout.InstanceAnnounces, firstExitAt, firstExitCode, restartedAt, restartInstances, restartObservedAt)
+		id, *rollout.StartedAt, storable(rollout.Command), rollout.WebConcurrency, rollout.AppStarts, appv1alpha1.MaxReleaseRolloutAppStarts, rollout.InstanceAnnounces, firstExitAt, firstExitCode, restartedAt, restartInstances, restartObservedAt)
 	return classify("deploy rollout", err)
 }
 
@@ -4378,9 +4375,8 @@ func (s *PGStore) SetDeployCloneLines(ctx context.Context, id string, rec Deploy
 		return nil
 	}
 	replaced := cloneLinesReplaced(rec.Writer)
-	// git's output can hold any byte a path does; the text column takes
-	// neither NUL nor invalid UTF-8.
-	output := core.BoundText(rec.CheckoutOutput, len(rec.CheckoutOutput))
+	// git's output can hold any byte a path does.
+	output := storable(rec.CheckoutOutput)
 	_, err := s.Pool.Exec(ctx,
 		`UPDATE deploys SET
 		     clone_lines = $2,
@@ -4412,7 +4408,7 @@ func (s *PGStore) SetDeployRollbackRuntime(ctx context.Context, id, note string)
 	_, err := s.Pool.Exec(ctx,
 		`UPDATE deploys SET rollback_runtime_note = $2
 		 WHERE id = $1 AND finished_at IS NULL AND rollback_runtime_note = ''`,
-		id, note)
+		id, storable(note))
 	return classify("deploy rollback runtime", err)
 }
 
@@ -4451,7 +4447,7 @@ func (s *PGStore) SetDeployUnpublished(ctx context.Context, id string, rec Deplo
 	_, err = s.Pool.Exec(ctx,
 		`UPDATE deploys SET unpublished_files = $2::jsonb
 		 WHERE id = $1 AND finished_at IS NULL AND unpublished_files IS NULL`,
-		id, string(b))
+		id, string(storableJSON(b)))
 	return classify("deploy unpublished files", err)
 }
 
@@ -4472,7 +4468,7 @@ func (s *PGStore) AddDeployQueuedWait(ctx context.Context, id string, wait Deplo
 	// queued_waits is a jsonb column, which cannot store NUL or invalid
 	// UTF-8: the wait's message quotes a condition message, so make it
 	// storable before marshaling (as SetDeployStallReason does).
-	wait.Message = core.BoundText(wait.Message, len(wait.Message))
+	wait.Message = storable(wait.Message)
 	add, err := json.Marshal([]DeployQueuedWait{wait})
 	if err != nil {
 		return err
@@ -4553,7 +4549,7 @@ func (s *PGStore) SetDeployPreDeployRun(ctx context.Context, id string, run Depl
 		   AND ((pre_deploy_started_at IS NULL AND $2::timestamptz IS NOT NULL)
 		     OR (pre_deploy_container_started_at IS NULL AND $5::timestamptz IS NOT NULL)
 		     OR (pre_deploy_finished_at IS NULL AND $6::timestamptz IS NOT NULL))`,
-		id, run.StartedAt, run.Command, run.Native, run.ContainerStartedAt, run.FinishedAt, run.ExitCode, run.OOMKilled)
+		id, run.StartedAt, storable(run.Command), run.Native, run.ContainerStartedAt, run.FinishedAt, run.ExitCode, run.OOMKilled)
 	return classify("deploy pre-deploy run", err)
 }
 
@@ -4892,6 +4888,7 @@ func (s *PGStore) TransitionDeploy(ctx context.Context, id, status string, ran R
 // transitionDeploy is TransitionDeploy, also recording who asked for a cancel
 // in the same write (CancelDeploy); the zero canceler records none.
 func (s *PGStore) transitionDeploy(ctx context.Context, id, status string, ran RanImage, failureReason, failureCode, cancelReason string, startedAt *time.Time, ended DeployEnd, by DeployCanceler) (bool, error) {
+	failureReason, cancelReason, ended.EvictionReason = storable(failureReason), storable(cancelReason), storable(ended.EvictionReason)
 	var liveURLs []string // NULL, not an empty array, when there is none
 	if len(ran.URLs) > 0 {
 		liveURLs = ran.URLs

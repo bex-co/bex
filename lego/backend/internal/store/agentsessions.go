@@ -457,6 +457,7 @@ func agentSessionDest(s *AgentSession) []any {
 // the row in creating phase before any external OpenFGA/OpenSandbox mutation.
 func (s *PGStore) CreateAgentSession(ctx context.Context, in AgentSession) (AgentSession, error) {
 	in.ID = ids.New(ids.AgentSession)
+	in.InitialPrompt, in.AgentConfig = storable(in.InitialPrompt), storableJSON(in.AgentConfig)
 	// A repository session with no branch gets the session's own (ADR094 D3):
 	// an LLM caller should not have to invent a name that passes the prefix rule.
 	namedBranch := in.Branch != ""
@@ -685,6 +686,7 @@ type turnOrigin struct {
 }
 
 func (s *PGStore) beginAgentSessionTurn(ctx context.Context, origin turnOrigin, id, prompt, deliveryMode, phase, status string, attachments AgentAttachmentBinding, output AgentTurnOutput, secretNames []string, skills []TurnSkill, model *string) (AgentSession, error) {
+	prompt = storable(prompt)
 	var out AgentSession
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		var turns int
@@ -882,7 +884,7 @@ func (s *PGStore) CompleteAgentSessionTurn(ctx context.Context, sessionID string
 		UPDATE agent_session_turns
 		SET transcript_complete=$3, transcript_truncated=$4,
 		    truncation_reason=$5, completed_at=COALESCE(completed_at, now())
-		WHERE session_id=$1 AND turn=$2`, sessionID, turn, complete, truncated, reason)
+		WHERE session_id=$1 AND turn=$2`, sessionID, turn, complete, truncated, storable(reason))
 	if err != nil {
 		return err
 	}
@@ -901,7 +903,7 @@ func (s *PGStore) MarkAgentSessionTurnHarvestFailed(ctx context.Context, session
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE agent_session_turns
 		SET transcript_truncated=true, truncation_reason=$3, completed_at=COALESCE(completed_at, now())
-		WHERE session_id=$1 AND turn=$2 AND NOT transcript_complete AND NOT transcript_truncated`, sessionID, turn, reason)
+		WHERE session_id=$1 AND turn=$2 AND NOT transcript_complete AND NOT transcript_truncated`, sessionID, turn, storable(reason))
 	return err
 }
 
@@ -935,7 +937,7 @@ func (s *PGStore) RecordAgentSessionResult(ctx context.Context, sessionID string
 		FROM agent_sessions s
 		WHERE t.session_id=$1 AND t.turn=$2 AND s.id=t.session_id AND s.turns=t.turn
 		  AND `+"s."+activeAgentSessionPhasesSQL+`
-		  AND t.output_schema IS NOT NULL`, sessionID, turn, []byte(result), final)
+		  AND t.output_schema IS NOT NULL`, sessionID, turn, []byte(storableJSON(result)), final)
 	if err != nil {
 		return false, classify("agent session result", err)
 	}
@@ -1521,7 +1523,7 @@ func finalizeAgentSessionTx(ctx context.Context, tx pgx.Tx, id, phase, headSHA, 
 		    failure_reason=$6, failure_reason_code='', failure_cause='', updated_at=now()
 		WHERE id=$1 AND phase IN ('creating','running','resuming','redispatching')
 		RETURNING `+agentSessionColumns,
-		id, phase, phase, headSHA, deliveryNote, failureReason))
+		id, phase, phase, headSHA, storable(deliveryNote), storable(failureReason)))
 	if err != nil {
 		return AgentSession{}, TerminalTurnFact{}, err
 	}
@@ -1650,7 +1652,7 @@ func (s *PGStore) AppendAgentSessionTranscript(ctx context.Context, sessionID st
 			if partIndex == 0 && p.Seq > 0 {
 				partIndex = p.Seq
 			}
-			part := string(p.Part)
+			part := storable(string(p.Part))
 			if part == "" {
 				part = "null"
 			}
@@ -1893,7 +1895,7 @@ func (s *PGStore) DeleteAgentSession(ctx context.Context, id string) error {
 func (s *PGStore) StampAgentSessionFailureCode(ctx context.Context, id, reason, code, cause string) error {
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE agent_sessions SET failure_reason_code=$3, failure_cause=$4
-		WHERE id=$1 AND phase='failed' AND failure_reason=$2`, id, reason, code, cause)
+		WHERE id=$1 AND phase='failed' AND failure_reason=$2`, id, storable(reason), code, cause)
 	return err
 }
 

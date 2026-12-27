@@ -531,7 +531,7 @@ func scanClaimedSession(row pgx.Row) (AgentSession, error) {
 func (s *PGStore) ReleaseQueuedAgentMessage(ctx context.Context, messageID, blockedReason string) error {
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE agent_session_queued_messages SET claimed_until=NULL, blocked_reason=$2
-		WHERE id=$1 AND delivered_at IS NULL AND dropped_reason IS NULL`, messageID, blockedReason)
+		WHERE id=$1 AND delivered_at IS NULL AND dropped_reason IS NULL`, messageID, storable(blockedReason))
 	return err
 }
 
@@ -539,7 +539,7 @@ func (s *PGStore) ReleaseQueuedAgentMessage(ctx context.Context, messageID, bloc
 func (s *PGStore) DropQueuedAgentMessage(ctx context.Context, messageID, reason string) error {
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE agent_session_queued_messages SET dropped_reason=$2, claimed_until=NULL
-		WHERE id=$1 AND delivered_at IS NULL AND dropped_reason IS NULL`, messageID, reason)
+		WHERE id=$1 AND delivered_at IS NULL AND dropped_reason IS NULL`, messageID, storable(reason))
 	return err
 }
 

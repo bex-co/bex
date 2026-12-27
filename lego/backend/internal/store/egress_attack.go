@@ -183,7 +183,7 @@ func validateEgressAttackSpan(start, end, now time.Time, checkStart bool) error 
 // normalizeEgressAttackActor trims and requires the actor and reason every
 // change records, as a billing override requires them.
 func normalizeEgressAttackActor(actor, reason string) (string, string, error) {
-	actor, reason = strings.TrimSpace(actor), strings.TrimSpace(reason)
+	actor, reason = strings.TrimSpace(storable(actor)), strings.TrimSpace(storable(reason))
 	if actor == "" || reason == "" {
 		return "", "", fmt.Errorf("%w: egress attack window: actor and reason are required", ErrInvalid)
 	}

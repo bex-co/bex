@@ -246,7 +246,7 @@ func (s *PGStore) SettleAgentModelCharge(ctx context.Context, key AgentModelChar
 		WHERE workspace_id = $1 AND month = $2 AND seq = $3 AND `+agentModelChargeSettles("$4")+`
 		RETURNING `+agentModelChargeColumns,
 		key.WorkspaceID, MonthStartUTC(key.Month), key.Seq, settlement.Status,
-		settlement.HostedInvoiceURL, settlement.Failure, settlement.At.UTC()))
+		settlement.HostedInvoiceURL, storable(settlement.Failure), settlement.At.UTC()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.GetAgentModelCharge(ctx, key)
 	}
@@ -269,7 +269,7 @@ func (s *PGStore) SettleAgentModelChargeInvoice(ctx context.Context, invoiceID s
 		    failure = CASE WHEN $2 = 'paid' THEN NULL ELSE NULLIF($4, '') END, settled_at = $5
 		WHERE invoice_id = $1 AND `+agentModelChargeSettles("$2")+`
 		RETURNING `+agentModelChargeColumns,
-		invoiceID, settlement.Status, settlement.HostedInvoiceURL, settlement.Failure, settlement.At.UTC()))
+		invoiceID, settlement.Status, settlement.HostedInvoiceURL, storable(settlement.Failure), settlement.At.UTC()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		charge, err = scanAgentModelCharge(s.Pool.QueryRow(ctx, `SELECT `+agentModelChargeColumns+`
 			FROM agent_model_threshold_charges WHERE invoice_id = $1`, invoiceID))

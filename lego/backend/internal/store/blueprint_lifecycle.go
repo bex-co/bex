@@ -120,8 +120,8 @@ func insertAdmittedRun(ctx context.Context, tx pgx.Tx, run BlueprintSync) (Bluep
 		WHERE blueprint_syncs.state = 'created' AND blueprint_syncs.blueprint_id = EXCLUDED.blueprint_id
 		  AND blueprint_syncs.commit_id = EXCLUDED.commit_id
 		RETURNING `+blueprintSyncColumns,
-		run.ID, run.BlueprintID, run.CommitID, run.State, run.StartedAt, run.ExecutionGeneration, run.Note,
-		run.AutoIntentID, run.AutoClaimGeneration, run.AutoSourceRepo, run.AutoSourceBranch, run.AutoSourcePath, run.CommitMessage,
+		run.ID, run.BlueprintID, run.CommitID, run.State, run.StartedAt, run.ExecutionGeneration, storable(run.Note),
+		run.AutoIntentID, run.AutoClaimGeneration, run.AutoSourceRepo, run.AutoSourceBranch, run.AutoSourcePath, storable(run.CommitMessage),
 	).Scan(&out.ID, &out.BlueprintID, &out.CommitID, &out.State,
 		&out.StartedAt, &out.CompletedAt, &out.CreatedAt, &out.ErrorMessage, &out.ExecutionGeneration, &out.Note,
 		&out.AutoIntentID, &out.AutoClaimGeneration, &out.AutoSourceRepo, &out.AutoSourceBranch, &out.AutoSourcePath, &out.CommitMessage)
@@ -414,7 +414,7 @@ func (s *PGStore) CompleteBlueprintSync(ctx context.Context, id, tenantID, runID
 		tag, err := tx.Exec(ctx, `
 			UPDATE blueprint_syncs SET state = $2, completed_at = $3, error_message = $4
 			WHERE id = $1 AND state = 'running' AND execution_generation = $5`,
-			runID, state, completedAt, errMsg, generation)
+			runID, state, completedAt, storablePtr(errMsg), generation)
 		if err != nil {
 			return err
 		}
@@ -476,7 +476,7 @@ func (s *PGStore) FailAdmittedSync(ctx context.Context, id, tenantID, runID stri
 		tag, err := tx.Exec(ctx, `
 			UPDATE blueprint_syncs SET state = 'error', completed_at = $2, error_message = $3, failure_reason = $5
 			WHERE id = $1 AND state = 'running' AND execution_generation = $4`,
-			runID, completedAt, errMsg, generation, failureReason)
+			runID, completedAt, storablePtr(errMsg), generation, failureReason)
 		if err != nil {
 			return err
 		}
@@ -609,7 +609,7 @@ func (s *PGStore) AbandonBlueprintSync(ctx context.Context, runID string, now ti
 		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE blueprint_syncs SET state = 'error', completed_at = $2, error_message = $3
-			WHERE id = $1 AND state = 'running'`, runID, now, reason)
+			WHERE id = $1 AND state = 'running'`, runID, now, storable(reason))
 		if err != nil {
 			return err
 		}
@@ -655,7 +655,7 @@ func (s *PGStore) AbandonBlueprintSync(ctx context.Context, runID string, now ti
 // ordering belongs to the service, which knows whether the apply actually
 // succeeded.
 func (s *PGStore) SetBlueprintSyncNote(ctx context.Context, runID, note string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE blueprint_syncs SET note = $2 WHERE id = $1`, runID, note)
+	_, err := s.Pool.Exec(ctx, `UPDATE blueprint_syncs SET note = $2 WHERE id = $1`, runID, storable(note))
 	return err
 }
 
@@ -665,7 +665,7 @@ func (s *PGStore) SetBlueprintSyncNote(ctx context.Context, runID, note string) 
 // the ones the user approved.
 func (s *PGStore) RecordBlueprintSyncPlan(ctx context.Context, runID string, actions json.RawMessage) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE blueprint_syncs SET plan_actions = $2 WHERE id = $1 AND plan_actions IS NULL`,
-		runID, nullJSON(actions))
+		runID, nullJSON(storableJSON(actions)))
 	return err
 }
 
@@ -673,6 +673,6 @@ func (s *PGStore) RecordBlueprintSyncPlan(ctx context.Context, runID string, act
 // to plan_actions, JSON the apps layer owns) of an applying sync run (w3/136).
 func (s *PGStore) RecordBlueprintSyncActionStates(ctx context.Context, runID string, states json.RawMessage) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE blueprint_syncs SET action_states = $2 WHERE id = $1`,
-		runID, nullJSON(states))
+		runID, nullJSON(storableJSON(states)))
 	return err
 }

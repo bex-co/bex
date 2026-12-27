@@ -1789,10 +1789,9 @@ func deployStartedAt(cur *appv1alpha1.App, open Deploy, status string) *time.Tim
 // Postgres refuses to hold NUL or invalid UTF-8 (SQLSTATE 22021) — and a
 // condition message quoting a container's output can carry either, which
 // would fail the transition every pass and leave the row open forever.
-// BoundText with the message's own length drops only those bytes.
 func deployCloseFailureReason(cur *appv1alpha1.App, open Deploy, status string, matchesObservedRelease bool) (string, string) {
 	msg, code := deployCloseFailureReasonFrom(cur, open, status, matchesObservedRelease)
-	return core.BoundText(msg, len(msg)), code
+	return storable(msg), code
 }
 
 func deployCloseFailureReasonFrom(cur *appv1alpha1.App, open Deploy, status string, matchesObservedRelease bool) (string, string) {
@@ -2474,8 +2473,7 @@ func imagePullFailedCause(msg string) string {
 	// The fact's message is a text column: bound the copied condition (or
 	// cron run) message as deployCloseFailureReason does, or a NUL or
 	// invalid byte in it fails the fact's insert every pass (SQLSTATE 22021).
-	trimmed := strings.TrimSpace(appv1alpha1.TerminalStallText(msg))
-	return core.BoundText(trimmed, len(trimmed))
+	return storable(strings.TrimSpace(appv1alpha1.TerminalStallText(msg)))
 }
 
 func artifactFetchFailedMessage(msg string) string {
@@ -2733,7 +2731,7 @@ func imageUnavailableFact(appID string, app *appv1alpha1.App) (ServiceEventFact,
 		Type:       EventFactImagePullFailed,
 		At:         at,
 		Image:      check.Image,
-		Message:    core.BoundText(message, len(message)),
+		Message:    storable(message),
 		ReasonCode: EventReasonImagePullBackoff,
 	}, true
 }

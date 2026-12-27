@@ -220,7 +220,7 @@ func setEnvironmentACL(ctx context.Context, q groupingQuerier, id, protectedStat
 	return scanEnvironment(q.QueryRow(ctx,
 		`UPDATE environments SET protected_status = $2, network_isolation_enabled = $3, ip_allow_list = $4, updated_at = now() WHERE id = $1
 		 RETURNING `+environmentColumns,
-		id, protectedStatus, networkIsolationEnabled, allowList))
+		id, protectedStatus, networkIsolationEnabled, storableJSON(allowList)))
 }
 
 // ErrLastEnvironment refuses deleting a project's only environment: Render's

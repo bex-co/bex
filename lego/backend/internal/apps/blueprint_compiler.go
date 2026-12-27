@@ -18,6 +18,7 @@ package apps
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1156,6 +1157,10 @@ func yamlNodeToBlueprintValue(node *yaml.Node, path []string, locations map[stri
 				problems = append(problems, budget.fail("BLUEPRINT_YAML_SCALAR_SIZE", pointer, fmt.Sprintf("Blueprint mapping keys are limited to %d bytes", blueprintMaxScalarBytes), key)...)
 				break
 			}
+			if !core.ValidText(key.Value) {
+				problems = append(problems, blueprintInvalidTextProblem("mapping key in", pointer, key))
+				continue
+			}
 			// Render's Deploy-to-Render templates annotate an env var with
 			// prompt metadata its published schema does not list; Render
 			// accepts and ignores them, so bex does too (w5/m143).
@@ -1185,6 +1190,11 @@ func yamlNodeToBlueprintValue(node *yaml.Node, path []string, locations map[stri
 		if len(node.Value) > blueprintMaxScalarBytes {
 			return nil, budget.fail("BLUEPRINT_YAML_SCALAR_SIZE", pointer, fmt.Sprintf("Blueprint scalar values are limited to %d bytes", blueprintMaxScalarBytes), node)
 		}
+		// An environment value keeps its own refusal, which names the variable
+		// (core.EnvValueSentence).
+		if !core.ValidText(node.Value) && !blueprintEnvValuePath.MatchString(pointer) {
+			return nil, []BlueprintSourceProblem{blueprintInvalidTextProblem("value of", pointer, node)}
+		}
 		value, problems := blueprintJSONScalar(node, pointer)
 		if _, boolean := value.(bool); boolean {
 			budget.booleans[pointer] = node.Value
@@ -1192,6 +1202,20 @@ func yamlNodeToBlueprintValue(node *yaml.Node, path []string, locations map[stri
 		return value, problems
 	default:
 		return nil, []BlueprintSourceProblem{{Code: "BLUEPRINT_YAML_NODE", Path: pointer, Message: "Blueprint contains an unsupported YAML node", Line: node.Line, Column: node.Column}}
+	}
+}
+
+// blueprintInvalidTextProblem refuses text no store can hold. The API boundary
+// refuses the same text in a request (core.NewInvalidTextError), but it sees
+// only the Blueprint's source, where "\0" is still a backslash and a zero. The
+// message says the field and the line itself, because a deploy and a sync
+// answer with the message alone, and never quotes the text.
+func blueprintInvalidTextProblem(what, pointer string, node *yaml.Node) BlueprintSourceProblem {
+	where := cmp.Or(blueprintDisplayPath(pointer), "the Blueprint")
+	return BlueprintSourceProblem{
+		Code: "BLUEPRINT_INVALID_TEXT", Path: pointer,
+		Message: core.NewInvalidTextError(fmt.Sprintf("%s %s on line %d", what, where, node.Line)).Error(),
+		Line:    node.Line, Column: node.Column,
 	}
 }
 

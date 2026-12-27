@@ -71,6 +71,28 @@ func TestRESTBodyLimitKeepsBlueprintBoundIndependentOfGlobal(t *testing.T) {
 	}
 }
 
+// blueprintValidationForm is Render's multipart validate upload of manifest and
+// its content type.
+func blueprintValidationForm(t *testing.T, manifest string) (*bytes.Buffer, string) {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("ownerId", "tea-a"); err != nil {
+		t.Fatal(err)
+	}
+	part, err := writer.CreateFormFile("file", "render.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(part, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &body, writer.FormDataContentType()
+}
+
 func TestBlueprintValidationLimitThroughAuthenticatedRouter(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
 	srv.HydraAdminURL = fakeHydraURL(t)
@@ -85,24 +107,9 @@ func TestBlueprintValidationLimitThroughAuthenticatedRouter(t *testing.T) {
 			}
 			t.Run(fmt.Sprintf("%s/%d", format, size), func(t *testing.T) {
 				manifest := "#" + strings.Repeat("x", size-len(valid)-1) + valid
-				var body bytes.Buffer
-				contentType := "application/json"
+				body, contentType := &bytes.Buffer{}, "application/json"
 				if format == "multipart" {
-					writer := multipart.NewWriter(&body)
-					if err := writer.WriteField("ownerId", "tea-a"); err != nil {
-						t.Fatal(err)
-					}
-					part, err := writer.CreateFormFile("file", "render.yaml")
-					if err != nil {
-						t.Fatal(err)
-					}
-					if _, err := io.WriteString(part, manifest); err != nil {
-						t.Fatal(err)
-					}
-					if err := writer.Close(); err != nil {
-						t.Fatal(err)
-					}
-					contentType = writer.FormDataContentType()
+					body, contentType = blueprintValidationForm(t, manifest)
 				} else {
 					encoded, err := json.Marshal(map[string]string{"bexYaml": manifest})
 					if err != nil {
@@ -113,7 +120,7 @@ func TestBlueprintValidationLimitThroughAuthenticatedRouter(t *testing.T) {
 					}
 					body.Write(encoded)
 				}
-				req := httptest.NewRequest(http.MethodPost, apps.BlueprintValidationPath, &body)
+				req := httptest.NewRequest(http.MethodPost, apps.BlueprintValidationPath, body)
 				req.Header.Set("Content-Type", contentType)
 				req.Header.Set("Authorization", "Bearer "+testToken)
 				rec := httptest.NewRecorder()

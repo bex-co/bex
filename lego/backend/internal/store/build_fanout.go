@@ -24,7 +24,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"github.com/jackc/pgx/v5"
@@ -126,7 +125,7 @@ func (s *PGStore) CreateAwaitingBuildDeploy(ctx context.Context, appID, trigger,
 func insertAwaitingBuildDeploy(ctx context.Context, q rowQuerier, appID, trigger, buildID string, commit CommitInfo, triggeredBy string) (Deploy, error) {
 	d := Deploy{
 		ID: ids.New(ids.Deploy), AppID: appID, Trigger: trigger,
-		Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt,
+		Commit: commit.Hash, CommitMessage: storable(commit.Message), CommitAuthorAt: commit.AuthorAt,
 		BuildID: buildID, TriggeredBy: triggeredBy, Status: DeployCreated, AwaitingBuild: true,
 	}
 	stampTriggerOrigin(ctx, &d)
@@ -426,12 +425,10 @@ func (s *PGStore) LinkedBuild(ctx context.Context, appID, carrierID, image strin
 
 // CancelAwaitingBuildDeploy closes a single awaiting-build deploy row as
 // canceled, recording who asked for the cancel. Returns false if it was
-// already promoted or closed. The reason is a text column Postgres refuses
-// NUL or invalid UTF-8 in, and a fan-out cancel passes an error's own text
-// (which can quote build output), so the write makes it storable first
-// (core.BoundText) or the row stays awaiting on every pass.
+// already promoted or closed. A fan-out cancel's reason is an error's own text,
+// which can quote build output.
 func (s *PGStore) CancelAwaitingBuildDeploy(ctx context.Context, id, reason string, by DeployCanceler) (bool, error) {
-	reason = core.BoundText(reason, len(reason))
+	reason = storable(reason)
 	tag, err := s.Pool.Exec(ctx,
 		`UPDATE deploys
 		 SET status = $2, awaiting_build = false, cancel_reason = $3,
@@ -463,7 +460,7 @@ func (s *PGStore) CloseBuildAwaitingDeploys(ctx context.Context, buildID, status
 	var n int64
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var err error
-		n, err = closeBuildAwaitingDeploysCountTx(ctx, tx, buildID, status, failureReason, cancelReason)
+		n, err = closeBuildAwaitingDeploysCountTx(ctx, tx, buildID, status, storable(failureReason), storable(cancelReason))
 		return err
 	})
 	return n, err
@@ -475,11 +472,6 @@ func closeBuildAwaitingDeploysTx(ctx context.Context, tx pgx.Tx, buildID, carrie
 }
 
 func closeBuildAwaitingDeploysCountTx(ctx context.Context, tx pgx.Tx, buildID, carrierStatus, failureReason, cancelReason string) (int64, error) {
-	// failure_reason and cancel_reason are text columns Postgres refuses
-	// NUL or invalid UTF-8 in; bound before the empty defaults below so a
-	// reason quoting build output still closes every awaiting row.
-	failureReason = core.BoundText(failureReason, len(failureReason))
-	cancelReason = core.BoundText(cancelReason, len(cancelReason))
 	targetStatus := DeployBuildFailed
 	targetFailure, targetCancel := failureReason, ""
 	if carrierStatus == DeployCanceled {
@@ -591,7 +583,7 @@ func (s *PGStore) promoteAwaitingBuildDeploy(ctx context.Context, id, appID, ima
 			     updated_at = GREATEST(updated_at + interval '1 microsecond', clock_timestamp())
 			 WHERE id = $1
 			 RETURNING `+deployColumns,
-			id, image, generation, commit.Hash, commit.Message, commit.AuthorAt, commit.BuildID, status, overlapPending, cancelReason, DeployCanceled,
+			id, image, generation, commit.Hash, storable(commit.Message), commit.AuthorAt, commit.BuildID, status, overlapPending, cancelReason, DeployCanceled,
 			FreePlanTransition(ctx), ReleasePlan(ctx), credentialName))
 		return err
 	})

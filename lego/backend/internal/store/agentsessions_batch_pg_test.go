@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bex-co/bex/lego/backend/internal/agenttranscript"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
@@ -229,10 +230,11 @@ func TestPGTranscriptFailedBatchRollsBackAndRetries(t *testing.T) {
 	ctx := context.Background()
 	parts := transcriptBatchParts()[:3]
 	invalid := append([]AgentSessionTranscriptPart(nil), parts...)
-	// Postgres text rejects NUL: fail the second insert after the first succeeded.
-	invalid[1].Part = []byte{0}
+	// A tool output needs its call's id: the second part fails after the first
+	// is inserted.
+	invalid[1].FullOutputs = []agenttranscript.FullOutput{{Field: agenttranscript.FieldOutput, Text: "x"}}
 	if err := s.AppendAgentSessionTranscript(ctx, sessionID, invalid); err == nil {
-		t.Fatal("invalid text batch unexpectedly succeeded")
+		t.Fatal("invalid batch unexpectedly succeeded")
 	}
 	assertBatchTranscript(t, s, sessionID, nil)
 	if err := s.AppendAgentSessionTranscript(ctx, sessionID, parts); err != nil {

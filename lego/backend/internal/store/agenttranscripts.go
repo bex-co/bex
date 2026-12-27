@@ -81,12 +81,13 @@ func (s *PGStore) MergeAgentSessionTranscriptItems(ctx context.Context, sessionI
 			if err := fullOutputs.insert(ctx, m.Turn, it.FullOutputs); err != nil {
 				return err
 			}
-			size := int64(len(it.Part))
-			upgrade := false
-			if row, ok := existing[it.PartIndex]; ok {
-				if row.state != transcriptRowPartialItem || it.Partial {
-					continue
-				}
+			row, upgrade := existing[it.PartIndex]
+			if upgrade && (row.state != transcriptRowPartialItem || it.Partial) {
+				continue
+			}
+			part := storable(string(it.Part))
+			size := int64(len(part))
+			if upgrade {
 				if total-row.bytes+size > m.Quota {
 					res.QuotaReached = true
 					return nil
@@ -102,7 +103,6 @@ func (s *PGStore) MergeAgentSessionTranscriptItems(ctx context.Context, sessionI
 					return err
 				}
 				total -= row.bytes
-				upgrade = true
 			}
 			if total+size > m.Quota {
 				res.QuotaReached = true
@@ -112,7 +112,7 @@ func (s *PGStore) MergeAgentSessionTranscriptItems(ctx context.Context, sessionI
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO agent_session_transcripts (session_id, seq, turn, part_index, part, item_state)
 				VALUES ($1, $2, $3, $4, $5, $6)`,
-				sessionID, seq+1, m.Turn, it.PartIndex, string(it.Part), transcriptRowState(it)); err != nil {
+				sessionID, seq+1, m.Turn, it.PartIndex, part, transcriptRowState(it)); err != nil {
 				return err
 			}
 			seq++
@@ -152,6 +152,7 @@ type toolOutputWriter struct {
 
 func (w *toolOutputWriter) insert(ctx context.Context, turn int, outputs []agenttranscript.FullOutput) error {
 	for _, f := range outputs {
+		f.Text = storable(f.Text)
 		if !w.loaded {
 			if err := w.tx.QueryRow(ctx, `
 				SELECT COALESCE(sum(octet_length(output)), 0) FROM agent_session_tool_outputs WHERE session_id = $1`,

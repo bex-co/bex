@@ -209,7 +209,7 @@ func insertAuditEvent(ctx context.Context, q interface {
 		nullIfEmpty(ev.EnvGroupID), nullIfEmpty(ev.EnvGroupName),
 		ev.AutoscalingCPUFrom, ev.AutoscalingCPUTo, ev.AutoscalingMemoryFrom, ev.AutoscalingMemoryTo,
 		nullIfEmpty(ev.DisplayNameFrom), nullIfEmpty(ev.DisplayNameTo), nullIfEmpty(ev.Domain), ev.AutoscalingEnabledFrom, ev.EdgeCacheEnabledTo,
-		ev.TwoFactorRequiredTo, ev.ReadReplicasFrom, ev.ReadReplicasTo, nullIfEmpty(ev.SourceIP), nullIfEmpty(ev.UserAgent),
+		ev.TwoFactorRequiredTo, ev.ReadReplicasFrom, ev.ReadReplicasTo, nullIfEmpty(ev.SourceIP), nullIfEmpty(storable(ev.UserAgent)),
 		nullIfEmptyScopes(ev.EnvVarKeys), ev.FeedOnly, nullIfEmptyScopes(ev.OAuthGrantScopes), nullIfEmpty(ev.InstanceID), ev.GoogleLoginRequiredTo,
 		nullIfEmpty(ev.RepoFrom), nullIfEmpty(ev.RepoTo),
 		nullIfEmpty(ev.BuildSourceFrom), nullIfEmpty(ev.BuildSourceTo), ev.LoginMethodsFrom, ev.LoginMethodsTo, ev.DiskSnapshotCreatedAt, nullIfEmpty(ev.OverlappingDeployPolicy),

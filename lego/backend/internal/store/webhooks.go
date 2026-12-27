@@ -1343,6 +1343,7 @@ type WebhookAttemptCompletion struct {
 // restores the automatic reservation it parked, without consuming the parent's
 // automatic attempt_count; manual success closes the notification and drops it.
 func (s *PGStore) CompleteWebhookAttempt(ctx context.Context, completion WebhookAttemptCompletion) (bool, error) {
+	completion.TransportError, completion.ResponseBody = storable(completion.TransportError), storable(completion.ResponseBody)
 	completed := false
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		// QueueWebhookResend takes the notification parent before inspecting or

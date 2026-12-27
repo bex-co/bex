@@ -60,7 +60,7 @@ func (s *PGStore) UpsertNotificationSlackConnection(ctx context.Context, c Notif
 		ON CONFLICT (workspace_id) DO UPDATE
 			SET team_id = $2, team_name = $3, channel_id = $4, channel_name = $5,
 			    created_by = $6, created_at = now(), broken_at = NULL`,
-		c.WorkspaceID, c.TeamID, c.TeamName, c.ChannelID, c.ChannelName, c.CreatedBy)
+		c.WorkspaceID, c.TeamID, storable(c.TeamName), c.ChannelID, storable(c.ChannelName), c.CreatedBy)
 	if err != nil {
 		return classify("slack connection", err)
 	}
