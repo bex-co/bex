@@ -62,3 +62,4 @@
 - [x] [050](done/050.md) — Mobile test: "a start that finds no session stops the phone" failed on a busy machine (~40m, minor; done 2026-12-26: the test was at fault, not the app) ← from w42-routine/048's gate run
 - [x] [051](done/051.md) — Mobile: a long text far down a page can lose its last line on iOS, and two states do not fit at the largest text (~1h, minor; done 2026-12-26) ← from w42-routine/049
 - [x] [052](done/052.md) — Loop guard: when `main` moved during the gate, the push check asks for a new commit message (~20m, minor; done 2026-12-26: it now says to pull) ← seen twice on 2026-12-26 by `/loopx w42-routine`
+- [ ] [053](053.md) — Test flake: `TestBexWithinStopsTheCommandsTreeAtItsLimit` fails when the stopped command's shell goes on before its own stop arrives; a clone that runs out of time may have the same gap (~30m, minor) ← from the red `main` that w42-routine/052's worker met
