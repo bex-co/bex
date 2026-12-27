@@ -18,6 +18,7 @@ package api
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 
@@ -109,4 +110,65 @@ func TestRenderMCPDatastoreCreateToolsRelayABlankName(t *testing.T) {
 		`createDatabase(name: "", version: "16", region: "mars")`: "name must be a non-empty label without leading or trailing spaces",
 		`createKeyValue(name: "", region: "mars")`:                "name must be a non-empty label without leading or trailing spaces",
 	})
+}
+
+// TestRenderMCPServiceCreateToolsRelayAnEmptyName is the same for the service
+// create tools (w6/438). Render's handlers forward an empty name to the REST
+// service create, whose `Name must not be empty` they relay as `received
+// response code 400: Name must not be empty`. The relay is read from the pin's
+// source and the REST create, not called on Render: no argument of these tools
+// is judged after the name, so nothing would keep a call whose name passed
+// from creating a service. It answers after a missing repo and an env var with
+// an empty key (TestRenderMCPServiceCreateToolsRelayAMissingSource), the
+// environment (TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords
+// has one that names nothing) and the instance count, and before the secret
+// files. A name left out answers the handler's `required parameter not
+// present: name`, and one of spaces keeps bex's words.
+func TestRenderMCPServiceCreateToolsRelayAnEmptyName(t *testing.T) {
+	base := &core.Base{Client: fakeClient(), Namespace: "default"}
+	srv := NewServer(base, Deps{})
+	cs := mcpSessionAs(t, srv, "user-1")
+	const (
+		empty    = "received response code 400: Name must not be empty"
+		leftOut  = "required parameter not present: name"
+		mistyped = "parameter name is not of expected type: string"
+		blankEnv = "bad request: environmentId must name an environment; leave it out to create it in none"
+		spaces   = "RESOURCE_NAME_INVALID: name must be a non-empty label without leading or trailing spaces"
+	)
+	const repo = "https://github.com/acme/app"
+	for tool, creates := range map[string]map[string]any{
+		"create_web_service": {"repo": repo, "runtime": "node", "buildCommand": "", "startCommand": "npm start"},
+		"create_cron_job":    {"repo": repo, "runtime": "docker", "schedule": "0 * * * *"},
+		"create_static_site": {"repo": repo, "buildCommand": "npm run build"},
+	} {
+		for _, call := range []struct {
+			name string
+			more map[string]any
+			want string
+		}{
+			{"empty", map[string]any{"name": ""}, empty},
+			{"dry run", map[string]any{"name": "", "dryRun": true}, empty},
+			{"before the secret files", map[string]any{"name": "", "secretFiles": []any{map[string]any{"name": "", "content": "x"}}}, empty},
+			{"after a blank environment", map[string]any{"name": "", "environmentId": ""}, blankEnv},
+			{"left out", nil, leftOut},
+			{"mistyped", map[string]any{"name": 7}, mistyped},
+			{"spaces", map[string]any{"name": " "}, spaces},
+		} {
+			args := maps.Clone(creates)
+			maps.Copy(args, call.more)
+			if isError, got := callResult(t, cs, tool, args); !isError || got != call.want {
+				t.Errorf("%s: %s %v = %q (isError %v), want %q", call.name, tool, args, got, isError, call.want)
+			}
+		}
+	}
+	// replicas is bex's own argument, of this tool alone.
+	args := map[string]any{"name": "", "repo": repo, "runtime": "docker", "replicas": 0}
+	if isError, got := callResult(t, cs, "create_web_service", args); !isError || got != "bad request: replicas must be 1-100" {
+		t.Errorf("after the instance count: create_web_service %v = %q (isError %v)", args, got, isError)
+	}
+
+	var services appv1alpha1.AppList
+	if err := base.Client.List(context.Background(), &services); err != nil || len(services.Items) != 0 {
+		t.Fatalf("the refused calls left %d services (%v)", len(services.Items), err)
+	}
 }

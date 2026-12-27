@@ -585,8 +585,8 @@ func checkMCPRootDir(rootDir *string) error {
 // REST create's order, after every argument the handler checks itself,
 // rootDir last, and before what that create judges after them: a missing
 // repo or image (checkMCPSource), an env var with an empty key
-// (checkMCPEnvKeys), the environment and the instance count. One left out is
-// the default.
+// (checkMCPEnvKeys), the environment, the instance count and the name
+// (createFromMCP). One left out is the default.
 //
 // autoDeploy other than yes or no: `invalid autoDeploy: <v>. Valid values
 // are: [yes, no]` (resourcemeta.ServiceCreateAutoDeployError).
@@ -646,7 +646,8 @@ func checkMCPEnvKeys(vars []envVarInput) error {
 // tools' handler checks itself, and then what it forwards, in the REST
 // create's order: autoDeploy, the region, the runtime, a missing repo or
 // image, an env var with an empty key. The environment, the instance count
-// and the name come after it. create_static_site sends no region or runtime.
+// and the name (createFromMCP) come after it. create_static_site sends no
+// region or runtime.
 func checkMCPForwarded(rootDir, autoDeploy, region, runtime *string, source createSource, envVars []envVarInput) error {
 	if err := checkMCPRootDir(rootDir); err != nil {
 		return err
@@ -664,6 +665,22 @@ func checkMCPForwarded(rootDir, autoDeploy, region, runtime *string, source crea
 		return err
 	}
 	return checkMCPEnvKeys(envVars)
+}
+
+// createFromMCP is Create for the service create tools, relaying the REST
+// create's refusal of a name sent empty, `Name must not be empty`, which
+// Render's handlers forward (read from the pin's source, w6/438). It answers
+// once the environment is found, as on REST (judgeCountAndName); one that
+// names nothing keeps bex's words, environmentId being a bex argument here.
+func (s *Service) createFromMCP(ctx context.Context, req CreateRequest) (AppView, error) {
+	if req.Name == "" {
+		tenantID, _ := s.Tenant(ctx)
+		if _, err := core.ResolveEnvironmentForCreate(ctx, s.Environments, req.EnvironmentID, tenantID); err != nil {
+			return AppView{}, err
+		}
+		return AppView{}, mcputil.RelayedRefusal(resourcemeta.ServiceCreateNameRequired())
+	}
+	return s.Create(ctx, req)
 }
 
 func (a createCronJobArgs) checkRuntime() error {
@@ -1300,7 +1317,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, serviceAndDeploy{}, err
 		}
-		v, err := s.Create(ctx, req)
+		v, err := s.createFromMCP(ctx, req)
 		return s.createdServiceResult(ctx)(v, core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries))
 	}, createWebServiceArgs.checkRuntime, createWebServiceArgs.checkNativeCommands, createWebServiceArgs.checkHealthCheckPath)
 
@@ -1323,7 +1340,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, serviceAndDeploy{}, err
 		}
-		return s.createdServiceResult(ctx)(s.Create(ctx, req))
+		return s.createdServiceResult(ctx)(s.createFromMCP(ctx, req))
 	}, createCronJobArgs.checkRuntime, createCronJobArgs.checkNativeCommands, func(in createCronJobArgs) error { return CheckMCPCronSchedule(in.Schedule) })
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -1350,7 +1367,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, serviceAndDeploy{}, err
 		}
-		v, err := s.Create(ctx, req)
+		v, err := s.createFromMCP(ctx, req)
 		return s.createdServiceResult(ctx)(v, core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries))
 	})
 

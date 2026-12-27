@@ -19,6 +19,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -36,8 +37,8 @@ import (
 // judges it after the region and before databaseName, the Key Value create
 // after the region, the env group create before its variables and secret
 // files, and the service create after an env var with an empty key and before
-// numInstances (w6/437) and a name left out. GraphQL keeps bex's `environment
-// not found`.
+// numInstances (w6/437) and a name left out. GraphQL and MCP keep bex's
+// `environment not found`.
 func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testing.T) {
 	srv, own, elsewhere := absentIDServer(t, "client-1")
 	srv.HydraAdminURL = fakeHydraURL(t)
@@ -105,6 +106,28 @@ func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testi
 			{body: head + repo + `,"envVars":[{"key":"","value":"x"}],"environmentId":"` + absent + `"}`, want: "empty environment variable key"},
 			{body: head + count("0") + `,"environmentId":"` + found + `"}`, want: "numInstances is not positive: 0"},
 		})
+	}
+
+	// The MCP service create tools keep bex's words for an environment that
+	// names nothing, before an empty name, which answers once the environment
+	// is found (w6/438).
+	cs := mcpSessionAs(t, srv, "client-1")
+	for tool, args := range map[string]map[string]any{
+		"create_web_service": {"runtime": "docker"},
+		"create_cron_job":    {"runtime": "docker", "schedule": "0 * * * *"},
+		"create_static_site": {"buildCommand": ""},
+	} {
+		maps.Copy(args, map[string]any{"workspaceId": own.ID, "repo": "https://github.com/acme/app", "name": ""})
+		for environmentID, want := range map[string]string{
+			absent:                     "NOT_FOUND: environment not found",
+			elsewhere[ids.Environment]: "NOT_FOUND: environment not found",
+			found:                      "received response code 400: Name must not be empty",
+		} {
+			args["environmentId"] = environmentID
+			if isError, got := callResult(t, cs, tool, args); !isError || got != want {
+				t.Errorf("%s %v = %q (isError %v), want %q", tool, args, got, isError, want)
+			}
+		}
 	}
 
 	// The region answers before the environment on the datastore creates.
