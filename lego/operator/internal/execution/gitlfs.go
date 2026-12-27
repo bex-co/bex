@@ -32,8 +32,15 @@ import (
 // is 124. git-lfs alone has no such end: one whose credential is always
 // refused retried thousands of times in seconds until it was killed, and one
 // whose download stalled was still retrying after 75 seconds. git waits for
-// its LFS filter to finish before it exits on a signal, so the filter is
-// stopped first (pgrep -P, in the clone image's busybox and on any host).
+// its LFS filter to finish before it exits on a signal, so the filter gets the
+// signal too (pgrep -P, in the clone image's busybox and on any host).
+//
+// The whole tree is paused before any of it gets SIGTERM, each process before
+// its children are listed, and goes on only once all of it has the signal. A
+// process that saw its child end first took its next step: git starts a
+// submodule's failed clone a second time, and that clone, on no list, ran on
+// past the limit (w42-routine/053). From the limit on the timer ignores the
+// stop a finished command sends it, so that it never leaves the tree paused.
 //
 // The timer's sleep writes nowhere. The stop a fast command sends it can land
 // before the forked shell has become sleep, which then loses it and runs out
@@ -46,11 +53,17 @@ import (
 // download names the signed link it was given, and a repository URL can carry
 // a token, so neither reaches a build log or a failure reason. The exit
 // status travels through /tmp/bex-within-rc, private to the clone container.
-const GitWithin = `bex_within_kill() {
+const GitWithin = `bex_within_pause() {
+  kill -STOP "$1" 2>/dev/null || :
+  echo "$1"
   for bex_within_child in $(pgrep -P "$1" 2>/dev/null || :); do
-    bex_within_kill "$bex_within_child"
+    bex_within_pause "$bex_within_child"
   done
-  kill -TERM "$1" 2>/dev/null || :
+}
+bex_within_kill() {
+  bex_within_pids=$(bex_within_pause "$1")
+  kill -TERM $bex_within_pids 2>/dev/null || :
+  kill -CONT $bex_within_pids 2>/dev/null || :
 }
 bex_within() {
   bex_within_limit=$1
@@ -65,6 +78,7 @@ bex_within() {
       sleep "$bex_within_limit" >/dev/null 2>&1 &
       bex_within_sleep=$!
       wait "$bex_within_sleep" || exit 0
+      trap '' TERM
       echo 124 > /tmp/bex-within-rc
       echo "bex: git did not finish within its limit of $bex_within_limit seconds: operation timed out"
       bex_within_kill "$bex_within_pid"

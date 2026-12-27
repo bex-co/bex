@@ -17,10 +17,12 @@ limitations under the License.
 package execution_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -83,12 +85,18 @@ func within(t *testing.T, limit, script string, env ...string) (string, int) {
 	return withinAs(t, execution.GitWithin, limit, script, env...)
 }
 
-// withinAs is within for another definition of bex_within.
+// withinAs is within for another definition of bex_within. A run that has not
+// returned after a minute is killed with every process it started, which a
+// bex_within that leaves one paused would otherwise wait for without end.
 func withinAs(t *testing.T, define, limit, script string, env ...string) (string, int) {
 	t.Helper()
 	dir := t.TempDir()
-	cmd := exec.Command("sh", "-eu", "-c", strings.ReplaceAll(define, "/tmp/bex-", filepath.Join(dir, "bex-"))+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-eu", "-c", strings.ReplaceAll(define, "/tmp/bex-", filepath.Join(dir, "bex-"))+
 		`bex_within `+limit+` sh -c "$1"`, "sh", script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	code := 0
@@ -116,15 +124,43 @@ func TestBexWithinKeepsTheStatusAndLeavesSecretsOutOfTheOutput(t *testing.T) {
 
 // At its limit bex_within stops the command and every process under it, as
 // git waits for its LFS filter before it exits on a signal: a parent that
-// holds off SIGTERM until its child ends would otherwise keep it waiting.
+// holds off SIGTERM until its child ends would otherwise keep it waiting. None
+// of them takes another step first, however far apart the signals land: the
+// child, going on once its own child was stopped, would start a second sleep
+// that nothing stops (w42-routine/053).
 func TestBexWithinStopsTheCommandsTreeAtItsLimit(t *testing.T) {
+	for name, define := range map[string]string{
+		"signals at once":   execution.GitWithin,
+		"signals far apart": `kill() { command kill "$@" || return; sleep 0.3; }` + "\n" + execution.GitWithin,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			out, code := withinAs(t, define, "1", `trap "echo parent stopped" TERM; sh -c "sleep 30; echo child finished; sleep 30; :"; echo parent finished`)
+			if took := time.Since(start); code != 124 || took > 15*time.Second {
+				t.Errorf("exit %d after %s; want 124 at the limit\n%s", code, took, out)
+			}
+			if !strings.Contains(out, "operation timed out") || strings.Contains(out, "child finished") {
+				t.Errorf("output %q; want the time limit's line, and the child stopped", out)
+			}
+		})
+	}
+}
+
+// A command that ends while its tree is being stopped, as one the kernel kills
+// for memory does, leaves no process of it paused.
+func TestBexWithinLeavesNoProcessPausedWhenTheCommandEndsDuringTheStop(t *testing.T) {
 	start := time.Now()
-	out, code := within(t, "1", `trap "echo parent stopped" TERM; sh -c "sleep 30; echo child finished"; echo parent finished`)
+	out, code := withinAs(t, `kill() {
+  command kill "$@" || return
+  case "$*" in
+    "-STOP $bex_within_pid") ;;
+    -STOP*) command kill -KILL "$bex_within_pid"; sleep 0.3 ;;
+  esac
+}
+`+execution.GitWithin, "1", `sh -c "sleep 30; :"; :`)
 	if took := time.Since(start); code != 124 || took > 15*time.Second {
 		t.Errorf("exit %d after %s; want 124 at the limit\n%s", code, took, out)
-	}
-	if !strings.Contains(out, "operation timed out") || strings.Contains(out, "child finished") {
-		t.Errorf("output %q; want the time limit's line, and the child stopped", out)
 	}
 }
 
