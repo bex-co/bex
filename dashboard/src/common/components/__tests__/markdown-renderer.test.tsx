@@ -415,6 +415,20 @@ describe("Markdown the renderer will not format", () => {
       "a wide table header over short rows",
       "|a".repeat(200) + "\n" + "|-".repeat(200) + "\n" + "x\n".repeat(900),
     ],
+    [
+      "many references to one long address",
+      "[a]: https://a.b/" +
+        "é".repeat(20_000) +
+        "\n\n" +
+        ("[a] ".repeat(100) + "\n\n").repeat(10),
+    ],
+    [
+      "many reference images of one long address",
+      "[a]: https://a.b/" +
+        "é".repeat(20_000) +
+        "\n\n" +
+        "![][a]\n\n".repeat(300),
+    ],
   ])(
     "renders text over the budget as plain text, quickly: %s",
     (_name, content) => {

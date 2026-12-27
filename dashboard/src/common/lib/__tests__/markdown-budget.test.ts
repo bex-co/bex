@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_CONTAINER_MARKERS,
   MAX_MARKDOWN_CHARS,
+  MAX_REFERENCE_CHARS,
   MAX_TREE_DEPTH,
   MAX_TREE_NODES,
   markdownFitsBudget,
@@ -10,6 +11,18 @@ import {
 
 const repeat = (unit: string, chars: number) =>
   unit.repeat(Math.max(1, Math.floor(chars / unit.length)));
+
+// Each item is nested in the one above by its indentation.
+const nestedList = (depth: number, indent = "  ", prefix = "") =>
+  Array.from(
+    { length: depth },
+    (_, level) => `${prefix}${indent.repeat(level)}- a\n`,
+  ).join("");
+
+// Each note is nested in the one above, though all but the first are indented
+// alike. The text ends inside the last one.
+const nestedNotes = (depth: number) =>
+  Array.from({ length: depth }, () => "[^a]: b\n").join("\n    ");
 
 // Shapes whose parse time grows faster than their length, or whose tree
 // nests deep enough to overflow the stack: cmark's pathological suite plus
@@ -51,6 +64,12 @@ const costly: [string, (chars: number) => string][] = [
   ["path segments after an open bracket", (n) => "[" + repeat("/h", n)],
   ["words after an open image", (n) => "a ![" + repeat("a,", n)],
   ["blank lines", (n) => "\n".repeat(n)],
+  ["list items nested by indentation", (n) => nestedList(Math.sqrt(n) - 2)],
+  [
+    "list items nested by indentation in a quote",
+    (n) => nestedList(Math.sqrt(n) - 3, "  ", "> "),
+  ],
+  ["list items nested by tabs", (n) => nestedList(Math.sqrt(2 * n) - 4, "\t")],
 ];
 
 // The same, for shapes a few thousand characters of which are too many.
@@ -73,6 +92,18 @@ const costlyWhenShort: [string, string][] = [
       "a ".repeat(4_000),
   ],
   ["unclosed raw HTML", "<a ".repeat(250) + "a ".repeat(6_000)],
+  ["nested footnotes", nestedNotes(440)],
+  [
+    "nested footnotes with a lazy line each",
+    "[^a]: b\n|-- [ ] a\n\n    ".repeat(440),
+  ],
+  ["blank lines in nested footnotes", nestedNotes(90) + "\n".repeat(5_000)],
+  ["lines in nested footnotes", nestedNotes(90) + "\n    a".repeat(700)],
+  ["blank lines in a nested list", nestedList(60) + "\n".repeat(5_000)],
+  [
+    "indented blank lines in a nested list",
+    nestedList(60) + (" ".repeat(200) + "\n").repeat(200),
+  ],
 ];
 
 const agentMessage = `## Changes in \`lego/backend\`
@@ -132,6 +163,20 @@ describe("markdownFitsBudget", () => {
     expect(markdownFitsBudget(open + "\n\n" + words)).toBe(true);
   });
 
+  it("costs a line for the containers it leaves open, not for closed ones", () => {
+    const blankLines = "\n".repeat(5_000);
+    for (const nested of [nestedNotes(60), nestedList(60)]) {
+      expect(markdownFitsBudget(nested)).toBe(true);
+      expect(markdownFitsBudget(nested + blankLines)).toBe(false);
+      // Unindented, but it continues the paragraph above.
+      expect(markdownFitsBudget(nested + "a\n" + blankLines)).toBe(false);
+      expect(markdownFitsBudget(nested + "2. a\n" + blankLines)).toBe(false);
+      for (const closing of ["\na\n", "- a\n", "[^a]: b\n", "```\n```\n"]) {
+        expect(markdownFitsBudget(nested + closing + blankLines)).toBe(true);
+      }
+    }
+  });
+
   it.each([
     [
       "long signed URLs",
@@ -154,6 +199,12 @@ describe("markdownFitsBudget", () => {
     ],
     ["a long rule", "a\n\n" + "-".repeat(500) + "\n\nb"],
     ["struck-out items", "- ~~done already~~\n".repeat(200)],
+    [
+      "many footnotes, one a line",
+      Array.from({ length: 300 }, (_, i) => `[^${i}]: See the log.\n`).join(""),
+    ],
+    ["a long list nested six deep", nestedList(6).repeat(150)],
+    ["deeply indented lines", (" ".repeat(150) + "a\n\n").repeat(200)],
   ])("accepts %s", (_name, text) => {
     expect(markdownFitsBudget(text)).toBe(true);
   });
@@ -167,6 +218,12 @@ describe("markdownFitsBudget", () => {
     const quote = (depth: number) => "> ".repeat(depth) + "a";
     expect(markdownFitsBudget(quote(MAX_CONTAINER_MARKERS))).toBe(true);
     expect(markdownFitsBudget(quote(MAX_CONTAINER_MARKERS + 1))).toBe(false);
+  });
+
+  it("counts a footnote label among a line's container markers", () => {
+    const note = (depth: number) => "[^a\\]]: " + "- ".repeat(depth) + "a";
+    expect(markdownFitsBudget(note(MAX_CONTAINER_MARKERS - 1))).toBe(true);
+    expect(markdownFitsBudget(note(MAX_CONTAINER_MARKERS))).toBe(false);
   });
 
   it("accepts an ordinary agent message of 20 KB", () => {
@@ -215,6 +272,9 @@ describe("markdownFitsBudget", () => {
 interface Node {
   type: string;
   children?: Node[];
+  identifier?: string;
+  url?: string;
+  title?: string;
 }
 
 const cells = (count: number): Node[] =>
@@ -244,7 +304,46 @@ const chain = (depth: number): Node => {
   return node;
 };
 
+const references = (count: number, definition: Omit<Node, "type">): Node => ({
+  type: "root",
+  children: [
+    { type: "definition", identifier: "a", ...definition },
+    ...Array.from({ length: count }, () => ({
+      type: "linkReference",
+      identifier: "a",
+    })),
+  ],
+});
+
 describe("markdownTreeFitsBudget", () => {
+  it("counts a definition's address and title at every reference to it", () => {
+    const url = "a".repeat(20_000);
+    expect(markdownTreeFitsBudget(references(1_000, { url }))).toBe(false);
+    expect(markdownTreeFitsBudget(references(1, { url }))).toBe(true);
+    expect(markdownTreeFitsBudget(references(1_000, { url: "a" }))).toBe(true);
+
+    const half = "a".repeat(MAX_REFERENCE_CHARS / 20);
+    const both = { url: half, title: half };
+    expect(markdownTreeFitsBudget(references(10, both))).toBe(true);
+    expect(markdownTreeFitsBudget(references(11, both))).toBe(false);
+  });
+
+  it("counts a reference image as a reference", () => {
+    const tree = references(1_000, { url: "a".repeat(20_000) });
+    for (const node of tree.children?.slice(1) ?? []) {
+      node.type = "imageReference";
+    }
+    expect(markdownTreeFitsBudget(tree)).toBe(false);
+  });
+
+  it("finds a definition as the renderer does, whatever its case or place", () => {
+    const tree = references(1_000, { url: "a".repeat(20_000) });
+    const [definition, ...rest] = tree.children ?? [];
+    definition.identifier = "A";
+    tree.children = [...rest, { type: "blockquote", children: [definition] }];
+    expect(markdownTreeFitsBudget(tree)).toBe(false);
+  });
+
   it("accepts a full table and refuses a wide header over many short rows", () => {
     expect(markdownTreeFitsBudget(table(10, 200, 10))).toBe(true);
     // Each short row renders as many cells as the header has.

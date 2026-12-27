@@ -4,19 +4,21 @@
 // shapes cost far more than their length: emphasis and link brackets are
 // matched by scanning back over every earlier delimiter of the paragraph, a
 // lazy continuation line re-walks its whole paragraph, every container
-// marker on a line opens one more level, to-hast recurses once per level, a
-// code span or raw HTML that never closes is looked for to the end of its
-// paragraph, and GFM's autolink literals look ahead and back at every mark and
-// word (micromark 4.0.3, micromark-core-commonmark 2.0.4, mdast-util-to-hast
-// 13.2.1, micromark-extension-gfm-autolink-literal 2.1.0,
-// mdast-util-gfm-autolink-literal 2.0.1). A chunk this module refuses is shown
-// as plain text, so parsing any chunk stays near 100 ms and never overflows
-// the stack.
+// marker on a line opens one more level, every line is matched against each
+// container still open, to-hast recurses once per level and repeats a
+// definition's address at each reference to it, a code span or raw HTML that
+// never closes is looked for to the end of its paragraph, and GFM's autolink
+// literals look ahead and back at every mark and word (micromark 4.0.3,
+// micromark-core-commonmark 2.0.4, mdast-util-to-hast 13.2.1,
+// micromark-extension-gfm-autolink-literal 2.1.0,
+// mdast-util-gfm-autolink-literal 2.0.1, micromark-extension-gfm-footnote
+// 2.1.0). A chunk this module refuses is shown as plain text, so formatting any
+// chunk stays under about 200 ms and never overflows the stack.
 
 /** Longest chunk the renderer formats as Markdown. */
 export const MAX_MARKDOWN_CHARS = 64_000;
 
-/** Most container markers (`>`, `-`, `1.`) one line may open. */
+/** Most container markers (`>`, `-`, `1.`, `[^a]:`) one line may open. */
 export const MAX_CONTAINER_MARKERS = 8;
 
 // Linear work, in rough microseconds of parse time per unit (measured on a
@@ -39,13 +41,21 @@ const MAX_QUADRATIC_COST = 1_000_000;
 // Reading one character while looking for a code span's close, or a tag's.
 const CODE_SCAN_COST = 8;
 const TAG_SCAN_COST = 0.5;
+// Matching one line, blank or not, against one container still open, besides
+// reading the line's indentation again.
+const OPEN_CONTAINER_COST = 20;
 
 // Raw HTML tags nest without limit, and rehype-raw recurses once per level.
 const MAX_HTML_TAGS = 256;
 
 const LINE_BREAK = /\r\n|\r|\n/;
 const BLANK = /^[ \t]*$/;
-const CONTAINER_MARKER = /^[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$))/;
+// A footnote definition's label is captured.
+const CONTAINER_MARKER =
+  /^[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)|(\[\^(?:\\.|[^[\]\\ \t])+\]:))/;
+// Indentation, with the quote markers it may stand behind.
+const INDENT = /^[ \t>]*/;
+const TAB = /\t/g;
 // A bullet this close to the margin starts a new paragraph, whatever is above.
 const BULLET = /^ {0,3}[-+*][ \t]+[^ \t]/;
 const FENCE_OPEN = /^(`{3,}|~{3,})(.*)$/;
@@ -78,6 +88,9 @@ const CLOSED_BRACKETS = /\[(?:[^[\]\\<`]|\\[^[\]]|`[^`[\]]+`(?!`))*\]/y;
 
 const count = (text: string, pattern: RegExp) =>
   text.match(pattern)?.length ?? 0;
+
+/** How many columns `prefix` may take up: a tab is up to four. */
+const columnsOf = (prefix: string) => prefix.length + 3 * count(prefix, TAB);
 
 /** The quadratic work of the autolink literals one line may hold. */
 function autolinkCost(line: string): number {
@@ -130,6 +143,11 @@ export function markdownFitsBudget(text: string): boolean {
   let tickRuns = new Set<number>();
   let escapedTicks = 0;
   let longTags = 0;
+  // Lists and footnote definitions that may still be open. A list takes two
+  // columns of indentation or more, but one indent of four columns continues
+  // every open footnote definition, so those nest without getting deeper.
+  let open = 0;
+  let textAbove = false;
   const endParagraph = () => {
     quadratic +=
       openWords * openWords +
@@ -158,27 +176,57 @@ export function markdownFitsBudget(text: string): boolean {
       }
       continue;
     }
+    const indentText = INDENT.exec(line)?.[0] ?? "";
+    const indent = columnsOf(indentText);
     if (BLANK.test(line)) {
       linear += BLANK_LINE_COST;
+      quadratic += open * (OPEN_CONTAINER_COST + indent);
+      textAbove = false;
       endBlock();
       continue;
     }
     linear += LINE_COST + CHAR_COST * line.length;
 
+    // The text after the line's markers. A footnote label may turn out to be
+    // text, so `rest`, which is costed below, keeps it.
     let rest = line;
+    let content = line;
     let markers = 0;
-    for (let m = CONTAINER_MARKER.exec(rest); m;) {
+    let footnotes = 0;
+    for (let m = CONTAINER_MARKER.exec(content); m;) {
       if (++markers > MAX_CONTAINER_MARKERS) return false;
-      rest = rest.slice(m[0].length);
-      m = CONTAINER_MARKER.exec(rest);
+      content = content.slice(m[0].length);
+      if (m[1]) footnotes++;
+      else if (!footnotes) rest = content;
+      m = CONTAINER_MARKER.exec(content);
     }
     linear += MARKER_COST * markers;
+
+    // A line this close to the margin closes what is open, unless it may
+    // continue the paragraph above.
+    const unindented = line.slice(indentText.length);
+    if (
+      indent < 4 &&
+      (!textAbove ||
+        BULLET.test(unindented) ||
+        CONTAINER_MARKER.exec(unindented)?.[1])
+    ) {
+      open = 0;
+    }
+    if (markers > 0) {
+      const listColumns = columnsOf(line.slice(0, line.length - rest.length));
+      open = Math.max(open, Math.ceil(listColumns / 2)) + footnotes;
+    }
+    quadratic += open * (OPEN_CONTAINER_COST + indent);
+    textAbove = !BLANK.test(content);
+
     if (rest.trimStart().startsWith("<")) trustFences = false;
 
-    const open = trustFences ? FENCE_OPEN.exec(line) : null;
-    if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
+    const fenceOpen = trustFences ? FENCE_OPEN.exec(line) : null;
+    if (fenceOpen && !(fenceOpen[1][0] === "`" && fenceOpen[2].includes("`"))) {
       endBlock();
-      fence = { marker: open[1][0], length: open[1].length };
+      open = 0;
+      fence = { marker: fenceOpen[1][0], length: fenceOpen[1].length };
       continue;
     }
 
@@ -257,25 +305,41 @@ export const MAX_TREE_DEPTH = 100;
 /** Most nodes, table cells padded out included, a chunk may produce. */
 export const MAX_TREE_NODES = 10_000;
 
+/** Most characters of address and title a chunk's references may repeat. */
+export const MAX_REFERENCE_CHARS = 250_000;
+
 interface TreeNode {
   type: string;
   children?: TreeNode[];
+  identifier?: string;
+  url?: string;
+  title?: string | null;
 }
 
 /**
  * Whether a parsed mdast tree is small and shallow enough to render. A GFM
  * table row with fewer cells than its header is padded with empty ones, so
- * a wide header over many short rows counts as every cell it will render.
+ * a wide header over many short rows counts as every cell it will render, and
+ * each reference counts its definition's whole address and title.
  */
 export function markdownTreeFitsBudget(root: TreeNode): boolean {
   let nodes = 0;
+  const references: string[] = [];
+  const definitionChars = new Map<string, number>();
   const stack: [TreeNode, number][] = [[root, 0]];
   for (let next = stack.pop(); next; next = stack.pop()) {
     const [node, depth] = next;
     if (depth > MAX_TREE_DEPTH) return false;
     const children = node.children ?? [];
     nodes++;
-    if (node.type === "table") {
+    // to-hast looks a definition up by its upper-cased identifier.
+    const id = node.identifier?.toUpperCase() ?? "";
+    if (node.type === "linkReference" || node.type === "imageReference") {
+      references.push(id);
+    } else if (node.type === "definition") {
+      const chars = (node.url?.length ?? 0) + (node.title?.length ?? 0);
+      definitionChars.set(id, Math.max(chars, definitionChars.get(id) ?? 0));
+    } else if (node.type === "table") {
       const columns = children[0]?.children?.length ?? 0;
       for (const row of children) {
         nodes += Math.max(0, columns - (row.children?.length ?? 0));
@@ -284,5 +348,7 @@ export function markdownTreeFitsBudget(root: TreeNode): boolean {
     if (nodes > MAX_TREE_NODES) return false;
     for (const child of children) stack.push([child, depth + 1]);
   }
-  return true;
+  let referenceChars = 0;
+  for (const id of references) referenceChars += definitionChars.get(id) ?? 0;
+  return referenceChars <= MAX_REFERENCE_CHARS;
 }
