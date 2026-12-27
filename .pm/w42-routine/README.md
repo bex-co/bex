@@ -63,3 +63,7 @@
 - [x] [051](done/051.md) — Mobile: a long text far down a page can lose its last line on iOS, and two states do not fit at the largest text (~1h, minor; done 2026-12-26) ← from w42-routine/049
 - [x] [052](done/052.md) — Loop guard: when `main` moved during the gate, the push check asks for a new commit message (~20m, minor; done 2026-12-26: it now says to pull) ← seen twice on 2026-12-26 by `/loopx w42-routine`
 - [x] [053](done/053.md) — Test flake: `TestBexWithinStopsTheCommandsTreeAtItsLimit` fails when the stopped command's shell goes on before its own stop arrives; a clone that runs out of time had the same gap (~30m, minor; done 2026-12-26: the clone's time limit now stops everything it started) ← from the red `main` that w42-routine/052's worker met
+- [ ] [054](054.md) — Mobile: once a tab is scrolled, its menu button and "+ New" ignore the finger (~1h, major; in the released 0.3.1 too, so it need not hold a release) ← from the 2026-12-27 `mobile-qa` run
+- [ ] [055](055.md) — Mobile: with the keyboard open, the menu hides its account row, and a phone on its side hides the search field (~30m, minor) ← from the 2026-12-27 `mobile-qa` run
+- [ ] [056](056.md) — Mobile: a service's page shows instances that do not run, old numbers as current ones, and rows a static site does not have (~1h, minor) ← from the 2026-12-27 `mobile-qa` run
+- [ ] [057](057.md) — Mobile: "Some service evidence could not refresh" blinks, and the page jumps, at every poll while a read fails (~20m, minor) ← from the 2026-12-27 `mobile-qa` run
