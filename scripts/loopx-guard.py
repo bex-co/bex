@@ -177,7 +177,8 @@ Modes:
                                 needs that pass too: the gate checks its links
                                 and owners in seconds (w36/053). A push that
                                 names a private board's path or one of its
-                                items is refused even with a pass
+                                items is refused even with a pass, and so is
+                                one over a main this checkout has not fetched
     loopx-guard.py settle       clear the in-flight mark by hand
     loopx-guard.py watch <label> <transcript> [--idle MIN] [--poll SEC]
                                 wake the orchestrator when the worker for
@@ -2614,6 +2615,14 @@ def pushcheck_refusal(local: str, remote: str) -> str | None:
     tree = push_git("rev-parse", f"{local}^{{tree}}").stdout.strip()
     if not tree:
         return f"cannot read the tree of {local}"
+    # git names the hook the commit main has on the server now. Until it is
+    # fetched, no check below can tell what the push adds to it.
+    if remote != ZERO_SHA and push_git("cat-file", "-e", f"{remote}^{{commit}}").returncode != 0:
+        return (
+            f"main has moved to {remote[:12]}, which this checkout has not fetched: run "
+            "`git pull --rebase origin main`, then `bash scripts/ship-gates.sh origin/main` "
+            "(it remembers what passed, so it takes seconds when the rebase left your change as it was), then push again"
+        )
     leaks = private_leaks(local, remote)
     if leaks:
         shown = "; ".join(leaks[:5]) + (f"; and {len(leaks) - 5} more" if len(leaks) > 5 else "")

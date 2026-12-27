@@ -2942,7 +2942,8 @@ class PushcheckTest(RemoteFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("say so in your notes", result.stderr)
 
-    def test_the_installed_hook_stops_a_real_push_and_lets_a_gated_one_through(self) -> None:
+    def install_hook(self) -> None:
+        """Commit the push hook and what it runs to the checkout, and install it there."""
         install = self.repo / "scripts"
         install.mkdir(exist_ok=True)
         repo_scripts = GUARD.parent
@@ -2958,12 +2959,53 @@ class PushcheckTest(RemoteFixture):
             done = subprocess.run(["bash", str(install / "install-git-hooks.sh")], capture_output=True, text=True, env=self.guard_env())
             self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.git(self.repo, "config", "--local", "core.hooksPath").strip(), "scripts/githooks")
-        refused = subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=self.repo, capture_output=True, text=True, env=self.guard_env())
+
+    def real_push(self) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", "push", "-q", "origin", "HEAD:main"], cwd=self.repo, capture_output=True, text=True,
+            env=self.guard_env(), check=False,
+        )
+
+    def test_the_installed_hook_stops_a_real_push_and_lets_a_gated_one_through(self) -> None:
+        self.install_hook()
+        refused = self.real_push()
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("no gate run is recorded", refused.stderr)
         self.record()
-        pushed = subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=self.repo, capture_output=True, text=True, env=self.guard_env())
+        pushed = self.real_push()
         self.assertEqual(pushed.returncode, 0, pushed.stderr)
+
+    def test_a_push_that_lost_the_race_is_told_to_pull_not_to_reword(self) -> None:
+        # Another loop pushed during the gate: git names the hook a remote commit this checkout has not fetched.
+        self.install_hook()
+        self.record()
+        self.write("docs/other.md", "from another loop\n")
+        self.push("docs: another loop's commit")
+        refused = self.real_push()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("pushcheck: refusing the push to main: ", refused.stderr)
+        self.assertIn("`git pull --rebase origin main`", refused.stderr)
+        self.assertIn("`bash scripts/ship-gates.sh origin/main`", refused.stderr)
+        for wrong in ("message", "reword", "board_ref_guard", "no-verify"):
+            self.assertNotIn(wrong, refused.stderr)
+        self.pull()  # what the refusal asks for is enough
+        self.record()
+        pushed = self.real_push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+
+    def test_an_unfetched_remote_commit_is_refused_whatever_the_commit_body_says(self) -> None:
+        # Nothing can be compared with a commit that is not here, a private board's name included.
+        self.write("docs/other.md", "from another loop\n")
+        self.push("docs: another loop's commit")
+        remote = self.git(self.other, "rev-parse", "HEAD").strip()
+        self.record()
+        for message in ("fix: x", "fix: see .internal/w2/x.md\n\nGate not re-run after rebase: the gate host is offline"):
+            with self.subTest(message=message):
+                self.git(self.repo, "commit", "-q", "--amend", "-m", message)
+                local = self.git(self.repo, "rev-parse", "HEAD").strip()
+                refusal = self.refused("--hook", stdin=f"refs/heads/main {local} refs/heads/main {remote}\n")
+                self.assertIn("git pull --rebase origin main", refusal)
+                self.assertEqual(len(refusal.splitlines()), 1, refusal)
 
     def leaked(self, *args: str, stdin: str = "") -> str:
         result = self.check(*args, stdin=stdin)
