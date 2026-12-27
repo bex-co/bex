@@ -130,7 +130,7 @@ func TestAServicesHistoryIsListedOnce(t *testing.T) {
 	}
 	t.Cleanup(unmount)
 
-	cfg, _, err := loadFor(t, cpEnv(map[string]string{"BEX_WEBHOOK_SECRET": pushKey}))
+	cfg, _, err := loadFor(t, map[string]string{"BEX_WEBHOOK_SECRET": pushKey})
 	if err != nil {
 		t.Fatal(err)
 	}

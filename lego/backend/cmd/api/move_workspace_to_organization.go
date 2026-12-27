@@ -79,10 +79,6 @@ func runMoveWorkspaceToOrganization(ctx context.Context, cfg *Config, args []str
 		fmt.Fprintln(errOut, err)
 		return 2
 	}
-	if cfg.CPDBURI == "" {
-		fmt.Fprintln(errOut, "BEX_CP_DB_URI is required: organizations live in the control-plane database")
-		return 2
-	}
 	pool := openControlPlaneDB(ctx, cfg.CPDBURI)
 	defer pool.Close()
 	st := store.NewPGStore(pool)

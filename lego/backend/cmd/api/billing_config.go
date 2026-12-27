@@ -68,9 +68,9 @@ const (
 )
 
 // paymentMethodGate validates the fail-closed configuration before any server
-// wiring. Enforcement needs both hosted Checkout (Stripe key) and the local
-// marker store (control-plane DB); enabling only one side would brick every
-// paid create with no possible recovery path. An unknown value fails startup
+// wiring. Enforcement needs hosted Checkout (Stripe key) beside the local
+// marker store (the control-plane database, which bex-api always has); without
+// it every paid create would brick with no possible recovery path. An unknown value fails startup
 // rather than silently running a weaker policy than the operator asked for.
 func paymentMethodGate(getenv func(string) string) (paymentMethodMode, error) {
 	value := strings.TrimSpace(getenv("BEX_REQUIRE_PAYMENT_METHOD"))
@@ -90,9 +90,6 @@ func paymentMethodGate(getenv func(string) string) (paymentMethodMode, error) {
 	}
 	if _, err := stripePublishableKey(getenv, getenv("BEX_STRIPE_SECRET_KEY"), true); err != nil {
 		return paymentMethodOff, fmt.Errorf("BEX_REQUIRE_PAYMENT_METHOD=%s: %w", value, err)
-	}
-	if getenv("BEX_CP_DB_URI") == "" {
-		return paymentMethodOff, fmt.Errorf("BEX_REQUIRE_PAYMENT_METHOD=%s requires BEX_CP_DB_URI for the webhook-stamped payment marker", value)
 	}
 	return mode, nil
 }

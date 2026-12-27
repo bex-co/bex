@@ -167,8 +167,9 @@ func noteGraphQLOutOfTime(ctx context.Context, opType, operation, operationName 
 // while its answer can still be sent: as much sooner than the HTTP request that
 // carried it as core.MCPCallBudget is shorter than core.RequestBudget. The
 // go-sdk runs a call on a context that keeps the request's values and drops its
-// deadline, so the time comes from outOfTimeReport. A stdio call carries none
-// and has the budget mcputil.AddTool gives its tool.
+// deadline, so the time comes from outOfTimeReport. A call no HTTP request
+// carried (an in-memory test session) has none, and has the budget
+// mcputil.AddTool gives its tool.
 func mcpCallBudget(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		report := outOfTimeReportFrom(ctx)

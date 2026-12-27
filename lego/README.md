@@ -17,19 +17,19 @@ A Go workspace (`go.work`) of four modules. Three of them are the platform: the 
 | --- | --- | --- | --- |
 | **types/** | `github.com/bex-co/bex/lego/types` | the **contract** — `App`/`Database` CRD Go types (`app.bex.co/v1alpha1`) | nothing (leaf) |
 | **operator/** | `…/lego/operator` | **mechanism** — the manager reconciles `App` CRs → Deployment/Service/Ingress (+TLS). No DB, no business logic. | `types/` |
-| **backend/** | `…/lego/backend` | **business logic** — **bex-api**: the Render REST/GraphQL/MCP surface (:8090) + OpenFGA authz + API-key auth + metrics + the opt-in control-plane store. | `types/` |
+| **backend/** | `…/lego/backend` | **business logic** — **bex-api**: the Render REST/GraphQL/MCP surface (:8090) + OpenFGA authz + API-key auth + metrics + the control-plane store. | `types/` |
 | **cli/** | `…/lego/cli` | the **`bex` CLI launcher** — imports the pinned upstream `render-oss/cli` (no fork) and maps Bex defaults. Not a platform entrypoint: released as user-installed binaries via the `bex-cli/v*` tag train, excluded from the image build context. | nothing of the three above |
 
 `types/` is a struct definition, not an API surface — it's the shape both layers read and write, so it's the only thing they share. That boundary is compiler-enforced: `operator/go.mod` carries none of the backend's deps (graphql/mcp), so the operator physically cannot compile against backend code.
 
-> The Postgres **source of truth** (the "control plane" — tenants/apps/domains projected into App CRs) is **built into `backend/`** as `internal/store/`, opt-in: the api binary runs it when `BEX_CP_DB_URI` is set ([`../docs/ADR003-control-plane.md`](../docs/ADR003-control-plane.md)). Unset (today's prod default), `backend/` serves bex-api alone.
+> The Postgres **source of truth** (the "control plane" — tenants/apps/domains projected into App CRs) is **built into `backend/`** as `internal/store/`. bex-api requires it: `BEX_CP_DB_URI` names the database, and the api binary refuses to start without it ([`../docs/ADR003-control-plane.md`](../docs/ADR003-control-plane.md), w22/m1227).
 
 ## One image, multiple entrypoints
 
 The `Dockerfile` (build context is `lego/`) builds the platform entrypoints into one image, including:
 
 - `/manager` — the operator (default entrypoint).
-- `/api` — bex-api; the Deployment overrides `command: ["/api"]`. `api mcp-stdio` serves the MCP adapter over stdio for a local agent.
+- `/api` — bex-api; the Deployment overrides `command: ["/api"]`. It serves MCP over HTTP at `/mcp`; a local agent connects to a dev stack's ([ADR025](../docs/ADR025-connect-an-agent.md#local-dev-mcp-on-a-dev-stack)).
 - `/ssh-gateway` — the isolated public-key SSH server; its separate Deployment and ServiceAccount alone receive namespaced `pods/exec` permission ([ADR035](../docs/ADR035-ssh.md)).
 - `/objectgw` — the read-only public gateway for public object-storage buckets (`pub-<obk-xid>` hosts); its own Deployment holds a read-only object-store credential and no Kubernetes API access ([ADR112](../docs/ADR112-object-storage.md) D4).
 

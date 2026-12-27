@@ -59,7 +59,7 @@ Free-tier creates, and every other verb, are untouched. Exempt: `tenants.billing
 
 - **Marker.** The `checkout.session.completed` handler — already the binding source of truth — additionally stamps `billing_provider_mappings.payment_method_bound_at`. The gate check is one local SELECT; no Stripe call ever sits on a create path. `workspaceBillingReadiness` keeps reading Stripe live for the billing UI; the marker is the enforcement snapshot.
 - **Checker.** A small `core.PaymentGate` interface (following the injected-source pattern of `logs.PodLogSource`) is implemented by `internal/billing` and wired in `cmd/api/main.go`. Feature packages (`apps`, `postgres`, `keyvalue`) consume the interface and never import `billing`.
-- **Env gate.** `BEX_REQUIRE_PAYMENT_METHOD=1` enables enforcement. Startup refuses any other non-empty value and requires both `BEX_STRIPE_SECRET_KEY` and `BEX_CP_DB_URI`—requiring a card nobody can add or persist would brick creates. Unset/`0` ⇒ nil gate and the pre-ADR behavior, so local/dev clusters and Stripe-less installs are unaffected.
+- **Env gate.** `BEX_REQUIRE_PAYMENT_METHOD=1` enables enforcement. Startup refuses any other non-empty value and requires `BEX_STRIPE_SECRET_KEY` (the control-plane database it also needs is required of every bex-api since w22/m1227)—requiring a card nobody can add or persist would brick creates. Unset/`0` ⇒ nil gate and the pre-ADR behavior, so local/dev clusters and Stripe-less installs are unaffected.
 
 ### 4. Error shape — three-surface parity
 

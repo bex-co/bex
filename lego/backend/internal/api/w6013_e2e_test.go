@@ -115,6 +115,7 @@ func TestW6013_InvitedViewerRestartsOwnWorkspaceServiceE2E(t *testing.T) {
 		Workspace: tenancy.NewTenantService(st, roles),
 	}
 	srv := NewServer(base, Deps{Store: st, WorkspaceStore: st, WorkspaceGranter: granter})
+	restartAuthorizedOnly(srv)
 	mux := srv.restHandler()
 
 	call := func(subject, method, path, body string) *httptest.ResponseRecorder {

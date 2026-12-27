@@ -576,7 +576,6 @@ The `MonthToDate` verb checks `can_view` on the caller's workspace. A caller wit
 
 | Condition | Behavior |
 | --- | --- |
-| `BEX_CP_DB_URI` unset | All three adapters return HTTP 503 / GraphQL error / MCP error |
 | `BEX_PROM_URL` unset | The store reads still work and the retention compaction still runs; only the metering rollup doesn't (existing rows are served) |
 | Prometheus unreachable at rollup time | The affected storage window is deferred (logged) and retried before newer storage windows; the query surface remains available |
 

@@ -17,6 +17,8 @@ limitations under the License.
 package main
 
 import (
+	"errors"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -35,18 +37,42 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-func TestConfiguredWebhookRequiresDurableReplayStore(t *testing.T) {
-	if err := validateWebhookReplayConfig("manual", "", false); err == nil {
-		t.Fatal("manual webhook without replay store was accepted")
+// bex-api without its database exits non-zero and names BEX_CP_DB_URI
+// before it starts anything (w22/m1227): main runs in a child process of this
+// test binary, with an otherwise complete environment and a free address to
+// listen on, and nothing ever answers there.
+func TestMainRefusesToStartWithoutItsDatabase(t *testing.T) {
+	if os.Getenv("BEX_API_TEST_RUN_MAIN") == "1" {
+		os.Args = []string{"api"}
+		main()
+		return
 	}
-	if err := validateWebhookReplayConfig("", "github", false); err == nil {
-		t.Fatal("GitHub webhook without replay store was accepted")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := validateWebhookReplayConfig("manual", "", true); err != nil {
-		t.Fatalf("configured replay store rejected: %v", err)
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMainRefusesToStartWithoutItsDatabase$")
+	cmd.Env = []string{"BEX_API_TEST_RUN_MAIN=1", "BEX_API_ADDR=" + addr, "HOME=" + t.TempDir()}
+	for k, v := range baseEnv() {
+		if k != "BEX_CP_DB_URI" {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
 	}
-	if err := validateWebhookReplayConfig("", "", false); err != nil {
-		t.Fatalf("disabled webhook should not need a store: %v", err)
+	out, err := cmd.CombinedOutput()
+	if exit := (*exec.ExitError)(nil); !errors.As(err, &exit) || exit.ExitCode() == 0 {
+		t.Fatalf("bex-api without BEX_CP_DB_URI: %v, want a non-zero exit; output:\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "BEX_CP_DB_URI is unset") {
+		t.Errorf("the refusal does not name BEX_CP_DB_URI:\n%s", out)
+	}
+	if strings.Contains(string(out), "listening") {
+		t.Errorf("bex-api started a listener before refusing:\n%s", out)
+	}
+	if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		_ = conn.Close()
+		t.Errorf("something answers on %s", addr)
 	}
 }
 

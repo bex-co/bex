@@ -90,10 +90,6 @@ func runMigrateContainerPolicy(ctx context.Context, cpDBURI string, base *core.B
 		fmt.Fprintln(errOut, err)
 		return 2
 	}
-	if cpDBURI == "" {
-		fmt.Fprintln(errOut, "BEX_CP_DB_URI is required: the persisted policy lives in the control-plane database")
-		return 2
-	}
 	pool := openControlPlaneDB(ctx, cpDBURI)
 	defer pool.Close()
 	svc := &apps.Service{Base: base, Store: store.NewPGStore(pool)}

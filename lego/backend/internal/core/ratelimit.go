@@ -575,7 +575,7 @@ func SetRateLimitRefusal(h http.Header, wait time.Duration, states ...RateLimitB
 // the caller is authorized (a deploy-row verb, SettleDeployRowSpend). Such an
 // operation charges its own buckets and gives back the ones the limiter took,
 // so it is counted once. A nil scope is a request no limiter admitted (a
-// test, the stdio transport): every method is a no-op.
+// test): every method is a no-op.
 type RateLimitScope struct {
 	header      http.Header
 	general     []RateLimitBucket

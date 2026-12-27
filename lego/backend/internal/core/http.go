@@ -346,7 +346,7 @@ const RequestBudget = 28 * time.Second
 // context ends, so a call that lasted as long as its request was answered 200
 // with an empty body (w34-routine/613). Over HTTP the call ends this much
 // sooner than its request, however late in it the call started
-// (api.mcpCallBudget); over stdio it starts with the tool. It is above
+// (api.mcpCallBudget); without one it starts with the tool. It is above
 // wait_agent_sessions' 25 s wait, which answers timedOut itself.
 const MCPCallBudget = RequestBudget - 2*time.Second
 

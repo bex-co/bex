@@ -33,7 +33,7 @@ Total: **10 tasks, ~8h40m**.
 - **Goal linkage:** code that is safe to change, with conventions carried by checks (root `AGENTS.md`).
 - **Expected outcome:** no backend function grows past 50, and the band below w22/m1220's 60 stops doubling every month.
 - **Why now:** w22/m1220's ceiling holds only the extremes; `main` grew back from 55 to 60 before that milestone closed.
-- **Collisions:** `main` with [w22/m1227](../../../w22/blocked/m1227/README.md) (blocked), `applyStackServices` with [w33/m804](../../../w33/blocked/m804/README.md) (blocked), `ActionCapabilities` with [w27/m1143](../../../w27/done/m1143/README.md) (done); the Blueprint splits wait for w7/m1093/t004.
+- **Collisions:** `main` with [w22/m1227](../../../w22/m1227/README.md), `applyStackServices` with [w33/m804](../../../w33/blocked/m804/README.md) (blocked), `ActionCapabilities` with [w27/m1143](../../../w27/done/m1143/README.md) (done); the Blueprint splits wait for w7/m1093/t004.
 - **Render parity:** omitted: behavior-preserving, with no surface change.
 
 ## Which check holds each point
@@ -41,7 +41,7 @@ Total: **10 tasks, ~8h40m**.
 1. golangci-lint's gocyclo, in `make lint` (`go-lint.yml`) and the ship gate's Go lint: a scratch function at 52 failed it (t006). `TestGocycloCeilingHolds` (`lego/backend/internal/core/gocyclo_exceptions_guard_test.go`) fails if the config stops enabling gocyclo or sets a ceiling above 50.
 2. The same lint fails any other function above 50; `TestGocycloExceptionsNameTheirItem` fails on a `//nolint:gocyclo` whose reason names no board item. Measured 2026-12-27: `planBlueprintResource` 118, `patchChangedStackService` 63, `main` 60, `applyStackServices` 51, and nothing else above 50 (t007).
 3. No assertion changed in t001–t005. The one `_test.go` edit is `savedPlanReads` (`lego/backend/internal/core/saved_plan_reads_test.go`), which reviews each function that reads `.Spec.Tier` by name: `generateServiceEntry`'s five reviewed reads moved into `generateServiceEntryPlan` and `generateServiceEntryMaintenanceMode` with the same reason, and `TestSpecTierReadsMeanTheSavedPlan` refused the push until the list followed them. Each split's package tests failed when one helper's call was dropped; each task file names the helper and the tests.
-4. `.pm/w22/blocked/m1227/t007.md` step 3 and `.pm/w33/blocked/m804/t005.md` step 4.
+4. `.pm/w22/m1227/done/t007.md` step 3 and `.pm/w33/blocked/m804/t005.md` step 4.
 
 ## Closed
 

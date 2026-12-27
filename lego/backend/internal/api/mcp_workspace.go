@@ -513,9 +513,8 @@ var mcpWorkspaceFreeTools = map[string]struct{}{
 // stored: the next call decides again.
 //
 // The membership set is ListOwnerIDs', the one REST's lists span. A caller
-// with no membership of its own (the platform bootstrap client), the
-// store-off mode and the local stdio server keep the single default
-// workspace, as those lists do.
+// with no membership of its own (the platform bootstrap client) and the
+// store-off mode keep the single default workspace, as those lists do.
 func mcpRequireSoleWorkspace(ctx context.Context, base *core.Base, tool string) error {
 	if _, free := mcpWorkspaceFreeTools[tool]; free || base == nil {
 		return nil

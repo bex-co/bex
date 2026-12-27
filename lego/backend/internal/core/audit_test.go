@@ -67,22 +67,22 @@ func TestServiceLifecycleAuditRecordsTheKeysCreatorForEvents(t *testing.T) {
 			sink := &fakeAuditSink{}
 			base := &Base{Audit: sink, KeyCreators: tc.keys}
 			ctx := keyContext("key-a")
-			for _, verb := range []string{AuditVerbSuspend, AuditVerbResume, AuditVerbAppsRestart, AuditVerbDeploysRestart} {
+			for _, verb := range []string{AuditVerbSuspend, AuditVerbResume, AuditVerbDeploysRestart} {
 				base.RecordAppConfigChanged(ctx, app, verb)
 			}
 			base.RecordDiskSnapshotRestored(ctx, app, "dsk-example", nil)
 			db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-example", Namespace: "default"}}
 			base.RecordDatabaseHighAvailabilityChanged(ctx, db, true)
 			base.RecordDatabaseBackupStarted(ctx, db, "exp-example")
-			if sink.len() != 7 {
-				t.Fatalf("recorded %d audit events, want 7", sink.len())
+			if sink.len() != 6 {
+				t.Fatalf("recorded %d audit events, want 6", sink.len())
 			}
 			for _, ev := range sink.events {
 				if ev.Caller != "key-a" || ev.ServiceEventActor != tc.actor {
 					t.Errorf("%s caller = %q, service actor = %q, want key-a and %q", ev.Verb, ev.Caller, ev.ServiceEventActor, tc.actor)
 				}
 			}
-			if got := sink.events[6].ExportID; got != "exp-example" {
+			if got := sink.events[5].ExportID; got != "exp-example" {
 				t.Errorf("backup started ExportID = %q, want exp-example", got)
 			}
 		})

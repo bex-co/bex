@@ -57,7 +57,7 @@ Serve E2B's REST **lifecycle** shapes so E2B lifecycle tooling transfers. Spawn 
 
 ### D3 — Agents are external MCP drivers
 
-Claude Code / any agent drives sandboxes **from outside** via MCP tools — `spawn_sandbox` and `sandbox_exec` (`run_code`) — following the shipped adapter pattern of the per-feature `mcp.go` fragments in `lego/backend/internal/` (streamable-HTTP at `/mcp` behind the auth gate; stdio via `api mcp-stdio`). The sandbox holds the agent's (untrusted) generated code; the agent stays outside. _(Deferred, not chosen: Claude Code running **inside** the sandbox as a hosted workspace — a different product that needs a per-sandbox external URL + gateway auth that does not exist yet.)_
+Claude Code / any agent drives sandboxes **from outside** via MCP tools — `spawn_sandbox` and `sandbox_exec` (`run_code`) — following the shipped adapter pattern of the per-feature `mcp.go` fragments in `lego/backend/internal/` (streamable-HTTP at `/mcp` behind the auth gate). The sandbox holds the agent's (untrusted) generated code; the agent stays outside. _(Deferred, not chosen: Claude Code running **inside** the sandbox as a hosted workspace — a different product that needs a per-sandbox external URL + gateway auth that does not exist yet.)_
 
 #### D3a — Security boundary for external drivers
 
@@ -109,7 +109,7 @@ The gateway tracks per-sandbox **last-activity** (every connect/exec resets it).
 
 **Agent-session sandboxes are excluded.** They carry no idle stamp (they report `0`), the sweeper skips them, and generic exec neither tracks their activity nor resumes them. Their lifecycle belongs to the agent-sessions feature (turn dispatch, Completer idle-grace teardown, ADR047), and an unrequested pause would kill the running driver, which is a process.
 
-**Store-off deployments** have no activity record and no tenant-key list, so they do not idle-suspend; a sandbox paused by other means is still resumed by the next exec. Sandboxes created before w2/m278 carry no stamp, keep reporting `idleTimeoutSeconds: 0`, and never idle-suspend.
+**Without the store** (since w22/m1227 only in tests) there is no activity record and no tenant-key list, so sandboxes do not idle-suspend; a sandbox paused by other means is still resumed by the next exec. Sandboxes created before w2/m278 carry no stamp, keep reporting `idleTimeoutSeconds: 0`, and never idle-suspend.
 
 ### D5 — Cold-start/wake is inherited, not invented
 

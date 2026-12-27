@@ -229,12 +229,7 @@ func TestViewMapsEverySource(t *testing.T) {
 		wantDetails: Details{Actor: "user", ResumedByUser: &core.UserRef{ID: "user-x"}},
 	}, {
 		name:        "restart names its actor in Render's field",
-		row:         store.ServiceEventRow{Key: "aud-3:", Source: store.EventSourceAudit, Verb: "apps.Restart", Caller: "user-x"},
-		wantType:    TypeServerRestarted,
-		wantDetails: Details{TriggeredByUser: "user-x"},
-	}, {
-		name:        "store-backed restart names its actor too (w4/379)",
-		row:         store.ServiceEventRow{Key: "aud-3b:", Source: store.EventSourceAudit, Verb: "deploys.Restart", Caller: "user-x"},
+		row:         store.ServiceEventRow{Key: "aud-3:", Source: store.EventSourceAudit, Verb: core.AuditVerbDeploysRestart, Caller: "user-x"},
 		wantType:    TypeServerRestarted,
 		wantDetails: Details{TriggeredByUser: "user-x"},
 	}, {

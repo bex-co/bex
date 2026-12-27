@@ -116,6 +116,7 @@ func TestAContributorChangesNoSettingE2E(t *testing.T) {
 		WebhookStore: st, RegistryCredsStore: st, Secrets: newMemSecretStore(),
 		NotificationsStore: st, ProjectsStore: st, EnvironmentsStore: st, EnvGroupsStore: st,
 	})
+	restartAuthorizedOnly(srv)
 	mux := srv.restHandler()
 	gated := srv.withScopeClassREST(mux, mux)
 	schema, err := srv.newSchema()

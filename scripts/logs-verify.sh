@@ -32,14 +32,19 @@
 # port-forwards (Hydra unconditionally — bex-api now refuses to start without
 # BEX_HYDRA_ADMIN_URL regardless of authz/BEX_OPENFGA_URL, so a bearer is always
 # minted via the seeded bex-bootstrap client, same pattern as secrets-verify.sh).
+# bex-api keeps its rows in a throwaway Postgres of this run's own, as it needs
+# one to start at all (w22/m1227), under a control-plane identity of its own
+# (BEX_CP_IDENTITY), so it prunes nothing another bex-api on the cluster owns.
+# Through that control plane's API the run makes a workspace with bex-bootstrap
+# its admin, and the fixture Apps live in that workspace's namespace.
 # The operator itself does NOT run on the host — this script never starts one —
 # so the target cluster must already have something reconciling App CRs: prod's
 # in-cluster manager (the common case, via `HCLOUD_TOKEN=… scripts/ops/fetch-app-kubeconfig.sh <path>`
 # — no mgmt cluster post-pivot), or on the CAPD mock cluster a separately-run `make run`.
 #
 # Usage: scripts/logs-verify.sh      # respects $KUBECONFIG; exits 0 on pass
-# Requires: kubectl, curl, jq, yq v4, go; a cluster with Loki + log-shipper synced
-# (deploy/gitops/base/loki.yaml + log-shipper.yaml), Hydra (ns auth) for the bearer
+# Requires: kubectl, curl, jq, yq v4, go, docker; a cluster with Loki + log-shipper synced
+# (deploy/gitops/base/loki.yaml + log-shipper.yaml), Hydra (ns auth, or AUTH_NS) for the bearer
 # token bex-api now unconditionally requires to start, and an operator reconciling
 # App CRs (prod: the in-cluster manager; mock: run `make run` yourself first —
 # scripts/mock-cluster.sh alone installs no Argo CD/GitOps, so Loki never syncs
@@ -53,11 +58,17 @@ cd "$(dirname "$0")/.."
 # resolve the module. Both bit this script before; build once instead (below).
 export GOWORK="$(pwd)/lego/go.work"
 
+# shellcheck source=scripts/lib/throwaway-postgres.sh
+. scripts/lib/throwaway-postgres.sh
+# shellcheck source=scripts/lib/mcp-session.sh
+. scripts/lib/mcp-session.sh
+# shellcheck source=scripts/lib/wait-server.sh
+. scripts/lib/wait-server.sh
+
 MON_NS=monitoring
 SYS_NS=bex-system
-AUTH_NS=auth
+AUTH_NS=${AUTH_NS:-auth} # a dev-N stack's Hydra is in dev-N-auth
 TRAEFIK_NS=traefik
-APP_NS=default
 SVC=whoami-logs   # a dedicated App so a rerun never collides with examples/whoami
 JSVC=jsonlog-logs # the JSON-logging fixture App (level labelling, w3/m8)
 HOST=logs-verify.local
@@ -66,10 +77,14 @@ NONCE="m8-$(date -u +%s)" # unique per run: the exact request path / planted lin
 LOKI=127.0.0.1:23100
 EDGE_PORT=18443 # the Traefik websecure entrypoint: plain HTTP to a tenant host is redirected (w8/m118)
 API=127.0.0.1:18090
-# Render's log reads name their workspace (`ownerId is required`, w6/354). This
-# bex-api runs without the control-plane store, where every id reads as its one
-# workspace.
-OWNER=tea-logsverify
+CP=127.0.0.1:18091 # bex-api's control-plane listener (BEX_CP_ADDR)
+CP_TOKEN="$(openssl rand -hex 16)"
+CP_IDENTITY="logs-verify-$(openssl rand -hex 4)"
+DB="$CP_IDENTITY-db" # bex-api's throwaway control-plane database
+# Render's log reads name their workspace (`ownerId is required`, w6/354): the
+# one this run creates below, whose namespace holds the fixture Apps.
+OWNER=""
+APP_NS=""
 HYDRA_PUBLIC=127.0.0.1:23444
 HYDRA_ADMIN=127.0.0.1:23445
 API_PID=""
@@ -78,13 +93,19 @@ PIDS=()
 
 cleanup() {
   [ -n "$OP_PID" ] && { kill "$OP_PID" 2>/dev/null || true; }
-  [ -n "$API_PID" ] && { kill "$API_PID" 2>/dev/null || true; }
+  # bex-api drains for some seconds; a rerun needs its ports.
+  [ -n "$API_PID" ] && { kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; }
   if [ "${#PIDS[@]}" -gt 0 ]; then
     kill "${PIDS[@]}" 2>/dev/null || true
     wait "${PIDS[@]}" 2>/dev/null || true
   fi
-  kubectl -n "$APP_NS" delete job -l app.bex.co/app="$JSVC" --ignore-not-found >/dev/null 2>&1 || true
-  kubectl -n "$APP_NS" delete app.app.bex.co "$SVC" "$JSVC" --ignore-not-found >/dev/null 2>&1 || true
+  if [ -n "$APP_NS" ]; then
+    kubectl -n "$APP_NS" delete job -l app.bex.co/app="$JSVC" --ignore-not-found >/dev/null 2>&1 || true
+    kubectl -n "$APP_NS" delete app.app.bex.co "$SVC" "$JSVC" --ignore-not-found >/dev/null 2>&1 || true
+  fi
+  # Only what this run's control plane stamped with its own identity.
+  kubectl delete namespace -l "app.bex.co/control-plane=$CP_IDENTITY" --wait=false >/dev/null 2>&1 || true
+  docker rm -f -v "$DB" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -105,6 +126,58 @@ PIDS+=($!)
 sleep 2
 curl -sf "http://$LOKI/ready" >/dev/null 2>&1 || info "loki /ready not yet 200 (still starting is OK if pushes land)"
 
+# --- build bex-api once; BEX_HYDRA_ADMIN_URL is now unconditionally required to
+#     even start, so mint a bearer too (authz stays off — no BEX_OPENFGA_URL — but
+#     AuthN alone still 401s an unauthenticated GET /v1/logs) ---
+BINDIR="$(mktemp -d)"
+info "building bex-api, and starting its throwaway control-plane database"
+CP_DB_URI="$(bex_throwaway_postgres "$DB")" || fail "no control-plane database for bex-api"
+(cd lego/backend && go build -o "$BINDIR/bex-api" ./cmd/api)
+
+kubectl -n "$AUTH_NS" port-forward svc/hydra-public "${HYDRA_PUBLIC#*:}:4444" >/dev/null 2>&1 &
+PIDS+=($!)
+kubectl -n "$AUTH_NS" port-forward svc/hydra-admin "${HYDRA_ADMIN#*:}:4445" >/dev/null 2>&1 &
+PIDS+=($!)
+sleep 2
+
+info "seeding the bex-bootstrap OAuth2 client + minting a bearer token"
+HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/ops/auth-bootstrap-client.sh >/dev/null
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
+BOOT_TOKEN="$(bex_hydra_token_request BEX_BOOTSTRAP_CLIENT_SECRET bex-bootstrap "http://$HYDRA_PUBLIC/oauth2/token" -f \
+  | yq -p json '.access_token // ""' -)"
+[ -n "$BOOT_TOKEN" ] && [ "$BOOT_TOKEN" != "null" ] || fail "no access_token for the bootstrap client"
+api_curl() { bex_curl_bearer BOOT_TOKEN "$@"; }
+
+# --- start bex-api on the host with Loki wired ---
+start_api() { # $1 = BEX_LOKI_URL (empty => fallback)
+  # A `go run`-backgrounded process's PID is its wrapper, not the compiled child
+  # holding the port — killing it orphans the real server, so the NEXT start_api
+  # call's healthz check can pass against the STALE (wrong-BEX_LOKI_URL) orphan
+  # and silently invalidate the fallback assertion below. Run the built binary.
+  [ -n "$API_PID" ] && { kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; API_PID=""; }
+  # BEX_ALLOW_INSECURE_AUTHZ=1: no OpenFGA here, and bex-api refuses to start
+  # without one otherwise; bex-bootstrap is its workspace's one member.
+  BEX_API_ADDR="$API" BEX_LOKI_URL="$1" \
+    BEX_HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" BEX_ALLOW_INSECURE_AUTHZ=1 \
+    BEX_CP_DB_URI="$CP_DB_URI" BEX_CP_ADDR="$CP" BEX_CP_TOKEN="$CP_TOKEN" BEX_CP_IDENTITY="$CP_IDENTITY" \
+    "$BINDIR/bex-api" >/tmp/logs-verify-api.log 2>&1 &
+  API_PID=$!
+  wait_server "http://$API/healthz" 30 "$API_PID" /tmp/logs-verify-api.log || fail "bex-api did not come up"
+}
+
+start_api "http://$LOKI"
+
+# --- this run's workspace: bex-bootstrap its admin, its namespace the Apps' ---
+info "creating this run's workspace through the control-plane API"
+OWNER="$(jq -nc '{name:"logs-verify",plan:"hobby",admin:"bex-bootstrap"}' \
+  | bex_curl_bearer CP_TOKEN -sf -X POST -H 'Content-Type: application/json' --data-binary @- "http://$CP/v1/tenants" \
+  | jq -r '.id // ""')"
+[ -n "$OWNER" ] || fail "the control-plane API created no workspace (see /tmp/logs-verify-api.log)"
+APP_NS="$OWNER"
+kubectl wait --for=create "namespace/$APP_NS" --timeout=60s >/dev/null || fail "the control plane never made namespace $APP_NS"
+info "workspace $OWNER, namespace $APP_NS"
+
 # --- deploy the App and wait for it Running ---
 # spec.hosts gives it an Ingress on the shared Traefik edge regardless of
 # BEX_BASE_DOMAIN, which is what makes the request-log phase (4) possible.
@@ -112,7 +185,7 @@ info "deploying App/$SVC (host $HOST)"
 cat <<YAML | kubectl apply -f - >/dev/null
 apiVersion: app.bex.co/v1alpha1
 kind: App
-metadata: { name: $SVC, namespace: $APP_NS }
+metadata: { name: $SVC, namespace: $APP_NS, labels: { bex.co/tenant: $OWNER } }
 spec:
   image: traefik/whoami
   port: 80
@@ -141,45 +214,6 @@ done
 PRE_RESTART_END="$(date -u +%s)000000000"
 pass "boot line(s) for $OLD_POD are in Loki ($n line(s))"
 
-# --- build bex-api once; BEX_HYDRA_ADMIN_URL is now unconditionally required to
-#     even start, so mint a bearer too (authz stays off — no BEX_OPENFGA_URL — but
-#     AuthN alone still 401s an unauthenticated GET /v1/logs) ---
-BINDIR="$(mktemp -d)"
-info "building bex-api"
-(cd lego/backend && go build -o "$BINDIR/bex-api" ./cmd/api)
-
-kubectl -n "$AUTH_NS" port-forward svc/hydra-public "${HYDRA_PUBLIC#*:}:4444" >/dev/null 2>&1 &
-PIDS+=($!)
-kubectl -n "$AUTH_NS" port-forward svc/hydra-admin "${HYDRA_ADMIN#*:}:4445" >/dev/null 2>&1 &
-PIDS+=($!)
-sleep 2
-
-info "seeding the bex-bootstrap OAuth2 client + minting a bearer token"
-HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/ops/auth-bootstrap-client.sh >/dev/null
-# shellcheck source=scripts/ops/lib/curl-auth.sh
-. scripts/ops/lib/curl-auth.sh
-BOOT_TOKEN="$(bex_hydra_token_request BEX_BOOTSTRAP_CLIENT_SECRET bex-bootstrap "http://$HYDRA_PUBLIC/oauth2/token" -f \
-  | yq -p json '.access_token // ""' -)"
-[ -n "$BOOT_TOKEN" ] && [ "$BOOT_TOKEN" != "null" ] || fail "no access_token for the bootstrap client"
-api_curl() { bex_curl_bearer BOOT_TOKEN "$@"; }
-
-# --- start bex-api on the host with Loki wired ---
-start_api() { # $1 = BEX_LOKI_URL (empty => fallback)
-  # A `go run`-backgrounded process's PID is its wrapper, not the compiled child
-  # holding the port — killing it orphans the real server, so the NEXT start_api
-  # call's healthz check can pass against the STALE (wrong-BEX_LOKI_URL) orphan
-  # and silently invalidate the fallback assertion below. Run the built binary.
-  [ -n "$API_PID" ] && { kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; API_PID=""; }
-  BEX_API_ADDR="$API" BEX_API_NAMESPACE="$APP_NS" BEX_LOKI_URL="$1" \
-    BEX_HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" \
-    "$BINDIR/bex-api" >/tmp/logs-verify-api.log 2>&1 &
-  API_PID=$!
-  for i in $(seq 1 30); do curl -sf "http://$API/healthz" >/dev/null 2>&1 && return 0; sleep 1; done
-  fail "bex-api did not come up (see /tmp/logs-verify-api.log)"
-}
-
-start_api "http://$LOKI"
-
 # --- restart: delete the pod, wait for a NEW one ---
 info "deleting pod $OLD_POD to force a restart"
 kubectl -n "$APP_NS" delete pod "$OLD_POD" --wait=false >/dev/null
@@ -200,12 +234,15 @@ oldlines="$(echo "$rest" | jq --arg p "$OLD_POD" '[.logs[] | select(.labels[]? |
   && pass "REST: $oldlines pre-restart line(s) from the deleted pod $OLD_POD still served (durable)" \
   || fail "REST returned no lines from the deleted pod — durability broken: $rest"
 
-# 1b. DURABLE over MCP list_logs (same read, agent surface).
-mcp="$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_logs","arguments":{"resource":["%s"],"startTime":"%s","endTime":"%s","limit":100}}}' "$SVC" "$START_RFC" "$END_RFC" \
-  | BEX_API_NAMESPACE="$APP_NS" BEX_LOKI_URL="http://$LOKI" BEX_HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" "$BINDIR/bex-api" mcp-stdio 2>/dev/null || true)"
-echo "$mcp" | grep -q "$OLD_POD" \
+# 1b. DURABLE over MCP list_logs (same read, agent surface): POST /mcp with
+#     the same bearer, as an agent calls it.
+mcp_call() { bex_mcp_call "$1" "$2" api_curl -f "http://$API/mcp"; } # tool arguments-json
+mcp="$(mcp_call list_logs "$(jq -nc --arg w "$OWNER" --arg r "$SVC" --arg s "$START_RFC" --arg e "$END_RFC" \
+  '{workspaceId:$w,resource:[$r],startTime:$s,endTime:$e,limit:100}')")" || fail "MCP list_logs: the call failed"
+jq -e --arg p "$OLD_POD" '.error == null and .result.isError != true and
+  ([.result.structuredContent.logs[]? | select(any(.labels[]?; .value == $p))] | length > 0)' <<<"$mcp" >/dev/null \
   && pass "MCP list_logs: pre-restart lines from $OLD_POD present too (three-adapter parity)" \
-  || info "MCP check inconclusive (stdio framing) — REST already proved durability"
+  || fail "MCP list_logs returned no lines from the deleted pod $OLD_POD: $(head -c 400 <<<"$mcp")"
 
 # 2. BOUNDED: a range ending before the run excludes everything.
 past="$(date -u -v-1H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)"
@@ -273,8 +310,9 @@ n_5xx="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&type=req
 [ "${n_5xx:-1}" -eq 0 ] || fail "statusCode=5xx must exclude the 200 access line, got $n_5xx"
 pass "REQUEST FILTERS: path=/$NONCE finds it; statusCode=5xx excludes it (filters really narrow)"
 
-# 4b. TENANT ATTRIBUTION (w6/m131). Everything above runs in APP_NS=default —
-#     and `default` is exactly the namespace the w6/m131 bug did NOT break. The
+# 4b. TENANT ATTRIBUTION (w6/m131). Everything above runs in this run's own
+#     tea-<xid> workspace namespace, but a fixture in `default`, exactly the
+#     namespace the w6/m131 bug did NOT break, would have passed. The
 #     shipper reconstructs {namespace, app} by parsing Traefik's ServiceName, and
 #     its regex was anchored to the literal `default`; under ADR043 a tenant App
 #     lives in `tea-<xid>`, so every REAL service's access line was dropped as
@@ -302,7 +340,7 @@ XID=abcdefghijklmnopqrst # 20 chars, the [a-z0-9]{20} xid shape
 echo "tea-$XID-tea-$XID-web-80@kubernetes" | grep -Eq "$ere" \
   || fail "the DEPLOYED ServiceName regex does not match a tenant (tea-<xid>) namespace — every tenant access line is being dropped as not_a_tenant_app (w6/m131). Deployed: $deployed_re"
 echo "default-$SVC-80@kubernetes" | grep -Eq "$ere" \
-  || fail "the deployed ServiceName regex no longer matches the shared \`default\` namespace — this script's own fixture would stop being attributed. Deployed: $deployed_re"
+  || fail "the deployed ServiceName regex no longer matches the shared \`default\` namespace — its Apps would stop being attributed. Deployed: $deployed_re"
 if echo "kube-system-traefik-80@kubernetes" | grep -Eq "$ere"; then
   fail "the deployed ServiceName regex matches a NON-tenant namespace (kube-system) — platform access lines would be attributed to a tenant App. Deployed: $deployed_re"
 fi
@@ -324,7 +362,7 @@ info "deploying the JSON-logging fixture App/$JSVC and planting one error line"
 cat <<YAML | kubectl apply -f - >/dev/null
 apiVersion: app.bex.co/v1alpha1
 kind: App
-metadata: { name: $JSVC, namespace: $APP_NS }
+metadata: { name: $JSVC, namespace: $APP_NS, labels: { bex.co/tenant: $OWNER } }
 spec:
   type: cron_job
   schedule: "0 0 31 2 *" # never fires on its own (Feb 31) — the run below is explicit
@@ -378,13 +416,11 @@ echo "$jinst" | jq -e --arg p "$NEW_POD" 'index($p) == null' >/dev/null \
 pass "TENANCY: $JSVC's discovery never returns $SVC's methods or pods (scoped to the caller's service)"
 
 # 7b. The same discovery over MCP, under the official tool's name/args.
-mcpv="$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_log_label_values","arguments":{"label":"level","resource":["%s"]}}}' "$JSVC" \
-  | BEX_API_NAMESPACE="$APP_NS" BEX_LOKI_URL="http://$LOKI" BEX_HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" "$BINDIR/bex-api" mcp-stdio 2>/dev/null || true)"
-# grep for `unknown`, not `error` — "error" is both a level VALUE and what a failed
-# call would say, so it can't tell success from failure.
-echo "$mcpv" | grep -q "unknown" \
+mcpv="$(mcp_call list_log_label_values "$(jq -nc --arg w "$OWNER" --arg r "$JSVC" '{workspaceId:$w,label:"level",resource:[$r]}')")" \
+  || fail "MCP list_log_label_values: the call failed"
+jq -e '.error == null and .result.isError != true and (.result | tostring | contains("info"))' <<<"$mcpv" >/dev/null \
   && pass "MCP list_log_label_values: discovers the same levels (three-adapter parity)" \
-  || info "MCP list_log_label_values check inconclusive (stdio framing) — REST already proved discovery"
+  || fail "MCP list_log_label_values did not list the fixture's levels: $(head -c 400 <<<"$mcpv")"
 
 echo
 pass "logs verified: history survives restarts; the app/request split is real and clean; level=error is truthful; discovery is scoped"

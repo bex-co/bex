@@ -283,9 +283,11 @@ TOKEN=$(curl -s -X POST https://oauth.bex.co/oauth2/token \
 
 Either way it hits the same `/mcp` introspection and OpenFGA authorization path a user-consented token does; the one difference is an empty `aud`, which bex-api accepts by design so plain API keys keep working ([ADR012-auth.md §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)).
 
-## Local dev: stdio, no auth at all
+## Local dev: `/mcp` on a dev stack
 
-`api mcp-stdio` (or `BEX_MCP_STDIO=1`) serves the same MCP tools over stdin/stdout for an agent launched on the same host — its trust boundary is the subprocess itself, so no bearer, no OAuth dance, no `BEX_HYDRA_ADMIN_URL` needed. Claude Code: `claude mcp add bex-api-local -- api mcp-stdio` (stdio is the default transport, so no `--transport` flag).
+An agent on a developer's machine connects to a dev stack's `/mcp` over HTTP, as it connects to `https://api.bex.co/mcp`. `bash scripts/dev-env.sh <N> up` starts one, with its own bex-api, control-plane database, Kratos and Hydra, and prints the API's port. Create an [API key](#the-api-key-alternative-headless--ci-any-client) on that stack, then: `claude mcp add --transport http bex-dev http://localhost:<port>/mcp --header "Authorization: Bearer $BEX_API_KEY"`. bex-api served MCP over stdio until w22/m1227: that mode ran without the control-plane database every workspace, service and membership lives in, and it is gone. `api mcp-stdio` and `BEX_MCP_STDIO` now stop bex-api at startup with a pointer here.
+
+An agent that wants a local **stdio** server runs Render's: [render-oss/render-mcp-server](https://github.com/render-oss/render-mcp-server), unmodified, at the commit `lego/backend/internal/api/openapi/render-mcp-tools.json` pins. It reads three variables: `RENDER_API_KEY` takes a bex API key, `RENDER_HOST` names bex's API host (`api.bex.co`; Render's default is `api.render.com`), and the optional `RENDER_WORKSPACE` preselects a workspace. It always calls `https://$RENDER_HOST/v1`, so a dev stack's plain-HTTP port needs a TLS front whose certificate the server trusts. Run on 2026-12-27 (w22/m1227) at `7466ded`, through such a front, against a local bex-api with its control-plane database, an in-memory Hydra and the mock cluster's Loki: `initialize`, `tools/list` (its 56 tools), `get_selected_workspace`, `list_services`, `get_service` and `list_logs` each answered from bex with no tool error, using the same key REST answered.
 
 ## Delegating coding work: the narrow `/mcp/cloud-agents` endpoint
 
@@ -293,8 +295,8 @@ An orchestrator, CI bot or third-party agent that only needs to hand bex coding 
 
 ```bash
 claude mcp add --transport http bex-cloud-agents https://api.bex.co/mcp/cloud-agents
-# local, no auth (same trust boundary as the full stdio server):
-claude mcp add bex-cloud-agents -- api mcp-stdio --toolset cloud-agents   # or BEX_MCP_TOOLSET=cloud-agents
+# on a dev stack (see Local dev above):
+claude mcp add --transport http bex-cloud-agents-dev http://localhost:<port>/mcp/cloud-agents --header "Authorization: Bearer $BEX_API_KEY"
 ```
 
 **Consent.** The endpoint's 401 asks for the scope **`bex.cloud_agents`** (`scope="bex.cloud_agents"`) and its document lists only that one, as Devin's server asks for `devin` (w37/050), so a client that follows the spec's scope selection asks for it alone: Claude Code and Codex ask for `bex.cloud_agents offline_access`, and the consent page lists and grants those two. It lets the token run cloud agents and nothing else: it satisfies the scope check for the toolset above only, never for services, databases or env vars, nor for what only a workspace admin may do (writing agent secrets or skills, taking over an automation), which needs `bex.write` (such a call answers `insufficient_token_scope` naming it; sign in to `/mcp` for those tools), and OpenFGA still decides every call (the caller needs `can_create` to start a session). `bex.read` / `bex.write` keep working as before, so a token that already holds the four scopes keeps them. Tokens stay audience-bound to the `BEX_OAUTH_RESOURCE` (`…/mcp`): `/.well-known/oauth-protected-resource/mcp/cloud-agents` names `https://api.bex.co/mcp/cloud-agents` (w37/m1144), and the consent page grants the `/mcp` audience for it.

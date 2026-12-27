@@ -254,12 +254,12 @@ func TestKeyMadeEventsNameTheKeyCreator(t *testing.T) {
 	}{
 		{audit(core.AuditVerbSuspend, key), true},
 		{audit(core.AuditVerbResume, key), true},
-		{audit(core.AuditVerbAppsRestart, key), true},
+		{audit(core.AuditVerbDeploysRestart, key), true},
 		{audit(core.AuditVerbPostgresRestarted, key), true},
 		{deploy(store.TriggerAPI, key), true}, // a deploy recorded before w1/m805
 		{audit(core.AuditVerbSuspend, "kratos-alice"), true},
 		{audit(core.AuditVerbSuspend, unattributed), false},
-		{audit(core.AuditVerbAppsRestart, revoked), false},
+		{audit(core.AuditVerbDeploysRestart, revoked), false},
 		{audit(core.AuditVerbResume, orphaned), false},
 		{deploy(store.TriggerNewCommit, ""), false}, // a push: nobody asked
 	}

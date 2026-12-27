@@ -319,6 +319,7 @@ func TestLifecycleWritesOnADeletingServiceAre404(t *testing.T) {
 	app.DeletionTimestamp = &now
 	app.Finalizers = []string{"app.bex.co/finalizer"}
 	svc, _ := newService(rec, app)
+	svc.RestartDeploy = restartThroughAuthorize(svc)
 
 	for _, value := range []string{"renamed", "\ninvalid rename"} {
 		if _, err := svc.SetDisplayName(context.Background(), "immutable-id", value); !errors.Is(err, core.ErrNotFound) {

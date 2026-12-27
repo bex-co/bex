@@ -80,8 +80,8 @@ func runRevokeOAuthGrant(ctx context.Context, cfg *Config, args []string, out, e
 		fmt.Fprintln(errOut, err)
 		return 2
 	}
-	if cfg.HydraAdminURL == "" || cfg.CPDBURI == "" {
-		fmt.Fprintln(errOut, "BEX_HYDRA_ADMIN_URL and BEX_CP_DB_URI are required: the grant lives in Hydra and the shared marker in the control-plane database")
+	if cfg.HydraAdminURL == "" {
+		fmt.Fprintln(errOut, "BEX_HYDRA_ADMIN_URL is required: the grant lives in Hydra")
 		return 2
 	}
 	pool := openControlPlaneDB(ctx, cfg.CPDBURI)

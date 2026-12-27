@@ -56,7 +56,7 @@ Migration `0086_domain_claim_state` adds the closed `pending | verified` state, 
 
 A Blueprint is held to the same uniqueness before anything is written (w5/105). Two of its declarations that claim one host, or a host and its www or apex sibling, which a claim reserves too, are refused as `BLUEPRINT_DUPLICATE_HOST` at the second declaration's `domains[i]` (or `domain`). Validation, preview and apply all compile the manifest, so the apply no longer creates the first service and then refuses the second. One service may list its own apex and www.
 
-Storeless bex-api has nowhere durable to hold pending state, so it retains the older fail-closed behavior with the new proof: run the traffic predicate synchronously before writing the App spec. It never serves an unverified host.
+An App the control plane has no row for (one applied by hand) has nowhere durable to hold pending state, so it retains the older fail-closed behavior with the new proof: run the traffic predicate synchronously before writing the App spec. It never serves an unverified host. This was the storeless bex-api's path too, until w22/m1227 made the database required.
 
 ## Projection and certificates
 
@@ -136,7 +136,7 @@ A service takes a wildcard custom domain as Render's does ([the captured flow](r
   - **A wildcard verifies only through its `*` CNAME** to its own service's platform host. A `*` record that answers with the edge addresses (an A record, ALIAS or flattening) does not verify it.
   - **A non-apex name under another workspace's wildcard, pending or verified, verifies only through a CNAME to its own service** (`verifiesOnlyThroughCNAME`, `PGStore.ForeignWildcardCovers`). Once that wildcard's `*` CNAME is in place, the name resolves to the wildcard's service and is refused (next bullet). So the name cannot verify first on the edge addresses an address-answering `*` record returns and leave the wildcard refused as in use.
   - **Every other host keeps its proof.** An apex, and a name with no other workspace's wildcard above it, still verify by address (ALIAS, flattening or A), so no existing domain changes. A name that verified before another workspace added a wildcard over it keeps its claim, and that wildcard is refused as in use (**Collisions**).
-  - **The refusal names the CNAME.** The storeless gate's refusal says the host verifies only through a CNAME, and names the record and its target.
+  - **The refusal names the CNAME.** The no-row gate's refusal says the host verifies only through a CNAME, and names the record and its target.
   - **No ADR018 entry.** It is the record type Render documents.
 - **A record that points at another service never verifies a host.** `PointsAtService`'s address branch exists for apex ALIAS and flattening. A host whose CNAME chain passes through another service's platform host points at that service, though it reaches the same edge addresses, and is refused. The chain is read one record at a time, up to 16 records. One that is longer, loops or cannot be read leaves the domain unverified until a later check. A DNS wildcard answers for every name below its base at any depth, so without this rule anyone could claim `login.eu.example.com` under someone's `*.example.com` record.
 - **Collisions.** Exact duplicates stay refused by the claim index and `UNIQUE(host)`. A wildcard also overlaps every name below its base at any depth, as its DNS record does:

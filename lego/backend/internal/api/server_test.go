@@ -64,6 +64,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/environments"
 	"github.com/bex-co/bex/lego/backend/internal/events"
 	"github.com/bex-co/bex/lego/backend/internal/github"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/jobs"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
@@ -476,6 +477,33 @@ func TestMissingHydraURLRefusesToServe(t *testing.T) {
 
 // --- REST + GraphQL + MCP surface behavior (one Core, three adapters) ---
 
+// restartAuthorizedOnly stands in for deploys.Restart in the end-to-end
+// fixtures that wire no deploy store: it authorizes the caller on the service
+// as deploys.Restart does (can_operate, through the same AuthorizeApp) and opens
+// no deploy, so those tests keep checking who may restart on each surface.
+func restartAuthorizedOnly(srv *Server) {
+	srv.Apps.RestartDeploy = func(ctx context.Context, name string) error {
+		_, err := srv.Apps.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
+		return err
+	}
+}
+
+// TestREST_ServiceRestartOpensADeploy: a restart is a deploy of the live
+// release, so with the deploy store wired it answers 200 in Render's shape;
+// TestREST_ServiceShapesAndVerbs pins the 503 without one (w22/m1227).
+func TestREST_ServiceRestartOpensADeploy(t *testing.T) {
+	id := ids.New(ids.Service)
+	web := releasedWeb("tea-a", id)
+	record := &actionStore{protected: core.ProtectedStatusUnprotected, deploys: []store.Deploy{{
+		ID: "dep-live", AppID: id, Status: store.DeployLive, Image: web.Spec.Image, ResolvedImage: web.Status.Image, Generation: 3,
+	}}}
+	h, _ := serverWith(t, &core.Base{Namespace: "default", Workspace: fixedWorkspaceResolver{tenant: "tea-a"}, Authz: allowAllChecker{}, Client: fakeClient(web)},
+		Deps{Store: record, DeployStore: deployStore{record: record}})
+	if rec := do(t, h, http.MethodPost, "/v1/services/"+id+"/restart", testToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("restart with the deploy store: %d %s, want 200", rec.Code, rec.Body)
+	}
+}
+
 func TestREST_ServiceShapesAndVerbs(t *testing.T) {
 	h, _ := serverWith(t, &core.Base{Client: fakeClient(sampleApp("web"), sampleApp("api")), Namespace: "default",
 		Clock: func() time.Time { return time.Unix(1_000_000, 0).UTC() }}, Deps{})
@@ -494,12 +522,13 @@ func TestREST_ServiceShapesAndVerbs(t *testing.T) {
 	if do(t, h, "GET", "/v1/apps", testToken, "").Code != http.StatusNotFound {
 		t.Error("retired public /v1/apps alias should return 404")
 	}
-	// verbs: suspend/resume 202, restart 200; unknown 404.
+	// verbs: suspend/resume 202; restart is a deploy, so a server with no
+	// deploy store answers it 503 (w22/m1227); unknown 404.
 	if do(t, h, "POST", "/v1/services/web/suspend", testToken, "").Code != 202 {
 		t.Error("suspend => 202")
 	}
-	if do(t, h, "POST", "/v1/services/web/restart", testToken, "").Code != 200 {
-		t.Error("restart => 200")
+	if do(t, h, "POST", "/v1/services/web/restart", testToken, "").Code != http.StatusServiceUnavailable {
+		t.Error("restart without a deploy store => 503")
 	}
 	if do(t, h, "POST", "/v1/services/nope/restart", testToken, "").Code != 404 {
 		t.Error("verb on unknown => 404")

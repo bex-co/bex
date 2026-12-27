@@ -29,6 +29,6 @@
 2. **Wildcards** (updated 2026-11-11, w4/m326): bex supports wildcard custom domains using a traffic CNAME at `*` plus an `_acme-challenge` delegation CNAME (`challengeRecord`) for DNS-01 certificate issuance. Render's third `_cf-custom-hostname` CNAME and root-domain requirement come from its Cloudflare edge and have no bex counterpart; see [wildcard-custom-domains.md](wildcard-custom-domains.md).
 3. **Invisible refusals**: reserved platform hosts and bare public suffixes are refused; Render documents no such rule, and neither can trigger for a servable domain.
 4. **Pair deletion cascade**: Render's public references do not specify it; bex's rule is in [the pairing evidence](custom-domain-pairing.md).
-5. **Storeless mode** (no Render counterpart): the same traffic predicate runs synchronously before a host enters the App spec.
+5. **An App with no control-plane row** (applied by hand; no Render counterpart): the same traffic predicate runs synchronously before a host enters the App spec.
 
 The protection the withdrawn TXT bought, and why it was traded away, is recorded as accepted residuals in [ADR005](../ADR005-custom-domain.md).

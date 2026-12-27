@@ -94,9 +94,6 @@ func TestWireTwoFactorIsQuietForTheProductionAPIKeyStore(t *testing.T) {
 func TestWireTwoFactorCapsAPIKeysAtTheirCreator(t *testing.T) {
 	base := &core.Base{}
 	gate := wireTwoFactor(&api.Deps{APIKeys: apikeys.NewHydraAPIKeys("http://hydra.invalid")}, base, nil, prometheus.NewRegistry())
-	if base.StreamKeyCreators != nil {
-		t.Fatalf("Base.StreamKeyCreators = %v without a store, want none", base.StreamKeyCreators)
-	}
 	st := store.NewPGStore(nil)
 	stored := &core.Base{}
 	wireTwoFactor(&api.Deps{}, stored, st, prometheus.NewRegistry())

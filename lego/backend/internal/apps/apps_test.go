@@ -131,7 +131,7 @@ func TestServiceListGetVerbs(t *testing.T) {
 		t.Errorf("unknown => ErrNotFound, got %v", err)
 	}
 
-	// Suspend keeps replicas; Resume clears; Restart stamps restartedAt.
+	// Suspend keeps replicas; Resume clears.
 	if _, err := svc.Suspend(context.Background(), "web"); err != nil {
 		t.Fatalf("Suspend: %v", err)
 	}
@@ -140,9 +140,6 @@ func TestServiceListGetVerbs(t *testing.T) {
 	}
 	if _, err := svc.Resume(context.Background(), "web"); err != nil || getApp(t, cl, "web").Spec.Suspended {
 		t.Errorf("resume should clear suspended: %v", err)
-	}
-	if _, err := svc.Restart(context.Background(), "web"); err != nil || getApp(t, cl, "web").Spec.RestartedAt == "" {
-		t.Errorf("restart should stamp restartedAt: %v", err)
 	}
 }
 
@@ -1928,6 +1925,7 @@ func TestDeleteManagedRowAlreadyGoneStillDeletesCR(t *testing.T) {
 
 func TestRESTFragmentRenderShape(t *testing.T) {
 	svc, _ := newService(nil, sampleApp("web"))
+	svc.RestartDeploy = func(context.Context, string) error { return nil }
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
@@ -1963,7 +1961,12 @@ func TestRESTFragmentRenderShape(t *testing.T) {
 func TestRESTUsesTypedServiceIDForResponseAndLifecycle(t *testing.T) {
 	app := managedApp(core.CRName("tea-a", "web"), "srv-c185th5c2rvvnhbfiltg")
 	app.Labels[core.LabelServiceName] = "web"
-	svc, cl := newService(nil, app)
+	svc, _ := newService(nil, app)
+	var restarted []string
+	svc.RestartDeploy = func(_ context.Context, name string) error {
+		restarted = append(restarted, name)
+		return nil
+	}
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
@@ -1982,8 +1985,9 @@ func TestRESTUsesTypedServiceIDForResponseAndLifecycle(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("restart by typed id => %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := getApp(t, cl, core.CRName("tea-a", "web")).Spec.RestartedAt; got == "" {
-		t.Fatal("restart by typed id did not stamp restartedAt")
+	// The deploy verb resolves the typed id as every verb does.
+	if len(restarted) != 1 || restarted[0] != "srv-c185th5c2rvvnhbfiltg" {
+		t.Fatalf("restart by typed id ran the deploy verb for %v, want [srv-c185th5c2rvvnhbfiltg]", restarted)
 	}
 }
 
@@ -2277,6 +2281,20 @@ func TestRESTLifecycleVerbsAnswerBodiless(t *testing.T) {
 	cron.Spec.Type = appv1alpha1.TypeCronJob
 	cron.Spec.Schedule = "0 * * * *"
 	svc, cl := newService(nil, sampleApp("web"), cron)
+	// The deploy verb Restart runs (deploys.Restart) resolves the service and
+	// refuses a cron job as this stand-in does.
+	var restarted []string
+	svc.RestartDeploy = func(ctx context.Context, name string) error {
+		a, err := svc.AuthorizeApp(ctx, core.RelCanOperate, name)
+		if err != nil {
+			return err
+		}
+		if a.Spec.Type == appv1alpha1.TypeCronJob {
+			return fmt.Errorf("%w: restart is not supported for cron jobs; trigger a run instead", core.ErrBadRequest)
+		}
+		restarted = append(restarted, name)
+		return nil
+	}
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
@@ -2310,8 +2328,8 @@ func TestRESTLifecycleVerbsAnswerBodiless(t *testing.T) {
 			status: http.StatusOK,
 			check: func(t *testing.T) {
 				t.Helper()
-				if getApp(t, cl, "web").Spec.RestartedAt == "" {
-					t.Errorf("restart did not stamp spec.restartedAt")
+				if len(restarted) != 1 || restarted[0] != "web" {
+					t.Errorf("restart ran the deploy verb for %v, want [web]", restarted)
 				}
 			},
 		},

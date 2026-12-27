@@ -54,6 +54,7 @@ func TestW6013_InvitedViewerCanOperateTheirOwnWorkspacesService(t *testing.T) {
 		// of tea-mine (can_operate allowed there).
 		Authz: &fakeChecker{deny: core.WorkspaceObject("tea-team")},
 	}}
+	svc.RestartDeploy = restartThroughAuthorize(svc)
 
 	if _, err := svc.Restart(ctxAs("bob"), "mine-web"); err != nil {
 		t.Fatalf("Restart on bob's own service: got %v, want it served — "+

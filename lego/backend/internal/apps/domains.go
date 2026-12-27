@@ -419,9 +419,12 @@ func (s *Service) challengeRecordFor(app *appv1alpha1.App, host string) *DNSReco
 	return &record
 }
 
-// requireDomainTraffic is the storeless admission gate: with no Postgres to
-// hold a pending claim, the traffic record must already point at the service
-// before the host may enter the App spec (fail-closed).
+// requireDomainTraffic is the admission gate for a host that goes straight
+// into the App spec, with no claim row to hold it pending: an App the control
+// plane has no row for (managedDomainClaims is false), with or without a
+// store. Its traffic record must already point at the service before the host
+// may enter the spec (fail-closed), or a caller could route someone else's
+// domain (w22/m1227).
 func (s *Service) requireDomainTraffic(ctx context.Context, app *appv1alpha1.App, host string) error {
 	platformHost := s.platformHost(app)
 	ok, reason := s.diagnoseDomainTraffic(ctx, app, host)

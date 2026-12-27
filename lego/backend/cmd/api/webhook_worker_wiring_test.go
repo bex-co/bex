@@ -64,7 +64,7 @@ func TestBexAPIRunsTheWebhookWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, _, err := loadFor(t, cpEnv(map[string]string{"BEX_WEBHOOK_BACKOFF": "7h"}))
+	cfg, _, err := loadFor(t, map[string]string{"BEX_WEBHOOK_BACKOFF": "7h"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@
 
 ### What we already ship
 
-The agent product is complete behind REST and GraphQL, and **MCP already has parity**: `lego/backend/internal/agentsessions/mcp.go` registers 15 tools (`spawn_agent_session`, `list_/get_agent_session`, `get_agent_session_capabilities`, `get_/update_agent_environment`, `get_agent_session_transcript`, `get_agent_session_tool_output`, `archive_/unarchive_/delete_agent_session`, `resume_agent_session`, `attach_agent_session`, `cancel_agent_session`, `steer_agent_session`). They sit on the one bex MCP server (`internal/api/server.go`, `modelcontextprotocol/go-sdk` v1.8.0, stateless streamable HTTP at `/mcp`, stdio via `api mcp-stdio`), next to 176 other tools.
+The agent product is complete behind REST and GraphQL, and **MCP already has parity**: `lego/backend/internal/agentsessions/mcp.go` registers 15 tools (`spawn_agent_session`, `list_/get_agent_session`, `get_agent_session_capabilities`, `get_/update_agent_environment`, `get_agent_session_transcript`, `get_agent_session_tool_output`, `archive_/unarchive_/delete_agent_session`, `resume_agent_session`, `attach_agent_session`, `cancel_agent_session`, `steer_agent_session`). They sit on the one bex MCP server (`internal/api/server.go`, `modelcontextprotocol/go-sdk` v1.8.0, stateless streamable HTTP at `/mcp`), next to 176 other tools.
 
 Parity is the problem. The tools mirror CRUD verbs designed for the dashboard, which holds an SSE stream open. An MCP client is an LLM in a tool loop, and it hits five gaps:
 
@@ -47,7 +47,6 @@ The coding agent stays inside the one bex MCP server (ADR006: one core, thin ada
 | --- | --- | --- |
 | `/mcp` | every toolset (unchanged) | an agent that operates the whole platform |
 | `/mcp/cloud-agents` | the `cloud-agents` toolset (D2) plus `list_workspaces` and `list_repos` | an orchestrator, CI bot or third-party agent that only delegates coding work |
-| `api mcp-stdio --toolset cloud-agents` | the same, over stdio | local dev |
 
 Both mounts share the auth middleware, rate limiter, workspace binding (`workspaceId` per call, `api/mcp_workspace.go`), scope gate and core error mapping. `/mcp/cloud-agents` advertises the same RFC 9728 metadata with that resource URL. Toolsets are a registration tag (`mcputil.AddTool(..., mcputil.Toolset("cloud-agents"))`), not separate packages, so they cannot drift from `/mcp`. Later toolsets (`deploys`, `data`, …) can use the same mechanism, but none is decided here.
 

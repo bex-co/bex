@@ -108,9 +108,8 @@ func (s *Service) shellPrecondition(ctx context.Context, a *appv1alpha1.App) str
 // meet). Restart reads with the wired verb's guards:
 // a cron job has no restart so the row is absent there, a suspended service
 // reports suspended (a saved paid plan included, w5/m929), an unmanaged
-// service reports unavailable, and otherwise the billing gate; store-off
-// (RestartDeploy nil) the verb runs no guards, so the row stays
-// unconditioned. Delete reads the same way, with
+// service or one with no deploy store reports unavailable, and otherwise the
+// billing gate. Delete reads the same way, with
 // Delete's own permission (can_create), on every type, so a Developer on a
 // protected member sees Delete disabled before typing its phrase (w4/724).
 // Read-only and non-auditing: can_view gates the projection itself; a
@@ -189,11 +188,11 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	remove, _ := core.RestrictedDecision("delete", create, protected, admin)
 	out := []core.ActionDecision{}
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
-		// No restart exists for a cron job — the verb refuses it 400 in both
-		// modes — so there is no row: absent means "not offered here", as for
-		// the shell and the maintenance toggle on the types they do not serve.
+		// No restart exists for a cron job — the verb refuses it 400 — so
+		// there is no row: absent means "not offered here", as for the shell
+		// and the maintenance toggle on the types they do not serve.
 		restartPre := ""
-		if manageOperate.Allowed() && s.RestartDeploy != nil {
+		if manageOperate.Allowed() {
 			// The wired restart (deploys.Restart — what GraphQL restartServer,
 			// REST and MCP run) refuses a suspended service, an unmanaged one,
 			// a billing-blocked workspace, and a service with no live release;
@@ -205,9 +204,11 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 			// first deploy still in flight has no live row yet (deferRestart
 			// also requires one), so both the projection and the verb treat it
 			// as no running instance; only a deploy in flight over an existing
-			// live release defers the restart behind it. The store-off verb runs no guards, so its row
-			// stays unconditioned.
+			// live release defers the restart behind it. Without the deploy
+			// store the verb answers 503, and its row reads unavailable.
 			switch {
+			case s.RestartDeploy == nil:
+				restartPre = core.PrecondUnavailable
 			case a.Spec.Suspended:
 				restartPre = core.PrecondSuspended
 			case a.Labels[core.LabelAppID] == "":

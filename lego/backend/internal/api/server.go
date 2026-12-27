@@ -380,7 +380,7 @@ type Server struct {
 
 	// OriginMetrics, when set, records bex-api's own request telemetry — the
 	// per-route HTTP histogram plus the GraphQL-operation and MCP-tool
-	// dimensions (docs/ADR088 §6). nil (tests, stdio mode) observes nothing;
+	// dimensions (docs/ADR088 §6). nil (tests) observes nothing;
 	// the HTTP families are recorded by the middleware cmd/api wraps each
 	// listener with, not from here. See httpmetrics.go.
 	OriginMetrics *OriginMetrics
@@ -1429,8 +1429,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 	}
 	// REST and MCP restart (in apps) run the same deploys verb as GraphQL
 	// restartServer, so every surface keeps the running commit (w1/m148).
-	// Without a deploy store there is no live commit, so apps keeps its CR-only
-	// restart.
+	// Without a deploy store there is no live commit, and apps answers 503.
 	var restartDeploy func(ctx context.Context, service string) error
 	// Every surface's Resume brings a service back through a new
 	// service_resumed deploy, as Render's does (w3/m643, w5/m773).
@@ -2970,8 +2969,8 @@ func resolverError(orig error) error {
 }
 
 // MCPServer returns the MCP server with every feature's tools registered. It is
-// stateless w.r.t. sessions, so one instance per Server serves stdio, every
-// HTTP session and in-memory test sessions alike (w5/107). It is built once, on
+// stateless w.r.t. sessions, so one instance per Server serves every HTTP
+// session and in-memory test sessions alike (w5/107). It is built once, on
 // first use, which Handler makes at startup: a broken tool schema still fails
 // there, and the Server's fields must be final by then.
 func (s *Server) MCPServer() *mcp.Server {
@@ -3345,28 +3344,10 @@ func (s *Server) callerWorkspace(ctx context.Context) string {
 	return workspace
 }
 
-// RunStdioToolset serves one toolset over stdio (`api mcp-stdio --toolset X`).
-func (s *Server) RunStdioToolset(ctx context.Context, name string) error {
-	srv := s.MCPToolsetServer(name)
-	if srv == nil {
-		return fmt.Errorf("unknown MCP toolset %q", name)
-	}
-	return srv.Run(withMCPSession(ctx, newMCPSessionID()), &mcp.StdioTransport{})
-}
-
 // mcpHTTPHandler serves the MCP streamable-HTTP transport (mounted at /mcp behind
 // the same auth gate as REST/GraphQL).
 func (s *Server) mcpHTTPHandler() http.Handler {
 	return mcpStreamableHandler(s.MCPServer, s.mcpEndpoint("/mcp"))
-}
-
-// RunStdio serves the MCP adapter over stdio — the transport a local agent
-// launches bex as a subprocess with. The trust boundary is the process itself
-// (no bearer applies); the HTTP transport keeps the gate. The process is one
-// MCP session, which select_workspace selects for. Blocks until the client
-// disconnects or ctx is cancelled.
-func (s *Server) RunStdio(ctx context.Context) error {
-	return s.MCPServer().Run(withMCPSession(ctx, newMCPSessionID()), &mcp.StdioTransport{})
 }
 
 // Blueprint validation owns a manifest limit and a JSON/multipart envelope

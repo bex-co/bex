@@ -44,7 +44,7 @@ limitations under the License.
 //	suspender_removed           apps.Resume       (details.actor = "user", resumedByUser = the caller;
 //	                            actor = stuck_crashlooping when only a crash loop held the service, w37/028),
 //	                            or a platform hold lifted (fact; details.actor as above)
-//	server_restarted            apps.Restart      (details.triggeredByUser = the caller)
+//	server_restarted            deploys.Restart   (details.triggeredByUser = the caller)
 //	plan_changed                apps.SetPlan, or a Blueprint sync or deploy that changed the plan (details.from/to = plan name strings)
 //	instance_count_changed      apps.Scale        (details.from/to = instance counts)
 //	autoscaling_config_changed  apps.SetAutoscaling / apps.DeleteAutoscaling (details.previous/current min+max)
@@ -411,8 +411,8 @@ const (
 //     verbs, apps.Suspend/Resume, apps.SetSourceAndRegistryCredential, the five
 //     secrets environment verbs, the three env-group link verbs, and the two
 //     one-off job verbs, apps.SetIdleTTL, apps.SetDisplayName,
-//     deploys.RegenerateDeployHook, and both restart entry points
-//     (apps.Restart, deploys.Restart; w8/379). Idle-timeout and display-name
+//     deploys.RegenerateDeployHook, and deploys.Restart (w8/379).
+//     Idle-timeout and display-name
 //     re-saves still repair projections but emit no event unless their value
 //     changed.
 //     A hook rotation always replaces the token, but its fresh authorization
@@ -421,12 +421,10 @@ const (
 //     now defer their allowed-write audit too (w34-routine/134), so refused and
 //     no-op saves emit no row.
 //
-//     server_restarted maps from BOTH restart entry points (w4/379):
-//     apps.Restart on the store-less CR-only path, and deploys.Restart when
-//     a control-plane store is wired (apps.Restart delegates to it, and the
-//     audit verb names the entry point that ran). Exactly one fires per
-//     restart; on the wired path the deploy row's deploy_started/deploy_ended
-//     still fire alongside, since bex models a restart as a release.
+//     server_restarted maps from deploys.Restart, the one restart verb: REST
+//     and MCP restart (apps.Restart) delegate to it (w4/379). The deploy
+//     row's deploy_started/deploy_ended still fire alongside, since bex
+//     models a restart as a release.
 //
 // Deliberately absent:
 //   - apps.Create — its first deploy already appears as deploy_started with
@@ -454,12 +452,9 @@ const (
 var eventTypes = map[string]string{
 	"apps.Suspend": TypeSuspenderAdded,
 	"apps.Resume":  TypeSuspenderRemoved,
-	"apps.Restart": TypeServerRestarted,
-	// w4/379: with a control-plane store wired, apps.Restart delegates to
-	// deploys.Restart, whose audit verb is its own entry point — map it too
-	// or Server Restarted stays a dead choice in production. Exactly one of
-	// the two verbs fires per restart (one entry point runs), and the
-	// deploy row still carries deploy_started/deploy_ended alongside.
+	// w4/379: apps.Restart delegates to deploys.Restart, whose audit verb is
+	// its own entry point; the deploy row still carries
+	// deploy_started/deploy_ended alongside.
 	"deploys.Restart":             TypeServerRestarted,
 	"apps.SetPlan":                TypePlanChanged,
 	"apps.Scale":                  TypeInstanceCountChanged,

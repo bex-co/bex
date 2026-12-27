@@ -52,23 +52,21 @@ func (noDeployListStore) GetAppProtectedStatus(context.Context, string) (string,
 	return core.ProtectedStatusUnprotected, nil
 }
 
-// TestActionCapabilities_RestartWithoutADeployStore: the store-off Restart
-// stamps the pods and asks nothing, so its row stays ready on a suspended
-// service; a wired one whose store cannot list deploys reads unavailable.
+// TestActionCapabilities_RestartWithoutADeployStore: without the deploy verb
+// Restart answers 503, and its row reads unavailable rather than ready
+// (w22/m1227); so does a wired one whose store cannot list deploys.
 // internal/api's table compares every other state.
 func TestActionCapabilities_RestartWithoutADeployStore(t *testing.T) {
-	a := managedApp("web", "srv-1")
-	a.Spec.Suspended = true
-	svc, _ := newService(&recordingStore{}, a)
+	svc, _ := newService(&recordingStore{}, managedApp("web", "srv-1"))
 	acts, err := svc.ActionCapabilities(context.Background(), "web")
 	if err != nil {
 		t.Fatalf("ActionCapabilities: %v", err)
 	}
-	if got := actionByID(t, acts, core.ActionRestart); got.Outcome != core.DecisionAllowed || got.Precondition != "" {
-		t.Errorf("store-off restart of a suspended service = %+v, want ready", got)
+	if got := actionByID(t, acts, core.ActionRestart); got.Precondition != core.PrecondUnavailable {
+		t.Errorf("restart without the deploy verb = %+v, want unavailable", got)
 	}
-	if _, err := svc.Restart(context.Background(), "web"); err != nil {
-		t.Errorf("store-off Restart of a suspended service = %v, want success as projected", err)
+	if _, err := svc.Restart(context.Background(), "web"); !errors.Is(err, core.ErrDeploysUnavailable) {
+		t.Errorf("Restart without the deploy verb = %v, want ErrDeploysUnavailable as projected", err)
 	}
 
 	svc, _ = newService(noDeployListStore{}, managedApp("web", "srv-1"))

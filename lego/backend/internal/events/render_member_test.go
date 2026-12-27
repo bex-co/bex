@@ -135,7 +135,7 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		{row: store.ServiceEventRow{Key: "suspender:crash", Source: store.EventSourceFact, FactType: TypeSuspenderRemoved, ReasonCode: core.SuspenderCrashLoop}},
 		// w5/203: the user's hold a resume deploy that did not go live keeps.
 		{row: store.ServiceEventRow{Key: "suspender:user", Source: store.EventSourceFact, FactType: TypeSuspenderAdded, ReasonCode: core.SuspenderUser}},
-		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.Restart", Caller: "usr-1"}},
+		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: core.AuditVerbDeploysRestart, Caller: "usr-1"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.SetPlan", PlanFrom: new("starter"), PlanTo: new("standard")}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.Scale", InstanceCountFrom: &two, InstanceCountTo: &three}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.SetAutoscaling", AutoscalingMinTo: &two, AutoscalingMaxTo: &three, AuditChanges: store.AuditChanges{AutoscalingCPUTo: &sixty}}},

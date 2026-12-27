@@ -26,52 +26,32 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w1/m148: REST POST .../restart and MCP restart_service restart on the
-// running commit. They reach apps.Service.Restart, which used to clear
-// spec.buildCommit "so the restart uses Branch HEAD".
-
-func TestRestartKeepsTheBuildCommitPin(t *testing.T) {
-	app := sampleApp("web")
-	app.Spec.Repo = "https://github.com/acme/web"
-	app.Spec.BuildCommit = "f3284af44e2f00fbfe2b2f10f04ae5243e1e2bdf"
-	cl := fakeClient(app)
-	svc := &Service{Base: &core.Base{Client: cl, Namespace: "default"}}
-
-	if _, err := svc.Restart(context.Background(), "web"); err != nil {
-		t.Fatalf("Restart: %v", err)
-	}
-	got := getApp(t, cl, "web")
-	if got.Spec.BuildCommit != app.Spec.BuildCommit {
-		t.Errorf("spec.buildCommit = %q, want the pin %q kept", got.Spec.BuildCommit, app.Spec.BuildCommit)
-	}
-	if got.Spec.RestartedAt == "" {
-		t.Error("restart must stamp spec.restartedAt")
-	}
-}
-
-// w8/379: the store-less restart records server_restarted once, after the
-// stamp lands, and a cron job's refusal records none. It used to write the
-// row when authorization passed, and once more in its patch.
-func TestStorelessRestartRecordsServerRestartedOnlyWhenItRuns(t *testing.T) {
-	cron := sampleApp("nightly")
-	cron.Spec.Type = appv1alpha1.TypeCronJob
+// w22/m1227: a restart is a deploy row, so without the deploy verb there is
+// no restart. It used to stamp spec.restartedAt itself, a second path that
+// recorded its own server_restarted row and that only the store-less mode
+// reached.
+func TestRestartWithoutTheDeployVerbRestartsNothing(t *testing.T) {
 	sink := &captureAuditSink{}
-	svc := &Service{Base: &core.Base{Client: fakeClient(sampleApp("web"), cron), Namespace: "default", Audit: sink}}
+	cl := fakeClient(sampleApp("web"))
+	svc := &Service{Base: &core.Base{Client: cl, Namespace: "default", Audit: sink}}
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
 
-	if _, err := svc.Restart(context.Background(), "nightly"); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("Restart cron job = %v, want the 400", err)
+	if _, err := svc.Restart(context.Background(), "web"); !errors.Is(err, core.ErrDeploysUnavailable) {
+		t.Fatalf("Restart = %v, want ErrDeploysUnavailable", err)
 	}
-	if n := sink.countVerb(core.AuditVerbAppsRestart); n != 0 {
-		t.Fatalf("a refused restart recorded %d server_restarted rows", n)
+	rec := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services/web/restart", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("POST restart = %d %s, want 503", rec.Code, rec.Body)
 	}
-	if _, err := svc.Restart(context.Background(), "web"); err != nil {
-		t.Fatalf("Restart: %v", err)
+	if got := getApp(t, cl, "web").Spec.RestartedAt; got != "" {
+		t.Errorf("spec.restartedAt = %q, want the App untouched", got)
 	}
-	if n := sink.countVerb(core.AuditVerbAppsRestart); n != 1 {
-		t.Fatalf("server_restarted rows = %d, want 1: %+v", n, sink.events)
+	if n := sink.countVerb(core.AuditVerbDeploysRestart); n != 0 {
+		t.Errorf("server_restarted rows = %d, want none", n)
 	}
 }
 
@@ -121,5 +101,14 @@ func TestRestartRunsTheWiredDeployVerb(t *testing.T) {
 	}
 	if got := getApp(t, cl, "web").Spec.RestartedAt; got != "" {
 		t.Errorf("refused restart patched spec.restartedAt = %q", got)
+	}
+}
+
+// restartThroughAuthorize stands in for deploys.Restart, which resolves and
+// authorizes the service through the same AuthorizeApp the other verbs use.
+func restartThroughAuthorize(svc *Service) func(context.Context, string) error {
+	return func(ctx context.Context, name string) error {
+		_, err := svc.AuthorizeApp(ctx, core.RelCanOperate, name)
+		return err
 	}
 }

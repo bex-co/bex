@@ -667,6 +667,29 @@ func TestAddDomainRequiresTrafficPointingBeforeRouting(t *testing.T) {
 	}
 }
 
+// w22/m1227: with the store on, an App the control plane has no row for has
+// no claim to hold a host pending, so its host goes straight into spec.hosts.
+// The traffic gate still refuses a host whose DNS does not point here.
+func TestAddDomainOnAnAppWithNoRowRequiresTrafficWithTheStoreOn(t *testing.T) {
+	claims := newMemoryDomainClaimStore()
+	svc, cl := newService(claims, sampleApp("web"))
+	proof := &recordingDomainTraffic{pointed: false}
+	svc.DomainTraffic = proof
+
+	if _, err := svc.AddDomain(context.Background(), "web", "someone-else.example.com"); !errors.Is(err, core.ErrConflict) || !strings.Contains(err.Error(), "domain is unverified") {
+		t.Fatalf("an unpointed host on an App with no row = %v, want the unverified-domain conflict", err)
+	}
+	if proof.host != "someone-else.example.com" {
+		t.Fatalf("traffic check asked about %q", proof.host)
+	}
+	if got := getApp(t, cl, "web").Spec.Hosts; len(got) != 0 {
+		t.Fatalf("an unpointed host became routable: %v", got)
+	}
+	if len(claims.claims) != 0 {
+		t.Fatalf("an App with no row recorded claims: %v", claims.claims)
+	}
+}
+
 func TestAddDomainIdempotent(t *testing.T) {
 	svc, cl := newService(nil, sampleApp("web"))
 

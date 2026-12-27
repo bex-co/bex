@@ -19,17 +19,17 @@ limitations under the License.
 // metrics) plus authz and API keys. It is a pure apiserver client — it patches
 // App CRs and reads pod logs; the operator does the mechanism.
 //
-// When BEX_CP_DB_URI is set it ALSO runs the control plane (the Postgres source
-// of truth, w1/m2): migrations on bex-db, the projector that turns `apps` rows
-// into App CRs, the cluster-internal tenant API on :8091, and the single-writer
-// wiring so suspend/resume update the row (not just the CR). Unset => bex-api is
-// the Render surface alone. `api mcp-stdio` (or BEX_MCP_STDIO=1) serves only the
-// MCP adapter over stdio for a local agent (DB-free).
+// It ALSO runs the control plane (the Postgres source of truth, w1/m2):
+// migrations on bex-db, the projector that turns `apps` rows into App CRs, the
+// cluster-internal tenant API on :8091, and the single-writer wiring so
+// suspend/resume update the row (not just the CR). BEX_CP_DB_URI names that
+// database, and bex-api refuses to start without it (w22/m1227).
 package main
 
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -47,6 +47,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -184,7 +185,7 @@ func requireCPAuth(token, insecure string) error {
 		log.Printf("WARNING: BEX_CP_TOKEN is empty and BEX_CP_INSECURE=1 — the control-plane API (:8091) serves UNAUTHENTICATED. Never do this outside local dev.")
 		return nil
 	}
-	return errors.New("BEX_CP_TOKEN is required when the control plane is enabled (BEX_CP_DB_URI set): the internal API grants workspace-admin and cross-tenant writes; refusing to serve it unauthenticated. Set BEX_CP_TOKEN, or set BEX_CP_INSECURE=1 to override in local dev only")
+	return errors.New("BEX_CP_TOKEN is required: the control plane's internal API grants workspace-admin and cross-tenant writes; refusing to serve it unauthenticated. Set BEX_CP_TOKEN, or set BEX_CP_INSECURE=1 to override in local dev only")
 }
 
 // sandboxKeyProvider adapts the control-plane store to the sandbox feature's
@@ -222,7 +223,6 @@ const drainWindow = 15 * time.Second
 // open exits as before.
 const streamDrainBound = time.Hour
 
-//nolint:gocyclo // w22/m1227, parked, rewrites main's start-up and drops this once main is at 50 or less (w7/m1094)
 func main() {
 	ctrl.SetLogger(controllerRuntimeLogger())
 	ctx := ctrl.SetupSignalHandler()
@@ -241,7 +241,6 @@ func main() {
 	}
 	runCommand(ctx, cfg)
 	enableAgentModelRoutes(cfg)
-	cpDBURI := cfg.CPDBURI
 	dashboardURL := cfg.DashboardURL
 	mobilePush, webPush := newPushTransports(cfg)
 	metricRegistry := prometheus.NewRegistry()
@@ -268,16 +267,7 @@ func main() {
 	pushMetrics.SetEnabled(mobilePush != nil || webPush != nil)
 	pushMetrics.SetTransports(notifications.PushTransportSender{Transport: mobilePush, WebPush: webPush})
 
-	scheme := runtime.NewScheme()
-	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-	utilruntime.Must(appv1alpha1.AddToScheme(scheme))
-
-	kubeCfg := ctrl.GetConfigOrDie() // in-cluster, or KUBECONFIG for local dev
-	// WithWatch: the App status watch (w5/m369) watches through it too.
-	cl, err := client.NewWithWatch(kubeCfg, client.Options{Scheme: scheme})
-	if err != nil {
-		log.Fatalf("kube client: %v", err)
-	}
+	cl, kubeCfg := newKubeClient()
 	// Clientset just for the pod-log + metrics-server subresources (the reads
 	// controller-runtime's client can't serve); wired into the logs/metrics deps.
 	cs, err := kubernetes.NewForConfig(kubeCfg)
@@ -286,9 +276,6 @@ func main() {
 	}
 
 	base := &core.Base{Client: cl, Namespace: cfg.Namespace}
-	if len(os.Args) > 1 && os.Args[1] == migrateContainerPolicyCommand {
-		os.Exit(runMigrateContainerPolicy(ctx, cpDBURI, base, os.Args[2:], os.Stdout, os.Stderr))
-	}
 
 	// One readiness flag for the whole pod (w1/m52): the public server's
 	// /readyz answers 200 until SIGTERM, then 503 while both servers keep
@@ -331,9 +318,7 @@ func main() {
 	}
 	egress := wireObservability(&deps, cfg)
 	// Auth (docs/ADR012-auth.md): OAuth2 API keys introspected at Hydra's admin API,
-	// Kratos sessions optional. Handler() fails fast without the Hydra URL. nil key
-	// store (stdio mode without a Hydra URL) keeps the api-key verbs answering
-	// ErrAPIKeysUnavailable instead of dialing nowhere.
+	// Kratos sessions optional. Handler() fails fast without the Hydra URL.
 	hydraAdminURL := cfg.HydraAdminURL
 	if hydraAdminURL != "" {
 		deps.APIKeys = apikeys.NewHydraAPIKeys(hydraAdminURL)
@@ -377,135 +362,111 @@ func main() {
 	managedOIDCPodTokens := &lateHandler{}
 	identityClaims := identityClaimsHandler(cfg, deps.Identities)
 
-	// Control plane (source of truth, w1/m2): opt-in via BEX_CP_DB_URI. When set,
-	// bex-api owns bex-db — run migrations, the projector (apps rows -> App CRs),
-	// the single-writer wiring, and the cluster-internal tenant API on :8091. Built
-	// before NewServer so the store is wired into the apps service. DB-free in
-	// stdio mode.
-	//
-	// rec is hoisted outside the if-block so NewServer can wire the apps.Service
-	// as the reconciler's CloneSecreter (and vice-versa) after both are constructed
-	// (w2/m11): rec.Run is deferred until after NewServer for the same reason.
-	var rec *store.Reconciler
-	// st is hoisted like rec: the outbound-webhook delivery worker (w3/m11) is
-	// constructed after NewServer (it shares deps.Mailer + the identity email
-	// lookup) but reads/writes the store directly.
-	var st *store.PGStore
-	var stripeLifecycleWorker *billing.Worker
-	var stripeLifecycleReconciler *billing.Reconciler
-	var stripeBillingAdmin store.BillingAdmin
-	if cpDBURI != "" && !cfg.MCPStdio {
-		// The datastore (Database/KeyValue) projection namespace; falls back to
-		// BEX_API_NAMESPACE so the two agree unless explicitly split.
-		appsNS := cfg.CPAppsNamespace
-		pool := openControlPlaneDB(ctx, cpDBURI)
-		defer pool.Close()
-		store.RegisterPoolMetrics(metricRegistry, pool)
+	// Control plane (source of truth, w1/m2): bex-api owns bex-db — run
+	// migrations, the projector (apps rows -> App CRs), the single-writer wiring,
+	// and the cluster-internal tenant API on :8091. Built before NewServer so the
+	// store is wired into the apps service; rec.Run waits until after NewServer,
+	// which wires the apps.Service as the reconciler's CloneSecreter (w2/m11).
+	pool := openControlPlaneDB(ctx, cfg.CPDBURI)
+	defer pool.Close()
+	store.RegisterPoolMetrics(metricRegistry, pool)
 
-		st = store.NewPGStore(pool)
-		if egress != nil {
-			egress.Store = st
-		}
-		// One instant for every workspace: the sandbox meter writes by it and
-		// the usage reads price by it (w22/m314).
-		st.SandboxUsageBilledFrom = pricing.Default.SandboxUsageBilledFrom()
-		// An agent session's sandbox switches at its own instant (w6/m566).
-		st.AgentSandboxUsageBilledFrom = pricing.Default.AgentSandboxUsageBilledFrom()
-		// A Postgres bills its storage capacity, and a Key Value no storage,
-		// from one instant too: the usage reads, the outbox and the settle
-		// totals classify both storage kinds by it (w4/m713).
-		st.StorageCapacityBilledFrom = pricing.Default.StorageCapacityBilledFrom()
-		// ADR088 §4 store-level guards: invite redemption into the pinned ops
-		// workspace skips seat/plan gating, and account-deletion disposition
-		// classifies a sole-member ops workspace blocked instead of delete.
-		st.OpsWorkspaceID = cfg.OpsWorkspace
-		rec = store.NewReconciler(cl, st)
-		// A deploy opened behind an adopted waiting deploy asks for the pass
-		// that records the deploy ahead (w8/397).
-		st.KickReconciler = rec.Kick
-		rec.ProductObserver = func(ctx context.Context, desired store.DesiredApp, app *appv1alpha1.App) {
-			apps.ObserveProductApp(ctx, st, cl, cfg.BaseDomain, desired, app)
-		}
-		rec.Metrics = store.NewReconcilerMetrics(metricRegistry)
-		// A release a suspend ended has its build deleted where Cancel's is.
-		rec.BuildNamespace = cfg.BuildNamespace
-		if cfg.CPResyncSet {
-			rec.Resync = cfg.CPResync
-		}
-		// rec.Run is started after NewServer below, so CloneSecrets is set before
-		// the first reconcile pass (w2/m11).
-		granter := wireControlPlaneFeatures(cfg, &deps, base, st, rec, authzChecker)
-		twoFactorGate := wireTwoFactor(&deps, base, st, metricRegistry)
-
-		// Usage metering (w8/m1) + retention (m4): the loop rolls usage_hourly
-		// rows up every hour (needs Prometheus; skipped without it) and compacts
-		// months older than the hot window into usage_monthly daily. The hot
-		// window is BEX_USAGE_RETENTION_MONTHS calendar months (current month
-		// included; default 3, minimum 1) — docs/ADR023-usage-metering.md.
-		usageSvc := usage.NewService(base, st, cfg.PromURL, nil)
-		if cfg.UsageRetentionSet {
-			usageSvc.RetentionMonths = cfg.UsageRetention
-		}
-		// build_seconds counts Jobs where the operator runs them — must match the
-		// manager's own BEX_BUILD_NAMESPACE, the same way Cancel's Job identity
-		// does (deps.DeployBuildNamespace below).
-		usageSvc.BuildNamespace = cfg.BuildNamespace
-		usageSvc.FreeInstanceHours = cfg.FreeInstanceHours
-		usageSvc.Metrics = usage.NewMetrics(metricRegistry)
-		deps.Usage = usageSvc
-
-		var thresholdCharges agentsession.ThresholdCharger
-		stripeLifecycleWorker, stripeLifecycleReconciler, stripeBillingAdmin, thresholdCharges = wireStripeBilling(ctx, cfg, &deps, base, cl, st, appsNS, usageSvc, billingMetrics)
-		// The environment view reads the same verdicts the mint acts on: with
-		// no charger wired (a held agent-model meter) no charge is due there
-		// either, and the tier ceiling alone binds.
-		deps.AgentSpendCharging = thresholdCharges != nil
-
-		// One replica meters at a time: both reading a cursor before either
-		// writes double-bills an hour whose served tier differs (w2/m1203).
-		usageSvc.Exclusive = st.RunExclusive
-		go usageSvc.Run(ctx)
-
-		// Audit log retention (w4/m10 + w2/m39): purges audit_events and SSH
-		// session metadata older than BEX_AUDIT_RETENTION_DAYS daily, same
-		// cadence/shape as usage's compaction loop above. The write side is
-		// base.Audit (wired above); this Service is the read verb + sweep only.
-		auditSvc := &audit.Service{Base: base, Store: st, UserIDs: st}
-		// A person's email in the log (w9/m450) comes from Kratos' admin API;
-		// unset, rows answer the usr- id alone.
-		if deps.Identities != nil {
-			auditSvc.Emails = deps.Identities
-		}
-		if cfg.AuditRetentionSet {
-			auditSvc.RetentionDays = cfg.AuditRetention
-		}
-		deps.Audit = auditSvc
-		go auditSvc.Run(ctx)
-
-		// ADR062: the model-credential mint, wired only when OpenBao is
-		// reachable. Spend: the platform route's monthly agent-model spend
-		// cap (ADR091 D5: min(admin override or pricing.yaml plan default,
-		// the trust tier's ceiling) on month-to-date cost) and the BYO key
-		// flag (D7), read through one cache that this process's key writes
-		// invalidate. Charges: the threshold charge made in the request that
-		// reaches it (D10.2a; nil without Stripe billing).
-		var modelMinter *agentsession.ModelMinter
-		if deps.Secrets != nil {
-			modelMinter = &agentsession.ModelMinter{Keys: deps.Secrets, Sessions: st, Audit: st, Spend: st, SessionSpend: st, Charges: thresholdCharges}
-			deps.AgentModelKeyChanged = modelMinter.ForgetSpend
-		}
-
-		// ADR112 D4: the public bucket gateway's two verbs, mounted on :8091 when
-		// BEX_OBJECT_STORAGE_GATEWAY_TOKEN is set.
-		objectGateway := (&objectgw.Verbs{Token: cfg.ObjectGatewayToken, Service: deps.ObjectStorage, BaseDomain: cfg.BaseDomain}).Handler()
-		startControlPlaneServer(ctx, cfg, st, rec, granter, stripeBillingAdmin, metricRegistry, originMetrics, agentMetrics, ghClient, modelMinter, twoFactorGate, opsRole, identityClaims, settingsGuardHandler(cfg, st, deps.Identities), settingsChangedHandler(cfg, st, deps.Identities, deps.WorkspaceCustomerEmail), platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sessionSandboxes, sandboxBroker, sandboxSSH, managedOIDCPodTokens, objectGateway, ready)
-	} else if opsRole != nil && !cfg.MCPStdio {
-		// ADR088 §4: without the control plane there is no :8091 mux to share,
-		// so a configured ops-role verb gets its own minimal cluster-internal
-		// listener (local dev / e2e without BEX_CP_DB_URI). Production always
-		// runs the control plane and takes the branch above.
-		startOpsRoleServer(ctx, cfg, opsRole, identityClaims, ready)
+	st := store.NewPGStore(pool)
+	if egress != nil {
+		egress.Store = st
 	}
+	// One instant for every workspace: the sandbox meter writes by it and
+	// the usage reads price by it (w22/m314).
+	st.SandboxUsageBilledFrom = pricing.Default.SandboxUsageBilledFrom()
+	// An agent session's sandbox switches at its own instant (w6/m566).
+	st.AgentSandboxUsageBilledFrom = pricing.Default.AgentSandboxUsageBilledFrom()
+	// A Postgres bills its storage capacity, and a Key Value no storage,
+	// from one instant too: the usage reads, the outbox and the settle
+	// totals classify both storage kinds by it (w4/m713).
+	st.StorageCapacityBilledFrom = pricing.Default.StorageCapacityBilledFrom()
+	// ADR088 §4 store-level guards: invite redemption into the pinned ops
+	// workspace skips seat/plan gating, and account-deletion disposition
+	// classifies a sole-member ops workspace blocked instead of delete.
+	st.OpsWorkspaceID = cfg.OpsWorkspace
+	rec := store.NewReconciler(cl, st)
+	// A deploy opened behind an adopted waiting deploy asks for the pass
+	// that records the deploy ahead (w8/397).
+	st.KickReconciler = rec.Kick
+	rec.ProductObserver = func(ctx context.Context, desired store.DesiredApp, app *appv1alpha1.App) {
+		apps.ObserveProductApp(ctx, st, cl, cfg.BaseDomain, desired, app)
+	}
+	rec.Metrics = store.NewReconcilerMetrics(metricRegistry)
+	// A release a suspend ended has its build deleted where Cancel's is.
+	rec.BuildNamespace = cfg.BuildNamespace
+	if cfg.CPResyncSet {
+		rec.Resync = cfg.CPResync
+	}
+	// rec.Run is started after NewServer below, so CloneSecrets is set before
+	// the first reconcile pass (w2/m11).
+	granter := wireControlPlaneFeatures(cfg, &deps, base, st, rec, authzChecker)
+	twoFactorGate := wireTwoFactor(&deps, base, st, metricRegistry)
+
+	// Usage metering (w8/m1) + retention (m4): the loop rolls usage_hourly
+	// rows up every hour (needs Prometheus; skipped without it) and compacts
+	// months older than the hot window into usage_monthly daily. The hot
+	// window is BEX_USAGE_RETENTION_MONTHS calendar months (current month
+	// included; default 3, minimum 1) — docs/ADR023-usage-metering.md.
+	usageSvc := usage.NewService(base, st, cfg.PromURL, nil)
+	if cfg.UsageRetentionSet {
+		usageSvc.RetentionMonths = cfg.UsageRetention
+	}
+	// build_seconds counts Jobs where the operator runs them — must match the
+	// manager's own BEX_BUILD_NAMESPACE, the same way Cancel's Job identity
+	// does (deps.DeployBuildNamespace below).
+	usageSvc.BuildNamespace = cfg.BuildNamespace
+	usageSvc.FreeInstanceHours = cfg.FreeInstanceHours
+	usageSvc.Metrics = usage.NewMetrics(metricRegistry)
+	deps.Usage = usageSvc
+
+	stripeLifecycleWorker, stripeLifecycleReconciler, stripeBillingAdmin, thresholdCharges := wireStripeBilling(ctx, cfg, &deps, base, cl, st, usageSvc, billingMetrics)
+	// The environment view reads the same verdicts the mint acts on: with
+	// no charger wired (a held agent-model meter) no charge is due there
+	// either, and the tier ceiling alone binds.
+	deps.AgentSpendCharging = thresholdCharges != nil
+
+	// One replica meters at a time: both reading a cursor before either
+	// writes double-bills an hour whose served tier differs (w2/m1203).
+	usageSvc.Exclusive = st.RunExclusive
+	go usageSvc.Run(ctx)
+
+	// Audit log retention (w4/m10 + w2/m39): purges audit_events and SSH
+	// session metadata older than BEX_AUDIT_RETENTION_DAYS daily, same
+	// cadence/shape as usage's compaction loop above. The write side is
+	// base.Audit (wired above); this Service is the read verb + sweep only.
+	auditSvc := &audit.Service{Base: base, Store: st, UserIDs: st}
+	// A person's email in the log (w9/m450) comes from Kratos' admin API;
+	// unset, rows answer the usr- id alone.
+	if deps.Identities != nil {
+		auditSvc.Emails = deps.Identities
+	}
+	if cfg.AuditRetentionSet {
+		auditSvc.RetentionDays = cfg.AuditRetention
+	}
+	deps.Audit = auditSvc
+	go auditSvc.Run(ctx)
+
+	// ADR062: the model-credential mint, wired only when OpenBao is
+	// reachable. Spend: the platform route's monthly agent-model spend
+	// cap (ADR091 D5: min(admin override or pricing.yaml plan default,
+	// the trust tier's ceiling) on month-to-date cost) and the BYO key
+	// flag (D7), read through one cache that this process's key writes
+	// invalidate. Charges: the threshold charge made in the request that
+	// reaches it (D10.2a; nil without Stripe billing).
+	var modelMinter *agentsession.ModelMinter
+	if deps.Secrets != nil {
+		modelMinter = &agentsession.ModelMinter{Keys: deps.Secrets, Sessions: st, Audit: st, Spend: st, SessionSpend: st, Charges: thresholdCharges}
+		deps.AgentModelKeyChanged = modelMinter.ForgetSpend
+	}
+
+	// ADR112 D4: the public bucket gateway's two verbs, mounted on :8091 when
+	// BEX_OBJECT_STORAGE_GATEWAY_TOKEN is set.
+	objectGateway := (&objectgw.Verbs{Token: cfg.ObjectGatewayToken, Service: deps.ObjectStorage, BaseDomain: cfg.BaseDomain}).Handler()
+	startControlPlaneServer(ctx, cfg, st, rec, granter, stripeBillingAdmin, metricRegistry, originMetrics, agentMetrics, ghClient, modelMinter, twoFactorGate, opsRole, identityClaims, settingsGuardHandler(cfg, st, deps.Identities), settingsChangedHandler(cfg, st, deps.Identities, deps.WorkspaceCustomerEmail), platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sessionSandboxes, sandboxBroker, sandboxSSH, managedOIDCPodTokens, objectGateway, ready)
 
 	// Invite delivery (w4/m12): the members feature emails invites over the same
 	// SMTP relay Kratos's courier uses (SendGrid in prod, Mailpit locally). Unset
@@ -532,9 +493,9 @@ func main() {
 	deps.DeployHookBaseURL = cfg.APIPublicURL
 	deps.SSHHost = cfg.SSHHost
 	// The Managed OIDC issuer (docs/ADR116-managed-oidc.md): its key set lives
-	// in the control-plane store, so it runs only with one. Run reloads the set
-	// every minute and inserts the first key when there is none.
-	if cfg.OIDCIssuerURL != "" && st != nil {
+	// in the control-plane store. Run reloads the set every minute and inserts
+	// the first key when there is none.
+	if cfg.OIDCIssuerURL != "" {
 		keys := &oidcissuer.KeySet{Store: st}
 		issuer, err := oidcissuer.New(cfg.OIDCIssuerURL, keys)
 		if err != nil {
@@ -556,11 +517,11 @@ func main() {
 	srv := api.NewServer(base, deps)
 	platformRebuild.set(deploys.PlatformRebuildHandler(srv.Deploys, cfg.CPToken))
 	logicalReplication.set(postgres.LogicalReplicationHandler(srv.Postgres, cfg.CPToken))
-	if srv.Sandbox != nil && st != nil {
+	if srv.Sandbox != nil {
 		sandboxPortHolds.set(srv.Sandbox.PortHoldHandler(st, cfg.CPToken))
 	}
 	workspaceDeletes.set(workspaces.OperatorDeleteHandler(srv.Workspaces, cfg.CPToken))
-	if srv.AgentSessions != nil && st != nil && cfg.SandboxExecSecret != "" {
+	if srv.AgentSessions != nil && cfg.SandboxExecSecret != "" {
 		shareFiles.set(&agentsession.ShareFileHandler{Secret: []byte(cfg.SandboxExecSecret), Files: srv.AgentSessions, Nonce: st})
 		agentResults.set(&agentsession.ResultHandler{Secret: []byte(cfg.SandboxExecSecret), Results: srv.AgentSessions, Nonce: st})
 		agentSpawns.set(&agentsession.SpawnHandler{Secret: []byte(cfg.SandboxExecSecret), Spawns: srv.AgentSessions, Nonce: st})
@@ -573,7 +534,7 @@ func main() {
 		sessionSandboxes.set(agents.SessionSandboxHandler([]byte(cfg.SandboxExecSecret), st))
 	}
 	wireSandboxSSH(sandboxSSH, cfg, srv, st)
-	if st != nil && cfg.SandboxExecSecret != "" {
+	if cfg.SandboxExecSecret != "" {
 		sandboxBroker.set(&sandbox.BrokerLookupHandler{
 			Secret: []byte(cfg.SandboxExecSecret),
 			Resolver: &sandbox.BrokerLookupResolver{
@@ -605,11 +566,8 @@ func main() {
 	wireSandboxRuntime(ctx, cfg, srv, st, metricRegistry, ready)
 	// codex round-8 #9: the signed git webhook durably claims each processed
 	// delivery body so a captured (body, signature) pair cannot be replayed into
-	// repeated deploys. A configured webhook without this durable store is
-	// rejected below; store-less deployments must leave webhook secrets unset.
-	if st != nil {
-		wireStoreServer(ctx, cfg, srv, st, ghClient)
-	}
+	// repeated deploys.
+	wireStoreServer(ctx, cfg, srv, st, ghClient)
 	// Membership rows and exact OpenFGA roles are joined by a transactional
 	// Postgres outbox. Drain it independently of request retries so an invite or
 	// downgrade survives transient OpenFGA failures and process restarts.
@@ -617,10 +575,8 @@ func main() {
 	// Every org's OpenFGA tuples, written at start and every ten minutes
 	// (w7/m464, ADR115 D5): the migration's backfilled orgs get theirs, and a
 	// write lost to a crash comes back. Removals never wait for it.
-	if st != nil {
-		go core.Poll(ctx, "organizations: reconciling OpenFGA tuples", 10*time.Minute,
-			workspaces.OrganizationTupleReconciler{Store: st, Tuples: deps.OrgTuples}.ReconcileOnce)
-	}
+	go core.Poll(ctx, "organizations: reconciling OpenFGA tuples", 10*time.Minute,
+		workspaces.OrganizationTupleReconciler{Store: st, Tuples: deps.OrgTuples}.ReconcileOnce)
 	go srv.Accounts.Run(ctx)
 	// The agent-session Completer finalizes fire-and-forget sessions from the
 	// driver's status file and the PR the agent already opened (ADR090). It is a
@@ -630,8 +586,8 @@ func main() {
 	go agentsessions.RunAttachmentSweep(ctx, srv.AgentSessions, time.Hour)
 	// ADR112 D5, D8, D9: the hourly object storage sweep (per-bucket usage, lifecycle
 	// rules, the purge of deleted workspaces) and the flush of its transfer meters.
-	// Both stay off without the control-plane store or the Wasabi credential.
-	if st != nil && deps.ObjectStorage.Enabled() {
+	// Both stay off without the Wasabi credential.
+	if deps.ObjectStorage.Enabled() {
 		objectSweeper := objectstorage.NewSweeper(deps.ObjectStorage, st)
 		objectSweeper.Exclusive = st
 		objectSweeper.Keys = deps.ObjectAccessKeys
@@ -683,8 +639,7 @@ func main() {
 		go (&metrics.RequestLogRecorder{Loki: cfg.LokiURL, Write: strings.TrimRight(cfg.PromURL, "/") + "/api/v1/write"}).Run(ctx)
 	}
 	// One-off jobs (w6/m998): record each job's run from its AppJob, so its
-	// start and end are kept for billing even when nobody reads it. No-op
-	// store-less.
+	// start and end are kept for billing even when nobody reads it.
 	go srv.Jobs.Run(ctx)
 	// Service disk usage (w2/m255): crossing 80% of a disk's size, and dropping
 	// back below, records Render's events and emails the workspace.
@@ -695,11 +650,11 @@ func main() {
 	go srv.CheckedDeploys.Run(ctx)
 	go srv.DeferredDeploys.Run(ctx)
 	// Custom-domain verification sweep (w5/m137): promotes a pending domain
-	// once its traffic DNS propagates. No-op store-less.
+	// once its traffic DNS propagates.
 	go srv.DomainVerification.Run(ctx)
 	go srv.InitialServicePorts.Run(ctx)
 	// GitHub repository ids (w10/m490): a push matches a service or Blueprint
-	// by the id, which survives a rename. No-op store-less or GitHub-less.
+	// by the id, which survives a rename. No-op GitHub-less.
 	go srv.RepoIdentities.Run(ctx)
 	if stripeLifecycleWorker != nil {
 		stripeLifecycleWorker.Notifier = notifications.BillingNotifier{Service: srv.Notifications}
@@ -725,19 +680,6 @@ func main() {
 	}
 	configureServerAuthOptions(srv, cfg)
 
-	// stdio MCP mode: `api mcp-stdio` (or BEX_MCP_STDIO=1) serves only the MCP
-	// adapter over stdin/stdout — how a local agent launches bex as a subprocess.
-	if cfg.MCPStdio {
-		log.Printf("bex-api: serving MCP over stdio (namespace %s)", base.Namespace)
-		run := srv.RunStdio
-		if cfg.MCPToolset != "" {
-			run = func(ctx context.Context) error { return srv.RunStdioToolset(ctx, cfg.MCPToolset) }
-		}
-		if err := run(ctx); err != nil {
-			log.Fatalf("bex-api mcp stdio: %v", err)
-		}
-		return
-	}
 	if cfg.PprofAddr != "" {
 		startPprofServer(ctx, cfg.PprofAddr)
 	}
@@ -751,13 +693,11 @@ func main() {
 	srv.Logs.MaxSSEConns = cfg.MaxSSEConns
 	srv.Logs.MaxSSEConnsPerSubject = cfg.MaxSSEConnsPerSubject
 	srv.Logs.MaxSSEConnsPerWorkspace = cfg.MaxSSEConnsPerWorkspace
-	if st != nil {
-		// Every held stream's caps hold across the replicas: the log tail's,
-		// the dashboard's Blueprint updates' and MCP's listening streams'.
-		srv.Logs.SubscriptionStore = st
-		srv.Apps.StreamLeaseStore = st
-		srv.StreamLeaseStore = st
-	}
+	// Every held stream's caps hold across the replicas: the log tail's, the
+	// dashboard's Blueprint updates' and MCP's listening streams'.
+	srv.Logs.SubscriptionStore = st
+	srv.Apps.StreamLeaseStore = st
+	srv.StreamLeaseStore = st
 	// w4/034: the live log tail's authorization watchdog cadence — every
 	// established SSE/WebSocket/NDJSON subscription re-runs a FRESH
 	// can_view_logs check on this interval so a revocation ends the stream
@@ -785,7 +725,7 @@ func main() {
 	go srv.GitWebhook().RunInbox(ctx)
 	// GitHub never sends a failed delivery again by itself: the redelivery pass
 	// asks it to, every five minutes on one replica (w37/m1141, ADR026 §7c).
-	if st != nil && ghClient != nil && cfg.GitHubWebhookSecret != "" {
+	if ghClient != nil && cfg.GitHubWebhookSecret != "" {
 		go (&apps.Redeliverer{GitHub: ghClient, Store: st, Metrics: apps.NewRedeliveryMetrics(metricRegistry)}).Run(ctx)
 	}
 
@@ -815,30 +755,59 @@ func main() {
 	}
 }
 
+// oneShotCommands are the commands `/api <command>` runs once, exiting with
+// its status, instead of serving. Operators run them inside the bex-api pod
+// (`kubectl -n bex-system exec deploy/bex-api -- /api <command> …`), where
+// the environment is production's. loadConfig refuses any other argument, so
+// a mistyped command never starts a server (w22/m1227).
+var oneShotCommands = map[string]func(ctx context.Context, cfg *Config, args []string) int{
+	migrateContainerPolicyCommand: func(ctx context.Context, cfg *Config, args []string) int {
+		cl, _ := newKubeClient()
+		return runMigrateContainerPolicy(ctx, cfg.CPDBURI, &core.Base{Client: cl, Namespace: cfg.Namespace}, args, os.Stdout, os.Stderr)
+	},
+	logicalReplicationCommand: func(ctx context.Context, cfg *Config, args []string) int {
+		return runLogicalReplication(ctx, cfg, args, os.Stdin, os.Stdout, os.Stderr)
+	},
+	platformRebuildCommand:             toStdout(runPlatformRebuild),
+	sandboxPortHoldCommand:             toStdout(runSandboxPortHold),
+	revokeOAuthGrantCommand:            toStdout(runRevokeOAuthGrant),
+	oidcRotateKeyCommand:               toStdout(runOIDCRotateKey),
+	oidcTestTokenCommand:               toStdout(runOIDCTestToken),
+	moveWorkspaceToOrganizationCommand: toStdout(runMoveWorkspaceToOrganization),
+}
+
+// toStdout runs a one-shot command that prints to out and errOut on the
+// process's own stdout and stderr.
+func toStdout(run func(ctx context.Context, cfg *Config, args []string, out, errOut io.Writer) int) func(context.Context, *Config, []string) int {
+	return func(ctx context.Context, cfg *Config, args []string) int {
+		return run(ctx, cfg, args, os.Stdout, os.Stderr)
+	}
+}
+
 // runCommand runs the one-shot command os.Args names, if any, and exits with
 // its status. It returns when bex-api is to serve.
 func runCommand(ctx context.Context, cfg *Config) {
-	if len(os.Args) > 1 && os.Args[1] == platformRebuildCommand {
-		os.Exit(runPlatformRebuild(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
+	if len(os.Args) < 2 {
+		return
 	}
-	if len(os.Args) > 1 && os.Args[1] == logicalReplicationCommand {
-		os.Exit(runLogicalReplication(ctx, cfg, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	if run := oneShotCommands[os.Args[1]]; run != nil {
+		os.Exit(run(ctx, cfg, os.Args[2:]))
 	}
-	if len(os.Args) > 1 && os.Args[1] == sandboxPortHoldCommand {
-		os.Exit(runSandboxPortHold(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
+}
+
+// newKubeClient is the apiserver client bex-api acts through, in-cluster or
+// from KUBECONFIG for local dev, and the config it was built from. It
+// watches too: the App status watch (w5/m369) watches through it.
+func newKubeClient() (client.WithWatch, *rest.Config) {
+	scheme := runtime.NewScheme()
+	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+	utilruntime.Must(appv1alpha1.AddToScheme(scheme))
+	kubeCfg := ctrl.GetConfigOrDie()
+	cl, err := client.NewWithWatch(kubeCfg, client.Options{Scheme: scheme})
+	if err != nil {
+		log.Fatalf("kube client: %v", err)
 	}
-	if len(os.Args) > 1 && os.Args[1] == revokeOAuthGrantCommand {
-		os.Exit(runRevokeOAuthGrant(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == oidcRotateKeyCommand {
-		os.Exit(runOIDCRotateKey(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == oidcTestTokenCommand {
-		os.Exit(runOIDCTestToken(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == moveWorkspaceToOrganizationCommand {
-		os.Exit(runMoveWorkspaceToOrganization(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
-	}
+	return cl, kubeCfg
 }
 
 // enableAgentModelRoutes turns on the dev, platform and Meta model routes
@@ -887,7 +856,7 @@ func newPushTransports(cfg *Config) (pushtransport.Transport, *pushtransport.Web
 }
 
 // wireSandboxRuntime gives the /v1/sandboxes surface its metrics, starts its
-// sweepers when the store is on, and serves its port resolver.
+// sweepers, and serves its port resolver.
 func wireSandboxRuntime(ctx context.Context, cfg *Config, srv *api.Server, st *store.PGStore, metricRegistry *prometheus.Registry, ready *serve.Readiness) {
 	// The /v1/sandboxes surface reports separately from agent sessions:
 	// they share a runtime, but only this series answers whether the sandbox API
@@ -903,19 +872,16 @@ func wireSandboxRuntime(ctx context.Context, cfg *Config, srv *api.Server, st *s
 		}
 		// Idle suspension (w2/m278): pause sandboxes past idleTimeoutSeconds
 		// with no exec or file transfer. Every replica sweeps; the store's
-		// claim makes one of them pause each sandbox. Store-off has no
-		// activity record and no tenant keys to sweep.
-		if st != nil {
-			go (&sandbox.IdleSuspender{Service: srv.Sandbox, Tenants: st}).Run(ctx)
-			// Imports whose replica died are failed, so a caller is not left
-			// polling a build no one advances (w2/m358).
-			go srv.Sandbox.RunImageSweeper(ctx)
-			// Group deletes a request could not finish (w2/m359).
-			go srv.Sandbox.RunGroupDeleteSweeper(ctx)
-			// Snapshot captures are settled, and deleted and expired
-			// snapshots' images reaped (w32/m285).
-			go srv.Sandbox.RunSnapshotSweeper(ctx)
-		}
+		// claim makes one of them pause each sandbox.
+		go (&sandbox.IdleSuspender{Service: srv.Sandbox, Tenants: st}).Run(ctx)
+		// Imports whose replica died are failed, so a caller is not left
+		// polling a build no one advances (w2/m358).
+		go srv.Sandbox.RunImageSweeper(ctx)
+		// Group deletes a request could not finish (w2/m359).
+		go srv.Sandbox.RunGroupDeleteSweeper(ctx)
+		// Snapshot captures are settled, and deleted and expired
+		// snapshots' images reaped (w32/m285).
+		go srv.Sandbox.RunSnapshotSweeper(ctx)
 		if cfg.SandboxPortsResolveAddr != "" {
 			startSandboxPortsResolver(ctx, cfg.SandboxPortsResolveAddr, srv.Sandbox.PortResolveHandler(), ready)
 		}
@@ -1032,16 +998,14 @@ func wireObservability(deps *api.Deps, cfg *Config) *egressquery.Reader {
 // multi-tenant API requires is validated in loadConfig.
 //
 // Authorization (docs/ADR012-auth.md): unset => authz disabled (every verb allowed,
-// the pre-m4 behavior); set => every verb checks OpenFGA, fail closed. NOT
-// wired in stdio mode: that transport's trust boundary is the subprocess itself
-// (no auth gate, so no identity — a wired checker would deny all).
+// the pre-m4 behavior); set => every verb checks OpenFGA, fail closed.
 func wireAuthz(base *core.Base, cfg *Config) core.Checker {
 	var authzChecker core.Checker
-	if cfg.OpenFGAURL != "" && !cfg.MCPStdio {
+	if cfg.OpenFGAURL != "" {
 		authzChecker = authz.NewOpenFGAChecker(cfg.OpenFGAURL, cfg.OpenFGAToken)
 		base.Authz = authzChecker
 	}
-	// w1/m53 + w1/m65 F16: the store-on/OpenFGA-off FAIL-CLOSED posture (and
+	// w1/m53 + w1/m65 F16: the OpenFGA-off FAIL-CLOSED posture (and
 	// its BEX_ALLOW_INSECURE_AUTHZ=1 single-member/local-dev override) is
 	// enforced by loadConfig, before any side effect.
 	return authzChecker
@@ -1103,29 +1067,19 @@ func configureServerAuthOptions(srv *api.Server, cfg *Config) {
 	// second accepted key so installed repos redeploy hands-free
 	// (docs/ADR026-github-integration.md).
 	srv.GitHubWebhookSecret = cfg.GitHubWebhookSecret
-	if err := validateWebhookReplayConfig(srv.WebhookSecret, srv.GitHubWebhookSecret, srv.WebhookReplays != nil); err != nil {
-		log.Fatal(err)
-	}
-	// codex #4: in multitenant mode (control-plane store active), reject the shared
-	// manual webhook secret because it carries no per-workspace binding and would
-	// authorize cross-tenant deployment mutations. The GitHub App key is unaffected.
-	srv.MultitenantWebhook = cfg.CPDBURI != ""
+	// codex #4: bex-api is multitenant, so reject the shared manual webhook
+	// secret: it carries no per-workspace binding and would authorize
+	// cross-tenant deployment mutations. The GitHub App key is unaffected.
+	srv.MultitenantWebhook = true
 	if srv.Apps != nil {
 		srv.Apps.ManualWebhookDisabled = srv.MultitenantWebhook
 	}
 }
 
-func validateWebhookReplayConfig(manualSecret, githubSecret string, durableReplays bool) error {
-	if (manualSecret != "" || githubSecret != "") && !durableReplays {
-		return errors.New("Git webhooks require BEX_CP_DB_URI for durable replay protection")
-	}
-	return nil
-}
-
 // wireGitHubApp wires the GitHub App integration (docs/ADR026-github-integration.md): private-repo deploys +
 // zero-config push-to-deploy. Wired only when all three BEX_GITHUB_APP_* vars
 // are set (and the key parses) — else the git-connect verbs 503. The store
-// half (git_connections) is wired inside the BEX_CP_DB_URI block below.
+// half (git_connections) is wired with the control-plane store below.
 func wireGitHubApp(deps *api.Deps, cfg *Config, registerer prometheus.Registerer) *github.Client {
 	var ghClient *github.Client
 	if appID, key, slug := cfg.GitHubAppID, cfg.GitHubAppPrivateKey, cfg.GitHubAppSlug; appID != "" && key != "" && slug != "" {
@@ -1192,9 +1146,7 @@ func wireTwoFactor(deps *api.Deps, base *core.Base, st *store.PGStore, registere
 	base.KeyCreators = gate
 	// A stream names its key only by subject, so people's streams are asked
 	// about too: the membership rows answer, and Hydra is never needed.
-	if st != nil {
-		base.StreamKeyCreators = st
-	}
+	base.StreamKeyCreators = st
 	deps.TwoFactorChanged = gate.Invalidate
 	// The enable confirmation lists who a requirement would block by the
 	// gate's own assessment (w7/m471); a missing lookup answers "could not
@@ -1366,7 +1318,7 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 	// same store (tenant_members + tenant_invites) and keeps OpenFGA role
 	// tuples in step. Granter/Revoker are the OpenFGA checker when authz is
 	// wired; a nil pair means the store records roles while authz isn't yet
-	// enforcing them (store on, BEX_OPENFGA_URL off).
+	// enforcing them (BEX_OPENFGA_URL unset).
 	deps.MembersStore = st
 	if g, ok := authzChecker.(members.RoleGranter); ok {
 		deps.MembersGranter = g
@@ -1388,8 +1340,8 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 	// tenant on a human's first login), and the key-binder (ties minted keys
 	// to their tenant). The OpenFGA checker is the membership granter when
 	// authz is wired; a nil granter means the store isolates tenants by
-	// filtering while authz isn't yet enforcing roles (store on,
-	// BEX_OPENFGA_URL off).
+	// filtering while authz isn't yet enforcing roles (BEX_OPENFGA_URL
+	// unset).
 	var granter store.MembershipGranter
 	if g, ok := authzChecker.(store.MembershipGranter); ok {
 		granter = g
@@ -1417,7 +1369,7 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 // unchanged. The returned ThresholdCharger is the model mint's agent-model
 // threshold charger (ADR091 D10.2a), nil while billing or the agent-model
 // meter is off.
-func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *core.Base, cl client.Client, st *store.PGStore, appsNS string, usageSvc *usage.Service, billingMetrics *billing.Metrics) (*billing.Worker, *billing.Reconciler, store.BillingAdmin, agentsession.ThresholdCharger) {
+func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *core.Base, cl client.Client, st *store.PGStore, usageSvc *usage.Service, billingMetrics *billing.Metrics) (*billing.Worker, *billing.Reconciler, store.BillingAdmin, agentsession.ThresholdCharger) {
 	var stripeLifecycleWorker *billing.Worker
 	var stripeLifecycleReconciler *billing.Reconciler
 	var stripeBillingAdmin store.BillingAdmin
@@ -1541,7 +1493,7 @@ func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *c
 			reconcileEvery := cfg.StripeReconcileInterval
 			lifecycle = &billing.Lifecycle{Store: st, GracePeriod: grace, ExpectedLivemode: stripeClient.ExpectedLivemode()}
 			// ADR088 §4: dunning must never suspend the pinned ops workspace.
-			enforcer := &billing.KubernetesEnforcer{Client: cl, Store: st, Namespace: appsNS, OpsWorkspaceID: cfg.OpsWorkspace}
+			enforcer := &billing.KubernetesEnforcer{Client: cl, Store: st, Namespace: cfg.CPAppsNamespace, OpsWorkspaceID: cfg.OpsWorkspace}
 			stripeLifecycleWorker = &billing.Worker{Store: st, Enforcer: enforcer, ExpectedLivemode: stripeClient.ExpectedLivemode()}
 			stripeLifecycleReconciler = &billing.Reconciler{Store: st, Provider: stripeClient, GracePeriod: grace, Interval: reconcileEvery, Metrics: billingMetrics, ExpectedLivemode: stripeClient.ExpectedLivemode()}
 			log.Printf("bex-api Stripe dunning enabled (livemode %t, grace %s, reconcile %s)", stripeClient.ExpectedLivemode(), grace, reconcileEvery)
@@ -1605,10 +1557,10 @@ func (t thresholdCharger) ChargeThreshold(ctx context.Context, charge agentsessi
 
 // wireSandboxSSH binds the internal verbs an SSH login or a web shell into a
 // sandbox resolves and holds it through, as its caller, with the gate
-// `sandboxes exec` runs (w8-routine/m991). Without sandboxes, a store or the
-// gateway's secret they stay unbound and answer 503.
+// `sandboxes exec` runs (w8-routine/m991). Without sandboxes or the gateway's
+// secret they stay unbound and answer 503.
 func wireSandboxSSH(verbs *lateHandler, cfg *Config, srv *api.Server, st *store.PGStore) {
-	if srv.Sandbox == nil || st == nil || cfg.SandboxExecSecret == "" {
+	if srv.Sandbox == nil || cfg.SandboxExecSecret == "" {
 		return
 	}
 	verbs.set(&agentsession.SandboxSSHHandler{
@@ -1962,27 +1914,6 @@ func startSandboxPortsResolver(ctx context.Context, addr string, h http.Handler,
 	go serveAuxiliary(ctx, "bex-api sandbox-ports resolver", srv, ready)
 }
 
-// startOpsRoleServer starts the cluster-internal listener with ONLY the ADR088
-// ops-role verb (and the identity-claims verb beside it) mounted — the control-plane-less shape (local dev / e2e
-// without BEX_CP_DB_URI). With the control plane on, the verb instead shares
-// the :8091 mux (startControlPlaneServer); either way it never touches the
-// public :8090 surface.
-func startOpsRoleServer(ctx context.Context, cfg *Config, h *opsrole.Handler, identityClaims *identityclaims.Handler, ready *serve.Readiness) {
-	// loadConfig parses BEX_CP_ADDR under its own copy of the "internal
-	// listener will run" predicate; if the two ever drift, an empty addr here
-	// would make net/http bind ":http" (port 80) — a silent misbind on a
-	// privileged port. Refuse loudly instead.
-	if cfg.CPAddr == "" {
-		log.Fatalf("bex-api ops-role listener: BEX_CP_ADDR empty (loadConfig's listener predicate drifted from startup's)")
-	}
-	internalRoot := http.NewServeMux()
-	opsrole.Register(internalRoot, h)
-	identityclaims.Register(internalRoot, identityClaims)
-	srv := newHTTPServer(cfg.CPAddr, internalRoot)
-	log.Printf("bex-api internal ops-role verb on %s (control plane off)", cfg.CPAddr)
-	go serveAuxiliary(ctx, "bex-api ops-role listener", srv, ready)
-}
-
 // wireSandboxes wires hosted agent sandboxes (pillar 5, ADR042/w3/m32): the
 // OpenSandbox lifecycle client only when BEX_OPENSANDBOX_URL is set — unset =>
 // the sandbox verbs 503 and the feature is not registered (byte-identical). The
@@ -2083,136 +2014,131 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 					// The pinned CLI's run connect-token handshake (w7/m147): the
 					// minted `uri` is on the public API origin, and the token is
 					// single-use across both replicas through the shared store (the
-					// same shell_ticket_nonces claim the gateway uses; st nil ⇒
-					// process-local, as for shells).
+					// same shell_ticket_nonces claim the gateway uses).
 					PublicURL: cfg.APIPublicURL,
-					Nonces:    &sshgateway.NonceGuard{Store: nonceStoreOrNil(st)},
+					Nonces:    &sshgateway.NonceGuard{Store: st},
 					// A deploy waits for the command streams and file
 					// transfers in flight (w8-routine/446).
 					Streams: streams,
 				}
 			}
 		}
-		// Multi-tenant OpenSandbox (m32 t006): with the control plane enabled, each
-		// workspace gets an opaque tenant key the sandbox feature stamps as the
+		// Multi-tenant OpenSandbox (m32 t006): each workspace gets an opaque tenant key the sandbox feature stamps as the
 		// OPEN-SANDBOX-API-KEY header; the server resolves it back through the CP
-		// tenant-lookup endpoint to the `<ws>-sandbox` namespace. Without the store
-		// (st nil), Keys stays nil and OpenSandbox must run single-tenant.
-		if st != nil {
-			deps.SandboxKeys = sandboxKeyProvider{st}
-			deps.SandboxStorage = st
-			deps.SandboxMeter = &sandbox.Meter{Client: deps.SandboxClient, Store: st, StorageMetrics: sandbox.NewStorageMetrics(reg)}
-			// A sandbox billed on use pays for the CPU its pod used, read from
-			// Prometheus. Without Prometheus nothing is read and nothing billed.
-			deps.SandboxMeter.CPUMetrics = sandbox.NewCPUMetrics(reg)
-			if cfg.PromURL != "" {
-				deps.SandboxMeter.CPU = sandbox.PrometheusCPU{Base: cfg.PromURL}
-			}
-			// The reaper's registry client: the meter deletes a gone sandbox's images
-			// with it, the workspace purge a deleted workspace's suspended ones, and
-			// the orphan sweep what a deleted workspace left (w22/017).
-			var registryReaper *sandbox.RegistryReaper
-			// A suspended sandbox pays for its retained image, sized from its manifest
-			// in the registry. Unset, nothing is sized and nothing billed.
-			if cfg.SandboxSnapshotRegistryURL != "" {
-				registry := sandbox.RegistryConfig{
-					BaseURL:   cfg.SandboxSnapshotRegistryURL,
-					Prefix:    cfg.SandboxSnapshotRepoPrefix,
-					Container: cfg.SandboxSnapshotContainer,
-					User:      cfg.SandboxSnapshotRegistryUser,
-					Password:  cfg.SandboxSnapshotRegistryPassword,
-				}
-				reaper := registry
-				// The operator-minted Secret wins over the plain variables, and is read
-				// again as it rotates. Deleting a gone sandbox's images needs its own
-				// credential with the delete action; without one they stay (Zot
-				// retention keeps five tags).
-				reap := cfg.SandboxSnapshotRegistryGCUser != ""
-				if cfg.SandboxSnapshotRegistrySecret != "" {
-					key, _ := parseSecretRef(cfg.SandboxSnapshotRegistrySecret) // validated in config
-					registry.Credentials = secretCredentials(cl, key, registrySecretReaderUserKey, registrySecretReaderPasswordKey, time.Now)
-					reaper.Credentials = secretCredentials(cl, key, registrySecretReaperUserKey, registrySecretReaperPasswordKey, time.Now)
-					reap = true
-				} else {
-					reaper.User, reaper.Password = cfg.SandboxSnapshotRegistryGCUser, cfg.SandboxSnapshotRegistryGCPass
-				}
-				deps.SandboxMeter.Sizer = &sandbox.RegistrySizer{RegistryConfig: registry}
-				if reap {
-					registryReaper = &sandbox.RegistryReaper{RegistryConfig: reaper}
-					deps.SandboxMeter.Reaper = registryReaper
-				}
-				// Imported sandbox images (w2/m358) are written by the operator's
-				// importer user, so they need the operator-minted Secret; the
-				// reaper deletes a deleted group's images (w2/m359).
-				if cfg.SandboxSnapshotRegistrySecret != "" {
-					key, _ := parseSecretRef(cfg.SandboxSnapshotRegistrySecret) // validated in config
-					importer := registry
-					importer.Credentials = secretCredentials(cl, key, registrySecretImporterUserKey, registrySecretImporterPasswordKey, time.Now)
-					deps.SandboxImages = sandbox.NewImages(st, importer)
-					deps.SandboxImages.Reaper = &sandbox.RegistryReaper{RegistryConfig: reaper}
-					deps.SandboxImages.PlatformBudgetBytes = int64(cfg.SandboxImportPlatformBudgetGB) * store.BytesPerDecimalGB
-					// Sandbox snapshots (w32/m285) live in the same registry: the
-					// importer copies a capture's committed image into the
-					// snapshot's own repository, and the reaper deletes it.
-					deps.SandboxSnapshots = &sandbox.Snapshots{
-						Store:  st,
-						Reaper: &sandbox.RegistryReaper{RegistryConfig: reaper},
-						Limits: store.SandboxSnapshotLimits{
-							PerRequesterPerMinute: sandbox.DefaultSnapshotCapturesPerMinute,
-							InFlight:              cfg.SandboxSnapshotCapturesInFlight,
-							PerGroup:              cfg.SandboxMaxSnapshotsPerGroup,
-						},
-					}
-				}
-			}
-			go deps.SandboxMeter.Run(ctx)
-			// The orphan sweep deletes the registry images, and the shared
-			// filesystem store's data (w6/m888 t006), of workspaces whose row is
-			// gone, and the data a deleted shared filesystem's purge left
-			// (w8-routine/m986), so it is for the control plane that owns the
-			// registry and the store alone: with another identity on the same
-			// ones it would see its neighbour's workspaces as gone (ADR043 D9
-			// scopes every prune the same way).
-			if (registryReaper != nil || deps.SandboxSharedFilesystemAgent != nil) && (cfg.CPIdentity == "" || cfg.CPIdentity == store.DefaultControlPlaneIdentity) {
-				sweeper := &sandbox.OrphanSweeper{Reaper: registryReaper, SharedFilesystems: deps.SandboxSharedFilesystemAgent, Workspaces: st, Filesystems: st, Metrics: deps.SandboxMeter.StorageMetrics}
-				// It also attributes every image of a workspace that exists,
-				// reporting (or, when switched on, deleting) the ones nothing
-				// owns (ADR130 D2, w9/m1170).
-				if registryReaper != nil && deps.SandboxClient != nil {
-					sweeper.Owners = st
-					sweeper.Live = sandbox.TenantSandboxes{Client: deps.SandboxClient, Keys: st}
-					sweeper.Sandboxes = cfg.SandboxOrphanSweepSandboxes
-				}
-				go sweeper.Run(ctx)
-			}
-			// Idle suspension (w2/m278): exec/file activity is recorded in the
-			// store; the sweeper itself starts once the Service exists.
-			deps.SandboxActivity = st
-			deps.SandboxNames = st
-			deps.SandboxRecords = st
-			deps.SandboxExposedPorts = st
-			deps.SandboxExecutions = st
-			deps.SandboxLifecycle = st
-			// A sandbox's Cost in its drawer, from its billed rows (w1/m759).
-			deps.SandboxBilledUsage = st
-			// Sandbox groups and their concurrency limits (w22/m311).
-			deps.SandboxGroups = st
-			// Render's shared filesystems (w6/m888).
-			deps.SandboxSharedFilesystems = st
-			// Sandbox group credentials (w2/m532, ADR122).
-			deps.SandboxCredentials = st
-			// Workspace-delete sandbox teardown (w1/m61): stop the workspace's
-			// running OpenSandbox sandboxes before the tenant row (and its sandbox
-			// key, migration 0056) cascade away. It joins the PRE-cascade purgers so
-			// the key still resolves; st satisfies sandbox.PurgeKeyLookup (lookup-only,
-			// never minting). Only meaningful with the store on (workspace delete
-			// needs it) and the client wired — both true in this branch. The same
-			// purge deletes the images of the workspace's suspended sandboxes with the
-			// meter's reaper (w22/017), listed from rows the cascade is about to drop.
-			deps.WorkspacePreCascadePurgers = append(deps.WorkspacePreCascadePurgers,
-				&sandbox.WorkspacePurger{Client: deps.SandboxClient, Keys: st, Records: st, Images: deps.SandboxImages, AgentBuilds: st, AgentRetained: st, Reaper: deps.SandboxMeter.Reaper, Storage: st, Snapshots: deps.SandboxSnapshots, Credentials: st, CredentialVault: sandbox.NewCredentialVault(deps.Secrets),
-					SharedFilesystems: deps.SandboxSharedFilesystemAgent})
+		// tenant-lookup endpoint to the `<ws>-sandbox` namespace.
+		deps.SandboxKeys = sandboxKeyProvider{st}
+		deps.SandboxStorage = st
+		deps.SandboxMeter = &sandbox.Meter{Client: deps.SandboxClient, Store: st, StorageMetrics: sandbox.NewStorageMetrics(reg)}
+		// A sandbox billed on use pays for the CPU its pod used, read from
+		// Prometheus. Without Prometheus nothing is read and nothing billed.
+		deps.SandboxMeter.CPUMetrics = sandbox.NewCPUMetrics(reg)
+		if cfg.PromURL != "" {
+			deps.SandboxMeter.CPU = sandbox.PrometheusCPU{Base: cfg.PromURL}
 		}
+		// The reaper's registry client: the meter deletes a gone sandbox's images
+		// with it, the workspace purge a deleted workspace's suspended ones, and
+		// the orphan sweep what a deleted workspace left (w22/017).
+		var registryReaper *sandbox.RegistryReaper
+		// A suspended sandbox pays for its retained image, sized from its manifest
+		// in the registry. Unset, nothing is sized and nothing billed.
+		if cfg.SandboxSnapshotRegistryURL != "" {
+			registry := sandbox.RegistryConfig{
+				BaseURL:   cfg.SandboxSnapshotRegistryURL,
+				Prefix:    cfg.SandboxSnapshotRepoPrefix,
+				Container: cfg.SandboxSnapshotContainer,
+				User:      cfg.SandboxSnapshotRegistryUser,
+				Password:  cfg.SandboxSnapshotRegistryPassword,
+			}
+			reaper := registry
+			// The operator-minted Secret wins over the plain variables, and is read
+			// again as it rotates. Deleting a gone sandbox's images needs its own
+			// credential with the delete action; without one they stay (Zot
+			// retention keeps five tags).
+			reap := cfg.SandboxSnapshotRegistryGCUser != ""
+			if cfg.SandboxSnapshotRegistrySecret != "" {
+				key, _ := parseSecretRef(cfg.SandboxSnapshotRegistrySecret) // validated in config
+				registry.Credentials = secretCredentials(cl, key, registrySecretReaderUserKey, registrySecretReaderPasswordKey, time.Now)
+				reaper.Credentials = secretCredentials(cl, key, registrySecretReaperUserKey, registrySecretReaperPasswordKey, time.Now)
+				reap = true
+			} else {
+				reaper.User, reaper.Password = cfg.SandboxSnapshotRegistryGCUser, cfg.SandboxSnapshotRegistryGCPass
+			}
+			deps.SandboxMeter.Sizer = &sandbox.RegistrySizer{RegistryConfig: registry}
+			if reap {
+				registryReaper = &sandbox.RegistryReaper{RegistryConfig: reaper}
+				deps.SandboxMeter.Reaper = registryReaper
+			}
+			// Imported sandbox images (w2/m358) are written by the operator's
+			// importer user, so they need the operator-minted Secret; the
+			// reaper deletes a deleted group's images (w2/m359).
+			if cfg.SandboxSnapshotRegistrySecret != "" {
+				key, _ := parseSecretRef(cfg.SandboxSnapshotRegistrySecret) // validated in config
+				importer := registry
+				importer.Credentials = secretCredentials(cl, key, registrySecretImporterUserKey, registrySecretImporterPasswordKey, time.Now)
+				deps.SandboxImages = sandbox.NewImages(st, importer)
+				deps.SandboxImages.Reaper = &sandbox.RegistryReaper{RegistryConfig: reaper}
+				deps.SandboxImages.PlatformBudgetBytes = int64(cfg.SandboxImportPlatformBudgetGB) * store.BytesPerDecimalGB
+				// Sandbox snapshots (w32/m285) live in the same registry: the
+				// importer copies a capture's committed image into the
+				// snapshot's own repository, and the reaper deletes it.
+				deps.SandboxSnapshots = &sandbox.Snapshots{
+					Store:  st,
+					Reaper: &sandbox.RegistryReaper{RegistryConfig: reaper},
+					Limits: store.SandboxSnapshotLimits{
+						PerRequesterPerMinute: sandbox.DefaultSnapshotCapturesPerMinute,
+						InFlight:              cfg.SandboxSnapshotCapturesInFlight,
+						PerGroup:              cfg.SandboxMaxSnapshotsPerGroup,
+					},
+				}
+			}
+		}
+		go deps.SandboxMeter.Run(ctx)
+		// The orphan sweep deletes the registry images, and the shared
+		// filesystem store's data (w6/m888 t006), of workspaces whose row is
+		// gone, and the data a deleted shared filesystem's purge left
+		// (w8-routine/m986), so it is for the control plane that owns the
+		// registry and the store alone: with another identity on the same
+		// ones it would see its neighbour's workspaces as gone (ADR043 D9
+		// scopes every prune the same way).
+		if (registryReaper != nil || deps.SandboxSharedFilesystemAgent != nil) && (cfg.CPIdentity == "" || cfg.CPIdentity == store.DefaultControlPlaneIdentity) {
+			sweeper := &sandbox.OrphanSweeper{Reaper: registryReaper, SharedFilesystems: deps.SandboxSharedFilesystemAgent, Workspaces: st, Filesystems: st, Metrics: deps.SandboxMeter.StorageMetrics}
+			// It also attributes every image of a workspace that exists,
+			// reporting (or, when switched on, deleting) the ones nothing
+			// owns (ADR130 D2, w9/m1170).
+			if registryReaper != nil && deps.SandboxClient != nil {
+				sweeper.Owners = st
+				sweeper.Live = sandbox.TenantSandboxes{Client: deps.SandboxClient, Keys: st}
+				sweeper.Sandboxes = cfg.SandboxOrphanSweepSandboxes
+			}
+			go sweeper.Run(ctx)
+		}
+		// Idle suspension (w2/m278): exec/file activity is recorded in the
+		// store; the sweeper itself starts once the Service exists.
+		deps.SandboxActivity = st
+		deps.SandboxNames = st
+		deps.SandboxRecords = st
+		deps.SandboxExposedPorts = st
+		deps.SandboxExecutions = st
+		deps.SandboxLifecycle = st
+		// A sandbox's Cost in its drawer, from its billed rows (w1/m759).
+		deps.SandboxBilledUsage = st
+		// Sandbox groups and their concurrency limits (w22/m311).
+		deps.SandboxGroups = st
+		// Render's shared filesystems (w6/m888).
+		deps.SandboxSharedFilesystems = st
+		// Sandbox group credentials (w2/m532, ADR122).
+		deps.SandboxCredentials = st
+		// Workspace-delete sandbox teardown (w1/m61): stop the workspace's
+		// running OpenSandbox sandboxes before the tenant row (and its sandbox
+		// key, migration 0056) cascade away. It joins the PRE-cascade purgers so
+		// the key still resolves; st satisfies sandbox.PurgeKeyLookup (lookup-only,
+		// never minting). Only meaningful with the client wired, as it is in
+		// this branch. The same
+		// purge deletes the images of the workspace's suspended sandboxes with the
+		// meter's reaper (w22/017), listed from rows the cascade is about to drop.
+		deps.WorkspacePreCascadePurgers = append(deps.WorkspacePreCascadePurgers,
+			&sandbox.WorkspacePurger{Client: deps.SandboxClient, Keys: st, Records: st, Images: deps.SandboxImages, AgentBuilds: st, AgentRetained: st, Reaper: deps.SandboxMeter.Reaper, Storage: st, Snapshots: deps.SandboxSnapshots, Credentials: st, CredentialVault: sandbox.NewCredentialVault(deps.Secrets),
+				SharedFilesystems: deps.SandboxSharedFilesystemAgent})
 	}
 }
 
@@ -2316,7 +2242,7 @@ func wireAgentSessions(deps *api.Deps, cfg *Config) {
 // single-writer lock; both need a cluster client, to read Apps and write
 // their token Secrets, and to review a pod's token and read the Pod.
 func managedOIDCWorkers(srv *api.Server, st *store.PGStore, cl client.Client, reg prometheus.Registerer) (*managedoidc.Minter, *managedoidc.PodTokens) {
-	if srv.OIDCIssuer == nil || st == nil || cl == nil {
+	if srv.OIDCIssuer == nil {
 		return nil, nil
 	}
 	metrics := managedoidc.NewMetrics(reg)
@@ -2339,84 +2265,81 @@ func wireReconcilers(ctx context.Context, srv *api.Server, rec *store.Reconciler
 	// WorkspacePurger that workspace delete already uses — just the per-app method.
 	srv.Apps.SecretsEraser = &secrets.WorkspacePurger{Service: srv.Secrets}
 
-	if rec != nil {
-		rec.CloneSecrets = srv.Apps.ReconcilerCloneSecreter()
-		srv.Apps.Kick = rec.Kick
-		// DeployNotifier (w3/m9): srv.Notifications structurally satisfies
-		// store.DeployNotifier (NotifyDeploy), so every deploy the reconciler
-		// closes as succeeded/failed fans out to the workspace's members —
-		// same wiring shape as CloneSecrets, deferred until here so it's set
-		// before the first reconcile pass.
-		rec.DeployNotifier = srv.Notifications
-		// BuildFanout (w2/m254, ADR097 §5): a build source's live build deploys
-		// to its linked auto-deploy services.
-		rec.BuildFanout = srv.Deploys
+	rec.CloneSecrets = srv.Apps.ReconcilerCloneSecreter()
+	srv.Apps.Kick = rec.Kick
+	// DeployNotifier (w3/m9): srv.Notifications structurally satisfies
+	// store.DeployNotifier (NotifyDeploy), so every deploy the reconciler
+	// closes as succeeded/failed fans out to the workspace's members —
+	// same wiring shape as CloneSecrets, deferred until here so it's set
+	// before the first reconcile pass.
+	rec.DeployNotifier = srv.Notifications
+	// BuildFanout (w2/m254, ADR097 §5): a build source's live build deploys
+	// to its linked auto-deploy services.
+	rec.BuildFanout = srv.Deploys
 
-		// Per-tenant namespace isolation (ADR043): whenever the store is wired the
-		// control plane also provisions each workspace's `<ws>` and `<ws>-sandbox`
-		// namespaces with base ResourceQuota/LimitRange/default-deny NetworkPolicy,
-		// and prunes them for deleted workspaces. App CRs project into `<ws>`.
-		// BEX_CP_IDENTITY scopes both cluster-scoped prunes to this control-plane
-		// instance; unset => "production" (docs/ADR043 D9). Fatal on a malformed
-		// value: it is projected into a label, and an invalid one would fail every
-		// namespace apply while ReconcileOnce collects those errors per-workspace
-		// without ever exiting — so the process would come up healthy, provision
-		// nothing, and keep pruning.
-		// (Validated as a Kubernetes label value in loadConfig, before any
-		// side effect.)
-		cpIdentity := cfg.CPIdentity
-		nsRec := store.NewNamespaceReconciler(cl, st)
-		nsRec.Identity = cpIdentity
-		nsRec.SandboxPodSecurity = cfg.SandboxPodSecurity
-		rec.Identity = cpIdentity
-		// w10/m778: both prunes delete only what the database recorded as
-		// deleted, count what they keep, and pause on BEX_CP_PRUNE_PAUSED.
-		rec.Prune.Paused, nsRec.Prune.Paused = cfg.CPPrunePaused, cfg.CPPrunePaused
-		rec.Prune.Metrics, nsRec.Prune.Metrics = rec.Metrics, rec.Metrics
-		if cfg.CPPrunePaused {
-			log.Printf("bex-api: BEX_CP_PRUNE_PAUSED is set: the App and namespace prunes delete nothing until it is removed")
-		}
-		// w2/026: the reconciler only learns about a freshly minted workspace on
-		// its next resync (nothing kicks it on mint), so a first create within
-		// that window used to 500 on a namespace NotFound. The create paths now
-		// ensure the workspace's namespaces synchronously when they are missing.
-		base.EnsureNamespaces = nsRec.EnsureWorkspace
-		base.EnforceIsolation = nsRec.EnsureEnvironmentIsolation
-		// Kick BOTH reconcilers on workspace create/delete for the same
-		// low-latency reason the projector is kicked on app writes: the
-		// projector prunes the deleted workspace's orphaned App CRs, the
-		// namespace reconciler provisions/prunes its `<ws>` namespace(s).
-		srv.Workspaces.Kick = func() {
-			rec.Kick()
-			nsRec.Kick()
-		}
-		go rec.Run(ctx)
-		// w1/m764: every project resource is in one of its environments, as on
-		// Render. Each start settles any service, Postgres or Key Value still in
-		// a project with no environment; it is safe on every replica at once.
-		startPass(ctx, "placement repair", func(ctx context.Context) error {
-			_, err := rec.SettleProjectOnlyResources(ctx)
-			return err
-		})
-		// The operator's status writes kick the projector (w5/m369): a deploy's
-		// verdict reaches its row, events and webhooks within seconds instead of
-		// on the next resync. Every replica watches, as every replica projects;
-		// the store's transitions are idempotent across replicas.
-		watch := &store.AppStatusWatch{Client: cl, Kick: rec.KickFromWatch, KickSettled: rec.KickSettledFromWatch, Metrics: rec.Metrics}
-		if minter != nil {
-			// Managed OIDC (ADR116 D9): Apps of a Pro-or-higher workspace carry
-			// the plan label, and the minter keeps their tokens fresh. A
-			// release that starts mounting one records it in status, so the
-			// same watch wakes the minter and the pod's token arrives in
-			// seconds rather than at the next minute's pass.
-			rec.ManagedOIDC = true
-			watch.ManagedOIDCKick = minter.Kick
-			go minter.Run(ctx)
-		}
-		go watch.Run(ctx)
-		go nsRec.Run(ctx)
-		go (&store.ProductInventoryCollector{Store: st, Client: cl, Identity: cpIdentity}).Run(ctx)
+	// Per-tenant namespace isolation (ADR043): the control plane also provisions each workspace's `<ws>` and `<ws>-sandbox`
+	// namespaces with base ResourceQuota/LimitRange/default-deny NetworkPolicy,
+	// and prunes them for deleted workspaces. App CRs project into `<ws>`.
+	// BEX_CP_IDENTITY scopes both cluster-scoped prunes to this control-plane
+	// instance; unset => "production" (docs/ADR043 D9). Fatal on a malformed
+	// value: it is projected into a label, and an invalid one would fail every
+	// namespace apply while ReconcileOnce collects those errors per-workspace
+	// without ever exiting — so the process would come up healthy, provision
+	// nothing, and keep pruning.
+	// (Validated as a Kubernetes label value in loadConfig, before any
+	// side effect.)
+	cpIdentity := cfg.CPIdentity
+	nsRec := store.NewNamespaceReconciler(cl, st)
+	nsRec.Identity = cpIdentity
+	nsRec.SandboxPodSecurity = cfg.SandboxPodSecurity
+	rec.Identity = cpIdentity
+	// w10/m778: both prunes delete only what the database recorded as
+	// deleted, count what they keep, and pause on BEX_CP_PRUNE_PAUSED.
+	rec.Prune.Paused, nsRec.Prune.Paused = cfg.CPPrunePaused, cfg.CPPrunePaused
+	rec.Prune.Metrics, nsRec.Prune.Metrics = rec.Metrics, rec.Metrics
+	if cfg.CPPrunePaused {
+		log.Printf("bex-api: BEX_CP_PRUNE_PAUSED is set: the App and namespace prunes delete nothing until it is removed")
 	}
+	// w2/026: the reconciler only learns about a freshly minted workspace on
+	// its next resync (nothing kicks it on mint), so a first create within
+	// that window used to 500 on a namespace NotFound. The create paths now
+	// ensure the workspace's namespaces synchronously when they are missing.
+	base.EnsureNamespaces = nsRec.EnsureWorkspace
+	base.EnforceIsolation = nsRec.EnsureEnvironmentIsolation
+	// Kick BOTH reconcilers on workspace create/delete for the same
+	// low-latency reason the projector is kicked on app writes: the
+	// projector prunes the deleted workspace's orphaned App CRs, the
+	// namespace reconciler provisions/prunes its `<ws>` namespace(s).
+	srv.Workspaces.Kick = func() {
+		rec.Kick()
+		nsRec.Kick()
+	}
+	go rec.Run(ctx)
+	// w1/m764: every project resource is in one of its environments, as on
+	// Render. Each start settles any service, Postgres or Key Value still in
+	// a project with no environment; it is safe on every replica at once.
+	startPass(ctx, "placement repair", func(ctx context.Context) error {
+		_, err := rec.SettleProjectOnlyResources(ctx)
+		return err
+	})
+	// The operator's status writes kick the projector (w5/m369): a deploy's
+	// verdict reaches its row, events and webhooks within seconds instead of
+	// on the next resync. Every replica watches, as every replica projects;
+	// the store's transitions are idempotent across replicas.
+	watch := &store.AppStatusWatch{Client: cl, Kick: rec.KickFromWatch, KickSettled: rec.KickSettledFromWatch, Metrics: rec.Metrics}
+	if minter != nil {
+		// Managed OIDC (ADR116 D9): Apps of a Pro-or-higher workspace carry
+		// the plan label, and the minter keeps their tokens fresh. A
+		// release that starts mounting one records it in status, so the
+		// same watch wakes the minter and the pod's token arrives in
+		// seconds rather than at the next minute's pass.
+		rec.ManagedOIDC = true
+		watch.ManagedOIDCKick = minter.Kick
+		go minter.Run(ctx)
+	}
+	go watch.Run(ctx)
+	go nsRec.Run(ctx)
+	go (&store.ProductInventoryCollector{Store: st, Client: cl, Identity: cpIdentity}).Run(ctx)
 }
 
 // startDeliveryWorkers starts the outbound-webhook delivery worker and the
@@ -2425,66 +2348,63 @@ func startDeliveryWorkers(ctx context.Context, cfg *Config, srv *api.Server, st 
 	// Outbound event webhooks (w3/m11): the delivery worker tails the composed
 	// event feed (deploys + audit_events + service_event_facts — the same rows the events feed reads)
 	// through a durable watermark and POSTs signed notifications to subscribed
-	// endpoints, with retry/auto-disable. Store off => no worker (the CRUD verbs
-	// already 503 via deps.WebhookStore above). Failure notices reuse the SMTP
+	// endpoints, with retry/auto-disable. Failure notices reuse the SMTP
 	// relay + Kratos email lookup the notifications feature uses.
 	// BEX_WEBHOOK_BACKOFF ("5s,10s,1m") overrides the documented retry schedule
 	// — a dev/verification knob, unset in production.
-	if st != nil {
-		backoff := cfg.WebhookBackoff
-		// Terminal deliveries are purged on an age + per-endpoint-count policy
-		// (w1/m67 F3): webhook_deliveries doubles as the dashboard's history view,
-		// so without retention a tenant's ordinary activity grew shared storage
-		// forever. 0 keeps the documented defaults.
-		whRetentionDays := cfg.WebhookRetention
-		whKeepPerEndpoint := cfg.WebhookKeep
-		whMaxDeliveriesPerWorkspace := cfg.MaxWebhookDeliveriesPerWorkspace
-		whWorker := &webhooks.Worker{
-			Store: st, Mailer: m, Emails: srv.Notifications.Identities, Backoff: backoff,
-			RetentionDays: whRetentionDays, RetentionKeepPerEndpoint: whKeepPerEndpoint,
-			Attempts: webhookMetrics, Admissions: webhookMetrics,
-			MaxDeliveriesPerWorkspace: whMaxDeliveriesPerWorkspace,
-		}
-		if srv.Webhooks != nil && srv.Webhooks.Base != nil {
-			whWorker.KeyCreators = srv.Webhooks.KeyCreators
-		}
-		if srv.AgentSessions != nil {
-			whWorker.AgentOutcomes = agentsessions.TurnOutcomes{Service: srv.AgentSessions}
-		}
-		go whWorker.Run(ctx)
-		// Agent automations (ADR101 D3): every replica ticks; the claim, the
-		// run-row key and the idempotent session create keep a fire single.
-		// It runs only when a session create could succeed.
-		if srv.AgentSessions.AutomationsRunnable() {
-			go (&agentsessions.AutomationScheduler{Service: srv.AgentSessions}).Run(ctx)
-		}
-		// Repository environment builds (ADR111): every replica ticks; the
-		// claim's SKIP LOCKED and each build's heartbeat keep a build on one.
-		if srv.AgentSessions.RepoEnvironmentBuildsRunnable() {
-			go (&agentsessions.RepoEnvironmentBuilder{Service: srv.AgentSessions, StatusReadFailureTTL: srv.AgentSessionCompleter.StatusReadFailureTTL}).Run(ctx)
-		}
-		// Queued PR feedback is delivered as soon as its session is idle; the
-		// lease keeps replicas from steering one session twice.
-		if srv.PRFeedback != nil {
-			go srv.PRFeedback.Run(ctx)
-		}
-		// Messages people queued behind a running turn (ADR047 D12) run as
-		// their session settles, in order, one per turn. Every replica polls;
-		// the claim's SKIP LOCKED and the lease keep one message to one turn.
-		if srv.AgentSessions.QueueRunnable() {
-			go (&agentsessions.MessageQueue{Sessions: srv.AgentSessions, Store: st, Metrics: srv.AgentSessions.QueueMetrics}).Run(ctx)
-		}
-		// Every replica reads due pull request states; the claim's SKIP LOCKED
-		// keeps two from reading the same one.
-		if srv.PRStates != nil {
-			go srv.PRStates.Run(ctx)
-		}
+	backoff := cfg.WebhookBackoff
+	// Terminal deliveries are purged on an age + per-endpoint-count policy
+	// (w1/m67 F3): webhook_deliveries doubles as the dashboard's history view,
+	// so without retention a tenant's ordinary activity grew shared storage
+	// forever. 0 keeps the documented defaults.
+	whRetentionDays := cfg.WebhookRetention
+	whKeepPerEndpoint := cfg.WebhookKeep
+	whMaxDeliveriesPerWorkspace := cfg.MaxWebhookDeliveriesPerWorkspace
+	whWorker := &webhooks.Worker{
+		Store: st, Mailer: m, Emails: srv.Notifications.Identities, Backoff: backoff,
+		RetentionDays: whRetentionDays, RetentionKeepPerEndpoint: whKeepPerEndpoint,
+		Attempts: webhookMetrics, Admissions: webhookMetrics,
+		MaxDeliveriesPerWorkspace: whMaxDeliveriesPerWorkspace,
+	}
+	if srv.Webhooks != nil && srv.Webhooks.Base != nil {
+		whWorker.KeyCreators = srv.Webhooks.KeyCreators
+	}
+	if srv.AgentSessions != nil {
+		whWorker.AgentOutcomes = agentsessions.TurnOutcomes{Service: srv.AgentSessions}
+	}
+	go whWorker.Run(ctx)
+	// Agent automations (ADR101 D3): every replica ticks; the claim, the
+	// run-row key and the idempotent session create keep a fire single.
+	// It runs only when a session create could succeed.
+	if srv.AgentSessions.AutomationsRunnable() {
+		go (&agentsessions.AutomationScheduler{Service: srv.AgentSessions}).Run(ctx)
+	}
+	// Repository environment builds (ADR111): every replica ticks; the
+	// claim's SKIP LOCKED and each build's heartbeat keep a build on one.
+	if srv.AgentSessions.RepoEnvironmentBuildsRunnable() {
+		go (&agentsessions.RepoEnvironmentBuilder{Service: srv.AgentSessions, StatusReadFailureTTL: srv.AgentSessionCompleter.StatusReadFailureTTL}).Run(ctx)
+	}
+	// Queued PR feedback is delivered as soon as its session is idle; the
+	// lease keeps replicas from steering one session twice.
+	if srv.PRFeedback != nil {
+		go srv.PRFeedback.Run(ctx)
+	}
+	// Messages people queued behind a running turn (ADR047 D12) run as
+	// their session settles, in order, one per turn. Every replica polls;
+	// the claim's SKIP LOCKED and the lease keep one message to one turn.
+	if srv.AgentSessions.QueueRunnable() {
+		go (&agentsessions.MessageQueue{Sessions: srv.AgentSessions, Store: st, Metrics: srv.AgentSessions.QueueMetrics}).Run(ctx)
+	}
+	// Every replica reads due pull request states; the claim's SKIP LOCKED
+	// keeps two from reading the same one.
+	if srv.PRStates != nil {
+		go srv.PRStates.Run(ctx)
 	}
 	// Failure alert emails (w2/m252): a crashing service, a failed cron run, a
 	// failed image pull or a failed Blueprint sync email the workspace, as
 	// Render does. Without SMTP there is nothing to send, so no worker runs and
 	// its cursors are seeded only once mail is configured.
-	if n := srv.Notifications; st != nil && n != nil && n.Mailer != nil && n.Identities != nil {
+	if n := srv.Notifications; n != nil && n.Mailer != nil && n.Identities != nil {
 		var cl client.Client
 		if n.Base != nil {
 			cl = n.Base.Client
@@ -2498,20 +2418,18 @@ func startDeliveryWorkers(ctx context.Context, cfg *Config, srv *api.Server, st 
 	// automation's email setting, and every platform auto-pause. It runs even
 	// without SMTP, so unmailed notices are consumed rather than mailed in bulk
 	// once mail is configured.
-	if st != nil {
-		w := &notifications.AutomationEmailWorker{Store: st}
-		if n := srv.Notifications; n != nil {
-			w.Mailer, w.Identities, w.DashboardBaseURL = n.Mailer, n.Identities, n.DashboardBaseURL
-		}
-		if srv.AgentSessions != nil {
-			w.FinalResponses = agentsessions.AutomationFinalResponses{Service: srv.AgentSessions}
-		}
-		go w.Run(ctx)
+	w := &notifications.AutomationEmailWorker{Store: st}
+	if n := srv.Notifications; n != nil {
+		w.Mailer, w.Identities, w.DashboardBaseURL = n.Mailer, n.Identities, n.DashboardBaseURL
 	}
+	if srv.AgentSessions != nil {
+		w.FinalResponses = agentsessions.AutomationFinalResponses{Service: srv.AgentSessions}
+	}
+	go w.Run(ctx)
 	// Native push (ADR048 D2): only an explicitly configured, startup-validated
 	// transport starts the event consumer. With config absent there is no client,
 	// no worker, no feed advancement, and no provider network traffic.
-	if st != nil && (mobilePush != nil || webPush != nil) {
+	if mobilePush != nil || webPush != nil {
 		var cl client.Client
 		if n := srv.Notifications; n != nil && n.Base != nil {
 			cl = n.Base.Client
@@ -2531,9 +2449,8 @@ func startDeliveryWorkers(ctx context.Context, cfg *Config, srv *api.Server, st 
 }
 
 // configureRateLimiters wires the trusted-proxy-aware rate limiters and the
-// pre-auth admission budget onto the server. When control-plane Postgres (st)
-// is available (w8/m579), it backs the rate limiters with the shared store and
-// starts the periodic bucket pruner tied to ctx.
+// pre-auth admission budget onto the server. Control-plane Postgres backs the
+// rate limiters (w8/m579), and the periodic bucket pruner runs tied to ctx.
 func configureRateLimiters(ctx context.Context, srv *api.Server, cfg *Config, st *store.PGStore) {
 	// Trusted-proxy CIDRs for rate-limit identity (w4/m33 P2 register,
 	// .pm/w4/029.md report #10). In production every public request's TCP peer
@@ -2545,10 +2462,8 @@ func configureRateLimiters(ctx context.Context, srv *api.Server, cfg *Config, st
 	// headers ignored (byte-identical to before). Malformed ⇒ fail closed.
 	trustedProxies := cfg.TrustedProxies
 
-	if st != nil {
-		srv.RateLimitStore = st
-		go pruneLoop(ctx, st)
-	}
+	srv.RateLimitStore = st
+	go pruneLoop(ctx, st)
 
 	// Rate limiting + request caps (w7/m3). BEX_RATE_LIMIT=0 disables the limiter.
 	rpm, burst := cfg.RateLimitRPM, cfg.RateLimitBurst
@@ -2557,9 +2472,7 @@ func configureRateLimiters(ctx context.Context, srv *api.Server, cfg *Config, st
 		if srv.APIKeys != nil && srv.APIKeys.Base != nil {
 			srv.RateLimiter.Workspace = srv.APIKeys.Base.Workspace
 		}
-		if st != nil {
-			srv.RateLimiter.SetSharedStore(st, "general")
-		}
+		srv.RateLimiter.SetSharedStore(st, "general")
 	}
 	// Sandbox operations are counted against Render's per-operation table
 	// instead (w22/m443); BEX_RATE_LIMIT=0 turns that off with the limiter.
@@ -2568,7 +2481,7 @@ func configureRateLimiters(ctx context.Context, srv *api.Server, cfg *Config, st
 	// Render's per-endpoint rows (w8/410), and deploy hooks against the deploy
 	// row's per-service bucket.
 	srv.LimitRenderOperations()
-	if st != nil && srv.Deploys != nil && srv.Deploys.DeployHookLimiter != nil {
+	if srv.Deploys != nil && srv.Deploys.DeployHookLimiter != nil {
 		srv.Deploys.DeployHookLimiter.SetSharedStore(st)
 	}
 
@@ -2605,11 +2518,9 @@ func configureRateLimiters(ctx context.Context, srv *api.Server, cfg *Config, st
 	// rate (w22/m443), and counting redeems held a caller to 60 execs a minute.
 	srv.SandboxConnectRateLimiter = api.NewRateLimiter(deployHookLookupRPM, deployHookLookupBurst)
 
-	if st != nil {
-		srv.WebhookRateLimiter.SetSharedStore(st, "webhook")
-		srv.DeployHookLookupRateLimiter.SetSharedStore(st, "deployhook-lookup")
-		srv.SandboxConnectRateLimiter.SetSharedStore(st, "sandbox-connect")
-	}
+	srv.WebhookRateLimiter.SetSharedStore(st, "webhook")
+	srv.DeployHookLookupRateLimiter.SetSharedStore(st, "deployhook-lookup")
+	srv.SandboxConnectRateLimiter.SetSharedStore(st, "sandbox-connect")
 
 	// Pre-auth admission (w1/m67 F1). The per-caller limiter above runs INSIDE
 	// the auth gate, keyed on the resolved identity, so it cannot bound the work
@@ -2708,13 +2619,4 @@ func waitForDB(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 	}
 	return err
-}
-
-// nonceStoreOrNil keeps a nil *store.PGStore a nil NonceStore interface: a typed
-// nil boxed into the interface would be non-nil and every claim would panic.
-func nonceStoreOrNil(st *store.PGStore) sshgateway.NonceStore {
-	if st == nil {
-		return nil
-	}
-	return st
 }

@@ -67,10 +67,6 @@ func runOIDCRotateKey(ctx context.Context, cfg *Config, args []string, out, errO
 			return 2
 		}
 	}
-	if cfg.CPDBURI == "" {
-		fmt.Fprintln(errOut, "BEX_CP_DB_URI is required: the OIDC signing key set lives in the control-plane database")
-		return 2
-	}
 	pool := openControlPlaneDB(ctx, cfg.CPDBURI)
 	defer pool.Close()
 	report, err := oidcissuer.Rotate(ctx, store.NewPGStore(pool), time.Now(), emergency, apply)
@@ -100,8 +96,8 @@ func runOIDCTestToken(ctx context.Context, cfg *Config, args []string, out, errO
 		fmt.Fprintln(errOut, err)
 		return 2
 	}
-	if cfg.OIDCIssuerURL == "" || cfg.CPDBURI == "" {
-		fmt.Fprintln(errOut, "BEX_OIDC_ISSUER_URL and BEX_CP_DB_URI are required: the issuer's origin names the token's iss, and its keys live in the control-plane database")
+	if cfg.OIDCIssuerURL == "" {
+		fmt.Fprintln(errOut, "BEX_OIDC_ISSUER_URL is required: the issuer's origin names the token's iss")
 		return 2
 	}
 	pool := openControlPlaneDB(ctx, cfg.CPDBURI)

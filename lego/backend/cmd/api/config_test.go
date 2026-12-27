@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -31,23 +32,23 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
-func loadFor(t *testing.T, env map[string]string) (*Config, []string, error) {
+// loadFor loads env over baseEnv, so a test sets only the knobs it is about.
+// A key env sets to "" reads as unset.
+func loadFor(t *testing.T, env map[string]string, args ...string) (*Config, []string, error) {
 	t.Helper()
-	return loadConfig(func(k string) string { return env[k] }, time.Now(), []string{"api"})
+	merged := baseEnv()
+	maps.Copy(merged, env)
+	return loadConfig(func(k string) string { return merged[k] }, time.Now(), append([]string{"api"}, args...))
 }
 
-// cpEnv is a minimal healthy control-plane environment: the store URI plus the
-// two values whose absence is itself fatal (CP token, OpenFGA URL).
-func cpEnv(extra map[string]string) map[string]string {
-	env := map[string]string{
+// baseEnv is the least bex-api starts with: its control-plane database plus
+// the two values whose absence is itself fatal (CP token, OpenFGA URL).
+func baseEnv() map[string]string {
+	return map[string]string{
 		"BEX_CP_DB_URI":   "postgres://cp",
 		"BEX_CP_TOKEN":    "token",
 		"BEX_OPENFGA_URL": "http://openfga:8080",
 	}
-	for k, v := range extra {
-		env[k] = v
-	}
-	return env
 }
 
 func hasWarning(warnings []string, substr string) bool {
@@ -62,10 +63,10 @@ func hasWarning(warnings []string, substr string) bool {
 func TestLoadConfigDefaults(t *testing.T) {
 	cfg, warnings, err := loadFor(t, nil)
 	if err != nil {
-		t.Fatalf("empty env must load cleanly: %v", err)
+		t.Fatalf("the base env must load cleanly: %v", err)
 	}
 	if len(warnings) != 0 {
-		t.Fatalf("empty env produced warnings: %v", warnings)
+		t.Fatalf("the base env produced warnings: %v", warnings)
 	}
 	checks := []struct {
 		name string
@@ -74,8 +75,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}{
 		{"APIAddr", cfg.APIAddr, ":8090"},
 		{"Namespace", cfg.Namespace, "default"},
-		{"CPAddr (CP off)", cfg.CPAddr, ""},
-		{"MCPStdio", cfg.MCPStdio, false},
+		{"CPAddr", cfg.CPAddr, ":8091"},
 		{"RequireVerifiedInviteEmail", cfg.RequireVerifiedInviteEmail, true},
 		{"PublicImageRegistries", cfg.PublicImageRegistries, true},
 		{"MaxBodyBytes", cfg.MaxBodyBytes, int64(2097152)},
@@ -233,30 +233,27 @@ func TestLoadConfigFatalKnobs(t *testing.T) {
 		{"device rate limit", map[string]string{"BEX_DEVICE_RATE_LIMIT": "abc"}, "bad BEX_DEVICE_RATE_LIMIT"},
 		{"auth max inflight", map[string]string{"BEX_AUTH_MAX_INFLIGHT": "many"}, "bad BEX_AUTH_MAX_INFLIGHT"},
 		{"auth max inflight per credential", map[string]string{"BEX_AUTH_MAX_INFLIGHT_PER_CREDENTIAL": "many"}, "bad BEX_AUTH_MAX_INFLIGHT_PER_CREDENTIAL"},
-		{"webhook secret without store", map[string]string{"BEX_WEBHOOK_SECRET": "s"}, "Git webhooks require BEX_CP_DB_URI"},
-		{"github webhook secret without store", map[string]string{"BEX_GITHUB_WEBHOOK_SECRET": "s"}, "Git webhooks require BEX_CP_DB_URI"},
 		{"payment method mode", map[string]string{"BEX_REQUIRE_PAYMENT_METHOD": "maybe"}, "BEX_REQUIRE_PAYMENT_METHOD must be 1"},
-		{"cp resync", cpEnv(map[string]string{"BEX_CP_RESYNC": "soon"}), "bad BEX_CP_RESYNC"},
-		{"cp identity", cpEnv(map[string]string{"BEX_CP_IDENTITY": "not a label!"}), "not a valid Kubernetes label value"},
-		{"cp prune paused", cpEnv(map[string]string{"BEX_CP_PRUNE_PAUSED": "yes"}), `BEX_CP_PRUNE_PAUSED: "yes" is not true or false`},
-		{"webhook backoff", cpEnv(map[string]string{"BEX_WEBHOOK_BACKOFF": "bogus"}), ""},
-		{"stripe epoch", cpEnv(map[string]string{"BEX_STRIPE_SECRET_KEY": "sk_test_x", "BEX_STRIPE_EPOCH": "yesterday"}), "bad BEX_STRIPE_EPOCH"},
-		{"stripe settled export", cpEnv(map[string]string{"BEX_STRIPE_SECRET_KEY": "sk_test_x", "BEX_STRIPE_EXPORT_SETTLED": "yes"}), "BEX_STRIPE_EXPORT_SETTLED \"yes\" must be off, shadow or on"},
-		{"stripe grace floor", cpEnv(map[string]string{
+		{"cp resync", map[string]string{"BEX_CP_RESYNC": "soon"}, "bad BEX_CP_RESYNC"},
+		{"cp identity", map[string]string{"BEX_CP_IDENTITY": "not a label!"}, "not a valid Kubernetes label value"},
+		{"cp prune paused", map[string]string{"BEX_CP_PRUNE_PAUSED": "yes"}, `BEX_CP_PRUNE_PAUSED: "yes" is not true or false`},
+		{"webhook backoff", map[string]string{"BEX_WEBHOOK_BACKOFF": "bogus"}, ""},
+		{"stripe epoch", map[string]string{"BEX_STRIPE_SECRET_KEY": "sk_test_x", "BEX_STRIPE_EPOCH": "yesterday"}, "bad BEX_STRIPE_EPOCH"},
+		{"stripe settled export", map[string]string{"BEX_STRIPE_SECRET_KEY": "sk_test_x", "BEX_STRIPE_EXPORT_SETTLED": "yes"}, "BEX_STRIPE_EXPORT_SETTLED \"yes\" must be off, shadow or on"},
+		{"stripe grace floor", map[string]string{
 			"BEX_STRIPE_SECRET_KEY":      "sk_test_x",
 			"BEX_STRIPE_DUNNING_ENABLED": "1",
 			"BEX_STRIPE_GRACE_PERIOD":    "10s",
-		}), "BEX_STRIPE_GRACE_PERIOD must be a duration >= 1m"},
+		}, "BEX_STRIPE_GRACE_PERIOD must be a duration >= 1m"},
 		{"model proxy url", map[string]string{
 			"BEX_OPENSANDBOX_URL":       "http://sandbox",
 			"BEX_AGENT_MODEL_PROXY_URL": "not a url at all\x7f",
 		}, "bad BEX_AGENT_MODEL_PROXY_URL"},
 		// ADR090: the dev-only model route never starts on a production control
-		// plane (BEX_CP_IDENTITY unset or "production"), with or without a store.
-		{"dev model route without control plane", map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "openrouter"}, "dev-only"},
-		{"dev model route on production", cpEnv(map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "openrouter"}), "dev-only"},
-		{"dev model route on explicit production", cpEnv(map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "openrouter", "BEX_CP_IDENTITY": "production"}), "dev-only"},
-		{"unknown dev model route", cpEnv(map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "anthropic", "BEX_CP_IDENTITY": "dev-10"}), "not supported"},
+		// plane (BEX_CP_IDENTITY unset or "production").
+		{"dev model route on production", map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "openrouter"}, "dev-only"},
+		{"dev model route on explicit production", map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "openrouter", "BEX_CP_IDENTITY": "production"}, "dev-only"},
+		{"unknown dev model route", map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "anthropic", "BEX_CP_IDENTITY": "dev-10"}, "not supported"},
 		{"partial agent attachments", map[string]string{
 			"BEX_AGENT_ATTACHMENTS_S3_ENDPOINT": "https://s3.example",
 			"BEX_AGENT_ATTACHMENTS_S3_BUCKET":   "bex-agent-attachments",
@@ -303,12 +300,11 @@ func TestLoadConfigCollectsEveryProblem(t *testing.T) {
 }
 
 func TestLoadConfigAuthzFailClosed(t *testing.T) {
-	// Store on, OpenFGA off: refuse to start (w1/m53 + w1/m65 F16).
-	env := cpEnv(nil)
-	delete(env, "BEX_OPENFGA_URL")
+	// The database without OpenFGA: refuse to start (w1/m53 + w1/m65 F16).
+	env := map[string]string{"BEX_OPENFGA_URL": ""}
 	if _, _, err := loadFor(t, env); err == nil ||
 		!strings.Contains(err.Error(), "Refusing to start a multi-tenant API") {
-		t.Fatalf("store-on/FGA-off must fail closed, got %v", err)
+		t.Fatalf("FGA-off must fail closed, got %v", err)
 	}
 
 	// The documented local-dev override downgrades it to a loud warning.
@@ -322,20 +318,13 @@ func TestLoadConfigAuthzFailClosed(t *testing.T) {
 	}
 
 	// Healthy: FGA wired, no error, no fail-open warning.
-	if _, warnings, err := loadFor(t, cpEnv(nil)); err != nil || hasWarning(warnings, "FAIL-OPEN") {
-		t.Fatalf("healthy CP env: err=%v warnings=%v", err, warnings)
-	}
-
-	// stdio mode never runs the control plane, so the posture does not apply.
-	env = map[string]string{"BEX_CP_DB_URI": "postgres://cp", "BEX_MCP_STDIO": "1"}
-	if _, _, err := loadFor(t, env); err != nil {
-		t.Fatalf("stdio mode must not enforce CP posture: %v", err)
+	if _, warnings, err := loadFor(t, nil); err != nil || hasWarning(warnings, "FAIL-OPEN") {
+		t.Fatalf("healthy env: err=%v warnings=%v", err, warnings)
 	}
 }
 
 func TestLoadConfigCPTokenFailClosed(t *testing.T) {
-	env := cpEnv(nil)
-	delete(env, "BEX_CP_TOKEN")
+	env := map[string]string{"BEX_CP_TOKEN": ""}
 	if _, _, err := loadFor(t, env); err == nil ||
 		!strings.Contains(err.Error(), "BEX_CP_TOKEN is required") {
 		t.Fatalf("empty CP token must fail closed, got %v", err)
@@ -397,8 +386,8 @@ func TestLoadConfigWarnKnobs(t *testing.T) {
 		t.Errorf("warnings missing knob names: %v", warnings)
 	}
 
-	// The usage-retention warn knob only parses with the control plane on.
-	cfg, warnings, err = loadFor(t, cpEnv(map[string]string{"BEX_USAGE_RETENTION_MONTHS": "0"}))
+	// An invalid usage retention warns and keeps the default.
+	cfg, warnings, err = loadFor(t, map[string]string{"BEX_USAGE_RETENTION_MONTHS": "0"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -465,72 +454,61 @@ func TestLoadConfigPlatformClientRegistry(t *testing.T) {
 	}
 }
 
-// TestLoadConfigStdioSkipsServingKnobs pins the gating: a local agent's
-// leftover env must never fail the stdio subprocess, exactly as the inline
-// reads it replaced were skipped after the stdio return.
-func TestLoadConfigStdioSkipsServingKnobs(t *testing.T) {
-	cfg, _, err := loadFor(t, map[string]string{
-		"BEX_MCP_STDIO":  "1",
-		"BEX_RATE_LIMIT": "abc", // fatal outside stdio mode
-	})
-	if err != nil {
-		t.Fatalf("stdio mode must skip serving knobs: %v", err)
+// TestLoadConfigRefusesWhatItCannotRun pins bex-api to one way to run
+// (w22/m1227): the server, or a one-shot command. The removed stdio MCP
+// server, by argument or by variable, and any other argument are refused
+// before anything starts, with what to do instead.
+func TestLoadConfigRefusesWhatItCannotRun(t *testing.T) {
+	load := func(env map[string]string, args ...string) error {
+		t.Helper()
+		_, _, err := loadFor(t, env, args...)
+		return err
 	}
-	if !cfg.MCPStdio {
-		t.Fatal("MCPStdio not detected")
-	}
-}
-
-func TestLoadConfigMCPStdioFromArgs(t *testing.T) {
-	cfg, _, err := loadConfig(func(string) string { return "" }, time.Now(), []string{"api", "mcp-stdio"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !cfg.MCPStdio {
-		t.Fatal("mcp-stdio subcommand not detected")
-	}
-}
-
-func TestLoadConfigMCPToolsetFlagAndEnv(t *testing.T) {
-	none := func(string) string { return "" }
 	for name, tc := range map[string]struct {
+		env  map[string]string
 		args []string
-		env  string
-		want string
+		want []string
 	}{
-		"flag":           {[]string{"api", "mcp-stdio", "--toolset", "cloud-agents"}, "", "cloud-agents"},
-		"flag equals":    {[]string{"api", "mcp-stdio", "--toolset=cloud-agents"}, "", "cloud-agents"},
-		"env":            {[]string{"api", "mcp-stdio"}, "cloud-agents", "cloud-agents"},
-		"flag beats env": {[]string{"api", "mcp-stdio", "--toolset", "a"}, "b", "a"},
-		"absent":         {[]string{"api", "mcp-stdio"}, "", ""},
-		"dangling flag":  {[]string{"api", "mcp-stdio", "--toolset"}, "", ""},
+		"mcp-stdio":                       {args: []string{"mcp-stdio"}, want: []string{"`api mcp-stdio` is gone", "/mcp endpoint over HTTP"}},
+		"mcp-stdio with its toolset flag": {args: []string{"mcp-stdio", "--toolset", "cloud-agents"}, want: []string{"`api mcp-stdio` is gone", "/mcp endpoint over HTTP"}},
+		"BEX_MCP_STDIO":                   {env: map[string]string{"BEX_MCP_STDIO": "1"}, want: []string{"BEX_MCP_STDIO is set", "unset it", "/mcp endpoint over HTTP"}},
+		"BEX_MCP_STDIO=0":                 {env: map[string]string{"BEX_MCP_STDIO": "0"}, want: []string{"BEX_MCP_STDIO is set"}},
+		"an unknown argument":             {args: []string{"nonsense"}, want: []string{`unknown command "nonsense"`, "with no argument to serve", platformRebuildCommand}},
+		"a flag":                          {args: []string{"--help"}, want: []string{`unknown command "--help"`}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			getenv := func(k string) string {
-				if k == "BEX_MCP_TOOLSET" {
-					return tc.env
+			err := load(tc.env, tc.args...)
+			if err == nil {
+				t.Fatal("loaded; want a refusal")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("refusal %q does not say %q", err, want)
 				}
-				return none(k)
-			}
-			cfg, _, err := loadConfig(getenv, time.Now(), tc.args)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if cfg.MCPToolset != tc.want {
-				t.Fatalf("MCPToolset = %q, want %q", cfg.MCPToolset, tc.want)
 			}
 		})
+	}
+	if err := load(nil); err != nil {
+		t.Fatalf("no argument (serve): %v", err)
+	}
+	if len(oneShotCommands) != 8 {
+		t.Errorf("%d one-shot commands, want the 8 operators run in the pod", len(oneShotCommands))
+	}
+	for name := range oneShotCommands {
+		if err := load(nil, name, "--any", "arguments"); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
 // TestLoadConfigStripeStaysInert pins the gate ordering: with no runtime key,
 // stale malformed BEX_STRIPE_* values must not fail startup.
 func TestLoadConfigStripeStaysInert(t *testing.T) {
-	cfg, _, err := loadFor(t, cpEnv(map[string]string{
+	cfg, _, err := loadFor(t, map[string]string{
 		"BEX_STRIPE_EPOCH":           "garbage",
 		"BEX_STRIPE_GRACE_PERIOD":    "1s",
 		"BEX_STRIPE_DUNNING_ENABLED": "1",
-	}))
+	})
 	if err != nil {
 		t.Fatalf("keyless Stripe env must stay inert: %v", err)
 	}
@@ -566,9 +544,8 @@ func TestLoadConfigVerifiedEmail(t *testing.T) {
 }
 
 // TestLoadConfigOpsWorkspacePin covers the ADR088 §4 pin: both vars set arms
-// the verb (and, without a control plane, still parses the internal listener
-// address); exactly one set warns loudly and stays disabled; stdio mode never
-// serves. Both-unset defaults ride TestLoadConfigDefaults' zero-warning gate.
+// the verb; exactly one set warns loudly and stays disabled. Both-unset
+// defaults ride TestLoadConfigDefaults' zero-warning gate.
 func TestLoadConfigOpsWorkspacePin(t *testing.T) {
 	cfg, warnings, err := loadFor(t, map[string]string{
 		"BEX_OPS_WORKSPACE":  "tea-ops",
@@ -580,36 +557,18 @@ func TestLoadConfigOpsWorkspacePin(t *testing.T) {
 	if cfg.OpsWorkspace != "tea-ops" || cfg.OpsRoleToken != "s3cret" {
 		t.Fatalf("ops pin = %q/%q", cfg.OpsWorkspace, cfg.OpsRoleToken)
 	}
-	if cfg.CPAddr != ":8091" {
-		t.Fatalf("CPAddr = %q, want :8091 (the ops-only internal listener must know its address)", cfg.CPAddr)
-	}
 
 	for _, env := range []map[string]string{
 		{"BEX_OPS_WORKSPACE": "tea-ops"},
 		{"BEX_OPS_ROLE_TOKEN": "s3cret"},
 	} {
-		cfg, warnings, err := loadFor(t, env)
+		_, warnings, err := loadFor(t, env)
 		if err != nil {
 			t.Fatalf("partial pin must not be fatal: %v", err)
 		}
 		if !hasWarning(warnings, "BEX_OPS_WORKSPACE/BEX_OPS_ROLE_TOKEN") {
 			t.Fatalf("partial pin: want the loud disabled warning, got %v", warnings)
 		}
-		if cfg.CPAddr != "" {
-			t.Fatalf("partial pin must not arm the internal listener: CPAddr=%q", cfg.CPAddr)
-		}
-	}
-
-	cfg, _, err = loadFor(t, map[string]string{
-		"BEX_OPS_WORKSPACE":  "tea-ops",
-		"BEX_OPS_ROLE_TOKEN": "s3cret",
-		"BEX_MCP_STDIO":      "1",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.CPAddr != "" {
-		t.Fatalf("stdio mode parsed the internal listener addr: %q", cfg.CPAddr)
 	}
 }
 
@@ -652,8 +611,7 @@ func TestLoadConfigOutboundIPs(t *testing.T) {
 
 // BEX_MCP_EGRESS_IPS is Render's MCP_EGRESS_IPS (w37/m944): unset leaves the
 // addresses unknown, a list is kept in order, and anything but distinct plain
-// addresses refuses startup, in stdio mode too, as Render's server refuses to
-// start.
+// addresses refuses startup, as Render's server refuses to start.
 func TestLoadConfigMCPEgressIPs(t *testing.T) {
 	cfg, _, err := loadFor(t, map[string]string{})
 	if err != nil || cfg.MCPEgressIPs != nil {
@@ -664,11 +622,9 @@ func TestLoadConfigMCPEgressIPs(t *testing.T) {
 		t.Fatalf("MCPEgressIPs=%v err=%v, want both addresses in order", cfg.MCPEgressIPs, err)
 	}
 	for _, bad := range []string{"203.0.113.7,203.0.113.7", "203.0.113.0/24", "203.0.113.7,", "::ffff:203.0.113.7", "mcp.bex.co"} {
-		for _, stdio := range []string{"", "1"} {
-			if _, _, err := loadFor(t, map[string]string{"BEX_MCP_EGRESS_IPS": bad, "BEX_MCP_STDIO": stdio}); err == nil ||
-				!strings.Contains(err.Error(), "BEX_MCP_EGRESS_IPS") {
-				t.Errorf("%q (stdio %q): err = %v, want a startup refusal", bad, stdio, err)
-			}
+		if _, _, err := loadFor(t, map[string]string{"BEX_MCP_EGRESS_IPS": bad}); err == nil ||
+			!strings.Contains(err.Error(), "BEX_MCP_EGRESS_IPS") {
+			t.Errorf("%q: err = %v, want a startup refusal", bad, err)
 		}
 	}
 }
@@ -847,7 +803,7 @@ func TestLoadConfigPrunePaused(t *testing.T) {
 		value string
 		want  bool
 	}{{"", false}, {"false", false}, {"true", true}, {" true ", true}} {
-		cfg, _, err := loadFor(t, cpEnv(map[string]string{"BEX_CP_PRUNE_PAUSED": tc.value}))
+		cfg, _, err := loadFor(t, map[string]string{"BEX_CP_PRUNE_PAUSED": tc.value})
 		if err != nil {
 			t.Fatalf("%q: %v", tc.value, err)
 		}
@@ -862,7 +818,7 @@ func TestLoadConfigPrunePaused(t *testing.T) {
 // namespace with a level the namespace admission policy refuses.
 func TestLoadConfigSandboxPodSecurity(t *testing.T) {
 	for _, value := range []string{"", "baseline", "privileged"} {
-		cfg, _, err := loadFor(t, cpEnv(map[string]string{"BEX_SANDBOX_POD_SECURITY": value}))
+		cfg, _, err := loadFor(t, map[string]string{"BEX_SANDBOX_POD_SECURITY": value})
 		if err != nil {
 			t.Fatalf("%q: %v", value, err)
 		}
@@ -871,7 +827,7 @@ func TestLoadConfigSandboxPodSecurity(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"restricted", "Privileged", "privileged "} {
-		if _, _, err := loadFor(t, cpEnv(map[string]string{"BEX_SANDBOX_POD_SECURITY": bad})); err == nil ||
+		if _, _, err := loadFor(t, map[string]string{"BEX_SANDBOX_POD_SECURITY": bad}); err == nil ||
 			!strings.Contains(err.Error(), "BEX_SANDBOX_POD_SECURITY") {
 			t.Errorf("BEX_SANDBOX_POD_SECURITY=%q = %v, want a startup error naming it", bad, err)
 		}
@@ -881,7 +837,7 @@ func TestLoadConfigSandboxPodSecurity(t *testing.T) {
 // TestLoadConfigDevModelRouteOnDevControlPlane: a dev-N identity admits the
 // route, defaulting the model to the pinned DeepSeek flash id.
 func TestLoadConfigDevModelRouteOnDevControlPlane(t *testing.T) {
-	cfg, _, err := loadFor(t, cpEnv(map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "openrouter", "BEX_CP_IDENTITY": "dev-10"}))
+	cfg, _, err := loadFor(t, map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "openrouter", "BEX_CP_IDENTITY": "dev-10"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -903,10 +859,8 @@ func TestLoadConfigPlatformModelRoute(t *testing.T) {
 			"BEX_AGENT_PLATFORM_MODEL_ROUTE": "openrouter",
 			"BEX_AGENT_PLATFORM_MODEL_KEY":   key,
 		}
-		for k, v := range extra {
-			env[k] = v
-		}
-		return cpEnv(env)
+		maps.Copy(env, extra)
+		return env
 	}
 	cfg, warnings, err := loadFor(t, base(nil))
 	if err != nil {
@@ -950,7 +904,7 @@ func TestLoadConfigPlatformModelRoute(t *testing.T) {
 	}
 
 	// Unset route: nothing is required.
-	if cfg, _, err := loadFor(t, cpEnv(nil)); err != nil || cfg.AgentPlatformModelRoute != "" {
+	if cfg, _, err := loadFor(t, nil); err != nil || cfg.AgentPlatformModelRoute != "" {
 		t.Fatalf("unset route: %v / %q", err, cfg.AgentPlatformModelRoute)
 	}
 }
@@ -1079,21 +1033,19 @@ func TestLoadConfigObjectGatewayToken(t *testing.T) {
 }
 
 // TestLoadConfigOIDCIssuer: BEX_OIDC_ISSUER_URL turns the Managed OIDC issuer
-// on only as an origin, only with the store that holds its keys, and never on
-// the API's own host (the issuer answers every request to its host; ADR116
+// on only as an origin, and never on the API's own host (the issuer answers every request to its host; ADR116
 // D2). Unset leaves it off.
 func TestLoadConfigOIDCIssuer(t *testing.T) {
-	cfg, _, err := loadFor(t, cpEnv(map[string]string{"BEX_OIDC_ISSUER_URL": "https://oidc.bex.co/", "BEX_API_PUBLIC_URL": "https://api.bex.co"}))
+	cfg, _, err := loadFor(t, map[string]string{"BEX_OIDC_ISSUER_URL": "https://oidc.bex.co/", "BEX_API_PUBLIC_URL": "https://api.bex.co"})
 	if err != nil || cfg.OIDCIssuerURL != "https://oidc.bex.co" {
 		t.Fatalf("configured issuer = %q, %v; want https://oidc.bex.co", cfg.OIDCIssuerURL, err)
 	}
-	if cfg, _, err := loadFor(t, cpEnv(nil)); err != nil || cfg.OIDCIssuerURL != "" {
+	if cfg, _, err := loadFor(t, nil); err != nil || cfg.OIDCIssuerURL != "" {
 		t.Fatalf("unset issuer = %q, %v; want off", cfg.OIDCIssuerURL, err)
 	}
 	for name, env := range map[string]map[string]string{
-		"a path":         cpEnv(map[string]string{"BEX_OIDC_ISSUER_URL": "https://bex.co/oidc"}),
-		"no store":       {"BEX_OIDC_ISSUER_URL": "https://oidc.bex.co"},
-		"the API's host": cpEnv(map[string]string{"BEX_OIDC_ISSUER_URL": "https://API.bex.co:8443", "BEX_API_PUBLIC_URL": "https://api.bex.co"}),
+		"a path":         {"BEX_OIDC_ISSUER_URL": "https://bex.co/oidc"},
+		"the API's host": {"BEX_OIDC_ISSUER_URL": "https://API.bex.co:8443", "BEX_API_PUBLIC_URL": "https://api.bex.co"},
 	} {
 		if _, _, err := loadFor(t, env); err == nil || !strings.Contains(err.Error(), "BEX_OIDC_ISSUER_URL") {
 			t.Errorf("%s: err = %v, want a BEX_OIDC_ISSUER_URL refusal", name, err)

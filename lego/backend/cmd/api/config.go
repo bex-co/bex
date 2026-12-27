@@ -19,6 +19,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -60,22 +61,15 @@ import (
 // every restart (.pm/w1/070.md). cmd/ is the only env reader — packages under
 // internal/ receive values, never call os.Getenv.
 //
-// Fields gated behind a feature (control plane, Stripe, dunning, OpenSandbox,
-// stdio) are parsed only when their gate is on, exactly as the inline reads
-// they replaced were: a deployment with a stale, malformed value for an inert
+// Fields gated behind a feature (Stripe, dunning, OpenSandbox)
+// are parsed only when their gate is on, exactly as the inline reads they
+// replaced were: a deployment with a stale, malformed value for an inert
 // feature keeps starting.
 type Config struct {
-	// Mode: `api mcp-stdio` (or BEX_MCP_STDIO=1) serves only the MCP adapter
-	// over stdio for a local agent (DB-free).
-	MCPStdio bool
-	// MCPToolset narrows stdio MCP to one named toolset (`api mcp-stdio
-	// --toolset cloud-agents` or BEX_MCP_TOOLSET); empty serves every tool.
-	MCPToolset string
-
 	// Core surface.
 	APIAddr      string // BEX_API_ADDR, default ":8090"
 	Namespace    string // BEX_API_NAMESPACE, default "default"
-	CPDBURI      string // BEX_CP_DB_URI; set => bex-api also runs the control plane
+	CPDBURI      string // BEX_CP_DB_URI, required: the control plane's database
 	DashboardURL string
 	CORSOrigin   string
 	// BEX_BASE_DOMAIN names custom-domain DNS targets `<app>.<base>`
@@ -105,7 +99,7 @@ type Config struct {
 	// names the missing /32 or /128 blocks, as Render's hosted server does.
 	// Unset (production: bex-api queries in-cluster, and has no stable
 	// external address until ADR125), only an empty allowlist is refused. Anything but distinct plain IPv4 or IPv6
-	// addresses refuses startup, in stdio mode too, as Render's server does.
+	// addresses refuses startup, as Render's server does.
 	MCPEgressIPs []netip.Addr
 	// BEX_PUBLIC_IMAGE_REGISTRIES ("true" unless "false") accepts images from
 	// any public registry, as on Render (w5/171). A cluster whose nodes do not
@@ -246,8 +240,7 @@ type Config struct {
 	StripeReconcileInterval time.Duration
 	StripeWebhookSecret     string
 
-	// Control plane (w1/m2), parsed only when BEX_CP_DB_URI is set outside
-	// stdio mode.
+	// Control plane (w1/m2).
 	CPAppsNamespace                  string        // BEX_CP_APPS_NAMESPACE, falls back to Namespace
 	CPResync                         time.Duration // valid only when CPResyncSet
 	CPResyncSet                      bool
@@ -437,8 +430,7 @@ type Config struct {
 	// gateway's two verbs are not mounted and public buckets are never served.
 	ObjectGatewayToken string
 
-	// Serving knobs (skipped entirely in stdio mode, like the inline reads
-	// they replaced — a local agent's leftover env must not fail a subprocess).
+	// Serving knobs.
 	//
 	// PprofAddr (BEX_PPROF_ADDR) is where net/http/pprof listens, on a server
 	// of its own (w22/m1089); unset serves none. pprof is unauthenticated, so
@@ -474,21 +466,11 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	p := &parser{getenv: getenv}
 	cfg := &Config{}
 
-	cfg.MCPStdio = getenv("BEX_MCP_STDIO") == "1" || (len(args) > 1 && args[1] == "mcp-stdio")
-	cfg.MCPToolset = getenv("BEX_MCP_TOOLSET")
-	for i := 2; i < len(args); i++ {
-		switch {
-		case args[i] == "--toolset" && i+1 < len(args):
-			cfg.MCPToolset = args[i+1]
-			i++
-		case strings.HasPrefix(args[i], "--toolset="):
-			cfg.MCPToolset = strings.TrimPrefix(args[i], "--toolset=")
-		}
-	}
+	p.command(args)
 	cfg.CPDBURI = getenv("BEX_CP_DB_URI")
-	// The control plane runs only outside stdio mode; every CP-gated knob below
-	// follows this, matching the pre-Load inline reads.
-	cpOn := cfg.CPDBURI != "" && !cfg.MCPStdio
+	if cfg.CPDBURI == "" {
+		p.errorf("BEX_CP_DB_URI is unset: bex-api keeps every workspace, service, membership and audit row in its control-plane database (docs/ADR003-control-plane.md) and serves nothing without it. Set it to that Postgres database's connection string")
+	}
 
 	p.coreSurface(cfg)
 
@@ -504,7 +486,7 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	cfg.LokiURL = getenv("BEX_LOKI_URL")
 	cfg.PromURL = getenv("BEX_PROM_URL")
 
-	p.auth(cfg, cpOn)
+	p.auth(cfg)
 
 	// Secrets.
 	cfg.OpenBaoURL = getenv("BEX_OPENBAO_URL")
@@ -538,23 +520,16 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	p.err(err)
 	cfg.RequirePaymentMethod = mode
 
-	if cpOn {
-		p.controlPlane(cfg, now)
-	}
-	// The cluster-internal listener address serves the control plane and/or the
-	// ADR088 ops-role verb; parse it whenever either will listen (a plain
-	// default read with no failure mode — an inert deployment's stale value
-	// still can't fail startup).
-	if cpOn || (cfg.OpsWorkspace != "" && cfg.OpsRoleToken != "" && !cfg.MCPStdio) {
-		cfg.CPAddr = p.str("BEX_CP_ADDR", ":8091")
-	}
+	p.controlPlane(cfg, now)
+	// The cluster-internal listener: the control plane's API and the ADR088
+	// ops-role verb.
+	cfg.CPAddr = p.str("BEX_CP_ADDR", ":8091")
 	cfg.BuildNamespace = getenv("BEX_BUILD_NAMESPACE")
 
-	// Git webhook secrets: codex round-8 #9 — a configured webhook without the
-	// durable replay-claim store must be rejected up front.
+	// Git webhook secrets (codex round-8 #9: each delivery's replay claim is
+	// durable in the control-plane store).
 	cfg.WebhookSecret = getenv("BEX_WEBHOOK_SECRET")
 	cfg.GitHubWebhookSecret = getenv("BEX_GITHUB_WEBHOOK_SECRET")
-	p.err(validateWebhookReplayConfig(cfg.WebhookSecret, cfg.GitHubWebhookSecret, cpOn))
 
 	p.hostedSandboxes(cfg)
 
@@ -572,12 +547,31 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 
 	p.storage(cfg)
 
-	// Serving knobs — skipped in stdio mode (the HTTP surface never starts).
-	if !cfg.MCPStdio {
-		p.serving(cfg)
-	}
+	p.serving(cfg)
 
 	return cfg, p.warnings, errors.Join(p.errs...)
+}
+
+// mcpOverHTTP is what an agent that launched bex-api's removed stdio MCP
+// server does instead (w22/m1227).
+const mcpOverHTTP = "connect the agent to bex-api's /mcp endpoint over HTTP, signed in with OAuth or a bex API key (docs/ADR025-connect-an-agent.md)"
+
+// command refuses an argument bex-api has no command for, which would
+// otherwise start a server, and the removed stdio MCP server, by argument or
+// by BEX_MCP_STDIO.
+func (p *parser) command(args []string) {
+	if p.getenv("BEX_MCP_STDIO") != "" {
+		p.errorf("BEX_MCP_STDIO is set, but bex-api no longer serves MCP over stdio: unset it, and %s", mcpOverHTTP)
+	}
+	if len(args) < 2 {
+		return
+	}
+	switch name := args[1]; {
+	case name == "mcp-stdio":
+		p.errorf("`api mcp-stdio` is gone, and bex-api serves MCP over HTTP only: %s", mcpOverHTTP)
+	case oneShotCommands[name] == nil:
+		p.errorf("unknown command %q: run bex-api with no argument to serve, or with one of its one-shot commands: %s", name, strings.Join(slices.Sorted(maps.Keys(oneShotCommands)), ", "))
+	}
 }
 
 // coreSurface reads the addresses, domains, registries and identity knobs
@@ -631,14 +625,12 @@ func (p *parser) coreSurface(cfg *Config) {
 	}
 	cfg.Region = getenv("BEX_REGION")
 	cfg.APIPublicURL = getenv("BEX_API_PUBLIC_URL")
-	if raw := getenv("BEX_OIDC_ISSUER_URL"); raw != "" && !cfg.MCPStdio {
+	if raw := getenv("BEX_OIDC_ISSUER_URL"); raw != "" {
 		base, host, err := oidcissuer.ParseBaseURL(raw)
 		apiURL, _ := url.Parse(cfg.APIPublicURL)
 		switch {
 		case err != nil:
 			p.errorf("invalid BEX_OIDC_ISSUER_URL: %v", err)
-		case cfg.CPDBURI == "":
-			p.errorf("BEX_OIDC_ISSUER_URL needs BEX_CP_DB_URI: the OIDC signing key set lives in the control-plane database")
 		case apiURL != nil && strings.EqualFold(apiURL.Hostname(), host):
 			p.errorf("BEX_OIDC_ISSUER_URL's host %s is BEX_API_PUBLIC_URL's: the issuer answers every request to its host, so it needs its own", host)
 		default:
@@ -651,27 +643,26 @@ func (p *parser) coreSurface(cfg *Config) {
 	cfg.RequireVerifiedEmail = defaultOnFlag(getenv("BEX_REQUIRE_VERIFIED_EMAIL"))
 }
 
-// auth reads OpenFGA, Kratos, Hydra and OAuth, and the ops-workspace pin.
-// With the control-plane store on, an unset OpenFGA refuses startup unless
-// BEX_ALLOW_INSECURE_AUTHZ=1.
-func (p *parser) auth(cfg *Config, cpOn bool) {
+// auth reads OpenFGA, Kratos, Hydra and OAuth, and the ops-workspace pin. An
+// unset OpenFGA refuses startup unless BEX_ALLOW_INSECURE_AUTHZ=1.
+func (p *parser) auth(cfg *Config) {
 	getenv := p.getenv
 	cfg.HydraAdminURL = getenv("BEX_HYDRA_ADMIN_URL")
 	cfg.KratosURL = getenv("BEX_KRATOS_URL")
 	cfg.KratosAdminURL = getenv("BEX_KRATOS_ADMIN_URL")
 	cfg.OpenFGAURL = getenv("BEX_OPENFGA_URL")
 	cfg.OpenFGAToken = getenv("BEX_OPENFGA_TOKEN")
-	// w1/m53 + w1/m65 F16: with the store on but OpenFGA off, checkAuthz allows
-	// every relation (fail-open) AND the explicit-workspace verbs bypass
-	// membership resolution, so cross-tenant isolation does not hold. A
-	// multi-tenant API must FAIL CLOSED (refuse to start) rather than warn.
+	// w1/m53 + w1/m65 F16: with OpenFGA off, checkAuthz allows every relation
+	// (fail-open) AND the explicit-workspace verbs bypass membership
+	// resolution, so cross-tenant isolation does not hold. A multi-tenant API
+	// must FAIL CLOSED (refuse to start) rather than warn.
 	// BEX_ALLOW_INSECURE_AUTHZ=1 is the documented single-member/local-dev
 	// override (mirrors BEX_CP_INSECURE for BEX_CP_TOKEN).
-	if cfg.OpenFGAURL == "" && cpOn {
+	if cfg.OpenFGAURL == "" {
 		if getenv("BEX_ALLOW_INSECURE_AUTHZ") != "1" {
-			p.errorf("BEX_OPENFGA_URL is unset while the control-plane store is on (BEX_CP_DB_URI set): authorization would be FAIL-OPEN — every workspace member gets admin-equivalent rights AND explicit-workspace verbs bypass membership resolution, so cross-tenant isolation does not hold. Refusing to start a multi-tenant API without enforced authorization. Set BEX_OPENFGA_URL, or set BEX_ALLOW_INSECURE_AUTHZ=1 to override in single-member/local dev only (docs/ADR012-auth.md).")
+			p.errorf("BEX_OPENFGA_URL is unset: authorization would be FAIL-OPEN — every workspace member gets admin-equivalent rights AND explicit-workspace verbs bypass membership resolution, so cross-tenant isolation does not hold. Refusing to start a multi-tenant API without enforced authorization. Set BEX_OPENFGA_URL, or set BEX_ALLOW_INSECURE_AUTHZ=1 to override in single-member/local dev only (docs/ADR012-auth.md).")
 		} else {
-			p.warnf("WARNING: BEX_OPENFGA_URL is unset while the control-plane store is on and BEX_ALLOW_INSECURE_AUTHZ=1 — authorization is FAIL-OPEN (every member admin-equivalent; explicit-workspace verbs bypass membership isolation). Safe ONLY for a single-member workspace / local dev.")
+			p.warnf("WARNING: BEX_OPENFGA_URL is unset and BEX_ALLOW_INSECURE_AUTHZ=1 — authorization is FAIL-OPEN (every member admin-equivalent; explicit-workspace verbs bypass membership isolation). Safe ONLY for a single-member workspace / local dev.")
 		}
 	}
 	cfg.OAuthIssuer = getenv("BEX_OAUTH_ISSUER")
@@ -703,9 +694,8 @@ func (p *parser) auth(cfg *Config, cpOn bool) {
 	cfg.KratosSettingsGuardToken = getenv("BEX_KRATOS_SETTINGS_GUARD_TOKEN")
 }
 
-// controlPlane reads the knobs that exist only while the control-plane store
-// is on: its namespace, token and identity, retention, Stripe and the
-// outbound-webhook worker.
+// controlPlane reads the control plane's namespace, token and identity,
+// retention, Stripe and the outbound-webhook worker.
 func (p *parser) controlPlane(cfg *Config, now time.Time) {
 	getenv := p.getenv
 	cfg.CPAppsNamespace = p.str("BEX_CP_APPS_NAMESPACE", cfg.Namespace)
@@ -1015,7 +1005,7 @@ func (p *parser) storage(cfg *Config) {
 	}
 }
 
-// serving reads the HTTP surface's limits, which stdio mode never starts.
+// serving reads the HTTP surface's limits.
 func (p *parser) serving(cfg *Config) {
 	getenv := p.getenv
 	cfg.PprofAddr = p.loopbackAddr("BEX_PPROF_ADDR")

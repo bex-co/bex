@@ -63,9 +63,9 @@ func TestRunRevokeOAuthGrantRefusesWithoutDependencies(t *testing.T) {
 		t.Errorf("bad usage: exit %d, %q", code, errOut.String())
 	}
 	errOut.Reset()
-	if code := runRevokeOAuthGrant(context.Background(), &Config{}, []string{"human-1", "cli", "--apply"}, &out, &errOut); code != 2 ||
-		!strings.Contains(errOut.String(), "BEX_HYDRA_ADMIN_URL and BEX_CP_DB_URI are required") {
-		t.Errorf("no Hydra or database: exit %d, %q", code, errOut.String())
+	if code := runRevokeOAuthGrant(context.Background(), &Config{CPDBURI: "postgres://cp"}, []string{"human-1", "cli", "--apply"}, &out, &errOut); code != 2 ||
+		!strings.Contains(errOut.String(), "BEX_HYDRA_ADMIN_URL is required") {
+		t.Errorf("no Hydra: exit %d, %q", code, errOut.String())
 	}
 	if out.Len() != 0 {
 		t.Errorf("a refused command printed %q", out.String())

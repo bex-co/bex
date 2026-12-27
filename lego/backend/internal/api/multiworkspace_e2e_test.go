@@ -142,6 +142,7 @@ func TestMultiWorkspaceTargetingE2E(t *testing.T) {
 	// the 503 a nil provider yields — making the w1/m60 billing allow-vs-deny below
 	// unambiguous (a denied caller still 403s before the provider is ever reached).
 	srv := NewServer(base, Deps{Store: st, WorkspaceStore: st, WorkspaceGranter: granter, Billing: e2eBillingProvider{}})
+	restartAuthorizedOnly(srv)
 	mux := srv.restHandler()
 
 	// call drives the real REST router as `subject` (the auth middleware's job —

@@ -43,10 +43,9 @@ func TestOIDCCommandsRefuseWithoutDependencies(t *testing.T) {
 		want string
 	}{
 		{runOIDCRotateKey, Config{}, []string{"--now"}, "usage: oidc-rotate-key"},
-		{runOIDCRotateKey, Config{}, []string{"--apply"}, "BEX_CP_DB_URI is required"},
 		{runOIDCTestToken, Config{}, []string{"tea-c0000000000000000000"}, "usage: oidc-test-token"},
 		{runOIDCTestToken, Config{}, []string{"tea-abc", "srv-c0000000000000000000"}, "is not a workspace id"},
-		{runOIDCTestToken, Config{CPDBURI: "postgres://cp"}, []string{"tea-c0000000000000000000", "srv-c0000000000000000000"}, "BEX_OIDC_ISSUER_URL and BEX_CP_DB_URI are required"},
+		{runOIDCTestToken, Config{CPDBURI: "postgres://cp"}, []string{"tea-c0000000000000000000", "srv-c0000000000000000000"}, "BEX_OIDC_ISSUER_URL is required"},
 	} {
 		var out, errOut bytes.Buffer
 		if code := tc.run(context.Background(), &tc.cfg, tc.args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), tc.want) || out.Len() != 0 {

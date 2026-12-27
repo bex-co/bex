@@ -3,9 +3,10 @@
 # (docs/ADR088-platform-observability-ui.md §4-5, w5/m86): drives the Grafana
 # (`bex-obs`) OAuth flow against REAL components — throwaway Hydra + Kratos +
 # OpenFGA containers, the real dashboard consent acceptor (OAUTH_OPS_CLIENTS),
-# and the real bex-api serving the internal ops-role verb on its DECOUPLED
-# cluster-internal listener (BEX_OPS_WORKSPACE + BEX_OPS_ROLE_TOKEN with NO
-# control-plane DB — the startOpsRoleServer path in cmd/api):
+# and the real bex-api serving the internal ops-role verb on its
+# cluster-internal control-plane listener (BEX_CP_ADDR, with BEX_OPS_WORKSPACE +
+# BEX_OPS_ROLE_TOKEN), beside a throwaway control-plane database of its own,
+# as production serves it:
 #
 #   scripts/ops/auth-bootstrap-client.sh (the real t003 bex-obs upsert)
 #   -> authorize (PKCE S256, identity-only scopes, deliberately NO audience)
@@ -41,13 +42,16 @@
 # obs.bex.co is never resolved or fetched anywhere: the browser walk stops at
 # the redirect and reads its query string — exactly what Grafana would receive.
 #
-# Self-contained: Hydra + Kratos + OpenFGA run as throwaway Docker containers
-# (in-memory); bex-api and the dashboard dev server are ALWAYS started fresh —
+# Self-contained: Hydra + Kratos + OpenFGA + bex-api's Postgres run as
+# throwaway Docker containers; bex-api and the dashboard dev server are ALWAYS
+# started fresh —
 # their ops env is the thing under test, so an already-running instance
 # (auth-oauth21-e2e.sh's, say) must never be reused. Requires: docker, curl,
 # python3, go, yarn, and a live kubectl context carrying the App CRD for
 # bex-api's kube client (any cluster; no auth stack needed on it —
-# scripts/mock-cluster.sh provides one).
+# scripts/mock-cluster.sh provides one). bex-api's control plane runs under an
+# identity of this run's own (BEX_CP_IDENTITY), so it prunes nothing another
+# bex-api on that cluster owns, and the exit deletes the namespaces it made.
 #
 # Usage: scripts/auth-obs-e2e.sh
 set -euo pipefail
@@ -58,11 +62,14 @@ cd "$(dirname "$0")/.."
 isolate_docker
 # shellcheck source=scripts/lib/wait-server.sh
 . scripts/lib/wait-server.sh
+# shellcheck source=scripts/lib/throwaway-postgres.sh
+. scripts/lib/throwaway-postgres.sh
 
 NET=bexobs-e2e
 HYDRA=bexobs-e2e-hydra
 KRATOS=bexobs-e2e-kratos
 OPENFGA=bexobs-e2e-openfga
+DB=bexobs-e2e-db
 # The same pinned OpenFGA image the backend CI suite runs against
 # (.github/workflows/backend-test.yml); its entrypoint is the bare binary, so
 # the HTTP server only starts under the `run` subcommand.
@@ -72,8 +79,10 @@ API_PORT=${API_PORT:-8290}   # not 8090: a leftover bex-api has no ops env
 CP_PORT=${CP_PORT:-8191}     # the cluster-internal listener (BEX_CP_ADDR)
 FGA_PORT=${FGA_PORT:-18080}
 ISSUER=http://localhost:4444
-KRATOS_PUB=http://localhost:4433
-KRATOS_ADM=http://localhost:4434
+KRATOS_PUB_PORT=${KRATOS_PUB_PORT:-4433}
+KRATOS_ADM_PORT=${KRATOS_ADM_PORT:-4434}
+KRATOS_PUB=http://localhost:$KRATOS_PUB_PORT
+KRATOS_ADM=http://localhost:$KRATOS_ADM_PORT
 HYDRA_ADM=http://localhost:4445
 DASH=http://localhost:$DASH_PORT
 RESOURCE="http://localhost:$API_PORT/mcp"
@@ -102,8 +111,20 @@ USER_PASSWORD='e2e-password-123!'
 BOOTSTRAP_SECRET="e2e-bootstrap-$(python3 -c 'import secrets;print(secrets.token_hex(8))')"
 OBS_SECRET="e2e-grafana-$(python3 -c 'import secrets;print(secrets.token_hex(8))')"
 OPS_TOKEN="$(python3 -c 'import secrets;print(secrets.token_hex(16))')"
+CP_TOKEN="$(python3 -c 'import secrets;print(secrets.token_hex(16))')"
+CP_IDENTITY="auth-obs-e2e-$(python3 -c 'import secrets;print(secrets.token_hex(4))')"
 
-TMP="$(mktemp -d)"
+# Kratos and Hydra mount files from here, and the Docker VM behind macOS
+# (colima, Docker Desktop) shares only $HOME, not /var/folders: as in
+# backend-test-deps.sh, use a directory under $HOME there.
+if [ "$(uname -s)" = Darwin ]; then
+  case "${TMPDIR:-}" in
+    "$HOME"/*) ;;
+    *) TMPDIR="$HOME/.cache/bex-tmp" ;;
+  esac
+  mkdir -p "$TMPDIR"
+fi
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/auth-obs-e2e.XXXXXX")"
 # Kratos reads its config from here as its own non-root user (rootful Docker).
 chmod 755 "$TMP"
 DASH_PGID=""
@@ -144,10 +165,12 @@ cleanup() {
       [ -f "$TMP/$log.log" ] && { echo "--- $log log tail ---" >&2; tail -15 "$TMP/$log.log" >&2; } || true
     done
   fi
-  docker rm -f "$HYDRA" "$KRATOS" "$OPENFGA" >/dev/null 2>&1 || true
-  docker network rm "$NET" >/dev/null 2>&1 || true
   if [ -n "$DASH_PGID" ]; then stop_group "$DASH_PGID"; fi
   if [ -n "$API_PGID" ]; then stop_group "$API_PGID"; fi
+  docker rm -f -v "$HYDRA" "$KRATOS" "$OPENFGA" "$DB" >/dev/null 2>&1 || true
+  docker network rm "$NET" >/dev/null 2>&1 || true
+  # Only what this run's control plane stamped with its own identity.
+  kubectl delete namespace -l "app.bex.co/control-plane=$CP_IDENTITY" --wait=false >/dev/null 2>&1 || true
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -182,7 +205,7 @@ kubectl get crd apps.app.bex.co >/dev/null 2>&1 || {
 }
 # Every component starts fresh; an already-listening port means a stale run or
 # a clash, never something to silently reuse.
-for port in 4444 4445 4433 4434 "$FGA_PORT" "$API_PORT" "$CP_PORT" "$DASH_PORT"; do
+for port in 4444 4445 "$KRATOS_PUB_PORT" "$KRATOS_ADM_PORT" "$FGA_PORT" "$API_PORT" "$CP_PORT" "$DASH_PORT"; do
   lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && {
     echo "error: port $port is already in use" >&2
     exit 1
@@ -282,7 +305,7 @@ secrets:
 YAML
 docker rm -f "$KRATOS" >/dev/null 2>&1 || true
 docker run -d --name "$KRATOS" --network "$NET" --network-alias kratos \
-  -p 4433:4433 -p 4434:4434 \
+  -p "$KRATOS_PUB_PORT:4433" -p "$KRATOS_ADM_PORT:4434" \
   -v "$TMP:/etc/config/kratos" \
   oryd/kratos:v1.3.1 serve -c /etc/config/kratos/kratos.yaml --dev --watch-courier=false >/dev/null
 wait_http "$KRATOS_PUB/health/ready"
@@ -347,28 +370,30 @@ assert not c.get('audience'), c.get('audience')
 print('  ✓ bex-obs registered: exact Grafana callback, confidential, skip_consent, zero audience')
 "
 
-echo "-> 5/13 bex-api: ops-role + identity-claims verbs on :$CP_PORT with NO control-plane DB..."
+echo "-> 5/13 bex-api: ops-role + identity-claims verbs on its control-plane listener :$CP_PORT..."
+CP_DB_URI="$(bex_throwaway_postgres "$DB")"
 (cd lego/backend && go build -o "$TMP/bex-api" ./cmd/api)
-# No BEX_CP_DB_URI on purpose: with BEX_OPS_WORKSPACE + BEX_OPS_ROLE_TOKEN set
-# the verbs get their own minimal internal listener (startOpsRoleServer) —
-# exactly the decoupling under test. BEX_KRATOS_ADMIN_URL feeds both verbs'
-# identity lookup (email/email_verified/name); BEX_OPENFGA_URL feeds the
-# ops-role verb's role reads.
+# As production serves them: the verbs are on the control-plane listener
+# (BEX_CP_ADDR) beside the API BEX_CP_TOKEN guards, and bex-api keeps its rows
+# in its own database. BEX_KRATOS_ADMIN_URL feeds both verbs' identity lookup
+# (email/email_verified/name); BEX_OPENFGA_URL feeds the ops-role verb's role
+# reads.
 launch "$TMP/bexapi.log" . env BEX_HYDRA_ADMIN_URL="$HYDRA_ADM" BEX_KRATOS_URL="$KRATOS_PUB" \
   BEX_KRATOS_ADMIN_URL="$KRATOS_ADM" \
   BEX_OAUTH_ISSUER="$ISSUER" BEX_OAUTH_RESOURCE="$RESOURCE" \
   BEX_API_ADDR=":$API_PORT" \
   BEX_OPS_WORKSPACE="$OPS_WORKSPACE" BEX_OPS_ROLE_TOKEN="$OPS_TOKEN" \
+  BEX_CP_DB_URI="$CP_DB_URI" BEX_CP_TOKEN="$CP_TOKEN" BEX_CP_IDENTITY="$CP_IDENTITY" \
   BEX_CP_ADDR=":$CP_PORT" \
   BEX_OPENFGA_URL="$FGA_URL" \
   "$TMP/bex-api"
 API_PGID="$LAUNCHED"
 wait_http "http://localhost:$API_PORT/healthz" 60
-# A bearerless probe answering 401 (not a router 404) proves the decoupled
-# listener mounted each verb — and that the bearer is checked before anything.
+# A bearerless probe answering 401 (not a router 404) proves the listener
+# mounted each verb — and that the bearer is checked before anything.
 wait_status "$OPS_VERB?subject=probe" 401 30
 wait_status "$CLAIMS_VERB?subject=probe" 401 30
-echo "  ✓ decoupled internal listener up; bearerless probes of both verbs -> 401"
+echo "  ✓ control-plane listener up; bearerless probes of both verbs -> 401"
 
 echo "-> 6/13 dashboard dev server (verified-email + ops-gated consent acceptor) on :$DASH_PORT..."
 # The verified-email gate is on, as in production (pinned, so an exported 0
@@ -653,8 +678,8 @@ echo "    which finishes the same sign-in, and prompt=none is refused, signed in
 echo
 echo "✓ ADR088 §4-5 end-to-end: auth-bootstrap-client.sh registered bex-obs ->"
 echo "  PKCE code flow through Kratos login and the dashboard's verified-email +"
-echo "  ops-gated HEADLESS consent (claims and role resolved via bex-api's decoupled"
-echo "  /internal/identity-claims and /internal/ops-role, no CP DB)"
+echo "  ops-gated HEADLESS consent (claims and role resolved via bex-api's control-plane"
+echo "  listener: /internal/identity-claims and /internal/ops-role)"
 echo "  -> id_token + userinfo carry ops_role/email/name for the verified admin;"
 echo "  non-members and non-qualifying roles are rejected with access_denied, no code;"
 echo "  an unverified admin is sent to verify their email first, no code, and with"
