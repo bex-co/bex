@@ -44,11 +44,13 @@ spec:
 # csi-driver-nfs node plugin mounts the store from the node's network
 # namespace, and the CSI controller mounts its root from a platform node to
 # create a workspace's directory, so both arrive as `host` (the store's own
-# node) or `remote-node`. No pod's identity is either, so no pod reaches
-# :2049: not a sandbox (which ADR104 D3's floor also keeps off every private
-# range), not a tenant service, not another platform pod. A k8s NetworkPolicy
-# cannot name the nodes, hence Cilium's entities, as in
-# deploy/gitops/base/tenant-node-egress.yaml.
+# node) or `remote-node`. No pod with a network namespace of its own has either
+# identity, so none reaches :2049: not a sandbox (which ADR104 D3's floor also
+# keeps off every private range), not a tenant service (admission refuses both
+# the host network). A platform pod on the host network has its node's
+# identity, and the export itself serves only reserved source ports
+# (deploy/sfs-store/entrypoint.sh). A k8s NetworkPolicy cannot name the nodes,
+# hence Cilium's entities, as in deploy/gitops/base/tenant-node-egress.yaml.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:

@@ -11,10 +11,13 @@
 #     workspace and one per shared filesystem below it, with a project quota
 #     on the shared filesystem's directory (scaled to 64 MiB here);
 #   - the export: the kernel's NFS server exports the store (NFSv4.2, fsid=0),
-#     and the host mounts it, as a sandbox node mounts the workspace's volume;
+#     with the options deploy/sfs-store/entrypoint.sh serves, and the host
+#     mounts it, as a sandbox node mounts the workspace's volume;
 #   - the mount: each sandbox bind-mounts the shared filesystem's directory
 #     at /data, as the kubelet's subPath does.
 # It checks, in order:
+#   0. the export serves a mount from a reserved source port and refuses one
+#      from an unprivileged port;
 #   1. a file written in one sandbox is read in the other, both ways, and a
 #      file created after both started is seen;
 #   2. an exclusive flock(2) held in one sandbox makes a non-blocking flock in
@@ -61,6 +64,10 @@ while [ $# -gt 0 ]; do
     *) echo "usage: $0 [--runsc PATH] [--rootfs TAR] [--pool FILE] [--skip-quota] [--no-nfs]" >&2; exit 2 ;;
   esac
 done
+
+entrypoint="$repo_root/deploy/sfs-store/entrypoint.sh"
+export_options="$(sed -n 's/^exportfs -o \([^ ]*\) .*/\1/p' "$entrypoint")"
+[ -n "$export_options" ] || { echo "no 'exportfs -o' line in $entrypoint" >&2; exit 2; }
 
 sudo=""
 [ "$(id -u)" = 0 ] || sudo=sudo
@@ -119,7 +126,8 @@ fi
 # (fsid=0), as the sfs-store pod does, and the host mounts it as a sandbox
 # node does. The grace period is cut to 10 s so that locks are granted soon
 # after the server starts, and the mount is soft, so a server that stops
-# cannot hang the host.
+# cannot hang the host. The unprivileged mount is tried first: with the store
+# already mounted, the kernel would reuse that mount's connection for it.
 start_nfs_export() {
   echo "==> the export: the kernel's NFS server, NFSv4.2, mounted on the host"
   $sudo mkdir -p /proc/fs/nfsd
@@ -128,8 +136,14 @@ start_nfs_export() {
   echo 10 | $sudo tee /proc/fs/nfsd/nfsv4gracetime /proc/fs/nfsd/nfsv4leasetime >/dev/null
   pgrep -x rpc.mountd >/dev/null || $sudo rpc.mountd --no-nfs-version 3 --no-udp
   $sudo rpc.nfsd --no-nfs-version 3 8
-  $sudo exportfs -o rw,sync,fsid=0,no_subtree_check,no_root_squash,insecure "127.0.0.1:$store"
-  $sudo mount -t nfs4 -o vers=4.2,soft,timeo=30,retrans=2 127.0.0.1:/ "$nfs"
+  $sudo exportfs -o "$export_options" "127.0.0.1:$store"
+  echo "==> 0. the export serves reserved source ports only"
+  local mount_options=vers=4.2,soft,timeo=30,retrans=2 refusal
+  if refusal="$($sudo mount -t nfs4 -o "$mount_options,noresvport" 127.0.0.1:/ "$nfs" 2>&1)"; then
+    fail "the export served a mount from an unprivileged source port"
+  fi
+  grep -qi "operation not permitted" <<<"$refusal" || fail "the unprivileged mount failed for another reason: $refusal"
+  $sudo mount -t nfs4 -o "$mount_options" 127.0.0.1:/ "$nfs"
   grep -q " $nfs nfs4 " /proc/mounts || fail "the store is not NFS-mounted at $nfs"
   sleep 11 # the grace period
 }

@@ -7,11 +7,12 @@ name: sandbox runsc (shared filesystems)
 # gVisor keeps file locks inside one sandbox, so this needs bex's runsc. This
 # runs two sandboxes under the exact runsc the sandbox pool installs (URL +
 # pinned digest from sandbox-pool.yaml) over the production path (an XFS store
-# with project quotas, exported by the kernel's NFS server, NFS-mounted on the
-# host, bind-mounted into each sandbox), so a gVisor bump or a runsc_config
-# change that loses any of it turns red before the pool rolls onto it. A manual
-# run can try a candidate archive before it is pinned. The pool's runsc is
-# x86_64 only, hence ubuntu-latest.
+# with project quotas, exported by the kernel's NFS server with the options
+# deploy/sfs-store/entrypoint.sh serves, NFS-mounted on the host, bind-mounted
+# into each sandbox), so a gVisor bump, a runsc_config change or an export
+# option that loses any of it turns red before production rolls onto it. A
+# manual run can try a candidate archive before it is pinned. The pool's runsc
+# is x86_64 only, hence ubuntu-latest.
 # Run locally on Linux x86_64 with: bash scripts/sandbox-runsc-sfs-check.sh
 on:
   pull_request:
@@ -19,6 +20,7 @@ on:
       - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
       - "scripts/lib/sandbox-pool-runsc.sh"
       - "scripts/sandbox-runsc-sfs-check.sh"
+      - "deploy/sfs-store/entrypoint.sh"
       - ".github/workflows/sandbox-runsc-sfs.yml"
   push:
     branches: [main]
@@ -26,6 +28,7 @@ on:
       - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
       - "scripts/lib/sandbox-pool-runsc.sh"
       - "scripts/sandbox-runsc-sfs-check.sh"
+      - "deploy/sfs-store/entrypoint.sh"
       - ".github/workflows/sandbox-runsc-sfs.yml"
   workflow_dispatch:
     inputs:
@@ -56,6 +59,7 @@ jobs:
         with:
           filter: blob:none
           sparse-checkout: |
+            deploy/sfs-store
             infra/clusterapi/overlays/hetzner-caph
             scripts
       - name: install the NFS server and client and XFS tools

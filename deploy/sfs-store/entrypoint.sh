@@ -67,7 +67,10 @@ cld_pid=$!
 rpc.mountd -F --no-nfs-version 2 --no-nfs-version 3 --no-udp &
 mountd_pid=$!
 
-exportfs -o rw,sync,fsid=0,no_subtree_check,no_root_squash,insecure "*:$data"
+# `secure` (exportfs's default, spelled out): only a reserved source port is
+# served, which the nodes' kernel client uses. no_root_squash because sandboxes
+# run as root. sandbox-runsc-sfs-check.sh reads these options from this line.
+exportfs -o rw,sync,fsid=0,no_subtree_check,no_root_squash,secure "*:$data"
 # NFSv2 is not in the kernel at all (rpc.nfsd refuses to name it).
 rpc.nfsd --no-nfs-version 3 --no-nfs-version 4.0 --no-nfs-version 4.1 --nfs-version 4.2 \
   --no-udp "$threads"
