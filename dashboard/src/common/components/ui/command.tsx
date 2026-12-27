@@ -97,8 +97,8 @@ function CommandDialog({
   className?: string;
   shouldFilter?: boolean;
   label?: string;
-  /** The selected option's value. Emptied, the next options to mount select
-   *  their first. */
+  /** The selected option's value. Emptied, the next options to mount, or the
+   *  next search, select the first. */
   value?: string;
   onValueChange?: (value: string) => void;
   /**
@@ -152,7 +152,7 @@ function CommandList({
   className,
   label,
   ...props
-}: React.ComponentPropsWithoutRef<typeof CommandPrimitive.List>) {
+}: React.ComponentPropsWithRef<typeof CommandPrimitive.List>) {
   const { t } = useTranslations();
   return (
     <CommandPrimitive.List

@@ -1,4 +1,11 @@
-import { Fragment, memo, useCallback, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { UserRound } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -67,20 +74,31 @@ export function GlobalSearchDialog({
 }) {
   const { t } = useTranslations();
   const [search, setSearch] = useState(initialSearch);
-  // cmdk's selected result, held here only so that a change of filter can start
-  // over from the first. It moves with the pointer, so SearchResults is a memo.
-  const [selected, setSelected] = useState("");
-  const selectFirst = useCallback(() => setSelected(""), []);
+  const listRef = useRef<HTMLDivElement>(null);
+  // Takes cmdk's selection away until it selects a first result again. cmdk
+  // scrolls to a new selection before the rows show it, so on a changed query
+  // it would scroll to the old one, wherever that row now is. It holds its own
+  // selection the rest of the time: given one, it scrolls a row behind the
+  // arrow keys too.
+  const [unselected, setUnselected] = useState(false);
+  const startOver = useCallback(() => {
+    setUnselected(true);
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, []);
+  const changeSearch = useCallback(
+    (next: string) => {
+      setSearch(next);
+      startOver();
+    },
+    [startOver],
+  );
   // Reset on the prop's false→true edge, during render (w4/265): result
   // selection and the parent's Cmd/Ctrl+K toggle close without onOpenChange,
   // and an effect would paint the old query for a frame on reopen.
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) {
-      setSearch("");
-      setSelected("");
-    }
+    if (open) setSearch("");
   }
   // Set by a result's selection so the close that follows is not a dismissal.
   const choseResult = useRef(false);
@@ -94,8 +112,8 @@ export function GlobalSearchDialog({
       open={open}
       onOpenChange={onOpenChange}
       shouldFilter={false}
-      value={selected}
-      onValueChange={setSelected}
+      value={unselected ? "" : undefined}
+      onValueChange={() => setUnselected(false)}
       label={t("common.topbarSearch")}
       className="sm:max-w-[min(56rem,calc(100%-2rem))]"
       onCloseAutoFocus={(event) => {
@@ -116,15 +134,16 @@ export function GlobalSearchDialog({
       <CommandInput
         placeholder={t("common.topbarSearchPlaceholder")}
         value={search}
-        onValueChange={setSearch}
+        onValueChange={changeSearch}
         onKeyDown={moveThroughRecent}
       />
       {open ? (
         <SearchResults
           search={search}
-          onSearch={setSearch}
+          onSearch={changeSearch}
           close={close}
-          selectFirst={selectFirst}
+          listRef={listRef}
+          startOver={startOver}
         />
       ) : (
         <CommandList />
@@ -149,12 +168,15 @@ const SearchResults = memo(function SearchResults({
   search,
   onSearch,
   close,
-  selectFirst,
+  listRef,
+  startOver,
 }: {
   search: string;
   onSearch: (search: string) => void;
   close: () => void;
-  selectFirst: () => void;
+  listRef: RefObject<HTMLDivElement | null>;
+  /** Puts the results back at the top, with the first one selected. */
+  startOver: () => void;
 }) {
   const found = useSearchResources();
   const recent = useRecentSearches();
@@ -166,7 +188,8 @@ const SearchResults = memo(function SearchResults({
         trimmed={trimmed}
         onOpen={recent.remember}
         close={close}
-        selectFirst={selectFirst}
+        listRef={listRef}
+        startOver={startOver}
       />
     );
 
@@ -197,14 +220,17 @@ function Matches({
   trimmed,
   onOpen,
   close,
-  selectFirst,
+  listRef,
+  startOver,
 }: ReturnType<typeof useSearchResources> & {
   /** The query, trimmed and not empty. */
   trimmed: string;
   /** A result of this name opens, in this tab or another. */
   onOpen: (name: string) => void;
   close: () => void;
-  selectFirst: () => void;
+  listRef: RefObject<HTMLDivElement | null>;
+  /** Puts the results back at the top, with the first one selected. */
+  startOver: () => void;
 }) {
   const { t } = useTranslations();
   const query = trimmed.toLowerCase();
@@ -328,11 +354,11 @@ function Matches({
       value={filter}
       onValueChange={(next) => {
         setChosen(next);
-        if (next !== filter) selectFirst();
+        if (next !== filter) startOver();
       }}
       tabs={tabs}
     >
-      <CommandList>
+      <CommandList ref={listRef}>
         {/* "No matches" is decided here, from settled lists and the computed
             matches — not by cmdk's Command.Empty, which only counts currently
             registered items and so declared a definitive empty while lists

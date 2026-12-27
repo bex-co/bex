@@ -1217,6 +1217,87 @@ describe("GlobalSearchDialog", () => {
     });
   });
 
+  // jsdom lays nothing out: scrollTop only holds what is assigned to it, and
+  // the setup's scrollIntoView records the rows cmdk scrolls to.
+  describe("keeps the selected result in view (w39/005)", () => {
+    const scrolledTo = () =>
+      vi
+        .mocked(Element.prototype.scrollIntoView)
+        .mock.contexts.map((row) => (row as Element).getAttribute("href"));
+    const selected = () =>
+      screen.getByRole("option", { selected: true }).getAttribute("href");
+    const scrollDown = () => {
+      const list = screen.getByRole("listbox");
+      list.scrollTop = 500;
+      return list;
+    };
+
+    beforeEach(() => {
+      lists.services.rows = [
+        { id: "srv-1", name: "shop-api", type: "web_service" },
+        { id: "srv-2", name: "shop-loki", type: "web_service" },
+      ];
+      lists.webhooks.rows = [{ id: "whk-1", name: "shop-hook" }];
+      vi.mocked(Element.prototype.scrollIntoView).mockClear();
+    });
+
+    it("starts a changed query at the top, not at the result selected before", () => {
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("loki");
+      expect(selected()).toBe("/services/srv-2");
+      const list = scrollDown();
+      vi.mocked(Element.prototype.scrollIntoView).mockClear();
+      typeQuery("shop");
+      expect(selected()).toBe("/services/srv-1");
+      expect(list.scrollTop).toBe(0);
+      expect(scrolledTo()).not.toContain("/services/srv-2");
+    });
+
+    it("starts at the top when the first result stays the same", () => {
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("sho");
+      const list = scrollDown();
+      typeQuery("shop");
+      expect(selected()).toBe("/services/srv-1");
+      expect(list.scrollTop).toBe(0);
+    });
+
+    it("starts at the top on a change of filter", async () => {
+      const user = userEvent.setup();
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("shop");
+      const list = scrollDown();
+      await user.click(screen.getByRole("tab", { name: "Webhooks" }));
+      expect(selected()).toBe("/webhook/whk-1");
+      expect(list.scrollTop).toBe(0);
+    });
+
+    it("stays in place on Show all", () => {
+      lists.services.rows = Array.from({ length: 51 }, (_, i) => ({
+        id: `srv-${i}`,
+        name: `shop-${i}`,
+        type: "web_service",
+      }));
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("shop");
+      const list = scrollDown();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show all 51 services" }),
+      );
+      expect(list.scrollTop).toBe(500);
+    });
+
+    it("scrolls to the result an arrow key selects, not the one before it", async () => {
+      const user = userEvent.setup();
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("shop");
+      vi.mocked(Element.prototype.scrollIntoView).mockClear();
+      await user.keyboard("{ArrowDown}");
+      expect(selected()).toBe("/services/srv-2");
+      expect(scrolledTo()).toEqual(["/services/srv-2"]);
+    });
+  });
+
   describe("the filter strip (w39/m9)", () => {
     const tab = (name: string) => screen.getByRole("tab", { name });
     const results = () =>
