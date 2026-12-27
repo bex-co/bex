@@ -1,6 +1,13 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import type { ReactNode } from "react";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import {
@@ -10,6 +17,7 @@ import {
   createRoute,
   createRouter,
   type RouteComponent,
+  type RouterHistory,
 } from "@tanstack/react-router";
 import { Route as GenerateRoute } from "@/routes/blueprint.generate";
 import { ROUTE_SKELETON_MANIFEST } from "@/common/lib/route-skeleton-manifest";
@@ -84,8 +92,12 @@ function handed(
   return { resources, source: "action bar", ...extra };
 }
 
-/** The page at `/blueprint/generate`, opened from `/` with `state`. */
-async function open(state?: BlueprintExport) {
+/** The dashboard's routes the page meets, over `history`. `/other` finishes
+ *  loading when `otherLoad` does. */
+function pageRouter(
+  history: RouterHistory,
+  otherLoad: Promise<void> = Promise.resolve(),
+) {
   const root = createRootRoute();
   const home = createRoute({
     getParentRoute: () => root,
@@ -103,12 +115,26 @@ async function open(state?: BlueprintExport) {
     path: "/blueprint/new",
     component: () => <p>create</p>,
   });
-  const router = createRouter({
+  const other = createRoute({
+    getParentRoute: () => root,
+    path: "/other",
+    loader: () => otherLoad,
+    component: () => <p>other</p>,
+  });
+  return createRouter({
     // The file Route's options are typed for the generated tree, not this one.
-    routeTree: root.addChildren([home, page as never, create]),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    routeTree: root.addChildren([home, page as never, create, other]),
+    history,
     context: { client: {} as never, session: null },
   });
+}
+
+/** The page at `/blueprint/generate`, opened from `/` with `state`. */
+async function open(state?: BlueprintExport, otherLoad?: Promise<void>) {
+  const router = pageRouter(
+    createMemoryHistory({ initialEntries: ["/"] }),
+    otherLoad,
+  );
   render(<RouterProvider router={router} />);
   await screen.findByText("home");
   await act(() =>
@@ -211,6 +237,40 @@ describe("the Create Blueprint page (w3/m681)", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
     expect(await screen.findByText("home")).toBeVisible();
     expect(query.calls).toStrictEqual([]);
+  });
+
+  it("stays on screen while the page a link asked for loads, then gives way to it", async () => {
+    let loaded = () => {};
+    const router = await open(
+      handed([web]),
+      new Promise((resolve) => (loaded = resolve)),
+    );
+    await screen.findByText(/^Includes 1 service/);
+
+    let left: Promise<void> | undefined;
+    await act(async () => {
+      left = router.navigate({ to: "/other" } as never);
+    });
+    expect(router.state.location.pathname).toBe("/other");
+    expect(screen.getByText(/^Includes 1 service/)).toBeVisible();
+
+    await act(async () => {
+      loaded();
+      await left;
+    });
+    expect(await screen.findByText("other")).toBeVisible();
+    expect(router.state.location.pathname).toBe("/other");
+  });
+
+  it("shows the export again after a reload", async () => {
+    const { history } = await open(handed([web]));
+    await screen.findByText(/^Includes 1 service/);
+    cleanup();
+
+    const reloaded = pageRouter(history);
+    render(<RouterProvider router={reloaded} />);
+    expect(await screen.findByText(/^Includes 1 service/)).toBeVisible();
+    expect(reloaded.state.location.pathname).toBe("/blueprint/generate");
   });
 
   it("downloads render.yaml and copies it, reading Copied! for two seconds", async () => {

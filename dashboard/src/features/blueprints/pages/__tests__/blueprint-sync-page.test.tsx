@@ -15,7 +15,6 @@ vi.mock("@tanstack/react-router", () => ({
     <a href={to}>{children}</a>
   ),
   Navigate: () => null,
-  useRouterState: () => false,
 }));
 
 const managedSource = { id: "bsr-owned", type: "build_source", name: "owned" };

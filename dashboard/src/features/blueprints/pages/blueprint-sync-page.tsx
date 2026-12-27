@@ -1,11 +1,11 @@
 import { useState, type ComponentProps } from "react";
-import { Link, Navigate, useRouterState } from "@tanstack/react-router";
+import { Link, Navigate } from "@tanstack/react-router";
 import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
 import { Label } from "@/common/components/ui/label";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { BlueprintSyncPageSkeleton } from "@/common/components/route-skeletons";
-import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import { useOwnHistoryState } from "@/common/hooks/use-own-history-state";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isNotFoundError } from "@/common/lib/graphql-error";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -280,14 +280,9 @@ export function BlueprintSyncPage({ syncId }: { syncId: string }) {
  */
 export function BlueprintPlannedSyncPage() {
   const { linkId } = useBlueprintDetail();
-  const noChanges = useRouterState({
-    select: (s) => handedOverNoChangesPlan(s.location.state),
-  });
-  // The navigation's state lives in the browser's history, which the server
-  // render cannot see: the frame until the page has hydrated.
-  const hydrated = useIsHydrated();
-  if (!hydrated) return <BlueprintSyncPageSkeleton />;
-  if (!noChanges) {
+  const state = useOwnHistoryState(`/blueprints/${linkId}/sync`);
+  if (!state) return <BlueprintSyncPageSkeleton />;
+  if (!handedOverNoChangesPlan(state)) {
     return (
       <Navigate
         to="/blueprints/$blueprintId/syncs"
