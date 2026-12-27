@@ -109,6 +109,11 @@ const esEnvGroups: Record<string, string> = {
   "envGroups.filesTitle": "Archivos secretos",
   "envGroups.filesDescription":
     "Los archivos cifrados se montan en todos los servicios vinculados en /etc/secrets.",
+  "envGroups.varsHiddenTitle": "Las variables de entorno están ocultas",
+  "envGroups.filesHiddenTitle": "Los archivos secretos están ocultos",
+  "envGroups.contentsHidden":
+    "Las variables y los archivos secretos están ocultos.",
+  "envGroups.countHidden": "Oculto",
   "envGroups.filesEmptyTitle": "No hay archivos secretos",
   "envGroups.filesEmptyBody":
     "Añade un archivo ahora; el grupo no necesita estar vinculado antes.",

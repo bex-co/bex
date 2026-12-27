@@ -995,6 +995,47 @@ describe("EnvGroupEditors — a protected group's values", () => {
     expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
   });
 
+  // bex-api leaves the names out of a group whose values the member may not
+  // read, as Render's API does; two empty lists would read as an empty group.
+  it.each([
+    ["a Developer in a protected environment", "developer", ADMIN_ONLY_REASON],
+    ["a Viewer", "viewer", ROLE_REASON],
+  ] as const)(
+    "says the variables and secret files are hidden from %s, and why",
+    async (_who, caller, reason) => {
+      adminOnlyAs(caller);
+      renderEditors({ ...GROUP, revision: "", envVarKeys: [] });
+
+      const vars = await varsCard();
+      expect(vars).toHaveTextContent("Environment variables are hidden");
+      expect(vars).toHaveTextContent(reason);
+      expect(vars).not.toHaveTextContent("No environment variables");
+      const files = await filesCard();
+      expect(files).toHaveTextContent("Secret files are hidden");
+      expect(files).toHaveTextContent(reason);
+      expect(files).not.toHaveTextContent("No secret files");
+      expect(await editVars()).toBeDisabled();
+      expect(
+        within(files).queryByRole("button", { name: "Add secret file" }),
+      ).toBeNull();
+    },
+  );
+
+  it("draws the names again once an answer carries them", async () => {
+    adminOnlyAs("developer");
+    renderEditors({ ...GROUP, revision: "", envVarKeys: [] });
+    expect(await varsCard()).toHaveTextContent(
+      "Environment variables are hidden",
+    );
+
+    adminOnlyAs("admin");
+    act(() => setGroup(GROUP));
+    const vars = await varsCard();
+    expect(vars).not.toHaveTextContent("hidden");
+    expect(within(vars).getByText("FOO")).toBeInTheDocument();
+    expect(await editVars()).toBeEnabled();
+  });
+
   it("reads a raced refusal of a reveal as the same reason", async () => {
     revealEnv.mockRejectedValue(
       codedGraphQLError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED"),

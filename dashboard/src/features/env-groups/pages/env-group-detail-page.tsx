@@ -61,6 +61,7 @@ import { groupDeploysOnChange } from "@/features/services/lib/deploy-choices";
 import { useServices } from "@/features/services/hooks/use-services";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
 import { useCachedEnvGroup } from "@/features/env-groups/hooks/use-cached-env-group";
+import { contentsHidden } from "@/features/env-groups/lib/contents-hidden";
 import { ENV_GROUP_SECTIONS } from "@/features/env-groups/lib/detail-sections";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
 import {
@@ -114,6 +115,13 @@ export function EnvGroupDetailPage() {
   // rejects and skips navigation if the user already left the page.
   const cloneGroupToCreatePage = async () => {
     if (!group || cloningToCreatePage) return;
+    // Hidden contents would open an empty copy: there is nothing to clone.
+    if (contentsHidden(group)) {
+      toast.error(t("envGroups.cloneError"), {
+        description: t("envGroups.contentsHidden"),
+      });
+      return;
+    }
     const startPath = router.state.location.pathname;
     setCloningToCreatePage(true);
     try {

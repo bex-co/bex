@@ -31,8 +31,8 @@ import (
 // graphql.go is the env-groups GraphQL fragment. Types carry distinct names
 // (EnvGroupVar/EnvGroupSecretFile, not the apps feature's EnvVar/SecretFile) so
 // the single merged schema has no duplicate-type collision. Group list/detail
-// reads are keys/names-only, and empty, with no revision, for a scoped API key
-// not granted the values (namesShown, w36/m921); the top-level per-value
+// reads are keys/names-only, and empty, with no revision, for a caller who may
+// not read the group's values (namesShown); the top-level per-value
 // queries reveal sensitive values on demand. Mutations return a success
 // boolean except create/rename/move/clone, which answer the group as a read.
 
@@ -300,12 +300,17 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				if !s.namesShown(p.Context) {
-					for i := range groups {
-						groups[i] = withheld(groups[i])
+				page, err := gqlutil.PageByID(p, core.ZeroEveryRow, groups, func(group EnvGroupView) string { return group.ID }, id.EnvGroup)
+				if err != nil {
+					return nil, err
+				}
+				shown := s.namesShown(p.Context)
+				for i := range page {
+					if !shown(page[i]) {
+						page[i] = withheld(page[i])
 					}
 				}
-				return gqlutil.PageByID(p, core.ZeroEveryRow, groups, func(group EnvGroupView) string { return group.ID }, id.EnvGroup)
+				return page, nil
 			},
 		},
 		"envGroup": gqlutil.IDVerb(envGroupGQLType, func(ctx context.Context, id string) (EnvGroupView, error) {

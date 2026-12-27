@@ -1580,7 +1580,10 @@ export function EnvironmentEditor({
           errorKind
             ? {
                 kind: errorKind,
-                title: t(ENV_ERROR_COPY[errorKind].title),
+                title:
+                  (errorKind === "forbidden"
+                    ? copy?.envForbiddenTitle
+                    : undefined) ?? t(ENV_ERROR_COPY[errorKind].title),
                 body:
                   (errorKind === "forbidden" ? refusalBody : undefined) ??
                   t(ENV_ERROR_COPY[errorKind].body),
@@ -1736,7 +1739,10 @@ export function EnvironmentEditor({
           errorKind
             ? {
                 kind: errorKind,
-                title: t(FILES_ERROR_COPY[errorKind].title),
+                title:
+                  (errorKind === "forbidden"
+                    ? copy?.secretFilesForbiddenTitle
+                    : undefined) ?? t(FILES_ERROR_COPY[errorKind].title),
                 // The variables card's Try again reloads both lists; a second
                 // button here would retry the same thing (generic failures).
                 body:

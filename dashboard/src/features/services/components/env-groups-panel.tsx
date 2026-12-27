@@ -38,7 +38,10 @@ import {
   type RefusalKind,
 } from "@/common/lib/graphql-error";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
+import { HiddenEnvGroupContents } from "@/features/env-groups/components/hidden-env-group-contents";
+import { useEnvGroupValuesAccess } from "@/features/env-groups/hooks/use-env-group-values-access";
 import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
+import { contentsHidden } from "@/features/env-groups/lib/contents-hidden";
 import {
   useEnvGroupMutations,
   useRevealEnvGroupSecretFile,
@@ -671,7 +674,9 @@ function EnvGroupItem({
             {outOfScopeNotice}
           </p>
         ) : null}
-        {empty ? (
+        {contentsHidden(group) ? (
+          <HiddenEnvGroupContents groupId={linked ? group.id : null} />
+        ) : empty ? (
           <p className="text-muted-foreground col-span-2 text-sm max-md:text-base">
             {t("services.envGroupEmptyContents")}
           </p>
@@ -761,17 +766,11 @@ export function LinkedEnvGroupContents({
   // covers role capabilities, scoped API keys and protected-environment Admin
   // rules for this exact group.
   const adminOnly = useAdminOnlyActions("envGroup", group.id);
-  const revealBlockedReason = adminOnly("view_env_vars");
-  const sensitiveDenied =
-    !capabilities.canViewSensitive || revealBlockedReason != null;
-  const sensitiveReasonKey = capabilities.reasonKey("can_view_sensitive");
-  const sensitiveReason = sensitiveReasonKey
-    ? t(sensitiveReasonKey)
-    : revealBlockedReason;
-  const showDeniedNote =
-    sensitiveDenied &&
-    sensitiveReason != null &&
-    sensitiveReason !== t("capabilities.actionChecking");
+  const {
+    denied: sensitiveDenied,
+    reason: sensitiveReason,
+    settledReason: deniedNote,
+  } = useEnvGroupValuesAccess(adminOnly("view_env_vars"));
 
   const revealEnv = useRevealEnvGroupVar(group.id);
   const revealFile = useRevealEnvGroupSecretFile(group.id);
@@ -897,9 +896,9 @@ export function LinkedEnvGroupContents({
 
   return (
     <div className="col-span-2 min-w-0 space-y-4 pt-1">
-      {showDeniedNote ? (
+      {deniedNote ? (
         <p className="text-muted-foreground text-sm max-md:text-base">
-          {sensitiveReason}
+          {deniedNote}
         </p>
       ) : racedRefusal ? (
         <p className="text-destructive text-sm max-md:text-base" role="alert">

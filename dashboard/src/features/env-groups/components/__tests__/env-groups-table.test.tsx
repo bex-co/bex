@@ -221,6 +221,36 @@ describe("EnvGroupsTable", () => {
     expect(rowNames()).toEqual(["beta-prod", "alpha-stage", "gamma-workspace"]);
   });
 
+  it("draws a dash, not 0, for a group whose names are hidden, and sorts it last", async () => {
+    const user = userEvent.setup();
+    render(
+      <EnvGroupsTable
+        groups={[
+          makeGroup({ id: "evg-hidden", name: "hidden-group", revision: "" }),
+          makeGroup({ id: "evg-empty", name: "empty-group" }),
+          makeGroup({
+            id: "evg-two",
+            name: "two-vars",
+            envVarKeys: ["A", "B"],
+          }),
+        ]}
+        scope={SCOPE}
+      />,
+    );
+    const count = (name: string) =>
+      within(screen.getByRole("link", { name }).closest("tr")!).getAllByRole(
+        "cell",
+      )[2]!;
+
+    expect(
+      within(count("hidden-group")).getByLabelText("Hidden"),
+    ).toBeVisible();
+    expect(count("hidden-group")).not.toHaveTextContent("0");
+    expect(count("empty-group")).toHaveTextContent("0");
+    await user.click(screen.getByRole("button", { name: "Env Vars" }));
+    expect(rowNames()).toEqual(["empty-group", "two-vars", "hidden-group"]);
+  });
+
   // w3-routine/214: every 24-char evg- ID + " · N linked services" is ~318px in
   // monospace, so capping the subtitle at max-w-64 (256px) clipped every row.
   it("renders the full ID and linked-services subtitle on one line without max-w-64 truncation and matches the skeleton row geometry", () => {

@@ -161,22 +161,79 @@ func GroupProtectedLink(s *Service) func(ctx context.Context, gid string) (strin
 	}
 }
 
-// valuesWithheld reports, without recording anything, that a REST read of g
-// answers without its values: they are an Admin's to view (requireValuesAdmin)
-// and the caller is not one (retrieved). A probe that cannot answer withholds
-// nothing, so the read takes the audited, fresh path and fails there.
-func (s *Service) valuesWithheld(ctx context.Context, g renderEnvGroup) bool {
-	if s.CanDecisionOn(ctx, core.RelCanManage, core.WorkspaceObject(g.OwnerID)).Outcome != core.DecisionDenied {
-		return false
+// valuesReadable decides, for the groups of one answer and recording nothing,
+// whether ctx's caller may read each one's values: can_view_sensitive on its
+// workspace, a scoped API key's grant of them, and the Admin role where they
+// are an Admin's (requireValuesAdmin). It decides what an answer may carry; a
+// value's reveal still asks its own audited, fresh check (authorizeReveal).
+func (s *Service) valuesReadable(ctx context.Context) func(EnvGroupView) core.Decision {
+	type caller struct{ read, admin core.Decision }
+	callers := map[string]caller{} // by workspace
+	keyGrant := s.KeyGrantIntersector(ctx)
+	protected := s.valuesProtectedOnce(ctx)
+	return func(g EnvGroupView) core.Decision {
+		c, asked := callers[g.OwnerID]
+		if !asked {
+			workspace := core.WorkspaceObject(g.OwnerID)
+			c.read = keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyEnvGroupsValues)
+			if c.read.Allowed() {
+				c.admin = s.CanDecisionOn(ctx, core.RelCanManage, workspace)
+			}
+			callers[g.OwnerID] = c
+		}
+		// An Admin's answer then looks up no environment and no service.
+		if !c.read.Allowed() || c.admin.Allowed() {
+			return c.read
+		}
+		// The view spells the environment by its public evm- alias; the
+		// protection store keys the row by its storage id.
+		isProtected, err := protected(store.EnvGroup{
+			TenantID: g.OwnerID, EnvironmentID: id.EnvironmentStorageID(g.EnvironmentID),
+			ServiceLinks: g.ServiceLinks, SyncHolds: g.syncHolds,
+		})
+		switch {
+		case err != nil:
+			return core.ClassifyDecision(core.ErrAuthzUnavailable)
+		case isProtected:
+			return c.admin
+		}
+		return c.read
 	}
-	// The view spells the environment by its public evm- alias; the
-	// protection store keys the row by its storage id. The links are the
-	// stored ids, not the rendered ones.
-	protected, err := s.valuesProtected(ctx, store.EnvGroup{
-		TenantID: g.OwnerID, EnvironmentID: id.EnvironmentStorageID(g.EnvironmentID), ServiceLinks: g.EnvGroupView.ServiceLinks,
-		SyncHolds: g.syncHolds,
-	})
-	return err == nil && protected
+}
+
+// valuesProtectedOnce is valuesProtected for the groups of one answer: what
+// they share, an environment or a linked service, is read once.
+func (s *Service) valuesProtectedOnce(ctx context.Context) func(store.EnvGroup) (bool, error) {
+	type answer struct {
+		protected bool
+		err       error
+	}
+	answers := map[string]answer{} // by environment or service id
+	ask := func(key string, part store.EnvGroup) answer {
+		a, asked := answers[key]
+		if !asked {
+			a.protected, a.err = s.valuesProtected(ctx, part)
+			answers[key] = a
+		}
+		return a
+	}
+	return func(g store.EnvGroup) (bool, error) {
+		environments := []string{g.EnvironmentID}
+		for _, hold := range g.SyncHolds {
+			environments = append(environments, hold.EnvironmentID)
+		}
+		for _, environmentID := range environments {
+			if a := ask(environmentID, store.EnvGroup{EnvironmentID: environmentID}); a.err != nil || a.protected {
+				return a.protected, a.err
+			}
+		}
+		for _, svc := range g.ServiceLinks {
+			if a := ask(svc, store.EnvGroup{TenantID: g.TenantID, ServiceLinks: []string{svc}}); a.err != nil || a.protected {
+				return a.protected, a.err
+			}
+		}
+		return false, nil
+	}
 }
 
 // ActionCapabilities projects the decisions of an environment group's

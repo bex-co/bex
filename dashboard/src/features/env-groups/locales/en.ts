@@ -376,6 +376,26 @@ const enEnvGroups: Record<string, TranslationEntry> = {
       "Encrypted files are mounted into every linked service at /etc/secrets.",
     description: "Env-group secret-file editor description",
   },
+  "envGroups.varsHiddenTitle": {
+    message: "Environment variables are hidden",
+    description:
+      "Env-group variables card title for a member who may not read the group's values, over the reason (capabilities.*)",
+  },
+  "envGroups.filesHiddenTitle": {
+    message: "Secret files are hidden",
+    description:
+      "Env-group secret files card title for a member who may not read the group's values, over the reason (capabilities.*)",
+  },
+  "envGroups.contentsHidden": {
+    message: "Variables and secret files are hidden.",
+    description:
+      "In a service's or build source's linked-groups list, in place of a group's variables and files the member may not read; the reason (capabilities.*) follows it",
+  },
+  "envGroups.countHidden": {
+    message: "Hidden",
+    description:
+      "Screen-reader name of the dash that stands for a group's variable or secret file count when they are hidden from the member",
+  },
   "envGroups.filesEmptyTitle": {
     message: "No secret files",
     description: "Env-group secret-file editor empty title",

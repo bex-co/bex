@@ -13,5 +13,7 @@ export function envGroupEditorCopy(t: Translate): EnvironmentEditorCopy {
     secretFilesDescription: t("envGroups.filesDescription"),
     secretFilesEmptyTitle: t("envGroups.filesEmptyTitle"),
     secretFilesEmptyBody: t("envGroups.filesEmptyBody"),
+    envForbiddenTitle: t("envGroups.varsHiddenTitle"),
+    secretFilesForbiddenTitle: t("envGroups.filesHiddenTitle"),
   };
 }

@@ -1190,6 +1190,33 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       expect(within(linkedRow).getAllByText(MASKED_VALUE)).toHaveLength(2);
     });
 
+    it("says a group's contents are hidden, with the reason on a linked one, instead of calling it empty", async () => {
+      adminOnlyAs("developer");
+      envGroupsState.groups = [
+        makeGroup({ id: "evg-linked", name: "shared-build", revision: "" }),
+        makeGroup({
+          id: "evg-avail",
+          name: "extra-build",
+          revision: "",
+          serviceLinks: [],
+        }),
+      ];
+      renderTab(<BuildSourceEnvironmentTab />);
+
+      const linked = await linkedGroupRow("shared-build");
+      expect(linked).toHaveTextContent(
+        `Variables and secret files are hidden. ${ADMIN_ONLY_REASON}`,
+      );
+      expect(linked).not.toHaveTextContent("No variables or files yet.");
+      expect(await linkedGroupRow("extra-build")).toHaveTextContent(
+        "Variables and secret files are hidden.",
+      );
+      expect(useAdminOnlyActions).not.toHaveBeenCalledWith(
+        "envGroup",
+        "evg-avail",
+      );
+    });
+
     it("opens a read-only secret-file viewer via View secret file, with Docker build context copy on Docker build sources", async () => {
       envGroupsState.groups = [
         makeGroup({

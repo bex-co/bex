@@ -109,6 +109,10 @@ const deEnvGroups: Record<string, string> = {
   "envGroups.filesTitle": "Secret-Dateien",
   "envGroups.filesDescription":
     "Verschlüsselte Dateien werden in jeden verknüpften Service unter /etc/secrets eingebunden.",
+  "envGroups.varsHiddenTitle": "Umgebungsvariablen sind ausgeblendet",
+  "envGroups.filesHiddenTitle": "Secret-Dateien sind ausgeblendet",
+  "envGroups.contentsHidden": "Variablen und Secret-Dateien sind ausgeblendet.",
+  "envGroups.countHidden": "Ausgeblendet",
   "envGroups.filesEmptyTitle": "Keine Secret-Dateien",
   "envGroups.filesEmptyBody":
     "Füge jetzt eine Datei hinzu; die Gruppe muss vorher nicht verknüpft sein.",

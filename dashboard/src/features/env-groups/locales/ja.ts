@@ -108,6 +108,10 @@ const jaEnvGroups: Record<string, string> = {
   "envGroups.filesTitle": "シークレットファイル",
   "envGroups.filesDescription":
     "暗号化されたファイルは、リンクされたすべてのサービスの /etc/secrets にマウントされます。",
+  "envGroups.varsHiddenTitle": "環境変数は非表示です",
+  "envGroups.filesHiddenTitle": "シークレットファイルは非表示です",
+  "envGroups.contentsHidden": "変数とシークレットファイルは非表示です。",
+  "envGroups.countHidden": "非表示",
   "envGroups.filesEmptyTitle": "シークレットファイルはありません",
   "envGroups.filesEmptyBody":
     "今すぐファイルを追加できます。先にグループをリンクする必要はありません。",

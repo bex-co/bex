@@ -8,7 +8,9 @@ import {
   TableRow,
 } from "@/common/components/ui/table";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { EnvGroupCount } from "@/features/env-groups/components/env-group-count";
 import { EnvGroupsTableHeader } from "@/features/env-groups/components/env-groups-table-header";
+import { envGroupCount } from "@/features/env-groups/lib/contents-hidden";
 import { environmentNameIn } from "@/features/env-groups/lib/scope";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import {
@@ -67,8 +69,8 @@ export function EnvGroupsTable({
     const entries = groups.map((group) => ({
       id: group.id,
       name: group.name,
-      envVarCount: group.envVarKeys.length,
-      secretFileCount: group.secretFileNames.length,
+      envVarCount: envGroupCount(group, "envVarKeys"),
+      secretFileCount: envGroupCount(group, "secretFileNames"),
       updatedAt: group.updatedAt,
       // Sort workspace-scoped groups as null (last), matching Render's kxe.
       environmentLabel: group.environmentId
@@ -124,12 +126,12 @@ export function EnvGroupsTable({
               </TableCell>
               {showEnvVars ? (
                 <TableCell className="text-right tabular-nums">
-                  {group.envVarKeys.length}
+                  <EnvGroupCount group={group} of="envVarKeys" />
                 </TableCell>
               ) : null}
               {showSecretFiles ? (
                 <TableCell className="text-right tabular-nums">
-                  {group.secretFileNames.length}
+                  <EnvGroupCount group={group} of="secretFileNames" />
                 </TableCell>
               ) : null}
               <TableCell className="whitespace-nowrap text-right text-muted-foreground">

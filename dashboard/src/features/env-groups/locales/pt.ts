@@ -110,6 +110,11 @@ const ptEnvGroups: Record<string, string> = {
   "envGroups.filesTitle": "Arquivos secretos",
   "envGroups.filesDescription":
     "Os arquivos criptografados são montados em todos os serviços vinculados em /etc/secrets.",
+  "envGroups.varsHiddenTitle": "As variáveis de ambiente estão ocultas",
+  "envGroups.filesHiddenTitle": "Os arquivos secretos estão ocultos",
+  "envGroups.contentsHidden":
+    "As variáveis e os arquivos secretos estão ocultos.",
+  "envGroups.countHidden": "Oculto",
   "envGroups.filesEmptyTitle": "Nenhum arquivo secreto",
   "envGroups.filesEmptyBody":
     "Adicione um arquivo agora; o grupo não precisa estar vinculado antes.",

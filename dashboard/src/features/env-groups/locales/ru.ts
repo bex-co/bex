@@ -110,6 +110,10 @@ const ruEnvGroups: Record<string, string> = {
   "envGroups.filesTitle": "Секретные файлы",
   "envGroups.filesDescription":
     "Зашифрованные файлы монтируются в каждый связанный сервис в /etc/secrets.",
+  "envGroups.varsHiddenTitle": "Переменные окружения скрыты",
+  "envGroups.filesHiddenTitle": "Секретные файлы скрыты",
+  "envGroups.contentsHidden": "Переменные и секретные файлы скрыты.",
+  "envGroups.countHidden": "Скрыто",
   "envGroups.filesEmptyTitle": "Секретных файлов нет",
   "envGroups.filesEmptyBody":
     "Добавьте файл сейчас; группу не нужно сначала связывать с сервисом.",

@@ -22,6 +22,9 @@ export interface EnvironmentEditorCopy {
   secretFilesDescription?: string;
   secretFilesEmptyTitle?: string;
   secretFilesEmptyBody?: string;
+  /** Each card's title when its list is refused or hidden ("forbidden"). */
+  envForbiddenTitle?: string;
+  secretFilesForbiddenTitle?: string;
   /** The secret-file dialog's sentence on where the file is available. */
   secretFileDialogDescription?: string;
 }

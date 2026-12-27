@@ -53,6 +53,8 @@ import type {
   PendingLifecycle,
   RunServiceAction,
 } from "@/features/services/hooks/use-service-lifecycle";
+import { EnvGroupCount } from "@/features/env-groups/components/env-group-count";
+import { envGroupCount } from "@/features/env-groups/lib/contents-hidden";
 
 export interface ResourceTableProps {
   rows: ResourceRow[];
@@ -119,8 +121,12 @@ export function ResourceTable({
         rows.map((row) => ({
           id: row.id,
           name: row.name,
-          envVarCount: row.envGroup?.envVarKeys.length ?? 0,
-          secretFileCount: row.envGroup?.secretFileNames.length ?? 0,
+          envVarCount: row.envGroup
+            ? envGroupCount(row.envGroup, "envVarKeys")
+            : 0,
+          secretFileCount: row.envGroup
+            ? envGroupCount(row.envGroup, "secretFileNames")
+            : 0,
           updatedAt: row.updatedAt,
           environmentLabel: null,
           row,
@@ -307,12 +313,20 @@ function EnvGroupTableRow({
       </TableCell>
       {showEnvVars ? (
         <TableCell className="text-right tabular-nums">
-          {group ? group.envVarKeys.length : <UnknownValue />}
+          {group ? (
+            <EnvGroupCount group={group} of="envVarKeys" />
+          ) : (
+            <UnknownValue />
+          )}
         </TableCell>
       ) : null}
       {showSecretFiles ? (
         <TableCell className="text-right tabular-nums">
-          {group ? group.secretFileNames.length : <UnknownValue />}
+          {group ? (
+            <EnvGroupCount group={group} of="secretFileNames" />
+          ) : (
+            <UnknownValue />
+          )}
         </TableCell>
       ) : null}
       <TableCell className="hidden whitespace-nowrap text-right tabular-nums text-muted-foreground sm:table-cell">

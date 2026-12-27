@@ -134,17 +134,10 @@ const AuditVerbRevealEnvGroup = "envgroups.RevealEnvGroup"
 // through revealedOne's audited, fresh check, so a check that cannot be answered
 // still fails the read rather than hiding values that exist. In a protected
 // environment only Admins read them (render.com/docs/projects; w4/m594), so a
-// non-Admin there is such a caller too (valuesWithheld).
+// non-Admin there is such a caller too, and so is a scoped API key not granted
+// the values (w9/m496): valuesReadable.
 func (s *Service) retrieved(ctx context.Context, group renderEnvGroup) (any, error) {
-	if s.CanDecisionOn(ctx, core.RelCanViewSensitive, core.WorkspaceObject(group.OwnerID)).Outcome == core.DecisionDenied ||
-		s.valuesWithheld(ctx, group) {
-		return envGroupMeta(group), nil
-	}
-	// A scoped API key not granted the values reads the group without them,
-	// as a member without can_view_sensitive does (w9/m496).
-	if granted, err := s.KeyGrantAllows(ctx, core.KeyEnvGroupsValues); err != nil {
-		return nil, err
-	} else if !granted {
+	if s.valuesReadable(ctx)(group.EnvGroupView).Outcome == core.DecisionDenied {
 		return envGroupMeta(group), nil
 	}
 	return s.revealedOne(ctx, group, false)
@@ -224,10 +217,10 @@ func (s *Service) revealGroups(ctx context.Context, groups []renderEnvGroup, rea
 // cannot be revealed: a retry cannot repeat the write.
 func (s *Service) revealedOne(ctx context.Context, group renderEnvGroup, committed bool) (any, error) {
 	// A write's response reveals the whole group's values, not only the ones
-	// the write set, so a scoped key not granted them, or whose grant cannot
-	// be read, gets the group a read gives it: without its variables, files
-	// or revision (w9/m496, w36/m921).
-	if committed && !s.namesShown(ctx) {
+	// the write set, so a caller who may not read them, or for whom that
+	// cannot be decided, gets the group a read gives it: without its
+	// variables, files or revision (w9/m496, w36/m921).
+	if committed && !s.namesShown(ctx)(group.EnvGroupView) {
 		return envGroupMeta(group), nil
 	}
 	out, err := s.revealGroups(ctx, []renderEnvGroup{group}, !committed)

@@ -299,6 +299,13 @@ func TestAPatchAnswersTheGroupsNamesOnlyToACallerShownThem(t *testing.T) {
 		namesOnly(a)
 	})
 
+	t.Run("may write but not read the values", func(t *testing.T) {
+		svc, id, _ := viewOnlyGroup(t, refuseRelation{relation: core.RelCanViewSensitive})
+		a := newGroupAnswers(t, svc, testCtx())
+		patches(a, id)
+		namesOnly(a)
+	})
+
 	t.Run("env_group_values read_write", func(t *testing.T) {
 		svc, id, _ := viewOnlyGroup(t, nil)
 		a := newGroupAnswers(t, svc, keyCtx(svc, "env_groups:read_write", "env_group_values:read_write"))

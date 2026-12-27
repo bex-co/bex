@@ -41,7 +41,7 @@ func (c refuseRelation) Check(_ context.Context, _, relation, _ string) (bool, e
 }
 
 // w21/093: REST shapes a group's reply with its values, which is a separate
-// can_view_sensitive decision made from the route's closure; a viewer's refusal
+// can_view_sensitive decision made from the route's closure; its refusal
 // recorded "envgroups.RegisterREST.func8". And the Blueprint protected-placement
 // check reads the groups through a closure of its own.
 func TestEnvGroupClosurePathsRecordNamedVerbs(t *testing.T) {
@@ -58,12 +58,13 @@ func TestEnvGroupClosurePathsRecordNamedVerbs(t *testing.T) {
 
 	rows := &auditRows{}
 	svc.Audit = rows
-	svc.Authz = refuseRelation{relation: core.RelCanViewSensitive}
+	svc.Authz = sensitiveRevokedChecker{}
 
-	// A viewer's read is answered without values (w8/m442), so the reveal a
-	// write's reply makes is the closure that is refused.
+	// A caller known not to read the values is answered without them, and no
+	// reveal is asked for. One whose access just went still has a cached yes,
+	// so the reveal a write's reply makes is the closure that is refused.
 	if rec := serveREST(svc, http.MethodPatch, "/v1/env-groups/"+id, `{"name":"renamed"}`); rec.Code != http.StatusOK {
-		t.Fatalf("a viewer's rename = %d %s, want 200", rec.Code, rec.Body)
+		t.Fatalf("the rename = %d %s, want 200", rec.Code, rec.Body)
 	}
 	denied := ""
 	for _, ev := range rows.events {

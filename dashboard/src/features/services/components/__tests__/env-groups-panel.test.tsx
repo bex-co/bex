@@ -3,6 +3,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import i18n from "@/i18n/init";
+import { ADMIN_ONLY_REASON, adminOnlyAs } from "@/test/mocks/admin-only";
+import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { menuItemIcons } from "@/test/menu-icons";
 
 // Control the data/behavior the panel sees by mocking the feature hooks.
@@ -171,6 +173,42 @@ beforeEach(() => {
 });
 
 describe("EnvGroupsPanel", () => {
+  it("says a group's contents are hidden, with the reason on a linked one, instead of calling it empty", () => {
+    adminOnlyAs("developer");
+    const hidden = (id: string, serviceLinks: string[]): EnvGroupView => ({
+      id,
+      name: id,
+      ownerId: "tea-1",
+      environmentId: null,
+      createdAt: null,
+      updatedAt: null,
+      revision: "",
+      availability: null,
+      serviceLinks,
+      envVarKeys: [],
+      secretFileNames: [],
+    });
+    mockUseEnvGroups.mockReturnValue(
+      groupsResult([hidden("evg-linked", ["web"]), hidden("evg-avail", [])]),
+    );
+    render(<EnvGroupsPanel serviceId="web" />);
+
+    const row = (name: string) =>
+      screen.getByRole("link", { name }).closest("li")!;
+    expect(row("evg-linked")).toHaveTextContent(
+      `Variables and secret files are hidden. ${ADMIN_ONLY_REASON}`,
+    );
+    expect(row("evg-avail")).toHaveTextContent(
+      "Variables and secret files are hidden.",
+    );
+    expect(screen.queryByText("No variables or files yet.")).toBeNull();
+    // A long list of groups to link asks bex-api nothing per row.
+    expect(useAdminOnlyActions).not.toHaveBeenCalledWith(
+      "envGroup",
+      "evg-avail",
+    );
+  });
+
   it("renders the empty state when there are no groups", () => {
     mockUseEnvGroups.mockReturnValue(groupsResult([]));
     render(<EnvGroupsPanel serviceId="web" />);

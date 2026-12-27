@@ -12,7 +12,9 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
+import { HiddenEnvGroupContents } from "@/features/env-groups/components/hidden-env-group-contents";
 import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
+import { contentsHidden } from "@/features/env-groups/lib/contents-hidden";
 import {
   useEnvGroupMutations,
   type LinkChoice,
@@ -376,7 +378,9 @@ function BuildSourceEnvGroupRow({
             <Badge variant="success">{t("services.envGroupLinked")}</Badge>
           ) : null}
         </div>
-        {empty ? (
+        {contentsHidden(group) ? (
+          <HiddenEnvGroupContents groupId={linked ? group.id : null} />
+        ) : empty ? (
           <p className="text-muted-foreground col-span-2 text-sm max-md:text-base">
             {t("services.envGroupEmptyContents")}
           </p>

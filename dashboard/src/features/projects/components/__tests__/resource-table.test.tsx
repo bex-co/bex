@@ -501,6 +501,50 @@ describe("ResourceTable", () => {
     ).not.toHaveAttribute("data-state");
   });
 
+  it("draws a dash, not 0, for a group whose names are hidden", () => {
+    const row = (id: string, revision: string, envVarKeys: string[]) => ({
+      key: `envgroup:${id}`,
+      kind: "envgroup" as const,
+      id,
+      name: id,
+      createdAt: null,
+      updatedAt: null,
+      runtime: null,
+      dataCenter: null,
+      envGroup: {
+        id,
+        name: id,
+        ownerId: "tea-1",
+        environmentId: "evm-1",
+        createdAt: null,
+        updatedAt: null,
+        revision,
+        availability: null,
+        serviceLinks: [],
+        envVarKeys,
+        secretFileNames: [],
+      },
+    });
+    render(
+      <ResourceTable
+        rows={[
+          row("evg-hidden", "", []),
+          row("evg-shown", "1", ["A"]),
+          row("evg-empty", "1", []),
+        ]}
+        envGroupColumns
+        {...commonProps}
+      />,
+    );
+    const count = (id: string) =>
+      within(
+        screen.getByRole("link", { name: id }).closest("tr")!,
+      ).getAllByRole("cell")[1]!;
+    expect(within(count("evg-hidden")).getByLabelText("Hidden")).toBeVisible();
+    expect(count("evg-shown")).toHaveTextContent("1");
+    expect(count("evg-empty")).toHaveTextContent("0");
+  });
+
   it("omits unused Env Vars and Secret Files columns in envGroupColumns mode", () => {
     const makeGroupRow = (
       id: string,

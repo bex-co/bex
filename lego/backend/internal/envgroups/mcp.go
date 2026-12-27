@@ -122,8 +122,7 @@ type listEnvGroupsResult struct {
 
 // mcpEnvGroup is the group MCP answers: Render's envGroup, which leaves out
 // envVars and secretFiles, as REST's envGroupMeta does, for a caller not
-// shown them (namesShown, w36/m921). A caller shown them reads them as
-// before.
+// shown them (namesShown).
 type mcpEnvGroup struct {
 	renderEnvGroup
 	EnvVars     *[]EnvVarView     `json:"envVars,omitempty"`
@@ -135,7 +134,7 @@ func (s *Service) mcpGroups(ctx context.Context, groups []renderEnvGroup) []mcpE
 	shown := s.namesShown(ctx)
 	out := make([]mcpEnvGroup, 0, len(groups))
 	for _, group := range groups {
-		if !shown {
+		if !shown(group.EnvGroupView) {
 			group.EnvGroupView = withheld(group.EnvGroupView)
 			out = append(out, mcpEnvGroup{renderEnvGroup: group})
 			continue
@@ -166,7 +165,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_env_groups",
 		Title:       "List environment groups",
-		Description: "List one workspace's environment groups with cursor paging (names, linked services, and env-var keys / secret-file names — no values; an API key without env_group_values: read gets no keys or names); Render's name, environment, and timestamp filters are REST-only.",
+		Description: "List one workspace's environment groups with cursor paging (names, linked services, and env-var keys / secret-file names — no values; a caller who may not read a group's values gets no keys or names); Render's name, environment, and timestamp filters are REST-only.",
 		InputSchema: mcputil.InputSchema[listEnvGroupsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEnvGroupsArgs) (*mcp.CallToolResult, listEnvGroupsResult, error) {
 		// Authorize-first head, like the deploy, jobs and audit lists: the
@@ -207,7 +206,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_env_group",
 		Title:       "Get environment group",
-		Description: "Get one environment group by id (keys/names + linked services, no values; an API key without env_group_values: read gets no keys or names).",
+		Description: "Get one environment group by id (keys/names + linked services, no values; a caller who may not read a group's values gets no keys or names).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupArgs) (*mcp.CallToolResult, mcpEnvGroup, error) {
 		return s.mcpAnswered(ctx)(s.rendered(ctx)(s.GetEnvGroup(ctx, in.ID)))
 	})

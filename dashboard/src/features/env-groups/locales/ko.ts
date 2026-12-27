@@ -107,6 +107,10 @@ const koEnvGroups: Record<string, string> = {
   "envGroups.filesTitle": "시크릿 파일",
   "envGroups.filesDescription":
     "암호화된 파일이 연결된 모든 서비스의 /etc/secrets에 마운트됩니다.",
+  "envGroups.varsHiddenTitle": "환경 변수가 숨겨져 있습니다",
+  "envGroups.filesHiddenTitle": "시크릿 파일이 숨겨져 있습니다",
+  "envGroups.contentsHidden": "변수와 시크릿 파일이 숨겨져 있습니다.",
+  "envGroups.countHidden": "숨김",
   "envGroups.filesEmptyTitle": "시크릿 파일이 없습니다",
   "envGroups.filesEmptyBody":
     "지금 파일을 추가하세요. 그룹을 먼저 연결할 필요는 없습니다.",

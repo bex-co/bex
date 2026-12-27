@@ -949,6 +949,24 @@ describe("EnvGroupDetailPage", () => {
     expect(cloneGroup).not.toHaveBeenCalled();
   });
 
+  it("opens no empty copy of a group whose contents this read left out", async () => {
+    detailState.group = group({ revision: "" });
+    const toastSpy = vi.spyOn(toast, "error").mockImplementation(() => "");
+    try {
+      const user = userEvent.setup();
+      const router = renderDetail();
+      await user.click(
+        await screen.findByRole("button", { name: "Clone Env Group" }),
+      );
+      expect(toastSpy).toHaveBeenCalledWith(expect.any(String), {
+        description: "Variables and secret files are hidden.",
+      });
+      expect(router.state.location.pathname).toBe("/env-groups/eg1");
+    } finally {
+      toastSpy.mockRestore();
+    }
+  });
+
   it("fails closed without navigating when revealing a secret fails during no-project Clone (w35/007)", async () => {
     detailState.group = group({ envVarKeys: ["SECRET"] });
     revealEnvGroupVar.mockRejectedValueOnce(

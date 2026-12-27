@@ -92,6 +92,10 @@ const zhEnvGroups: Record<string, string> = {
     "关联服务将在没有此变量的情况下重新部署；基于代码仓库且已关闭自动部署的服务除外，它会继续运行当前版本，并在下次部署时应用此更改。",
   "envGroups.filesTitle": "机密文件",
   "envGroups.filesDescription": "加密文件会挂载到每个关联服务的 /etc/secrets。",
+  "envGroups.varsHiddenTitle": "环境变量已隐藏",
+  "envGroups.filesHiddenTitle": "机密文件已隐藏",
+  "envGroups.contentsHidden": "变量和机密文件已隐藏。",
+  "envGroups.countHidden": "已隐藏",
   "envGroups.filesEmptyTitle": "暂无机密文件",
   "envGroups.filesEmptyBody": "现在即可添加文件，无需先关联服务。",
   "envGroups.fileDeleteConfirmBody":

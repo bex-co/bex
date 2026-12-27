@@ -418,8 +418,9 @@ export function sortResourceRows(
 export interface SortableEnvGroupLike {
   id: string;
   name: string;
-  envVarCount: number;
-  secretFileCount: number;
+  /** Null where the group's names are hidden (`envGroupCount`). */
+  envVarCount: number | null;
+  secretFileCount: number | null;
   updatedAt: string | null;
   environmentLabel: string | null;
 }

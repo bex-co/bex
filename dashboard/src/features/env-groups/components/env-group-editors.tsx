@@ -12,6 +12,8 @@ import {
   useRevealEnvGroupSecretFile,
   useRevealEnvGroupVar,
 } from "@/features/env-groups/hooks/use-env-group-mutations";
+import { useEnvGroupValuesAccess } from "@/features/env-groups/hooks/use-env-group-values-access";
+import { contentsHidden } from "@/features/env-groups/lib/contents-hidden";
 import { envGroupEditorCopy } from "@/features/env-groups/lib/editor-copy";
 import type { EnvGroupView } from "@/features/env-groups/types";
 
@@ -40,6 +42,11 @@ export function EnvGroupEditors({
   // In a protected environment only an Admin views or changes a group's
   // variables and secret files (w4/m594).
   const adminOnly = useAdminOnlyActions("envGroup", group.id);
+  const revealBlockedReason = adminOnly("view_env_vars");
+  const access = useEnvGroupValuesAccess(revealBlockedReason);
+  // Lists left out of the answer are not empty lists: each card says its own
+  // is hidden, and why.
+  const hidden = contentsHidden(group);
 
   return (
     <EnvironmentEditor
@@ -50,14 +57,18 @@ export function EnvGroupEditors({
       envKeys={envVarKeys(group)}
       secretFileNames={secretFileNames(group)}
       loading={loading}
-      errorKind={classifySecretStoreError(error)}
+      errorKind={hidden ? "forbidden" : classifySecretStoreError(error)}
       refusalBody={
-        isAdminOnlyRefusal(error)
-          ? t("capabilities.actionAdminOnly")
-          : undefined
+        hidden
+          ? (access.settledReason ??
+            access.reason ??
+            t("capabilities.actionUnavailable"))
+          : isAdminOnlyRefusal(error)
+            ? t("capabilities.actionAdminOnly")
+            : undefined
       }
       writeBlockedReason={adminOnly("update_env_vars")}
-      revealBlockedReason={adminOnly("view_env_vars")}
+      revealBlockedReason={revealBlockedReason}
       revealEnv={revealEnv}
       revealFile={revealFile}
       revision={group.revision}

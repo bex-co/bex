@@ -278,7 +278,7 @@ type EnvGroupView struct {
 	// a content read that lags or fails right after the create must not turn
 	// the response's values blank. Never serialized; reads leave it nil.
 	writtenContents *groupContents
-	// syncHolds are the row's, for valuesWithheld.
+	// syncHolds are the row's, for valuesReadable.
 	syncHolds []store.EnvGroupSyncHold
 }
 
@@ -2739,15 +2739,15 @@ func baseView(g store.EnvGroup) EnvGroupView {
 	}
 }
 
-// namesShown reports whether an answer may name a group's variables and
-// secret files and carry its revision. Render's envGroup omits envVars and
-// secretFiles "if the caller doesn't have the permission to read the
-// environment group's secret values", so a scoped API key not granted "View
-// environment group variable and secret file values", or whose grant cannot
-// be read, sees every group without them, on every surface (w36/m921).
-func (s *Service) namesShown(ctx context.Context) bool {
-	granted, err := s.KeyGrantAllows(ctx, core.KeyEnvGroupsValues)
-	return err == nil && granted
+// namesShown answers, for the groups of one answer, whether it may name each
+// one's variables and secret files and carry its revision. Render's envGroup
+// omits envVars and secretFiles "if the caller doesn't have the permission to
+// read the environment group's secret values", so a caller who may not read a
+// group's values (valuesReadable) sees it without them on every surface, and
+// so does one for whom that cannot be decided.
+func (s *Service) namesShown(ctx context.Context) func(EnvGroupView) bool {
+	readable := s.valuesReadable(ctx)
+	return func(view EnvGroupView) bool { return readable(view).Allowed() }
 }
 
 // withheld is view without its variable keys, secret-file names and
@@ -2763,7 +2763,7 @@ func withheld(view EnvGroupView) EnvGroupView {
 // s.shown(ctx)(s.GetEnvGroup(ctx, id)).
 func (s *Service) shown(ctx context.Context) func(EnvGroupView, error) (EnvGroupView, error) {
 	return func(view EnvGroupView, err error) (EnvGroupView, error) {
-		if err != nil || s.namesShown(ctx) {
+		if err != nil || s.namesShown(ctx)(view) {
 			return view, err
 		}
 		return withheld(view), nil
