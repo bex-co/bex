@@ -1,6 +1,6 @@
 # w22 · m1228 — Six bex-only aliases are retired: each operation keeps one name on REST, GraphQL and MCP
 
-**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** todo (unblocked 2026-12-27: worker22's host has 61 GiB free; t001 to t005 done, t006 next once production's dashboard has had t005 for a day)
+**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** blocked (pin must carry `b268eaec69`; date gate: 2026-12-28T17:00Z, a day for tabs open on an older dashboard bundle; t001 to t005 done in `b268eaec69`, t006 next)
 
 ## Tasks (in order)
 
@@ -67,6 +67,12 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 - **w22/m1227** (`84d53cc139`) removed `api mcp-stdio`. It touched none of the six names. It reworded ADR006's MCP transport paragraph and ADR018/surface-pins-and-corrections.md, which t002 edits, so those lines are read fresh there.
 - **Next:** t001 today, then t002 to t005 in one ship. t006 then parks the milestone on that ship's pin and a day for open tabs.
 
+## Parked (2026-12-27, after `b268eaec69`)
+
+- t001 to t005 shipped in `b268eaec69`: the seven names are gone from REST, GraphQL and MCP, and the dashboard no longer asks for `instanceCountFrom` and `instanceCountTo`.
+- **Gate:** pin must carry `b268eaec69`, and date gate: 2026-12-28T17:00Z. A dashboard tab opened before production ran that pin still asks for the two fields, and deleting them would fail its whole events query; a day gives such tabs time to reload.
+- **On resume:** check production's pin carries `b268eaec69` and has for a day, then t006, then t007 to t010 as written. t009's test already exists (`retired_aliases_test.go`); t006 adds its two fields to it.
+
 ## Not in this milestone
 
 - `fromCount` and `toCount`, which the released mobile app reads.
@@ -75,7 +81,7 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm deletion and cleanup, simplification opportunities` 2026-12-26, item 3, checked by an independent agent told to refute it, reshaped to what held up, and filed at the user's request.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): the names that stay are Render's where Render has the operation. It is the second round of w1/m55, which retired the first aliases on 2026-07-27.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): the names that stay are Render's where Render has the operation. It is the second round of w1/m55, which retired the first aliases on 2026-07-27.
 - **Expected outcome:** two fewer tools in every agent's context, and seven fewer deprecated entries to keep working through each change of events, Git and services.
 - **Why now:** most of today's calls look like bex's own QA. Each week of outside use makes a removal dearer, and ADR078 calls the Git one "ours to schedule".
 - **Render parity:** included; REST, GraphQL and MCP all change.

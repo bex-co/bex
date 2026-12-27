@@ -1,6 +1,6 @@
 # Deprecated surface removal — 2026-12-27
 
-This record is the breaking-change boundary for [w22/m1228](../../.pm/w22/m1228/README.md), which follows the [2026-07-27 removal](deprecated-surface-removal-2026-07-27.md). Each operation below kept a second, bex-only name after Render's name, or a plural form, replaced it. Under [ADR008 § Render parity first](../ADR008-vision.md#render-parity-first) an operation has one name on REST, GraphQL and MCP, so the second names are gone. Production calls in the 30 days before the removal are in the milestone's counts table.
+This record is the breaking-change boundary for [w22/m1228](../../.pm/w22/blocked/m1228/README.md), which follows the [2026-07-27 removal](deprecated-surface-removal-2026-07-27.md). Each operation below kept a second, bex-only name after Render's name, or a plural form, replaced it. Under [ADR008 § Render parity first](../ADR008-vision.md#render-parity-first) an operation has one name on REST, GraphQL and MCP, so the second names are gone. Production calls in the 30 days before the removal are in the milestone's counts table.
 
 ## Caller migration
 
