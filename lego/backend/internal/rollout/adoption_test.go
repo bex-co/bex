@@ -103,21 +103,17 @@ func healthCheck(a *appv1alpha1.App) error {
 // and pends behind the release in flight, instead of replacing it before the
 // operator could pin it.
 func TestARollingWriteWaitsForTheDeployAheadToBeAdopted(t *testing.T) {
-	for name, patch := range trackerPatches {
-		t.Run(name, func(t *testing.T) {
-			cl, a, ds, patchedAt := adoptionFixture(t, nil)
-			adoptAfter(t, cl, a, 2, 300*time.Millisecond)
-			start := time.Now()
-			if err := patch(&Tracker{Store: ds, AdoptionWait: 10 * time.Second}, context.Background(), cl, a, healthCheck); err != nil {
-				t.Fatal(err)
-			}
-			if got := patchedAt.Load(); got != 2 || time.Since(start) < 250*time.Millisecond {
-				t.Fatalf("the save reached the App with release %d adopted after %s; want it after the operator adopted release 2", got, time.Since(start))
-			}
-			if len(ds.created) != 1 || a.Spec.HealthCheckPath != "/healthz" {
-				t.Fatalf("rows %d, healthCheckPath %q; want the save written and recorded once", len(ds.created), a.Spec.HealthCheckPath)
-			}
-		})
+	cl, a, ds, patchedAt := adoptionFixture(t, nil)
+	adoptAfter(t, cl, a, 2, 300*time.Millisecond)
+	start := time.Now()
+	if err := patchSetting(&Tracker{Store: ds, AdoptionWait: 10 * time.Second}, context.Background(), cl, a, healthCheck); err != nil {
+		t.Fatal(err)
+	}
+	if got := patchedAt.Load(); got != 2 || time.Since(start) < 250*time.Millisecond {
+		t.Fatalf("the save reached the App with release %d adopted after %s; want it after the operator adopted release 2", got, time.Since(start))
+	}
+	if len(ds.created) != 1 || a.Spec.HealthCheckPath != "/healthz" {
+		t.Fatalf("rows %d, healthCheckPath %q; want the save written and recorded once", len(ds.created), a.Spec.HealthCheckPath)
 	}
 }
 
@@ -257,11 +253,42 @@ func TestAStagedRollingWriteWaitsOnTheLiveApp(t *testing.T) {
 	adoptAfter(t, cl, a, 2, 300*time.Millisecond)
 	start := time.Now()
 	staged := a.DeepCopy()
-	if err := (&Tracker{Store: ds, AdoptionWait: 10 * time.Second}).Patch(context.Background(), stage, staged, store.TriggerSettingsChange, healthCheck); err != nil {
+	if err := (&Tracker{Store: ds, AdoptionWait: 10 * time.Second}).PatchLocked(context.Background(), stage, staged, store.TriggerSettingsChange, healthCheck); err != nil {
 		t.Fatal(err)
 	}
 	if took := time.Since(start); took < 250*time.Millisecond || took > 5*time.Second {
 		t.Fatalf("the staged save took %s; want it to wait for the live App's adoption", took)
+	}
+}
+
+// w4/880: a staged write that leaves the spec alone goes to the API server
+// under the lock of the App the stage was made from. When the operator has
+// written the App since, the write tries again on what it left and the change
+// staged before it stays.
+func TestAStagedWriteThatChangesNoSpecFollowsTheLiveApp(t *testing.T) {
+	cl, a, ds, _ := adoptionFixture(t, nil)
+	ctx := WithSaveOnly(context.Background())
+	stage, tr := NewStage(cl, a), &Tracker{Store: ds}
+	if err := patchSetting(tr, ctx, stage, a.DeepCopy(), healthCheck); err != nil {
+		t.Fatal(err)
+	}
+	stamp(t, cl, a, 2, func(live *appv1alpha1.App) { live.Status.ReleaseGeneration = 2 })
+	staged := &appv1alpha1.App{}
+	if err := stage.Get(ctx, client.ObjectKeyFromObject(a), staged); err != nil {
+		t.Fatal(err)
+	}
+	if err := patchSetting(tr, ctx, stage, staged, func(a *appv1alpha1.App) error {
+		a.Annotations["example.com/note"] = "kept"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	published, err := stage.Publish(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published.Spec.HealthCheckPath != "/healthz" || published.Annotations["example.com/note"] != "kept" || published.Status.ReleaseGeneration != 2 {
+		t.Fatalf("published %+v; want both changes on the App the operator wrote", published)
 	}
 }
 
@@ -319,33 +346,31 @@ func TestAHeldWriteRecordsTheDeployAheadAndAnswersAtOnce(t *testing.T) {
 			{ID: "dep-pending", Status: store.DeployQueued, Generation: 3, OverlapPending: true},
 		}},
 	}
-	for name, patch := range trackerPatches {
-		for policy, labels := range policies {
-			for where, tc := range ahead {
-				t.Run(name+"/"+policy+"/"+where, func(t *testing.T) {
-					cl, a, ds, patchedAt := adoptionFixture(t, labels)
-					if tc.open != nil {
-						ds.open = tc.open
-					}
-					stamp(t, cl, a, tc.stamped, func(live *appv1alpha1.App) { live.Status.ReleaseGeneration = tc.adopted })
-					requested := a.Spec
-					start := time.Now()
-					if err := patch(&Tracker{Store: ds, AdoptionWait: 10 * time.Second}, WithSaveOnly(context.Background()), cl, a, healthCheck); err != nil {
-						t.Fatal(err)
-					}
-					if took := time.Since(start); took > time.Second || patchedAt.Load() != tc.adopted {
-						t.Fatalf("the save took %s and reached the App with release %d adopted; want it at once, before the operator adopted release %d", took, patchedAt.Load(), tc.stamped)
-					}
-					if len(ds.created) != 0 || a.Annotations[appv1alpha1.AnnotationReleaseGeneration] != strconv.FormatInt(tc.stamped, 10) ||
-						a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" || a.Spec.HealthCheckPath != "/healthz" {
-						t.Fatalf("rows %d, annotations %v, healthCheckPath %q; want the save held for the next deploy, with no row and the deploy's stamp kept",
-							len(ds.created), a.Annotations, a.Spec.HealthCheckPath)
-					}
-					if rec := requestedRelease(t, a); rec == nil || rec.Generation != tc.stamped || !reflect.DeepEqual(rec.Spec, requested) {
-						t.Fatalf("record %+v; want release %d with the spec before the save %+v", rec, tc.stamped, requested)
-					}
-				})
-			}
+	for policy, labels := range policies {
+		for where, tc := range ahead {
+			t.Run(policy+"/"+where, func(t *testing.T) {
+				cl, a, ds, patchedAt := adoptionFixture(t, labels)
+				if tc.open != nil {
+					ds.open = tc.open
+				}
+				stamp(t, cl, a, tc.stamped, func(live *appv1alpha1.App) { live.Status.ReleaseGeneration = tc.adopted })
+				requested := a.Spec
+				start := time.Now()
+				if err := patchSetting(&Tracker{Store: ds, AdoptionWait: 10 * time.Second}, WithSaveOnly(context.Background()), cl, a, healthCheck); err != nil {
+					t.Fatal(err)
+				}
+				if took := time.Since(start); took > time.Second || patchedAt.Load() != tc.adopted {
+					t.Fatalf("the save took %s and reached the App with release %d adopted; want it at once, before the operator adopted release %d", took, patchedAt.Load(), tc.stamped)
+				}
+				if len(ds.created) != 0 || a.Annotations[appv1alpha1.AnnotationReleaseGeneration] != strconv.FormatInt(tc.stamped, 10) ||
+					a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" || a.Spec.HealthCheckPath != "/healthz" {
+					t.Fatalf("rows %d, annotations %v, healthCheckPath %q; want the save held for the next deploy, with no row and the deploy's stamp kept",
+						len(ds.created), a.Annotations, a.Spec.HealthCheckPath)
+				}
+				if rec := requestedRelease(t, a); rec == nil || rec.Generation != tc.stamped || !reflect.DeepEqual(rec.Spec, requested) {
+					t.Fatalf("record %+v; want release %d with the spec before the save %+v", rec, tc.stamped, requested)
+				}
+			})
 		}
 	}
 }
@@ -475,7 +500,7 @@ func TestAStagedHeldWriteDecidesItsRecordAgainstTheLiveApp(t *testing.T) {
 	ctx := WithSaveOnly(context.Background())
 	saves := map[string]func(ds *listingDeployStore, stage *Stage, a *appv1alpha1.App) error{
 		"a held setting": func(ds *listingDeployStore, stage *Stage, a *appv1alpha1.App) error {
-			return (&Tracker{Store: ds}).Patch(ctx, stage, a, store.TriggerSettingsChange, healthCheck)
+			return (&Tracker{Store: ds}).PatchLocked(ctx, stage, a, store.TriggerSettingsChange, healthCheck)
 		},
 		// apps.SetSourceAndRegistryCredential's order: the marker alone, then
 		// the change it holds.

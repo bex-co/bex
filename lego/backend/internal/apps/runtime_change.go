@@ -138,8 +138,9 @@ func (s *Service) setRuntimeAndCommands(ctx context.Context, name string, p Serv
 	if reflect.DeepEqual(a.Spec, probe.Spec) {
 		return s.view(a), nil
 	}
+	read := a.Spec.DeepCopy()
 	view, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
-		probe.Spec.DeepCopyInto(&a.Spec)
+		applySpecChange(&a.Spec, read, &probe.Spec)
 		a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339)
 	})
 	if err != nil {

@@ -163,7 +163,7 @@ var ungatedBillingWriters = map[string]string{
 	"deploys.Service.triggerFetched": "the deploy of a gated verb (trigger, Rebuild, restart, DeployHookHandler, buildLinked, " +
 		"runDeferredDeploy, a resume after resumeLifts); the one ungated caller is platformRebuildOne, the platform's own " +
 		"rebuild of the commit a service already serves",
-	"rollout.Tracker.Open": "opens the row of a write Patch and PatchLocked let roll, after enforceBilling",
+	"rollout.Tracker.Open": "opens the row of a write PatchLocked lets roll, after enforceBilling",
 	"rollout.Tracker.openWaiting": "files the waiting deploy of a write DeferServedBuild or enforceBilling let through; " +
 		"runDeferredDeploy gates it again when it would run",
 }

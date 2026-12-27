@@ -3014,8 +3014,7 @@ func (s *Service) SetVersion(ctx context.Context, name, target string) (Postgres
 
 // patchDatabaseObj applies mutate to an already-fetched Database and writes it
 // back as a merge patch — conflict-free against the operator's concurrent status
-// writes (no full-object optimistic lock), the same discipline apps.patchFetched
-// follows. Callers that already hold the object use this to avoid a re-fetch.
+// writes (no full-object optimistic lock). Callers that already hold the object use this to avoid a re-fetch.
 // A dry-run sends the same patch for admission alone (core.Base.PatchObject).
 func (s *Service) patchDatabaseObj(ctx context.Context, d *appv1alpha1.Database, mutate func(d *appv1alpha1.Database), dryRun bool) (PostgresView, error) {
 	before := d.DeepCopy()

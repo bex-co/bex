@@ -499,54 +499,44 @@ func TestARollingWriteOnASuspendedServiceIsHeldForTheNextDeploy(t *testing.T) {
 	}
 }
 
-// trackerPatches runs a settings_change write through Patch and PatchLocked.
-var trackerPatches = map[string]func(*Tracker, context.Context, client.Client, *appv1alpha1.App, func(*appv1alpha1.App) error) error{
-	"Patch": func(tr *Tracker, ctx context.Context, cl client.Client, a *appv1alpha1.App, m func(*appv1alpha1.App) error) error {
-		return tr.Patch(ctx, cl, a, store.TriggerSettingsChange, m)
-	},
-	"PatchLocked": func(tr *Tracker, ctx context.Context, cl client.Client, a *appv1alpha1.App, m func(*appv1alpha1.App) error) error {
-		return tr.PatchLocked(ctx, cl, a, store.TriggerSettingsChange, m)
-	},
+// patchSetting makes m's change as a settings save.
+func patchSetting(tr *Tracker, ctx context.Context, cl client.Client, a *appv1alpha1.App, m func(*appv1alpha1.App) error) error {
+	return tr.PatchLocked(ctx, cl, a, store.TriggerSettingsChange, m)
 }
 
 // TestASaveOnlyRollingWriteIsHeldForTheNextDeploy is w8/m135: under
 // WithSaveOnly (Render's Update Service), a release-rolling write is saved and
 // held exactly like a suspended one — no row, no release stamp, the pending
-// marker set — through both Patch and PatchLocked, while an operational write
-// marks nothing pending.
+// marker set — while an operational write marks nothing pending.
 func TestASaveOnlyRollingWriteIsHeldForTheNextDeploy(t *testing.T) {
-	for name, patch := range trackerPatches {
-		t.Run(name, func(t *testing.T) {
-			cl, a := lockedPatchFixture(t, interceptor.Funcs{})
-			ds := &fakeDeployStore{}
-			tr := &Tracker{Store: ds}
-			ctx := WithSaveOnly(context.Background())
-			if err := patch(tr, ctx, cl, a, func(a *appv1alpha1.App) error {
-				a.Spec.HealthCheckPath = "/hz2"
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			_, stamped := a.Annotations[appv1alpha1.AnnotationReleaseGeneration]
-			if len(ds.created) != 0 || stamped || a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" {
-				t.Fatalf("save-only write: rows %d, stamped %v, annotations %v; want no row, no stamp, pending",
-					len(ds.created), stamped, a.Annotations)
-			}
-			if a.Spec.HealthCheckPath != "/hz2" {
-				t.Fatalf("healthCheckPath = %q, want the saved /hz2", a.Spec.HealthCheckPath)
-			}
+	cl, a := lockedPatchFixture(t, interceptor.Funcs{})
+	ds := &fakeDeployStore{}
+	tr := &Tracker{Store: ds}
+	ctx := WithSaveOnly(context.Background())
+	if err := patchSetting(tr, ctx, cl, a, func(a *appv1alpha1.App) error {
+		a.Spec.HealthCheckPath = "/hz2"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, stamped := a.Annotations[appv1alpha1.AnnotationReleaseGeneration]
+	if len(ds.created) != 0 || stamped || a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" {
+		t.Fatalf("save-only write: rows %d, stamped %v, annotations %v; want no row, no stamp, pending",
+			len(ds.created), stamped, a.Annotations)
+	}
+	if a.Spec.HealthCheckPath != "/hz2" {
+		t.Fatalf("healthCheckPath = %q, want the saved /hz2", a.Spec.HealthCheckPath)
+	}
 
-			cl, a = lockedPatchFixture(t, interceptor.Funcs{})
-			if err := patch(tr, ctx, cl, a, func(a *appv1alpha1.App) error {
-				a.Spec.Replicas = 3
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if _, pending := a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]; pending || len(ds.created) != 0 {
-				t.Fatalf("an operational save-only write marked a release pending or opened a row")
-			}
-		})
+	cl, a = lockedPatchFixture(t, interceptor.Funcs{})
+	if err := patchSetting(tr, ctx, cl, a, func(a *appv1alpha1.App) error {
+		a.Spec.Replicas = 3
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, pending := a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]; pending || len(ds.created) != 0 {
+		t.Fatalf("an operational save-only write marked a release pending or opened a row")
 	}
 }
 
@@ -565,47 +555,43 @@ func TestAWriteThatUndoesAHeldSaveStampsAReleaseTheOperatorAdopts(t *testing.T) 
 			return nil
 		}
 	}
-	for name, patch := range trackerPatches {
-		t.Run(name, func(t *testing.T) {
-			cl, a := lockedPatchFixture(t, interceptor.Funcs{})
-			// Live on Free at its creation's release, generation 1. The fake
-			// client leaves metadata.generation where a test puts it.
-			a.Generation, a.Spec.Tier = 1, "free"
-			a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}
-			if err := cl.Update(context.Background(), a); err != nil {
-				t.Fatal(err)
-			}
-			running := a.Spec
-			ds := &fakeDeployStore{}
-			tr := &Tracker{Store: ds}
-			if err := patch(tr, WithSaveOnly(context.Background()), cl, a, setPlan("starter")); err != nil {
-				t.Fatal(err)
-			}
-			if err := patch(tr, context.Background(), cl, a, setPlan("free")); err != nil {
-				t.Fatal(err)
-			}
-			if len(ds.created) != 1 || a.Spec.Tier != "free" {
-				t.Fatalf("rows %d, plan %q; want one settings deploy on free", len(ds.created), a.Spec.Tier)
-			}
-			if a.Spec.RestartedAt == "" || !appv1alpha1.SpecRollsRelease(running, a.Spec) {
-				t.Fatalf("restartedAt %q: the release puts back the Free one running, which the operator never adopts", a.Spec.RestartedAt)
-			}
+	cl, a := lockedPatchFixture(t, interceptor.Funcs{})
+	// Live on Free at its creation's release, generation 1. The fake
+	// client leaves metadata.generation where a test puts it.
+	a.Generation, a.Spec.Tier = 1, "free"
+	a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}
+	if err := cl.Update(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	running := a.Spec
+	ds := &fakeDeployStore{}
+	tr := &Tracker{Store: ds}
+	if err := patchSetting(tr, WithSaveOnly(context.Background()), cl, a, setPlan("starter")); err != nil {
+		t.Fatal(err)
+	}
+	if err := patchSetting(tr, context.Background(), cl, a, setPlan("free")); err != nil {
+		t.Fatal(err)
+	}
+	if len(ds.created) != 1 || a.Spec.Tier != "free" {
+		t.Fatalf("rows %d, plan %q; want one settings deploy on free", len(ds.created), a.Spec.Tier)
+	}
+	if a.Spec.RestartedAt == "" || !appv1alpha1.SpecRollsRelease(running, a.Spec) {
+		t.Fatalf("restartedAt %q: the release puts back the Free one running, which the operator never adopts", a.Spec.RestartedAt)
+	}
 
-			// The held save is consumed: the next write rolls as written.
-			stamp := a.Spec.RestartedAt
-			if err := patch(tr, context.Background(), cl, a, setPlan("starter")); err != nil {
-				t.Fatal(err)
-			}
-			if len(ds.created) != 2 || a.Spec.RestartedAt != stamp {
-				t.Fatalf("rows %d, restartedAt %q; want a second row and the restart stamp %q left alone", len(ds.created), a.Spec.RestartedAt, stamp)
-			}
-		})
+	// The held save is consumed: the next write rolls as written.
+	stamp := a.Spec.RestartedAt
+	if err := patchSetting(tr, context.Background(), cl, a, setPlan("starter")); err != nil {
+		t.Fatal(err)
+	}
+	if len(ds.created) != 2 || a.Spec.RestartedAt != stamp {
+		t.Fatalf("rows %d, restartedAt %q; want a second row and the restart stamp %q left alone", len(ds.created), a.Spec.RestartedAt, stamp)
 	}
 
 	// A write that stamps its own restart over a held save keeps it.
-	cl, a := lockedPatchFixture(t, interceptor.Funcs{})
-	tr := &Tracker{Store: &fakeDeployStore{}}
-	if err := tr.Patch(WithSaveOnly(context.Background()), cl, a, store.TriggerSettingsChange, setPlan("starter")); err != nil {
+	cl, a = lockedPatchFixture(t, interceptor.Funcs{})
+	tr = &Tracker{Store: &fakeDeployStore{}}
+	if err := tr.PatchLocked(WithSaveOnly(context.Background()), cl, a, store.TriggerSettingsChange, setPlan("starter")); err != nil {
 		t.Fatal(err)
 	}
 	if err := tr.PatchLocked(context.Background(), cl, a, store.TriggerConfigChange, func(a *appv1alpha1.App) error {
@@ -635,53 +621,49 @@ func TestARevertRacingAnUnadoptedReleaseStampsAnAdoptableRelease(t *testing.T) {
 			return nil
 		}
 	}
-	for name, patch := range trackerPatches {
-		t.Run(name, func(t *testing.T) {
-			cl, a := lockedPatchFixture(t, interceptor.Funcs{})
-			// Live on Free at its creation's release, generation 1, adopted.
-			a.Generation, a.Spec.Tier = 1, "free"
-			a.Status.ReleaseGeneration = 1
-			a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}
-			if err := cl.Update(context.Background(), a); err != nil {
-				t.Fatal(err)
-			}
-			running := a.Spec
-			ds := &racingStore{}
-			// The wait itself is adoption_test's subject; the stamp decision
-			// under test happens before it.
-			tr := &Tracker{Store: ds, AdoptionWait: -1}
-			if err := patch(tr, context.Background(), cl, a, setPlan("starter")); err != nil {
-				t.Fatal(err)
-			}
-			if len(ds.created) != 1 || a.Spec.RestartedAt != "" {
-				t.Fatalf("rows %d, restartedAt %q; want one row and no stamp with nothing ahead", len(ds.created), a.Spec.RestartedAt)
-			}
-			// The Starter release is still in flight: its row is open and the
-			// operator has adopted nothing past the running release.
-			ds.open = []store.Deploy{{ID: "dep-inflight", AppID: "srv-web", Generation: 2}}
-			if err := patch(tr, context.Background(), cl, a, setPlan("free")); err != nil {
-				t.Fatal(err)
-			}
-			if len(ds.created) != 2 || a.Spec.Tier != "free" {
-				t.Fatalf("rows %d, plan %q; want a second row on free", len(ds.created), a.Spec.Tier)
-			}
-			if a.Spec.RestartedAt == "" || !appv1alpha1.SpecRollsRelease(running, a.Spec) {
-				t.Fatalf("restartedAt %q: the revert is identical to the running release, which the operator never adopts", a.Spec.RestartedAt)
-			}
+	cl, a := lockedPatchFixture(t, interceptor.Funcs{})
+	// Live on Free at its creation's release, generation 1, adopted.
+	a.Generation, a.Spec.Tier = 1, "free"
+	a.Status.ReleaseGeneration = 1
+	a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}
+	if err := cl.Update(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	running := a.Spec
+	ds := &racingStore{}
+	// The wait itself is adoption_test's subject; the stamp decision
+	// under test happens before it.
+	tr := &Tracker{Store: ds, AdoptionWait: -1}
+	if err := patchSetting(tr, context.Background(), cl, a, setPlan("starter")); err != nil {
+		t.Fatal(err)
+	}
+	if len(ds.created) != 1 || a.Spec.RestartedAt != "" {
+		t.Fatalf("rows %d, restartedAt %q; want one row and no stamp with nothing ahead", len(ds.created), a.Spec.RestartedAt)
+	}
+	// The Starter release is still in flight: its row is open and the
+	// operator has adopted nothing past the running release.
+	ds.open = []store.Deploy{{ID: "dep-inflight", AppID: "srv-web", Generation: 2}}
+	if err := patchSetting(tr, context.Background(), cl, a, setPlan("free")); err != nil {
+		t.Fatal(err)
+	}
+	if len(ds.created) != 2 || a.Spec.Tier != "free" {
+		t.Fatalf("rows %d, plan %q; want a second row on free", len(ds.created), a.Spec.Tier)
+	}
+	if a.Spec.RestartedAt == "" || !appv1alpha1.SpecRollsRelease(running, a.Spec) {
+		t.Fatalf("restartedAt %q: the revert is identical to the running release, which the operator never adopts", a.Spec.RestartedAt)
+	}
 
-			// A racing write that stamps its own restart keeps it.
-			own := "2026-12-11T01:45:34Z"
-			if err := patch(tr, context.Background(), cl, a, func(a *appv1alpha1.App) error {
-				a.Spec.Tier = "starter"
-				a.Spec.RestartedAt = own
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if len(ds.created) != 3 || a.Spec.RestartedAt != own {
-				t.Fatalf("rows %d, restartedAt %q; want a third row and the write's own stamp %q", len(ds.created), a.Spec.RestartedAt, own)
-			}
-		})
+	// A racing write that stamps its own restart keeps it.
+	own := "2026-12-11T01:45:34Z"
+	if err := patchSetting(tr, context.Background(), cl, a, func(a *appv1alpha1.App) error {
+		a.Spec.Tier = "starter"
+		a.Spec.RestartedAt = own
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ds.created) != 3 || a.Spec.RestartedAt != own {
+		t.Fatalf("rows %d, restartedAt %q; want a third row and the write's own stamp %q", len(ds.created), a.Spec.RestartedAt, own)
 	}
 }
 
@@ -782,30 +764,26 @@ func repoPatchFixture(t *testing.T) (client.Client, *appv1alpha1.App, *fakeClone
 // credential before the patch that bumps the generation, as a deploy trigger
 // does, and names its Secret in the same patch.
 func TestARollingWriteMintsTheCloneCredentialBeforeItsPatch(t *testing.T) {
-	for name, patch := range trackerPatches {
-		t.Run(name, func(t *testing.T) {
-			cl, a, cc := repoPatchFixture(t)
-			ds := &fakeDeployStore{}
-			if err := patch(&Tracker{Store: ds, CloneSecrets: cc}, context.Background(), cl, a, func(a *appv1alpha1.App) error {
-				a.Spec.BuildCommand = "make build"
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if len(cc.mints) != 1 || cc.mints[0] != "https://github.com/acme/private" || cc.patchesAtMint[0] != 0 {
-				t.Fatalf("mints %v with %v patches landed, want one mint of the repo before any patch", cc.mints, cc.patchesAtMint)
-			}
-			live := &appv1alpha1.App{}
-			if err := cl.Get(context.Background(), client.ObjectKeyFromObject(a), live); err != nil {
-				t.Fatal(err)
-			}
-			if live.Spec.CloneSecret != "web-clone" || live.Spec.BuildCommand != "make build" {
-				t.Fatalf("live spec cloneSecret %q buildCommand %q, want the minted Secret in the rolling patch", live.Spec.CloneSecret, live.Spec.BuildCommand)
-			}
-			if len(ds.created) != 1 || ds.created[0].Trigger != store.TriggerSettingsChange {
-				t.Fatalf("deploy rows %+v, want one settings_change", ds.created)
-			}
-		})
+	cl, a, cc := repoPatchFixture(t)
+	ds := &fakeDeployStore{}
+	if err := patchSetting(&Tracker{Store: ds, CloneSecrets: cc}, context.Background(), cl, a, func(a *appv1alpha1.App) error {
+		a.Spec.BuildCommand = "make build"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(cc.mints) != 1 || cc.mints[0] != "https://github.com/acme/private" || cc.patchesAtMint[0] != 0 {
+		t.Fatalf("mints %v with %v patches landed, want one mint of the repo before any patch", cc.mints, cc.patchesAtMint)
+	}
+	live := &appv1alpha1.App{}
+	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(a), live); err != nil {
+		t.Fatal(err)
+	}
+	if live.Spec.CloneSecret != "web-clone" || live.Spec.BuildCommand != "make build" {
+		t.Fatalf("live spec cloneSecret %q buildCommand %q, want the minted Secret in the rolling patch", live.Spec.CloneSecret, live.Spec.BuildCommand)
+	}
+	if len(ds.created) != 1 || ds.created[0].Trigger != store.TriggerSettingsChange {
+		t.Fatalf("deploy rows %+v, want one settings_change", ds.created)
 	}
 }
 
@@ -834,48 +812,42 @@ func TestAWriteThatBuildsNothingMintsNoCloneCredential(t *testing.T) {
 			SelectReleaseImage(a, "registry/web@sha256:abc")
 		}, rolls: true},
 	} {
-		for name, patch := range trackerPatches {
-			t.Run(tc.name+"/"+name, func(t *testing.T) {
-				cl, a, cc := repoPatchFixture(t)
-				if tc.before != nil {
-					tc.before(a)
-					if err := cl.Update(context.Background(), a); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if err := patch(&Tracker{Store: &fakeDeployStore{}, CloneSecrets: cc}, tc.ctx, cl, a, func(a *appv1alpha1.App) error {
-					tc.mutate(a)
-					return nil
-				}); err != nil {
+		t.Run(tc.name, func(t *testing.T) {
+			cl, a, cc := repoPatchFixture(t)
+			if tc.before != nil {
+				tc.before(a)
+				if err := cl.Update(context.Background(), a); err != nil {
 					t.Fatal(err)
 				}
-				if _, stamped := a.Annotations[appv1alpha1.AnnotationReleaseGeneration]; stamped != tc.rolls {
-					t.Fatalf("release stamped = %v, want %v", stamped, tc.rolls)
-				}
-				if len(cc.mints) != 0 || a.Spec.CloneSecret != "" {
-					t.Fatalf("mints %v, cloneSecret %q; want none", cc.mints, a.Spec.CloneSecret)
-				}
-			})
-		}
+			}
+			if err := patchSetting(&Tracker{Store: &fakeDeployStore{}, CloneSecrets: cc}, tc.ctx, cl, a, func(a *appv1alpha1.App) error {
+				tc.mutate(a)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, stamped := a.Annotations[appv1alpha1.AnnotationReleaseGeneration]; stamped != tc.rolls {
+				t.Fatalf("release stamped = %v, want %v", stamped, tc.rolls)
+			}
+			if len(cc.mints) != 0 || a.Spec.CloneSecret != "" {
+				t.Fatalf("mints %v, cloneSecret %q; want none", cc.mints, a.Spec.CloneSecret)
+			}
+		})
 	}
 }
 
 // A mint failure fails the write before anything is patched or recorded, as
 // a deploy trigger's does: a private repo never builds on a stale credential.
 func TestACloneCredentialMintFailureFailsTheWrite(t *testing.T) {
-	for name, patch := range trackerPatches {
-		t.Run(name, func(t *testing.T) {
-			cl, a, cc := repoPatchFixture(t)
-			cc.err = errors.New("github down")
-			ds := &fakeDeployStore{}
-			err := patch(&Tracker{Store: ds, CloneSecrets: cc}, context.Background(), cl, a, func(a *appv1alpha1.App) error {
-				a.Spec.BuildCommand = "make build"
-				return nil
-			})
-			if !errors.Is(err, cc.err) || *cc.patches != 0 || len(ds.created) != 0 {
-				t.Fatalf("err %v after %d patches and %d rows, want the mint's error and nothing written", err, *cc.patches, len(ds.created))
-			}
-		})
+	cl, a, cc := repoPatchFixture(t)
+	cc.err = errors.New("github down")
+	ds := &fakeDeployStore{}
+	err := patchSetting(&Tracker{Store: ds, CloneSecrets: cc}, context.Background(), cl, a, func(a *appv1alpha1.App) error {
+		a.Spec.BuildCommand = "make build"
+		return nil
+	})
+	if !errors.Is(err, cc.err) || *cc.patches != 0 || len(ds.created) != 0 {
+		t.Fatalf("err %v after %d patches and %d rows, want the mint's error and nothing written", err, *cc.patches, len(ds.created))
 	}
 }
 
@@ -916,7 +888,7 @@ func TestStampActivatesPendingProjectionReferencesOnlyOnRollout(t *testing.T) {
 
 	// Save-only leaves pending projections staged.
 	tr := &Tracker{Store: &fakeDeployStore{}}
-	if err := tr.Patch(WithSaveOnly(context.Background()), cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+	if err := tr.PatchLocked(WithSaveOnly(context.Background()), cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
 		a.Spec.BuildCommand = "make held"
 		return nil
 	}); err != nil {
@@ -930,7 +902,7 @@ func TestStampActivatesPendingProjectionReferencesOnlyOnRollout(t *testing.T) {
 	}
 
 	// Rolling patch activates both into spec and clears both annotations.
-	if err := tr.Patch(context.Background(), cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+	if err := tr.PatchLocked(context.Background(), cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
 		a.Spec.BuildCommand = "make live"
 		return nil
 	}); err != nil {
@@ -962,42 +934,40 @@ func enforcedIn(tenant string, asked *[]string) func(context.Context, string) er
 // for the next deploy as on a suspended service. Neither stamps a release nor
 // opens a row; a write that rolls nothing is never asked.
 func TestARollingWriteUnderBillingEnforcementStampsNoRelease(t *testing.T) {
-	for name, patch := range trackerPatches {
-		for _, hold := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/hold=%v", name, hold), func(t *testing.T) {
-				cl, a := lockedPatchFixture(t, interceptor.Funcs{})
-				a.Labels[core.LabelTenant] = "tea-late"
-				var asked []string
-				ds := &fakeDeployStore{}
-				tr := &Tracker{Store: ds, RequireBillingMutation: enforcedIn("tea-late", &asked)}
-				ctx, held := context.Background(), func() error { return nil }
-				if hold {
-					ctx, held = WithBillingHold(ctx)
-				}
-				err := patch(tr, ctx, cl, a, func(a *appv1alpha1.App) error {
-					a.Spec.HealthCheckPath = "/hz"
-					return nil
-				})
-				live := &appv1alpha1.App{}
-				if getErr := cl.Get(context.Background(), client.ObjectKeyFromObject(a), live); getErr != nil {
-					t.Fatal(getErr)
-				}
-				_, stamped := live.Annotations[appv1alpha1.AnnotationReleaseGeneration]
-				_, pending := live.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]
-				if len(ds.created) != 0 || stamped || len(asked) != 1 {
-					t.Fatalf("rows %d, stamped %v, gate asked %v; want no row, no stamp, one ask", len(ds.created), stamped, asked)
-				}
-				if hold {
-					if err != nil || !errors.Is(held(), core.ErrBillingEnforced) || !pending || live.Spec.HealthCheckPath != "/hz" {
-						t.Fatalf("held write: err %v, held %v, pending %v, path %q; want saved and held", err, held(), pending, live.Spec.HealthCheckPath)
-					}
-					return
-				}
-				if !errors.Is(err, core.ErrBillingEnforced) || pending || live.Spec.HealthCheckPath != "" {
-					t.Fatalf("refused write: err %v, pending %v, path %q; want BILLING_ENFORCED and nothing saved", err, pending, live.Spec.HealthCheckPath)
-				}
+	for _, hold := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hold=%v", hold), func(t *testing.T) {
+			cl, a := lockedPatchFixture(t, interceptor.Funcs{})
+			a.Labels[core.LabelTenant] = "tea-late"
+			var asked []string
+			ds := &fakeDeployStore{}
+			tr := &Tracker{Store: ds, RequireBillingMutation: enforcedIn("tea-late", &asked)}
+			ctx, held := context.Background(), func() error { return nil }
+			if hold {
+				ctx, held = WithBillingHold(ctx)
+			}
+			err := patchSetting(tr, ctx, cl, a, func(a *appv1alpha1.App) error {
+				a.Spec.HealthCheckPath = "/hz"
+				return nil
 			})
-		}
+			live := &appv1alpha1.App{}
+			if getErr := cl.Get(context.Background(), client.ObjectKeyFromObject(a), live); getErr != nil {
+				t.Fatal(getErr)
+			}
+			_, stamped := live.Annotations[appv1alpha1.AnnotationReleaseGeneration]
+			_, pending := live.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]
+			if len(ds.created) != 0 || stamped || len(asked) != 1 {
+				t.Fatalf("rows %d, stamped %v, gate asked %v; want no row, no stamp, one ask", len(ds.created), stamped, asked)
+			}
+			if hold {
+				if err != nil || !errors.Is(held(), core.ErrBillingEnforced) || !pending || live.Spec.HealthCheckPath != "/hz" {
+					t.Fatalf("held write: err %v, held %v, pending %v, path %q; want saved and held", err, held(), pending, live.Spec.HealthCheckPath)
+				}
+				return
+			}
+			if !errors.Is(err, core.ErrBillingEnforced) || pending || live.Spec.HealthCheckPath != "" {
+				t.Fatalf("refused write: err %v, pending %v, path %q; want BILLING_ENFORCED and nothing saved", err, pending, live.Spec.HealthCheckPath)
+			}
+		})
 	}
 }
 

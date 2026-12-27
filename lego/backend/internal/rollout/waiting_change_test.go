@@ -125,7 +125,7 @@ func TestASavedChangeWaitsForTheRollbackAhead(t *testing.T) {
 			ds := &waitingStore{liveStore: liveStore{live: rows}, waiting: tc.waiting}
 			ctx, opened := WithOpenedDeploy(context.Background())
 			save, trigger := cmp.Or(tc.save, "shutdown delay"), cmp.Or(tc.trigger, store.TriggerSettingsChange)
-			if err := (&Tracker{Store: ds, AdoptionWait: -1}).Patch(ctx, cl, a, trigger, savedSettings[save]); err != nil {
+			if err := (&Tracker{Store: ds, AdoptionWait: -1}).PatchLocked(ctx, cl, a, trigger, savedSettings[save]); err != nil {
 				t.Fatal(err)
 			}
 			stored := &appv1alpha1.App{}
@@ -259,7 +259,7 @@ func TestAChangeDeploysAtOnceWhenTheRollbackHasEnded(t *testing.T) {
 	cl, a = rolledBackService(t, nil)
 	down := errors.New("db down")
 	ds = &waitingStore{liveStore: liveStore{live: rollingBack}, openErr: down}
-	if err := (&Tracker{Store: ds}).Patch(context.Background(), cl, a, store.TriggerSettingsChange, savedSettings["shutdown delay"]); !errors.Is(err, down) {
+	if err := (&Tracker{Store: ds}).PatchLocked(context.Background(), cl, a, store.TriggerSettingsChange, savedSettings["shutdown delay"]); !errors.Is(err, down) {
 		t.Fatalf("err = %v, want %v", err, down)
 	}
 	if len(ds.created) != 0 || !holdsSave(a, nil) || a.Spec.MaxShutdownDelaySeconds == nil {

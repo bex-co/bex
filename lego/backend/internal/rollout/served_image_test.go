@@ -388,46 +388,42 @@ func TestASettingsReleaseKeepsTheSelectedImage(t *testing.T) {
 				a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = "5"
 			}, wantRow: heldTag},
 	} {
-		for name, patch := range map[string]func(*Tracker, context.Context, client.Client, *appv1alpha1.App, string, func(*appv1alpha1.App) error) error{
-			"Patch": (*Tracker).Patch, "PatchLocked": (*Tracker).PatchLocked,
-		} {
-			t.Run(tc.name+"/"+name, func(t *testing.T) {
-				cl, a := selectedImageFixture(t, tc.ref, tc.serving, tc.tweak)
-				ds := &liveStore{live: tc.rows}
-				tr := &Tracker{Store: ds, AdoptionWait: -1}
-				ctx, trigger, mutate := context.Background(), store.TriggerSettingsChange, plan
-				if tc.ctx != nil {
-					ctx = tc.ctx(ctx)
+		t.Run(tc.name, func(t *testing.T) {
+			cl, a := selectedImageFixture(t, tc.ref, tc.serving, tc.tweak)
+			ds := &liveStore{live: tc.rows}
+			tr := &Tracker{Store: ds, AdoptionWait: -1}
+			ctx, trigger, mutate := context.Background(), store.TriggerSettingsChange, plan
+			if tc.ctx != nil {
+				ctx = tc.ctx(ctx)
+			}
+			if tc.trigger != "" {
+				trigger = tc.trigger
+			}
+			if tc.mutate != nil {
+				mutate = tc.mutate
+			}
+			if err := tr.PatchLocked(ctx, cl, a, trigger, mutate); err != nil {
+				t.Fatal(err)
+			}
+			live := &appv1alpha1.App{}
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(a), live); err != nil {
+				t.Fatal(err)
+			}
+			got := live.Spec.ReleaseConfig
+			if tc.want == "" {
+				if got != nil && got.Generation == 6 {
+					t.Fatalf("selected %+v, want nothing", got)
 				}
-				if tc.trigger != "" {
-					trigger = tc.trigger
-				}
-				if tc.mutate != nil {
-					mutate = tc.mutate
-				}
-				if err := patch(tr, ctx, cl, a, trigger, mutate); err != nil {
-					t.Fatal(err)
-				}
-				live := &appv1alpha1.App{}
-				if err := cl.Get(ctx, client.ObjectKeyFromObject(a), live); err != nil {
-					t.Fatal(err)
-				}
-				got := live.Spec.ReleaseConfig
-				if tc.want == "" {
-					if got != nil && got.Generation == 6 {
-						t.Fatalf("selected %+v, want nothing", got)
-					}
-				} else if want := (appv1alpha1.ReleaseConfigReference{Generation: 6, Image: tc.want}); got == nil || *got != want {
-					t.Fatalf("selected %+v, want %+v", got, want)
-				}
-				switch {
-				case tc.wantRow == "" && len(ds.created) != 0:
-					t.Fatalf("deploy rows %+v, want none", ds.created)
-				case tc.wantRow != "" && (len(ds.created) != 1 || ds.created[0].Image != tc.wantRow):
-					t.Fatalf("deploy rows %+v, want one recording %s", ds.created, tc.wantRow)
-				}
-			})
-		}
+			} else if want := (appv1alpha1.ReleaseConfigReference{Generation: 6, Image: tc.want}); got == nil || *got != want {
+				t.Fatalf("selected %+v, want %+v", got, want)
+			}
+			switch {
+			case tc.wantRow == "" && len(ds.created) != 0:
+				t.Fatalf("deploy rows %+v, want none", ds.created)
+			case tc.wantRow != "" && (len(ds.created) != 1 || ds.created[0].Image != tc.wantRow):
+				t.Fatalf("deploy rows %+v, want one recording %s", ds.created, tc.wantRow)
+			}
+		})
 	}
 }
 
@@ -536,7 +532,7 @@ func TestASettingsReleaseReportsAFailedHistoryRead(t *testing.T) {
 	cl, a := selectedImageFixture(t, &appv1alpha1.ReleaseConfigReference{Generation: 4, Image: overrideTag}, 4, nil)
 	boom := errors.New("db down")
 	tr := &Tracker{Store: &liveStore{err: boom}, AdoptionWait: -1}
-	err := tr.Patch(context.Background(), cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+	err := tr.PatchLocked(context.Background(), cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
 		a.Spec.Tier = "standard"
 		return nil
 	})

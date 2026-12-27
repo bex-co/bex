@@ -765,3 +765,74 @@ func TestFailurePartwayStillPublishesTheRowsBeforeIt(t *testing.T) {
 		t.Fatalf("deploy rows = %d, want none: the published rows are held for the next deploy", len(st.deployCalls))
 	}
 }
+
+// w4/880: a dashboard save decides again on the App another writer left, so
+// what that writer changed stays. A save judged on a copy of the service writes
+// only the settings it changes, and a shutdown delay is not kept on a service
+// that got a disk meanwhile.
+func TestASettingsSaveThatLosesTheRaceKeepsTheWinnersChange(t *testing.T) {
+	ptrTo := func(s string) *string { return &s }
+	for name, tc := range map[string]struct {
+		race func(*appv1alpha1.AppSpec)
+		save func(context.Context, *Service) (AppView, error)
+		want func(appv1alpha1.AppSpec) bool
+		rows int
+	}{
+		"a root directory with its settings": {
+			race: func(s *appv1alpha1.AppSpec) { s.HealthCheckPath = "/ready" },
+			save: func(ctx context.Context, svc *Service) (AppView, error) {
+				return svc.setRootDirWithSettings(ctx, "web", ServicePatch{RootDir: ptrTo("api"), BuildCommand: ptrTo("make")}, false)
+			},
+			want: func(s appv1alpha1.AppSpec) bool {
+				return s.RootDir == "api" && s.BuildCommand == "make" && s.HealthCheckPath == "/ready"
+			},
+			rows: 1,
+		},
+		"a runtime with its commands": {
+			race: func(s *appv1alpha1.AppSpec) { s.HealthCheckPath = "/ready" },
+			save: func(ctx context.Context, svc *Service) (AppView, error) {
+				return svc.SetRuntime(ctx, "web", "python", ptrTo("pip install ."), ptrTo("python app.py"))
+			},
+			want: func(s appv1alpha1.AppSpec) bool {
+				return s.Runtime == "python" && s.StartCommand == "python app.py" && s.HealthCheckPath == "/ready"
+			},
+			rows: 1,
+		},
+		"a shutdown delay": {
+			race: func(s *appv1alpha1.AppSpec) {
+				s.Disk = &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 1}
+			},
+			save: func(ctx context.Context, svc *Service) (AppView, error) {
+				return svc.SetMaxShutdownDelay(ctx, "web", 60)
+			},
+			want: func(s appv1alpha1.AppSpec) bool { return s.Disk != nil && s.MaxShutdownDelaySeconds == nil },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := managedRepoApp("web")
+			app.Spec.Runtime, app.Spec.Builder = "node", appv1alpha1.BuilderNative
+			app.Spec.BuildCommand, app.Spec.StartCommand = "npm ci", "npm start"
+			st := &recordingStore{}
+			svc, cl := newService(st, app)
+			raced := false
+			observeAppWrites(svc, cl).beforePatch = func(ctx context.Context, inner client.WithWatch) error {
+				if raced {
+					return nil
+				}
+				raced = true
+				live := getApp(t, inner, "web")
+				tc.race(&live.Spec)
+				return inner.Update(ctx, live)
+			}
+			if _, err := tc.save(context.Background(), svc); err != nil {
+				t.Fatal(err)
+			}
+			if got := getApp(t, cl, "web").Spec; !raced || !tc.want(got) {
+				t.Errorf("stored spec = %+v", got)
+			}
+			if len(st.deployCalls) != tc.rows {
+				t.Errorf("deploy rows = %+v, want %d", st.deployCalls, tc.rows)
+			}
+		})
+	}
+}

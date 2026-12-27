@@ -6485,7 +6485,7 @@ func (s *Service) setRootDirWithSettings(ctx context.Context, name string, p Ser
 		probe.Spec.DockerfilePath != before.DockerfilePath ||
 		probe.Spec.DockerContext != before.DockerContext
 	view, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
-		probe.Spec.DeepCopyInto(&a.Spec)
+		applySpecChange(&a.Spec, before, &probe.Spec)
 		if restarts {
 			a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339)
 		}
@@ -7203,7 +7203,7 @@ func (s *Service) SetMaxShutdownDelay(ctx context.Context, name string, seconds 
 		return s.view(a), nil
 	}
 	return s.recordedPatch(ctx, core.AuditVerbSetMaxShutdownDelay, a, func(a *appv1alpha1.App) {
-		a.Spec.MaxShutdownDelaySeconds = storedMaxShutdownDelaySeconds(hasDisk, &seconds)
+		a.Spec.MaxShutdownDelaySeconds = storedMaxShutdownDelaySeconds(a.Spec.Disk != nil, &seconds)
 	})
 }
 
@@ -8117,23 +8117,17 @@ func (s *Service) writeThroughStoreFetched(
 // domains, notification policy) changes nothing the operator rebuilds for and
 // mints no row either way. Update Source is held the same way through its own
 // path (SetSourceAndRegistryCredential).
+//
+// It writes under an optimistic lock (PatchLocked), so mutate runs again on
+// the live App when the write loses a race, and must decide from the App it is
+// given: a save that waited for the deploy ahead always loses one, and then
+// chooses its build from what that deploy left (w4/880).
 func (s *Service) patchFetched(ctx context.Context, a *appv1alpha1.App, mutate func(*appv1alpha1.App)) (AppView, error) {
-	// A service being deleted answers every write the way reads do (w8/023):
-	// 404, before a deploy row or CR patch lands on it.
-	if err := core.NotFoundIfDeleting(a); err != nil {
-		return AppView{}, err
-	}
-	err := s.rollouts().Patch(ctx, s.Client, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
-		s.applyChange(a, mutate)
+	view, _, err := s.patchFetchedLocked(ctx, a, func(a *appv1alpha1.App) error {
+		mutate(a)
 		return nil
 	})
-	if mapped, ok := core.InvalidFieldsError(err); ok {
-		return AppView{}, mapped
-	}
-	if err != nil {
-		return AppView{}, err
-	}
-	return s.view(a), nil
+	return view, err
 }
 
 // recordedPatch is patchFetched plus the deferred audit row its caller owes
@@ -8157,24 +8151,20 @@ func (s *Service) recordedPatch(ctx context.Context, verb string, a *appv1alpha1
 // patch, advancing updatedAt, or emitting an allowed-write audit row.
 var errPatchNoOp = errors.New("patch no-op")
 
-// patchFetchedLocked is patchFetched under an optimistic lock (PatchLocked):
-// mutate re-runs against the latest CR on each 409 Conflict retry. Returning
+// patchFetchedLocked is patchFetched for a mutate that can refuse: it runs
+// again against the latest CR on each 409 Conflict retry. Returning
 // errPatchNoOp stops without patching, touching updatedAt, or marking the call
 // as changed.
 func (s *Service) patchFetchedLocked(ctx context.Context, a *appv1alpha1.App, mutate func(*appv1alpha1.App) error) (AppView, bool, error) {
 	err := s.rollouts().PatchLocked(ctx, s.Client, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+		// A service being deleted answers every write the way reads do (w8/023):
+		// 404, before a deploy row or CR patch lands on it.
 		if err := core.NotFoundIfDeleting(a); err != nil {
 			return err
 		}
-		before := a.Spec
-		if err := mutate(a); err != nil {
-			return err
-		}
-		if a.Spec.Repo != before.Repo || a.Spec.Branch != before.Branch {
-			clearCheckedPending(a)
-		}
-		resourcemeta.Touch(a, s.Now())
-		return nil
+		var err error
+		s.applyChange(a, func(a *appv1alpha1.App) { err = mutate(a) })
+		return err
 	})
 	if errors.Is(err, errPatchNoOp) {
 		return s.view(a), false, nil
@@ -8191,7 +8181,7 @@ func (s *Service) patchFetchedLocked(ctx context.Context, a *appv1alpha1.App, mu
 	return s.view(a), true, nil
 }
 
-// recordedPatchLocked is recordedPatch under an optimistic lock. When mutate
+// recordedPatchLocked is recordedPatch for a mutate that can refuse. When it
 // returns errPatchNoOp, no patch lands and no audit row is recorded.
 func (s *Service) recordedPatchLocked(ctx context.Context, verb string, a *appv1alpha1.App, mutate func(*appv1alpha1.App) error) (AppView, error) {
 	view, changed, err := s.patchFetchedLocked(ctx, a, mutate)
@@ -8219,6 +8209,18 @@ func (s *Service) patchUntrackedWithLock(ctx context.Context, a *appv1alpha1.App
 		return AppView{}, err
 	}
 	return s.view(a), nil
+}
+
+// applySpecChange sets on spec the fields that differ between read and changed,
+// so a write judged on a copy of the service keeps every other field as the App
+// it lands on has it.
+func applySpecChange(spec, read, changed *appv1alpha1.AppSpec) {
+	to, from, next := reflect.ValueOf(spec).Elem(), reflect.ValueOf(read).Elem(), reflect.ValueOf(changed.DeepCopy()).Elem()
+	for i := range next.NumField() {
+		if !apiequality.Semantic.DeepEqual(from.Field(i).Interface(), next.Field(i).Interface()) {
+			to.Field(i).Set(next.Field(i))
+		}
+	}
 }
 
 // applyChange makes mutate's change to a: a commit waiting for the checks of a

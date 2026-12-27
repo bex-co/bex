@@ -25,6 +25,7 @@ import (
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -141,13 +142,13 @@ func (s *Stage) Patch(ctx context.Context, obj client.Object, patch client.Patch
 	if err != nil {
 		return err
 	}
-	return s.stageOrWrite(next, a, func() error { return s.Client.Patch(ctx, obj, patch, opts...) })
+	return s.stageOrWrite(ctx, next, a, func() error { return s.Client.Patch(ctx, obj, patch, opts...) })
 }
 
 // stageOrWrite stages next unless it leaves the spec alone, in which case write
 // sends it to the API server and the stage rebases onto the App it answered —
 // so the publish neither repeats that write nor loses its lock to it.
-func (s *Stage) stageOrWrite(next, a *appv1alpha1.App, write func() error) error {
+func (s *Stage) stageOrWrite(ctx context.Context, next, a *appv1alpha1.App, write func() error) error {
 	// A setter's marker names the generation after the one it read here.
 	pending, marked := appv1alpha1.GenerationAnnotation(next, appv1alpha1.AnnotationPendingSourceGeneration)
 	pendingSave := s.pendingSave || (marked && pending > s.staged.Generation)
@@ -157,16 +158,35 @@ func (s *Stage) stageOrWrite(next, a *appv1alpha1.App, write func() error) error
 		return nil
 	}
 	if err := write(); err != nil {
+		if !apierrors.IsConflict(err) {
+			return err
+		}
+		// A locked write reads the App again from the stage, so its next try
+		// can only win on a stage that has caught up with the live App.
+		live := s.original.DeepCopy()
+		if rereadErr := core.RereadApp(ctx, s.Client, live); rereadErr != nil {
+			return rereadErr
+		}
+		if rebaseErr := s.rebaseOnto(live); rebaseErr != nil {
+			return rebaseErr
+		}
 		return err
 	}
 	s.pendingSave = pendingSave
-	live := a.DeepCopy()
+	if err := s.rebaseOnto(a.DeepCopy()); err != nil {
+		return err
+	}
+	s.staged.DeepCopyInto(a)
+	return nil
+}
+
+// rebaseOnto moves the stage onto live, the staged change kept.
+func (s *Stage) rebaseOnto(live *appv1alpha1.App) error {
 	rebased, err := s.rebase(live)
 	if err != nil {
 		return err
 	}
 	s.original, s.staged = live, rebased
-	rebased.DeepCopyInto(a)
 	return nil
 }
 
@@ -209,7 +229,7 @@ func (s *Stage) Update(ctx context.Context, obj client.Object, opts ...client.Up
 	next := a.DeepCopy()
 	next.ResourceVersion, next.Generation, next.UID = s.staged.ResourceVersion, s.staged.Generation, s.staged.UID
 	next.Status = s.staged.Status
-	return s.stageOrWrite(next, a, func() error { return s.Client.Update(ctx, obj, opts...) })
+	return s.stageOrWrite(ctx, next, a, func() error { return s.Client.Update(ctx, obj, opts...) })
 }
 
 func isDryRun(opts []client.PatchOption) bool {

@@ -128,7 +128,7 @@ type Tracker struct {
 
 type billingHoldKey struct{}
 
-// WithBillingHold marks ctx so a write through Patch or PatchLocked that would
+// WithBillingHold marks ctx so a write through PatchLocked that would
 // roll a release in a workspace under billing enforcement is saved and held
 // for the next deploy, as on a suspended service, instead of refused. The
 // reader answers the refusal that held the write, nil when none did. Only a
@@ -279,7 +279,7 @@ type Snapshot struct {
 
 type saveOnlyKey struct{}
 
-// WithSaveOnly marks ctx so a rolling write through Patch or PatchLocked is
+// WithSaveOnly marks ctx so a rolling write through PatchLocked is
 // saved and held for the next deploy rather than deployed: Render's Update
 // Service contract, "Changes will not be deployed automatically. Instead you
 // must call the deploy API" (w8/m135). Every REST PATCH /v1/services/{id} and
@@ -474,39 +474,6 @@ func ActivatePendingProjectionReferences(a *appv1alpha1.App) {
 	}
 }
 
-// Patch is the whole dance in one call: snapshot a, apply mutate, stamp the
-// release generation if the result rolls, merge-patch through cl, and open the
-// deploy row the rollout owes. Every App-spec writer outside the deploy verbs
-// goes through it, so none of them can quietly become a rollout nothing
-// recorded — the bug w6/m51 was filed for.
-//
-// A rolling patch of a repo-backed App refreshes its clone credential first
-// (refresh); a mint failure fails the write before anything is patched. A
-// settings_change of a prebuilt image or a build source's build keeps the image
-// its release in force selected (keepSelectedImage), and a change that reaches
-// the build of a service's own repository keeps the code the service runs
-// (chooseBuild). Which code that is can depend on a deploy in progress: the
-// change is then saved, and its deploy waits for that one (waitsForOutcome).
-//
-// A rolling patch in a workspace under billing enforcement is refused before
-// anything is patched, or held under WithBillingHold (enforceBilling).
-//
-// A nil Tracker still applies the patch; it just records nothing.
-func (t *Tracker) Patch(ctx context.Context, cl client.Client, a *appv1alpha1.App, trigger string, mutate func(*appv1alpha1.App) error) error {
-	before := beforeIn(ctx, a)
-	base := client.MergeFrom(a.DeepCopy())
-	if err := mutate(a); err != nil {
-		return err
-	}
-	if err := t.settle(ctx, cl, a, trigger, &before, &cloneRefresh{}, new(time.Duration)); err != nil {
-		return err
-	}
-	if err := cl.Patch(ctx, a, base); err != nil {
-		return err
-	}
-	return t.openOrWait(ctx, cl, before, a, trigger)
-}
-
 // settle completes the change a now carries for the write that follows: it
 // stamps the release the change rolls and chooses what that release runs, or
 // holds the change for the next deploy (Snapshot.Stamp).
@@ -537,10 +504,30 @@ func (t *Tracker) settle(ctx context.Context, cl client.Reader, a *appv1alpha1.A
 	return t.awaitAdoption(ctx, cl, a, before, waited)
 }
 
-// PatchLocked is Patch under an optimistic lock (w5/m131), through
-// PatchAppLocked: a write that loses the App race decides again from what the
-// winner left rather than overwriting it. The deploy row is opened once, for
-// the patch that lands.
+// PatchLocked is the whole dance in one call: snapshot a, apply mutate, stamp
+// the release generation if the result rolls, merge-patch through cl, and open
+// the deploy row the rollout owes. Every App-spec writer outside the deploy
+// verbs goes through it, so none of them can quietly become a rollout nothing
+// recorded — the bug w6/m51 was filed for.
+//
+// It writes under an optimistic lock (w5/m131, PatchAppLocked): a write that
+// loses the App race runs mutate and decides again from what the winner left
+// rather than overwriting it, as a write that waited for the operator to adopt
+// the deploy ahead always does. mutate must therefore be safe to run more than
+// once. The deploy row is opened once, for the patch that lands.
+//
+// A rolling patch of a repo-backed App refreshes its clone credential first
+// (refresh); a mint failure fails the write before anything is patched. A
+// settings_change of a prebuilt image or a build source's build keeps the image
+// its release in force selected (keepSelectedImage), and a change that reaches
+// the build of a service's own repository keeps the code the service runs
+// (chooseBuild). Which code that is can depend on a deploy in progress: the
+// change is then saved, and its deploy waits for that one (waitsForOutcome).
+//
+// A rolling patch in a workspace under billing enforcement is refused before
+// anything is patched, or held under WithBillingHold (enforceBilling).
+//
+// A nil Tracker still applies the patch; it just records nothing.
 func (t *Tracker) PatchLocked(ctx context.Context, cl client.Client, a *appv1alpha1.App, trigger string, mutate func(*appv1alpha1.App) error) error {
 	return t.patchLocked(ctx, cl, a, trigger, nil, mutate)
 }
@@ -596,7 +583,7 @@ func PatchAppLocked(ctx context.Context, cl client.Client, a *appv1alpha1.App, m
 // be the App as the API server returned it, so its bumped metadata.generation
 // is the one the row is filed under. Callers that own their own merge-patch
 // (because they need a different patch base, or a view of the result) use it
-// directly; everyone else uses Patch.
+// directly; everyone else uses PatchLocked.
 //
 // Failure is logged, never returned: the spec patch already succeeded and the
 // rebuild is already rolling, so refusing the caller's verb would report a

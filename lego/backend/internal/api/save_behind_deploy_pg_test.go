@@ -23,9 +23,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -885,5 +887,76 @@ func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// w4/880: a setting that builds nothing, saved before the operator has picked
+// up the deploy ahead, waits for that and then runs the build of that deploy.
+// It chose its build before the wait, so it built the same commit again.
+func TestPGASaveBeforeTheDeployAheadIsAdoptedBuildsNothing(t *testing.T) {
+	service := tableServices[0] // its own repository, with Docker
+	aheads := []struct {
+		name  string
+		build int // the build the deploy ahead runs
+		open  func(*testing.T, *saveRig, saveCell)
+	}{
+		{"a Restart", 2, func(t *testing.T, r *saveRig, c saveCell) {
+			callTool[any](t, r.session, "restart_service", map[string]any{"serviceId": c.id})
+		}},
+		{"another setting", 2, func(t *testing.T, r *saveRig, c saveCell) {
+			gql(t, r.h, fmt.Sprintf(`mutation { setHealthCheckPath(id:%q, path:"/up") { id } }`, c.id))
+		}},
+		{"an environment save", 2, func(t *testing.T, r *saveRig, c saveCell) {
+			gql(t, r.h, fmt.Sprintf(`mutation { patchServiceEnvironment(serviceId:%q, saveMode:"deploy", envVars:[{key:"B", value:"1"}]) { rolledOut } }`, c.id))
+		}},
+		{"a new deploy", 3, func(t *testing.T, r *saveRig, c saveCell) {
+			callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id})
+		}},
+	}
+	for _, save := range []tableSave{tableSaveNamed(saveSetting), {"a Docker Command", tableSaveNamed(saveStarts).mutation}} {
+		for _, ahead := range aheads {
+			t.Run(save.name+" behind "+ahead.name, func(t *testing.T) {
+				r := newSaveRig(t, service)
+				t.Parallel()
+				r.build(t, 1)
+				c, _ := r.cell(t, save)
+				r.build(t, 2)
+				callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id})
+				c.deployed(t, r.image(c.name, 2))
+				if ahead.build > 2 {
+					r.build(t, ahead.build)
+				}
+				ahead.open(t, r, c)
+				first := c.deploys(t)
+				requested := c.app(t, c.id)
+
+				// The operator takes the deploy ahead up while the save waits.
+				adopted := make(chan error, 1)
+				go func() {
+					time.Sleep(500 * time.Millisecond)
+					live := &appv1alpha1.App{}
+					if err := r.cl.Get(r.ctx, client.ObjectKeyFromObject(requested), live); err != nil {
+						adopted <- err
+						return
+					}
+					if live.Generation != requested.Generation {
+						adopted <- fmt.Errorf("the save wrote generation %d before the operator picked up %d", live.Generation, requested.Generation)
+						return
+					}
+					live.Status.Phase, live.Status.ReleaseGeneration, live.Status.ObservedGeneration = appv1alpha1.PhaseDeploying, first[0].Generation, live.Generation
+					adopted <- r.cl.Update(r.ctx, live)
+				}()
+				c.adopt(t, r.image(c.name, ahead.build))
+				saved := r.save(t, &c)
+				if err := <-adopted; err != nil {
+					t.Fatal(err)
+				}
+				if rows := c.deploys(t); len(rows) != len(first)+1 || saved.ID == first[0].ID || saved.Trigger != store.TriggerSettingsChange {
+					t.Fatalf("the save left %d deploys, the newest %+v; want one more than %d", len(rows), saved, len(first))
+				}
+				c.live(t, first[0], r.image(c.name, ahead.build))
+				r.ran(t, c, saved, ahead.build, r.image(c.name, ahead.build))
+			})
+		}
 	}
 }

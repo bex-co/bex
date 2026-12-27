@@ -307,45 +307,41 @@ func TestASavedSettingBuildsTheCommitTheServiceRuns(t *testing.T) {
 		{name: "a save-only write", rows: rollbackHistory, ctx: WithSaveOnly, save: "build command", pin: badCommit},
 		{name: "a suspended service", rows: rollbackHistory, tweak: func(a *appv1alpha1.App) { a.Spec.Suspended = true }, save: "start command", pin: badCommit},
 	} {
-		for name, patch := range map[string]func(*Tracker, context.Context, client.Client, *appv1alpha1.App, string, func(*appv1alpha1.App) error) error{
-			"Patch": (*Tracker).Patch, "PatchLocked": (*Tracker).PatchLocked,
-		} {
-			t.Run(tc.name+"/"+name, func(t *testing.T) {
-				cl, a := rolledBackService(t, tc.tweak)
-				// LatestDeployCommit answers the newest row's commit.
-				ds := &liveStore{live: tc.rows, fakeDeployStore: fakeDeployStore{prior: store.CommitInfo{Hash: goodCommit}}}
-				ctx, trigger := context.Background(), store.TriggerSettingsChange
-				if tc.ctx != nil {
-					ctx = tc.ctx(ctx)
+		t.Run(tc.name, func(t *testing.T) {
+			cl, a := rolledBackService(t, tc.tweak)
+			// LatestDeployCommit answers the newest row's commit.
+			ds := &liveStore{live: tc.rows, fakeDeployStore: fakeDeployStore{prior: store.CommitInfo{Hash: goodCommit}}}
+			ctx, trigger := context.Background(), store.TriggerSettingsChange
+			if tc.ctx != nil {
+				ctx = tc.ctx(ctx)
+			}
+			if tc.trigger != "" {
+				trigger = tc.trigger
+			}
+			if err := (&Tracker{Store: ds, AdoptionWait: -1}).PatchLocked(ctx, cl, a, trigger, savedSettings[tc.save]); err != nil {
+				t.Fatal(err)
+			}
+			stored := &appv1alpha1.App{}
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(a), stored); err != nil {
+				t.Fatal(err)
+			}
+			selected := ""
+			if ref := stored.Spec.ReleaseConfig; ref != nil && ref.Generation == 6 {
+				selected = ref.Image
+			}
+			if selected != tc.reruns || stored.Spec.BuildCommit != tc.pin {
+				t.Errorf("the release selects %q and pins %q, want %q and %q", selected, stored.Spec.BuildCommit, tc.reruns, tc.pin)
+			}
+			if tc.row == "" {
+				if len(ds.created) != 0 {
+					t.Errorf("deploy rows %+v, want none", ds.created)
 				}
-				if tc.trigger != "" {
-					trigger = tc.trigger
-				}
-				if err := patch(&Tracker{Store: ds, AdoptionWait: -1}, ctx, cl, a, trigger, savedSettings[tc.save]); err != nil {
-					t.Fatal(err)
-				}
-				stored := &appv1alpha1.App{}
-				if err := cl.Get(ctx, client.ObjectKeyFromObject(a), stored); err != nil {
-					t.Fatal(err)
-				}
-				selected := ""
-				if ref := stored.Spec.ReleaseConfig; ref != nil && ref.Generation == 6 {
-					selected = ref.Image
-				}
-				if selected != tc.reruns || stored.Spec.BuildCommit != tc.pin {
-					t.Errorf("the release selects %q and pins %q, want %q and %q", selected, stored.Spec.BuildCommit, tc.reruns, tc.pin)
-				}
-				if tc.row == "" {
-					if len(ds.created) != 0 {
-						t.Errorf("deploy rows %+v, want none", ds.created)
-					}
-					return
-				}
-				if len(ds.created) != 1 || cmp.Or(ds.created[0].Commit, noCommit) != tc.row || ds.created[0].Image != tc.reruns {
-					t.Errorf("deploy rows %+v, want one naming commit %s and image %q", ds.created, tc.row, tc.reruns)
-				}
-			})
-		}
+				return
+			}
+			if len(ds.created) != 1 || cmp.Or(ds.created[0].Commit, noCommit) != tc.row || ds.created[0].Image != tc.reruns {
+				t.Errorf("deploy rows %+v, want one naming commit %s and image %q", ds.created, tc.row, tc.reruns)
+			}
+		})
 	}
 }
 
@@ -383,7 +379,7 @@ func TestASavedSettingReportsAFailedHistoryRead(t *testing.T) {
 	cl, a := rolledBackService(t, nil)
 	boom := errors.New("db down")
 	tr := &Tracker{Store: &liveStore{err: boom}, AdoptionWait: -1}
-	if err := tr.Patch(context.Background(), cl, a, store.TriggerSettingsChange, savedSettings["build command"]); !errors.Is(err, boom) {
+	if err := tr.PatchLocked(context.Background(), cl, a, store.TriggerSettingsChange, savedSettings["build command"]); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want %v", err, boom)
 	}
 }
