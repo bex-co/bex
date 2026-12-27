@@ -411,3 +411,177 @@ tests:
             exp_annotations:
               summary: "The general tenant pool has 90% of its cpu requested and cannot grow"
               description: "For 30 minutes pod requests have held more than 85% of the untainted tenant nodes' allocatable cpu, and every general node group (bex-tenant-0 and the fixed bex-tenant-0-* pools) is at its autoscaler maximum, so only a person can add general capacity. TenantGeneralCapacityLow pages once fewer than 3 standard instances fit. Read the Cluster capacity dashboard's General tenant room panels. Plan the capacity before then, in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or its node size, or add a fixed pool beside it whose Machines carry nodepool=bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+
+  # w22/144: tenant-headroom's placeholders (priority -1, preempted by any
+  # tenant pod at once) hold room a standard instance gets, so their
+  # reservations count as free.
+  - name: a tenant-headroom placeholder's reservation is room - on a placeholder-only node, in a packed node's last core; a Pending one and a datastore pod are not
+    interval: 1m
+    input_series:
+      # h1 is a cx43 with DaemonSets and two placeholders: seven standard
+      # instances fit, as on an empty node, not five.
+      - series: kube_node_labels{node="h1",label_bex_co_pool="tenant"}
+        values: 1x10
+      - series: kube_node_status_allocatable{node="h1",resource="cpu",unit="core"}
+        values: 8x10
+      - series: kube_node_status_allocatable{node="h1",resource="memory",unit="byte"}
+        values: 16267399168x10
+      - series: kube_pod_container_resource_requests{namespace="monitoring",pod="node-exporter-h1",container="node-exporter",node="h1",resource="cpu",unit="core"}
+        values: 0.15x10
+      - series: kube_pod_container_resource_requests{namespace="monitoring",pod="node-exporter-h1",container="node-exporter",node="h1",resource="memory",unit="byte"}
+        values: 268435456x10
+      - series: kube_pod_info{namespace="bex-system",pod="tenant-headroom-b",node="h1",priority_class="bex-tenant-headroom"}
+        values: 1x10
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-b",container="pause",node="h1",resource="cpu",unit="core"}
+        values: 1x10
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-b",container="pause",node="h1",resource="memory",unit="byte"}
+        values: 2147483648x10
+      - series: kube_pod_info{namespace="bex-system",pod="tenant-headroom-c",node="h1",priority_class="bex-tenant-headroom"}
+        values: 1x10
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-c",container="pause",node="h1",resource="cpu",unit="core"}
+        values: 1x10
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-c",container="pause",node="h1",resource="memory",unit="byte"}
+        values: 2147483648x10
+      # p1's tenant pods leave one core, which a placeholder holds.
+      - series: kube_node_labels{node="p1",label_bex_co_pool="tenant"}
+        values: 1x10
+      - series: kube_node_status_allocatable{node="p1",resource="cpu",unit="core"}
+        values: 8x10
+      - series: kube_node_status_allocatable{node="p1",resource="memory",unit="byte"}
+        values: 16267399168x10
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-1",container="app",node="p1",resource="cpu",unit="core"}
+        values: 7x10
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-1",container="app",node="p1",resource="memory",unit="byte"}
+        values: 12884901888x10
+      - series: kube_pod_info{namespace="bex-system",pod="tenant-headroom-a",node="p1",priority_class="bex-tenant-headroom"}
+        values: 1x10
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-a",container="pause",node="p1",resource="cpu",unit="core"}
+        values: 1x10
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-a",container="pause",node="p1",resource="memory",unit="byte"}
+        values: 2147483648x10
+      # p2's last core is a datastore instance's, which holds it.
+      - series: kube_node_labels{node="p2",label_bex_co_pool="tenant"}
+        values: 1x10
+      - series: kube_node_status_allocatable{node="p2",resource="cpu",unit="core"}
+        values: 8x10
+      - series: kube_node_status_allocatable{node="p2",resource="memory",unit="byte"}
+        values: 16267399168x10
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="web-2",container="app",node="p2",resource="cpu",unit="core"}
+        values: 7x10
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="web-2",container="app",node="p2",resource="memory",unit="byte"}
+        values: 12884901888x10
+      - series: kube_pod_info{namespace="tea-b",pod="db-1",node="p2",priority_class="bex-datastore"}
+        values: 1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="db-1",container="postgres",node="p2",resource="cpu",unit="core"}
+        values: 1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="db-1",container="postgres",node="p2",resource="memory",unit="byte"}
+        values: 2147483648x10
+      # A placeholder no node has room for.
+      - series: kube_pod_info{namespace="bex-system",pod="tenant-headroom-d",node="",priority_class="bex-tenant-headroom"}
+        values: 1x10
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-d",container="pause",node="",resource="cpu",unit="core"}
+        values: 1x10
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-d",container="pause",node="",resource="memory",unit="byte"}
+        values: 2147483648x10
+    promql_expr_test:
+      - expr: bex:tenant_general_node_standard_fits
+        eval_time: 5m
+        exp_samples:
+          - labels: 'bex:tenant_general_node_standard_fits{node="h1"}'
+            value: 7
+          - labels: 'bex:tenant_general_node_standard_fits{node="p1"}'
+            value: 1
+          - labels: 'bex:tenant_general_node_standard_fits{node="p2"}'
+            value: 0
+
+  - name: three placeholders on otherwise full nodes keep the page quiet; one preempted and left Pending pages after 15m
+    interval: 1m
+    input_series:
+      # Three cx33 nodes with 3 CPU and 3Gi of tenant pods and a placeholder
+      # in the last core: one standard instance of room apiece.
+      - series: kube_node_labels{node="g1",label_bex_co_pool="tenant"}
+        values: 1x60
+      - series: kube_node_labels{node="g2",label_bex_co_pool="tenant"}
+        values: 1x60
+      - series: kube_node_labels{node="g3",label_bex_co_pool="tenant"}
+        values: 1x60
+      - series: kube_node_status_allocatable{node="g1",resource="cpu",unit="core"}
+        values: 4x60
+      - series: kube_node_status_allocatable{node="g1",resource="memory",unit="byte"}
+        values: 8022835200x60
+      - series: kube_node_status_allocatable{node="g2",resource="cpu",unit="core"}
+        values: 4x60
+      - series: kube_node_status_allocatable{node="g2",resource="memory",unit="byte"}
+        values: 8022835200x60
+      - series: kube_node_status_allocatable{node="g3",resource="cpu",unit="core"}
+        values: 4x60
+      - series: kube_node_status_allocatable{node="g3",resource="memory",unit="byte"}
+        values: 8022835200x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-1",container="app",node="g1",resource="cpu",unit="core"}
+        values: 3x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-1",container="app",node="g1",resource="memory",unit="byte"}
+        values: 3221225472x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-2",container="app",node="g2",resource="cpu",unit="core"}
+        values: 3x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-2",container="app",node="g2",resource="memory",unit="byte"}
+        values: 3221225472x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-3",container="app",node="g3",resource="cpu",unit="core"}
+        values: 3x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-3",container="app",node="g3",resource="memory",unit="byte"}
+        values: 3221225472x60
+      - series: kube_pod_info{namespace="bex-system",pod="tenant-headroom-1",node="g1",priority_class="bex-tenant-headroom"}
+        values: 1x60
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-1",container="pause",node="g1",resource="cpu",unit="core"}
+        values: 1x60
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-1",container="pause",node="g1",resource="memory",unit="byte"}
+        values: 2147483648x60
+      - series: kube_pod_info{namespace="bex-system",pod="tenant-headroom-2",node="g2",priority_class="bex-tenant-headroom"}
+        values: 1x60
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-2",container="pause",node="g2",resource="cpu",unit="core"}
+        values: 1x60
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-2",container="pause",node="g2",resource="memory",unit="byte"}
+        values: 2147483648x60
+      # At 20m a standard instance preempts g3's placeholder, whose
+      # replacement finds no room and stays Pending.
+      - series: kube_pod_info{namespace="bex-system",pod="tenant-headroom-3",node="g3",priority_class="bex-tenant-headroom"}
+        values: 1x19 stale
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-3",container="pause",node="g3",resource="cpu",unit="core"}
+        values: 1x19 stale
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-3",container="pause",node="g3",resource="memory",unit="byte"}
+        values: 2147483648x19 stale
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="web-4",container="app",node="g3",resource="cpu",unit="core"}
+        values: _x20 1x40
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="web-4",container="app",node="g3",resource="memory",unit="byte"}
+        values: _x20 2147483648x40
+      - series: kube_pod_info{namespace="bex-system",pod="tenant-headroom-4",node="",priority_class="bex-tenant-headroom"}
+        values: _x20 1x40
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-4",container="pause",node="",resource="cpu",unit="core"}
+        values: _x20 1x40
+      - series: kube_pod_container_resource_requests{namespace="bex-system",pod="tenant-headroom-4",container="pause",node="",resource="memory",unit="byte"}
+        values: _x20 2147483648x40
+    promql_expr_test:
+      - expr: sum(bex:tenant_general_node_standard_fits)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 3
+      - expr: bex:tenant_general_node_standard_fits{node="g3"}
+        eval_time: 25m
+        exp_samples:
+          - labels: 'bex:tenant_general_node_standard_fits{node="g3"}'
+            value: 0
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: TenantGeneralCapacityLow
+        exp_alerts: []
+      - eval_time: 34m
+        alertname: TenantGeneralCapacityLow
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: TenantGeneralCapacityLow
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "General tenant nodes have room for only 2 standard instances"
+              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or its node size, or add a fixed pool beside it whose Machines carry nodepool=bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"

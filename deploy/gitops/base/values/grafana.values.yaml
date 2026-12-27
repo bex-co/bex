@@ -10017,7 +10017,7 @@ dashboards:
              "id": 31,
              "type": "timeseries",
              "title": "General tenant room: standard instances that fit",
-             "description": "Standard instances (1 CPU and 2 GiB free on one node, pod requests against allocatable) that fit on the untainted tenant nodes, bex-tenant-0 and the fixed pools beside it, in total and per node (bex:tenant_general_node_standard_fits). TenantGeneralCapacityLow pages when the total stays under the red line at 3 for 15 minutes. A pool can have three CPUs free in all and no node with one, so the per-node lines are the truth. Runbook: docs/ADR010-observability.md#tenant-capacity",
+             "description": "Standard instances (1 CPU and 2 GiB free on one node, pod requests against allocatable, a tenant-headroom placeholder's counted as free) that fit on the untainted tenant nodes, bex-tenant-0 and the fixed pools beside it, in total and per node (bex:tenant_general_node_standard_fits). TenantGeneralCapacityLow pages when the total stays under the red line at 3 for 15 minutes. A pool can have three CPUs free in all and no node with one, so the per-node lines are the truth. Runbook: docs/ADR010-observability.md#tenant-capacity",
              "gridPos": {
               "h": 8,
               "w": 8,

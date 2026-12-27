@@ -1,5 +1,6 @@
-# tenant-headroom — keep one standard-tier slot warm on the serving pool so a
-# rollout's surge Pod never has to wait for (or ride on) a brand-new node.
+# tenant-headroom — keep three standard-tier slots warm on the general tenant
+# pool so a rollout's surge Pod never has to wait for (or ride on) a brand-new
+# node, and the pool keeps the room TenantGeneralCapacityLow counts.
 #
 # THE FAILURE THIS REMOVES (observed on hetzner-prod 2026-09-12, App
 # tea-d98210cbbpdc73dcrkvg-beancount-cms-v2, twice inside one hour):
@@ -74,13 +75,16 @@ metadata:
   labels:
     app: tenant-headroom
 spec:
-  # One standard-tier slot = one concurrent rollout absorbed without a node.
-  # Raise this to cover N simultaneous rollouts; each replica costs a real
-  # 1 CPU / 2Gi reservation on the serving pool, so it is a direct trade of
-  # money for deploy smoothness. Two apps deploying at the same instant still
-  # fall back to the old scale-up path for the second one, which is degraded
-  # (slow) rather than broken.
-  replicas: 1
+  # One standard-tier slot = one concurrent rollout or new service absorbed
+  # without a node. Three is the general pool's standard room that
+  # TenantGeneralCapacityLow asks for (w22/144): its fits rule counts a
+  # placeholder's reservation as free, and a preempted placeholder goes
+  # Pending, so the autoscaler adds a node for it before the page's 15m run
+  # out. That keeps room on bex-tenant-0 (min 1), whose nodes the scheduler
+  # packs and the autoscaler removes once they are under half used. Each
+  # replica costs a real 1 CPU / 2Gi reservation on the general pool: three
+  # cost at most one cx43 beyond what the load needs (ADR053).
+  replicas: 3
   selector:
     matchLabels:
       app: tenant-headroom

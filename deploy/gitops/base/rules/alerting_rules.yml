@@ -1821,17 +1821,29 @@ groups:
         expr: |
           max by (node) (kube_node_labels{label_bex_co_pool="tenant"})
           unless on (node) kube_node_spec_taint{effect=~"NoSchedule|NoExecute"}
+      # What the tenant-headroom placeholders hold on each node
+      # (deploy/gitops/base/tenant-headroom.yaml, w22/144). They run at
+      # priority -1 and any tenant pod preempts them at once, so the room they
+      # hold is room a standard instance gets. A Pending one holds nothing.
+      - record: bex:node_tenant_headroom_requests
+        expr: |
+          sum by (node, resource) (
+            kube_pod_container_resource_requests{resource=~"cpu|memory", node!=""}
+            and on (namespace, pod) kube_pod_info{priority_class="bex-tenant-headroom"}
+          )
+          or bex:node_resource_requests * 0
       # Standard instances (1 CPU and 2Gi, lego/types/tiers/tiers.yaml) that
       # fit on each general node: the smaller of its free CPU and free memory,
-      # in whole instances. CPU is rounded to the millicore first, so 0.9999…
-      # left by summing decimal requests still counts as one.
+      # in whole instances, a placeholder's reservation counted as free. CPU is
+      # rounded to the millicore first, so 0.9999… left by summing decimal
+      # requests still counts as one.
       - record: bex:tenant_general_node_standard_fits
         expr: |
           clamp_min(
             min by (node) (
-                floor(round(sum by (node, resource) (kube_node_status_allocatable{resource="cpu"}) - bex:node_resource_requests{resource="cpu"}, 0.001))
+                floor(round(sum by (node, resource) (kube_node_status_allocatable{resource="cpu"}) - bex:node_resource_requests{resource="cpu"} + bex:node_tenant_headroom_requests{resource="cpu"}, 0.001))
               or
-                floor((sum by (node, resource) (kube_node_status_allocatable{resource="memory"}) - bex:node_resource_requests{resource="memory"}) / 2147483648)
+                floor((sum by (node, resource) (kube_node_status_allocatable{resource="memory"}) - bex:node_resource_requests{resource="memory"} + bex:node_tenant_headroom_requests{resource="memory"}) / 2147483648)
             ),
             0
           )
@@ -1839,7 +1851,10 @@ groups:
       # N = 3: one rollout surge plus a couple of new services. 15m outlasts a
       # surge or a build passing through a general node; replayed, the room
       # was under 3 on most days from 2026-12-18, long before the wait. Every
-      # general node tainted reads 0.
+      # general node tainted reads 0. tenant-headroom's three placeholders keep
+      # this room: preempted, each goes Pending and the autoscaler adds a node
+      # for it, so this pages only when the pool cannot grow or a scale-up
+      # takes longer than 15m.
       - alert: TenantGeneralCapacityLow
         expr: |
           (
