@@ -440,6 +440,17 @@ d="$(fixture gvisor-metal-other-release)"
 sed -i.bak 's|release-20260622.0-bex.4"|release-20260622.0-bex.3"|' "$d/sandbox-metal.yaml" && rm "$d/sandbox-metal.yaml.bak"
 assert "the metal template on a gVisor that is neither the pool's nor the one it waits on" 1 "$d" "must pin the same gVisor SHA-512 digests"
 
+# ── RED: the metal post-install script installs the bake's packages and writes
+# its SSH, sysctl and audit settings. One drift of each kind: a package and a
+# setting the template lacks, a setting only the bake has, and a later write.
+d="$(fixture metal-node-settings)"
+sed -i.bak -e '/^ *apt-get -y install wget /s/ auditd / /' -e "s/ 'MaxAuthTries 3'//" \
+  -e 's|^\( *\)systemctl enable auditd$|&\n\1echo "-D" >> /etc/audit/rules.d/50-bex-hardening.rules|' "$d/sandbox-metal.yaml" && rm "$d/sandbox-metal.yaml.bak"
+sed -i.bak "s/'fs.protected_fifos = 2'/& 'fs.protected_regular = 2'/" "$d/bex-worker.pkr.hcl" && rm "$d/bex-worker.pkr.hcl.bak"
+assert "the metal template without the bake's packages or node settings" 1 "$d" "and lacks: auditd" \
+  "must write /etc/ssh/sshd_config.d/00-bex-hardening.conf exactly" "must write /etc/sysctl.d/90-bex-hardening.conf exactly" \
+  "must write /etc/audit/rules.d/50-bex-hardening.rules exactly"
+
 d="$(fixture gvisor-arch-fail-open)"
 sed -i.bak 's|test "$ARCH" = x86_64 \&\& ||' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
 assert "gVisor non-x86_64 bootstrap no longer fails closed" 1 "$d" "fail closed on a non-x86_64 architecture"

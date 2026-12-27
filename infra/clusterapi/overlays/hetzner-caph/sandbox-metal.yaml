@@ -11,9 +11,10 @@
 # A dedicated server cannot boot the Cloud snapshot, so the installimage
 # post-install script below installs what infra/packer/bex-worker.pkr.hcl bakes
 # into it, at the same pins and against the same digests (the kernel, runc,
-# containerd, kubeadm and the patched kubelet). scripts/clusterapi-validate.sh
-# fails when the two drift apart, and the bootstrap gate refuses to join a node
-# whose installed pins, kernel, runsc or Kata do not verify.
+# containerd, kubeadm and the patched kubelet), with the same SSH, sysctl and
+# audit settings. scripts/clusterapi-validate.sh fails when the two drift apart,
+# and the bootstrap gate refuses to join a node whose installed pins, kernel,
+# runsc or Kata do not verify.
 #
 # Joining the Cloud-network cluster (ADR105 § What joining the cluster takes):
 #   - the node's InternalIP is its address on Robot vSwitch #88064 (VLAN 4000,
@@ -55,7 +56,7 @@ spec:
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HetznerBareMetalMachineTemplate
 metadata:
-  name: bex-sandbox-metal-k135-r2
+  name: bex-sandbox-metal-k135-r3
   namespace: bex-capi
 spec:
   template:
@@ -115,7 +116,7 @@ spec:
           apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade
           apt-get -y install "linux-image-$KERNEL_VERSION-generic" "linux-modules-$KERNEL_VERSION-generic" "linux-modules-extra-$KERNEL_VERSION-generic"
           test "$(ls /boot/vmlinuz-*-generic | sed 's|^/boot/vmlinuz-||; s|-generic$||' | sort -V | tail -1)" = "$KERNEL_VERSION"
-          apt-get -y install wget curl socat logrotate bash-completion gpg ca-certificates nftables zstd
+          apt-get -y install wget curl socat logrotate bash-completion gpg ca-certificates auditd nftables zstd
           wget -q https://github.com/opencontainers/runc/releases/download/v$RUNC/runc.$ARCH
           echo "$RUNC_AMD64_SHA256  runc.$ARCH" | sha256sum --check -
           install runc.$ARCH /usr/local/sbin/runc
@@ -138,6 +139,16 @@ spec:
           install -m 0755 /tmp/kubelet /usr/bin/kubelet
           rm -f /tmp/kubelet
           kubelet --version | grep -qx "Kubernetes v$KUBERNETES_VERSION"
+          # The bake's SSH, sysctl and audit settings, line for line.
+          install -d -m 0755 /etc/ssh/sshd_config.d
+          printf '%s\n' '# bex node hardening: 00- so it wins over cloud-init 50- (first match wins)' 'PermitRootLogin prohibit-password' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'PermitEmptyPasswords no' 'AuthorizedKeysFile .ssh/authorized_keys' 'AllowUsers root' 'X11Forwarding no' 'AllowTcpForwarding no' 'AllowAgentForwarding no' 'AllowStreamLocalForwarding no' 'PermitTunnel no' 'MaxAuthTries 3' 'LoginGraceTime 20' 'ClientAliveInterval 300' 'ClientAliveCountMax 2' > /etc/ssh/sshd_config.d/00-bex-hardening.conf
+          # The config test wants sshd's runtime directory, and installimage runs
+          # this script without the init that creates it.
+          install -d -m 0755 /run/sshd
+          sshd -t
+          printf '%s\n' 'fs.suid_dumpable = 0' 'fs.protected_fifos = 2' > /etc/sysctl.d/90-bex-hardening.conf
+          printf '%s\n' '-w /root/.ssh -p wa -k ssh_keys' '-w /etc/ssh -p wa -k sshd_cfg' '-w /etc/passwd -p wa -k identity' '-w /etc/shadow -p wa -k identity' '-w /etc/group -p wa -k identity' '-w /etc/sudoers -p wa -k sudoers' '-w /etc/sudoers.d -p wa -k sudoers' '-w /etc/systemd/system -p wa -k systemd_units' '-w /etc/cron.d -p wa -k cron' '-w /var/spool/cron -p wa -k cron' '-w /etc/ld.so.preload -p wa -k preload' '-w /etc/kubernetes/manifests -p wa -k static_pods' '-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k kmod' '-a always,exit -F arch=b64 -S execve -F auid!=4294967295 -k session_exec' > /etc/audit/rules.d/50-bex-hardening.rules
+          systemctl enable auditd
           # The kernel's own grub hook does not run in this chroot: regenerate
           # the menu so the first boot is the pinned kernel, and check it.
           update-grub
@@ -466,7 +477,7 @@ spec:
       infrastructureRef:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: HetznerBareMetalMachineTemplate
-        name: bex-sandbox-metal-k135-r2
+        name: bex-sandbox-metal-k135-r3
 ---
 # Remediation reboots first: a joined node keeps its bootstrap on disk, so a
 # reboot brings back a hung kernel or kubelet. If the node is still not Ready

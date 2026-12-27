@@ -1393,9 +1393,10 @@ done
 # w6/m331: the bare-metal sandbox pool cannot boot the Cloud snapshot, so its
 # installimage post-install script installs what the packer bake does. Every
 # pin there, and every pin its bootstrap gate checks, must equal the bake's;
-# its runsc digests must equal the Cloud sandbox pool's (or, until w6/m331
-# provisions a host, stay the pair below), and Kata must be pinned by a
-# repository SHA-256 from one versioned release URL.
+# it must install every package the bake does and write the same SSH, sysctl
+# and audit settings; its runsc digests must equal the Cloud sandbox pool's
+# (or, until w6/m331 provisions a host, stay the pair below), and Kata must be
+# pinned by a repository SHA-256 from one versioned release URL.
 METAL_OVERLAY="${METAL_OVERLAY_FILE:-infra/clusterapi/overlays/hetzner-caph/sandbox-metal.yaml}"
 if [ -f "$METAL_OVERLAY" ]; then
   echo "==> $METAL_OVERLAY installs the packer bake's pins and gates the join on them"
@@ -1420,9 +1421,27 @@ if [ -f "$METAL_OVERLAY" ]; then
     fi
   done
   for step in 'sha256sum --check -' 'apt-mark hold kubelet kubeadm kubectl' 'install -m 0755 /tmp/kubelet /usr/bin/kubelet' \
-    'test "$(ls /boot/vmlinuz-*-generic | sed'; do
+    'test "$(ls /boot/vmlinuz-*-generic | sed' 'sshd -t' 'systemctl enable auditd'; do
     if ! grep -Fq -- "$step" <<<"$metal_post"; then
       echo "FAIL: $METAL_OVERLAY post-install must keep the bake's step: $step" >&2
+      fail=1
+    fi
+  done
+  # The bake's inline commands as its shell runs them: HCL's \\ and \" undone.
+  pk_inline="$(sed -nE 's/^[[:space:]]*"(.*)",?$/\1/p' "$PACKER" | sed -E 's/\\(["\\])/\1/g')"
+  apt_packages() { sed -nE 's/^apt-get -y install //p' | tr -d '"' | tr ' ' '\n' | sort -u; }
+  pk_packages="$(apt_packages <<<"$pk_inline")"
+  missing_packages="$(comm -23 <(printf '%s\n' "$pk_packages") <(apt_packages <<<"$metal_post") | tr '\n' ' ')"
+  if [ -z "$pk_packages" ] || [ -n "$missing_packages" ]; then
+    echo "FAIL: $METAL_OVERLAY post-install must install every package $PACKER does, and lacks: ${missing_packages:-(none read from the bake)}" >&2
+    fail=1
+  fi
+  # Every command naming one of these files, so a second write counts too.
+  for file in /etc/ssh/sshd_config.d/00-bex-hardening.conf /etc/sysctl.d/90-bex-hardening.conf \
+    /etc/audit/rules.d/50-bex-hardening.rules; do
+    want="$(grep -F -- "$file" <<<"$pk_inline" || true)"
+    if [ -z "$want" ] || [ "$(grep -F -- "$file" <<<"$metal_post" || true)" != "$want" ]; then
+      echo "FAIL: $METAL_OVERLAY post-install must write $file exactly as $PACKER does" >&2
       fail=1
     fi
   done
