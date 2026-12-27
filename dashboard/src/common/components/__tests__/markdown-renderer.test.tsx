@@ -115,11 +115,80 @@ describe("MarkdownRenderer", () => {
       '<svg onload="alert(2)"><circle /></svg>';
     const { container } = render(<MarkdownRenderer content={markdown} />);
 
-    const image = container.querySelector("img");
-    expect(image).not.toBeNull();
-    expect(image).toHaveAttribute("src", "https://example.com/image.png");
-    expect(image).not.toHaveAttribute("onerror");
-    expect(container.querySelector("svg")).toBeNull();
+    expect(container.querySelector("a")).toHaveAttribute(
+      "href",
+      "https://example.com/image.png",
+    );
+    expect(container.querySelector("svg,[onerror]")).toBeNull();
+  });
+
+  const loadsImage = "img,picture,source,[src],[srcset]";
+
+  it.each([
+    [
+      "a remote image",
+      "![Chart](https://example.com/chart.png?d=1)",
+      "Chart",
+      "https://example.com/chart.png?d=1",
+    ],
+    ["a same-origin image", '<img src="/a/b.png" alt="B">', "B", "/a/b.png"],
+    [
+      "a protocol-relative image",
+      '<img src="//example.com/p.png" alt="P">',
+      "P",
+      "https://example.com/p.png",
+    ],
+    [
+      "a reference image",
+      "![Ref][r]\n\n[r]: https://example.com/r.png",
+      "Ref",
+      "https://example.com/r.png",
+    ],
+    [
+      "a picture with sources",
+      '<picture><source srcset="/s.png 1x, data:image/png;base64,AA 2x">' +
+        '<img src="/f.png" srcset="/g.png 2x" alt="F"></picture>',
+      "F",
+      "/f.png",
+    ],
+    [
+      "an image with no alt text",
+      "![](https://example.com/n.png)",
+      "https://example.com/n.png",
+      "https://example.com/n.png",
+    ],
+    [
+      "an image in an anchor that is not a link",
+      '<a id="shot"><img src="/shot.png" alt="Shot"></a>',
+      "Shot",
+      "/shot.png",
+    ],
+  ])("shows %s as a link to it", (_name, content, label, href) => {
+    const { container } = render(<MarkdownRenderer content={content} />);
+    expect(container.querySelector(loadsImage)).toBeNull();
+    const links = container.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    expect(links[0].textContent).toBe(label);
+    expect(links[0]).toHaveAttribute("href", href);
+  });
+
+  it("keeps a linked badge's own link, labelled with the badge's text", () => {
+    const { container } = render(
+      <MarkdownRenderer content="[**![CI](https://example.com/ci.svg)**](https://example.com/runs)" />,
+    );
+    expect(container.querySelector(loadsImage)).toBeNull();
+    const links = container.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    expect(links[0].textContent).toBe("CI");
+    expect(links[0]).toHaveAttribute("href", "https://example.com/runs");
+  });
+
+  it("keeps only the alt text of an image whose address is refused", () => {
+    const { container } = render(
+      <MarkdownRenderer content="![Dot](data:image/png;base64,AA)" />,
+    );
+    expect(container.querySelector(`a,${loadsImage}`)).toBeNull();
+    expect(container.textContent).toBe("Dot");
   });
 
   it("treats a protocol-relative link as external, not internal", () => {

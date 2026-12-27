@@ -65,7 +65,6 @@ const markdownSanitizeSchema: SanitizeOptions = {
     "li",
     "ol",
     "p",
-    "picture",
     "pre",
     "q",
     "rp",
@@ -74,7 +73,6 @@ const markdownSanitizeSchema: SanitizeOptions = {
     "s",
     "samp",
     "section",
-    "source",
     "span",
     "strike",
     "strong",
@@ -104,7 +102,7 @@ const markdownSanitizeSchema: SanitizeOptions = {
     blockquote: ["cite"],
     code: [["className", /^language-[A-Za-z0-9_-]+$/]],
     h2: [["className", "sr-only"]],
-    img: ["alt", "height", "longDesc", "src", "title", "width"],
+    img: ["alt", "src", "title"],
     input: [
       ["disabled", true],
       ["type", "checkbox"],
@@ -112,7 +110,6 @@ const markdownSanitizeSchema: SanitizeOptions = {
     li: [["className", "task-list-item"]],
     ol: ["start", ["className", "contains-task-list"]],
     section: ["dataFootnotes", ["className", "footnotes"]],
-    source: ["srcSet"],
     td: ["colSpan", "rowSpan"],
     th: ["colSpan", "rowSpan"],
     ul: [["className", "contains-task-list"]],
@@ -124,7 +121,6 @@ const markdownSanitizeSchema: SanitizeOptions = {
     // No tel: react-markdown's URL filter, which rendered transcripts until
     // w36/m1150, emptied every tel: link, so none ever became a link.
     href: ["http", "https", "mailto"],
-    longDesc: ["http", "https"],
     src: ["http", "https"],
   },
   strip: [
@@ -259,6 +255,39 @@ const components: Components = {
   },
 };
 
+type HastNode = Parameters<typeof toJsxRuntime>[0];
+
+// A transcript shows an image as a link to it, labelled with its alt text or,
+// without one, its address. Links do not nest, so inside one the label stands
+// alone.
+function imagesToLinks(node: HastNode, inLink = false): void {
+  if (!("children" in node)) return;
+  const linked =
+    inLink ||
+    (node.type === "element" &&
+      node.tagName === "a" &&
+      node.properties.href !== undefined);
+  node.children.forEach((child, index) => {
+    if (child.type !== "element" || child.tagName !== "img") {
+      imagesToLinks(child, linked);
+      return;
+    }
+    const { alt, src, title } = child.properties;
+    const label = {
+      type: "text" as const,
+      value: String(alt ?? "").trim() || String(src ?? ""),
+    };
+    node.children[index] = linked
+      ? label
+      : {
+          type: "element",
+          tagName: "a",
+          properties: { href: src, title },
+          children: [label],
+        };
+  });
+}
+
 // One processor for every parse (w36/m1150): react-markdown configured a
 // fresh one, plugins and all, on each render. Frozen, so nothing can add a
 // plugin to it later.
@@ -269,6 +298,7 @@ const processor = unified()
   .use(remarkRehype, { allowDangerousHtml: true })
   .use(rehypeRaw)
   .use(rehypeSanitize, markdownSanitizeSchema)
+  .use(() => (tree: HastNode) => imagesToLinks(tree))
   .freeze();
 
 // A lone UTF-16 surrogate half: one with no partner beside it.
