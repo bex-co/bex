@@ -18,8 +18,6 @@ package logs
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -385,7 +383,7 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	// Refuse before authorization or store lookups when this process is already
 	// at its global subscription ceiling (matching acquireSlot's local-cap-first
 	// contract).
-	if s.MaxSSEConns > 0 && s.sseConns.Load() >= s.MaxSSEConns {
+	if s.tails.Full(s.tailPolicy()) {
 		writeSubscriptionRefusal(w, errSubscriptionLimit)
 		return
 	}
@@ -807,51 +805,19 @@ func resumeFrom(lastEventID string) (time.Time, bool) {
 	return t, true
 }
 
-var errSubscriptionLimit = core.ErrLogSubscriptionLimit
+var errSubscriptionLimit = core.ErrStreamLimit
 
-const (
-	subscriptionStoreTimeout = 2 * time.Second
-	subscriptionWarnInterval = 30 * time.Second
-)
-
-var lastSubscriptionStoreWarn atomic.Int64
-
-func warnSubscriptionStoreFallback(op string, err error) {
-	now := time.Now().UnixNano()
-	prev := lastSubscriptionStoreWarn.Load()
-	if now-prev >= int64(subscriptionWarnInterval) && lastSubscriptionStoreWarn.CompareAndSwap(prev, now) {
-		log.Printf("bex-api: shared log-subscription store %s failed (falling back to local caps): %v", op, err)
+// tailPolicy is the log tail's stream lease: its caps, shared across replicas
+// through SubscriptionStore when one is wired.
+func (s *Service) tailPolicy() core.StreamPolicy {
+	return core.StreamPolicy{
+		Kind:          core.StreamKindLogTail,
+		StreamCaps:    core.StreamCaps{Max: s.MaxSSEConns, PerSubject: s.MaxSSEConnsPerSubject, PerWorkspace: s.MaxSSEConnsPerWorkspace},
+		Store:         s.SubscriptionStore,
+		LeaseTTL:      s.SubscriptionLeaseTTL,
+		RenewInterval: s.SubscriptionRenewInterval,
+		Now:           s.SubscriptionNow,
 	}
-}
-
-func newSubscriptionSlotID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("slot-%d", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(b[:])
-}
-
-func (s *Service) subscriptionNow() time.Time {
-	if s.SubscriptionNow != nil {
-		return s.SubscriptionNow()
-	}
-	return time.Now()
-}
-
-func (s *Service) subscriptionLeaseTimings() (ttl, renew time.Duration) {
-	ttl = s.SubscriptionLeaseTTL
-	if ttl <= 0 {
-		ttl = DefaultSubscriptionLeaseTTL
-	}
-	renew = s.SubscriptionRenewInterval
-	if renew <= 0 {
-		renew = DefaultSubscriptionRenewInterval
-	}
-	if renew >= ttl {
-		renew = max(time.Millisecond, ttl/3)
-	}
-	return ttl, renew
 }
 
 // writeSubscriptionRefusal answers a subscription admission refused: 429 at
@@ -888,7 +854,7 @@ func (s *Service) acquireSubscriptionWorkspace(streamCtx, admissionCtx context.C
 	streamCtx = core.WithAuditVerb(streamCtx, AuditVerbFollowLogs)
 	admissionCtx = core.WithAuditVerb(admissionCtx, AuditVerbFollowLogs)
 	var skipsRequest bool
-	workspace, release, err := s.acquireSlotWithWorkspace(streamCtx, func() (string, error) {
+	workspace, release, err := s.tails.Acquire(streamCtx, s.tailPolicy(), func() (string, error) {
 		if isSandboxGroupResource(q.App) {
 			return s.sandboxSubscriptionWorkspace(admissionCtx, q)
 		}
@@ -924,137 +890,11 @@ func (s *Service) acquireSubscriptionWorkspace(streamCtx, admissionCtx context.C
 }
 
 // acquireSlot takes one subscription slot for the caller in the workspace
-// workspaceOf answers: global, per-caller, and per-workspace caps. The local
-// global cap is checked first so a full process refuses before authorization
-// runs; when SubscriptionStore is wired (w8/m579), all three caps are enforced
-// across replicas via Postgres TTL leases with heartbeat renewal, falling back
-// fail-open to local counters on store outage.
+// workspaceOf answers: the log tail's lease (tailPolicy), whose global cap is
+// taken first so a full process refuses before authorization runs.
 func (s *Service) acquireSlot(ctx context.Context, workspaceOf func() (string, error)) (func(), error) {
-	_, release, err := s.acquireSlotWithWorkspace(ctx, workspaceOf)
+	_, release, err := s.tails.Acquire(ctx, s.tailPolicy(), workspaceOf)
 	return release, err
-}
-
-func (s *Service) acquireSlotWithWorkspace(ctx context.Context, workspaceOf func() (string, error)) (string, func(), error) {
-	global := false
-	if s.MaxSSEConns > 0 {
-		if s.sseConns.Add(1) > s.MaxSSEConns {
-			s.sseConns.Add(-1)
-			return "", nil, errSubscriptionLimit
-		}
-		global = true
-	}
-	releaseGlobal := func() {
-		if global {
-			s.sseConns.Add(-1)
-		}
-	}
-	workspace, err := workspaceOf()
-	if err != nil {
-		releaseGlobal()
-		return "", nil, err
-	}
-	identity, _ := core.IdentityFrom(ctx)
-	subject := identity.Subject
-
-	if s.SubscriptionStore != nil && (s.MaxSSEConns > 0 || s.MaxSSEConnsPerSubject > 0 || s.MaxSSEConnsPerWorkspace > 0) {
-		ttl, renewInterval := s.subscriptionLeaseTimings()
-		slotID := newSubscriptionSlotID()
-		storeCtx, cancel := context.WithTimeout(ctx, subscriptionStoreTimeout)
-		acqErr := s.SubscriptionStore.AcquireLogSubscriptionSlot(
-			storeCtx, s.subscriptionNow(), slotID, subject, workspace,
-			ttl, s.MaxSSEConns, s.MaxSSEConnsPerSubject, s.MaxSSEConnsPerWorkspace,
-		)
-		cancel()
-		switch {
-		case acqErr == nil:
-			renewCtx, cancelRenew := context.WithCancel(context.Background())
-			doneCh := make(chan struct{})
-			go func() {
-				defer close(doneCh)
-				ticker := time.NewTicker(renewInterval)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-renewCtx.Done():
-						return
-					case <-ctx.Done():
-						return
-					case <-ticker.C:
-						tCtx, tCancel := context.WithTimeout(renewCtx, subscriptionStoreTimeout)
-						if rErr := s.SubscriptionStore.RenewLogSubscriptionSlot(tCtx, slotID, s.subscriptionNow().Add(ttl)); rErr != nil && !errors.Is(rErr, context.Canceled) {
-							warnSubscriptionStoreFallback("renew", rErr)
-						}
-						tCancel()
-					}
-				}
-			}()
-			var once sync.Once
-			return workspace, func() {
-				once.Do(func() {
-					cancelRenew()
-					<-doneCh
-					relCtx, relCancel := context.WithTimeout(context.Background(), subscriptionStoreTimeout)
-					if rErr := s.SubscriptionStore.ReleaseLogSubscriptionSlot(relCtx, slotID); rErr != nil {
-						warnSubscriptionStoreFallback("release", rErr)
-					}
-					relCancel()
-					releaseGlobal()
-				})
-			}, nil
-		case errors.Is(acqErr, core.ErrLogSubscriptionLimit):
-			releaseGlobal()
-			return "", nil, errSubscriptionLimit
-		default:
-			warnSubscriptionStoreFallback("acquire", acqErr)
-			// Fall through fail-open to local per-subject/per-workspace counters.
-		}
-	}
-
-	s.sseMu.Lock()
-	if s.sseBySubject == nil {
-		s.sseBySubject = make(map[string]int)
-		s.sseByWorkspace = make(map[string]int)
-	}
-	if s.MaxSSEConnsPerSubject > 0 && subject != "" && s.sseBySubject[subject] >= s.MaxSSEConnsPerSubject {
-		s.sseMu.Unlock()
-		releaseGlobal()
-		return "", nil, errSubscriptionLimit
-	}
-	if s.MaxSSEConnsPerWorkspace > 0 && s.sseByWorkspace[workspace] >= s.MaxSSEConnsPerWorkspace {
-		s.sseMu.Unlock()
-		releaseGlobal()
-		return "", nil, errSubscriptionLimit
-	}
-	if s.MaxSSEConnsPerSubject > 0 && subject != "" {
-		s.sseBySubject[subject]++
-	}
-	if s.MaxSSEConnsPerWorkspace > 0 {
-		s.sseByWorkspace[workspace]++
-	}
-	s.sseMu.Unlock()
-
-	var once sync.Once
-	return workspace, func() {
-		once.Do(func() {
-			s.sseMu.Lock()
-			if s.MaxSSEConnsPerSubject > 0 && subject != "" {
-				decrementSubscriptionKey(s.sseBySubject, subject)
-			}
-			if s.MaxSSEConnsPerWorkspace > 0 {
-				decrementSubscriptionKey(s.sseByWorkspace, workspace)
-			}
-			s.sseMu.Unlock()
-			releaseGlobal()
-		})
-	}, nil
-}
-
-func decrementSubscriptionKey(counts map[string]int, key string) {
-	if counts[key] <= 1 {
-		delete(counts, key)
-		return
-	}
-	counts[key]--
 }
 
 // errWSWrite marks a write failure on the WebSocket connection itself (peer

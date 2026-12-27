@@ -111,12 +111,30 @@ func (w *syncWatcher) signal() {
 	}
 }
 
+// BlueprintStreamCaps bound the dashboard's Blueprint update streams. A
+// Blueprint's history page and each of its sync pages hold one while shown, so
+// one person's 20 is twenty such tabs at once and a workspace's 100 that many
+// across its members; past either, the page reads by polling instead
+// (use-blueprint-sync-watch.ts). 1,000 across the replicas is a fifth or less
+// of what one replica's memory holds: a stream costs about 40 KiB and three
+// goroutines, and checks its access once a minute and on every hint.
+var BlueprintStreamCaps = core.StreamCaps{Max: 1000, PerSubject: 20, PerWorkspace: 100}
+
+const blueprintStreamRefusal = "too many active Blueprint update streams"
+
 // blueprintSyncSubscription serves a dashboard SSE hint. The normal
 // GraphQL reads remain authoritative, including their visibility, waiting
-// plan and expiration rules. The stream carries no record data.
+// plan and expiration rules. The stream carries no record data. Each stream
+// holds a lease of BlueprintStreamCaps for as long as it is open.
 func (s *Service) blueprintSyncSubscription() http.HandlerFunc {
 	var bus blueprintSyncBus
+	var leases core.StreamLeases
 	return func(w http.ResponseWriter, r *http.Request) {
+		policy := core.StreamPolicy{Kind: core.StreamKindBlueprintSync, StreamCaps: BlueprintStreamCaps, Store: s.StreamLeaseStore}
+		if leases.Full(policy) {
+			core.WriteStreamRefusal(w, policy, blueprintStreamRefusal)
+			return
+		}
 		q := r.URL.Query()
 		ctx, bpID, err := s.authorizeBlueprintSyncsList(r.Context(), r.PathValue("id"), q.Get("ownerId"))
 		if err != nil {
@@ -167,6 +185,12 @@ func (s *Service) blueprintSyncSubscription() http.HandlerFunc {
 			core.WriteErrStatus(w, http.StatusServiceUnavailable, "Blueprint updates unavailable")
 			return
 		}
+		_, release, err := leases.Acquire(ctx, policy, func() (string, error) { return owner, nil })
+		if err != nil {
+			core.WriteStreamRefusal(w, policy, blueprintStreamRefusal)
+			return
+		}
+		defer release()
 		wake, unsubscribe := bus.watch(listener, bpID, syncID, waiting)
 		defer unsubscribe()
 		ctx, cancel := core.WithRevalidation(ctx, core.DefaultStreamRevalidateInterval, check)

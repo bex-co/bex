@@ -18,6 +18,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // mcpStreamableHandler serves an MCP server over the stateless streamable-HTTP
@@ -60,6 +63,9 @@ import (
 // Each POST asks server for the server, so mounting the handler builds none.
 func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handler {
 	at.listening = new(sync.Map)
+	if at.listens == nil {
+		at.listens = new(core.StreamLeases)
+	}
 	get := func(*http.Request) *mcp.Server { return server() }
 	stream := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, StreamKeepAlive: -1})
 	single := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -107,12 +113,32 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 // channel whose close ends its held GET streams (nil holds them until the
 // client leaves), and the session ids this process holds such a stream for,
 // which mcpStreamableHandler makes.
+//
+// Each held GET stream also holds a lease of mcpListenCaps in listens, which
+// every mount of a Server shares (nil: the mount's own, which
+// mcpStreamableHandler makes), across replicas through listenStore when it is
+// set. workspaceOf names the caller's workspace for the workspace cap (nil, or
+// "" for a caller with none: no workspace cap).
 type mcpEndpoint struct {
-	path      string
-	metrics   *OriginMetrics
-	goingAway <-chan struct{}
-	listening *sync.Map
+	path        string
+	metrics     *OriginMetrics
+	goingAway   <-chan struct{}
+	listening   *sync.Map
+	listens     *core.StreamLeases
+	listenStore core.StreamLeaseStore
+	workspaceOf func(context.Context) string
 }
+
+// mcpListenCaps bound the held MCP GET streams. A client holds one for each
+// session it runs, so one subject's 20 is twenty agents at once on one login
+// or key, and a workspace's 100 that many across its members. Past either, the
+// GET is refused and the client goes on over POST, as with a server that
+// offers no listening stream: the go-sdk and TypeScript clients both read a
+// refused GET so. 1,000 across the replicas is a fifth or less of what one
+// replica's memory holds, at about 26 KiB and two goroutines a stream.
+var mcpListenCaps = core.StreamCaps{Max: 1000, PerSubject: 20, PerWorkspace: 100}
+
+const mcpListenRefusal = "too many active MCP listening streams"
 
 // mcpEndpointPaths are the streamable-HTTP MCP mounts (server.go).
 var mcpEndpointPaths = []string{"/mcp", cloudAgentsMountPath}
@@ -130,7 +156,8 @@ var mcpEndpointPaths = []string{"/mcp", cloudAgentsMountPath}
 // its own store (render-mcp-server pkg/session), as it does here.
 //
 // GET opens the listening stream: 200 text/event-stream, flushed, and held
-// with nothing sent on it until the client leaves. Render's server sends
+// with nothing sent on it until the client leaves. A GET past mcpListenCaps
+// is refused 429 instead. Render's server sends
 // nothing on it either (no tool list changes at run time, no heartbeat). The
 // request budget does not end it (budgetExempt), and the server's write
 // timeout is lifted for it, as for a log tail. At shutdown the stream ends,
@@ -156,6 +183,18 @@ func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+	policy := core.StreamPolicy{Kind: core.StreamKindMCPListen, StreamCaps: mcpListenCaps, Store: at.listenStore}
+	_, release, err := at.listens.Acquire(r.Context(), policy, func() (string, error) {
+		if at.workspaceOf == nil {
+			return "", nil
+		}
+		return at.workspaceOf(r.Context()), nil
+	})
+	if err != nil {
+		core.WriteStreamRefusal(w, policy, mcpListenRefusal)
+		return
+	}
+	defer release()
 	// Without an id, mcp-go makes up one no client knows.
 	if id != "" {
 		if _, held := at.listening.LoadOrStore(id, struct{}{}); !held {

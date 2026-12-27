@@ -751,7 +751,11 @@ func main() {
 	srv.Logs.MaxSSEConnsPerSubject = cfg.MaxSSEConnsPerSubject
 	srv.Logs.MaxSSEConnsPerWorkspace = cfg.MaxSSEConnsPerWorkspace
 	if st != nil {
+		// Every held stream's caps hold across the replicas: the log tail's,
+		// the dashboard's Blueprint updates' and MCP's listening streams'.
 		srv.Logs.SubscriptionStore = st
+		srv.Apps.StreamLeaseStore = st
+		srv.StreamLeaseStore = st
 	}
 	// w4/034: the live log tail's authorization watchdog cadence — every
 	// established SSE/WebSocket/NDJSON subscription re-runs a FRESH

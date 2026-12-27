@@ -298,6 +298,10 @@ type Service struct {
 	// list/sync verbs. nil => list/sync return ErrBlueprintsUnavailable; validate
 	// is always available (stateless).
 	Blueprints BlueprintStore
+	// StreamLeaseStore, when set (control-plane Postgres), holds the caps of
+	// the dashboard's Blueprint update streams across every replica; nil keeps
+	// them per replica.
+	StreamLeaseStore core.StreamLeaseStore
 	// GitFetcher, when set (the GitHub App is wired), fetches the render.yaml manifest
 	// from a Git repository so CreateBlueprint and SyncBlueprint can pull the
 	// latest file without a local clone (w2/m62 — Git-connected Blueprints). nil

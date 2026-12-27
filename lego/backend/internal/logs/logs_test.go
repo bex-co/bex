@@ -1623,11 +1623,13 @@ func TestGraphQLLogsMalformedTimeErrors(t *testing.T) {
 // TestLogsSubscribeCapSpeaksRenderErrorDialect pins w9/m39/t001: the
 // GET /v1/logs/subscribe SSE-connection-cap 429 answers in the one Render error
 // dialect ({error,message,id}), not a bare {"error"}, so a Render client reading
-// .message on a rejected live tail sees a real reason. sseConns is pre-filled to
-// the cap so the next connection is refused without a live blocking stream.
+// .message on a rejected live tail sees a real reason. One lease fills the cap
+// so the next connection is refused without a live blocking stream.
 func TestLogsSubscribeCapSpeaksRenderErrorDialect(t *testing.T) {
 	s := &Service{Base: &core.Base{Namespace: "default"}, MaxSSEConns: 1}
-	s.sseConns.Store(1) // at the cap already
+	if _, _, err := s.tails.Acquire(context.Background(), s.tailPolicy(), func() (string, error) { return "tea-x", nil }); err != nil {
+		t.Fatal(err) // at the cap already
+	}
 
 	rec := httptest.NewRecorder()
 	s.logsSubscribe(rec, httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=srv-x", nil))
@@ -1649,8 +1651,8 @@ func TestLogsSubscribeCapSpeaksRenderErrorDialect(t *testing.T) {
 		t.Errorf("429 body id = %v, want too_many_requests", body["id"])
 	}
 	// The cap must be released on rejection, not leaked.
-	if got := s.sseConns.Load(); got != 1 {
-		t.Errorf("sseConns leaked: got %d, want 1", got)
+	if got := s.tails.Held(); got != 1 {
+		t.Errorf("tail leases leaked: got %d, want 1", got)
 	}
 }
 
@@ -1691,7 +1693,7 @@ func TestSubscriptionWorkspaceCapPreservesAnotherTenantsCapacity(t *testing.T) {
 	rb()
 	r2()
 	r1()
-	if got := s.sseConns.Load(); got != 0 {
+	if got := s.tails.Held(); got != 0 {
 		t.Fatalf("global subscriptions leaked: %d", got)
 	}
 }
@@ -1877,12 +1879,12 @@ func waitForSlotRelease(t *testing.T, svc *Service) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if svc.sseConns.Load() == 0 {
+		if svc.tails.Held() == 0 {
 			return
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	t.Fatalf("SSE slot not released: %d", svc.sseConns.Load())
+	t.Fatalf("SSE slot not released: %d", svc.tails.Held())
 }
 
 func TestLogStreamRevalidationEndsStaleAuthorizedTail(t *testing.T) {

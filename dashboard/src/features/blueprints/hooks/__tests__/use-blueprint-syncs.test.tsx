@@ -1,6 +1,6 @@
 import { GraphQLError } from "graphql";
 import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
-import { stubWatches } from "./blueprint-watch";
+import { stubWatches, Watch } from "./blueprint-watch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
@@ -232,3 +232,23 @@ it.each(["transport", "GraphQL"])(
     );
   },
 );
+
+// bex-api refuses a stream past its caps (429, before any event). The history
+// then reads by polling, so a sync started meanwhile still shows.
+it("shows a new sync by polling when its stream is refused", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const watches = stubWatches();
+  const { result } = renderHistory([
+    page(syncs(20, 20)),
+    page(syncs(20, 20)),
+    page(syncs(21, 20)),
+  ]);
+  await waitFor(() => expect(result.current.syncs).toHaveLength(20));
+  act(() => {
+    watches[0]!.readyState = Watch.CLOSED;
+    watches[0]!.onerror?.();
+  });
+  await act(() => vi.advanceTimersByTimeAsync(RESOURCE_POLL_INTERVAL_MS));
+  await waitFor(() => expect(result.current.syncs[0]?.id).toBe("exe-021"));
+  expect(result.current.error).toBeUndefined();
+});

@@ -28,10 +28,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// ErrLogSubscriptionLimit is returned when acquiring a log subscription slot
-// would exceed the global, per-subject, or per-workspace cap.
-var ErrLogSubscriptionLimit = core.ErrLogSubscriptionLimit
-
 const (
 	defaultRateLimitBucketIdle = 10 * time.Minute
 	rateLimitFloatEpsilon      = 1e-9
@@ -233,17 +229,16 @@ func sortedSpecIndices(specs []core.RateLimitBucketSpec) []int {
 	return order
 }
 
-// AcquireLogSubscriptionSlot atomically reclaims expired leases, enforces the
-// global, per-subject (when subject != ""), and per-workspace caps across all
-// bex-api replicas, and records a lease expiring at now + ttl.
-func (s *PGStore) AcquireLogSubscriptionSlot(
-	ctx context.Context,
-	now time.Time,
-	slotID, subject, workspace string,
-	ttl time.Duration,
-	maxGlobal int64,
-	maxSubject, maxWorkspace int,
-) error {
+var _ core.StreamLeaseStore = (*PGStore)(nil)
+
+// AcquireStreamLease atomically reclaims expired leases, enforces the caps of
+// lease's kind across all bex-api replicas (a subject's when it has one, a
+// workspace's when it has one), and records lease expiring at now + ttl.
+//
+// The table and the lock keep the names they had when the log tail was their
+// only kind, so a replica that predates kinds takes the same lock, and its
+// rows (the column's default) stay the log tail's.
+func (s *PGStore) AcquireStreamLease(ctx context.Context, lease core.StreamLease, now time.Time, ttl time.Duration, caps core.StreamCaps) error {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -260,41 +255,41 @@ func (s *PGStore) AcquireLogSubscriptionSlot(
 	if err := tx.QueryRow(ctx, `
 		SELECT
 			COUNT(*),
-			COUNT(*) FILTER (WHERE $1 <> '' AND subject = $1),
-			COUNT(*) FILTER (WHERE workspace = $2)
-		FROM log_subscription_slots`, subject, workspace).Scan(&globalCount, &subjectCount, &workspaceCount); err != nil {
+			COUNT(*) FILTER (WHERE $2 <> '' AND subject = $2),
+			COUNT(*) FILTER (WHERE $3 <> '' AND workspace = $3)
+		FROM log_subscription_slots
+		WHERE kind = $1`, lease.Kind, lease.Subject, lease.Workspace).Scan(&globalCount, &subjectCount, &workspaceCount); err != nil {
 		return err
 	}
-	if maxGlobal > 0 && globalCount >= maxGlobal {
-		return ErrLogSubscriptionLimit
+	if caps.Max > 0 && globalCount >= caps.Max {
+		return core.ErrStreamLimit
 	}
-	if maxSubject > 0 && subject != "" && subjectCount >= int64(maxSubject) {
-		return ErrLogSubscriptionLimit
+	if caps.PerSubject > 0 && lease.Subject != "" && subjectCount >= int64(caps.PerSubject) {
+		return core.ErrStreamLimit
 	}
-	if maxWorkspace > 0 && workspaceCount >= int64(maxWorkspace) {
-		return ErrLogSubscriptionLimit
+	if caps.PerWorkspace > 0 && lease.Workspace != "" && workspaceCount >= int64(caps.PerWorkspace) {
+		return core.ErrStreamLimit
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO log_subscription_slots (slot_id, subject, workspace, expires_at)
-		VALUES ($1, $2, $3, $4)`,
-		slotID, subject, workspace, now.Add(ttl)); err != nil {
+		INSERT INTO log_subscription_slots (slot_id, kind, subject, workspace, expires_at)
+		VALUES ($1, $2, $3, $4, $5)`,
+		lease.ID, lease.Kind, lease.Subject, lease.Workspace, now.Add(ttl)); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-// RenewLogSubscriptionSlot extends an active log-subscription lease.
-func (s *PGStore) RenewLogSubscriptionSlot(ctx context.Context, slotID string, expiresAt time.Time) error {
+// RenewStreamLease extends an active stream lease.
+func (s *PGStore) RenewStreamLease(ctx context.Context, id string, expiresAt time.Time) error {
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE log_subscription_slots
 		SET expires_at = $2
-		WHERE slot_id = $1`, slotID, expiresAt)
+		WHERE slot_id = $1`, id, expiresAt)
 	return err
 }
 
-// ReleaseLogSubscriptionSlot deletes a log-subscription lease immediately when
-// the stream closes.
-func (s *PGStore) ReleaseLogSubscriptionSlot(ctx context.Context, slotID string) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM log_subscription_slots WHERE slot_id = $1`, slotID)
+// ReleaseStreamLease deletes a stream lease as soon as its stream closes.
+func (s *PGStore) ReleaseStreamLease(ctx context.Context, id string) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM log_subscription_slots WHERE slot_id = $1`, id)
 	return err
 }

@@ -225,54 +225,102 @@ func TestPGLogSubscriptionSlotsCapsRenewalReleaseAndExpiry(t *testing.T) {
 		t.Fatalf("clean slots: %v", err)
 	}
 
+	acquireLogTail := func(now time.Time, id, subject, workspace string, max int64, perSubject, perWorkspace int) error {
+		lease := core.StreamLease{Kind: core.StreamKindLogTail, ID: id, Subject: subject, Workspace: workspace}
+		return st.AcquireStreamLease(ctx, lease, now, ttl, core.StreamCaps{Max: max, PerSubject: perSubject, PerWorkspace: perWorkspace})
+	}
+
 	// Per-subject cap = 2, per-workspace cap = 3, global cap = 4.
-	if err := st.AcquireLogSubscriptionSlot(ctx, now, prefix+"s1", "sub-a", "tea-1", ttl, 4, 2, 3); err != nil {
+	if err := acquireLogTail(now, prefix+"s1", "sub-a", "tea-1", 4, 2, 3); err != nil {
 		t.Fatalf("acquire s1: %v", err)
 	}
-	if err := st.AcquireLogSubscriptionSlot(ctx, now, prefix+"s2", "sub-a", "tea-1", ttl, 4, 2, 3); err != nil {
+	if err := acquireLogTail(now, prefix+"s2", "sub-a", "tea-1", 4, 2, 3); err != nil {
 		t.Fatalf("acquire s2: %v", err)
 	}
 	// 3rd for sub-a hits per-subject cap.
-	if err := st.AcquireLogSubscriptionSlot(ctx, now, prefix+"s3", "sub-a", "tea-1", ttl, 4, 2, 3); !errors.Is(err, ErrLogSubscriptionLimit) {
-		t.Fatalf("3rd for sub-a = %v, want ErrLogSubscriptionLimit", err)
+	if err := acquireLogTail(now, prefix+"s3", "sub-a", "tea-1", 4, 2, 3); !errors.Is(err, core.ErrStreamLimit) {
+		t.Fatalf("3rd for sub-a = %v, want ErrStreamLimit", err)
 	}
 	// Different subject in tea-1 succeeds (workspace count = 3).
-	if err := st.AcquireLogSubscriptionSlot(ctx, now, prefix+"s3", "sub-b", "tea-1", ttl, 4, 2, 3); err != nil {
+	if err := acquireLogTail(now, prefix+"s3", "sub-b", "tea-1", 4, 2, 3); err != nil {
 		t.Fatalf("acquire s3 for sub-b: %v", err)
 	}
 	// 4th in tea-1 hits per-workspace cap.
-	if err := st.AcquireLogSubscriptionSlot(ctx, now, prefix+"s4", "sub-c", "tea-1", ttl, 4, 2, 3); !errors.Is(err, ErrLogSubscriptionLimit) {
-		t.Fatalf("4th in tea-1 = %v, want ErrLogSubscriptionLimit", err)
+	if err := acquireLogTail(now, prefix+"s4", "sub-c", "tea-1", 4, 2, 3); !errors.Is(err, core.ErrStreamLimit) {
+		t.Fatalf("4th in tea-1 = %v, want ErrStreamLimit", err)
 	}
 	// Different workspace succeeds (global count = 4).
-	if err := st.AcquireLogSubscriptionSlot(ctx, now, prefix+"s4", "sub-c", "tea-2", ttl, 4, 2, 3); err != nil {
+	if err := acquireLogTail(now, prefix+"s4", "sub-c", "tea-2", 4, 2, 3); err != nil {
 		t.Fatalf("acquire s4 in tea-2: %v", err)
 	}
 	// 5th globally hits global cap.
-	if err := st.AcquireLogSubscriptionSlot(ctx, now, prefix+"s5", "sub-d", "tea-3", ttl, 4, 2, 3); !errors.Is(err, ErrLogSubscriptionLimit) {
-		t.Fatalf("5th globally = %v, want ErrLogSubscriptionLimit", err)
+	if err := acquireLogTail(now, prefix+"s5", "sub-d", "tea-3", 4, 2, 3); !errors.Is(err, core.ErrStreamLimit) {
+		t.Fatalf("5th globally = %v, want ErrStreamLimit", err)
 	}
 
 	// Releasing s1 immediately frees both global and sub-a/tea-1 capacity.
-	if err := st.ReleaseLogSubscriptionSlot(ctx, prefix+"s1"); err != nil {
+	if err := st.ReleaseStreamLease(ctx, prefix+"s1"); err != nil {
 		t.Fatalf("release s1: %v", err)
 	}
-	if err := st.AcquireLogSubscriptionSlot(ctx, now, prefix+"s5", "sub-a", "tea-1", ttl, 4, 2, 3); err != nil {
+	if err := acquireLogTail(now, prefix+"s5", "sub-a", "tea-1", 4, 2, 3); err != nil {
 		t.Fatalf("acquire s5 after release: %v", err)
 	}
 
 	// Renew s5 past now+60s, then advance past TTL: s2/s3/s4 expire and are
 	// reclaimed while renewed s5 remains active.
-	if err := st.RenewLogSubscriptionSlot(ctx, prefix+"s5", now.Add(120*time.Second)); err != nil {
+	if err := st.RenewStreamLease(ctx, prefix+"s5", now.Add(120*time.Second)); err != nil {
 		t.Fatalf("renew s5: %v", err)
 	}
 	afterTTL := now.Add(61 * time.Second)
 	// With maxGlobal=2, s5 is still active so 1 more fits and a 3rd refuses.
-	if err := st.AcquireLogSubscriptionSlot(ctx, afterTTL, prefix+"s6", "sub-a", "tea-1", ttl, 2, 2, 3); err != nil {
+	if err := acquireLogTail(afterTTL, prefix+"s6", "sub-a", "tea-1", 2, 2, 3); err != nil {
 		t.Fatalf("acquire s6 after expiry: %v", err)
 	}
-	if err := st.AcquireLogSubscriptionSlot(ctx, afterTTL, prefix+"s7", "sub-x", "tea-9", ttl, 2, 2, 3); !errors.Is(err, ErrLogSubscriptionLimit) {
-		t.Fatalf("3rd global with renewed s5 + s6 = %v, want ErrLogSubscriptionLimit", err)
+	if err := acquireLogTail(afterTTL, prefix+"s7", "sub-x", "tea-9", 2, 2, 3); !errors.Is(err, core.ErrStreamLimit) {
+		t.Fatalf("3rd global with renewed s5 + s6 = %v, want ErrStreamLimit", err)
+	}
+}
+
+// Each kind of held stream counts only its own leases, and a lease written
+// without a kind, as a replica that predates kinds writes it, is the log
+// tail's.
+func TestPGStreamLeaseKindsCountApart(t *testing.T) {
+	st := newReplayTestStore(t)
+	prefix := fmt.Sprintf("lsk-test-%d-", time.Now().UnixNano())
+	cleanRateLimitTables(t, st, prefix)
+	ctx := context.Background()
+	now := time.Now()
+	if _, err := st.Pool.Exec(ctx, `DELETE FROM log_subscription_slots`); err != nil {
+		t.Fatalf("clean slots: %v", err)
+	}
+	caps := core.StreamCaps{Max: 3, PerSubject: 2, PerWorkspace: 10}
+	acquire := func(kind, id, subject string) error {
+		lease := core.StreamLease{Kind: kind, ID: prefix + id, Subject: subject, Workspace: "tea-1"}
+		return st.AcquireStreamLease(ctx, lease, now, time.Minute, caps)
+	}
+	for _, id := range []string{"logs-1", "logs-2"} {
+		if err := acquire(core.StreamKindLogTail, id, "sub-a"); err != nil {
+			t.Fatalf("log tail %s: %v", id, err)
+		}
+	}
+	if err := acquire(core.StreamKindLogTail, "logs-3", "sub-a"); !errors.Is(err, core.ErrStreamLimit) {
+		t.Fatalf("3rd log tail for sub-a = %v, want ErrStreamLimit", err)
+	}
+	for _, id := range []string{"bp-1", "bp-2"} {
+		if err := acquire(core.StreamKindBlueprintSync, id, "sub-a"); err != nil {
+			t.Fatalf("Blueprint stream %s beside two log tails: %v", id, err)
+		}
+	}
+	if _, err := st.Pool.Exec(ctx, `
+		INSERT INTO log_subscription_slots (slot_id, subject, workspace, expires_at)
+		VALUES ($1, 'sub-old', 'tea-1', $2)`, prefix+"unkinded", now.Add(time.Minute)); err != nil {
+		t.Fatalf("insert an unkinded lease: %v", err)
+	}
+	if err := acquire(core.StreamKindLogTail, "logs-4", "sub-b"); !errors.Is(err, core.ErrStreamLimit) {
+		t.Fatalf("log tail past two kinded and one unkinded = %v, want ErrStreamLimit", err)
+	}
+	if err := acquire(core.StreamKindBlueprintSync, "bp-3", "sub-b"); err != nil {
+		t.Fatalf("Blueprint stream beside the log tail's full cap: %v", err)
 	}
 }
 

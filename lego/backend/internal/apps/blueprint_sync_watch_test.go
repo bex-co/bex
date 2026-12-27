@@ -19,6 +19,7 @@ package apps
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -328,3 +330,39 @@ func TestBlueprintSyncWatchRouting(t *testing.T) {
 		t.Fatal("listener leaked")
 	}
 }
+
+// quietBlueprints is the fake Blueprint store with a LISTEN that reports
+// nothing, so a stream holds open with no hint to send.
+type quietBlueprints struct{ *fakeBlueprintStore }
+
+func (quietBlueprints) ListenBlueprintSyncs(ctx context.Context, _ func(store.BlueprintSyncChange)) {
+	<-ctx.Done()
+}
+
+// One person holds at most 20 Blueprint update streams, a workspace 100 and
+// the replicas 1,000. The stream past a cap is refused 429 with Retry-After,
+// and a closed stream's lease goes to the next one.
+func TestBlueprintSyncWatchCaps(t *testing.T) {
+	workspaces, people := coretest.StreamCapsShape(BlueprintStreamCaps)
+	blueprints := make([]store.Blueprint, workspaces)
+	members := coretest.Members{}
+	for w := range blueprints {
+		blueprints[w] = store.Blueprint{ID: fmt.Sprintf("blp-caps%02d", w), TenantID: fmt.Sprintf("tea-caps%02d", w), Name: "caps"}
+		for p := range people {
+			members[capsPerson(w, p)] = []string{blueprints[w].TenantID}
+		}
+	}
+	svc := &Service{
+		Base:       &core.Base{Client: fakeClient(), Namespace: "default", Workspace: members, Authz: &watchAccess{}},
+		Blueprints: quietBlueprints{newFakeBlueprintStore(blueprints...)},
+	}
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	coretest.CheckStreamCaps(t, BlueprintStreamCaps, func(w, p int) (int, http.Header, func()) {
+		r := httptest.NewRequest(http.MethodGet, "/v1/blueprints/"+blueprints[w].ID+"/syncs/subscribe", nil)
+		r = r.WithContext(core.WithIdentity(r.Context(), core.Identity{Subject: capsPerson(w, p), Method: core.MethodSession, Human: true}))
+		return coretest.OpenStream(t, mux, r)
+	})
+}
+
+func capsPerson(workspace, n int) string { return fmt.Sprintf("caps-%02d-%d", workspace, n) }

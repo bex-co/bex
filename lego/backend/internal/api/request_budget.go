@@ -34,25 +34,28 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// requestBudgetExempt names the REST routes that outlive core.RequestBudget on
-// purpose (w5/m286). Each one extends its own write deadline and streams, so a
-// fixed deadline would cut it: the log tail clears its write deadline, and a
-// sandbox exec SSE stream waits up to LongResumeWait for a suspended sandbox
-// to resume (allowLongResume pushes the write deadline past that wait).
-var requestBudgetExempt = []struct{ method, prefix string }{
-	{http.MethodGet, "/v1/logs/subscribe"},
+// budgetExemption is one exempt route: its pattern and the requests it is.
+type budgetExemption struct {
+	route string
+	match func(*http.Request) bool
 }
 
-func budgetExempt(r *http.Request) bool {
-	for _, e := range requestBudgetExempt {
-		if (e.method == "" || e.method == r.Method) && strings.HasPrefix(r.URL.Path, e.prefix) {
-			return true
-		}
-	}
+// budgetExemptions are the routes that outlive core.RequestBudget on purpose
+// (w5/m286). Each streams and keeps its own write deadline, so a fixed deadline
+// would cut it, and each is bounded in its place: a held stream by a lease of
+// its kind (core.StreamLeases), which every one of them takes before it
+// streams; the single-step sandbox exec by the time it may wait for a
+// suspended sandbox to resume (LongResumeWait, which allowLongResume pushes
+// the write deadline past) and then by the ssh-gateway's cap on its streams.
+// TestEveryBudgetExemptRouteIsBounded holds each to it.
+var budgetExemptions = []budgetExemption{
+	{"GET /v1/logs/subscribe", func(r *http.Request) bool {
+		return r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/logs/subscribe")
+	}},
 	// The dashboard's Blueprint history and detail share one SSE route.
-	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/blueprints/") && strings.HasSuffix(r.URL.Path, "/syncs/subscribe") {
-		return true
-	}
+	{"GET /v1/blueprints/{id}/syncs/subscribe", func(r *http.Request) bool {
+		return r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/blueprints/") && strings.HasSuffix(r.URL.Path, "/syncs/subscribe")
+	}},
 	// The single-step exec is the only sandbox route that streams past the
 	// budget; the {id} segment means no literal prefix can name it. Every
 	// other sandbox route (get, execution history, the connect-token mints
@@ -61,14 +64,23 @@ func budgetExempt(r *http.Request) bool {
 	// own 28 s read timeout, and metadata, the content redirect and delete
 	// are quick) answers inside the budget, so a stalled gate ends in
 	// REQUEST_TIMEOUT instead of a cut connection (w3/176).
-	if r.Method == http.MethodPost &&
-		strings.HasPrefix(r.URL.Path, "/v1/sandboxes/") &&
-		strings.HasSuffix(r.URL.Path, "/exec") {
-		return true
-	}
+	{"POST /v1/sandboxes/{id}/exec", func(r *http.Request) bool {
+		return r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/") && strings.HasSuffix(r.URL.Path, "/exec")
+	}},
 	// An MCP GET is the listening stream, held until the client leaves, as
 	// Render's server holds it (mcpEndpoint.serveGetOrDelete, w37/m990).
-	return r.Method == http.MethodGet && slices.Contains(mcpEndpointPaths, r.URL.Path)
+	{"GET {mcpEndpointPaths}", func(r *http.Request) bool {
+		return r.Method == http.MethodGet && slices.Contains(mcpEndpointPaths, r.URL.Path)
+	}},
+}
+
+func budgetExempt(r *http.Request) bool {
+	for _, e := range budgetExemptions {
+		if e.match(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // withRequestBudget cancels a request's context at core.RequestBudget, inside

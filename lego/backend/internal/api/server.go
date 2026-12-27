@@ -372,6 +372,11 @@ type Server struct {
 	// client opens it again on another replica and shutdown is not held up
 	// by it (w37/m990). nil holds each one until its client leaves.
 	MCPGoingAway <-chan struct{}
+	// StreamLeaseStore, when set (control-plane Postgres), holds the caps of
+	// MCP's listening streams across every replica; nil keeps them per
+	// replica. mcpListens is this replica's count of them.
+	StreamLeaseStore core.StreamLeaseStore
+	mcpListens       core.StreamLeases
 
 	// OriginMetrics, when set, records bex-api's own request telemetry — the
 	// per-route HTTP histogram plus the GraphQL-operation and MCP-tool
@@ -3303,7 +3308,25 @@ func (s *Server) MCPToolsetServer(name string) *mcp.Server {
 }
 
 func (s *Server) mcpToolsetHTTPHandler(name string) http.Handler {
-	return mcpStreamableHandler(func() *mcp.Server { return s.MCPToolsetServer(name) }, mcpEndpoint{path: "/mcp/" + name, metrics: s.OriginMetrics, goingAway: s.MCPGoingAway})
+	return mcpStreamableHandler(func() *mcp.Server { return s.MCPToolsetServer(name) }, s.mcpEndpoint("/mcp/"+name))
+}
+
+// mcpEndpoint is the MCP mount at path. Every mount shares the server's
+// listening-stream leases, so one caller's streams count against one cap on
+// all of them.
+func (s *Server) mcpEndpoint(path string) mcpEndpoint {
+	return mcpEndpoint{path: path, metrics: s.OriginMetrics, goingAway: s.MCPGoingAway, listens: &s.mcpListens, listenStore: s.StreamLeaseStore, workspaceOf: s.callerWorkspace}
+}
+
+// callerWorkspace is the caller's own workspace, "" for a caller with none.
+func (s *Server) callerWorkspace(ctx context.Context) string {
+	base := s.scopeBase()
+	id, ok := core.IdentityFrom(ctx)
+	if base == nil || base.Workspace == nil || !ok {
+		return ""
+	}
+	workspace, _ := base.Workspace.Tenant(ctx, id)
+	return workspace
 }
 
 // RunStdioToolset serves one toolset over stdio (`api mcp-stdio --toolset X`).
@@ -3318,7 +3341,7 @@ func (s *Server) RunStdioToolset(ctx context.Context, name string) error {
 // mcpHTTPHandler serves the MCP streamable-HTTP transport (mounted at /mcp behind
 // the same auth gate as REST/GraphQL).
 func (s *Server) mcpHTTPHandler() http.Handler {
-	return mcpStreamableHandler(s.MCPServer, mcpEndpoint{path: "/mcp", metrics: s.OriginMetrics, goingAway: s.MCPGoingAway})
+	return mcpStreamableHandler(s.MCPServer, s.mcpEndpoint("/mcp"))
 }
 
 // RunStdio serves the MCP adapter over stdio — the transport a local agent

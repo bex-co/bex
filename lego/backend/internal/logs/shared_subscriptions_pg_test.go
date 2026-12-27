@@ -158,8 +158,8 @@ func TestSharedLogSubscriptionCapsAcrossTwoReplicasPG(t *testing.T) {
 	rel3()
 	rel4()
 
-	if gotA, gotB := repA.sseConns.Load(), repB.sseConns.Load(); gotA != 0 || gotB != 0 {
-		t.Fatalf("local sseConns leaked: repA=%d repB=%d", gotA, gotB)
+	if gotA, gotB := repA.tails.Held(), repB.tails.Held(); gotA != 0 || gotB != 0 {
+		t.Fatalf("local tail leases leaked: repA=%d repB=%d", gotA, gotB)
 	}
 }
 
@@ -199,7 +199,8 @@ func TestSharedLogSubscriptionLeaseRenewalAndExpiryPG(t *testing.T) {
 	defer rel()
 
 	// Insert an abandoned lease row (simulating a crashed replica) expiring in 100ms.
-	if err := st.AcquireLogSubscriptionSlot(context.Background(), time.Now(), "crashed-slot", "user-crashed", "tea-a", 100*time.Millisecond, 2, 1, 2); err != nil {
+	crashed := core.StreamLease{Kind: core.StreamKindLogTail, ID: "crashed-slot", Subject: "user-crashed", Workspace: "tea-a"}
+	if err := st.AcquireStreamLease(context.Background(), crashed, time.Now(), 100*time.Millisecond, core.StreamCaps{Max: 2, PerSubject: 1, PerWorkspace: 2}); err != nil {
 		t.Fatalf("seed crashed slot: %v", err)
 	}
 
@@ -228,15 +229,15 @@ type failingSubscriptionStore struct {
 	err error
 }
 
-func (f failingSubscriptionStore) AcquireLogSubscriptionSlot(context.Context, time.Time, string, string, string, time.Duration, int64, int, int) error {
+func (f failingSubscriptionStore) AcquireStreamLease(context.Context, core.StreamLease, time.Time, time.Duration, core.StreamCaps) error {
 	return f.err
 }
 
-func (f failingSubscriptionStore) RenewLogSubscriptionSlot(context.Context, string, time.Time) error {
+func (f failingSubscriptionStore) RenewStreamLease(context.Context, string, time.Time) error {
 	return f.err
 }
 
-func (f failingSubscriptionStore) ReleaseLogSubscriptionSlot(context.Context, string) error {
+func (f failingSubscriptionStore) ReleaseStreamLease(context.Context, string) error {
 	return f.err
 }
 
@@ -262,7 +263,7 @@ func TestSharedLogSubscriptionFailsOpenToLocalOnStoreError(t *testing.T) {
 		t.Fatalf("second acquire during DB outage = %v, want errSubscriptionLimit (local cap)", err)
 	}
 	rel()
-	if got := s.sseConns.Load(); got != 0 {
-		t.Fatalf("sseConns leaked after fallback release: %d", got)
+	if got := s.tails.Held(); got != 0 {
+		t.Fatalf("tail leases leaked after fallback release: %d", got)
 	}
 }

@@ -925,18 +925,18 @@ type recordingSlotStore struct {
 	releases int
 }
 
-func (r *recordingSlotStore) AcquireLogSubscriptionSlot(context.Context, time.Time, string, string, string, time.Duration, int64, int, int) error {
+func (r *recordingSlotStore) AcquireStreamLease(context.Context, core.StreamLease, time.Time, time.Duration, core.StreamCaps) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.acquires++
 	return nil
 }
 
-func (r *recordingSlotStore) RenewLogSubscriptionSlot(context.Context, string, time.Time) error {
+func (r *recordingSlotStore) RenewStreamLease(context.Context, string, time.Time) error {
 	return nil
 }
 
-func (r *recordingSlotStore) ReleaseLogSubscriptionSlot(context.Context, string) error {
+func (r *recordingSlotStore) ReleaseStreamLease(context.Context, string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.releases++
@@ -1129,8 +1129,8 @@ func TestSandboxSubscribeAdmissionValidatesSelectionAndGrantsBeforeStreamOrSlot(
 	if acq, _ := slots.counts(); acq != 0 {
 		t.Errorf("missing/hidden sandbox refusals acquired %d subscription slots, want 0", acq)
 	}
-	if got := svc.sseConns.Load(); got != 0 {
-		t.Errorf("sseConns after missing/hidden sandbox refusals = %d, want 0", got)
+	if got := svc.tails.Held(); got != 0 {
+		t.Errorf("tail leases after missing/hidden sandbox refusals = %d, want 0", got)
 	}
 
 	// 2. Missing key grants (monitoring:read alone OR sandboxes:read alone) get
@@ -1283,7 +1283,7 @@ func TestSandboxGroup101SelectionStreamsAndLogRetentionNeverListsMembers(t *test
 		}
 		// Wait for the server handler to observe the client close and release
 		// its single MaxSSEConns slot before opening the next request.
-		waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+		waitFor(t, func() bool { return svc.tails.Held() == 0 })
 	}
 
 	// 2. Unfiltered 101 in range still gets 400 too_many_resources before
@@ -2132,7 +2132,7 @@ func TestMultiGroupSandboxLogsHistoryValuesPaginationAndLiveStream(t *testing.T)
 		frames := subscribeLines(t, srv.URL, transport,
 			fmt.Sprintf("/v1/logs/subscribe?resource=%s&resource=%s&sandbox=%s&sandbox=%s&startTime=%s",
 				sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, liveStart), 2)
-		waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+		waitFor(t, func() bool { return svc.tails.Held() == 0 })
 		gotByMsg := map[string]renderLog{}
 		for _, f := range frames {
 			gotByMsg[f.Message] = f
@@ -2159,7 +2159,7 @@ func TestMultiGroupSandboxLogsHistoryValuesPaginationAndLiveStream(t *testing.T)
 	oneFrame := subscribeFirstLine(t, srv.URL, "ws",
 		fmt.Sprintf("/v1/logs/subscribe?resource=%s&resource=%s&sandbox=%s&startTime=%s",
 			sbxGroup, sbxGroup2, sbxOneSel, liveStart))
-	waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+	waitFor(t, func() bool { return svc.tails.Held() == 0 })
 	if oneFrame.Message != "live-g1" || renderLogLabel(oneFrame, "resource") != sbxGroup {
 		t.Errorf("empty-group2 ws frame = %+v, want live-g1 from %s", oneFrame, sbxGroup)
 	}
@@ -2200,7 +2200,7 @@ func TestMultiGroupSandboxLogsHistoryValuesPaginationAndLiveStream(t *testing.T)
 	}
 	_ = conn.Close()
 	sandboxes.setGroupRefuse(sbxGroup2, nil)
-	waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+	waitFor(t, func() bool { return svc.tails.Held() == 0 })
 	if !closedRefused {
 		t.Errorf("revoking one of two followed sandbox groups did not close WebSocket with CloseTailRefused (%d)", CloseTailRefused)
 	}
@@ -2757,7 +2757,7 @@ func TestSandboxGroupLiveTailRefreshDiscoveryDemotionAndLimit(t *testing.T) {
 				}
 			}
 			tail.closeConn()
-			waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+			waitFor(t, func() bool { return svc.tails.Held() == 0 })
 		})
 	}
 
@@ -2817,7 +2817,7 @@ func TestSandboxGroupLiveTailRefreshDiscoveryDemotionAndLimit(t *testing.T) {
 					t.Errorf("%s queried store with %d sandboxes (> %d limit)", transport, len(r), maxLogResources)
 				}
 			}
-			waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+			waitFor(t, func() bool { return svc.tails.Held() == 0 })
 
 			// Control: a named tail on the 101-sandbox group is NOT capped and keeps streaming.
 			namedTail := openLiveTail(t, srv.URL, transport,
@@ -2832,7 +2832,7 @@ func TestSandboxGroupLiveTailRefreshDiscoveryDemotionAndLimit(t *testing.T) {
 				t.Fatalf("%s named tail after 101-member refresh = %+v, want named-still-streaming", transport, l)
 			}
 			namedTail.closeConn()
-			waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+			waitFor(t, func() bool { return svc.tails.Held() == 0 })
 		})
 	}
 }

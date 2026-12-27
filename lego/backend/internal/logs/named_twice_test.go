@@ -302,7 +302,7 @@ func TestMultiGroupSandboxRepeatedSelectorsAndLimits(t *testing.T) {
 	defer srv.Close()
 	frames := subscribeLines(t, srv.URL, "sse", fmt.Sprintf("/v1/logs/subscribe?resource=%s&resource=%s&resource=%s&sandbox=%s&sandbox=%s&sandbox=%s&startTime=%s",
 		sbxGroup, sbxGroup, sbxGroup2, sbxOneSel, sbxOneSel, sbxTwoSel, url.QueryEscape(baseTime.Format(time.RFC3339))), 2)
-	waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+	waitFor(t, func() bool { return svc.tails.Held() == 0 })
 	seenMsgs := map[string]int{}
 	for _, f := range frames {
 		seenMsgs[f.Message]++

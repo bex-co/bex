@@ -788,8 +788,8 @@ func TestMixedResourceAuthorizationPreservedWhenDatastoreSkipped(t *testing.T) {
 				if rec.Code != tc.wantStatus {
 					t.Errorf("%s REST /v1/logs/subscribe %v => %d %s, want %d", tc.name, order, rec.Code, rec.Body.String(), tc.wantStatus)
 				}
-				if svc.sseConns.Load() != 0 {
-					t.Errorf("%s subscribe leaked slot: sseConns=%d", tc.name, svc.sseConns.Load())
+				if svc.tails.Held() != 0 {
+					t.Errorf("%s subscribe leaked slot: held=%d", tc.name, svc.tails.Held())
 				}
 				if tc.wantStatus == http.StatusForbidden {
 					if got := rows.verbs(); !slices.Contains(got, "denied "+AuditVerbFollowLogs) {

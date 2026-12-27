@@ -18,7 +18,6 @@ package core
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -30,10 +29,6 @@ import (
 
 	"golang.org/x/time/rate"
 )
-
-// ErrLogSubscriptionLimit is returned when acquiring a log subscription slot
-// would exceed the global, per-subject, or per-workspace cap.
-var ErrLogSubscriptionLimit = errors.New("log subscription capacity reached")
 
 const (
 	// rateLimitStoreTimeout bounds every shared-store round trip so a stalled
