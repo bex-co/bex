@@ -80,6 +80,18 @@ jobs:
             lego/operator/go.sum
             lego/backend/go.sum
             lego/cli/go.sum
+      # Go writes missing workspace checksums into this tracked file on the next
+      # build, so a stale one dirties every checkout. List all four modules in
+      # one command: a single module can miss lines.
+      - name: go.work.sum is up to date
+        working-directory: lego
+        run: |
+          list='go list -deps -test ./types/... ./operator/... ./backend/... ./cli/...'
+          $list >/dev/null
+          if ! git diff --exit-code -- go.work.sum; then
+            echo "::error file=lego/go.work.sum::lego/go.work.sum is stale. Run (cd lego && $list >/dev/null) and commit lego/go.work.sum."
+            exit 1
+          fi
       - name: lint and dead-code analysis (operator + backend + types + cli)
         working-directory: lego/operator
         run: make lint
