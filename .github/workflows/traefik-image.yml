@@ -99,7 +99,8 @@ jobs:
       # edge reads it, and a
       # backend that refuses the connection with Render's proxy's empty 502,
       # whose Vary has no Accept-Encoding of the compress middleware's and
-      # whose header reads in the order Render's hosts write it.
+      # whose header reads in the order Render's hosts write it, over
+      # HTTP/1.1 and HTTP/2.
       # Each platform is read by its own manifest digest: Docker refuses a
       # second platform of one index digest.
       - name: verify the published image
@@ -220,6 +221,13 @@ jobs:
           names=$(tr -d '\r' <<<"$out" | sed '1d;/^$/d' | cut -d: -f1 | paste -sd, -)
           [ "$names" = "Date,Content-Length,Connection" ] \
             || { echo "the empty 502's header reads $names, not in the order Render's hosts write it" >&2; exit 1; }
+          # Over HTTP/2 too: date ahead of its length, where Go's server
+          # wrote it last (w8-routine/536).
+          out=$(curl -sS --http2 -k -H 'Accept-Encoding: gzip' -o /dev/null -D - https://127.0.0.1:8443/refused)
+          echo "$out"
+          names=$(tr -d '\r' <<<"$out" | sed '1d;/^$/d' | cut -d: -f1 | paste -sd, -)
+          grep -q '^HTTP/2 502' <<<"$out" && [ "$names" = "date,content-length" ] \
+            || { echo "the empty 502's HTTP/2 header reads $names, not in the order Render's hosts write it" >&2; exit 1; }
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.4

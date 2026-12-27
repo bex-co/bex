@@ -154,6 +154,16 @@
 # served as though none were sent, where Go answered its own 417, and more
 # than one Expect field gets the front's 400 page (w8-routine/534).
 #
+# patches/0021-net-http-write-an-http2-answer-s-header-in-the-order-render-s-edge-writes-it.patch
+# writes every HTTP/2 answer's header in the order Render's hosts write
+# it, in place of Go's sorted order with content-type, content-length and
+# date last: date, content-type and content-length first, then the app's
+# fields by name, server among them, and cf-cache-status and cf-ray last,
+# cf-cache-status ahead of the content-encoding and the vary Cloudflare
+# writes where it decodes an answer's body, and an answer of Cloudflare's
+# own in the order it reads over HTTP/1.1. Patch 0016's order moves to
+# httpcommon, where both servers read it (w8-routine/536).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
