@@ -1,5 +1,4 @@
 import {
-  afterAll,
   afterEach,
   beforeEach,
   describe,
@@ -139,11 +138,6 @@ afterEach(() => {
     toast.dismiss();
   });
 });
-
-// Ory's buttons set their "clicked" state from a 100 ms timer, which an unmount
-// does not cancel (usehooks-ts `useDebounceCallback`). The last one fires here,
-// while this file still has a window.
-afterAll(() => new Promise((resolve) => setTimeout(resolve, 150)));
 
 describe("a Save in Account Settings nobody answers", () => {
   it.each<[string, unknown[], () => void, Record<string, unknown>]>([

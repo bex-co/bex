@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, within } from "@testing-library/react";
+import { fireEvent, render, within } from "@testing-library/react";
 import type { SettingsFlow } from "@ory/client-fetch";
 import { KRATOS_PUBLIC_URL } from "@/common/lib/ory/config";
 import { AccountSettingsFlow } from "@/features/auth/pages/settings-page/account-settings-flow";
 
-// Regression test for the `input-otp@1.4.2` teardown flake:
-// `OTPInput` schedules uncleared 0ms/10ms/50ms `syncTimeouts` in `useEffect`
-// and injects `#input-otp-style` into `document.head` without removing it.
-// `src/test/setup.ts` detects `#input-otp-style`, removes it, and drains 60ms
-// before jsdom teardown so `setMirrorSelectionStart` never fires after `window`
-// is torn down.
+// An Ory form leaves timers that outlive its unmount. One that fires after
+// jsdom is gone throws "window is not defined", which fails the whole run, so
+// `src/test/setup.ts` waits for them after each test that started one:
+// - `input-otp@1.4.2`: `OTPInput` schedules uncleared 0ms/10ms/50ms
+//   `syncTimeouts` and injects `#input-otp-style` without removing it.
+// - a pressed button: a 100ms debounce that `usehooks-ts@3.1.1` never cancels.
 
 function minimalTotpFlow(): SettingsFlow {
   return {
@@ -109,7 +109,18 @@ function minimalTotpFlow(): SettingsFlow {
   } as unknown as SettingsFlow;
 }
 
-describe("input-otp teardown drain in src/test/setup.ts", () => {
+/** The TOTP form's Save button, on the page and ready. */
+async function renderSaveButton() {
+  const { container } = render(
+    <AccountSettingsFlow flow={minimalTotpFlow()} />,
+  );
+  const card = container.querySelector(
+    'form[data-testid="ory/screen/settings/group/totp"]',
+  ) as HTMLElement;
+  return within(card).findByRole("button", { name: "Save" });
+}
+
+describe("Ory form teardown drain in src/test/setup.ts", () => {
   beforeEach(() => {
     vi.stubGlobal(
       "fetch",
@@ -128,17 +139,35 @@ describe("input-otp teardown drain in src/test/setup.ts", () => {
   });
 
   it("injects #input-otp-style when mounting an Ory TOTP form", async () => {
-    const { container } = render(
-      <AccountSettingsFlow flow={minimalTotpFlow()} />,
-    );
-    const card = container.querySelector(
-      'form[data-testid="ory/screen/settings/group/totp"]',
-    ) as HTMLElement;
-    await within(card).findByRole("button", { name: "Save" });
+    await renderSaveButton();
     expect(document.getElementById("input-otp-style")).not.toBeNull();
   });
 
   it("removes #input-otp-style and drains pending syncTimeouts before the next test", () => {
     expect(document.getElementById("input-otp-style")).toBeNull();
+  });
+
+  // The debounce's timers that have not fired yet.
+  const pending = new Set<unknown>();
+
+  it("starts a debounce when an Ory button is pressed", async () => {
+    const save = await renderSaveButton();
+    const { setTimeout } = globalThis;
+    const start = vi.spyOn(globalThis, "setTimeout");
+    start.mockImplementation(((fn: () => void, ms?: number) => {
+      const timer = setTimeout(() => {
+        pending.delete(timer);
+        fn();
+      }, ms);
+      if (new Error().stack?.includes("lodash.debounce")) pending.add(timer);
+      return timer;
+    }) as typeof setTimeout);
+    fireEvent.click(save);
+    expect(pending.size).toBe(1);
+  });
+
+  it("drains the pressed button's debounce before the next test", () => {
+    vi.mocked(globalThis.setTimeout).mockRestore();
+    expect(pending.size).toBe(0);
   });
 });

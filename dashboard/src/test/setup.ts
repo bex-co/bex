@@ -17,6 +17,26 @@ configure({ asyncUtilTimeout: 3000 });
 // `ReferenceError: window is not defined` or be rejected by the old DOM.
 // `input-otp` injects `#input-otp-style` on mount and never removes it, so
 // only tests that actually mount `input-otp` wait 60ms.
+//
+// A button in an Ory form debounces its spinner by 100ms from the press, and
+// again from the answer, and `usehooks-ts@3.1.1` cancels a second debounce on
+// unmount, not the one that runs. So a test that pressed one waits 120ms:
+// 100ms, and room for `lodash.debounce` to set its timer again when it fires a
+// little early.
+let oryButtonPressed = false;
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "click",
+    ({ target }) => {
+      if (!(target instanceof Element)) return;
+      if (target.closest("button")?.closest('[data-testid^="ory/"]')) {
+        oryButtonPressed = true;
+      }
+    },
+    { capture: true },
+  );
+}
+
 afterEach(async () => {
   cleanup();
 
@@ -35,8 +55,9 @@ afterEach(async () => {
     typeof document !== "undefined"
       ? document.getElementById("input-otp-style")
       : null;
-  const drainMs = otpStyle ? 60 : 0;
+  const drainMs = oryButtonPressed ? 120 : otpStyle ? 60 : 0;
   otpStyle?.remove();
+  oryButtonPressed = false;
 
   if (vi.isFakeTimers()) {
     await vi.advanceTimersByTimeAsync(drainMs);
