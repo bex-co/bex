@@ -32,11 +32,13 @@ import (
 )
 
 // instancePod is a CloudNativePG instance Pod as the Database controller marks
-// one with Datadog monitoring (database_datadog.go).
+// one with Datadog monitoring (database_datadog.go), controlled by its Cluster
+// as CloudNativePG creates it.
 func instancePod() *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "dpg-x-1",
+			Name:            "dpg-x-1",
+			OwnerReferences: controlledBy("postgresql.cnpg.io/v1", "Cluster", "dpg-x"),
 			Labels: map[string]string{
 				cnpgPodRoleLabel:              cnpgPodRoleInstance,
 				appv1alpha1.LabelDatadogAgent: appv1alpha1.DatadogAgentEnabled,
@@ -53,6 +55,10 @@ func instancePod() *corev1.Pod {
 			Volumes:    []corev1.Volume{{Name: cnpgDataVolume}},
 		},
 	}
+}
+
+func controlledBy(apiVersion, kind, name string) []metav1.OwnerReference {
+	return []metav1.OwnerReference{{APIVersion: apiVersion, Kind: kind, Name: name, UID: "uid-1", Controller: new(true), BlockOwnerDeletion: new(true)}}
 }
 
 func admitDatadogPod(t *testing.T, pod *corev1.Pod) admission.Response {
@@ -123,6 +129,48 @@ func TestDatadogAgentSkipsUnmarkedPods(t *testing.T) {
 		if resp := admitDatadogPod(t, pod); !resp.Allowed || len(resp.Patches) != 0 {
 			t.Errorf("%s: allowed=%v patches=%d, want unchanged", name, resp.Allowed, len(resp.Patches))
 		}
+	}
+}
+
+// TestDatadogAgentJoinsOnlyAClustersOwnPods: a marked Pod that no
+// CloudNativePG Cluster controls, or whose Secrets are not named as one
+// database's, is admitted unchanged, with the plan's marks or without them.
+func TestDatadogAgentJoinsOnlyAClustersOwnPods(t *testing.T) {
+	for name, mutate := range map[string]func(*corev1.Pod){
+		"a ReplicaSet's":                       func(p *corev1.Pod) { p.OwnerReferences = controlledBy("apps/v1", "ReplicaSet", "dpg-x") },
+		"no owner":                             func(p *corev1.Pod) { p.OwnerReferences = nil },
+		"a Cluster that is not its controller": func(p *corev1.Pod) { p.OwnerReferences[0].Controller = nil },
+		"another group's Cluster":              func(p *corev1.Pod) { p.OwnerReferences = controlledBy("cluster.x-k8s.io/v1beta2", "Cluster", "dpg-x") },
+		"another CloudNativePG kind":           func(p *corev1.Pod) { p.OwnerReferences = controlledBy("postgresql.cnpg.io/v1", "Pooler", "dpg-x") },
+		"another key Secret":                   func(p *corev1.Pod) { p.Annotations[appv1alpha1.AnnotationDatadogAPIKeySecret] = "another-secret" },
+		"another agent Secret":                 func(p *corev1.Pod) { p.Annotations[appv1alpha1.AnnotationDatadogAgentSecret] = "another-secret" },
+		"another database's key Secret": func(p *corev1.Pod) {
+			p.Annotations[appv1alpha1.AnnotationDatadogAPIKeySecret] = "dpg-y-datadog-0011223344556677"
+		},
+	} {
+		for _, pod := range []*corev1.Pod{instancePod(), plannedPod()} {
+			mutate(pod)
+			if resp := admitDatadogPod(t, pod); !resp.Allowed || len(resp.Patches) != 0 {
+				t.Errorf("%s: allowed=%v patches=%d, want unchanged", name, resp.Allowed, len(resp.Patches))
+			}
+		}
+	}
+}
+
+// TestDatadogAgentJoinsAReadReplicasPod: a read replica's Cluster has a name
+// of its own and its primary's two Secrets (database_replicas.go), and its
+// Pods get the agent, tagged with the replica's id.
+func TestDatadogAgentJoinsAReadReplicasPod(t *testing.T) {
+	pod := instancePod()
+	replica := appv1alpha1.ReadReplicaID("dpg-x", "reporting")
+	pod.OwnerReferences = controlledBy("postgresql.cnpg.io/v1", "Cluster", replica)
+	pod.Annotations[appv1alpha1.AnnotationDatadogDatabaseID] = replica
+	got := patched(t, pod, admitDatadogPod(t, pod))
+	if len(got.Spec.Containers) != 2 || got.Spec.Containers[1].Name != DatadogAgentContainer {
+		t.Fatalf("containers = %v, want the agent", containerNames(got))
+	}
+	if e, _ := envValue(got.Spec.Containers[1], "DD_TAGS"); e.Value != "database-id:"+replica {
+		t.Errorf("DD_TAGS = %+v, want the replica's id", e)
 	}
 }
 

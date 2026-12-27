@@ -18,7 +18,6 @@ package postgres
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -106,15 +105,6 @@ func (s *Service) authorizeDatadogAPIKey(ctx context.Context, key *string) error
 	return s.AuthorizeExportClass(ctx)
 }
 
-// datadogAPIKeySecretName is the key's Secret for database id. Its name is a
-// digest of the id and the key, so the same key keeps its Secret, a new key
-// gets a new one (and the Database a new name, which restarts it), and two
-// databases given one key share nothing.
-func datadogAPIKeySecretName(id, key string) string {
-	digest := sha256.Sum256([]byte(id + "\x00" + key))
-	return fmt.Sprintf("%s-datadog-%x", id, digest[:8])
-}
-
 // datadogChange is what a request's datadogAPIKey and datadogSite resolve to
 // for one database: the monitoring to set (nil removes it) and the key to
 // write, "" when the current Secret stays.
@@ -171,7 +161,7 @@ func resolveDatadog(id string, current *appv1alpha1.DatabaseDatadog, keyField st
 		siteID = appv1alpha1.DatadogDefaultSite
 	}
 	return &datadogChange{
-		spec: &appv1alpha1.DatabaseDatadog{Site: siteID, APIKeySecretName: datadogAPIKeySecretName(id, *key)},
+		spec: &appv1alpha1.DatabaseDatadog{Site: siteID, APIKeySecretName: appv1alpha1.DatadogAPIKeySecretName(id, *key)},
 		key:  *key,
 	}, nil
 }

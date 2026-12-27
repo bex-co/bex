@@ -16,6 +16,13 @@ limitations under the License.
 
 package v1alpha1
 
+import (
+	"crypto/sha256"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
 // DatabaseDatadog is a Database's Datadog monitoring, Render's Postgres
 // datadogAPIKey and datadogSite (render.com/docs/datadog; w6/m1097). While it
 // is set, every instance of the database runs a Datadog agent beside
@@ -91,7 +98,33 @@ func OwnsDatadogRole(d *Database) bool {
 // sets on the role, and the agent's check configuration, which names them.
 // A read replica's agent uses its primary's.
 func DatadogAgentSecretName(id string) string {
-	return id + "-datadog-agent"
+	return id + datadogAgentSecretSuffix
+}
+
+const datadogAgentSecretSuffix = "-datadog-agent"
+
+// DatadogAPIKeySecretName is the Secret bex-api writes a Datadog key into for
+// database id. The name is a digest of the id and the key, so the same key
+// keeps its Secret, a new key gets a new one (and the Database a new name,
+// which restarts it), and two databases given one key share nothing.
+func DatadogAPIKeySecretName(id, key string) string {
+	digest := sha256.Sum256([]byte(id + "\x00" + key))
+	return fmt.Sprintf("%s-datadog-%x", id, digest[:8])
+}
+
+// datadogAPIKeySecretSuffix is what DatadogAPIKeySecretName adds to the id.
+var datadogAPIKeySecretSuffix = regexp.MustCompile(`^-datadog-[0-9a-f]{16}$`)
+
+// AreDatadogSecretNames reports whether agentSecret and keySecret are the
+// agent's Secret and a key's Secret of one and the same database
+// (DatadogAgentSecretName, DatadogAPIKeySecretName).
+func AreDatadogSecretNames(agentSecret, keySecret string) bool {
+	id, ok := strings.CutSuffix(agentSecret, datadogAgentSecretSuffix)
+	if !ok || id == "" {
+		return false
+	}
+	suffix, ok := strings.CutPrefix(keySecret, id)
+	return ok && datadogAPIKeySecretSuffix.MatchString(suffix)
 }
 
 // The labels and annotations the operator puts on every instance Pod of a

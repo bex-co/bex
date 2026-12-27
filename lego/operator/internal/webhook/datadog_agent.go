@@ -25,6 +25,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	ctrlwebhook "sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -43,8 +44,10 @@ const DatadogAgentImage = "gcr.io/datadoghq/agent:7.86.1@sha256:a5f6622e5414351d
 // DatadogAgentContainer is the sidecar's name.
 const DatadogAgentContainer = "datadog-agent"
 
-// CloudNativePG's names on an instance Pod.
+// CloudNativePG's names on an instance Pod, and the Cluster that controls it.
 const (
+	cnpgAPIVersion      = "postgresql.cnpg.io/v1"
+	cnpgClusterKind     = "Cluster"
 	cnpgPodRoleLabel    = "cnpg.io/podRole"
 	cnpgPodRoleInstance = "instance"
 	cnpgDataVolume      = "pgdata"
@@ -139,11 +142,13 @@ var datadogAgentResources = corev1.ResourceRequirements{
 // agent to an instance Pod of a Postgres with Datadog monitoring, as Render's
 // agent runs "alongside your Render Postgres instance" (render.com/docs/datadog,
 // w6/m1097). The Database controller marks the Pods through the Cluster's
-// inheritedMetadata (LabelDatadogAgent and the Datadog annotations); a Pod
-// without the mark, one already carrying the agent, or one whose mark is
-// incomplete is admitted as it is. A Pod marked with the plan's RAM and CPU
-// also gets the reader the agent's CPU and memory checks read the plan from,
-// in a process namespace the Pod shares (datadog_proc.go, w6/m1157).
+// inheritedMetadata (LabelDatadogAgent and the Datadog annotations). The
+// agent joins only a Pod a CloudNativePG Cluster controls, and reads only the
+// two Secrets named as one database's; a Pod without the mark, one already
+// carrying the agent, or one whose mark is incomplete is admitted as it is.
+// A Pod marked with the plan's RAM and CPU also gets the reader the agent's
+// CPU and memory checks read the plan from, in a process namespace the Pod
+// shares (datadog_proc.go, w6/m1157).
 // CloudNativePG compares a Pod with the spec it generated (its
 // cnpg.io/podSpec annotation), not with the live Pod, so the added
 // containers never make it roll the Pod.
@@ -167,6 +172,9 @@ func AddDatadogAgent(pod *corev1.Pod) bool {
 	if pod.Labels[appv1alpha1.LabelDatadogAgent] != appv1alpha1.DatadogAgentEnabled || pod.Labels[cnpgPodRoleLabel] != cnpgPodRoleInstance {
 		return false
 	}
+	if owner := metav1.GetControllerOf(pod); owner == nil || owner.APIVersion != cnpgAPIVersion || owner.Kind != cnpgClusterKind {
+		return false
+	}
 	if slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == DatadogAgentContainer }) {
 		return false
 	}
@@ -176,7 +184,7 @@ func AddDatadogAgent(pod *corev1.Pod) bool {
 	ann := pod.Annotations
 	site, ok := appv1alpha1.DatadogSites[ann[appv1alpha1.AnnotationDatadogSite]]
 	keySecret, agentSecret, databaseID := ann[appv1alpha1.AnnotationDatadogAPIKeySecret], ann[appv1alpha1.AnnotationDatadogAgentSecret], ann[appv1alpha1.AnnotationDatadogDatabaseID]
-	if !ok || keySecret == "" || agentSecret == "" || databaseID == "" {
+	if !ok || databaseID == "" || !appv1alpha1.AreDatadogSecretNames(agentSecret, keySecret) {
 		return false
 	}
 	env := make([]corev1.EnvVar, 0, 3+len(datadogAgentSettings))
