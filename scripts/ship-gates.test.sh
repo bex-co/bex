@@ -260,8 +260,30 @@ done
 # reads every workflow through ops_boundary_guard.py.
 mkdir -p "$repo/scripts/ops"
 cp "$root/scripts/ops/deploy_latency.py" "$repo/scripts/ops/"
-cp "$root/scripts/ops_boundary_guard.py" "$root/scripts/script_callers.py" "$repo/scripts/"
-# Gate 25 judges the scripts a push adds; a later case adds this one.
+cp "$root/scripts/ops_boundary_guard.py" "$root/scripts/script_callers.py" "$root/scripts/scripts_gate.py" "$root/scripts/run_tests.py" "$repo/scripts/"
+# Gate 32 runs on scripts.yml's trigger paths, here only those its own cases
+# push, so no other case starts its checks, and runs the checks its steps run.
+# No step runs run_tests.py: gate 6 would then scan every test it selects here
+# against suites this repo does not have.
+cat >"$repo/.github/workflows/scripts.yml" <<'YML'
+on:
+  push:
+    paths:
+      - "scripts/gate32/**"
+      - "scripts/ship-gates.sh"
+jobs:
+  test:
+    steps:
+      - run: python3 -B scripts/script_callers.py
+      - run: bash scripts/skill-layout-validate.sh
+      - run: node scripts/skills-lock-validate.mjs
+      - run: bash scripts/platform-deprecations-validate.sh
+      - run: bash scripts/github-actions-validate.sh
+      - run: bash scripts/ci-schedule-drift.sh validate
+      - run: bash scripts/image-pin-validate.sh
+      - run: bash scripts/build-toolchain-freshness.sh validate
+YML
+# A later case adds this script; gate 32 checks every one is run or registered.
 echo '2099-01-01 scripts/cli-analytics-bootstrap.sh By hand' >"$repo/scripts/manual-scripts.txt"
 # Gate 18 reads every workflow secret against this mirror; gate 16 skips what
 # the real .prettierignore skips (.pm/).
@@ -586,14 +608,72 @@ commit prose
 if gate HEAD~1; then fail "agent prose over its budget must block the push"; fi
 grep -q "agent-context-budget: AGENTS.md is" "$tmp/err" || fail "the budget gate did not name the file: $(cat "$tmp/err")"
 git -C "$repo" reset -q --hard HEAD~1
-echo 'true' >"$repo/scripts/zz.sh"
+# Gate 32 (w6/m1171): a push scripts.yml runs on runs its static checks and
+# the script tests the push can break, in the tree at HEAD, and only what the
+# merge base does not fail blocks (scripts/test_scripts_gate.py tests the
+# rest). The checks here are stubs that log their run and print their findings
+# file, but script_callers.py, which gate 25 is part of.
+pre_gate32=$(git -C "$repo" rev-parse HEAD)
+review_by=$(python3 -c 'import datetime; print(datetime.date.today() + datetime.timedelta(days=30))')
+for check in skill-layout-validate.sh platform-deprecations-validate.sh ci-schedule-drift.sh \
+  build-toolchain-freshness.sh github-actions-validate.sh image-pin-validate.sh; do
+  # shellcheck disable=SC2016 # the stub's own expansions
+  printf '#!/bin/sh\necho "%s $* $PWD" >>"%s"\nf=scripts/gate32/findings/%s\n[ ! -s "$f" ] || { cat "$f"; exit 1; }\n' \
+    "$check" "$tmp/gate32.log" "$check" >"$repo/scripts/$check"
+done
+printf 'import fs from "fs";\nfs.appendFileSync("%s", "skills-lock-validate.mjs\\n");\n' "$tmp/gate32.log" >"$repo/scripts/skills-lock-validate.mjs"
+mkdir -p "$repo/scripts/gate32/findings"
+printf 'echo "tool test" >>"%s"\n' "$tmp/gate32.log" >"$repo/scripts/gate32/tool.test.sh"
+printf 'exit 1\n' >"$repo/scripts/ship-gates.test.sh"
+commit gate32-checks
+gate32_base=$(git -C "$repo" rev-parse HEAD)
+rm -f "$tmp/gate32.log"
+echo docs >>"$repo/docs/a.md"
+commit gate32-docs
+gate HEAD~1 || fail "a docs push failed gate 32: $(cat "$tmp/err")"
+[ ! -e "$tmp/gate32.log" ] || fail "a push scripts.yml does not run on started gate 32: $(cat "$tmp/gate32.log")"
+echo 'true' >"$repo/scripts/gate32/zz.sh"
 commit uncalled-script
 if gate HEAD~1; then fail "a new script nothing runs must block the push"; fi
-grep -q "scripts/zz.sh: nothing runs it" "$tmp/err" || fail "the uncalled-script gate did not name the file: $(cat "$tmp/err")"
-echo '2099-01-01 scripts/zz.sh By hand' >>"$repo/scripts/manual-scripts.txt"
+grep -q "scripts/gate32/zz.sh: nothing runs it" "$tmp/err" || fail "the uncalled-script gate did not name the file: $(cat "$tmp/err")"
+grep -qx "skill-layout-validate.sh  $tmp/tree" "$tmp/gate32.log" || fail "gate 32 did not run its checks in the tree at HEAD: $(cat "$tmp/gate32.log")"
+grep -q "ship-gates: ok" "$tmp/err" && fail "a refused gate 32 still reported ok"
+echo "$review_by scripts/gate32/zz.sh By hand" >>"$repo/scripts/manual-scripts.txt"
 commit registered-script
 gate HEAD~2 || fail "a registered script was refused: $(cat "$tmp/err")"
-git -C "$repo" reset -q --hard HEAD~2
+echo 'FAIL: a retired path returned: lego/x.go' >"$repo/scripts/gate32/findings/platform-deprecations-validate.sh"
+commit retired-path
+if gate HEAD~1; then fail "a check the push breaks must block it"; fi
+grep -q "Retired platform paths remain absent fails, and passes at the merge base" "$tmp/err" || fail "the broken check was not named: $(cat "$tmp/err")"
+grep -q "FAIL: a retired path returned: lego/x.go" "$tmp/err" || fail "the check's finding was not shown: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard "$gate32_base"
+# A change to ship-gates.sh names the slowest test it would run, which CI runs.
+echo '# gate 32' >>"$repo/scripts/ship-gates.sh"
+commit gate32-ship-gates
+gate HEAD~1 || fail "a change to ship-gates.sh failed gate 32: $(cat "$tmp/err")"
+grep -q "skipped scripts/ship-gates.test.sh, .* run it by hand: bash scripts/ship-gates.test.sh" "$tmp/err" \
+  || fail "the skipped slowest test and its command were not named: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard "$gate32_base"
+# Its tests are a suite, reused with the others after a clean rebase; its
+# checks judge the tree at HEAD and run again.
+echo 'echo tool' >"$repo/scripts/gate32/tool.sh"
+echo "$review_by scripts/gate32/tool.sh By hand" >>"$repo/scripts/manual-scripts.txt"
+commit gate32-tool
+rm -f "$tmp/gate32.log"
+gate HEAD~1 || fail "a passing script push failed gate 32: $(cat "$tmp/err")"
+grep -qx "tool test" "$tmp/gate32.log" || fail "gate 32 did not run the changed script's test: $(cat "$tmp/gate32.log")"
+git -C "$repo" branch -q gate32-main "$gate32_base"
+git -C "$repo" checkout -q gate32-main
+echo newer >>"$repo/docs/a.md"
+commit gate32-newer
+git -C "$repo" checkout -q main
+git -C "$repo" rebase -q gate32-main
+rm -f "$tmp/gate32.log"
+gate gate32-main || fail "a clean rebase failed gate 32: $(cat "$tmp/err")"
+grep -q "tool test" "$tmp/gate32.log" && fail "a clean rebase re-ran gate 32's tests: $(cat "$tmp/gate32.log")"
+grep -q "skill-layout-validate.sh" "$tmp/gate32.log" || fail "a clean rebase skipped gate 32's checks: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard "$pre_gate32"
+git -C "$repo" branch -q -D gate32-main
 # Gate 30 (w8-routine/527): a push that changes an edge plugin, the Traefik
 # values that mount its ConfigMap or the guard runs the guard on the tree at
 # HEAD, and the guard's refusal blocks with the name to set; a push that
@@ -619,7 +699,7 @@ gate HEAD~1 || fail "a push of another chart failed the gate: $(cat "$tmp/err")"
 [ ! -e "$tmp/traefik.log" ] || fail "a push that touches no edge plugin ran the guard: $(cat "$tmp/traefik.log")"
 [ ! -e "$tmp/panels.log" ] || fail "a push that touches no alert rule or dashboard ran the panel check"
 git -C "$repo" reset -q --hard HEAD~1
-# Gate 31: an alert this push leaves without a panel blocks and is named. One
+# Gate 32: an alert this push leaves without a panel blocks and is named. One
 # the merge base already had without only warns, and does not hide a new one.
 rules="$repo/deploy/gitops/base/rules/alerting_rules.yml"
 echo '# a comment' >>"$repo/scripts/obs-coverage-check.sh"

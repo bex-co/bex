@@ -39,6 +39,11 @@
 # Usage:
 #   scripts/image-pin-validate.sh              # scan the tracked tree
 #   scripts/image-pin-validate.sh --list       # print the classified inventory
+#   scripts/image-pin-validate.sh --changed < paths
+#                                              # scan only the listed tracked
+#                                              # files (ship-gates.sh gate 32);
+#                                              # the whole tree when this guard
+#                                              # itself is listed
 #   scripts/image-pin-validate.sh --verify-digests
 #                                              # NETWORK: prove every pinned
 #                                              # digest exists in the repository
@@ -69,11 +74,19 @@ if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then
 fi
 
 mode="scan"
+only="" # --changed: the file that lists the only paths to scan, one per line
 case "${1:-}" in
   "") ;;
   --list) mode="list" ;;
   --verify-digests) mode="verify" ;;
-  *) echo "usage: $0 [--list|--verify-digests]" >&2; exit 2 ;;
+  --changed)
+    listed=$(mktemp)
+    trap 'rm -f "$listed"' EXIT
+    cat >"$listed"
+    # An edit of the exemptions below can unpin any file: judge them all.
+    grep -qx 'scripts/image-pin-validate.sh' "$listed" || only=$listed
+    ;;
+  *) echo "usage: $0 [--list|--verify-digests|--changed < paths]" >&2; exit 2 ;;
 esac
 
 # The seam is "was an override supplied?", not a path compare, so an explicit
@@ -90,7 +103,7 @@ fi
 # output are not shipped, and scanning them would fail on other branches' code.
 tracked() {
   if [ "$canonical_tree" -eq 1 ]; then
-    git ls-files -z -- "$@" | tr '\0' '\n'
+    git ls-files -z -- "$@" | tr '\0' '\n' | changed_only
     return
   fi
   # Fixture trees are not git repositories: match the same basename globs by hand.
@@ -102,6 +115,11 @@ tracked() {
       [[ "$base" == $spec ]] && { printf '%s\n' "$path"; break; }
     done
   done
+}
+
+# With --changed, only the listed paths pass; grep reads all, so pipefail sees git.
+changed_only() {
+  if [ -n "$only" ]; then grep -Fx -f "$only" || true; else cat; fi
 }
 
 pinned() { [[ "$1" =~ @sha256:[0-9a-f]{64}$ ]]; }
@@ -382,7 +400,7 @@ scan_workflow_containers() {
 # reference (an expansion) is reported, never skipped.
 restore_scripts() {
   if [ "$canonical_tree" -eq 1 ]; then
-    git ls-files -z -- 'scripts/ops/restore-*.sh' | tr '\0' '\n'
+    git ls-files -z -- 'scripts/ops/restore-*.sh' | tr '\0' '\n' | changed_only
     return
   fi
   find "$tree/scripts/ops" -maxdepth 1 -type f -name 'restore-*.sh' 2>/dev/null | LC_ALL=C sort
@@ -408,12 +426,13 @@ scan_manifests
 scan_workflow_containers
 scan_restore_defaults
 
-if [ "$canonical_tree" -eq 1 ] && [ "$restore_scripts_scanned" -eq 0 ]; then
+# A few listed files may hold no reference at all: only a whole scan has floors.
+if [ -z "$only" ] && [ "$canonical_tree" -eq 1 ] && [ "$restore_scripts_scanned" -eq 0 ]; then
   echo "FAIL: no scripts/ops/restore-*.sh found — the restore-default scan (5) has gone vacuous" >&2
   exit 1
 fi
 
-if [ "${#inventory[@]}" -eq 0 ]; then
+if [ -z "$only" ] && [ "${#inventory[@]}" -eq 0 ]; then
   echo "FAIL: no image references found — the scan matched nothing, which is never true of this tree" >&2
   exit 1
 fi
@@ -452,4 +471,4 @@ if [ "${#findings[@]}" -gt 0 ]; then
   exit 1
 fi
 
-echo "image pins OK: ${#inventory[@]} references, all digest-pinned or enumerated as exempt"
+echo "image pins OK: ${#inventory[@]} references${only:+ in the listed files}, all digest-pinned or enumerated as exempt"

@@ -235,6 +235,32 @@ if [ "$rc" -eq 0 ] || [[ "$out" != *'restore-default scan (5) has gone vacuous'*
   failures=$((failures + 1))
 fi
 
+# --changed (ship-gates.sh gate 32) scans only the listed tracked files, with
+# the canonical exemptions and no floor a few files cannot meet; a listed
+# guard, whose exemptions can unpin any file, scans the whole tree.
+changed="$tmp/canonical-changed"
+mkdir -p "$changed/scripts/ops" "$changed/svc" "$changed/lego/operator/config/manager"
+cp "$guard" "$changed/scripts/image-pin-validate.sh"
+cp "$green/scripts/ops/restore-fixture.sh" "$changed/scripts/ops/restore-fixture.sh"
+printf 'FROM alpine:3.20\n' >"$changed/svc/Dockerfile"
+printf 'FROM alpine:3.20@%s\n' "$DIGEST" >"$changed/svc/pinned.Dockerfile"
+printf 'spec:\n  containers:\n    - image: controller:latest\n' >"$changed/lego/operator/config/manager/manager.yaml"
+git -C "$changed" init -q
+git -C "$changed" add .
+changed_run() { # <expected rc> <name> <needle> <listed path>...
+  local want=$1 name=$2 needle=$3 out rc=0
+  shift 3
+  out="$(printf '%s\n' "$@" | env -u IMAGE_PIN_TREE bash "$changed/scripts/image-pin-validate.sh" --changed 2>&1)" || rc=$?
+  if [ "$rc" -ne "$want" ] || [[ "$out" != *"$needle"* ]]; then
+    echo "FAIL [--changed: $name]: want rc=$want naming '$needle', got rc=$rc: $out" >&2
+    failures=$((failures + 1))
+  fi
+}
+changed_run 0 "a pinned file and an exempt one" "2 references in the listed files" svc/pinned.Dockerfile lego/operator/config/manager/manager.yaml
+changed_run 1 "an unpinned file" "svc/Dockerfile	alpine:3.20" svc/Dockerfile svc/pinned.Dockerfile
+changed_run 0 "files with no reference" "0 references in the listed files" docs/a.md svc/gone.yaml
+changed_run 1 "the guard itself" "svc/Dockerfile	alpine:3.20" scripts/image-pin-validate.sh
+
 # A scan that matches nothing is a broken scan, not a clean tree.
 mkdir -p "$tmp/empty"
 expect_red "empty scan fails rather than passing" "$tmp/empty" "no image references found"

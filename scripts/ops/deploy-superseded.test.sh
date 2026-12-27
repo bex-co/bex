@@ -239,6 +239,19 @@ fi
 # clone advances main between the bot's commit and push, once or on every try.
 cat >"$tmp/write-back.sh" <<'SH'
 sleep() { :; }
+# The step runs on Linux, whose sed -i takes no suffix; macOS's needs one.
+if ! sed --version >/dev/null 2>&1; then
+  sed() {
+    local arg args=()
+    for arg; do
+      case "$arg" in
+        -i | -[A-Za-z]*i) [ "$arg" = -i ] || args+=("${arg%i}"); args+=(-i '') ;;
+        *) args+=("$arg") ;;
+      esac
+    done
+    command sed "${args[@]}"
+  }
+fi
 git() {
   if [ "$1" = push ]; then
     echo push >>attempts

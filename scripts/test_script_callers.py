@@ -6,7 +6,6 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
-from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("script_callers", HERE / "script_callers.py")
@@ -38,8 +37,8 @@ class ScriptCallers(unittest.TestCase):
     def commit(self):
         self.git("commit", "-q", "-m", "c")
 
-    def found(self, base=None):
-        return callers.problems(base, TODAY)
+    def found(self):
+        return callers.problems(TODAY)
 
     def test_a_script_nothing_runs_is_refused_with_what_to_do(self):
         self.write("scripts/a.sh")
@@ -89,29 +88,6 @@ class ScriptCallers(unittest.TestCase):
                      ".txt:5: want", ".txt:6: want"):
             self.assertIn(text, problems)
         self.assertEqual(len(self.found()), 6)
-
-    def test_a_push_answers_only_for_the_scripts_it_adds(self):
-        self.write("scripts/old.sh")
-        self.write(callers.REGISTRY, "2026-01-01 scripts/late.sh x\n")
-        self.commit()
-        self.git("tag", "base")
-        self.write("scripts/old.sh", "echo changed\n")
-        self.commit()
-        self.assertEqual(self.found("base"), [])
-        self.write("scripts/new.sh")
-        self.commit()
-        [problem] = self.found("base")
-        self.assertIn("scripts/new.sh", problem)
-
-    def test_a_push_that_adds_no_script_reads_no_callers(self):
-        self.write("scripts/orphan.sh")
-        self.commit()
-        self.git("tag", "base")
-        self.write("scripts/orphan.test.sh")
-        self.write("docs/a.md", "a\n")
-        self.commit()
-        with mock.patch.object(callers, "names_by_file", side_effect=AssertionError("read every caller")):
-            self.assertEqual(self.found("base"), [])
 
 
 if __name__ == "__main__":

@@ -66,7 +66,12 @@ if grep -Ei '^[[:space:]]*(COPY|ADD)[[:space:]]' "$context/server.Dockerfile" |
   exit 0
 fi
 
-manifest="$(timeout 60 docker buildx imagetools inspect "$image:$tag" --format '{{json .Manifest}}')" || manifest=""
+# timeout(1) is GNU's, and macOS has none: perl's alarm bounds the call there.
+bounded() { # <seconds> <command...>
+  if command -v timeout >/dev/null; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$@"; fi
+}
+
+manifest="$(bounded 60 docker buildx imagetools inspect "$image:$tag" --format '{{json .Manifest}}')" || manifest=""
 digest="$(printf '%s' "$manifest" |
   python3 -c 'import json, sys; print(json.load(sys.stdin).get("digest", ""))' 2>/dev/null)" || digest=""
 if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -75,7 +80,7 @@ if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
   exit 0
 fi
 
-if ! timeout 120 cosign verify --certificate-identity "$signer" \
+if ! bounded 120 cosign verify --certificate-identity "$signer" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com "$image@$digest" >/dev/null 2>&1; then
   echo "::warning::$image:$tag ($digest) is not signed by $signer; building" >&2
   echo "digest="

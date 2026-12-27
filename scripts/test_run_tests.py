@@ -103,6 +103,60 @@ class Select(Repo):
         self.assertIn("no test path contains nothing-matches", err)
 
 
+class Changed(Repo):
+    """--changed: the tests a push can break, by name and by what they run (ship-gates.sh's gate 32)."""
+
+    def changed(self, *paths):
+        return rt.changed(self.repo, self.tracked(), paths)
+
+    def test_a_test_runs_for_its_own_change_or_its_same_named_script_beside_it(self):
+        self.write("scripts/unit.py", "")
+        self.write("scripts/dash-name.sh", "")
+        self.write("scripts/test_dash_name.py", "")
+        self.assertEqual(self.changed("scripts/pass.test.sh"), (["scripts/pass.test.sh"], []))
+        self.assertEqual(self.changed("scripts/unit.py"), (["scripts/test_unit.py"], []))
+        self.assertEqual(self.changed("scripts/dash-name.sh"), (["scripts/test_dash_name.py"], []))
+        # Nothing under scripts/ and nothing a test runs: no test.
+        self.assertEqual(self.changed("docs/a.md", "lego/x.go"), ([], []))
+
+    def test_a_test_with_no_same_named_script_beside_it_runs_for_a_script_it_runs(self):
+        self.write("scripts/helper.sh", "")
+        self.write("scripts/other.sh", "")
+        self.write("scripts/drives.test.sh", 'bash "$root/scripts/helper.sh"\ngrep -q x scripts/other.sh\n')
+        self.assertEqual(self.changed("scripts/helper.sh")[0], ["scripts/drives.test.sh"])
+        self.assertEqual(self.changed("scripts/other.sh")[0], [], "a file a test only reads selects nothing")
+        # A library elsewhere is no script beside the test: what the test sources and runs selects it.
+        self.write("scripts/ops/lib/drives.sh", "")
+        self.write("scripts/ops/fetch.sh", "")
+        self.write("scripts/ops/drives.test.sh", '. "$here/lib/drives.sh"\nbash scripts/ops/fetch.sh\n')
+        self.assertEqual(self.changed("scripts/ops/lib/drives.sh")[0], ["scripts/ops/drives.test.sh"])
+        self.assertEqual(self.changed("scripts/ops/fetch.sh")[0], ["scripts/ops/drives.test.sh"])
+        # A test with a script of its own answers for that script, not for every one it runs.
+        self.write("scripts/pass.sh", "")
+        self.write("scripts/pass.test.sh", "bash scripts/helper.sh\n")
+        self.assertNotIn("scripts/pass.test.sh", self.changed("scripts/helper.sh")[0])
+
+    def test_any_change_under_scripts_runs_the_whole_tree_tests_and_the_slowest_never_run(self):
+        for test in rt.WHOLE_TREE + ("scripts/ship-gates.test.sh",):
+            self.write(test, "")
+        self.write("scripts/ship-gates.sh", "")
+        self.assertEqual(self.changed("scripts/ship-gates.sh"), (sorted(rt.WHOLE_TREE), ["scripts/ship-gates.test.sh"]))
+        self.assertEqual(self.changed("docs/a.md"), ([], []))
+        # A test another job or a person runs is never this one's.
+        self.assertEqual(self.changed("scripts/elsewhere.test.sh", "scripts/manual.test.sh")[0], sorted(rt.WHOLE_TREE))
+
+    def test_the_cli_reads_paths_on_stdin_and_names_each_slow_test_with_its_command(self):
+        self.write("scripts/ship-gates.test.sh", "exit 1\n")
+        self.write("scripts/ship-gates.sh", "")
+        with mock.patch("sys.stdin", io.StringIO("scripts/ship-gates.sh\nscripts/pass.test.sh\n")):
+            rc, out, err = self.main("--changed")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("PASS scripts/pass.test.sh", out)
+        self.assertNotIn("fail.test.sh", out)
+        self.assertIn("run-tests: skipped scripts/ship-gates.test.sh, one of the slowest tests", err)
+        self.assertIn("run it by hand: bash scripts/ship-gates.test.sh", err)
+
+
 class Shard(Repo):
     """scripts.yml runs the tests as two jobs: each test in exactly one, and the slow ones apart."""
 

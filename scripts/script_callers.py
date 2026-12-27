@@ -19,8 +19,7 @@ name, by Python import, or by a name composed from a variable
 printed in a message passes.
 
 usage:
-  script_callers.py                # the whole registry (scripts.yml)
-  script_callers.py --base BASE    # only scripts added since BASE (ship-gates.sh)
+  script_callers.py    # the whole registry (scripts.yml, and ship-gates.sh's gate 32)
 """
 import argparse
 import collections
@@ -113,24 +112,15 @@ def is_script(path):
     return bool(SCRIPT.match(path)) and not TEST.search(path)
 
 
-def problems(base=None, today=None):
+def problems(today=None):
     today = today or datetime.date.today()
-    if base:
-        added = set(filter(is_script, git("diff", "--name-only", "--diff-filter=A", "--no-renames",
-                                          f"{base}...HEAD", "--", "scripts").splitlines()))
-        if not added:
-            return []  # no script added: skip the whole tree's grep, 1.4 s of every gate run (w37/m1143)
     targets = set(filter(is_script, git("ls-files", "-z").split("\0")))
     names = names_by_file()
     entries, bad = registry()
     live = reach(names, targets, [p for p in names if not p.startswith("scripts/")])
     manual = reach(names, targets, entries)
     orphans = targets - live - manual - set(entries)
-    if base:
-        orphans &= added
     found = [f"{path}: nothing runs it. {ADVICE}" for path in sorted(orphans)]
-    if base:
-        return found
     found += bad
     for path, (date, _) in entries.items():
         if path not in targets:
@@ -146,10 +136,9 @@ def problems(base=None, today=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--base", help="judge only the scripts added since this ref")
+    argparse.ArgumentParser(description=__doc__.split("\n\n")[0]).parse_args()
     os.chdir(git("rev-parse", "--show-toplevel").strip())
-    found = problems(parser.parse_args().base)
+    found = problems()
     for problem in found:
         print(f"script-callers: {problem}", file=sys.stderr)
     return 1 if found else 0

@@ -141,9 +141,9 @@
 #      here, often on a .pm-only push that closed a row's last owner (w1/307).
 #      An error the merge base has too only warns: a red main never blocks.
 #  25. The push adds a script under scripts/ that nothing runs and
-#      scripts/manual-scripts.txt does not list (scripts/script_callers.py).
-#      Blocks: a one-off is not committed, and a script nobody runs rots unseen
-#      (user decision 2026-12-23). scripts.yml checks the whole list.
+#      scripts/manual-scripts.txt does not list (scripts/script_callers.py,
+#      whose whole list gate 32 checks). Blocks: a one-off is not committed, and
+#      a script nobody runs rots unseen (user decision 2026-12-23).
 #  26. The push changes Go code, a go.mod, go.sum or go.work, or a golangci
 #      config, and golangci-lint finds an issue the merge base does not have in
 #      a package it changes, on a changed line or not (w4/871), or deadcode
@@ -186,8 +186,16 @@
 #      without a panel turned gitops.yml red in two weeks (fixed by 01794b731e,
 #      d3d96a67e9 and 5956e2a1f8). An alert the merge base already left without
 #      one only warns.
+#  32. The push changes a path scripts.yml runs on (read from the workflow),
+#      and one of its static checks or a fast script test the push can break
+#      fails at HEAD, again when run alone, and not at the merge base
+#      (scripts/scripts_gate.py; the tests from run_tests.py --changed, the
+#      slowest named and left to CI). Blocks: scripts (test) was the workflow
+#      most often red on main, 37 of its newest 200 failed runs (w6/m1171). A
+#      failure that does not repeat or that the merge base has too only warns;
+#      scripts.yml runs everything after the push.
 #
-# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27, 30 and 31 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27, 30, 31 and 32 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -671,6 +679,8 @@ mobile_changed=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workfl
   | sed '/\.md$/d')
 # Gate 26: the packages golangci-lint checks and the modules deadcode analyses.
 go_lint_plan=$(python3 -B scripts/go_lint_gate.py "$base" HEAD)
+# Gate 32: the paths scripts.yml runs on, from the workflow itself.
+scripts_changed=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workflows/scripts.yml <<<"$all_changed")
 # Gate 30: the edge plugins, the values that mount their ConfigMaps and the guard.
 traefik_plugins_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/charts/traefik-plugins \
   deploy/gitops/base/values/traefik.values.yaml scripts/traefik-plugin-configmap-guard.sh)
@@ -729,6 +739,7 @@ native_pid=""
 mobile_pid=""
 operator_pid=""
 go_lint_pid=""
+scripts_pid=""
 interrupted=0
 on_signal() {
   local sig=$1 code=$2 pid
@@ -737,8 +748,9 @@ on_signal() {
   for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid"; do
     [ -z "$pid" ] || kill "-$sig" "$pid" 2>/dev/null || true
   done
-  # A background subshell ignores SIGINT, and the operator tests and Go lint stop on TERM.
-  for pid in "$operator_pid" "$go_lint_pid"; do
+  # A background subshell ignores SIGINT, and the operator tests, Go lint and
+  # gate 32 stop on TERM.
+  for pid in "$operator_pid" "$go_lint_pid" "$scripts_pid"; do
     [ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null || true
   done
   exit "$code"
@@ -747,7 +759,7 @@ release_tree() {
   # Keep the detached candidate and its lock until any still-running suite
   # has finished using them, including on an interrupted check.
   local pid deps_state=""
-  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid"; do
+  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid"; do
     [ -z "$pid" ] || wait "$pid" || true
   done
   # Backstop teardown for backend-test-deps (e.g. if run_backend_checks was
@@ -851,8 +863,6 @@ prepare_tree
 DOCS_LINKS_ROOT="$PWD" bash scripts/docs-links-validate.sh >&2
 # Gate 20: credential-holding jobs run scripts only from scripts/ops/.
 python3 -B scripts/ops_boundary_guard.py >&2
-# Gate 25: every script this push adds is run by something or registered.
-python3 -B scripts/script_callers.py --base "$base" >&2
 # Gate 30: Traefik mounts each edge plugin by the name its files hash to.
 if [ -n "$traefik_plugins_changed" ]; then
   bash scripts/traefik-plugin-configmap-guard.sh
@@ -1566,8 +1576,16 @@ if [ -n "$go_lint_plan" ]; then
   run_go_lint_checks &
   go_lint_pid=$!
 fi
+# Gate 32: its static checks judge HEAD's whole tree, so they run on every
+# push that runs scripts.yml; its tests are a suite, reused with the others.
+if [ -n "$scripts_changed" ]; then
+  scripts_args=(--timeout "$step_timeout")
+  [ "$own_reused" = 0 ] || scripts_args+=(--no-tests)
+  python3 -B scripts/scripts_gate.py "${scripts_args[@]}" "$base" <<<"$all_changed" &
+  scripts_pid=$!
+fi
 suite_status=0
-for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid"; do
+for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid"; do
   [ -z "$pid" ] || wait "$pid" || suite_status=$?
 done
 analytics_pid=""
@@ -1578,6 +1596,7 @@ dashboard_pid=""
 mobile_pid=""
 operator_pid=""
 go_lint_pid=""
+scripts_pid=""
 [ "$suite_status" -eq 0 ] || exit "$suite_status"
 security_rc=0
 wait "$security_pid" || security_rc=$?

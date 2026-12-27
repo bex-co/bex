@@ -36,6 +36,13 @@ scripts/ci_test_inputs.py follows `selected`, so scripts.yml's trigger paths
 still cover every file the tests this runs read.
 
   python3 -B scripts/run_tests.py [--list] [--jobs N] [--shard K/N] [FILTER ...]   # FILTER: part of a test's path
+  git diff --name-only origin/main... | python3 -B scripts/run_tests.py --changed [--list]
+
+--changed runs only the tests the changed paths on stdin can break, as ship-gates.sh does (gate 32): a
+changed test; a test whose same-named script beside it changed (x-y.sh or x_y.py for x-y.test.sh or
+test_x_y.py); a test with no such script that runs a changed one (scripts/lib/x.sh, which x.test.sh
+sources); and on any change under scripts/ the tests in WHOLE_TREE. It leaves out the SLOWEST, and names
+each with the command to run it by hand.
 
 scripts.yml runs it as two jobs, --shard 1/2 and 2/2: four at a time on a hosted
 runner's four cores, the tests took 5 to 8 minutes of CPU-bound wall time in one.
@@ -126,6 +133,9 @@ SLOWEST = {"scripts/ship-gates.test.sh": 350, "scripts/clusterapi-validate.test.
            "scripts/ops/render-examples-live.test.sh": 90}
 SECONDS = 4
 
+# Tests that read the whole of scripts/ rather than one script, which --changed runs on any change there.
+WHOLE_TREE = ("scripts/test_require_bash.py", "scripts/verify-bootstrap-secret.test.sh", "scripts/test_run_tests.py")
+
 WORKFLOWS = ".github/workflows/"
 _NEAR_MISS = re.compile(r"[-_.](self-)?test\.(sh|py|mjs|js|cjs)$|\.test\.(js|cjs)$|/test[-_][^/]*\.(sh|mjs|js|cjs)$")
 
@@ -158,6 +168,45 @@ def discover(tracked) -> list[str]:
 def selected(tracked) -> list[str]:
     """The tests this runs: every one no other job runs and no person runs by hand."""
     return [p for p in discover(tracked) if p not in ELSEWHERE and p not in MANUAL]
+
+
+def stem(path: str) -> str:
+    """The name a test shares with the script it tests: x_y for x-y.test.sh, test_x_y.py and x-y.sh alike."""
+    name = os.path.basename(path)
+    for suffix in (".test.sh", ".test.mjs"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    else:
+        name = name[len("test_"):-len(".py")] if kind(path) == "python" else os.path.splitext(name)[0]
+    return name.replace("-", "_")
+
+
+def changed(repo: pathlib.Path, tracked, paths) -> tuple[list[str], list[str]]:
+    """The tests the changed paths can break, and those of them too slow to run before a push (SLOWEST).
+    By name and by what a test runs, not by everything it reads: a test of the inputs a suite reads came up
+    for ship-gates.test.sh on 73 of 262 pushes that were not docs (w6/m1171). scripts/ops/ssh-hostkey.test.sh,
+    whose library is ops/lib/ssh-hostkey.sh, runs ops/fetch-app-kubeconfig.sh, and broke with it (5a4154e67e).
+    """
+    tracked, paths = set(tracked), set(paths)
+    cti = _sibling("ci_test_inputs")
+    scripts: dict[tuple[str, str], set[str]] = {}  # (directory, stem) -> the scripts there
+    for path in tracked:
+        if path.startswith(ROOT) and not kind(path) and path.endswith((".sh", ".py", ".mjs")):
+            scripts.setdefault((os.path.dirname(path), stem(path)), set()).add(path)
+    tests, picked = selected(tracked), set()
+    for test in tests:
+        own = scripts.get((os.path.dirname(test), stem(test)), set())
+        if test in paths or own & paths:
+            picked.add(test)
+        elif not own:
+            text = (repo / test).read_text(encoding="utf-8", errors="replace")
+            if any(path in paths for value, run in cti.shell_words(text) if run
+                   for path in cti.shell_paths(value, test, tracked)):
+                picked.add(test)
+    if any(path.startswith(ROOT) for path in paths):
+        picked.update(set(WHOLE_TREE) & set(tests))
+    return sorted(picked - SLOWEST.keys()), sorted(picked & SLOWEST.keys())
 
 
 def shard(tests: list[str], index: int, count: int) -> list[str]:
@@ -252,6 +301,11 @@ def command(path: str) -> list[str]:
     }[kind(path)]
 
 
+def by_hand(test: str) -> str:
+    """The command a person runs the test with, from the repository root."""
+    return " ".join(["python3", *command(test)[1:]] if kind(test) == "python" else command(test))
+
+
 def execute(repo: pathlib.Path, test: str) -> tuple[int, str, float]:
     """Exit code, combined output and seconds; 127 when the interpreter is missing."""
     start = time.monotonic()
@@ -296,6 +350,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--list", action="store_true", help="print the tests this would run, and run none")
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="tests to run at once")
     parser.add_argument("--shard", default="1/1", metavar="K/N", help="run only the Kth of N shares of the tests")
+    parser.add_argument("--changed", action="store_true",
+                        help="run only the tests the changed paths on stdin can break, but the slowest")
     parser.add_argument("filters", nargs="*", help="run only the tests whose path contains one of these")
     args = parser.parse_args(argv)
     repo = pathlib.Path(args.repo)
@@ -310,7 +366,13 @@ def main(argv: list[str]) -> int:
         print(f"run-tests: --shard takes K/N with 1 <= K <= N, not {args.shard}", file=sys.stderr)
         return 2
     found = problems(repo, tracked)
-    tests = [t for t in selected(tracked) if not args.filters or any(f in t for f in args.filters)]
+    tests = selected(tracked)
+    if args.changed:
+        tests, slow = changed(repo, tracked, sys.stdin.read().split())
+        for test in slow:
+            print(f"run-tests: skipped {test}, one of the slowest tests (about {SLOWEST[test]} s in CI, which runs "
+                  f"it after the push); run it by hand: {by_hand(test)}", file=sys.stderr, flush=True)
+    tests = [t for t in tests if not args.filters or any(f in t for f in args.filters)]
     if args.filters and not tests:
         print(f"run-tests: no test path contains {' or '.join(args.filters)}", file=sys.stderr)
         return 2
