@@ -31,6 +31,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/cachesave/cachesavetest"
@@ -280,6 +281,39 @@ func TestSaveGivesUpAtItsBudget(t *testing.T) {
 	}
 	if got := r.outcome(); !slices.Equal(got, []string{WaitedLine + " 0", Failed}) {
 		t.Errorf("outcome %q, want the save failed", got)
+	}
+}
+
+// The wait for BuildKit is reported and is not the save's own time: a wait
+// longer than the whole budget still leaves the budget to store in.
+func TestTheBudgetStartsOnceTheCacheIsExported(t *testing.T) {
+	r := newRig(t)
+	r.writeLayout("layer")
+	r.store.CloseConnections()
+	if err := os.Remove(r.cfg.ReadyFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(r.cfg.AliveFIFO, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := os.OpenFile(r.cfg.AliveFIFO, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
+	synctest.Test(t, func(*testing.T) {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			Run(context.Background(), r.cfg, io.Discard)
+		}()
+		time.Sleep(2*r.cfg.Budget + pollInterval/2)
+		r.write(r.cfg.ReadyFile, "")
+		<-done
+	})
+	got := r.outcome()
+	if len(got) != 2 || got[0] != WaitedLine+" 60" || !strings.HasPrefix(got[1], Saved+" ") {
+		t.Errorf("outcome %q, want the layout saved after a 60 s wait", got)
 	}
 }
 

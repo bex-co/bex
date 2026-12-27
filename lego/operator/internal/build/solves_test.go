@@ -366,6 +366,13 @@ func TestThePushWaitsForTheImageAlone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newBuildkitRig(t)
 			r.start()
+			// The push's date reads this clock, so no host's load moves its wait.
+			clock := filepath.Join(t.TempDir(), "clock")
+			writeFile(t, clock, "1000\n")
+			date := "#!/bin/sh\ncat " + clock + "\n: > " + clock + ".read\n"
+			if err := os.WriteFile(filepath.Join(r.bin, "date"), []byte(date), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			ran := filepath.Join(t.TempDir(), "ran")
 			cmd, message := r.pushCommand(o, ran)
 			var out strings.Builder
@@ -373,19 +380,28 @@ func TestThePushWaitsForTheImageAlone(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(1200 * time.Millisecond)
+			for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if _, err := os.Stat(clock + ".read"); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					_ = cmd.Process.Kill()
+					t.Fatal("the push never began to wait")
+				}
+			}
+			time.Sleep(500 * time.Millisecond)
 			if _, err := os.Stat(ran); err == nil {
 				t.Fatal("the push ran before the image was whole")
 			}
+			writeFile(t, clock, "1070\n")
 			r.write(imageReadyFile)
 			if err := cmd.Wait(); err != nil {
 				t.Fatalf("push: %v\n%s", err, out.String())
 			}
 			// BuildKit is still exporting the cache: it holds the FIFO yet.
 			raw, _ := os.ReadFile(message)
-			waited, ok := waitedSeconds(string(raw))
-			if !ok || waited < 1 || waited > 3 {
-				t.Errorf("termination message %q, want the 1 s the push waited", raw)
+			if waited, ok := waitedSeconds(string(raw)); !ok || waited != 70 {
+				t.Errorf("termination message %q, want the 70 s the push waited", raw)
 			}
 			if strings.Contains(out.String(), "Uploading build failed") {
 				t.Errorf("log:\n%s", out.String())
@@ -459,8 +475,9 @@ func TestAPushSeesAnImageWrittenJustBeforeBuildKitEnded(t *testing.T) {
 	}
 }
 
-// cache-save stores what BuildKit exported once it has, with its budget from
-// then on, and nothing when BuildKit ended first.
+// cache-save stores what BuildKit exported once it has, and nothing when
+// BuildKit ended first. How long it says it waited, and its budget from then
+// on, are internal/cachesave TestTheBudgetStartsOnceTheCacheIsExported's.
 func TestCacheSaveWaitsForTheCachesSolve(t *testing.T) {
 	o := dockerfileCacheOpts()
 	spec := s3Spec(o)
@@ -500,8 +517,8 @@ func TestCacheSaveWaitsForTheCachesSolve(t *testing.T) {
 		t.Errorf("outcome %q, want the layout saved", cache.outcomeLine())
 	}
 	raw, _ := os.ReadFile(cache.outcome)
-	if waited, ok := waitedSeconds(string(raw)); !ok || waited < 1 || waited > 3 {
-		t.Errorf("termination message %q, want the 1 s cache-save waited", raw)
+	if _, ok := waitedSeconds(string(raw)); !ok {
+		t.Errorf("termination message %q, want the seconds cache-save waited", raw)
 	}
 
 	// BuildKit ended without exporting: nothing stored, nothing reported.

@@ -41,8 +41,9 @@ import (
 // upload. Every request is logged as "<OP> <bucket>/<key>", OP one of LIST,
 // PUT, DELETE, CREATE, PART, COMPLETE and ABORT.
 type Store struct {
-	URL string
-	dir string
+	URL    string
+	dir    string
+	server *httptest.Server
 
 	mu   sync.Mutex
 	log  string
@@ -58,9 +59,14 @@ func New(t testing.TB, dir string) *Store {
 	s := &Store{dir: dir, ups: map[string]map[int][]byte{}}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
-	s.URL = server.URL
+	s.URL, s.server = server.URL, server
 	return s
 }
+
+// CloseConnections ends every connection with its answer. A client in a
+// testing/synctest bubble needs that: the bubble does not end while a
+// connection it opened is kept alive.
+func (s *Store) CloseConnections() { s.server.Config.SetKeepAlivesEnabled(false) }
 
 // LogTo appends every request to file from now on, "" for nowhere.
 func (s *Store) LogTo(file string) {
