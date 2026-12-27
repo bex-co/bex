@@ -545,107 +545,12 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	if err != nil {
 		return PostgresView{}, err
 	}
-	target, err := core.ParseTimeArg("targetTime", req.TargetTime)
-	if err != nil {
+	if err := s.recoverTargetWindow(ctx, src, name, req); err != nil {
 		return PostgresView{}, err
 	}
-	if !src.Status.BackupsEnabled {
-		return PostgresView{}, fmt.Errorf("%w: %q has no backups to recover from", core.ErrBadRequest, name)
-	}
-	// BackupsEnabled proves configuration, not a restorable point. Refuse an
-	// unestablished window before billing or Create so a dead recovery cannot
-	// provision paid capacity; source-read failures remain explicit errors.
-	window, err := s.recoveryWindow(ctx, src)
+	plan, version, err := recoverPlanVersion(src, req)
 	if err != nil {
 		return PostgresView{}, err
-	}
-	// The workspace plan's floor bounds the window as recovery info reports it
-	// (w7/m453, w7/075), so a target the picker never offered is refused here
-	// too. The base backups are read only when the floor cuts the window.
-	pitr, err := s.pitrWindowOf(ctx, src)
-	if err != nil {
-		return PostgresView{}, err
-	}
-	if window.cutBy(pitr.floor) {
-		_, completed, err := s.listBackups(ctx, src)
-		if err != nil {
-			return PostgresView{}, err
-		}
-		window = window.flooredAt(pitr.floor, completed)
-	}
-	if !window.established() {
-		return PostgresView{}, fmt.Errorf("%w: %q has no restore point yet; recovery becomes available once its first backup completes", core.ErrBadRequest, name)
-	}
-	// A point-in-time target outside [earliest restore point, now - ten
-	// minutes] is refused: before it, it can never bootstrap or lies outside
-	// the plan's window; after it, Render refuses it too. The restore database
-	// it provisions is paid capacity (ADR009; w21/029). The upper bound is now,
-	// not the last base backup: PITR replays archived WAL past it.
-	if !target.IsZero() {
-		earliest, parseErr := time.Parse(time.RFC3339, window.earliest)
-		if parseErr == nil && target.Before(earliest) {
-			return PostgresView{}, core.NewBadRequestError("RECOVERY_TARGET_BEFORE_WINDOW",
-				"targetTime is before the earliest restore point ("+window.earliest+")",
-				map[string]any{"earliestRecoveryTime": window.earliest})
-		}
-		now := s.Now()
-		if target.After(now) {
-			return PostgresView{}, core.NewBadRequestError("RECOVERY_TARGET_IN_FUTURE",
-				"targetTime is in the future", nil)
-		}
-		if latest := now.Add(-recoveryMinimumAge); target.After(latest) {
-			latestText := latest.UTC().Truncate(time.Second).Format(time.RFC3339)
-			return PostgresView{}, core.NewBadRequestError("RECOVERY_TARGET_TOO_RECENT",
-				"targetTime is within ten minutes of now; choose a time no later than "+latestText,
-				map[string]any{"latestTargetTime": latestText})
-		}
-	}
-	// Recovery was written as its own create path and inherited none of the
-	// shared create invariants (codex round-5 F5). A caller-supplied plan and
-	// version reached the CR unvalidated, and neither billing gate ran, so a
-	// recovery could provision paid capacity that CreatePostgres and SetPlan
-	// would both have refused for the identical cost.
-	//
-	// Only CALLER-SUPPLIED values are validated, exactly as CreatePostgres
-	// treats req.Version: an inherited plan/version comes from a Database that
-	// already exists, and re-validating it would refuse to recover an instance
-	// on a plan since retired from the catalog — or one whose version is empty
-	// because it takes the operator's default. The billing gates use the
-	// RESOLVED plan either way, because that is what the recovery actually costs.
-	//
-	// The plan resolves only after it is canonicalized: Render's API spells it
-	// basic_256mb or 1c-4g, and the CR accepts the catalog id alone (w34/006).
-	// A known plan below the source's tier is refused as Render refuses it
-	// (w6/m732).
-	if req.Plan != "" {
-		req.Plan = tiers.Postgres.CanonicalID(req.Plan)
-		if _, ok := tiers.Postgres.ByID(req.Plan); !ok {
-			return PostgresView{}, UnknownPlanError()
-		}
-		if allowed := recoveryPlans(src.Spec.Plan); !slices.Contains(allowed, req.Plan) {
-			return PostgresView{}, recoveryPlanBelowSourceError(req.Plan, src.Spec.Plan, allowed)
-		}
-	}
-	srcVersion := currentPostgresVersion(src)
-	if req.Version != "" {
-		if !postgresVersionKnown(req.Version) {
-			return PostgresView{}, fmt.Errorf("%w: version must be one of %s", core.ErrBadRequest, supportedPostgresVersionText())
-		}
-		if srcVersion != "" && req.Version != srcVersion {
-			return PostgresView{}, core.NewBadRequestError(
-				PostgresRecoveryVersionMismatchCode,
-				fmt.Sprintf("recovery must use the source database's PostgreSQL version (%s); recover at version %s first and then upgrade the recovered database", srcVersion, srcVersion),
-				map[string]any{"version": req.Version, "sourceVersion": srcVersion},
-			)
-		}
-	}
-	plan := req.Plan
-	if plan == "" {
-		plan = src.Spec.Plan
-	}
-	version := req.Version
-	if version == "" {
-		version = srcVersion
 	}
 	owner := src.Spec.EffectiveDatabaseUser(src.Name)
 	recoveredDefault := src.Spec.DefaultUser
@@ -776,6 +681,120 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	}
 	s.RecordDatabaseEffect(ctx, newDB, core.DatabaseCreated)
 	return s.view(newDB), nil
+}
+
+// recoverTargetWindow refuses a recovery whose source has no restorable
+// window yet, or whose targetTime falls outside that window.
+func (s *Service) recoverTargetWindow(ctx context.Context, src *appv1alpha1.Database, name string, req RecoverRequest) error {
+	target, err := core.ParseTimeArg("targetTime", req.TargetTime)
+	if err != nil {
+		return err
+	}
+	if !src.Status.BackupsEnabled {
+		return fmt.Errorf("%w: %q has no backups to recover from", core.ErrBadRequest, name)
+	}
+	// BackupsEnabled proves configuration, not a restorable point. Refuse an
+	// unestablished window before billing or Create so a dead recovery cannot
+	// provision paid capacity; source-read failures remain explicit errors.
+	window, err := s.recoveryWindow(ctx, src)
+	if err != nil {
+		return err
+	}
+	// The workspace plan's floor bounds the window as recovery info reports it
+	// (w7/m453, w7/075), so a target the picker never offered is refused here
+	// too. The base backups are read only when the floor cuts the window.
+	pitr, err := s.pitrWindowOf(ctx, src)
+	if err != nil {
+		return err
+	}
+	if window.cutBy(pitr.floor) {
+		_, completed, err := s.listBackups(ctx, src)
+		if err != nil {
+			return err
+		}
+		window = window.flooredAt(pitr.floor, completed)
+	}
+	if !window.established() {
+		return fmt.Errorf("%w: %q has no restore point yet; recovery becomes available once its first backup completes", core.ErrBadRequest, name)
+	}
+	// A point-in-time target outside [earliest restore point, now - ten
+	// minutes] is refused: before it, it can never bootstrap or lies outside
+	// the plan's window; after it, Render refuses it too. The restore database
+	// it provisions is paid capacity (ADR009; w21/029). The upper bound is now,
+	// not the last base backup: PITR replays archived WAL past it.
+	if !target.IsZero() {
+		earliest, parseErr := time.Parse(time.RFC3339, window.earliest)
+		if parseErr == nil && target.Before(earliest) {
+			return core.NewBadRequestError("RECOVERY_TARGET_BEFORE_WINDOW",
+				"targetTime is before the earliest restore point ("+window.earliest+")",
+				map[string]any{"earliestRecoveryTime": window.earliest})
+		}
+		now := s.Now()
+		if target.After(now) {
+			return core.NewBadRequestError("RECOVERY_TARGET_IN_FUTURE",
+				"targetTime is in the future", nil)
+		}
+		if latest := now.Add(-recoveryMinimumAge); target.After(latest) {
+			latestText := latest.UTC().Truncate(time.Second).Format(time.RFC3339)
+			return core.NewBadRequestError("RECOVERY_TARGET_TOO_RECENT",
+				"targetTime is within ten minutes of now; choose a time no later than "+latestText,
+				map[string]any{"latestTargetTime": latestText})
+		}
+	}
+	return nil
+}
+
+// recoverPlanVersion validates a caller-supplied plan and version against the
+// source, and resolves the plan and version the recovered database runs.
+func recoverPlanVersion(src *appv1alpha1.Database, req RecoverRequest) (string, string, error) {
+	// Recovery was written as its own create path and inherited none of the
+	// shared create invariants (codex round-5 F5). A caller-supplied plan and
+	// version reached the CR unvalidated, and neither billing gate ran, so a
+	// recovery could provision paid capacity that CreatePostgres and SetPlan
+	// would both have refused for the identical cost.
+	//
+	// Only CALLER-SUPPLIED values are validated, exactly as CreatePostgres
+	// treats req.Version: an inherited plan/version comes from a Database that
+	// already exists, and re-validating it would refuse to recover an instance
+	// on a plan since retired from the catalog — or one whose version is empty
+	// because it takes the operator's default. The billing gates use the
+	// RESOLVED plan either way, because that is what the recovery actually costs.
+	//
+	// The plan resolves only after it is canonicalized: Render's API spells it
+	// basic_256mb or 1c-4g, and the CR accepts the catalog id alone (w34/006).
+	// A known plan below the source's tier is refused as Render refuses it
+	// (w6/m732).
+	if req.Plan != "" {
+		req.Plan = tiers.Postgres.CanonicalID(req.Plan)
+		if _, ok := tiers.Postgres.ByID(req.Plan); !ok {
+			return "", "", UnknownPlanError()
+		}
+		if allowed := recoveryPlans(src.Spec.Plan); !slices.Contains(allowed, req.Plan) {
+			return "", "", recoveryPlanBelowSourceError(req.Plan, src.Spec.Plan, allowed)
+		}
+	}
+	srcVersion := currentPostgresVersion(src)
+	if req.Version != "" {
+		if !postgresVersionKnown(req.Version) {
+			return "", "", fmt.Errorf("%w: version must be one of %s", core.ErrBadRequest, supportedPostgresVersionText())
+		}
+		if srcVersion != "" && req.Version != srcVersion {
+			return "", "", core.NewBadRequestError(
+				PostgresRecoveryVersionMismatchCode,
+				fmt.Sprintf("recovery must use the source database's PostgreSQL version (%s); recover at version %s first and then upgrade the recovered database", srcVersion, srcVersion),
+				map[string]any{"version": req.Version, "sourceVersion": srcVersion},
+			)
+		}
+	}
+	plan := req.Plan
+	if plan == "" {
+		plan = src.Spec.Plan
+	}
+	version := req.Version
+	if version == "" {
+		version = srcVersion
+	}
+	return plan, version, nil
 }
 
 // recoveryDatadog is a recovery's Datadog monitoring, by Render's rule: the

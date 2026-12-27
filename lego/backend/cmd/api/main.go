@@ -222,6 +222,7 @@ const drainWindow = 15 * time.Second
 // open exits as before.
 const streamDrainBound = time.Hour
 
+//nolint:gocyclo // w22/m1227, parked, rewrites main's start-up and drops this once main is at 50 or less (w7/m1094)
 func main() {
 	ctrl.SetLogger(controllerRuntimeLogger())
 	ctx := ctrl.SetupSignalHandler()

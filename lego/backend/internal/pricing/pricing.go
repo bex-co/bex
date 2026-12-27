@@ -1591,122 +1591,26 @@ func parseSheet(raw []byte) (*Sheet, error) {
 	if err := s.parseSpendControls(f); err != nil {
 		return nil, err
 	}
-	s.agentModelUpstream = make(map[string]upstreamPrice, len(f.AgentModel.UpstreamPrices))
-	for _, p := range f.AgentModel.UpstreamPrices {
-		if _, dup := s.agentModelUpstream[p.Model]; p.Model == "" || dup {
-			return nil, fmt.Errorf("agentModel.upstreamPrices: empty or duplicate model %q", p.Model)
-		}
-		for _, rate := range []float64{p.Input, p.CachedInput, p.Output} {
-			if math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 {
-				return nil, fmt.Errorf("agentModel.upstreamPrices: %q has an invalid rate", p.Model)
-			}
-		}
-		s.agentModelUpstream[p.Model] = p
+	if err := s.parseAgentModelUpstream(f); err != nil {
+		return nil, err
 	}
-	for _, e := range f.Compute {
-		if e.Tier == "" {
-			return nil, fmt.Errorf("compute entry has empty tier")
-		}
-		s.compute[e.Tier] = e.USDPerSecond
-		if e.USDPerSecond > 0 {
-			r, ok := new(big.Rat).SetString(strconv.FormatFloat(e.USDPerSecond, 'f', -1, 64))
-			if !ok {
-				return nil, fmt.Errorf("compute tier %s has a non-finite rate", e.Tier)
-			}
-			if s.computeMicroUSD == nil {
-				s.computeMicroUSD = map[string]*big.Rat{}
-			}
-			s.computeMicroUSD[e.Tier] = r.Mul(r, big.NewRat(1_000_000, 1))
-		}
+	if err := s.parseCompute(f); err != nil {
+		return nil, err
 	}
 	if err := s.parseCronJob(f.CronJob); err != nil {
 		return nil, err
 	}
-	for _, e := range f.Postgres {
-		if e.Tier == "" {
-			return nil, fmt.Errorf("postgres entry has empty tier")
-		}
-		s.postgres[e.Tier] = e.USDPerSecond
-		if e.USDPerSecond > 0 {
-			r, ok := new(big.Rat).SetString(strconv.FormatFloat(e.USDPerSecond, 'f', -1, 64))
-			if !ok {
-				return nil, fmt.Errorf("postgres tier %s has a non-finite rate", e.Tier)
-			}
-			if s.postgresUSD == nil {
-				s.postgresUSD = map[string]*big.Rat{}
-			}
-			s.postgresUSD[e.Tier] = r
-		}
+	if err := s.parsePostgres(f); err != nil {
+		return nil, err
 	}
-	for _, e := range f.KeyValue {
-		if e.Tier == "" {
-			return nil, fmt.Errorf("keyvalue entry has empty tier")
-		}
-		s.keyvalue[e.Tier] = e.USDPerSecond
-		if e.USDPerSecond > 0 {
-			r, ok := new(big.Rat).SetString(strconv.FormatFloat(e.USDPerSecond, 'f', -1, 64))
-			if !ok {
-				return nil, fmt.Errorf("keyvalue tier %s has a non-finite rate", e.Tier)
-			}
-			if s.keyvalueMicroUSD == nil {
-				s.keyvalueMicroUSD = map[string]*big.Rat{}
-			}
-			s.keyvalueMicroUSD[e.Tier] = r.Mul(r, big.NewRat(1_000_000, 1))
-		}
+	if err := s.parseKeyValue(f); err != nil {
+		return nil, err
 	}
-	s.buildIncluded = make(map[string]int64, len(f.Build.IncludedMinutes))
-	for _, e := range f.Build.IncludedMinutes {
-		if !slices.Contains(store.WorkspacePlans, e.Plan) {
-			return nil, fmt.Errorf("build includedMinutes plan %q is not a workspace plan", e.Plan)
-		}
-		if _, dup := s.buildIncluded[e.Plan]; dup {
-			return nil, fmt.Errorf("build includedMinutes lists plan %s twice", e.Plan)
-		}
-		if e.Minutes < 0 {
-			return nil, fmt.Errorf("build includedMinutes for %s is negative", e.Plan)
-		}
-		s.buildIncluded[e.Plan] = e.Minutes * 60
+	if err := s.parseIncluded(f); err != nil {
+		return nil, err
 	}
-	s.egressIncluded = make(map[string]int64, len(f.Bandwidth.IncludedGB))
-	for _, e := range f.Bandwidth.IncludedGB {
-		if !slices.Contains(store.WorkspacePlans, e.Plan) {
-			return nil, fmt.Errorf("bandwidth includedGB plan %q is not a workspace plan", e.Plan)
-		}
-		if _, dup := s.egressIncluded[e.Plan]; dup {
-			return nil, fmt.Errorf("bandwidth includedGB lists plan %s twice", e.Plan)
-		}
-		if e.GB < 0 {
-			return nil, fmt.Errorf("bandwidth includedGB for %s is negative", e.Plan)
-		}
-		s.egressIncluded[e.Plan] = e.GB * BytesPerGiB
-	}
-	for _, e := range f.Workspace {
-		if e.Plan == "" {
-			return nil, fmt.Errorf("workspace entry has empty plan")
-		}
-		switch e.Plan {
-		case store.PlanHobby, store.PlanPro, store.PlanScale:
-		default:
-			return nil, fmt.Errorf("workspace plan %q is not a cataloged monthly SKU", e.Plan)
-		}
-		if e.USDPerMonth < 0 {
-			return nil, fmt.Errorf("workspace plan %s has negative usdPerMonth", e.Plan)
-		}
-		if want := planFeePer(e.Plan); e.Per != want {
-			return nil, fmt.Errorf("workspace plan %s is charged per %q, not %q (ADR115 D2)", e.Plan, want, e.Per)
-		}
-		s.workspace[e.Plan] = e.USDPerMonth
-	}
-	for _, plan := range []string{store.PlanHobby, store.PlanPro, store.PlanScale} {
-		if _, ok := s.workspace[plan]; !ok {
-			return nil, fmt.Errorf("workspace is missing plan %s", plan)
-		}
-	}
-	if s.workspace[store.PlanHobby] != 0 {
-		return nil, fmt.Errorf("workspace hobby usdPerMonth must be 0")
-	}
-	if s.workspace[store.PlanPro] <= 0 || s.workspace[store.PlanScale] <= 0 {
-		return nil, fmt.Errorf("workspace pro and scale usdPerMonth must be positive")
+	if err := s.parseWorkspace(f); err != nil {
+		return nil, err
 	}
 	public, err := publicSheetJSON(f)
 	if err != nil {
@@ -1714,4 +1618,150 @@ func parseSheet(raw []byte) (*Sheet, error) {
 	}
 	s.publicJSON = public
 	return s, nil
+}
+
+// parseAgentModelUpstream reads agentModel.upstreamPrices, one model at a
+// time.
+func (s *Sheet) parseAgentModelUpstream(f sheetFile) error {
+	s.agentModelUpstream = make(map[string]upstreamPrice, len(f.AgentModel.UpstreamPrices))
+	for _, p := range f.AgentModel.UpstreamPrices {
+		if _, dup := s.agentModelUpstream[p.Model]; p.Model == "" || dup {
+			return fmt.Errorf("agentModel.upstreamPrices: empty or duplicate model %q", p.Model)
+		}
+		for _, rate := range []float64{p.Input, p.CachedInput, p.Output} {
+			if math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 {
+				return fmt.Errorf("agentModel.upstreamPrices: %q has an invalid rate", p.Model)
+			}
+		}
+		s.agentModelUpstream[p.Model] = p
+	}
+	return nil
+}
+
+// parseCompute reads the compute tiers' per-second rates.
+func (s *Sheet) parseCompute(f sheetFile) error {
+	for _, e := range f.Compute {
+		if e.Tier == "" {
+			return fmt.Errorf("compute entry has empty tier")
+		}
+		s.compute[e.Tier] = e.USDPerSecond
+		if e.USDPerSecond > 0 {
+			r, ok := new(big.Rat).SetString(strconv.FormatFloat(e.USDPerSecond, 'f', -1, 64))
+			if !ok {
+				return fmt.Errorf("compute tier %s has a non-finite rate", e.Tier)
+			}
+			if s.computeMicroUSD == nil {
+				s.computeMicroUSD = map[string]*big.Rat{}
+			}
+			s.computeMicroUSD[e.Tier] = r.Mul(r, big.NewRat(1_000_000, 1))
+		}
+	}
+	return nil
+}
+
+// parsePostgres reads the Postgres tiers' per-second rates.
+func (s *Sheet) parsePostgres(f sheetFile) error {
+	for _, e := range f.Postgres {
+		if e.Tier == "" {
+			return fmt.Errorf("postgres entry has empty tier")
+		}
+		s.postgres[e.Tier] = e.USDPerSecond
+		if e.USDPerSecond > 0 {
+			r, ok := new(big.Rat).SetString(strconv.FormatFloat(e.USDPerSecond, 'f', -1, 64))
+			if !ok {
+				return fmt.Errorf("postgres tier %s has a non-finite rate", e.Tier)
+			}
+			if s.postgresUSD == nil {
+				s.postgresUSD = map[string]*big.Rat{}
+			}
+			s.postgresUSD[e.Tier] = r
+		}
+	}
+	return nil
+}
+
+// parseKeyValue reads the Key Value tiers' per-second rates.
+func (s *Sheet) parseKeyValue(f sheetFile) error {
+	for _, e := range f.KeyValue {
+		if e.Tier == "" {
+			return fmt.Errorf("keyvalue entry has empty tier")
+		}
+		s.keyvalue[e.Tier] = e.USDPerSecond
+		if e.USDPerSecond > 0 {
+			r, ok := new(big.Rat).SetString(strconv.FormatFloat(e.USDPerSecond, 'f', -1, 64))
+			if !ok {
+				return fmt.Errorf("keyvalue tier %s has a non-finite rate", e.Tier)
+			}
+			if s.keyvalueMicroUSD == nil {
+				s.keyvalueMicroUSD = map[string]*big.Rat{}
+			}
+			s.keyvalueMicroUSD[e.Tier] = r.Mul(r, big.NewRat(1_000_000, 1))
+		}
+	}
+	return nil
+}
+
+// parseIncluded reads each plan's included build minutes and bandwidth.
+func (s *Sheet) parseIncluded(f sheetFile) error {
+	s.buildIncluded = make(map[string]int64, len(f.Build.IncludedMinutes))
+	for _, e := range f.Build.IncludedMinutes {
+		if !slices.Contains(store.WorkspacePlans, e.Plan) {
+			return fmt.Errorf("build includedMinutes plan %q is not a workspace plan", e.Plan)
+		}
+		if _, dup := s.buildIncluded[e.Plan]; dup {
+			return fmt.Errorf("build includedMinutes lists plan %s twice", e.Plan)
+		}
+		if e.Minutes < 0 {
+			return fmt.Errorf("build includedMinutes for %s is negative", e.Plan)
+		}
+		s.buildIncluded[e.Plan] = e.Minutes * 60
+	}
+	s.egressIncluded = make(map[string]int64, len(f.Bandwidth.IncludedGB))
+	for _, e := range f.Bandwidth.IncludedGB {
+		if !slices.Contains(store.WorkspacePlans, e.Plan) {
+			return fmt.Errorf("bandwidth includedGB plan %q is not a workspace plan", e.Plan)
+		}
+		if _, dup := s.egressIncluded[e.Plan]; dup {
+			return fmt.Errorf("bandwidth includedGB lists plan %s twice", e.Plan)
+		}
+		if e.GB < 0 {
+			return fmt.Errorf("bandwidth includedGB for %s is negative", e.Plan)
+		}
+		s.egressIncluded[e.Plan] = e.GB * BytesPerGiB
+	}
+	return nil
+}
+
+// parseWorkspace reads the workspace plans' monthly fees and checks every
+// plan is priced.
+func (s *Sheet) parseWorkspace(f sheetFile) error {
+	for _, e := range f.Workspace {
+		if e.Plan == "" {
+			return fmt.Errorf("workspace entry has empty plan")
+		}
+		switch e.Plan {
+		case store.PlanHobby, store.PlanPro, store.PlanScale:
+		default:
+			return fmt.Errorf("workspace plan %q is not a cataloged monthly SKU", e.Plan)
+		}
+		if e.USDPerMonth < 0 {
+			return fmt.Errorf("workspace plan %s has negative usdPerMonth", e.Plan)
+		}
+		if want := planFeePer(e.Plan); e.Per != want {
+			return fmt.Errorf("workspace plan %s is charged per %q, not %q (ADR115 D2)", e.Plan, want, e.Per)
+		}
+		s.workspace[e.Plan] = e.USDPerMonth
+	}
+	for _, plan := range []string{store.PlanHobby, store.PlanPro, store.PlanScale} {
+		if _, ok := s.workspace[plan]; !ok {
+			return fmt.Errorf("workspace is missing plan %s", plan)
+		}
+	}
+	if s.workspace[store.PlanHobby] != 0 {
+		return fmt.Errorf("workspace hobby usdPerMonth must be 0")
+	}
+	if s.workspace[store.PlanPro] <= 0 || s.workspace[store.PlanScale] <= 0 {
+		return fmt.Errorf("workspace pro and scale usdPerMonth must be positive")
+	}
+	return nil
 }

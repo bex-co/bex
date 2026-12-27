@@ -877,20 +877,9 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 		return BuildSourceView{}, fmt.Errorf("%w: git and image are mutually exclusive", core.ErrBadRequest)
 	}
 	oldName := buildSourceName(a)
-	var name string
-	if req.Name != nil {
-		name, err = core.TrimmedLabel(*req.Name)
-		if err != nil {
-			return BuildSourceView{}, err
-		}
-		if name == "" {
-			return BuildSourceView{}, fmt.Errorf("%w: name cannot be empty", core.ErrBadRequest)
-		}
-		if name != oldName {
-			if err := s.checkBuildSourceName(ctx, tenantID, name, a.Name); err != nil {
-				return BuildSourceView{}, err
-			}
-		}
+	name, err := s.updateBuildSourceName(ctx, a, tenantID, oldName, req)
+	if err != nil {
+		return BuildSourceView{}, err
 	}
 	nameChanged := name != "" && name != oldName
 	patch, build, targetRegion, err := buildSourcePatch(a, req)
@@ -929,41 +918,17 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 	// A source that has not built yet takes a new image into its first build,
 	// and a suspended one releases nothing.
 	newImage := imageBacked && probe.Spec.Image != a.Spec.Image && core.CurrentBuild(a) != "" && !a.Spec.Suspended
-	pullSecret := ""
-	if imageBacked {
-		// The linked services pull with this Secret. A Git source's build
-		// trigger writes its own, and an image source has no build to trigger.
-		if pullSecret, err = s.ensureExternalRegistryPullSecret(ctx, probe); err != nil {
-			return BuildSourceView{}, err
-		}
-	}
-	if newImage {
-		// Before any write, so a request that ends while it waits saves nothing.
-		lister, _ := s.Store.(rollout.DeployLister)
-		if err := rollout.AwaitAdoption(ctx, s.Client, lister, a, 0); err != nil {
-			return BuildSourceView{}, err
-		}
+	pullSecret, err := s.updateBuildSourcePrepareImage(ctx, a, probe, imageBacked, newImage)
+	if err != nil {
+		return BuildSourceView{}, err
 	}
 	// Commit a rename before mutating live source or marking source-pending so
 	// a concurrent 409 BUILD_SOURCE_NAME_TAKEN leaves the source intact.
-	if nameChanged && s.Store != nil {
-		if err := s.Store.SetAppDisplayName(ctx, id, name); err != nil {
-			if errors.Is(err, store.ErrBuildSourceNameTaken) {
-				return BuildSourceView{}, errBuildSourceNameTaken(name)
-			}
-			return BuildSourceView{}, err
-		}
+	if err := s.updateBuildSourceRename(ctx, id, name, nameChanged); err != nil {
+		return BuildSourceView{}, err
 	}
-	if buildChanged {
-		if err := s.markSourcePending(ctx, a); err != nil {
-			return BuildSourceView{}, err
-		}
-		if sourceChanged && s.Store != nil {
-			if _, err := s.Store.SetAppSource(ctx, id, next.repo, next.image, next.branch, clonePtr(next.registryCredentialID)); err != nil {
-				return BuildSourceView{}, fmt.Errorf("update source of truth: %w", err)
-			}
-			s.recordGitHubRepoID(ctx, id, next)
-		}
+	if err := s.updateBuildSourceHoldSource(ctx, a, id, next, buildChanged, sourceChanged); err != nil {
+		return BuildSourceView{}, err
 	}
 	oldCloneSecret, repoChanged := a.Spec.CloneSecret, sourceChanged && next.repo != a.Spec.Repo
 	save := s.patchUntracked
@@ -1008,6 +973,77 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 	// Not GetBuildSource: it would answer 403 to a token without bex.read, whose
 	// edit is already live (w36/037).
 	return s.buildSourceView(ctx, a)
+}
+
+// updateBuildSourceName validates the name an update requests, "" when it
+// sends none, and checks a new one is free in the workspace.
+func (s *Service) updateBuildSourceName(ctx context.Context, a *appv1alpha1.App, tenantID, oldName string, req UpdateBuildSourceRequest) (name string, err error) {
+	if req.Name != nil {
+		name, err = core.TrimmedLabel(*req.Name)
+		if err != nil {
+			return "", err
+		}
+		if name == "" {
+			return "", fmt.Errorf("%w: name cannot be empty", core.ErrBadRequest)
+		}
+		if name != oldName {
+			if err := s.checkBuildSourceName(ctx, tenantID, name, a.Name); err != nil {
+				return "", err
+			}
+		}
+	}
+	return name, nil
+}
+
+// updateBuildSourcePrepareImage readies an image-backed update before any
+// write: it ensures the pull Secret, returned, and waits for the operator to
+// adopt the build ahead of a new image.
+func (s *Service) updateBuildSourcePrepareImage(ctx context.Context, a, probe *appv1alpha1.App, imageBacked, newImage bool) (pullSecret string, err error) {
+	if imageBacked {
+		// The linked services pull with this Secret. A Git source's build
+		// trigger writes its own, and an image source has no build to trigger.
+		if pullSecret, err = s.ensureExternalRegistryPullSecret(ctx, probe); err != nil {
+			return "", err
+		}
+	}
+	if newImage {
+		// Before any write, so a request that ends while it waits saves nothing.
+		lister, _ := s.Store.(rollout.DeployLister)
+		if err := rollout.AwaitAdoption(ctx, s.Client, lister, a, 0); err != nil {
+			return "", err
+		}
+	}
+	return pullSecret, nil
+}
+
+// updateBuildSourceRename commits an update's new name to the store.
+func (s *Service) updateBuildSourceRename(ctx context.Context, id, name string, nameChanged bool) error {
+	if nameChanged && s.Store != nil {
+		if err := s.Store.SetAppDisplayName(ctx, id, name); err != nil {
+			if errors.Is(err, store.ErrBuildSourceNameTaken) {
+				return errBuildSourceNameTaken(name)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// updateBuildSourceHoldSource marks a build-changing update source-pending and
+// writes a changed source to the store's source of truth.
+func (s *Service) updateBuildSourceHoldSource(ctx context.Context, a *appv1alpha1.App, id string, next sourceFields, buildChanged, sourceChanged bool) error {
+	if buildChanged {
+		if err := s.markSourcePending(ctx, a); err != nil {
+			return err
+		}
+		if sourceChanged && s.Store != nil {
+			if _, err := s.Store.SetAppSource(ctx, id, next.repo, next.image, next.branch, clonePtr(next.registryCredentialID)); err != nil {
+				return fmt.Errorf("update source of truth: %w", err)
+			}
+			s.recordGitHubRepoID(ctx, id, next)
+		}
+	}
+	return nil
 }
 
 // saveSourceImage is the App write of an edit that gives a built carrier

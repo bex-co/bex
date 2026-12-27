@@ -1213,95 +1213,10 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		open := openByApp[d.ID]
 		cur, ok := byID[d.ID]
 		if !ok {
-			app, err := r.createApp(ctx, d, rules)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("create App %s/%s: %w", d.TenantName, d.Name, err))
-			} else {
-				// Its rules are from the start of the pass, and a change since
-				// found no App to give the new ones.
-				strays.add(d.EnvironmentID, app)
-				rules.strays = append(rules.strays, app)
-			}
-			// The CR is missing from this pass's List: no rollout record to honor.
-			r.settleAbandonedDeploys(ctx, d, open, nil)
+			errs = append(errs, r.reconcileOnceCreateApp(ctx, d, open, rules, strays)...)
 			continue
 		}
-		// Never converge another control plane's App (w6/m39): re-stamping it to
-		// our identity would let the delete pass below legitimately reap it
-		// later, bypassing the ownership guard in one hop. Deliberately not
-		// ownedBy — an UNLABELED App must stay adoptable (that is how a pre-m39
-		// CR gains its label), while only the default identity may prune one.
-		if owner := cur.Labels[ControlPlaneLabel]; owner != "" && owner != r.identity() {
-			errs = append(errs, fmt.Errorf("App %s belongs to control plane %q, not %q", cur.Name, owner, r.identity()))
-			// Another plane rolls this release; its recorded start is the
-			// honest clock for our row, delaying the backstop but never
-			// advancing the row.
-			r.settleAbandonedDeploys(ctx, d, open, cur)
-			continue
-		}
-		// A row created before the type column existed (migration 0095) learns
-		// its type from its own live CR, which has carried spec.type all along —
-		// so the projector's create path can rebuild it correctly if the CR ever
-		// goes missing. One write per row, ever: the healed row comes back typed
-		// on the next pass. Failures are logged, not fatal.
-		if d.Type == "" && cur.Spec.Type != "" {
-			if _, err := r.Store.BackfillAppType(ctx, d.ID, cur.Spec.Type); err != nil {
-				log.Printf("controlplane: backfill type for %s: %v", cur.Name, err)
-			}
-		}
-		openMove, err := r.placeDesired(ctx, &d, cur)
-		if err != nil {
-			errs = append(errs, err)
-		}
-		// Project desired spec only; observed status (phase/url) is read from
-		// the CR by bex-api, never copied back into Postgres. Labels are
-		// re-stamped so a LabelTenant value change migrates without a relabel.
-		want := projectSpec(d)
-		checkedImageVersion, versionErr := strconv.ParseInt(cur.Annotations[resourcemeta.AnnotCheckedImageVersion], 10, 64)
-		if cur.Annotations[resourcemeta.AnnotCheckedDeployReceipt] != "" ||
-			(versionErr == nil && checkedImageVersion >= 0 && d.SourceRevision <= checkedImageVersion) {
-			// Receipt cleanup can finish between the row and CR snapshots. Keep
-			// ignoring the consumed image until the row snapshot is newer, while
-			// continuing to project all other owned intent.
-			want.Image = cur.Spec.Image
-		}
-		if id := want.RegistryCredentialID; id != nil && *id != "" && equalStringPtrs(cur.Spec.RegistryCredentialID, id) &&
-			cur.Spec.ExternalRegistryPullSecret == appv1alpha1.LegacyExternalRegistryPullSecretName(cur.Name) {
-			// A service that went live before per-credential Secrets keeps the
-			// legacy one while its credential stands: renaming it would roll
-			// every credentialed service onto a Secret only its next deploy
-			// materializes (w8/m529).
-			want.ExternalRegistryPullSecret = cur.Spec.ExternalRegistryPullSecret
-		}
-		before := cur.Spec
-		specChanged := applyOwnedSpec(&cur.Spec, want)
-		labelsChanged := stampLabels(cur, d, r.identity(), r.ManagedOIDC)
-		if !openMove && core.ServiceMoveOver(cur, d.EnvironmentID) {
-			labelsChanged = core.EndServiceMove(cur)
-		}
-		if specChanged || labelsChanged {
-			err := holdCopiedSource(cur, before)
-			if err == nil {
-				err = r.Client.Update(ctx, cur)
-			}
-			if err != nil {
-				errs = append(errs, fmt.Errorf("update App %s: %w", cur.Name, err))
-				// The CR was read but not converged: its rollout record still
-				// times the row, so a transient update failure cannot close a
-				// live rollout's deploy before the operator's window ends.
-				r.settleAbandonedDeploys(ctx, d, open, cur)
-				continue
-			}
-		}
-		// d has the rules of the row's environment, not of one the App is left in.
-		if openMove || !d.EnvironmentRules.enforcedBy(cur, d.EnvironmentID) {
-			strays.add(d.EnvironmentID, cur)
-		}
-		if !rules.enforcedBy(cur) {
-			rules.strays = append(rules.strays, cur)
-		}
-		r.refreshOpenDeployCloneSecret(ctx, d, cur, open, specReadAt)
-		r.recordObservations(ctx, d, cur, open)
+		errs = append(errs, r.reconcileOnceUpdateApp(ctx, d, cur, open, rules, strays, specReadAt)...)
 	}
 	// Rows deleted from Postgres → delete their projected CR. The List above is
 	// CLUSTER-scoped and app ids are per-database xids, so another control
@@ -1315,6 +1230,133 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 	// Only an App whose deletion the database recorded is deleted, and only
 	// when the pass's deletions pass the guard (ADR003 § Deleting only what the
 	// database deleted).
+	errs = append(errs, r.reconcileOncePruneApps(ctx, byID, seen)...)
+	// Datastores have no desired row here. Their sibling pass records observed
+	// state and repairs only provably stale project/environment references.
+	if err := r.reconcileDatastores(ctx, strays, rules); err != nil {
+		errs = append(errs, err)
+	}
+	if err := r.repairWorkspaceRules(ctx, rules.strays); err != nil {
+		errs = append(errs, err)
+	}
+	if err := r.repairRules(ctx, strays); err != nil {
+		errs = append(errs, err)
+	}
+	// Product sampling gets one shared pass budget AFTER deployment/lifecycle
+	// write-back, not a fresh timeout per App ahead of critical reconciliation.
+	if r.ProductObserver != nil {
+		r.reconcileOnceObserveProducts(ctx, desired, byID, seen)
+	}
+	return errors.Join(errs...)
+}
+
+// reconcileOnceCreateApp creates the App CR missing for row d and settles its
+// abandoned deploys. It returns the error the pass collects, if any.
+func (r *Reconciler) reconcileOnceCreateApp(ctx context.Context, d DesiredApp, open []Deploy, rules *workspaceRules, strays strayMembers) []error {
+	var errs []error
+	app, err := r.createApp(ctx, d, rules)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("create App %s/%s: %w", d.TenantName, d.Name, err))
+	} else {
+		// Its rules are from the start of the pass, and a change since
+		// found no App to give the new ones.
+		strays.add(d.EnvironmentID, app)
+		rules.strays = append(rules.strays, app)
+	}
+	// The CR is missing from this pass's List: no rollout record to honor.
+	r.settleAbandonedDeploys(ctx, d, open, nil)
+	return errs
+}
+
+// reconcileOnceUpdateApp converges row d's existing App CR cur: its spec and
+// labels re-projected, its strays noted and its observations recorded. It
+// returns the errors the pass collects, in the order they arose.
+func (r *Reconciler) reconcileOnceUpdateApp(ctx context.Context, d DesiredApp, cur *appv1alpha1.App, open []Deploy, rules *workspaceRules, strays strayMembers, specReadAt time.Time) []error {
+	var errs []error
+	// Never converge another control plane's App (w6/m39): re-stamping it to
+	// our identity would let the delete pass below legitimately reap it
+	// later, bypassing the ownership guard in one hop. Deliberately not
+	// ownedBy — an UNLABELED App must stay adoptable (that is how a pre-m39
+	// CR gains its label), while only the default identity may prune one.
+	if owner := cur.Labels[ControlPlaneLabel]; owner != "" && owner != r.identity() {
+		errs = append(errs, fmt.Errorf("App %s belongs to control plane %q, not %q", cur.Name, owner, r.identity()))
+		// Another plane rolls this release; its recorded start is the
+		// honest clock for our row, delaying the backstop but never
+		// advancing the row.
+		r.settleAbandonedDeploys(ctx, d, open, cur)
+		return errs
+	}
+	// A row created before the type column existed (migration 0095) learns
+	// its type from its own live CR, which has carried spec.type all along —
+	// so the projector's create path can rebuild it correctly if the CR ever
+	// goes missing. One write per row, ever: the healed row comes back typed
+	// on the next pass. Failures are logged, not fatal.
+	if d.Type == "" && cur.Spec.Type != "" {
+		if _, err := r.Store.BackfillAppType(ctx, d.ID, cur.Spec.Type); err != nil {
+			log.Printf("controlplane: backfill type for %s: %v", cur.Name, err)
+		}
+	}
+	openMove, err := r.placeDesired(ctx, &d, cur)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	// Project desired spec only; observed status (phase/url) is read from
+	// the CR by bex-api, never copied back into Postgres. Labels are
+	// re-stamped so a LabelTenant value change migrates without a relabel.
+	want := projectSpec(d)
+	checkedImageVersion, versionErr := strconv.ParseInt(cur.Annotations[resourcemeta.AnnotCheckedImageVersion], 10, 64)
+	if cur.Annotations[resourcemeta.AnnotCheckedDeployReceipt] != "" ||
+		(versionErr == nil && checkedImageVersion >= 0 && d.SourceRevision <= checkedImageVersion) {
+		// Receipt cleanup can finish between the row and CR snapshots. Keep
+		// ignoring the consumed image until the row snapshot is newer, while
+		// continuing to project all other owned intent.
+		want.Image = cur.Spec.Image
+	}
+	if id := want.RegistryCredentialID; id != nil && *id != "" && equalStringPtrs(cur.Spec.RegistryCredentialID, id) &&
+		cur.Spec.ExternalRegistryPullSecret == appv1alpha1.LegacyExternalRegistryPullSecretName(cur.Name) {
+		// A service that went live before per-credential Secrets keeps the
+		// legacy one while its credential stands: renaming it would roll
+		// every credentialed service onto a Secret only its next deploy
+		// materializes (w8/m529).
+		want.ExternalRegistryPullSecret = cur.Spec.ExternalRegistryPullSecret
+	}
+	before := cur.Spec
+	specChanged := applyOwnedSpec(&cur.Spec, want)
+	labelsChanged := stampLabels(cur, d, r.identity(), r.ManagedOIDC)
+	if !openMove && core.ServiceMoveOver(cur, d.EnvironmentID) {
+		labelsChanged = core.EndServiceMove(cur)
+	}
+	if specChanged || labelsChanged {
+		err := holdCopiedSource(cur, before)
+		if err == nil {
+			err = r.Client.Update(ctx, cur)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("update App %s: %w", cur.Name, err))
+			// The CR was read but not converged: its rollout record still
+			// times the row, so a transient update failure cannot close a
+			// live rollout's deploy before the operator's window ends.
+			r.settleAbandonedDeploys(ctx, d, open, cur)
+			return errs
+		}
+	}
+	// d has the rules of the row's environment, not of one the App is left in.
+	if openMove || !d.EnvironmentRules.enforcedBy(cur, d.EnvironmentID) {
+		strays.add(d.EnvironmentID, cur)
+	}
+	if !rules.enforcedBy(cur) {
+		rules.strays = append(rules.strays, cur)
+	}
+	r.refreshOpenDeployCloneSecret(ctx, d, cur, open, specReadAt)
+	r.recordObservations(ctx, d, cur, open)
+	return errs
+}
+
+// reconcileOncePruneApps deletes the owned App CRs whose rows the database
+// recorded deleted, as far as the prune guard admits. It returns the errors
+// the pass collects, in the order they arose.
+func (r *Reconciler) reconcileOncePruneApps(ctx context.Context, byID map[string]*appv1alpha1.App, seen map[string]bool) []error {
+	var errs []error
 	var orphans []pruneOrphan
 	ownedWorkspaces := map[string]bool{}
 	for id, cur := range byID {
@@ -1360,39 +1402,29 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("delete App %s: %w", o.obj.GetName(), err))
 		}
 	}
-	// Datastores have no desired row here. Their sibling pass records observed
-	// state and repairs only provably stale project/environment references.
-	if err := r.reconcileDatastores(ctx, strays, rules); err != nil {
-		errs = append(errs, err)
+	return errs
+}
+
+// reconcileOnceObserveProducts samples the pass's owned Apps for product
+// analytics under one shared budget, starting where the last pass stopped.
+func (r *Reconciler) reconcileOnceObserveProducts(ctx context.Context, desired []DesiredApp, byID map[string]*appv1alpha1.App, seen map[string]bool) {
+	analyticsCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	start := 0
+	if len(desired) > 0 {
+		start = r.productObservationCursor % len(desired)
 	}
-	if err := r.repairWorkspaceRules(ctx, rules.strays); err != nil {
-		errs = append(errs, err)
-	}
-	if err := r.repairRules(ctx, strays); err != nil {
-		errs = append(errs, err)
-	}
-	// Product sampling gets one shared pass budget AFTER deployment/lifecycle
-	// write-back, not a fresh timeout per App ahead of critical reconciliation.
-	if r.ProductObserver != nil {
-		analyticsCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		start := 0
-		if len(desired) > 0 {
-			start = r.productObservationCursor % len(desired)
+	for offset := 0; offset < len(desired); offset++ {
+		if analyticsCtx.Err() != nil {
+			break
 		}
-		for offset := 0; offset < len(desired); offset++ {
-			if analyticsCtx.Err() != nil {
-				break
-			}
-			index := (start + offset) % len(desired)
-			d := desired[index]
-			r.productObservationCursor = (index + 1) % len(desired)
-			if cur := byID[d.ID]; !d.CreationPending && cur != nil && seen[d.ID] && ownedBy(cur.Labels, r.identity()) {
-				r.ProductObserver(analyticsCtx, d, cur)
-			}
+		index := (start + offset) % len(desired)
+		d := desired[index]
+		r.productObservationCursor = (index + 1) % len(desired)
+		if cur := byID[d.ID]; !d.CreationPending && cur != nil && seen[d.ID] && ownedBy(cur.Labels, r.identity()) {
+			r.ProductObserver(analyticsCtx, d, cur)
 		}
-		cancel()
 	}
-	return errors.Join(errs...)
+	cancel()
 }
 
 // settleAbandonedDeploys closes an app's open deploy rows that are past their

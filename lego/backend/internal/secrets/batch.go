@@ -171,20 +171,9 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 			return EnvironmentPatchResult{}, err
 		}
 	}
-	if buildSource {
-		if core.IsImageBuildSource(a) {
-			if patch.SaveMode != SaveModeOnly || patchWritesEnvironment(patch) {
-				return EnvironmentPatchResult{}, core.CheckBuildSourceEnvWrite(a)
-			}
-		} else if patch.SaveMode == SaveModeDeploy {
-			return EnvironmentPatchResult{}, fmt.Errorf("%w: a build source has nothing to deploy; use saveMode %q, or %q to save and start one build", core.ErrBadRequest, SaveModeOnly, SaveModeRebuild)
-		}
-	} else if rebuild && !isBuildableService(a) {
-		if patch.clampNonBuildableRebuild {
-			patch.SaveMode, rebuild = SaveModeDeploy, false
-		} else {
-			return EnvironmentPatchResult{}, fmt.Errorf("%w: only a git-backed service can be rebuilt; use saveMode %q or %q", core.ErrBadRequest, SaveModeDeploy, SaveModeOnly)
-		}
+	patch, rebuild, err = patchEnvironmentTargetMode(a, patch, buildSource, rebuild)
+	if err != nil {
+		return EnvironmentPatchResult{}, err
 	}
 	// A suspended service cannot deploy (Trigger and Rollback refuse it), so a
 	// deploying save stages like Save only and says why instead of claiming a
@@ -246,10 +235,40 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 		}
 		return result, err
 	}
+	return s.patchEnvironmentRebuild(callerCtx, ctx, service, a, buildSource, result)
+}
+
+// patchEnvironmentTargetMode checks the save mode against what the target can
+// do: a build source deploys nothing (and an image one takes no env write),
+// and only a git-backed service rebuilds.
+func patchEnvironmentTargetMode(a *appv1alpha1.App, patch EnvironmentPatch, buildSource, rebuild bool) (EnvironmentPatch, bool, error) {
+	if buildSource {
+		if core.IsImageBuildSource(a) {
+			if patch.SaveMode != SaveModeOnly || patchWritesEnvironment(patch) {
+				return patch, rebuild, core.CheckBuildSourceEnvWrite(a)
+			}
+		} else if patch.SaveMode == SaveModeDeploy {
+			return patch, rebuild, fmt.Errorf("%w: a build source has nothing to deploy; use saveMode %q, or %q to save and start one build", core.ErrBadRequest, SaveModeOnly, SaveModeRebuild)
+		}
+	} else if rebuild && !isBuildableService(a) {
+		if patch.clampNonBuildableRebuild {
+			patch.SaveMode, rebuild = SaveModeDeploy, false
+		} else {
+			return patch, rebuild, fmt.Errorf("%w: only a git-backed service can be rebuilt; use saveMode %q or %q", core.ErrBadRequest, SaveModeDeploy, SaveModeOnly)
+		}
+	}
+	return patch, rebuild, nil
+}
+
+// patchEnvironmentRebuild starts the one rollout a rebuild save asks for, the
+// build source's build or the service's rebuild, and answers what it started
+// or why it did not.
+func (s *Service) patchEnvironmentRebuild(callerCtx, ctx context.Context, service string, a *appv1alpha1.App, buildSource bool, result EnvironmentPatchResult) (EnvironmentPatchResult, error) {
 	// By id: service is now the name label, which a rename can hand to
 	// another App.
 	var deployID, buildID string
 	var deploy json.RawMessage
+	var err error
 	if buildSource {
 		buildID, err = s.buildAfterSave(callerCtx, core.AppPublicID(a))
 	} else {

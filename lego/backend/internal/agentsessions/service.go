@@ -2334,45 +2334,12 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	if !s.enabled() || !s.modelProxyEnabled() || !s.ticketEnabled() {
 		return View{}, core.ErrAgentSessionsUnavailable
 	}
-	if !loaded {
-		if err := validateSessionID(req.SessionID); err != nil {
-			return View{}, err
-		}
-	}
-	prompt, err := validatePrompt(req.Prompt)
+	prompt, output, err := s.validateSteerRequest(req, loaded)
 	if err != nil {
 		return View{}, err
 	}
-	if err := checkIdempotencyKey(req.IdempotencyKey, false); err != nil {
+	if record, err = s.loadSteerableSession(ctx, req, record, loaded); err != nil {
 		return View{}, err
-	}
-	if err := s.validateAttachmentIDs(req.AttachmentIDs); err != nil {
-		return View{}, err
-	}
-	if err := validateSecretInput(req.SecretNames, req.Secrets); err != nil {
-		return View{}, err
-	}
-	if err := validateSkillInvocations(req.Skills); err != nil {
-		return View{}, err
-	}
-	output, err := parseTurnOutput(req.OutputSchema, req.OutputRequired)
-	if err != nil {
-		return View{}, err
-	}
-	if !loaded {
-		record, err = s.Store.GetAgentSession(ctx, req.SessionID)
-		if err != nil {
-			return View{}, mapStoreError(req.SessionID, err)
-		}
-	}
-	if record.ArchivedAt != nil {
-		return View{}, errArchived(record.Phase) // ADR065 D1: unarchive first
-	}
-	if record.IsForkReview() {
-		return View{}, errForkReviewOneTurn(record.Phase)
-	}
-	if record.Phase == PhaseCanceled || record.Phase == PhaseCanceling {
-		return View{}, errNotSteerable(record.Phase)
 	}
 	// A message that switches the model (w10/m516) is refused now when the
 	// session could not run that model, before it queues or starts anything.
@@ -2385,40 +2352,13 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	// the head of the queue, so it is never queued behind it, and its message
 	// carries any key.
 	canQueue := s.Queue != nil && req.queuedMessageID == ""
-	// A retried keyed send returns what its first attempt did, before anything
-	// decides whether this one queues or starts (ADR047 D12): the turn it
-	// started or the message it queued, in whatever state that is now.
-	keyHash := ""
 	key := deref(req.IdempotencyKey)
-	if canQueue && key != "" {
-		if keyHash, err = steerRequestHash(prompt, req, output); err != nil {
-			return View{}, err
-		}
-		if view, replayed, err := s.replaySteer(ctx, record, key, keyHash); replayed || err != nil {
-			return view, err
-		}
+	keyHash, replay, done, err := s.replayKeyedSteer(ctx, record, req, prompt, output, canQueue, key)
+	if done {
+		return replay, err
 	}
-	inFlight := liveSandboxPhase(record.Phase)
-	if canQueue {
-		// A message that cannot start a turn now is queued (ADR047 D12): a
-		// turn is running, or earlier messages wait their turn first. While a
-		// turn runs the count decides nothing, so only an idle session reads it.
-		waiting := inFlight
-		if !inFlight {
-			pending, err := s.Queue.CountQueuedAgentMessages(ctx, record.ID)
-			if err != nil {
-				return View{}, err
-			}
-			waiting = pending > 0
-		}
-		if waiting {
-			if req.mode == steerYields {
-				return View{}, errTurnInFlight(record.Phase)
-			}
-			return s.enqueueSteer(ctx, record, req, keyHash)
-		}
-	} else if inFlight {
-		return View{}, errTurnInFlight(record.Phase)
+	if view, done, err := s.queueSteerIfWaiting(ctx, record, req, canQueue, keyHash); done {
+		return view, err
 	}
 	if err := s.admitDispatch(ctx, record.WorkspaceID); err != nil {
 		return View{}, err
@@ -2541,6 +2481,109 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	// attaches; the Completer updates the same pull request.
 	s.detach(ctx, func(ctx context.Context) { s.runSteerDispatch(ctx, record, spec) })
 	return s.toView(ctx, record)
+}
+
+// validateSteerRequest checks a steer request's own fields and returns its
+// trimmed prompt and parsed output.
+func (s *Service) validateSteerRequest(req SteerRequest, loaded bool) (string, store.AgentTurnOutput, error) {
+	if !loaded {
+		if err := validateSessionID(req.SessionID); err != nil {
+			return "", store.AgentTurnOutput{}, err
+		}
+	}
+	prompt, err := validatePrompt(req.Prompt)
+	if err != nil {
+		return "", store.AgentTurnOutput{}, err
+	}
+	if err := checkIdempotencyKey(req.IdempotencyKey, false); err != nil {
+		return "", store.AgentTurnOutput{}, err
+	}
+	if err := s.validateAttachmentIDs(req.AttachmentIDs); err != nil {
+		return "", store.AgentTurnOutput{}, err
+	}
+	if err := validateSecretInput(req.SecretNames, req.Secrets); err != nil {
+		return "", store.AgentTurnOutput{}, err
+	}
+	if err := validateSkillInvocations(req.Skills); err != nil {
+		return "", store.AgentTurnOutput{}, err
+	}
+	output, err := parseTurnOutput(req.OutputSchema, req.OutputRequired)
+	if err != nil {
+		return "", store.AgentTurnOutput{}, err
+	}
+	return prompt, output, nil
+}
+
+// loadSteerableSession reads the session when authorization did not, and
+// refuses one that cannot be steered.
+func (s *Service) loadSteerableSession(ctx context.Context, req SteerRequest, record store.AgentSession, loaded bool) (store.AgentSession, error) {
+	var err error
+	if !loaded {
+		record, err = s.Store.GetAgentSession(ctx, req.SessionID)
+		if err != nil {
+			return store.AgentSession{}, mapStoreError(req.SessionID, err)
+		}
+	}
+	if record.ArchivedAt != nil {
+		return store.AgentSession{}, errArchived(record.Phase) // ADR065 D1: unarchive first
+	}
+	if record.IsForkReview() {
+		return store.AgentSession{}, errForkReviewOneTurn(record.Phase)
+	}
+	if record.Phase == PhaseCanceled || record.Phase == PhaseCanceling {
+		return store.AgentSession{}, errNotSteerable(record.Phase)
+	}
+	return record, nil
+}
+
+// replayKeyedSteer answers a retried keyed send with what its first attempt
+// did, and returns the key's request digest. done reports the send was
+// answered, by that replay or by a refusal.
+func (s *Service) replayKeyedSteer(ctx context.Context, record store.AgentSession, req SteerRequest, prompt string, output store.AgentTurnOutput, canQueue bool, key string) (string, View, bool, error) {
+	// A retried keyed send returns what its first attempt did, before anything
+	// decides whether this one queues or starts (ADR047 D12): the turn it
+	// started or the message it queued, in whatever state that is now.
+	keyHash := ""
+	if canQueue && key != "" {
+		var err error
+		if keyHash, err = steerRequestHash(prompt, req, output); err != nil {
+			return "", View{}, true, err
+		}
+		if view, replayed, err := s.replaySteer(ctx, record, key, keyHash); replayed || err != nil {
+			return "", view, true, err
+		}
+	}
+	return keyHash, View{}, false, nil
+}
+
+// queueSteerIfWaiting queues a send that cannot start a turn now, or refuses
+// it while a turn runs when it may not queue. done reports the send was
+// answered, queued or refused.
+func (s *Service) queueSteerIfWaiting(ctx context.Context, record store.AgentSession, req SteerRequest, canQueue bool, keyHash string) (View, bool, error) {
+	inFlight := liveSandboxPhase(record.Phase)
+	if canQueue {
+		// A message that cannot start a turn now is queued (ADR047 D12): a
+		// turn is running, or earlier messages wait their turn first. While a
+		// turn runs the count decides nothing, so only an idle session reads it.
+		waiting := inFlight
+		if !inFlight {
+			pending, err := s.Queue.CountQueuedAgentMessages(ctx, record.ID)
+			if err != nil {
+				return View{}, true, err
+			}
+			waiting = pending > 0
+		}
+		if waiting {
+			if req.mode == steerYields {
+				return View{}, true, errTurnInFlight(record.Phase)
+			}
+			view, err := s.enqueueSteer(ctx, record, req, keyHash)
+			return view, true, err
+		}
+	} else if inFlight {
+		return View{}, true, errTurnInFlight(record.Phase)
+	}
+	return View{}, false, nil
 }
 
 // runSteerDispatch tears the previous turn's sandbox down (idempotent) then

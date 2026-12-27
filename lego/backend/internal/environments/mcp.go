@@ -219,84 +219,102 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 	}
 	proposed := e
 	if hasUpdate {
-		// Mirror Update's order exactly (service.go): every authorization
-		// check runs before input validation, so an unauthorized caller
-		// never gets a 400 for a name or ACL the server would refuse only
-		// after the admin requirement is judged. The protected-rename
-		// check compares the trimmed name, as Update does, so re-sending
-		// the current name stays can_create (w9/106) and an invalid new
-		// name on a protected environment is refused as admin-required,
-		// not as a bad name.
-		checkedManage := false
-		if patch.Name != nil && strings.TrimSpace(*patch.Name) != e.Name && e.ProtectedStatus == ProtectedStatusProtected {
-			checkedManage = true
-			if err := s.authorizeProtectedModify(authCtx, "environments.Update", e); err != nil {
-				return EnvironmentPatch{}, err
-			}
-		}
-		proposed = patch.acl().Apply(e)
-		if patch.hasACL() && (aclBearing(e) || aclBearing(proposed)) {
-			if !checkedManage {
-				if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
-					return EnvironmentPatch{}, err
-				}
-			}
-			if err := s.authorizeWorkspaceACLPolicy(authCtx, e.TenantID); err != nil {
-				return EnvironmentPatch{}, err
-			}
-		}
-		if patch.Name != nil {
-			trimmed, err := validateEnvironmentName(*patch.Name)
-			if err != nil {
-				return EnvironmentPatch{}, err
-			}
-			if trimmed != e.Name {
-				existing, err := s.Store.ListEnvironments(authCtx, e.ProjectID)
-				if err != nil {
-					return EnvironmentPatch{}, store.MapError(err)
-				}
-				for _, other := range existing {
-					if other.ID != e.ID && other.Name == trimmed {
-						return EnvironmentPatch{}, conflictOrMapError(store.ErrConflict, trimmed)
-					}
-				}
-			}
-		}
-		if patch.hasACL() {
-			if err := validateACL(proposed.ProtectedStatus, proposed.IPAllowList); err != nil {
-				return EnvironmentPatch{}, err
-			}
-		}
-		if patch.IPAllowList != nil {
-			if err := s.RequireInboundIPRules(authCtx, e.TenantID, *patch.IPAllowList, e.IPAllowList); err != nil {
-				return EnvironmentPatch{}, err
-			}
-		}
-		if err := s.requireACLPlan(authCtx, e, proposed.ProtectedStatus, proposed.NetworkIsolationEnabled); err != nil {
+		proposed, err = s.preflightEnvironmentPatchUpdate(authCtx, e, patch)
+		if err != nil {
 			return EnvironmentPatch{}, err
 		}
 	}
-	if !hasMembers {
-		return patch, nil
+	if hasMembers {
+		if err := s.preflightEnvironmentPatchMembers(authCtx, in, e, proposed); err != nil {
+			return EnvironmentPatch{}, err
+		}
 	}
+	return patch, nil
+}
+
+// preflightEnvironmentPatchUpdate authorizes and validates the patch's name
+// and access rules against e, and returns the environment they propose.
+func (s *Service) preflightEnvironmentPatchUpdate(authCtx context.Context, e store.Environment, patch EnvironmentPatch) (store.Environment, error) {
+	// Mirror Update's order exactly (service.go): every authorization
+	// check runs before input validation, so an unauthorized caller
+	// never gets a 400 for a name or ACL the server would refuse only
+	// after the admin requirement is judged. The protected-rename
+	// check compares the trimmed name, as Update does, so re-sending
+	// the current name stays can_create (w9/106) and an invalid new
+	// name on a protected environment is refused as admin-required,
+	// not as a bad name.
+	checkedManage := false
+	if patch.Name != nil && strings.TrimSpace(*patch.Name) != e.Name && e.ProtectedStatus == ProtectedStatusProtected {
+		checkedManage = true
+		if err := s.authorizeProtectedModify(authCtx, "environments.Update", e); err != nil {
+			return store.Environment{}, err
+		}
+	}
+	proposed := patch.acl().Apply(e)
+	if patch.hasACL() && (aclBearing(e) || aclBearing(proposed)) {
+		if !checkedManage {
+			if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
+				return store.Environment{}, err
+			}
+		}
+		if err := s.authorizeWorkspaceACLPolicy(authCtx, e.TenantID); err != nil {
+			return store.Environment{}, err
+		}
+	}
+	if patch.Name != nil {
+		trimmed, err := validateEnvironmentName(*patch.Name)
+		if err != nil {
+			return store.Environment{}, err
+		}
+		if trimmed != e.Name {
+			existing, err := s.Store.ListEnvironments(authCtx, e.ProjectID)
+			if err != nil {
+				return store.Environment{}, store.MapError(err)
+			}
+			for _, other := range existing {
+				if other.ID != e.ID && other.Name == trimmed {
+					return store.Environment{}, conflictOrMapError(store.ErrConflict, trimmed)
+				}
+			}
+		}
+	}
+	if patch.hasACL() {
+		if err := validateACL(proposed.ProtectedStatus, proposed.IPAllowList); err != nil {
+			return store.Environment{}, err
+		}
+	}
+	if patch.IPAllowList != nil {
+		if err := s.RequireInboundIPRules(authCtx, e.TenantID, *patch.IPAllowList, e.IPAllowList); err != nil {
+			return store.Environment{}, err
+		}
+	}
+	if err := s.requireACLPlan(authCtx, e, proposed.ProtectedStatus, proposed.NetworkIsolationEnabled); err != nil {
+		return store.Environment{}, err
+	}
+	return proposed, nil
+}
+
+// preflightEnvironmentPatchMembers authorizes the membership change and
+// preflights every membership list the patch names, read-only.
+func (s *Service) preflightEnvironmentPatchMembers(authCtx context.Context, in updateEnvironmentArgs, e, proposed store.Environment) error {
 	if err := s.authorizeMembershipChange(authCtx, e); err != nil {
-		return EnvironmentPatch{}, err
+		return err
 	}
 	if aclBearing(proposed) && !aclBearing(e) {
 		if err := s.authorizeMembershipChange(authCtx, proposed); err != nil {
-			return EnvironmentPatch{}, err
+			return err
 		}
 	}
 	writeCtx := core.WithWorkspace(authCtx, e.TenantID)
 	exit, err := s.loadExitGuard(writeCtx, e.TenantID)
 	if err != nil {
-		return EnvironmentPatch{}, err
+		return err
 	}
 	preflightCtx := writeCtx
 	if in.ServiceIDs != nil {
 		sids := core.IDList(in.ServiceIDs)
 		if err := s.preflightServices(writeCtx, e, sids, replaceMembers, exit); err != nil {
-			return EnvironmentPatch{}, err
+			return err
 		}
 		if len(sids) > 0 {
 			preflightCtx = envgroups.WithPlannedServicesInEnvironment(writeCtx, e.ID, sids)
@@ -304,20 +322,20 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 	}
 	if in.DatabaseIDs != nil {
 		if _, _, err := s.preflightMembers(preflightCtx, s.databases(), e, core.IDList(in.DatabaseIDs), replaceMembers, exit); err != nil {
-			return EnvironmentPatch{}, err
+			return err
 		}
 	}
 	if in.KeyValueIDs != nil {
 		if _, _, err := s.preflightMembers(preflightCtx, s.keyValues(), e, core.IDList(in.KeyValueIDs), replaceMembers, exit); err != nil {
-			return EnvironmentPatch{}, err
+			return err
 		}
 	}
 	if in.EnvGroupIDs != nil {
 		if _, _, err := s.preflightMembers(preflightCtx, s.envGroups(), e, core.IDList(in.EnvGroupIDs), replaceMembers, exit); err != nil {
-			return EnvironmentPatch{}, err
+			return err
 		}
 	}
-	return patch, nil
+	return nil
 }
 
 // applyEnvironmentPatch runs update_environment's present arguments as the same

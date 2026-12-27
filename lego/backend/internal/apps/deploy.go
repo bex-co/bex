@@ -1178,82 +1178,11 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.resolveBlueprintRegistryCredentials(ctx, &st); err != nil {
 		return StackResult{}, err
 	}
-	if err := s.validateBlueprintServices(core.WithRequestMemo(ctx), st, snap); err != nil {
-		return StackResult{}, err
-	}
-	if err := s.preflightBlueprintOwnership(ctx, req, st, snap); err != nil {
-		return StackResult{}, err
-	}
-	// A deploy with repo registers a Blueprint that owns what it wrote
-	// (upsertBlueprint below), so a resource another Blueprint manages is
-	// refused before any write, as a sync refuses it (w36/m950).
-	manager := req.BlueprintID
-	if req.Repo != "" && req.BlueprintID == "" {
-		registered, err := s.deployRegistration(ctx, req)
-		if err != nil {
-			return StackResult{}, err
-		}
-		if err := s.refuseUnconfirmedTakeover(ctx, registered, req.Confirm, st, snap); err != nil {
-			return StackResult{}, err
-		}
-		manager = registered
-	}
-	if err := s.validateBlueprintBuildSources(ctx, st, snap); err != nil {
-		return StackResult{}, err
-	}
-	if err := s.requireStackBilling(ctx, st, snap, req.currentActions); err != nil {
-		return StackResult{}, err
-	}
-	dbRefs, kvCRNames, err := s.resolveExistingBlueprintReferences(ctx, st, snap)
+	ctx, pre, err := s.deployParsedStackPreflight(ctx, req, st, snap)
 	if err != nil {
 		return StackResult{}, err
 	}
-	if err := s.requireStackReach(ctx, st, manager, req.BlueprintID != "" || req.Repo != "", snap); err != nil {
-		return StackResult{}, err
-	}
-	existingServices, err := snap.services(ctx)
-	if err != nil {
-		return StackResult{}, err
-	}
-	if refused := hostReferenceProblems(st, existingServices); len(refused) > 0 {
-		return StackResult{}, refused
-	}
-	// Pre-flight the env-groups + env-vars seams BEFORE any write (all-or-nothing):
-	// a manifest that uses envVarGroups/fromGroup or sync:false/generateValue but
-	// whose backing store isn't wired is rejected here, as is an unknown fromGroup
-	// name — so nothing is partially created.
-	if err := s.preflightBlueprintEnv(ctx, st); err != nil {
-		return StackResult{}, err
-	}
-	// A copy of what a service runs with reads it as the caller, so a caller
-	// who may not is refused here, before any write, not at the copy (w4/m742).
-	if refused, err := s.liveCopyProblems(ctx, st, existingServices, true); err != nil {
-		return StackResult{}, err
-	} else if len(refused) > 0 {
-		return StackResult{}, refused
-	}
-	// A group this Blueprint applied and someone renamed since is the one the
-	// apply renames back and updates, never a second copy (w8/382). A taken
-	// declared name is refused here, before any write.
-	envGroupRenames, err := s.renamedBlueprintEnvGroups(ctx, req.BlueprintID, st.envGroups, nil)
-	if err != nil {
-		return StackResult{}, err
-	}
-	// Creating in, or moving into or out of, a protected environment needs an
-	// Admin (w3/m281) — refused here, before the groupings' first write. The
-	// gate reads a renamed group by its live name, or it would mistake the
-	// move for a create and miss the protected environment it leaves.
-	ctx, err = s.requireBlueprintPlacement(ctx, st, snap, envGroupRenames)
-	if err != nil {
-		return StackResult{}, err
-	}
-	// A create validate refuses (a name another service holds, the count
-	// cap, admission) is refused here as validate words it, not by its own
-	// create after the groupings, groups, datastores and build sources below
-	// were written (w34-routine/300).
-	if err := s.refuseStackCreates(ctx, st, req.currentActions, snap); err != nil {
-		return StackResult{}, err
-	}
+	dbRefs, kvCRNames := pre.dbRefs, pre.kvCRNames
 	if err := s.requireBlueprintExecution(ctx, req); err != nil {
 		return StackResult{}, err
 	}
@@ -1281,11 +1210,11 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// leaves the groups that link it (linkedEnvGroupHold).
 	groupMoves := stackEnvGroupMoves(st.envGroups, assignments)
 	ctx = withBlueprintGroupMoves(ctx, groupMoves)
-	groupHolds, err := s.stackHeldGroups(ctx, st, manager, assignments, snap)
+	groupHolds, err := s.stackHeldGroups(ctx, st, pre.manager, assignments, snap)
 	if err != nil {
 		return res, err
 	}
-	rolls, err := s.applyStackEnvGroups(ctx, st, envGroupRenames, assignments, groupHolds, snap, &res)
+	rolls, err := s.applyStackEnvGroups(ctx, st, pre.envGroupRenames, assignments, groupHolds, snap, &res)
 	// Each service as its own write left it, by manifest name.
 	serviceApps := make(map[string]*appv1alpha1.App, len(st.services))
 	written := false // set at the end alone: a panic runs the deferred steps too
@@ -1410,6 +1339,97 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	}
 	written = true
 	return res, nil
+}
+
+// parsedStackPreflight is what deployParsedStackPreflight resolved for the
+// apply.
+type parsedStackPreflight struct {
+	manager         string
+	dbRefs          map[string]databaseRef
+	kvCRNames       map[string]string
+	envGroupRenames map[string]blueprintEnvGroupRename
+}
+
+// deployParsedStackPreflight runs deployParsedStack's refusals before any
+// write, in its order.
+func (s *Service) deployParsedStackPreflight(ctx context.Context, req DeployRequest, st parsedStack, snap *workspaceSnapshot) (context.Context, parsedStackPreflight, error) {
+	if err := s.validateBlueprintServices(core.WithRequestMemo(ctx), st, snap); err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	if err := s.preflightBlueprintOwnership(ctx, req, st, snap); err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	// A deploy with repo registers a Blueprint that owns what it wrote
+	// (deployParsedStack's upsertBlueprint), so a resource another Blueprint
+	// manages is refused before any write, as a sync refuses it (w36/m950).
+	manager := req.BlueprintID
+	if req.Repo != "" && req.BlueprintID == "" {
+		registered, err := s.deployRegistration(ctx, req)
+		if err != nil {
+			return ctx, parsedStackPreflight{}, err
+		}
+		if err := s.refuseUnconfirmedTakeover(ctx, registered, req.Confirm, st, snap); err != nil {
+			return ctx, parsedStackPreflight{}, err
+		}
+		manager = registered
+	}
+	if err := s.validateBlueprintBuildSources(ctx, st, snap); err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	if err := s.requireStackBilling(ctx, st, snap, req.currentActions); err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	dbRefs, kvCRNames, err := s.resolveExistingBlueprintReferences(ctx, st, snap)
+	if err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	if err := s.requireStackReach(ctx, st, manager, req.BlueprintID != "" || req.Repo != "", snap); err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	existingServices, err := snap.services(ctx)
+	if err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	if refused := hostReferenceProblems(st, existingServices); len(refused) > 0 {
+		return ctx, parsedStackPreflight{}, refused
+	}
+	// Pre-flight the env-groups + env-vars seams BEFORE any write (all-or-nothing):
+	// a manifest that uses envVarGroups/fromGroup or sync:false/generateValue but
+	// whose backing store isn't wired is rejected here, as is an unknown fromGroup
+	// name — so nothing is partially created.
+	if err := s.preflightBlueprintEnv(ctx, st); err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	// A copy of what a service runs with reads it as the caller, so a caller
+	// who may not is refused here, before any write, not at the copy (w4/m742).
+	if refused, err := s.liveCopyProblems(ctx, st, existingServices, true); err != nil {
+		return ctx, parsedStackPreflight{}, err
+	} else if len(refused) > 0 {
+		return ctx, parsedStackPreflight{}, refused
+	}
+	// A group this Blueprint applied and someone renamed since is the one the
+	// apply renames back and updates, never a second copy (w8/382). A taken
+	// declared name is refused here, before any write.
+	envGroupRenames, err := s.renamedBlueprintEnvGroups(ctx, req.BlueprintID, st.envGroups, nil)
+	if err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	// Creating in, or moving into or out of, a protected environment needs an
+	// Admin (w3/m281) — refused here, before the groupings' first write. The
+	// gate reads a renamed group by its live name, or it would mistake the
+	// move for a create and miss the protected environment it leaves.
+	ctx, err = s.requireBlueprintPlacement(ctx, st, snap, envGroupRenames)
+	if err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	// A create validate refuses (a name another service holds, the count
+	// cap, admission) is refused here as validate words it, not by its own
+	// create after deployParsedStack wrote the groupings, groups, datastores
+	// and build sources (w34-routine/300).
+	if err := s.refuseStackCreates(ctx, st, req.currentActions, snap); err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	return ctx, parsedStackPreflight{manager: manager, dbRefs: dbRefs, kvCRNames: kvCRNames, envGroupRenames: envGroupRenames}, nil
 }
 
 // rollStackEnvGroups runs every roll the changed groups owe their services, and
@@ -2155,6 +2175,8 @@ func (s *Service) writeStackCopies(ctx context.Context, svc parsedService, app *
 // with every already-resolvable reference on its env and its applied view
 // appended onto res; the services whose host refs were forward references are
 // returned for the post-create patch pass.
+//
+//nolint:gocyclo // w33/m804, parked, changes this pass and drops this once it is at 50 or less (w7/m1094)
 func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App, assignments map[string]core.EnvironmentAssignment, dbRefs map[string]databaseRef, kvCRNames map[string]string, serviceApps map[string]*appv1alpha1.App, lookupTarget func(string) *appv1alpha1.App, leaving map[string]bool, groupLinks *[]deferredGroupLink, res *StackResult) ([]deferredService, error) {
 	var deferred []deferredService
 	refs := make(map[string]string, len(st.services)) // each applied service's stackServiceRef

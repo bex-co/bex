@@ -2387,100 +2387,15 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 	if reviewed != nil && reviewed.PlannedRunID != "" {
 		src.Path, src.Branch = reviewed.Path, cmp.Or(reviewed.Branch, b.Branch)
 	}
-	// Only pre-apply, retryable provider failures retain the automatic intent.
-	// The public failure stays sanitized through the shared source classifier.
-	failSource := func(commit string, sourceErr error) (SyncBlueprintResult, error) {
-		refusal := blueprintCreateFetchError(sourceErr, src.Repo)
-		if reviewed != nil {
-			refusal = s.pinnedBlueprintFetchError(ctx, tenantID, src.Repo, sourceErr)
-		}
-		reason := BlueprintPreviewReason(refusal.Code)
-		result, err := s.failSync(ctx, b, commit, now, blueprintFetchFailure(refusal), reason)
-		if auto != nil && RetryableBlueprintFetch(reason) {
-			return result, &blueprintAutoSyncRetry{err: err}
-		}
-		if auto == nil {
-			// The sync history keeps the "<reason>: <sentence>" text. The caller
-			// gets the answer a create gives: 503 for a GitHub that is
-			// rate-limiting or unreachable, 400 for the repository, path or
-			// access it can fix. The plain history error answered every one of
-			// them 500 (w21/m421; production, 2026-11-08).
-			return result, refusal
-		}
+	var source runSyncSource
+	if result, err := s.runSyncReadSource(ctx, b, src, bexYAML, reviewed, auto, now, &source); err != nil {
 		return result, err
 	}
-	var commitSHA string
-	var manifest string
+	ctx, commitSHA, manifest, useStored := source.ctx, source.commitSHA, source.manifest, source.useStored
 	var prepared *parsedStack
 	// planned is what the apply plans to do, which the run records for its
 	// page (w3/m678).
 	var planned []BlueprintPlanAction
-	// useStored covers only legacy non-Git rows (no Repo to fetch from): the
-	// one path that still applies the stored manifest. A Git-backed source
-	// that cannot be fetched is a failure, never an implicit reapply (w8/m36
-	// t003) — the stored manifest is preserved untouched for the next attempt.
-	useStored := false
-
-	if bexYAML != "" {
-		// Explicit supplied-manifest sync (the documented bex extension): no
-		// Git commit is consumed, so none is claimed. A reviewed pin would
-		// contradict that provenance claim (w8/m41).
-		if reviewed != nil {
-			return SyncBlueprintResult{}, fmt.Errorf("%w: bexYaml and reviewed commitId cannot both be set", core.ErrBadRequest)
-		}
-		manifest = bexYAML
-	} else if b.Repo != "" {
-		if s.GitFetcher == nil {
-			if auto != nil {
-				return SyncBlueprintResult{}, &blueprintAutoSyncRetry{err: ErrBlueprintFetchUnavailable}
-			}
-			return s.failSync(ctx, b, "", now, ErrBlueprintFetchUnavailable, BlueprintFetchUnavailable)
-		}
-		// Re-validate the stored path before the token-backed fetch (round-6
-		// #14): a legacy row written before UpdateBlueprint enforced the
-		// allowlist must not become an arbitrary private-file read at sync time.
-		if _, pathErr := approvedBlueprintPath(src.Path); pathErr != nil {
-			return s.failSync(ctx, b, "", now, pathErr, BlueprintFetchInvalidPath)
-		}
-		if reviewed != nil {
-			// Manual sync with reviewed-source pin (w8/m41): never Resolve the
-			// branch tip — fetch exactly the previewed commit. Settings that
-			// drifted since review fail before any Git read or admission; an
-			// approved plan's source is its own, so it never drifts.
-			if matchErr := matchReviewedBlueprintSource(src, reviewed); matchErr != nil {
-				// Precondition refusal — no Git read yet; do not invent a history row.
-				return SyncBlueprintResult{}, matchErr
-			}
-			contents, fetchErr := s.GitFetcher.FetchBlueprintFileAtCommit(ctx, tenantID, src.Repo, reviewed.CommitID, src.Path)
-			if fetchErr != nil {
-				return failSource(reviewed.CommitID, fetchErr)
-			}
-			commitSHA, manifest = reviewed.CommitID, contents
-		} else {
-			// Resolve-then-read at one immutable commit (w8/m36 t002): the commit
-			// is known before the run is recorded, and any fetch failure below
-			// fails the sync without touching the stored manifest. Auto-sync and
-			// callers that omit the reviewed pin keep this HEAD-resolve path.
-			sha, resolveErr := s.GitFetcher.ResolveBlueprintCommit(ctx, tenantID, b.Repo, b.Branch)
-			if resolveErr != nil {
-				return failSource("", resolveErr)
-			}
-			if auto != nil && (!validGitObjectID(sha) || isZeroSHA(sha)) {
-				return failSource("", errors.New("GitHub returned an invalid Blueprint source commit"))
-			}
-			contents, fetchErr := s.GitFetcher.FetchBlueprintFileAtCommit(ctx, tenantID, b.Repo, sha, b.Path)
-			if fetchErr != nil {
-				return failSource(sha, fetchErr)
-			}
-			commitSHA, manifest = sha, contents
-		}
-		ctx = withGitFile(ctx)
-	} else {
-		if reviewed != nil {
-			return SyncBlueprintResult{}, fmt.Errorf("%w: reviewed commitId requires a Git-backed blueprint", core.ErrBadRequest)
-		}
-		useStored = true
-	}
 
 	// Admission claims the active apply and records its run atomically (w8/m37
 	// t002): at most one admitted apply per Blueprint across replicas, and a
@@ -2641,6 +2556,114 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 		}
 	}
 	return SyncBlueprintResult{Blueprint: s.blueprintView(ctx, b), Stack: stack, DetachedResources: baseline}, nil
+}
+
+// runSyncSource is the manifest runSyncReadSource read, the commit it read it
+// at, and the context it leaves.
+type runSyncSource struct {
+	ctx       context.Context
+	commitSHA string
+	manifest  string
+	useStored bool
+}
+
+// runSyncReadSource reads the manifest runSync applies: the supplied one, the
+// Git file at one commit, or a legacy row's stored one. A refusal comes back
+// as runSync's own answer; otherwise source holds what was read.
+func (s *Service) runSyncReadSource(ctx context.Context, b, src store.Blueprint, bexYAML string, reviewed *ReviewedBlueprintSource, auto *store.BlueprintAutoSyncIntent, now time.Time, source *runSyncSource) (SyncBlueprintResult, error) {
+	tenantID := b.TenantID
+	// Only pre-apply, retryable provider failures retain the automatic intent.
+	// The public failure stays sanitized through the shared source classifier.
+	failSource := func(commit string, sourceErr error) (SyncBlueprintResult, error) {
+		refusal := blueprintCreateFetchError(sourceErr, src.Repo)
+		if reviewed != nil {
+			refusal = s.pinnedBlueprintFetchError(ctx, tenantID, src.Repo, sourceErr)
+		}
+		reason := BlueprintPreviewReason(refusal.Code)
+		result, err := s.failSync(ctx, b, commit, now, blueprintFetchFailure(refusal), reason)
+		if auto != nil && RetryableBlueprintFetch(reason) {
+			return result, &blueprintAutoSyncRetry{err: err}
+		}
+		if auto == nil {
+			// The sync history keeps the "<reason>: <sentence>" text. The caller
+			// gets the answer a create gives: 503 for a GitHub that is
+			// rate-limiting or unreachable, 400 for the repository, path or
+			// access it can fix. The plain history error answered every one of
+			// them 500 (w21/m421; production, 2026-11-08).
+			return result, refusal
+		}
+		return result, err
+	}
+	var commitSHA string
+	var manifest string
+	// useStored covers only legacy non-Git rows (no Repo to fetch from): the
+	// one path that still applies the stored manifest. A Git-backed source
+	// that cannot be fetched is a failure, never an implicit reapply (w8/m36
+	// t003) — the stored manifest is preserved untouched for the next attempt.
+	useStored := false
+
+	if bexYAML != "" {
+		// Explicit supplied-manifest sync (the documented bex extension): no
+		// Git commit is consumed, so none is claimed. A reviewed pin would
+		// contradict that provenance claim (w8/m41).
+		if reviewed != nil {
+			return SyncBlueprintResult{}, fmt.Errorf("%w: bexYaml and reviewed commitId cannot both be set", core.ErrBadRequest)
+		}
+		manifest = bexYAML
+	} else if b.Repo != "" {
+		if s.GitFetcher == nil {
+			if auto != nil {
+				return SyncBlueprintResult{}, &blueprintAutoSyncRetry{err: ErrBlueprintFetchUnavailable}
+			}
+			return s.failSync(ctx, b, "", now, ErrBlueprintFetchUnavailable, BlueprintFetchUnavailable)
+		}
+		// Re-validate the stored path before the token-backed fetch (round-6
+		// #14): a legacy row written before UpdateBlueprint enforced the
+		// allowlist must not become an arbitrary private-file read at sync time.
+		if _, pathErr := approvedBlueprintPath(src.Path); pathErr != nil {
+			return s.failSync(ctx, b, "", now, pathErr, BlueprintFetchInvalidPath)
+		}
+		if reviewed != nil {
+			// Manual sync with reviewed-source pin (w8/m41): never Resolve the
+			// branch tip — fetch exactly the previewed commit. Settings that
+			// drifted since review fail before any Git read or admission; an
+			// approved plan's source is its own, so it never drifts.
+			if matchErr := matchReviewedBlueprintSource(src, reviewed); matchErr != nil {
+				// Precondition refusal — no Git read yet; do not invent a history row.
+				return SyncBlueprintResult{}, matchErr
+			}
+			contents, fetchErr := s.GitFetcher.FetchBlueprintFileAtCommit(ctx, tenantID, src.Repo, reviewed.CommitID, src.Path)
+			if fetchErr != nil {
+				return failSource(reviewed.CommitID, fetchErr)
+			}
+			commitSHA, manifest = reviewed.CommitID, contents
+		} else {
+			// Resolve-then-read at one immutable commit (w8/m36 t002): the commit
+			// is known before the run is recorded, and any fetch failure below
+			// fails the sync without touching the stored manifest. Auto-sync and
+			// callers that omit the reviewed pin keep this HEAD-resolve path.
+			sha, resolveErr := s.GitFetcher.ResolveBlueprintCommit(ctx, tenantID, b.Repo, b.Branch)
+			if resolveErr != nil {
+				return failSource("", resolveErr)
+			}
+			if auto != nil && (!validGitObjectID(sha) || isZeroSHA(sha)) {
+				return failSource("", errors.New("GitHub returned an invalid Blueprint source commit"))
+			}
+			contents, fetchErr := s.GitFetcher.FetchBlueprintFileAtCommit(ctx, tenantID, b.Repo, sha, b.Path)
+			if fetchErr != nil {
+				return failSource(sha, fetchErr)
+			}
+			commitSHA, manifest = sha, contents
+		}
+		ctx = withGitFile(ctx)
+	} else {
+		if reviewed != nil {
+			return SyncBlueprintResult{}, fmt.Errorf("%w: reviewed commitId requires a Git-backed blueprint", core.ErrBadRequest)
+		}
+		useStored = true
+	}
+	*source = runSyncSource{ctx: ctx, commitSHA: commitSHA, manifest: manifest, useStored: useStored}
+	return SyncBlueprintResult{}, nil
 }
 
 // ListBlueprintSyncs returns recorded sync runs for a blueprint, newest first.

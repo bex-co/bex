@@ -1308,32 +1308,10 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	if p.DeployMode == "deploy_only" && a.Spec.Repo != "" && !p.restart {
 		return s.deployStoredBuild(ctx, a, trigger)
 	}
-	// Resolve the triggering ref to its exact commit BEFORE anything is
-	// written (w9/001): best-effort provenance, so a GitHub hiccup never
-	// blocks a deploy. A commit the caller named that the repository answers
-	// it does not have is refused here instead of opening a deploy whose build
-	// fails at checkout (w8/280): Render's deploy hook answers 404, "The
-	// commit SHA specified in the ref query parameter was not found in the
-	// service's linked repository". A restart's commit is the running one.
-	commit, err := s.lookupCommit(ctx, a, p.CommitID)
-	// No commit resolved: a repository that has none is refused (w4/m995). A
-	// restart runs the live release again, so it is not asked.
-	if commit.Hash == "" && !p.restart && core.AppRepoEmpty(ctx, s.Commits, a.Labels[core.LabelTenant], a) {
-		return DeployView{}, core.ErrRepoEmpty
+	commit, err := s.triggerFetchedCommit(ctx, a, p, trigger)
+	if err != nil {
+		return DeployView{}, err
 	}
-	if err != nil && p.CommitID != "" && !p.restart {
-		repository := "the service's linked repository"
-		if core.IsBuildSource(a) {
-			repository = "the build source's repository"
-		}
-		// The refusal names the field, not the commit sent (w22/m1214).
-		return DeployView{}, core.NewNotFoundError(commitNotFoundCode,
-			"commitId names no commit in "+repository, map[string]any{"field": "commitId"})
-	}
-	// A Restart keeps the running commit, a push that waited brings its own, and
-	// the branch by name is its latest commit: nobody chose any of them.
-	commit.Chosen = p.CommitID != "" && !p.restart && trigger != store.TriggerNewCommit &&
-		p.CommitID != cmp.Or(a.Spec.Branch, appv1alpha1.DefaultBranch)
 	appID := appStoreID(a)
 	// A service linked to a build source ships the source's current build
 	// (Render: a deploy picks up the latest build, ADR097); a restart re-runs
@@ -1383,26 +1361,9 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 			return d, err
 		}
 	}
-	// Refresh the private-repo clone credential BEFORE the generation bump: the
-	// build this trigger starts must never run with the previous deploy's
-	// expired installation token. A mint failure fails the trigger loudly —
-	// same rule as the create path (clonesecret.go): a private repo must never
-	// silently fall back to a stale or absent credential.
-	cloneSecret := ""
-	if s.CloneSecrets != nil && a.Spec.Repo != "" {
-		name, err := s.CloneSecrets.EnsureCloneSecret(ctx, a.Namespace, a.Name, s.AppWorkspace(ctx, a), a.Spec.Repo, core.GitHubRepoID(a))
-		if err != nil {
-			return DeployView{}, err
-		}
-		cloneSecret = name
-	}
-	pullSecret := a.Spec.ExternalRegistryPullSecret
-	if s.PullSecrets != nil {
-		name, err := s.PullSecrets.EnsurePullSecret(ctx, a)
-		if err != nil {
-			return DeployView{}, err
-		}
-		pullSecret = name
+	cloneSecret, pullSecret, err := s.triggerFetchedCredentials(ctx, a)
+	if err != nil {
+		return DeployView{}, err
 	}
 	// A linked service builds nothing: its deploy reports the build's commit,
 	// as Render's does.
@@ -1522,6 +1483,66 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		store.RecordPlatformSuspenders(ctx, s.Store, appID, []string{core.SuspenderBilling}, core.AppSuspenders(a), s.Now())
 	}
 	return view(a, d), nil
+}
+
+// triggerFetchedCommit resolves the commit a trigger deploys, refuses an empty
+// repository or a commitId the repository lacks, and marks whether the caller
+// chose it.
+func (s *Service) triggerFetchedCommit(ctx context.Context, a *appv1alpha1.App, p TriggerParams, trigger string) (store.CommitInfo, error) {
+	// Resolve the triggering ref to its exact commit BEFORE anything is
+	// written (w9/001): best-effort provenance, so a GitHub hiccup never
+	// blocks a deploy. A commit the caller named that the repository answers
+	// it does not have is refused here instead of opening a deploy whose build
+	// fails at checkout (w8/280): Render's deploy hook answers 404, "The
+	// commit SHA specified in the ref query parameter was not found in the
+	// service's linked repository". A restart's commit is the running one.
+	commit, err := s.lookupCommit(ctx, a, p.CommitID)
+	// No commit resolved: a repository that has none is refused (w4/m995). A
+	// restart runs the live release again, so it is not asked.
+	if commit.Hash == "" && !p.restart && core.AppRepoEmpty(ctx, s.Commits, a.Labels[core.LabelTenant], a) {
+		return store.CommitInfo{}, core.ErrRepoEmpty
+	}
+	if err != nil && p.CommitID != "" && !p.restart {
+		repository := "the service's linked repository"
+		if core.IsBuildSource(a) {
+			repository = "the build source's repository"
+		}
+		// The refusal names the field, not the commit sent (w22/m1214).
+		return store.CommitInfo{}, core.NewNotFoundError(commitNotFoundCode,
+			"commitId names no commit in "+repository, map[string]any{"field": "commitId"})
+	}
+	// A Restart keeps the running commit, a push that waited brings its own, and
+	// the branch by name is its latest commit: nobody chose any of them.
+	commit.Chosen = p.CommitID != "" && !p.restart && trigger != store.TriggerNewCommit &&
+		p.CommitID != cmp.Or(a.Spec.Branch, appv1alpha1.DefaultBranch)
+	return commit, nil
+}
+
+// triggerFetchedCredentials refreshes the clone and registry pull secrets the
+// triggered release runs with.
+func (s *Service) triggerFetchedCredentials(ctx context.Context, a *appv1alpha1.App) (string, string, error) {
+	// Refresh the private-repo clone credential BEFORE the generation bump: the
+	// build this trigger starts must never run with the previous deploy's
+	// expired installation token. A mint failure fails the trigger loudly —
+	// same rule as the create path (clonesecret.go): a private repo must never
+	// silently fall back to a stale or absent credential.
+	cloneSecret := ""
+	if s.CloneSecrets != nil && a.Spec.Repo != "" {
+		name, err := s.CloneSecrets.EnsureCloneSecret(ctx, a.Namespace, a.Name, s.AppWorkspace(ctx, a), a.Spec.Repo, core.GitHubRepoID(a))
+		if err != nil {
+			return "", "", err
+		}
+		cloneSecret = name
+	}
+	pullSecret := a.Spec.ExternalRegistryPullSecret
+	if s.PullSecrets != nil {
+		name, err := s.PullSecrets.EnsurePullSecret(ctx, a)
+		if err != nil {
+			return "", "", err
+		}
+		pullSecret = name
+	}
+	return cloneSecret, pullSecret, nil
 }
 
 // patchedGeneration returns the generation the spec patch initiated. A real

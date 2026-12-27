@@ -899,55 +899,10 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 	if err != nil {
 		return nil, err
 	}
-	var doomed, doomedPostgres, doomedKeyValues, doomedBuildSources, doomedSandboxGroups []string
+	var doomed, doomedPostgres, doomedKeyValues, doomedBuildSources []string
 	if deleteServices {
-		if s.Services != nil {
-			byProject, err := s.Store.ListServicesForProjects(ctx, []string{p.ID})
-			if err != nil {
-				return nil, err
-			}
-			doomed = byProject[p.ID]
-		}
-		if doomedPostgres, err = s.projectMemberIDs(ctx, s.databases(), p); err != nil {
+		if doomed, doomedPostgres, doomedKeyValues, doomedBuildSources, err = s.deleteProjectCascadeTargets(ctx, p); err != nil {
 			return nil, err
-		}
-		if doomedKeyValues, err = s.projectMemberIDs(ctx, s.keyValues(), p); err != nil {
-			return nil, err
-		}
-		if doomedBuildSources, err = s.projectBuildSources(ctx, p.ID); err != nil {
-			return nil, err
-		}
-		if cascade, ok := s.Environments.(projectSandboxGroupCascade); ok {
-			if doomedSandboxGroups, err = cascade.ProjectSandboxGroups(ctx, p.ID); err != nil {
-				return nil, err
-			}
-		}
-		// Scoped API-key cascade preflight (w31/059, w22/044): require the
-		// matching resource-family write grants before clearing memberships or
-		// deleting any child resource.
-		var needed []core.KeyAction
-		if len(doomed) > 0 {
-			needed = append(needed, core.KeyServicesManage)
-		}
-		if len(doomedPostgres) > 0 && s.PostgresDeleter != nil {
-			needed = append(needed, core.KeyPostgresManage)
-		}
-		if len(doomedKeyValues) > 0 && s.KeyValueDeleter != nil {
-			needed = append(needed, core.KeyKeyValueManage)
-		}
-		if len(doomedBuildSources) > 0 {
-			needed = append(needed, core.KeyBuildSourcesManage)
-		}
-		if len(doomedSandboxGroups) > 0 {
-			needed = append(needed, core.KeySandboxesGroups)
-		}
-		if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
-			return nil, err
-		}
-		if len(doomedBuildSources) > 0 {
-			if err := s.preflightProjectBuildSourceDeletes(ctx, p.ID, doomedBuildSources, doomed); err != nil {
-				return nil, err
-			}
 		}
 	}
 	if s.Environments != nil {
@@ -974,43 +929,8 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 			return nil, err
 		}
 	}
-	kinds := []struct {
-		idx     resourceIndex
-		members []string
-		del     func(context.Context, string) error
-	}{
-		{idx: s.databases(), members: doomedPostgres},
-		{idx: s.keyValues(), members: doomedKeyValues},
-	}
-	if deleteServices && s.PostgresDeleter != nil {
-		kinds[0].del = core.HeldVerb(s.PostgresDeleter.DeletePostgres)
-	}
-	if deleteServices && s.KeyValueDeleter != nil {
-		kinds[1].del = core.HeldVerb(s.KeyValueDeleter.DeleteKeyValue)
-	}
-	for _, k := range kinds {
-		if k.idx == nil {
-			continue
-		}
-		members := k.members
-		if !deleteServices {
-			if members, err = s.projectMemberIDs(ctx, k.idx, p); err != nil {
-				return nil, err
-			}
-		}
-		for _, memberID := range members {
-			// A datastore keeps its project label until it is deleted, so a
-			// failure leaves the project row and a retry finds it again.
-			if k.del != nil {
-				if err := k.del(ctx, memberID); err != nil && !errors.Is(err, core.ErrNotFound) {
-					return nil, err
-				}
-				continue
-			}
-			if err := k.idx.ClearProjectID(ctx, memberID, p.ID); err != nil {
-				return nil, err
-			}
-		}
+	if err := s.deleteProjectDatastores(ctx, p, deleteServices, doomedPostgres, doomedKeyValues); err != nil {
+		return nil, err
 	}
 	if bdsDel := s.buildSourceDeleter(); len(doomedBuildSources) > 0 && bdsDel != nil {
 		deleteBuildSource := core.HeldVerb(bdsDel.DeleteBuildSource)
@@ -1038,6 +958,106 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		}
 	}
 	return environments, nil
+}
+
+// deleteProjectCascadeTargets lists the services, datastores and build
+// sources a cascading delete of p removes, then refuses a key missing their
+// write grants or a build source linked outside the project, before any write.
+func (s *Service) deleteProjectCascadeTargets(ctx context.Context, p store.Project) (doomed, doomedPostgres, doomedKeyValues, doomedBuildSources []string, err error) {
+	var doomedSandboxGroups []string
+	if s.Services != nil {
+		byProject, err := s.Store.ListServicesForProjects(ctx, []string{p.ID})
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		doomed = byProject[p.ID]
+	}
+	if doomedPostgres, err = s.projectMemberIDs(ctx, s.databases(), p); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if doomedKeyValues, err = s.projectMemberIDs(ctx, s.keyValues(), p); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if doomedBuildSources, err = s.projectBuildSources(ctx, p.ID); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if cascade, ok := s.Environments.(projectSandboxGroupCascade); ok {
+		if doomedSandboxGroups, err = cascade.ProjectSandboxGroups(ctx, p.ID); err != nil {
+			return nil, nil, nil, nil, err
+		}
+	}
+	// Scoped API-key cascade preflight (w31/059, w22/044): require the
+	// matching resource-family write grants before clearing memberships or
+	// deleting any child resource.
+	var needed []core.KeyAction
+	if len(doomed) > 0 {
+		needed = append(needed, core.KeyServicesManage)
+	}
+	if len(doomedPostgres) > 0 && s.PostgresDeleter != nil {
+		needed = append(needed, core.KeyPostgresManage)
+	}
+	if len(doomedKeyValues) > 0 && s.KeyValueDeleter != nil {
+		needed = append(needed, core.KeyKeyValueManage)
+	}
+	if len(doomedBuildSources) > 0 {
+		needed = append(needed, core.KeyBuildSourcesManage)
+	}
+	if len(doomedSandboxGroups) > 0 {
+		needed = append(needed, core.KeySandboxesGroups)
+	}
+	if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if len(doomedBuildSources) > 0 {
+		if err := s.preflightProjectBuildSourceDeletes(ctx, p.ID, doomedBuildSources, doomed); err != nil {
+			return nil, nil, nil, nil, err
+		}
+	}
+	return doomed, doomedPostgres, doomedKeyValues, doomedBuildSources, nil
+}
+
+// deleteProjectDatastores deletes p's Postgres and Key Value members when
+// deleteServices has their deleter, and otherwise clears their project label.
+func (s *Service) deleteProjectDatastores(ctx context.Context, p store.Project, deleteServices bool, doomedPostgres, doomedKeyValues []string) (err error) {
+	kinds := []struct {
+		idx     resourceIndex
+		members []string
+		del     func(context.Context, string) error
+	}{
+		{idx: s.databases(), members: doomedPostgres},
+		{idx: s.keyValues(), members: doomedKeyValues},
+	}
+	if deleteServices && s.PostgresDeleter != nil {
+		kinds[0].del = core.HeldVerb(s.PostgresDeleter.DeletePostgres)
+	}
+	if deleteServices && s.KeyValueDeleter != nil {
+		kinds[1].del = core.HeldVerb(s.KeyValueDeleter.DeleteKeyValue)
+	}
+	for _, k := range kinds {
+		if k.idx == nil {
+			continue
+		}
+		members := k.members
+		if !deleteServices {
+			if members, err = s.projectMemberIDs(ctx, k.idx, p); err != nil {
+				return err
+			}
+		}
+		for _, memberID := range members {
+			// A datastore keeps its project label until it is deleted, so a
+			// failure leaves the project row and a retry finds it again.
+			if k.del != nil {
+				if err := k.del(ctx, memberID); err != nil && !errors.Is(err, core.ErrNotFound) {
+					return err
+				}
+				continue
+			}
+			if err := k.idx.ClearProjectID(ctx, memberID, p.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // projectEnvironments lists projectID's environments; none when the store

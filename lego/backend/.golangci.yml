@@ -31,11 +31,12 @@ linters:
   settings:
     staticcheck:
       checks: ["SA*", "-SA1019"]
-    # A function above 60 fails (w22/m1220), the ceiling the backend's largest
-    # were split to meet. An exception carries `//nolint:gocyclo // <reason>`
-    # on its declaration. Tests are left out.
+    # A function above 50 fails (w7/m1094), the ceiling the backend's largest
+    # were split to meet. An exception carries
+    # `//nolint:gocyclo // <reason>` on its declaration, and one that waits for
+    # a split names the item that will make it. Tests are left out.
     gocyclo:
-      min-complexity: 60
+      min-complexity: 50
     depguard:
       rules:
         # The workspace import DAG is operator → types ← backend:

@@ -461,23 +461,8 @@ func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alp
 	if a.Spec.StartCommand != "" && !static {
 		entry[blueprintCommandField(a.Spec, carrier)] = a.Spec.StartCommand
 	}
-	// A legacy free service of a paid-only type keeps running, but no valid
-	// Blueprint can declare it: name it and the remedy instead of exporting a
-	// file its own validation refuses (w8/048).
-	if paidOnlyServiceType(svcType) && a.Spec.Tier != "" && !core.PaidPlan(a.Spec.Tier) {
-		return nil, core.NewBadRequestError("BLUEPRINT_GENERATE_PAID_PLAN_REQUIRED",
-			fmt.Sprintf("service %q: %s; change its plan before exporting it", core.DisplayedAppName(a), freePlanForTypeMessage(svcType)),
-			map[string]any{"resourceId": s.view(a).ID})
-	}
-	// Always written: an omitted plan now means Render's paid default (w1/122),
-	// so a generated file must say free when the service is free.
-	if !static && a.Spec.Tier != "" {
-		plan := blueprintPlanSpelling(a.Spec.Tier)
-		if svcType == appv1alpha1.TypeCronJob && (plan == "pro max" || plan == "pro ultra") {
-			// cronPlan names these two rungs by their instance sizes.
-			plan = tiers.ComputeSpecID(strings.ReplaceAll(plan, " ", "-"))
-		}
-		entry["plan"] = plan
+	if err := s.generateServiceEntryPlan(a, entry, svcType, static); err != nil {
+		return nil, err
 	}
 	if svcType == appv1alpha1.TypeCronJob {
 		entry["schedule"] = a.Spec.Schedule
@@ -489,39 +474,13 @@ func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alp
 	if a.Spec.HealthCheckPath != "" && svcType == appv1alpha1.TypeWebService {
 		entry["healthCheckPath"] = a.Spec.HealthCheckPath
 	}
-	if static && a.Spec.PublishPath != "" {
-		entry["staticPublishPath"] = a.Spec.PublishPath
-	}
-	if routes := staticRouteViews(a.Spec.Routes); static && len(routes) > 0 {
-		entry["routes"] = routes
-	}
-	if headers := staticHeaderViews(a.Spec.Headers); static && len(headers) > 0 {
-		entry["headers"] = headers
-	}
+	generateServiceEntryStaticSite(a, entry, static)
 	// ShutdownDelaySeconds is none for a disk service: Render's validator
 	// refuses the field beside a disk, so the export would not re-import.
 	if delay := a.Spec.ShutdownDelaySeconds(); delay != nil {
 		entry["maxShutdownDelaySeconds"] = *delay
 	}
-	// A Free web service can hold a custom page URL saved before the move to
-	// Free refused one (w5/m931). Its plan cannot declare it, so the export
-	// leaves maintenanceMode out, which a re-apply reads as keeping the live
-	// setting; the service read still reports it. Render's generator writes
-	// only the keys that are set, `uri` alone for a page saved with
-	// maintenance off, and no block when neither is, so a cleared service
-	// exports as a never-set one does (w5/216).
-	if m := a.Spec.MaintenanceMode; m != nil && (m.Enabled || m.URI != "") {
-		if view := maintenanceModeView(m); validateMaintenanceEligibility(svcType, a.Spec.Tier, &view) == nil {
-			block := map[string]any{}
-			if view.Enabled {
-				block["enabled"] = true
-			}
-			if view.URI != "" {
-				block["uri"] = view.URI
-			}
-			entry["maintenanceMode"] = block
-		}
-	}
+	generateServiceEntryMaintenanceMode(a, entry, svcType)
 	if disk := serviceDiskView(a.Spec.Disk); disk != nil {
 		entry["disk"] = disk
 	}
@@ -536,22 +495,7 @@ func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alp
 	if a.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
 		entry["renderSubdomainPolicy"] = appv1alpha1.SubdomainPolicyDisabled
 	}
-	switch {
-	case a.Spec.Autoscaling != nil && a.Spec.Autoscaling.Enabled:
-		scaling := map[string]any{
-			"minInstances": a.Spec.Autoscaling.MinReplicas,
-			"maxInstances": a.Spec.Autoscaling.MaxReplicas,
-		}
-		if a.Spec.Autoscaling.TargetCPUPercent != nil {
-			scaling["targetCPUPercent"] = *a.Spec.Autoscaling.TargetCPUPercent
-		}
-		if a.Spec.Autoscaling.TargetMemoryPercent != nil {
-			scaling["targetMemoryPercent"] = *a.Spec.Autoscaling.TargetMemoryPercent
-		}
-		entry["scaling"] = scaling
-	case a.Spec.Replicas > 1:
-		entry["numInstances"] = a.Spec.Replicas
-	}
+	generateServiceEntryScaling(a, entry)
 	// The primary custom domain lives in Spec.Host; Spec.Hosts carries only
 	// the additional ones — emit the union or a single-domain service loses
 	// its domain entirely. Pending claims join the union (w4/411): Render's
@@ -590,6 +534,89 @@ func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alp
 		entry["envVars"] = envVars
 	}
 	return entry, nil
+}
+
+// generateServiceEntryPlan writes a service's plan onto its exported entry,
+// refusing a free plan its paid-only type cannot declare.
+func (s *Service) generateServiceEntryPlan(a *appv1alpha1.App, entry map[string]any, svcType string, static bool) error {
+	// A legacy free service of a paid-only type keeps running, but no valid
+	// Blueprint can declare it: name it and the remedy instead of exporting a
+	// file its own validation refuses (w8/048).
+	if paidOnlyServiceType(svcType) && a.Spec.Tier != "" && !core.PaidPlan(a.Spec.Tier) {
+		return core.NewBadRequestError("BLUEPRINT_GENERATE_PAID_PLAN_REQUIRED",
+			fmt.Sprintf("service %q: %s; change its plan before exporting it", core.DisplayedAppName(a), freePlanForTypeMessage(svcType)),
+			map[string]any{"resourceId": s.view(a).ID})
+	}
+	// Always written: an omitted plan now means Render's paid default (w1/122),
+	// so a generated file must say free when the service is free.
+	if !static && a.Spec.Tier != "" {
+		plan := blueprintPlanSpelling(a.Spec.Tier)
+		if svcType == appv1alpha1.TypeCronJob && (plan == "pro max" || plan == "pro ultra") {
+			// cronPlan names these two rungs by their instance sizes.
+			plan = tiers.ComputeSpecID(strings.ReplaceAll(plan, " ", "-"))
+		}
+		entry["plan"] = plan
+	}
+	return nil
+}
+
+// generateServiceEntryStaticSite writes a static site's publish path, routes
+// and headers onto its exported entry.
+func generateServiceEntryStaticSite(a *appv1alpha1.App, entry map[string]any, static bool) {
+	if static && a.Spec.PublishPath != "" {
+		entry["staticPublishPath"] = a.Spec.PublishPath
+	}
+	if routes := staticRouteViews(a.Spec.Routes); static && len(routes) > 0 {
+		entry["routes"] = routes
+	}
+	if headers := staticHeaderViews(a.Spec.Headers); static && len(headers) > 0 {
+		entry["headers"] = headers
+	}
+}
+
+// generateServiceEntryMaintenanceMode writes a service's maintenance mode
+// block onto its exported entry when its plan can declare one.
+func generateServiceEntryMaintenanceMode(a *appv1alpha1.App, entry map[string]any, svcType string) {
+	// A Free web service can hold a custom page URL saved before the move to
+	// Free refused one (w5/m931). Its plan cannot declare it, so the export
+	// leaves maintenanceMode out, which a re-apply reads as keeping the live
+	// setting; the service read still reports it. Render's generator writes
+	// only the keys that are set, `uri` alone for a page saved with
+	// maintenance off, and no block when neither is, so a cleared service
+	// exports as a never-set one does (w5/216).
+	if m := a.Spec.MaintenanceMode; m != nil && (m.Enabled || m.URI != "") {
+		if view := maintenanceModeView(m); validateMaintenanceEligibility(svcType, a.Spec.Tier, &view) == nil {
+			block := map[string]any{}
+			if view.Enabled {
+				block["enabled"] = true
+			}
+			if view.URI != "" {
+				block["uri"] = view.URI
+			}
+			entry["maintenanceMode"] = block
+		}
+	}
+}
+
+// generateServiceEntryScaling writes a service's autoscaling block, or else
+// its instance count above one, onto its exported entry.
+func generateServiceEntryScaling(a *appv1alpha1.App, entry map[string]any) {
+	switch {
+	case a.Spec.Autoscaling != nil && a.Spec.Autoscaling.Enabled:
+		scaling := map[string]any{
+			"minInstances": a.Spec.Autoscaling.MinReplicas,
+			"maxInstances": a.Spec.Autoscaling.MaxReplicas,
+		}
+		if a.Spec.Autoscaling.TargetCPUPercent != nil {
+			scaling["targetCPUPercent"] = *a.Spec.Autoscaling.TargetCPUPercent
+		}
+		if a.Spec.Autoscaling.TargetMemoryPercent != nil {
+			scaling["targetMemoryPercent"] = *a.Spec.Autoscaling.TargetMemoryPercent
+		}
+		entry["scaling"] = scaling
+	case a.Spec.Replicas > 1:
+		entry["numInstances"] = a.Spec.Replicas
+	}
 }
 
 // buildSourceGitFields are the exported service fields a build source's git
