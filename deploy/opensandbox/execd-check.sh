@@ -158,10 +158,13 @@ boot() { ./bootstrap.sh "$@" 2>/dev/null; }
 rm -f "$front"
 [ "$(boot echo up)" = up ] && [ ! -e "$front" ] || fail "bootstrap.sh wrote $front in an image without Docker"
 own /usr/bin/dockerd
-case "$(boot dockerd --debug)" in
-"/usr/bin/dockerd --dns-search . --iptables=false --ip6tables=false --default-network-opt bridge=com.docker.network.driver.mtu="[0-9]*" --mtu "[0-9]*" --feature containerd-snapshotter=false --debug") ;;
-*) fail "dockerd in a customer's image starts as '$(boot dockerd --debug)'" ;;
-esac
+adds_all() { # KIND of image: `dockerd` starts its own daemon with everything the wrapper adds
+  case "$(boot dockerd --debug)" in
+  "/usr/bin/dockerd --dns-search . --iptables=false --ip6tables=false --default-network-opt bridge=com.docker.network.driver.mtu="[0-9]*" --mtu "[0-9]*" --feature containerd-snapshotter=false --debug") ;;
+  *) fail "dockerd in $1 starts as '$(boot dockerd --debug)'" ;;
+  esac
+}
+adds_all "a customer's image"
 [ "$(boot dockerd --version)" = "/usr/bin/dockerd --version" ] || fail "dockerd --version is not the image's own"
 for option in "--dns-search corp.example" --dns-search=corp.example; do
   # shellcheck disable=SC2086 # two arguments, the first time
@@ -176,11 +179,16 @@ mv /opt/opensandbox/bex-dockerd "$work/"
 [ "$(boot dockerd --debug)" = "/usr/bin/dockerd --debug" ] || fail "without bex-dockerd, as in an older sandbox, dockerd is not the image's own"
 mv "$work/bex-dockerd" /opt/opensandbox/
 rm "$front"
+# The image's own daemon.json (w9-routine/177) stays as it is, and what it sets
+# is not set again.
 mkdir -p /etc/docker
-echo '{}' >/etc/docker/daemon.json
-[ "$(boot dockerd --debug)" = "/usr/bin/dockerd --debug" ] && [ ! -e "$front" ] && [ "$(cat /etc/docker/daemon.json)" = '{}' ] \
-  || fail "bootstrap.sh changed an image that has its own daemon.json"
-rm -r /etc/docker
+labels='{"labels": ["own=1"]}'
+echo "$labels" >/etc/docker/daemon.json
+adds_all "an image whose daemon.json sets something else"
+[ "$(cat /etc/docker/daemon.json)" = "$labels" ] || fail "the start changed the image's daemon.json"
+echo '{"iptables": false, "ip6tables": false, "mtu": 1400, "default-network-opts": {}, "features": {}, "dns-search": []}' >/etc/docker/daemon.json
+[ "$(boot dockerd --debug)" = "/usr/bin/dockerd --debug" ] || fail "dockerd repeats what the image's daemon.json sets: $(boot dockerd --debug)"
+rm -r /etc/docker "$front"
 own "$front"
 [ "$(boot dockerd --debug)" = "$front --debug" ] || fail "bootstrap.sh replaced the image's own $front"
 rm "$front"

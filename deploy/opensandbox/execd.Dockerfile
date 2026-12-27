@@ -94,10 +94,11 @@ COPY --chmod=0755 <<'EOF' /bootstrap.sh
 # process in a sandbox that never saved Docker's data.
 #
 # Docker in a customer's own image (w9-routine/169): its dockerd gets one ahead of
-# it on the PATH that starts it with what gVisor needs. An image with a
-# daemon.json, or with a dockerd in that place, is left as it is, and so is one
-# without Docker, where this starts no process. When it fails, Docker starts as
-# the image has it.
+# it on the PATH that starts it with what gVisor needs. A daemon.json of the
+# image's stays as it is, and what it sets is not set again (w9-routine/177). An
+# image with a dockerd in that place is left as it is, and so is one without
+# Docker, where this starts no process. When it fails, Docker starts as the image
+# has it.
 if [ "$#" -eq 0 ]; then
 	echo "bootstrap.sh: no entrypoint to run" >&2
 	exit 64
@@ -105,7 +106,6 @@ fi
 trap 'kill -TERM "$1" 2>/dev/null; wait "$1" 2>/dev/null; exit 0' TERM
 if [ -O / ] && [ -d /var/lib/docker ] && command -v dockerd >/dev/null 2>&1 &&
 	[ -x /opt/opensandbox/bex-dockerd ] && [ ! -e /usr/local/libexec/bex-dockerd ] &&
-	[ ! -e /etc/docker/daemon.json ] && [ ! -L /etc/docker/daemon.json ] &&
 	[ ! -e /usr/local/sbin/dockerd ] && [ ! -L /usr/local/sbin/dockerd ]; then
 	(
 		umask 022

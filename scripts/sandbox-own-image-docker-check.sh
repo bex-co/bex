@@ -3,9 +3,10 @@
 # w9-routine/169): plain `dockerd` starts, and scripts/sandbox-docker-spike.sh's
 # functional matrix passes, in a sandbox started as the OpenSandbox server
 # starts one, through the bootstrap.sh of the execd image this checkout builds.
-# The images are docker:<version>-dind and a Debian with Docker's own packages.
-# It also checks what must stay as it is: an image with a daemon.json of its
-# own, one without Docker, a flag the customer passes to dockerd, and a sandbox
+# The images are docker:<version>-dind, the same with a daemon.json that sets only
+# a label (w9-routine/177), and a Debian with Docker's own packages. It also
+# checks what must stay as it is: an image's own daemon.json and what it sets, an
+# image without Docker, a flag the customer passes to dockerd, and a sandbox
 # restored from a snapshot.
 #
 # Each sandbox has a Pod's search domains and a resolver that refuses every name
@@ -60,6 +61,11 @@ dockerd() {
 }
 changed() { docker diff "$name-$1" | grep -v -e ' /opt' -e ' /tmp' -e ' /run' -e ' /var/lib/docker$' -e '^C ' || :; }
 mtu() { in_box "$1" 'docker network inspect -f "{{index .Options \"com.docker.network.driver.mtu\"}}" bridge'; }
+# own_file NAME: the image's daemon.json, which has the label, is as it was, and dockerd read it
+own_file() {
+  ! docker diff "$name-$1" | grep ' /etc/docker/daemon.json' || fail "$1: its daemon.json was changed"
+  [ "$(in_box "$1" 'docker info -f "{{.Labels}}"')" = "[own=1]" ] || fail "$1: dockerd did not read the image's daemon.json"
+}
 hello() { in_box "$1" 'docker run --rm hello-world' | grep -q 'Hello from Docker!' || fail "$1: hello-world"; }
 
 image execd -f deploy/opensandbox/execd.Dockerfile lego
@@ -103,8 +109,12 @@ DOCKERFILE
 FROM docker:$v-dind
 RUN mkdir -p /etc/docker && echo '{"iptables": false, "ip6tables": false, "mtu": 1400, "features": {"containerd-snapshotter": false}, "labels": ["own=1"]}' >/etc/docker/daemon.json
 DOCKERFILE
+  image "labelled-$v" - <<DOCKERFILE
+FROM docker:$v-dind
+RUN mkdir -p /etc/docker && echo '{"labels": ["own=1"]}' >/etc/docker/daemon.json
+DOCKERFILE
 
-  for kind in "dind-$v docker:$v-dind" "debian-$v $name:debian-$v"; do
+  for kind in "dind-$v docker:$v-dind" "debian-$v $name:debian-$v" "labelled-$v $name:labelled-$v"; do
     own="${kind% *}"
     say "$own: plain dockerd"
     box "$own" "${kind#* }"
@@ -114,13 +124,14 @@ DOCKERFILE
     # Debian has no ip command, and then it is the MTU of a sandbox's network.
     want="$(in_box "$own" 'ip link show eth0 2>/dev/null || :' | sed -n 's/.* mtu \([0-9]*\).*/\1/p')"
     [ "$(mtu "$own")" = "${want:-1450}" ] || fail "$own: Docker's bridge has MTU $(mtu "$own"), not ${want:-1450}"
+    [ "$own" != "labelled-$v" ] || own_file "$own"
     bash scripts/sandbox-docker-spike.sh --no-kubectl --container "$name-$own"
   done
 
   say "dind-$v, restored from a snapshot, with the customer's own flags"
   docker commit "$name-dind-$v" "$name:snapshot-$v" >/dev/null
   images+=("$name:snapshot-$v")
-  docker rm -f -v "$name-dind-$v" "$name-debian-$v" >/dev/null
+  docker rm -f -v "$name-dind-$v" "$name-debian-$v" "$name-labelled-$v" >/dev/null
   box "restored-$v" "$name:snapshot-$v"
   dockerd "restored-$v" "--mtu 1400 --iptables=false --dns-search corp.example"
   [ "$(mtu "restored-$v")" = 1400 ] || fail "Docker's bridge has MTU $(mtu "restored-$v"), not the 1400 on the command line"
@@ -129,14 +140,13 @@ DOCKERFILE
   hello "restored-$v"
   ok "it starts, and --mtu 1400 and --dns-search win"
 
-  say "docker:$v-dind with a daemon.json of its own"
+  say "docker:$v-dind with every setting in a daemon.json of its own"
   box "configured-$v" "$name:configured-$v"
   dockerd "configured-$v"
-  [ -z "$(changed "configured-$v" | grep -v ' /var/')" ] || fail "the image was changed: $(changed "configured-$v")"
-  docker diff "$name-configured-$v" | grep ' /etc/docker/daemon.json' && fail "its daemon.json was changed"
-  [ "$(in_box "configured-$v" 'docker info -f "{{.Labels}}"')" = "[own=1]" ] || fail "dockerd did not read the image's daemon.json"
+  own_file "configured-$v"
+  [ "$(mtu "configured-$v")" = 1400 ] || fail "Docker's bridge has MTU $(mtu "configured-$v"), not the 1400 in the image's daemon.json"
   hello "configured-$v"
-  ok "the file is as it was, and dockerd reads it"
+  ok "the file is as it was, and what it sets wins"
 done
 echo
 echo "all checks passed"
