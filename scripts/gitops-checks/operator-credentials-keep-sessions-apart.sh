@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 # The operator's two scoped credentials (docs/ADR019-infra-credentials.md):
 # bex-operator, held all day, reads, and deletes Pods and Jobs;
 # bex-operator-exec, minted for an hour, opens exec, attach and port-forward
-# sessions outside the namespaces its admission policy names. That policy and
+# sessions where its admission policy opens them. That policy and
 # scripts/operator-kubeconfig.sh run against a real API server in
 # lego/operator/internal/controller/operator_credentials_envtest_test.go.
 echo "==> the day-to-day operator credential opens no session, and the session one only sessions"

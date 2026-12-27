@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,6 +79,7 @@ var _ = Describe("Operator credentials", func() {
 		}, time.Minute, 200*time.Millisecond).Should(Succeed())
 		config, err := clientcmd.BuildConfigFromFlags("", path)
 		Expect(err).NotTo(HaveOccurred())
+		config.QPS = -1 // hundreds of session requests to a local API server
 		payload, err := base64.RawURLEncoding.DecodeString(strings.Split(config.BearerToken, ".")[1])
 		Expect(err).NotTo(HaveOccurred())
 		var claims struct{ Iat, Exp int64 }
@@ -106,29 +108,7 @@ var _ = Describe("Operator credentials", func() {
 		}
 	})
 
-	It("open a session only with the session credential, and never in an administrative namespace or a node agent", func() {
-		administrative := []string{"kube-system", "secrets", "auth", "bex-sfs", "argocd", "bex-capi", "capi-system",
-			"capi-kubeadm-bootstrap-system", "capi-kubeadm-control-plane-system", "caph-system"}
-		// A Pod of each bex-system DaemonSet that holds its node's privileges,
-		// named as its controller names it.
-		nodeAgents := []string{"bex-oidc-csi-7xk2p", "bex-egress-meter-q4n8d", "bex-listener-reader-b9r6t"}
-		createPod := func(namespace, name string) {
-			GinkgoHelper()
-			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
-				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "example.invalid/app:1"}}}}
-			Expect(k8sClient.Create(ctx, pod)).To(Succeed(), namespace+"/"+name)
-			DeferCleanup(func() { Expect(k8sClient.Delete(ctx, pod, client.GracePeriodSeconds(0))).To(Succeed()) })
-		}
-		for _, namespace := range append([]string{"bex-system", workspace}, administrative...) {
-			Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}))).To(Succeed())
-			createPod(namespace, "web")
-		}
-		for _, pod := range nodeAgents {
-			createPod("bex-system", pod)
-			// The same name in a workspace is no node agent.
-			createPod(workspace, pod)
-		}
-
+	It("open a session only with the session credential, and only where the policy opens one", func() {
 		everyday, lifetime := credential()
 		Expect(lifetime).To(Equal(12 * time.Hour))
 		session, lifetime := credential("--exec")
@@ -136,28 +116,60 @@ var _ = Describe("Operator credentials", func() {
 		Eventually(func() error { return open(session, "POST", "kube-system", "web", "exec") }, 20*time.Second, 100*time.Millisecond).
 			Should(MatchError(ContainSubstring(policy)), "the policy must become active")
 
-		for _, subresource := range sessions {
-			for _, verb := range verbs {
-				for _, namespace := range []string{"bex-system", workspace} {
-					label := verb + " " + subresource + " in " + namespace
-					Expect(open(session, verb, namespace, "web", subresource)).To(admitted, label)
-					err := open(everyday, verb, namespace, "web", subresource)
-					Expect(apierrors.IsForbidden(err)).To(BeTrue(), "%s: %v", label, err)
-				}
-				for _, namespace := range administrative {
-					err := open(session, verb, namespace, "web", subresource)
-					Expect(apierrors.IsForbidden(err)).To(BeTrue(), "%s %s in %s: %v", verb, subresource, namespace, err)
-					Expect(err).To(MatchError(ContainSubstring(policy)), namespace)
-				}
-				for _, pod := range nodeAgents {
-					label := verb + " " + subresource + " in " + pod
-					err := open(session, verb, "bex-system", pod, subresource)
-					Expect(apierrors.IsForbidden(err)).To(BeTrue(), "%s: %v", label, err)
+		// check creates the Pod and asks each credential for every kind of
+		// session in it: the session credential opens those in opens alone.
+		check := func(namespace, name string, opens []string) {
+			GinkgoHelper()
+			Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}))).To(Succeed())
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "example.invalid/app:1"}}}}
+			Expect(k8sClient.Create(ctx, pod)).To(Succeed(), namespace+"/"+name)
+			DeferCleanup(func() { Expect(k8sClient.Delete(ctx, pod, client.GracePeriodSeconds(0))).To(Succeed()) })
+			for _, subresource := range sessions {
+				for _, verb := range verbs {
+					label := verb + " " + subresource + " in " + namespace + "/" + name
+					Expect(open(everyday, verb, namespace, name, subresource)).To(Satisfy(apierrors.IsForbidden), label)
+					err := open(session, verb, namespace, name, subresource)
+					if slices.Contains(opens, subresource) {
+						Expect(err).To(admitted, label)
+						continue
+					}
+					Expect(err).To(Satisfy(apierrors.IsForbidden), label)
 					Expect(err).To(MatchError(ContainSubstring(policy)), label)
-					Expect(err).To(MatchError(ContainSubstring("a Pod with its node's privileges")), label)
-					Expect(open(session, verb, workspace, pod, subresource)).To(admitted, label+" in a workspace")
 				}
 			}
+		}
+
+		By("opening every kind where docs/ and scripts/ open one, and where customers' code runs")
+		for _, name := range []string{"bex-api-6c9f7d5b8-x2k4q", "bex-controller-manager-5d8f6c7b9-t7w3z", "bex-db-1"} {
+			check("bex-system", name, sessions)
+		}
+		for _, namespace := range []string{"bex-build", "default", workspace, workspace + "-sandbox"} {
+			check(namespace, "web", sessions)
+		}
+
+		By("opening only a port-forward where people reach a web page or an API")
+		forward := []string{"portforward"}
+		for _, name := range []string{"prometheus-server-7b5c9d6f8-m4n8p", "prometheus-alertmanager-0", "grafana-84d7c6b5f-r6v2j", "loki-0"} {
+			check("monitoring", name, forward)
+		}
+		check("dashboard", "dashboard-66f8b9c7d-h5s9l", forward)
+		check("bex-registry", "zot-0", forward)
+
+		By("opening none in another platform namespace, one nobody has listed, or a name like a workspace's")
+		for _, namespace := range []string{"kube-system", "secrets", "auth", "bex-sfs", "argocd", "bex-capi", "capi-system",
+			"capi-kubeadm-bootstrap-system", "capi-kubeadm-control-plane-system", "caph-system",
+			"traefik", "opensandbox-system", "opensandbox-snapshot", "kpack", "cnpg-system", "cert-manager",
+			"not-listed-yet", workspace + "-other", "not-" + workspace} {
+			check(namespace, "web", nil)
+		}
+
+		By("opening none in a Pod with its node's privileges, which the same name in a workspace is not")
+		for name, namespace := range map[string]string{"bex-oidc-csi-7xk2p": "bex-system", "bex-egress-meter-q4n8d": "bex-system",
+			"bex-listener-reader-b9r6t": "bex-system", "etcd-metrics-c3f7h": "monitoring"} {
+			check(namespace, name, nil)
+			Expect(open(session, "POST", namespace, name, "portforward")).To(MatchError(ContainSubstring("a Pod with its node's privileges")), name)
+			check(workspace, name, sessions)
 		}
 
 		By("leaving each credential the rest of its work and no more")

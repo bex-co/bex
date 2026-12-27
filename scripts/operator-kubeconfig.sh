@@ -12,9 +12,11 @@
 #            CREATION is break-glass since codex-security round-9 #2: `kubectl
 #            create job --from=cronjob/...` (backup/rekey runbooks) requires the
 #            admin kubeconfig.
-#   --exec   bex-operator-exec: exec, attach and port-forward, and nothing else,
-#            outside the namespaces its admission policy keeps for the admin
-#            kubeconfig.
+#   --exec   bex-operator-exec: exec, attach and port-forward, and nothing else.
+#            Its admission policy opens them in workspace namespaces, bex-build,
+#            default and bex-system (but for its node agents), and only a
+#            port-forward in monitoring, dashboard and bex-registry. A session
+#            anywhere else needs the admin kubeconfig.
 #
 # Usage:
 #   KUBECONFIG=/path/to/admin.kubeconfig scripts/operator-kubeconfig.sh [output-path]

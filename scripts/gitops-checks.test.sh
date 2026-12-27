@@ -80,8 +80,8 @@ refuses $credentials "must render the bex-operator-exec-namespaces policy" \
   'select(.metadata.name != "bex-operator-exec-namespaces")' prod-apps
 host=host-privileged-pods-stay-out-operator-sessions
 session_policy='select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-operator-exec-namespaces")'
-# refused NAME EDIT: the yq edit that changes the session policy's variable NAME so.
-refused() {
+# variable NAME EDIT: the yq edit that changes the session policy's variable NAME so.
+variable() {
   printf '(%s | .spec.variables[] | select(.name == "%s") | .expression) |= %s' "$session_policy" "$@"
 }
 meter='select(.kind == "DaemonSet" and .metadata.name == "bex-egress-meter")'
@@ -96,11 +96,14 @@ refuses $host "Deployment bex-system/bex-api has a host path" \
 refuses $host "DaemonSet monitoring/seccomp-profiles has a host path" \
   '(select(.kind == "DaemonSet" and .metadata.name == "seccomp-profiles") | .metadata.namespace) = "monitoring"' prod-apps
 refuses $host "DaemonSet bex-system/bex-listener-reader has the host PID namespace" \
-  "$(refused refusedPods 'sub(", .bex-listener-reader-."; "")')" prod-apps
-refuses $host "DaemonSet kube-system/bex-apiserver-handoff has a host path" "$(refused refusedNamespaces 'sub(".kube-system., "; "")')" prod-apps
-refuses $host "the policy's refusedPods is not a literal of quoted strings" "$(refused refusedPods '"params.pods"')" prod-apps
-refuses $host "renders no bex-operator-exec-namespaces policy with a refusedNamespaces variable" \
-  "del($session_policy | .spec.variables[] | select(.name == \"refusedNamespaces\"))" prod-apps
+  "$(variable refusedPods 'sub(", .bex-listener-reader-."; "")')" prod-apps
+for list in openNamespaces forwardNamespaces; do
+  refuses $host "DaemonSet kube-system/bex-apiserver-handoff has a host path" "$(variable $list "sub(\"\\[\"; \"['kube-system', \")")" prod-apps
+  refuses $host "renders no bex-operator-exec-namespaces policy with a $list variable" \
+    "del($session_policy | .spec.variables[] | select(.name == \"$list\"))" prod-apps
+done
+refuses $host "DaemonSet /bex-egress-meter has the host network" "del($meter | .metadata.namespace)"
+refuses $host "the policy's refusedPods is not a literal of quoted strings" "$(variable refusedPods '"params.pods"')" prod-apps
 tier=edge-cache-tier-boundary
 # tier_edit EDIT: the yq edit that changes the tier policy's spec so.
 tier_edit() {

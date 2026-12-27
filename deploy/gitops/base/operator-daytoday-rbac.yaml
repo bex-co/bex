@@ -155,16 +155,18 @@ subjects:
     name: bex-operator-exec
     namespace: kube-system
 ---
-# Where those sessions open: not in the namespaces that run the control plane,
-# administer the cluster, or serve the secret store, the identity providers and
-# the shared-filesystem store, and not in a Pod that holds its node's
-# privileges (privileged, the host network or PID namespace, a host path) in a
-# namespace that stays open. A session there is break-glass (the admin
-# kubeconfig). RBAC can only add namespaces to a cluster-wide grant, never
-# except one, so admission does it. A CONNECT names the Pod it opens, and only
-# Argo CD and the platform create Pods in these namespaces, so a name prefix
-# picks out a workload's Pods. A production workload with node privileges that
-# neither list covers fails
+# Where those sessions open: only where the policy below says, so a namespace
+# added later opens none until it is listed. Every kind opens in a workspace's
+# namespaces, the builds' and bex-system, and only a port-forward where people
+# reach a web page or an API (Prometheus, Loki and Grafana, the dashboard, the
+# registry). None opens in a Pod it would lend a node's privileges: privileged,
+# the host network or PID namespace, a host path; for a port-forward, which
+# reaches a Pod's network and not its files, the host network. Any other session
+# is break-glass (the admin kubeconfig). RBAC can only add namespaces to a
+# cluster-wide grant, never except one, so admission does it. A CONNECT names
+# the Pod it opens, and only Argo CD and the platform create Pods in the
+# platform's namespaces, so a name prefix picks out a workload's Pods. A
+# production workload with node privileges in an open namespace fails
 # scripts/gitops-checks/host-privileged-pods-stay-out-operator-sessions.sh.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -187,20 +189,27 @@ spec:
     - name: bex-operator-exec-service-account
       expression: request.userInfo.username == 'system:serviceaccount:kube-system:bex-operator-exec'
   variables:
-    - name: refusedNamespaces
-      expression: >-
-        ['kube-system', 'secrets', 'auth', 'bex-sfs', 'argocd', 'bex-capi',
-        'capi-system', 'capi-kubeadm-bootstrap-system',
-        'capi-kubeadm-control-plane-system', 'caph-system']
+    # Every kind of session opens in these and in a workspace's two namespaces;
+    # default holds the services that predate workspaces.
+    - name: openNamespaces
+      expression: "['bex-system', 'bex-build', 'default']"
+    # Only a port-forward opens in these.
+    - name: forwardNamespaces
+      expression: "['monitoring', 'dashboard', 'bex-registry']"
     # Namespace -> the name prefixes of the Pods with node privileges it runs:
-    # the node agents that share bex-system with the platform's services.
+    # the node agents that share bex-system with the platform's services, and
+    # the etcd metrics proxy on the control-plane nodes' network.
     - name: refusedPods
       expression: >-
-        {'bex-system': ['bex-oidc-csi-', 'bex-egress-meter-', 'bex-listener-reader-']}
+        {'bex-system': ['bex-oidc-csi-', 'bex-egress-meter-', 'bex-listener-reader-'],
+        'monitoring': ['etcd-metrics-']}
   validations:
-    - expression: "!(request.namespace in variables.refusedNamespaces)"
+    - expression: >-
+        request.namespace in variables.openNamespaces ||
+        request.namespace.matches('^tea-[0-9a-v]{20}(-sandbox)?$') ||
+        (request.subResource == 'portforward' && request.namespace in variables.forwardNamespaces)
       reason: Forbidden
-      message: the operator session credential opens no session in this namespace; use the break-glass admin kubeconfig
+      message: the operator session credential opens no session of this kind in this namespace; use the break-glass admin kubeconfig (scripts/ops/fetch-app-kubeconfig.sh)
     - expression: >-
         !(request.namespace in variables.refusedPods &&
         variables.refusedPods[request.namespace].exists(p, request.name.startsWith(p)))
