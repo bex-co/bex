@@ -123,20 +123,24 @@ func TestTheUndeployedReasonIsTheServingRelease(t *testing.T) {
 	ctx := context.Background()
 	rollback := &appv1alpha1.ReleaseConfigReference{Generation: 4, SourceGeneration: 1, Image: "img:v0"}
 	override := &appv1alpha1.ReleaseConfigReference{Generation: 3, Image: "img:v8"}
+	command := func(s *appv1alpha1.AppSpec) { s.StartCommand = "./other" }
 	for _, tc := range []struct {
 		name     string
 		serving  *appv1alpha1.ReleaseConfigReference // release 3's own selection
 		ended    *appv1alpha1.ReleaseConfigReference // release 4's, which never served
 		canceled bool                                // release 4 was canceled, else it failed
-		saved    bool                                // a change is saved since
+		saved    func(*appv1alpha1.AppSpec)          // a change saved since
 		want     string
 	}{
-		{name: "a change saved after a canceled rollback", ended: rollback, canceled: true, saved: true, want: appv1alpha1.UndeployedReasonSaved},
-		{name: "a change saved after a failed rollback", ended: rollback, saved: true, want: appv1alpha1.UndeployedReasonSaved},
+		{name: "a change saved after a canceled rollback", ended: rollback, canceled: true, saved: command, want: appv1alpha1.UndeployedReasonSaved},
+		{name: "a change saved after a failed rollback", ended: rollback, saved: command, want: appv1alpha1.UndeployedReasonSaved},
 		{name: "an override that still serves after a canceled rollback", serving: override, ended: rollback, canceled: true, want: appv1alpha1.UndeployedReasonImageOverride},
 		{name: "an override that still serves after a failed rollback", serving: override, ended: rollback, want: appv1alpha1.UndeployedReasonImageOverride},
 		{name: "an override that still serves after a canceled standard deploy", serving: override, canceled: true, want: appv1alpha1.UndeployedReasonImageOverride},
-		{name: "an override and a change saved after a canceled rollback", serving: override, ended: rollback, canceled: true, saved: true, want: appv1alpha1.UndeployedReasonSaved},
+		// w34-routine/658: the release's own record of the values it runs has no plan.
+		{name: "an override and a plan saved after a canceled rollback", serving: override, ended: rollback, canceled: true,
+			saved: func(s *appv1alpha1.AppSpec) { s.Tier = "pro" }, want: appv1alpha1.UndeployedReasonSaved},
+		{name: "an override and a change saved after a canceled rollback", serving: override, ended: rollback, canceled: true, saved: command, want: appv1alpha1.UndeployedReasonSaved},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := &appv1alpha1.App{
@@ -171,8 +175,8 @@ func TestTheUndeployedReasonIsTheServingRelease(t *testing.T) {
 				app.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "4"
 			}
 			app.Spec.ReleaseConfig = tc.ended
-			if tc.saved {
-				app.Spec.StartCommand = "./other"
+			if tc.saved != nil {
+				tc.saved(&app.Spec)
 			}
 			if err := cl.Update(ctx, app); err != nil {
 				t.Fatal(err)

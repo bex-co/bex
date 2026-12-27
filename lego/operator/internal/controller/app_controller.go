@@ -2768,14 +2768,9 @@ func (r *AppReconciler) directPublishAccessLost(ctx context.Context, app *appv1a
 // service's Secret sources). SecretKeyRef entries never enter a world-readable
 // Image CR or generated Dockerfile.
 func buildEnv(builder string, env []appv1alpha1.EnvVar) []corev1.EnvVar {
-	out := make([]corev1.EnvVar, 0, len(env))
-	for _, item := range env {
-		if item.Name == "" || item.ValueFrom != nil {
-			continue
-		}
-		if builder == build.BuilderBuildpack && !buildpackEnvName(item.Name) {
-			continue
-		}
+	literals := appv1alpha1.BakedEnv(builder, env)
+	out := make([]corev1.EnvVar, 0, len(literals))
+	for _, item := range literals {
 		out = append(out, corev1.EnvVar{Name: item.Name, Value: item.Value})
 	}
 	return out

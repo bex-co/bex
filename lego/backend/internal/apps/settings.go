@@ -944,6 +944,13 @@ func (s *Service) publishServicePatch(ctx context.Context, id string, p ServiceP
 	if v.IPAllowListProxiedDomains == nil {
 		v.IPAllowListProxiedDomains = proxied
 	}
+	// The view is from before the publish, and so is what it says of a deploy.
+	written := &appv1alpha1.App{}
+	if err := stage.Get(ctx, client.ObjectKeyFromObject(read), written); err != nil {
+		return AppView{}, err
+	}
+	saved := s.savedView(ctx, written)
+	v.UndeployedChanges, v.UndeployedChangesApplying, v.UndeployedChangesReason = saved.UndeployedChanges, saved.UndeployedChangesApplying, saved.UndeployedChangesReason
 	return v, nil
 }
 

@@ -19,6 +19,7 @@ package v1alpha1
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -79,6 +80,33 @@ func IsReleaseSnapshotName(name string) bool {
 	return true
 }
 
+// ReleaseConfigSources lists every Secret whose contents a pod of this App reads,
+// in no particular order — the projection owns ordering, this owns membership.
+// Snapshot names themselves are excluded, so re-reconciling an App whose template
+// already references snapshots never snapshots a snapshot.
+func ReleaseConfigSources(app *App) []string {
+	var out []string
+	add := func(name string) {
+		if name == "" || IsReleaseSnapshotName(name) {
+			return
+		}
+		if slices.Contains(out, name) {
+			return
+		}
+		out = append(out, name)
+	}
+	for _, name := range app.Spec.EnvFromSecrets {
+		add(name)
+	}
+	add(app.Spec.EnvFromSecret)
+	add(app.Annotations[PendingEnvSecretAnnotation])
+	for _, name := range app.Spec.FilesFromSecrets {
+		add(name)
+	}
+	add(app.Annotations[PendingFilesSecretAnnotation])
+	return out
+}
+
 // ReleaseRecordName is the per-release record of what a generation ran with beyond
 // its configuration Secrets: the exact pod template the operator applied (restored
 // verbatim when a cancel settles back onto that release) and the release's
@@ -113,9 +141,10 @@ const (
 	ReleaseRecordAppContainer = "app"
 	// ReleaseRecordAdoptedSpecKey holds the JSON-encoded AppSpec the release was
 	// adopted with (w8/m121). bex-api reads only its registry binding, for a
-	// record written before ReleaseRecordSpec.Registry (w8/m529), and a static
-	// site's release selection: the publication a static Rollback or Restart
-	// copied, whose build's environment its rollback comparison shows (w1/m660).
+	// record written before ReleaseRecordSpec.Registry (w8/m529), and its
+	// release selection: the image or earlier release it runs (w34-routine/658),
+	// or the publication a static Rollback or Restart copied, whose build's
+	// environment its rollback comparison shows (w1/m660).
 	ReleaseRecordAdoptedSpecKey = "adoptedSpec"
 )
 
@@ -141,8 +170,7 @@ type ReleaseRecordSpec struct {
 	EnvFromSecrets   []string `json:"envFromSecrets,omitempty"`
 	FilesFromSecrets []string `json:"filesFromSecrets,omitempty"`
 	// SettingsFingerprint identifies the saved settings the release ran with,
-	// so a cancel can tell a retained change from an identical redeploy (the
-	// operator's releaseSettingsFingerprint). A Restart or rollback runs its
+	// so a cancel can tell a retained change from an identical redeploy (the function ReleaseSettingsFingerprint). A Restart or rollback runs its
 	// target's build, and an environment "Save and deploy" or group deploy the
 	// served one, so its fingerprint names that build's settings
 	// (BuildSettingsFingerprint) with its own release settings. Empty in older
@@ -151,8 +179,8 @@ type ReleaseRecordSpec struct {
 	// BuildSettingsFingerprint identifies the build settings of the image the
 	// release runs (repository, branch, root directory, build command,
 	// Dockerfile, runtime, but not the start command and environment a release
-	// applies when it starts the image: the operator's
-	// buildSettingsFingerprint). A Restart or rollback copies its target's
+	// applies when it starts the image: the function
+	// BuildSettingsFingerprint). A Restart or rollback copies its target's
 	// (w32/058), and an environment "Save and deploy" or group deploy the
 	// served release's (w32/060). Empty in records written before it, and in
 	// the record of a Restart or rollback of one.

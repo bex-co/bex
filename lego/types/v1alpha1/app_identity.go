@@ -32,7 +32,7 @@ import (
 //
 // The classification lives in the CRD contract module rather than the operator
 // because both sides of the control plane need it: the operator to fingerprint
-// artifact/release identity (internal/controller/release_identity.go), and
+// artifact/release identity (release_fingerprint.go), and
 // bex-api to decide whether a spec patch it is about to make will roll a new
 // release — and therefore owes the user a deploy-history row (w6/m51). Two
 // copies of this policy would drift, and a drifted copy is exactly the bug
@@ -191,7 +191,7 @@ func SpecBuilds(before, after AppSpec) bool {
 	default:
 		notBaked = launchInputs
 	}
-	before.Env, after.Env = bakedEnv(builder, before.Env), bakedEnv(builder, after.Env)
+	before.Env, after.Env = BakedEnv(builder, before.Env), BakedEnv(builder, after.Env)
 	return artifactInputsDiffer(before, after, notBaked)
 }
 
@@ -220,11 +220,12 @@ func artifactInputsDiffer(before, after AppSpec, skip []string) bool {
 	return false
 }
 
-// bakedEnv is the variables of env builder reads: never one that names a
-// Secret key, and only the buildpacks' own configuration for a buildpack.
-func bakedEnv(builder string, env []EnvVar) []EnvVar {
+// BakedEnv is the variables of env builder reads: never one without a name or
+// one that names a Secret key, and only the buildpacks' own configuration for a
+// buildpack.
+func BakedEnv(builder string, env []EnvVar) []EnvVar {
 	return slices.DeleteFunc(slices.Clone(env), func(v EnvVar) bool {
-		return v.ValueFrom != nil ||
+		return v.Name == "" || v.ValueFrom != nil ||
 			(builder == BuilderBuildpack && !strings.HasPrefix(v.Name, "BP_") && !strings.HasPrefix(v.Name, "BPE_"))
 	})
 }

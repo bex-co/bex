@@ -6810,7 +6810,8 @@ func registryBindingChanged() error {
 // triggerSourceDeploy starts one deploy after a dashboard Update Source save
 // (w4/m593) and stamps the opened deploy id onto view.LatestDeployID. A
 // suspended service (or a storeless server with no TriggerSourceDeploy hook)
-// saves cleanly with no deploy.
+// saves cleanly with no deploy. The deploy carries the save the view answers;
+// behind an image override nothing saved waits.
 func (s *Service) triggerSourceDeploy(ctx context.Context, id string, view AppView) (AppView, error) {
 	if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
 		return AppView{}, err
@@ -6823,6 +6824,7 @@ func (s *Service) triggerSourceDeploy(ctx context.Context, id string, view AppVi
 		return AppView{}, err
 	}
 	view.LatestDeployID = depID
+	view.UndeployedChangesApplying = view.UndeployedChanges && view.UndeployedChangesReason != appv1alpha1.UndeployedReasonImageOverride
 	return view, nil
 }
 
@@ -8182,7 +8184,7 @@ func (s *Service) patchFetchedLocked(ctx context.Context, a *appv1alpha1.App, mu
 	if err != nil {
 		return AppView{}, false, err
 	}
-	return s.view(a), true, nil
+	return s.savedView(ctx, a), true, nil
 }
 
 // recordedPatchLocked is recordedPatch for a mutate that can refuse. When it
@@ -8255,7 +8257,26 @@ func (s *Service) patchHeldSource(ctx context.Context, a *appv1alpha1.App, mutat
 	if err != nil {
 		return AppView{}, err
 	}
-	return s.view(a), nil
+	return s.savedView(ctx, a), nil
+}
+
+// savedView is view for an App this service just wrote. A change the write held
+// for the next deploy reads as undeployed at once, and as applying while the
+// deploy waiting for the one in progress carries it (markWaitingChanges), as
+// the next read has it: the operator's own word comes a moment later
+// (rollout.Tracker.SettleSavedChange). A patch of several settings writes to a
+// stage, and answers once that is published (publishServicePatch).
+func (s *Service) savedView(ctx context.Context, a *appv1alpha1.App) AppView {
+	if _, staged := s.Client.(*rollout.Stage); staged {
+		return s.view(a)
+	}
+	saved := a.DeepCopy()
+	s.rollouts().SettleSavedChange(ctx, s.Client, saved)
+	views := []AppView{s.view(saved)}
+	if err := s.markWaitingChanges(ctx, views); err != nil {
+		log.Printf("apps: read the deploy waiting on %s: %v", a.Name, err)
+	}
+	return views[0]
 }
 
 // rollouts adapts the service's own store slice to the deploy-row recorder.

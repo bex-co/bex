@@ -25,9 +25,7 @@ import (
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
@@ -205,7 +203,7 @@ func (s *Service) RollbackComparison(ctx context.Context, service, deployID stri
 // which compares as unavailable, when a copy names no release.
 func (s *Service) staticBuildGeneration(ctx context.Context, a *appv1alpha1.App, generation int64) (int64, error) {
 	for generation > 0 {
-		rec, err := s.secretData(ctx, a, appv1alpha1.ReleaseRecordName(a.Name, generation))
+		rec, err := rollout.SecretData(ctx, s.Client, a, appv1alpha1.ReleaseRecordName(a.Name, generation))
 		if rec == nil || err != nil {
 			return generation, err
 		}
@@ -250,15 +248,13 @@ func (s *Service) recordedRelease(ctx context.Context, a *appv1alpha1.App, gener
 	if generation <= 0 {
 		return nil, nil
 	}
-	rec, err := s.secretData(ctx, a, appv1alpha1.ReleaseRecordName(a.Name, generation))
+	rec, err := rollout.SecretData(ctx, s.Client, a, appv1alpha1.ReleaseRecordName(a.Name, generation))
 	if rec == nil || err != nil {
 		return nil, err
 	}
-	var spec appv1alpha1.ReleaseRecordSpec
-	if raw := rec[appv1alpha1.ReleaseRecordSpecKey]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &spec); err != nil {
-			return nil, fmt.Errorf("decode release record for generation %d: %w", generation, err)
-		}
+	spec, err := rollout.DecodeReleaseRecord(rec, generation)
+	if err != nil {
+		return nil, err
 	}
 	if spec.Version < 1 {
 		return nil, nil
@@ -272,7 +268,7 @@ func (s *Service) recordedRelease(ctx context.Context, a *appv1alpha1.App, gener
 		r.snapshot.Plan = t.RenderPlan
 	}
 	if spec.EnvFromSecret != "" {
-		data, err := s.secretData(ctx, a, appv1alpha1.AppReleaseSnapshotName(a.Name, spec.EnvFromSecret, generation))
+		data, err := rollout.SecretData(ctx, s.Client, a, appv1alpha1.AppReleaseSnapshotName(a.Name, spec.EnvFromSecret, generation))
 		if data == nil || err != nil {
 			return nil, err
 		}
@@ -299,7 +295,7 @@ func (s *Service) recordedRelease(ctx context.Context, a *appv1alpha1.App, gener
 			}
 			continue
 		}
-		data, err := s.secretData(ctx, a, appv1alpha1.AppReleaseSnapshotName(a.Name, ref, generation))
+		data, err := rollout.SecretData(ctx, s.Client, a, appv1alpha1.AppReleaseSnapshotName(a.Name, ref, generation))
 		if data == nil || err != nil {
 			return nil, err
 		}
@@ -319,23 +315,6 @@ func (s *Service) recordedRelease(ctx context.Context, a *appv1alpha1.App, gener
 		}
 	}
 	return r, nil
-}
-
-// secretData is a Secret's data in a's namespace; nil, with no error, when it
-// does not exist.
-func (s *Service) secretData(ctx context.Context, a *appv1alpha1.App, name string) (map[string][]byte, error) {
-	sec := &corev1.Secret{}
-	err := s.Client.Get(ctx, client.ObjectKey{Namespace: a.Namespace, Name: name}, sec)
-	if apierrors.IsNotFound(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if sec.Data == nil {
-		return map[string][]byte{}, nil
-	}
-	return sec.Data, nil
 }
 
 // recordedSnapshot is the record's commands and health check path, and the

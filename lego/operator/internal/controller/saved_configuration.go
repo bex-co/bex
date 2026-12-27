@@ -232,8 +232,16 @@ func (r *AppReconciler) recordUndeployedChanges(ctx context.Context, app *appv1a
 // carries nothing; neither applies the saved changes. A normal release that has
 // not dispatched yet has no record, but it snapshots the saved values when it
 // does, so it carries them.
+//
+// A release the operator adopted runs what it was adopted with. A change
+// written since moved metadata.generation past it: a save held for the next
+// deploy, which it does not carry, or a rename, which leaves it carrying what
+// it did (w34-routine/658).
 func (r *AppReconciler) inFlightCarriesSavedConfiguration(ctx context.Context, app *appv1alpha1.App) (bool, error) {
 	pending := requestedReleaseGeneration(app)
+	if stamped, ok := stampedReleaseGeneration(app); ok && stamped == app.Status.ReleaseGeneration {
+		pending = stamped
+	}
 	if !releaseRequestedOrRolling(app, pending) || canceledReleaseIsLatest(app) ||
 		pending <= successfulReleaseGeneration(app) || requestedReleaseFailed(app, pending) {
 		return false, nil
@@ -248,10 +256,15 @@ func (r *AppReconciler) inFlightCarriesSavedConfiguration(ctx context.Context, a
 	}
 	rec, err := r.readRuntimeConfigRecord(ctx, app, pending)
 	if apierrors.IsNotFound(err) {
-		return true, nil
+		return !sourceUpdatePending(app), nil
 	}
 	if err != nil {
 		return false, err
+	}
+	// Settings outside the record's selected fields, as servingConfiguration
+	// compares them.
+	if rec.spec.SettingsFingerprint != "" && !recordedSettingsMatch(rec.spec, app.Spec) {
+		return false, nil
 	}
 	runtime := rec.projectRuntimeApp(app)
 	runtime.Status.ConfigSnapshotGeneration = pending
@@ -354,11 +367,13 @@ func (r *AppReconciler) servingConfiguration(ctx context.Context, app *appv1alph
 	// Render Update Service PATCH saves them without deploying (w8/m135). A
 	// cancel of an identical redeploy leaves nothing pending (w4/m165). A
 	// record without a fingerprint cannot prove equality after a cancel, and
-	// otherwise predates both and keeps today's answer.
+	// otherwise predates both and keeps today's answer. Behind an image
+	// override they count too: a plan saved over one waits, and the image is not
+	// the only difference (w34-routine/658).
 	settingsDiffer := false
-	if !different && (canceledOverServed(app) || rec.spec.SettingsFingerprint != "") {
+	if !savedDiffers && (rec.spec.SettingsFingerprint != "" || (!imageDiffers && canceledOverServed(app))) {
 		settingsDiffer = !recordedSettingsMatch(rec.spec, app.Spec)
-		different = settingsDiffer
+		different = different || settingsDiffer
 	}
 	// A service linked to a build source takes no image override: bex-api
 	// refuses one, so an image that differs is a saved link waiting to deploy.

@@ -352,7 +352,7 @@ func TestNativeCronCommandFingerprintIsAdopted(t *testing.T) {
 	})
 	t.Run("a record's settings fingerprint", func(t *testing.T) {
 		app := w350Cron(nil)
-		settings := settingsIdentitySpec(app.Spec)
+		settings := appv1alpha1.SettingsIdentitySpec(app.Spec)
 		for _, fp := range []string{commandReleaseFingerprint(settings, ""), commandReleaseFingerprint(settings, buildSettingsFingerprint(app.Spec))} {
 			if !recordedSettingsMatch(appv1alpha1.ReleaseRecordSpec{SettingsFingerprint: fp}, app.Spec) {
 				t.Fatal("a pre-m866 record of the saved settings reads as an undeployed change")

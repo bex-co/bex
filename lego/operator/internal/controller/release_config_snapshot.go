@@ -20,7 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -168,32 +167,7 @@ func (r *AppReconciler) settleConfigSnapshotTo(ctx context.Context, app *appv1al
 	return true, nil
 }
 
-// releaseConfigSources lists every Secret whose contents a pod of this App reads,
-// in no particular order — the projection owns ordering, this owns membership.
-// Snapshot names themselves are excluded, so re-reconciling an App whose template
-// already references snapshots never snapshots a snapshot.
-func releaseConfigSources(app *appv1alpha1.App) []string {
-	var out []string
-	add := func(name string) {
-		if name == "" || appv1alpha1.IsReleaseSnapshotName(name) {
-			return
-		}
-		if slices.Contains(out, name) {
-			return
-		}
-		out = append(out, name)
-	}
-	for _, name := range app.Spec.EnvFromSecrets {
-		add(name)
-	}
-	add(app.Spec.EnvFromSecret)
-	add(app.Annotations[appv1alpha1.PendingEnvSecretAnnotation])
-	for _, name := range app.Spec.FilesFromSecrets {
-		add(name)
-	}
-	add(app.Annotations[appv1alpha1.PendingFilesSecretAnnotation])
-	return out
-}
+var releaseConfigSources = appv1alpha1.ReleaseConfigSources
 
 // ensureReleaseConfigSnapshot copies every configuration source of the release
 // being dispatched into an immutable per-release Secret, then records the

@@ -66,23 +66,20 @@ func (s *Service) targetReleaseConfig(ctx context.Context, a *appv1alpha1.App, t
 	note := func(what string) {
 		log.Printf("deploys: release of %s to %s (generation %d) %s", a.Name, target.ID, target.Generation, what)
 	}
-	rec := &corev1.Secret{}
-	err := s.Client.Get(ctx, client.ObjectKey{Namespace: a.Namespace, Name: appv1alpha1.ReleaseRecordName(a.Name, target.Generation)}, rec)
-	if apierrors.IsNotFound(err) {
+	rec, err := rollout.SecretData(ctx, s.Client, a, appv1alpha1.ReleaseRecordName(a.Name, target.Generation))
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
 		if !restart {
 			return nil, settingsNotStored(a, target)
 		}
 		note("selects image only: target configuration record is unavailable")
 		return selected, nil
 	}
+	spec, err := rollout.DecodeReleaseRecord(rec, target.Generation)
 	if err != nil {
 		return nil, err
-	}
-	var spec appv1alpha1.ReleaseRecordSpec
-	if raw := rec.Data[appv1alpha1.ReleaseRecordSpecKey]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &spec); err != nil {
-			return nil, fmt.Errorf("decode release record for generation %d: %w", target.Generation, err)
-		}
 	}
 	selected.SourceGeneration = target.Generation
 	// The record's port, shutdown delay and pre-deploy command, as Render's
@@ -150,9 +147,9 @@ func settingsGone(a *appv1alpha1.App, d store.Deploy, records map[int64]bool) bo
 // before w4/m301): the release then pulls with the saved binding. A release
 // that went live before per-credential Secrets moves off the shared one,
 // which a later switch may have rewritten.
-func recordedRegistryBinding(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordSpec, rec *corev1.Secret) *appv1alpha1.ReleaseRegistryBinding {
+func recordedRegistryBinding(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordSpec, rec map[string][]byte) *appv1alpha1.ReleaseRegistryBinding {
 	binding := spec.Registry
-	if raw := rec.Data[appv1alpha1.ReleaseRecordAdoptedSpecKey]; binding == nil && len(raw) > 0 {
+	if raw := rec[appv1alpha1.ReleaseRecordAdoptedSpecKey]; binding == nil && len(raw) > 0 {
 		var adopted appv1alpha1.AppSpec
 		if json.Unmarshal(raw, &adopted) == nil {
 			binding = adopted.RegistryBinding()

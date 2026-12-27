@@ -279,7 +279,7 @@ func TestRecordedSettingsMatchAcceptsLegacyRecords(t *testing.T) {
 	tcp := appv1alpha1.AppSpec{Image: "example:v1", Port: 3000, RestartedAt: "2026-10-10T00:00:00Z"}
 	root := tcp
 	root.HealthCheckPath = "/"
-	legacyTCP := legacyReleaseFingerprint(settingsIdentitySpec(tcp))
+	legacyTCP := legacyReleaseFingerprint(appv1alpha1.SettingsIdentitySpec(tcp))
 	for _, tc := range []struct {
 		name string
 		rec  appv1alpha1.ReleaseRecordSpec

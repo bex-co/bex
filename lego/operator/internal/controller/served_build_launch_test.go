@@ -450,7 +450,7 @@ func TestARerunOfTheServedBuildKeepsSavedBuildSettingsUndeployed(t *testing.T) {
 	}{
 		{"a served record without build settings", func(rec *runtimeConfigRecord) { rec.spec.BuildSettingsFingerprint = "" }},
 		{"a served record with w32/058's artifact build settings", func(rec *runtimeConfigRecord) {
-			rec.spec.BuildSettingsFingerprint = desiredAppReleaseIdentity(settingsIdentitySpec(builtSpec(builds["a native service"]))).artifact
+			rec.spec.BuildSettingsFingerprint = desiredAppReleaseIdentity(appv1alpha1.SettingsIdentitySpec(builtSpec(builds["a native service"]))).artifact
 		}},
 		{"a served record that runs another image", func(rec *runtimeConfigRecord) {
 			rec.template.Spec.Containers[0].Image = "zot.local:5000/tea-x/qa-env:gen-4@sha256:1"

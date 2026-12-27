@@ -18,6 +18,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -869,6 +870,40 @@ func TestInFlightReleaseCarriesSavedConfiguration(t *testing.T) {
 		app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 3, Image: "image:A", PreserveGroupValues: true}
 		check(t, r, app, false)
 	})
+	// w34-routine/658: a write that lands after the operator adopted the
+	// release moves metadata.generation past it. The answer is still about that
+	// release: a save held for the next deploy is not in it, whatever setting
+	// it changes, and a rename takes nothing out of it.
+	for _, phase := range []appv1alpha1.AppPhase{appv1alpha1.PhaseRunning, appv1alpha1.PhaseBuilding, appv1alpha1.PhaseDeploying} {
+		for name, tc := range map[string]struct {
+			write   func(*appv1alpha1.App)
+			held    bool
+			carries bool
+		}{
+			"a saved start command":                 {func(a *appv1alpha1.App) { a.Spec.StartCommand = "echo C" }, true, false},
+			"a saved build command":                 {func(a *appv1alpha1.App) { a.Spec.BuildCommand = "make" }, true, false},
+			"a saved plan":                          {func(a *appv1alpha1.App) { a.Spec.Tier = "pro" }, true, false},
+			"a save that repeats what it runs":      {func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-12-26T00:00:00Z" }, true, true},
+			"a rename":                              {func(a *appv1alpha1.App) { a.Spec.DisplayName = "renamed" }, false, true},
+			"a saved command, its record not there": {func(a *appv1alpha1.App) { a.Spec.StartCommand, a.Status.ReleaseGeneration = "echo C", 4 }, true, false},
+		} {
+			t.Run("after the release was adopted, "+string(phase)+", "+name, func(t *testing.T) {
+				r, app := ordinary(t)
+				if err := r.recordAdoptedRelease(ctx, app); err != nil {
+					t.Fatal(err)
+				}
+				app.Status.Phase = phase
+				check(t, r, app, true)
+				app.Generation = 5
+				tc.write(app)
+				app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = strconv.FormatInt(app.Status.ReleaseGeneration, 10)
+				if tc.held {
+					app.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = "5"
+				}
+				check(t, r, app, tc.carries)
+			})
+		}
+	}
 	t.Run("a dispatched release is compared with the saved configuration", func(t *testing.T) {
 		r, app := ordinary(t)
 		// Release 1's record holds configuration A, while B is saved.

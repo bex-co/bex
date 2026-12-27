@@ -1,0 +1,264 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package rollout
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"maps"
+	"slices"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// SettleSavedChange sets on a, the App a save just left, the undeployed-changes
+// status the operator is about to record for it. The status a carries is from
+// before the save, so an answer read from it says that nothing waits for a
+// deploy, or that the deploy in progress applies the save (w34-routine/658).
+//
+// It decides only while a holds a save for the next deploy
+// (core.HoldForNextDeploy) and a release of a has served. Any other status
+// stands: a save that no deploy applies (a cron job's schedule) leaves it, and
+// the operator compares nothing before a first release serves, which can still
+// pick the save up.
+//
+// The comparison is the operator's (reconcileSavedConfigurationStatus), on the
+// same records. The save has landed, so it reads as waiting where they do not
+// tell: a read that fails, which is logged, or a release whose record is gone
+// or predates the settings fingerprints. The operator can still find such a
+// release to run what is saved.
+func (t *Tracker) SettleSavedChange(ctx context.Context, cl client.Reader, a *appv1alpha1.App) {
+	served, serves := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
+	if !serves || !holdsSave(a, nil) {
+		return
+	}
+	var reason string
+	var applying bool
+	var err error
+	if a.Spec.Type == appv1alpha1.TypeStaticSite {
+		reason, err = t.compareSavedStatic(ctx, a, served)
+	} else {
+		reason, applying, err = t.compareSaved(ctx, cl, a, served)
+	}
+	if err != nil {
+		log.Printf("rollout: compare what %s/%s saved with what it runs: %v", a.Namespace, a.Name, err)
+	}
+	a.Status.UndeployedChanges = reason != ""
+	a.Status.UndeployedChangesReason, a.Status.UndeployedChangesApplying = reason, applying
+}
+
+// compareSaved is why the configuration a saved differs from the one its release
+// at generation served runs, "" when it does not, and whether the deploy in
+// progress applies it. With an error it answers that the save waits.
+func (t *Tracker) compareSaved(ctx context.Context, cl client.Reader, a *appv1alpha1.App, served int64) (reason string, applying bool, err error) {
+	reason = appv1alpha1.UndeployedReasonSaved
+	live, err := releaseRecord(ctx, cl, a, served)
+	if err != nil {
+		return reason, false, err
+	}
+	if live.historical() {
+		reason = appv1alpha1.UndeployedReasonHistoricalRelease
+	}
+	same, err := live.runsSaved(ctx, cl, a)
+	if err != nil {
+		return reason, false, err
+	}
+	if same {
+		// Only the image can still differ: one deploy's override of the saved
+		// one, behind which nothing saved waits, or a rollback's.
+		image, err := t.overridingImage(ctx, a, live)
+		if err != nil {
+			return reason, false, err
+		}
+		if image == "" {
+			return "", false, nil
+		}
+		if !live.historical() {
+			return appv1alpha1.UndeployedReasonImageOverride, false, nil
+		}
+	}
+	ahead, err := t.releaseAhead(ctx, a, served)
+	if err != nil || ahead == 0 {
+		return reason, false, err
+	}
+	next, err := releaseRecord(ctx, cl, a, ahead)
+	if err != nil {
+		return reason, false, err
+	}
+	if next.historical() || (next.selection != nil && next.selection.PreserveGroupValues) {
+		return reason, false, nil // it runs a recorded configuration
+	}
+	applying, err = next.runsSaved(ctx, cl, a)
+	return reason, applying, err
+}
+
+// compareSavedStatic is compareSaved for a static site, which no deploy in
+// progress reads as applying. Its status names the settings to compare with
+// (staticSaveWaits in the operator): those of the release requested last, or of
+// the one it serves once that one ended without publishing.
+func (t *Tracker) compareSavedStatic(ctx context.Context, a *appv1alpha1.App, served int64) (reason string, err error) {
+	settings := a.Status.ReleaseSettingsFingerprint
+	if a.Status.ServedSettingsFingerprint != "" {
+		ahead, err := t.releaseAhead(ctx, a, served)
+		if err != nil {
+			return appv1alpha1.UndeployedReasonSaved, err
+		}
+		if ahead == 0 {
+			settings = a.Status.ServedSettingsFingerprint
+		}
+	}
+	if settings == appv1alpha1.ReleaseSettingsFingerprint(a.Spec) && a.Annotations[appv1alpha1.AnnotationPendingGroupLinks] == "" {
+		return "", nil
+	}
+	return appv1alpha1.UndeployedReasonSaved, nil
+}
+
+// releaseAhead is the release requested last on a while its deploy is open, 0
+// when that one ended or serves (served).
+func (t *Tracker) releaseAhead(ctx context.Context, a *appv1alpha1.App, served int64) (int64, error) {
+	stamped, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+	lister, appID := t.history(a)
+	if stamped <= served || lister == nil {
+		return 0, nil
+	}
+	open, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses()})
+	if err != nil || !slices.ContainsFunc(open, func(d store.Deploy) bool { return d.Generation == stamped }) {
+		return 0, err
+	}
+	return stamped, nil
+}
+
+// overridingImage is the image prebuilt-image service a runs in place of the
+// one it saved, "" when it runs that one: live's record names the reference its
+// digest came from, and otherwise the App or the deploy history tells.
+func (t *Tracker) overridingImage(ctx context.Context, a *appv1alpha1.App, live recordedRelease) (string, error) {
+	if source := live.spec.ImageSource; source != "" && store.SameImageRef(source, a.Spec.Image) {
+		return "", nil
+	}
+	if image, ok := ServingImage(a); ok {
+		return image, nil
+	}
+	images, err := t.RunningImages(ctx, []*appv1alpha1.App{a})
+	return images[store.ManagedAppID(a.Labels)], err
+}
+
+// holdsProjection reports whether a holds an environment group's link or
+// unlink, or a first environment or secret file, that the next release takes up
+// (PrepareGroupRefsForRelease, ActivatePendingProjectionReferences).
+func holdsProjection(a *appv1alpha1.App) bool {
+	return a.Annotations[appv1alpha1.AnnotationPendingGroupLinks] != "" ||
+		a.Annotations[appv1alpha1.PendingEnvSecretAnnotation] != "" || a.Annotations[appv1alpha1.PendingFilesSecretAnnotation] != ""
+}
+
+// recordedRelease is what the operator recorded of one release of an App.
+type recordedRelease struct {
+	generation int64
+	spec       appv1alpha1.ReleaseRecordSpec
+	// selection is the image or earlier release it runs, nil when it runs what
+	// its spec names.
+	selection *appv1alpha1.ReleaseConfigReference
+}
+
+// releaseRecord reads the record of a's release at generation. One that is
+// gone, or not written yet, names no settings.
+func releaseRecord(ctx context.Context, cl client.Reader, a *appv1alpha1.App, generation int64) (recordedRelease, error) {
+	r := recordedRelease{generation: generation}
+	data, err := SecretData(ctx, cl, a, appv1alpha1.ReleaseRecordName(a.Name, generation))
+	if err != nil {
+		return r, err
+	}
+	if r.spec, err = DecodeReleaseRecord(data, generation); err != nil {
+		return r, err
+	}
+	var adopted appv1alpha1.AppSpec
+	if raw := data[appv1alpha1.ReleaseRecordAdoptedSpecKey]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &adopted); err != nil {
+			return r, fmt.Errorf("decode the adopted spec of generation %d: %w", generation, err)
+		}
+	}
+	for _, ref := range []*appv1alpha1.ReleaseConfigReference{a.Spec.ReleaseConfig, adopted.ReleaseConfig} {
+		if ref != nil && ref.Generation == generation && ref.Image != "" {
+			r.selection = ref
+			break
+		}
+	}
+	return r, nil
+}
+
+// historical reports that the release, a Restart or a rollback, runs what an
+// earlier one recorded.
+func (r recordedRelease) historical() bool {
+	return r.selection != nil && r.selection.SourceGeneration > 0
+}
+
+// runsSaved reports whether the release runs the configuration a saved: its
+// settings, and the variables and secret files as they are now.
+func (r recordedRelease) runsSaved(ctx context.Context, cl client.Reader, a *appv1alpha1.App) (bool, error) {
+	if r.spec.SettingsFingerprint == "" || !appv1alpha1.RecordedSettingsMatch(r.spec, a.Spec) || holdsProjection(a) {
+		return false, nil
+	}
+	if r.historical() && r.spec.BuildSettingsFingerprint == "" {
+		return false, nil // the fingerprint names what was saved then, not what it runs
+	}
+	for _, source := range appv1alpha1.ReleaseConfigSources(a) {
+		saved, err := SecretData(ctx, cl, a, source)
+		if err != nil {
+			return false, err
+		}
+		read, err := SecretData(ctx, cl, a, appv1alpha1.AppReleaseSnapshotName(a.Name, source, r.generation))
+		if err != nil || read == nil || !maps.EqualFunc(saved, read, bytes.Equal) {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// DecodeReleaseRecord is the release spec in data, the record Secret of an App's
+// release at generation; zero when data holds none.
+func DecodeReleaseRecord(data map[string][]byte, generation int64) (appv1alpha1.ReleaseRecordSpec, error) {
+	var spec appv1alpha1.ReleaseRecordSpec
+	if raw := data[appv1alpha1.ReleaseRecordSpecKey]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &spec); err != nil {
+			return spec, fmt.Errorf("decode release record for generation %d: %w", generation, err)
+		}
+	}
+	return spec, nil
+}
+
+// SecretData is a Secret's data in a's namespace, nil when it does not exist.
+func SecretData(ctx context.Context, cl client.Reader, a *appv1alpha1.App, name string) (map[string][]byte, error) {
+	s := &corev1.Secret{}
+	err := cl.Get(ctx, client.ObjectKey{Namespace: a.Namespace, Name: name}, s)
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if s.Data == nil {
+		return map[string][]byte{}, nil
+	}
+	return s.Data, nil
+}

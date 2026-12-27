@@ -18,21 +18,16 @@ package controller
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/bex-co/bex/lego/operator/internal/build"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -53,323 +48,31 @@ type appReleaseIdentity struct {
 	release  string
 }
 
-// artifactIdentityInput contains only inputs that can change produced bytes or
-// select a different prebuilt image. Credential values never enter the App spec
-// and Secret names are represented only by the resulting one-way fingerprint.
-type artifactIdentityInput struct {
-	Repo                       string          `json:"repo,omitempty"`
-	Image                      string          `json:"image,omitempty"`
-	RootDir                    string          `json:"rootDir,omitempty"`
-	DockerfilePath             string          `json:"dockerfilePath,omitempty"`
-	DockerContext              string          `json:"dockerContext,omitempty"`
-	Branch                     string          `json:"branch,omitempty"`
-	BuildCommit                string          `json:"buildCommit,omitempty"`
-	ExternalRegistryPullSecret string          `json:"externalRegistryPullSecret,omitempty"`
-	RegistryCredentialID       *string         `json:"registryCredentialId,omitempty"`
-	Runtime                    string          `json:"runtime,omitempty"`
-	BuildCommand               string          `json:"buildCommand,omitempty"`
-	StartCommand               string          `json:"startCommand,omitempty"`
-	Builder                    string          `json:"builder,omitempty"`
-	BuildEnv                   []corev1.EnvVar `json:"buildEnv,omitempty"`
-	RuntimeEnvSecret           string          `json:"runtimeEnvSecret,omitempty"`
-	EnvFromSecrets             []string        `json:"envFromSecrets,omitempty"`
-	FilesFromSecrets           []string        `json:"filesFromSecrets,omitempty"`
-	RestartedAt                string          `json:"restartedAt,omitempty"`
-	// BuildSource is the carrier and build a linked service deploys (ADR097);
-	// linking another source or selecting another build is a new artifact.
-	BuildSource *appv1alpha1.BuildSourceLink `json:"buildSource,omitempty"`
-}
-
-type releaseIdentityInput struct {
-	ReleaseConfig              *appv1alpha1.ReleaseConfigReference `json:"releaseConfig,omitempty"`
-	ContainerPolicy            string                              `json:"containerPolicy,omitempty"`
-	Artifact                   string                              `json:"artifact"`
-	Type                       string                              `json:"type"`
-	Command                    string                              `json:"command,omitempty"`
-	PublishPath                string                              `json:"publishPath,omitempty"`
-	ExternalRegistryPullSecret string                              `json:"externalRegistryPullSecret,omitempty"`
-	RegistryCredentialID       *string                             `json:"registryCredentialId,omitempty"`
-	StartCommand               string                              `json:"startCommand,omitempty"`
-	Port                       int32                               `json:"port"`
-	PortMode                   string                              `json:"portMode,omitempty"`
-	Env                        []appv1alpha1.EnvVar                `json:"env,omitempty"`
-	EnvFromSecret              string                              `json:"envFromSecret,omitempty"`
-	EnvFromSecrets             []string                            `json:"envFromSecrets,omitempty"`
-	FilesFromSecrets           []string                            `json:"filesFromSecrets,omitempty"`
-	HealthCheckPath            string                              `json:"healthCheckPath,omitempty"`
-	MaxShutdownDelaySeconds    *int32                              `json:"maxShutdownDelaySeconds,omitempty"`
-	CacheProfile               string                              `json:"cacheProfile,omitempty"`
-	PreDeployCommand           string                              `json:"preDeployCommand,omitempty"`
-	InitialDeployHook          string                              `json:"initialDeployHook,omitempty"`
-	RestartedAt                string                              `json:"restartedAt,omitempty"`
-	Tier                       string                              `json:"tier,omitempty"`
-	Disk                       *releaseDiskIdentity                `json:"disk,omitempty"`
-}
-
-// releaseDiskIdentity is the part of a persistent disk that shapes the pod:
-// whether there is one at all, and where it is mounted. Size is excluded on
-// purpose — see the "Disk" entry in appSpecIdentityClasses.
-type releaseDiskIdentity struct {
-	MountPath string `json:"mountPath"`
-}
-
-// Release identity versions. release-v2 encodes HealthCheckPath verbatim, so an
-// empty path (TCP check) and "/" (HTTP GET /) are different releases, exactly as
-// the probe projection and appv1alpha1.SpecRollsRelease already treat them.
-// release-v1 folded empty into "/" (w2/m56), which made a TCP <-> HTTP-root
-// switch roll pods under the old release generation and left its deploy row
-// unadopted (w4/m191). A release-v1 status fingerprint is adopted once by
-// adoptLegacyReleaseIdentity; it is never compared against a release-v2 one.
+// The fingerprints themselves live in the contract module too
+// (release_fingerprint.go), since bex-api compares them as well.
 const (
-	releaseIdentityVersion       = "release-v2"
-	legacyReleaseIdentityVersion = "release-v1"
+	releaseIdentityVersion       = appv1alpha1.ReleaseIdentityVersion
+	legacyReleaseIdentityVersion = appv1alpha1.LegacyReleaseIdentityVersion
+	buildSettingsIdentityVersion = appv1alpha1.BuildSettingsIdentityVersion
+)
+
+var (
+	legacyReleaseFingerprint    = appv1alpha1.LegacyReleaseFingerprint
+	commandReleaseFingerprint   = appv1alpha1.CommandReleaseFingerprint
+	cacheProfileFingerprint     = appv1alpha1.CacheProfileFingerprint
+	releaseSettingsFingerprint  = appv1alpha1.ReleaseSettingsFingerprint
+	buildSettingsFingerprint    = appv1alpha1.BuildSettingsFingerprint
+	selectedSettingsFingerprint = appv1alpha1.SelectedSettingsFingerprint
+	recordedSettingsMatch       = appv1alpha1.RecordedSettingsMatch
 )
 
 func desiredAppReleaseIdentity(spec appv1alpha1.AppSpec) appReleaseIdentity {
-	return appReleaseIdentityOf(spec, releaseIdentityVersion)
+	return releaseIdentityWith(spec, releaseIdentityVersion, "")
 }
 
-// legacyReleaseFingerprint is spec's release-v1 fingerprint, byte-for-byte what
-// operators before w4/m191 stored in status.releaseFingerprint and in release
-// records' SettingsFingerprint. Only legacy adoption reads it.
-func legacyReleaseFingerprint(spec appv1alpha1.AppSpec) string {
-	if spec.HealthCheckPath == "" {
-		spec.HealthCheckPath = "/"
-	}
-	return appReleaseIdentityOf(spec, legacyReleaseIdentityVersion).release
-}
-
-func appReleaseIdentityOf(spec appv1alpha1.AppSpec, version string) appReleaseIdentity {
-	return releaseIdentityWith(spec, version, "")
-}
-
-// releaseIdentityWith is appReleaseIdentityOf with cacheProfile among the
-// release inputs, as operators from w5/m151 to w3/m486 fingerprinted the
-// edge-cache profile; "" leaves it out, as today.
 func releaseIdentityWith(spec appv1alpha1.AppSpec, version, cacheProfile string) appReleaseIdentity {
-	artifact := identityFingerprint("artifact-v1", artifactIdentityOf(spec))
-	return appReleaseIdentity{artifact: artifact, release: releaseFingerprintOf(spec, version, cacheProfile, artifact)}
-}
-
-// artifactIdentityOf is the input of spec's artifact fingerprint.
-func artifactIdentityOf(spec appv1alpha1.AppSpec) artifactIdentityInput {
-	builder := effectiveBuilder(spec)
-	branch := spec.Branch
-	if spec.Repo != "" && branch == "" {
-		branch = appv1alpha1.DefaultBranch
-	}
-
-	artifactInput := artifactIdentityInput{
-		Repo:                       spec.Repo,
-		Image:                      spec.Image,
-		RootDir:                    spec.RootDir,
-		DockerfilePath:             spec.DockerfilePath,
-		DockerContext:              spec.DockerContext,
-		Branch:                     branch,
-		BuildCommit:                spec.BuildCommit,
-		ExternalRegistryPullSecret: spec.ExternalRegistryPullSecret,
-		RegistryCredentialID:       spec.RegistryCredentialID,
-		Runtime:                    spec.Runtime,
-		BuildCommand:               spec.BuildCommand,
-		Builder:                    builder,
-		RestartedAt:                spec.RestartedAt,
-		BuildSource:                spec.BuildSource,
-	}
-	// Native/buildpack builders bake the launch command into the image. Their
-	// selected literal build env must also participate in the artifact identity;
-	// buildEnv applies the same native-vs-BP_/BPE_ filter as the build plane.
-	// Dockerfile/prebuilt services apply these to the release pod below; a
-	// Dockerfile build also passes them as build args, refreshed on a rebuild
-	// request like the env Secrets (see the secret-files note below).
-	// A prebuilt image that kept native settings (w4/m202) still lands here; that
-	// only re-fingerprints it, since reusableArtifactImage runs spec.image unbuilt.
-	if builder == build.BuilderNative || builder == build.BuilderBuildpack {
-		artifactInput.StartCommand = spec.StartCommand
-		artifactInput.BuildEnv = buildEnv(builder, spec.Env)
-		// Both the service's own Secret and the linked group Secrets enter the
-		// native build's env bundle (w4/m93) and the kpack build's BP_/BPE_
-		// projection (w1/121), so a direct edit to either list must produce a
-		// fresh artifact, exactly like an API link's restartedAt bump does.
-		artifactInput.RuntimeEnvSecret = spec.EnvFromSecret
-		artifactInput.EnvFromSecrets = spec.EnvFromSecrets
-	}
-	// Only the native build bakes secret files into its artifact identity
-	// (w4/m163). A Dockerfile build also reads the env Secrets and secret files
-	// (build args and build secrets, w1/m178), but a new value reaches it only
-	// on a rebuild request — spec.restartedAt, above — exactly as Render's
-	// "Save, rebuild, and deploy" versus "Save and deploy" choice
-	// (docs/render-artifacts/docker-build-env.md). Counting their Secret names
-	// here would also change every existing Dockerfile App's fingerprint and
-	// rebuild the whole fleet on the next operator upgrade.
-	if builder == build.BuilderNative {
-		artifactInput.FilesFromSecrets = spec.FilesFromSecrets
-	}
-	return artifactInput
-}
-
-// releaseFingerprintOf is the release identity of spec's release inputs run
-// on the artifact the artifact fingerprint names. A native cron's command is
-// operational from release-v2 on (appv1alpha1.CronCommandOperational,
-// w10/m866): each run reads it, so editing it opens no release. A release-v1
-// fingerprint keeps it, as the operators that stored one computed it.
-func releaseFingerprintOf(spec appv1alpha1.AppSpec, version, cacheProfile, artifact string) string {
-	if version == releaseIdentityVersion && appv1alpha1.CronCommandOperational(spec) {
-		spec.Command = ""
-	}
-	return releaseInputsFingerprint(spec, version, cacheProfile, artifact)
-}
-
-// commandReleaseFingerprint is the release-v2 fingerprint an operator before
-// w10/m866 computed for spec, with a native cron's command in it, on the
-// artifact built names: spec's own artifact when built is "".
-func commandReleaseFingerprint(spec appv1alpha1.AppSpec, built string) string {
-	if built == "" {
-		built = identityFingerprint("artifact-v1", artifactIdentityOf(spec))
-	}
-	return releaseInputsFingerprint(spec, releaseIdentityVersion, "", built)
-}
-
-// releaseInputsFingerprint fingerprints every release input spec carries.
-func releaseInputsFingerprint(spec appv1alpha1.AppSpec, version, cacheProfile, artifact string) string {
-	serviceType := spec.Type
-	if serviceType == "" {
-		serviceType = appv1alpha1.TypeWebService
-	}
-	port := spec.EffectivePort()
-	return identityFingerprint(version, releaseIdentityInput{
-		ReleaseConfig:              spec.ReleaseConfig,
-		ContainerPolicy:            spec.ContainerPolicy,
-		Artifact:                   artifact,
-		Type:                       serviceType,
-		Command:                    spec.Command,
-		PublishPath:                spec.PublishPath,
-		ExternalRegistryPullSecret: spec.ExternalRegistryPullSecret,
-		RegistryCredentialID:       spec.RegistryCredentialID,
-		StartCommand:               spec.StartCommand,
-		Port:                       port,
-		PortMode:                   spec.PortMode,
-		Env:                        spec.Env,
-		EnvFromSecret:              spec.EnvFromSecret,
-		EnvFromSecrets:             spec.EnvFromSecrets,
-		FilesFromSecrets:           spec.FilesFromSecrets,
-		HealthCheckPath:            spec.HealthCheckPath,
-		MaxShutdownDelaySeconds:    spec.MaxShutdownDelaySeconds,
-		CacheProfile:               cacheProfile,
-		PreDeployCommand:           spec.PreDeployCommand,
-		InitialDeployHook:          spec.InitialDeployHook,
-		RestartedAt:                spec.RestartedAt,
-		Tier:                       spec.Tier,
-		Disk:                       releaseDisk(spec.Disk),
-	})
-}
-
-// releaseSettingsFingerprint is the release identity of spec's saved settings
-// alone. It drops the inputs a deploy stamps on every trigger — the restart
-// stamp, the resolved commit, the release-config selector and the per-deploy
-// pull Secret name (the credential itself stays, via RegistryCredentialID) — so
-// a redeploy of unchanged settings fingerprints the same as the release it
-// would have replaced.
-func releaseSettingsFingerprint(spec appv1alpha1.AppSpec) string {
-	return desiredAppReleaseIdentity(settingsIdentitySpec(spec)).release
-}
-
-func settingsIdentitySpec(spec appv1alpha1.AppSpec) appv1alpha1.AppSpec {
-	spec.RestartedAt, spec.BuildCommit, spec.ExternalRegistryPullSecret = "", "", ""
-	spec.ReleaseConfig = nil
-	return spec
-}
-
-// buildSettingsIdentityVersion versions buildSettingsFingerprint. The
-// operator that introduced the field (w32/058) stored the whole artifact
-// identity there, with an artifact-v1 prefix.
-const buildSettingsIdentityVersion = "build-v1"
-
-// buildSettingsFingerprint identifies the build settings of spec's saved
-// settings (releaseSettingsFingerprint's spec): what a build dispatched from
-// spec reads, the repository or image, branch, root directory, build command,
-// Dockerfile and runtime. It leaves out the start command and environment a
-// native build also bakes in, which a release applies when it starts the image
-// and its settings fingerprint names: a rerun of the serving build runs the
-// saved ones on it (w32/048), so they are not settings that build waits on
-// (w32/060).
-func buildSettingsFingerprint(spec appv1alpha1.AppSpec) string {
-	input := artifactIdentityOf(settingsIdentitySpec(spec))
-	input.StartCommand, input.BuildEnv, input.RuntimeEnvSecret = "", nil, ""
-	input.EnvFromSecrets, input.FilesFromSecrets = nil, nil
-	return identityFingerprint(buildSettingsIdentityVersion, input)
-}
-
-// selectedSettingsFingerprint is the settings fingerprint of a release that
-// runs runtime's settings on an image another release built from the settings
-// built names (its buildSettingsFingerprint): a Restart or rollback, which
-// runs its target's image and recorded settings with the saved plan and disk
-// (render.com/docs/rollbacks), or an environment "Save and deploy" or group
-// deploy, which reruns the serving build with the saved settings (w4/m180,
-// w4/708). recordedSettingsMatch then reads saved build settings that image
-// was not built from as undeployed until the next deploy builds them, and the
-// image's own put back as deployed (w32/058, w32/060).
-func selectedSettingsFingerprint(runtime appv1alpha1.AppSpec, built string) string {
-	return releaseFingerprintOf(settingsIdentitySpec(runtime), releaseIdentityVersion, "", built)
-}
-
-// recordedSettingsMatch reports whether a release record's SettingsFingerprint
-// identifies spec's saved settings: as a release built from them names them
-// (releaseSettingsFingerprint), or as a release that runs them on their own
-// build does (selectedSettingsFingerprint). A release-v1 fingerprint cannot
-// tell an empty health path from "/", so it matches only when the record's own
-// path — which the record carries separately — equals spec's. An older record
-// without a fingerprint cannot prove equality.
-func recordedSettingsMatch(rec appv1alpha1.ReleaseRecordSpec, spec appv1alpha1.AppSpec) bool {
-	fp := rec.SettingsFingerprint
-	if fp == releaseSettingsFingerprint(spec) || fp == selectedSettingsFingerprint(spec, buildSettingsFingerprint(spec)) ||
-		cacheProfileFingerprint(fp, settingsIdentitySpec(spec)) || commandSettingsFingerprint(fp, spec) ||
-		emptyCredentialSettingsFingerprint(fp, spec) {
-		return true
-	}
-	return rec.HealthCheckPath != nil && *rec.HealthCheckPath == spec.HealthCheckPath &&
-		fp == legacyReleaseFingerprint(settingsIdentitySpec(spec))
-}
-
-// emptyCredentialSettingsFingerprint reports whether fp is the settings
-// fingerprint an operator before w3-routine/256 recorded for a release that
-// runs spec's saved settings on their own build, when spec binds the explicit
-// empty registry credential: it projected that binding as none (nil), which
-// fingerprints apart from "" though both pull anonymously.
-func emptyCredentialSettingsFingerprint(fp string, spec appv1alpha1.AppSpec) bool {
-	if spec.RegistryCredentialID == nil || *spec.RegistryCredentialID != "" {
-		return false
-	}
-	built := buildSettingsFingerprint(spec)
-	spec.RegistryCredentialID = nil
-	return fp == selectedSettingsFingerprint(spec, built)
-}
-
-// commandSettingsFingerprint reports whether fp is a settings fingerprint an
-// operator before w10/m866 recorded for spec's saved settings, a native cron's
-// command in it: as a release built from them names them, or as one that runs
-// them on their own build does. Only a saved command can have been in it.
-func commandSettingsFingerprint(fp string, spec appv1alpha1.AppSpec) bool {
-	if spec.Command == "" || !appv1alpha1.CronCommandOperational(spec) {
-		return false
-	}
-	settings := settingsIdentitySpec(spec)
-	return fp == commandReleaseFingerprint(settings, "") || fp == commandReleaseFingerprint(settings, buildSettingsFingerprint(spec))
-}
-
-func releaseDisk(disk *appv1alpha1.DiskSpec) *releaseDiskIdentity {
-	if disk == nil {
-		return nil
-	}
-	return &releaseDiskIdentity{MountPath: disk.MountPath}
-}
-
-func identityFingerprint(version string, value any) string {
-	b, err := json.Marshal(value)
-	if err != nil {
-		panic(fmt.Sprintf("marshal %s identity: %v", version, err))
-	}
-	sum := sha256.Sum256(b)
-	return version + ":" + hex.EncodeToString(sum[:])
+	artifact, release := appv1alpha1.ReleaseIdentityWith(spec, version, cacheProfile)
+	return appReleaseIdentity{artifact: artifact, release: release}
 }
 
 // adoptOlderReleaseIdentity rebases a status fingerprint an older operator
@@ -425,21 +128,6 @@ func (r *AppReconciler) adoptCronCommandReleaseIdentity(ctx context.Context, app
 	}
 	r.cronCommandRecordChecked.Store(app.UID, app.Status.ReleaseFingerprint)
 	return nil
-}
-
-// cacheProfileFingerprint reports whether fp is the release-v2 fingerprint an
-// operator before w3/m486 computed for spec's release inputs under some
-// edge-cache profile. That profile was release identity from w5/m151 until
-// w3/m486 made it operational, so such a fingerprint names the same release as
-// spec's own, whatever profile spec saves now. An empty profile was never in
-// the input, so only the CRD's three values are tried.
-func cacheProfileFingerprint(fp string, spec appv1alpha1.AppSpec) bool {
-	for _, profile := range []string{appv1alpha1.CacheProfileNone, appv1alpha1.CacheProfileStatic, appv1alpha1.CacheProfileAll} {
-		if fp == releaseIdentityWith(spec, releaseIdentityVersion, profile).release {
-			return true
-		}
-	}
-	return false
 }
 
 // adoptCacheProfileReleaseIdentity rebases a status fingerprint an operator

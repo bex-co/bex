@@ -128,7 +128,8 @@ func leaveReleaseRecord(t *testing.T, cl client.Client, a *appv1alpha1.App, gene
 		create(appv1alpha1.AppReleaseSnapshotName(a.Name, source, generation), source, saved.Data)
 	}
 	spec, err := json.Marshal(appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: a.Spec.StartCommand, Command: &a.Spec.Command, HealthCheckPath: &a.Spec.HealthCheckPath,
-		Env: a.Spec.Env, EnvFromSecret: a.Spec.EnvFromSecret, FilesFromSecrets: a.Spec.FilesFromSecrets, Runtime: a.Spec.RuntimeSettings(), Registry: a.Spec.RegistryBinding()})
+		Env: a.Spec.Env, EnvFromSecret: a.Spec.EnvFromSecret, FilesFromSecrets: a.Spec.FilesFromSecrets, Runtime: a.Spec.RuntimeSettings(), Registry: a.Spec.RegistryBinding(),
+		SettingsFingerprint: appv1alpha1.ReleaseSettingsFingerprint(a.Spec)})
 	if err != nil {
 		t.Fatal(err)
 	}
