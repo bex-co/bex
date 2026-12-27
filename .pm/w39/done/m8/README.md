@@ -1,6 +1,6 @@
 # w39 · m8 — A search result is a link that shows where it lives, when it last changed and its status
 
-**Worker:** worker39 **Goal:** people can tell same-named resources apart in search and open several in new tabs. **Status:** blocked (t001–t007 done; t008 waits for production)
+**Worker:** worker39 **Goal:** people can tell same-named resources apart in search and open several in new tabs. **Status:** done
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 5m | t001, t002, t003, t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 5m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 20m | t005 |
-| [t008](t008.md) | Closeout | 5m | t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 5m | t006, t007 |
 
 What Render shows per kind (about 1636672-1642091):
 
@@ -46,14 +46,24 @@ Render reads a row's status once when the row becomes visible, skips suspended r
 - Checked in Chrome on Linux against the offline API, with 64 more services added to its answers: Ctrl-click, middle click and Ctrl-Enter open one new tab and keep the query and focus; Escape then returns focus to the Search button; a plain click and Enter add one history entry; a service suspended between two openings shows as Suspended; 35 seconds open sent the same requests as 35 seconds closed; nothing overflows at 390, 768, 800 and 1280px. The headings and "Show all 60 services" of w39/m7 draw and work.
 - Not checked: Cmd on a Mac. The code treats it as Ctrl, and the tests cover both.
 
-## Left to do on production
+## Seen on production (2026-12-27)
 
-Signed in as the QA user in workspace `bex`, press ⌘K.
+**Unblocked and closed 2026-12-27.** The gate cleared: pin `462788f51039` carries `49f32e5e0d`. Walked in Chrome on Linux as the QA user in workspace `bex`, changing nothing there.
 
-1. Ctrl-click, middle-click and Ctrl-Enter a service: each opens a new tab, and the search and its query stay.
-2. Compare a service, a Postgres, an environment group, a Blueprint and a project with the table above.
-3. Look at 390, 768 and 1280px.
-4. Then close t008.
+1. Ctrl-click, middle click and Ctrl-Enter on `eden-dash-v3` each opened its page in one new tab. The search, its query and the focus in its field stayed. A plain click and Enter each added one history entry and closed the search.
+2. Every row a search for `e` listed (services, Postgres, Key Value, projects, environments, an environment group, a Blueprint) matched the lists' own answers and the table above:
+   - `eden-cms-v2`: "bex.co / Production", its last deploy (not its later `updatedAt`), Running. `metrics-grafana`, in no project: "Ungrouped services".
+   - `twenty-postgres`: "CRM / Production", `updatedAt`, Available.
+   - `qa-20261003-keys-r85`, an environment group in no project: "—", `updatedAt`, no status.
+   - `discourse_docker`, a Blueprint: no placement, its last sync, Synced.
+   - Project `forums`: "5 services", the time of its newest member, a rolled-up status. The count includes its databases and Key Value.
+   - The workspace has no build source; `global-search-dialog.test.tsx` covers one.
+3. Nothing overflows or overlaps at 390, 768 and 1280 px; the first two stack a row in two lines. axe finds no violation in the dialog at any of the three. No name there is long enough to be cut; that was seen on the offline API (above).
+4. Each opening read each list once. 35 seconds with the search open sent the same six reads as 35 seconds with it closed, all the page's own.
+5. A status changed between two openings shows at the next one: the walk marked `eden-dash-v3` suspended in the browser's copy of the services answer, and its row said Suspended.
+6. `yarn lint` and `yarn test` pass in CI's dashboard-test run at `17fedf4f84`; `dashboard/` has not changed since.
+
+Still not checked: Cmd on a Mac.
 
 ## Source + Goal linkage
 
