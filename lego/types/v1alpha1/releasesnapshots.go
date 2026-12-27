@@ -17,6 +17,8 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"encoding/json"
+	"fmt"
 	"path"
 	"regexp"
 	"slices"
@@ -198,6 +200,18 @@ type ReleaseRecordSpec struct {
 	// Registry is the registry credential the release pulled its image with
 	// (w8/m529). nil in records written before it.
 	Registry *ReleaseRegistryBinding `json:"registry,omitempty"`
+}
+
+// DecodeReleaseRecord is the release spec in data, the record Secret of an App's
+// release at generation; zero when data holds none.
+func DecodeReleaseRecord(data map[string][]byte, generation int64) (ReleaseRecordSpec, error) {
+	var spec ReleaseRecordSpec
+	if raw := data[ReleaseRecordSpecKey]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &spec); err != nil {
+			return spec, fmt.Errorf("decode release record for generation %d: %w", generation, err)
+		}
+	}
+	return spec, nil
 }
 
 // ReleaseRegistryBinding is the external registry credential a release pulls

@@ -79,11 +79,16 @@ func TestPGASaveAnswersWhetherItWaitsForADeploy(t *testing.T) {
 		callTool[any](t, f.session, "trigger_deploy", map[string]any{"serviceId": s.id})
 		return start(t, s)
 	}
+	const savedFields = `{ undeployedChanges undeployedChangesApplying undeployedChangesReason }`
+	graph := func(t *testing.T, name, document string) savedAnswer {
+		t.Helper()
+		got := gql(t, f.h, document)[name].(map[string]any)
+		return savedAnswer{got["undeployedChanges"] == true, got["undeployedChangesApplying"] == true, fmt.Sprint(got["undeployedChangesReason"])}
+	}
 	// mutate makes a GraphQL save and reads its answer.
 	mutate := func(t *testing.T, name, args string) savedAnswer {
 		t.Helper()
-		got := gql(t, f.h, fmt.Sprintf(`mutation { %s(%s) { undeployedChanges undeployedChangesApplying undeployedChangesReason } }`, name, args))[name].(map[string]any)
-		return savedAnswer{got["undeployedChanges"] == true, got["undeployedChangesApplying"] == true, fmt.Sprint(got["undeployedChangesReason"])}
+		return graph(t, name, fmt.Sprintf(`mutation { %s(%s) %s }`, name, args, savedFields))
 	}
 	// records is the operator recording what it reads of the saved changes.
 	records := func(t *testing.T, s *saveTable, is savedAnswer) {
@@ -218,6 +223,85 @@ func TestPGASaveAnswersWhetherItWaitsForADeploy(t *testing.T) {
 				t.Errorf("a branch %s answers %+v, want %+v", tc.name, is, tc.want)
 			}
 		}
+	})
+
+	// w34-routine/662: a static site's values reach it only through a build. One
+	// saved without a deploy keeps the field over a setting put back, and reads
+	// as applying while a deploy that carries it waits for the one in progress.
+	t.Run("a static site's variable", func(t *testing.T) {
+		s := create(t, "site", tableRepo+`"type":"static_site","serviceDetails":{"buildCommand":"npm run build","publishPath":"dist"}`)
+		s.static = true
+		variable := func(value, mode string) {
+			t.Helper()
+			callTool[any](t, f.session, "patch_service_environment", map[string]any{"serviceId": s.id, "saveMode": mode,
+				"envVars": []map[string]any{{"key": "A", "value": value}}})
+		}
+		command := map[string]func(string) savedAnswer{
+			"REST": func(command string) (out savedAnswer) {
+				f.rest(t, http.MethodPatch, "/v1/services/"+s.id, fmt.Sprintf(`{"serviceDetails":{"buildCommand":%q}}`, command), http.StatusOK, &out)
+				return out
+			},
+			"MCP": func(command string) savedAnswer {
+				return callTool[savedAnswer](t, f.session, "update_service", map[string]any{"serviceId": s.id, "buildCommand": command})
+			},
+		}
+		saves := func(when string, want savedAnswer) {
+			t.Helper()
+			for surface, save := range command {
+				if got := save("npm run other"); got != waits {
+					t.Errorf("%s, a build command on %s answers %+v, want %+v", when, surface, got, waits)
+				}
+				if got := save("npm run build"); got != want {
+					t.Errorf("%s, the live build command put back on %s answers %+v, want %+v", when, surface, got, want)
+				}
+			}
+		}
+		// settings is the operator recording those of the release it took up, and
+		// of the publication that serves once that is the one.
+		settings := func(serves bool) {
+			t.Helper()
+			a := s.app(t, s.id)
+			a.Status.ReleaseSettingsFingerprint = appv1alpha1.ReleaseSettingsFingerprint(a.Spec)
+			if serves {
+				a.Status.ServedSettingsFingerprint = a.Status.ReleaseSettingsFingerprint
+			}
+			if err := f.cl.Update(f.ctx, a); err != nil {
+				t.Fatal(err)
+			}
+		}
+		variable("one", "deploy")
+		first := s.deployed(t, image(1))
+		settings(true)
+		saves("nothing else saved", nothing)
+		variable("two", "save_only")
+		saves("a variable saved", waits)
+		variable("one", "save_only")
+		saves("the live variable put back", nothing)
+
+		variable("two", "deploy")
+		building := start(t, s)
+		settings(false)
+		saves("a deploy that builds the variable", nothing)
+		variable("three", "save_only")
+		saves("a variable saved while it builds", waits)
+		s.live(t, building, image(2))
+
+		callTool[any](t, f.session, "rollback_deploy", map[string]any{"serviceId": s.id, "deployId": first.ID})
+		start(t, s)
+		records(t, s, waits)
+		reads := func(when string, want savedAnswer) {
+			t.Helper()
+			var rest savedAnswer
+			f.rest(t, http.MethodGet, "/v1/services/"+s.id, "", http.StatusOK, &rest)
+			tool := callTool[savedAnswer](t, f.session, "get_service", map[string]any{"serviceId": s.id})
+			server := graph(t, "server", fmt.Sprintf(`{ server(id:%q) %s }`, s.id, savedFields))
+			if rest != want || tool != want || server != want {
+				t.Errorf("%s: REST reads %+v, MCP %+v and GraphQL %+v, want %+v", when, rest, tool, server, want)
+			}
+		}
+		reads("a variable saved, during a rollback", waits)
+		variable("four", "deploy")
+		reads("a variable whose deploy waits for the rollback", applying)
 	})
 
 	t.Run("the saved image deployed again over another one", func(t *testing.T) {

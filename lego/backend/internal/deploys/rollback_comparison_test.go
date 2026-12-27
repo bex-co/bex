@@ -20,7 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -568,48 +567,6 @@ func TestRollbackComparisonOfAStaticCopyReadsTheBuildItCopied(t *testing.T) {
 			t.Fatalf("live %+v, target %+v: want the live side unavailable, not the copy's saved sources", got.CurrentLiveDeploy, got.Deploy.Snapshot)
 		}
 	})
-}
-
-// staticBuildGeneration follows a copy only to the earlier release its prefix
-// names; a prefix naming no earlier release has no build to compare.
-func TestStaticBuildGenerationRefusesAPrefixNamingNoEarlierRelease(t *testing.T) {
-	ctx := context.Background()
-	app := sampleApp("web", "srv-1")
-	app.Spec = appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/bex-co/site"}
-	var objs []client.Object
-	for gen, prefix := range map[int64]string{2: "web/rev-2/", 3: "web/latest/"} {
-		spec := app.Spec
-		spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: gen, StaticPrefix: prefix}
-		objs = append(objs, releaseObjects("web", gen, comparisonRelease{spec: appv1alpha1.ReleaseRecordSpec{Version: 1}, adopted: &spec})...)
-	}
-	svc, _ := newService(newFakeStore(), append(objs, app)...)
-	for _, gen := range []int64{2, 3} {
-		if got, err := svc.staticBuildGeneration(ctx, app, gen); err != nil || got != 0 {
-			t.Errorf("generation %d resolved to (%d, %v), want 0", gen, got, err)
-		}
-	}
-	if got, err := svc.staticBuildGeneration(ctx, app, 7); err != nil || got != 7 {
-		t.Errorf("a release with no record resolved to (%d, %v), want itself", got, err)
-	}
-}
-
-// A site restarted more often than the operator's window is deep still compares
-// the environment of the build it serves (w34-routine/654).
-func TestStaticBuildGenerationFollowsEveryCopyOfABuild(t *testing.T) {
-	app := sampleApp("web", "srv-1")
-	app.Spec = appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/bex-co/site"}
-	var objs []client.Object
-	for gen := int64(1); gen <= 40; gen++ {
-		spec := app.Spec
-		if gen > 1 {
-			spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: gen, StaticPrefix: fmt.Sprintf("web/rev-%d/", gen-1)}
-		}
-		objs = append(objs, releaseObjects("web", gen, comparisonRelease{spec: appv1alpha1.ReleaseRecordSpec{Version: 1}, adopted: &spec})...)
-	}
-	svc, _ := newService(newFakeStore(), append(objs, app)...)
-	if got, err := svc.staticBuildGeneration(context.Background(), app, 40); err != nil || got != 1 {
-		t.Errorf("39 restarts of release 1's build resolved to (%d, %v), want 1", got, err)
-	}
 }
 
 // The read takes the deploy's read relation and the Environment page's key access.

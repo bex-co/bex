@@ -49,7 +49,8 @@ import (
 // same records. The save has landed, so it reads as waiting where they do not
 // tell: a read that fails, which is logged, or a release whose record is gone
 // or predates the settings fingerprints. The operator can still find such a
-// release to run what is saved.
+// release to run what is saved. Only a static site's values claim nothing
+// without a record (App.StaticValuesWait).
 func (t *Tracker) SettleSavedChange(ctx context.Context, cl client.Reader, a *appv1alpha1.App) {
 	if !holdsSave(a, nil) {
 		return
@@ -64,7 +65,7 @@ func (t *Tracker) SettleSavedChange(ctx context.Context, cl client.Reader, a *ap
 	switch {
 	case served == 0: // the first release takes the save up
 	case a.Spec.Type == appv1alpha1.TypeStaticSite:
-		reason, err = t.compareSavedStatic(ctx, a, served)
+		reason, err = t.compareSavedStatic(ctx, cl, a, served)
 	default:
 		reason, applying, err = t.compareSaved(ctx, cl, a, served)
 	}
@@ -126,40 +127,54 @@ func (t *Tracker) compareSaved(ctx context.Context, cl client.Reader, a *appv1al
 // (staticSaveWaits in the operator): those of the release requested last, or of
 // the one it serves once that one ended without publishing. It does not name
 // those of a release requested over a failed first one until the operator takes
-// that release up.
-func (t *Tracker) compareSavedStatic(ctx context.Context, a *appv1alpha1.App, served int64) (reason string, err error) {
-	settings := a.Status.ReleaseSettingsFingerprint
+// that release up. Its values are compared by the rule both sides share
+// (App.StaticValuesWait).
+func (t *Tracker) compareSavedStatic(ctx context.Context, cl client.Reader, a *appv1alpha1.App, served int64) (reason string, err error) {
+	reason = appv1alpha1.UndeployedReasonSaved
 	if adopted := a.Status.ReleaseGeneration; adopted > 0 && served > adopted {
-		return appv1alpha1.UndeployedReasonSaved, nil
+		return reason, nil
 	}
-	if a.Status.ServedSettingsFingerprint != "" {
-		ahead, err := t.releaseAhead(ctx, a, served)
-		if err != nil {
-			return appv1alpha1.UndeployedReasonSaved, err
-		}
-		if ahead == 0 {
-			settings = a.Status.ServedSettingsFingerprint
-		}
+	ahead, err := t.releaseAhead(ctx, a, served)
+	if err == nil && ahead == 0 {
+		// A release canceled while it waited leaves the one ahead of it running.
+		survivor, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationSurvivingReleaseGeneration)
+		ahead, err = t.openAhead(ctx, a, survivor, served)
 	}
-	if settings == appv1alpha1.ReleaseSettingsFingerprint(a.Spec) && a.Annotations[appv1alpha1.AnnotationPendingGroupLinks] == "" {
-		return "", nil
+	if err != nil {
+		return reason, err
 	}
-	return appv1alpha1.UndeployedReasonSaved, nil
+	settings := a.Status.ReleaseSettingsFingerprint
+	if ahead == 0 && a.Status.ServedSettingsFingerprint != "" {
+		settings = a.Status.ServedSettingsFingerprint
+	}
+	if settings != appv1alpha1.ReleaseSettingsFingerprint(a.Spec) || a.Annotations[appv1alpha1.AnnotationPendingGroupLinks] != "" {
+		return reason, nil
+	}
+	if waits, err := a.StaticValuesWait(ahead == 0, SecretReader(ctx, cl, a)); waits || err != nil {
+		return reason, err
+	}
+	return "", nil
 }
 
 // releaseAhead is the release requested last on a while its deploy is open, 0
 // when that one ended or serves (served).
 func (t *Tracker) releaseAhead(ctx context.Context, a *appv1alpha1.App, served int64) (int64, error) {
 	stamped, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+	return t.openAhead(ctx, a, stamped, served)
+}
+
+// openAhead is generation, a release of a later than served, while its deploy
+// is open, else 0.
+func (t *Tracker) openAhead(ctx context.Context, a *appv1alpha1.App, generation, served int64) (int64, error) {
 	lister, appID := t.history(a)
-	if stamped <= served || lister == nil {
+	if generation <= served || lister == nil {
 		return 0, nil
 	}
 	open, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses()})
-	if err != nil || !slices.ContainsFunc(open, func(d store.Deploy) bool { return d.Generation == stamped }) {
+	if err != nil || !slices.ContainsFunc(open, func(d store.Deploy) bool { return d.Generation == generation }) {
 		return 0, err
 	}
-	return stamped, nil
+	return generation, nil
 }
 
 // overridingImage is the image prebuilt-image service a runs in place of the
@@ -201,7 +216,7 @@ func releaseRecord(ctx context.Context, cl client.Reader, a *appv1alpha1.App, ge
 	if err != nil {
 		return r, err
 	}
-	if r.spec, err = DecodeReleaseRecord(data, generation); err != nil {
+	if r.spec, err = appv1alpha1.DecodeReleaseRecord(data, generation); err != nil {
 		return r, err
 	}
 	var adopted appv1alpha1.AppSpec
@@ -247,16 +262,9 @@ func (r recordedRelease) runsSaved(ctx context.Context, cl client.Reader, a *app
 	return true, nil
 }
 
-// DecodeReleaseRecord is the release spec in data, the record Secret of an App's
-// release at generation; zero when data holds none.
-func DecodeReleaseRecord(data map[string][]byte, generation int64) (appv1alpha1.ReleaseRecordSpec, error) {
-	var spec appv1alpha1.ReleaseRecordSpec
-	if raw := data[appv1alpha1.ReleaseRecordSpecKey]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &spec); err != nil {
-			return spec, fmt.Errorf("decode release record for generation %d: %w", generation, err)
-		}
-	}
-	return spec, nil
+// SecretReader is SecretData for what lego/types compares of a.
+func SecretReader(ctx context.Context, cl client.Reader, a *appv1alpha1.App) appv1alpha1.SecretReader {
+	return func(name string) (map[string][]byte, error) { return SecretData(ctx, cl, a, name) }
 }
 
 // SecretData is a Secret's data in a's namespace, nil when it does not exist.

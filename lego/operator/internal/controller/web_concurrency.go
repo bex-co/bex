@@ -24,8 +24,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
 	"github.com/bex-co/bex/lego/types/renderenv"
@@ -75,17 +73,16 @@ func (r *AppReconciler) configuredEnv(ctx context.Context, app *appv1alpha1.App,
 // configuredEnvReader reuses each Secret read across a single decision.
 func (r *AppReconciler) configuredEnvReader(ctx context.Context, app *appv1alpha1.App) func(string) (string, bool, error) {
 	cache := make(map[string]map[string][]byte)
+	read := r.secretReader(ctx, app)
 	readSecret := func(name string) (map[string][]byte, error) {
 		if data, ok := cache[name]; ok {
 			return data, nil
 		}
-		var secret corev1.Secret
-		err := r.uncachedSecretClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, &secret)
-		if err != nil && !apierrors.IsNotFound(err) {
-			return nil, err
+		data, err := read(name)
+		if err == nil {
+			cache[name] = data
 		}
-		cache[name] = secret.Data
-		return secret.Data, nil
+		return data, err
 	}
 	sources := envFromSources(app)
 	return func(name string) (string, bool, error) {

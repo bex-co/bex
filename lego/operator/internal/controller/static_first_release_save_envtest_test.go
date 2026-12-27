@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -31,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
@@ -577,6 +579,215 @@ var _ = Describe("A static site's first deploy with a save during its build (w8/
 			save(nn, func(s *appv1alpha1.AppSpec) { s.BuildCommand = served })
 			pass(nn)
 			expectUndeployed(nn, false, "the saved settings are the ones serving at the request")
+		})
+	})
+
+	// w34-routine/662: a value lives in a Secret, so a save of one moved nothing
+	// that the operator compared for a static site, and no read said that it waits.
+	Context("a value saved without a deploy (w34-routine/662)", func() {
+		const group = "evg-w34662"
+		// put writes a source as bex-api projects it: a service's own with the
+		// notification that wakes the comparison, a group's with nothing.
+		put := func(nn types.NamespacedName, source, value string) {
+			GinkgoHelper()
+			s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: source, Namespace: ns}}
+			_, err := controllerutil.CreateOrUpdate(ctx, k8sClient, s, func() error {
+				s.Data = map[string][]byte{"KEY": []byte(value)}
+				return nil
+			})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, s))).To(Succeed()) })
+			if app := (&appv1alpha1.App{}); strings.HasPrefix(source, nn.Name) && k8sClient.Get(ctx, nn, app) == nil {
+				stamps++
+				update(nn, func(app *appv1alpha1.App) {
+					metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationSavedConfigRevision, strconv.Itoa(stamps))
+				})
+			}
+		}
+		reads := func(nn types.NamespacedName, want bool, when string) {
+			GinkgoHelper()
+			for _, order := range []string{"before the pass", "after it"} {
+				res, err := r.reconcileSavedConfigurationStatus(ctx, reconcile.Request{NamespacedName: nn})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(res.RequeueAfter).To(Equal(time.Minute), "a group's value changes with no event of the site's")
+				reason := ""
+				if want {
+					reason = appv1alpha1.UndeployedReasonSaved
+				}
+				Expect(savedConfigurationStatusOf(&envtestApp(nn).Status)).To(Equal(savedConfigurationStatus{different: want, reason: reason}), "%s, %s", when, order)
+				_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			}
+		}
+		// request opens a deploy: a build, or a copy of the publication at prefix.
+		request := func(nn types.NamespacedName, prefix string) (gen int64) {
+			GinkgoHelper()
+			stamps++
+			update(nn, func(app *appv1alpha1.App) {
+				gen = app.Generation + 1
+				app.Spec.ReleaseConfig, app.Spec.RestartedAt = nil, fmt.Sprintf("2026-12-27T00:00:%02dZ", stamps)
+				if prefix != "" {
+					app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: gen, Image: app.Status.Image, StaticPrefix: prefix}
+				}
+				metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, strconv.FormatInt(gen, 10))
+			})
+			return gen
+		}
+		publishes := func(nn types.NamespacedName, gen int64, builds bool) {
+			GinkgoHelper()
+			passes(nn, 3)
+			if builds {
+				completeBuildJob(nn.Name, "gen-"+strconv.FormatInt(gen, 10))
+				passes(nn, 2)
+			}
+			rev := "rev-" + strconv.FormatInt(gen, 10)
+			completeEnvtestJob(publishJob(nn.Name, rev), metav1.Now())
+			passes(nn, 3)
+			Expect(envtestApp(nn).Status.ActiveRevision).To(Equal(rev), "status: %+v", envtestApp(nn).Status)
+		}
+		served := func(nn types.NamespacedName) string { return envtestApp(nn).Status.StaticPrefix }
+
+		for i, tc := range []struct {
+			name   string
+			source func(site string) string
+			spec   func(s *appv1alpha1.AppSpec, source string)
+		}{
+			{"variable", func(site string) string { return site + "-env" }, func(s *appv1alpha1.AppSpec, source string) { s.EnvFromSecret = source }},
+			{"secret file", func(site string) string { return site + "-files" }, func(s *appv1alpha1.AppSpec, source string) { s.FilesFromSecrets = []string{source} }},
+			{"linked group's value", func(string) string { return group + "-env" }, func(s *appv1alpha1.AppSpec, source string) { s.EnvFromSecrets = []string{source} }},
+		} {
+			It("reads a "+tc.name+" as waiting until a deploy builds it or the old one is put back", func() {
+				name := "w34-662-" + strconv.Itoa(i)
+				source := tc.source(name)
+				nn := types.NamespacedName{Name: name, Namespace: ns}
+				put(nn, source, "v1")
+				create(name, func(s *appv1alpha1.AppSpec) { tc.spec(s, source) })
+
+				By("the first deploy")
+				build1(nn)
+				reads(nn, false, "nothing saved while the first deploy builds")
+				put(nn, source, "v2")
+				reads(nn, true, "a save while the first deploy builds")
+				put(nn, source, "v1")
+				reads(nn, false, "what the first deploy builds, put back")
+				finishFirst(nn)
+				passes(nn, 3)
+				reads(nn, false, "nothing saved")
+				first := served(nn)
+
+				By("a save, put back, then deployed")
+				put(nn, source, "v2")
+				reads(nn, true, "a save")
+				put(nn, source, "v1")
+				reads(nn, false, "the live value put back")
+				put(nn, source, "v2")
+				gen := request(nn, "")
+				reads(nn, false, "a deploy that takes the save up")
+				put(nn, source, "v3")
+				reads(nn, true, "a save while that deploy builds")
+				put(nn, source, "v2")
+				reads(nn, false, "what that deploy builds, put back")
+				publishes(nn, gen, true)
+				reads(nn, false, "the save deployed")
+
+				By("a deploy that fails, and one that is canceled")
+				put(nn, source, "v3")
+				gen = request(nn, "")
+				passes(nn, 3)
+				failBuildJob(name, "gen-"+strconv.FormatInt(gen, 10))
+				for range 3 { // the pass that observes the failure returns it
+					_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+				}
+				reads(nn, true, "a save whose build failed")
+				put(nn, source, "v2")
+				reads(nn, false, "the live value put back after the failure")
+				put(nn, source, "v3")
+				gen = request(nn, "")
+				passes(nn, 3)
+				update(nn, func(app *appv1alpha1.App) {
+					metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationCanceledReleaseGeneration, strconv.FormatInt(gen, 10))
+				})
+				reads(nn, true, "a save whose deploy was canceled")
+
+				By("a Restart or deploy_only, which copies the files there are")
+				gen = request(nn, served(nn))
+				different, _ := undeployed(nn)
+				Expect(different).To(BeTrue(), "the copy requested does not carry the save")
+				publishes(nn, gen, false)
+				reads(nn, true, "a save after a copy of the live files")
+				put(nn, source, "v2")
+				reads(nn, false, "the value those files were built with, put back")
+
+				By("a rollback to the first deploy, whose files were built with v1")
+				gen = request(nn, first)
+				publishes(nn, gen, false)
+				reads(nn, true, "the saved value after the rollback")
+				put(nn, source, "v1")
+				reads(nn, false, "the target's value put back")
+				put(nn, source, "v2")
+				gen = request(nn, served(nn))
+				publishes(nn, gen, false)
+				reads(nn, true, "the saved value after a Restart of the rollback")
+
+				By("the next deploy")
+				publishes(nn, request(nn, ""), true)
+				reads(nn, false, "the saved value deployed")
+
+				By("a build whose copy is gone")
+				put(nn, source, "v4")
+				reads(nn, true, "a save")
+				built := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns,
+					Name: appv1alpha1.AppReleaseSnapshotName(name, source, envtestApp(nn).Status.ReleaseGeneration)}}
+				Expect(k8sClient.Delete(ctx, built)).To(Succeed())
+				reads(nn, false, "a save with nothing to compare it with")
+			})
+		}
+
+		It("reads a site's first variable as waiting, and nothing once it is removed", func() {
+			nn := create("w34-662-first")
+			build1(nn)
+			finishFirst(nn)
+			passes(nn, 3)
+			own := nn.Name + "-env"
+			put(nn, own, "v1")
+			update(nn, func(app *appv1alpha1.App) {
+				metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.PendingEnvSecretAnnotation, own)
+			})
+			reads(nn, true, "the first variable")
+			update(nn, func(app *appv1alpha1.App) { delete(app.Annotations, appv1alpha1.PendingEnvSecretAnnotation) })
+			reads(nn, false, "the first variable removed")
+		})
+
+		// The deploy took its values up when the operator adopted it, and its copy
+		// of them is what a later save is compared with.
+		It("builds the values a deploy was taken up with while its build waits", func() {
+			dependency := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "w34-662-dependency", Namespace: ns}, Spec: appv1alpha1.AppSpec{Image: "busybox:1.36", Port: 3000, Replicas: 1}}
+			Expect(k8sClient.Create(ctx, dependency)).To(Succeed())
+			DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, dependency))).To(Succeed()) })
+			nn := types.NamespacedName{Name: "w34-662-held", Namespace: ns}
+			put(nn, nn.Name+"-env", "v1")
+			put(nn, nn.Name+"-files", "v1")
+			create(nn.Name, func(s *appv1alpha1.AppSpec) {
+				s.EnvFromSecret, s.FilesFromSecrets = nn.Name+"-env", []string{nn.Name + "-files"}
+			})
+			update(nn, func(app *appv1alpha1.App) {
+				metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationWaitForServices, dependency.Name)
+			})
+			passes(nn, 3)
+			Expect(envtestApp(nn).Status.BuildHold).NotTo(BeNil(), "precondition: the build is held")
+			put(nn, nn.Name+"-env", "v2")
+			put(nn, nn.Name+"-files", "v2")
+			reads(nn, true, "a save while the build is held")
+
+			update(nn, func(app *appv1alpha1.App) { delete(app.Annotations, appv1alpha1.AnnotationWaitForServices) })
+			passes(nn, 2)
+			_, err := buildJobFor(nn.Name, "gen-1")
+			Expect(err).NotTo(HaveOccurred(), "the build starts once the hold is over")
+			for _, projected := range []string{nativeEnvSecretName(nn.Name), nativeFilesSecretName(nn.Name)} {
+				s := &corev1.Secret{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: projected, Namespace: ns}, s)).To(Succeed())
+				Expect(string(s.Data["KEY"])).To(Equal("v1"), projected)
+			}
+			reads(nn, true, "the save once the build runs")
 		})
 	})
 

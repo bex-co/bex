@@ -68,7 +68,7 @@ type ComparedDeploy struct {
 	// older than the records) or predates record version 1. Render shows
 	// "Unable to load configuration…" then, as bex does. A static site's side
 	// is the environment its published files were built with
-	// (staticBuildGeneration).
+	// (App.StaticBuildGeneration).
 	Snapshot *ServiceConfigSnapshot
 }
 
@@ -164,10 +164,11 @@ func (s *Service) RollbackComparison(ctx context.Context, service, deployID stri
 	}
 	liveGeneration, targetGeneration := live.Generation, target.Generation
 	if a.Spec.Type == appv1alpha1.TypeStaticSite {
-		if liveGeneration, err = s.staticBuildGeneration(ctx, a, liveGeneration); err != nil {
+		secret := rollout.SecretReader(ctx, s.Client, a)
+		if liveGeneration, err = a.StaticBuildGeneration(liveGeneration, secret); err != nil {
 			return RollbackComparison{}, err
 		}
-		if targetGeneration, err = s.staticBuildGeneration(ctx, a, targetGeneration); err != nil {
+		if targetGeneration, err = a.StaticBuildGeneration(targetGeneration, secret); err != nil {
 			return RollbackComparison{}, err
 		}
 	}
@@ -190,38 +191,6 @@ func (s *Service) RollbackComparison(ctx context.Context, service, deployID stri
 		out.CurrentPlanLower = planBelow(a.Spec.Tier, old.tier)
 	}
 	return out, nil
-}
-
-// staticBuildGeneration is the release whose build a static site's release at
-// generation serves: generation itself, unless that release is a Rollback or
-// Restart, which copied an earlier release's retained publication (w4/m197,
-// w32/049) and so serves files that release's build produced, with the
-// environment that build read. Its own record names the sources saved when
-// it was requested, which its files never used. The copy is the StaticPrefix
-// of the release selection its record's adopted spec holds, followed through
-// earlier copies, each older than the last, while their records are kept. 0,
-// which compares as unavailable, when a copy names no release.
-func (s *Service) staticBuildGeneration(ctx context.Context, a *appv1alpha1.App, generation int64) (int64, error) {
-	for generation > 0 {
-		rec, err := rollout.SecretData(ctx, s.Client, a, appv1alpha1.ReleaseRecordName(a.Name, generation))
-		if rec == nil || err != nil {
-			return generation, err
-		}
-		var adopted appv1alpha1.AppSpec
-		if raw := rec[appv1alpha1.ReleaseRecordAdoptedSpecKey]; len(raw) == 0 || json.Unmarshal(raw, &adopted) != nil {
-			return generation, nil
-		}
-		ref := adopted.ReleaseConfig
-		if ref == nil || ref.Generation != generation || ref.StaticPrefix == "" {
-			return generation, nil
-		}
-		copied, ok := appv1alpha1.StaticPrefixGeneration(ref.StaticPrefix)
-		if !ok || copied >= generation {
-			return 0, nil
-		}
-		generation = copied
-	}
-	return 0, nil
 }
 
 // workspaceGroupNames is a's workspace's env groups, id to name; nil when no
@@ -252,7 +221,7 @@ func (s *Service) recordedRelease(ctx context.Context, a *appv1alpha1.App, gener
 	if rec == nil || err != nil {
 		return nil, err
 	}
-	spec, err := rollout.DecodeReleaseRecord(rec, generation)
+	spec, err := appv1alpha1.DecodeReleaseRecord(rec, generation)
 	if err != nil {
 		return nil, err
 	}

@@ -3350,7 +3350,8 @@ type AppStatus struct {
 	// UndeployedChanges reports saved configuration that differs from the serving
 	// pod release, including service-local Save-only writes, cancellation and
 	// historical selection. Missing historical evidence after a save is treated
-	// conservatively as pending. Static build inputs do not use this comparison.
+	// conservatively as pending. A static site's is compared with what its build
+	// read (App.StaticValuesWait), and missing evidence of that claims nothing.
 	// Saved settings remain available for the next standard deploy; merely
 	// selecting an identical configuration for Restart does not set the flag.
 	// +optional

@@ -94,13 +94,19 @@ func (r *AppReconciler) reconcileSavedConfigurationStatus(ctx context.Context, r
 	// (w4/m239). Until then the service runs the old set, so it is a saved
 	// change not yet live (w4/536); no release carries it while it is staged.
 	staged := app.Annotations[appv1alpha1.AnnotationPendingGroupLinks] != ""
-	// Static publications do not retain build-input configuration records. They
-	// cannot use pod-release comparison to claim their artifact's inputs match,
-	// so only a staged link, or a saved release change that waits for a deploy,
-	// marks them.
 	if app.Spec.Type == appv1alpha1.TypeStaticSite {
 		different := staged || staticSaveWaits(app)
-		return ctrl.Result{}, r.recordUndeployedChanges(ctx, app, different, false, undeployedChangesReason(app.ActiveReleaseConfig(), different, false))
+		if !different {
+			// Its variables, secret files and group values are in Secrets, which
+			// no settings fingerprint covers. A read that fails leaves what is
+			// recorded.
+			var err error
+			if different, err = app.StaticValuesWait(staticReleaseEndedUnpublished(app), r.secretReader(ctx, app)); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		return savedConfigurationRecheck(app, different),
+			r.recordUndeployedChanges(ctx, app, different, false, undeployedChangesReason(nil, different, false))
 	}
 	different, imageOnly, served, compareErr := r.servingConfiguration(ctx, app)
 	applying := false
@@ -117,14 +123,32 @@ func (r *AppReconciler) reconcileSavedConfigurationStatus(ctx context.Context, r
 	if err := r.recordUndeployedChanges(ctx, app, different, applying, reason); err != nil {
 		return ctrl.Result{}, err
 	}
-	// A failed save can restore projected Secrets without ever changing the App
-	// resourceVersion. Repair a comparison that raced that compensation even
-	// when no metadata notification was committed. No workload work is queued.
-	result := ctrl.Result{}
+	return savedConfigurationRecheck(app, different), compareErr
+}
+
+// savedConfigurationRecheck compares app again in a minute when a Secret can
+// move the answer. A failed save can restore projected Secrets without ever
+// changing the App resourceVersion, and a value changed in a linked environment
+// group writes no App at all. No workload work is queued.
+func savedConfigurationRecheck(app *appv1alpha1.App, different bool) ctrl.Result {
 	if len(releaseConfigSources(app)) > 0 || different || app.Annotations[appv1alpha1.AnnotationSavedConfigRevision] != "" {
-		result.RequeueAfter = time.Minute
+		return ctrl.Result{RequeueAfter: time.Minute}
 	}
-	return result, compareErr
+	return ctrl.Result{}
+}
+
+// secretReader reads Secrets of app's namespace for what lego/types compares.
+func (r *AppReconciler) secretReader(ctx context.Context, app *appv1alpha1.App) appv1alpha1.SecretReader {
+	return func(name string) (map[string][]byte, error) {
+		s := &corev1.Secret{}
+		if err := r.uncachedSecretClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, s); err != nil {
+			return nil, client.IgnoreNotFound(err)
+		}
+		if s.Data == nil {
+			s.Data = map[string][]byte{}
+		}
+		return s.Data, nil
+	}
 }
 
 // staticSaveWaits reports a static site whose saved settings would publish a
@@ -156,6 +180,9 @@ func (r *AppReconciler) reconcileSavedConfigurationStatus(ctx context.Context, r
 // reverted to the live settings waits for nothing (w32/053). A publication an
 // older operator recorded has no served settings and keeps the comparison
 // below.
+//
+// It compares the settings alone. The values a build reads, variables, secret
+// files and environment groups', are App.StaticValuesWait's (w34-routine/662).
 func staticSaveWaits(app *appv1alpha1.App) bool {
 	if !releaseHasServed(app) {
 		missed := app.UnservedRelease()
@@ -191,14 +218,15 @@ func savedSettingsDiffer(spec appv1alpha1.AppSpec, settings string) bool {
 // requested ended without publishing, so the served site still serves the
 // publication before it: its deploy was canceled, or the operator adopted it
 // and its build or its publication failed. A newer deploy already requested is
-// on its way, not ended. Only verdicts recorded for the adopted release count,
-// so a failure an earlier release left behind never condemns a later one.
+// on its way, not ended, unless it was canceled and left the adopted one
+// running (survivorInFlight). Only verdicts recorded for the adopted release
+// count, so a failure an earlier release left behind never condemns a later one.
 func staticReleaseEndedUnpublished(app *appv1alpha1.App) bool {
 	if canceledReleaseIsLatest(app) {
 		return true
 	}
 	release := app.Status.ReleaseGeneration
-	if releaseUnadopted(app) || release <= successfulReleaseGeneration(app) {
+	if releaseUnadopted(app) && !latestRequestCanceled(app) || release <= successfulReleaseGeneration(app) {
 		return false
 	}
 	if app.Status.Phase == appv1alpha1.PhaseFailed || terminalBuildFailureRecorded(app) {
@@ -487,8 +515,8 @@ func servesSavedImage(app *appv1alpha1.App, served, recordedSource string) bool 
 }
 
 // undeployedChangesReason names why the serving release differs from the
-// saved configuration (w4/414), from that release's selection (servingSelection;
-// a static site's is the requested one, since its publications keep no record).
+// saved configuration (w4/414), from that release's selection (servingSelection),
+// which a static site has none of: it only ever reads saved.
 // A historical selection (rollback or restart, SourceGeneration set) keeps
 // today's meaning; a trigger image override (SourceGeneration 0 with an Image)
 // whose image is the only difference is its own reason, because the saved

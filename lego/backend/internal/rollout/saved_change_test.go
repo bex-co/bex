@@ -17,6 +17,7 @@ limitations under the License.
 package rollout
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,7 @@ type savedOver struct {
 	built   string              // the build settings of the image release 4 reruns, "" when it built its own
 	rows    []store.Deploy
 	env     string // the variable as saved, "v" when release 4 took its copy
+	ships   string // the variable release 5 took its copy of, "v" when empty
 	source  string // the reference release 4's image digest was resolved from
 	missing string // a Secret that is gone
 	history error  // the deploy history's
@@ -58,7 +60,7 @@ func (s *savedOver) objects(t *testing.T) []client.Object {
 		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: s.app.Namespace}, Data: data}
 	}
 	record := func(generation int64, spec appv1alpha1.AppSpec, built string) client.Object {
-		rec := appv1alpha1.ReleaseRecordSpec{Version: 1, SettingsFingerprint: appv1alpha1.ReleaseSettingsFingerprint(spec)}
+		rec := appv1alpha1.ReleaseRecordSpec{Version: 1, SettingsFingerprint: appv1alpha1.ReleaseSettingsFingerprint(spec), EnvFromSecret: spec.EnvFromSecret}
 		if built != "" {
 			rec.SettingsFingerprint, rec.BuildSettingsFingerprint = appv1alpha1.SelectedSettingsFingerprint(spec, built), built
 		}
@@ -80,7 +82,7 @@ func (s *savedOver) objects(t *testing.T) []client.Object {
 		record(4, s.live, s.built), record(5, s.next, ""),
 		secret("web-env", map[string][]byte{"A": []byte(s.env)}),
 		secret(appv1alpha1.AppReleaseSnapshotName("web", "web-env", 4), map[string][]byte{"A": []byte("v")}),
-		secret(appv1alpha1.AppReleaseSnapshotName("web", "web-env", 5), map[string][]byte{"A": []byte("v")}),
+		secret(appv1alpha1.AppReleaseSnapshotName("web", "web-env", 5), map[string][]byte{"A": []byte(cmp.Or(s.ships, "v"))}),
 	} {
 		if o.GetName() != s.missing {
 			out = append(out, o)
@@ -241,6 +243,36 @@ func TestSettleSavedChange(t *testing.T) {
 		{"a static site's live settings put back over a staged group link", func(s *savedOver) {
 			static(s)
 			s.app.Annotations[appv1alpha1.AnnotationPendingGroupLinks] = `{"env":{"add":["evg-x"]}}`
+		}, status{reason: saved}},
+		// w34-routine/662: a variable that waits keeps the field.
+		{"a static site's live settings put back over a saved variable", func(s *savedOver) { static(s); s.env = "new" }, status{reason: saved}},
+		{"the same with no copy of the variables", func(s *savedOver) {
+			static(s)
+			s.env, s.missing = "new", appv1alpha1.AppReleaseSnapshotName("web", "web-env", 4)
+		}, status{}},
+		{"the same while a deploy builds that variable", func(s *savedOver) {
+			static(s)
+			s.ahead()
+			s.app.Status.ReleaseGeneration, s.env, s.ships = 5, "new", "new"
+		}, status{}},
+		{"the same once that deploy failed", func(s *savedOver) {
+			static(s)
+			s.ahead()
+			s.app.Status.ReleaseGeneration, s.env, s.ships, s.rows[0].Status = 5, "new", "new", store.DeployBuildFailed
+		}, status{reason: saved}},
+		{"the same while it builds and a deploy behind it was canceled", func(s *savedOver) {
+			static(s)
+			s.ahead()
+			s.app.Status.ReleaseGeneration, s.env, s.ships = 5, "new", "new"
+			for key, generation := range map[string]string{appv1alpha1.AnnotationReleaseGeneration: "6", appv1alpha1.AnnotationCanceledReleaseGeneration: "6",
+				appv1alpha1.AnnotationSurvivingReleaseGeneration: "5", appv1alpha1.AnnotationPendingSourceGeneration: "7"} {
+				s.app.Annotations[key] = generation
+			}
+		}, status{}},
+		{"a static site's first settings put back over a variable saved while it builds", func(s *savedOver) {
+			static(s)
+			first(s, appv1alpha1.PhaseBuilding)
+			s.env = "new"
 		}, status{reason: saved}},
 		{"a static site's live settings put back while a deploy publishes others", func(s *savedOver) {
 			static(s)

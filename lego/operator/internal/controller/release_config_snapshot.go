@@ -119,6 +119,12 @@ func snapshotName(app *appv1alpha1.App, source string, gen int64) string {
 // active build/pre-deploy nor make snapshotOrSource require a non-existent
 // <source>-r<gen> Secret, while a pending annotation that was already present
 // at adoption stays projected even if a newer release later cleared it.
+//
+// A static site's build is all that reads its values, and the copies taken as
+// its release was adopted are what a later save is compared with
+// (App.StaticValuesWait) and what the Confirm Rollback page shows. So it reads
+// those copies while they are all there: a value saved while the build waits for
+// a slot is the next deploy's (w34-routine/662).
 func (r *AppReconciler) inFlightRelease(ctx context.Context, app *appv1alpha1.App) (*appv1alpha1.App, error) {
 	release := app.DeepCopy()
 	release.Status.ConfigSnapshotGeneration = 0
@@ -132,16 +138,22 @@ func (r *AppReconciler) inFlightRelease(ctx context.Context, app *appv1alpha1.Ap
 		}
 		if rec != nil {
 			rec.applySources(release)
+			if app.Spec.Type == appv1alpha1.TypeStaticSite {
+				if _, err := r.settleConfigSnapshotTo(ctx, release, gen); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	return release, nil
 }
 
-// settleConfigSnapshotTo points the projection at an earlier release's snapshot,
-// for the canceled path. It refuses to point at a generation whose snapshot is no
-// longer on the cluster — GC lets old ones go, and referencing a
-// reclaimed copy would leave pods with an unresolvable optional Secret, silently
-// dropping the release's environment. Reports whether the projection moved.
+// settleConfigSnapshotTo points the projection at one release's snapshot: an
+// earlier one's for the canceled path, its own for a static site's build. It
+// refuses to point at a generation whose snapshot is no longer on the cluster —
+// GC lets old ones go, and referencing a reclaimed copy would leave pods with an
+// unresolvable optional Secret, silently dropping the release's environment.
+// Reports whether the projection moved.
 func (r *AppReconciler) settleConfigSnapshotTo(ctx context.Context, app *appv1alpha1.App, gen int64) (bool, error) {
 	if gen <= 0 || app.Status.ConfigSnapshotGeneration == gen {
 		return false, nil

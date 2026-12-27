@@ -217,8 +217,10 @@ func (r *AppReconciler) collectReleaseSnapshots(ctx context.Context, app *appv1a
 			case kept >= retainedReleaseLimit || size > room && !static:
 				full = true
 			case size > room:
-				// The rollback needs the record alone: only the comparison before
-				// it (bex-api's RollbackComparison) reads the build's variables.
+				// The rollback needs the record alone. The build's variables are
+				// read by the comparison before it (bex-api's RollbackComparison)
+				// and, while a copy of the build serves, by App.StaticValuesWait,
+				// which claims nothing without them.
 				kept++
 				expired = release.copies
 			default:
@@ -298,7 +300,7 @@ func (r *AppReconciler) retainedForRollback(ctx context.Context, app *appv1alpha
 	copied := release.build() != release.generation
 	for _, s := range release.copies {
 		// Of a release that copied a publication only its configuration record is
-		// read, for the build it names (deploys.staticBuildGeneration).
+		// read, for the build it names (App.StaticBuildGeneration).
 		if !ownSourceSnapshot(app, s, release.generation) || copied && s.Name != appv1alpha1.ReleaseRecordName(app.Name, release.generation) {
 			unread = append(unread, s)
 			continue

@@ -77,7 +77,7 @@ func (s *Service) targetReleaseConfig(ctx context.Context, a *appv1alpha1.App, t
 		note("selects image only: target configuration record is unavailable")
 		return selected, nil
 	}
-	spec, err := rollout.DecodeReleaseRecord(rec, target.Generation)
+	spec, err := appv1alpha1.DecodeReleaseRecord(rec, target.Generation)
 	if err != nil {
 		return nil, err
 	}

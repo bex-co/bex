@@ -139,9 +139,9 @@ func TestStaticReleaseFinishing(t *testing.T) {
 	}
 }
 
-// A static site keeps no build-input records, so its undeployed changes read
-// the saved settings against the release's own settings fingerprint while a
-// save waits.
+// A static site's undeployed settings are the saved ones against the release's
+// own settings fingerprint while a save waits. Its values are compared apart
+// (App.StaticValuesWait).
 func TestStaticSaveWaits(t *testing.T) {
 	// restamped is bex-api's root or publish directory save, which stamps a
 	// rebuild (SetRootDir, SetPublishPath).
@@ -198,6 +198,16 @@ func TestStaticSaveWaits(t *testing.T) {
 			a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "3"
 			a.Status.ActiveRevision, a.Status.Phase = "", appv1alpha1.PhaseBuilding
 		}, false},
+		{"a save whose build failed after the deploy behind it was canceled", func(a *appv1alpha1.App) {
+			a.Status.ServedSettingsFingerprint = a.Status.ReleaseSettingsFingerprint
+			a.Spec.PublishPath = "out2"
+			a.Status.ReleaseGeneration, a.Status.Phase = 3, appv1alpha1.PhaseRunning
+			a.Status.ReleaseFingerprint, a.Status.ReleaseSettingsFingerprint = desiredAppReleaseIdentity(a.Spec).release, releaseSettingsFingerprint(a.Spec)
+			meta.SetStatusCondition(&a.Status.Conditions, metav1.Condition{
+				Type: appv1alpha1.ConditionBuild, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonBuildFailedUserError, ObservedGeneration: 3})
+			a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "5",
+				appv1alpha1.AnnotationCanceledReleaseGeneration: "5", appv1alpha1.AnnotationSurvivingReleaseGeneration: "3"}
+		}, true},
 		{"a release-v1 fingerprint cannot be compared", func(a *appv1alpha1.App) {
 			a.Status.ReleaseFingerprint, a.Status.ReleaseSettingsFingerprint = "release-v1:"+strings.Repeat("0", 64), ""
 			a.Spec.PublishPath = "out2"
