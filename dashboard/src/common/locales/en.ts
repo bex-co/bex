@@ -215,13 +215,20 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Accessible name for a copy control when the caller only has a field label (m101/t014)",
   },
-  "common.topbarNavigation": {
-    message: "Navigation",
-    description: "Page-links group in the workspace-wide topbar search",
+  "common.topbarShortcuts": {
+    message: "Shortcuts",
+    description:
+      "Heading of the page links in the workspace-wide topbar search",
   },
-  "common.topbarResources": {
-    message: "Resources",
-    description: "Workspace-resources group in the topbar search",
+  "common.topbarServices": {
+    message: "Services",
+    description:
+      "Heading of the services, databases and Key Value instances in the topbar search",
+  },
+  "common.topbarSearchShowAll": {
+    message: "Show all {total} {kind}",
+    description:
+      "Button under a topbar search heading that lists only its best matches; {kind} is the heading in lower case, as in 'Show all 73 environment groups'",
   },
   "common.topbarNew": {
     message: "New",

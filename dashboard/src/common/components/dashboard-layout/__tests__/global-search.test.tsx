@@ -34,7 +34,15 @@ vi.mock("@/features/keyvalue/hooks/use-key-values", () => ({
 }));
 vi.mock("@/features/projects/hooks/use-projects", () => ({
   useProjects: () => ({
-    projects: [{ id: "prj-a254", name: "qa-a254-search-雪" }],
+    projects: [
+      {
+        id: "prj-a254",
+        name: "qa-a254-search-雪",
+        serviceIds: [],
+        databaseIds: [],
+        keyValueIds: [],
+      },
+    ],
     loading: false,
   }),
 }));
@@ -70,7 +78,7 @@ async function waitClosed() {
 function expectUnfiltered() {
   const input = screen.getByRole("combobox");
   expect(input).toHaveValue("");
-  // Every Navigation destination is back, plus the resource.
+  // Every Shortcuts destination is back, plus the resource.
   expect(screen.getByRole("option", { name: /Webhooks/ })).toBeInTheDocument();
   expect(
     screen.getByRole("option", { name: /Environment Groups/ }),
@@ -137,7 +145,7 @@ describe("GlobalSearch close/reopen", () => {
     expectUnfiltered();
   });
 
-  it("starts empty after a Navigation result is selected with Enter, reopened from the topbar", async () => {
+  it("starts empty after a Shortcuts result is selected with Enter, reopened from the topbar", async () => {
     render(<GlobalSearch />);
     const input = await openWithKeyboard();
     type("Environment Groups");

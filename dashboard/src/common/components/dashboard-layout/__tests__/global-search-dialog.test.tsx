@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
 import { SERVICE_TYPE_LABEL } from "@/features/services/lib/service-type";
 import { GlobalSearchDialog } from "../global-search-dialog";
@@ -331,7 +332,13 @@ describe("GlobalSearchDialog", () => {
     services: { id: "srv-d", name: "discourse-web", type: "web_service" },
     databases: { id: "dpg-d", name: "discourse-db" },
     keyValues: { id: "red-d", name: "discourse-cache" },
-    projects: { id: "prj-d", name: "discourse-project" },
+    projects: {
+      id: "prj-d",
+      name: "discourse-project",
+      serviceIds: [],
+      databaseIds: [],
+      keyValueIds: [],
+    },
     envGroups: { id: "evg-d", name: "discourse-env" },
     blueprints: { id: "blp-d", name: "discourse_docker" },
     buildSources: {
@@ -395,10 +402,8 @@ describe("GlobalSearchDialog", () => {
 
     expect(screen.getByText(EMPTY)).toBeInTheDocument();
     expect(screen.queryByText("Loading…")).toBeNull();
-    // No floating headings or separator beside it (w6/046).
-    expect(screen.queryByText("Resources")).toBeNull();
-    expect(screen.queryByText("Navigation")).toBeNull();
-    expect(document.querySelector("[cmdk-separator]")).toBeNull();
+    // No floating heading beside it (w6/046).
+    expect(document.querySelector("[cmdk-group-heading]")).toBeNull();
   });
 
   it("says when a list could not be loaded, beside the matches from the others (w39/m1)", () => {
@@ -653,6 +658,147 @@ describe("GlobalSearchDialog", () => {
         to: "/build-sources/$buildSourceId",
         params: { buildSourceId: "bds-2" },
       });
+    });
+  });
+
+  // w39/m7: Render's headings, order and limits (its dashboard bundle,
+  // docs/render-artifacts/search-shortcuts.md § Resources).
+  describe("groups results as Render does (w39/m7)", () => {
+    const day = (n: number) => new Date(Date.UTC(2026, 0, n)).toISOString();
+    const optionNames = () =>
+      screen.getAllByRole("option").map((o) => o.textContent ?? "");
+    const headings = () =>
+      [...document.querySelectorAll("[cmdk-group-heading]")].map(
+        (heading) => heading.textContent,
+      );
+    const manyServices = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `srv-${i}`,
+        name: `shop-${i}`,
+        type: "web_service",
+        updatedAt: day(i + 1),
+      }));
+
+    it("lists every kind under Render's headings, in Render's order", () => {
+      lists.services.rows = [MATCHES.services];
+      for (const [kind, row] of Object.entries(MATCHES))
+        lists[kind as keyof typeof MATCHES].rows = [row];
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      expect(headings()).toEqual([
+        "Shortcuts",
+        "Services",
+        "Projects",
+        "Environment Groups",
+        "Blueprints",
+        "Build Sources",
+      ]);
+      typeQuery("discourse");
+      expect(headings()).toEqual([
+        "Services",
+        "Projects",
+        "Environment Groups",
+        "Blueprints",
+        "Build Sources",
+      ]);
+    });
+
+    it("mixes the Services kinds newest first, by a service's last deploy, and an exact name gets no lead", () => {
+      lists.services.rows = [
+        {
+          id: "srv-1",
+          name: "api",
+          type: "web_service",
+          updatedAt: day(9),
+          lastDeployedAt: day(1),
+        },
+        {
+          id: "srv-2",
+          name: "storefront-api",
+          type: "web_service",
+          lastDeployedAt: day(5),
+        },
+      ];
+      lists.databases.rows = [
+        { id: "dpg-1", name: "api-db", updatedAt: day(7) },
+      ];
+      lists.keyValues.rows = [
+        { id: "red-1", name: "api-cache", updatedAt: day(3) },
+      ];
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("api");
+      const services = screen.getByRole("group", { name: "Services" });
+      expect(
+        within(services)
+          .getAllByRole("option")
+          .map((o) => o.querySelector(".truncate")?.textContent),
+      ).toEqual(["api-db", "storefront-api", "api-cache", "api"]);
+    });
+
+    it("dates a project by its newest member", () => {
+      const project = (id: string, serviceIds: string[]) => ({
+        id,
+        name: id,
+        serviceIds,
+        databaseIds: [],
+        keyValueIds: [],
+      });
+      lists.services.rows = [
+        { id: "srv-old", name: "a", type: "web_service", updatedAt: day(1) },
+        { id: "srv-new", name: "b", type: "web_service", updatedAt: day(8) },
+      ];
+      lists.projects.rows = [
+        project("prj-empty", []),
+        project("prj-old", ["srv-old"]),
+        project("prj-new", ["srv-old", "srv-new"]),
+      ];
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("prj-");
+      expect(
+        optionNames().map((n) => n.match(/^prj-(old|new|empty)/)?.[0]),
+      ).toEqual(["prj-new", "prj-old", "prj-empty"]);
+    });
+
+    it("shows 50 matches without a button", () => {
+      lists.services.rows = manyServices(50);
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("shop");
+      expect(optionNames()).toHaveLength(50);
+      expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+    });
+
+    it("cuts 51 to the newest 50 until Show all, for that query alone", () => {
+      lists.services.rows = manyServices(51);
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      const input = typeQuery("shop");
+      expect(optionNames()).toHaveLength(50);
+      expect(screen.queryByText("shop-0")).toBeNull();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show all 51 services" }),
+      );
+      expect(optionNames()).toHaveLength(51);
+      expect(screen.getByText("shop-0")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+      expect(input).toHaveFocus();
+
+      typeQuery("shop-");
+      expect(optionNames()).toHaveLength(50);
+      expect(
+        screen.getByRole("button", { name: "Show all 51 services" }),
+      ).toBeInTheDocument();
+    });
+
+    it("expands on Enter without opening the highlighted result", async () => {
+      const user = userEvent.setup();
+      const onOpenChange = vi.fn();
+      lists.services.rows = manyServices(51);
+      render(<GlobalSearchDialog open onOpenChange={onOpenChange} />);
+      typeQuery("shop");
+      screen.getByRole("button", { name: "Show all 51 services" }).focus();
+      await user.keyboard("{Enter}");
+      expect(optionNames()).toHaveLength(51);
+      expect(navigate).not.toHaveBeenCalled();
+      expect(onOpenChange).not.toHaveBeenCalled();
     });
   });
 });

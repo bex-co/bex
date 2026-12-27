@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Boxes,
@@ -10,13 +10,13 @@ import {
   UserRound,
   type LucideIcon,
 } from "lucide-react";
+import { Button } from "@/common/components/ui/button";
 import {
   CommandDialog,
   CommandGroup,
   CommandInput,
   CommandItem,
   CommandList,
-  CommandSeparator,
 } from "@/common/components/ui/command";
 import { DialogDescription, DialogTitle } from "@/common/components/ui/dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -29,6 +29,15 @@ import {
   PAGE_KEYWORDS,
   SEARCH_SHORTCUTS,
 } from "./search-shortcuts";
+import {
+  groupRows,
+  KIND_WORD_LIMIT,
+  newestDate,
+  SEARCH_GROUPS,
+  searchResources,
+  type SearchGroup,
+  type SearchResource,
+} from "./search-matching";
 import { useRouterNavAvailable } from "./use-router-nav-available";
 import { useWorkspaceAdmin } from "@/features/capabilities/hooks/use-workspace-admin";
 import { useBlueprints } from "@/features/blueprints/hooks/use-blueprints";
@@ -44,6 +53,8 @@ import {
   SERVICE_TYPE_ICON,
   SERVICE_TYPE_LABEL,
 } from "@/features/services/lib/service-type";
+import type { ServiceTypeKey } from "@/features/services/types";
+import type { en } from "@/i18n";
 
 /**
  * cmdk-backed dialog body — kept in its own module so the persistent header
@@ -117,14 +128,34 @@ export function GlobalSearchDialog({
   );
 }
 
-// cmdk's bundled fuzzy scorer treats a subsequence match against a resource's
-// ~20-char near-random id as relevant, so a short query like "db" or "cms"
-// used to return most of the workspace. shouldFilter={false} above hands
-// filtering to this literal, case-insensitive substring match instead —
-// mirrors combobox.tsx's precedent — while still matching against the same
-// composite name/id/type text so pasting a raw id fragment still finds it.
-function matchesQuery(haystack: string, query: string): boolean {
-  return query === "" || haystack.toLowerCase().includes(query);
+/** The heading each group of resources sits under. */
+const GROUP_HEADING: Record<SearchGroup, keyof typeof en> = {
+  services: "common.topbarServices",
+  projects: "common.navProjects",
+  envGroups: "common.navEnvGroups",
+  blueprints: "common.navBlueprints",
+  buildSources: "common.navBuildSources",
+};
+
+/** Render's words that find a service of each kind. */
+const SERVICE_KEYWORDS: Record<ServiceTypeKey, readonly string[]> = {
+  static: ["static", "static site", "static sites"],
+  web: ["web", "web service", "web services"],
+  cron: ["cron", "cron job", "cron jobs"],
+  worker: ["worker", "background worker", "background workers"],
+  private: ["pserv", "private", "private service", "private services"],
+  unknown: [],
+};
+
+/** Render's words that find everything under Services. */
+const ANY_SERVICE_KEYWORDS = ["service", "services"];
+
+/** A resource the palette can list: what finds it, and its row. */
+interface PaletteResource extends SearchResource {
+  icon: LucideIcon;
+  /** The original name a renamed service's row shows. */
+  aka?: string;
+  open: () => void;
 }
 
 function SearchResults({
@@ -134,8 +165,15 @@ function SearchResults({
   search: string;
   close: () => void;
 }) {
-  const { t } = useTranslations();
-  const query = search.trim().toLowerCase();
+  const { t, i18n } = useTranslations();
+  const trimmed = search.trim();
+  const query = trimmed.toLowerCase();
+  // Show all holds for the query it was chosen on, as on Render.
+  const [shownAll, setShownAll] = useState<{
+    query: string;
+    groups: readonly SearchGroup[];
+  }>({ query, groups: [] });
+  const expanded = shownAll.query === query ? shownAll.groups : [];
   const navigate = useNavigate();
   // The palette reads each list once as it opens and never polls: it is
   // open for seconds, and a timer per list would drift into its own round
@@ -173,7 +211,7 @@ function SearchResults({
   });
   // Blueprints are a first-class sidebar resource (w4/147). Webhooks stay out
   // on purpose: an endpoint is named by its URL, a workspace has a handful, and
-  // the Webhooks page is one Navigation result away.
+  // the Webhooks page is one Shortcuts result away.
   const {
     blueprints,
     loading: blueprintsLoading,
@@ -262,79 +300,192 @@ function SearchResults({
     buildSourcesError,
   ].some((error) => error && isTransientReadError(error));
 
-  const filteredPages = pages.filter(
-    (page) =>
-      matchesQuery(page.label, query) ||
-      matchesShortcut(query, page.label, page.keywords),
-  );
-  const filteredShortcuts = shortcuts.filter((shortcut) =>
-    matchesShortcut(query, shortcut.label, shortcut.keywords),
-  );
-  const filteredProjects = projects.filter((r) =>
-    matchesQuery(
-      `${r.name} ${r.id} ${t("common.topbarProjectResource")}`,
-      query,
-    ),
-  );
-  // What a service query matches: the generic "Service" token plus the kind
-  // label the row displays, so "cron" or "Cron Job" finds every cron job and a
-  // zh user's kind word matches too (w4/342). cmdk never filters on an item's
-  // value here (shouldFilter={false}), so only this filter decides; the value
-  // reuses the same text as the item's identity.
-  const serviceHaystack = (service: (typeof services)[number]) =>
-    `${serviceSearchText(service)} ${t("common.topbarServiceResource")} ${t(SERVICE_TYPE_LABEL[deriveServiceType(service.type)])}`;
-  const filteredServices = services.filter((r) =>
-    matchesQuery(serviceHaystack(r), query),
-  );
-  const filteredDatabases = databases.filter((r) =>
-    matchesQuery(`${r.name} ${r.id} ${t("databases.resourceType")}`, query),
-  );
-  const filteredKeyValues = keyValues.filter((r) =>
-    matchesQuery(`${r.name} ${r.id} ${t("keyvalue.resourceType")}`, query),
-  );
-  const filteredEnvGroups = envGroups.filter((r) =>
-    matchesQuery(`${r.name} ${r.id} ${t("envGroups.resourceType")}`, query),
-  );
-  const filteredBlueprints = blueprints.filter((r) =>
-    matchesQuery(`${r.name} ${r.id} ${t("blueprints.resourceType")}`, query),
-  );
-  const buildSourceHaystack = (source: (typeof buildSources)[number]) =>
-    [
-      source.name,
-      source.id,
-      source.git?.repoUrl,
-      source.git?.branch,
-      source.image?.imageUrl,
-      t("buildSources.resourceType"),
-    ]
-      .filter(Boolean)
-      .join(" ");
-  const filteredBuildSources = buildSources.filter((r) =>
-    matchesQuery(buildSourceHaystack(r), query),
-  );
+  // Render lists at most eight shortcuts for a query.
+  const shownPages = [
+    ...pages
+      .filter(
+        (page) =>
+          page.label.toLowerCase().includes(query) ||
+          matchesShortcut(query, page.label, page.keywords),
+      )
+      .map((page) => ({ ...page, id: page.label, description: undefined })),
+    ...shortcuts
+      .filter((shortcut) =>
+        matchesShortcut(query, shortcut.label, shortcut.keywords),
+      )
+      .map((shortcut) => ({ ...shortcut, id: `shortcut:${shortcut.id}` })),
+  ].slice(0, query ? KIND_WORD_LIMIT : undefined);
 
-  // shouldFilter={false} means cmdk never prunes an itemless group for us — an
-  // unguarded group would float its heading over zero children (w6/046). Render
-  // each group only when it has content, and the separator only between two.
-  // While any list is still on its first read the Resources group keeps a
-  // Loading row, even beside unrelated cached rows: the match may be in the
-  // list that hasn't arrived (w4/229).
-  const showNavigation =
-    filteredPages.length > 0 || filteredShortcuts.length > 0;
-  const showResources =
-    filteredProjects.length > 0 ||
-    filteredServices.length > 0 ||
-    filteredDatabases.length > 0 ||
-    filteredKeyValues.length > 0 ||
-    filteredEnvGroups.length > 0 ||
-    filteredBlueprints.length > 0 ||
-    filteredBuildSources.length > 0 ||
-    loading;
+  // When each member of a project last changed, by its id.
+  const changedAt = new Map<string, string | null | undefined>([
+    ...services.map((r) => [r.id, r.lastDeployedAt ?? r.updatedAt] as const),
+    ...databases.map((r) => [r.id, r.updatedAt] as const),
+    ...keyValues.map((r) => [r.id, r.updatedAt] as const),
+  ]);
+  const resources: PaletteResource[] = [
+    ...services.map((service): PaletteResource => {
+      // Per-type label + icon from the shared service-type helpers — the same
+      // ones the detail header and resource table use — so the palette names a
+      // Cron Job / Private Service by its kind (w4/049).
+      const typeKey = deriveServiceType(service.type);
+      const kind = t(SERVICE_TYPE_LABEL[typeKey]);
+      return {
+        group: "services",
+        type: typeKey === "cron" ? "cronJob" : "server",
+        id: service.id,
+        name: service.name,
+        // What a rename keeps: its host and a Blueprint's `name:` (w4/147).
+        otherNames: [service.immutableName, service.slug],
+        kindKeywords: [
+          ...SERVICE_KEYWORDS[typeKey],
+          ...ANY_SERVICE_KEYWORDS,
+          t("common.topbarServiceResource").toLowerCase(),
+          ...(service.runtime === "image" || service.runtime === "docker"
+            ? [service.runtime]
+            : []),
+        ],
+        changedAt: changedAt.get(service.id),
+        icon: SERVICE_TYPE_ICON[typeKey],
+        kind,
+        aka: originalName(service),
+        open: () => {
+          // Canonical base per type — routing a static_site through
+          // /services/<id> costs an extra bounce navigation.
+          const serviceId = service.id;
+          void (serviceBaseForType(service.type) === "/static"
+            ? navigate({ to: "/static/$serviceId", params: { serviceId } })
+            : navigate({ to: "/services/$serviceId", params: { serviceId } }));
+        },
+      };
+    }),
+    ...databases.map((database): PaletteResource => ({
+      group: "services",
+      type: "database",
+      id: database.id,
+      name: database.name,
+      kindKeywords: [
+        "postgres",
+        "postgresql",
+        "database",
+        "databases",
+        ...ANY_SERVICE_KEYWORDS,
+      ],
+      changedAt: changedAt.get(database.id),
+      icon: Database,
+      kind: t("databases.resourceType"),
+      open: () =>
+        void navigate({
+          to: "/databases/$databaseId",
+          params: { databaseId: database.id },
+        }),
+    })),
+    ...keyValues.map((keyValue): PaletteResource => ({
+      group: "services",
+      type: "keyValue",
+      id: keyValue.id,
+      name: keyValue.name,
+      kindKeywords: [
+        "key value",
+        "redis",
+        "valkey",
+        "database",
+        "databases",
+        ...ANY_SERVICE_KEYWORDS,
+      ],
+      changedAt: changedAt.get(keyValue.id),
+      icon: KeyRound,
+      kind: t("keyvalue.resourceType"),
+      open: () =>
+        void navigate({
+          to: "/keyvalue/$keyValueId",
+          params: { keyValueId: keyValue.id },
+        }),
+    })),
+    ...projects.map((project): PaletteResource => ({
+      group: "projects",
+      type: "projects",
+      id: project.id,
+      name: project.name,
+      kindKeywords: ["project"],
+      changedAt: newestDate(
+        [
+          ...project.serviceIds,
+          ...project.databaseIds,
+          ...project.keyValueIds,
+        ].map((id) => changedAt.get(id)),
+      ),
+      icon: FolderKanban,
+      kind: t("common.topbarProjectResource"),
+      open: () =>
+        void navigate({
+          to: "/project/$projectId",
+          params: { projectId: project.id },
+        }),
+    })),
+    ...envGroups.map((group): PaletteResource => ({
+      group: "envGroups",
+      type: "envGroups",
+      id: group.id,
+      name: group.name,
+      kindKeywords: ["env group", "environment group"],
+      changedAt: group.updatedAt,
+      icon: Boxes,
+      kind: t("envGroups.resourceType"),
+      open: () =>
+        void navigate({
+          to: "/env-groups/$groupId",
+          params: { groupId: group.id },
+        }),
+    })),
+    ...blueprints.map((blueprint): PaletteResource => ({
+      group: "blueprints",
+      type: "blueprints",
+      id: blueprint.id,
+      name: blueprint.name,
+      kindKeywords: ["blueprint"],
+      changedAt: blueprint.lastSync,
+      icon: Layers,
+      kind: t("blueprints.resourceType"),
+      open: () =>
+        void navigate({
+          to: "/blueprints/$blueprintId",
+          params: { blueprintId: blueprint.id },
+        }),
+    })),
+    ...buildSources.map((source): PaletteResource => ({
+      group: "buildSources",
+      type: "buildSources",
+      id: source.id,
+      name: source.name,
+      details: [
+        source.git?.repoUrl,
+        source.git?.branch,
+        source.image?.imageUrl,
+      ],
+      kindKeywords: [
+        "build source",
+        "build sources",
+        "build reuse",
+        "builds source",
+        "builds sources",
+        "builds reuse",
+      ],
+      changedAt: source.updatedAt,
+      icon: Package,
+      kind: t("buildSources.resourceType"),
+      open: () =>
+        void navigate({
+          to: "/build-sources/$buildSourceId",
+          params: { buildSourceId: source.id },
+        }),
+    })),
+  ];
+  const ranked = searchResources(resources, trimmed);
 
   // "No matches" is decided here, from settled lists and the computed matches —
   // not by cmdk's Command.Empty, which only counts currently registered items
   // and so declared a definitive empty while lists were still loading (w4/229).
-  if (!showNavigation && !showResources) {
+  if (shownPages.length === 0 && ranked.length === 0 && !loading) {
     return (
       <div role="status" className="py-6 text-center text-sm">
         {t(
@@ -346,204 +497,98 @@ function SearchResults({
     );
   }
 
+  // shouldFilter={false} means cmdk never prunes an itemless group for us — an
+  // unguarded group would float its heading over zero children (w6/046).
   return (
     <>
-      {showNavigation ? (
-        <CommandGroup heading={t("common.topbarNavigation")}>
-          {filteredPages.map((page) => (
+      {shownPages.length > 0 ? (
+        <CommandGroup heading={t("common.topbarShortcuts")}>
+          {shownPages.map((page) => (
             <CommandItem
-              key={page.label}
-              value={page.label}
+              key={page.id}
+              value={page.id}
               onSelect={() => select(page.run)}
             >
               {page.icon ? <page.icon /> : null}
-              {page.label}
-            </CommandItem>
-          ))}
-          {filteredShortcuts.map((shortcut) => (
-            <CommandItem
-              key={`shortcut:${shortcut.id}`}
-              value={`shortcut:${shortcut.id}`}
-              onSelect={() => select(shortcut.run)}
-            >
-              <shortcut.icon />
-              <ShortcutLabel
-                name={shortcut.label}
-                description={shortcut.description}
-              />
+              {page.description ? (
+                <ShortcutLabel
+                  name={page.label}
+                  description={page.description}
+                />
+              ) : (
+                page.label
+              )}
             </CommandItem>
           ))}
         </CommandGroup>
       ) : null}
-      {showNavigation && showResources ? <CommandSeparator /> : null}
-      {showResources ? (
-        <CommandGroup heading={t("common.topbarResources")}>
-          {filteredProjects.map((project) => (
-            <CommandItem
-              key={`project:${project.id}`}
-              value={`${project.name} ${project.id} ${t("common.topbarProjectResource")}`}
-              onSelect={() =>
-                select(() => {
-                  void navigate({
-                    to: "/project/$projectId",
-                    params: { projectId: project.id },
-                  });
-                })
-              }
-            >
-              <FolderKanban />
-              <SearchResultLabel
-                name={project.name}
-                kind={t("common.topbarProjectResource")}
-              />
-            </CommandItem>
-          ))}
-          {filteredServices.map((service) => {
-            // Per-type label + icon from the shared service-type helpers — the
-            // same ones the detail header and resource table use — so the
-            // palette names a Cron Job / Private Service by its kind instead of
-            // collapsing every service to a generic "Service" + Globe (w4/049).
-            const typeKey = deriveServiceType(service.type);
-            const TypeIcon = SERVICE_TYPE_ICON[typeKey];
-            const typeLabel = t(SERVICE_TYPE_LABEL[typeKey]);
-            return (
-              <CommandItem
-                key={`service:${service.id}`}
-                value={serviceHaystack(service)}
-                onSelect={() =>
-                  select(() => {
-                    // Canonical base per type — routing a static_site through
-                    // /services/<id> costs an extra bounce navigation.
-                    if (serviceBaseForType(service.type) === "/static") {
-                      void navigate({
-                        to: "/static/$serviceId",
-                        params: { serviceId: service.id },
-                      });
-                    } else {
-                      void navigate({
-                        to: "/services/$serviceId",
-                        params: { serviceId: service.id },
-                      });
-                    }
-                  })
-                }
+      {SEARCH_GROUPS.map((group) => {
+        const { rows, total } = groupRows(
+          ranked,
+          group,
+          expanded.includes(group),
+        );
+        if (total === 0) return null;
+        const heading = t(GROUP_HEADING[group]);
+        return (
+          <Fragment key={group}>
+            <CommandGroup heading={heading}>
+              {rows.map((resource) => (
+                <CommandItem
+                  key={resource.id}
+                  value={`${group}:${resource.id}`}
+                  onSelect={() => select(resource.open)}
+                >
+                  <resource.icon />
+                  <SearchResultLabel
+                    name={resource.name}
+                    // A renamed service still answers to its original name, so
+                    // show why it matched.
+                    aka={resource.aka}
+                    kind={resource.kind}
+                  />
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            {rows.length < total ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="mx-2 mb-1"
+                // cmdk takes these keys from anything inside it: Enter would
+                // open the highlighted result instead of pressing the button.
+                onKeyDown={(event) => {
+                  if (["Enter", "Home", "End"].includes(event.key))
+                    event.stopPropagation();
+                }}
+                onClick={(event) => {
+                  // The button goes away: leave focus on the search field.
+                  event.currentTarget
+                    .closest("[cmdk-root]")
+                    ?.querySelector<HTMLElement>("[cmdk-input]")
+                    ?.focus();
+                  setShownAll({ query, groups: [...expanded, group] });
+                }}
               >
-                <TypeIcon />
-                <SearchResultLabel
-                  name={service.name}
-                  // A renamed service still answers to its original name (its
-                  // host and Blueprint `name:`), so show why it matched.
-                  aka={originalName(service)}
-                  kind={typeLabel}
-                />
-              </CommandItem>
-            );
-          })}
-          {filteredDatabases.map((database) => (
-            <CommandItem
-              key={`database:${database.id}`}
-              value={`${database.name} ${database.id} ${t("databases.resourceType")}`}
-              onSelect={() =>
-                select(() => {
-                  void navigate({
-                    to: "/databases/$databaseId",
-                    params: { databaseId: database.id },
-                  });
-                })
-              }
-            >
-              <Database />
-              <SearchResultLabel
-                name={database.name}
-                kind={t("databases.resourceType")}
-              />
-            </CommandItem>
-          ))}
-          {filteredKeyValues.map((keyValue) => (
-            <CommandItem
-              key={`keyvalue:${keyValue.id}`}
-              value={`${keyValue.name} ${keyValue.id} ${t("keyvalue.resourceType")}`}
-              onSelect={() =>
-                select(() => {
-                  void navigate({
-                    to: "/keyvalue/$keyValueId",
-                    params: { keyValueId: keyValue.id },
-                  });
-                })
-              }
-            >
-              <KeyRound />
-              <SearchResultLabel
-                name={keyValue.name}
-                kind={t("keyvalue.resourceType")}
-              />
-            </CommandItem>
-          ))}
-          {filteredEnvGroups.map((group) => (
-            <CommandItem
-              key={`env-group:${group.id}`}
-              value={`${group.name} ${group.id} ${t("envGroups.resourceType")}`}
-              onSelect={() =>
-                select(() => {
-                  void navigate({
-                    to: "/env-groups/$groupId",
-                    params: { groupId: group.id },
-                  });
-                })
-              }
-            >
-              <Boxes />
-              <SearchResultLabel
-                name={group.name}
-                kind={t("envGroups.resourceType")}
-              />
-            </CommandItem>
-          ))}
-          {filteredBlueprints.map((blueprint) => (
-            <CommandItem
-              key={`blueprint:${blueprint.id}`}
-              value={`${blueprint.name} ${blueprint.id} ${t("blueprints.resourceType")}`}
-              onSelect={() =>
-                select(() => {
-                  void navigate({
-                    to: "/blueprints/$blueprintId",
-                    params: { blueprintId: blueprint.id },
-                  });
-                })
-              }
-            >
-              <Layers />
-              <SearchResultLabel
-                name={blueprint.name}
-                kind={t("blueprints.resourceType")}
-              />
-            </CommandItem>
-          ))}
-          {filteredBuildSources.map((source) => (
-            <CommandItem
-              key={`build-source:${source.id}`}
-              value={buildSourceHaystack(source)}
-              onSelect={() =>
-                select(() => {
-                  void navigate({
-                    to: "/build-sources/$buildSourceId",
-                    params: { buildSourceId: source.id },
-                  });
-                })
-              }
-            >
-              <Package />
-              <SearchResultLabel
-                name={source.name}
-                kind={t("buildSources.resourceType")}
-              />
-            </CommandItem>
-          ))}
-          {/* Last, so already-matching rows above it never shift when it
-              leaves; disabled, so cmdk's keyboard selection skips it. */}
-          {loading ? (
-            <CommandItem disabled>{t("common.loading")}</CommandItem>
-          ) : null}
+                {t("common.topbarSearchShowAll", {
+                  total: total.toLocaleString(i18n.language),
+                  // Render lower-cases the heading; German nouns keep theirs.
+                  kind:
+                    i18n.language === "de"
+                      ? heading
+                      : heading.toLocaleLowerCase(i18n.language),
+                })}
+              </Button>
+            ) : null}
+          </Fragment>
+        );
+      })}
+      {/* While any list is on its first read, even beside unrelated cached
+          rows: the match may be in the list that hasn't arrived (w4/229).
+          Disabled, so cmdk's keyboard selection skips it. */}
+      {loading ? (
+        <CommandGroup>
+          <CommandItem disabled>{t("common.loading")}</CommandItem>
         </CommandGroup>
       ) : null}
       {incomplete ? (
@@ -556,19 +601,6 @@ function SearchResults({
       ) : null}
     </>
   );
-}
-
-/** Every name a service answers to: its display name, the immutable name and
- *  slug a rename keeps (its host, a Blueprint's `name:`), and its id (w4/147). */
-function serviceSearchText(service: {
-  name: string;
-  id: string;
-  immutableName?: string | null;
-  slug: string | null;
-}): string {
-  return [service.name, service.immutableName, service.slug, service.id]
-    .filter(Boolean)
-    .join(" ");
 }
 
 /** The original name to show beside a renamed service, or undefined. */

@@ -218,6 +218,12 @@ beforeEach(() => {
   mocks.environments[0].serviceIds = ["srv-api"];
 });
 
+/** The search palette's headings, in order. */
+const headings = () =>
+  [...document.querySelectorAll("[cmdk-group-heading]")].map(
+    (heading) => heading.textContent,
+  );
+
 describe("dashboard topbar navigation", () => {
   it("lists Render's Help entries in order, a divider, then Contact support", async () => {
     const user = userEvent.setup();
@@ -423,9 +429,9 @@ describe("dashboard topbar navigation", () => {
 
   // w6/m50: cmdk's bundled fuzzy scorer treated a subsequence match against a
   // resource's ~20-char id as relevant, so a short realistic query like "db"
-  // returned most of the workspace instead of narrowing it. These pin the
-  // fixed literal-substring behavior.
-  it("narrows to only resources whose name/id/type contain the query, dropping unrelated ones (w6/m50)", async () => {
+  // returned most of the workspace instead of narrowing it. Names are fuzzy
+  // since w39/m7, at Render's threshold; ids stay literal.
+  it("narrows to only resources whose name, id or type the query matches, dropping unrelated ones (w6/m50)", async () => {
     const user = userEvent.setup();
     const router = buildRouter("/", GlobalSearch);
     render(<RouterProvider router={router} />);
@@ -494,9 +500,9 @@ describe("dashboard topbar navigation", () => {
   });
 
   // w6/046: with shouldFilter={false}, cmdk never prunes an itemless group —
-  // the "Navigation" heading floated over zero children whenever a query
-  // matched only resources (and "Resources" had the mirror-image artifact).
-  it("hides the Navigation heading when a query matches only resources (w6/046)", async () => {
+  // the pages' heading floated over zero children whenever a query matched
+  // only resources (and the resources' had the mirror-image artifact).
+  it("hides the Shortcuts heading when a query matches only resources (w6/046)", async () => {
     const user = userEvent.setup();
     const router = buildRouter("/", GlobalSearch);
     render(<RouterProvider router={router} />);
@@ -505,19 +511,16 @@ describe("dashboard topbar navigation", () => {
     fireEvent.keyDown(document, { key: "k", metaKey: true });
     await screen.findByPlaceholderText("Search pages and resources…");
     // Both headings render for the empty query…
-    expect(screen.getByText("Navigation")).toBeInTheDocument();
-    expect(screen.getByText("Resources")).toBeInTheDocument();
-    expect(document.querySelector("[cmdk-separator]")).toBeInTheDocument();
+    expect(headings()).toContain("Shortcuts");
+    expect(headings()).toContain("Services");
     // …but "primary-db" matches only the primary-db database, zero navigation pages.
     await user.type(screen.getByRole("combobox"), "primary-db");
 
     expect(await screen.findByText("primary-db")).toBeInTheDocument();
-    expect(screen.getByText("Resources")).toBeInTheDocument();
-    expect(screen.queryByText("Navigation")).not.toBeInTheDocument();
-    expect(document.querySelector("[cmdk-separator]")).toBeNull();
+    expect(headings()).toEqual(["Services"]);
   });
 
-  it("hides the Resources heading when a query matches only navigation pages (w6/046)", async () => {
+  it("hides the resource headings when a query matches only pages (w6/046)", async () => {
     const user = userEvent.setup();
     const router = buildRouter("/", GlobalSearch);
     render(<RouterProvider router={router} />);
@@ -530,9 +533,7 @@ describe("dashboard topbar navigation", () => {
     await user.type(screen.getByRole("combobox"), "webhooks");
 
     expect(await screen.findByText("Webhooks")).toBeInTheDocument();
-    expect(screen.getByText("Navigation")).toBeInTheDocument();
-    expect(screen.queryByText("Resources")).not.toBeInTheDocument();
-    expect(document.querySelector("[cmdk-separator]")).toBeNull();
+    expect(headings()).toEqual(["Shortcuts"]);
   });
 
   it("shows the empty state when the query matches nothing (w6/m50)", async () => {

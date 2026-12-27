@@ -1,4 +1,4 @@
-# Dashboard search shortcuts — Render's dashboard bundle, 2026-11-22
+# Dashboard search — Render's dashboard bundle, 2026-11-22 and 2026-12-26
 
 Render's changelog of 2025-06-26, [Added shortcuts to Render Dashboard search results](https://render.com/changelog/added-shortcuts-to-render-dashboard-search-results): "Jump directly to your API keys, webhook settings, compliance docs, and more—all with a few keystrokes." This capture records the shortcut list from Render's live dashboard, what bex answers for each, and the shortcuts bex leaves out (w4/711).
 
@@ -41,16 +41,37 @@ Read without signing in, on 2026-11-22, from Render's public dashboard bundle (`
 
 The same search also turns a pasted workflow or sandbox id (`trn-`, `tsk-`, `sbx-`, `snp-`, `flw-`, `frn-`) into an "Open …" shortcut, and a `<workflow>/<task>` query into an "Open task" shortcut. Those belong to Render Workflows and are not part of this capture.
 
+## Resources
+
+Read without signing in on 2026-12-26 from the entry chunk `index-D8BgFBVb.js` and the `utils` and `strings` chunks it imports (w39/m7). Nobody watched a signed-in Render session. Find the code by `Show all ${`, by the list that opens ``[`Shortcuts`,[`Shortcut`]]`` and by the keyword list that holds `pserv`.
+
+- **Names.** The query's spaces and slashes collapse to one space, and fuzzysort 3.1.0 scores `name` and `slug` together at a threshold of 0.4. `stapi` finds `storefront-api`, and `cat` does not find `production-customer-notifications-worker`. No resource kind that bex has selects a `slug`.
+- **Ids.** `id` joins the keys only for a query of 24 or more characters that starts with a known prefix and `-`. There is no partial-id search.
+- **Kind words.** A resource the name did not find is added when the lower-case query equals one of its kind's words, or is at least four characters that start one: static (`static`, `static site`), web, cron, worker, private (`pserv` too), `service` (every type under Services), `postgres` and `postgresql`, `database` (Postgres and Key Value), `key value`, `redis` and `valkey`, `blueprint`, `env group` and `environment group`, `project`, `environment`, `build source` and `build reuse`, `image` and `docker` (by the service's runtime), and the workflow and sandbox words.
+- **Headings,** in this order: Shortcuts, Services, Projects, Environments, Environment Groups, Blueprints, Webhooks, Workflows, Sandbox Groups, Build Sources. Services holds services, cron jobs, Postgres and Key Value together. An empty heading is hidden.
+- **Order.** Each heading is sorted by when its rows last changed, newest first, and by nothing else, so an exact name does not lead. That time is the last deploy (or else the last update) of a service, the last update of a database, Key Value instance, environment group or build source, the last sync of a Blueprint, and the newest such time among a project's services and datastores.
+- **Limits.** A heading keeps its 50 best matches. An exact name keeps its score; when every other match starts with the query they tie and the newest wins; otherwise the score decides, then the time. A ghost button under the heading reads "Show all 73 environment groups" and expands it for the current query. A type that no name matched is cut to its newest 8, without a button. Shortcuts is such a type.
+
 ## What bex answers
 
-bex's search palette (`dashboard/src/common/components/dashboard-layout/global-search-dialog.tsx`) lists its pages under **Navigation**: the sidebar's destinations plus Workspace Settings and Account Settings. Render's shortcuts join that group (`search-shortcuts.ts`), with Render's keywords and matching rule:
+bex's search palette (`dashboard/src/common/components/dashboard-layout/global-search-dialog.tsx`) lists its pages under **Shortcuts**: the sidebar's destinations plus Workspace Settings and Account Settings. Render's shortcuts join that group (`search-shortcuts.ts`), with Render's keywords and matching rule:
 
-- **A shortcut whose destination is already a Navigation page** lends that page its keywords instead of adding a second row for the same place. Overview is bex's Projects page (`/`, titled Overview), Billing is `/billing`, and Environment Groups, Webhooks and the two Settings pages are pages of their own. "home" finds Projects and "invoice" finds Billing. A page still matches its own name at any length, so the open palette lists every page, as before.
+- **A shortcut whose destination is already a page there** lends that page its keywords instead of adding a second row for the same place. Overview is bex's Projects page (`/`, titled Overview), Billing is `/billing`, and Environment Groups, Webhooks and the two Settings pages are pages of their own. "home" finds Projects and "invoice" finds Billing. A page still matches its own name at any length, so the open palette lists every page, as before.
 - **A section shortcut** opens the Settings page at the section, under Render's name and description: Git credentials (`/settings#integrations`, the GitHub card; bex connects GitHub only, so the description reads "Connect GitHub"), Audit Logs (`/workspace/settings#audit-logs`), API Keys (`/settings#api-keys`), SSH Keys (`/settings#ssh-public-keys`), CLI Tokens (`/settings#cli-tokens`, the Connected agents card that lists the CLI's grant and revokes it; the description reads "Review and revoke CLI tokens") and Container Registry Credentials (`/workspace/settings#registry-credentials`). Audit Logs is offered to an Admin only, because only an Admin's Workspace Settings has the section.
 - **A docs shortcut** opens bex's own page in a new tab: Environment variables (`https://bex.co/docs/platform/secrets`), Custom domains (`https://bex.co/docs/platform/custom-domains`) and MCP Server (`https://bex.co/docs/mcp-server`).
 - **Landing.** A Settings page holds the section the URL names at the top while the cards above it load (`useHoldHashTarget` in `section-navigation.tsx`). The router scrolls to the hash once, and on Workspace Settings the Agents cards then shrink by about 2,000 px, which used to leave `#registry-credentials` scrolled past.
 
 Names and descriptions are in every dashboard locale. Render's keywords stay English in every locale, as product terms ("token", "registry", "mcp").
+
+### Resources in bex
+
+bex follows the rules above since w39/m7 (`search-matching.ts` beside the dialog). It has no heading for Environments, Webhooks or Sandbox Groups yet (w39/m9), and Workflows is a non-goal. A row does not yet show where the resource lives, when it last changed or its status, and is not a link (w39/m8). bex adds what Render's search lacks:
+
+- **Part of an id** finds its resource (w6/m50), as a literal match: a few letters scattered over a random id match nearly every one.
+- **A renamed service's original name and slug** find it (w4/147). Each name is scored alone, and the best score counts.
+- **A build source's repository, branch and image** find it (w2/m613), as literal matches.
+- **The kind a row shows** finds it in the user's language, by any part of the word (w4/342), beside Render's English words.
+- **An empty query** lists every page and resource under the same headings and limits, where Render shows recent searches or a picture (w39/003).
 
 ## Omissions
 

@@ -13,7 +13,7 @@
  * the same rules again.
  */
 
-import fuzzysort from "fuzzysort";
+import { fuzzySearch } from "@/common/lib/fuzzy-search";
 import { nonNull } from "@/common/lib/non-null";
 import { isSuspended } from "@/features/services/lib/status";
 import { compareEnvName } from "@/features/services/lib/env-sort";
@@ -240,27 +240,16 @@ const SEARCH_KEYS = [
 ] as const satisfies ReadonlyArray<keyof DatastoreOption>;
 
 /**
- * Render's search: `ee` over fuzzysort 3.1.0, the version Render's bundle
- * carries. The query's spaces and slashes collapse to one space, and a
- * datastore is kept when fuzzysort scores the name, the environment's name and
- * the project's name together at 0.4 or more. A query with nothing left after
- * that keeps none, as Render's does. The options keep their own order: Render
- * sorts the matches again (`dr`), so the score orders nothing.
+ * Render's search: a datastore is kept when its name, its environment's name
+ * and its project's name together score as a match. The options keep their own
+ * order: Render sorts the matches again (`dr`), so the score orders nothing.
  */
 function searchDatastoreOptions(
   options: readonly DatastoreOption[],
   query: string,
 ): DatastoreOption[] {
-  const search = query.replace(/[\s/]+/g, " ").trim();
-  if (!search) return [];
   const kept = new Set(
-    fuzzysort
-      .go(search, options, {
-        keys: SEARCH_KEYS,
-        threshold: 0.4,
-        limit: options.length,
-      })
-      .map((result) => result.obj),
+    fuzzySearch(query, options, SEARCH_KEYS).map(({ item }) => item),
   );
   return options.filter((option) => kept.has(option));
 }
