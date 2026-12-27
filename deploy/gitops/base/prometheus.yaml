@@ -992,8 +992,10 @@ spec:
                     # also stores observed_state_rejections_total (w6/m41),
                     # which was registered but, without this entry, never kept,
                     # and prune_refused_total, BexControlPlanePruneRefused's
-                    # series (w10/m778).
-                    regex: bex_(billing|agent_session|agent_platform_model|sandbox|webhooks|push|controlplane|api|usage)_.*
+                    # series (w10/m778). github => each GitHub installation
+                    # access-token POST timed by its answer (w22/133), which
+                    # shipped without this entry and so was never stored.
+                    regex: bex_(billing|agent_session|agent_platform_model|sandbox|webhooks|push|controlplane|api|usage|github)_.*
                     action: keep
               # Build-plane SLIs from the operator's own registry (docs/ADR060
               # D5). This job is why the series are readable at all: the manager

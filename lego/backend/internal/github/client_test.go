@@ -26,11 +26,13 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -194,6 +196,7 @@ func TestMintSessionInstallationTokenNarrowsRepositoryAndPermissions(t *testing.
 // reach) stays an error.
 func TestMintSessionInstallationTokenFallsBackWithoutWorkflows(t *testing.T) {
 	keyPEM, _ := testKeyPEM(t)
+	var mu sync.Mutex
 	var requested []string
 	reachable := true
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -201,11 +204,15 @@ func TestMintSessionInstallationTokenFallsBackWithoutWorkflows(t *testing.T) {
 			Permissions map[string]string `json:"permissions"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return
 		}
 		perms, _ := json.Marshal(body.Permissions)
+		mu.Lock()
 		requested = append(requested, string(perms))
-		if body.Permissions["workflows"] != "" || !reachable {
+		refuse := body.Permissions["workflows"] != "" || !reachable
+		mu.Unlock()
+		if refuse {
 			http.Error(w, `{"message":"The permissions requested are not granted to this installation."}`, http.StatusUnprocessableEntity)
 			return
 		}
@@ -225,14 +232,105 @@ func TestMintSessionInstallationTokenFallsBackWithoutWorkflows(t *testing.T) {
 		t.Fatalf("mints = %v, want %v", requested, want)
 	}
 
+	mu.Lock()
 	requested, reachable = nil, false
+	mu.Unlock()
 	var apiErr *APIError
 	if _, err := client.MintSessionInstallationToken(context.Background(), 42, "repo"); !errors.As(err, &apiErr) || apiErr.Status != http.StatusUnprocessableEntity {
 		t.Fatalf("an unreachable repository = %v, want the 422", err)
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if len(requested) != 2 {
-		t.Fatalf("mints = %v, want the workflows mint and one retry", requested)
+		t.Fatalf("mints = %v, want the workflows mint and the contents one", requested)
 	}
+}
+
+// w22/133: an installation that refused the full set once is asked for both
+// sets at once on its next mints, so each costs one GitHub round trip
+// instead of a 422 and a retry, and the full set's token is handed out again
+// as soon as GitHub grants it. Each installation is remembered on its own.
+func TestMintAsksARefusingInstallationForBothSetsAtOnce(t *testing.T) {
+	keyPEM, _ := testKeyPEM(t)
+	var (
+		mu        sync.Mutex
+		requested []string
+		granted   = map[string]bool{}
+		together  chan struct{} // non-nil: each request waits for a second one
+		arrivals  int
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Permissions map[string]string `json:"permissions"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		set := "contents"
+		if body.Permissions["workflows"] != "" {
+			set = "workflows"
+		}
+		mu.Lock()
+		requested = append(requested, set)
+		full := granted[r.URL.Path]
+		wait := together
+		if wait != nil {
+			if arrivals++; arrivals == 2 {
+				close(wait)
+			}
+		}
+		mu.Unlock()
+		if wait != nil {
+			select {
+			case <-wait:
+			case <-time.After(5 * time.Second):
+				http.Error(w, "the other set was not asked for at the same time", http.StatusInternalServerError)
+				return
+			}
+		}
+		if set == "workflows" && !full {
+			http.Error(w, `{"message":"The permissions requested are not granted to this installation."}`, http.StatusUnprocessableEntity)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprintf(w, `{"token":"ghs_%s","expires_at":"2026-08-01T13:00:00Z"}`, set)
+	}))
+	defer server.Close()
+	client, _ := NewClient(Config{AppID: "1", PrivateKey: keyPEM, Slug: "bex"})
+	client.baseURL = server.URL
+
+	mint := func(installationID int64, pair bool, wantToken string, wantRequested ...string) {
+		t.Helper()
+		mu.Lock()
+		requested, together, arrivals = nil, nil, 0
+		if pair {
+			together = make(chan struct{})
+		}
+		mu.Unlock()
+		token, err := client.MintSessionInstallationToken(context.Background(), installationID, "repo")
+		if err != nil || token.Token != wantToken {
+			t.Fatalf("installation %d mint = %+v %v, want %s", installationID, token, err, wantToken)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		got := slices.Clone(requested)
+		if pair {
+			slices.Sort(got)
+		}
+		if !slices.Equal(got, wantRequested) {
+			t.Fatalf("installation %d asked for %v, want %v", installationID, requested, wantRequested)
+		}
+	}
+
+	mint(42, false, "ghs_contents", "workflows", "contents")
+	mint(42, true, "ghs_contents", "contents", "workflows")
+	mu.Lock()
+	granted["/app/installations/42/access_tokens"] = true
+	mu.Unlock()
+	mint(42, true, "ghs_workflows", "contents", "workflows")
+	mint(42, false, "ghs_workflows", "workflows")
+	mint(43, false, "ghs_contents", "workflows", "contents")
 }
 
 // w22/133: each access-token POST is timed by its answer, so a mint that
@@ -270,7 +368,7 @@ func TestMintTimesEachAccessTokenRequest(t *testing.T) {
 		t.Fatal("a refused mint answered")
 	}
 	server.Close()
-	if _, err := client.MintSessionInstallationToken(context.Background(), 42, "repo"); err == nil {
+	if _, err := client.MintRepositoryReadToken(context.Background(), 42, "repo"); err == nil {
 		t.Fatal("a mint with no server answered")
 	}
 
@@ -329,9 +427,12 @@ func TestMintRepositoryReadTokenIsReadOnly(t *testing.T) {
 // an error.
 func TestMintRepositoryAPIReadTokenIsReadOnlyWithFallback(t *testing.T) {
 	keyPEM, _ := testKeyPEM(t)
+	var mu sync.Mutex
 	var requested []string
 	granted := map[string]bool{"actions": true, "checks": true, "contents": true, "pull_requests": true, "statuses": true, "metadata": true}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		var body struct {
 			Repositories []string          `json:"repositories"`
 			Permissions  map[string]string `json:"permissions"`
@@ -364,17 +465,42 @@ func TestMintRepositoryAPIReadTokenIsReadOnlyWithFallback(t *testing.T) {
 
 	full := `{"actions":"read","checks":"read","contents":"read","metadata":"read","pull_requests":"read","statuses":"read"}`
 	narrow := `{"checks":"read","contents":"read","metadata":"read","pull_requests":"read"}`
-	if token, err := client.MintRepositoryAPIReadToken(context.Background(), 42, "repo"); err != nil || token.Token != "ghs_api_read" || !slices.Equal(requested, []string{full}) {
-		t.Fatalf("full mint = %+v %v, requested %v", token, err, requested)
+	// grant sets the installation's permissions and forgets what was asked;
+	// asked is what was asked since, in the order it arrived.
+	grant := func(permissions map[string]bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		requested = nil
+		maps.Copy(granted, permissions)
 	}
-	requested, granted["actions"], granted["statuses"] = nil, false, false
-	if token, err := client.MintRepositoryAPIReadToken(context.Background(), 42, "repo"); err != nil || token.Token != "ghs_api_read" || !slices.Equal(requested, []string{full, narrow}) {
-		t.Fatalf("fallback mint = %+v %v, requested %v", token, err, requested)
+	asked := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(requested)
 	}
-	requested, granted["pull_requests"] = nil, false
+	if token, err := client.MintRepositoryAPIReadToken(context.Background(), 42, "repo"); err != nil || token.Token != "ghs_api_read" || !slices.Equal(asked(), []string{full}) {
+		t.Fatalf("full mint = %+v %v, requested %v", token, err, asked())
+	}
+	grant(map[string]bool{"actions": false, "statuses": false})
+	if token, err := client.MintRepositoryAPIReadToken(context.Background(), 42, "repo"); err != nil || token.Token != "ghs_api_read" || !slices.Equal(asked(), []string{full, narrow}) {
+		t.Fatalf("fallback mint = %+v %v, requested %v", token, err, asked())
+	}
+	// w22/133: the installation refused the full set, so it is asked for both.
+	grant(map[string]bool{"pull_requests": false})
 	var apiErr *APIError
-	if _, err := client.MintRepositoryAPIReadToken(context.Background(), 42, "repo"); !errors.As(err, &apiErr) || apiErr.Status != http.StatusUnprocessableEntity || len(requested) != 2 {
-		t.Fatalf("an installation without the narrow set = %v after %v, want the 422", err, requested)
+	if _, err := client.MintRepositoryAPIReadToken(context.Background(), 42, "repo"); !errors.As(err, &apiErr) || apiErr.Status != http.StatusUnprocessableEntity || len(asked()) != 2 {
+		t.Fatalf("an installation without the narrow set = %v after %v, want the 422", err, asked())
+	}
+	grant(map[string]bool{"actions": true, "statuses": true, "pull_requests": true})
+	if got := asked(); len(got) != 0 {
+		t.Fatalf("asked %v before the mint", got)
+	}
+	if token, err := client.MintRepositoryAPIReadToken(context.Background(), 42, "repo"); err != nil || token.Token != "ghs_api_read" || len(asked()) != 2 {
+		t.Fatalf("a mint once the installation grants the full set = %+v %v after %v", token, err, asked())
+	}
+	grant(nil)
+	if token, err := client.MintRepositoryAPIReadToken(context.Background(), 42, "repo"); err != nil || token.Token != "ghs_api_read" || !slices.Equal(asked(), []string{full}) {
+		t.Fatalf("the mint after the full set's grant = %+v %v, requested %v", token, err, asked())
 	}
 	if _, err := client.MintRepositoryAPIReadToken(context.Background(), 42, "owner/repo"); err == nil {
 		t.Fatal("an owner/name reached GitHub's name-only narrowing field")

@@ -34,6 +34,7 @@ import (
 	neturl "net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -108,6 +109,9 @@ type Client struct {
 	// tokenRequests times each installation access-token POST; nil without
 	// Config.Registerer.
 	tokenRequests *prometheus.HistogramVec
+	// refusals holds each refusalKey whose full permission set GitHub last
+	// answered with 422 (mintWithFallback).
+	refusals sync.Map
 }
 
 // NewClient parses the config (numeric app id, PEM private key) and returns a
@@ -322,14 +326,60 @@ func (c *Client) MintRepositoryReadToken(ctx context.Context, installationID int
 // manifest) refuses that set with 422, so the mint retries with what that
 // manifest holds; `gh run` then gets GitHub's own 403.
 func (c *Client) MintRepositoryAPIReadToken(ctx context.Context, installationID int64, repository string) (InstallationToken, error) {
-	token, err := c.mintRepositoryToken(ctx, installationID, repository, map[string]string{
-		"actions": "read", "checks": "read", "contents": "read", "pull_requests": "read", "statuses": "read",
-	})
-	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnprocessableEntity {
-		return c.mintRepositoryToken(ctx, installationID, repository, map[string]string{"checks": "read", "contents": "read", "pull_requests": "read"})
+	return c.mintWithFallback(ctx, installationID, repository, "api_read",
+		map[string]string{"actions": "read", "checks": "read", "contents": "read", "pull_requests": "read", "statuses": "read"},
+		map[string]string{"checks": "read", "contents": "read", "pull_requests": "read"})
+}
+
+// refusalKey names one installation's refusal of one full permission set.
+type refusalKey struct {
+	installationID int64
+	set            string
+}
+
+// mintWithFallback mints a token for repository with the full permission set,
+// or with fallback when the installation refuses full with 422 because it has
+// not granted one of full's permissions.
+//
+// The first refusal is remembered, because an installation that refused full
+// refuses it on every mint until its owner grants the permission, and asking
+// again after each 422 cost every such mint a second GitHub round trip
+// (w22/133). From then on the installation is asked for both sets at once, so
+// a mint costs one round trip and full still gets its answer each time: once
+// GitHub grants full, its token is the one handed out, and the installation
+// is asked for full alone again. Any other answer to full hands out
+// fallback's.
+func (c *Client) mintWithFallback(ctx context.Context, installationID int64, repository, set string, full, fallback map[string]string) (InstallationToken, error) {
+	key := refusalKey{installationID, set}
+	if _, refused := c.refusals.Load(key); !refused {
+		token, err := c.mintRepositoryToken(ctx, installationID, repository, full)
+		if !unprocessable(err) {
+			return token, err
+		}
+		c.refusals.Store(key, struct{}{})
+		return c.mintRepositoryToken(ctx, installationID, repository, fallback)
+	}
+	type answer struct {
+		token InstallationToken
+		err   error
+	}
+	fullAnswer := make(chan answer, 1)
+	go func() {
+		token, err := c.mintRepositoryToken(ctx, installationID, repository, full)
+		fullAnswer <- answer{token, err}
+	}()
+	token, err := c.mintRepositoryToken(ctx, installationID, repository, fallback)
+	if granted := <-fullAnswer; granted.err == nil {
+		c.refusals.Delete(key)
+		return granted.token, nil
 	}
 	return token, err
+}
+
+// unprocessable reports whether err is GitHub's 422.
+func unprocessable(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnprocessableEntity
 }
 
 // apiWritePermissions is the permission set of an admitted `gh` write (ADR090
@@ -351,8 +401,7 @@ func apiWritePermissions() map[string]string {
 // while the others still work.
 func (c *Client) MintRepositoryAPIWriteToken(ctx context.Context, installationID int64, repository string) (InstallationToken, error) {
 	token, err := c.mintRepositoryToken(ctx, installationID, repository, apiWritePermissions())
-	var apiErr *APIError
-	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusUnprocessableEntity {
+	if !unprocessable(err) {
 		return token, err
 	}
 	installation, getErr := c.GetInstallation(ctx, installationID)
@@ -391,21 +440,19 @@ func grantedPermissions(want, granted map[string]string) map[string]string {
 // whole mint with 422, so that mint retries with contents alone, which still
 // pushes every change that leaves the workflow files as they are.
 func (c *Client) mintRepositoryWriteToken(ctx context.Context, installationID int64, repository string) (InstallationToken, error) {
-	token, err := c.mintRepositoryToken(ctx, installationID, repository, map[string]string{"contents": "write", "workflows": "write"})
-	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnprocessableEntity {
-		return c.mintRepositoryToken(ctx, installationID, repository, map[string]string{"contents": "write"})
-	}
-	return token, err
+	return c.mintWithFallback(ctx, installationID, repository, "write",
+		map[string]string{"contents": "write", "workflows": "write"},
+		map[string]string{"contents": "write"})
 }
 
 // mintRepositoryToken mints a token narrowed to one repository NAME with the
-// given permissions and read-only metadata.
+// given permissions and read-only metadata. It leaves permissions as it was.
 func (c *Client) mintRepositoryToken(ctx context.Context, installationID int64, repository string, permissions map[string]string) (InstallationToken, error) {
 	repository = strings.TrimSpace(repository)
 	if repository == "" || strings.Contains(repository, "/") {
 		return InstallationToken{}, fmt.Errorf("github: repository name is required")
 	}
+	permissions = maps.Clone(permissions)
 	permissions["metadata"] = "read"
 	return c.mintInstallationToken(ctx, installationID, struct {
 		Repositories []string          `json:"repositories"`
