@@ -63,3 +63,9 @@ Signals: datadog, podrole, cnpg, egressdeny, endpointselector
 Signals: childsession, child_session, spawn, descendant
 
 - Accepted residual: a parent session reads the outcome of a session it started without a new check of its creator's role (`.pm/DO_NOT_DO.md` `#CHILD-SESSION-READ`, ADR102). The other child verbs act as the creator, and a removed member's sessions are stopped. Can a parent read a session outside its descendants?
+
+## The exported .env file is Render's format (#ENV-EXPORT-FORMAT)
+
+Signals: env_export, formatenvexport, dotenv, downloadenvfile
+
+- Accepted residual: a value in an exported `.env` file can hold a command that runs if someone loads the file with a shell's `source`; the format is Render's, and parity comes first (`.pm/DO_NOT_DO.md` `#ENV-EXPORT-FORMAT`). Only someone who may change the variables can write such a value. Does bex itself, a script or a doc load the file that way, or does someone without that access reach a value?

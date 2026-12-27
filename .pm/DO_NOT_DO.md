@@ -118,6 +118,12 @@ Use this file as a hard constraint when running `/pm-brainstorm` and `/pm`. If a
   - A read of a session outside the parent's descendants is not covered: that is a real finding.
   - A scan or review that reports this again is dispositioned **accepted residual**. Re-open only on an explicit user decision.
 
+- **#ENV-EXPORT-FORMAT — Do not make the exported `.env` file safe to run in a shell, and do not file work to do so.** _(The `#ENV-EXPORT-FORMAT` label is stable: cite this item by that anchor.)_ User decision 2026-12-26, closing a security review, because Render parity comes first ([ADR008](../docs/ADR008-vision.md#render-parity-first)). The observation is real and **accepted**: Export's "Copy env vars" and "Download .env" write values as Render's own formatter does (`dashboard/src/features/services/lib/env-export.ts`, [the page's record](../docs/render-artifacts/service-environment-page.md)), so someone who loads the file with a shell's `source` runs any command a teammate put in a value.
+  - Only someone who may already change the service's variables, directly or through its Blueprint, can put one there, and the file is for `.env` parsers: docker, compose, systemd and npm dotenv read it without running anything.
+  - A stricter format would differ from Render's for ordinary values such as `a&b`, which `docker run --env-file` would then read with the quotes in them. It would not stop a variable whose name alone changes what a shell or node does, such as `NODE_OPTIONS`.
+  - It covers this format only. A bex command, script or doc that itself loads an exported file with `source` is a real finding.
+  - A scan or review that reports this again is dispositioned **accepted residual**. Re-open only on an explicit user decision; the natural trigger is Render changing its format.
+
 ## Minimum bar for a meaningful milestone
 
 Every proposed milestone must include:
