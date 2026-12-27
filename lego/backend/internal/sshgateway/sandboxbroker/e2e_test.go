@@ -37,6 +37,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1156,6 +1157,128 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 
 	if sawSecretOnUnexpectedPath.Load() {
 		t.Fatal("upstream observed injected secret on an unauthorized path")
+	}
+}
+
+// reflectingUpstream answers each request with the request itself: its body
+// is the request line and headers, each request header comes back as an
+// X-Echo- header, and a request under /redirect gets a 302 whose Location
+// repeats its path and query.
+func reflectingUpstream() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for name, values := range r.Header {
+			for _, v := range values {
+				w.Header().Add("X-Echo-"+name, v)
+			}
+		}
+		w.Header().Set("X-Unrelated", "kept as sent")
+		status := http.StatusOK
+		if strings.HasPrefix(r.URL.Path, "/redirect") {
+			w.Header().Set("Location", "https://api.example.com"+r.URL.RequestURI())
+			status = http.StatusFound
+		}
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, "%s %s\n", r.Method, r.URL.RequestURI())
+		_ = r.Header.Write(w)
+	})
+}
+
+// TRACE and TRACK reach a credentialed host without its credential, whatever
+// the credential's methods list, over HTTP/1.1 and h2; GET still gets it.
+func TestBrokerMITMSendsNoCredentialWithTraceOrTrack(t *testing.T) {
+	allSeven := []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}
+	for _, methods := range [][]string{nil, allSeven} {
+		for _, method := range []string{"TRACE", "trace", "TRACK", "Track"} {
+			c := headerCred("qa-methods")
+			c.Methods = methods
+			if got, _ := matchCredentialPaths([]sandbox.BrokerCredential{c}, "api.example.com", method, "/", ""); got != nil {
+				t.Fatalf("%s matched a credential with methods %v", method, methods)
+			}
+		}
+	}
+
+	cred := headerCred("qa-trace")
+	h := newForwardHarness(t, reflectingUpstream(), true, []sandbox.BrokerCredential{cred}, nil)
+	for _, client := range []*http.Client{h.h1Client(), h.h2Client(t)} {
+		for _, tc := range []struct {
+			method   string
+			injected bool
+		}{{http.MethodGet, true}, {http.MethodTrace, false}, {"TRACK", false}} {
+			req, err := http.NewRequest(tc.method, "https://api.example.com/echo", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.method, err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK || !strings.HasPrefix(string(body), tc.method+" /echo\n") {
+				t.Fatalf("%s over %s: %d %q, want the request forwarded", tc.method, resp.Proto, resp.StatusCode, body)
+			}
+			if got := strings.Contains(string(body), cred.Value); got != tc.injected {
+				t.Fatalf("%s over %s: upstream got the credential = %v, want %v", tc.method, resp.Proto, got, tc.injected)
+			}
+		}
+	}
+}
+
+// A response's headers reach the sandbox without the secret the broker
+// injected into its request, in each form the broker sent it: a redirect's
+// Location keeps its path and the rest of its query, and every other header
+// is relayed as the upstream sent it.
+func TestBrokerMITMRelaysResponseHeadersWithoutTheSecret(t *testing.T) {
+	const value = "qa secret/val+ue-0123"
+	for _, inj := range []sandbox.GroupCredentialInjection{
+		{Type: sandbox.CredentialInjectionHeader, Name: "X-Qa-Token", Template: "Bearer ${SECRET}"},
+		{Type: sandbox.CredentialInjectionBasic, Template: "svc-user:${SECRET}"},
+		{Type: sandbox.CredentialInjectionCookie, Name: "qa_session"},
+		{Type: sandbox.CredentialInjectionQuery, Name: "api_key"},
+	} {
+		t.Run(string(inj.Type), func(t *testing.T) {
+			cred := sandbox.BrokerCredential{ID: "qa-" + string(inj.Type), Domain: "api.example.com", Value: value, Injection: inj}
+			h := newForwardHarness(t, reflectingUpstream(), true, []sandbox.BrokerCredential{cred}, nil)
+			rendered, err := RenderTemplate(inj.Template, value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			forms := []string{value, base64.StdEncoding.EncodeToString([]byte(rendered)), url.QueryEscape(value)}
+			for _, client := range []*http.Client{h.h1Client(), h.h2Client(t)} {
+				client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+				resp, err := client.Get("https://api.example.com/redirect/next?x=1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusFound {
+					t.Fatalf("over %s: status %d, want 302", resp.Proto, resp.StatusCode)
+				}
+				if !slices.ContainsFunc(forms, func(f string) bool { return strings.Contains(string(body), f) }) {
+					t.Fatalf("over %s: the upstream got no credential: %q", resp.Proto, body)
+				}
+				for name, values := range resp.Header {
+					for _, v := range values {
+						for _, f := range forms {
+							if strings.Contains(v, f) {
+								t.Fatalf("over %s: %s: %q carries the secret", resp.Proto, name, v)
+							}
+						}
+					}
+				}
+				if got := resp.Header.Get("X-Unrelated"); got != "kept as sent" {
+					t.Fatalf("over %s: X-Unrelated = %q", resp.Proto, got)
+				}
+				wantLocation := "https://api.example.com/redirect/next?x=1"
+				if inj.Type == sandbox.CredentialInjectionQuery {
+					wantLocation += "&api_key="
+				}
+				if got := resp.Header.Get("Location"); got != wantLocation {
+					t.Fatalf("over %s: Location = %q, want %q", resp.Proto, got, wantLocation)
+				}
+			}
+		})
 	}
 }
 

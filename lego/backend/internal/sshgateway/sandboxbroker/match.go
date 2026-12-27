@@ -96,7 +96,14 @@ func matchCredentialPaths(creds []sandbox.BrokerCredential, host, method, reqPat
 	return winner, false
 }
 
+// matchMethod reports whether a credential with the methods list allowed
+// covers normMethod. No list covers TRACE or TRACK, `[]` included, since their
+// response carries the request back: they are forwarded without a credential
+// (ADR122 D1).
 func matchMethod(allowed []string, normMethod string) bool {
+	if normMethod == "TRACE" || normMethod == "TRACK" {
+		return false
+	}
 	if len(allowed) == 0 {
 		return true
 	}

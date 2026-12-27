@@ -102,7 +102,9 @@ type LookupClient interface {
 //     Broker CA leaf cert, reject SNI and Host smuggling, inject the single
 //     winning credential on matching (method, path), forward over verified
 //     public-root TLS to the resolve-once SSRF-checked IP, and return 3xx
-//     responses unfollowed.
+//     responses unfollowed. TRACE and TRACK get no credential, and a
+//     response's status text and headers reach the sandbox without the
+//     injected secret.
 //   - Zero secret bytes ever enter logs, error bodies, or metrics.
 type Broker struct {
 	Pods PodResolver
@@ -850,15 +852,17 @@ func (m *mitmConn) serveH1(ctx context.Context, tlsConn net.Conn, br *bufio.Read
 	} else {
 		inReq.Body = &eofHook{ReadCloser: inReq.Body, onEOF: hangup.start}
 	}
-	outReq, injected, refusal := m.upstreamRequest(reqCtx, inReq)
+	outReq, cred, refusal := m.upstreamRequest(reqCtx, inReq)
 	if refusal != nil {
 		b.Metrics.SandboxBrokerRequest(m.entry, refusal.outcome)
 		writeSimpleError(tlsConn, refusal.status, refusal.msg)
 		return false
 	}
+	injected := cred != nil
 
-	// RoundTrip NEVER follows HTTP redirects; 3xx responses return verbatim to
-	// the sandbox so injected secrets can never leak to a redirected host.
+	// RoundTrip NEVER follows HTTP redirects; 3xx responses return to the
+	// sandbox unfollowed so injected secrets can never leak to a redirected
+	// host.
 	resp, err := m.transport.RoundTrip(outReq)
 	if err != nil {
 		m.logRoundTripFailure(err)
@@ -867,6 +871,9 @@ func (m *mitmConn) serveH1(ctx context.Context, tlsConn net.Conn, br *bufio.Read
 		return false
 	}
 	defer resp.Body.Close()
+	if injected {
+		scrubResponse(resp, *cred)
+	}
 
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		// The stream reads the sandbox from here on.
@@ -896,26 +903,27 @@ func (m *mitmConn) serveH1(ctx context.Context, tlsConn net.Conn, br *bufio.Read
 }
 
 // upstreamRequest validates inReq, re-checks the live lookup, and returns the
-// request to forward with the winning credential (if any) injected. h1 and h2
-// requests share it, so both get the same checks, matching and injection.
-func (m *mitmConn) upstreamRequest(ctx context.Context, inReq *http.Request) (*http.Request, bool, *mitmRefusal) {
+// request to forward with the winning credential (if any) injected, and that
+// credential. h1 and h2 requests share it, so both get the same checks,
+// matching and injection.
+func (m *mitmConn) upstreamRequest(ctx context.Context, inReq *http.Request) (*http.Request, *sandbox.BrokerCredential, *mitmRefusal) {
 	b := m.b
 	if inReq.Method == http.MethodConnect {
-		return nil, false, &mitmRefusal{http.StatusMethodNotAllowed, "bex sandbox broker: nested CONNECT not allowed", outcomeDenied}
+		return nil, nil, &mitmRefusal{http.StatusMethodNotAllowed, "bex sandbox broker: nested CONNECT not allowed", outcomeDenied}
 	}
 	if inReq.URL.Opaque != "" {
-		return nil, false, &mitmRefusal{http.StatusBadRequest, "bex sandbox broker: opaque request target not allowed", outcomeDenied}
+		return nil, nil, &mitmRefusal{http.StatusBadRequest, "bex sandbox broker: opaque request target not allowed", outcomeDenied}
 	}
 	if len(inReq.TransferEncoding) > 1 || (len(inReq.TransferEncoding) == 1 && !strings.EqualFold(inReq.TransferEncoding[0], "chunked")) {
-		return nil, false, &mitmRefusal{http.StatusBadRequest, "bex sandbox broker: unsupported transfer encoding", outcomeDenied}
+		return nil, nil, &mitmRefusal{http.StatusBadRequest, "bex sandbox broker: unsupported transfer encoding", outcomeDenied}
 	}
 
 	// Enforce Host == negotiated CONNECT/SNI hostname (blocks Host smuggling).
 	if !hostMatchesConnect(inReq.Host, m.connectHost) {
-		return nil, false, &mitmRefusal{http.StatusMisdirectedRequest, "bex sandbox broker: Host header does not match TLS target", outcomeDenied}
+		return nil, nil, &mitmRefusal{http.StatusMisdirectedRequest, "bex sandbox broker: Host header does not match TLS target", outcomeDenied}
 	}
 	if inReq.URL.IsAbs() && !hostMatchesConnect(inReq.URL.Host, m.connectHost) {
-		return nil, false, &mitmRefusal{http.StatusMisdirectedRequest, "bex sandbox broker: request target does not match TLS target", outcomeDenied}
+		return nil, nil, &mitmRefusal{http.StatusMisdirectedRequest, "bex sandbox broker: request target does not match TLS target", outcomeDenied}
 	}
 
 	// Re-check live lookup (served from <=5s in-memory cache) so credential
@@ -924,13 +932,13 @@ func (m *mitmConn) upstreamRequest(ctx context.Context, inReq *http.Request) (*h
 	fresh, err := b.API.Lookup(ctx, m.lookupReq)
 	if err != nil {
 		if errors.Is(err, sandbox.ErrBrokerForbidden) {
-			return nil, false, &mitmRefusal{http.StatusForbidden, "forbidden", outcomeDenied}
+			return nil, nil, &mitmRefusal{http.StatusForbidden, "forbidden", outcomeDenied}
 		}
 		b.logf("sandbox broker: refresh lookup failed (sandbox=%s): %s", m.lookupReq.SandboxID, scrubErrorCause(err))
-		return nil, false, &mitmRefusal{http.StatusServiceUnavailable, "bex sandbox broker unavailable", outcomeError}
+		return nil, nil, &mitmRefusal{http.StatusServiceUnavailable, "bex sandbox broker unavailable", outcomeError}
 	}
 	if !b.policyAllowsConnect(fresh.NetworkPolicy, m.connectHost, 443, false) {
-		return nil, false, &mitmRefusal{http.StatusForbidden, "bex sandbox broker: destination denied by sandbox networkPolicy", outcomeDenied}
+		return nil, nil, &mitmRefusal{http.StatusForbidden, "bex sandbox broker: destination denied by sandbox networkPolicy", outcomeDenied}
 	}
 
 	outURL := *inReq.URL
@@ -967,13 +975,13 @@ func (m *mitmConn) upstreamRequest(ctx context.Context, inReq *http.Request) (*h
 
 	matched := m.matchCredential(fresh.Credentials, outReq)
 	if matched == nil {
-		return outReq, false, nil
+		return outReq, nil, nil
 	}
 	if err := Inject(outReq, *matched); err != nil {
 		b.logf("sandbox broker: injection failed (sandbox=%s): %s", m.lookupReq.SandboxID, scrubErrorCause(err))
-		return nil, false, &mitmRefusal{http.StatusBadGateway, "bex sandbox broker: credential injection failed", outcomeError}
+		return nil, nil, &mitmRefusal{http.StatusBadGateway, "bex sandbox broker: credential injection failed", outcomeError}
 	}
-	return outReq, true, nil
+	return outReq, matched, nil
 }
 
 // matchCredential selects the credential to inject into outReq. A path the
@@ -1089,12 +1097,13 @@ func (m *mitmConn) serveH2Stream(w http.ResponseWriter, inReq *http.Request) {
 	b := m.b
 	// A stream lives until the sandbox resets it or its connection ends,
 	// which cancels inReq's context (w8-routine/445).
-	outReq, injected, refusal := m.upstreamRequest(inReq.Context(), inReq)
+	outReq, cred, refusal := m.upstreamRequest(inReq.Context(), inReq)
 	if refusal != nil {
 		b.Metrics.SandboxBrokerRequest(m.entry, refusal.outcome)
 		http.Error(w, refusal.msg, refusal.status)
 		return
 	}
+	injected := cred != nil
 	resp, err := m.transport.RoundTrip(outReq)
 	if err != nil {
 		m.logRoundTripFailure(err)
@@ -1103,6 +1112,9 @@ func (m *mitmConn) serveH2Stream(w http.ResponseWriter, inReq *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	if injected {
+		scrubResponse(resp, *cred)
+	}
 
 	sshgateway.RemoveHopHeaders(resp.Header)
 	maps.Copy(w.Header(), resp.Header)

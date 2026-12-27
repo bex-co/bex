@@ -17,10 +17,12 @@ limitations under the License.
 package sandboxbroker
 
 import (
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
@@ -137,4 +139,44 @@ func injectQuery(u *url.URL, name, value string) {
 		kept = append(kept, pair)
 	}
 	u.RawQuery = strings.Join(kept, "&")
+}
+
+// minScrubBytes is the length below which scrubResponse leaves a form of a
+// secret in place: a shorter one cannot be told apart from a header's own
+// text.
+const minScrubBytes = 8
+
+// scrubResponse removes cred's secret, in each form Inject sends it upstream,
+// from the status text and header values of a response the broker relays to
+// the sandbox, so a Location or any other header that repeats the request
+// carries none of it. The body is relayed as the upstream sent it (ADR123,
+// Accepted residuals).
+func scrubResponse(resp *http.Response, cred sandbox.BrokerCredential) {
+	forms := []string{cred.Value}
+	switch cred.Injection.Type {
+	case sandbox.CredentialInjectionBasic:
+		if rendered, err := RenderTemplate(cred.Injection.Template, cred.Value); err == nil {
+			forms = append(forms, base64.StdEncoding.EncodeToString([]byte(rendered)))
+		}
+	case sandbox.CredentialInjectionQuery:
+		forms = append(forms, url.QueryEscape(cred.Value), url.PathEscape(cred.Value))
+	}
+	forms = slices.DeleteFunc(forms, func(f string) bool { return len(f) < minScrubBytes })
+	if len(forms) == 0 {
+		return
+	}
+	// Longest first, so a form inside another never leaves the rest behind.
+	slices.SortFunc(forms, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	scrub := func(s string) string {
+		for _, f := range forms {
+			s = strings.ReplaceAll(s, f, "")
+		}
+		return s
+	}
+	resp.Status = scrub(resp.Status)
+	for _, values := range resp.Header {
+		for i, v := range values {
+			values[i] = scrub(v)
+		}
+	}
 }
