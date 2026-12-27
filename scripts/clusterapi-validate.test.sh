@@ -27,6 +27,7 @@ PACKER_SRC="$root/infra/packer/bex-worker.pkr.hcl"
 TIERS_SRC="$root/lego/types/tiers/tiers.yaml"
 RELEASE_SRC="$root/infra/packer/release.conf"
 FRAMING_SRC="$root/infra/packer/log-record-framing"
+AUTOSCALER_VALUES_SRC="$root/infra/clusterapi/autoscaler-values.yaml"
 
 fails=0
 tmp="$(mktemp -d)"
@@ -70,6 +71,7 @@ fixture() {
   cp "$RELEASE_SRC" "$dir/release.conf"
   cp -r "$FRAMING_SRC" "$dir/framing"
   cp "$GITOPS_SRC/autoscaler.yaml" "$dir/autoscaler.yaml"
+  cp "$AUTOSCALER_VALUES_SRC" "$dir/autoscaler-values.yaml"
   echo "$dir"
 }
 
@@ -92,7 +94,8 @@ check_case() {
   shift 3
   set +e
   err="$(OVERLAY_FILE="$dir/cluster.yaml" SANDBOX_OVERLAY_FILE="$dir/sandbox-pool.yaml" METAL_OVERLAY_FILE="$dir/sandbox-metal.yaml" GITOPS_BASE_DIR="$dir/gitops" PACKER_FILE="$dir/bex-worker.pkr.hcl" TIERS_FILE="$dir/tiers.yaml" \
-    SNAPSHOT_RELEASE_FILE="$dir/release.conf" FRAMING_DIR="$dir/framing" AUTOSCALER_APP_FILE="$dir/autoscaler.yaml" "$SCRIPT" 2>&1 >/dev/null)"
+    SNAPSHOT_RELEASE_FILE="$dir/release.conf" FRAMING_DIR="$dir/framing" AUTOSCALER_APP_FILE="$dir/autoscaler.yaml" \
+    AUTOSCALER_VALUES_FILE="$dir/autoscaler-values.yaml" "$SCRIPT" 2>&1 >/dev/null)"
   got=$?
   set -e
   if [ "$got" -ne "$want" ]; then
@@ -412,6 +415,19 @@ assert "bex-tenant-0 back on a dual-stack template" 1 "$d" "bex-tenant-0's HClou
 d="$(fixture undeclared-group)"
 yq -i 'del(select(.kind == "HetznerCluster") | .spec.hcloudPlacementGroups[] | select(.name == "tenant-build"))' "$d/cluster.yaml"
 assert "a pool in a placement group the cluster does not declare" 1 "$d" "uses placement group 'tenant-build', which the HetznerCluster does not declare"
+
+# ── RED (w22/m1230): bex-tenant-0 is held at eight cx43 ──────────────────────
+# Each slip lets the pool hand back a node, or leaves a missing one unbuilt,
+# with nothing else turning red: the autoscaler is happy anywhere in [min, max].
+d="$(fixture tenant-0-elastic-again)"
+yq -i '(select(.kind == "MachineDeployment" and .metadata.name == "bex-tenant-0") | .metadata.annotations."cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size") = "7"' "$d/cluster.yaml"
+assert "bex-tenant-0 min below eight" 1 "$d" "bex-tenant-0 is fixed at eight cx43 (want min=8 max=8" "got min=7 max=8"
+d="$(fixture tenant-0-floor-not-enforced)"
+yq -i 'del(.extraArgs.enforce-node-group-min-size)' "$d/autoscaler-values.yaml"
+assert "autoscaler that leaves a pool below its min" 1 "$d" "autoscaler enforce-node-group-min-size is ''"
+d="$(fixture tenant-0-refusal-never-retried)"
+yq -i '(select(.kind == "MachineHealthCheck" and .metadata.name == "bex-tenant-0-joining-ready-10m") | .spec.remediationTemplate) = {"apiVersion": "infrastructure.cluster.x-k8s.io/v1beta1", "kind": "HCloudRemediationTemplate", "name": "worker-remediation-request"}' "$d/cluster.yaml"
+assert "bex-tenant-0's joining check back on CAPH's remediation" 1 "$d" "bex-tenant-0-joining-ready-10m remediates through 'HCloudRemediationTemplate'"
 
 # ── RED (codex-security round 18, CWE-494): the gVisor trust anchor ──────────
 # runsc is the kernel boundary for hostile tenant sandboxes. These cases prove

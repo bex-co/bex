@@ -66,7 +66,7 @@ APP_CLUSTER_WORKFLOW="${APP_CLUSTER_WORKFLOW_FILE:-.github/workflows/app-cluster
 WORKFLOWS="${WORKFLOWS_DIR:-.github/workflows}"
 SNAPSHOT_WORKFLOW=".github/workflows/snapshot.yml"
 SNAPSHOT_RELEASE="${SNAPSHOT_RELEASE_FILE:-infra/packer/release.conf}"
-AUTOSCALER_VALUES="infra/clusterapi/autoscaler-values.yaml"
+AUTOSCALER_VALUES="${AUTOSCALER_VALUES_FILE:-infra/clusterapi/autoscaler-values.yaml}"
 AUTOSCALER_APP="${AUTOSCALER_APP_FILE:-deploy/gitops/base/autoscaler.yaml}"
 FRAMING="${FRAMING_DIR:-infra/packer/log-record-framing}"
 fail=0
@@ -369,13 +369,30 @@ burst_max="$(yq -N 'select(.kind=="MachineDeployment" and .metadata.name=="bex-t
 burst_labels="$(yq -N 'select(.kind=="MachineDeployment" and .metadata.name=="bex-tenant-burst") | .metadata.annotations."capacity.cluster-autoscaler.kubernetes.io/labels"' "$OVERLAY")"
 burst_infra="$(yq -N 'select(.kind=="MachineDeployment" and .metadata.name=="bex-tenant-burst") | .spec.template.spec.infrastructureRef.name' "$OVERLAY")"
 burst_type="$(yq -N "select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$burst_infra\") | .spec.template.spec.type" "$OVERLAY")"
-# min=1 keeps one stable serving node warm; max=8 leaves room for rollout
-# surge, rescheduling once the serving nodes fill up, and high-availability
-# Postgres pairs on distinct nodes (docs/ADR060 § dedicated build pool; raised
-# 3 -> 5 on 2026-10-24, 5 -> 8 on 2026-10-29 for w2/m171). Serving workloads
-# still cannot use the tainted build pools.
-if [ "$tenant_min" != "1" ] || [ "$tenant_max" != "8" ]; then
-  echo "FAIL: bex-tenant-0 must retain serving rollout capacity (want min=1 max=8 per docs/ADR060, got min=$tenant_min max=$tenant_max)" >&2
+# max=8 leaves room for rollout surge, rescheduling once the serving nodes fill
+# up, and high-availability Postgres pairs on distinct nodes (docs/ADR060 §
+# dedicated build pool; raised 3 -> 5 on 2026-10-24, 5 -> 8 on 2026-10-29 for
+# w2/m171). min=8 holds the pool there (user decision 2026-12-27, w22/m1230):
+# a cx43 handed back during one of Hetzner's cx stock-outs may not come back
+# (docs/ADR053 § General tenant pool on cx43). Serving workloads still cannot
+# use the tainted build pools.
+if [ "$tenant_min" != "8" ] || [ "$tenant_max" != "8" ]; then
+  echo "FAIL: bex-tenant-0 is fixed at eight cx43 (want min=8 max=8 per docs/ADR053 § General tenant pool on cx43, got min=$tenant_min max=$tenant_max)" >&2
+  fail=1
+fi
+# The floor reaches the pool only if the autoscaler raises a pool to its min
+# (replicas follow the annotation at creation alone), and a server Hetzner
+# refuses is retried only by CAPI's own remediation in the joining check: CAPH's
+# HCloudRemediation skips it, and the autoscaler deletes no unregistered node
+# at min (w22/m1230/t001).
+enforce_min="$(yq -N '.extraArgs.enforce-node-group-min-size // ""' "$AUTOSCALER_VALUES")"
+if [ "$enforce_min" != "true" ]; then
+  echo "FAIL: autoscaler enforce-node-group-min-size is '$enforce_min' (want true: bex-tenant-0's floor of eight is reached and kept by the autoscaler, not by a kubectl scale)" >&2
+  fail=1
+fi
+tenant0_joining_remediation="$(yq -N 'select(.kind == "MachineHealthCheck" and .metadata.name == "bex-tenant-0-joining-ready-10m") | .spec.remediationTemplate.kind // "none"' "$OVERLAY")"
+if [ "$tenant0_joining_remediation" != "none" ]; then
+  echo "FAIL: bex-tenant-0-joining-ready-10m remediates through '$tenant0_joining_remediation' (want no remediationTemplate: CAPH skips a Machine whose server Hetzner refused, so nothing would retry it)" >&2
   fail=1
 fi
 # bex-tenant-0 runs in spread group tenant-0 on one Primary IP (w22/m1229).

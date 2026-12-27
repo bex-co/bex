@@ -79,11 +79,14 @@ spec:
   # without a node. Three is the general pool's standard room that
   # TenantGeneralCapacityLow asks for (w22/144): its fits rule counts a
   # placeholder's reservation as free, and a preempted placeholder goes
-  # Pending, so the autoscaler adds a node for it before the page's 15m run
-  # out. That keeps room on bex-tenant-0 (min 1), whose nodes the scheduler
-  # packs and the autoscaler removes once they are under half used. Each
-  # replica costs a real 1 CPU / 2Gi reservation on the general pool: three
-  # cost at most one cx43 beyond what the load needs (ADR053).
+  # Pending until one of bex-tenant-0's nodes has its room again. The pool is
+  # fixed at eight cx43 since w22/m1230 (min = max), so the autoscaler adds no
+  # node for it and removes none; the scheduler still packs the eight, and a
+  # placeholder keeps a slot that a new service or a rollout surge takes at
+  # once. TenantGeneralCapacityLow pages when fewer than three standard
+  # instances fit for 15 minutes. Each replica holds a real 1 CPU / 2Gi
+  # reservation inside the eight nodes, which cost the same whatever they hold
+  # (ADR053).
   replicas: 3
   selector:
     matchLabels:

@@ -1,16 +1,16 @@
 # w22 · m1230 — `bex-tenant-0` is held at eight cx43 nodes, so capacity bought during a stock-out is kept
 
-**Worker:** worker22 **Goal:** the general tenant pool keeps every cx43 it gets instead of handing it back to Hetzner, so an HA standby, a read replica or a Pro deploy finds a second node with room even while Hetzner has no cx stock to sell. **Status:** todo
+**Worker:** worker22 **Goal:** the general tenant pool keeps every cx43 it gets instead of handing it back to Hetzner, so an HA standby, a read replica or a Pro deploy finds a second node with room even while Hetzner has no cx stock to sell. **Status:** todo (t001, t004, t005 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Check what a fixed pool of eight needs before it ships | 30m | — |
+| [t001](done/t001.md) | Check what a fixed pool of eight needs before it ships — **DONE** | 30m | — |
 | [t002](t002.md) | Fix `bex-tenant-0` at eight, and let the autoscaler raise it there | 1h | t001 |
 | [t003](t003.md) | Watch the pool reach eight Ready cx43 on production | 1h | t002 |
-| [t004](t004.md) | Simplify | 10m | t003 |
-| [t005](t005.md) | Test coverage | 20m | t003 |
+| [t004](done/t004.md) | Simplify — **DONE** | 10m | t003 |
+| [t005](done/t005.md) | Test coverage — **DONE** | 20m | t003 |
 | [t006](t006.md) | Closeout | 15m | t004, t005 |
 
 Total: **6 tasks, ~3h15m**.

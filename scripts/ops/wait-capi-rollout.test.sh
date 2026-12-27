@@ -194,6 +194,53 @@ if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "an unre
 [ ! -e "$state/deleted" ] || fail "an unrecognized-owner Machine was deleted"
 [ "$(grep -c 'not a MachineSet or KubeadmControlPlane' "$work/stderr")" = 1 ] || fail "the unrecognized-owner warning must print exactly once"
 
+# The control plane takes no shortfall: a KubeadmControlPlane short of a member
+# is still waited for.
+stall cp-d "$(iso_ago 5)" ""; machine_obj cp-d KubeadmControlPlane; reset_cp
+printf '{"items":[%s,%s,%s]}' "$(machine cp-a Running cp-a)" "$(machine cp-b Running cp-b)" "$(machine cp-d Provisioning)" \
+  > "$state/cp-machines.json"
+cp "$state/kcp.healed.json" "$state/kcp.json"
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a control plane short of a member must not converge"; fi
+
+# A pool the autoscaler raised during a stock-out (w22/m1230: bex-tenant-0 held
+# at eight while Hetzner sells no cx43) is not a rollout: its Machines with no
+# server are left to the pool's own retry, and the run converges at once instead
+# of spending TIMEOUT_SECONDS and going red.
+raised() { # $1 = replicas, $2 = the MachineDeployment's ready and available count, $3 = its Machines
+  echo "{\"spec\":{\"replicas\":$1,\"template\":{\"spec\":{\"version\":\"v1.34.9\"}}},\"status\":{\"readyReplicas\":$2,\"availableReplicas\":$2}}" \
+    > "$state/md.json"
+  printf '{"items":[%s]}' "$3" > "$state/md-machines.json"
+  cp "$state/kcp.healed.json" "$state/kcp.json"
+  cp "$state/cp-machines.healed.json" "$state/cp-machines.json"
+  cp "$state/hcms.stalled.json" "$state/hcms.json"
+  rm -f "$state/deleted" "$state/kubectl.log"
+}
+stall plat-d "$(iso_ago 5)" ""; machine_obj plat-d MachineSet; raised 4 3 "$md_healed,$(machine plat-d Provisioning)"
+run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300 || fail "a pool short of servers it never had should converge"
+grep -q "bex-platform: 3/4 Running+Ready at v1.34.9, 1 waiting for a Hetzner server" "$work/stdout" \
+  || fail "the shortfall is not reported"
+[ ! -e "$state/deleted" ] || fail "a young refusal was deleted on the way out"
+
+# One that Hetzner refused long enough ago gets one more try on the way out.
+stall plat-d "$(iso_ago 900)" ""; machine_obj plat-d MachineSet; raised 4 3 "$md_healed,$(machine plat-d Provisioning)"
+run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300 || fail "an old refusal in a raised pool should converge"
+[ "$(cat "$state/deleted")" = plat-d ] || fail "want plat-d retried once on the way out, got: $(cat "$state/deleted" 2>/dev/null)"
+
+# A Machine that has its server but no Node yet is a node coming up: waited for.
+stall plat-d "$(iso_ago 5)" "hcloud://12"; machine_obj plat-d MachineSet
+raised 4 3 "$md_healed"',{"metadata":{"name":"plat-d"},"spec":{"version":"v1.34.9","providerID":"hcloud://12"},"status":{"phase":"Provisioned"}}'
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a Machine with a server and no Node must be waited for"; fi
+grep -q "timed out after 3s" "$work/stderr" || fail "no timeout for a joining Machine"
+
+# The MachineDeployment's own counts must agree: a Running Machine it does not
+# count as ready is still waited for.
+stall plat-d "$(iso_ago 5)" ""; machine_obj plat-d MachineSet; raised 4 2 "$md_healed,$(machine plat-d Provisioning)"
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a pool whose ready count trails its Running Machines must not converge"; fi
+
+# A pool with no Machine Running yet has never proved its template boots.
+stall plat-d "$(iso_ago 5)" ""; machine_obj plat-d MachineSet; raised 1 0 "$(machine plat-d Provisioning)"
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a pool with no Running Machine must not converge"; fi
+
 # A bad interval is refused before any kubectl call.
 if run env SERVER_CREATE_RETRY_SECONDS=0; then fail "a zero retry interval must be refused"; fi
 grep -q "must be positive integers" "$work/stderr" || fail "no input error"

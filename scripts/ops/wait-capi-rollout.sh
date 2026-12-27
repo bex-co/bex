@@ -110,15 +110,32 @@ replace_failed_server_creates() {
   done <<<"$stalled"
 }
 
+# machine_group_ready SELECTOR VERSION REPLICAS GROUP [READY AVAILABLE]
+# Every one of REPLICAS Machines runs VERSION on a Node whose kubelet reports
+# it. Given a MachineDeployment's READY and AVAILABLE counts, Machines with no
+# server yet (no providerID, no Node, not deleting) may make up the count once
+# at least one Machine runs: with no surge and nothing on another version that
+# is a scale-up, not a rollout. During a stock-out they are servers Hetzner
+# refused for a pool the autoscaler raised (bex-tenant-0's floor of eight,
+# w22/m1230), which the pool retries itself; waiting on them spent
+# TIMEOUT_SECONDS and turned the run red.
 machine_group_ready() {
-  local selector="$1" desired="$2" expected="$3" group="$4"
-  local machines count bad node got
+  local selector="$1" desired="$2" expected="$3" group="$4" ready="${5:-}" available="${6:-}"
+  local machines count waiting bad serving node got
   machines=$(kubectl_get machines -n "$CAPI_NAMESPACE" -l "$selector" -o json)
-  count=$(jq '.items | length' <<<"$machines")
-  bad=$(jq --arg desired "$desired" '[.items[] |
-    select(.spec.version != $desired or .status.phase != "Running" or .status.nodeRef.name == null)] |
-    length' <<<"$machines")
+  read -r count waiting bad < <(jq -r --arg desired "$desired" --argjson shortfall "$([ -n "$ready" ] && echo true || echo false)" '
+    .items | map(.serverless = ($shortfall and (.spec.providerID // "") == "" and
+      .status.nodeRef.name == null and (.metadata.deletionTimestamp // "") == "")) |
+    [length, (map(select(.serverless)) | length),
+     (map(select((.serverless | not) and
+       (.spec.version != $desired or .status.phase != "Running" or .status.nodeRef.name == null))) | length)] |
+    @tsv' <<<"$machines") || return 1
+  serving=$((count - waiting))
   if [ "$count" -ne "$expected" ] || [ "$bad" -ne 0 ]; then
+    return 1
+  fi
+  if [ -n "$ready" ] && { [ "$ready" -ne "$serving" ] || [ "$available" -ne "$serving" ] \
+    || { [ "$waiting" -gt 0 ] && [ "$serving" -eq 0 ]; }; }; then
     return 1
   fi
 
@@ -127,9 +144,14 @@ machine_group_ready() {
     if [ "$got" != "$desired" ]; then
       return 1
     fi
-  done < <(jq -r '.items[].status.nodeRef.name' <<<"$machines")
+  done < <(jq -r '.items[].status.nodeRef.name // empty' <<<"$machines")
 
-  printf '  %s: %s/%s Running+Ready at %s\n' "$group" "$count" "$expected" "$desired"
+  if [ "$waiting" -gt 0 ]; then
+    printf '  %s: %s/%s Running+Ready at %s, %s waiting for a Hetzner server\n' \
+      "$group" "$serving" "$expected" "$desired" "$waiting"
+  else
+    printf '  %s: %s/%s Running+Ready at %s\n' "$group" "$count" "$expected" "$desired"
+  fi
 }
 
 while [ "$SECONDS" -lt "$deadline" ]; do
@@ -157,10 +179,8 @@ while [ "$SECONDS" -lt "$deadline" ]; do
     md_replicas=$(jq -r '.spec.replicas // 0' <<<"$md_json")
     md_ready=$(jq -r '.status.readyReplicas // 0' <<<"$md_json")
     md_available=$(jq -r '.status.availableReplicas // 0' <<<"$md_json")
-    if [ "$md_ready" -ne "$md_replicas" ] || [ "$md_available" -ne "$md_replicas" ]; then
-      converged=false
-    elif ! md_summary=$(machine_group_ready \
-      "cluster.x-k8s.io/deployment-name=$md" "$md_desired" "$md_replicas" "$md"); then
+    if ! md_summary=$(machine_group_ready "cluster.x-k8s.io/deployment-name=$md" \
+      "$md_desired" "$md_replicas" "$md" "$md_ready" "$md_available"); then
       converged=false
     else
       summary="${summary}${summary:+$'\n'}${md_summary}"
@@ -168,6 +188,9 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   done < <(jq -r '.items[].metadata.name' <<<"$mds")
 
   if [ "$converged" = true ]; then
+    # A Machine still waiting for a server is not this run's to wait for, but a
+    # refused one is still worth one more try on the way out.
+    replace_failed_server_creates
     echo "CAPI fleet converged:"
     printf '%s\n' "$summary"
     exit 0

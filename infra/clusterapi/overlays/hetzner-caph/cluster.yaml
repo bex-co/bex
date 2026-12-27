@@ -1209,15 +1209,22 @@ metadata:
   name: bex-tenant-0
   namespace: bex-capi
   annotations:
-    # The cluster-autoscaler finds this pool through clusterName=bex and scales
-    # it within [min, max] (w1/m3). min 1 (user decision 2026-07-11): apps and
-    # ACME solvers never wait for a cold scale-from-zero. max 8 (user decision,
-    # w2/m171): spread group tenant-0 holds ten servers, shared with
-    # bex-tenant-lg and a rollout surge, so the pool grows by node size: a cx43
-    # holds three 2-CPU instances (a Pro service, an HA standby, a read replica)
-    # after its DaemonSets. How max reached 8: docs/ADR060 D8 § Serving
-    # overflow; the move to cx43: docs/ADR053 § General tenant pool on cx43.
-    cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "1"
+    # The cluster-autoscaler finds this pool through clusterName=bex (w1/m3).
+    # Fixed at eight, min = max (user decision 2026-12-27, w22/m1230): Hetzner's
+    # cx line keeps selling out (no cx43 in fsn1, nbg1 or hel1 that day), and a
+    # node the autoscaler hands back during a stock-out may not come back, as
+    # the one it removed after w22/144 did not 40 minutes later (w22/145). About
+    # €153 a month at fsn1's net prices that day (cx43 €18.49 + a Primary IPv4
+    # €0.60, × 8); three idle cx43 cost less than one cpx42. The autoscaler
+    # raises the pool to eight by itself (--enforce-node-group-min-size,
+    # infra/clusterapi/autoscaler-values.yaml), and bex-tenant-0-joining-ready-10m
+    # retries a server Hetzner refused. max 8 (user decision, w2/m171): spread
+    # group tenant-0 holds ten servers, shared with bex-tenant-lg and a rollout
+    # surge, so the pool grows by node size: a cx43 holds three 2-CPU instances
+    # (a Pro service, an HA standby, a read replica) after its DaemonSets. How
+    # max reached 8: docs/ADR060 D8 § Serving overflow; the move to cx43 and the
+    # fixed size: docs/ADR053 § General tenant pool on cx43.
+    cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "8"
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "8"
     # Capacity hints (kept for DR bring-up / if min ever returns to 0):
     # cx43 = 8 shared vCPU / 16 GB (Hetzner API, 2026-12-27).
@@ -1262,10 +1269,9 @@ metadata:
     # rotated back to cx33. Kept warm at two builders (user decision 2026-11-11,
     # w6/117): with bex-tenant-lg's two slots, four builds start at once, as
     # BEX_MAX_ACTIVE_BUILDS admits them, instead of builds 3 and 4 waiting about
-    # two minutes for a scale-from-zero node (docs/ADR060 §D8). The autoscaler
-    # does not raise a pool to its min by itself (no
-    # --enforce-node-group-min-size), so the first rise to 2 was a one-off
-    # `kubectl scale`; from then on min-size keeps it there.
+    # two minutes for a scale-from-zero node (docs/ADR060 §D8). The first rise
+    # to 2 was a one-off `kubectl scale`; since w22/m1230 the autoscaler raises
+    # a pool to its min by itself (--enforce-node-group-min-size).
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "2"
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "2"
     # cx33 = 4 vCPU / 8 GB. These hints are required for scale-from-zero.
@@ -1531,10 +1537,15 @@ spec:
   clusterName: bex
   maxUnhealthy: 100%
   nodeStartupTimeout: 10m
-  remediationTemplate:
-    apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
-    kind: HCloudRemediationTemplate
-    name: worker-remediation-request
+  # No remediationTemplate: CAPI's own remediation, so the MachineSet deletes a
+  # Machine that has no Ready node after 10 minutes and creates it again
+  # (w22/m1230). That is how bex-tenant-0, fixed at eight, retries a server
+  # Hetzner refused (resource_unavailable): CAPH's HCloudRemediation skips such
+  # a Machine ("irrecoverable creation failure", 2026-12-27 13:11Z), and the
+  # autoscaler removes no unregistered node at its min. A joining node that has
+  # a server is replaced without the one reboot worker-remediation-request
+  # tried first; none ran between 2026-12-18 and 2026-12-27 (CAPH's log).
+  # scripts/clusterapi-validate.sh holds this.
   selector:
     matchLabels:
       nodepool: bex-tenant-0

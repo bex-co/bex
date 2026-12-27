@@ -15,9 +15,9 @@
 # Scaling behavior: only MachineDeployments of Cluster `bex` that carry the
 # cluster-api-autoscaler-node-group-{min,max}-size annotations are managed
 # (infra/clusterapi/overlays/*/cluster.yaml). Scale-up triggers on unschedulable
-# pods; scale-from-zero reads the capacity.cluster-autoscaler annotations
-# (tenant pool floor is min 1 since m19.1 t005). The autoscaler moves machines,
-# never App spec.replicas.
+# pods; scale-from-zero reads the capacity.cluster-autoscaler annotations. A
+# pool below its min is raised to it (enforce-node-group-min-size, below). The
+# autoscaler moves machines, never App spec.replicas.
 cloudProvider: clusterapi
 
 # clusterAPIMode is deliberately NOT set here — it differs by lifecycle phase
@@ -55,6 +55,12 @@ extraArgs:
   # thrash. A drained node stops billing ~5m after its last pod leaves.
   scale-down-unneeded-time: 5m
   scale-down-delay-after-add: 5m
+  # Raise a pool that sits below its min-size annotation to it, with no
+  # `kubectl scale` by hand (w22/m1230): bex-tenant-0 is fixed at eight, and a
+  # MachineDeployment's replicas only follow its min at creation (CAPI's
+  # defaulting webhook), not when the min rises later. Every other pool sat at
+  # or above its min when this shipped. scripts/clusterapi-validate.sh holds it.
+  enforce-node-group-min-size: true
   # The window bex-drain-guard has to hand a single-instance App off a node CA
   # is removing (w1/m187). CA taints the node ToBeDeletedByClusterAutoscaler,
   # sleeps this long, then evicts what is left (CA 1.34 actuator.go
