@@ -123,4 +123,5 @@
 - [ ] **068** — [A database's Plan page asks for a payment method in the Free note's place, as Render's does](068.md) (~1h, parity) ← w37/056, 2026-12-26: Render's Plan page puts its payment-method warning where the Free note goes, and bex's has none
 - [ ] **069** — [A build's and a pre-deploy step's events keep the fraction of a second, as Render's do](069.md) (~1h, parity) ← w37/059, 2026-12-27: the operator stamps those steps to the whole second
 - [ ] **070** — [A service's first deploy reads `manual` and names no one on its started events, as Render's does](070.md) (~45m, parity) ← w37/060's capture, 2026-12-27: Render's create deploy reads `trigger: manual` and its started events name no `user`, where bex's reads `other` and names the creator
+- [ ] **071** — [A started answer that then sends nothing for 100 minutes ends at the edge, as on Render](071.md) (~1h+, parity) ← w37/063, 2026-12-27: Render's edge ended an answer silent since its header at 6,000 s, where bex's keeps it open
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259
