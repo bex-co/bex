@@ -32,7 +32,7 @@ export interface MaintenanceModeSectionProps {
   /** The plan the instances run (GraphQL `runningPlan`), which must be paid
    *  too, as maintenance mode takes effect at once (w5/m928). */
   runningPlan?: string | null;
-  /** A deploy in flight already carries the saved plan (`undeployedChangesApplying`), so no other deploy is asked for. */
+  /** A deploy in flight already carries the saved plan (`deployAppliesSavedPlan`), so no other deploy is asked for. */
   deployApplying?: boolean;
   /** Current spec.maintenanceMode; null while the detail query is still loading. */
   maintenanceMode: MaintenanceModeView | null;

@@ -22,7 +22,7 @@ export interface ManualScalingSectionProps {
   plan?: string | null;
   /** Running Render plan spelling (`App.RunningTier`), distinct during a save-only plan change. */
   runningPlan?: string | null;
-  /** A deploy in flight already carries the saved plan (`undeployedChangesApplying`), so no other deploy is asked for. */
+  /** A deploy in flight already carries the saved plan (`deployAppliesSavedPlan`), so no other deploy is asked for. */
   deployApplying?: boolean;
 }
 

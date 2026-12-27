@@ -17,7 +17,10 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import { scalingPlanState } from "@/features/services/lib/autoscaling-lock";
 import { supportsScaling } from "@/features/services/lib/service-type";
-import { runsInstances } from "@/features/services/lib/status";
+import {
+  deployAppliesSavedPlan,
+  runsInstances,
+} from "@/features/services/lib/status";
 import {
   AUTOSCALING_ANCHOR,
   MANUAL_SCALING_ANCHOR,
@@ -49,7 +52,11 @@ function CachedServiceComputeSkeleton({ serviceId }: { serviceId: string }) {
 export function ServiceComputePage({ serviceId }: { serviceId: string }) {
   const { t } = useTranslations();
   // The layout polls this shared Server document for the header and Compute.
-  const { service, loading, autoscaling: observedConfig } = useServer(serviceId, {
+  const {
+    service,
+    loading,
+    autoscaling: observedConfig,
+  } = useServer(serviceId, {
     poll: false,
   });
   const scalable = service != null && supportsScaling(service);
@@ -65,7 +72,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
   const { currentWorkspace } = useWorkspace();
 
   const { canScale } = scalingPlanState(service?.plan, service?.runningPlan);
-  const deployApplying = service?.undeployedChangesApplying;
+  const deployApplying = service != null && deployAppliesSavedPlan(service);
 
   if (!service && loading) {
     return <CachedServiceComputeSkeleton serviceId={serviceId} />;

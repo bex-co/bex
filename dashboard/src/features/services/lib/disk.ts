@@ -78,7 +78,7 @@ export interface DiskAttachEligibilityInput {
   serviceType: string | null;
   plan: string | null;
   runningPlan?: string | null;
-  /** A deploy in flight already carries the saved plan (`undeployedChangesApplying`), so no other deploy is asked for. */
+  /** A deploy in flight already carries the saved plan (`deployAppliesSavedPlan`), so no other deploy is asked for. */
   deployApplying?: boolean;
   numInstances?: number | null;
   autoscalingEnabled?: boolean;

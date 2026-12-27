@@ -70,7 +70,10 @@ import {
   SERVICE_TYPE_LABEL,
 } from "@/features/services/lib/service-type";
 import { PublishDirectoryHint } from "@/features/services/components/publish-directory-hint";
-import { platformLocked } from "@/features/services/lib/status";
+import {
+  deployAppliesSavedPlan,
+  platformLocked,
+} from "@/features/services/lib/status";
 import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
 import {
   hasRegistryCredentialRow,
@@ -101,7 +104,10 @@ export type SettingsSkeletonService = SettingsSectionsService & {
   runningPlan?: string | null;
   cacheProfile?: string | null;
   savedCacheProfile?: string | null;
+  undeployedChanges?: boolean;
   undeployedChangesApplying?: boolean;
+  phase?: string;
+  revision?: string | null;
   suspended?: boolean;
   billingSuspended?: boolean;
   crashLoopSuspended?: boolean;
@@ -1297,7 +1303,7 @@ function EdgeCachingCardSkeleton({
             <p className="relative w-fit text-sm">
               <ReservedText>
                 {t(
-                  service.undeployedChangesApplying
+                  deployAppliesSavedPlan(service)
                     ? "services.edgeCachingApplyingStop"
                     : "services.edgeCachingPendingStop",
                 )}
@@ -1308,7 +1314,7 @@ function EdgeCachingCardSkeleton({
             <p className="relative w-fit text-sm">
               <ReservedText>
                 {t(
-                  service.undeployedChangesApplying
+                  deployAppliesSavedPlan(service)
                     ? "services.edgeCachingApplyingActivate"
                     : "services.edgeCachingPendingActivate",
                 )}
@@ -1386,7 +1392,7 @@ function MaintenanceCardSkeleton({
               <ReservedText>
                 {t(
                   awaitsPaidDeploy
-                    ? service.undeployedChangesApplying
+                    ? deployAppliesSavedPlan(service)
                       ? "services.maintenanceModeApplyingPaidPlan"
                       : "services.maintenanceModePendingPaidPlan"
                     : "services.maintenanceModeSwitchHint",

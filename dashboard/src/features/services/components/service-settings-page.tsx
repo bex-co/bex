@@ -63,7 +63,10 @@ import {
   type SettingsSectionsService,
 } from "@/features/services/lib/settings-sections";
 import { isImageSettingsSource } from "@/features/services/lib/settings-source";
-import { hasServed } from "@/features/services/lib/status";
+import {
+  deployAppliesSavedPlan,
+  hasServed,
+} from "@/features/services/lib/status";
 import { runningPlanOf } from "@/features/services/lib/instance-type";
 import { SettingsSectionSkeleton } from "@/common/components/route-skeletons";
 import {
@@ -435,7 +438,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             runningPlan={service.runningPlan}
             cacheProfile={service.cacheProfile}
             savedCacheProfile={service.savedCacheProfile}
-            deployApplying={service.undeployedChangesApplying}
+            deployApplying={deployAppliesSavedPlan(service)}
           />
         );
       case "maintenance":
@@ -446,7 +449,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             serviceName={service.name}
             plan={service.plan}
             runningPlan={service.runningPlan}
-            deployApplying={service.undeployedChangesApplying}
+            deployApplying={deployAppliesSavedPlan(service)}
             maintenanceMode={service.maintenanceMode}
           />
         );

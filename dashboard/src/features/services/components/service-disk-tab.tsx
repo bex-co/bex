@@ -1,5 +1,6 @@
 import { DiskSection } from "@/features/services/components/disk-section";
 import { useServer } from "@/features/services/hooks/use-server";
+import { deployAppliesSavedPlan } from "@/features/services/lib/status";
 
 /**
  * The Disk tab: a service's under `/services` and a static site's under
@@ -14,7 +15,7 @@ export function ServiceDiskTab({ serviceId }: { serviceId: string }) {
       serviceId={serviceId}
       plan={service?.plan ?? null}
       runningPlan={service?.runningPlan ?? null}
-      deployApplying={service?.undeployedChangesApplying}
+      deployApplying={service != null && deployAppliesSavedPlan(service)}
       serviceType={service?.type ?? null}
       numInstances={service?.replicas ?? 1}
       autoscalingEnabled={autoscaling?.enabled ?? false}

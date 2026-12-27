@@ -3209,7 +3209,8 @@ describe("A Free web service's paid-only settings (w1/m1126)", () => {
 });
 
 // w3-routine/268: while a deploy already carries the saved compute plan, the Edge
-// Caching card and its loading frame say so instead of naming the next deploy.
+// Caching card and its loading frame say so instead of naming the next deploy,
+// from the save on, before the operator flags it (w3-routine/276).
 describe("ServiceSettingsPage edge caching while a deploy applies the plan (w3-routine/268)", () => {
   const cases = [
     {
@@ -3239,17 +3240,18 @@ describe("ServiceSettingsPage edge caching while a deploy applies the plan (w3-r
         "Edge caching remains active until your next deploy applies the Free plan.",
     },
   ].flatMap(({ change, over, applying, waiting }) => [
-    { change, over, flag: true, text: applying },
-    { change, over, flag: false, text: waiting },
+    { change, over, undeployed: true, flag: true, text: applying },
+    { change, over, undeployed: true, flag: false, text: waiting },
+    { change, over, undeployed: false, flag: false, text: applying },
   ]);
 
   it.each(cases)(
-    "$change with undeployedChangesApplying=$flag",
-    async ({ over, flag, text }) => {
+    "$change with undeployedChanges=$undeployed, applying=$flag",
+    async ({ over, undeployed, flag, text }) => {
       const service = svc({
         type: "web_service",
         ...over,
-        undeployedChanges: true,
+        undeployedChanges: undeployed,
         undeployedChangesApplying: flag,
       });
       const { container, unmount } = render(
@@ -3273,16 +3275,17 @@ describe("ServiceSettingsPage maintenance mode while a deploy applies the plan (
     "This service still runs Free. Deploy it to apply its saved compute plan, then turn on maintenance mode.";
 
   it.each([
-    { flag: true, text: applying, other: waiting },
-    { flag: false, text: waiting, other: applying },
+    { undeployed: true, flag: true, text: applying, other: waiting },
+    { undeployed: true, flag: false, text: waiting, other: applying },
+    { undeployed: false, flag: false, text: applying, other: waiting },
   ])(
-    "upgrade with undeployedChangesApplying=$flag",
-    async ({ flag, text, other }) => {
+    "upgrade with undeployedChanges=$undeployed, applying=$flag",
+    async ({ undeployed, flag, text, other }) => {
       const service = svc({
         type: "web_service",
         plan: "starter",
         runningPlan: "free",
-        undeployedChanges: true,
+        undeployedChanges: undeployed,
         undeployedChangesApplying: flag,
       });
       const { container, unmount } = render(

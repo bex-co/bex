@@ -572,3 +572,34 @@ export function undeployedChangesHintKey(
     return "services.undeployedChangesOverrideHint";
   return "services.undeployedChangesHint";
 }
+
+/** What deployAppliesSavedPlan reads of a service. */
+export type SavedPlanDeployState = Partial<
+  Pick<
+    ServiceView,
+    | "undeployedChanges"
+    | "undeployedChangesApplying"
+    | "suspended"
+    | "phase"
+    | "revision"
+  >
+>;
+
+/**
+ * Whether a deploy already on its way applies the saved compute plan, for a
+ * service whose saved and running plans differ. The operator's flags decide as
+ * soon as they report the save. They do so a moment after it, and the page
+ * reads them with its next poll. Until then a plan that differs was saved from
+ * the dashboard, which started its deploy, so no other one is asked for
+ * (w3-routine/276). Two services have no such deploy: a suspended one, whose
+ * save waits, and one that never served and whose last deploy ended, which the
+ * operator does not flag at all.
+ */
+export function deployAppliesSavedPlan(s: SavedPlanDeployState): boolean {
+  if (s.undeployedChanges) return s.undeployedChangesApplying === true;
+  if (s.suspended) return false;
+  return (
+    hasServed({ revision: s.revision ?? null }) ||
+    isConvergingPhase({ phase: s.phase ?? "" })
+  );
+}

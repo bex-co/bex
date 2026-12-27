@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { Pencil } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
+import { SkeletonText } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
@@ -20,7 +21,7 @@ export interface ComputePlanSectionProps {
   currentPlan: string | null;
   /** The App's currently running plan (`App.RunningTier`), distinct while a save-only plan waits for deploy. */
   runningPlan?: string | null;
-  /** A deploy in flight already carries the saved plan (`undeployedChangesApplying`), so no other deploy is asked for. */
+  /** A deploy in flight already carries the saved plan (`deployAppliesSavedPlan`), so no other deploy is asked for. */
   deployApplying?: boolean;
   /** The service's type — a paid-only type is never offered Free. */
   serviceType: string | null;
@@ -55,11 +56,9 @@ export function ComputePlanSection({
   title,
 }: ComputePlanSectionProps) {
   const { t } = useTranslations();
-  const { byID } = useInstanceTypes();
   const [editing, setEditing] = useState(false);
   const noticeId = useId();
   const hasNotice = legacyFreeNotice(serviceType, currentPlan) !== null;
-  const planLabel = (plan: string) => byID(plan)?.name ?? plan;
 
   return (
     <ComputePlanSectionFrame
@@ -97,22 +96,54 @@ export function ComputePlanSection({
         />
       )}
       {runningPlan && currentPlan && runningPlan !== currentPlan ? (
-        <p
-          data-testid="compute-plan-pending-deploy"
-          className="text-sm text-muted-foreground"
-        >
-          {t(
-            deployApplying
-              ? "services.computePlanApplyingDeploy"
-              : "services.computePlanPendingDeploy",
-            {
-              runningPlan: planLabel(runningPlan),
-              savedPlan: planLabel(currentPlan),
-            },
-          )}
-        </p>
+        <PendingComputePlan
+          runningPlan={runningPlan}
+          savedPlan={currentPlan}
+          deployApplying={deployApplying}
+        />
       ) : null}
     </ComputePlanSectionFrame>
+  );
+}
+
+/**
+ * The plan the service runs and when the saved one replaces it. The plan list
+ * names both, so bars stand in for the line until the list answers; a raw plan
+ * id shows only for a plan the list does not have.
+ */
+function PendingComputePlan({
+  runningPlan,
+  savedPlan,
+  deployApplying,
+}: {
+  runningPlan: string;
+  savedPlan: string;
+  deployApplying: boolean;
+}) {
+  const { t } = useTranslations();
+  const { byID, loading } = useInstanceTypes();
+  const running = byID(runningPlan);
+  const saved = byID(savedPlan);
+  const text = t(
+    deployApplying
+      ? "services.computePlanApplyingDeploy"
+      : "services.computePlanPendingDeploy",
+    {
+      runningPlan: running?.name ?? runningPlan,
+      savedPlan: saved?.name ?? savedPlan,
+    },
+  );
+  return (
+    <p
+      data-testid="compute-plan-pending-deploy"
+      className="text-sm text-muted-foreground"
+    >
+      {loading && !(running && saved) ? (
+        <SkeletonText>{text}</SkeletonText>
+      ) : (
+        text
+      )}
+    </p>
   );
 }
 

@@ -135,7 +135,7 @@ export interface EdgeCachingSectionProps {
   cacheProfile: string | null | undefined;
   /** Saved edge-cache profile judged on saved `plan` (what takes effect on the next deploy). */
   savedCacheProfile?: string | null | undefined;
-  /** A deploy in flight already carries the saved plan (`undeployedChangesApplying`), so no other deploy is asked for. */
+  /** A deploy in flight already carries the saved plan (`deployAppliesSavedPlan`), so no other deploy is asked for. */
   deployApplying?: boolean;
 }
 

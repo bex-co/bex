@@ -81,13 +81,14 @@ const STANDARD: InstanceTypeView = {
   available: true,
   unavailableReason: "",
 };
+const catalog = { tiers: [STARTER, STANDARD], loading: false };
 vi.mock("@/features/services/hooks/use-instance-types", () => ({
   useInstanceTypes: () => ({
-    instanceTypes: [STARTER, STANDARD],
-    loading: false,
+    instanceTypes: catalog.tiers,
+    loading: catalog.loading,
     error: undefined,
     byID: (id: string | null | undefined) =>
-      [STARTER, STANDARD].find((it) => it.id === id),
+      catalog.tiers.find((it) => it.id === id),
   }),
 }));
 
@@ -206,6 +207,8 @@ beforeEach(() => {
   serverState.service = svc();
   serverState.loading = false;
   cachedType.value = null;
+  catalog.tiers = [STARTER, STANDARD];
+  catalog.loading = false;
   autoscalingState.enabled = false;
   autoscalingState.loading = false;
   autoscalingState.minInstances = 1;
@@ -969,6 +972,7 @@ describe("ServiceComputePage save-only runningPlan parity (w6/m795)", () => {
     serverState.service = svc({
       plan: "starter",
       runningPlan: "free",
+      undeployedChanges: true,
       replicas: 1,
     });
     renderCompute();
@@ -1006,6 +1010,7 @@ describe("ServiceComputePage save-only runningPlan parity (w6/m795)", () => {
     serverState.service = svc({
       plan: "free",
       runningPlan: "starter",
+      undeployedChanges: true,
       replicas: 1,
     });
     renderCompute();
@@ -1039,6 +1044,7 @@ describe("ServiceComputePage save-only runningPlan parity (w6/m795)", () => {
     serverState.service = svc({
       plan: "standard",
       runningPlan: "starter",
+      undeployedChanges: true,
       replicas: 2,
     });
     renderCompute();
@@ -1078,6 +1084,7 @@ describe("ServiceComputePage save-only runningPlan parity (w6/m795)", () => {
     serverState.service = svc({
       plan: "starter",
       runningPlan: "free",
+      undeployedChanges: true,
       replicas: 1,
     });
     autoscalingState.loading = true;
@@ -1096,6 +1103,7 @@ describe("ServiceComputePage save-only runningPlan parity (w6/m795)", () => {
 
 // w3-routine/265: while a deploy already carries the saved plan, the cards say so
 // instead of asking for a second one; the controls stay locked as they were.
+// They say it from the save on, before the operator flags it (w3-routine/276).
 describe("ServiceComputePage plan change carried by the running deploy (w3-routine/265)", () => {
   const cases = [
     {
@@ -1137,19 +1145,38 @@ describe("ServiceComputePage plan change carried by the running deploy (w3-routi
       },
     },
   ].flatMap(({ change, plan, runningPlan, applying, waiting }) => [
-    { change, plan, runningPlan, flag: true, text: applying },
-    { change, plan, runningPlan, flag: false, text: waiting },
+    {
+      change,
+      plan,
+      runningPlan,
+      undeployedChanges: true,
+      undeployedChangesApplying: true,
+      text: applying,
+    },
+    {
+      change,
+      plan,
+      runningPlan,
+      undeployedChanges: true,
+      undeployedChangesApplying: false,
+      text: waiting,
+    },
+    {
+      change,
+      plan,
+      runningPlan,
+      undeployedChanges: false,
+      undeployedChangesApplying: false,
+      text: applying,
+    },
   ]);
 
   it.each(cases)(
-    "$change with undeployedChangesApplying=$flag: ready cards",
-    async ({ plan, runningPlan, flag, text }) => {
+    "$change with undeployedChanges=$undeployedChanges, applying=$undeployedChangesApplying: ready cards",
+    async ({ text, change: _change, ...saved }) => {
       serverState.service = svc({
-        plan,
-        runningPlan,
+        ...saved,
         replicas: 1,
-        undeployedChanges: true,
-        undeployedChangesApplying: flag,
       });
       renderCompute();
 
@@ -1166,14 +1193,11 @@ describe("ServiceComputePage plan change carried by the running deploy (w3-routi
   );
 
   it.each(cases)(
-    "$change with undeployedChangesApplying=$flag: loading cards",
-    async ({ plan, runningPlan, flag, text }) => {
+    "$change with undeployedChanges=$undeployedChanges, applying=$undeployedChangesApplying: loading cards",
+    async ({ text, change: _change, ...saved }) => {
       serverState.service = svc({
-        plan,
-        runningPlan,
+        ...saved,
         replicas: 1,
-        undeployedChanges: true,
-        undeployedChangesApplying: flag,
       });
       autoscalingState.loading = true;
       renderCompute();
@@ -1186,6 +1210,28 @@ describe("ServiceComputePage plan change carried by the running deploy (w3-routi
       );
     },
   );
+
+  it("holds the plan line under bars until the plan list names both plans", async () => {
+    serverState.service = svc({ plan: "standard", runningPlan: "starter" });
+    catalog.tiers = [];
+    catalog.loading = true;
+    const loading = renderCompute();
+
+    const pending = await screen.findByTestId("compute-plan-pending-deploy");
+    expect(pending.children).toHaveLength(1);
+    expect(pending.firstElementChild).toHaveAttribute("data-slot", "skeleton");
+    expect(pending.firstElementChild).toHaveAttribute("aria-hidden");
+    loading.unmount();
+
+    catalog.tiers = [STARTER, STANDARD];
+    catalog.loading = false;
+    renderCompute();
+    const named = await screen.findByTestId("compute-plan-pending-deploy");
+    expect(named.querySelector('[data-slot="skeleton"]')).toBeNull();
+    expect(named).toHaveTextContent(
+      "Currently running Starter. Standard takes effect when the current deploy finishes.",
+    );
+  });
 });
 
 // w10/m802: ServiceComputePage threads service.runningInstances into AutoscalingSection

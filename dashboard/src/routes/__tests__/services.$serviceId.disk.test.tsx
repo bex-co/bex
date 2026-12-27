@@ -85,12 +85,22 @@ describe("ServiceDiskTab (w35/m825)", () => {
   });
 
   // w3-routine/268: while a deploy already carries the saved plan, the tab says
-  // so instead of asking for a second one; Add Disk stays locked as it was.
+  // so instead of asking for a second one; Add Disk stays locked as it was. So
+  // does a save the operator has not flagged yet (w3-routine/276).
   it.each([
     {
       change: "upgrade",
       plan: "starter",
       runningPlan: "free",
+      undeployed: false,
+      applying: false,
+      text: "This service is still running on the Free plan. You can add a disk when the current deploy finishes.",
+    },
+    {
+      change: "upgrade",
+      plan: "starter",
+      runningPlan: "free",
+      undeployed: true,
       applying: true,
       text: "This service is still running on the Free plan. You can add a disk when the current deploy finishes.",
     },
@@ -98,6 +108,7 @@ describe("ServiceDiskTab (w35/m825)", () => {
       change: "upgrade",
       plan: "starter",
       runningPlan: "free",
+      undeployed: true,
       applying: false,
       text: "This service is still running on the Free plan. Deploy the saved compute plan before adding a disk.",
     },
@@ -105,6 +116,7 @@ describe("ServiceDiskTab (w35/m825)", () => {
       change: "downgrade",
       plan: "free",
       runningPlan: "starter",
+      undeployed: true,
       applying: true,
       text: "A downgrade to the Free plan takes effect when the current deploy finishes. Disks require a paid compute plan.",
     },
@@ -112,17 +124,18 @@ describe("ServiceDiskTab (w35/m825)", () => {
       change: "downgrade",
       plan: "free",
       runningPlan: "starter",
+      undeployed: true,
       applying: false,
       text: "A downgrade to the Free plan is saved for the next deploy. Disks require a paid compute plan.",
     },
   ])(
-    "$change with undeployedChangesApplying=$applying says when the plan applies",
-    ({ plan, runningPlan, applying, text }) => {
+    "$change with undeployedChanges=$undeployed, applying=$applying says when the plan applies",
+    ({ plan, runningPlan, undeployed, applying, text }) => {
       mockUseServer.mockReturnValue(
         serverResult({
           plan,
           runningPlan,
-          undeployedChanges: true,
+          undeployedChanges: undeployed,
           undeployedChangesApplying: applying,
         }),
       );

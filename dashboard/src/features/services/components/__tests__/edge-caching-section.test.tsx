@@ -602,7 +602,7 @@ describe("EdgeCachingCardSkeleton parity", () => {
     const { container } = render(
       <SettingsSectionSkeleton
         section="edge-caching"
-        service={{ ...caching, ...overrides }}
+        service={{ ...caching, ...overrides, undeployedChanges: true }}
       />,
     );
     expect(container.textContent).toContain(note);

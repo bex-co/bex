@@ -1,6 +1,10 @@
 import type { en } from "@/i18n";
 import type { ServiceView } from "@/features/services/types";
-import { isSuspended } from "@/features/services/lib/status";
+import {
+  deployAppliesSavedPlan,
+  isSuspended,
+  type SavedPlanDeployState,
+} from "@/features/services/lib/status";
 import { opensShellUpgradeDialog } from "@/features/services/lib/free-upgrade";
 import {
   isPaidComputePlan,
@@ -61,10 +65,8 @@ export function isCronShellEligible(
 }
 
 export function sshRemedy(
-  service: Pick<
-    ServiceView,
-    "suspended" | "plan" | "type" | "runningPlan" | "undeployedChangesApplying"
-  >,
+  service: Pick<ServiceView, "suspended" | "plan" | "type" | "runningPlan"> &
+    SavedPlanDeployState,
 ): SshRemedy {
   if (!SSH_TYPES.has(service.type)) {
     return { reason: "services.sshUnavailableHint", action: null };
@@ -88,7 +90,7 @@ export function sshRemedy(
     // The deploy in flight, or else the header's Manual Deploy, applies the
     // saved plan; no link would.
     return {
-      reason: service.undeployedChangesApplying
+      reason: deployAppliesSavedPlan(service)
         ? "services.sshUnavailableApplyingPaidPlan"
         : "services.sshUnavailablePendingPaidPlan",
       action: null,

@@ -51,6 +51,7 @@ describe("sshRemedy", () => {
       suspended: false,
       plan: "starter",
       runningPlan: "free",
+      undeployedChanges: true,
     });
     expect(remedy).toEqual({
       reason: "services.sshUnavailablePendingPaidPlan",

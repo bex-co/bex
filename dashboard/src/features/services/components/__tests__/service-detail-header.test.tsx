@@ -757,7 +757,12 @@ describe("ServiceDetailHeader", () => {
   it("tells a Free-running service with a paid plan saved to deploy it for SSH", async () => {
     const user = userEvent.setup();
     renderHeader(
-      svc({ sshAddress: null, plan: "starter", runningPlan: "free" }),
+      svc({
+        sshAddress: null,
+        plan: "starter",
+        runningPlan: "free",
+        undeployedChanges: true,
+      }),
     );
 
     await user.click(await screen.findByRole("button", { name: "Connect" }));
@@ -772,16 +777,19 @@ describe("ServiceDetailHeader", () => {
     ).not.toBeInTheDocument();
   });
 
-  // w3-routine/270: the deploy in flight already carries the saved plan.
-  it("does not ask for a deploy for SSH while one already carries the paid plan", async () => {
+  // w3-routine/270: the deploy in flight already carries the saved plan. Just
+  // after the save the operator has not flagged it yet (w3-routine/276).
+  it.each([
+    { undeployedChanges: true, undeployedChangesApplying: true },
+    { undeployedChanges: false, undeployedChangesApplying: false },
+  ])("does not ask for a deploy for SSH with %o", async (flags) => {
     const user = userEvent.setup();
     renderHeader(
       svc({
         sshAddress: null,
         plan: "starter",
         runningPlan: "free",
-        undeployedChanges: true,
-        undeployedChangesApplying: true,
+        ...flags,
       }),
     );
 
