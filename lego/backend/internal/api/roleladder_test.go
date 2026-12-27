@@ -526,6 +526,9 @@ var representativeVerbRelations = map[string]string{
 	// a caller-supplied prompt + egress allowlist, so it is as create-like as
 	// Create itself — not a lifecycle verb (codex round-4 #3).
 	"*agentsessions.Service.Steer": core.RelCanCreate,
+	// Deleting a session is a delete like any other resource's (ADR065 D4), not
+	// supervision like Cancel or Archive.
+	"*agentsessions.Service.Delete": core.RelCanCreate,
 	// can_view_sensitive — developer and up (connection strings, env values).
 	"*secrets.Service.GetEnvVar":               core.RelCanViewSensitive,
 	"*postgres.Service.ExecuteQuery":           core.RelCanViewSensitive,

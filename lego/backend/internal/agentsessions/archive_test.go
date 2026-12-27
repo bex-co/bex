@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -248,6 +249,56 @@ func TestDeleteRefusedByFreshRecheck(t *testing.T) {
 	}
 	if _, ok := st.rows[id]; !ok {
 		t.Fatalf("row deleted despite fresh denial")
+	}
+}
+
+// Delete needs the Developer role (ADR065 D4) on every surface: a Contributor
+// is refused with nothing torn down, and a Developer and an Admin delete.
+func TestDeleteNeedsTheDeveloperRole(t *testing.T) {
+	for _, surface := range []struct {
+		name, refusal string
+		delete        func(t *testing.T, ctx context.Context, svc *Service, id string) (deleted bool, answer string)
+	}{
+		{"REST", "403 ", func(_ *testing.T, ctx context.Context, svc *Service, id string) (bool, string) {
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/v1/agent-sessions/"+id, nil).WithContext(ctx))
+			return rec.Code == http.StatusNoContent, fmt.Sprintf("%d %s", rec.Code, rec.Body.String())
+		}},
+		{"GraphQL", core.ErrForbidden.Error(), func(t *testing.T, ctx context.Context, svc *Service, id string) (bool, string) {
+			r := graphql.Do(graphql.Params{Schema: environmentSchema(t, svc), Context: ctx, RequestString: `mutation { deleteAgentSession(id:"` + id + `") }`})
+			return len(r.Errors) == 0, fmt.Sprintf("%+v", r.Errors)
+		}},
+		{"MCP", core.ErrForbidden.Error(), func(t *testing.T, ctx context.Context, svc *Service, id string) (bool, string) {
+			res, err := newMCPClient(t, ctx, svc).CallTool(ctx, &mcp.CallToolParams{Name: "delete_agent_session", Arguments: map[string]any{"id": id}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return !res.IsError, toolText(res, 0)
+		}},
+	} {
+		for role, allowed := range map[string]bool{"contributor": false, "developer": true, "admin": true} {
+			t.Run(surface.name+"/"+role, func(t *testing.T) {
+				f := newDualWorkspaceFixture(t)
+				f.fga.roles["member"] = map[string]string{"tea-b": role}
+				f.fga.def["member"] = "tea-b"
+				deleted, answer := surface.delete(t, caller("member"), f.svc, f.sessB)
+				_, kept := f.st.rows[f.sessB]
+				if deleted != allowed || kept == allowed {
+					t.Fatalf("delete succeeded = %v (%s), session kept = %v; want allowed = %v", deleted, answer, kept, allowed)
+				}
+				if allowed {
+					return
+				}
+				if !strings.Contains(answer, surface.refusal) {
+					t.Errorf("refusal = %q, want %q", answer, surface.refusal)
+				}
+				if f.lc.canceled != 0 {
+					t.Errorf("a refused delete ended %d sandboxes", f.lc.canceled)
+				}
+			})
+		}
 	}
 }
 

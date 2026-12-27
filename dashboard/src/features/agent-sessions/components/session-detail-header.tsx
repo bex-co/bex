@@ -51,8 +51,11 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
 import { useAgentAutomation } from "@/features/agent-automations/hooks/use-agent-automation";
+import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
+import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { AddSshKeyCta } from "@/features/ssh-keys/components/add-ssh-key-cta";
 import { RequiresSshKey } from "@/features/ssh-keys/components/requires-ssh-key";
+import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useAgentSessionMutations } from "@/features/agent-sessions/hooks/use-agent-session-mutations";
 import { useArchiveToggle } from "@/features/agent-sessions/hooks/use-archive-toggle";
 import { agentSessionErrorMessage } from "@/features/agent-sessions/lib/errors";
@@ -162,6 +165,15 @@ export function SessionDetailHeader({
   // destructive verb, offered only once no sandbox work is possible
   // (a live session must cancel first).
   const deletable = session.isFinished;
+  // Deleting needs the Developer role (ADR065 D4). The capability answer is the
+  // selected workspace's, and this page opens a session of any workspace the
+  // caller belongs to, so another workspace's is left to bex-api's answer.
+  const { currentWorkspaceId } = useWorkspace();
+  const createGate = useCapabilityGate("canCreate");
+  const deleteGate =
+    currentWorkspaceId !== null && session.ownerId !== currentWorkspaceId
+      ? { denied: false, reason: undefined }
+      : createGate;
 
   async function handleDelete() {
     setDeleting(true);
@@ -474,13 +486,15 @@ export function SessionDetailHeader({
             )}
           </DropdownMenuItem>
           {deletable ? (
-            <DropdownMenuItem
+            <PermissionMenuItem
               variant="destructive"
-              onClick={() => setDeleteOpen(true)}
+              disabled={deleteGate.denied}
+              permissionReason={deleteGate.reason}
+              onSelect={() => setDeleteOpen(true)}
             >
               <Trash2 className="size-4" />
               {t("agentSessions.delete")}
-            </DropdownMenuItem>
+            </PermissionMenuItem>
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>

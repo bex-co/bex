@@ -1601,15 +1601,16 @@ func finishedPhase(phase string) bool {
 }
 
 // Delete hard-deletes a session (ADR065 D4): the row and its cascading
-// transcript. It is the one destructive agent-session verb, so the irreversible
-// sink is gated by a FRESH (uncached) re-authorization per the ADR061 #8 /
-// ADR063 #7 seam. A terminal session still holding its idle-grace sandbox is
-// torn down first so the reaper (which works off the row) can never be left
-// with an orphaned pod. The session's OpenFGA parent tuple is left behind as an
-// accepted orphan: ids are never re-minted, and every verb 404s at the store
-// fetch, so the dangling tuple grants access to nothing.
+// transcript. It asks can_create, as deleting any other resource does. It is
+// the one destructive agent-session verb, so the irreversible sink is gated by
+// a FRESH (uncached) re-authorization per the ADR061 #8 / ADR063 #7 seam. A
+// terminal session still holding its idle-grace sandbox is torn down first so
+// the reaper (which works off the row) can never be left with an orphaned pod.
+// The session's OpenFGA parent tuple is left behind as an accepted orphan: ids
+// are never re-minted, and every verb 404s at the store fetch, so the dangling
+// tuple grants access to nothing.
 func (s *Service) Delete(ctx context.Context, sessionID string) error {
-	record, loaded, err := s.authorizeSession(ctx, core.RelCanOperate, sessionID)
+	record, loaded, err := s.authorizeSession(ctx, core.RelCanCreate, sessionID)
 	if err != nil {
 		return err
 	}
@@ -1632,7 +1633,7 @@ func (s *Service) Delete(ctx context.Context, sessionID string) error {
 	// Fresh re-check immediately before the destructive sink: a membership
 	// revoked within the positive-cache TTL must not ride a stale allow into an
 	// irreversible delete. The preceding AuthorizeOn already audited the verb.
-	if err := s.AuthorizeFreshOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
+	if err := s.AuthorizeFreshOn(ctx, core.RelCanCreate, sessionObject(sessionID)); err != nil {
 		return err
 	}
 	if record.SandboxID != "" {

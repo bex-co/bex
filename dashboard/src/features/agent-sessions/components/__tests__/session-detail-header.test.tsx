@@ -18,8 +18,13 @@ import {
   repoLessAgentSessionView,
 } from "@/test/mocks/agent-session";
 import { AgentModelSource } from "@/graphql/definitions";
+import type { Capabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { agentEnvironment } from "@/test/mocks/agent-environment";
-import { mockCapabilities } from "@/test/mocks/capabilities";
+import {
+  contributorCapabilities,
+  CREATE_REASON,
+  mockCapabilities,
+} from "@/test/mocks/capabilities";
 import type { AgentSessionModelCost } from "@/features/agent-sessions/hooks/use-agent-session-model-cost";
 import type { AppliedSecret } from "@/features/agent-sessions/hooks/use-agent-session-applied-secrets";
 
@@ -71,8 +76,15 @@ vi.mock("@/features/agent-environment/hooks/use-agent-environment", () => ({
     saving: false,
   }),
 }));
+const viewer = vi.hoisted(() => ({
+  capabilities: null as Capabilities | null,
+  workspaceId: "tea-1",
+}));
 vi.mock("@/features/capabilities/hooks/use-capabilities", () => ({
-  useCapabilities: () => mockCapabilities(),
+  useCapabilities: () => viewer.capabilities ?? mockCapabilities(),
+}));
+vi.mock("@/features/workspaces/context/hooks", () => ({
+  useWorkspace: () => ({ currentWorkspaceId: viewer.workspaceId }),
 }));
 vi.mock("@/features/agent-sessions/hooks/use-agent-session-tree", () => ({
   useAgentSessionTree: () => ({ sessions: [], loading: false }),
@@ -227,6 +239,8 @@ describe("SessionDetailHeader", () => {
     deleteMock.mockClear();
     setTagsMock.mockReset();
     setTagsMock.mockResolvedValue(undefined);
+    viewer.capabilities = null;
+    viewer.workspaceId = "tea-1";
   });
 
   // w9/m385: the latest turn's secrets, each with why it received it.
@@ -830,6 +844,46 @@ describe("SessionDetailHeader", () => {
         replace: true,
       }),
     );
+  });
+
+  // ADR065 D4: deleting needs the Developer role; archiving does not.
+  it("shows Delete disabled with its reason to a role that cannot delete", async () => {
+    viewer.capabilities = contributorCapabilities();
+    const user = userEvent.setup();
+    render(<SessionDetailHeader session={view()} />);
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    const item = screen.getByRole("menuitem", { name: /delete/i });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.getByRole("menuitem", { name: /^archive$/i }),
+    ).not.toHaveAttribute("aria-disabled");
+    act(() => item.focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(CREATE_REASON);
+    await user.click(item);
+    await user.keyboard("{Enter}");
+    expect(screen.queryByText("Delete this session?")).not.toBeInTheDocument();
+    expect(deleteMock).not.toHaveBeenCalled();
+  });
+
+  it("holds Delete while the role is still being checked", async () => {
+    viewer.capabilities = mockCapabilities({ canCreate: false, loaded: false });
+    const user = userEvent.setup();
+    render(<SessionDetailHeader session={view()} />);
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: /delete/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("does not judge another workspace's session by the role in this one", async () => {
+    viewer.capabilities = contributorCapabilities();
+    viewer.workspaceId = "tea-2";
+    const user = userEvent.setup();
+    render(<SessionDetailHeader session={view()} />);
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(screen.getByRole("menuitem", { name: /delete/i }));
+    expect(screen.getByText("Delete this session?")).toBeInTheDocument();
   });
 
   // w1/m90: a repo-less session rendered `<h1 class="…"></h1>` — the element was
