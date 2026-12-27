@@ -31,6 +31,7 @@ import (
 
 // SecretReader reads the data of a Secret in an App's namespace. It is nil, with
 // no error, only for a Secret that does not exist.
+// +kubebuilder:object:generate=false
 type SecretReader func(name string) (map[string][]byte, error)
 
 // StaticBuildGeneration is the release whose build static site a's release at
