@@ -28,7 +28,7 @@
 The same request's answer carried `server: cloudflare`, `cf-ray: a60dc4825e08e9e7-SJC`, `cf-cache-status: DYNAMIC` (the service has no edge caching), `rndr-id`, `x-render-origin-server: uvicorn` and `alt-svc: h3=":443"; ma=86400`.
 
 - A static site answers `server: cloudflare`, `cf-ray` and its CDN's own status: `cf-cache-status: EXPIRED` on a first `GET /`, `HIT` on the next, `BYPASS` on a missing file's 404.
-- `http://httpbin.onrender.com/headers` answers `301` with `cf-cache-status: DYNAMIC`, `Server: cloudflare` and `CF-RAY`, and no `rndr-id`. A `POST` over `http://` answers `307` with the same three. A static site's `http://` redirect carries `cf-cache-status: EXPIRED`.
+- `http://httpbin.onrender.com/headers` answers `301` with `cf-cache-status: DYNAMIC`, `Server: cloudflare` and `CF-RAY`, and no `rndr-id`. A `POST` over `http://` answers `307` with the same three. A static site's `http://` redirect carried `cf-cache-status: EXPIRED` on 2026-11-27, and read `BYPASS` by 2026-12-26 ([below](#every-answers-cf-cache-status-w4m703)).
 
 ## Every answer's `cf-cache-status` (w4/m703)
 
@@ -42,12 +42,11 @@ The same request's answer carried `server: cloudflare`, `cf-ray: a60dc4825e08e9e
 | Any `307` (`POST` and other methods), web service or static site | `DYNAMIC` | no `vary`, except a static site's `PUT` (below) |
 | A static site's `PUT` `307`, on the HTTP hop and a pair's onward hop, with or without a body (re-captured 2026-12-11, w4/845) | `DYNAMIC` | `vary: accept-encoding` (lower case); a static site's `PATCH`, `POST` and `DELETE` `307`s and a web service's `PUT` carry none |
 | A host no service owns, `301` | `DYNAMIC` |  |
-| A static site's `301` to a path never requested before | `MISS` | `vary: accept-encoding` (lower case) on every static-site `301` |
-| The same path again | `HIT` | `age: 0`, `1`, `2` …, counting seconds since the first. A path first stored at 11:44 read `age: 911` at 11:59, and a site's root `age: 4963`: Cloudflare keeps a `301` sent without `Cache-Control` 120 minutes ([Cloudflare](https://developers.cloudflare.com/cache/how-to/configure-cache-status-code/)) |
-| A path stored longer ago than that | `EXPIRED` | no `age` (`vue` and a suspended static site's root) |
-| `HEAD` to a new path, then again | `MISS`, then `HIT` |  |
-| A path with a query, the path not stored | `BYPASS` | the `Location` keeps the query |
-| A path with a query, the path stored on that machine | `HIT` | the stored copy: its `Location` **drops the visitor's query** (`http://vue.onrender.com/?x=1` → `https://vue.onrender.com/`) |
+| A static site's `301` (`GET`, `HEAD`): a path never requested before, the same path again, the root, `/about`, with or without a query (re-captured 2026-12-27, [w8-routine/539](../../.pm/w8-routine/539.md), below) | `BYPASS` | no `age`; `vary: accept-encoding` (lower case) on every static-site `301`; the `Location` keeps the query |
+
+**Render's CDN no longer stores a static site's `301` (re-captured 2026-12-27, w8-routine/539).** On 2026-12-27 at 09:44–09:45 UTC, plain-HTTP `curl` to `vue`, `hugo`, `gatsby`, `jekyll`, `create-react-app`, `sveltekit-static` and `gridsome` (`.onrender.com`), all through `SJC`, read 70 of 70 `301`s as `cf-cache-status: BYPASS` with no `age`: a `GET` to a path never requested before and again, a `HEAD` to another and again, a new path with a query and again, the root twice, the root with a query and `/about`. Each kept the visitor's query in its `Location`. A static site's `PUT` and `POST` `307`s still read `DYNAMIC`, the `PUT`'s with `vary: accept-encoding`. [w8-routine/526](../../.pm/w8-routine/done/526.md) read the same on 2026-12-26 at 09:01–09:12 UTC on six of these sites. A pair's onward hop was not read again: no public static-site pair on Render was found, and it read `BYPASS` on 2026-12-11 ([custom-domain-pairing.md](custom-domain-pairing.md#the-redirecting-halfs-full-answer-2026-12-11-w4m966)).
+
+Until then the 2026-11-27 capture read the redirect as a stored copy, which no longer holds: `MISS` for a path never requested before, then `HIT` with an `age` counting seconds since the first (a path first stored at 11:44 read `age: 911` at 11:59, and a site's root `age: 4963`, Cloudflare's 120 minutes for a `301` sent without `Cache-Control`, [Cloudflare](https://developers.cloudflare.com/cache/how-to/configure-cache-status-code/)), `EXPIRED` with no `age` past that, `HEAD` the same, `BYPASS` for a query on a path not stored, and `HIT` for a query on a path stored on that machine, whose `Location` dropped the visitor's query (`http://vue.onrender.com/?x=1` → `https://vue.onrender.com/`).
 
 **A static site's answers over `https://`.** Each carries `server: cloudflare`, `cf-ray` and `rndr-id`, except where noted.
 
@@ -63,7 +62,7 @@ The same request's answer carried `server: cloudflare`, `cf-ray: a60dc4825e08e9e
 | A missing file on a site with `404.html`: the page, `cache-control: public, max-age=0, s-maxage=300` | `BYPASS` | not stored despite its `s-maxage` |
 | A route redirect (`vue`'s `/* → /index.html`, `301`) | `BYPASS` | a fresh `rndr-id` each time |
 | `POST`, `PUT`, `DELETE` or `OPTIONS` (bare `200`, w8-routine/319), on a file, a missing file or a route-redirect path | `DYNAMIC` |  |
-| A suspended static site (`503`, `x-render-routing: suspend-by-user`) | `BYPASS` to `GET`/`HEAD` (with `vary: accept-encoding`), `DYNAMIC` to `POST` | no `rndr-id`, no `Retry-After`, no `Cache-Control`, 256-byte HTML page; `http://` redirect read `EXPIRED`/`HIT`; re-verified 2026-12-05 ([suspended-response.md](suspended-response.md)) |
+| A suspended static site (`503`, `x-render-routing: suspend-by-user`) | `BYPASS` to `GET`/`HEAD` (with `vary: accept-encoding`), `DYNAMIC` to `POST` | no `rndr-id`, no `Retry-After`, no `Cache-Control`, 256-byte HTML page; `http://` redirect read `EXPIRED`/`HIT` (not read again since a running static site's reads `BYPASS`, above); re-verified 2026-12-05 ([suspended-response.md](suspended-response.md)) |
 | A suspended web service (`503`) | `DYNAMIC` across `GET`/`HEAD`/`POST` (`suspend-by-user`, 256 B; `suspend`, 243 B) | re-checked 2026-12-05 across 13 owner-suspended and 2 platform-suspended web services: every one read `DYNAMIC` with no `rndr-id`, no `x-render-origin-server`, no `Retry-After`, and no `Cache-Control` ([suspended-response.md](suspended-response.md)); the lone 2026-11-27 owner-suspended web service that read `BYPASS` with `rndr-id` was an outlier |
 | A host no service owns over `https://`: `404` `Not Found`, `x-render-routing: no-server` | `DYNAMIC` | no `rndr-id` |
 

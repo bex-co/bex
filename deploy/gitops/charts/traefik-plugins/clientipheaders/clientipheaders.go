@@ -64,10 +64,10 @@
 // and the unknown-host fallback (w8/357): it redirects plain HTTP to HTTPS
 // with Render's status codes, which Traefik's own redirectScheme cannot send.
 // Its redirects carry Render's cf-cache-status and no Rndr-Id (w4/m703); with
-// staticSite it fronts a static site, whose redirects Render's CDN stores,
-// with platformFallback it fronts the unknown host's 404, which it marks too,
-// with dropRndrID it drops Rndr-Id from a suspended service's passed-
-// through HTTPS answer where Render sends none (w4/755), and with
+// staticSite it fronts a static site, whose 301s read BYPASS and vary by
+// encoding, with platformFallback it fronts the unknown host's 404, which it
+// marks too, with dropRndrID it drops Rndr-Id from a suspended service's
+// passed-through HTTPS answer where Render sends none (w4/755), and with
 // redirectHosts it is the redirecting half of a www/apex pair, sending HTTPS
 // on to the canonical host (w4/m966). An HTTPS request it passes on waits
 // there until its body has arrived, as on Render (holdBody, w8-routine/525),
@@ -432,7 +432,7 @@ var (
 	frontOrder    = []string{"Server", "Date", "Content-Type", "Content-Length", "Connection", "CF-RAY"}
 	purgeOrder    = []string{"Date", "Content-Type", "Content-Length", "Connection", "X-Frame-Options", "Cache-Control", "Expires", "Referrer-Policy", "Server", "CF-RAY"}
 	fieldsOrder   = []string{"Date", "Content-Length", "Connection", "Server", "Cache-Control", "Vary", "CF-RAY"}
-	redirectOrder = []string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "Location", "Age", "cf-cache-status", "Server", "CF-RAY"}
+	redirectOrder = []string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "Location", "cf-cache-status", "Server", "CF-RAY"}
 )
 
 // keepAlive marks an answer over HTTP/1 with the Connection header bex's
@@ -765,7 +765,7 @@ func peerIP(remoteAddr string) net.IP {
 // the request's cf-ray and no rndr-id (captured 2026-11-27, w4/m703); the
 // access log keeps the request's Rndr-Id. A web service's redirect and the
 // unknown host's read cf-cache-status DYNAMIC, as does every 307. A static
-// site's 301 is stored by Render's CDN, which staticRedirects stands for.
+// site's 301 reads BYPASS: Render's CDN stores none (w8-routine/539).
 type httpsRedirect struct {
 	next http.Handler
 	// staticSite marks a static site's redirect.
@@ -803,7 +803,7 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host = strings.ToLower(host)
 	if !plainHTTP(r) && (port == "" || port == "443") {
 		if target, ok := h.canonical[host]; ok {
-			h.redirect(w, r, target, true)
+			h.redirect(w, r, target)
 			return
 		}
 		if h.fallback {
@@ -832,18 +832,18 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.next.ServeHTTP(w, r)
 		return
 	}
-	h.redirect(w, r, host, false)
+	h.redirect(w, r, host)
 }
 
 // redirect answers r with Render's redirect to the same path and raw query
-// on https://host; onward marks the hop on to a pair's canonical host.
+// on https://host.
 //
 // Render's edge reads the request's body before it redirects, a "100
 // Continue" first to a client that waits for it to send the body (Expect:
 // 100-continue), which bex's Traefik build writes as soon as the request
 // has been read (w8-routine/534) and Go's server on this first read
 // (captured 2026-12-25, w8-routine/m997).
-func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host string, onward bool) {
+func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host string) {
 	if r.Body != nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxHeldBody))
 	}
@@ -869,19 +869,13 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host st
 	delete(hdr, "Rndr-Id")
 	status := "DYNAMIC"
 	if h.staticSite && code == http.StatusMovedPermanently {
-		// Render's CDN stores a static site's HTTPS redirect, but never its
-		// hop on to a pair's canonical host, which always reads BYPASS
-		// (captured 2026-12-11, w4/m966).
+		// Render's CDN stores no static-site 301: the HTTP-to-HTTPS hop
+		// reads BYPASS with no Age on every request, a path's first and
+		// its next, HEAD and a query alike (captured 2026-12-27,
+		// w8-routine/539), as the hop on to a pair's canonical host does
+		// (captured 2026-12-11, w4/m966). It varies by encoding, in lower
+		// case; a web service's 301 does not.
 		status = "BYPASS"
-		if !onward {
-			var age int64
-			status, age = staticRedirects.status(host+r.URL.EscapedPath(), r.URL.RawQuery != "", time.Now())
-			if age >= 0 {
-				hdr["Age"] = []string{strconv.FormatInt(age, 10)}
-			}
-		}
-		// Render's static-site 301 varies by encoding, in lower case; its
-		// web services' and 307s do not.
 		hdr["Vary"] = []string{"accept-encoding"}
 	}
 	if h.staticSite && r.Method == http.MethodPut {
@@ -896,75 +890,6 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host st
 	// after its redirect (captured 2026-12-26, w8-routine/524).
 	keepAlive(w, r)
 	http.Redirect(w, r, target, code)
-}
-
-// staticRedirectTTL is how long Cloudflare keeps a 301 whose origin sent no
-// Cache-Control, as Render's static-site redirects send none: 120 minutes
-// (developers.cloudflare.com/cache/how-to/configure-cache-status-code). A
-// Render site's root redirect read HIT at an Age of 4963 s (2026-11-27).
-const staticRedirectTTL = 2 * time.Hour
-
-// maxStaticRedirects bounds staticRedirects. Past it the expired entries
-// go, then arbitrary ones down to three quarters, as a CDN evicts: a
-// forgotten URL reads MISS again.
-const maxStaticRedirects = 8192
-
-// redirectMemo is the copy of each static-site redirect Render's CDN would
-// hold, per Traefik pod (Render's CDN holds one per machine), keyed by host
-// and path: when this edge last answered it without a query.
-type redirectMemo struct {
-	mu   sync.Mutex
-	seen map[string]time.Time
-}
-
-// staticRedirects is shared by every static site's redirect instance:
-// Traefik interprets the plugin once and builds each instance from it, again
-// on every configuration change, which would empty a per-instance memo.
-var staticRedirects = &redirectMemo{seen: map[string]time.Time{}}
-
-// status is the cf-cache-status of a static site's 301 for key at now, and
-// the Age to send with it, -1 for none, as Render's CDN reported it
-// (captured 2026-11-27, w4/m703): MISS the first time a path is redirected,
-// HIT with the seconds since then within staticRedirectTTL, and EXPIRED past
-// it, when the copy is stored afresh. A URL with a query reads BYPASS and
-// stores nothing: Render's CDN answers it from the path's copy, whose Location
-// drops the visitor's query, or else BYPASS, and this redirect always keeps
-// the query.
-func (m *redirectMemo) status(key string, query bool, now time.Time) (string, int64) {
-	if query {
-		return "BYPASS", -1
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	at, ok := m.seen[key]
-	switch {
-	case ok && now.Sub(at) < staticRedirectTTL:
-		return "HIT", int64(now.Sub(at) / time.Second)
-	case ok:
-		m.seen[key] = now
-		return "EXPIRED", -1
-	}
-	if len(m.seen) >= maxStaticRedirects {
-		m.evict(now)
-	}
-	m.seen[key] = now
-	return "MISS", -1
-}
-
-// evict makes room under mu: every expired entry, then arbitrary ones (Go's
-// map order) down to three quarters of the bound.
-func (m *redirectMemo) evict(now time.Time) {
-	for key, at := range m.seen {
-		if now.Sub(at) >= staticRedirectTTL {
-			delete(m.seen, key)
-		}
-	}
-	for key := range m.seen {
-		if len(m.seen) <= maxStaticRedirects*3/4 {
-			break
-		}
-		delete(m.seen, key)
-	}
 }
 
 func plainHTTP(r *http.Request) bool {

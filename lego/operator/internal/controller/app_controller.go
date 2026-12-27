@@ -5658,8 +5658,8 @@ var suspendedWebRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
 }}
 
 // staticSiteRedirectSpec is a running static site's redirect (w4/m703): its
-// 301 reads the cf-cache-status Render's CDN reports for a stored redirect,
-// MISS, then HIT with an Age, and varies by encoding. A plugin from before the
+// 301 reads the cf-cache-status Render's CDN reports for it, BYPASS every
+// time (w8-routine/539), and varies by encoding. A plugin from before the
 // staticSite redirect reads it as httpsRedirectSpec, so the plugin and the
 // operator roll out in either order.
 var staticSiteRedirectSpec = map[string]any{traefikPluginKey: map[string]any{

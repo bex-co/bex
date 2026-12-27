@@ -203,88 +203,34 @@ func TestHTTPSRedirectMarksTheConnectionItKeeps(t *testing.T) {
 	}
 }
 
-// w4/m703: a static site's GET and HEAD redirect read what Render's CDN
-// reported for its stored copy: MISS the first time, then HIT with an Age, the
-// two methods sharing the copy, and BYPASS with a query, which stores none.
-// Each answer varies by encoding and carries no rndr-id.
-func TestStaticSiteRedirectReadsTheStoredCopy(t *testing.T) {
+// w8-routine/539: a static site's GET and HEAD redirect read BYPASS with no
+// Age every time, a path's first and its next, with a query or none, in any
+// case of host, as Render's static sites read on 2026-12-27: Render's CDN
+// stores none. Each answer varies by encoding and carries no rndr-id.
+func TestStaticSiteRedirectReadsBYPASSEveryTime(t *testing.T) {
 	config := &Config{HTTPSRedirect: true, StaticSite: true}
 	for i, tc := range []struct {
-		method, target, host, status, age string
+		method, target, host string
 	}{
-		{http.MethodGet, "/w4-m703/a%20b?q=1", "redirect-memo.onbex.co", "BYPASS", ""},
-		{http.MethodGet, "/w4-m703/a%20b", "redirect-memo.onbex.co", "MISS", ""},
-		{http.MethodHead, "/w4-m703/a%20b", "Redirect-Memo.onbex.co:80", "HIT", "0"},
-		{http.MethodGet, "/w4-m703/a%20b?q=1", "redirect-memo.onbex.co", "BYPASS", ""},
-		{http.MethodGet, "/w4-m703/a%20b/", "redirect-memo.onbex.co", "MISS", ""},
-		{http.MethodGet, "/w4-m703/a%20b", "other-memo.onbex.co", "MISS", ""},
+		{http.MethodGet, "/w8-routine-539/a%20b", "redirect.onbex.co"},
+		{http.MethodGet, "/w8-routine-539/a%20b", "redirect.onbex.co"},
+		{http.MethodHead, "/w8-routine-539/a%20b", "Redirect.onbex.co:80"},
+		{http.MethodHead, "/w8-routine-539/a%20b", "redirect.onbex.co"},
+		{http.MethodGet, "/w8-routine-539/a%20b?q=1", "redirect.onbex.co"},
+		{http.MethodGet, "/w8-routine-539/a%20b?q=1", "redirect.onbex.co"},
+		{http.MethodGet, "/", "redirect.onbex.co"},
+		{http.MethodGet, "/", "redirect.onbex.co"},
 	} {
 		r := httptest.NewRequest(tc.method, tc.target, nil)
 		r.Host = tc.host
 		rec, passed := serveRedirectWith(t, config, r)
 		h := rec.Header()
-		if passed || rec.Code != http.StatusMovedPermanently || h.Get("Cf-Cache-Status") != tc.status || h.Get("Age") != tc.age ||
+		if passed || rec.Code != http.StatusMovedPermanently || h.Get("Location") != "https://redirect.onbex.co"+tc.target ||
+			h.Get("Cf-Cache-Status") != "BYPASS" || len(h.Values("Age")) != 0 ||
 			h.Get("Vary") != "accept-encoding" || h.Get("Cf-Ray") != "0123456789abcdef-FRA" || len(h.Values("Rndr-Id")) != 0 {
-			t.Errorf("#%d %s %s%s: passed %v, %d %v; want 301 %s Age %q, Vary accept-encoding, the ray and no Rndr-Id",
-				i, tc.method, tc.host, tc.target, passed, rec.Code, h, tc.status, tc.age)
+			t.Errorf("#%d %s %s%s: passed %v, %d %v; want 301 to the same URL reading BYPASS, no Age, Vary accept-encoding, the ray and no Rndr-Id",
+				i, tc.method, tc.host, tc.target, passed, rec.Code, h)
 		}
-	}
-}
-
-// w4/m703: the stored copy lives staticRedirectTTL, Cloudflare's default for
-// a 301, then reads EXPIRED once and is stored afresh. The Age counts whole
-// seconds since it was stored.
-func TestRedirectMemoExpiresAsCloudflareDoes(t *testing.T) {
-	m := &redirectMemo{seen: map[string]time.Time{}}
-	start := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
-	for i, tc := range []struct {
-		after  time.Duration
-		status string
-		age    int64
-	}{
-		{0, "MISS", -1},
-		{1500 * time.Millisecond, "HIT", 1},
-		{staticRedirectTTL - time.Second, "HIT", int64((staticRedirectTTL - time.Second) / time.Second)},
-		{staticRedirectTTL, "EXPIRED", -1},
-		{staticRedirectTTL + 7*time.Second, "HIT", 7},
-	} {
-		status, age := m.status("site.onbex.co/x", false, start.Add(tc.after))
-		if status != tc.status || age != tc.age {
-			t.Errorf("#%d at +%v: %s Age %d, want %s Age %d", i, tc.after, status, age, tc.status, tc.age)
-		}
-	}
-}
-
-// w4/m703: the memo never holds more than maxStaticRedirects. A full memo
-// drops its expired copies first, then arbitrary ones, and the URL it forgot
-// reads MISS again.
-func TestRedirectMemoIsBounded(t *testing.T) {
-	m := &redirectMemo{seen: map[string]time.Time{}}
-	start := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
-	for i := 0; i < maxStaticRedirects; i++ {
-		at := start
-		if i%2 == 0 {
-			at = start.Add(-staticRedirectTTL) // stored two hours earlier
-		}
-		m.seen["old.onbex.co/"+strconv.Itoa(i)] = at
-	}
-	if status, _ := m.status("new.onbex.co/0", false, start); status != "MISS" || len(m.seen) != maxStaticRedirects/2+1 {
-		t.Fatalf("%s with %d held; want MISS with only the %d fresh copies and the new one", status, len(m.seen), maxStaticRedirects/2)
-	}
-	for i := 1; i <= maxStaticRedirects; i++ {
-		m.status("new.onbex.co/"+strconv.Itoa(i), false, start)
-		if len(m.seen) > maxStaticRedirects {
-			t.Fatalf("%d held after %d new URLs, past the bound %d", len(m.seen), i, maxStaticRedirects)
-		}
-	}
-	forgotten := 0
-	for i := 1; i < maxStaticRedirects; i += 2 {
-		if _, ok := m.seen["old.onbex.co/"+strconv.Itoa(i)]; !ok {
-			forgotten++
-		}
-	}
-	if forgotten == 0 {
-		t.Fatal("no fresh copy was evicted, though the memo filled twice")
 	}
 }
 
@@ -315,7 +261,7 @@ func TestFallbackMarksItsPassedThroughAnswer(t *testing.T) {
 }
 
 // w4/755: a suspended static site's plain-HTTP redirect still reads the static
-// site's cached redirect status (MISS/HIT/BYPASS + vary: accept-encoding) and
+// site's redirect status (BYPASS + vary: accept-encoding, w8-routine/539) and
 // drops Rndr-Id, while a platform-suspended web service's redirect stays DYNAMIC.
 func TestDropRndrIDKeepsHTTPRedirectSemantics(t *testing.T) {
 	staticCfg := &Config{HTTPSRedirect: true, StaticSite: true, DropRndrID: true}
@@ -323,8 +269,8 @@ func TestDropRndrIDKeepsHTTPRedirectSemantics(t *testing.T) {
 		method, target, status string
 		wantVary               bool
 	}{
-		{http.MethodGet, "/w4-755/page", "MISS", true},
-		{http.MethodHead, "/w4-755/page", "HIT", true},
+		{http.MethodGet, "/w4-755/page", "BYPASS", true},
+		{http.MethodHead, "/w4-755/page", "BYPASS", true},
 		{http.MethodPost, "/w4-755/page", "DYNAMIC", false},
 	} {
 		r := httptest.NewRequest(tc.method, tc.target, nil)
@@ -428,12 +374,12 @@ func TestRedirectHostsPassOtherHostsThrough(t *testing.T) {
 	}
 }
 
-// w4/m966: a static site's redirecting half reads what Render's CDN reported
-// for it (captured 2026-12-11): its plain-HTTP 301 is the stored copy, MISS
-// then HIT, like any static-site redirect, while its 301 on to the canonical
-// host reads BYPASS, never stored, with or without a query. Both vary by
-// encoding; a 307 reads DYNAMIC.
-func TestStaticSiteRedirectHostsNeverStoreTheOnwardHop(t *testing.T) {
+// w4/m966: a static site's redirecting half reads what Render's CDN reports
+// for it: its 301 on to the canonical host reads BYPASS, never stored, with
+// or without a query (captured 2026-12-11), and so does its plain-HTTP 301,
+// like any static-site redirect (w8-routine/539). Both vary by encoding and
+// carry no Age; a 307 reads DYNAMIC.
+func TestStaticSiteRedirectHostsNeverStoreEitherHop(t *testing.T) {
 	config := &Config{HTTPSRedirect: true, StaticSite: true, RedirectHosts: map[string]string{"static-pair.example.com": "www.static-pair.example.com"}}
 	for i, tc := range []struct {
 		method, target, host, location, status, age, vary string
@@ -442,8 +388,8 @@ func TestStaticSiteRedirectHostsNeverStoreTheOnwardHop(t *testing.T) {
 		{http.MethodHead, "https://static-pair.example.com/w4-m966", "", "https://www.static-pair.example.com/w4-m966", "BYPASS", "", "accept-encoding"},
 		{http.MethodGet, "https://static-pair.example.com/w4-m966?q=1", "", "https://www.static-pair.example.com/w4-m966?q=1", "BYPASS", "", "accept-encoding"},
 		{http.MethodPost, "https://static-pair.example.com/w4-m966", "", "https://www.static-pair.example.com/w4-m966", "DYNAMIC", "", ""},
-		{http.MethodGet, "/w4-m966", "static-pair.example.com", "https://static-pair.example.com/w4-m966", "MISS", "", "accept-encoding"},
-		{http.MethodGet, "/w4-m966", "static-pair.example.com", "https://static-pair.example.com/w4-m966", "HIT", "0", "accept-encoding"},
+		{http.MethodGet, "/w4-m966", "static-pair.example.com", "https://static-pair.example.com/w4-m966", "BYPASS", "", "accept-encoding"},
+		{http.MethodGet, "/w4-m966", "static-pair.example.com", "https://static-pair.example.com/w4-m966", "BYPASS", "", "accept-encoding"},
 		{http.MethodGet, "/w4-m966?q=1", "static-pair.example.com", "https://static-pair.example.com/w4-m966?q=1", "BYPASS", "", "accept-encoding"},
 		{http.MethodPost, "/w4-m966", "static-pair.example.com", "https://static-pair.example.com/w4-m966", "DYNAMIC", "", ""},
 	} {

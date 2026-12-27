@@ -661,7 +661,7 @@ func TestCloudflaresOwnAnswersListTheirOrder(t *testing.T) {
 	front := "Server Date Content-Type Content-Length Connection CF-RAY"
 	purge := "Date Content-Type Content-Length Connection X-Frame-Options Cache-Control Expires Referrer-Policy Server CF-RAY"
 	fields := "Date Content-Length Connection Server Cache-Control Vary CF-RAY"
-	redirect := "Date Content-Type Content-Length Connection Vary Location Age cf-cache-status Server CF-RAY"
+	redirect := "Date Content-Type Content-Length Connection Vary Location cf-cache-status Server CF-RAY"
 	loop := http.Header{"Cdn-Loop": {"cloudflare; loops=16"}}
 	staticSite := []*Config{{HTTPSRedirect: true, StaticSite: true}, {StaticSite: true}}
 	for _, tc := range []struct {

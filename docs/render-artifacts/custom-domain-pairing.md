@@ -55,7 +55,7 @@ Read-only `curl` from outside both edges, with the probe path `/m966-probe/path?
 
 | Request to the redirecting half | Web service (apex canonical) | Static site (www canonical) |
 | --- | --- | --- |
-| `GET http://` | `301` to `https://` on the **same host**; Go's `http.Redirect` HTML body; `Content-Type: text/html; charset=utf-8`; `cf-cache-status: DYNAMIC` | the same `301` and body, `vary: accept-encoding`, and the static-site redirect's stored copy: `MISS`, then `HIT` with an `Age`, `BYPASS` with a query |
+| `GET http://` | `301` to `https://` on the **same host**; Go's `http.Redirect` HTML body; `Content-Type: text/html; charset=utf-8`; `cf-cache-status: DYNAMIC` | the same `301` and body, `vary: accept-encoding`, and the static-site redirect's stored copy: `MISS`, then `HIT` with an `Age`, `BYPASS` with a query; since 2026-12-26 every static site's plain-HTTP `301` reads `BYPASS` with no `Age` ([edge-headers.md](edge-headers.md#every-answers-cf-cache-status-w4m703), w8-routine/539) |
 | `HEAD http://` | `301` to the same host, the same `Content-Type`, no body | the same, as the `GET` |
 | `POST`/`PUT http://` | `307` to the same host, `Content-Length: 0`, no `Content-Type`, `DYNAMIC` | the same (`PUT` adds `vary: accept-encoding`) |
 | `GET https://` | `301` to the **canonical host**, Go's body, `DYNAMIC` | the same `301` and body, `cf-cache-status: BYPASS` with or without a query, `vary: accept-encoding` |
@@ -82,7 +82,7 @@ Before w4/m966 the redirecting half was Traefik's `redirectRegex` with `permanen
 | `Host: WWW.Example.COM` | `http`: `301` to `https://www.example.com/…`; `https`: `301` to the canonical host |
 | `Host: www.example.com:443` | `301` to the canonical host |
 | `/m966/a%20b/c;d?x=%zz&y=1+2&&z` | kept byte for byte |
-| static site | `https`: `301` reading `BYPASS` twice, `vary: accept-encoding`; `http`: `MISS`, then `HIT` |
+| static site | `https`: `301` reading `BYPASS` twice, `vary: accept-encoding`; `http`: `MISS`, then `HIT`, and `BYPASS` twice since w8-routine/539 (2026-12-27) |
 | the redirect turned off (`BEX_HTTPS_REDIRECT=false`) | `http` and `https`: the `redirectRegex`'s `301` to the canonical host in one hop, never the app |
 | a caller an inbound IP rule refuses | `403` on `http` and `https`, before any redirect |
 

@@ -41,7 +41,7 @@ import (
 // method. Every redirect keeps the path and raw query, even when the caller
 // forges X-Forwarded-Proto, and HTTPS reaches the app. Every redirect carries
 // Render's cf-cache-status, the request's cf-ray and no rndr-id (w4/m703): a
-// static site's 301 reads MISS, then HIT with an Age, and BYPASS with a query,
+// static site's 301 reads BYPASS every time, with no Age (w8-routine/539),
 // every other redirect DYNAMIC; the unknown host's passed-through answer reads
 // DYNAMIC with no rndr-id. A POST that waits to send its body reads 100
 // Continue, then the 307 once it is sent (w8-routine/m997). Over HTTPS the
@@ -151,15 +151,14 @@ func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passed
 	}
 
 	if status301 != "DYNAMIC" {
-		// A static site's path with no query: the first 301 is stored, and
-		// GET and HEAD then read the stored copy with its Age.
-		for i, tc := range []struct{ method, status string }{
-			{http.MethodGet, "MISS"}, {http.MethodGet, "HIT"}, {http.MethodHead, "HIT"},
-		} {
-			resp, _ := send(t, tc.method, base+"/stored", nil)
-			edge(t, resp, tc.status, false)
-			if age := resp.Header.Get("Age"); (age != "") != (tc.status == "HIT") || resp.Header.Get("Vary") != "accept-encoding" {
-				t.Errorf("#%d %s /stored: Age %q Vary %q; want an Age only with HIT, and Vary accept-encoding", i, tc.method, age, resp.Header.Get("Vary"))
+		// A static site's path with no query: Render's CDN stores none of
+		// its 301s, so GET and HEAD read BYPASS with no Age, the first time
+		// and the next (w8-routine/539).
+		for i, method := range []string{http.MethodGet, http.MethodGet, http.MethodHead, http.MethodHead} {
+			resp, _ := send(t, method, base+"/stored", nil)
+			edge(t, resp, "BYPASS", false)
+			if age := resp.Header.Values("Age"); len(age) != 0 || resp.Header.Get("Vary") != "accept-encoding" {
+				t.Errorf("#%d %s /stored: Age %q Vary %q; want no Age, and Vary accept-encoding", i, method, age, resp.Header.Get("Vary"))
 			}
 		}
 	}

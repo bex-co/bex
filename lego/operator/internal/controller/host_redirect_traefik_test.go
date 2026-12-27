@@ -119,9 +119,9 @@ func TestHostRedirectOnTheDeployedTraefik(t *testing.T) {
 		}
 	})
 
-	// A static site's pair: the HTTP hop is the stored copy, MISS then HIT,
-	// and the hop on to the canonical host reads BYPASS, both varying by
-	// encoding.
+	// A static site's pair: the HTTP hop and the hop on to the canonical
+	// host both read BYPASS every time, as Render's CDN stores neither
+	// (w4/m966, w8-routine/539), both varying by encoding with no Age.
 	t.Run("a static site's pair", func(t *testing.T) {
 		static := map[string]any{"probe-pair": hostRedirectsSpec(map[string]string{source: canonical}, true)}
 		base, tlsBase := run(t, "host-redirect-static", []string{"probe-pair"}, static, http.StatusMovedPermanently)
@@ -130,13 +130,13 @@ func TestHostRedirectOnTheDeployedTraefik(t *testing.T) {
 		}{
 			{tlsBase + "/stored", "https://" + canonical + "/stored", "BYPASS"},
 			{tlsBase + "/stored", "https://" + canonical + "/stored", "BYPASS"},
-			{base + "/stored", "https://" + source + "/stored", "MISS"},
-			{base + "/stored", "https://" + source + "/stored", "HIT"},
+			{base + "/stored", "https://" + source + "/stored", "BYPASS"},
+			{base + "/stored", "https://" + source + "/stored", "BYPASS"},
 		} {
 			resp, _ := send(t, http.MethodGet, tc.url, source)
 			h := resp.Header
-			if resp.StatusCode != 301 || h.Get("Location") != tc.location || h.Get("Cf-Cache-Status") != tc.status || h.Get("Vary") != "accept-encoding" || h.Get("Rndr-Id") != "" {
-				t.Errorf("#%d %s: %d %v; want 301 to %q reading %s, varying by encoding, with no rndr-id", i, tc.url, resp.StatusCode, h, tc.location, tc.status)
+			if resp.StatusCode != 301 || h.Get("Location") != tc.location || h.Get("Cf-Cache-Status") != tc.status || h.Get("Vary") != "accept-encoding" || h.Get("Rndr-Id") != "" || len(h.Values("Age")) != 0 {
+				t.Errorf("#%d %s: %d %v; want 301 to %q reading %s, varying by encoding, with no rndr-id and no Age", i, tc.url, resp.StatusCode, h, tc.location, tc.status)
 			}
 		}
 	})
