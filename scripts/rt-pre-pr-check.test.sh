@@ -243,3 +243,115 @@ git -C "$d17" checkout -q feature
 assert_rc "stale base rejected" 1 "$d17" "not based on the current main"
 git -C "$d17" rebase -q main
 assert_rc "rebased branch passes" 0 "$d17" "rt-pre-pr-check: OK"
+
+# 16. A chain is the landed bex-co[bot] fixes whose summaries name each other.
+#     An aside in a later section, a sentence about overlap, a refactor and
+#     another author's commit join nothing.
+land() {
+  local dir="$1" author="$2" subject="$3" body="$4"
+  git -C "$dir" -c user.name="$author" commit -q --allow-empty -m "$subject" -m "$body"
+}
+
+# chain_repo <dir>: main holds the chain #101 #102 #103, the pair #201 #202 and
+# fixes of other kinds; feature starts from it.
+chain_repo() {
+  local dir="$1" bot='bex-co[bot]'
+  init_repo "$dir"
+  git -C "$dir" checkout -q main
+  printf 'package types\n\nfunc listed() {}\n' >"$dir/lego/types/old_test.go"
+  git -C "$dir" add .
+  land "$dir" "$bot" "fix(types): the first text is storable (#101)" $'## Summary\n\nThe first of its kind.'
+  land "$dir" "$bot" "fix(types): the second text is storable (#102)" $'## Summary\n\nAs #101 did for the first.'
+  land "$dir" "$bot" "fix(types): the third text is storable (#103)" $'## Summary\n\nThe same rule\n[#102](https://github.com/example/repo/pull/102) keeps.'
+  land "$dir" "$bot" "fix(types): a price is exact (#201)" $'## Summary\n\nNo overlap with open PRs (#103 text).'
+  land "$dir" "$bot" "fix(types): another price is exact (#202)" $'## Summary\n\nAs #201 did.\n\n## Changes\n\n- Rebased after #103 changed the type.'
+  land "$dir" "$bot" "refactor(types): one helper for text (#301)" $'## Summary\n\nMerges the copies of #103.'
+  land "$dir" "someone" "fix(types): a person fixed a text (#302)" $'## Summary\n\nAs #103 did.'
+  git -C "$dir" checkout -q -B feature
+}
+
+d18="$tmp/chains"
+chain_repo "$d18"
+assert_rc "a chain is printed" 0 "$d18" "3 fixes: #101 #102 #103" --chains
+printed="$(cd "$d18" && bash scripts/rt-pre-pr-check.sh --chains main)"
+if [ "$(grep -c ' fixes: ' <<<"$printed")" -ne 1 ]; then
+  echo "FAIL [only the chain of three is printed]: $printed" >&2
+  exit 1
+fi
+echo "PASS [only the chain of three is printed]"
+assert_rc "no chain on a base without one" 0 "$d1" "no kind of bug was fixed three times" --chains
+
+# 17. A fix that names a chain brings the test that finds the next one, or says
+#     why not.
+fix_in() {
+  local dir="$1" message="$2"
+  printf 'package types\n\nconst X = 5\n' >"$dir/lego/types/x.go"
+  printf 'package types\n\nfunc everyText() {}\n' >"$dir/lego/types/every_test.go"
+  git -C "$dir" add .
+  git -C "$dir" commit -q -m "$message"
+}
+reword() { git -C "$1" commit -q --amend -m "$2"; }
+
+d19="$tmp/chain-fix"
+chain_repo "$d19"
+named="fix(types): a fourth text is storable, as #102 did"
+fix_in "$d19" "$named"
+assert_rc "missing guard refused" 1 "$d19" "No commit message has a Class-guard line"
+assert_rc "the refusal says what passes" 1 "$d19" "Class-guard: none — <why>"
+reword "$d19" "$named
+
+Class-guard: lego/types/gone_test.go"
+assert_rc "guard path that does not exist refused" 1 "$d19" "names lego/types/gone_test.go, which does not exist"
+reword "$d19" "$named
+
+Class-guard: lego/types/old_test.go"
+assert_rc "guard the diff does not change refused" 1 "$d19" "names lego/types/old_test.go, which this diff does not change"
+reword "$d19" "$named
+
+Class-guard: none"
+assert_rc "none without a reason refused" 1 "$d19" "gives no reason"
+reword "$d19" "$named
+
+Class-guard: none — old_test.go already lists every text"
+assert_rc "none with a reason passes" 0 "$d19" "rt-pre-pr-check: OK"
+reword "$d19" "$named
+
+Class-guard: lego/types/every_test.go"
+assert_rc "guard in the diff passes" 0 "$d19" "rt-pre-pr-check: OK"
+reword "$d19" "$named
+
+Class-guard: \`$(git -C "$d19" rev-parse --show-toplevel)/lego/types/every_test.go\` (everyText)"
+assert_rc "guard written as an absolute path in backticks passes" 0 "$d19" "rt-pre-pr-check: OK"
+
+# 18. The branch's own fix counts, so the third of a kind is asked too. Fixes
+#     that name no such kind are not.
+reword "$d19" "fix(types): a third price is exact, as #202 did"
+assert_rc "third fix of a kind asked" 1 "$d19" "2 fixes: #201 #202"
+reword "$d19" "fix(types): X is five"
+assert_rc "fix that names nothing passes" 0 "$d19" "rt-pre-pr-check: OK"
+reword "$d19" "fix(types): X is five
+
+No overlap with recently landed fixes (#102, #202)."
+assert_rc "fix that names a chain only as no overlap passes" 0 "$d19" "rt-pre-pr-check: OK"
+reword "$d19" "refactor(types): one constant for the value #102 used"
+assert_rc "refactor that names a chain passes" 0 "$d19" "rt-pre-pr-check: OK"
+
+# 19. The test alone ships when it is the guard of a printed chain.
+d20="$tmp/guard-only"
+chain_repo "$d20"
+printf 'package types\n\nfunc everyText() {}\n' >"$d20/lego/types/every_test.go"
+git -C "$d20" add .
+git -C "$d20" commit -q -m "test(types): every stored text is listed, after #101 to #103
+
+Class-guard: lego/types/every_test.go"
+assert_rc "guard-only branch accepted" 0 "$d20" "rt-pre-pr-check: OK"
+reword "$d20" "test(types): every stored text is listed, after #101"
+assert_rc "test-only branch without the guard line refused" 1 "$d20" "No commit message has a Class-guard line"
+reword "$d20" "test(types): every stored text is listed, after #101
+
+Class-guard: none — it is only a test"
+assert_rc "test-only branch with no guard refused" 1 "$d20" "changes only tests"
+reword "$d20" "test(types): every price is listed, after #201
+
+Class-guard: lego/types/every_test.go"
+assert_rc "guard of a chain not printed refused" 1 "$d20" "names a #N of a chain"

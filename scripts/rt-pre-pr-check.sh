@@ -5,14 +5,21 @@
 # Modules are discovered dynamically from nearest go.mod / package.json files so
 # newly added modules need no edits here.
 #
+# macOS runs this with bash 3.2, where an empty "${array[@]}" is unbound: write
+# ${array[@]+"${array[@]}"} where the array can be empty.
+#
 # Usage: bash scripts/rt-pre-pr-check.sh [--allow-test-only] [<base-ref>]   (default: origin/main)
+#        bash scripts/rt-pre-pr-check.sh --chains [<base-ref>]   print the kinds of bug the routines keep
+#                                                                fixing one place at a time; checks nothing
 set -euo pipefail
 
 allow_test_only=0
+print_chains=0
 base=""
 for arg in "$@"; do
   case "$arg" in
     --allow-test-only) allow_test_only=1 ;;
+    --chains) print_chains=1 ;;
     -*)
       echo "rt-pre-pr-check: unknown flag $arg" >&2
       exit 2
@@ -77,6 +84,75 @@ is_test_source() {
   esac
 }
 
+# fix_chains <least> [<git log option>...] prints the chains of at least <least>
+# landed fixes. A chain is the bex-co[bot] fixes of the past 14 days whose texts
+# name each other's #N: one kind of bug, fixed one place at a time. With log
+# options, only the chains that those commits of base..HEAD name.
+#
+# Only the summary of a PR's text counts, and no sentence about overlap: later
+# sections and "No overlap with closed PRs (#434/#440 logstreams)" name work of
+# another kind. Whole texts joined twelve text fixes to four of another kind
+# through one aside in #627.
+fix_chains() {
+  local least="$1"
+  shift
+  python3 -c '
+import re, sys
+
+def named(text):
+    summary = re.split(r"(?m)^## (?!Summary)", text)[0]
+    numbers = set()
+    for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n|\n\s*(?=[-*] )", summary):
+        if "overlap" not in sentence.lower():
+            numbers.update(int(n) for n in re.findall(r"(?:(?<!\w)#|/pull/)(\d+)\b", sentence))
+    return numbers
+
+def read(path):
+    return open(path, encoding="utf-8", errors="replace").read()
+
+least = int(sys.argv[1])
+fixes = {}
+for record in read(sys.argv[2]).split("\x01")[1:]:
+    subject, body = record.split("\x02", 1)
+    landed = re.match(r"(fix\b.*) \(#(\d+)\)$", subject)
+    if landed:
+        fixes[int(landed[2])] = (landed[1], body)
+chains = []
+for number, (_, body) in fixes.items():
+    chain = {number} | (named(body) & fixes.keys())
+    for other in [c for c in chains if c & chain]:
+        chains.remove(other)
+        chain |= other
+    chains.append(chain)
+everything = sys.argv[3] == "0"
+wanted = set().union(*map(named, read(sys.argv[4]).split("\x01")))
+for chain in sorted(chains, key=max, reverse=True):
+    if len(chain) < least or not (everything or wanted & chain):
+        continue
+    print("  %d fixes: %s" % (len(chain), " ".join("#%d" % n for n in sorted(chain))))
+    for n in sorted(chain, reverse=True)[:5]:
+        print("    #%d %s" % (n, fixes[n][0]))
+' "$least" \
+    <(git log -E --author='^bex-co\[bot\] <' --since=14.days --format='%x01%s%x02%b' "$base") \
+    "$#" <([ "$#" = 0 ] || git log "$@" --format='%x01%B' "$base..HEAD")
+}
+
+if [ "$print_chains" = 1 ]; then
+  if ! git rev-parse --verify --quiet "$base" >/dev/null; then
+    echo "rt-pre-pr-check: no such base $base" >&2
+    exit 2
+  fi
+  chains="$(fix_chains 3)"
+  if [ -z "$chains" ]; then
+    echo "rt-pre-pr-check: no kind of bug was fixed three times on $base in the past 14 days."
+    exit 0
+  fi
+  echo "Kinds of bug that bex-co[bot] fixed three times or more on $base in the past 14 days, one place at a time (newest five of each):"
+  printf '%s\n' "$chains"
+  echo "The next fix of one of these brings the test that finds the rest: a commit line 'Class-guard: <path of the test>'."
+  exit 0
+fi
+
 changed="$(collect_changed_files)"
 if [ -z "$changed" ]; then
   echo "rt-pre-pr-check: no changed files relative to $base — nothing to ship (valid empty run)." >&2
@@ -111,6 +187,52 @@ is_test_only_path() {
   esac
 }
 
+# class_guard <kind> reads the branch's `Class-guard:` commit lines. It prints
+# nothing when one of them holds, and otherwise what is wrong with them. A line
+# holds when it names a file this diff changes, or, unless <kind> is `test`,
+# when it reads `none — <why>`.
+class_guard() {
+  local kind="$1" value path problem="No commit message has a Class-guard line."
+  while IFS= read -r value; do
+    [ -n "$value" ] || continue
+    if [[ "$value" =~ ^[Nn]one([^[:alnum:]_]|$) ]]; then
+      if [ "$kind" = test ]; then
+        problem="'Class-guard: none' names no test."
+      elif [[ "${value:4}" =~ [[:alnum:]] ]]; then
+        return 0
+      else
+        problem="'Class-guard: none' gives no reason."
+      fi
+      continue
+    fi
+    path="${value%%[[:space:]]*}"
+    path="${path//\`/}"
+    path="${path#"$root/"}"
+    path="${path#./}"
+    path="${path%%:*}"
+    path="${path%[,;.]}"
+    if [ -f "$path" ] && grep -Fxq -- "$path" <<<"$changed"; then
+      return 0
+    elif [ -e "$path" ]; then
+      problem="Class-guard names $path, which this diff does not change. If that test already finds every place, write 'Class-guard: none — $path already does'."
+    else
+      problem="Class-guard names $path, which does not exist."
+    fi
+  done < <(git log --format=%B "$base..HEAD" 2>/dev/null | sed -nE 's/^[Cc]lass-[Gg]uard:[[:space:]]*//p')
+  printf '%s\n' "$problem"
+}
+
+# A test that finds the next bug of a printed chain ships without a fix beside
+# it. guard_only prints nothing for such a branch, and otherwise what it lacks.
+guard_only() {
+  local problem
+  problem="$(class_guard test)"
+  if [ -z "$problem" ] && [ -z "$(fix_chains 3 --no-merges)" ]; then
+    problem="No commit message names a #N of a chain that --chains prints."
+  fi
+  printf '%s' "$problem"
+}
+
 if [ "$allow_test_only" = 0 ]; then
   only_tests=1
   while IFS= read -r path; do
@@ -119,11 +241,16 @@ if [ "$allow_test_only" = 0 ]; then
       break
     fi
   done <<<"$(collect_changed_files ACDMRTUXB)"
+  not_a_guard=""
   if [ "$only_tests" = 1 ]; then
+    not_a_guard="$(guard_only)"
+  fi
+  if [ -n "$not_a_guard" ]; then
     echo "rt-pre-pr-check: FAIL — this diff changes only tests:" >&2
     printf '%s\n' "$changed" | sed 's/^/  /' >&2
     echo "  A run that finds no real bug ships nothing: discard the tests and end with no commit and no PR." >&2
     echo "  Only routines whose job is the tests themselves pass --allow-test-only." >&2
+    echo "  One test does ship alone: the one that finds every place of a kind of bug that --chains prints. Its commit message names a #N of that chain and has the line 'Class-guard: <path of the test>'. Here: $not_a_guard" >&2
     exit 1
   fi
 fi
@@ -269,6 +396,29 @@ fi
 
 fail=0
 
+# The third fix of one kind of bug, and each later one, brings the test that
+# finds the next: reading for the other places missed them (#617
+# cleared the path #619 fixed, #651 the lines #657 and #658 fixed). Only a `fix`
+# commit is asked, and only when its message names a fix the kind is made of.
+if git rev-parse --verify --quiet "$base" >/dev/null 2>&1; then
+  repeated="$(fix_chains 2 -E --grep='^fix(\([^)]*\))?!?: ')"
+  if [ -n "$repeated" ]; then
+    guard_problem="$(class_guard any)"
+    if [ -n "$guard_problem" ]; then
+      {
+        echo "rt-pre-pr-check: FAIL — a commit of this branch names a kind of bug already fixed at least twice in the past 14 days, one place at a time:"
+        printf '%s\n' "$repeated"
+        echo "  $guard_problem"
+        echo "  Add the test that finds the next one, a test that lists every place and fails on a place nobody handled, and name it on a line of its own in the commit message (git commit --amend):"
+        echo "    Class-guard: <path of the test, changed in this diff>"
+        echo "  If such a test exists, cannot be written, or this is another kind of bug, this passes too. Repeat it in the PR body:"
+        echo "    Class-guard: none — <why>"
+      } >&2
+      fail=1
+    fi
+  fi
+fi
+
 # 1. Go formatting & per-package golangci-lint (modules discovered via nearest go.mod).
 go_files=()
 while IFS= read -r path; do
@@ -300,7 +450,7 @@ if [ "${#go_files[@]}" -gt 0 ]; then
       done | LC_ALL=C sort -u
     )
 
-    for mod_dir in "${go_mods[@]}"; do
+    for mod_dir in ${go_mods[@]+"${go_mods[@]}"}; do
       pkgs=()
       while IFS= read -r pkg; do
         [ -n "$pkg" ] && pkgs+=("./$pkg")
@@ -353,7 +503,7 @@ if [ "${#js_files[@]}" -gt 0 ]; then
     done | LC_ALL=C sort -u
   )
 
-  for pkg_dir in "${js_pkgs[@]}"; do
+  for pkg_dir in ${js_pkgs[@]+"${js_pkgs[@]}"}; do
     [ -x "$root/$pkg_dir/node_modules/.bin/eslint" ] || continue
     rel_files=()
     for f in "${js_files[@]}"; do

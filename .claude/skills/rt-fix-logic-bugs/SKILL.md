@@ -16,7 +16,7 @@ Follow the shared contract in [`../../rt-shared-contract.md`](../../rt-shared-co
 Logic-bugfixer additions:
 
 - **Scope:** parse `$ARGUMENTS` per Phase 1. Empty = pick a high-priority domain from Phase 1.
-- **No-bug = no PR (hard stop on test-only padding):** if the audit finds **no real, user- or caller-observable behavioral bug**, discard any exploratory tests, leave the working tree clean, make **no commit**, and open **no PR** — report the audited invariants in your summary only. Do **not** open `test-only` PRs, doc/comment-only PRs, routine `ledger.md` edits, or fixes for unconsumed fields / synthetic edge cases with no real user, security, or crash/DoS impact.
+- **No-bug = no PR (hard stop on test-only padding):** if the audit finds **no real, user- or caller-observable behavioral bug**, discard any exploratory tests, leave the working tree clean, make **no commit**, and open **no PR** — report the audited invariants in your summary only. Do **not** open `test-only` PRs, doc/comment-only PRs, routine `ledger.md` edits, or fixes for unconsumed fields / synthetic edge cases with no real user, security, or crash/DoS impact. The one exception is a [class guard](../../rt-shared-contract.md#class-guards) for a kind of bug that `--chains` prints.
 - **Cover the whole invariant surface:** whenever you fix a logic invariant (rounding/total agreement, plan-vs-apply gating, redaction, authz enforcement), audit and fix **every sibling projection, caller, and client consumer** (including `dashboard/`, `mobile/`, CLI, MCP, and sibling auth/validation helpers) in the same PR so one invariant never splits across follow-up PRs. Never mirror a sibling implementation without checking whether the sibling itself has the same bug.
 - **Guard-ordering & lifecycle checklist (mandatory before editing):**
   1. **Auth / OAuth capability first:** OAuth scope/capability checks (`checkCapability` / `RequireCapability`) MUST run before OpenFGA or DB existence lookups so narrowed tokens get `insufficient_scope` without probing resource existence; resource authorization MUST run before query-param / body validation so unauthorized callers get `401`/`403`/`404` instead of `400`.
@@ -34,7 +34,7 @@ Parse `$ARGUMENTS`: any path, directory, package, or logic topic. Scope is **all
 
 When `$ARGUMENTS` is empty, discover the target dynamically from git history:
 
-1. **Check recent routine history:** run `git log origin/main --since=14.days --author=bex-co --stat --oneline` to see which packages and invariants were recently fixed, then read the past 14 days' rejected PRs and their closing reasons as the shared contract's **Read what was rejected** step says: a rejected approach is not a candidate.
+1. **Check recent routine history:** run `git log origin/main --since=14.days --author=bex-co --stat --oneline` to see which packages and invariants were recently fixed, then read the past 14 days' rejected PRs and their closing reasons as the shared contract's **Read what was rejected** step says: a rejected approach is not a candidate. Then run `bash scripts/rt-pre-pr-check.sh --chains origin/main`: each group it prints is one kind of bug fixed three times or more, one place at a time. If you take a kind from that list, write its [class guard](../../rt-shared-contract.md#class-guards) first and fix what it finds.
 2. **Prefer recently changed production logic:** run `git log origin/main --since=7.days --name-only --diff-filter=AMCR` across the whole repo, exclude tests and non-production trees above, group by package/feature directory, and filter out units a routine already fixed (step 1's list) unless their production code changed _after_ that fix. Among the remaining high-risk logic units, pick by UTC time slot (`$(date -u +%H) % N`) so consecutive empty runs rotate across packages instead of re-auditing the same clean unit.
 3. **Fallback when quiet:** if no logic-bearing production code changed in the past 7 days, survey the repo's production source trees (excluding non-production trees above), skip units in step 1's list, and pick a high-risk logic unit by UTC time slot.
 4. Announce the chosen target and invariant before modeling.
@@ -54,7 +54,7 @@ Before hunting bugs, state the intended invariants in the conversation: e.g. "pr
 
 ## Phase 3 — Encode the model as tests
 
-Write property or table-driven tests beside the code using that tree's native test framework (e.g., `*_test.go` with `testing/quick` or hand-rolled generators for Go; `*.test.ts(x)` for JS/TS apps and drivers; `test_*.py` for Python; `*.test.sh` for shell scripts). Keep these tests only when they prove a real behavioral bug fixed in this run; if every invariant holds, discard the scratch tests and exit cleanly with zero commits.
+Write property or table-driven tests beside the code using that tree's native test framework (e.g., `*_test.go` with `testing/quick` or hand-rolled generators for Go; `*.test.ts(x)` for JS/TS apps and drivers; `test_*.py` for Python; `*.test.sh` for shell scripts). Keep these tests only when they prove a real behavioral bug fixed in this run, or are a class guard; if every invariant holds, discard the scratch tests and exit cleanly with zero commits.
 
 ## Phase 4 — Judge each failure
 

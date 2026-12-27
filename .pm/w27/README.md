@@ -9,12 +9,12 @@
 
 ## Inbox
 
-- [ ] **017** — [A routine that fixes the third bug of one kind must bring the test that finds the fourth](017.md) (~45m) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 3
 - [ ] **018** — [CLI CI runs `lego/cli` under the race detector, and its two tests that race are fixed](018.md) (~45m) ← left out of w27/016, 2026-12-27
 
 
 ## Closed
 
+- [x] **017** — [A routine that fixes the third bug of one kind must bring the test that finds the fourth](done/017.md) (~45m) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 3 — **DONE 2026-12-27**: the routines' pre-PR gate asks the third and later fix of one kind of bug for a `Class-guard:` test or a reason there is none, and `--chains` prints the kinds; replayed on 139 landed pull requests it asks 37 and passes every other fix
 - [x] **016** — [Backend CI runs the packages that share state under the race detector, and the six tests that race are fixed](done/016.md) (~1h) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 4 — **DONE 2026-12-27** (`e151e4a018`): a `race` job over twelve packages and the SSH gateway's passes on `main` in 4.3 minutes and cannot hold a deploy, and the six tests are fixed with no change to product code; `internal/api`, `apps`, `agentsessions` and `store` are not on its list
 - [x] **015** — [The dashboard drops the branches and texts for a service with no plan, which no service has](done/015.md) (~1h) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 2 — **DONE 2026-12-27**: the untiered branches and five texts are gone from the dashboard, a test pins that every create stores a tier, and the routines are told not to add the state back
 - [x] **m1142** — [Text Postgres cannot store is refused in a Blueprint and cannot fail a write](done/m1142/README.md) (8 tasks) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 1 — **DONE 2026-12-27**: validate, deploy and sync refuse a NUL by field and line; every store writer of the 74 free-text columns drops what Postgres refuses, each proved on Postgres; and a migration that adds a text or `jsonb` column nobody has classified fails a test that names it
