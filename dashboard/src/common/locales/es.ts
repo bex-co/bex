@@ -55,6 +55,7 @@ const esCommon: Record<string, string> = {
   "common.topbarShortcuts": "Accesos directos",
   "common.topbarServices": "Servicios",
   "common.topbarSearchShowAll": "Mostrar todo ({total}): {kind}",
+  "common.topbarSearchFilter": "Filtrar resultados por tipo",
   "common.topbarSearchUngrouped": "Servicios sin agrupar",
   "common.topbarSearchNever": "Nunca",
   "common.topbarSearchServiceCount_one": "{count} servicio",
@@ -79,6 +80,12 @@ const esCommon: Record<string, string> = {
   "common.searchShortcutGitCredentialsDescription": "Conecta GitHub",
   "common.searchShortcutAuditLogs": "Registros de auditoría",
   "common.searchShortcutAuditLogsDescription": "Exporta registros de auditoría",
+  "common.searchShortcutMetricsStreamDescription":
+    "Gestiona las métricas en Observabilidad",
+  "common.searchShortcutLogStreamsDescription":
+    "Gestiona los flujos de registros en Observabilidad",
+  "common.searchShortcutOpenSandbox": "Abrir sandbox",
+  "common.searchShortcutOpenSnapshot": "Abrir snapshot",
   "common.searchShortcutApiKeys": "Claves de API",
   "common.searchShortcutApiKeysDescription": "Crea claves de API",
   "common.searchShortcutSshKeys": "Claves SSH",
@@ -93,6 +100,10 @@ const esCommon: Record<string, string> = {
   "common.searchShortcutMcpServer": "Servidor MCP",
   "common.searchShortcutMcpServerDescription":
     "Gestiona tus servicios de bex desde apps de IA",
+  "common.searchShortcutBuildSourcesDocs":
+    "Documentación de fuentes de compilación",
+  "common.searchShortcutBuildSourcesDocsDescription":
+    "Reutiliza compilaciones entre servicios",
   "common.topbarSwitchProject": "Cambiar de proyecto",
   "common.topbarSwitchEnvironment": "Cambiar de entorno",
   "common.topbarSwitchService": "Cambiar de servicio",

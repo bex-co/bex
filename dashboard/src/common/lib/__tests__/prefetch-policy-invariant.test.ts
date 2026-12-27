@@ -46,6 +46,8 @@ const ALLOWED: Record<string, string> = {
   "features/keyvalue/hooks/use-key-values.ts: KeyValuesDocument":
     SEARCH_REFRESH,
   "features/services/hooks/use-services.ts: ServicesDocument": SEARCH_REFRESH,
+  "features/webhooks/hooks/use-webhooks.ts: WebhookEndpointsDocument":
+    SEARCH_REFRESH,
   "features/agent-sessions/hooks/use-composer-sessions.ts: AgentSessionsDocument":
     "the mention picker reads the workspace's sessions afresh once per opening, beside the rail's page (w35/m1143)",
   "features/build-sources/hooks/use-build-sources-list.ts: BuildSourcesDocument":
@@ -77,7 +79,7 @@ const ALLOWED: Record<string, string> = {
   "features/sandbox-group-pages/hooks/use-group-pages.ts: SandboxDetailsDocument":
     "a drawer opened in the page has no loader read, and the cache may hold the sandbox as an earlier opening left it",
   "features/sandbox-groups/hooks/use-sandbox-groups.ts: SandboxGroupsDocument":
-    "primed on /sandbox-groups and the overview; a project's environment cards read it afresh",
+    "primed on /sandbox-groups and the overview; a project's environment cards and ⌘K read it afresh",
   "features/team/hooks/use-team.ts: WorkspaceMembersDocument":
     "primed on Workspace Settings; the Getting Started card reads it afresh",
   "features/workspaces/hooks/use-workspace-ip-allow-list.ts: WorkspaceIpAllowListDocument":

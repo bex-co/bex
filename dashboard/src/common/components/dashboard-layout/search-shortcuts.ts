@@ -1,6 +1,9 @@
 import { ACCOUNT_API_KEYS_HASH } from "@/common/lib/account-settings-anchors";
 import {
+  Activity,
   BookOpen,
+  Box,
+  Camera,
   Container,
   GitBranch,
   KeyRound,
@@ -9,6 +12,7 @@ import {
   Terminal,
   type LucideIcon,
 } from "lucide-react";
+import type { ResultTarget } from "./search-result-item";
 import type { en } from "@/i18n";
 
 /**
@@ -34,8 +38,8 @@ export type SearchShortcut = {
   adminOnly?: boolean;
 } & (
   | {
-      /** A section of a Settings page: the route and the section's anchor. */
-      to: "/settings" | "/workspace/settings";
+      /** A section of a page: the route and the section's anchor. */
+      to: "/settings" | "/workspace/settings" | "/observability";
       hash: string;
     }
   | {
@@ -81,6 +85,24 @@ export const SEARCH_SHORTCUTS: readonly SearchShortcut[] = [
     hash: "audit-logs",
   },
   {
+    id: "metrics-stream",
+    labelKey: "observability.metricsTitle",
+    descriptionKey: "common.searchShortcutMetricsStreamDescription",
+    keywords: ["otel", "metrics stream", "open telemetry"],
+    icon: Activity,
+    to: "/observability",
+    hash: "metrics-stream",
+  },
+  {
+    id: "log-streams",
+    labelKey: "observability.title",
+    descriptionKey: "common.searchShortcutLogStreamsDescription",
+    keywords: ["logstreams", "log streams"],
+    icon: Activity,
+    to: "/observability",
+    hash: "log-streams",
+  },
+  {
     id: "api-keys",
     labelKey: "common.searchShortcutApiKeys",
     descriptionKey: "common.searchShortcutApiKeysDescription",
@@ -124,6 +146,21 @@ export const SEARCH_SHORTCUTS: readonly SearchShortcut[] = [
     icon: BookOpen,
     href: "https://bex.co/docs/mcp-server",
   },
+  {
+    id: "build-sources-docs",
+    labelKey: "common.searchShortcutBuildSourcesDocs",
+    descriptionKey: "common.searchShortcutBuildSourcesDocsDescription",
+    keywords: [
+      "build source",
+      "build sources",
+      "build reuse",
+      "builds source",
+      "builds sources",
+      "builds reuse",
+    ],
+    icon: BookOpen,
+    href: "https://bex.co/docs/platform/build-sources",
+  },
 ];
 
 /**
@@ -140,16 +177,7 @@ export const PAGE_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
     "shared build",
   ],
   "/env-groups": ["env", "env vars", "environment variables", "secrets"],
-  // Render's "Log Streams" and "Metrics Stream" shortcuts open this page's
-  // sections (w6/m1004).
-  "/observability": [
-    "observability",
-    "logstreams",
-    "log streams",
-    "otel",
-    "metrics stream",
-    "open telemetry",
-  ],
+  "/observability": ["observability"],
   "/webhooks": ["webhook", "webhooks", "integration", "integrations"],
   "/billing": ["billing", "payment", "subscription", "plan", "invoice"],
   "/settings": ["settings", "account", "profile", "user"],
@@ -181,4 +209,38 @@ export function matchesShortcut(
     name.toLowerCase().includes(query) ||
     keywords.some((keyword) => keyword.toLowerCase().includes(query))
   );
+}
+
+/** Render opens a pasted id of this many characters or more. */
+const ID_MIN_LENGTH = 24;
+
+/**
+ * The page of a sandbox or snapshot whose id was pasted, as Render offers it:
+ * by the id's shape alone, so an id that does not exist is offered too.
+ * `search` is trimmed.
+ */
+export function idShortcut(search: string):
+  | {
+      descriptionKey: keyof typeof en;
+      icon: LucideIcon;
+      target: ResultTarget;
+    }
+  | undefined {
+  if (search.length < ID_MIN_LENGTH) return undefined;
+  if (search.startsWith("sbx-"))
+    return {
+      descriptionKey: "common.searchShortcutOpenSandbox",
+      icon: Box,
+      target: { to: "/sandboxes/$sandboxId", params: { sandboxId: search } },
+    };
+  if (search.startsWith("snp-"))
+    return {
+      descriptionKey: "common.searchShortcutOpenSnapshot",
+      icon: Camera,
+      target: {
+        to: "/sandbox-snapshots/$snapshotId",
+        params: { snapshotId: search },
+      },
+    };
+  return undefined;
 }

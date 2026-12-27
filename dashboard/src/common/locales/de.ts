@@ -56,6 +56,7 @@ const deCommon: Record<string, string> = {
   "common.topbarShortcuts": "Verknüpfungen",
   "common.topbarServices": "Services",
   "common.topbarSearchShowAll": "Alle {total} {kind} anzeigen",
+  "common.topbarSearchFilter": "Ergebnisse nach Art filtern",
   "common.topbarSearchUngrouped": "Nicht gruppierte Services",
   "common.topbarSearchNever": "Nie",
   "common.topbarSearchServiceCount_one": "{count} Service",
@@ -79,6 +80,12 @@ const deCommon: Record<string, string> = {
   "common.searchShortcutGitCredentialsDescription": "GitHub verbinden",
   "common.searchShortcutAuditLogs": "Audit-Logs",
   "common.searchShortcutAuditLogsDescription": "Audit-Logs exportieren",
+  "common.searchShortcutMetricsStreamDescription":
+    "Metriken in Observability verwalten",
+  "common.searchShortcutLogStreamsDescription":
+    "Log-Streams in Observability verwalten",
+  "common.searchShortcutOpenSandbox": "Sandbox öffnen",
+  "common.searchShortcutOpenSnapshot": "Snapshot öffnen",
   "common.searchShortcutApiKeys": "API-Schlüssel",
   "common.searchShortcutApiKeysDescription": "API-Schlüssel erstellen",
   "common.searchShortcutSshKeys": "SSH-Schlüssel",
@@ -94,6 +101,9 @@ const deCommon: Record<string, string> = {
   "common.searchShortcutMcpServer": "MCP-Server",
   "common.searchShortcutMcpServerDescription":
     "Deine bex-Services aus KI-Apps verwalten",
+  "common.searchShortcutBuildSourcesDocs": "Dokumentation zu Build-Quellen",
+  "common.searchShortcutBuildSourcesDocsDescription":
+    "Builds für mehrere Services wiederverwenden",
   "common.topbarSwitchProject": "Projekt wechseln",
   "common.topbarSwitchEnvironment": "Umgebung wechseln",
   "common.topbarSwitchService": "Service wechseln",

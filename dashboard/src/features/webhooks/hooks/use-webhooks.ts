@@ -9,7 +9,7 @@ import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
 } from "@/common/lib/polling";
-import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
+import { listFetchPolicy, type RefreshOption } from "@/common/lib/fetch-policy";
 import type {
   WebhookDeliveryStatus,
   WebhookEndpointView,
@@ -59,7 +59,7 @@ export interface UseWebhooksResult {
   refetch: () => Promise<unknown>;
 }
 
-interface UseWebhooksOptions {
+interface UseWebhooksOptions extends RefreshOption {
   /** Keep list status current while it is visible; forms only need one name snapshot. */
   poll?: boolean;
 }
@@ -72,6 +72,7 @@ interface UseWebhooksOptions {
  */
 export function useWebhooks({
   poll = true,
+  refresh = false,
 }: UseWebhooksOptions = {}): UseWebhooksResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
@@ -79,7 +80,7 @@ export function useWebhooks({
     useQuery(WebhookEndpointsDocument, {
       variables: { ownerId: currentWorkspaceId },
       skip: !resolved,
-      fetchPolicy: PRIMED_FETCH_POLICY,
+      fetchPolicy: listFetchPolicy(refresh),
       errorPolicy: "none",
       pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
       skipPollAttempt: skipPollWhenHidden,
@@ -88,5 +89,12 @@ export function useWebhooks({
 
   const endpoints = useMemo(() => toViews(data?.webhookEndpoints), [data]);
 
-  return { endpoints, loading: !resolved || loading, error, stale, refetch };
+  return {
+    endpoints,
+    // A refresh keeps the rows it has: only the first read is loading.
+    loading: !resolved || (loading && data === undefined),
+    error,
+    stale,
+    refetch,
+  };
 }

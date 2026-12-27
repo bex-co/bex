@@ -161,6 +161,12 @@ vi.mock("@/features/blueprints/hooks/use-blueprints", () => ({
   }),
 }));
 
+vi.mock("@/features/webhooks/hooks/use-webhooks", () => ({
+  useWebhooks: () => ({ endpoints: [], loading: false }),
+}));
+vi.mock("@/features/sandbox-groups/hooks/use-sandbox-groups", () => ({
+  useSandboxGroups: () => ({ groups: [], loading: false }),
+}));
 vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
   useEnvGroups: () => ({
     groups: [{ id: "evg-shared", name: "Shared secrets" }],
@@ -563,7 +569,9 @@ describe("dashboard topbar navigation", () => {
     // or type-label contains it.
     await user.type(screen.getByRole("combobox"), "webhooks");
 
-    expect(await screen.findByText("Webhooks")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("option", { name: "Webhooks" }),
+    ).toBeInTheDocument();
     expect(headings()).toEqual(["Shortcuts"]);
   });
 

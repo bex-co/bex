@@ -10,7 +10,7 @@ import { codedGraphQLError } from "@/test/mocks/apollo";
 import { a11yViolations } from "@/test/axe";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 
-// The dialog resolves resources through six feature hooks + the router; mock
+// The dialog resolves resources through its feature hooks + the router; mock
 // them so the test drives only the service-result rendering. Only services are
 // populated (with distinct types); the other kinds stay empty.
 const navigate = vi.hoisted(() => vi.fn());
@@ -56,6 +56,16 @@ const lists = vi.hoisted(() => ({
     error: undefined as unknown,
   },
   buildSources: {
+    rows: [] as object[],
+    loading: false,
+    error: undefined as unknown,
+  },
+  webhooks: {
+    rows: [] as object[],
+    loading: false,
+    error: undefined as unknown,
+  },
+  sandboxGroups: {
     rows: [] as object[],
     loading: false,
     error: undefined as unknown,
@@ -139,13 +149,34 @@ vi.mock("@/features/build-sources/hooks/use-build-sources-list", () => ({
     error: lists.buildSources.error,
   }),
 }));
+vi.mock("@/features/webhooks/hooks/use-webhooks", () => ({
+  useWebhooks: (options?: unknown) => {
+    pollOptions.set("useWebhooks", options);
+    return {
+      endpoints: lists.webhooks.rows.map((row) => ({ enabled: true, ...row })),
+      loading: lists.webhooks.loading,
+      error: lists.webhooks.error,
+    };
+  },
+}));
+vi.mock("@/features/sandbox-groups/hooks/use-sandbox-groups", () => ({
+  useSandboxGroups: () => ({
+    groups: lists.sandboxGroups.rows,
+    loading: lists.sandboxGroups.loading,
+    error: lists.sandboxGroups.error,
+  }),
+}));
 
-// Where each resource is; null until it is read.
-const where = vi.hoisted(() => ({ placement: null as object | null }));
+// Where each resource is, and the environments; null until it is read.
+const NOWHERE = vi.hoisted(() => ({ projects: [], environments: [] }));
+const where = vi.hoisted(() => ({
+  placement: null as object | null,
+  error: undefined as unknown,
+}));
 vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
   useWorkspacePlacement: () => ({
     placement: where.placement,
-    error: undefined,
+    error: where.error,
   }),
 }));
 
@@ -170,7 +201,8 @@ beforeEach(() => {
   navigate.mockReset();
   pollOptions.clear();
   role.admin = true;
-  where.placement = null;
+  where.placement = NOWHERE;
+  where.error = undefined;
   flags.agents = true;
   flags.router = true;
   for (const list of Object.values(lists)) {
@@ -211,6 +243,7 @@ describe("GlobalSearchDialog", () => {
       useProjects: { poll: false },
       useEnvGroups: { poll: false, refresh: true },
       useBlueprints: { poll: false, refresh: true },
+      useWebhooks: { poll: false, refresh: true },
     });
   });
 
@@ -368,7 +401,23 @@ describe("GlobalSearchDialog", () => {
       git: { repoUrl: "https://github.com/acme/discourse", branch: "main" },
       image: null,
     },
+    webhooks: { id: "whk-d", name: "discourse-hook" },
+    sandboxGroups: { id: "sbg-d", name: "discourse-boxes" },
   } as const;
+
+  const environment = (
+    id: string,
+    name: string,
+    serviceIds: string[] = [],
+  ) => ({
+    id,
+    name,
+    projectId: "prj-1",
+    serviceIds,
+    databaseIds: [] as string[],
+    keyValueIds: [] as string[],
+    envGroupIds: [] as string[],
+  });
 
   function typeQuery(value: string) {
     const input = screen.getByRole("combobox");
@@ -400,6 +449,27 @@ describe("GlobalSearchDialog", () => {
       expect(input).toHaveFocus();
     },
   );
+
+  it("shows Loading, never the empty message, while the environments are pending", () => {
+    where.placement = null;
+    const { rerender } = render(
+      <GlobalSearchDialog open onOpenChange={vi.fn()} />,
+    );
+    typeQuery("staging");
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByText(EMPTY)).toBeNull();
+
+    where.error = codedGraphQLError("FORBIDDEN");
+    rerender(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+    expect(screen.getByText(EMPTY)).toBeInTheDocument();
+
+    where.error = new Error("Failed to fetch");
+    rerender(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+    expect(
+      screen.getByText("Some resources couldn't be loaded."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(EMPTY)).toBeNull();
+  });
 
   it("keeps an already-matching cached row selectable beside Loading", () => {
     lists.blueprints.loading = true;
@@ -491,6 +561,8 @@ describe("GlobalSearchDialog", () => {
     it.each([
       ["git", "Git credentials", "/settings", "integrations"],
       ["audit", "Audit Logs", "/workspace/settings", "audit-logs"],
+      ["otel", "Metrics Stream", "/observability", "metrics-stream"],
+      ["log streams", "Log Streams", "/observability", "log-streams"],
       ["ssh", "SSH Keys", "/settings", "ssh-public-keys"],
       ["CLI tokens", "CLI Tokens", "/settings", "cli-tokens"],
       [
@@ -513,6 +585,7 @@ describe("GlobalSearchDialog", () => {
       ["environment variables", "https://bex.co/docs/platform/secrets"],
       ["custom domain", "https://bex.co/docs/platform/custom-domains"],
       ["mcp", "https://bex.co/docs/mcp-server"],
+      ["build reuse", "https://bex.co/docs/platform/build-sources"],
     ])("opens the docs for %s in a new tab, over the search", (query, href) => {
       const onOpenChange = vi.fn();
       render(<GlobalSearchDialog open onOpenChange={onOpenChange} />);
@@ -534,6 +607,25 @@ describe("GlobalSearchDialog", () => {
       expect(onOpenChange).not.toHaveBeenCalled();
       expect(input).toHaveValue(query);
     });
+
+    it.each([
+      ["sbx-", "Open sandbox", "/sandboxes/$sandboxId", "sandboxId"],
+      ["snp-", "Open snapshot", "/sandbox-snapshots/$snapshotId", "snapshotId"],
+    ])(
+      "opens a pasted %s id of 24 characters, and offers nothing for 23 (w39/m9)",
+      (prefix, description, to, param) => {
+        const id = prefix.padEnd(24, "x");
+        render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+        typeQuery(id.slice(0, 23));
+        expect(screen.queryAllByRole("option")).toEqual([]);
+        const input = typeQuery(` ${id} `);
+        expect(
+          screen.getByRole("option", { name: `${id} ${description}` }),
+        ).toBeInTheDocument();
+        enter(input);
+        expect(navigate).toHaveBeenCalledWith({ to, params: { [param]: id } });
+      },
+    );
 
     it("matches Render's keywords: 'token' finds the three credentials", () => {
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
@@ -710,21 +802,31 @@ describe("GlobalSearchDialog", () => {
       lists.services.rows = [MATCHES.services];
       for (const [kind, row] of Object.entries(MATCHES))
         lists[kind as keyof typeof MATCHES].rows = [row];
+      where.placement = {
+        projects: [],
+        environments: [environment("evm-d", "discourse-staging")],
+      };
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
       expect(headings()).toEqual([
         "Shortcuts",
         "Services",
         "Projects",
+        "Environments",
         "Environment Groups",
         "Blueprints",
+        "Webhooks",
+        "Sandbox Groups",
         "Build Sources",
       ]);
       typeQuery("discourse");
       expect(headings()).toEqual([
         "Services",
         "Projects",
+        "Environments",
         "Environment Groups",
         "Blueprints",
+        "Webhooks",
+        "Sandbox Groups",
         "Build Sources",
       ]);
     });
@@ -908,15 +1010,6 @@ describe("GlobalSearchDialog", () => {
   describe("shows where a result lives, when it changed and its status (w39/m8)", () => {
     const ago = (days: number) =>
       new Date(Date.now() - days * 86_400_000 - 60_000).toISOString();
-    const environment = (id: string, name: string, serviceIds: string[]) => ({
-      id,
-      name,
-      projectId: "prj-1",
-      serviceIds,
-      databaseIds: [] as string[],
-      keyValueIds: [] as string[],
-      envGroupIds: [] as string[],
-    });
     const PROJECT = {
       id: "prj-1",
       name: "shop",
@@ -996,8 +1089,28 @@ describe("GlobalSearchDialog", () => {
             envGroupIds: ["evg-1"],
           },
           environment("evm-2", "Staging", ["srv-2"]),
+          { ...environment("evm-3", "Orphan"), projectId: "prj-gone" },
         ],
       };
+      lists.webhooks.rows = [
+        {
+          id: "whk-1",
+          name: "hook-ok",
+          latestStatus: "delivered",
+          latestSentAt: ago(1),
+        },
+        {
+          id: "whk-2",
+          name: "hook-off",
+          enabled: false,
+          latestStatus: "failed",
+          latestSentAt: ago(2),
+        },
+        { id: "whk-3", name: "hook-new", latestStatus: "" },
+      ];
+      lists.sandboxGroups.rows = [
+        { id: "sbg-1", name: "pool-a", updatedAt: ago(4) },
+      ];
     });
 
     it("tells two services of one name apart, a suspended one included", () => {
@@ -1025,6 +1138,15 @@ describe("GlobalSearchDialog", () => {
       ["exs-1", ["stack Blueprint 8d In Sync"]],
       ["prj-1", ["shop Project 3 services 2d All resources running"]],
       ["prj-2", ["bare Project 0 services Never No resources yet"]],
+      [
+        "staging",
+        ["shop / Staging Environment 1 service 5d All resources running"],
+      ],
+      ["orphan", ["Orphan Environment 0 services Never No resources yet"]],
+      ["hook-ok", ["hook-ok Webhook 1d Successful"]],
+      ["hook-off", ["hook-off Webhook 2d Disabled"]],
+      ["hook-new", ["hook-new Webhook Never"]],
+      ["pool-a", ["pool-a Sandbox Group 4d Ready"]],
     ])("%s", (query, rows) => {
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
       expect(names(query)).toEqual(rows);
@@ -1033,8 +1155,14 @@ describe("GlobalSearchDialog", () => {
     it("shows no place while it is unread, rather than Ungrouped services", () => {
       where.placement = null;
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
-      expect(names("orders")).toEqual(["orders Database 2d Available"]);
-      expect(names("builder-in")).toEqual(["builder-in Build Source 9d"]);
+      expect(names("orders")).toEqual([
+        "orders Database 2d Available",
+        "Loading…",
+      ]);
+      expect(names("builder-in")).toEqual([
+        "builder-in Build Source 9d",
+        "Loading…",
+      ]);
       expect(screen.queryByText("Ungrouped services")).toBeNull();
     });
 
@@ -1048,6 +1176,226 @@ describe("GlobalSearchDialog", () => {
     it("has no accessibility violation", async () => {
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
       typeQuery("a");
+      expect(await a11yViolations(document.body)).toEqual([]);
+    });
+  });
+
+  // w39/m9: the kinds bex left out, and Render's filter strip.
+  describe("finds environments, webhooks and sandbox groups (w39/m9)", () => {
+    beforeEach(() => {
+      where.placement = {
+        projects: [{ id: "prj-1", name: "shop" }],
+        environments: [environment("evm-1", "Staging")],
+      };
+      lists.webhooks.rows = [{ id: "whk-1", name: "deploy-hook" }];
+      lists.sandboxGroups.rows = [{ id: "sbg-1", name: "Default" }];
+    });
+
+    it.each([
+      [
+        "staging",
+        "/project/$projectId/environment/$environmentId",
+        { projectId: "prj-1", environmentId: "evm-1" },
+      ],
+      ["deploy-hook", "/webhook/$webhookId", { webhookId: "whk-1" }],
+      [
+        "default",
+        "/sandbox-groups/$sandboxGroupId",
+        { sandboxGroupId: "sbg-1" },
+      ],
+    ])("%s + Enter opens it", (query, to, params) => {
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      const input = typeQuery(query);
+      expect(screen.getAllByRole("option")).toHaveLength(1);
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(navigate).toHaveBeenCalledWith({ to, params });
+    });
+
+    it("does not find an environment by its project's name", () => {
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("shop");
+      expect(screen.getByText(EMPTY)).toBeInTheDocument();
+    });
+
+    it.each(["sandbox", "snapshots"])("finds the groups by %s", (query) => {
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery(query);
+      expect(
+        screen.getByRole("option", { name: /^Default Sandbox Group/ }),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("the filter strip (w39/m9)", () => {
+    const tab = (name: string) => screen.getByRole("tab", { name });
+    const results = () =>
+      screen.getAllByRole("option").map((o) => o.getAttribute("href"));
+    const selected = () =>
+      screen.getByRole("option", { selected: true }).getAttribute("href");
+
+    beforeEach(() => {
+      lists.services.rows = [
+        { id: "srv-1", name: "deploy-api", type: "web_service" },
+      ];
+      lists.webhooks.rows = [
+        { id: "whk-1", name: "deploy-hook" },
+        { id: "whk-2", name: "deploy-hook-2" },
+      ];
+    });
+
+    it("has a tab per heading, one without matches disabled, only over a query's results", () => {
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      expect(screen.queryByRole("tablist")).toBeNull();
+      typeQuery("deploy");
+      expect(
+        screen.getByRole("tablist", { name: "Filter results by kind" }),
+      ).toBeInTheDocument();
+      expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual([
+        "All",
+        "Shortcuts",
+        "Services",
+        "Projects",
+        "Environments",
+        "Environment Groups",
+        "Blueprints",
+        "Webhooks",
+        "Sandbox Groups",
+        "Build Sources",
+      ]);
+      expect(
+        screen
+          .getAllByRole("tab")
+          .filter((x) => !(x as HTMLButtonElement).disabled)
+          .map((x) => x.textContent),
+      ).toEqual(["All", "Services", "Webhooks"]);
+      expect(tab("All")).toHaveAttribute("aria-selected", "true");
+      typeQuery("QA_NO_MATCH");
+      expect(screen.queryByRole("tablist")).toBeNull();
+    });
+
+    it("narrows to a kind on a click, and the arrow keys then move through it alone", async () => {
+      const user = userEvent.setup();
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      const input = typeQuery("deploy");
+      expect(results()).toHaveLength(3);
+      await user.click(tab("Webhooks"));
+      expect(results()).toEqual(["/webhook/whk-1", "/webhook/whk-2"]);
+      expect(input).toHaveFocus();
+      expect(selected()).toBe("/webhook/whk-1");
+      await user.keyboard("{ArrowDown}{ArrowDown}");
+      expect(selected()).toBe("/webhook/whk-2");
+
+      // Back to All starts from the first result again.
+      await user.click(tab("All"));
+      expect(selected()).toBe("/services/srv-1");
+    });
+
+    it("takes Left, Right, Home, End and Enter without opening a result", async () => {
+      const user = userEvent.setup();
+      const onOpenChange = vi.fn();
+      render(<GlobalSearchDialog open onOpenChange={onOpenChange} />);
+      const input = typeQuery("deploy");
+      await user.tab();
+      expect(tab("All")).toHaveFocus();
+      const steps = [
+        ["{ArrowLeft}", "Webhooks"],
+        ["{ArrowRight}", "All"],
+        ["{ArrowRight}", "Services"],
+        ["{End}", "Webhooks"],
+        ["{Home}", "All"],
+        ["{End}", "Webhooks"],
+        ["{Enter}", "Webhooks"],
+      ];
+      for (const [key, name] of steps) {
+        await user.keyboard(key);
+        await vi.waitFor(() => expect(tab(name)).toHaveFocus());
+        expect(tab(name)).toHaveAttribute("aria-selected", "true");
+      }
+      expect(navigate).not.toHaveBeenCalled();
+      expect(onOpenChange).not.toHaveBeenCalled();
+
+      await user.keyboard("{ArrowDown}");
+      expect(input).toHaveFocus();
+      expect(selected()).toBe("/webhook/whk-2");
+      await user.keyboard("{Enter}");
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/webhook/$webhookId",
+        params: { webhookId: "whk-2" },
+      });
+    });
+
+    it("shows All while the chosen kind has no match, and the kind again once it has", async () => {
+      const user = userEvent.setup();
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("deploy");
+      await user.click(tab("Webhooks"));
+      typeQuery("deploy-api");
+      expect(tab("All")).toHaveAttribute("aria-selected", "true");
+      expect(results()).toEqual(["/services/srv-1"]);
+      typeQuery("deploy");
+      expect(tab("Webhooks")).toHaveAttribute("aria-selected", "true");
+      expect(results()).toEqual(["/webhook/whk-1", "/webhook/whk-2"]);
+    });
+
+    it("forgets the chosen kind when All is clicked while it shows All", async () => {
+      const user = userEvent.setup();
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("deploy");
+      await user.click(tab("Webhooks"));
+      typeQuery("deploy-api");
+      await user.click(tab("All"));
+      typeQuery("deploy");
+      expect(tab("All")).toHaveAttribute("aria-selected", "true");
+      expect(results()).toHaveLength(3);
+    });
+
+    it("opens again on All and the first result", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(
+        <GlobalSearchDialog open onOpenChange={vi.fn()} />,
+      );
+      typeQuery("deploy");
+      await user.click(tab("Webhooks"));
+      rerender(<GlobalSearchDialog open={false} onOpenChange={vi.fn()} />);
+      rerender(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      expect(screen.getAllByRole("option")[0]).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      typeQuery("deploy");
+      expect(tab("All")).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("returns to All when the query is cleared", async () => {
+      const user = userEvent.setup();
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("deploy");
+      await user.click(tab("Webhooks"));
+      typeQuery(" ");
+      expect(screen.queryByRole("tablist")).toBeNull();
+      expect(results()).toContain("/services/srv-1");
+      typeQuery("deploy");
+      expect(tab("All")).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("keeps a kind that is still loading enabled", async () => {
+      const user = userEvent.setup();
+      lists.webhooks.rows = [];
+      lists.webhooks.loading = true;
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("deploy");
+      expect(tab("Blueprints")).toBeDisabled();
+      await user.click(tab("Webhooks"));
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "Loading…",
+      ]);
+      await user.click(tab("Services"));
+      expect(results()).toEqual(["/services/srv-1"]);
+    });
+
+    it("has no accessibility violation", async () => {
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("deploy");
       expect(await a11yViolations(document.body)).toEqual([]);
     });
   });

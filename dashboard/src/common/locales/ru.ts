@@ -56,6 +56,7 @@ const ruCommon: Record<string, string> = {
   "common.topbarShortcuts": "Ярлыки",
   "common.topbarServices": "Сервисы",
   "common.topbarSearchShowAll": "Показать все ({total}): {kind}",
+  "common.topbarSearchFilter": "Фильтр результатов по типу",
   "common.topbarSearchUngrouped": "Сервисы без проекта",
   "common.topbarSearchNever": "Никогда",
   "common.topbarSearchServiceCount_one": "{count} сервис",
@@ -81,6 +82,12 @@ const ruCommon: Record<string, string> = {
   "common.searchShortcutGitCredentialsDescription": "Подключите GitHub",
   "common.searchShortcutAuditLogs": "Журналы аудита",
   "common.searchShortcutAuditLogsDescription": "Экспортируйте журналы аудита",
+  "common.searchShortcutMetricsStreamDescription":
+    "Управляйте метриками в разделе «Наблюдаемость»",
+  "common.searchShortcutLogStreamsDescription":
+    "Управляйте потоками логов в разделе «Наблюдаемость»",
+  "common.searchShortcutOpenSandbox": "Открыть песочницу",
+  "common.searchShortcutOpenSnapshot": "Открыть снимок",
   "common.searchShortcutApiKeys": "API-ключи",
   "common.searchShortcutApiKeysDescription": "Создавайте API-ключи",
   "common.searchShortcutSshKeys": "SSH-ключи",
@@ -95,6 +102,9 @@ const ruCommon: Record<string, string> = {
   "common.searchShortcutMcpServer": "MCP-сервер",
   "common.searchShortcutMcpServerDescription":
     "Управляйте сервисами bex из ИИ-приложений",
+  "common.searchShortcutBuildSourcesDocs": "Документация по источникам сборки",
+  "common.searchShortcutBuildSourcesDocsDescription":
+    "Используйте одну сборку в нескольких сервисах",
   "common.topbarSwitchProject": "Сменить проект",
   "common.topbarSwitchEnvironment": "Сменить окружение",
   "common.topbarSwitchService": "Сменить сервис",

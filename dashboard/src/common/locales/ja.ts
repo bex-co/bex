@@ -51,6 +51,7 @@ const jaCommon: Record<string, string> = {
   "common.topbarShortcuts": "ショートカット",
   "common.topbarServices": "サービス",
   "common.topbarSearchShowAll": "{kind}をすべて表示（{total} 件）",
+  "common.topbarSearchFilter": "種類で結果を絞り込む",
   "common.topbarSearchUngrouped": "未グループのサービス",
   "common.topbarSearchNever": "なし",
   "common.topbarSearchServiceCount_other": "{count} 件のサービス",
@@ -73,6 +74,12 @@ const jaCommon: Record<string, string> = {
   "common.searchShortcutGitCredentialsDescription": "GitHub を接続",
   "common.searchShortcutAuditLogs": "監査ログ",
   "common.searchShortcutAuditLogsDescription": "監査ログをエクスポート",
+  "common.searchShortcutMetricsStreamDescription":
+    "オブザーバビリティでメトリクスを管理",
+  "common.searchShortcutLogStreamsDescription":
+    "オブザーバビリティでログストリームを管理",
+  "common.searchShortcutOpenSandbox": "サンドボックスを開く",
+  "common.searchShortcutOpenSnapshot": "スナップショットを開く",
   "common.searchShortcutApiKeys": "API キー",
   "common.searchShortcutApiKeysDescription": "API キーを発行",
   "common.searchShortcutSshKeys": "SSH キー",
@@ -85,6 +92,9 @@ const jaCommon: Record<string, string> = {
   "common.searchShortcutMcpServer": "MCP サーバー",
   "common.searchShortcutMcpServerDescription":
     "AI アプリから bex のサービスを管理",
+  "common.searchShortcutBuildSourcesDocs": "ビルドソースのドキュメント",
+  "common.searchShortcutBuildSourcesDocsDescription":
+    "ビルドを複数のサービスで再利用",
   "common.topbarSwitchProject": "プロジェクトを切り替え",
   "common.topbarSwitchEnvironment": "環境を切り替え",
   "common.topbarSwitchService": "サービスを切り替え",

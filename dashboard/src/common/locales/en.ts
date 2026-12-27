@@ -230,6 +230,11 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Button under a topbar search heading that lists only its best matches; {kind} is the heading in lower case, as in 'Show all 73 environment groups'",
   },
+  "common.topbarSearchFilter": {
+    message: "Filter results by kind",
+    description:
+      "Accessible name of the tabs above the topbar search results: All, then one per heading",
+  },
   "common.topbarSearchUngrouped": {
     message: "Ungrouped services",
     description:
@@ -321,6 +326,25 @@ const enCommon: Record<string, TranslationEntry> = {
     message: "Export audit logs",
     description: "One-line description beside the Audit Logs search shortcut",
   },
+  "common.searchShortcutMetricsStreamDescription": {
+    message: "Manage metrics in Observability",
+    description:
+      "One-line description beside the Metrics Stream search shortcut",
+  },
+  "common.searchShortcutLogStreamsDescription": {
+    message: "Manage log streams in Observability",
+    description: "One-line description beside the Log Streams search shortcut",
+  },
+  "common.searchShortcutOpenSandbox": {
+    message: "Open sandbox",
+    description:
+      "One-line description beside a sandbox id pasted into the topbar search",
+  },
+  "common.searchShortcutOpenSnapshot": {
+    message: "Open snapshot",
+    description:
+      "One-line description beside a sandbox snapshot id pasted into the topbar search",
+  },
   "common.searchShortcutApiKeys": {
     message: "API Keys",
     description: "Search shortcut to Account Settings → API Keys",
@@ -362,6 +386,15 @@ const enCommon: Record<string, TranslationEntry> = {
   "common.searchShortcutMcpServerDescription": {
     message: "Manage your bex services from AI apps",
     description: "One-line description beside the MCP Server search shortcut",
+  },
+  "common.searchShortcutBuildSourcesDocs": {
+    message: "Build Sources docs",
+    description: "Search shortcut to the Build Sources docs page",
+  },
+  "common.searchShortcutBuildSourcesDocsDescription": {
+    message: "Reuse builds across services",
+    description:
+      "One-line description beside the Build Sources docs search shortcut",
   },
   "common.topbarSwitchProject": {
     message: "Switch project",

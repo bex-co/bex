@@ -24,7 +24,10 @@ vi.mock("@tanstack/react-router", async () => ({
   Link: (await import("@/test/mocks/navigating-link")).linkThrough(navigate),
 }));
 vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
-  useWorkspacePlacement: () => ({ placement: null, error: undefined }),
+  useWorkspacePlacement: () => ({
+    placement: { projects: [], environments: [] },
+    error: undefined,
+  }),
 }));
 vi.mock("@/features/services/hooks/use-services", () => ({
   useServices: () => ({ services: [], loading: false }),
@@ -48,6 +51,12 @@ vi.mock("@/features/projects/hooks/use-projects", () => ({
     ],
     loading: false,
   }),
+}));
+vi.mock("@/features/webhooks/hooks/use-webhooks", () => ({
+  useWebhooks: () => ({ endpoints: [], loading: false }),
+}));
+vi.mock("@/features/sandbox-groups/hooks/use-sandbox-groups", () => ({
+  useSandboxGroups: () => ({ groups: [], loading: false }),
 }));
 vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
   useEnvGroups: () => ({ groups: [], loading: false }),

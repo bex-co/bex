@@ -5,6 +5,7 @@ import { Button } from "@/common/components/ui/button";
 import { Badge } from "@/common/components/ui/badge";
 import { Switch } from "@/common/components/ui/switch";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { WebhookLatestBadge } from "@/features/webhooks/components/webhook-latest-badge";
 import { WebhookEventChips } from "@/features/webhooks/components/webhook-event-chips";
 import { disabledReasonText } from "@/features/webhooks/lib/disabled-reason";
 import type { WebhookEndpointView } from "@/features/webhooks/types";
@@ -34,22 +35,6 @@ export function WebhookRow({
 }: WebhookRowProps) {
   const { t } = useTranslations();
   const disabledReason = disabledReasonText(entry.disabledReason, t);
-  const latestKey =
-    entry.latestStatus === "delivered"
-      ? "webhooks.latestDelivered"
-      : entry.latestStatus === "failed" &&
-          entry.latestParentStatus === "pending"
-        ? "webhooks.latestRetrying"
-        : entry.latestStatus === "failed"
-          ? "webhooks.latestFailed"
-          : "webhooks.latestNever";
-  const latestVariant =
-    entry.latestStatus === "delivered"
-      ? "success"
-      : entry.latestStatus === "failed" &&
-          entry.latestParentStatus !== "pending"
-        ? "destructive"
-        : "secondary";
   const exactLatest = useLocalDateTime(entry.latestSentAt);
 
   return (
@@ -73,7 +58,7 @@ export function WebhookRow({
       </TableCell>
       <TableCell className="whitespace-nowrap">
         <div className="flex flex-col items-start gap-1">
-          <Badge variant={latestVariant}>{t(latestKey)}</Badge>
+          <WebhookLatestBadge entry={entry} />
           {entry.latestSentAt ? (
             <time
               dateTime={entry.latestSentAt}

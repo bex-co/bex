@@ -293,7 +293,7 @@ Grouped by product area, then sorted by name.
 | `artifactSourceRepoCommits` | query | matched | [ADR097 § Build a specific commit](../ADR097-build-sources.md#build-a-specific-commit-2026-12-08-w2m862) (`w2/m862`): GraphQL `BuildSource.repoCommits(branch, num)`, the picker's 10 latest commits and a build's Commits (25, with each commit's time) |
 | `artifactSourceServices` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `artifactSourcesForOwner` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
-| `artifactSourcesForOwnerSearch` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md): Render's global search lists the workspace's Build Sources by name and project (bundle read 2026-12-12); bex's global search dialog lists them from `useBuildSourcesList` (`dashboard/src/common/components/dashboard-layout/global-search-dialog.tsx`) |
+| `artifactSourcesForOwnerSearch` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md): Render's global search lists the workspace's Build Sources by name and project (bundle read 2026-12-12); bex's global search dialog lists them from `useBuildSourcesList` (`dashboard/src/common/components/dashboard-layout/use-search-resources.tsx`) |
 | `artifactSourcesNamesForOwner` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `resourceTypeByArtifactSourceId` | query | matched | Render's `/resource/<id>` redirector reads the `bds-` prefix and opens the Build Source; bex's `resourceRedirectTarget` reads it through `BuildSource` and opens `/build-sources/<id>` with the sub-path, drawing "Build source not found" or Access denied (w6/282) |
 | `BuildAndDeployLinkedServices` | mutation | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md): a failed build's deploy page offers "Rebuild and deploy" over the Build Source's linked services ([deploy-detail-page.md § Notices](deploy-detail-page.md#notices), `w3-routine/177`), and the Build Source's Manual Build the same step after Build a specific commit and Clear build cache & build ([ADR097 § Build a specific commit](../ADR097-build-sources.md#build-a-specific-commit-2026-12-08-w2m862), `w2/m862`) |
@@ -614,7 +614,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `webhookEvents` | query | matched | ADR018 § Platform events & integrations: Outbound event webhooks; [webhooks-ui.md](webhooks-ui.md) |
 | `webhookForOwner` | query | matched | ADR018 § Platform events & integrations: Outbound event webhooks; [webhooks-ui.md](webhooks-ui.md) |
 | `webhooksForOwner` | query | matched | ADR018 § Platform events & integrations: Outbound event webhooks; [webhooks-ui.md](webhooks-ui.md) |
-| `webhooksForOwnerSearch` | query | matched | ADR018 § Platform events & integrations: Outbound event webhooks; [webhooks-ui.md](webhooks-ui.md) |
+| `webhooksForOwnerSearch` | query | matched | ADR018 § Identity, workspaces & account: Dashboard search (⌘K); [search-shortcuts.md](search-shortcuts.md): Render's global search lists the workspace's webhooks; bex's lists them from `useWebhooks` since w39/m9 (`dashboard/src/common/components/dashboard-layout/use-search-resources.tsx`) |
 | `webhookUsageForOwner` | query | matched | ADR018 § Platform events & integrations: Outbound event webhooks; [webhooks-ui.md](webhooks-ui.md) |
 
 ### Sandboxes
@@ -925,7 +925,7 @@ The credential operations are enabled by Render’s `sandbox_brokered_credential
 | --- | --- | --- | --- |
 | `activeRegions` | query | matched | ADR018 § Services & lifecycle: Create service (region picker); bex serves one region (`fsn1`) |
 | `regionCountForOwner` | query | matched | ADR018 § Services & lifecycle: Create service (region picker); bex serves one region (`fsn1`) |
-| `servicesForOwnerSearch` | query | partial | w39/m8 (a result is a link that shows its place, last change and status: shipped 2026-12-26, its production walk is left) and w39/m9 (environments, webhooks, sandbox groups and the filter strip) own the rest; [search-shortcuts.md](search-shortcuts.md): matching, headings, order and limits are Render's since w39/m7 |
+| `servicesForOwnerSearch` | query | partial | w39/m8 (a result is a link that shows its place, last change and status) and w39/m9 (environments, webhooks, sandbox groups and the filter strip) shipped 2026-12-26, their production walks are left; w39/003 (recent searches) owns the rest; [search-shortcuts.md](search-shortcuts.md): matching, headings, order and limits are Render's since w39/m7 |
 
 ### Render-internal
 

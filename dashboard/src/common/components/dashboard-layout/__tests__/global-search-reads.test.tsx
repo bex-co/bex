@@ -52,6 +52,8 @@ function answers(): Record<string, Answers> {
     EnvGroups: { envGroups: [] },
     Blueprints: { blueprints: [] },
     BuildSources: { buildSources: [] },
+    SandboxGroups: { sandboxGroups: [] },
+    WebhookEndpoints: { webhookEndpoints: [] },
     EnvGroupScopeIndex: {
       projects: [project],
       workspaceEnvironments: [
@@ -74,7 +76,9 @@ const LISTS = [
   "EnvGroupScopeIndex",
   "EnvGroups",
   "KeyValues",
+  "SandboxGroups",
   "Services",
+  "WebhookEndpoints",
 ];
 
 describe("GlobalSearchDialog's reads (w39/m8)", () => {

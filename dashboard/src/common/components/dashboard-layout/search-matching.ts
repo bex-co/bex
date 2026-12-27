@@ -9,8 +9,11 @@ import { fuzzySearch } from "@/common/lib/fuzzy-search";
 export const SEARCH_GROUPS = [
   "services",
   "projects",
+  "environments",
   "envGroups",
   "blueprints",
+  "webhooks",
+  "sandboxGroups",
   "buildSources",
 ] as const;
 

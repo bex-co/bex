@@ -79,6 +79,9 @@ export function SearchResultItem({
 export interface ResultRow {
   icon: LucideIcon;
   name: string;
+  /** What it is called here when that is more than the name it is found by:
+   *  an environment's "project / environment". */
+  label?: string;
   /** The original name of a renamed service, which it still answers to. */
   aka?: string;
   kind: string;
@@ -98,6 +101,7 @@ export interface ResultRow {
 export function ResourceResult({
   icon: Icon,
   name,
+  label = name,
   aka,
   kind,
   place,
@@ -109,8 +113,8 @@ export function ResourceResult({
     <>
       <Icon />
       <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 min-[769px]:grid-cols-[minmax(0,1fr)_7.5rem_10rem_3.5rem_11rem]">
-        <span className="truncate" title={name}>
-          {name}
+        <span className="truncate" title={label}>
+          {label}
           {aka ? (
             <>
               {" "}

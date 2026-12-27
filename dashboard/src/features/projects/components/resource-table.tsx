@@ -27,6 +27,7 @@ import { DatabaseStatusBadge } from "@/features/databases/components/database-st
 import { DatabaseExpiryHint } from "@/features/databases/components/database-expiry";
 import { DatabaseRowActions } from "@/features/databases/components/database-row-actions";
 import { KeyValueStatusBadge } from "@/features/keyvalue/components/key-value-status-badge";
+import { SandboxGroupStatusBadge } from "@/features/sandbox-groups/components/sandbox-group-status-badge";
 import { KeyValueRowActions } from "@/features/keyvalue/components/key-value-row-actions";
 import { ResourceColumnHeads } from "@/features/projects/components/resource-column-heads";
 import { ResourceLink } from "@/features/projects/components/resource-link";
@@ -446,15 +447,8 @@ function ResourceStatus({ row }: { row: ResourceRow }) {
     );
   if (row.kind === "keyvalue" && row.keyValue)
     return <KeyValueStatusBadge keyValue={row.keyValue} />;
-  // A sandbox group has no lifecycle of its own: Render shows every group as
-  // Ready, in the same variant as a running service.
   if (row.kind === "sandboxgroup") return <SandboxGroupStatusBadge />;
   return <UnknownValue notApplicable={row.kind === "envgroup"} />;
-}
-
-function SandboxGroupStatusBadge() {
-  const { t } = useTranslations();
-  return <Badge variant="default">{t("sandboxGroups.statusReady")}</Badge>;
 }
 
 function ResourceActions({
