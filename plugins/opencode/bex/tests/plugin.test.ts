@@ -1,7 +1,8 @@
 // The plugin's tool and hook against a fake bex CLI, adapted from Render's
 // tests/plugin.test.ts and tests/touched-files.test.ts
 // (render-oss/render-opencode-plugin, MIT).
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { Effect } from "effect"
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -66,15 +67,34 @@ async function after(tool: string, args: unknown, metadata: Record<string, unkno
   return output
 }
 
+type Ask = Parameters<ToolContext["ask"]>[0]
+
+// Runs the validation tool as OpenCode does, in a session of the project's root
+// unless `at` says otherwise. A permission in `deny` is refused, as OpenCode
+// refuses it: `ask` rejects.
+async function validate(path: string, { deny = [] as string[], ...at }: Partial<ToolContext> & { deny?: string[] } = {}) {
+  const asked: Ask[] = []
+  const result = await hooks
+    .tool!.bex_validate_blueprint.execute({ path }, {
+      directory: project,
+      worktree: project,
+      abort: new AbortController().signal,
+      ask: async (request: Ask) => {
+        asked.push(request)
+        if (deny.includes(request.permission)) throw new Error(`${request.permission} denied`)
+      },
+      ...at,
+    } as ToolContext)
+    .catch((error: Error) => error.message)
+  return { result, asked, permissions: asked.map((request) => [request.permission, ...request.patterns]) }
+}
+
 describe("bex OpenCode plugin", () => {
   it("validates a relative path from the tool's session directory with bex blueprints validate", async () => {
     const sessionDirectory = join(root, "session")
     await mkdir(sessionDirectory)
     await writeFile(join(sessionDirectory, "render.yml"), "services: []")
-    const result = await hooks.tool!.bex_validate_blueprint.execute({ path: "render.yml" }, {
-      directory: sessionDirectory,
-      abort: new AbortController().signal,
-    } as ToolContext)
+    const { result } = await validate("render.yml", { directory: sessionDirectory, worktree: sessionDirectory })
     expect(result).toMatchObject({ title: "bex Blueprint valid", metadata: { ok: true, cwd: sessionDirectory } })
     expect(await calls()).toEqual([
       { cwd: sessionDirectory, args: ["blueprints", "validate", join(sessionDirectory, "render.yml"), "--output", "json"] },
@@ -83,10 +103,7 @@ describe("bex OpenCode plugin", () => {
 
   it("reports the CLI's output when a Blueprint is invalid", async () => {
     await writeFile(join(project, "render.yaml"), "INVALID")
-    const result = await hooks.tool!.bex_validate_blueprint.execute({ path: join(project, "render.yaml") }, {
-      directory: project,
-      abort: new AbortController().signal,
-    } as ToolContext)
+    const { result } = await validate(join(project, "render.yaml"))
     expect(result).toMatchObject({
       title: "bex Blueprint validation failed",
       metadata: { ok: false, error: "validation-failed" },
@@ -97,12 +114,83 @@ describe("bex OpenCode plugin", () => {
   it("says how to install the bex CLI when it is missing", async () => {
     vi.stubEnv("PATH", join(root, "empty"))
     await writeFile(join(project, "render.yaml"), "services: []")
-    const result = await hooks.tool!.bex_validate_blueprint.execute({ path: "render.yaml" }, {
-      directory: project,
-      abort: new AbortController().signal,
-    } as ToolContext)
+    const { result } = await validate("render.yaml")
     expect(result).toMatchObject({ metadata: { ok: false, error: "bex-cli-not-found" } })
     expect(typeof result === "string" ? result : result.output).toContain("https://bex.co/docs/cli#install-bex")
+  })
+
+  it("asks only to read a Blueprint of the project, whatever its name and wherever the session started", async () => {
+    await mkdir(join(project, "infra"))
+    await mkdir(join(project, "apps"))
+    await writeFile(join(project, "render.yaml"), "services: []")
+    await writeFile(join(project, "infra", "render.production.yaml"), "services: []")
+    const deny = ["external_directory"]
+    expect((await validate("render.yaml", { deny })).permissions).toEqual([["read", "render.yaml"]])
+    expect((await validate("infra/render.production.yaml", { deny })).permissions).toEqual([
+      ["read", join("infra", "render.production.yaml")],
+    ])
+    const fromSubdirectory = await validate("../render.yaml", { deny, directory: join(project, "apps") })
+    expect(fromSubdirectory.permissions).toEqual([["read", "render.yaml"]])
+    expect((await calls()).map((call) => call.args[2])).toEqual([
+      join(project, "render.yaml"),
+      join(project, "infra", "render.production.yaml"),
+      join(project, "render.yaml"),
+    ])
+  })
+
+  it("asks for a file outside the project by its real path, and runs nothing when that is denied", async () => {
+    const shared = join(root, "shared")
+    await mkdir(shared)
+    await writeFile(join(shared, "render.yaml"), "services: []")
+    await symlink(join(shared, "render.yaml"), join(project, "file-link.yaml"))
+    await symlink(shared, join(project, "directory-link"))
+    const paths = ["../shared/render.yaml", join(shared, "render.yaml"), "file-link.yaml", "directory-link/render.yaml"]
+    for (const path of paths) {
+      // "/" is the worktree OpenCode gives a session outside a git repository.
+      for (const worktree of [project, "/"]) {
+        const { result, asked } = await validate(path, { deny: ["external_directory"], worktree })
+        expect(result, path).toBe("external_directory denied")
+        expect(asked, path).toEqual([
+          {
+            permission: "external_directory",
+            patterns: [join(shared, "*")],
+            always: [join(shared, "*")],
+            metadata: { filepath: join(shared, "render.yaml"), parentDir: shared },
+          },
+        ])
+      }
+    }
+    expect(await calls()).toEqual([])
+
+    const allowed = await validate("file-link.yaml")
+    expect(allowed.permissions.map(([permission]) => permission)).toEqual(["external_directory", "read"])
+    expect((await calls()).map((call) => call.args[2])).toEqual([join(shared, "render.yaml")])
+  })
+
+  it("follows the user's read permission for the file a link leads to", async () => {
+    await writeFile(join(project, ".env"), "KEY=value")
+    await symlink(join(project, ".env"), join(project, "render.yaml"))
+    const { result, permissions } = await validate("render.yaml", { deny: ["read"] })
+    expect(result).toBe("read denied")
+    expect(permissions).toEqual([["read", ".env"]])
+    expect(await calls()).toEqual([])
+  })
+
+  it("takes a missing file of a project behind a link as the project's own", async () => {
+    await symlink(project, join(root, "project-link"))
+    const at = { directory: join(root, "project-link"), worktree: join(root, "project-link") }
+    const { result, permissions } = await validate("infra/render.yaml", { deny: ["external_directory"], ...at })
+    expect(permissions).toEqual([["read", join("infra", "render.yaml")]])
+    expect(result).toMatchObject({ metadata: { ok: false } })
+  })
+
+  it("waits for the answer of an OpenCode whose ask returns an Effect", async () => {
+    await writeFile(join(root, "render.yaml"), "services: []")
+    const answer = (allowed: boolean) =>
+      (() => (allowed ? Effect.void : Effect.die(new Error("denied")))) as unknown as ToolContext["ask"]
+    expect((await validate("../render.yaml", { ask: answer(false) })).result).toBe("denied")
+    expect(await calls()).toEqual([])
+    expect((await validate("../render.yaml", { ask: answer(true) })).result).toMatchObject({ metadata: { ok: true } })
   })
 
   it("does not validate reads, other tools, other files or repeat explicit validation", async () => {

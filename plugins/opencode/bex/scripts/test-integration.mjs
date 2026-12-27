@@ -10,7 +10,7 @@
 //   OPENCODE_BIN=/tmp/opencode-cli/node_modules/.bin/opencode npm run test:integration
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -154,7 +154,7 @@ async function exercise(modelPort) {
     model: "review/review-model",
     small_model: "review/review-model",
     enabled_providers: ["review"],
-    permission: { edit: "allow", read: "allow", skill: "allow", external_directory: "deny" },
+    permission: { edit: "allow", read: { "*": "allow", "*.env": "deny" }, skill: "allow", external_directory: "deny" },
     provider: {
       review: {
         id: "review",
@@ -190,10 +190,10 @@ async function exercise(modelPort) {
   server.stderr.on("data", (chunk) => {
     serverOutput += chunk
   })
-  const api = async (path, body) => {
+  const api = async (path, body, directory = project) => {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
       method: body === undefined ? "GET" : "POST",
-      headers: { "Content-Type": "application/json", "x-opencode-directory": project },
+      headers: { "Content-Type": "application/json", "x-opencode-directory": directory },
       body: body === undefined ? undefined : JSON.stringify(body),
       // The first request waits while OpenCode installs @opencode-ai/plugin
       // into the config directory for the plugin.
@@ -240,23 +240,33 @@ async function exercise(modelPort) {
     assert.deepEqual(resolved.mcp.bex.headers, { Authorization: "Bearer bex-integration-test-key" })
     console.log("OpenCode loaded 21 bex skills, both commands, the bex agent, bex_validate_blueprint and the bex MCP config")
 
-    async function test(name, script, expectedPaths, modelID = "review-model", verify = () => {}) {
+    // Runs the scripted tools in a new session: their parts, and the bex calls they made.
+    async function runTools(name, script, modelID, directory) {
       const before = (await calls(log)).length
       scenario = [...script]
       modelError = undefined
-      const session = await api("/session", {})
-      await api(`/session/${session.id}/message`, {
-        parts: [{ type: "text", text: "Run the scripted integration test." }],
-        model: { providerID: "review", modelID },
-      })
+      const session = await api("/session", {}, directory)
+      await api(
+        `/session/${session.id}/message`,
+        {
+          parts: [{ type: "text", text: "Run the scripted integration test." }],
+          model: { providerID: "review", modelID },
+        },
+        directory,
+      )
       if (modelError) throw modelError
       assert.equal(scenario.length, 0, `${name}: not all scripted tools ran`)
-      const parts = (await api(`/session/${session.id}/message`)).flatMap((m) => m.parts).filter((p) => p.type === "tool")
+      const messages = await api(`/session/${session.id}/message`, undefined, directory)
+      const parts = messages.flatMap((m) => m.parts).filter((p) => p.type === "tool")
+      return { parts, actual: (await calls(log)).slice(before) }
+    }
+
+    async function test(name, script, expectedPaths, modelID = "review-model", verify = () => {}, directory = project) {
+      const { parts, actual } = await runTools(name, script, modelID, directory)
       for (const part of parts) assert.equal(part.state.status, "completed", `${name}: ${JSON.stringify(part.state)}`)
-      const actual = (await calls(log)).slice(before)
       assert.deepEqual(
         actual.map((c) => c.args[2]).sort(),
-        expectedPaths.map((p) => resolve(project, p)).sort(),
+        expectedPaths.map((p) => resolve(directory, p)).sort(),
         `${name}: validation call count or filename`,
       )
       for (const call of actual) {
@@ -265,6 +275,16 @@ async function exercise(modelPort) {
         assert.equal(call.exists, true)
       }
       verify(parts, actual)
+      console.log(`${name} passed`)
+    }
+
+    // A path the user's own OpenCode rules deny: the tool fails, and bex never runs.
+    async function refused(name, path, permission, directory = project) {
+      const { parts, actual } = await runTools(name, [["bex_validate_blueprint", { path }]], "review-model", directory)
+      assert.equal(parts.length, 1, name)
+      assert.equal(parts[0].state.status, "error", `${name}: ${JSON.stringify(parts[0].state)}`)
+      assert(parts[0].state.error.includes(`"permission":"${permission}"`), `${name}: ${parts[0].state.error}`)
+      assert.deepEqual(actual, [], `${name}: bex ran`)
       console.log(`${name} passed`)
     }
 
@@ -278,6 +298,30 @@ async function exercise(modelPort) {
       assert(actual.every((c) => c.valid))
     }
     await test("relative validation from the session directory", [["bex_validate_blueprint", { path: "render.yaml" }]], [yaml], "review-model", valid)
+
+    // The tool follows the user's rules for reading a file, in and out of a git repository.
+    const outside = join(base, "outside.yaml")
+    const repository = join(base, "repository")
+    const app = join(repository, "app")
+    for (const path of [app, join(repository, "infra")]) await mkdir(path, { recursive: true })
+    await run("git", ["init", "--quiet", repository], { env })
+    for (const path of [outside, join(repository, "render.yaml"), join(repository, "infra", "render.production.yaml")]) {
+      await writeFile(path, "services: []\n")
+    }
+    await writeFile(join(repository, ".env"), "KEY=value\n")
+    for (const directory of [project, app]) await symlink(outside, join(directory, "linked.yaml"))
+    for (const [where, directory] of [
+      ["outside git", project],
+      ["in a repository's subdirectory", app],
+    ]) {
+      await refused(`a denied external path ${where}`, outside, "external_directory", directory)
+      await refused(`a link to a denied external path ${where}`, "linked.yaml", "external_directory", directory)
+    }
+    await refused("a file the read rules deny", "../.env", "read", app)
+    for (const path of ["../render.yaml", "../infra/render.production.yaml"]) {
+      await test(`validation of ${path} from a subdirectory`, [["bex_validate_blueprint", { path }]], [path], "review-model", valid, app)
+    }
+
     const failed = (parts) => {
       const part = parts.find((p) => p.state.metadata.bexBlueprintValidation)
       assert(part && part.state.output.includes("invalid blueprint"), "the agent must see the validation failure")

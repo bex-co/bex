@@ -103,6 +103,8 @@ For API-key authentication, set `BEX_API_KEY` instead of running `bex login`. Op
 
 The plugin passes the requested filename explicitly and resolves relative paths from the OpenCode session directory. It validates after `write`, `edit`, `multiedit` and `apply_patch` changes, including moved files, and skips reads and deletions. The explicit validation tool runs once per invocation.
 
+The validation tool follows your OpenCode permission rules: it asks for `read` on the file, and first for `external_directory` when the file, symlinks followed, is outside the project.
+
 ## Using the plugin
 
 Good first prompts:

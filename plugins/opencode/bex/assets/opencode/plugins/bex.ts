@@ -3,10 +3,12 @@
 // assets/opencode/plugins/render.ts (render-oss/render-opencode-plugin, MIT),
 // with bex's CLI, names and legacy bex.yml. The installer copies this file to
 // <OpenCode config>/plugins/bex.ts, where OpenCode loads it at startup.
-import type { Plugin } from "@opencode-ai/plugin"
+import type { Plugin, ToolContext } from "@opencode-ai/plugin"
 import { tool } from "@opencode-ai/plugin"
+import type { Effect } from "effect"
 import { execFile } from "node:child_process"
-import { basename, dirname, resolve } from "node:path"
+import { realpath } from "node:fs/promises"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { promisify } from "node:util"
 
 const execFileAsync = promisify(execFile)
@@ -29,8 +31,56 @@ function isBlueprintFile(filePath: string) {
   return BLUEPRINT_NAMES.has(basename(filePath))
 }
 
-async function validateBlueprint(filePath: string, directory: string, signal?: AbortSignal): Promise<ValidationResult> {
-  const path = resolve(directory, filePath)
+// The path with its symlinks followed, up to the first part that does not exist.
+async function followLinks(path: string): Promise<string> {
+  try {
+    return await realpath(path)
+  } catch {
+    const parent = dirname(path)
+    return parent === path ? path : join(await followLinks(parent), basename(path))
+  }
+}
+
+function contains(root: string, path: string) {
+  const rest = relative(root, path)
+  return !isAbsolute(rest) && rest.split(sep)[0] !== ".."
+}
+
+async function ask(context: ToolContext, request: Parameters<ToolContext["ask"]>[0]) {
+  const asked: unknown = context.ask(request)
+  if (asked instanceof Promise) {
+    await asked
+    return
+  }
+  // OpenCode 1.4.5 to 1.15.4 return an Effect, which asks nothing until it runs.
+  const { Effect } = await import("effect")
+  await Effect.runPromise(asked as Effect.Effect<void>)
+}
+
+// OpenCode leaves a plugin's tool to ask for its own permissions. This asks for
+// what OpenCode's read tool does, external_directory for a file outside the
+// project and then read, and returns the file it asked about.
+async function askToRead(filePath: string, context: ToolContext) {
+  const [path, directory, worktree] = await Promise.all(
+    [resolve(context.directory, filePath), context.directory, context.worktree].map(followLinks),
+  )
+  // Outside a git repository the worktree is "/", which contains every file.
+  const inProject = contains(directory, path) || (context.worktree !== "/" && contains(worktree, path))
+  if (!inProject) {
+    const parentDir = dirname(path)
+    const pattern = join(parentDir, "*").replaceAll("\\", "/")
+    await ask(context, {
+      permission: "external_directory",
+      patterns: [pattern],
+      always: [pattern],
+      metadata: { filepath: path, parentDir },
+    })
+  }
+  await ask(context, { permission: "read", patterns: [relative(worktree, path)], always: ["*"], metadata: {} })
+  return path
+}
+
+async function validateBlueprint(path: string, signal?: AbortSignal): Promise<ValidationResult> {
   const cwd = dirname(path)
   const command = `bex blueprints validate ${JSON.stringify(path)} --output json`
   try {
@@ -114,7 +164,7 @@ export const BexPlugin: Plugin = async ({ client, directory }) => {
           path: tool.schema.string().describe("Path to render.yaml, render.yml or bex.yml."),
         },
         async execute(args, context) {
-          const result = await validateBlueprint(args.path, context.directory, context.abort)
+          const result = await validateBlueprint(await askToRead(args.path, context), context.abort)
           return {
             title: result.ok ? "bex Blueprint valid" : "bex Blueprint validation failed",
             output: result.output,
@@ -134,7 +184,7 @@ export const BexPlugin: Plugin = async ({ client, directory }) => {
       ]
       const failures = []
       for (const path of paths) {
-        const result = await validateBlueprint(path, directory)
+        const result = await validateBlueprint(path)
         if (!result.ok) {
           failures.push({ path, ...result })
           continue
