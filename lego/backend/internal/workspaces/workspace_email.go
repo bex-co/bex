@@ -83,7 +83,7 @@ func (s *Service) withEmails(ctx context.Context, views []WorkspaceView) ([]Work
 	}
 	for i := range views {
 		email := emails[views[i].ID]
-		if views[i].requiresLogin() && s.CheckTwoFactor(ctx, views[i].ID) != nil {
+		if s.withholdsConfiguration(ctx, views[i]) {
 			email = ""
 		}
 		views[i].Email = &email

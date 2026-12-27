@@ -462,6 +462,13 @@ func (w WorkspaceView) requiresLogin() bool {
 	return w.Organization == nil || w.Organization.RequireTwoFactor || w.Organization.LoginMethods != 0
 }
 
+// withholdsConfiguration reports whether a list that is exempt from the login
+// requirement leaves the workspace's configuration (its inbound IP rules, its
+// email) out for this caller.
+func (s *Service) withholdsConfiguration(ctx context.Context, w WorkspaceView) bool {
+	return w.requiresLogin() && s.CheckTwoFactor(ctx, w.ID) != nil
+}
+
 func view(t store.Tenant, role string) WorkspaceView {
 	created := ""
 	if !t.CreatedAt.IsZero() {
@@ -1021,6 +1028,12 @@ func (s *Service) ListOwners(ctx context.Context, f OwnerFilter) ([]OwnerView, e
 		ids = append(ids, w.ID)
 	}
 	emails := s.workspaceEmails(ctx, ids)
+	// Before the filter, so it matches only an email the caller may read.
+	for _, w := range ws {
+		if s.withholdsConfiguration(ctx, w) {
+			delete(emails, w.ID)
+		}
+	}
 	matched := slices.DeleteFunc(ws, func(w WorkspaceView) bool {
 		return len(f.Emails) > 0 && !slices.Contains(f.Emails, emails[w.ID])
 	})

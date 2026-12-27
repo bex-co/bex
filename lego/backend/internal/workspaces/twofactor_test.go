@@ -691,6 +691,55 @@ func TestAWorkspacesIPRulesAreNotReadByABlockedMember(t *testing.T) {
 	}
 }
 
+// A workspace's email follows the same rule as its inbound IP rules: the owners
+// list and its email filter answer it, whether an Admin set it or it is the
+// owner's account email, only to a member who meets the login requirement.
+func TestAWorkspacesEmailIsReadOnlyByAMemberWhoMeetsItsLoginRequirement(t *testing.T) {
+	svc, st, ws := workspaceEmailFixture(t, "pro")
+	ctx := ctxAs("owner")
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := func(name, email string, required, readable bool) {
+		t.Helper()
+		tenant := st.tenants[ws]
+		tenant.RequireTwoFactor = required
+		st.tenants[ws] = tenant
+
+		want, rows := "", 0
+		if readable {
+			want, rows = email, 1
+		}
+		all, err := svc.ListOwners(ctx, OwnerFilter{})
+		if err != nil || len(all) != 1 || all[0].Email != want {
+			t.Errorf("%s: owners list = %+v, %v; want the workspace with email %q", name, all, err, want)
+		}
+		found, err := svc.ListOwners(ctx, OwnerFilter{Emails: []string{email}})
+		if err != nil || len(found) != rows {
+			t.Errorf("%s: owners by email = %+v, %v; want %d rows", name, found, err, rows)
+		}
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `query($email: [String!]) { workspaces(email: $email) { id } }`,
+			VariableValues: map[string]any{"email": []any{email}}})
+		if len(res.Errors) != 0 {
+			t.Fatalf("%s: workspaces(email:) = %v", name, res.Errors)
+		}
+		if got := res.Data.(map[string]any)["workspaces"].([]any); len(got) != rows {
+			t.Errorf("%s: workspaces(email:) = %v, want %d rows", name, got, rows)
+		}
+	}
+	for _, email := range []string{"Owner@Example.com", "notices@example.com"} {
+		if email != "Owner@Example.com" {
+			st.own[ws] = email
+		}
+		svc.Base.TwoFactor = refusingGate{}
+		expect("requirement not met", email, true, false)
+		expect("no requirement", email, false, true)
+		svc.Base.TwoFactor = nil
+		expect("requirement met", email, true, true)
+	}
+}
+
 // A workspace's own settings are not all that binds it: its org's do too
 // (w7/m466). A workspace in an org that requires a login method, or whose org
 // was not read with the view, asks the gate before its configuration is read;
