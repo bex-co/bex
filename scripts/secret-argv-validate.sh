@@ -278,7 +278,9 @@ while IFS= read -r file; do
   else
     content="$(cat -- "$file")"
   fi
-  exec_hits+="$(awk -v names="$names" -v file="$file" "$exec_prog" <<< "$content")"$'\n'
+  # Bytes, not characters: the program walks a line with substr, and macOS's awk
+  # dies matching a piece that splits a UTF-8 character.
+  exec_hits+="$(LC_ALL=C awk -v names="$names" -v file="$file" "$exec_prog" <<< "$content")"$'\n'
 done <<< "$exec_files"
 exec_hits="$(awk 'NF' <<< "$exec_hits")"
 

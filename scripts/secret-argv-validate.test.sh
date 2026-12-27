@@ -180,6 +180,11 @@ expect_hit "a listed name in a command substitution argument" \
 expect_hit "a listed name passed to a multi-line wrapper" \
   "$(printf 'in_pod() {\n  kubectl -n "$ns" exec "$pod" -- sh -c "$1"\n}\nin_pod "bao login $%s"' "$bao")" 6
 
+# macOS's awk splits a UTF-8 character when it walks a line, and died on one.
+utf8_locale="$(locale -a 2> /dev/null | grep -iE '^(C|en_US)\.utf-?8$' | head -1 || true)"
+LC_ALL="${utf8_locale:-C}" expect_hit "a listed name after a message that is not ASCII, in a UTF-8 locale" \
+  "$(printf 'echo "error: no kubectl context — set one"\nkubectl exec "$pod" -- bao login "$%s"' "$bao")" 4
+
 # With a tree-ish, only that commit decides: an uncommitted violation does not
 # fail HEAD, a committed one does even after the working tree is fixed.
 printf 'curl -H "Authorization: Bearer $%s" x\n' "$hc" > "$repo/scripts/late.sh"
