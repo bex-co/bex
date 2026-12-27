@@ -28,15 +28,15 @@ opensandbox_pod="$(yq -N \
 [ "$opensandbox_pod" = "opensandbox-server:platform:true:10001:RuntimeDefault" ] \
   || { echo "FAIL: lifecycle-server pod hardening is '$opensandbox_pod'" >&2; fail=1; }
 # The init container takes the tenant-lookup bearer from the Secret and nothing
-# else from any Secret. Argo CD applies this manifest hours before the deploy
-# rewrites the Secret, so a key the previous release did not write must be
-# optional, with a fallback, and the mirror script must write every key named.
+# else from any Secret, and the mirror script writes every key named. Argo CD
+# applies this manifest hours before the deploy rewrites the Secret, so rename
+# the key in two releases: the first writes both and falls back to the old one.
 opensandbox_secret_keys="$(yq -N \
   'select(.kind == "Deployment" and .metadata.name == "opensandbox-server") |
     .spec.template.spec.initContainers[0].env[].valueFrom.secretKeyRef |
     [.name, .key, .optional // false] | join(":")' \
   - <<<"$opensandbox_render" | sed '/^[[:space:]]*$/d')"
-expected_opensandbox_secret_keys=$'opensandbox-server-auth:lookup_token:true\nopensandbox-server-auth:cp_token:false'
+expected_opensandbox_secret_keys='opensandbox-server-auth:lookup_token:false'
 [ "$opensandbox_secret_keys" = "$expected_opensandbox_secret_keys" ] \
   || { echo "FAIL: lifecycle-server init container reads Secret keys '$opensandbox_secret_keys'" >&2; fail=1; }
 while IFS=: read -r _ opensandbox_secret_key _; do

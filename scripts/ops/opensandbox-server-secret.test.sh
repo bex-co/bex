@@ -32,7 +32,6 @@ case "$*" in
     for arg in "$@"; do
       case "$arg" in
         --from-file=lookup_token=*) cat "${arg#--from-file=lookup_token=}" >"$STUB_MIRRORED" ;;
-        --from-file=cp_token=*) cat "${arg#--from-file=cp_token=}" >"$STUB_MIRRORED.old" ;;
       esac
     done
     echo "kind: Secret"; exit 0 ;;
@@ -64,7 +63,6 @@ mirror() {
   [ "${1:-}" = -- ] && shift
   : >"$LOG"
   : >"$MIRRORED"
-  : >"$MIRRORED.old"
   out="$(env PATH="$STUBS:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" STUB_MIRRORED="$MIRRORED" ${envs[@]+"${envs[@]}"} bash "$SCRIPT" "$@" 2>&1)"
   rc=$?
 }
@@ -75,9 +73,9 @@ mirror
 [ "$(cat "$MIRRORED")" = "$LOOKUP" ] \
   && ok "the Secret holds the lookup bearer derived from the token" \
   || bad "the Secret does not hold the lookup bearer"
-cmp -s "$MIRRORED" "$MIRRORED.old" \
-  && ok "the key's old name holds the same bearer, for a server that still reads it" \
-  || bad "cp_token does not hold the same bearer as lookup_token"
+[ "$(grep -oE -- '--from-(file|literal|env-file)=[^= ]*' "$LOG")" = --from-file=lookup_token ] \
+  && ok "lookup_token is the only key the Secret gets" \
+  || bad "the Secret does not get lookup_token alone"
 grep -qF "$TOKEN" "$MIRRORED" \
   && bad "the Secret holds the control-plane token" \
   || ok "the Secret does not hold the control-plane token"
@@ -108,9 +106,12 @@ mirror -- --rotate
 # --- the Secret mirror stamps the pod template; it never restarts the server ---
 mirror
 grep -qF 'patch deployment/opensandbox-server --type=merge' "$LOG" \
-  && grep -qF '"bex.co/cp-token-secret-version":"4711"' "$LOG" \
+  && grep -qF '"bex.co/lookup-token-secret-version":"4711"' "$LOG" \
   && ok "stamps the Secret's version on the pod template" \
   || bad "the pod template is not stamped with the Secret's version"
+grep -qF '"bex.co/cp-token-secret-version":null' "$LOG" \
+  && ok "removes the stamp's old name" \
+  || bad "the stamp's old name stays on the pod template"
 grep -q 'rollout restart' "$LOG" \
   && bad "restarts the lifecycle server on every run" \
   || ok "does not restart the lifecycle server itself"

@@ -5,12 +5,7 @@ set -euo pipefail
 # without printing it or committing it to Git. The bearer is derived from the
 # canonical control-plane token that cp-token-secret.sh installs
 # (lib/opensandbox_lookup_token.py): it opens GET /v1/sandbox-tenants and no
-# other control-plane route, and the token cannot be recovered from it. The
-# Secret holds it under lookup_token, and under the key's old name, cp_token,
-# too: Argo CD applies the server's manifest on a push and this runs hours later
-# in the deploy, so each must work with the other's previous version. Drop
-# cp_token once production's Secret holds lookup_token and the manifest reads
-# nothing else.
+# other control-plane route, and the token cannot be recovered from it.
 #
 #   opensandbox-server-secret.sh              write the bearer (run once bex-api
 #                                             runs a release that accepts it)
@@ -58,7 +53,6 @@ python3 -I "$(dirname -- "${BASH_SOURCE[0]}")/lib/opensandbox_lookup_token.py" "
 
 kubectl -n "$target_namespace" create secret generic "$target_secret" \
   --from-file=lookup_token="$lookup_file" \
-  --from-file=cp_token="$lookup_file" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 # The hand-applied pre-m35 Secret also carried one shared lifecycle api_key.
@@ -78,14 +72,15 @@ fi
 # server is one Recreate replica, so a restart on every deploy took the sandbox
 # API down each time for a credential that had not changed (w8/248). A stamp,
 # unlike comparing versions around the apply, still converges when an earlier
-# run changed the Secret and died before it restarted the server.
+# run changed the Secret and died before it restarted the server. The null
+# removes the stamp's old name from a Deployment stamped before it was renamed.
 if kubectl -n "$target_namespace" get deployment/opensandbox-server >/dev/null 2>&1; then
   secret_version="$(kubectl -n "$target_namespace" get secret "$target_secret" \
     -o jsonpath='{.metadata.resourceVersion}')"
   [[ "$secret_version" =~ ^[0-9]+$ ]] \
     || { echo "could not read the version of $target_secret" >&2; exit 1; }
   kubectl -n "$target_namespace" patch deployment/opensandbox-server --type=merge \
-    --patch "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"bex.co/cp-token-secret-version\":\"${secret_version}\"}}}}}" >/dev/null
+    --patch "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"bex.co/lookup-token-secret-version\":\"${secret_version}\",\"bex.co/cp-token-secret-version\":null}}}}}" >/dev/null
 fi
 
 echo "installed $target_secret in namespace $target_namespace"

@@ -191,7 +191,7 @@ grep -qF '"path":"/data/api_key"' scripts/ops/opensandbox-server-secret.sh \
 # w8/248: the lifecycle server is one Recreate replica, so a restart is a window
 # with no sandbox API. A deploy made three: the Secret mirror, Argo's digest
 # roll and the wait step. The two scripted ones now happen only when needed.
-grep -qF 'bex.co/cp-token-secret-version' scripts/ops/opensandbox-server-secret.sh \
+grep -qF 'bex.co/lookup-token-secret-version' scripts/ops/opensandbox-server-secret.sh \
   || { echo "FAIL: the OpenSandbox Secret mirror no longer stamps the Secret version on the server's pod template" >&2; fail=1; }
 if grep -q 'rollout restart' scripts/ops/opensandbox-server-secret.sh; then
   echo "FAIL: the OpenSandbox Secret mirror restarts the lifecycle server on every deploy again (w8/248)" >&2
