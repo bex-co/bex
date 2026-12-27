@@ -211,6 +211,8 @@ const ptAuth: Record<string, string> = {
     "O endereço de e-mail dessa conta não foi verificado. Verifique-o com o provedor e tente novamente, ou cadastre-se com seu e-mail.",
   "auth.submitThrottled":
     "Muitas tentativas. Tente novamente em alguns minutos.",
+  "auth.submitUnanswered":
+    "Nenhuma resposta chegou. Tente novamente daqui a pouco.",
   "auth.accountTwoFactorRequiredTitle":
     "A autenticação de dois fatores é obrigatória",
   "auth.accountTwoFactorRequiredBody":

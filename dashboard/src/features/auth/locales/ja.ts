@@ -207,6 +207,8 @@ const jaAuth: Record<string, string> = {
     "そのアカウントのメールアドレスは確認されていません。プロバイダーで確認してからもう一度お試しいただくか、メールアドレスで登録してください。",
   "auth.submitThrottled":
     "試行回数が多すぎます。数分後にもう一度お試しください。",
+  "auth.submitUnanswered":
+    "応答がありませんでした。しばらくしてから、もう一度お試しください。",
   "auth.accountTwoFactorRequiredTitle": "二要素認証が必要です",
   "auth.accountTwoFactorRequiredBody":
     "二要素認証を有効にすると、認証を必須としているチームにアクセスできます: {teams}。",

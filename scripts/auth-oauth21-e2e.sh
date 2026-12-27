@@ -89,7 +89,10 @@
 # seconds, and the same request finishes once Hydra answers. An Approve that
 # Hydra took without answering is given again on the page, and reaches the app.
 # Kratos asks Hydra before it gives the login page a form. No answer, or a 5xx,
-# is a request the page offers again; a 400 is one that is over.
+# is a request the page offers again; a 400 is one that is over. A form that was
+# open already: a submit without an answer signs nobody in, and the same submit
+# goes on once Hydra answers. While Hydra refuses connections, Kratos's 500 comes
+# with a session, and the login page's address goes on without a form.
 #
 # Leg extra/wider: a remembered approval skips the page only on the callback it
 # was given on and for what it covers; another callback of the same client, or
@@ -161,6 +164,7 @@ HYDRA_IMAGE=${HYDRA_IMAGE:-$(yq -e '.image | .registry + "/" + .repository + ":"
 HYDRA=bexoauth-e2e-hydra
 KRATOS=bexoauth-e2e-kratos
 DB=bexoauth-e2e-db
+NO_HYDRA=bexoauth-e2e-no-hydra # answers to Hydra's name and refuses its port (extra/silent)
 # The digest the backend CI suite runs (.github/workflows/backend-test.yml).
 DB_IMAGE=postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
 DB_PORT=${DB_PORT:-25499}
@@ -230,7 +234,7 @@ server_logs() { # the end of each server's log: after a failure in CI, all there
 
 cleanup() {
   local pgid
-  docker rm -f "$HYDRA" "$KRATOS" "$DB" >/dev/null 2>&1 || true
+  docker rm -f "$HYDRA" "$KRATOS" "$DB" "$NO_HYDRA" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   # The last started first: kube-apiserver does not stop without its etcd.
   for pgid in $(awk '{ all = $0 " " all } END { print all }' "$TMP/launched"); do stop_group "$pgid"; done
@@ -581,7 +585,7 @@ else:
 
 # Submit a Kratos login flow's password form with the test user's credentials,
 # as Ory Elements does. The response body lands on stdout.
-password_submit() { # flow_json jar
+password_submit() { # flow_json jar [curl option...]
   local action csrf
   action="$(echo "$1" | python3 -c "import sys,json;print(json.load(sys.stdin)['ui']['action'])")"
   csrf="$(echo "$1" | python3 -c "
@@ -589,7 +593,7 @@ import sys, json
 f = json.load(sys.stdin)
 print(next(n['attributes']['value'] for n in f['ui']['nodes'] if n['attributes'].get('name') == 'csrf_token'))
 ")"
-  curl -s -c "$2" -b "$2" -H 'Accept: application/json' -H 'Content-Type: application/json' \
+  curl -s "${@:3}" -c "$2" -b "$2" -H 'Accept: application/json' -H 'Content-Type: application/json' \
     -d "{\"method\":\"password\",\"identifier\":\"$USER_EMAIL\",\"password\":\"$USER_PASSWORD\",\"csrf_token\":\"$csrf\"}" \
     "$action"
 }
@@ -1167,10 +1171,15 @@ expect_form() { # status login_challenge what: Kratos's answer to the login page
     "$KRATOS_PUB/self-service/login/browser?login_challenge=$2&return_to=$DASH/" || true)"
   [[ "$status" =~ ^($1)$ ]] || { echo "error: Kratos answered $status for $3, want $1" >&2; exit 1; }
 }
+asked_to_log_in() { # jar -> the login page Hydra sends an app's sign-in to
+  local login
+  login="$(curl -s -o /dev/null -w '%{redirect_url}' -c "$1" -b "$1" \
+    "$ISSUER/oauth2/auth?response_type=code&client_id=bex-mobile&code_challenge=$CHALLENGE&code_challenge_method=S256&redirect_uri=$MOBILE_REDIRECT&state=state-silent&scope=$MOBILE_SCOPE&audience=$RESOURCE")"
+  expect_at "$DASH/auth/login?login_challenge=" "$login" "Hydra did not ask the browser to log in"
+  echo "$login"
+}
 dashboard_sign_in "$JAR_SILENT"
-login="$(curl -s -o /dev/null -w '%{redirect_url}' -c "$JAR_SILENT" -b "$JAR_SILENT" \
-  "$ISSUER/oauth2/auth?response_type=code&client_id=bex-mobile&code_challenge=$CHALLENGE&code_challenge_method=S256&redirect_uri=$MOBILE_REDIRECT&state=state-silent&scope=$MOBILE_SCOPE&audience=$RESOURCE")"
-expect_at "$DASH/auth/login?login_challenge=" "$login" "Hydra did not ask the browser to log in"
+login="$(asked_to_log_in "$JAR_SILENT")"
 challenge="$(qparam "$login" login_challenge)"
 hydra_silent
 final="$(follow "$login" "$JAR_SILENT")"
@@ -1209,6 +1218,35 @@ final="$(consent_decide approve "$JAR_SILENT" "$MOBILE_REDIRECT")"
 expect_at "$MOBILE_REDIRECT" "$final" "the last Approve did not reach the app's callback"
 [ -n "$(qparam "$final" code)" ] || { echo "error: the app did not get the last Approve: $final" >&2; exit 1; }
 echo "  ✓ the login page, a page to try again from and a 502 within seconds; then the same request finishes, also after an Approve that Hydra took and did not answer"
+JAR_FORM="$TMP/form.jar"
+open_form() { # login page -> its form
+  curl -s -c "$JAR_FORM" -b "$JAR_FORM" -H 'Accept: application/json' \
+    "$KRATOS_PUB/self-service/login/browser?login_challenge=$(qparam "$1" login_challenge)&return_to=$DASH/"
+}
+form="$(open_form "$(asked_to_log_in "$JAR_FORM")")"
+hydra_silent
+submit="$(password_submit "$form" "$JAR_FORM" -m 20 || true)" # the form's own limit
+hydra_answers "a submitted sign-in"
+[ -z "$submit" ] && ! grep -q ory_kratos_session "$JAR_FORM" ||
+  { echo "error: Kratos answered a sign-in without Hydra: $(head -c 300 <<<"$submit")" >&2; exit 1; }
+submit="$(password_submit "$form" "$JAR_FORM")"
+final="$(follow "$(python3 -c 'import sys,json; print(json.load(sys.stdin)["redirect_browser_to"])' <<<"$submit")" "$JAR_FORM" "$MOBILE_REDIRECT")"
+expect_at "$DASH/auth/consent" "$final" "the same sign-in sent again did not go on to the consent page"
+rm "$JAR_FORM"
+login="$(asked_to_log_in "$JAR_FORM")"
+form="$(open_form "$login")"
+docker network disconnect "$NET" "$HYDRA"
+docker run -d --rm --name "$NO_HYDRA" --network "$NET" --network-alias hydra "$DB_IMAGE" sleep 60 >/dev/null
+submit="$(password_submit "$form" "$JAR_FORM" -m 20 -w '\n%{http_code}' || true)"
+docker rm -f "$NO_HYDRA" >/dev/null
+docker network connect --alias hydra "$NET" "$HYDRA"
+wait_http "$HYDRA_ADM/health/ready"
+whoami="$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR_FORM" "$KRATOS_PUB/sessions/whoami")"
+[ "${submit##*$'\n'} $whoami" = "500 200" ] ||
+  { echo "error: with Hydra refusing connections a sign-in answered '${submit##*$'\n'}' and whoami $whoami, want 500 and 200" >&2; exit 1; }
+final="$(follow "$login" "$JAR_FORM" "$MOBILE_REDIRECT")"
+expect_at "$DASH/auth/consent" "$final" "the browser that 500 signed in was asked for its password again"
+echo "  ✓ a submitted sign-in without an answer is taken when it is sent again; one answered 500 signed the browser in, and its page goes on without a form"
 
 echo "-> extra/wider a remembered approval answers only for what it covers..."
 JAR_WIDER="$TMP/wider.jar"

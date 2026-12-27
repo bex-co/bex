@@ -1,0 +1,101 @@
+import type { UiNode, UiText } from "@ory/client-fetch";
+import { parseBody } from "./json-body";
+
+/** A Kratos flow, as far as this app's own answers to its form read it. */
+export type Flow = {
+  id?: string;
+  /** `browser`, or `api` for a client without a browser. */
+  type?: string;
+  state?: string;
+  active?: string;
+  /** Set on a login that asks someone signed in for the password again. */
+  refresh?: boolean;
+  /** Hydra's, when an app's sign-in began the flow. */
+  oauth2_login_challenge?: string;
+  ui: { nodes: UiNode[]; messages?: UiText[]; [key: string]: unknown };
+  [key: string]: unknown;
+};
+
+export function isFlow(answer: unknown): answer is Flow {
+  return Array.isArray((answer as Partial<Flow> | null | undefined)?.ui?.nodes);
+}
+
+const SUBMIT_PATH =
+  /^\/self-service\/(login|registration|recovery|verification)$/;
+
+/** The submit's flow kind and id, or null when the request is not a self-service submit. */
+export function submitOf(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+): { origin: string; kind: string; flowId: string } | null {
+  const request = input instanceof Request ? input : undefined;
+  const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
+  if (method !== "POST") return null;
+  let url: URL;
+  try {
+    url = new URL(request ? request.url : String(input));
+  } catch {
+    return null;
+  }
+  const kind = SUBMIT_PATH.exec(url.pathname)?.[1];
+  const flowId = url.searchParams.get("flow");
+  return kind && flowId ? { origin: url.origin, kind, flowId } : null;
+}
+
+/** The fields whose submitted value stays in the form. */
+function keepsValue(name: string): boolean {
+  return (
+    name === "identifier" || name === "email" || name.startsWith("traits.")
+  );
+}
+
+/** `traits.email` → body.traits.email: Ory Elements nests dotted field names. */
+function valueAt(body: unknown, path: string): unknown {
+  return path
+    .split(".")
+    .reduce<unknown>(
+      (value, key) =>
+        value && typeof value === "object"
+          ? (value as Record<string, unknown>)[key]
+          : undefined,
+      body,
+    );
+}
+
+/**
+ * The answer Kratos gives a refused submit, `400` with the flow, with `message`
+ * as its only one: Ory Elements shows it on the form and keeps the form. What
+ * the person typed to say who they are stays in its field; a password or code is
+ * never copied back.
+ */
+export function refusedSubmit(
+  flow: Flow,
+  submittedBody: BodyInit | null | undefined,
+  message: UiText,
+): Response {
+  const submitted = parseBody(submittedBody);
+  const nodes = flow.ui.nodes.map((node) => {
+    // An earlier refusal's field errors would read as this submit's.
+    const kept = {
+      ...node,
+      messages: node.messages.filter((m) => m.type !== "error"),
+    };
+    const attributes = node.attributes as {
+      node_type?: string;
+      name?: string;
+    };
+    if (attributes.node_type !== "input" || !attributes.name) return kept;
+    if (!keepsValue(attributes.name)) return kept;
+    const value = valueAt(submitted, attributes.name);
+    return typeof value === "string"
+      ? {
+          ...kept,
+          attributes: { ...node.attributes, value } as UiNode["attributes"],
+        }
+      : kept;
+  });
+  return Response.json(
+    { ...flow, ui: { ...flow.ui, nodes, messages: [message] } },
+    { status: 400, statusText: "Bad Request" },
+  );
+}

@@ -213,6 +213,8 @@ const deAuth: Record<string, string> = {
     "Die E-Mail-Adresse dieses Kontos ist nicht bestätigt. Bestätige sie beim Anbieter und versuche es erneut, oder registriere dich mit deiner E-Mail-Adresse.",
   "auth.submitThrottled":
     "Zu viele Versuche. Bitte versuche es in ein paar Minuten erneut.",
+  "auth.submitUnanswered":
+    "Es kam keine Antwort. Bitte versuche es gleich noch einmal.",
   "auth.accountTwoFactorRequiredTitle":
     "Zwei-Faktor-Authentifizierung ist erforderlich",
   "auth.accountTwoFactorRequiredBody":

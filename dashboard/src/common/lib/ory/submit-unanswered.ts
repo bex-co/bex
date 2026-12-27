@@ -1,0 +1,98 @@
+import type { UiText } from "@ory/client-fetch";
+import { isFlow, refusedSubmit, submitOf, type Flow } from "./flow-submit";
+import { readJson } from "./json-body";
+
+/**
+ * A submit nobody answers ends, and the form says so. Kratos v26.2.0 asks Hydra
+ * before it answers a sign-in or sign-up that an app began: about 3 s of tries
+ * and a 500 while Hydra refuses connections, 93 s and no answer at all while
+ * Hydra takes them and stays silent, with no setting for either. Ory Elements
+ * shows nothing for any of these, nor for a network that is down.
+ *
+ * The submit may have done its work all the same, so the form never says that it
+ * failed, and what it offers holds either way:
+ *
+ * - A sign-in, a request for a code: sent again, it starts over.
+ * - A sign-up's code: sent again, Kratos says that it took it before, and the
+ *   form says that the account exists (sign-up-code.ts).
+ * - Kratos signs the browser in before it asks Hydra, and its 500 carries that
+ *   session. The page then goes to the login page's address for the app's
+ *   request, which needs no password from someone signed in.
+ *
+ * The form goes on with the flow it shows, not with one read back: to give a
+ * flow that an app began, Kratos asks Hydra too.
+ */
+
+/** bex's id for the message (see SUBMIT_THROTTLED_MESSAGE_ID). */
+export const SUBMIT_UNANSWERED_MESSAGE_ID = 4100008;
+
+const unansweredMessage: UiText = {
+  id: SUBMIT_UNANSWERED_MESSAGE_ID,
+  type: "error",
+  text: "No answer came back. Please try again in a moment.",
+};
+
+/**
+ * How long a submit may take, a sign-up's two for the email step together. It
+ * runs Kratos's password hash and web hooks as well, and an answer cut off here
+ * can cost a new account its session, so it is twice what the form itself gets
+ * (CHALLENGE_DEADLINE_MS, use-ory-flow.ts).
+ */
+const SUBMIT_DEADLINE_MS = 20_000;
+
+/** Kratos's way to send the browser elsewhere, which Ory Elements follows. */
+function sendTo(url: string): Response {
+  return Response.json(
+    {
+      error: { id: "browser_location_change_required" },
+      redirect_browser_to: url,
+    },
+    { status: 422 },
+  );
+}
+
+export function createUnansweredSubmitFetch(
+  fetchFn: typeof fetch,
+): typeof fetch {
+  let shown: Flow | undefined;
+
+  return async (input, init) => {
+    const submit = submitOf(input, init);
+    const limited = submit
+      ? { ...init, signal: AbortSignal.timeout(SUBMIT_DEADLINE_MS) }
+      : init;
+    let response: Response | undefined;
+    let failure: unknown;
+    try {
+      response = await fetchFn(input, limited);
+    } catch (err) {
+      failure = err;
+    }
+    if (response && response.status < 500) {
+      const answer = await readJson(response);
+      // The login page's loader reads an `api` flow, on the server too.
+      if (isFlow(answer) && answer.type === "browser") shown = answer;
+      return response;
+    }
+    if (!submit || shown?.id !== submit.flowId) {
+      if (response) return response;
+      throw failure;
+    }
+    const challenge = shown.oauth2_login_challenge;
+    // A `refresh` asks someone signed in for the password again, so there a
+    // session says nothing about the submit.
+    if (response && challenge && !shown.refresh) {
+      const whoami = await fetchFn(`${submit.origin}/sessions/whoami`, {
+        headers: { Accept: "application/json" },
+        credentials: limited?.credentials,
+        signal: limited?.signal,
+      }).catch(() => undefined);
+      if (whoami?.ok) {
+        return sendTo(
+          `/auth/login?${new URLSearchParams({ login_challenge: challenge })}`,
+        );
+      }
+    }
+    return refusedSubmit(shown, init?.body, unansweredMessage);
+  };
+}

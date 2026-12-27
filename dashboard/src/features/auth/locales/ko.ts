@@ -202,6 +202,7 @@ const koAuth: Record<string, string> = {
     "해당 계정의 이메일 주소가 확인되지 않았습니다. 제공업체에서 확인한 후 다시 시도하거나 이메일 주소로 가입하세요.",
   "auth.submitThrottled":
     "시도 횟수가 너무 많습니다. 몇 분 후에 다시 시도하세요.",
+  "auth.submitUnanswered": "응답이 오지 않았습니다. 잠시 후 다시 시도하세요.",
   "auth.accountTwoFactorRequiredTitle": "2단계 인증이 필요합니다",
   "auth.accountTwoFactorRequiredBody":
     "2단계 인증을 요구하는 팀에 액세스하려면 인증을 사용 설정하세요: {teams}.",

@@ -160,6 +160,25 @@ describe("the code step", () => {
   });
 });
 
+it.each([
+  ["passed_challenge", 4010003, 4000007],
+  // Refused for another reason, or not after a code: Kratos's own answer.
+  ["passed_challenge", 4000028, 4000028],
+  ["choose_method", 4010003, 4010003],
+])("a refusal in state %s with message %i says %i", async (state, id, says) => {
+  const refused = flow(codeStep, { active: "code", state });
+  const k = kratos(
+    json(400, {
+      ...refused,
+      ui: { ...refused.ui, messages: [{ id, type: "error", text: "" }] },
+    }),
+  );
+  const body = await read(
+    await k.fetch(SUBMIT, post({ method: "code", code: "123456" })),
+  );
+  expect(body.ui).toMatchObject({ messages: [{ id: says, type: "error" }] });
+});
+
 describe("an accepted code", () => {
   const accepted = (to: string, method = "code") =>
     json(200, {

@@ -6,6 +6,7 @@ import {
   rememberOAuthContinue,
 } from "@/features/onboarding/lib/password-setup";
 import { csrfToken } from "@/common/lib/ory/csrf-token";
+import { isFlow, type Flow } from "@/common/lib/ory/flow-submit";
 import { parseBody, readJson, rebuildJson } from "@/common/lib/ory/json-body";
 
 /**
@@ -19,6 +20,7 @@ import { parseBody, readJson, rebuildJson } from "@/common/lib/ory/json-body";
  * - "back" on the code step goes to the email, not to the choice;
  * - a sign-up refused because its provider has not verified the email is the
  *   email step again, with the reason, so the person can use the email instead;
+ * - a code sent again after Kratos took it says that the account exists;
  * - an accepted code goes to the password step, and a sign-in that a client
  *   (the CLI, an agent) began waits in the tab until the password is set;
  * - sign-in never offers a code.
@@ -29,11 +31,6 @@ import { parseBody, readJson, rebuildJson } from "@/common/lib/ory/json-body";
 const FLOW_PATH =
   /\/self-service\/(login|registration)(?:\/(?:browser|api|flows))?$/;
 
-type Flow = {
-  active?: string;
-  ui: { nodes: UiNode[]; messages?: UiText[]; [key: string]: unknown };
-  [key: string]: unknown;
-};
 type Answer = Partial<Flow> & {
   session?: Session;
   continue_with?: { action?: string; redirect_browser_to?: string }[];
@@ -46,10 +43,6 @@ function flowKind(input: RequestInfo | URL): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function isFlow(answer: Answer): answer is Flow {
-  return Array.isArray(answer.ui?.nodes);
 }
 
 /** The node's input name and value, when it is an input. */
@@ -83,11 +76,30 @@ const emailStepSubmit: UiNode = {
   meta: { label: { id: 1040001, type: "info", text: "Sign up" } },
 };
 
+/** Kratos: an account with this email exists already. */
+export const ACCOUNT_EXISTS_MESSAGE_ID = 4000007;
+
+const accountExists: UiText = {
+  id: ACCOUNT_EXISTS_MESSAGE_ID,
+  type: "error",
+  text: "An account with the same identifier (email, phone, username, ...) exists already.",
+};
+
+/** Kratos: "Could not find a strategy to sign you up with." */
+const NO_STRATEGY_MESSAGE_ID = 4010003;
+
+/** Whether this answers a code that Kratos took before: the account exists,
+ *  and the browser did not get the answer that signed it in. */
+const codeTakenBefore = ({ state, ui }: Flow) =>
+  state === "passed_challenge" &&
+  ui.messages?.some((m) => m.id === NO_STRATEGY_MESSAGE_ID);
+
 /** Kratos's sign-up flow as the steps above, or the same object when it is
  *  that already. */
 function signUpSteps(flow: Flow): Flow {
-  let { nodes } = flow.ui;
-  if (flow.ui.messages?.some((m) => m.id === PROVIDER_UNVERIFIED_MESSAGE_ID)) {
+  let { nodes, messages } = flow.ui;
+  if (codeTakenBefore(flow)) messages = [accountExists];
+  if (messages?.some((m) => m.id === PROVIDER_UNVERIFIED_MESSAGE_ID)) {
     nodes = [...nodes.filter((node) => !isEmailStep(node)), emailStepSubmit];
   }
   if (nodes.some(isCode)) {
@@ -106,8 +118,14 @@ function signUpSteps(flow: Flow): Flow {
   // Back on the email step, Kratos still calls the last method active, and
   // Elements would draw that method's card.
   const active = nodes.some(isEmailStep) ? undefined : flow.active;
-  if (nodes === flow.ui.nodes && active === flow.active) return flow;
-  return { ...flow, active, ui: { ...flow.ui, nodes } };
+  if (
+    nodes === flow.ui.nodes &&
+    messages === flow.ui.messages &&
+    active === flow.active
+  ) {
+    return flow;
+  }
+  return { ...flow, active, ui: { ...flow.ui, nodes, messages } };
 }
 
 /** Sends the browser to the password step instead of where Kratos names. */

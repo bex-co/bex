@@ -2,6 +2,7 @@ import type { UiNode } from "@ory/client-fetch";
 import { readJson, rebuildJson } from "./json-body";
 import { createSignUpCodeFetch } from "./sign-up-code";
 import { createSubmitThrottleFetch } from "./submit-throttle";
+import { createUnansweredSubmitFetch } from "./submit-unanswered";
 
 /**
  * Kratos's two-step (identifier-first) registration handler emits DUPLICATE ui
@@ -81,11 +82,13 @@ export function createFlowSanitizingFetch(fetchFn: typeof fetch): typeof fetch {
  * Elements' `sdk.options`). Defers to the current global `fetch` per call so
  * test mocks and SSR runtimes keep working. It also answers the edge's 429 on
  * a self-service submit with the flow and Render's "Too many attempts"
- * (submit-throttle.ts, w7/m1091), and orders sign-up as email, code, password
- * (sign-up-code.ts).
+ * (submit-throttle.ts, w7/m1091), orders sign-up as email, code, password
+ * (sign-up-code.ts), and ends a submit nobody answers (submit-unanswered.ts).
  */
-export const sanitizedFlowFetch: typeof fetch = createFlowSanitizingFetch(
-  createSignUpCodeFetch(
-    createSubmitThrottleFetch((input, init) => fetch(input, init)),
+export const sanitizedFlowFetch: typeof fetch = createUnansweredSubmitFetch(
+  createFlowSanitizingFetch(
+    createSignUpCodeFetch(
+      createSubmitThrottleFetch((input, init) => fetch(input, init)),
+    ),
   ),
 );

@@ -728,6 +728,11 @@ const enAuth: Record<string, TranslationEntry> = {
     description:
       "Sign-in, sign-up, recovery and verification: the form's message when the edge refuses a submit past its per-client budget (Traefik's 429, bex message 4100003), as Render's \"Too many attempts. Please try again in a few minutes.\" (w7/m1091)",
   },
+  "auth.submitUnanswered": {
+    message: "No answer came back. Please try again in a moment.",
+    description:
+      "Sign-in, sign-up, recovery and verification: the form's message when nobody answered a submit in time (bex message 4100008). The submit may have done its work, so it must not say that it failed",
+  },
   "auth.accountTwoFactorRequiredTitle": {
     message: "Two-factor authentication is required",
     description: "Account settings heading for a two-factor requirement",

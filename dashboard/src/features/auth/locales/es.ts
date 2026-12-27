@@ -214,6 +214,8 @@ const esAuth: Record<string, string> = {
     "La dirección de correo de esa cuenta no está verificada. Verifícala con el proveedor e inténtalo de nuevo, o regístrate con tu correo electrónico.",
   "auth.submitThrottled":
     "Demasiados intentos. Vuelve a intentarlo en unos minutos.",
+  "auth.submitUnanswered":
+    "No llegó ninguna respuesta. Vuelve a intentarlo en un momento.",
   "auth.accountTwoFactorRequiredTitle":
     "Se requiere la autenticación de dos factores",
   "auth.accountTwoFactorRequiredBody":

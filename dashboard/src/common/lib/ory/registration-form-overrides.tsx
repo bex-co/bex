@@ -9,6 +9,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { EMPTY_LOGIN_SEARCH } from "@/common/lib/auth/auth";
 import { oryAuthFormOverrides } from "@/common/lib/ory/auth-form-overrides";
 import { OryMessageContent } from "@/common/lib/ory/ory-message-content";
+import { ACCOUNT_EXISTS_MESSAGE_ID } from "@/common/lib/ory/sign-up-code";
 import {
   SIGN_UP_TERMS_CLASS,
   SignUpTerms,
@@ -37,7 +38,7 @@ export function SignUpNodeButton(props: OryNodeButtonProps) {
 }
 
 /** Kratos: an account with this email exists already. */
-const EMAIL_TAKEN = new Set([4000007, 4000028]);
+const EMAIL_TAKEN = new Set([ACCOUNT_EXISTS_MESSAGE_ID, 4000028]);
 
 const messageLinkClass = "font-medium underline underline-offset-4";
 

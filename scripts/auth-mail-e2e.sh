@@ -18,6 +18,7 @@
 #                 wrong code creates none → the right one creates it, verified,
 #                 with a session → that session sets the password, which signs in.
 #                 A password never starts a sign-up and a code never signs in.
+#                 The same code sent again says that Kratos took it before.
 #   VERIFICATION: an identity whose address was never verified gets no session at
 #                 login; the verification flow mails a code, and submitting it
 #                 flips the address to verified.
@@ -306,6 +307,21 @@ if st != 200 or methods != ['code', 'password']:
 if password_login(up_email, up_pw)[0] != 200:
     fail('the new password does not sign in')
 print('  ✓ that session sets the password, records it, and the password signs in')
+
+# A browser that never got the answer to its code sends it again. The dashboard
+# reads this state and message as "the account exists" (sign-up-code.ts).
+lost_email = 'answer-lost@bex.co'
+flow = sign_up(lost_email)
+code, _ = mp_wait_code(lost_email)
+had = list(_jar)
+submit_code(flow, code, lost_email)
+_jar.clear()
+for cookie in had:
+    _jar.set_cookie(cookie)
+st, body = submit_code(flow, code, lost_email)
+if (st, body.get('state'), errors(body)) != (400, 'passed_challenge', [4010003]) or len(identities(lost_email)) != 1:
+    fail(f'a code sent again answered {st}, state {body.get("state")}, {errors(body)}')
+print('  ✓ a code sent again, its first answer lost, is told apart from a wrong one')
 
 # A password never starts a sign-up, and an emailed code never signs in.
 no_email, no_pw = 'password-first@bex.co', 'PasswordFirst!123'
