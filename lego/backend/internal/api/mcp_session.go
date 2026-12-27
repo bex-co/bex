@@ -85,21 +85,21 @@ func mcpSessionFrom(ctx context.Context) string {
 
 // session places a streamable-HTTP POST in its MCP session at the point in
 // mark3labs/mcp-go v1.4.0's handlePost where Render's server does
-// (server/streamable_http.go:555), after what handlePost answers first
-// (w37/m990):
+// (server/streamable_http.go:555), after answering what handlePost answers
+// first, in its order and its words, with a session or without one (w37/m990,
+// w37/052):
 //
-//   - a Content-Type other than application/json, which the go-sdk refuses
-//     on the same test;
+//   - a Content-Type other than application/json: 400 "Invalid content type:
+//     must be 'application/json'";
 //   - a body mcp-go cannot read as one JSON-RPC message, a batch among them:
-//     with no session id in mcp-go's format it answers mcp-go's parse error,
-//     so no batch is served without a session; in a session the go-sdk
-//     answers it as before;
+//     mcp-go's parse error;
 //   - a request in the 2026-07-28 protocol, by its header or its body's
 //     _meta, which has no sessions and which the go-sdk refuses, since bex
 //     does not speak it (mcpProtocolVersions);
-//   - a protocol version neither SDK knows, on anything but an initialize,
-//     which the go-sdk refuses;
-//   - a client's JSON-RPC response, which the go-sdk acknowledges with 202.
+//   - a protocol version neither SDK knows, on anything but an initialize:
+//     400 "Unsupported protocol version: <v>". mcp-go serves an initialize
+//     whatever its header names, so the go-sdk does not see that header;
+//   - a client's JSON-RPC response (answerClientResponse).
 //
 // Then an initialize gets a new id in the Mcp-Session-Id response header, and
 // every other request and notification must carry one in mcp-go's format, to
@@ -107,31 +107,38 @@ func mcpSessionFrom(ctx context.Context) string {
 // client to initialize. A missing id is counted
 // (bex_api_mcp_sessionless_requests_total), so production says who meets
 // that answer. In a session, a method bex does not serve is answered here too
-// (answerUnservedMethod). It reports false when it has answered the request.
+// (answerUnservedMethod). It reports false when it has answered the request,
+// and otherwise returns the request as the go-sdk handler is to see it
+// (mcpGoSDKRequest).
 func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byte) (*http.Request, bool) {
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
-		return r, true
+		http.Error(w, "Invalid content type: must be 'application/json'", http.StatusBadRequest)
+		return r, false
 	}
-	id := r.Header.Get(mcpSessionHeader)
 	var message mcpMessage
 	if json.Unmarshal(body, &message) != nil {
-		if !validMCPSessionID(id) {
-			writeMCPParseError(w)
-			return r, false
-		}
-		return r.WithContext(withMCPSession(r.Context(), id)), true
+		writeMCPParseError(w)
+		return r, false
 	}
-	initialize := message.Method == "initialize"
 	version := r.Header.Get(mcpProtocolVersionHeader)
+	if version >= mcpSessionlessProtocol || mcpBodyProtocolVersion(body) >= mcpSessionlessProtocol {
+		return mcpGoSDKRequest(r.Context(), r), true
+	}
+	id := r.Header.Get(mcpSessionHeader)
+	initialize := message.Method == "initialize"
 	switch {
-	case version >= mcpSessionlessProtocol || mcpBodyProtocolVersion(body) >= mcpSessionlessProtocol:
-		return r, true
 	case !initialize && mcpUnknownProtocolVersion(version):
-		return r, true
-	case message.Method == "" && message.ID != nil:
-		return r, true
+		http.Error(w, "Unsupported protocol version: "+version, http.StatusBadRequest)
+		return r, false
+	case message.isResponse():
+		at.answerClientResponse(w, id, message)
+		return r, false
 	case initialize:
 		w.Header().Set(mcpSessionHeader, newMCPSessionID())
+		r = mcpGoSDKRequest(r.Context(), r)
+		if mcpUnknownProtocolVersion(version) {
+			r.Header.Del(mcpProtocolVersionHeader)
+		}
 		return r, true
 	case !validMCPSessionID(id):
 		if id == "" {
@@ -143,7 +150,47 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 	if message.answerUnservedMethod(w) {
 		return r, false
 	}
-	return r.WithContext(withMCPSession(r.Context(), id)), true
+	return mcpGoSDKRequest(withMCPSession(r.Context(), id), r), true
+}
+
+// mcpGoSDKRequest is r in ctx for the go-sdk handler, with a copy of its
+// header the go-sdk takes. mcp-go never reads Accept, which the go-sdk
+// refuses without both application/json and text/event-stream, and before
+// 2026-07-28 it ignores a POST's Last-Event-ID, which the go-sdk refuses.
+func mcpGoSDKRequest(ctx context.Context, r *http.Request) *http.Request {
+	r = r.WithContext(ctx)
+	r.Header = r.Header.Clone()
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Del("Last-Event-ID")
+	return r
+}
+
+// answerClientResponse answers a client's JSON-RPC response as mcp-go
+// v1.4.0's handlePost and handleSamplingResponse do for Render's server. One
+// whose result and error are both missing, null, {} or [] is acknowledged
+// with 202 (isJSONEmpty). Any other answers a request the server
+// sent, and bex sends none, so it is refused in the first of mcp-go's words
+// that applies: no session id, one in another format, an id that is no
+// integer, no GET stream held for the session on this replica, and then no
+// such request.
+func (at mcpEndpoint) answerClientResponse(w http.ResponseWriter, session string, message mcpMessage) {
+	var requestID int64
+	switch {
+	case mcpJSONEmpty(message.Result) && mcpJSONEmpty(message.Error):
+		w.WriteHeader(http.StatusAccepted)
+	case session == "":
+		http.Error(w, "Missing session ID for sampling response", http.StatusBadRequest)
+	case !validMCPSessionID(session):
+		http.Error(w, "Invalid session ID", http.StatusNotFound)
+	case json.Unmarshal(message.ID, &requestID) != nil:
+		http.Error(w, "Invalid request ID in sampling response", http.StatusBadRequest)
+	default:
+		if _, listening := at.listening.Load(session); !listening {
+			http.Error(w, "No active session found for the given session ID", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "No pending sampling request found for the given request ID", http.StatusBadRequest)
+	}
 }
 
 // mcpMetaProtocolVersion is the _meta key a 2026-07-28 message names its

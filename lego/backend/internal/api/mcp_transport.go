@@ -27,6 +27,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -58,6 +59,7 @@ import (
 //
 // Each POST asks server for the server, so mounting the handler builds none.
 func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handler {
+	at.listening = new(sync.Map)
 	get := func(*http.Request) *mcp.Server { return server() }
 	stream := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, StreamKeepAlive: -1})
 	single := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -101,13 +103,15 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 }
 
 // mcpEndpoint is one streamable-HTTP MCP mount: the path it is served at,
-// the metrics that count its sessionless POSTs (nil counts nothing), and the
+// the metrics that count its sessionless POSTs (nil counts nothing), the
 // channel whose close ends its held GET streams (nil holds them until the
-// client leaves).
+// client leaves), and the session ids this process holds such a stream for,
+// which mcpStreamableHandler makes.
 type mcpEndpoint struct {
 	path      string
 	metrics   *OriginMetrics
 	goingAway <-chan struct{}
+	listening *sync.Map
 }
 
 // mcpEndpointPaths are the streamable-HTTP MCP mounts (server.go).
@@ -131,6 +135,11 @@ var mcpEndpointPaths = []string{"/mcp", cloudAgentsMountPath}
 // request budget does not end it (budgetExempt), and the server's write
 // timeout is lifted for it, as for a log tail. At shutdown the stream ends,
 // and the client opens it again on another replica.
+//
+// While the first GET of a session id is held, that session is one mcp-go
+// keeps among its active sessions, until that GET ends or a DELETE of the
+// session, as mcp-go's activeSessions does on one instance of Render's
+// server. Only answerClientResponse reads it.
 func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 	switch version := r.Header.Get(mcpProtocolVersionHeader); {
 	case version >= mcpSessionlessProtocol:
@@ -141,9 +150,17 @@ func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unsupported protocol version: "+version, http.StatusBadRequest)
 		return
 	}
+	id := r.Header.Get(mcpSessionHeader)
 	if r.Method == http.MethodDelete {
+		at.listening.Delete(id)
 		w.WriteHeader(http.StatusOK)
 		return
+	}
+	// Without an id, mcp-go makes up one no client knows.
+	if id != "" {
+		if _, held := at.listening.LoadOrStore(id, struct{}{}); !held {
+			defer at.listening.Delete(id)
+		}
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
@@ -203,11 +220,31 @@ var mcpRefusedMethods = map[string]string{
 }
 
 // mcpMessage is what bex reads of a POSTed JSON-RPC message before the go-sdk
-// does.
+// does: the fields mark3labs/mcp-go v1.4.0's handlePost reads, with their
+// types, so a body parses here exactly when it parses there, and the jsonrpc
+// version, kept raw for the same reason.
 type mcpMessage struct {
-	JSONRPC string          `json:"jsonrpc"`
+	JSONRPC json.RawMessage `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
 	Method  string          `json:"method"`
+	Result  json.RawMessage `json:"result"`
+	Error   json.RawMessage `json:"error"`
+}
+
+// isResponse reports a client's JSON-RPC response: an id and no method.
+func (m mcpMessage) isResponse() bool { return m.Method == "" && m.ID != nil }
+
+// mcpJSONEmpty is mcp-go's isJSONEmpty (server/streamable_http.go) for a
+// value encoding/json has checked: missing, null, {} or [].
+func mcpJSONEmpty(raw json.RawMessage) bool {
+	value := bytes.TrimSpace(raw)
+	switch {
+	case len(value) == 0 || string(value) == "null":
+		return true
+	case value[0] == '{' || value[0] == '[':
+		return len(bytes.TrimSpace(value[1:len(value)-1])) == 0
+	}
+	return false
 }
 
 // answerUnservedMethod answers a message whose method bex does not serve as
@@ -223,7 +260,8 @@ type mcpMessage struct {
 // acknowledged with 202. A message the go-sdk cannot read (another JSON-RPC
 // version, an id that is no string or number) keeps the go-sdk's refusal.
 func (m mcpMessage) answerUnservedMethod(w http.ResponseWriter) bool {
-	if m.JSONRPC != "2.0" {
+	var version string
+	if json.Unmarshal(m.JSONRPC, &version) != nil || version != "2.0" {
 		return false
 	}
 	if len(m.ID) == 0 || string(m.ID) == "null" {
@@ -253,38 +291,25 @@ type errReader struct{ err error }
 
 func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 
-// mcpAsksForProgress reports whether a POSTed JSON-RPC message, or any message
-// of a batch, carries params._meta.progressToken. A body that does not parse
-// does not: the SDK refuses it either way.
+// mcpAsksForProgress reports whether a POSTed JSON-RPC message carries
+// params._meta.progressToken. A body that does not parse does not, and a batch
+// never reaches it: session answers both with mcp-go's parse error.
 func mcpAsksForProgress(body []byte) bool {
 	if !bytes.Contains(body, []byte(`"progressToken"`)) {
 		return false
 	}
-	type message struct {
+	var message struct {
 		Params struct {
 			Meta struct {
 				ProgressToken json.RawMessage `json:"progressToken"`
 			} `json:"_meta"`
 		} `json:"params"`
 	}
-	var batch []message
-	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 && trimmed[0] == '[' {
-		if json.Unmarshal(trimmed, &batch) != nil {
-			return false
-		}
-	} else {
-		var m message
-		if json.Unmarshal(body, &m) != nil {
-			return false
-		}
-		batch = []message{m}
+	if json.Unmarshal(body, &message) != nil {
+		return false
 	}
-	for _, m := range batch {
-		if token := bytes.TrimSpace(m.Params.Meta.ProgressToken); len(token) > 0 && !bytes.Equal(token, []byte("null")) {
-			return true
-		}
-	}
-	return false
+	token := bytes.TrimSpace(message.Params.Meta.ProgressToken)
+	return len(token) > 0 && !bytes.Equal(token, []byte("null"))
 }
 
 // mcpAnswerWriter keeps a panic in writing an MCP answer to its own request

@@ -261,13 +261,11 @@ func TestMCPRoutingAgreesWithTheNotifier(t *testing.T) {
 
 func TestMCPAsksForProgress(t *testing.T) {
 	for body, want := range map[string]bool{
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":"a"}}}`:                                 true,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":7}}}`:                                   true,
-		`[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{"progressToken":"b"}}}]`: true,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":null}}}`:                                false,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{}}}`:                                                    false,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`:                                                                         false,
-		`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`:                                                                                         false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":"a"}}}`:  true,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":7}}}`:    true,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":null}}}`: false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{}}}`:                     false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`:                                          false,
 		`{"jsonrpc":`: false,
 		``:            false,
 	} {

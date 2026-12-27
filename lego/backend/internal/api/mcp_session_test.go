@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -405,11 +406,11 @@ func TestMCPSessionIDOverHTTP(t *testing.T) {
 // A POST with no Mcp-Session-Id answers what mcp-go's handlePost answers for
 // Render's server, in its order (w37/m990): any request or notification other
 // than initialize answers 404 "Invalid session ID" on both endpoints, but only
-// after a content type and a protocol version the go-sdk refuses, a body
-// mcp-go cannot parse (a batch among them), which answers mcp-go's parse
-// error, and a client's response, which is acknowledged. A request in the
-// 2026-07-28 protocol is left to the SDK, a batch in a session is served as
-// before, and initialize still opens a session.
+// after a content type, a body mcp-go cannot parse (a batch among them), a
+// protocol version neither SDK knows and a client's empty response, each
+// answered in mcp-go's words (TestMCPPostRefusalsAreMCPGosInEverySession). A
+// request in the 2026-07-28 protocol is left to the SDK, and initialize still
+// opens a session.
 func TestMCPSessionlessPostAnswersMCPGos404(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}`
@@ -425,7 +426,8 @@ func TestMCPSessionlessPostAnswersMCPGos404(t *testing.T) {
 			}
 			return postMCP(t, h, body, m)
 		}
-		for _, body := range []string{call, mcpToolsListBody, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, `{"jsonrpc":"2.0","id":4,"method":"ping"}`} {
+		// mcp-go reads no jsonrpc version before its session check.
+		for _, body := range []string{call, mcpToolsListBody, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, `{"jsonrpc":"2.0","id":4,"method":"ping"}`, `{"jsonrpc":2,"id":4,"method":"ping"}`} {
 			for _, version := range []string{"2025-06-18", "2024-11-05", ""} {
 				rec := post(body, "Mcp-Protocol-Version", version)
 				if rec.Code != http.StatusNotFound || rec.Body.String() != "Invalid session ID\n" || rec.Header().Get(mcpSessionHeader) != "" {
@@ -439,12 +441,12 @@ func TestMCPSessionlessPostAnswersMCPGos404(t *testing.T) {
 			code       int
 			want       string
 		}{
-			{"a content type", call, []string{"Content-Type", "text/plain"}, http.StatusUnsupportedMediaType, "Content-Type must be 'application/json'\n"},
+			{"a content type", call, []string{"Content-Type", "text/plain"}, http.StatusBadRequest, "Invalid content type: must be 'application/json'\n"},
 			{"a body that does not parse", `{"jsonrpc":`, nil, http.StatusBadRequest, parseError},
 			{"a body that is no message", `"tools/call"`, nil, http.StatusBadRequest, parseError},
 			{"a batch", "[" + call + "]", []string{"Mcp-Protocol-Version", "2025-03-26"}, http.StatusBadRequest, parseError},
 			{"a batch with a malformed id", "[" + call + "]", []string{"Mcp-Protocol-Version", "2025-03-26", mcpSessionHeader, "abc"}, http.StatusBadRequest, parseError},
-			{"an unknown protocol version", call, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, "Bad Request: Unsupported protocol version"},
+			{"an unknown protocol version", call, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, "Unsupported protocol version: 2025-01-01\n"},
 			{"an empty response", `{"jsonrpc":"2.0","id":5,"result":{}}`, nil, http.StatusAccepted, ""},
 			{"an empty response with a malformed id", `{"jsonrpc":"2.0","id":5}`, []string{mcpSessionHeader, "abc"}, http.StatusAccepted, ""},
 		} {
@@ -461,14 +463,160 @@ func TestMCPSessionlessPostAnswersMCPGos404(t *testing.T) {
 				t.Errorf("%s 2026-07-28 request with no session = 404 %q, want the SDK's refusal", path, modern.Body.String())
 			}
 		}
-		if rec := post("["+call+"]", "Mcp-Protocol-Version", "2025-03-26", mcpSessionHeader, newMCPSessionID()); rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "[") {
-			t.Errorf("%s batch in a session = %d %q, want it served", path, rec.Code, rec.Body.String())
-		}
 		initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
 		if rec := post(initialize); rec.Code != http.StatusOK || !validMCPSessionID(rec.Header().Get(mcpSessionHeader)) {
 			t.Errorf("%s initialize with no session = %d (session %q), want a new mcp-session-<uuid>", path, rec.Code, rec.Header().Get(mcpSessionHeader))
 		}
 	}
+}
+
+// A POST's refusals before the session check answer mcp-go v1.4.0's status,
+// content type and words for Render's server whatever the session: none, one
+// in mcp-go's format and one in another (w37/052, replayed on mcp-go with
+// render-mcp-server 7466ded's transport options). An Accept, which mcp-go
+// never reads, and a Last-Event-ID, which it ignores, refuse nothing, and an
+// initialize is served whatever protocol version its header names.
+func TestMCPPostRefusalsAreMCPGosInEverySession(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}`
+	notification := `{"jsonrpc":"2.0","method":"notifications/initialized"}`
+	empty := `{"jsonrpc":"2.0","id":5,"result":{}}`
+	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+	const text, jsonType = "text/plain; charset=utf-8", "application/json"
+	parseError := `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"request body is not valid json"}}` + "\n"
+	contentType := "Invalid content type: must be 'application/json'\n"
+	version := "Unsupported protocol version: 2025-01-01\n"
+	for path, h := range map[string]http.Handler{
+		"/mcp":               srv.mcpHTTPHandler(),
+		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
+	} {
+		for _, session := range []string{"", newMCPSessionID(), "abc"} {
+			post := func(body string, header ...string) *httptest.ResponseRecorder {
+				m := map[string]string{mcpSessionHeader: session}
+				for i := 0; i+1 < len(header); i += 2 {
+					m[header[i]] = header[i+1]
+				}
+				return postMCP(t, h, body, m)
+			}
+			for _, c := range []struct {
+				name, body        string
+				header            []string
+				code              int
+				contentType, want string
+			}{
+				{"a content type", call, []string{"Content-Type", "text/plain"}, http.StatusBadRequest, text, contentType},
+				{"no content type", call, []string{"Content-Type", ""}, http.StatusBadRequest, text, contentType},
+				{"a body that does not parse", `{"jsonrpc":`, nil, http.StatusBadRequest, jsonType, parseError},
+				{"an empty body", ``, nil, http.StatusBadRequest, jsonType, parseError},
+				{"a method that is no string", `{"jsonrpc":"2.0","id":3,"method":7}`, nil, http.StatusBadRequest, jsonType, parseError},
+				{"a batch", "[" + call + "]", []string{"Mcp-Protocol-Version", "2025-03-26"}, http.StatusBadRequest, jsonType, parseError},
+				{"an unknown protocol version", call, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, text, version},
+				{"an unknown protocol version on a notification", notification, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, text, version},
+				{"an unknown protocol version on a response", empty, []string{"Mcp-Protocol-Version", "2025-01-01"}, http.StatusBadRequest, text, version},
+				{"an empty response", empty, nil, http.StatusAccepted, "", ""},
+				{"a response of an id alone", `{"jsonrpc":"2.0","id":5}`, nil, http.StatusAccepted, "", ""},
+				{"a null result without jsonrpc", `{"id":5,"result":null}`, nil, http.StatusAccepted, "", ""},
+				{"an empty array result", `{"id":5,"result":[ ]}`, nil, http.StatusAccepted, "", ""},
+			} {
+				rec := post(c.body, c.header...)
+				if rec.Code != c.code || rec.Header().Get("Content-Type") != c.contentType || rec.Body.String() != c.want {
+					t.Errorf("%s %s in session %q = %d %s %q, want mcp-go's %d %s %q", path, c.name, session, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), c.code, c.contentType, c.want)
+				}
+			}
+			if rec := post(initialize, "Mcp-Protocol-Version", "2025-01-01"); rec.Code != http.StatusOK || !validMCPSessionID(rec.Header().Get(mcpSessionHeader)) ||
+				!strings.Contains(rec.Body.String(), `"protocolVersion":"2025-06-18"`) {
+				t.Errorf("%s initialize in an unknown version in session %q = %d (session %q) %q, want it served", path, session, rec.Code, rec.Header().Get(mcpSessionHeader), rec.Body.String())
+			}
+			for _, header := range [][]string{{"Accept", "text/plain"}, {"Accept", ""}, {"Accept", "application/json"}, {"Last-Event-ID", "1"}} {
+				rec := post(mcpToolsListBody, header...)
+				if session == "" || session == "abc" {
+					if rec.Code != http.StatusNotFound || rec.Body.String() != "Invalid session ID\n" {
+						t.Errorf("%s tools/list with %s %q in session %q = %d %q, want mcp-go's 404", path, header[0], header[1], session, rec.Code, rec.Body.String())
+					}
+					continue
+				}
+				if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"list_workspaces"`) {
+					t.Errorf("%s tools/list with %s %q in a session = %d %q, want it served", path, header[0], header[1], rec.Code, rec.Body.String())
+				}
+			}
+		}
+	}
+}
+
+// A client's response that is not empty answers a request the server sent,
+// and bex sends none, so it is refused as mcp-go v1.4.0's
+// handleSamplingResponse refuses it for Render's server (w37/052): with no
+// session id, one in another format, or an id that is no integer, and then,
+// in a session, 404 unless this replica holds a GET stream for the session,
+// as mcp-go holds the session among its active ones, and 400 for the request
+// it never sent while it does. Its DELETE or the stream's end lets go of it.
+func TestMCPClientResponseAnswersMCPGos(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	result, failure := `{"jsonrpc":"2.0","id":5,"result":{"a":1}}`, `{"jsonrpc":"2.0","id":5,"error":{"code":1,"message":"x"}}`
+	noActive := "No active session found for the given session ID\n"
+	for path, h := range map[string]http.Handler{
+		"/mcp":               srv.mcpHTTPHandler(),
+		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
+	} {
+		session := newMCPSessionID()
+		want := func(when, body, session string, code int, words string) {
+			t.Helper()
+			rec := postMCP(t, h, body, map[string]string{mcpSessionHeader: session})
+			if rec.Code != code || rec.Header().Get("Content-Type") != "text/plain; charset=utf-8" || rec.Body.String() != words {
+				t.Errorf("%s %s in session %q %s = %d %s %q, want mcp-go's %d text/plain %q", path, body, session, when, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), code, words)
+			}
+		}
+		for _, body := range []string{result, failure, `{"jsonrpc":"2.0","id":5,"result":false}`, `{"id":"a","result":{"a":1}}`} {
+			want("", body, "", http.StatusBadRequest, "Missing session ID for sampling response\n")
+			want("", body, "abc", http.StatusNotFound, "Invalid session ID\n")
+		}
+		for _, id := range []string{`"a"`, `1.5`, `1e3`, `{}`} {
+			want("", `{"jsonrpc":"2.0","id":`+id+`,"result":{"a":1}}`, session, http.StatusBadRequest, "Invalid request ID in sampling response\n")
+		}
+		for _, body := range []string{result, failure, `{"jsonrpc":"2.0","id":null,"result":{"a":1}}`} {
+			want("with no stream held", body, session, http.StatusNotFound, noActive)
+		}
+
+		listen := func() (leave func()) {
+			ctx, cancel := context.WithCancel(t.Context())
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+			req.Header.Set(mcpSessionHeader, session)
+			req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+			opened, ended := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(ended)
+				h.ServeHTTP(flushSignal{httptest.NewRecorder(), sync.OnceFunc(func() { close(opened) })}, req)
+			}()
+			<-opened
+			return func() { cancel(); <-ended }
+		}
+		leave := listen()
+		for _, body := range []string{result, failure} {
+			want("with its stream held", body, session, http.StatusBadRequest, "No pending sampling request found for the given request ID\n")
+		}
+		want("held for another", result, newMCPSessionID(), http.StatusNotFound, noActive)
+		leave()
+		want("after its stream ended", result, session, http.StatusNotFound, noActive)
+
+		leave = listen()
+		del := httptest.NewRequest(http.MethodDelete, path, nil)
+		del.Header.Set(mcpSessionHeader, session)
+		h.ServeHTTP(httptest.NewRecorder(), del)
+		want("after its DELETE", result, session, http.StatusNotFound, noActive)
+		leave()
+	}
+}
+
+// flushSignal is a recorder that reports its first flush, which the
+// listening GET makes once its stream is open.
+type flushSignal struct {
+	*httptest.ResponseRecorder
+	flushed func()
+}
+
+func (f flushSignal) Flush() {
+	f.ResponseRecorder.Flush()
+	f.flushed()
 }
 
 // Each POST answered 404 for want of a session is counted, by endpoint,
