@@ -194,10 +194,6 @@ func (s *Service) RollbackComparison(ctx context.Context, service, deployID stri
 	return out, nil
 }
 
-// staticBuildGenerationHops bounds staticBuildGeneration's walk back through
-// copies of copies; the retained window is no deeper.
-const staticBuildGenerationHops = 20
-
 // staticBuildGeneration is the release whose build a static site's release at
 // generation serves: generation itself, unless that release is a Rollback or
 // Restart, which copied an earlier release's retained publication (w4/m197,
@@ -205,13 +201,10 @@ const staticBuildGenerationHops = 20
 // environment that build read. Its own record names the sources saved when
 // it was requested, which its files never used. The copy is the StaticPrefix
 // of the release selection its record's adopted spec holds, followed through
-// earlier copies. 0, which compares as unavailable, when a copy names no
-// release or the walk does not end within the retained window.
+// earlier copies, each older than the last, while their records are kept. 0,
+// which compares as unavailable, when a copy names no release.
 func (s *Service) staticBuildGeneration(ctx context.Context, a *appv1alpha1.App, generation int64) (int64, error) {
-	for range staticBuildGenerationHops {
-		if generation <= 0 {
-			return 0, nil
-		}
+	for generation > 0 {
 		rec, err := s.secretData(ctx, a, appv1alpha1.ReleaseRecordName(a.Name, generation))
 		if rec == nil || err != nil {
 			return generation, err

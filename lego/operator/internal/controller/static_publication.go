@@ -28,7 +28,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/identity"
@@ -37,11 +36,11 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// Retained static publications (w4/m197; docs/ADR029-static-sites.md
-// §Rollback). Every revision a static_site publishes stays in the object store
-// under its own immutable prefix until the App is deleted; its record follows
-// the release-record retention window (gcReleaseConfigSnapshots). A rollback restores
-// the target's prefix by copying it into the new revision, so it neither
+// Retained static publications (w4/m197; docs/ADR029-static-sites.md §The
+// shape). Every revision a static_site publishes stays in the object store
+// under its own immutable prefix until the App is deleted; its record is kept
+// while the workspace plan keeps its build (gcReleaseConfigSnapshots). A rollback
+// restores the target's prefix by copying it into the new revision, so it neither
 // re-extracts the target's image through today's saved publish directory nor
 // rebuilds from today's build command. The per-generation record below is what
 // lets bex-api name that prefix — and refuse, before dispatch, a target whose
@@ -92,12 +91,13 @@ func (r *AppReconciler) carryRestoredPublicationSettings(ctx context.Context, ap
 	if !restoredPublicationAdopted(app) || restoresServedPublication(app) {
 		return nil
 	}
-	settings, err := r.restoredPublicationSettings(ctx, app, staticRestoreSelection(app).StaticPrefix)
+	rec, err := r.restoredPublicationRecord(ctx, app)
 	if err != nil {
 		return fmt.Errorf("read the restored publication's settings: %w", err)
 	}
-	if settings == "" {
-		settings = app.Status.ServedSettingsFingerprint
+	settings := app.Status.ServedSettingsFingerprint
+	if rec != nil && len(rec.Data[staticPublicationSettingsKey]) > 0 {
+		settings = string(rec.Data[staticPublicationSettingsKey])
 	}
 	if settings != "" {
 		app.Status.ReleaseSettingsFingerprint = settings
@@ -105,27 +105,48 @@ func (r *AppReconciler) carryRestoredPublicationSettings(ctx context.Context, ap
 	return nil
 }
 
-// restoredPublicationSettings is the settings fingerprint recorded with the
-// publication at prefix: the record of the generation its rev-N segment
-// names, as bex-api selected it. "" when that record is gone, is not this
-// App's, names another prefix, or predates w32/055.
-func (r *AppReconciler) restoredPublicationSettings(ctx context.Context, app *appv1alpha1.App, prefix string) (string, error) {
-	generation, ok := appv1alpha1.StaticPrefixGeneration(prefix)
+// restoredPublicationRecord is the record of the publication the release being
+// reconciled restores: that of the generation its prefix's rev-N segment
+// names, as bex-api selected it. nil when the release restores none, or that
+// record is gone, is not this App's or names another prefix.
+func (r *AppReconciler) restoredPublicationRecord(ctx context.Context, app *appv1alpha1.App) (*corev1.Secret, error) {
+	ref := staticRestoreSelection(app)
+	if ref == nil {
+		return nil, nil
+	}
+	generation, ok := appv1alpha1.StaticPrefixGeneration(ref.StaticPrefix)
 	if !ok {
-		return "", nil
+		return nil, nil
 	}
 	rec := &corev1.Secret{}
 	err := r.uncachedSecretClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: appv1alpha1.StaticPublicationRecordName(app.Name, generation)}, rec)
-	if apierrors.IsNotFound(err) {
+	if apierrors.IsNotFound(err) || err == nil && !recordsPublication(rec, app, ref.StaticPrefix) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
+// restoredBuild is the generation whose build the release being reconciled
+// restores, "" when it publishes a build of its own: what the restored
+// publication's record names, which may itself be a copy, else that
+// publication's own generation.
+func (r *AppReconciler) restoredBuild(ctx context.Context, app *appv1alpha1.App) (string, error) {
+	ref := staticRestoreSelection(app)
+	if ref == nil {
 		return "", nil
 	}
+	rec, err := r.restoredPublicationRecord(ctx, app)
 	if err != nil {
 		return "", err
 	}
-	if !recordsPublication(rec, app, prefix) {
-		return "", nil
+	if rec != nil && rec.Annotations[snapshotBuildAnnotation] != "" {
+		return rec.Annotations[snapshotBuildAnnotation], nil
 	}
-	return string(rec.Data[staticPublicationSettingsKey]), nil
+	generation, _ := appv1alpha1.StaticPrefixGeneration(ref.StaticPrefix)
+	return strconv.FormatInt(generation, 10), nil
 }
 
 // recordsPublication reports whether rec is app's own record of the
@@ -149,25 +170,30 @@ func (r *AppReconciler) recordStaticPublications(ctx context.Context, app *appv1
 			return err
 		}
 	}
-	if err := r.writeStaticPublicationRecord(ctx, app, releaseGeneration(app), appIdentity(app).StaticPrefix(rev), app.Status.ReleaseSettingsFingerprint, true); err != nil {
-		return err
-	}
-	// Like the runtime path, an expired-record sweep failure never fails a
-	// publish that already succeeded; the next publish sweeps again.
-	if err := r.gcReleaseConfigSnapshots(ctx, app); err != nil {
-		logf.FromContext(ctx).Error(err, "gc static publication records", "app", app.Name)
-	}
-	return nil
+	return r.writeStaticPublicationRecord(ctx, app, releaseGeneration(app), appIdentity(app).StaticPrefix(rev), app.Status.ReleaseSettingsFingerprint, true)
+}
+
+// staticPublicationsOf is the ReleaseSnapshotOfLabel value of app's publication
+// records.
+func staticPublicationsOf(app *appv1alpha1.App) string {
+	return k8sname.Fit(app.Name + "-static")
 }
 
 // writeStaticPublicationRecord stores prefix, and the settings it was released
 // with when known, as generation's publication. A backfill never replaces an
 // existing record: it only adds the settings to one of this App's that names
 // the same prefix and was written without them (before w32/055). The release
-// that just published always states its own prefix.
+// that just published always states its own prefix, and the build it copied.
 func (r *AppReconciler) writeStaticPublicationRecord(ctx context.Context, app *appv1alpha1.App, generation int64, prefix, settings string, overwrite bool) error {
 	if !appv1alpha1.ValidStaticPublicationPrefix(prefix) {
 		return nil // e.g. a pre-revision "latest" publish: nothing restorable to name
+	}
+	build := ""
+	if overwrite {
+		var err error
+		if build, err = r.restoredBuild(ctx, app); err != nil {
+			return fmt.Errorf("read the restored publication's build: %w", err)
+		}
 	}
 	rec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.StaticPublicationRecordName(app.Name, generation), Namespace: app.Namespace}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.uncachedSecretClient(), rec, func() error {
@@ -180,11 +206,17 @@ func (r *AppReconciler) writeStaticPublicationRecord(ctx context.Context, app *a
 		if rec.Labels == nil {
 			rec.Labels = map[string]string{}
 		}
-		rec.Labels[appv1alpha1.ReleaseSnapshotOfLabel] = k8sname.Fit(app.Name + "-static")
+		rec.Labels[appv1alpha1.ReleaseSnapshotOfLabel] = staticPublicationsOf(app)
 		rec.Labels[appv1alpha1.ReleaseSnapshotGenerationLabel] = strconv.FormatInt(generation, 10)
 		rec.Data = map[string][]byte{appv1alpha1.StaticPublicationPrefixKey: []byte(prefix)}
 		if settings != "" {
 			rec.Data[staticPublicationSettingsKey] = []byte(settings)
+		}
+		if overwrite { // a backfilled one is described as an earlier operator's (describeSnapshot)
+			stampSnapshotSize(rec)
+		}
+		if build != "" {
+			metav1.SetMetaDataAnnotation(&rec.ObjectMeta, snapshotBuildAnnotation, build)
 		}
 		return controllerutil.SetControllerReference(app, rec, r.Scheme)
 	})
@@ -221,7 +253,7 @@ func (r *AppReconciler) latchStaticPublishEvidence(ctx context.Context, app *app
 	}
 	var records corev1.SecretList
 	if err := r.uncachedSecretClient().List(ctx, &records, client.InNamespace(app.Namespace),
-		client.MatchingLabels{appv1alpha1.ReleaseSnapshotOfLabel: k8sname.Fit(app.Name + "-static")}); err != nil {
+		client.MatchingLabels{appv1alpha1.ReleaseSnapshotOfLabel: staticPublicationsOf(app)}); err != nil {
 		return fmt.Errorf("list static publication records: %w", err)
 	}
 	traced := slices.ContainsFunc(records.Items, func(rec corev1.Secret) bool { return metav1.IsControlledBy(&rec, app) })

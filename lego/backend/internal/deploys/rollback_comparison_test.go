@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -589,6 +590,25 @@ func TestStaticBuildGenerationRefusesAPrefixNamingNoEarlierRelease(t *testing.T)
 	}
 	if got, err := svc.staticBuildGeneration(ctx, app, 7); err != nil || got != 7 {
 		t.Errorf("a release with no record resolved to (%d, %v), want itself", got, err)
+	}
+}
+
+// A site restarted more often than the operator's window is deep still compares
+// the environment of the build it serves (w34-routine/654).
+func TestStaticBuildGenerationFollowsEveryCopyOfABuild(t *testing.T) {
+	app := sampleApp("web", "srv-1")
+	app.Spec = appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/bex-co/site"}
+	var objs []client.Object
+	for gen := int64(1); gen <= 40; gen++ {
+		spec := app.Spec
+		if gen > 1 {
+			spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: gen, StaticPrefix: fmt.Sprintf("web/rev-%d/", gen-1)}
+		}
+		objs = append(objs, releaseObjects("web", gen, comparisonRelease{spec: appv1alpha1.ReleaseRecordSpec{Version: 1}, adopted: &spec})...)
+	}
+	svc, _ := newService(newFakeStore(), append(objs, app)...)
+	if got, err := svc.staticBuildGeneration(context.Background(), app, 40); err != nil || got != 1 {
+		t.Errorf("39 restarts of release 1's build resolved to (%d, %v), want 1", got, err)
 	}
 }
 

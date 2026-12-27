@@ -107,8 +107,8 @@ func TestStaticRestartSelectsTheServingReleaseBeforeItsRowIsLive(t *testing.T) {
 	}
 }
 
-// A serving release with no retained publication (published before w4/m197,
-// or past the retained window) keeps the commit-pinned republish.
+// A serving release with no retained publication (published before w4/m197)
+// keeps the commit-pinned republish.
 func TestStaticRestartWithoutARetainedPublicationRepublishesTheLiveCommit(t *testing.T) {
 	ds := newFakeStore()
 	liveStaticDeploys(t, ds)

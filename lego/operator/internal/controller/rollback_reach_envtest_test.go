@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -32,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
+	"github.com/bex-co/bex/lego/operator/internal/publish"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -191,4 +193,99 @@ var _ = Describe("A rollback far back runs its target's configuration (w34-routi
 		Entry("a prebuilt image", "rollback-far-image", appv1alpha1.AppSpec{Image: "docker.io/example/app:v1", Port: 3000, Replicas: 1}),
 		Entry("a cron job", "rollback-far-cron", appv1alpha1.AppSpec{Image: "docker.io/example/app:v1", Type: appv1alpha1.TypeCronJob, Schedule: "0 3 * * *"}),
 	)
+
+	// w34-routine/654: a static site keeps the publications of the builds its
+	// plan keeps besides the live one, five on Hobby, from the pass that takes
+	// the next one live. The files are the store's until the site is deleted.
+	It("restores the fifth replaced build of a static site on Hobby, and lets the sixth go", func() {
+		const name = "rollback-far-static"
+		nn := types.NamespacedName{Name: name, Namespace: "default"}
+		credential := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "static-s3-far", Namespace: nn.Namespace},
+			Data: map[string][]byte{"AWS_ACCESS_KEY_ID": []byte("a"), "AWS_SECRET_ACCESS_KEY": []byte("s")}}
+		Expect(k8sClient.Create(ctx, credential)).To(Succeed())
+		r := &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes, BuildNamespace: nn.Namespace,
+			BaseDomain: "onbex.co", StaticServerService: "bex-static-server", StaticServerPort: 8080,
+			StaticStore: publish.Store{Bucket: "bex-static", Endpoint: "https://s3.example.com", Secret: credential.Name}}
+		run := func() (ctrl.Result, error) { return r.Reconcile(ctx, reconcile.Request{NamespacedName: nn}) }
+		pass := func(n int) {
+			GinkgoHelper()
+			for range n {
+				_, err := run()
+				Expect(err).NotTo(HaveOccurred())
+			}
+		}
+		app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: nn.Namespace, Labels: map[string]string{appv1alpha1.LabelKeptBuilds: "5"},
+			Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}},
+			Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/bex-co/site", PublishPath: ".", Expose: true}}
+		Expect(k8sClient.Create(ctx, app)).To(Succeed())
+		background := &client.DeleteOptions{PropagationPolicy: new(metav1.DeletePropagationBackground)}
+		publishJob := func(gen int64) *batchv1.Job {
+			return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: publish.JobName(name, fmt.Sprintf("rev-%d", gen)), Namespace: nn.Namespace}}
+		}
+		// purge is the one Job that deletes a site's files, as the site goes.
+		purge := publish.PurgeJob(name, string(envtestApp(nn).UID), "", nn.Namespace, r.StaticStore, nn.Namespace, "", "")
+		var last int64
+		DeferCleanup(func() {
+			deleteOwner(ctx, envtestApp(nn), run)
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(purge), purge)).To(Succeed())
+			completeEnvtestJob(purge, metav1.Now())
+			pass(3)
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, nn, &appv1alpha1.App{}))).To(BeTrue())
+			for gen := int64(1); gen <= last; gen++ {
+				_ = k8sClient.Delete(ctx, publishJob(gen), background)
+			}
+			_ = k8sClient.Delete(ctx, credential)
+		})
+		// release takes the App's requested generation live and returns its Job.
+		release := func(gen int64) *batchv1.Job {
+			GinkgoHelper()
+			last = gen
+			pass(3)
+			job := publishJob(gen)
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(job), job)).To(Succeed())
+			completeEnvtestJob(job, metav1.Now())
+			pass(1)
+			Expect(envtestApp(nn).Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", gen)))
+			return job
+		}
+		request := func(change func(gen int64, s *appv1alpha1.AppSpec)) int64 {
+			GinkgoHelper()
+			app := envtestApp(nn)
+			gen := app.Generation + 1
+			change(gen, &app.Spec)
+			app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = fmt.Sprint(gen)
+			Expect(k8sClient.Update(ctx, app)).To(Succeed())
+			return gen
+		}
+		recorded := func(gen int64) *corev1.Secret {
+			GinkgoHelper()
+			rec := &corev1.Secret{}
+			err := k8sClient.Get(ctx, types.NamespacedName{Name: appv1alpha1.StaticPublicationRecordName(name, gen), Namespace: nn.Namespace}, rec)
+			if apierrors.IsNotFound(err) {
+				return nil
+			}
+			Expect(err).NotTo(HaveOccurred())
+			return rec
+		}
+
+		release(1)
+		for n := 2; n <= 7; n++ {
+			Expect(recorded(1)).NotTo(BeNil(), "before deploy %d, release 1 is among the five replaced", n)
+			release(request(func(gen int64, s *appv1alpha1.AppSpec) { s.RestartedAt = fmt.Sprintf("2026-12-26T00:00:%02dZ", gen) }))
+		}
+		Expect(recorded(1)).To(BeNil(), "the sixth replaced build is let go as the seventh release goes live")
+		target := recorded(2)
+		Expect(target).NotTo(BeNil(), "the fifth replaced build is a rollback target")
+
+		// The selection bex-api's staticReleaseSelection makes.
+		prefix := string(target.Data[appv1alpha1.StaticPublicationPrefixKey])
+		rolled := request(func(gen int64, s *appv1alpha1.AppSpec) {
+			s.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: gen, StaticPrefix: prefix}
+		})
+		restored, err := json.Marshal(release(rolled).Spec.Template.Spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(restored)).To(ContainSubstring(prefix), "the rollback copies the target's files")
+		Expect(recorded(3)).NotTo(BeNil(), "the rollback copied a build, so it pushes none out")
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(purge), purge))).To(BeTrue(), "no file is deleted while the site is there")
+	})
 })

@@ -284,7 +284,7 @@ func (f *Forecaster) keptBuilds(app *appv1alpha1.App) int {
 	if app.Spec.Type == appv1alpha1.TypeBuildSource {
 		return cmp.Or(f.RetentionCount, defaultRetentionCount)
 	}
-	if n, ok := keptBuildsOf(app); ok {
+	if n, ok := KeptBuilds(app); ok {
 		return n + servingBuild
 	}
 	return liveRetentionCount

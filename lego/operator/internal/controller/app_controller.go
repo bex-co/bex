@@ -3393,7 +3393,13 @@ func (r *AppReconciler) reconcileKubernetesRuntime(ctx context.Context, app *app
 	// A static_site diverges too: build → object store, then serve from the shared
 	// static-server (no Deployment/Service for the served content).
 	if app.Spec.Type == appv1alpha1.TypeStaticSite {
-		return r.reconcileStaticSite(ctx, app, image)
+		res, err := r.reconcileStaticSite(ctx, app, image)
+		if err == nil {
+			// The status now names the release that serves, so the one it replaced
+			// counts among the replaced.
+			r.reclaimReleaseSnapshots(ctx, app)
+		}
+		return res, err
 	}
 	// A background_worker runs the image with no HTTP port: a bare Deployment, no
 	// Service, no Ingress, no URL, no auto-sleep (nothing routes traffic to wake it).
@@ -3491,12 +3497,8 @@ func (r *AppReconciler) reconcileKubernetesRuntime(ctx context.Context, app *app
 	}
 
 	// Reclaim expired snapshots only after the Deployment is in place, so a
-	// reference the live template still needs is never deleted first. A
-	// failure here is logged, not returned: losing an old copy must not fail a
-	// release that is otherwise healthy.
-	if err := r.gcReleaseConfigSnapshots(ctx, app); err != nil {
-		logf.FromContext(ctx).Error(err, "reclaiming release config snapshots", "app", app.Name)
-	}
+	// reference the live template still needs is never deleted first.
+	r.reclaimReleaseSnapshots(ctx, app)
 
 	// A worker skips the Service, the Ingress, and the URL entirely; any left over
 	// from a type change are cleaned up so nothing dangles.
@@ -6564,10 +6566,7 @@ func (r *AppReconciler) reconcileCronJob(ctx context.Context, app *appv1alpha1.A
 	if err := updateStatusIfChanged(ctx, r.Client, app); err != nil {
 		return ctrl.Result{}, err
 	}
-	// As on the Deployment path, and as little a reason to fail.
-	if err := r.gcReleaseConfigSnapshots(ctx, app); err != nil {
-		logf.FromContext(ctx).Error(err, "reclaiming release config snapshots", "app", app.Name)
-	}
+	r.reclaimReleaseSnapshots(ctx, app)
 	logf.FromContext(ctx).Info("cron reconciled (kubernetes)", "name", app.Name, "schedule", app.Spec.Schedule, "runs", len(app.Status.Runs))
 	return res, nil
 }

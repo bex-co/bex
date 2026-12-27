@@ -130,7 +130,8 @@ const OverlappingDeployPolicyOverride = "override"
 // w41/m5). bex-api projects it from the workspace plan, and absent when the
 // plan is unknown. The operator's registry retention keeps that many of the
 // repository's newest live- builds plus the serving one in place of its
-// default; anything that is not a positive count is read as absent.
+// default, and as many of a static site's publications (w34-routine/654);
+// anything that is not a positive count is read as absent.
 const LabelKeptBuilds = "app.bex.co/kept-builds"
 
 // AnnotationPendingSourceGeneration marks a generation whose release-relevant

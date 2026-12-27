@@ -493,8 +493,7 @@ func (s *Service) restartSelection(ctx context.Context, service string, a *appv1
 // commit and configuration as the running instance", so the copy re-serves
 // what is live: nothing builds, and the saved build command, root directory and
 // publish directory wait for the next deploy (w32/049). A nil selection (a
-// release published before w4/m197, or past the retained window) keeps the
-// commit-pinned fallback.
+// release published before w4/m197) keeps the commit-pinned fallback.
 func (s *Service) staticRestartSelection(ctx context.Context, service string, a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
 	target, err := s.servingDeploy(ctx, service, a)
 	if err != nil || target.ID == "" {

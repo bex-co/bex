@@ -145,7 +145,7 @@ func TestRollbackRestoresABuiltStaticSitesRetainedPublication(t *testing.T) {
 }
 
 // A target whose publication was never recorded (published before w4/m197, or
-// GC'd past the retained window), or whose record belongs to a same-name
+// of a build its plan no longer keeps), or whose record belongs to a same-name
 // predecessor, is refused with a named reason before any row is created — and
 // the capability projection agrees.
 func TestStaticRollbackRefusesAnUnretainedPublicationBeforeDispatch(t *testing.T) {

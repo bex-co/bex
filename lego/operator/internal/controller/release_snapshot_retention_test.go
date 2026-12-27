@@ -262,3 +262,157 @@ func TestRetentionKeepsTheSelectedRelease(t *testing.T) {
 	f.want(3, "its build is gone")
 	f.want(2, "the rollback being opened reads it", "env", "files", "podtemplate")
 }
+
+// staticRetention is a static site whose releases publish as the operator
+// records them, on a plan that keeps the given number of builds.
+type staticRetention struct{ *retentionFixture }
+
+func newStaticRetention(t *testing.T, kept string) staticRetention {
+	t.Helper()
+	f := staticRetention{newRetentionFixture(t, &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "site", Labels: map[string]string{appv1alpha1.LabelKeptBuilds: kept}},
+		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Repo: "https://example.com/site", PublishPath: "dist"},
+	})}
+	f.r.Mode = ModeKubernetes
+	return f
+}
+
+// publish takes generation gen live: with a build of its own, or, as a Rollback
+// or Restart, with a copy of what release copied published.
+func (f staticRetention) publish(gen, copied int64) {
+	f.t.Helper()
+	ctx := context.Background()
+	f.app.Status.ReleaseGeneration, f.app.Spec.ReleaseConfig = gen, nil
+	if copied > 0 {
+		f.app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: gen, StaticPrefix: fmt.Sprintf("site/rev-%d/", copied)}
+	}
+	rev := fmt.Sprintf("rev-%d", gen)
+	if err := f.r.recordAdoptedRelease(ctx, f.app); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.r.recordStaticPublications(ctx, f.app, rev); err != nil {
+		f.t.Fatal(err)
+	}
+	recordStaticRevision(f.app, rev, true)
+	f.collect()
+}
+
+// A static site is rolled back to as many replaced builds as its plan keeps,
+// however many releases ago they went live and however few those are
+// (w34-routine/654): Render's "5 + current live build" on Hobby and 30 on Scale.
+func TestRetentionCountsAStaticSitesBuildsByItsPlan(t *testing.T) {
+	for _, plan := range []struct {
+		name string
+		kept int64
+		// left is what the last build kept still has: a release past the window
+		// keeps no copy of a group's variables, which nothing reads again.
+		left []string
+	}{
+		{"Hobby", 5, []string{"env", "evg-shared-env", "files", "podtemplate", "static"}},
+		{"Scale", 30, []string{"env", "files", "podtemplate", "static"}},
+	} {
+		t.Run(plan.name, func(t *testing.T) {
+			f := newStaticRetention(t, fmt.Sprint(plan.kept))
+			served := plan.kept + 1
+			for gen := int64(1); gen <= served; gen++ {
+				f.publish(gen, 0)
+			}
+			f.want(1, "the last replaced build the plan keeps", plan.left...)
+			f.deleted = nil
+			f.publish(served+1, 0)
+			f.want(1, "one replaced build past the plan")
+			f.want(2, "the last replaced build the plan keeps", plan.left...)
+			first := slices.IndexFunc(f.deleted, func(name string) bool { return strings.HasSuffix(name, "-r1") })
+			if first < 0 || f.deleted[first] != "site-static-r1" {
+				t.Errorf("deleted %v, want release 1's record, which offers it, before its copies", f.deleted)
+			}
+		})
+	}
+}
+
+// A Rollback and a Restart copy a build, so they push none out, and the build
+// they copied is as recent as they are. Its variables stay with it, for the
+// comparison before a rollback to any release that ran it.
+func TestRetentionCountsAStaticBuildOnceHoweverOftenItIsCopied(t *testing.T) {
+	f := newStaticRetention(t, "5")
+	for gen := int64(1); gen <= 6; gen++ {
+		f.publish(gen, 0)
+	}
+	for gen := int64(7); gen <= 36; gen++ {
+		f.publish(gen, gen-1) // restarts of build 6
+	}
+	f.want(1, "the fifth replaced build, 35 releases back", "env", "files", "podtemplate", "static")
+	f.want(7, "a copy: its record names the build, whose variables are the ones read", "podtemplate", "static")
+
+	f.publish(37, 2) // a rollback to build 2
+	f.want(1, "still the fifth replaced build", "env", "files", "podtemplate", "static")
+	f.publish(38, 0)
+	f.want(1, "the sixth, now that build 2 was live after it")
+	f.want(2, "the newest replaced build", "env", "files", "podtemplate", "static")
+	f.want(36, "a restart of a build that is kept", "env", "evg-shared-env", "files", "podtemplate", "static")
+}
+
+// A smaller plan lets builds go at the next pass, but never the publication a
+// rollback already selected. An unknown plan lets none go.
+func TestRetentionFollowsAStaticSitesPlan(t *testing.T) {
+	f := newStaticRetention(t, "")
+	for gen := int64(1); gen <= 25; gen++ {
+		f.publish(gen, 0)
+	}
+	f.want(1, "the plan is not known", "env", "files", "podtemplate", "static")
+	f.app.Labels[appv1alpha1.LabelKeptBuilds] = "15"
+	f.app.Status.ReleaseGeneration = 26
+	f.app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 26, StaticPrefix: "site/rev-3/"}
+	f.collect()
+	f.want(9, "past the plan's 15")
+	f.want(10, "the plan's fifteenth", "env", "evg-shared-env", "files", "podtemplate", "static")
+	f.want(3, "the rollback being opened copies it", "env", "files", "podtemplate", "static")
+	f.want(25, "it serves", "env", "evg-shared-env", "files", "podtemplate", "static")
+}
+
+// Large variables bound what is kept of an older static release, never the
+// rollback to it, which needs its publication record alone. The number of
+// releases bounds both.
+func TestRetentionBoundsAStaticSitesOlderReleases(t *testing.T) {
+	f := newStaticRetention(t, "30")
+	if err := f.r.Update(context.Background(), secret("site-env", strings.Repeat("x", 512<<10))); err != nil {
+		t.Fatal(err)
+	}
+	for gen := int64(1); gen <= 31; gen++ {
+		f.publish(gen, 0)
+	}
+	f.want(5, "the seventh older release", "env", "files", "podtemplate", "static")
+	f.want(4, "past the room for variables", "static")
+	f.want(1, "past the room for variables", "static")
+
+	f = newStaticRetention(t, "30")
+	f.publish(1, 0)
+	for gen := int64(2); gen <= retainedReleaseLimit+1; gen++ {
+		f.publish(gen, gen-1)
+	}
+	f.want(2, "the last release within the limit", "podtemplate", "static")
+	f.want(1, "past the limit")
+}
+
+// A record an earlier operator wrote has no annotation: it counts as a build
+// that went live, as another service's does.
+func TestRetentionCountsAnEarlierOperatorsStaticRecords(t *testing.T) {
+	ctx := context.Background()
+	f := newStaticRetention(t, "30")
+	for gen := int64(1); gen <= 7; gen++ {
+		f.publish(gen, 0)
+		rec := &corev1.Secret{}
+		key := client.ObjectKey{Namespace: snapshotTestNS, Name: appv1alpha1.StaticPublicationRecordName("site", gen)}
+		if err := f.r.Get(ctx, key, rec); err != nil {
+			t.Fatal(err)
+		}
+		rec.Annotations = nil
+		if err := f.r.Update(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.app.Labels[appv1alpha1.LabelKeptBuilds] = "5"
+	f.collect()
+	f.want(1, "the sixth replaced build")
+	f.want(2, "the fifth", "env", "evg-shared-env", "files", "podtemplate", "static")
+}

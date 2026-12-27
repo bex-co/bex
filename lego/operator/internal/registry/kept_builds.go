@@ -99,10 +99,10 @@ func SupersededLiveTags(stored map[string]string, newest string) []string {
 	return older
 }
 
-// keptBuildsOf is the count app's LabelKeptBuilds carries. ok is false when
+// KeptBuilds is the count app's LabelKeptBuilds carries. ok is false when
 // the label is absent or not a positive integer: Zot reads a zero count as no
 // count rule and keeps every tag, so such a value never reaches the config.
-func keptBuildsOf(app *appv1alpha1.App) (int, bool) {
+func KeptBuilds(app *appv1alpha1.App) (int, bool) {
 	raw, ok := app.Labels[appv1alpha1.LabelKeptBuilds]
 	if !ok {
 		return 0, false
@@ -129,7 +129,7 @@ func keptBuildsPolicies(apps []appv1alpha1.App, retentionCount int) []zotRetenti
 		if app.DeletionTimestamp != nil {
 			continue
 		}
-		n, ok := keptBuildsOf(app)
+		n, ok := KeptBuilds(app)
 		if !ok {
 			continue
 		}
