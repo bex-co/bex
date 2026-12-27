@@ -13,8 +13,8 @@ import { cn } from "@/common/lib/utils/utils.ts";
  * updated" after a recovery or password change).
  *
  * Ory's toast is styled with `.ory-elements .bg-interface-…` selectors, but
- * sonner portals it into the app-wide `<AppToaster />` — outside any
- * `.ory-elements` or `<IntlProvider>` ancestor — so none of those rules match
+ * it shows in the app-wide `<AppToaster />` (server/ory-toasts.ts), outside any
+ * `.ory-elements` or `<IntlProvider>` ancestor, so none of those rules match
  * and `useIntl()` would throw without the provider this toast brings itself
  * (`OryIntl`).
  * Bringing it here rather than around the Toaster keeps `react-intl` and

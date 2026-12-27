@@ -4,6 +4,7 @@ import os from "os";
 import path from "path";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import { graphqlCodegen } from "./server/graphql-codegen.ts";
+import { oryToasts } from "./server/ory-toasts.ts";
 
 // Cap local worker concurrency so parallel agent sessions on one host do not
 // oversubscribe CPU and trigger unrelated RTL timeouts (CI runs alone on a
@@ -44,6 +45,8 @@ export default defineConfig({
       },
     }),
     react(),
+    // As vite.config.ts does, so a test meets Ory's toasts where a person does.
+    oryToasts(),
   ],
   test: {
     globals: true,

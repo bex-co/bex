@@ -1,7 +1,7 @@
 import type { Plugin } from "vite";
 
 /** A module of `@ory/elements-react`'s build. */
-const ORY_DIST_MODULE = /[\\/]@ory[\\/]elements-react[\\/]dist[\\/]/;
+export const ORY_DIST_MODULE = /[\\/]@ory[\\/]elements-react[\\/]dist[\\/]/;
 
 /**
  * Ory's language table, `OryLocales = Object.freeze({ af: af_default, … })`:

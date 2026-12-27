@@ -1,12 +1,9 @@
-import { afterEach, describe, it, expect, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, it, expect } from "vitest";
+import { act, render, screen } from "@testing-library/react";
 import { IntlProvider } from "react-intl";
-import { toast } from "sonner";
 import { OryLocales } from "@ory/elements-react";
 import i18n, { ensureLanguage } from "@/i18n/init";
 import { OryToast } from "../ory-toast";
-
-vi.mock("sonner", () => ({ toast: { dismiss: vi.fn() } }));
 
 const message = {
   id: 1060001,
@@ -72,11 +69,5 @@ describe("OryToast", () => {
       </IntlProvider>,
     );
     expect(screen.getByText("Custom ancestor title")).toBeInTheDocument();
-  });
-
-  it("dismisses its own toast when closed", () => {
-    renderToast();
-    fireEvent.click(screen.getByTestId("ory/message/1060001.close"));
-    expect(toast.dismiss).toHaveBeenCalledWith("t1");
   });
 });

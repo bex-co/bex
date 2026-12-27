@@ -1,8 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { SettingsFlow } from "@ory/client-fetch";
+import { toast } from "sonner";
 import i18n, { ensureLanguage } from "@/i18n/init";
 import { createFrontendApi } from "@/common/lib/ory/frontend";
+import { AppToaster } from "@/common/providers/app-toaster";
 import { withholdAnswers } from "@/test/withhold-answers";
 import { AccountSettingsFlow } from "../account-settings-flow";
 
@@ -88,7 +96,12 @@ async function open(form: ReturnType<typeof flow>) {
   const given: SettingsFlow = await createFrontendApi().getSettingsFlow({
     id: "flow-1",
   });
-  return render(<AccountSettingsFlow flow={given} />);
+  return render(
+    <>
+      <AccountSettingsFlow flow={given} />
+      <AppToaster />
+    </>,
+  );
 }
 
 const field = (name: string) =>
@@ -111,6 +124,11 @@ const WORDS =
 beforeEach(() => {
   submitted.mockReset();
   sessionStorage.clear();
+});
+afterEach(() => {
+  act(() => {
+    toast.dismiss();
+  });
 });
 
 describe("a Save in Account Settings nobody answers", () => {

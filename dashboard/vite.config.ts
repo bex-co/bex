@@ -24,6 +24,7 @@ import {
   localeChunkHrefs,
 } from "./server/locale-catalogs";
 import { oryLocales } from "./server/ory-locales";
+import { oryToasts } from "./server/ory-toasts";
 
 // Peel stable, rarely-changing vendor libraries into their own chunks so a
 // tenant/app source change doesn't invalidate the (large) React/Radix/Apollo
@@ -297,6 +298,8 @@ export default defineConfig(({ mode }) => {
       // Ory Elements' own text ships in the dashboard's languages, not the
       // package's 83 (w22/139, server/ory-locales.ts).
       oryLocales(SUPPORTED_LANGUAGES),
+      // Ory Elements' messages are toasts of the app's own Toaster.
+      oryToasts(),
       kratosDevProxy(kratosProxyTarget, kratosPublicURL),
       apiDevProxy(apiProxyTarget),
       devtools(),
