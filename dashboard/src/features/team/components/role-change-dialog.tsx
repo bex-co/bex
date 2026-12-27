@@ -69,7 +69,7 @@ export function RoleChangeDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeButtonLabel={t("common.close")}>
         <DialogHeader>
-          <DialogTitle className="leading-snug">
+          <DialogTitle>
             <Trans
               i18nKey={
                 self ? "team.roleChangeTitleSelf" : "team.roleChangeTitleMember"
@@ -157,7 +157,7 @@ export function LastAdminDialog({
       <DialogContent showCloseButton={false} className="sm:max-w-sm">
         <DialogHeader className="items-center text-center sm:text-center">
           <TriangleAlert className="size-6 text-destructive" aria-hidden />
-          <DialogTitle className="text-balance leading-snug">
+          <DialogTitle className="text-balance">
             {t("team.lastAdminTitle")}
           </DialogTitle>
           <DialogDescription className="text-balance">

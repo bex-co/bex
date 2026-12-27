@@ -194,7 +194,7 @@ function DialogTitle({
     <DialogPrimitive.Title
       data-slot="dialog-title"
       className={cn(
-        "text-lg leading-none font-semibold",
+        "text-lg leading-snug font-semibold",
         // Clear of the ✕: on both sides while the header centers the title. A
         // title under an icon of its own needs none (`px-0`), and one that is
         // never centered none on the left (`pl-0`).

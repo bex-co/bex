@@ -130,8 +130,8 @@ describe("OrganizationMemberDetailsDialog", () => {
     ]);
   });
 
-  // The address is truncated, which clips it to its line: at the title's
-  // default `leading-none` that cut the lower part of "y" and "g".
+  // The address is truncated, which clips it to its line: at `leading-none`
+  // that cut the lower part of "y" and "g".
   it("gives the address a line tall enough for its descenders", () => {
     renderDetails(false, member(), {});
     const title = screen.getByRole("heading", { name: /ada@example\.com/ });

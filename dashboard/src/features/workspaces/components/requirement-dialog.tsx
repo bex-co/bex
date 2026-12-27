@@ -69,7 +69,7 @@ export function RequirementDialog({
           >
             {icon}
           </div>
-          <DialogTitle className="mt-2 leading-snug">{title}</DialogTitle>
+          <DialogTitle className="mt-2">{title}</DialogTitle>
         </DialogHeader>
         {children}
         <DialogFooter

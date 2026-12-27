@@ -171,28 +171,28 @@ describe("Dialog", () => {
   });
 });
 
+function renderTitle({
+  className,
+  showCloseButton,
+}: {
+  className?: string;
+  showCloseButton?: boolean;
+} = {}) {
+  render(
+    <Dialog open>
+      <DialogContent showCloseButton={showCloseButton}>
+        <DialogHeader>
+          <DialogTitle className={className}>Title</DialogTitle>
+          <DialogDescription>Body</DialogDescription>
+        </DialogHeader>
+      </DialogContent>
+    </Dialog>,
+  );
+  return screen.getByRole("heading", { name: "Title" });
+}
+
 // w28-routine/006: a title that fills its line stops short of the ✕.
 describe("Dialog title beside the close button", () => {
-  function renderTitle({
-    className,
-    showCloseButton,
-  }: {
-    className?: string;
-    showCloseButton?: boolean;
-  } = {}) {
-    render(
-      <Dialog open>
-        <DialogContent showCloseButton={showCloseButton}>
-          <DialogHeader>
-            <DialogTitle className={className}>Title</DialogTitle>
-            <DialogDescription>Body</DialogDescription>
-          </DialogHeader>
-        </DialogContent>
-      </Dialog>,
-    );
-    return screen.getByRole("heading", { name: "Title" });
-  }
-
   it("keeps the same space on both sides while centered, then on the right alone", () => {
     expect(renderTitle()).toHaveClass("px-6", "sm:pl-0");
   });
@@ -207,6 +207,20 @@ describe("Dialog title beside the close button", () => {
     const title = renderTitle({ className: "px-0" });
     expect(title).toHaveClass("px-0");
     expect(title).not.toHaveClass("px-6");
+  });
+});
+
+// w28-routine/009: on a phone a title often takes two lines, which touch at
+// `leading-none`.
+describe("Dialog title that takes two lines", () => {
+  it("has space between its lines", () => {
+    expect(renderTitle()).toHaveClass("text-lg", "leading-snug");
+  });
+
+  it("takes the line height of a caller's own text size", () => {
+    const title = renderTitle({ className: "text-sm" });
+    expect(title).toHaveClass("text-sm");
+    expect(title).not.toHaveClass("leading-snug");
   });
 });
 
