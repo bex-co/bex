@@ -345,9 +345,11 @@ func TestChannelBudgetReleasesEndedStreams(t *testing.T) {
 		t.Fatal(err)
 	} // exec completes, channel closes, slot releases
 
-	s2, err := client.NewSession()
-	if err != nil {
-		t.Fatalf("stream slot must be reusable after a channel ends: %v", err)
-	}
+	// The client reads the channel's end just before the server releases its slot.
+	var s2 *ssh.Session
+	waitFor(t, func() bool {
+		s2, err = client.NewSession()
+		return err == nil
+	})
 	_ = s2.Close()
 }
