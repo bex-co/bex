@@ -51,6 +51,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	crbuilder "sigs.k8s.io/controller-runtime/pkg/builder"
@@ -435,6 +436,9 @@ type AppReconciler struct {
 	// stoppedCanceledBuilds holds, per App UID, the canceled release
 	// generation whose build a canceled pass ended (endCanceledBuild).
 	stoppedCanceledBuilds sync.Map
+	// suspendRouteMoved is when each suspended App with no preStop drain had its
+	// public route moved, while its instance waits to stop (routeBeforeSuspend).
+	suspendRouteMoved sync.Map // App UID -> time.Time
 	// unreadyRuns remembers when a serving instance stopped being ready while
 	// its process still ran, for the exit that follows (recordInstanceExits).
 	unreadyRuns unreadyRuns
@@ -3537,13 +3541,9 @@ func (r *AppReconciler) reconcileKubernetesRuntime(ctx context.Context, app *app
 	// dep carries the live status CreateOrUpdate read before it wrote, so this is
 	// the App's own readiness as Kubernetes last observed it — no extra API call.
 	serving := dep.Status.ReadyReplicas > 0
-	ingressSvc, ingressPort, err := r.ingressBackend(ctx, app, port, plan.autoHibernating, serving)
+	directRoute, err := r.convergePublicRoute(ctx, app, hosts, port, plan, serving, false)
 	if err != nil {
-		return r.fail(ctx, app, "MaintenanceRoutingFailed", err)
-	}
-
-	if reason, err := r.reconcileIngressWithMiddlewares(ctx, app, hosts, ingressSvc, ingressPort); err != nil {
-		return r.fail(ctx, app, reason, err)
+		return r.failStep(ctx, app, err)
 	}
 
 	if plan.parked {
@@ -3556,7 +3556,7 @@ func (r *AppReconciler) reconcileKubernetesRuntime(ctx context.Context, app *app
 		return r.holdFailedFirstRelease(ctx, app)
 	}
 
-	if res, halt, err := r.reportKubernetesRunning(ctx, app, dep, image, hosts, ingressSvc == app.Name, replicas, port); halt || err != nil {
+	if res, halt, err := r.reportKubernetesRunning(ctx, app, dep, image, hosts, directRoute, replicas, port); halt || err != nil {
 		return res, err
 	}
 
@@ -3624,6 +3624,10 @@ func (r *AppReconciler) planReplicas(ctx context.Context, app *appv1alpha1.App, 
 	if err != nil {
 		return replicaPlan{}, ctrl.Result{}, true, &stepFailure{reason: reasonIngressFailed, err: err}
 	}
+	routed, wait := r.routeBeforeSuspend(ctx, app, release, obs.dep)
+	if wait > 0 {
+		return replicaPlan{}, ctrl.Result{RequeueAfter: wait}, true, nil
+	}
 
 	if res, halt, err := r.reconcileDiskLifecycle(ctx, app, !poll); halt || err != nil {
 		return replicaPlan{}, res, true, err
@@ -3633,7 +3637,7 @@ func (r *AppReconciler) planReplicas(ctx context.Context, app *appv1alpha1.App, 
 	}
 	return replicaPlan{
 		releasePlan: release, prior: obs.prior, replicas: replicas, autoscaleRequeue: autoscaleRequeue,
-		hibernateHold: hibernateHold, poll: poll,
+		hibernateHold: hibernateHold, routed: routed, poll: poll,
 	}, ctrl.Result{}, false, nil
 }
 
@@ -3883,6 +3887,52 @@ func (r *AppReconciler) holdHibernateForRouting(ctx context.Context, app *appv1a
 // this Ingress". Generous on purpose: the App is already idle, so waiting costs
 // nothing, while being too short reintroduces the raw-503 window it closes.
 const hibernateRoutingGrace = 10 * time.Second
+
+// suspendRoutingGrace is how long a suspend keeps an instance that has no drain
+// once its public route has moved. Traefik takes a route up within two seconds,
+// plus the time it needs to build its configuration.
+const suspendRoutingGrace = 5 * time.Second
+
+// routeBeforeSuspend moves a suspended web service's public route to the
+// activator before the pass stops its instances. Traefik rebuilds its routes at
+// most every two seconds, and a rebuild that fell between the two writes kept
+// the old route with no instance behind it until the next: visitors read 502
+// before the suspended page (w34-routine/659). routed reports the route
+// written; the pass must not write it again from a cache that may not show it.
+//
+// An instance told to stop serves the old route through its preStop drain. One
+// with no drain, as a service with a disk has none, stops at once, so wait asks
+// the pass to end here and come back once Traefik has the new route.
+//
+// A route that cannot be written never keeps a suspended service running: the
+// pass stops the instances anyway, and its own route write reports the failure.
+func (r *AppReconciler) routeBeforeSuspend(ctx context.Context, app *appv1alpha1.App, plan releasePlan, dep *appsv1.Deployment) (routed bool, wait time.Duration) {
+	if !plan.facts.suspended {
+		r.suspendRouteMoved.Delete(app.UID)
+		return false, 0
+	}
+	hosts := app.Spec.EffectiveHosts(app.Name, r.BaseDomain)
+	if dep == nil || specReplicas(dep) == 0 || len(hosts) == 0 || !r.suspendedRoutable(app) || maintenanceEnabled(app) {
+		return false, 0
+	}
+	lostRace := func(err error) bool { return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err) }
+	if err := retry.OnError(retry.DefaultBackoff, lostRace, func() error {
+		svc, port, err := r.activatorBackend(ctx, app)
+		if err != nil {
+			return err
+		}
+		_, err = r.reconcileIngressWithMiddlewares(ctx, app, hosts, svc, port)
+		return err
+	}); err != nil {
+		logf.FromContext(ctx).Error(err, "stopping a suspended service before its public route has moved", "app", app.Name)
+		return false, 0
+	}
+	if drain, _ := storedDrain(dep.Spec.Template.Spec); drain > 0 || dep.Status.ReadyReplicas == 0 {
+		return true, 0
+	}
+	moved, _ := r.suspendRouteMoved.LoadOrStore(app.UID, time.Now())
+	return true, max(0, suspendRoutingGrace-time.Since(moved.(time.Time)))
+}
 
 // ingressRoutesToActivator reports whether the App's public Ingress ALREADY
 // names the activator as the backend for every rule — i.e. whether a previous
@@ -9409,14 +9459,16 @@ func preDeployPassed(app *appv1alpha1.App) bool {
 
 // replicaPlan is what planReplicas resolved for this pass: the release plan, the
 // served release's runtime a hold keeps serving (nil when there is none) and the
-// replicas it runs. poll marks a held pass that comes back within seconds on a
-// step's or build's own poll.
+// replicas it runs. routed marks a pass that already wrote the public route
+// (routeBeforeSuspend). poll marks a held pass that comes back within seconds on
+// a step's or build's own poll.
 type replicaPlan struct {
 	releasePlan
 	prior            *priorRelease
 	replicas         int32
 	autoscaleRequeue bool
 	hibernateHold    bool
+	routed           bool
 	poll             bool
 }
 
@@ -9707,26 +9759,38 @@ func (r *AppReconciler) convergeServingRoute(ctx context.Context, app *appv1alph
 		hosts = nil
 	}
 	r.setPublicRoutingCondition(app, hosts)
-	ingressSvc, ingressPort, err := r.ingressBackend(ctx, app, plan.prior.port, plan.autoHibernating, serving)
-	if err != nil {
-		return nil, false, &stepFailure{reason: "MaintenanceRoutingFailed", err: err}
-	}
 	// A poll skips the rewrite while the route already matches, since a poll
 	// comes back every few seconds. Domain, allow-list and middleware edits
 	// converge on the next pass that is not a poll.
-	if plan.poll && !scaled {
-		routed, err := r.ingressRoutes(ctx, app, hosts, ingressSvc, ingressPort)
-		if err != nil {
-			return nil, false, err
-		}
-		if routed {
-			return hosts, serving, nil
-		}
-	}
-	if reason, err := r.reconcileIngressWithMiddlewares(ctx, app, hosts, ingressSvc, ingressPort); err != nil {
-		return nil, false, &stepFailure{reason: reason, err: err}
+	if _, err := r.convergePublicRoute(ctx, app, hosts, plan.prior.port, plan, serving, plan.poll && !scaled); err != nil {
+		return nil, false, err
 	}
 	return hosts, serving, nil
+}
+
+// convergePublicRoute points hosts at the backend this pass serves them from
+// (ingressBackend), and reports whether that is the App's own Service. It writes
+// nothing when the pass already moved the route (routeBeforeSuspend) or, with
+// skipMatching, while the route already matches. Errors carry their failure
+// reason (stepFailure).
+func (r *AppReconciler) convergePublicRoute(ctx context.Context, app *appv1alpha1.App, hosts []string, port int, plan replicaPlan, serving, skipMatching bool) (direct bool, err error) {
+	if plan.routed {
+		return false, nil
+	}
+	svc, svcPort, err := r.ingressBackend(ctx, app, port, plan.autoHibernating, serving)
+	if err != nil {
+		return false, &stepFailure{reason: "MaintenanceRoutingFailed", err: err}
+	}
+	direct = svc == app.Name
+	if skipMatching {
+		if routed, err := r.ingressRoutes(ctx, app, hosts, svc, svcPort); err != nil || routed {
+			return direct, err
+		}
+	}
+	if reason, err := r.reconcileIngressWithMiddlewares(ctx, app, hosts, svc, svcPort); err != nil {
+		return false, &stepFailure{reason: reason, err: err}
+	}
+	return direct, nil
 }
 
 // ingressRoutes reports whether the App's Ingresses already have exactly one
@@ -10033,6 +10097,7 @@ func (r *AppReconciler) handleAppDeletion(ctx context.Context, app *appv1alpha1.
 			return ctrl.Result{}, err
 		}
 		r.stoppedCanceledBuilds.Delete(app.UID)
+		r.suspendRouteMoved.Delete(app.UID)
 		r.snapshotsCollected.Delete(app.UID)
 	}
 	return ctrl.Result{}, nil
