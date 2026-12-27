@@ -18,11 +18,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -693,6 +695,93 @@ func TestMCPUnreadableMessagesAnswerMCPGos(t *testing.T) {
 			if rec := postMCP(t, h, c.body, map[string]string{mcpSessionHeader: ""}); rec.Code != http.StatusNotFound || rec.Body.String() != "Invalid session ID\n" {
 				t.Errorf("%s %s with no session = %d %q, want mcp-go's 404 first", path, c.name, rec.Code, rec.Body.String())
 			}
+		}
+	}
+}
+
+// An array of messages answers mcp-go v1.4.0's parse error, as Render's server
+// does: on both endpoints, with a session and without one, in every protocol
+// version, whatever the array holds. None of its messages runs, and it is one
+// request to the general limiter. A cloud-agents token gets the same answer.
+func TestMCPBatchAnswersMCPGosParseError(t *testing.T) {
+	srv, _, _ := renderRateServer(t, true)
+	hydra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		w.Header().Set("Content-Type", "application/json")
+		answer := map[string]any{"active": true, "sub": "key-a", "client_id": "key-a"}
+		if r.PostFormValue("token") == "token-agents" {
+			answer = map[string]any{"active": true, "sub": "identity-1", "client_id": "codex", "scope": core.ScopeCloudAgents}
+		}
+		_ = json.NewEncoder(w).Encode(answer)
+	}))
+	t.Cleanup(hydra.Close)
+	srv.HydraAdminURL = hydra.URL
+	h := buildHandler(t, srv)
+	var ran atomic.Int32
+	for _, server := range []*mcp.Server{srv.MCPServer(), srv.MCPToolsetServer(ToolsetCloudAgents)} {
+		server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if strings.HasPrefix(method, "tools/") {
+					ran.Add(1)
+				}
+				return next(ctx, method, req)
+			}
+		})
+	}
+	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}`
+	batch := func(n int, message string) string {
+		return "[" + strings.TrimSuffix(strings.Repeat(message+",", n), ",") + "]"
+	}
+	bodies := map[string]string{
+		"no message":             "[]",
+		"one call":               batch(1, call),
+		"100 calls":              batch(100, call),
+		"1,000 listings":         batch(1000, mcpToolsListBody),
+		"space around the array": " \r\n\t" + batch(2, mcpToolsListBody) + "\n",
+		"an array that is cut":   "[" + call,
+		"two notifications":      batch(2, `{"jsonrpc":"2.0","method":"notifications/initialized"}`),
+	}
+	post := func(path, token, session, version, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Content-Type", "application/json")
+		for name, value := range map[string]string{mcpSessionHeader: session, mcpProtocolVersionHeader: version} {
+			if value != "" {
+				r.Header.Set(name, value)
+			}
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	const parseError = `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"request body is not valid json"}}` + "\n"
+	for _, c := range []struct{ path, token string }{
+		{"/mcp", "token-a"}, {cloudAgentsMountPath, "token-a"}, {cloudAgentsMountPath, "token-agents"},
+	} {
+		served := post(c.path, c.token, newMCPSessionID(), "2025-03-26", mcpToolsListBody)
+		if served.Code != http.StatusOK || ran.Swap(0) != 1 {
+			t.Fatalf("%s one tools/list for %s = %d %q, want it served", c.path, c.token, served.Code, served.Body.String())
+		}
+		remaining, err := strconv.Atoi(served.Header().Get("RateLimit-Remaining"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range bodies {
+			for _, session := range []string{"", newMCPSessionID()} {
+				for _, version := range []string{"", "2025-03-26", "2025-06-18", "2026-07-28"} {
+					rec := post(c.path, c.token, session, version, body)
+					if rec.Code != http.StatusBadRequest || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != parseError {
+						t.Errorf("%s %s for %s in %q, session %q = %d %.200q, want mcp-go's parse error", c.path, name, c.token, version, session, rec.Code, rec.Body.String())
+					}
+					remaining--
+					if got := rec.Header().Get("RateLimit-Remaining"); got != strconv.Itoa(remaining) {
+						t.Fatalf("%s %s for %s in %q, session %q leaves %s requests, want %d", c.path, name, c.token, version, session, got, remaining)
+					}
+				}
+			}
+		}
+		if n := ran.Swap(0); n != 0 {
+			t.Errorf("%s ran %d messages of %s's batches, want none", c.path, n, c.token)
 		}
 	}
 }
