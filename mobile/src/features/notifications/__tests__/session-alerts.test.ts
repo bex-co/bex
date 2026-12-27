@@ -1,3 +1,5 @@
+import { mock } from "node:test";
+
 import type { KeyValueStorage } from "../inbox-store";
 import { type BeforeToken, SessionAlerts } from "../session-alerts";
 
@@ -17,7 +19,7 @@ class MemoryStorage implements KeyValueStorage {
   }
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 class Phone {
   calls: string[] = [];
@@ -54,6 +56,8 @@ const accepted = async (beforeToken: BeforeToken) => {
 };
 
 describe("SessionAlerts", () => {
+  afterEach(() => mock.timers.reset());
+
   it("keeps the phone's token when the server ended the session's alerts", async () => {
     const phone = new Phone();
     await phone.alerts.end("one", "bearer");
@@ -186,6 +190,53 @@ describe("SessionAlerts", () => {
     await registering;
     await settle();
     expect(phone.calls).toEqual(["revoke:phone:one:bearer", "drop"]);
+  });
+
+  it("an end stays pending until its own drop, whatever a registration under way becomes", async () => {
+    for (const optIn of [false, true]) {
+      const phone = new Phone();
+      phone.revoke = () => new Promise(() => {});
+      let accept = () => {};
+      const registering = phone.alerts.register(async (beforeToken) => {
+        await beforeToken(optIn);
+        await new Promise<void>((resolve) => (accept = resolve));
+        return true;
+      });
+      await settle();
+      void phone.alerts.end("one", "bearer");
+      await settle();
+      accept();
+      expect(await registering).toBe(true);
+      await settle();
+      expect(phone.calls).toEqual(["revoke:phone:one:bearer"]);
+      const next = new Phone(phone.storage);
+      await next.alerts.retry();
+      await next.alerts.retry();
+      expect(next.calls).toEqual(["drop"]);
+    }
+  });
+
+  it("an end sees a registration under way also when an earlier one outlasted its turn", async () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    const phone = new Phone();
+    const finish: (() => void)[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      void phone.alerts.register(
+        () => new Promise((resolve) => finish.push(() => resolve(true))),
+      );
+    }
+    await settle();
+    expect(finish.length).toBe(1);
+    mock.timers.tick(60_000);
+    await settle();
+    expect(finish.length).toBe(2);
+    finish[0]();
+    await settle();
+    await phone.alerts.end("one", "bearer");
+    finish[1]();
+    await settle();
+    expect(phone.calls).toEqual(["revoke:phone:one:bearer", "drop"]);
+    expect(phone.storage.values.has(pendingFlag)).toBe(false);
   });
 
   it("a registration that did not happen leaves an earlier end pending", async () => {

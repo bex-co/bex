@@ -41,7 +41,9 @@ export type SessionAlertsDeps = {
  */
 export class SessionAlerts {
   private turn: Promise<unknown> = Promise.resolve();
-  private registering = false;
+  /** Registrations under way: one can outlast its turn. */
+  private registering = 0;
+  private ends = 0;
 
   constructor(private readonly deps: SessionAlertsDeps) {}
 
@@ -55,7 +57,8 @@ export class SessionAlerts {
   ): Promise<boolean> {
     return new Promise((answer) => {
       void this.inTurn(async () => {
-        this.registering = true;
+        this.registering += 1;
+        const { ends } = this;
         let undo = false;
         const registration = work(async (optIn) => {
           undo = optIn || (await this.lastDrop()) !== "none";
@@ -67,14 +70,15 @@ export class SessionAlerts {
             // whatever an ended session left.
             undo = false;
             await this.set(unclaimedFlag, false);
-            await this.set(pendingFlag, false);
+            // An end that began meanwhile stays pending until its own turn.
+            if (this.ends === ends) await this.set(pendingFlag, false);
           }
           return registered;
         });
         answer(registration);
         await registration.catch(() => undefined);
         if (undo) await this.drop();
-        this.registering = false;
+        this.registering -= 1;
       });
     });
   }
@@ -93,8 +97,9 @@ export class SessionAlerts {
     sessionId: string | null,
     accessToken: string | null,
   ): Promise<void> {
+    this.ends += 1;
     // The server may store a registration it is reading now after the revoke.
-    const uncertain = this.registering;
+    const uncertain = this.registering > 0;
     const revoked = this.revoke(sessionId, accessToken);
     void this.inTurn(async () => {
       if ((await revoked) && !uncertain) await this.set(pendingFlag, false);
