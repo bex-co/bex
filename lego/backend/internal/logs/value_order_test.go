@@ -843,18 +843,24 @@ func TestCronRunOrderOnThePinnedLoki(t *testing.T) {
 }
 
 // checkPinnedRunOrder asks REST's /v1/logs/values for cron's instances since
-// an hour before now, served from the pinned Loki at base, until it answers
-// want.
+// an hour before now, or since today began, served from the pinned Loki at
+// base, until it answers want. A read that reaches into yesterday before 03:00
+// UTC looks for a line there of every run it is listed (lokiDayValues): 203
+// reads for the test below, which pass the search's deadline on a busy machine.
 func checkPinnedRunOrder(t *testing.T, base string, cron *appv1alpha1.App, now time.Time, want []string) {
 	t.Helper()
 	svc := newService(nil, cron)
 	svc.History = NewLokiSource(base, nil)
 	svc.LabelValues = NewLokiLabelValuesSource(base, nil)
 	svc.FirstLines = NewLokiFirstLinesSource(base, nil)
+	since := now.Add(-time.Hour)
+	if today := utcDay(now); since.Before(today) {
+		since = today
+	}
 	var got []string
 	// The store indexes pushed lines within a moment; ask until they are in.
 	for range 50 {
-		rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+cron.Name+"&label=instance&startTime="+url.QueryEscape(now.Add(-time.Hour).UTC().Format(time.RFC3339)))
+		rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+cron.Name+"&label=instance&startTime="+url.QueryEscape(since.UTC().Format(time.RFC3339)))
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
 			t.Fatalf("values = %d %s", rec.Code, rec.Body)
 		}
