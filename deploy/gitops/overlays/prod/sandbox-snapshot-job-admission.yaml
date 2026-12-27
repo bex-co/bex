@@ -79,6 +79,8 @@ metadata:
     argocd.argoproj.io/sync-wave: "-2"
 spec:
   policyName: bex-sandbox-snapshot-jobs
-  # Recorded only (apiserver_validating_admission_policy_check_total) until
-  # production's own Jobs have passed it.
-  validationActions: [Audit]
+  # The controller retries a refused Job, so a suspension waits instead of
+  # failing. To let it through while a rule is corrected, drop Deny: the API
+  # servers still count what the policy would refuse
+  # (apiserver_validating_admission_policy_check_total).
+  validationActions: [Deny, Audit]

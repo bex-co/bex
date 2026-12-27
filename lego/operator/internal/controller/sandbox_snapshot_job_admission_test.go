@@ -24,7 +24,6 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -88,9 +87,6 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 		admin, err := client.New(config, client.Options{Scheme: k8sClient.Scheme()})
 		Expect(err).NotTo(HaveOccurred())
 		for _, object := range yamlObjects("../../../../deploy/gitops/overlays/prod/sandbox-snapshot-job-admission.yaml") {
-			if object.GetKind() == "ValidatingAdmissionPolicyBinding" {
-				Expect(unstructured.SetNestedStringSlice(object.Object, []string{"Deny"}, "spec", "validationActions")).To(Succeed())
-			}
 			Expect(admin.Create(ctx, object)).To(Succeed())
 		}
 		Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "opensandbox-snapshot"}})).To(Succeed())

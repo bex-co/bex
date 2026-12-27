@@ -22,6 +22,13 @@ if [ "$matched" != "request.userInfo.username == 'system:serviceaccount:$account
   fail=1
 fi
 
+binding='select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-sandbox-snapshot-jobs")'
+actions="$(yq -N "$binding | .spec.policyName + \" \" + (.spec.validationActions | join(\",\"))" "$apps")"
+if [ "$actions" != "bex-sandbox-snapshot-jobs Deny,Audit" ]; then
+  echo "FAIL: production must bind bex-sandbox-snapshot-jobs with Deny,Audit, not '$actions'" >&2
+  fail=1
+fi
+
 nodes="$(yq -N "$policy | .spec.validations[].expression" "$apps" | sed -nE "s/^variables\.pod\.\?nodeName\.orValue\(''\)\.matches\('([^']+)'\)$/\1/p")"
 [ -n "$nodes" ] || { echo "FAIL: the policy has no rule on the node's name" >&2; fail=1; exit; }
 manifests=(infra/clusterapi/overlays/hetzner-caph/*.yaml)

@@ -163,6 +163,8 @@ refuses $snapshots "MachineDeployment bex-sandbox-metal (nodes like bm-bex-12345
   "($snapshot_jobs | .spec.validations[0].expression) |= sub(\"[|]bm-bex\"; \"\")" prod-apps
 refuses $snapshots "MachineDeployment bex-tenant-0 (nodes like bex-tenant-0-abcde-fghij): sandbox pool no, but a sandbox node to the policy yes" \
   "($snapshot_jobs | .spec.validations[0].expression) |= sub(\"bex-sandbox\"; \"bex\")" prod-apps
+refuses $snapshots "must bind bex-sandbox-snapshot-jobs with Deny,Audit, not 'bex-sandbox-snapshot-jobs Audit'" \
+  '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-sandbox-snapshot-jobs") | .spec.validationActions) = ["Audit"]' prod-apps
 refuses $snapshots "the policy has no rule on the node's name" "del($snapshot_jobs | .spec.validations[0])" prod-apps
 
 while read -r check; do

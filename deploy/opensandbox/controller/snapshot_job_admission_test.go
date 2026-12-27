@@ -27,7 +27,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -96,9 +95,6 @@ func TestSnapshotJobsPassProductionAdmission(t *testing.T) {
 			break
 		} else {
 			require.NoError(t, err)
-		}
-		if object.GetKind() == "ValidatingAdmissionPolicyBinding" {
-			require.NoError(t, unstructured.SetNestedStringSlice(object.Object, []string{string(admissionregistrationv1.Deny)}, "spec", "validationActions"))
 		}
 		require.NoError(t, admin.Create(ctx, object))
 	}
