@@ -106,6 +106,9 @@ tests:
       - &healthy_prometheus
         series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="prometheus",sync_status="Synced",health_status="Healthy"}'
         values: "1x40"
+      - &healthy_prometheus_backup
+        series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="prometheus-backup",sync_status="Synced",health_status="Healthy"}'
+        values: "1x40"
       - &healthy_sealed_secrets
         series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="sealed-secrets",sync_status="Synced",health_status="Healthy"}'
         values: "1x40"
@@ -172,6 +175,7 @@ tests:
       - *healthy_opensandbox_controller
       - *healthy_opensandbox_server
       - *healthy_prometheus
+      - *healthy_prometheus_backup
       - *healthy_sealed_secrets
       - *healthy_traefik
       - *healthy_traefik_plugins
@@ -298,6 +302,7 @@ tests:
       - *healthy_opensandbox_controller
       - *healthy_opensandbox_server
       - *healthy_prometheus
+      - *healthy_prometheus_backup
       - *healthy_sealed_secrets
       - *healthy_traefik
       - *healthy_traefik_plugins
@@ -350,6 +355,7 @@ tests:
       - *healthy_opensandbox_controller
       - *healthy_opensandbox_server
       - *healthy_prometheus
+      - *healthy_prometheus_backup
       - *healthy_sealed_secrets
       - *healthy_traefik
       - *healthy_traefik_plugins
@@ -439,6 +445,7 @@ tests:
       - *healthy_opensandbox_controller
       - *healthy_opensandbox_server
       - *healthy_prometheus
+      - *healthy_prometheus_backup
       - *healthy_sealed_secrets
       - *healthy_traefik
       - *healthy_traefik_plugins
