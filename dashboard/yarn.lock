@@ -12,30 +12,30 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@ai-sdk/gateway@npm:4.0.154":
-  version: 4.0.154
-  resolution: "@ai-sdk/gateway@npm:4.0.154"
+"@ai-sdk/gateway@npm:4.0.156":
+  version: 4.0.156
+  resolution: "@ai-sdk/gateway@npm:4.0.156"
   dependencies:
     "@ai-sdk/provider": "npm:4.0.39"
-    "@ai-sdk/provider-utils": "npm:5.0.83"
+    "@ai-sdk/provider-utils": "npm:5.0.85"
     "@vercel/oidc": "npm:3.2.0"
   peerDependencies:
     zod: ^3.25.76 || ^4.1.8
-  checksum: 10c0/94bcb199ec18ba8b3dbe7aef99435c4212d1e9030780d11c4c7364bd66e66fd4f1d702f996ab94ac6aa4e7de2084d979e0ba111c7e46b5f512538eefaa6c08fb
+  checksum: 10c0/c57806d5820513ae6fbb9675afef856eaf4769d78fb9207f3ce6eabfa21af8284a277d4e3fd23243432b2caa537639240e190ab407757e95056e47178f35533f
   languageName: node
   linkType: hard
 
-"@ai-sdk/provider-utils@npm:5.0.83":
-  version: 5.0.83
-  resolution: "@ai-sdk/provider-utils@npm:5.0.83"
+"@ai-sdk/provider-utils@npm:5.0.85":
+  version: 5.0.85
+  resolution: "@ai-sdk/provider-utils@npm:5.0.85"
   dependencies:
     "@ai-sdk/provider": "npm:4.0.39"
     "@standard-schema/spec": "npm:^1.1.0"
     "@workflow/serde": "npm:4.1.0"
-    eventsource-parser: "npm:^3.0.8"
+    eventsource-parser: "npm:^3.1.1"
   peerDependencies:
     zod: ^3.25.76 || ^4.1.8
-  checksum: 10c0/e3f3a8d2c71e0aa21156523bd79ef8ae98e2ea11a72c98bc9a69d58499de991575f2baee5e25edf935ac613460bbd540c804439d71822ea2e69c03078219a7f2
+  checksum: 10c0/e4dedf10a1fa7ae4c6d06bedb26b40354403d640e90ab5fa67cb4d41793fc67d9dd1d511fdb0b588f453f70a517847ec1a79df42a247048920c1b7f62f327680
   languageName: node
   linkType: hard
 
@@ -5428,12 +5428,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/react@npm:^19.3.0":
-  version: 19.3.0
-  resolution: "@types/react@npm:19.3.0"
+"@types/react@npm:^19.3.3":
+  version: 19.3.3
+  resolution: "@types/react@npm:19.3.3"
   dependencies:
     csstype: "npm:^3.2.2"
-  checksum: 10c0/fbcabf303f935ca9f36ed2dcf81751cf84744098c5a683c8a62a0fa7edd31714b48d5c46b12fd0014f7f2dfe4d9ec6de428a850748eec719a70294e51029551b
+  checksum: 10c0/b435951e715578f769df747431bcdd95e07b93238008365622b76d46e3ec76235c869d3007b2ea9063c30f05c35dc3baa2d9833bf09c3faf1e548f0e028f79ec
   languageName: node
   linkType: hard
 
@@ -5899,16 +5899,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ai@npm:7.0.181":
-  version: 7.0.181
-  resolution: "ai@npm:7.0.181"
+"ai@npm:7.0.183":
+  version: 7.0.183
+  resolution: "ai@npm:7.0.183"
   dependencies:
-    "@ai-sdk/gateway": "npm:4.0.154"
+    "@ai-sdk/gateway": "npm:4.0.156"
     "@ai-sdk/provider": "npm:4.0.39"
-    "@ai-sdk/provider-utils": "npm:5.0.83"
+    "@ai-sdk/provider-utils": "npm:5.0.85"
   peerDependencies:
     zod: ^3.25.76 || ^4.1.8
-  checksum: 10c0/47edff94f1387e491d1112d73db5a496db5c2058cb308b8531c2c7373c1672cd35f007124a98a40d23f15baabf435ad9372a9788682697e72a4b25c5a81396da
+  checksum: 10c0/6ad9698874459fcc0fa3c65ab9e08446761f078c9e2063ccce9760fc4e8917cfa30de9e8590a361cd8ba7a26c7e0d8e65e487da5bf7106257ebb1435948d5ccc
   languageName: node
   linkType: hard
 
@@ -6529,7 +6529,7 @@ __metadata:
     "@tiptap/suggestion": "npm:^3.35.0"
     "@types/js-cookie": "npm:^3.0.6"
     "@types/node": "npm:^26.6.6"
-    "@types/react": "npm:^19.3.0"
+    "@types/react": "npm:^19.3.3"
     "@types/react-dom": "npm:^19.3.0"
     "@vitejs/plugin-react": "npm:^6.1.1"
     "@vitejs/plugin-react-swc": "npm:^4.3.3"
@@ -6538,7 +6538,7 @@ __metadata:
     "@xterm/addon-unicode11": "npm:0.9.0"
     "@xterm/addon-webgl": "npm:0.19.0"
     "@xterm/xterm": "npm:^6.0.0"
-    ai: "npm:7.0.181"
+    ai: "npm:7.0.183"
     axe-core: "npm:4.14.1"
     class-variance-authority: "npm:^0.7.1"
     clsx: "npm:^2.1.1"
@@ -7066,10 +7066,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"eventsource-parser@npm:^3.0.8":
-  version: 3.1.0
-  resolution: "eventsource-parser@npm:3.1.0"
-  checksum: 10c0/5ab4c6c9a2a042be0b387b6d03810eb580bac4ce90e299ede56458125a97ffe3af8145b2740089fc898a96cfa5aae792ee79f2a06257fba2776b0e7bce037071
+"eventsource-parser@npm:^3.1.1":
+  version: 3.1.1
+  resolution: "eventsource-parser@npm:3.1.1"
+  checksum: 10c0/dd3236c61140587253dcaaf947de528ac0e7371caffdc53c77afaeee36a17661f00e251a6ea16af56c99be5ac138303e67b5d750630e7c41b02e3564e8ad8c44
   languageName: node
   linkType: hard
 
