@@ -13,8 +13,11 @@ const esCommon: Record<string, string> = {
   "common.skipToMainContent": "Saltar al contenido principal",
   "common.sidebarToggle": "Alternar barra lateral",
   "common.sidebarResize": "Cambiar el tamaño de la barra lateral",
-  "common.sidebarResizeHint":
-    "Arrastra para cambiar el tamaño · doble clic para alternar",
+  "common.sidebarDragHint": "Arrastra para cambiar el tamaño",
+  "common.sidebarCollapseHint": "Haz clic para contraer",
+  "common.sidebarExpandHint": "Expandir barra lateral",
+  "common.sidebarCollapse": "Contraer",
+  "common.sidebarExpand": "Expandir",
   "common.commandSuggestions": "Sugerencias",
   "common.comboboxPlaceholder": "Selecciona una opción",
   "common.comboboxEmpty": "No se encontraron resultados",

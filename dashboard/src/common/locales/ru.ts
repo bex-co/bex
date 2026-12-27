@@ -13,8 +13,11 @@ const ruCommon: Record<string, string> = {
   "common.skipToMainContent": "Перейти к основному содержимому",
   "common.sidebarToggle": "Показать или скрыть боковую панель",
   "common.sidebarResize": "Изменить размер боковой панели",
-  "common.sidebarResizeHint":
-    "Перетащите, чтобы изменить размер · дважды щёлкните, чтобы переключить",
+  "common.sidebarDragHint": "Перетащите, чтобы изменить размер",
+  "common.sidebarCollapseHint": "Нажмите, чтобы свернуть",
+  "common.sidebarExpandHint": "Развернуть боковую панель",
+  "common.sidebarCollapse": "Свернуть",
+  "common.sidebarExpand": "Развернуть",
   "common.commandSuggestions": "Подсказки",
   "common.comboboxPlaceholder": "Выберите вариант",
   "common.comboboxEmpty": "Ничего не найдено",

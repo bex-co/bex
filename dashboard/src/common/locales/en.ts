@@ -53,9 +53,30 @@ const enCommon: Record<string, TranslationEntry> = {
     message: "Resize sidebar",
     description: "Accessible name of the sidebar's draggable resize separator.",
   },
-  "common.sidebarResizeHint": {
-    message: "Drag to resize · double-click to toggle",
-    description: "Hover tooltip on the sidebar's resize separator.",
+  "common.sidebarDragHint": {
+    message: "Drag to resize",
+    description:
+      "Tooltip on the edge of the expanded sidebar, first line: dragging the edge changes the sidebar's width.",
+  },
+  "common.sidebarCollapseHint": {
+    message: "Click to collapse",
+    description:
+      "Tooltip on the edge of the expanded sidebar, second line; the shortcut key [ is drawn after it.",
+  },
+  "common.sidebarExpandHint": {
+    message: "Expand sidebar",
+    description:
+      "Accessible name and tooltip of the edge of the collapsed sidebar; the shortcut key [ is drawn after it.",
+  },
+  "common.sidebarCollapse": {
+    message: "Collapse",
+    description:
+      "Button at the foot of the sidebar that narrows the sidebar to its icons.",
+  },
+  "common.sidebarExpand": {
+    message: "Expand",
+    description:
+      "Button at the foot of the collapsed sidebar that widens it again; in its tooltip the shortcut key [ is drawn after it.",
   },
   "common.commandSuggestions": {
     message: "Suggestions",

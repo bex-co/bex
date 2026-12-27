@@ -1,11 +1,12 @@
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
-import { PanelLeftIcon } from "lucide-react";
+import { PanelLeftClose, PanelLeftIcon, PanelLeftOpen } from "lucide-react";
 
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useIsMobile } from "@/common/hooks/use-mobile";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { OPEN_MODAL, TYPING } from "@/common/lib/shortcut-guards";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { Button } from "@/common/components/ui/button.tsx";
 import { Input } from "@/common/components/ui/input.tsx";
@@ -28,6 +29,7 @@ import {
   clampSidebarWidth,
   getPersistedSidebarState,
   persistSidebarState,
+  renewSidebarState,
   SIDEBAR_COLLAPSE_AT_PX,
   SIDEBAR_DEFAULT_WIDTH_PX,
   SIDEBAR_MAX_WIDTH_PX,
@@ -37,6 +39,13 @@ import {
 
 const SIDEBAR_WIDTH_MOBILE = "18rem";
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
+/** Render's key for the same toggle, pressed alone. */
+const SIDEBAR_BARE_SHORTCUT = "[";
+/** A second toggle this soon after the last is dropped, as on Render, so a
+ *  double-click on the edge toggles once. */
+const TOGGLE_GAP_MS = 200;
+/** How long the pointer rests on the edge before its tooltip, as on Render. */
+const RAIL_TOOLTIP_DELAY_MS = 100;
 
 type SidebarContextProps = {
   state: "expanded" | "collapsed";
@@ -131,12 +140,24 @@ function SidebarProvider({
     [setOpenProp],
   );
 
+  React.useEffect(() => renewSidebarState(), []);
+
   // Helper to toggle the sidebar.
+  const lastToggleRef = React.useRef(0);
   const toggleSidebar = React.useCallback(() => {
-    return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
+    if (isMobile) {
+      setOpenMobile((open) => !open);
+      return;
+    }
+    const now = Date.now();
+    if (now - lastToggleRef.current < TOGGLE_GAP_MS) return;
+    lastToggleRef.current = now;
+    setOpen((open) => !open);
   }, [isMobile, setOpen, setOpenMobile]);
 
-  // Adds a keyboard shortcut to toggle the sidebar (client-only).
+  // The keyboard shortcuts that toggle the sidebar (client-only): Ctrl/Cmd-B
+  // anywhere, and Render's `[` where it is neither typed text nor behind a
+  // modal. On a phone the sidebar is a drawer, which `[` leaves alone.
   React.useEffect(() => {
     // Guard against SSR (though useEffect doesn't run on server anyway, this is defensive)
     if (typeof window === "undefined") {
@@ -150,12 +171,21 @@ function SidebarProvider({
       ) {
         event.preventDefault();
         toggleSidebar();
+        return;
       }
+      if (event.key !== SIDEBAR_BARE_SHORTCUT || isMobile) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+        return;
+      if (event.repeat || event.defaultPrevented || event.isComposing) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(TYPING) || document.querySelector(OPEN_MODAL)) return;
+      event.preventDefault();
+      toggleSidebar();
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleSidebar]);
+  }, [isMobile, toggleSidebar]);
 
   // We add a state so that we can do data-state="expanded" or "collapsed".
   // This makes it easier to style the sidebar with Tailwind classes.
@@ -323,6 +353,7 @@ function Sidebar({
           className="bg-sidebar group-data-[variant=floating]:border-sidebar-border flex h-full w-full flex-col group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:shadow-sm"
         >
           {children}
+          <SidebarCollapseItem />
         </div>
         {/* Drag-to-resize + collapse handle (the `collapsible="none"` case
             already returned above, so the sidebar is always resizable here). */}
@@ -359,14 +390,58 @@ function SidebarTrigger({
   );
 }
 
+/** The `[` drawn in a tooltip after what the key does. */
+function SidebarShortcutKey() {
+  return (
+    <kbd
+      aria-hidden="true"
+      className="border-background/40 rounded border px-1 font-sans text-[10px] font-medium"
+    >
+      {SIDEBAR_BARE_SHORTCUT}
+    </kbd>
+  );
+}
+
+/** Render's Collapse / Expand item at the foot of the desktop sidebar. */
+function SidebarCollapseItem() {
+  const { open, toggleSidebar } = useSidebar();
+  const { t } = useTranslations();
+  const label = open ? t("common.sidebarCollapse") : t("common.sidebarExpand");
+  return (
+    <SidebarFooter className="border-sidebar-border border-t">
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            aria-keyshortcuts={SIDEBAR_BARE_SHORTCUT}
+            onClick={toggleSidebar}
+            tooltip={{
+              className: "flex items-center gap-1.5",
+              children: (
+                <>
+                  {label}
+                  <SidebarShortcutKey />
+                </>
+              ),
+            }}
+          >
+            {open ? <PanelLeftClose /> : <PanelLeftOpen />}
+            <span>{label}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </SidebarFooter>
+  );
+}
+
 /**
  * Draggable resize handle + collapse toggle for the sidebar's leading edge —
  * a WAI-ARIA vertical window splitter (w2/m63, modeled on app.devin.ai):
  *
  * - drag to resize the expanded sidebar within [min, max]; dragging below the
  *   snap threshold collapses to the icon rail, and dragging back out re-expands;
- * - double-click toggles collapsed ⇄ expanded;
- * - ArrowLeft/ArrowRight resize, Enter/Space toggle (keyboard a11y).
+ * - a click toggles collapsed ⇄ expanded, as on Render (w39/004);
+ * - ArrowLeft/ArrowRight resize, Enter/Space toggle (keyboard a11y);
+ * - a tooltip beside the pointer, or halfway down on focus, says so.
  *
  * During a drag the CSS var `--sidebar-width` is written directly on the
  * wrapper element so the pane tracks the pointer with no per-frame React
@@ -384,8 +459,34 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"div">) {
     previewOpen: boolean;
     width: number;
   } | null>(null);
+  // Where the tooltip points, in px down the rail; null while it is hidden.
+  const [tooltipY, setTooltipY] = React.useState<number | null>(null);
+  const tooltipTimer = React.useRef<number | undefined>(undefined);
+  const pointerY = React.useRef(0);
+  const hideTooltip = () => {
+    window.clearTimeout(tooltipTimer.current);
+    tooltipTimer.current = undefined;
+    setTooltipY(null);
+  };
+  React.useEffect(() => () => window.clearTimeout(tooltipTimer.current), []);
+
+  // From a move, not from entering: a toggle slides the rail under a resting
+  // pointer, which asked for nothing.
+  const followPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "touch") return;
+    pointerY.current = e.clientY - e.currentTarget.getBoundingClientRect().top;
+    if (tooltipY !== null) {
+      setTooltipY(pointerY.current);
+    } else {
+      tooltipTimer.current ??= window.setTimeout(
+        () => setTooltipY(pointerY.current),
+        RAIL_TOOLTIP_DELAY_MS,
+      );
+    }
+  };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    hideTooltip();
     if (e.button !== 0) return;
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
@@ -409,7 +510,11 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"div">) {
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
-    if (!d || e.pointerId !== d.pointerId) return;
+    if (!d) {
+      followPointer(e);
+      return;
+    }
+    if (e.pointerId !== d.pointerId) return;
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
     const rect = wrapper.getBoundingClientRect();
@@ -443,7 +548,11 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"div">) {
     delete e.currentTarget.dataset.dragging;
     const wrapper = wrapperRef.current;
     if (wrapper) delete wrapper.dataset.dragging;
-    if (!d.moved) return; // a stationary click: double-click handles the toggle
+    if (!d.moved) {
+      // A click, unless the browser took the pointer away.
+      if (e.type === "pointerup") toggleSidebar();
+      return;
+    }
     if (d.previewOpen) {
       setWidth(d.width);
       wrapper?.style.setProperty("--sidebar-width", `${d.width}px`);
@@ -478,18 +587,23 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"div">) {
       data-slot="sidebar-rail"
       role="separator"
       aria-orientation="vertical"
-      aria-label={t("common.sidebarResize")}
+      aria-label={
+        open ? t("common.sidebarResize") : t("common.sidebarExpandHint")
+      }
+      aria-keyshortcuts={SIDEBAR_BARE_SHORTCUT}
       aria-valuemin={SIDEBAR_MIN_WIDTH_PX}
       aria-valuemax={SIDEBAR_MAX_WIDTH_PX}
       aria-valuenow={open ? width : SIDEBAR_MIN_WIDTH_PX}
       // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a focusable separator with a value is the WAI-ARIA window splitter; its pointer and key handlers resize the sidebar
       tabIndex={0}
-      title={t("common.sidebarResizeHint")}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      onDoubleClick={toggleSidebar}
+      onPointerLeave={hideTooltip}
+      // Only the keyboard focuses the rail: a press on it keeps focus away.
+      onFocus={(e) => setTooltipY(e.currentTarget.clientHeight / 2)}
+      onBlur={hideTooltip}
       onKeyDown={handleKeyDown}
       className={cn(
         // A 24px handle (WCAG 2.5.8): 8px over the sidebar's edge and 16px
@@ -505,7 +619,35 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"div">) {
         className,
       )}
       {...props}
-    />
+    >
+      <Tooltip
+        open={tooltipY !== null}
+        onOpenChange={(next) => {
+          if (!next) hideTooltip();
+        }}
+      >
+        <TooltipTrigger asChild>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-2 h-px w-px"
+            style={{ top: tooltipY ?? 0 }}
+          />
+        </TooltipTrigger>
+        <TooltipContent
+          side="right"
+          sideOffset={16}
+          className="pointer-events-none"
+        >
+          {open ? <p>{t("common.sidebarDragHint")}</p> : null}
+          <p className="flex items-center gap-1.5">
+            {open
+              ? t("common.sidebarCollapseHint")
+              : t("common.sidebarExpandHint")}
+            <SidebarShortcutKey />
+          </p>
+        </TooltipContent>
+      </Tooltip>
+    </div>
   );
 }
 

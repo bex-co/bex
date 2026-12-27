@@ -13,8 +13,11 @@ const deCommon: Record<string, string> = {
   "common.skipToMainContent": "Zum Hauptinhalt springen",
   "common.sidebarToggle": "Seitenleiste umschalten",
   "common.sidebarResize": "Größe der Seitenleiste ändern",
-  "common.sidebarResizeHint":
-    "Ziehen zum Ändern der Größe · Doppelklick zum Umschalten",
+  "common.sidebarDragHint": "Zum Ändern der Größe ziehen",
+  "common.sidebarCollapseHint": "Zum Einklappen klicken",
+  "common.sidebarExpandHint": "Seitenleiste ausklappen",
+  "common.sidebarCollapse": "Einklappen",
+  "common.sidebarExpand": "Ausklappen",
   "common.commandSuggestions": "Vorschläge",
   "common.comboboxPlaceholder": "Option auswählen",
   "common.comboboxEmpty": "Keine Ergebnisse gefunden",

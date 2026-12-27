@@ -15,7 +15,11 @@ import {
  * SSR, and the state must be known before the first byte is rendered.
  */
 export const SIDEBAR_COOKIE_NAME = "sidebar_state";
-const SIDEBAR_COOKIE_MAX_AGE_DAYS = 7;
+const SIDEBAR_COOKIE_OPTIONS = {
+  expires: 365,
+  sameSite: "lax",
+  path: "/",
+} as const;
 
 /** Icon-rail width when collapsed (matches the shadcn primitive default). */
 export const SIDEBAR_WIDTH_ICON = "3rem";
@@ -83,9 +87,22 @@ export function getPersistedSidebarState(): SidebarState | null {
 
 /** Persist state (client-only write; the server no-ops the setter). */
 export function persistSidebarState(state: SidebarState): void {
-  setCookie(SIDEBAR_COOKIE_NAME, encodeSidebarState(state), {
-    expires: SIDEBAR_COOKIE_MAX_AGE_DAYS,
-    sameSite: "lax",
-    path: "/",
-  });
+  setCookie(
+    SIDEBAR_COOKIE_NAME,
+    encodeSidebarState(state),
+    SIDEBAR_COOKIE_OPTIONS,
+  );
+}
+
+/**
+ * Give the stored state another year, so a sidebar left alone stays as it was
+ * (Render keeps its own without an expiry). It writes back what the cookie
+ * holds now, not what this tab rendered, so another tab's toggle stands. Call
+ * it on the client only: the server's setter drops the options, which would
+ * leave a session cookie.
+ */
+export function renewSidebarState(): void {
+  const raw = getCookie(SIDEBAR_COOKIE_NAME);
+  if (raw == null || !decodeSidebarState(raw)) return;
+  setCookie(SIDEBAR_COOKIE_NAME, raw, SIDEBAR_COOKIE_OPTIONS);
 }

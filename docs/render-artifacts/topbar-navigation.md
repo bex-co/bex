@@ -33,3 +33,15 @@ The shared `DashboardLayout` now supplies the navigation on every authenticated 
 - responsive compaction to icons and the current sidebar trigger on narrow screens.
 
 Resource search queries mount only while the command dialog is open. This keeps the persistent topbar from adding API traffic to every normal page load. The topbar retains bex's established compact `h-12` chrome instead of copying Render's dimensions literally.
+
+## The sidebar
+
+Read without signing in on 2026-12-26 from Render's entry chunk `index-D8BgFBVb.js` and the `utils` chunk it imports (w39/004). Nobody watched a signed-in Render session. Find the code by `Click to collapse` and by `wasSideNavToggledByKeyboardRecently`.
+
+- **`[`** toggles the sidebar. It is ignored while focus is in an input, a textarea or a contenteditable, while Ctrl, Cmd, Alt or Shift is held, while a modal is open, and on a small screen.
+- **Every toggle** (key, edge or foot item) within 200 ms of the last is dropped.
+- **The edge** is a separator that drags to resize and toggles on one click. Its tooltip shows after 100 ms beside the pointer and follows it, or halfway down on focus: "Drag to resize" and "Click to collapse `[`", or "Expand sidebar `[`" while collapsed. Enter and Space toggle, and the arrows resize by 16px. Its name is "Resize sidebar", or "Expand sidebar" while collapsed.
+- **The foot** of the sidebar ends with Collapse, or Expand with `[` in its tooltip while collapsed. The mobile menu has no such item.
+- **The state** is in local storage without an expiry and survives a sign-out (w39/004's filing, 2026-12-24).
+
+bex does the same, with these differences: the state is a cookie, because the server draws the first paint from it, kept for a year and renewed on each load; dragging the edge past its narrowest width collapses the sidebar, and dragging it out expands it (w2/m63); Ctrl/Cmd-B and a button at the top toggle too.

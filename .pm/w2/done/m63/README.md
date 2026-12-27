@@ -45,6 +45,10 @@ behave as before; only the collapse affordance and resizability are added. No
 follow-up parity work is owed. (The `SessionSidebar` on the agent-chat page is a
 separate hand-rolled `w-72` rail, tracked for the same treatment in `w2/017`.)
 
+**Corrected 2026-12-26 (w39/004):** Render's sidebar does collapse and resize, so
+this is parity, not a divergence. bex now has Render's `[` key, one-click edge and
+foot item ([topbar-navigation.md](../../../../docs/render-artifacts/topbar-navigation.md#the-sidebar)).
+
 ## Source + Goal linkage
 
 - **Source:** user-directed live research of Devin's sidebar (this session, 2026-08-04: Playwright drive of app.devin.ai — drag ranges, snap thresholds, ARIA separator semantics, signed-width cookie) plus a code map of `dashboard/src/common/components/ui/sidebar.tsx` and its three consumers.

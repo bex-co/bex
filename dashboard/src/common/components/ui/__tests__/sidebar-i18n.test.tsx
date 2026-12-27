@@ -70,9 +70,9 @@ describe("Sidebar control labels follow the selected language (w4/311)", () => {
       screen.getByRole("button", { name: "Toggle Sidebar" }),
     ).toBeInTheDocument();
     const rail = screen.getByRole("separator", { name: "Resize sidebar" });
-    expect(rail).toHaveAttribute(
-      "title",
-      "Drag to resize · double-click to toggle",
+    act(() => rail.focus());
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "Drag to resizeClick to collapse[",
     );
 
     await act(() => i18n.changeLanguage("zh"));
@@ -80,7 +80,10 @@ describe("Sidebar control labels follow the selected language (w4/311)", () => {
       screen.getByRole("button", { name: "切换侧边栏" }),
     ).toBeInTheDocument();
     const zhRail = screen.getByRole("separator", { name: "调整侧边栏宽度" });
-    expect(zhRail).toHaveAttribute("title", "拖动调整宽度 · 双击展开或收起");
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "拖动调整宽度点击收起[",
+    );
+    expect(screen.getByRole("button", { name: "收起" })).toBeInTheDocument();
     expect(zhRail).toHaveAttribute("aria-orientation", "vertical");
     expect(zhRail).toHaveAttribute(
       "aria-valuenow",

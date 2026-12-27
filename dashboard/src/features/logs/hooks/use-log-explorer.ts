@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { OPEN_MODAL, TYPING } from "@/common/lib/shortcut-guards";
 import type { LogLineListHandle } from "../components/log-line-list";
 import { logDisplaySetting, type LogDisplay } from "../lib/log-display";
 import { logOrderSetting } from "../lib/log-order";
@@ -38,9 +39,6 @@ export interface LogExplorer {
 // slider or radio group moves its own focus with these keys.
 const OWNS_ITS_KEYS =
   '[role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="tablist"], [role="slider"], [role="radiogroup"], [role="grid"]';
-// Where a key is typed text.
-const TYPING =
-  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"]';
 // The keys the explorer answers, lowercased.
 const SHORTCUT_KEYS = new Set([
   "/",
@@ -52,9 +50,6 @@ const SHORTCUT_KEYS = new Set([
   "l",
   ...[...LOG_SCROLL_STEPS.keys()].map((key) => key.toLowerCase()),
 ]);
-// A modal open over the page, wherever focus has gone.
-const OPEN_MODAL =
-  '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
 
 /**
  * One log explorer's display options and Render's keyboard shortcuts

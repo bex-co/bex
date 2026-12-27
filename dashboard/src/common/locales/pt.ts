@@ -14,8 +14,11 @@ const ptCommon: Record<string, string> = {
   "common.skipToMainContent": "Pular para o conteúdo principal",
   "common.sidebarToggle": "Alternar barra lateral",
   "common.sidebarResize": "Redimensionar barra lateral",
-  "common.sidebarResizeHint":
-    "Arraste para redimensionar · clique duas vezes para alternar",
+  "common.sidebarDragHint": "Arraste para redimensionar",
+  "common.sidebarCollapseHint": "Clique para recolher",
+  "common.sidebarExpandHint": "Expandir barra lateral",
+  "common.sidebarCollapse": "Recolher",
+  "common.sidebarExpand": "Expandir",
   "common.commandSuggestions": "Sugestões",
   "common.comboboxPlaceholder": "Selecione uma opção",
   "common.comboboxEmpty": "Nenhum resultado encontrado",
