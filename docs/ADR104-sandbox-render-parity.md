@@ -548,21 +548,21 @@ To start over with an empty Docker, run `dockerd --bex-empty`, or in a customer'
 
 **A failed archive is a failed save** ([ADR042 D5](ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item)): the sandbox runs on and its last good save stays. How the save job is kept from a hostile volume is in [D4](#d4--snapshots).
 
-**Checked off production, 2026-12-25,** on x86_64 with the pool's own gVisor and Docker 27, 28 and 29, in the default image, `docker:dind` and the agent image's Docker: images with deleted and replaced files, stopped containers, a Postgres volume and hostile files come back exactly, after one suspension, after three and from a snapshot, and each forced failure leaves the sandbox running with its last good save. 4 GB that does not compress took 39 s to save, 36 s to pull and 17 s to put back. The tables, and what was not measured (a volume near 40 GB), are in [w9-routine/m1196](../.pm/w9-routine/blocked/m1196/README.md).
+**Checked off production, 2026-12-25,** on x86_64 with the pool's own gVisor and Docker 27, 28 and 29, in the default image, `docker:dind` and the agent image's Docker: images with deleted and replaced files, stopped containers, a Postgres volume and hostile files come back exactly, after one suspension, after three and from a snapshot, and each forced failure leaves the sandbox running with its last good save. 4 GB that does not compress took 39 s to save, 36 s to pull and 17 s to put back. The tables, and what was not measured (a volume near 40 GB), are in [w9-routine/m1196](../.pm/w9-routine/done/m1196/README.md).
 
 <a id="walked-on-production-2026-12-26"></a>**Walked on production, 2026-12-26** (`bex-canary`, `1c-2g`, Docker 29.10.2): an image built in the sandbox, `postgres:17` and a Compose volume with rows, 521 MB in 12,622 entries, which make a layer of 201 MB.
 
 - Over four suspensions, one of them from a start on which `dockerd` never ran, the images stayed the same by id, a directory that a Dockerfile step had replaced held only its new file, and the rows read back. A sandbox restored from a filesystem snapshot had them too, and its source answered Compose and SQL throughout the capture.
 - The archive took 0.9 to 1.4 s, and 3.1 s the first time. `suspend --wait` answered in 2.5 to 3.5 s, and the save took 2 to 5 s in all (29 s the first time, which also saved Docker's own packages). `dockerd` was up 10 to 11 s after its start, the restore included.
 - An image pulled by a repository's setup step was in `docker images` in its next two agent sessions, with no pull. A session's later turn that continued from a kept disk had the image, the container and the volume of the turn before.
-- A snapshot's bill is the sum of its manifest to the byte, and so is a sandbox's first suspension. A later suspension billed the size of the one before, with or without Docker; that is fixed in [ADR023](ADR023-usage-metering.md#sandbox-snapshot-storage-w22m313-adr104-d8).
-- Not measured: a volume near 40 GB.
+- A snapshot's bill is the sum of its manifest to the byte, and so is a sandbox's first suspension. A later suspension billed the size of the one before, with or without Docker; that is fixed in [ADR023](ADR023-usage-metering.md#sandbox-snapshot-storage-w22m313-adr104-d8), and on production since 2026-12-27.
+- Not measured: a volume near 40 GB ([w9-routine/181](../.pm/w9-routine/blocked/181.md)).
 
 **It is checked again in CI** whenever a part of it changes (`scripts/sandbox-docker-save-check.sh`, `sandbox-docker-save.yml`).
 
 **To turn it off,** revert the commit that turned it on, and in the same push put back the controller's and the committer's earlier pins in `deploy/gitops/base/values/opensandbox-controller.values.yaml`. Argo CD applies both within minutes, with no image to build. The pins alone last only until the next deploy, and `save_data = false` alone only stops marking new sandboxes. An image that already holds a Docker layer goes on restoring it, and no later save replaces that copy.
 
-**The other ways, and why not** (measured 2026-12-25, [w9-routine/m1196](../.pm/w9-routine/blocked/m1196/README.md)):
+**The other ways, and why not** (measured 2026-12-25, [w9-routine/m1196](../.pm/w9-routine/done/m1196/README.md)):
 
 - Docker's `vfs` driver on the root filesystem works, but copies every layer whole: `postgres:17` takes 3.4 GB instead of 498 MB.
 - `fuse-overlayfs` on the root filesystem starts the daemon and pulls, but no container starts.

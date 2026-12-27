@@ -1,6 +1,6 @@
 # w9-routine · m1196 — Docker's images, containers and volumes are kept when a sandbox is suspended, and in its snapshots
 
-**Worker:** worker9 **Goal:** a customer who builds an image or fills a Compose database in a sandbox finds both again after a suspension, after a restore from a filesystem snapshot, and in the next agent session of a repository whose setup commands pulled the image. The save adds Docker's data to the saved image as one more layer, and bex puts it back inside the sandbox before `dockerd` starts. **Status:** blocked until production runs `99040f7ba6`, for one check of a bill in [t013](t013.md#the-check-that-is-left). Everything else is done: production keeps Docker's data since 2026-12-26 22:38Z, and the walk passed
+**Worker:** worker9 **Goal:** a customer who builds an image or fills a Compose database in a sandbox finds both again after a suspension, after a restore from a filesystem snapshot, and in the next agent session of a repository whose setup commands pulled the image. The save adds Docker's data to the saved image as one more layer, and bex puts it back inside the sandbox before `dockerd` starts. **Status:** done (2026-12-27). Production keeps Docker's data since 2026-12-26 22:38Z, and bills each suspension for its own image since 2026-12-27
 
 ## Tasks (in order)
 
@@ -18,7 +18,7 @@
 | [t010](done/t010.md) | Render parity — **DONE** | 45m | t009 |
 | [t011](done/t011.md) | Simplify — **DONE** | 20m | t010 |
 | [t012](done/t012.md) | Test coverage — **DONE** | 45m | t010 |
-| [t013](t013.md) | Closeout | 15m | t011, t012 |
+| [t013](done/t013.md) | Closeout — **DONE** | 15m | t011, t012 |
 
 Total: **13 tasks, about 13h**.
 
@@ -111,7 +111,7 @@ The contract as it was built, with the marker's table, the archive's format and 
 
 At those rates 40 GB takes about 6 minutes to save and 6 to pull. Production's registry is slower: 10 GiB took it 2 min 44 s ([ADR042 D5](../../../../docs/ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item)), so about 10 minutes for 40 GB. Many small files cost more than their size: 46,134 entries (380 MB) took 1 to 5 s to archive and 18 s to put back.
 
-**Not measured:** a volume near 40 GB. It needs about 200 GB of free disk, which neither this computer nor a GitHub runner has. `bash scripts/sandbox-docker-save-check.sh --measure 38` does it in under an hour on one Hetzner `cpx42` (8 vCPUs, 16 GB, 320 GB, x86_64), at about $0.12 an hour ([ADR105](../../../../docs/ADR105-agent-sandbox-hetzner-bare-metal.md)). It needs the user's go-ahead, so it stays not measured, and neither shipping nor closing this milestone waits for it: a save that fails leaves the sandbox running with its last good save.
+**Not measured:** a volume near 40 GB. It needs about 200 GB of free disk, which neither this computer nor a GitHub runner has. `bash scripts/sandbox-docker-save-check.sh --measure 38` does it in under an hour on one Hetzner `cpx42` (8 vCPUs, 16 GB, 320 GB, x86_64), at about $0.12 an hour ([ADR105](../../../../docs/ADR105-agent-sandbox-hetzner-bare-metal.md)). It needs the user's go-ahead, so [w9-routine/181](../../blocked/181.md) holds it, and neither shipping nor closing this milestone waited for it: a save that fails leaves the sandbox running with its last good save.
 
 **Known risk:** on one node a resumed sandbox's Docker data can stand four times (the pulled blob, the unpacked layer, the volume, and the next archive), so two sandboxes near 40 GB can fill a 320 GB node. A save stops at 18% free; a pull does not.
 
@@ -147,9 +147,23 @@ At those rates 40 GB takes about 6 minutes to save and 6 to pull. Production's r
 
 **Cost:** three agent sessions $0.022, and 32 minutes of `1c-2g` sandboxes and one environment build, under $0.10 at list price. **Every fixture is gone:** `sbx-dco4a7t9mhnc739uh0jg`, `sbx-dco4a859mhnc739uh0kg`, `sbx-dco4cjd9mhnc739uh2eg`, `sbx-dco4fnl8pe5c73bdm790` and the kept `sbx-dcnvmj1o9n1c73bp98vg` are terminated; `snp-dco4cbt8pe5c73bdm4k0`, `ags-dco4fdd8pe5c73bdm6v0`, `ags-dco4fdd9mhnc739uh4k0`, `ags-dco4khd9mhnc739uh5q0` and the repository `bex-co/qa-m1196-docker-env` answer `404`; the environment is deleted (all disposable).
 
+### The bill of a later suspension (2026-12-27)
+
+**The gate cleared (record of `/pm unblock`, 2026-12-27).** Production's pin `0b50592a0e70` carries `99040f7ba6` and `afec7a2101`, and both bex-api pods run that pin's image since 19:12Z. No gate was left, so [t013](done/t013.md) ran its check. One sandbox in `bex-canary` with no options was suspended three times, with new data that does not compress before each:
+
+| Suspension | Data added | Its own image | Billed |
+| --- | --- | --- | --- |
+| first | 30 MB | `snap-gen3`, 146,276,819 bytes | 146,276,819 |
+| second | 60 MB | `snap-gen8`, 206,555,137 bytes | 206,555,137 |
+| third | 2 GB | `snap-gen13`, 2,207,425,494 bytes | 2,207,425,494 |
+
+- **The third is the one that shows the fix.** The second's image was in the registry before the meter first looked, so the old code would have billed it right too. The third's took over a minute to arrive. Meanwhile `snap-gen8` was the newest image, and the open row stayed without a size through at least two of the meter's polls instead of taking that one's. It had its size within 20 s of `snap-gen13`'s arrival.
+- **The time adds up.** The three periods of 16, 160 and 140 s make 344 GB-seconds, which is what `usage_hourly` holds.
+- **Nothing is left.** `sbx-dcopptbmprnc73bbubog` (disposable) lived 6 minutes as a `1c-2g`, under $0.01 at list price. It is terminated, and its three images were deleted within 20 s.
+
 ### Drift
 
-- **A sandbox suspended a second time was billed for its earlier image** (found by the walk, fixed in `99040f7ba6`). A suspended sandbox reads `suspended` as soon as it is frozen ([w3-routine/m807](../../../w3-routine/done/m807/README.md)), while its image is still uploading. The meter then read the newest image there was, the one before, and it reads a size once. It hit every sandbox, with or without Docker, by too much or too little. Now an image committed before the sandbox last ran is waited out ([ADR023](../../../../docs/ADR023-usage-metering.md#sandbox-snapshot-storage-w22m313-adr104-d8)). [t013](t013.md#the-check-that-is-left) checks it on production.
+- **A sandbox suspended a second time was billed for its earlier image** (found by the walk, fixed in `99040f7ba6`). A suspended sandbox reads `suspended` as soon as it is frozen ([w3-routine/m807](../../../w3-routine/done/m807/README.md)), while its image is still uploading. The meter then read the newest image there was, the one before, and it reads a size once. It hit every sandbox, with or without Docker, by too much or too little. Now an image committed before the sandbox last ran is waited out ([ADR023](../../../../docs/ADR023-usage-metering.md#sandbox-snapshot-storage-w22m313-adr104-d8)). [Checked on production on 2026-12-27](#the-bill-of-a-later-suspension-2026-12-27).
 - **None other.** Render's pages on creating, files, limits, snapshots, lifecycle and pricing, and render.com/sandboxes, read again on 2026-12-26, except Docker's data nowhere, and Devin's Template library keeps a pulled image as bex does. That the containers are stopped after a resume is the memory and processes difference ([w2/m322](../../../w2/blocked/m322/README.md)).
 - **No new field.** REST, GraphQL, MCP, the CLI and the dashboard reach one `Suspend` and one `CreateSnapshot` (`lego/backend/internal/sandbox`), as the idle pause and agent sessions do. What a save does with Docker's volume is decided from the Pod alone.
 
