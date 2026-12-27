@@ -28,8 +28,6 @@ const deServices: Record<string, string> = {
     "Dieser Service ist pausiert. Setze ihn fort, um dich per SSH zu verbinden.",
   "services.sshUnavailableSuspendedFree":
     "Dieser Service ist pausiert, und SSH erfordert einen kostenpflichtigen Compute-Plan. Durch das Fortsetzen wird der Traffic wiederhergestellt; kostenlose Services enthalten weiterhin keinen Shell-Zugriff.",
-  "services.sshUnavailableSuspendedUnpaid":
-    "Dieser Service ist pausiert, und SSH erfordert einen kostenpflichtigen Compute-Plan. Durch das Fortsetzen wird der Traffic wiederhergestellt; Shell-Zugriff erfordert weiterhin einen kostenpflichtigen Compute-Plan.",
   "services.sshUnavailableFree":
     "SSH erfordert einen kostenpflichtigen Compute-Plan. Kostenlose Services enthalten keinen Shell-Zugriff.",
   "services.sshUnavailablePendingPaidPlan":
@@ -515,7 +513,6 @@ const deServices: Record<string, string> = {
   "services.displayNameError":
     "Der Service konnte nicht umbenannt werden. Bitte versuche es erneut.",
   "services.settingsInstanceType": "Compute-Plan",
-  "services.settingsNoInstanceType": "Kein Compute-Plan festgelegt",
   "services.settingsUpdate": "Ändern",
   "services.eventsTriggerPropertyMaxShutdownDelay": "Max. Shutdown-Verzögerung",
   "services.settingsHealthChecksTitle": "Health Checks",
@@ -583,16 +580,10 @@ const deServices: Record<string, string> = {
     "Kostenpflichtige Services können E-Mails über Port 587 oder 2525 mit STARTTLS senden. Die Ports 25 und 465 sind in jedem Tarif nicht verfügbar.",
   "services.planPickerLegacyFreeWorker":
     "Dieser Background Worker nutzt Free, was Background Worker nicht mehr verwenden können. Er läuft weiter. Mit der Wahl eines kostenpflichtigen Compute-Plans wechselt er von Free weg und kann nicht zurück.",
-  "services.planPickerUntieredWorker":
-    "Dieser Background Worker hat keinen Compute-Plan, und Background Worker können Free nicht mehr verwenden. Er läuft weiter. Wähle einen kostenpflichtigen Compute-Plan, um ihm einen zuzuweisen.",
   "services.planPickerLegacyFreePrivateService":
     "Dieser Private Service nutzt Free, was Private Services nicht mehr verwenden können. Er läuft weiter. Mit der Wahl eines kostenpflichtigen Compute-Plans wechselt er von Free weg und kann nicht zurück.",
-  "services.planPickerUntieredPrivateService":
-    "Dieser Private Service hat keinen Compute-Plan, und Private Services können Free nicht mehr verwenden. Er läuft weiter. Wähle einen kostenpflichtigen Compute-Plan, um ihm einen zuzuweisen.",
   "services.planPickerLegacyFreeCronJob":
     "Dieser Cron Job nutzt Free, was Cron Jobs nicht mehr verwenden können. Er läuft weiter. Mit der Wahl eines kostenpflichtigen Compute-Plans wechselt er von Free weg und kann nicht zurück.",
-  "services.planPickerUntieredCronJob":
-    "Dieser Cron Job hat keinen Compute-Plan, und Cron Jobs können Free nicht mehr verwenden. Er läuft weiter. Wähle einen kostenpflichtigen Compute-Plan, um ihm einen zuzuweisen.",
   "services.planPickerPaidGroup": "Kostenpflichtig",
   "services.planCurrent": "Aktuell",
   "services.planPickerCancel": "Abbrechen",

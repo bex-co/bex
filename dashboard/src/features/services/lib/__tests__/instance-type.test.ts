@@ -93,7 +93,7 @@ describe("computePlanNameFromId (w1/243)", () => {
 });
 
 // w4/351: the Plan-page notice covers exactly the types Free was withdrawn
-// from, while they are on Free or untiered.
+// from, while they are on Free.
 describe("legacyFreeNotice", () => {
   it.each([
     "web_service",
@@ -104,22 +104,14 @@ describe("legacyFreeNotice", () => {
   ])("is given to %s exactly when it cannot be offered Free", (type) => {
     const paidOnly = !offersFreeTier(type);
     expect(legacyFreeNotice(type, "free") !== null).toBe(paidOnly);
-    expect(legacyFreeNotice(type, null) !== null).toBe(paidOnly);
-    expect(legacyFreeNotice(type, "") !== null).toBe(paidOnly);
   });
 
-  it("names Free or untiered, and stays silent for a paid or unknown plan", () => {
+  it("names Free, and stays silent for a paid or unknown plan", () => {
     expect(legacyFreeNotice("cron_job", "free")).toBe(
       "services.planPickerLegacyFreeCronJob",
     );
-    expect(legacyFreeNotice("cron_job", null)).toBe(
-      "services.planPickerUntieredCronJob",
-    );
-    // "" is the wire's spelling of that same untiered omission.
-    expect(legacyFreeNotice("cron_job", "")).toBe(
-      "services.planPickerUntieredCronJob",
-    );
     expect(legacyFreeNotice("cron_job", "starter")).toBeNull();
+    expect(legacyFreeNotice("cron_job", null)).toBeNull();
     expect(legacyFreeNotice("cron_job", undefined)).toBeNull();
     expect(legacyFreeNotice(null, "free")).toBeNull();
   });

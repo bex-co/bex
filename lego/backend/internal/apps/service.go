@@ -1189,7 +1189,7 @@ func validateMaintenanceEligibility(serviceType, tier string, mode *MaintenanceM
 	if serviceType != appv1alpha1.TypeWebService {
 		return fmt.Errorf("%w: maintenanceMode is available only for web services", core.ErrBadRequest)
 	}
-	if tier == "" || tier == "free" {
+	if !core.PaidPlan(tier) {
 		return fmt.Errorf("%w: maintenanceMode requires a paid web service plan", core.ErrBadRequest)
 	}
 	return nil
@@ -8871,9 +8871,8 @@ func autoscalingSpec(req SetAutoscalingRequest, serviceType, tier string) (appv1
 	// Autoscaling is paid-only (Render offers none on free instance types,
 	// and the dashboard says so): refuse on the plan before the range, so a
 	// free service gets this reason at 1..1 as at 1..3 instead of passing
-	// under the free plan's 1-instance cap (w4/365). Empty tier reads as
-	// free, the validateMaintenanceEligibility/validateDisk convention.
-	if tier == "" || tier == "free" {
+	// under the free plan's 1-instance cap (w4/365).
+	if !core.PaidPlan(tier) {
 		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: autoscaling requires a paid compute plan", core.ErrBadRequest)
 	}
 	names := cmp.Or(req.fields, flatAutoscalingFields)

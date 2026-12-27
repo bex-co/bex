@@ -14,6 +14,7 @@ export interface ScalingPlanState {
  * (`spec.tier`) and `runningPlan` (`App.RunningTier`, w6/m609 / w6/m795),
  * mirroring `edgeCachePlanState`: both the running and saved plans must be
  * paid before manual scaling past 1 instance or autoscaling can be enabled.
+ * Null/undefined (not yet loaded) read as paid.
  */
 export function scalingPlanState(
   plan: string | null | undefined,
@@ -44,17 +45,11 @@ export function autoscalingLock(
   pendingPaidDeploy: boolean;
   pendingFreeDeploy: boolean;
 } {
-  // Autoscaling is stricter than manual scaling about an untiered plan:
-  // bex-api's autoscalingSpec refuses tier "" exactly as "free", while its
-  // InstanceCap never caps an untiered App by plan, so scalingPlanState's
-  // canScale (manual scaling) keeps reading "" as paid and this lock does
-  // not. Null/undefined (not yet loaded) keep reading as paid.
-  const savedPaid = plan !== "" && plan !== "free";
-  const runningPaid =
-    (runningPlan ?? plan) !== "" && (runningPlan ?? plan) !== "free";
-  const eligible = savedPaid && runningPaid;
-  const pendingPaidDeploy = savedPaid && !runningPaid;
-  const pendingFreeDeploy = !savedPaid && runningPaid;
+  const {
+    canScale: eligible,
+    pendingPaidDeploy,
+    pendingFreeDeploy,
+  } = scalingPlanState(plan, runningPlan);
   const planGated = eligible && !proFeaturesPlan(workspacePlan);
   return {
     eligible,

@@ -107,20 +107,14 @@ export function offeredInstanceTypes<T extends { id: string }>(
  */
 export function runningPlanOf(
   service:
-    | { plan?: string | null; runningPlan?: string | null }
-    | null
-    | undefined,
+    { plan?: string | null; runningPlan?: string | null } | null | undefined,
 ): string | null {
   return service?.runningPlan || (service?.plan ?? null);
 }
 
-/**
- * Whether a compute plan is paid as bex-api's sshPaidPlan/PaidPlan reads it:
- * a known free plan and "" (an untiered App's omitted plan on the wire) are
- * both not paid, and null (plan not read yet) is not known paid either.
- */
+/** Whether a compute plan is known paid; null (not read yet) is not. */
 export function isPaidComputePlan(plan: string | null | undefined): boolean {
-  return plan != null && plan !== "" && plan !== "free";
+  return plan != null && plan !== "free";
 }
 
 /** Whether a service of this (known) type may be offered the Free tier. */
@@ -128,41 +122,25 @@ export function offersFreeTier(serviceType: string): boolean {
   return !PAID_ONLY_SERVICE_TYPES.has(serviceType);
 }
 
-// Each paid-only type's Plan-page notice, while still on Free or untiered.
-const LEGACY_FREE_NOTICE: Record<
-  string,
-  { free: keyof typeof en; untiered: keyof typeof en }
-> = {
-  background_worker: {
-    free: "services.planPickerLegacyFreeWorker",
-    untiered: "services.planPickerUntieredWorker",
-  },
-  private_service: {
-    free: "services.planPickerLegacyFreePrivateService",
-    untiered: "services.planPickerUntieredPrivateService",
-  },
-  cron_job: {
-    free: "services.planPickerLegacyFreeCronJob",
-    untiered: "services.planPickerUntieredCronJob",
-  },
+// Each paid-only type's Plan-page notice, while still on Free.
+const LEGACY_FREE_NOTICE: Record<string, keyof typeof en> = {
+  background_worker: "services.planPickerLegacyFreeWorker",
+  private_service: "services.planPickerLegacyFreePrivateService",
+  cron_job: "services.planPickerLegacyFreeCronJob",
 };
 
 /**
- * The notice a paid-only service still on Free, or untiered, gets on its Plan
- * page: Free is no longer offered to its type, so no card matches its current
- * plan and nothing is pre-selected (ADR030 §7, w4/351). Null for any other
- * service, and while the plan is unknown (undefined).
+ * The notice a paid-only service still on Free gets on its Plan page: Free is
+ * no longer offered to its type, so no card matches its current plan and
+ * nothing is pre-selected (ADR030 §7, w4/351). Null for any other service, and
+ * while the type or the plan is unknown.
  */
 export function legacyFreeNotice(
   serviceType: string | null,
   currentPlan: string | null | undefined,
 ): keyof typeof en | null {
-  const notice = serviceType ? LEGACY_FREE_NOTICE[serviceType] : undefined;
-  if (!notice) return null;
-  if (currentPlan === "free") return notice.free;
-  // "" is the wire's spelling of the same untiered omission null names.
-  if (currentPlan === null || currentPlan === "") return notice.untiered;
-  return null;
+  if (serviceType === null || currentPlan !== "free") return null;
+  return LEGACY_FREE_NOTICE[serviceType] ?? null;
 }
 
 /** The compute ladder's tier count (lego/types/tiers/tiers.yaml, free through

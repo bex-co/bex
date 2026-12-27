@@ -29,8 +29,6 @@ const ruServices: Record<string, string> = {
     "Этот сервис приостановлен. Возобновите его, чтобы подключаться по SSH.",
   "services.sshUnavailableSuspendedFree":
     "Этот сервис приостановлен, а для SSH нужен платный тариф вычислений. Возобновление восстановит трафик, но бесплатные сервисы по-прежнему не включают доступ к оболочке.",
-  "services.sshUnavailableSuspendedUnpaid":
-    "Этот сервис приостановлен, а для SSH нужен платный тариф вычислений. Возобновление восстановит трафик, но доступ к оболочке по-прежнему требует платного плана.",
   "services.sshUnavailableFree":
     "Для SSH нужен платный тариф вычислений. Бесплатные сервисы не включают доступ к оболочке.",
   "services.sshUnavailablePendingPaidPlan":
@@ -501,7 +499,6 @@ const ruServices: Record<string, string> = {
   "services.displayNameError":
     "Не удалось переименовать сервис. Попробуйте ещё раз.",
   "services.settingsInstanceType": "Тариф вычислений",
-  "services.settingsNoInstanceType": "Тариф вычислений не задан",
   "services.settingsUpdate": "Изменить",
   "services.eventsTriggerPropertyMaxShutdownDelay": "Макс. задержка остановки",
   "services.settingsHealthChecksTitle": "Проверки работоспособности",
@@ -568,16 +565,10 @@ const ruServices: Record<string, string> = {
     "Платные сервисы могут отправлять почту через порт 587 или 2525 с STARTTLS. Порты 25 и 465 недоступны ни на одном тарифе.",
   "services.planPickerLegacyFreeWorker":
     "Этот Background Worker работает на бесплатном тарифе, который Background Worker больше не могут использовать. Он продолжает работать. Выбор платного тарифа вычислений переведёт его с бесплатного тарифа, и вернуться на него будет нельзя.",
-  "services.planPickerUntieredWorker":
-    "У этого Background Worker нет тарифа вычислений, а бесплатный тариф для Background Worker больше недоступен. Он продолжает работать. Выберите платный тариф вычислений, чтобы задать его.",
   "services.planPickerLegacyFreePrivateService":
     "Этот Private Service работает на бесплатном тарифе, который Private Service больше не могут использовать. Он продолжает работать. Выбор платного тарифа вычислений переведёт его с бесплатного тарифа, и вернуться на него будет нельзя.",
-  "services.planPickerUntieredPrivateService":
-    "У этого Private Service нет тарифа вычислений, а бесплатный тариф для Private Service больше недоступен. Он продолжает работать. Выберите платный тариф вычислений, чтобы задать его.",
   "services.planPickerLegacyFreeCronJob":
     "Этот Cron Job работает на бесплатном тарифе, который Cron Job больше не могут использовать. Он продолжает работать. Выбор платного тарифа вычислений переведёт его с бесплатного тарифа, и вернуться на него будет нельзя.",
-  "services.planPickerUntieredCronJob":
-    "У этого Cron Job нет тарифа вычислений, а бесплатный тариф для Cron Job больше недоступен. Он продолжает работать. Выберите платный тариф вычислений, чтобы задать его.",
   "services.planPickerPaidGroup": "Платные",
   "services.planCurrent": "Текущий",
   "services.planPickerCancel": "Отменить",

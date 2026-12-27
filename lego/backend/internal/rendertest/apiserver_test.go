@@ -37,8 +37,8 @@ func TestStampedGivesABexAPIWrittenServiceItsCreateTier(t *testing.T) {
 		{"an unattributed tierless service gets create's default", app(appv1alpha1.TypeBackgroundWorker, ""), core.DefaultPaidComputeTier()},
 		{"an untyped (web) service too", app("", ""), core.DefaultPaidComputeTier()},
 		{"a tier the fixture names is kept", app(appv1alpha1.TypeWebService, "pro"), "pro"},
-		{"a static site has no plan to fill", app(appv1alpha1.TypeStaticSite, ""), ""},
-		{"a build source has no plan to fill", app(appv1alpha1.TypeBuildSource, ""), ""},
+		{"a static site is left as given", app(appv1alpha1.TypeStaticSite, ""), ""},
+		{"a build source is left as given", app(appv1alpha1.TypeBuildSource, ""), ""},
 		{"a kubectl-applied CR is left as given", KubectlApplied(app(appv1alpha1.TypeWebService, "")), ""},
 		{"a fixture naming bex-api as its writer is filled", withWriter(app(appv1alpha1.TypeWebService, ""), bexAPIManager), core.DefaultPaidComputeTier()},
 	} {

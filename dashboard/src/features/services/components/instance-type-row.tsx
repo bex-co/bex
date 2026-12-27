@@ -10,28 +10,18 @@ import {
 
 /**
  * A service's current compute plan in one row: the plan ID beside the legacy
- * name, a separator, then its CPU/RAM (w6/m483). An untiered (bare-CR,
- * plan-less) App shows an honest "not set" state — never a fake selection —
- * since Edit still lets the operator assign one. Shared by the Compute
+ * name, a separator, then its CPU/RAM (w6/m483). Shared by the Compute
  * section and the Settings row.
  */
 export function ComputePlanSummary({ plan }: { plan: string | null }) {
-  const { t } = useTranslations();
   const { byID, loading } = useInstanceTypes();
   const current = byID(plan);
 
   if (loading && !current) return <Skeleton className="h-5 w-40" />;
-  if (plan && !current) {
+  if (!current) {
     // A plan the catalog no longer recognizes — show the raw id rather than
     // silently rendering nothing.
     return <div className="text-sm font-medium">{plan}</div>;
-  }
-  if (!current) {
-    return (
-      <div className="text-sm text-muted-foreground italic">
-        {t("services.settingsNoInstanceType")}
-      </div>
-    );
   }
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
@@ -49,7 +39,7 @@ export function ComputePlanSummary({ plan }: { plan: string | null }) {
 
 export interface InstanceTypeRowProps {
   serviceId: string;
-  /** Render's plan spelling (e.g. "pro_plus"), or null for an untiered App. */
+  /** Render's plan spelling (e.g. "pro_plus"); null while the service is unknown. */
   plan: string | null;
 }
 

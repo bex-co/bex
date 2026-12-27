@@ -512,7 +512,6 @@ describe("ServiceMetricsPage on Free (w4/m728)", () => {
       "application card (parked)",
       "true",
     ],
-    ["an untiered web service", { plan: null }, "application card", "true"],
   ])("leaves %s's page as it was", (_name, overrides, card, servesRequests) => {
     serverState.service = service(overrides as Partial<ServiceView>);
     render(<ServiceMetricsPage serviceId="srv-1" />);
@@ -603,7 +602,6 @@ describe("ServiceMetricsPage's range picker on a bandwidth-only page (w4/766)", 
 
   it.each([
     ["a paid web service", { type: "web_service", plan: "starter" }],
-    ["an untiered web service", { type: "web_service", plan: null }],
     ["a private service", { type: "private_service", plan: "starter" }],
     ["a background worker", { type: "background_worker", plan: "starter" }],
     ["a cron job", { type: "cron_job", plan: "starter" }],

@@ -6,16 +6,6 @@ import { isWebServiceType } from "@/features/services/lib/service-type";
 import { runningPlanOf } from "@/features/services/lib/instance-type";
 
 /**
- * Whether an App on this plan auto-sleeps at all. Only the free tier sleeps
- * (paid tiers are always-on — w1/m4); an untiered bare-CR App defaults to
- * free in the operator, so it sleeps too. Its plan reaches here as null
- * (absent) or "" (bex-api's spelling of an omitted plan), never "free".
- */
-export function planSleeps(plan: string | null): boolean {
-  return plan === null || plan === "" || plan === "free";
-}
-
-/**
  * Whether this service type has a wake path after auto-sleep: a public web
  * route through the activator that can wake it again. Private services serve
  * HTTP only in-cluster, where no activator observes traffic, so they never
@@ -25,9 +15,12 @@ export function autoSleepEligibleType(type: string): boolean {
   return isWebServiceType(type);
 }
 
-/** Whether both the service type and plan participate in auto-sleep. */
+/**
+ * Whether both the service type and plan participate in auto-sleep: only Free
+ * sleeps, paid plans are always-on (w1/m4).
+ */
 export function autoSleepEligible(type: string, plan: string | null): boolean {
-  return autoSleepEligibleType(type) && planSleeps(plan);
+  return autoSleepEligibleType(type) && plan === "free";
 }
 
 /**
@@ -51,8 +44,7 @@ export function showsFreeSpinDownNotice(
 ): boolean {
   return (
     service != null &&
-    autoSleepEligibleType(service.type) &&
-    runningPlanOf(service) === "free" &&
+    autoSleepEligible(service.type, runningPlanOf(service)) &&
     !service.suspended
   );
 }

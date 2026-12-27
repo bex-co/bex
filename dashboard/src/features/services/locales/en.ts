@@ -103,12 +103,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a suspended Free service: both blockers, without implying a resume grants SSH (w4/m183)",
   },
-  "services.sshUnavailableSuspendedUnpaid": {
-    message:
-      "This service is suspended, and SSH needs a paid compute plan. Resuming restores traffic; shell access still needs a paid plan.",
-    description:
-      "Why SSH is unavailable on a suspended service with no paid plan: both blockers, without implying a resume grants SSH",
-  },
   "services.sshUnavailableFree": {
     message:
       "SSH needs a paid compute plan. Free services don't include shell access.",
@@ -1798,10 +1792,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Compute Plan",
     description: "Settings tab row label for the App's current plan/tier",
   },
-  "services.settingsNoInstanceType": {
-    message: "No compute plan set",
-    description: "Settings tab state for an untiered (bare-CR) App",
-  },
   "services.settingsUpdate": {
     message: "Update",
     description: "Settings tab link to the compute-plan picker",
@@ -2023,35 +2013,17 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Plan picker notice: this legacy service type is still on Free, which is no longer offered to it (ADR030 §7)",
   },
-  "services.planPickerUntieredWorker": {
-    message:
-      "This background worker has no compute plan, and background workers can no longer use Free. It keeps running. Choose a paid compute plan to give it one.",
-    description:
-      "Plan picker notice: this service type has no compute plan, and Free is no longer offered to it (ADR030 §7)",
-  },
   "services.planPickerLegacyFreePrivateService": {
     message:
       "This private service is on Free, which private services can no longer use. It keeps running. Choosing a paid compute plan moves it off Free, and it cannot return.",
     description:
       "Plan picker notice: this legacy service type is still on Free, which is no longer offered to it (ADR030 §7)",
   },
-  "services.planPickerUntieredPrivateService": {
-    message:
-      "This private service has no compute plan, and private services can no longer use Free. It keeps running. Choose a paid compute plan to give it one.",
-    description:
-      "Plan picker notice: this service type has no compute plan, and Free is no longer offered to it (ADR030 §7)",
-  },
   "services.planPickerLegacyFreeCronJob": {
     message:
       "This cron job is on Free, which cron jobs can no longer use. It keeps running. Choosing a paid compute plan moves it off Free, and it cannot return.",
     description:
       "Plan picker notice: this legacy service type is still on Free, which is no longer offered to it (ADR030 §7)",
-  },
-  "services.planPickerUntieredCronJob": {
-    message:
-      "This cron job has no compute plan, and cron jobs can no longer use Free. It keeps running. Choose a paid compute plan to give it one.",
-    description:
-      "Plan picker notice: this service type has no compute plan, and Free is no longer offered to it (ADR030 §7)",
   },
   "services.planPickerPaidGroup": {
     message: "Paid",

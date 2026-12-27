@@ -129,7 +129,10 @@ export interface ServiceView {
    */
   runningInstances?: number | null;
   revision: string | null;
-  /** Render's plan spelling (e.g. "pro_plus"), or null for an untiered App. */
+  /**
+   * Render's plan spelling (e.g. "pro_plus"). Every service has one; the type
+   * is nullable only because the GraphQL field is (w27/015).
+   */
   plan: string | null;
   /**
    * Render's plan spelling for the tier the service's instances currently run

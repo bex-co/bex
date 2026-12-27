@@ -6144,7 +6144,7 @@ func (s *Service) checkStackMaintenanceMode(ctx context.Context, existing, final
 		return nil
 	}
 	nextMode := maintenanceModeView(final.Spec.MaintenanceMode)
-	if !nextMode.Enabled && (existing.Spec.Tier == "" || existing.Spec.Tier == "free") &&
+	if !nextMode.Enabled && !core.PaidPlan(existing.Spec.Tier) &&
 		maintenanceModeView(existing.Spec.MaintenanceMode) == nextMode {
 		return nil
 	}

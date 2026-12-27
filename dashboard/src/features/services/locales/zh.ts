@@ -26,8 +26,6 @@ const zhServices: Record<string, string> = {
   "services.sshUnavailableSuspended": "此服务已暂停。恢复后即可通过 SSH 连接。",
   "services.sshUnavailableSuspendedFree":
     "此服务已暂停，且 SSH 需要付费计算套餐。恢复服务只会恢复流量；免费服务仍不包含 Shell 访问。",
-  "services.sshUnavailableSuspendedUnpaid":
-    "此服务已暂停，且 SSH 需要付费计算套餐。恢复服务只会恢复流量；Shell 访问仍需要付费套餐。",
   "services.sshUnavailableFree":
     "SSH 需要付费计算套餐。免费服务不包含 Shell 访问。",
   "services.sshUnavailablePendingPaidPlan":
@@ -447,7 +445,6 @@ const zhServices: Record<string, string> = {
     "新名称已保存，但页面尚未显示。请在提示中重试或重新加载后再编辑。",
   "services.displayNameError": "无法重命名服务，请重试。",
   "services.settingsInstanceType": "计算套餐",
-  "services.settingsNoInstanceType": "未设置计算套餐",
   "services.settingsUpdate": "更新",
   "services.eventsTriggerPropertyMaxShutdownDelay": "最大关闭延迟",
   "services.settingsHealthChecksTitle": "健康检查",
@@ -506,16 +503,10 @@ const zhServices: Record<string, string> = {
     "付费服务可以通过端口 587 或 2525（使用 STARTTLS）发送邮件。所有规格均无法使用端口 25 和 465。",
   "services.planPickerLegacyFreeWorker":
     "此后台工作进程仍在使用免费套餐，后台工作进程现已不再提供该套餐。它会继续运行。改选付费计算套餐后将无法切回免费套餐。",
-  "services.planPickerUntieredWorker":
-    "此后台工作进程没有计算套餐，后台工作进程现已不再提供免费套餐。它会继续运行。选择付费计算套餐即可为它设定计算套餐。",
   "services.planPickerLegacyFreePrivateService":
     "此私有服务仍在使用免费套餐，私有服务现已不再提供该套餐。它会继续运行。改选付费计算套餐后将无法切回免费套餐。",
-  "services.planPickerUntieredPrivateService":
-    "此私有服务没有计算套餐，私有服务现已不再提供免费套餐。它会继续运行。选择付费计算套餐即可为它设定计算套餐。",
   "services.planPickerLegacyFreeCronJob":
     "此定时任务仍在使用免费套餐，定时任务现已不再提供该套餐。它会继续运行。改选付费计算套餐后将无法切回免费套餐。",
-  "services.planPickerUntieredCronJob":
-    "此定时任务没有计算套餐，定时任务现已不再提供免费套餐。它会继续运行。选择付费计算套餐即可为它设定计算套餐。",
   "services.planPickerPaidGroup": "付费",
   "services.planCurrent": "当前",
   "services.planPickerCancel": "取消",

@@ -143,17 +143,12 @@ describe("lastPurgeOf (Render's Last purged, w1/m1127)", () => {
   });
 });
 
-// An untiered App's plan arrives as "" (bex-api omits the plan of an empty
-// tier). bex-api's freeTier reads "" as free: checkCacheProfile refuses a
-// cache profile on it and ServesEdgeCache is false while it runs, so the
-// dashboard locks it as Free's rather than offering a save the server
-// refuses.
-describe("edgeCachePlanState with an untiered plan", () => {
-  it("gates an untiered service as it gates a Free one", () => {
+describe("edgeCachePlanState on Free", () => {
+  it("gates a Free service", () => {
     expect(
       edgeCachePlanState({
-        plan: "",
-        runningPlan: "",
+        plan: "free",
+        runningPlan: "free",
         cacheProfile: "no-cache",
         savedCacheProfile: "origin-controlled",
       }),
@@ -167,11 +162,11 @@ describe("edgeCachePlanState with an untiered plan", () => {
     });
   });
 
-  it("reads a paid saved plan over an untiered running plan as pending activation", () => {
+  it("reads a paid saved plan over a Free running plan as pending activation", () => {
     expect(
       edgeCachePlanState({
         plan: "starter",
-        runningPlan: "",
+        runningPlan: "free",
         cacheProfile: "no-cache",
         savedCacheProfile: "origin-controlled",
       }),
@@ -184,10 +179,10 @@ describe("edgeCachePlanState with an untiered plan", () => {
     });
   });
 
-  it("reads an untiered saved plan over a paid running plan as pending stop", () => {
+  it("reads a Free saved plan over a paid running plan as pending stop", () => {
     expect(
       edgeCachePlanState({
-        plan: "",
+        plan: "free",
         runningPlan: "starter",
         cacheProfile: "origin-controlled",
         savedCacheProfile: "no-cache",

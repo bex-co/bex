@@ -32,5 +32,5 @@ Total: **9 tasks, ~8h25m**.
 - **Goal linkage:** conventions carried by checks (root `AGENTS.md`); the backend has had a ceiling since [w22/m1220](../../w22/done/m1220/README.md).
 - **Expected outcome:** the most-edited pages stop accumulating giant components.
 - **Why now:** functions above 60 doubled in a month, and the dashboard has no complexity rule at all.
-- **Collisions:** [w27/015](../../w27/015.md) (open) edits `new-service-page.tsx`; [w22/m1228](../../w22/blocked/m1228/README.md) t005 (blocked) reads inside `EventRow`; [w1/m701](../../w1/blocked/m701/README.md) (blocked) touches `EnvironmentEditor`.
+- **Collisions:** [w27/015](../../w27/done/015.md) (done 2026-12-27) did not touch `new-service-page.tsx`; [w22/m1228](../../w22/blocked/m1228/README.md) t005 (blocked) reads inside `EventRow`; [w1/m701](../../w1/blocked/m701/README.md) (blocked) touches `EnvironmentEditor`.
 - **Render parity:** omitted: behavior-preserving, with no surface change.

@@ -78,18 +78,6 @@ export function sshRemedy(
       action: { label: "services.sshRemedyResume", path: "settings" },
     };
   }
-  // An untiered service has both blockers too: its plan reaches here as ""
-  // (the raw cache spelling) or null (the loaded view's), and bex-api's
-  // sshPaidPlan refuses both exactly as Free's, so the resume copy above
-  // must not promise SSH after a resume either. The copy names no plan:
-  // ""/null is not a plan named Free.
-  const untiered = running === "" || running == null;
-  if (service.suspended && untiered) {
-    return {
-      reason: "services.sshUnavailableSuspendedUnpaid",
-      action: { label: "services.sshRemedyResume", path: "settings" },
-    };
-  }
   if (service.suspended) {
     return {
       reason: "services.sshUnavailableSuspended",
@@ -109,15 +97,6 @@ export function sshRemedy(
   if (running === "free") {
     return {
       reason: "services.sshUnavailableFree",
-      action: { label: "services.sshRemedyChangePlan", path: "plan" },
-    };
-  }
-  // Untiered and unsuspended: the general explanation already says SSH
-  // requires a paid service, and the remedy a resume cannot give is the
-  // plan change, as Free's names.
-  if (untiered) {
-    return {
-      reason: "services.sshUnavailableHint",
       action: { label: "services.sshRemedyChangePlan", path: "plan" },
     };
   }

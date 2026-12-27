@@ -20,7 +20,7 @@ function ServiceComputePending() {
   return (
     <ServiceComputeSkeleton
       serviceType={ready ? ready.type : null}
-      currentPlan={ready ? (ready.plan ?? null) : undefined}
+      currentPlan={ready?.plan}
       hasDisk={ready ? ready.disk != null : undefined}
     />
   );

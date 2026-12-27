@@ -34,7 +34,7 @@ func cacheProfileForTier(svcType, tier, profile string) string {
 	if svcType != appv1alpha1.TypeWebService {
 		return ""
 	}
-	if profile == "" || freeTier(tier) {
+	if profile == "" || !core.PaidPlan(tier) {
 		return appv1alpha1.CacheProfileNone
 	}
 	return profile
@@ -64,8 +64,6 @@ func viewSavedCacheProfile(a *appv1alpha1.App, svcType string) string {
 // REST nests it as cache.profile (ServicePatch.CacheProfileKey).
 const cacheProfileField = "cacheProfile"
 
-func freeTier(tier string) bool { return tier == "" || tier == "free" }
-
 // checkCacheProfile normalizes profile (Render's default no-cache is stored as
 // unset, so setting it is no change) and refuses what Render refuses: an
 // unknown profile, caching on a type other than a web service, and caching on
@@ -84,7 +82,7 @@ func checkCacheProfile(a *appv1alpha1.App, field, profile string) (string, error
 	if profile == appv1alpha1.CacheProfileNone {
 		return "", nil
 	}
-	if freeTier(a.Spec.Tier) {
+	if !core.PaidPlan(a.Spec.Tier) {
 		return "", fmt.Errorf("%w: %s must be %s: edge caching is not available for free web services; choose a paid plan first",
 			core.ErrBadRequest, field, appv1alpha1.CacheProfileNone)
 	}

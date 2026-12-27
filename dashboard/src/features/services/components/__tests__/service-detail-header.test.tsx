@@ -2607,15 +2607,6 @@ describe("ServiceDetailHeader while its reads are out (w1/243)", () => {
       ).toHaveClass("text-foreground");
     },
   );
-
-  it("holds no plan badge for an untiered service", async () => {
-    instanceTypesLoading = true;
-    const { container } = renderHeader(svc({ plan: null }), {
-      latestDeploy: { id: "dep-live", status: "live" },
-    });
-    await screen.findByRole("link", { name: "Latest deploy: Live" });
-    expect(reserved(container)).toEqual([]);
-  });
 });
 
 describe("ServiceDetailHeaderSkeleton words (w3/112)", () => {

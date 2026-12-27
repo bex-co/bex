@@ -28,8 +28,6 @@ const esServices: Record<string, string> = {
     "Este servicio está suspendido. Reanúdalo para conectarte por SSH.",
   "services.sshUnavailableSuspendedFree":
     "Este servicio está suspendido y SSH necesita un plan de cómputo de pago. Reanudarlo restablece el tráfico; los servicios gratuitos siguen sin incluir acceso a shell.",
-  "services.sshUnavailableSuspendedUnpaid":
-    "Este servicio está suspendido y SSH necesita un plan de cómputo de pago. Reanudarlo restablece el tráfico; el acceso a shell sigue necesitando un plan de pago.",
   "services.sshUnavailableFree":
     "SSH necesita un plan de cómputo de pago. Los servicios gratuitos no incluyen acceso a shell.",
   "services.sshUnavailablePendingPaidPlan":
@@ -503,7 +501,6 @@ const esServices: Record<string, string> = {
   "services.displayNameError":
     "No se pudo renombrar el servicio. Inténtalo de nuevo.",
   "services.settingsInstanceType": "Plan de cómputo",
-  "services.settingsNoInstanceType": "Sin plan de cómputo definido",
   "services.settingsUpdate": "Actualizar",
   "services.eventsTriggerPropertyMaxShutdownDelay": "Retraso máximo de apagado",
   "services.settingsHealthChecksTitle": "Comprobaciones de estado",
@@ -574,16 +571,10 @@ const esServices: Record<string, string> = {
     "Los servicios de pago pueden enviar correo por el puerto 587 o 2525 con STARTTLS. Los puertos 25 y 465 no están disponibles en ningún plan.",
   "services.planPickerLegacyFreeWorker":
     "Este Background Worker está en el plan gratuito, que ya no pueden usar los Background Workers. Sigue en ejecución. Al elegir un plan de cómputo de pago sale del plan gratuito y no puede volver.",
-  "services.planPickerUntieredWorker":
-    "Este Background Worker no tiene plan de cómputo, y los Background Workers ya no pueden usar el plan gratuito. Sigue en ejecución. Elige un plan de cómputo de pago para asignarle uno.",
   "services.planPickerLegacyFreePrivateService":
     "Este Private Service está en el plan gratuito, que ya no pueden usar los Private Services. Sigue en ejecución. Al elegir un plan de cómputo de pago sale del plan gratuito y no puede volver.",
-  "services.planPickerUntieredPrivateService":
-    "Este Private Service no tiene plan de cómputo, y los Private Services ya no pueden usar el plan gratuito. Sigue en ejecución. Elige un plan de cómputo de pago para asignarle uno.",
   "services.planPickerLegacyFreeCronJob":
     "Este Cron Job está en el plan gratuito, que ya no pueden usar los Cron Jobs. Sigue en ejecución. Al elegir un plan de cómputo de pago sale del plan gratuito y no puede volver.",
-  "services.planPickerUntieredCronJob":
-    "Este Cron Job no tiene plan de cómputo, y los Cron Jobs ya no pueden usar el plan gratuito. Sigue en ejecución. Elige un plan de cómputo de pago para asignarle uno.",
   "services.planPickerPaidGroup": "De pago",
   "services.planCurrent": "Actual",
   "services.planPickerCancel": "Cancelar",

@@ -42,44 +42,6 @@ describe("sshRemedy", () => {
     expect(remedy.action?.path).toBe("settings");
   });
 
-  // An untiered App's plan reaches sshRemedy as "" (the raw cache spelling)
-  // or null (the loaded ServiceView's). bex-api's sshPaidPlan refuses both
-  // exactly as Free's, so a suspended untiered service has both blockers:
-  // resuming it must not promise SSH, as w4/m183 pinned for Free.
-  it.each(["", null] as const)(
-    "names both blockers on a suspended untiered service (plan %j) without promising SSH after Resume",
-    (plan) => {
-      const remedy = sshRemedy({
-        type: "web_service",
-        suspended: true,
-        plan,
-      });
-      expect(remedy.reason).toBe("services.sshUnavailableSuspendedUnpaid");
-      expect(copy(remedy.reason)).toBe(
-        "This service is suspended, and SSH needs a paid compute plan. Resuming restores traffic; shell access still needs a paid plan.",
-      );
-      expect(remedy.action).toEqual({
-        label: "services.sshRemedyResume",
-        path: "settings",
-      });
-    },
-  );
-
-  // The unsuspended untiered service's remedy is the plan change Free's
-  // names, under the general explanation (which already says SSH requires
-  // a paid service) rather than Free's named-Free copy.
-  it.each(["", null] as const)(
-    "points an unsuspended untiered service (plan %j) at its compute plan",
-    (plan) => {
-      expect(
-        sshRemedy({ type: "web_service", suspended: false, plan }),
-      ).toEqual({
-        reason: "services.sshUnavailableHint",
-        action: { label: "services.sshRemedyChangePlan", path: "plan" },
-      });
-    },
-  );
-
   // w5/m928: SSH follows the plan the instances run. A Free-running service
   // with a paid plan saved is told to deploy it, not to change its plan; a
   // paid-running service with Free saved still has SSH until that deploy.
@@ -108,22 +70,6 @@ describe("sshRemedy", () => {
         runningPlan: "starter",
       }),
     ).toEqual({ reason: "services.sshUnavailableHint", action: null });
-  });
-
-  // An untiered saved plan ("") is not paid, so no deploy would give SSH:
-  // the Free-running service keeps Free's remedy, as bex-api answers it.
-  it("does not send a Free-running service with an untiered plan saved to deploy it", () => {
-    expect(
-      sshRemedy({
-        type: "web_service",
-        suspended: false,
-        plan: "",
-        runningPlan: "free",
-      }),
-    ).toEqual({
-      reason: "services.sshUnavailableFree",
-      action: { label: "services.sshRemedyChangePlan", path: "plan" },
-    });
   });
 
   it("keeps the general explanation for a type no resume gives SSH", () => {
@@ -171,14 +117,9 @@ describe("shellAccess", () => {
     ["web_service", "free", "not_suspended", false],
     ["web_service", "starter", "suspended", false],
     ["web_service", null, "not_suspended", false],
-    // An untiered App reaches the dashboard as "" (bex-api's omitted-plan
-    // spelling of an empty tier). bex-api's sshPaidPlan knows no tier for
-    // it and the shell verb refuses it like Free's, so it is not eligible.
-    ["web_service", "", "not_suspended", false],
     ["cron_job", "starter", "not_suspended", true],
     ["cron_job", "starter", "suspended", false],
     ["cron_job", "free", "not_suspended", false],
-    ["cron_job", "", "not_suspended", false],
   ])(
     "predicts %s on %s (%s) as eligible: %s, without a read address",
     (type, plan, suspended, eligible) => {
@@ -378,10 +319,9 @@ describe("shellAccess", () => {
     ).toEqual({ eligible: true, cron: true, unreleased: true });
   });
 
-  // w6/m1001's cron Shell reads the loaded service, whose untiered plan
-  // arrives as "": the same not-paid spelling the fallback above reads.
-  it('does not open a cron Shell on an untiered ("") plan', () => {
-    expect(isCronShellEligible({ type: "cron_job", plan: "" })).toBe(false);
+  // w6/m1001's cron Shell reads the loaded service.
+  it("opens a cron Shell on a paid plan alone", () => {
+    expect(isCronShellEligible({ type: "cron_job", plan: "free" })).toBe(false);
     expect(isCronShellEligible({ type: "cron_job", plan: "starter" })).toBe(
       true,
     );

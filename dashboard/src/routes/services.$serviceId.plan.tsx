@@ -21,9 +21,7 @@ function ServiceCronPlanPending() {
   const parent = getRouteApi("/services/$serviceId").useLoaderData();
   return (
     <ServiceCronPlanSkeleton
-      currentPlan={
-        parent?.state === "ready" ? (parent.resource.plan ?? null) : undefined
-      }
+      currentPlan={parent?.state === "ready" ? parent.resource.plan : undefined}
     />
   );
 }

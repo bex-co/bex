@@ -16,7 +16,7 @@ import { isStaticSiteType } from "@/features/services/lib/service-type";
 
 export interface ComputePlanSectionProps {
   serviceId: string;
-  /** The App's saved plan (Render spelling), or null if untiered. */
+  /** The App's saved plan (Render spelling); null while the service is unknown. */
   currentPlan: string | null;
   /** The App's currently running plan (`App.RunningTier`), distinct while a save-only plan waits for deploy. */
   runningPlan?: string | null;

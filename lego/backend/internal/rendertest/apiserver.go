@@ -48,8 +48,9 @@ var CreationEpoch = time.Unix(1_700_000_000, 0).UTC()
 // A seeded App bex-api wrote (no writer recorded, or bex-api) also gets the
 // tier bex-api's create sets when no plan is asked for: every service it or a
 // Blueprint creates has one, and without it the read omits the plan Render
-// requires. A static site's plan is optional on Render and a build source has
-// none, so those are left as given, as is a KubectlApplied CR.
+// requires. A static site and a build source store one too, but Render's
+// schema makes the first's optional and no build source read carries it, so
+// those are left as given, as is a KubectlApplied CR.
 func Stamped(objs ...client.Object) []client.Object {
 	for _, obj := range objs {
 		if a, ok := obj.(*appv1alpha1.App); ok && writtenByBexAPI(a) && a.Spec.Tier == "" &&

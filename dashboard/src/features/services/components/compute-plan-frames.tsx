@@ -30,7 +30,7 @@ export function ComputePlanSectionFrame({
   children,
 }: {
   serviceType: string | null;
-  /** Undefined while unknown: no notice is drawn. */
+  /** Null or undefined while unknown: no notice is drawn. */
   currentPlan: string | null | undefined;
   noticeId?: string;
   /** Card heading override; defaults to "Compute" (Cron Job Settings & Plan). */

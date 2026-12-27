@@ -42,7 +42,7 @@ import { Badge } from "@/common/components/ui/badge";
 
 export interface InstanceTypePickerProps {
   serviceId: string;
-  /** The App's current plan (Render spelling), or null if untiered. */
+  /** The App's current plan (Render spelling); null while the service is unknown. */
   currentPlan: string | null;
   /** The service's type — a paid-only type (background_worker, private_service, cron_job) is never offered Free. */
   serviceType: string | null;

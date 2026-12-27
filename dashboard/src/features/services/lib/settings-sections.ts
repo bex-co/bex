@@ -192,11 +192,11 @@ export const NO_PERMISSION_CARD_ACTIONS: Readonly<
 };
 
 /**
- * Whether a saved plan allows maintenance mode: bex-api refuses it for tier ""
- * (untiered) and "free" alike (validateMaintenanceEligibility).
+ * Whether a saved plan allows maintenance mode: bex-api refuses it on Free
+ * (validateMaintenanceEligibility).
  */
 export function maintenanceModeEligible(
   plan: string | null | undefined,
 ): boolean {
-  return plan !== "free" && plan !== "";
+  return plan !== "free";
 }

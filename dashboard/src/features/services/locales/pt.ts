@@ -28,8 +28,6 @@ const ptServices: Record<string, string> = {
     "Este serviço está suspenso. Retome-o para conectar por SSH.",
   "services.sshUnavailableSuspendedFree":
     "Este serviço está suspenso, e o SSH exige um plano de computação pago. Retomar restaura o tráfego; serviços gratuitos continuam sem acesso ao shell.",
-  "services.sshUnavailableSuspendedUnpaid":
-    "Este serviço está suspenso, e o SSH exige um plano de computação pago. Retomar restaura o tráfego; o acesso ao shell continua exigindo um plano pago.",
   "services.sshUnavailableFree":
     "O SSH exige um plano de computação pago. Serviços gratuitos não incluem acesso ao shell.",
   "services.sshUnavailablePendingPaidPlan":
@@ -506,7 +504,6 @@ const ptServices: Record<string, string> = {
   "services.displayNameError":
     "Não foi possível renomear o serviço. Tente novamente.",
   "services.settingsInstanceType": "Plano de computação",
-  "services.settingsNoInstanceType": "Nenhum plano de computação definido",
   "services.settingsUpdate": "Atualizar",
   "services.eventsTriggerPropertyMaxShutdownDelay":
     "Atraso máximo de desligamento",
@@ -574,16 +571,10 @@ const ptServices: Record<string, string> = {
     "Serviços pagos podem enviar e-mail pela porta 587 ou 2525 com STARTTLS. As portas 25 e 465 não estão disponíveis em nenhum plano.",
   "services.planPickerLegacyFreeWorker":
     "Este Background Worker está no plano Free, que Background Workers não podem mais usar. Ele continua em execução. Escolher um plano de computação pago o tira do Free, e ele não poderá voltar.",
-  "services.planPickerUntieredWorker":
-    "Este Background Worker não tem plano de computação, e Background Workers não podem mais usar o Free. Ele continua em execução. Escolha um plano de computação pago para atribuir um a ele.",
   "services.planPickerLegacyFreePrivateService":
     "Este Private Service está no plano Free, que Private Services não podem mais usar. Ele continua em execução. Escolher um plano de computação pago o tira do Free, e ele não poderá voltar.",
-  "services.planPickerUntieredPrivateService":
-    "Este Private Service não tem plano de computação, e Private Services não podem mais usar o Free. Ele continua em execução. Escolha um plano de computação pago para atribuir um a ele.",
   "services.planPickerLegacyFreeCronJob":
     "Este Cron Job está no plano Free, que Cron Jobs não podem mais usar. Ele continua em execução. Escolher um plano de computação pago o tira do Free, e ele não poderá voltar.",
-  "services.planPickerUntieredCronJob":
-    "Este Cron Job não tem plano de computação, e Cron Jobs não podem mais usar o Free. Ele continua em execução. Escolha um plano de computação pago para atribuir um a ele.",
   "services.planPickerPaidGroup": "Pago",
   "services.planCurrent": "Atual",
   "services.planPickerCancel": "Cancelar",

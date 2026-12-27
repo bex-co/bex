@@ -478,7 +478,7 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     createdAt: "2026-01-01T00:00:00Z",
     replicas: 1,
     revision: "r1",
-    plan: null,
+    plan: "starter",
     maintenanceMode: { enabled: false, uri: "" },
     outboundIps: null,
     schedule: null,
@@ -1665,9 +1665,6 @@ describe("ServiceSettingsPage", () => {
   it("gives an image-backed service the repo Deploy card, without Auto-Deploy", async () => {
     serverState.service = svc({
       repo: null,
-      // Paid, so the commands are editable; the fixture's null plan is an
-      // untiered service, whose Pre-Deploy row locks (see below).
-      plan: "starter",
       preDeployCommand: "npm run migrate",
     });
     renderSettings();
@@ -2861,11 +2858,8 @@ describe("Settings → General's free usage notice (w4/m727, w37/m889)", () => {
     }
   }, 60_000);
 
-  it.each([
-    ["a paid service", { plan: "starter" }],
-    ["an untiered service", { plan: null }],
-  ])("is absent for %s", async (_, over) => {
-    serverState.service = svc(over);
+  it("is absent for a paid service", async () => {
+    serverState.service = svc({ plan: "starter" });
     renderSettings();
 
     await screen.findByText("Compute Plan");
@@ -2929,7 +2923,6 @@ describe("Settings → General has no idle window (w1/m1124)", () => {
 
   it.each([
     ["a Free web service", "free"],
-    ["an untiered web service", null],
     ["a paid web service", "starter"],
   ])("draws no Idle timeout row for %s", async (_, plan) => {
     serverState.service = svc({ type: "web_service", plan, dataCenter: FSN1 });
@@ -3211,58 +3204,6 @@ describe("A Free web service's paid-only settings (w1/m1126)", () => {
       expect(
         container.querySelector('[data-skeleton-region="deploy"]'),
       ).not.toHaveTextContent(/paid/i);
-    },
-  );
-});
-
-// An untiered service is not paid either: bex-api's PaidPlan refuses its
-// Pre-Deploy command exactly as Free's ("An empty tier is the free tier"),
-// so Settings gates the row for both spellings of the omitted plan — null
-// (GraphQL) and "" (bex-api's REST spelling) — in the page and its frame.
-describe("An untiered web service's Pre-Deploy Command (w1/m1126)", () => {
-  const REPO = {
-    repo: "https://github.com/acme/app",
-    branch: "main",
-    runtime: "node",
-    builder: "native",
-  };
-
-  it.each([
-    ["graphql-null", null],
-    ["rest-empty", ""],
-  ])(
-    "locks Pre-Deploy on an untiered (%s) service, page and frame alike",
-    async (_, plan) => {
-      const service = svc({ plan, ...REPO });
-      serverState.service = service;
-      const page = renderSettings();
-      await screen.findByText("Maintenance Mode", {
-        selector: '[data-slot="card-title"]',
-      });
-
-      const deploy = document.getElementById("deploy") as HTMLElement;
-      expect(
-        within(deploy).getByRole("button", { name: "Gated feature" }),
-      ).toBeInTheDocument();
-      expect(
-        within(deploy).queryByRole("button", {
-          name: "Edit Pre-Deploy Command",
-        }),
-      ).toBeNull();
-      page.unmount();
-
-      const { container } = render(
-        <ServiceSettingsSkeleton service={service} />,
-      );
-      // The frame's rows are aria-hidden reserves: a locked row draws the
-      // touch spacer where its pencil skeleton would sit.
-      const frameRow = [
-        ...container.querySelectorAll<HTMLElement>(
-          '[data-skeleton-region="deploy"] [data-skeleton-row="editable-field"]',
-        ),
-      ].find((row) => row.textContent?.includes("Pre-Deploy Command"));
-      expect(frameRow).toBeDefined();
-      expect(frameRow?.querySelector("[data-touch-spacer]")).not.toBeNull();
     },
   );
 });

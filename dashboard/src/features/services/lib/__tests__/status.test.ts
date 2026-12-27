@@ -43,7 +43,7 @@ function node(overrides: Partial<ServiceNode> = {}): ServiceNode {
     replicas: 1,
     runningInstances: null,
     revision: "abc123",
-    plan: null,
+    plan: "starter",
     runningPlan: null,
     repo: null,
     branch: null,
@@ -71,7 +71,7 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     sshAddress: null,
     replicas: 1,
     revision: "abc123",
-    plan: null,
+    plan: "free",
     runningPlan: null,
     maintenanceMode: null,
     schedule: null,
@@ -144,7 +144,7 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
     runningInstances: null,
     autoscaling: null,
     revision: null,
-    plan: null,
+    plan: "starter",
     runningPlan: null,
     repo: null,
     branch: null,
@@ -342,7 +342,7 @@ describe("toServiceView", () => {
       replicas: 1,
       runningInstances: null,
       revision: "abc123",
-      plan: null,
+      plan: "starter",
       runningPlan: null,
       schedule: null,
       command: null,
@@ -781,12 +781,6 @@ describe("deriveStatus", () => {
 
   it("shows a Hibernated-but-not-suspended App as Sleeping (auto-slept free tier)", () => {
     const s = svc({ suspended: false, phase: "Hibernated" });
-    expect(deriveStatus(s)).toEqual({ key: "sleeping", variant: "secondary" });
-    expect(isSleeping(s)).toBe(true);
-  });
-
-  it('shows an untiered Hibernated App as Sleeping (its plan arrives as "")', () => {
-    const s = svc({ suspended: false, phase: "Hibernated", plan: "" });
     expect(deriveStatus(s)).toEqual({ key: "sleeping", variant: "secondary" });
     expect(isSleeping(s)).toBe(true);
   });

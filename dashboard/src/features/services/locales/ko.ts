@@ -28,8 +28,6 @@ const koServices: Record<string, string> = {
     "이 서비스는 일시 중지되었습니다. SSH로 연결하려면 서비스를 재개하세요.",
   "services.sshUnavailableSuspendedFree":
     "이 서비스는 일시 중지되었고, SSH에는 유료 컴퓨팅 플랜이 필요합니다. 재개하면 트래픽은 복구되지만 무료 서비스에는 여전히 셸 액세스가 포함되지 않습니다.",
-  "services.sshUnavailableSuspendedUnpaid":
-    "이 서비스는 일시 중지되었고, SSH에는 유료 컴퓨팅 플랜이 필요합니다. 재개하면 트래픽은 복구되지만 셸 액세스에는 여전히 유료 플랜이 필요합니다.",
   "services.sshUnavailableFree":
     "SSH에는 유료 컴퓨팅 플랜이 필요합니다. 무료 서비스에는 셸 액세스가 포함되지 않습니다.",
   "services.sshUnavailablePendingPaidPlan":
@@ -490,7 +488,6 @@ const koServices: Record<string, string> = {
   "services.displayNameError":
     "서비스 이름을 변경하지 못했습니다. 다시 시도하세요.",
   "services.settingsInstanceType": "컴퓨팅 플랜",
-  "services.settingsNoInstanceType": "컴퓨팅 플랜이 설정되지 않음",
   "services.settingsUpdate": "업데이트",
   "services.eventsTriggerPropertyMaxShutdownDelay": "최대 종료 지연 시간",
   "services.settingsHealthChecksTitle": "헬스 체크",
@@ -552,16 +549,10 @@ const koServices: Record<string, string> = {
     "유료 서비스는 STARTTLS를 사용하여 587 또는 2525 포트로 이메일을 보낼 수 있습니다. 25번과 465번 포트는 모든 요금제에서 사용할 수 없습니다.",
   "services.planPickerLegacyFreeWorker":
     "이 Background Worker는 Free 요금제를 사용 중이지만 Background Worker는 더 이상 Free를 사용할 수 없습니다. 계속 실행되며, 유료 컴퓨팅 플랜을 선택하면 Free에서 벗어나고 다시 돌아올 수 없습니다.",
-  "services.planPickerUntieredWorker":
-    "이 Background Worker에는 컴퓨팅 플랜이 없고, Background Worker는 더 이상 Free를 사용할 수 없습니다. 계속 실행되며, 유료 컴퓨팅 플랜을 선택하여 지정하세요.",
   "services.planPickerLegacyFreePrivateService":
     "이 Private Service는 Free 요금제를 사용 중이지만 Private Service는 더 이상 Free를 사용할 수 없습니다. 계속 실행되며, 유료 컴퓨팅 플랜을 선택하면 Free에서 벗어나고 다시 돌아올 수 없습니다.",
-  "services.planPickerUntieredPrivateService":
-    "이 Private Service에는 컴퓨팅 플랜이 없고, Private Service는 더 이상 Free를 사용할 수 없습니다. 계속 실행되며, 유료 컴퓨팅 플랜을 선택하여 지정하세요.",
   "services.planPickerLegacyFreeCronJob":
     "이 Cron Job은 Free 요금제를 사용 중이지만 Cron Job은 더 이상 Free를 사용할 수 없습니다. 계속 실행되며, 유료 컴퓨팅 플랜을 선택하면 Free에서 벗어나고 다시 돌아올 수 없습니다.",
-  "services.planPickerUntieredCronJob":
-    "이 Cron Job에는 컴퓨팅 플랜이 없고, Cron Job은 더 이상 Free를 사용할 수 없습니다. 계속 실행되며, 유료 컴퓨팅 플랜을 선택하여 지정하세요.",
   "services.planPickerPaidGroup": "유료",
   "services.planCurrent": "현재",
   "services.planPickerCancel": "취소",

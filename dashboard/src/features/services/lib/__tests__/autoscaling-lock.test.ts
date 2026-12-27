@@ -5,46 +5,45 @@ import {
   scalingPlanState,
 } from "@/features/services/lib/autoscaling-lock";
 
-// An untiered App's plan arrives as "" (bex-api omits the plan of an empty
-// tier). bex-api's autoscalingSpec refuses tier "" exactly as "free"
-// ("autoscaling requires a paid compute plan"), while its InstanceCap
-// never caps an untiered App by plan — so the autoscaling lock reads ""
-// as not paid but manual scaling keeps scaling an untiered service.
-describe("autoscalingLock with an untiered plan", () => {
-  it("locks an untiered service as it locks a Free one", () => {
-    expect(autoscalingLock("", "pro", "")).toMatchObject({
-      eligible: false,
+// Both read the saved and the running plan (w6/m795), so autoscaling and
+// manual scaling never disagree about which of the two holds a service back.
+describe("scaling eligibility", () => {
+  it.each([
+    ["starter", "starter", { can: true, paid: false, free: false }],
+    ["free", "free", { can: false, paid: false, free: false }],
+    ["free", undefined, { can: false, paid: false, free: false }],
+    ["starter", "free", { can: false, paid: true, free: false }],
+    ["free", "starter", { can: false, paid: false, free: true }],
+    // Not loaded yet: nothing is locked.
+    [undefined, undefined, { can: true, paid: false, free: false }],
+  ] as const)(
+    "with %s saved and %s running",
+    (plan, runningPlan, { can, paid, free }) => {
+      const pending = { pendingPaidDeploy: paid, pendingFreeDeploy: free };
+      expect(scalingPlanState(plan, runningPlan)).toEqual({
+        canScale: can,
+        ...pending,
+      });
+      expect(autoscalingLock(plan, "pro", runningPlan)).toEqual({
+        eligible: can,
+        planGated: false,
+        locked: !can,
+        ...pending,
+      });
+    },
+  );
+
+  it("holds autoscaling, not manual scaling, off for a Hobby workspace", () => {
+    expect(autoscalingLock("starter", "hobby")).toMatchObject({
+      eligible: true,
+      planGated: true,
       locked: true,
-      pendingPaidDeploy: false,
-      pendingFreeDeploy: false,
     });
-    expect(autoscalingLock("free", "pro", "free")).toMatchObject({
+    // On Free the compute plan is the reason, whatever the workspace's.
+    expect(autoscalingLock("free", "hobby")).toMatchObject({
       eligible: false,
+      planGated: false,
       locked: true,
-    });
-  });
-
-  it("reads a paid saved plan over an untiered running plan as pending deploy", () => {
-    expect(autoscalingLock("starter", "pro", "")).toMatchObject({
-      eligible: false,
-      pendingPaidDeploy: true,
-      pendingFreeDeploy: false,
-    });
-  });
-
-  it("reads an untiered saved plan over a paid running plan as pending free deploy", () => {
-    expect(autoscalingLock("", "pro", "starter")).toMatchObject({
-      eligible: false,
-      pendingPaidDeploy: false,
-      pendingFreeDeploy: true,
-    });
-  });
-
-  it("leaves manual scaling of an untiered service unlocked, as the server caps it never", () => {
-    expect(scalingPlanState("", "")).toMatchObject({
-      canScale: true,
-      pendingPaidDeploy: false,
-      pendingFreeDeploy: false,
     });
   });
 });

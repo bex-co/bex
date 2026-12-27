@@ -148,7 +148,7 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     createdAt: "2026-01-01T00:00:00Z",
     replicas: 2,
     revision: "r1",
-    plan: null,
+    plan: "starter",
     maintenanceMode: { enabled: false, uri: "" },
     outboundIps: null,
     schedule: null,
@@ -521,7 +521,8 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
   // bex-api refuses a static site a plan, so its section says so with no
   // Edit to open a chooser whose save would fail.
   it("tells a static site it has no compute plan, with no Edit", async () => {
-    serverState.service = svc({ type: "static_site", plan: null });
+    // It stores Free all the same, which the section must not name.
+    serverState.service = svc({ type: "static_site", plan: "free" });
     renderCompute();
 
     const section = (
@@ -530,7 +531,7 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
     expect(section).toHaveTextContent(
       "A static site runs no compute instance, so it has no compute plan.",
     );
-    expect(within(section).queryByText("No compute plan set")).toBeNull();
+    expect(section).not.toHaveTextContent("Free");
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("radiogroup")).toBeNull();
     expect(updatePlan).not.toHaveBeenCalled();

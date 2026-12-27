@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,6 +66,59 @@ func TestAnOmittedPlanFollowsRendersPaidDefault(t *testing.T) {
 				t.Fatalf("normalizeTierForType = %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// Every service bex-api creates stores a tier, plan named or not, so no reader
+// has to handle a service without one: the dashboard has no such state
+// (w27/015). A build source, a service's carrier, stores one too.
+func TestEveryCreateStoresATier(t *testing.T) {
+	svc, _, ctx := newBuildSourceService(t)
+	const repo = "https://github.com/acme/app"
+	want := map[string]string{}
+	for svcType, tier := range map[string]string{
+		"":                               "starter",
+		appv1alpha1.TypeWebService:       "starter",
+		appv1alpha1.TypePrivateService:   "starter",
+		appv1alpha1.TypeBackgroundWorker: "starter",
+		appv1alpha1.TypeCronJob:          "starter",
+		appv1alpha1.TypeStaticSite:       tiers.Compute.Default().ID,
+	} {
+		req := CreateRequest{OwnerID: "tea-a", Name: "svc-" + strings.ReplaceAll(cmp.Or(svcType, "untyped"), "_", "-"), Type: svcType, Image: "nginx:1"}
+		switch svcType {
+		case appv1alpha1.TypeCronJob:
+			req.Schedule = "0 3 * * *"
+		case appv1alpha1.TypeStaticSite:
+			req.Image, req.Repo, req.PublishPath = "", repo, "dist"
+		}
+		if _, err := svc.Create(ctx, req); err != nil {
+			t.Fatalf("Create(%q): %v", svcType, err)
+		}
+		want[req.Name] = tier
+	}
+	for name, req := range map[string]CreateBuildSourceRequest{
+		"git":   {Git: &BuildSourceGit{RepoURL: repo, Branch: "main", Runtime: "docker"}},
+		"image": {Image: &BuildSourceImage{ImageURL: "nginx:1"}},
+	} {
+		req.OwnerID, req.Name = "tea-a", name
+		src, err := svc.CreateBuildSource(ctx, req)
+		if err != nil {
+			t.Fatalf("CreateBuildSource(%s): %v", name, err)
+		}
+		want[src.ID] = "starter"
+	}
+
+	var stored appv1alpha1.AppList
+	if err := svc.Client.List(ctx, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Items) != len(want) {
+		t.Fatalf("stored %d App(s), want %d", len(stored.Items), len(want))
+	}
+	for _, a := range stored.Items {
+		if tier, ok := want[core.AppPublicName(&a)]; !ok || a.Spec.Tier != tier {
+			t.Errorf("%s (%q) spec.tier = %q, want %q", core.AppPublicName(&a), a.Spec.Type, a.Spec.Tier, tier)
+		}
 	}
 }
 

@@ -65,13 +65,9 @@ export function edgeCachePlanState(input: {
   cacheProfile?: string | null;
   savedCacheProfile?: string | null;
 }): EdgeCachePlanState {
-  // bex-api's freeTier reads "" (an untiered App's omitted plan) as free:
-  // checkCacheProfile refuses a profile on it and ServesEdgeCache is false
-  // while it runs, so "" is not paid here either. Null/undefined (not yet
-  // loaded) keep reading as paid, as before.
-  const savedPaid = input.plan !== "" && input.plan !== "free";
-  const runningPlan = input.runningPlan ?? input.plan;
-  const runningPaid = runningPlan !== "" && runningPlan !== "free";
+  // Null/undefined (not yet loaded) read as paid.
+  const savedPaid = input.plan !== "free";
+  const runningPaid = (input.runningPlan ?? input.plan) !== "free";
   const activeProfile = toCacheProfile(input.cacheProfile);
   const savedProfile = toCacheProfile(
     savedPaid

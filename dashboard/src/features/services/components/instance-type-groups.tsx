@@ -144,9 +144,9 @@ export function InstanceTypeGroupsSkeleton({
 }
 
 /**
- * The notice above the cards for a paid-only service still on Free, or
- * untiered (legacyFreeNotice). Its copy needs no data, so the loading skeleton
- * renders it too and keeps the cards where the ready page puts them.
+ * The notice above the cards for a paid-only service still on Free
+ * (legacyFreeNotice). Its copy needs no data, so the loading skeleton renders
+ * it too and keeps the cards where the ready page puts them.
  */
 export function LegacyFreeNotice({
   serviceType,

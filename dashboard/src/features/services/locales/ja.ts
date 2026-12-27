@@ -28,8 +28,6 @@ const jaServices: Record<string, string> = {
     "このサービスは一時停止中です。SSH で接続するには再開してください。",
   "services.sshUnavailableSuspendedFree":
     "このサービスは一時停止中で、SSH には有料のコンピュートプランが必要です。再開するとトラフィックは復旧しますが、Free サービスにはシェルアクセスが含まれません。",
-  "services.sshUnavailableSuspendedUnpaid":
-    "このサービスは一時停止中で、SSH には有料のコンピュートプランが必要です。再開するとトラフィックは復旧しますが、シェルアクセスには引き続き有料プランが必要です。",
   "services.sshUnavailableFree":
     "SSH には有料のコンピュートプランが必要です。Free サービスにはシェルアクセスが含まれません。",
   "services.sshUnavailablePendingPaidPlan":
@@ -498,7 +496,6 @@ const jaServices: Record<string, string> = {
   "services.displayNameError":
     "サービス名を変更できませんでした。もう一度お試しください。",
   "services.settingsInstanceType": "コンピュートプラン",
-  "services.settingsNoInstanceType": "コンピュートプランが設定されていません",
   "services.settingsUpdate": "更新",
   "services.eventsTriggerPropertyMaxShutdownDelay": "最大シャットダウン遅延",
   "services.settingsHealthChecksTitle": "ヘルスチェック",
@@ -560,16 +557,10 @@ const jaServices: Record<string, string> = {
     "有料サービスは、STARTTLS を使用してポート 587 または 2525 でメールを送信できます。ポート 25 と 465 は、どのプランでも利用できません。",
   "services.planPickerLegacyFreeWorker":
     "このバックグラウンドワーカーは Free プランですが、バックグラウンドワーカーは Free を利用できなくなりました。引き続き稼働します。有料のコンピュートプランを選択すると Free から移行し、元には戻せません。",
-  "services.planPickerUntieredWorker":
-    "このバックグラウンドワーカーにはコンピュートプランがなく、バックグラウンドワーカーは Free を利用できなくなりました。引き続き稼働します。有料のコンピュートプランを選択して設定してください。",
   "services.planPickerLegacyFreePrivateService":
     "このプライベートサービスは Free プランですが、プライベートサービスは Free を利用できなくなりました。引き続き稼働します。有料のコンピュートプランを選択すると Free から移行し、元には戻せません。",
-  "services.planPickerUntieredPrivateService":
-    "このプライベートサービスにはコンピュートプランがなく、プライベートサービスは Free を利用できなくなりました。引き続き稼働します。有料のコンピュートプランを選択して設定してください。",
   "services.planPickerLegacyFreeCronJob":
     "この Cron Job は Free プランですが、Cron Job は Free を利用できなくなりました。引き続き稼働します。有料のコンピュートプランを選択すると Free から移行し、元には戻せません。",
-  "services.planPickerUntieredCronJob":
-    "この Cron Job にはコンピュートプランがなく、Cron Job は Free を利用できなくなりました。引き続き稼働します。有料のコンピュートプランを選択して設定してください。",
   "services.planPickerPaidGroup": "有料",
   "services.planCurrent": "現在",
   "services.planPickerCancel": "キャンセル",

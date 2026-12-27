@@ -220,16 +220,12 @@ describe("InstanceTypePicker", () => {
   });
 
   it.each([
-    ["background_worker", "free", "This background worker is on Free"],
-    ["private_service", "free", "This private service is on Free"],
-    ["cron_job", null, "This cron job has no compute plan"],
-  ])(
-    "words the notice for a %s on %s",
-    async (serviceType, currentPlan, opening) => {
-      await renderPicker(currentPlan, serviceType);
-      expect(await screen.findByRole("note")).toHaveTextContent(opening);
-    },
-  );
+    ["background_worker", "This background worker is on Free"],
+    ["private_service", "This private service is on Free"],
+  ])("words the notice for a %s on Free", async (serviceType, opening) => {
+    await renderPicker("free", serviceType);
+    expect(await screen.findByRole("note")).toHaveTextContent(opening);
+  });
 
   it("shows the notice while the catalog is still loading", async () => {
     instanceTypesState.instanceTypes = [];

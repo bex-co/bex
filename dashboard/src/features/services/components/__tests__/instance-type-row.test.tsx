@@ -70,11 +70,6 @@ describe("InstanceTypeRow", () => {
     expect(await screen.findByText("legacy_tier")).toBeInTheDocument();
   });
 
-  it("shows an honest no-plan state for an untiered App", async () => {
-    renderRow(null);
-    expect(await screen.findByText("No compute plan set")).toBeInTheDocument();
-  });
-
   it("links Update to this service's Compute page (w6/m483)", async () => {
     renderRow("standard");
     instanceTypesState.byID = (id) =>

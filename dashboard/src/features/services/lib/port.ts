@@ -57,8 +57,6 @@ export function internalAddressPorts(
     Partial<Pick<ServiceView, "runningPlan">>,
 ): InternalAddressPort[] {
   if (!s.internalAddress || !s.openPorts?.length) return [];
-  // "" is bex-api's wire spelling of an untiered App's omitted plan, the
-  // same runs-as-Free state null names here.
   if (!isPaidComputePlan(runningPlanOf(s))) return [];
   const host = s.internalAddress.replace(/:\d+$/, "");
   return [...s.openPorts]
