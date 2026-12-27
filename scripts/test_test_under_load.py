@@ -392,7 +392,7 @@ class ExecTest(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def test_puts_the_command_in_its_own_capped_cgroup_and_exits_as_it_did(self):
-        self.assertEqual(tul.execute(30, 300, ["sh", "-c", "exit 3"]), 3)
+        self.assertEqual(tul.execute(30, (300, 300), ["sh", "-c", "exit 3"]), 3)
         (seen,) = self.base.glob("run-*.seen")
         limit, pid, *burners = seen.read_text().splitlines()
         self.assertEqual(limit, "90000 300000")
@@ -405,16 +405,49 @@ class ExecTest(unittest.TestCase):
         self.assertEqual(list(self.base.glob("run-*[0-9]")), [])  # removed
 
     def test_a_command_killed_by_a_signal_exits_128_plus_it(self):
-        self.assertEqual(tul.execute(30, 300, ["sh", "-c", "kill -TERM $$"]), 143)
+        self.assertEqual(tul.execute(30, (300, 300), ["sh", "-c", "kill -TERM $$"]), 143)
 
     def test_a_cgroup_it_cannot_make_fails_the_run_and_kills_the_command(self):
         with mock.patch.object(tul, "SETUP", "exit 1"), contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(tul.execute(30, 300, ["sh", "-c", "touch ran"]), 125)
+            self.assertEqual(tul.execute(30, (300, 300), ["sh", "-c", "touch ran"]), 125)
         self.assertIn("cannot put sh in", err.getvalue())
 
     def test_the_limit_is_the_quota_of_one_cpu_per_period(self):
         self.assertEqual(tul.cpu_max(30, 300), "90000 300000")
         self.assertEqual(tul.cpu_max(50, 100), "50000 100000")
+        self.assertEqual(tul.cpu_max_range(30, (200, 400)), "60000 200000 to 120000 400000")
+        self.assertEqual(tul.cpu_max_range(30, (300, 300)), "90000 300000")
+
+    def test_each_process_draws_its_own_period(self):
+        # One period for all lets a test whose deadline is a multiple of it pass every time (w6/441).
+        with mock.patch.dict(os.environ, {tul.CGROUP_ENV: str(self.base)}):
+            for _ in range(8):
+                self.assertEqual(tul.main(["exec", "--burners", "0", "--", "true"]), 0)
+        drawn = [seen.read_text().split()[:2] for seen in self.base.glob("run-*.seen")]
+        self.assertGreater(len({period for _, period in drawn}), 1, drawn)
+        for quota, period in drawn:
+            self.assertTrue(200_000 <= int(period) <= 400_000, drawn)
+            self.assertEqual(int(quota), int(period) * 3 // 10)
+
+    def test_refuses_a_period_the_kernel_would(self):
+        self.assertEqual(tul.period_range("300"), (300, 300))
+        for text in ("0", "0-5", "400-200", "200-2000", "-5", "300ms", ""):
+            with self.assertRaises(tul.argparse.ArgumentTypeError, msg=text):
+                tul.period_range(text)
+
+    @unittest.skipUnless(hasattr(os, "sched_getaffinity") and len(os.sched_getaffinity(0)) > 1, "needs Linux, 2 CPUs")
+    def test_every_cpu_the_command_may_use_has_a_busy_loop(self):
+        # On a CPU without one, a thread that wants little runs on through the stall (w6/441).
+        out = self.root / "cpus.json"
+        look = ("import glob, json, os, sys\n"
+                "pids = [int(p) for p in open(glob.glob(sys.argv[1] + '/run-*/cgroup.procs')[0]).read().split()]\n"
+                "json.dump([[sorted(os.sched_getaffinity(p)), os.sched_getscheduler(p)] for p in pids],"
+                " open(sys.argv[2], 'w'))\n")
+        self.assertEqual(tul.execute(30, (300, 300), [sys.executable, "-c", look, str(self.base), str(out)]), 0)
+        (cpus, policy), *loops = json.loads(out.read_text())
+        self.assertEqual((len(cpus), policy), (2, os.SCHED_OTHER))
+        self.assertEqual(sorted(cpu for (cpu,), _ in loops), cpus)
+        self.assertEqual([policy for _, policy in loops], [os.SCHED_IDLE] * 2)
 
 
 @unittest.skipUnless(sys.platform.startswith("linux") and can_starve(), "needs cgroup v2 and root or sudo -n")

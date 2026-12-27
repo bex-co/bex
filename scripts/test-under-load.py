@@ -17,15 +17,17 @@
 A test that waits 50 ms for something the server does in 1 ms passes on an idle
 machine and fails on one that leaves its process no CPU for 300 ms, as a ship
 gate's host at load 80 does. This runs each test process in a cgroup of its own,
-capped at 30% of one CPU over a 300 ms period (cpu.max "90000 300000", the
-method of w5/226): the process runs for a moment and then stalls for most of
-each period. Only the test binary is starved: go test's -exec wraps it, so
-compiling, linking and the services the tests use keep their speed. One pass
-proves little (a test failing 13% of the time passes two runs three times in
-four), so passes repeat until a time budget ends; each test's runs and failures
-are counted, and each failure's output is kept.
+capped at 30% of one CPU (cpu.max, the method of w5/226): the process runs for a
+moment and then stalls for most of each period. Each process draws its own
+period, 200 to 400 ms. A test starts while its process runs, so with one period
+for all, whatever it times to a multiple of that period also ends while the
+process runs, and never meets a stall (w6/441). Only the test binary is starved:
+go test's -exec wraps it, so compiling, linking and the services the tests use
+keep their speed. One pass proves little (a test failing 13% of the time passes
+two runs three times in four), so passes repeat until a time budget ends; each
+test's runs and failures are counted, and each failure's output is kept.
 
-  test-under-load.py exec [--quota PCT] [--period-ms MS] [--] CMD...
+  test-under-load.py exec [--quota PCT] [--period-ms MS|LOW-HIGH] [--] CMD...
       CMD in a cgroup of its own; exits as CMD did. As go test's -exec it
       chains another -exec program by naming it first (-exec "... -- testdb").
   test-under-load.py run --suite NAME --out DIR [--minutes M] [--max-passes N] -- go test ARGS...
@@ -65,6 +67,7 @@ import datetime
 import json
 import os
 import pathlib
+import random
 import re
 import shlex
 import signal
@@ -170,16 +173,31 @@ def burn() -> None:
         pass
 
 
-def execute(quota: float, period_ms: int, command: list[str], burners: int = 2) -> int:
+def share_cpus(pid: int, busy: list[int]) -> None:
+    """Give the stopped process pid one CPU per busy loop, and each loop a CPU of its own among them."""
+    if not busy or not hasattr(os, "sched_setaffinity"):  # macOS, where the self-test runs this
+        return
+    allowed = sorted(os.sched_getaffinity(0))
+    cpus = random.sample(allowed, min(len(busy), len(allowed)))
+    os.sched_setaffinity(pid, cpus)
+    for i, burner in enumerate(busy):
+        os.sched_setaffinity(burner, {cpus[i % len(cpus)]})
+        os.sched_setscheduler(burner, os.SCHED_IDLE, os.sched_param(0))
+
+
+def execute(quota: float, periods: tuple[int, int], command: list[str], burners: int = 2) -> int:
     """Run command in a cgroup of its own at quota percent of one CPU, beside burners busy loops,
-    and return its exit status.
+    and return its exit status. Its period is drawn from periods, in milliseconds.
 
     The busy loops keep the cgroup out of quota, so every thread of the command waits most of each
     period as on a loaded host, however little CPU it wants: alone, a test that sleeps and answers
-    is rarely throttled (w5/226 ran two beside each test)."""
+    is rarely throttled (w5/226 ran two beside each test). The command gets as many CPUs as there
+    are loops, one loop on each: the kernel throttles a cgroup CPU by CPU, and a thread that woke on
+    a CPU without a loop ran on through up to half of the stalled time (w6/441). The loops are
+    SCHED_IDLE, so they take only the quota the command leaves."""
     if os.environ.get(CGROUP_ENV) == "off":
         return exit_status(subprocess.run(command).returncode)
-    limit = cpu_max(quota, period_ms)
+    limit = cpu_max(quota, random.randint(*periods))
     child: list[int] = []
 
     def forward(number, _frame):
@@ -210,6 +228,7 @@ def execute(quota: float, period_ms: int, command: list[str], burners: int = 2) 
     directory = CGROUP / f"run-{pid}-{time.time_ns()}"
     started = time.monotonic()
     try:
+        share_cpus(pid, busy)
         as_root(SETUP, CGROUP, directory, limit, pid, *busy)
     except (OSError, subprocess.CalledProcessError) as exc:
         for stray in (pid, *busy):
@@ -232,7 +251,8 @@ def execute(quota: float, period_ms: int, command: list[str], burners: int = 2) 
     if os.environ.get(STATS_ENV) and stat:
         line = {"command": command[0], "wall_s": round(wall, 3), "usage_us": stat.get("usage_usec", 0),
                 "periods": stat.get("nr_periods", 0), "throttled": stat.get("nr_throttled", 0),
-                "throttled_us": stat.get("throttled_usec", 0), "burners": burners, "cgroup": str(directory)}
+                "throttled_us": stat.get("throttled_usec", 0), "cpu_max": limit, "burners": burners,
+                "cgroup": str(directory)}
         with open(os.environ[STATS_ENV], "a", encoding="utf-8") as out:
             out.write(json.dumps(line) + "\n")
     return exit_status(os.waitstatus_to_exitcode(status))
@@ -475,14 +495,28 @@ def passes(tally: Tally, minutes: float, max_passes: int, one_pass) -> None:
 def exec_prefix(args) -> list[str]:
     if getattr(args, "plain", False):
         return []
-    return [sys.executable, "-B", str(SELF), "exec", "--quota", str(args.quota), "--period-ms", str(args.period_ms),
-            "--burners", str(args.burners), "--"]
+    return [sys.executable, "-B", str(SELF), "exec", "--quota", str(args.quota),
+            "--period-ms", "%d-%d" % args.period_ms, "--burners", str(args.burners), "--"]
 
 
 def cpu_max(quota: float, period_ms: int) -> str:
     """cgroup v2 cpu.max for quota percent of one CPU: microseconds per period, and the period."""
     period = period_ms * 1000
     return f"{max(1000, round(period * quota / 100))} {period}"
+
+
+def cpu_max_range(quota: float, periods: tuple[int, int]) -> str:
+    """The cpu.max of the shortest and the longest period, for the results."""
+    return " to ".join(dict.fromkeys(cpu_max(quota, period) for period in periods))
+
+
+def period_range(text: str) -> tuple[int, int]:
+    """--period-ms: one period, or LOW-HIGH for one drawn for each process."""
+    match = re.fullmatch(r"(\d+)(?:-(\d+))?", text)
+    low, high = (int(match[1]), int(match[2] or match[1])) if match else (0, 0)
+    if not 1 <= low <= high <= 1000:  # the kernel's own bounds
+        raise argparse.ArgumentTypeError(f"{text} is no period of 1 to 1000 ms, nor a range LOW-HIGH of them")
+    return low, high
 
 
 def after_dashes(command: list[str]) -> list[str]:
@@ -505,7 +539,7 @@ def run_command(args) -> int:
         return 2
     else:
         full = exec_prefix(args) + command
-    tally = Tally(args.suite, out, full, None if args.plain else cpu_max(args.quota, args.period_ms))
+    tally = Tally(args.suite, out, full, None if args.plain else cpu_max_range(args.quota, args.period_ms))
     print(f"test-under-load: {shlex.join(full)}", flush=True)
     passes(tally, args.minutes, args.max_passes,
            lambda n, deadline: run_pass(full, shlex.join(command), tally, n, deadline, go))
@@ -527,7 +561,7 @@ def run_scripts(args) -> int:
         print("test-under-load: no script test to run", file=sys.stderr)
         return 2
     tally = Tally("scripts", pathlib.Path(args.out), ["scripts/run_tests.py", *args.filters],
-                  cpu_max(args.quota, args.period_ms))
+                  cpu_max_range(args.quota, args.period_ms))
     env = tally.env()
     env.pop("GITHUB_ACTIONS", None)  # each test's own output, not an Actions log group
 
@@ -694,9 +728,11 @@ def main(argv: list[str]) -> int:
 
     def starve(p):
         p.add_argument("--quota", type=float, default=30.0, help="percent of one CPU per period (30)")
-        p.add_argument("--period-ms", type=int, default=300, help="the cgroup's CPU period (300 ms)")
+        p.add_argument("--period-ms", type=period_range, default="200-400", metavar="MS|LOW-HIGH",
+                       help="the cgroup's CPU period, or the range each process draws its own from (200-400)")
         p.add_argument("--burners", type=int, default=2,
-                       help="busy loops beside each test process, in its cgroup, that keep it out of quota (2)")
+                       help="busy loops beside each test process, in its cgroup, that keep it out of quota, and the CPUs"
+                            " it gets, one each (2; 0 leaves it every CPU)")
 
     p_exec = sub.add_parser("exec", help="run a command in a starved cgroup of its own")
     starve(p_exec)
@@ -744,9 +780,8 @@ def main(argv: list[str]) -> int:
         except ValueError as exc:  # json's errors too
             print(f"test-under-load: {exc}", file=sys.stderr)
             return 2
-    if not 0 < args.quota <= 100 or args.period_ms < 1 or args.burners < 0:
-        print("test-under-load: --quota takes 0 < PCT <= 100, --period-ms a positive number and --burners 0 or more",
-              file=sys.stderr)
+    if not 0 < args.quota <= 100 or args.burners < 0:
+        print("test-under-load: --quota takes 0 < PCT <= 100 and --burners 0 or more", file=sys.stderr)
         return 2
     if not getattr(args, "plain", False) and CGROUP_ENV not in os.environ and (problem := cgroup_problem()):
         print(f"test-under-load: {problem}", file=sys.stderr)

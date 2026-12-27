@@ -1,12 +1,12 @@
 name: test under load
 
 # w6/m1172: the backend, operator and script tests with each test process in a
-# cgroup of its own at 30% of one CPU over a 300 ms period, beside two busy
-# loops that keep it out of quota, as a ship gate's host at load 80 runs them
-# (scripts/test-under-load.py). Only the test processes starve: compiling,
-# linking and the services keep their speed. Passes repeat until the time
-# budget ends, and each job's summary names every test that failed, how often,
-# and its output. It gates no push or deploy.
+# cgroup of its own at 30% of one CPU, over a period it draws from 200 to 400 ms
+# (w6/441), beside two busy loops that keep it out of quota, as a ship gate's
+# host at load 80 runs them (scripts/test-under-load.py). Only the test processes
+# starve: compiling, linking and the services keep their speed. Passes repeat
+# until the time budget ends, and each job's summary names every test that
+# failed, how often, and its output. It gates no push or deploy.
 #
 # suites=clock runs the backend, the operator (TestControllers too) and the CLI
 # once at each of three dates instead, with the machine's clock moved after
