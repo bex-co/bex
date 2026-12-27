@@ -150,7 +150,7 @@ The fixture lived 80 minutes and answered `404` once deleted at 20:40:31Z.
 
 ## The wait for an answer (w37/063)
 
-Measured on 2026-12-27 for [w37/063](../../.pm/w37/063.md), with a Free web service in the disposable Render test workspace (`qa-20261227-w37-063-answer-wait`, (disposable), Oregon, its ids left out), w37/001's image and Docker Command, and a script that records when each request arrived and when its connection ended. `GET /hang` reads the request and never answers. `GET /late` answers after the seconds it is given. `GET /stall` sends its header and a first chunk at once and then nothing. `GET /drip` sends a chunk every 60 s. Each request went out at 09:49:56Z, unless the table says otherwise, on its own connection, with `GET /status` every 60 s on another, which also kept the instance awake. Clients waited at most 7,300 s.
+Measured on 2026-12-27 for [w37/063](../../.pm/w37/blocked/063.md), with a Free web service in the disposable Render test workspace (`qa-20261227-w37-063-answer-wait`, (disposable), Oregon, its ids left out), w37/001's image and Docker Command, and a script that records when each request arrived and when its connection ended. `GET /hang` reads the request and never answers. `GET /late` answers after the seconds it is given. `GET /stall` sends its header and a first chunk at once and then nothing. `GET /drip` sends a chunk every 60 s. Each request went out at 09:49:56Z, unless the table says otherwise, on its own connection, with `GET /status` every 60 s on another, which also kept the instance awake. Clients waited at most 7,300 s.
 
 | Request | Render |
 | --- | --- |
