@@ -60,3 +60,4 @@
 - [x] [048](done/048.md) — Mobile: a log search for a request's path or status finds nothing, although the lines show it (~45m, minor) ← from the 2026-12-26 `mobile-qa` run
 - [x] [049](done/049.md) — Mobile: two names that do not fit: "Recent (15)" on Alerts at the largest text, and a two-line resource name cut on iOS (~40m, minor) ← from the 2026-12-26 `mobile-qa` run
 - [ ] [050](050.md) — Mobile test: "a start that finds no session stops the phone" failed once on a busy machine, its cause unknown (~40m, minor) ← from w42-routine/048's gate run
+- [ ] [051](051.md) — Mobile: a long text far down a page can lose its last line on iOS, and two states do not fit at the largest text (~1h, minor) ← from w42-routine/049
