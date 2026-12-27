@@ -438,9 +438,12 @@ describe("dashboard topbar navigation", () => {
     expect(
       screen.getByRole("combobox", { name: "Search" }),
     ).toBeInTheDocument();
+    await user.type(screen.getByRole("combobox"), "database");
     expect(screen.getByText("primary-db")).toBeInTheDocument();
     expect(screen.getByText("session-cache")).toBeInTheDocument();
 
+    await user.clear(screen.getByRole("combobox"));
+    await user.type(screen.getByRole("combobox"), "storefront-api");
     await user.click(screen.getByText("storefront-api"));
     expect(router.state.location.pathname).toBe("/services/srv-api");
   });
@@ -547,10 +550,7 @@ describe("dashboard topbar navigation", () => {
     await screen.findByRole("button", { name: "Search" });
     fireEvent.keyDown(document, { key: "k", metaKey: true });
     await screen.findByPlaceholderText("Search pages and resources…");
-    // Both headings render for the empty query…
-    expect(headings()).toContain("Shortcuts");
-    expect(headings()).toContain("Services");
-    // …but "primary-db" matches only the primary-db database, zero navigation pages.
+    // "primary-db" matches only the primary-db database, zero navigation pages.
     await user.type(screen.getByRole("combobox"), "primary-db");
 
     expect(await screen.findByText("primary-db")).toBeInTheDocument();

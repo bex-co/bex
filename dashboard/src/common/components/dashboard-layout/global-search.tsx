@@ -5,6 +5,7 @@ import { Button } from "@/common/components/ui/button";
 import { useIsMac } from "@/common/hooks/use-is-mac";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { createPreloadable } from "@/common/lib/preloadable";
+import { takeSearchFromURL } from "./search-from-url";
 
 const dialogChunk = createPreloadable(() =>
   import("./global-search-dialog").then((m) => m.GlobalSearchDialog),
@@ -53,15 +54,26 @@ export function GlobalSearch() {
     target?.focus();
   }
 
-  const mountDialog = useCallback(() => {
-    dialogChunk.preload().then(
-      (loaded) => setDialog(() => loaded),
-      () => {
-        setOpen(false);
-        toast.error(t("common.loadErrorRetry"));
-      },
-    );
-  }, [t]);
+  // Render's `?search=api` opens the search filled in, once per page load.
+  const [linkedSearch, setLinkedSearch] = useState("");
+
+  const mountDialog = useCallback(
+    (linked = "") => {
+      dialogChunk.preload().then(
+        (loaded) => {
+          setDialog(() => loaded);
+          if (!linked) return;
+          setLinkedSearch(linked);
+          setOpen(true);
+        },
+        () => {
+          setOpen(false);
+          toast.error(t("common.loadErrorRetry"));
+        },
+      );
+    },
+    [t],
+  );
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -74,6 +86,13 @@ export function GlobalSearch() {
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
+  }, [mountDialog]);
+
+  useEffect(() => {
+    const linked = takeSearchFromURL();
+    if (!linked) return;
+    rememberOpener();
+    mountDialog(linked);
   }, [mountDialog]);
 
   function prefetchDialog() {
@@ -114,7 +133,12 @@ export function GlobalSearch() {
         </kbd>
       </Button>
       {Dialog ? (
-        <Dialog open={open} onOpenChange={setOpen} returnFocus={returnFocus} />
+        <Dialog
+          open={open}
+          onOpenChange={setOpen}
+          returnFocus={returnFocus}
+          initialSearch={linkedSearch}
+        />
       ) : null}
     </>
   );

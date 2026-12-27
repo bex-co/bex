@@ -104,6 +104,7 @@ describe("parseSearchWithExactText", () => {
     expect(parseSearchWithExactText("?text=007").text).toBe("007");
     expect(parseSearchWithExactText("?text=404").text).toBe("404");
     expect(parseSearchWithExactText("?q=1.50").q).toBe("1.50");
+    expect(parseSearchWithExactText("?search=007").search).toBe("007");
   });
 
   it("parses every other key, and every non-numeric text, as the router does", () => {

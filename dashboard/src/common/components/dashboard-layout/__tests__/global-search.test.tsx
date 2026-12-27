@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   configure,
   fireEvent,
@@ -20,7 +20,8 @@ vi.mock("sonner", () => ({ toast: { error: toastError } }));
 // a loaded CI host the default 1s wait for it to appear was flaky; every wait
 // here is for that mount, never a negative-timing assertion.
 configure({ asyncUtilTimeout: 8000 });
-vi.mock("@tanstack/react-router", async () => ({
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   Link: (await import("@/test/mocks/navigating-link")).linkThrough(navigate),
 }));
 vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
@@ -87,17 +88,12 @@ async function waitClosed() {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
 
-function expectUnfiltered() {
+/** Nothing typed: no result, and nothing opened before to offer. */
+function expectNoQuery() {
   const input = screen.getByRole("combobox");
   expect(input).toHaveValue("");
-  // Every Shortcuts destination is back, plus the resource.
-  expect(screen.getByRole("option", { name: /Webhooks/ })).toBeInTheDocument();
-  expect(
-    screen.getByRole("option", { name: /Environment Groups/ }),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByRole("option", { name: /qa-a254-search-雪/ }),
-  ).toBeInTheDocument();
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(screen.getByText("Search for anything")).toBeInTheDocument();
 }
 
 beforeEach(() => {
@@ -176,7 +172,7 @@ describe("GlobalSearch close/reopen", () => {
     await waitClosed();
 
     await openWithKeyboard();
-    expectUnfiltered();
+    expectNoQuery();
   });
 
   it("starts empty after a Shortcuts result is selected with Enter, reopened from the topbar", async () => {
@@ -189,7 +185,7 @@ describe("GlobalSearch close/reopen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await screen.findByRole("combobox");
-    expectUnfiltered();
+    expectNoQuery();
   });
 
   it("starts empty after Ctrl+K closes it", async () => {
@@ -200,7 +196,7 @@ describe("GlobalSearch close/reopen", () => {
     await waitClosed();
 
     await openWithKeyboard();
-    expectUnfiltered();
+    expectNoQuery();
   });
 
   it("still starts empty after Escape (control)", async () => {
@@ -211,7 +207,7 @@ describe("GlobalSearch close/reopen", () => {
     await waitClosed();
 
     await openWithKeyboard();
-    expectUnfiltered();
+    expectNoQuery();
   });
 
   it("keeps the typed query while the dialog stays open", async () => {
@@ -311,5 +307,41 @@ describe("GlobalSearch returns focus when dismissed (w4/291)", () => {
     fireEvent.keyDown(reopened, { key: "Escape" });
     await waitClosed();
     await waitFor(() => expect(searchButton()).toHaveFocus());
+  });
+});
+
+// w39/003: Render's `?search=` opens the search filled in, once.
+describe("GlobalSearch opened by ?search=", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it.each([
+    ["?search=api", "api", ""],
+    [
+      "?q=9007199254740993&search=404&range=1h#end",
+      "404",
+      "?q=9007199254740993&range=1h#end",
+    ],
+    // The router writes a text that reads as a number in quotes.
+    ["?search=%22007%22", "007", ""],
+    ["?search=007", "007", ""],
+  ])("opens %s for %s and leaves %s", async (address, query, left) => {
+    window.history.replaceState({ key: "kept" }, "", `/logs${address}`);
+    render(<GlobalSearch />);
+    expect(await screen.findByRole("combobox")).toHaveValue(query);
+    expect(window.location.href).toBe(`${window.location.origin}/logs${left}`);
+    expect(window.history.state).toEqual({ key: "kept" });
+
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    await waitClosed();
+    await openWithKeyboard();
+    expectNoQuery();
+  });
+
+  it("leaves an address without one, or with an empty one, alone", async () => {
+    window.history.replaceState(null, "", "/logs?q=api&search=#end");
+    render(<GlobalSearch />);
+    await openWithKeyboard();
+    expectNoQuery();
+    expect(window.location.search).toBe("?q=api&search=");
   });
 });

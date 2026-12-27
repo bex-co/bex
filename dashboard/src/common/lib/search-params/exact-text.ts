@@ -1,7 +1,7 @@
 import { defaultParseSearch } from "@tanstack/react-router";
 
 // Free-text search keys. Their value is what the user typed, never a number.
-const TEXT_KEYS = ["text", "q"];
+const TEXT_KEYS = ["text", "q", "search"];
 
 /**
  * The router's search parser, except that an unquoted numeric value of a

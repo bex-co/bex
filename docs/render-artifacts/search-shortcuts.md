@@ -74,11 +74,22 @@ Read on 2026-12-26 from the same entry chunk (w39/m8). Find the code by `Ungroup
 - **Link.** An option holds a link. A plain click clears the query and closes the search. A click with Ctrl or Cmd, and a docs shortcut, which opens a new tab, do neither. Enter clicks the selected link with the same Ctrl or Cmd.
 - **Freshness.** A status is read when its row first becomes visible, unless the resource is suspended. Nothing polls.
 
+### Recent searches and `?search=`
+
+Read on 2026-12-26 from the same entry chunk (w39/003), and the storage keys from `localStorage-C6Tn-4GZ.js`. Find the code by `Recent searches`, `Clear recent search` and `Search for anything`.
+
+- **What it remembers.** The name of each result clicked, shortcuts and new-tab clicks included, not what was typed: ten per workspace, newest first, without repeats, in local storage (`render-recent-searches-by-owner`). A sign-out keeps them.
+- **An empty query** shows them under "Recent searches", with "Clear recent" and an × per row. With none it shows a picture, "Search for anything". It never lists pages or resources.
+- **A row** links to its resource when exactly one loaded resource has the name. Any other runs the search again. Either way the name moves to the front.
+- **Keys.** Nothing is highlighted at first. Down moves focus to the first row and Up to the last, and both wrap.
+- **`?search=api`** on a page load opens the search filled in, then drops the whole query string, the hash and the history state.
+- **Two faults.** A write merges the stored list back in, so a removed name returns on reload. "Clear recent" writes an empty list over every workspace's.
+
 ## What bex answers
 
 bex's search palette (`dashboard/src/common/components/dashboard-layout/global-search-dialog.tsx`) lists its pages under **Shortcuts**: the sidebar's destinations plus Workspace Settings and Account Settings. Render's shortcuts join that group (`search-shortcuts.ts`), with Render's keywords and matching rule:
 
-- **A shortcut whose destination is already a page there** lends that page its keywords instead of adding a second row for the same place. Overview is bex's Projects page (`/`, titled Overview), Billing is `/billing`, and Environment Groups, Webhooks and the two Settings pages are pages of their own. "home" finds Projects and "invoice" finds Billing. A page still matches its own name at any length, so the open palette lists every page, as before.
+- **A shortcut whose destination is already a page there** lends that page its keywords instead of adding a second row for the same place. Overview is bex's Projects page (`/`, titled Overview), Billing is `/billing`, and Environment Groups, Webhooks and the two Settings pages are pages of their own. "home" finds Projects and "invoice" finds Billing. A page still matches its own name at any length.
 - **A section shortcut** opens the page at the section, under Render's name and description: Git credentials (`/settings#integrations`, the GitHub card; bex connects GitHub only, so the description reads "Connect GitHub"), Audit Logs (`/workspace/settings#audit-logs`), API Keys (`/settings#api-keys`), SSH Keys (`/settings#ssh-public-keys`), CLI Tokens (`/settings#cli-tokens`, the Connected agents card that lists the CLI's grant and revokes it; the description reads "Review and revoke CLI tokens"), Metrics Stream (`/observability#metrics-stream`), Log Streams (`/observability#log-streams`) and Container Registry Credentials (`/workspace/settings#registry-credentials`). Audit Logs is offered to an Admin only, because only an Admin's Workspace Settings has the section.
 - **A pasted sandbox or snapshot id** of 24 characters or more leads the group, as Render's does (w39/m9).
 - **A docs shortcut** opens bex's own page in a new tab: Environment variables (`https://bex.co/docs/platform/secrets`), Custom domains (`https://bex.co/docs/platform/custom-domains`), MCP Server (`https://bex.co/docs/mcp-server`) and Build Sources docs (`https://bex.co/docs/platform/build-sources`).
@@ -94,7 +105,6 @@ bex follows the rules above since w39/m7 (`search-matching.ts` beside the dialog
 - **A renamed service's original name and slug** find it (w4/147). Each name is scored alone, and the best score counts.
 - **A build source's repository, branch and image** find it (w2/m613), as literal matches.
 - **The kind a row shows** finds it in the user's language, by any part of the word (w4/342), beside Render's English words.
-- **An empty query** lists every page and resource under the same headings and limits, where Render shows recent searches or a picture (w39/003).
 
 Since w39/m8 a row shows the place, time and status in the table above (`search-result-item.tsx`), stacks at 768px and below, and opens as a link the way Render's does. What differs:
 
@@ -105,6 +115,17 @@ Since w39/m8 a row shows the place, time and status in the table above (`search-
 - **The kind is a column too** ("Web Service"), which Render leaves to the icon.
 - **A project's status** is the line its Overview card shows ("All resources running", "2 resources need attention").
 - **The time is short** ("3d") at every width, as in bex's tables.
+
+### Recent searches in bex
+
+bex follows Render's rules above since w39/003 (`recent-searches.tsx`, `use-recent-searches.ts`, `search-from-url.ts`). What differs:
+
+- **A removal and a clear last,** and a clear empties the current workspace's list alone.
+- **The list is the account's too** (`bex.recentSearches.<account>.<workspace>`). It outlives a sign-out, and another account signed in to the same browser is not shown it.
+- **While a list is loading or could not be read,** every name searches again, since another resource may share it.
+- **`?search=` leaves the address alone:** the other parameters, the hash and the history state stay, so a Logs link keeps its `q`.
+- **The × is reached with Tab.** After a removal by keyboard focus moves to the next row's ×, and after the last one to the search field.
+- **The placeholder** is an icon with the words "Search for anything".
 
 ## Omissions
 

@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { ApolloProvider } from "@apollo/client/react";
 import { describe, expect, it, vi } from "vitest";
 import { ServicesDocument } from "@/graphql/definitions";
@@ -94,6 +94,11 @@ describe("GlobalSearchDialog's reads (w39/m8)", () => {
       );
       const { rerender } = render(dialog(true));
       await settle();
+      const search = () =>
+        fireEvent.change(screen.getByRole("combobox"), {
+          target: { value: "api" },
+        });
+      search();
       const row = () => screen.getByRole("option", { name: /^api / });
       expect(row()).toHaveTextContent("shop / Production");
       expect(row()).toHaveTextContent("Running");
@@ -107,6 +112,7 @@ describe("GlobalSearchDialog's reads (w39/m8)", () => {
       services.services[0].suspended = "suspended";
       let from = api.asked.length;
       rerender(dialog(true));
+      search();
       // The cached row is there before the answer, with no Loading row.
       expect(row()).toHaveTextContent("Running");
       expect(screen.queryByText("Loading…")).toBeNull();

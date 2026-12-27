@@ -225,6 +225,26 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Heading of the services, databases and Key Value instances in the topbar search",
   },
+  "common.topbarSearchRecent": {
+    message: "Recent searches",
+    description:
+      "Heading of the results opened last, in the topbar search before anything is typed",
+  },
+  "common.topbarSearchClearRecent": {
+    message: "Clear recent",
+    description:
+      "Button that empties the topbar search's list of recent searches",
+  },
+  "common.topbarSearchForget": {
+    message: "Remove {name} from recent searches",
+    description:
+      "Accessible name of the × beside one recent search; {name} is the search",
+  },
+  "common.topbarSearchAnything": {
+    message: "Search for anything",
+    description:
+      "Placeholder in the topbar search before anything is typed, when there are no recent searches",
+  },
   "common.topbarSearchShowAll": {
     message: "Show all {total} {kind}",
     description:

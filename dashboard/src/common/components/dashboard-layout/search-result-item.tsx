@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
 import { CommandItem } from "@/common/components/ui/command";
@@ -10,6 +10,54 @@ export type ResultTarget =
   | { to: string; params?: Record<string, string>; hash?: string }
   | { href: string };
 
+/** The link to `target`. A docs page opens in a new tab. */
+export function ResultLink({
+  target,
+  onOpen,
+  onOpenHere,
+  children,
+  ...props
+}: Omit<ComponentProps<"a">, "target" | "href" | "onClick"> & {
+  target: ResultTarget;
+  /** It opens, in this tab or another. */
+  onOpen: () => void;
+  /** It opens in this tab. A modified click, a middle click or a docs page
+   *  opens another and leaves the search as it is, as on Render. */
+  onOpenHere: () => void;
+}) {
+  if ("href" in target) {
+    return (
+      <a
+        {...props}
+        href={target.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={onOpen}
+      >
+        {children}
+      </a>
+    );
+  }
+  return (
+    <Link
+      {...props}
+      {...target}
+      // The pointer crosses many rows on its way to one, and each would
+      // run its route's loaders.
+      preload={false}
+      // "/" is otherwise the current page everywhere.
+      activeOptions={{ exact: true, includeHash: true }}
+      onClick={(event) => {
+        onOpen();
+        if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey))
+          onOpenHere();
+      }}
+    >
+      {children}
+    </Link>
+  );
+}
+
 /**
  * One result, which is the link itself: Render nests its link in the option,
  * which leaves a control inside a control (axe's `nested-interactive`).
@@ -19,57 +67,23 @@ export type ResultTarget =
  */
 export function SearchResultItem({
   value,
-  target,
-  onOpenHere,
   className,
-  children,
-}: {
+  ...link
+}: Pick<
+  ComponentProps<typeof ResultLink>,
+  "target" | "onOpen" | "onOpenHere" | "children"
+> & {
   value: string;
-  target: ResultTarget;
-  /** It opens in this tab. A modified click, a middle click or a docs page
-   *  opens another and leaves the search as it is, as on Render. */
-  onOpenHere: () => void;
   className?: string;
-  children: ReactNode;
 }) {
-  const option = {
-    // The search field keeps focus; the arrow keys move the selection.
-    tabIndex: -1,
-    onMouseDown: (event: MouseEvent) => event.preventDefault(),
-  };
   return (
     <CommandItem asChild value={value} className={className}>
-      {"href" in target ? (
-        <a
-          {...option}
-          href={target.href}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {children}
-        </a>
-      ) : (
-        <Link
-          {...option}
-          {...target}
-          // The pointer crosses many rows on its way to one, and each would
-          // run its route's loaders.
-          preload={false}
-          // "/" is otherwise the current page everywhere.
-          activeOptions={{ exact: true, includeHash: true }}
-          onClick={(event) => {
-            if (!(
-              event.metaKey ||
-              event.ctrlKey ||
-              event.shiftKey ||
-              event.altKey
-            ))
-              onOpenHere();
-          }}
-        >
-          {children}
-        </Link>
-      )}
+      <ResultLink
+        {...link}
+        // The search field keeps focus; the arrow keys move the selection.
+        tabIndex={-1}
+        onMouseDown={(event) => event.preventDefault()}
+      />
     </CommandItem>
   );
 }

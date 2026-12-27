@@ -37,6 +37,8 @@ const KEPT: Record<string, string> = {
     "a workspace's Mine or Everyone; the kept selection names a workspace too",
   "bex.overviewShape.*":
     "how many cards a workspace's skeleton draws; the kept selection names a workspace too",
+  "bex.recentSearches.*":
+    "an account's recent searches by workspace, as Render's; only that account reads them",
   // Dismissals.
   "bex-otel-banner-dismissed": "a dismissed banner, as Render's",
   "bex-oidc-recommendation-dismissed": "a dismissed banner, as Render's",

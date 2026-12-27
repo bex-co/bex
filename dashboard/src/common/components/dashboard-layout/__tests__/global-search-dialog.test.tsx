@@ -213,11 +213,19 @@ beforeEach(() => {
   lists.services.rows = SERVICES;
 });
 
+function typeQuery(value: string) {
+  const input = screen.getByRole("combobox");
+  input.focus();
+  fireEvent.change(input, { target: { value } });
+  return input;
+}
+
 describe("GlobalSearchDialog", () => {
   // w4/049: the palette must name each service by its specific type + icon, not
   // collapse every service to a generic "Service" + Globe (sibling of w4/047).
   it("labels each service result by its specific type, not a generic Service", () => {
     render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+    typeQuery("srv-");
 
     expect(screen.getByText("Web Service")).toBeInTheDocument();
     expect(screen.getByText("Cron Job")).toBeInTheDocument();
@@ -250,12 +258,14 @@ describe("GlobalSearchDialog", () => {
   // w21/031: the palette's pages come from the sidebar's own list behind the
   // same gates, so a sidebar destination is never missing from ⌘K.
   describe("Navigation follows the sidebar (w21/031)", () => {
-    const optionNames = () =>
-      screen.getAllByRole("option").map((o) => o.textContent ?? "");
+    /** Whether searching for a page by its name offers it. */
+    const offers = (label: string) => {
+      typeQuery(label);
+      return screen.queryByRole("option", { name: label }) !== null;
+    };
 
-    it("lists every enabled sidebar destination plus the two Settings entries", () => {
+    it("finds every enabled sidebar destination plus the two Settings entries", () => {
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
-      const names = optionNames();
       const expected = visibleNavGroups(NAV_GROUPS, {
         agentsEnabled: true,
         routerAvailable: true,
@@ -264,10 +274,10 @@ describe("GlobalSearchDialog", () => {
         .map((item) => i18n.t(item.labelKey))
         .filter((label) => label !== i18n.t("common.navSettings"));
       for (const label of expected) {
-        expect(names.some((n) => n.includes(label))).toBe(true);
+        expect(offers(label), label).toBe(true);
       }
-      expect(names.some((n) => n.includes("Workspace Settings"))).toBe(true);
-      expect(names.some((n) => n.includes("Account Settings"))).toBe(true);
+      expect(offers("Workspace Settings")).toBe(true);
+      expect(offers("Account Settings")).toBe(true);
     });
 
     // w9/m620: Billing is a destination only for a role that may view
@@ -289,9 +299,7 @@ describe("GlobalSearchDialog", () => {
         mockCapabilities({ role: "CONTRIBUTOR", canViewBilling: false }),
       );
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
-      expect(
-        optionNames().some((n) => n.includes(i18n.t("common.navUsage"))),
-      ).toBe(false);
+      expect(offers(i18n.t("common.navUsage"))).toBe(false);
       vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
     });
 
@@ -331,8 +339,7 @@ describe("GlobalSearchDialog", () => {
       flags.agents = false;
       flags.router = false;
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
-      const names = optionNames().join("|");
-      expect(names).not.toMatch(/Agents|Automations|Router/);
+      expect(["Agents", "Automations", "Router"].filter(offers)).toEqual([]);
     });
 
     // w21/042: Router is offered only where the sidebar offers it. With the
@@ -372,6 +379,7 @@ describe("GlobalSearchDialog", () => {
       },
     ];
     render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+    typeQuery("eden-dash");
     expect(
       screen.getByRole("option", { name: /eden-dash-v3 block-eden-mono/ }),
     ).toBeInTheDocument();
@@ -418,13 +426,6 @@ describe("GlobalSearchDialog", () => {
     keyValueIds: [] as string[],
     envGroupIds: [] as string[],
   });
-
-  function typeQuery(value: string) {
-    const input = screen.getByRole("combobox");
-    input.focus();
-    fireEvent.change(input, { target: { value } });
-    return input;
-  }
 
   it.each(Object.keys(MATCHES) as (keyof typeof MATCHES)[])(
     "shows Loading, never the empty message, while %s is pending — then its match",
@@ -807,17 +808,6 @@ describe("GlobalSearchDialog", () => {
         environments: [environment("evm-d", "discourse-staging")],
       };
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
-      expect(headings()).toEqual([
-        "Shortcuts",
-        "Services",
-        "Projects",
-        "Environments",
-        "Environment Groups",
-        "Blueprints",
-        "Webhooks",
-        "Sandbox Groups",
-        "Build Sources",
-      ]);
       typeQuery("discourse");
       expect(headings()).toEqual([
         "Services",
@@ -1000,6 +990,7 @@ describe("GlobalSearchDialog", () => {
         { id: "srv-s", name: "docs-site", type: "static_site" },
       ];
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("docs-site");
       expect(
         screen.getByRole("option", { name: /^docs-site/ }),
       ).toHaveAttribute("href", "/static/srv-s");
@@ -1358,11 +1349,11 @@ describe("GlobalSearchDialog", () => {
       await user.click(tab("Webhooks"));
       rerender(<GlobalSearchDialog open={false} onOpenChange={vi.fn()} />);
       rerender(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("deploy");
       expect(screen.getAllByRole("option")[0]).toHaveAttribute(
         "aria-selected",
         "true",
       );
-      typeQuery("deploy");
       expect(tab("All")).toHaveAttribute("aria-selected", "true");
     });
 
@@ -1373,7 +1364,7 @@ describe("GlobalSearchDialog", () => {
       await user.click(tab("Webhooks"));
       typeQuery(" ");
       expect(screen.queryByRole("tablist")).toBeNull();
-      expect(results()).toContain("/services/srv-1");
+      expect(screen.queryByRole("option")).toBeNull();
       typeQuery("deploy");
       expect(tab("All")).toHaveAttribute("aria-selected", "true");
     });

@@ -15,7 +15,12 @@ import { NAV_GROUPS, visibleNavGroups } from "./dashboard-nav";
 import type { SidebarNavItem } from "./sidebar-nav-groups";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { SearchFilter, type SearchFilterValue } from "./search-filter";
-import { focusSearchField, keepKeysFromPalette } from "./search-focus";
+import { RecentSearches } from "./recent-searches";
+import {
+  focusSearchField,
+  keepKeysFromPalette,
+  moveThroughRecent,
+} from "./search-focus";
 import {
   idShortcut,
   matchesShortcut,
@@ -30,6 +35,7 @@ import {
   type SearchGroup,
 } from "./search-matching";
 import { ResourceResult, SearchResultItem } from "./search-result-item";
+import { useRecentSearches } from "./use-recent-searches";
 import { useRouterNavAvailable } from "./use-router-nav-available";
 import {
   useSearchResources,
@@ -46,6 +52,7 @@ export function GlobalSearchDialog({
   open,
   onOpenChange,
   returnFocus,
+  initialSearch = "",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -55,9 +62,11 @@ export function GlobalSearchDialog({
    * destination must keep its own focus (w4/291).
    */
   returnFocus?: () => void;
+  /** What the first opening searches for, from the page's `?search=`. */
+  initialSearch?: string;
 }) {
   const { t } = useTranslations();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   // cmdk's selected result, held here only so that a change of filter can start
   // over from the first. It moves with the pointer, so SearchResults is a memo.
   const [selected, setSelected] = useState("");
@@ -108,10 +117,12 @@ export function GlobalSearchDialog({
         placeholder={t("common.topbarSearchPlaceholder")}
         value={search}
         onValueChange={setSearch}
+        onKeyDown={moveThroughRecent}
       />
       {open ? (
         <SearchResults
           search={search}
+          onSearch={setSearch}
           close={close}
           selectFirst={selectFirst}
         />
@@ -136,15 +147,66 @@ const GROUP_HEADING: Record<SearchGroup, keyof typeof en> = {
 
 const SearchResults = memo(function SearchResults({
   search,
+  onSearch,
   close,
   selectFirst,
 }: {
   search: string;
+  onSearch: (search: string) => void;
+  close: () => void;
+  selectFirst: () => void;
+}) {
+  const found = useSearchResources();
+  const recent = useRecentSearches();
+  const trimmed = search.trim();
+  if (trimmed)
+    return (
+      <Matches
+        {...found}
+        trimmed={trimmed}
+        onOpen={recent.remember}
+        close={close}
+        selectFirst={selectFirst}
+      />
+    );
+
+  // While a list is on its way or failed, another resource may share the name.
+  const settled = !found.loading() && !found.incomplete;
+  return (
+    <>
+      {/* The list the search field says it controls. */}
+      <CommandList className="hidden" />
+      <RecentSearches
+        recent={recent}
+        targetOf={(name) => {
+          const named = found.resources.filter((r) => r.name === name);
+          return settled && named.length === 1 ? named[0].target : undefined;
+        }}
+        onOpenHere={close}
+        onSearch={onSearch}
+      />
+    </>
+  );
+});
+
+/** What a query finds. Unmounted with the query, so its filter goes too. */
+function Matches({
+  resources,
+  loading,
+  incomplete,
+  trimmed,
+  onOpen,
+  close,
+  selectFirst,
+}: ReturnType<typeof useSearchResources> & {
+  /** The query, trimmed and not empty. */
+  trimmed: string;
+  /** A result of this name opens, in this tab or another. */
+  onOpen: (name: string) => void;
   close: () => void;
   selectFirst: () => void;
 }) {
   const { t } = useTranslations();
-  const trimmed = search.trim();
   const query = trimmed.toLowerCase();
   // Show all holds for the query it was chosen on, as on Render.
   const [shownAll, setShownAll] = useState<{
@@ -152,10 +214,7 @@ const SearchResults = memo(function SearchResults({
     groups: readonly SearchGroup[];
   }>({ query, groups: [] });
   const expanded = shownAll.query === query ? shownAll.groups : [];
-  // The filter lasts until the query is cleared, as on Render.
   const [chosen, setChosen] = useState<SearchFilterValue>("all");
-  if (!query && chosen !== "all") setChosen("all");
-  const { resources, loading, incomplete } = useSearchResources();
 
   // The palette's pages are the sidebar's own destinations behind the same
   // feature gates (w21/031); the sidebar's one Settings entry becomes the
@@ -189,9 +248,9 @@ const SearchResults = memo(function SearchResults({
       return [page(t(item.labelKey), item.icon, item.to)];
     });
   // Render's search shortcuts to a Settings section or a docs page (w4/711).
-  // Like Render's, they answer only a query of three or more characters, so
-  // the open palette still lists just the pages. Audit Logs is only on an
-  // Admin's Workspace Settings, so only an Admin is offered it.
+  // Like Render's, they answer only a query of three or more characters. Audit
+  // Logs is only on an Admin's Workspace Settings, so only an Admin is offered
+  // it.
   const admin = useWorkspaceAdmin() === true;
   const shortcuts = SEARCH_SHORTCUTS.filter(
     (shortcut) => admin || !shortcut.adminOnly,
@@ -235,7 +294,7 @@ const SearchResults = memo(function SearchResults({
         matchesShortcut(query, shortcut.label, shortcut.keywords),
       )
       .map((shortcut) => ({ ...shortcut, id: `shortcut:${shortcut.id}` })),
-  ].slice(0, query ? KIND_WORD_LIMIT : undefined);
+  ].slice(0, KIND_WORD_LIMIT);
 
   const ranked = searchResources(resources, trimmed);
 
@@ -265,7 +324,7 @@ const SearchResults = memo(function SearchResults({
 
   return (
     <SearchFilter
-      shown={query !== "" && found}
+      shown={found}
       value={filter}
       onValueChange={(next) => {
         setChosen(next);
@@ -300,6 +359,7 @@ const SearchResults = memo(function SearchResults({
                     key={page.id}
                     value={page.id}
                     target={page.target}
+                    onOpen={() => onOpen(page.label)}
                     onOpenHere={close}
                   >
                     {page.icon ? <page.icon /> : null}
@@ -320,6 +380,7 @@ const SearchResults = memo(function SearchResults({
                 key={group}
                 heading={t(GROUP_HEADING[group])}
                 {...groupRows(ranked, group, expanded.includes(group))}
+                onOpen={onOpen}
                 onOpenHere={close}
                 onShowAll={() =>
                   setShownAll({ query, groups: [...expanded, group] })
@@ -347,19 +408,21 @@ const SearchResults = memo(function SearchResults({
       </CommandList>
     </SearchFilter>
   );
-});
+}
 
 /** One heading with its rows, and the button that shows the rest of them. */
 function ResourceGroup({
   heading,
   rows,
   total,
+  onOpen,
   onOpenHere,
   onShowAll,
 }: {
   heading: string;
   rows: readonly PaletteResource[];
   total: number;
+  onOpen: (name: string) => void;
   onOpenHere: () => void;
   onShowAll: () => void;
 }) {
@@ -373,6 +436,7 @@ function ResourceGroup({
             key={resource.id}
             value={`${resource.group}:${resource.id}`}
             target={resource.target}
+            onOpen={() => onOpen(resource.name)}
             onOpenHere={onOpenHere}
             className="items-start min-[769px]:items-center"
           >

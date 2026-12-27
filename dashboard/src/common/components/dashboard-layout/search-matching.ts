@@ -143,13 +143,12 @@ function rankMatches<R extends SearchResource>(
 
 /**
  * The resources a query finds, best match first, then those only a kind word
- * finds, newest first. `search` is trimmed; an empty one finds everything.
+ * finds, newest first. `search` is trimmed and not empty.
  */
 export function searchResources<R extends SearchResource>(
   resources: readonly R[],
   search: string,
 ): R[] {
-  if (!search) return [...resources].sort(newestFirst);
   const query = search.toLowerCase();
   const scores = scoreResources(resources, search);
   const namedTypes = new Set([...scores.keys()].map((r) => r.type));
