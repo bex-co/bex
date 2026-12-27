@@ -321,7 +321,7 @@ func (h *isolationHarness) remainingSplit(t *testing.T) []string {
 	var names []string
 	for i := range list.Items {
 		np := &list.Items[i]
-		if isRegionAllow(np) || isBoundary(np) && np.Name != "isolate-"+np.Labels[isolatedEnvironmentLabel] {
+		if isRegionAllow(np) || strings.HasPrefix(np.Name, "isolate-") && np.Name != "isolate-"+np.Labels[isolatedEnvironmentLabel] {
 			names = append(names, np.Name)
 		}
 	}

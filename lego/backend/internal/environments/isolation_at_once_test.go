@@ -84,17 +84,18 @@ func isolatingReplica(pg *store.PGStore, cl client.Client) *Service {
 	}
 }
 
-// enforcedIsolation is the environments a workspace's policies isolate: those
-// its ordinary private network leaves out, and those with a boundary.
-func enforcedIsolation(t *testing.T, cl client.Client, workspaceID string) (leftOut, bounded []string) {
+// enforcedIsolation is the environments a workspace's ordinary private network
+// leaves out, and the names of the policies that are isolated environments'
+// boundaries.
+func enforcedIsolation(t *testing.T, cl client.Client, workspaceID string) (leftOut, boundaries []string) {
 	t.Helper()
 	var policies networkingv1.NetworkPolicyList
 	if err := cl.List(context.Background(), &policies, client.InNamespace(store.WorkspaceNamespace(workspaceID))); err != nil {
 		t.Error(err)
 	}
 	for _, np := range policies.Items {
-		if env := np.Labels[appv1alpha1.LabelIsolatedEnvironment]; env != "" {
-			bounded = append(bounded, env)
+		if np.Labels[appv1alpha1.LabelIsolatedEnvironment] != "" {
+			boundaries = append(boundaries, np.Name)
 		}
 		if np.Name != "allow-same-namespace" {
 			continue
@@ -105,15 +106,21 @@ func enforcedIsolation(t *testing.T, cl client.Client, workspaceID string) (left
 			}
 		}
 	}
-	return leftOut, bounded
+	return leftOut, boundaries
 }
 
 func assertIsolates(t *testing.T, cl client.Client, workspaceID string, want []string) {
 	t.Helper()
-	leftOut, bounded := enforcedIsolation(t, cl, workspaceID)
+	leftOut, boundaries := enforcedIsolation(t, cl, workspaceID)
+	slices.Sort(boundaries)
 	want = slices.Sorted(slices.Values(want))
-	if !slices.Equal(leftOut, want) || !slices.Equal(slices.Sorted(slices.Values(bounded)), want) {
-		t.Errorf("the private network leaves out %v and %v have a boundary, want %v for both", leftOut, bounded, want)
+	var wantBoundaries []string
+	for _, env := range want {
+		wantBoundaries = append(wantBoundaries, "allow-postgres-replication-"+env, "isolate-"+env)
+	}
+	slices.Sort(wantBoundaries)
+	if !slices.Equal(leftOut, want) || !slices.Equal(boundaries, wantBoundaries) {
+		t.Errorf("the private network leaves out %v and the boundaries are %v, want %v left out and %v", leftOut, boundaries, want, wantBoundaries)
 	}
 }
 

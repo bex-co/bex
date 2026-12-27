@@ -315,7 +315,7 @@ func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, snap *managed
 		}
 	}
 	allows := allowNetworkPolicies(name, regime, isolated)
-	standby := standbyPath(name, regime)
+	standby := standbyPath(name, regime, isolated)
 	boundaries := environmentIsolationPolicies(name, isolated)
 	desiredPolicies := map[string]bool{defaultDenyNetworkPolicyName: true}
 	for _, np := range slices.Concat(standby, allows, boundaries) {
@@ -359,8 +359,8 @@ func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, snap *managed
 // EnsureEnvironmentIsolation synchronously converges only the policies an
 // environment's network isolation consists of — allow-same-namespace
 // (sameNamespaceNetworkPolicy) and the isolate-<env> boundaries in the
-// workspace's hosting namespace, and the HA standby's own path (standbyPath)
-// they must not get ahead of. An isolation
+// workspace's hosting namespace, and the HA standbys' own path (standbyPath),
+// which has the same scopes and which they must not get ahead of. An isolation
 // toggle (and an isolated environment's create or delete) changes nothing
 // else, so it no longer pays for EnsureWorkspace's quotas, LimitRange, other
 // allows and RoleBindings inside the request (w4/648); the periodic resync
@@ -430,13 +430,13 @@ func (r *NamespaceReconciler) convergeIsolation(ctx context.Context, workspaceID
 		return fmt.Errorf("workspace %s: %w", workspaceID, err)
 	}
 	allows := []*networkingv1.NetworkPolicy{sameNamespaceNetworkPolicy(name, isolated)}
-	if err := r.applyIsolationOrdered(ctx, snap, name, standbyPath(name, RegimeHosting), environmentIsolationPolicies(name, isolated), allows); err != nil {
+	if err := r.applyIsolationOrdered(ctx, snap, name, standbyPath(name, RegimeHosting, isolated), environmentIsolationPolicies(name, isolated), allows); err != nil {
 		return fmt.Errorf("workspace %s: %w", workspaceID, err)
 	}
 	return nil
 }
 
-// applyIsolationOrdered applies the HA standby's own path, then the
+// applyIsolationOrdered applies the HA standbys' own path, then the
 // environment boundaries, then the allows, then prunes the boundaries no
 // longer desired. Every private network leaves the standby out (w6/287), so
 // its path to its primary lands before any of them does: an upgraded
@@ -444,15 +444,18 @@ func (r *NamespaceReconciler) convergeIsolation(ctx context.Context, workspaceID
 // lands before allow-same-namespace narrows to exclude it, and a lifted
 // boundary goes only after allow-same-namespace widened to readmit its
 // pods, so the environment's own pods keep a path to each other through
-// either toggle (w4/m342). A per-region boundary w4/m712 wrote
-// (isolate-<env>-<region>) goes only after isolate-<env> admits its pods, and
-// a per-region allow (isRegionAllow) only after allow-same-namespace admits
-// every pair it did: it still excludes only the environments isolated when it
-// was written, so on an isolation toggle it would keep admitting a newly
-// isolated environment's pods of its region (w10/m1020).
+// either toggle (w4/m342). Its replication allow, a boundary too, comes
+// before the shared one narrows (standbyPath) and goes after it widened, so
+// its standbys keep replicating the same way. A per-region boundary w4/m712
+// wrote (isolate-<env>-<region>) goes only after isolate-<env> admits its
+// pods, and a per-region allow (isRegionAllow) only after
+// allow-same-namespace admits every pair it did: it still excludes only the
+// environments isolated when it was written, so on an isolation toggle it
+// would keep admitting a newly isolated environment's pods of its region
+// (w10/m1020).
 func (r *NamespaceReconciler) applyIsolationOrdered(ctx context.Context, snap *managedSnapshot, namespace string, standby, boundaries, allows []*networkingv1.NetworkPolicy) error {
-	desired := make(map[string]bool, len(boundaries))
-	for _, np := range boundaries {
+	desired := make(map[string]bool, len(standby)+len(boundaries))
+	for _, np := range slices.Concat(standby, boundaries) {
 		desired[np.Name] = true
 	}
 	for _, np := range slices.Concat(standby, boundaries, allows) {
@@ -1228,18 +1231,27 @@ func isRegionAllow(np *networkingv1.NetworkPolicy) bool {
 // or not the environment is isolated, so an isolation toggle rewrites this
 // selector and never a pod (w4/m342); NotIn admits a pod without
 // environment-id, and makes a stale network-isolation pod label harmless.
-// With nothing isolated there is no environment clause (every pod but the HA
-// standbys), since NotIn with no values is invalid. Each isolated
-// environment's own pods reach each other through
+// Each isolated environment's own pods reach each other through
 // environmentIsolationPolicies instead.
 func sameNamespaceNetworkPolicy(namespace string, isolated []string) *networkingv1.NetworkPolicy {
-	var members metav1.LabelSelector
-	if len(isolated) > 0 {
-		members.MatchExpressions = []metav1.LabelSelectorRequirement{{
-			Key: core.LabelEnvironment, Operator: metav1.LabelSelectorOpNotIn, Values: slices.Clone(isolated),
-		}}
+	return privateNetworkPolicy(npMeta(namespace, "allow-same-namespace"), outsideEnvironments(isolated))
+}
+
+// outsideEnvironments selects the pods outside every isolated environment.
+// With nothing isolated it has no environment clause, since NotIn with no
+// values is invalid.
+func outsideEnvironments(isolated []string) metav1.LabelSelector {
+	if len(isolated) == 0 {
+		return metav1.LabelSelector{}
 	}
-	return privateNetworkPolicy(npMeta(namespace, "allow-same-namespace"), members)
+	return metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
+		Key: core.LabelEnvironment, Operator: metav1.LabelSelectorOpNotIn, Values: slices.Clone(isolated),
+	}}}
+}
+
+// insideEnvironment selects env's own pods.
+func insideEnvironment(env string) metav1.LabelSelector {
+	return metav1.LabelSelector{MatchLabels: map[string]string{core.LabelEnvironment: env}}
 }
 
 // privateNetworkPolicy selects members and lets them reach, and be reached
@@ -1268,17 +1280,30 @@ func privateNetworkPolicy(meta metav1.ObjectMeta, members metav1.LabelSelector) 
 	}
 }
 
-// standbyPath is a hosting namespace's postgresReplicationNetworkPolicy, which
-// applyIsolationOrdered writes before any private network.
-func standbyPath(namespace, regime string) []*networkingv1.NetworkPolicy {
+// replicationAllowName is the replication allow of the databases outside every
+// isolated environment; an isolated environment's own adds "-<env>".
+const replicationAllowName = "allow-postgres-replication"
+
+// standbyPath is a hosting namespace's postgresReplicationNetworkPolicy, one
+// per environment scope, as the private networks are: allow-postgres-replication
+// for the databases outside every isolated environment, and
+// allow-postgres-replication-<env>, a boundary, for each isolated one's.
+// applyIsolationOrdered writes them before any private network, in this
+// order: an environment's own before the shared one narrows to exclude it.
+func standbyPath(namespace, regime string, isolated []string) []*networkingv1.NetworkPolicy {
 	if regime != RegimeHosting {
 		return nil
 	}
-	return []*networkingv1.NetworkPolicy{postgresReplicationNetworkPolicy(namespace)}
+	policies := make([]*networkingv1.NetworkPolicy, 0, len(isolated)+1)
+	for _, env := range isolated {
+		meta := boundaryMeta(namespace, replicationAllowName+"-"+env, env)
+		policies = append(policies, postgresReplicationNetworkPolicy(meta, insideEnvironment(env)))
+	}
+	return append(policies, postgresReplicationNetworkPolicy(npMeta(namespace, replicationAllowName), outsideEnvironments(isolated)))
 }
 
-// postgresReplicationNetworkPolicy, allow-postgres-replication, is all an HA
-// standby exchanges with its primary inside the namespace, which no private
+// postgresReplicationNetworkPolicy is all an HA standby of members, the pods
+// of one environment scope, exchanges with its primary, which no private
 // network admits it to (privateNetworkPolicy): the standby streams WAL from
 // the primary, and rewinds from it after a failover, on PostgreSQL's port,
 // and the primary's liveness probe dials each instance's CNPG status port.
@@ -1289,12 +1314,20 @@ func standbyPath(namespace, regime string) []*networkingv1.NetworkPolicy {
 // archive and backups leave through allow-internet-egress.
 //
 // Kubernetes cannot select "the same cluster as mine", so the peers are any
-// instance of the namespace in the other role. Neither is a workspace's own
-// code, and neither direction carries a client connection to a standby: a
-// primary reaches a standby only on the status port.
-func postgresReplicationNetworkPolicy(namespace string) *networkingv1.NetworkPolicy {
-	role := func(r string) *metav1.LabelSelector {
-		return &metav1.LabelSelector{MatchLabels: map[string]string{core.PodLabelCNPGInstanceRole: r}}
+// instance of the same scope in the other role: replication keeps to an
+// isolated environment's boundary as its private network does. Neither
+// direction carries a client connection to a standby: a primary reaches a
+// standby only on the status port.
+func postgresReplicationNetworkPolicy(meta metav1.ObjectMeta, members metav1.LabelSelector) *networkingv1.NetworkPolicy {
+	instances := members.DeepCopy()
+	instances.MatchExpressions = append(instances.MatchExpressions, metav1.LabelSelectorRequirement{
+		Key: core.PodLabelCNPGInstanceRole, Operator: metav1.LabelSelectorOpIn,
+		Values: []string{core.CNPGPrimaryRole, core.CNPGReplicaRole},
+	})
+	peers := func(role string) []networkingv1.NetworkPolicyPeer {
+		return []networkingv1.NetworkPolicyPeer{{
+			PodSelector: metav1.AddLabelToSelector(members.DeepCopy(), core.PodLabelCNPGInstanceRole, role),
+		}}
 	}
 	tcp := corev1.ProtocolTCP
 	port := func(p int32) []networkingv1.NetworkPolicyPort {
@@ -1303,20 +1336,17 @@ func postgresReplicationNetworkPolicy(namespace string) *networkingv1.NetworkPol
 	}
 	const postgresPort, cnpgStatusPort = 5432, 8000
 	return &networkingv1.NetworkPolicy{
-		ObjectMeta: npMeta(namespace, "allow-postgres-replication"),
+		ObjectMeta: meta,
 		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
-				Key: core.PodLabelCNPGInstanceRole, Operator: metav1.LabelSelectorOpIn,
-				Values: []string{core.CNPGPrimaryRole, core.CNPGReplicaRole},
-			}}},
+			PodSelector: *instances,
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
 			Ingress: []networkingv1.NetworkPolicyIngressRule{
-				{From: []networkingv1.NetworkPolicyPeer{{PodSelector: role(core.CNPGReplicaRole)}}, Ports: port(postgresPort)},
-				{From: []networkingv1.NetworkPolicyPeer{{PodSelector: role(core.CNPGPrimaryRole)}}, Ports: port(cnpgStatusPort)},
+				{From: peers(core.CNPGReplicaRole), Ports: port(postgresPort)},
+				{From: peers(core.CNPGPrimaryRole), Ports: port(cnpgStatusPort)},
 			},
 			Egress: []networkingv1.NetworkPolicyEgressRule{
-				{To: []networkingv1.NetworkPolicyPeer{{PodSelector: role(core.CNPGPrimaryRole)}}, Ports: port(postgresPort)},
-				{To: []networkingv1.NetworkPolicyPeer{{PodSelector: role(core.CNPGReplicaRole)}}, Ports: port(cnpgStatusPort)},
+				{To: peers(core.CNPGPrimaryRole), Ports: port(postgresPort)},
+				{To: peers(core.CNPGReplicaRole), Ports: port(cnpgStatusPort)},
 			},
 		},
 	}
@@ -1325,6 +1355,14 @@ func postgresReplicationNetworkPolicy(namespace string) *networkingv1.NetworkPol
 // isolatedEnvironmentLabel marks an environment boundary policy with its
 // environment id; applyIsolationOrdered prunes those last.
 const isolatedEnvironmentLabel = appv1alpha1.LabelIsolatedEnvironment
+
+// boundaryMeta is npMeta for a policy that exists exactly while env is
+// isolated.
+func boundaryMeta(namespace, name, env string) metav1.ObjectMeta {
+	meta := npMeta(namespace, name)
+	meta.Labels[isolatedEnvironmentLabel] = env
+	return meta
+}
 
 // isBoundary reports whether np is an environment boundary, which only
 // applyIsolationOrdered prunes.
@@ -1343,11 +1381,7 @@ func isBoundary(np *networkingv1.NetworkPolicy) bool {
 func environmentIsolationPolicies(namespace string, isolated []string) []*networkingv1.NetworkPolicy {
 	policies := make([]*networkingv1.NetworkPolicy, 0, len(isolated))
 	for _, env := range isolated {
-		meta := npMeta(namespace, "isolate-"+env)
-		meta.Labels[isolatedEnvironmentLabel] = env
-		policies = append(policies, privateNetworkPolicy(meta, metav1.LabelSelector{
-			MatchLabels: map[string]string{core.LabelEnvironment: env},
-		}))
+		policies = append(policies, privateNetworkPolicy(boundaryMeta(namespace, "isolate-"+env, env), insideEnvironment(env)))
 	}
 	return policies
 }

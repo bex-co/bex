@@ -38,13 +38,17 @@ const (
 	poolerPort     = 6432
 )
 
-// instance is a CNPG instance pod of cluster in env, as CNPG and the
-// operator label it.
+// instance is a CNPG instance pod of cluster in env ("" for none), as CNPG and
+// the operator label it.
 func instance(cluster, env, role string) map[string]string {
-	return map[string]string{
+	pod := map[string]string{
 		core.PodLabelCNPGCluster: cluster, "cnpg.io/podRole": "instance",
-		core.PodLabelCNPGInstanceRole: role, core.LabelEnvironment: env,
+		core.PodLabelCNPGInstanceRole: role,
 	}
+	if env != "" {
+		pod[core.LabelEnvironment] = env
+	}
+	return pod
 }
 
 func TestHAStandbyIsOutsideEveryPrivateNetwork(t *testing.T) {
@@ -116,6 +120,92 @@ func testHAStandbyIsOutsideEveryPrivateNetwork(t *testing.T, h *isolationHarness
 	}
 	if !h.reachableOn(t, demoted, promoted, postgresPort) || !h.reachableOn(t, promoted, demoted, cnpgStatusPort) {
 		t.Error("the new standby must stream from the new primary, and the new primary must reach its status port")
+	}
+}
+
+// replicates reports whether env's standby streams from env's primary, and
+// the primary's isolation check reaches the standby.
+func (h *isolationHarness) replicates(t *testing.T, env string) bool {
+	t.Helper()
+	primary, standby := instance("dpg-"+env, env, core.CNPGPrimaryRole), instance("dpg-"+env, env, core.CNPGReplicaRole)
+	return h.reachableOn(t, standby, primary, postgresPort) && h.reachableOn(t, primary, standby, cnpgStatusPort)
+}
+
+// crossesReplication reports whether an instance of from reaches one of to on
+// either replication path.
+func (h *isolationHarness) crossesReplication(t *testing.T, from, to string) bool {
+	t.Helper()
+	return h.reachableOn(t, instance("dpg-"+from, from, core.CNPGReplicaRole), instance("dpg-"+to, to, core.CNPGPrimaryRole), postgresPort) ||
+		h.reachableOn(t, instance("dpg-"+from, from, core.CNPGPrimaryRole), instance("dpg-"+to, to, core.CNPGReplicaRole), cnpgStatusPort)
+}
+
+// The replication allow holds an isolated environment's boundary, as the
+// private networks do: its instances exchange replication traffic with each
+// other only. Outside every isolated environment the peers stay any instance
+// in the other role.
+func TestReplicationStaysInsideAnIsolatedEnvironment(t *testing.T) {
+	bothConverges(t, testReplicationStaysInsideAnIsolatedEnvironment)
+}
+
+func testReplicationStaysInsideAnIsolatedEnvironment(t *testing.T, h *isolationHarness) {
+	const ungrouped = "" // an instance in no environment carries no label
+	isolated := map[string]bool{"evm-iso": true, "evm-iso2": true, "evm-open": false, "evm-open2": false}
+	for env, on := range isolated {
+		h.setIsolation(env, on)
+	}
+	h.ensure(t)
+	scopes := []string{ungrouped, "evm-iso", "evm-iso2", "evm-open", "evm-open2"}
+	for _, from := range scopes {
+		if !h.replicates(t, from) {
+			t.Errorf("a database in %q must keep its replication", from)
+		}
+		for _, to := range scopes {
+			if from == to {
+				continue
+			}
+			if got, want := h.crossesReplication(t, from, to), !isolated[from] && !isolated[to]; got != want {
+				t.Errorf("replication from %q to %q reachable = %v, want %v", from, to, got, want)
+			}
+		}
+	}
+}
+
+// Turning an environment's isolation on, off and on again never leaves its
+// database, or a neighbour's, without replication between two writes, and the
+// environment's own allow goes with its isolation.
+func TestReplicationHoldsThroughAnIsolationToggle(t *testing.T) {
+	bothConverges(t, testReplicationHoldsThroughAnIsolationToggle)
+}
+
+func testReplicationHoldsThroughAnIsolationToggle(t *testing.T, h *isolationHarness) {
+	h.setIsolation("evm-a", false)
+	h.setIsolation("evm-open", false)
+	h.setIsolation("evm-iso", true)
+	h.ensure(t)
+	h.afterWrite = func() {
+		for _, env := range []string{"evm-a", "evm-open", "evm-iso"} {
+			if !h.replicates(t, env) {
+				t.Errorf("a converge write cut %s's standby off its primary, writes so far: %v", env, h.writes)
+			}
+		}
+		if h.crossesReplication(t, "evm-open", "evm-iso") || h.crossesReplication(t, "evm-iso", "evm-open") {
+			t.Errorf("toggling evm-a opened evm-iso's boundary, writes so far: %v", h.writes)
+		}
+	}
+	for _, on := range []bool{true, false, true} {
+		h.setIsolation("evm-a", on)
+		h.ensure(t)
+		if len(h.writes) == 0 {
+			t.Fatalf("isolation %v wrote nothing, so this test proves nothing", on)
+		}
+		if got := h.policy(t, "allow-postgres-replication-evm-a") != nil; got != on {
+			t.Errorf("isolation %v: evm-a's own replication allow exists = %v", on, got)
+		}
+		for _, pair := range [][2]string{{"evm-a", "evm-open"}, {"evm-open", "evm-a"}} {
+			if got := h.crossesReplication(t, pair[0], pair[1]); got == on {
+				t.Errorf("isolation %v: replication from %s to %s reachable = %v", on, pair[0], pair[1], got)
+			}
+		}
 	}
 }
 

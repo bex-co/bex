@@ -350,6 +350,8 @@ func TestAnIsolationToggleReadsItsPoliciesBeforeWriting(t *testing.T) {
 	h.wantRequests(t,
 		"get Namespace /"+ns,
 		"list NetworkPolicyList in "+ns,
+		"create NetworkPolicy "+ns+"/allow-postgres-replication-evm-a",
+		"update NetworkPolicy "+ns+"/allow-postgres-replication",
 		"create NetworkPolicy "+ns+"/isolate-evm-a",
 		"update NetworkPolicy "+ns+"/allow-same-namespace")
 }

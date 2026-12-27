@@ -450,7 +450,7 @@ func TestEnvironmentIsolationWritesOnlyTheIsolationPolicies(t *testing.T) {
 			t.Errorf("isolation %v: a toggle must write only NetworkPolicies, got %v", on, h.others)
 		}
 		for _, w := range h.writes {
-			if !strings.HasSuffix(w, " allow-same-namespace") && !strings.Contains(w, " isolate-evm-a") {
+			if !strings.HasSuffix(w, " allow-same-namespace") && !strings.Contains(w, " isolate-evm-a") && !strings.Contains(w, " allow-postgres-replication") {
 				t.Errorf("isolation %v: a toggle must touch only the isolation policies, wrote %q", on, w)
 			}
 		}
