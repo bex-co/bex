@@ -7,19 +7,29 @@ on:
   pull_request:
     paths:
       - "deploy/opensandbox/controller.Dockerfile"
+      - "deploy/opensandbox/controller/**"
       - "deploy/opensandbox/image-committer.Dockerfile"
       - "deploy/opensandbox/image-committer/**"
       - "lego/backend/cmd/bex-docker-restore/**"
       - "deploy/opensandbox/patches/**"
+      # The Jobs the controller builds from these values, and what admits them.
+      - "deploy/gitops/base/values/opensandbox-controller.values.yaml"
+      - "deploy/gitops/overlays/prod/sandbox-snapshot-job-admission.yaml"
+      - "deploy/gitops/overlays/prod/values/opensandbox-controller.values.yaml"
       - ".github/workflows/opensandbox-controller-test.yml"
   push:
     branches: [main]
     paths:
       - "deploy/opensandbox/controller.Dockerfile"
+      - "deploy/opensandbox/controller/**"
       - "deploy/opensandbox/image-committer.Dockerfile"
       - "deploy/opensandbox/image-committer/**"
       - "lego/backend/cmd/bex-docker-restore/**"
       - "deploy/opensandbox/patches/**"
+      # The Jobs the controller builds from these values, and what admits them.
+      - "deploy/gitops/base/values/opensandbox-controller.values.yaml"
+      - "deploy/gitops/overlays/prod/sandbox-snapshot-job-admission.yaml"
+      - "deploy/gitops/overlays/prod/values/opensandbox-controller.values.yaml"
       - ".github/workflows/opensandbox-controller-test.yml"
   workflow_call: {}
 
@@ -49,6 +59,11 @@ jobs:
           sparse-checkout: |
             /*
             !/.pm/
+      # A file the tests read that no trigger path names would let a change to it
+      # skip them. Only on this workflow's own runs, as in operator-test.yml.
+      - name: trigger paths cover the files the tests read
+        if: github.workflow == 'test (OpenSandbox controller patches)'
+        run: python3 -B scripts/ci_test_inputs.py .github/workflows/opensandbox-controller-test.yml
       - id: upstream
         name: Apply carried patches to the pinned upstream controller
         run: |
@@ -70,6 +85,7 @@ jobs:
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-docker-data.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-pool-recycle-test-conflict.patch"
           cp deploy/opensandbox/image-committer/*.go "$upstream/kubernetes/cmd/image-committer/"
+          cp deploy/opensandbox/controller/*.go "$upstream/kubernetes/internal/controller/"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.25.7
@@ -121,4 +137,6 @@ jobs:
           ! grep -e '--- SKIP' "$RUNNER_TEMP/root-tests.log"
       - name: Real-controller envtest suite
         working-directory: ${{ steps.upstream.outputs.path }}/kubernetes
+        env:
+          BEX_CHECKOUT: ${{ github.workspace }}
         run: make test

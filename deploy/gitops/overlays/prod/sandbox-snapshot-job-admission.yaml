@@ -1,0 +1,84 @@
+# API-server CEL guard: a Job the OpenSandbox controller writes is the one that
+# saves a sandbox's disk (ADR042 D5): the image committer, on a sandbox node,
+# with the node paths it reads.
+#
+# Production only: a Job is bound to its sandbox's node by name, and only
+# production's nodes have these names.
+#
+# The image is held to the committer's repository by digest and to its program,
+# not to one digest: CI pins a new one in the controller's values, which another
+# Argo CD Application syncs, so one digest here would refuse saves in between.
+#
+# A controller patch that gives its Jobs a volume, a probe or a right needs it
+# here too: deploy/opensandbox/controller/snapshot_job_admission_test.go runs
+# every Job the pinned controller builds through this file.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-sandbox-snapshot-jobs
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs"]
+  matchConditions:
+    - name: opensandbox-controller-service-account
+      expression: request.userInfo.username == 'system:serviceaccount:opensandbox-system:opensandbox-controller-manager'
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+  validations:
+    # Cloud sandbox nodes are named after their MachineDeployment, and Robot
+    # servers, which only the sandbox pool has, bm-bex-<server number>
+    # (infra/clusterapi/overlays/hetzner-caph).
+    - expression: variables.pod.?nodeName.orValue('').matches('^(bex-sandbox|bm-bex)-[a-z0-9-]+$')
+      reason: Forbidden
+      message: a sandbox snapshot Job must be bound to a sandbox node
+    - expression: >-
+        size(variables.pod.containers) == 1 && size(variables.pod.?initContainers.orValue([])) == 0 &&
+        variables.pod.containers.all(c,
+          c.image.matches('^ghcr[.]io/bex-co/opensandbox-controller(:[a-zA-Z0-9_.-]+)?@sha256:[0-9a-f]{64}$') &&
+          c.?command.orValue([]) == ['/usr/local/bin/image-committer'] &&
+          c.?env.orValue([]).all(e, e.name.matches('^(CONTAINERD_SOCKET|SNAPSHOT_[A-Z_]+)$') && !has(e.valueFrom)) &&
+          size(c.?envFrom.orValue([])) == 0 &&
+          !has(c.lifecycle) && !has(c.livenessProbe) && !has(c.startupProbe) &&
+          c.?readinessProbe.?exec.?command.orValue(['test', '-f', '/tmp/frozen']) == ['test', '-f', '/tmp/frozen'])
+      reason: Forbidden
+      message: a sandbox snapshot Job must run the image committer, pinned by digest, and nothing else
+    - expression: >-
+        variables.pod.?volumes.orValue([]).all(v,
+          (has(v.hostPath) &&
+           (v.hostPath.path in ['/run/containerd/containerd.sock', '/run/containerd/fifo'] ||
+            v.hostPath.path.matches('^/var/lib/kubelet/pods/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/volumes/kubernetes[.]io~empty-dir/bex-docker-data$'))) ||
+          (has(v.secret) && v.secret.?secretName.orValue('') == 'bex-snapshot-push')) &&
+        variables.pod.containers.all(c, c.?volumeMounts.orValue([]).all(m, m.mountPath in [
+          '/var/run/containerd/containerd.sock', '/run/containerd/fifo', '/run/bex/docker-data', '/var/run/opensandbox/registry']))
+      reason: Forbidden
+      message: a sandbox snapshot Job may mount only the containerd socket and its FIFO directory, one sandbox's Docker volume and the snapshot push credential
+    - expression: >-
+        !variables.pod.?hostNetwork.orValue(false) && !variables.pod.?hostPID.orValue(false) && !variables.pod.?hostIPC.orValue(false) &&
+        variables.pod.?serviceAccountName.orValue('') in ['', 'default'] &&
+        variables.pod.containers.all(c,
+          !c.?securityContext.?privileged.orValue(false) &&
+          c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          'ALL' in c.?securityContext.?capabilities.?drop.orValue([]) &&
+          c.?securityContext.?capabilities.?add.orValue([]).all(cap, cap == 'DAC_READ_SEARCH'))
+      reason: Forbidden
+      message: a sandbox snapshot Job may not run privileged, join the node's namespaces, name a ServiceAccount or add a capability but DAC_READ_SEARCH
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-sandbox-snapshot-jobs
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-sandbox-snapshot-jobs
+  # Recorded only (apiserver_validating_admission_policy_check_total) until
+  # production's own Jobs have passed it.
+  validationActions: [Audit]

@@ -155,6 +155,15 @@ probe_job='select(.kind == "CronJob" and .metadata.name == "analytics-datasource
 refuses $ports "must carry app.kubernetes.io/name: analytics-datasource-probe" "del($probe_job | .spec.jobTemplate.spec.template.metadata)" prod-apps
 refuses $ports "must carry app.kubernetes.io/name: analytics-datasource-probe" \
   "($probe_job | .spec.jobTemplate.spec.template.metadata.labels.\"app.kubernetes.io/name\") = \"probe\"" prod-apps
+snapshots=sandbox-snapshot-jobs-admission-knows-its-nodes
+snapshot_jobs='select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-sandbox-snapshot-jobs")'
+refuses $snapshots "the controller runs as system:serviceaccount:opensandbox-system:opensandbox-controller-manager" \
+  "($snapshot_jobs | .spec.matchConditions[0].expression) |= sub(\"-manager\"; \"\")" prod-apps
+refuses $snapshots "MachineDeployment bex-sandbox-metal (nodes like bm-bex-1234567): sandbox pool yes, but a sandbox node to the policy no" \
+  "($snapshot_jobs | .spec.validations[0].expression) |= sub(\"[|]bm-bex\"; \"\")" prod-apps
+refuses $snapshots "MachineDeployment bex-tenant-0 (nodes like bex-tenant-0-abcde-fghij): sandbox pool no, but a sandbox node to the policy yes" \
+  "($snapshot_jobs | .spec.validations[0].expression) |= sub(\"bex-sandbox\"; \"bex\")" prod-apps
+refuses $snapshots "the policy has no rule on the node's name" "del($snapshot_jobs | .spec.validations[0])" prod-apps
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"

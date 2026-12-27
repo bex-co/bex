@@ -118,9 +118,9 @@ SUITES = {
         "lego/types/tiers/tiers.go": "a tool-call input inside an agent transcript fixture",
     }),
     ".github/workflows/mobile-test.yml": Suite(("mobile",), (".test.ts", ".test.tsx", "-tests.js")),
-    # Tests the pinned upstream controller with the carried patches; no test
-    # source of its own to scan.
-    ".github/workflows/opensandbox-controller-test.yml": Suite(("deploy/opensandbox/patches",)),
+    # Tests the pinned upstream controller with the carried patches.
+    ".github/workflows/opensandbox-controller-test.yml": Suite(
+        ("deploy/opensandbox/patches", "deploy/opensandbox/controller"), ("_test.go",)),
     ".github/workflows/gitops.yml": Suite(("deploy/gitops", "lego/operator/config"), ("_test.go",), {
         "README.md": "a grep --exclude pattern, not the root README",
         "docs/ADR010-observability.md": "named in a warning when promtool is missing",
