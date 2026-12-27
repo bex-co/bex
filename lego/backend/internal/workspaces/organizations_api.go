@@ -239,7 +239,7 @@ func (s *Service) organizationGraphQLMutation() graphql.Fields {
 				"privacy":        gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.CreateOrganizationWorkspace(p.Context, p.Args["organizationId"].(string), p.Args["name"].(string), gqlutil.Str(p.Args, "privacy"))
+				return s.CreateOrganizationWorkspace(p.Context, p.Args["organizationId"].(string), p.Args["name"].(string), gqlutil.StrPtr(p.Args, "privacy"))
 			},
 		},
 		"setWorkspacePrivacy": &graphql.Field{
@@ -355,7 +355,12 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 			mcputil.PropEnum("privacy", core.PrivacyPublic, core.PrivacyInviteOnly),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createOrganizationWorkspaceArgs) (*mcp.CallToolResult, organizationWorkspaceResult, error) {
-		w, err := s.CreateOrganizationWorkspace(ctx, in.OrganizationID, in.Name, in.Privacy)
+		// The enum refuses a blank privacy, so "" is one left out.
+		var privacy *string
+		if in.Privacy != "" {
+			privacy = &in.Privacy
+		}
+		w, err := s.CreateOrganizationWorkspace(ctx, in.OrganizationID, in.Name, privacy)
 		if err != nil {
 			return nil, organizationWorkspaceResult{}, err
 		}

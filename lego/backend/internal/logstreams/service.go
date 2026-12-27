@@ -272,12 +272,21 @@ func (s *Service) writeToken(ctx context.Context, ws, resourceID string, token *
 // DeleteOwner removes the workspace's default stream and its token. Admin
 // only, on the export class, as setting it is.
 func (s *Service) DeleteOwner(ctx context.Context, ownerID string) error {
+	return s.deleteOwner(ctx, ownerID, nil)
+}
+
+// deleteOwner is DeleteOwner refusing invalid, an argument the adapter
+// judged, once the caller is authorized.
+func (s *Service) deleteOwner(ctx context.Context, ownerID string, invalid error) error {
 	if err := s.AuthorizeExportClass(ctx); err != nil {
 		return err
 	}
 	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbDeleteOwner, core.RelCanManage, ownerID)
 	if err != nil {
 		return err
+	}
+	if invalid != nil {
+		return invalid
 	}
 	if !s.configured() {
 		return unavailable()

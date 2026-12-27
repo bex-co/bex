@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -122,8 +123,8 @@ var judgesArgumentsFirst = map[string]string{}
 // counted. Reaching fewer fails: the sweep stopped reaching operations it
 // used to.
 const (
-	authorizeFirstSweptWrites = 743
-	authorizeFirstSweptReads  = 485
+	authorizeFirstSweptWrites = 747
+	authorizeFirstSweptReads  = 486
 )
 
 type answerKind int
@@ -176,12 +177,15 @@ func restAnswer(code int, body string) answerKind {
 type sweptAuthzCall struct {
 	op, sent string
 	args     []string
-	denied   bool
-	verbs    []string // that wrote a denied audit row
-	asked    []string
-	answer   answerKind
-	text     string
-	again    func() sweptAuthzCall
+	// blank is the call with each optional text sent as "" (schemaBlankValue,
+	// gqlBlankLiteral).
+	blank  bool
+	denied bool
+	verbs  []string // that wrote a denied audit row
+	asked  []string
+	answer answerKind
+	text   string
+	again  func() sweptAuthzCall
 }
 
 // refusedFirst reports whether the call was refused before its arguments
@@ -385,8 +389,9 @@ func (f *authzFirstFixture) callMCP(op, tool string, args map[string]any) sweptA
 // GET with its query parameters (restReadCalls), each other route with an
 // empty object (and, when that does not decode, an empty list) for a body,
 // each GraphQL field and MCP tool with its required arguments, then each
-// optional one added, then every one.
-func (f *authzFirstFixture) sweep(want func(op string) bool) []sweptAuthzCall {
+// optional one added, then every one, and, with blank, every one with each
+// optional text blank where that is another call.
+func (f *authzFirstFixture) sweep(want func(op string) bool, blank bool) []sweptAuthzCall {
 	swept := func(op string) bool {
 		_, listed := actionOf(op)
 		return listed && want(op)
@@ -425,8 +430,11 @@ func (f *authzFirstFixture) sweep(want func(op string) bool) []sweptAuthzCall {
 				continue
 			}
 			for _, v := range gqlArgVariants(root.op, name, root.fields[name]) {
+				if v.blank && !blank {
+					continue
+				}
 				call := f.callGraphQL(op, v.document)
-				call.args = v.args
+				call.args, call.blank = v.args, v.blank
 				out = append(out, call)
 			}
 		}
@@ -435,19 +443,32 @@ func (f *authzFirstFixture) sweep(want func(op string) bool) []sweptAuthzCall {
 		if !swept(tool.op) {
 			continue
 		}
-		for _, args := range tool.args {
+		calls := tool.args
+		if blank && tool.blank != nil {
+			calls = append(slices.Clone(calls), tool.blank)
+		}
+		for i, args := range calls {
 			call := f.callMCP(tool.op, tool.name, args)
-			call.args = slices.Sorted(maps.Keys(args))
+			call.blank = i == len(tool.args)
+			// A blank argument names nothing (namesWhatARefusalNamed).
+			for name, v := range args {
+				if v != "" {
+					call.args = append(call.args, name)
+				}
+			}
+			slices.Sort(call.args)
 			out = append(out, call)
 		}
 	}
 	return out
 }
 
-// sweptTool is an MCP tool and each set of arguments the sweep calls it with.
+// sweptTool is an MCP tool and each set of arguments the sweep calls it with:
+// args, and blank where it is another call (schemaArgVariants).
 type sweptTool struct {
 	op, name string
 	args     []map[string]any
+	blank    map[string]any
 }
 
 // toolVariants is every tool the server lists, which are the same for every
@@ -464,7 +485,8 @@ func (f *authzFirstFixture) toolVariants() []sweptTool {
 		encoded, _ := json.Marshal(tool.InputSchema)
 		var schema map[string]any
 		_ = json.Unmarshal(encoded, &schema)
-		f.tools = append(f.tools, sweptTool{"MCP " + tool.Name, tool.Name, schemaArgVariants(schema)})
+		args, blank := schemaArgVariants(schema)
+		f.tools = append(f.tools, sweptTool{"MCP " + tool.Name, tool.Name, args, blank})
 	}
 	return f.tools
 }
@@ -598,23 +620,60 @@ func (f *authzFirstFixture) restReadCalls(op, method, target string, params []qu
 
 // schemaArgVariants is toolArgVariants with values the input schema
 // accepts where it can say which: an enum's first value, an object with its
-// required properties, so the call reaches the handler. The call with every
-// argument leaves out an optional workspaceId: the session selects the
-// caller's one workspace, and a placeholder one is refused before the tool
-// runs (canAccessCallWorkspace), so no other value would reach the handler.
-func schemaArgVariants(schema map[string]any) []map[string]any {
+// required properties, so the call reaches the handler. The calls with every
+// argument, the second with each optional text blank (schemaBlankValue),
+// leave out an optional workspaceId: the session selects the caller's one
+// workspace, and a placeholder one is refused before the tool runs
+// (canAccessCallWorkspace), so no other value would reach the handler. blank
+// is nil where it would be the call with every argument again.
+func schemaArgVariants(schema map[string]any) (variants []map[string]any, blank map[string]any) {
 	props, _ := schema["properties"].(map[string]any)
-	variants := toolArgVariants(schema)
+	variants = toolArgVariants(schema)
 	for _, args := range variants {
 		for name := range args {
 			args[name] = schemaValue(props[name], false)
 		}
 	}
 	every := schemaValue(schema, true).(map[string]any)
+	blank = schemaBlankValue(schema, true).(map[string]any)
 	if required, _ := schema["required"].([]any); !slices.Contains(required, any("workspaceId")) {
 		delete(every, "workspaceId")
+		delete(blank, "workspaceId")
 	}
-	return append(variants, every)
+	if reflect.DeepEqual(blank, every) {
+		blank = nil
+	}
+	return append(variants, every), blank
+}
+
+// schemaBlankValue is schemaValue's every with each optional text sent as
+// "": the call that reaches a blank refusal a verb judges (w7/m1092), which
+// it must judge below its authorization. An enum keeps its first value, as a
+// blank one is the input schema's refusal, not the verb's.
+func schemaBlankValue(property any, required bool) any {
+	p, _ := property.(map[string]any)
+	if _, enum := p["enum"]; !enum && !required && slices.Contains(schemaTypes(p), "string") {
+		return ""
+	}
+	if items, ok := p["items"].(map[string]any); ok && slices.Contains(schemaTypes(items), "object") {
+		return []any{schemaBlankValue(items, true)}
+	}
+	if !slices.Contains(schemaTypes(p), "object") {
+		return schemaValue(p, true)
+	}
+	props, _ := p["properties"].(map[string]any)
+	needed, _ := p["required"].([]any)
+	out := map[string]any{}
+	for name, prop := range props {
+		out[name] = schemaBlankValue(prop, slices.Contains(needed, any(name)))
+	}
+	return out
+}
+
+// schemaTypes is jsonSchemaTypes for a property already decoded.
+func schemaTypes(p map[string]any) []string {
+	raw, _ := json.Marshal(p)
+	return jsonSchemaTypes(raw)
 }
 
 // schemaValue is a value the schema property accepts. With every set, an
@@ -656,11 +715,13 @@ func schemaValue(property any, every bool) any {
 type gqlVariant struct {
 	document string
 	args     []string
+	blank    bool
 }
 
 // gqlArgVariants is field called with its required arguments, then with each
 // optional one added, as toolArgVariants calls a tool, then with every one
-// (gqlEveryLiteral).
+// (gqlEveryLiteral), and with every one and each optional String blank
+// (gqlBlankLiteral).
 func gqlArgVariants(op, name string, field *graphql.FieldDefinition) []gqlVariant {
 	// graphql-go orders a field's arguments at random.
 	fieldArgs := slices.SortedFunc(slices.Values(field.Args), func(a, b *graphql.Argument) int {
@@ -673,24 +734,64 @@ func gqlArgVariants(op, name string, field *graphql.FieldDefinition) []gqlVarian
 			requiredNames = append(requiredNames, a.PrivateName)
 		}
 	}
-	out := []gqlVariant{{gqlOperation(op, name, field), requiredNames}}
+	out := []gqlVariant{{gqlOperation(op, name, field), requiredNames, false}}
 	for _, a := range fieldArgs {
 		if _, ok := a.Type.(*graphql.NonNull); ok {
 			continue
 		}
 		args := append(slices.Clone(required), a.PrivateName+": "+gqlSampleLiteral(a.Type))
 		out = append(out, gqlVariant{op + " { " + name + "(" + strings.Join(args, ", ") + ")" + gqlSelection(field.Type) + " }",
-			append(slices.Clone(requiredNames), a.PrivateName)})
+			append(slices.Clone(requiredNames), a.PrivateName), false})
 	}
 	if len(fieldArgs) == 0 {
 		return out
 	}
-	var every, names []string
+	// A blank argument names nothing, so the blank call does not count it
+	// among those it sets (namesWhatARefusalNamed).
+	var every, blank, names, named []string
 	for _, a := range fieldArgs {
 		every = append(every, a.PrivateName+": "+gqlEveryLiteral(a.Type))
 		names = append(names, a.PrivateName)
+		literal := gqlBlankLiteral(a.Type)
+		blank = append(blank, a.PrivateName+": "+literal)
+		if literal != `""` {
+			named = append(named, a.PrivateName)
+		}
 	}
-	return append(out, gqlVariant{op + " { " + name + "(" + strings.Join(every, ", ") + ")" + gqlSelection(field.Type) + " }", names})
+	everyDoc := op + " { " + name + "(" + strings.Join(every, ", ") + ")" + gqlSelection(field.Type) + " }"
+	blankDoc := op + " { " + name + "(" + strings.Join(blank, ", ") + ")" + gqlSelection(field.Type) + " }"
+	out = append(out, gqlVariant{everyDoc, names, false})
+	if blankDoc == everyDoc {
+		return out
+	}
+	return append(out, gqlVariant{blankDoc, named, true})
+}
+
+// gqlBlankLiteral is gqlEveryLiteral with each optional String, an input
+// object's included, sent as "": the call that reaches a blank refusal a
+// verb judges (w7/m1092), which it must judge below its authorization.
+func gqlBlankLiteral(t graphql.Type) string {
+	switch x := t.(type) {
+	case *graphql.Scalar:
+		if x.Name() == "String" {
+			return `""`
+		}
+	case *graphql.InputObject:
+		var parts []string
+		for _, name := range slices.Sorted(maps.Keys(x.Fields())) {
+			parts = append(parts, name+": "+gqlBlankLiteral(x.Fields()[name].Type))
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	case *graphql.List:
+		if _, object := graphql.GetNullable(x.OfType).(*graphql.InputObject); object {
+			return "[" + gqlBlankLiteral(x.OfType) + "]"
+		}
+	case *graphql.NonNull:
+		if _, scalar := x.OfType.(*graphql.Scalar); !scalar {
+			return gqlBlankLiteral(x.OfType)
+		}
+	}
+	return gqlEveryLiteral(t)
 }
 
 // gqlEveryLiteral is schemaValue's every for a GraphQL type: an input object
@@ -722,7 +823,7 @@ func gqlEveryLiteral(t graphql.Type) string {
 // non-read operation is refused before its arguments are judged, or listed in
 // notRefusedFirst with the reason.
 func TestEveryWriteRefusesACallerWithNoAccessFirst(t *testing.T) {
-	swept := newAuthzFirstFixture(t, sweepIdentity).sweep(func(op string) bool { return actionsByOp[op].class != core.OpClassRead })
+	swept := newAuthzFirstFixture(t, sweepIdentity).sweep(func(op string) bool { return actionsByOp[op].class != core.OpClassRead }, true)
 	checkRefusedFirst(t, swept, false, authorizeFirstSweptWrites)
 }
 
@@ -730,7 +831,7 @@ func TestEveryWriteRefusesACallerWithNoAccessFirst(t *testing.T) {
 // (w22/125): every read that names a resource is refused before its
 // arguments are judged, or listed in notRefusedFirst with the reason.
 func TestEveryReadRefusesACallerWithNoAccessFirst(t *testing.T) {
-	swept := newAuthzFirstFixture(t, sweepIdentity).sweep(func(op string) bool { return actionsByOp[op].class == core.OpClassRead })
+	swept := newAuthzFirstFixture(t, sweepIdentity).sweep(func(op string) bool { return actionsByOp[op].class == core.OpClassRead }, true)
 	checkRefusedFirst(t, swept, true, authorizeFirstSweptReads)
 }
 
@@ -875,74 +976,22 @@ var authorizeFirstRows = []authorizeFirstRow{
 	{op: "GQL Query.metrics", note: "w22/125", call: graphQLRow(`query { metrics(query: {name: "cpu", filters: [{field: "RESOURCE", values: ["srv-d0000000000000000000"]}], start: "not a time"}) { __typename } }`)},
 	{op: "GQL Query.metricsFilters", note: "w22/125", call: graphQLRow(`query { metricsFilters(query: {filters: [{field: "RESOURCE", values: ["srv-d0000000000000000000"]}], outputFilters: ["instance"], start: "not a time"}) { __typename } }`)},
 	{op: "REST POST /v1/blueprints/validate", note: "w22/125", call: restRow(http.MethodPost, "/v1/blueprints/validate", `{"ownerId": "{ws}", "bexYaml": "services: ["}`)},
-	// w34-routine/572: a blank pin is refused, after the caller's access.
+	// w34-routine/572, 581, 618, 619 and 622: a blank argument is refused after
+	// the caller's access. The sweep's call with each optional text blank
+	// holds GraphQL and MCP to it (gqlBlankLiteral, schemaBlankValue,
+	// w7/m1092); REST, whose bodies the sweep leaves empty, and an argument
+	// a tool requires are held here.
 	{op: "REST POST /v1/blueprints/{id}/approve", note: "w34-routine/572", call: restRow(http.MethodPost, "/v1/blueprints/"+missingBlueprint+"/approve?ownerId={ws}", `{"syncId": ""}`)},
-	{op: "GQL Mutation.approveBlueprint", note: "w34-routine/572", call: graphQLRow(`mutation { approveBlueprint(id: "` + missingBlueprint + `", syncId: "") { id } }`)},
-	{op: "MCP approve_blueprint", note: "w34-routine/572", call: mcpRow("approve_blueprint", `{"blueprintId": "`+missingBlueprint+`", "syncId": ""}`)},
 	{op: "REST POST /v1/blueprints/{id}/sync", note: "w34-routine/572", call: restRow(http.MethodPost, "/v1/blueprints/"+missingBlueprint+"/sync", `{"ownerId": "{ws}", "commitId": ""}`)},
-	{op: "GQL Mutation.syncBlueprint", note: "w34-routine/572", call: graphQLRow(`mutation { syncBlueprint(id: "` + missingBlueprint + `", commitId: "") { __typename } }`)},
-	{op: "MCP sync_blueprint", note: "w34-routine/572", call: mcpRow("sync_blueprint", `{"id": "`+missingBlueprint+`", "commitId": ""}`)},
-	// w34-routine/581: a blank commit, image, build or event type is refused,
-	// after the caller's access.
 	{op: "REST POST /v1/services/{id}/deploys", note: "w34-routine/581", call: restRow(http.MethodPost, "/v1/services/web/deploys", `{"commitId": ""}`)},
-	{op: "GQL Mutation.triggerDeploy", note: "w34-routine/581", call: graphQLRow(`mutation { triggerDeploy(serviceId: "web", commitId: "") { id } }`)},
-	{op: "MCP trigger_deploy", note: "w34-routine/581", call: mcpRow("trigger_deploy", `{"serviceId": "web", "imageUrl": "", "buildId": ""}`)},
 	{op: "REST POST /v1/build-sources/{buildSourceId}/builds", note: "w34-routine/581", call: restRow(http.MethodPost, "/v1/build-sources/bds-d0000000000000000000/builds", `{"commitId": ""}`)},
-	{op: "GQL Mutation.triggerBuild", note: "w34-routine/581", call: graphQLRow(`mutation { triggerBuild(buildSourceId: "bds-d0000000000000000000", commitId: "") { id } }`)},
-	{op: "MCP trigger_build_source_build", note: "w34-routine/581", call: mcpRow("trigger_build_source_build", `{"buildSourceId": "bds-d0000000000000000000", "commitId": ""}`)},
-	{op: "GQL Query.serviceEvents", note: "w34-routine/581", call: graphQLRow(`query { serviceEvents(serviceId: "web", type: "") { id } }`)},
-	{op: "MCP list_service_events", note: "w34-routine/581", call: mcpRow("list_service_events", `{"serviceId": "web", "type": ""}`)},
-	// w34-routine/619: a blank run, time, image, group, workspace or session is
-	// refused, after the caller's access.
 	{op: "MCP cancel_cron_job_run", note: "w34-routine/619", call: mcpRow("cancel_cron_job_run", `{"serviceId": "web", "runId": ""}`)},
-	{op: "GQL Mutation.recoverDatabase", note: "w34-routine/619", call: graphQLRow(`mutation { recoverDatabase(id: "dpg-d0000000000000000000", name: "copy", targetTime: "") { id } }`)},
-	{op: "MCP recover_postgres", note: "w34-routine/619", call: mcpRow("recover_postgres", `{"postgresId": "dpg-d0000000000000000000", "name": "copy", "targetTime": ""}`)},
-	{op: "GQL Mutation.createSandbox", note: "w34-routine/619", call: graphQLRow(`mutation { createSandbox(snapshotId: "", sandboxGroupId: "") { id } }`)},
-	{op: "MCP spawn_sandbox", note: "w34-routine/619", call: mcpRow("spawn_sandbox", `{"buildId": "", "sandboxGroupId": ""}`)},
 	{op: "REST POST /v1/env-groups/{id}/clone", note: "w34-routine/619", call: restRow(http.MethodPost, "/v1/env-groups/evg-d0000000000000000000/clone", `{"name": "copy", "ownerId": ""}`)},
-	{op: "GQL Mutation.cloneEnvGroup", note: "w34-routine/619", call: graphQLRow(`mutation { cloneEnvGroup(id: "evg-d0000000000000000000", name: "copy", ownerId: "") { id } }`)},
-	{op: "MCP clone_env_group", note: "w34-routine/619", call: mcpRow("clone_env_group", `{"id": "evg-d0000000000000000000", "name": "copy", "targetWorkspaceId": ""}`)},
 	{op: "REST POST /v1/agent-sessions", note: "w34-routine/619", call: restRow(http.MethodPost, "/v1/agent-sessions?ownerId={ws}", `{"resumeSessionId": "", "agentConfig": {"agent": "codex", "task": "x"}}`)},
-	{op: "GQL Mutation.createAgentSession", note: "w34-routine/619", call: graphQLRow(`mutation { createAgentSession(repo: "acme/app", agentConfig: {agent: "codex", task: "x"}, parentSessionId: "") { id } }`)},
-	{op: "MCP create_agent_session", note: "w34-routine/619", call: mcpRow("create_agent_session", `{"resumeSessionId": "", "parentSessionId": ""}`)},
-	// w34-routine/618: a blank environment is refused, after the caller's access.
-	{op: "GQL Mutation.createService", note: "w34-routine/618", call: graphQLRow(`mutation { createService(name: "web", type: "web_service", image: "nginx:1.27", environmentId: "") { id } }`)},
-	{op: "MCP create_web_service", note: "w34-routine/618", call: mcpRow("create_web_service", `{"name": "web", "image": "nginx:1.27", "runtime": "image", "environmentId": ""}`)},
-	{op: "MCP create_static_site", note: "w34-routine/618", call: mcpRow("create_static_site", `{"name": "site", "repo": "https://github.com/acme/app", "buildCommand": "", "environmentId": ""}`)},
-	{op: "MCP create_cron_job", note: "w34-routine/618", call: mcpRow("create_cron_job", `{"name": "job", "image": "nginx:1.27", "runtime": "image", "schedule": "0 * * * *", "environmentId": ""}`)},
-	{op: "GQL Mutation.createDatabase", note: "w34-routine/618", call: graphQLRow(`mutation { createDatabase(name: "db", environmentId: "") { id } }`)},
-	{op: "MCP create_postgres", note: "w34-routine/618", call: mcpRow("create_postgres", `{"name": "db", "environmentId": ""}`)},
-	{op: "GQL Mutation.recoverDatabase", note: "w34-routine/618", call: graphQLRow(`mutation { recoverDatabase(id: "dpg-d0000000000000000000", name: "copy", environmentId: "") { id } }`)},
-	{op: "MCP recover_postgres", note: "w34-routine/618", call: mcpRow("recover_postgres", `{"postgresId": "dpg-d0000000000000000000", "name": "copy", "environmentId": ""}`)},
-	{op: "GQL Mutation.createKeyValue", note: "w34-routine/618", call: graphQLRow(`mutation { createKeyValue(name: "kv", environmentId: "") { id } }`)},
-	{op: "MCP create_key_value", note: "w34-routine/618", call: mcpRow("create_key_value", `{"name": "kv", "environmentId": ""}`)},
-	{op: "GQL Mutation.createEnvGroup", note: "w34-routine/618", call: graphQLRow(`mutation { createEnvGroup(name: "group", environmentId: "") { id } }`)},
-	{op: "MCP create_env_group", note: "w34-routine/618", call: mcpRow("create_env_group", `{"name": "group", "environmentId": ""}`)},
-	{op: "GQL Mutation.cloneEnvGroup", note: "w34-routine/618", call: graphQLRow(`mutation { cloneEnvGroup(id: "evg-d0000000000000000000", name: "copy", environmentId: "") { id } }`)},
-	{op: "MCP clone_env_group", note: "w34-routine/618", call: mcpRow("clone_env_group", `{"id": "evg-d0000000000000000000", "name": "copy", "environmentId": ""}`)},
-	{op: "MCP move_env_group", note: "w34-routine/618", call: mcpRow("move_env_group", `{"id": "evg-d0000000000000000000", "environmentId": ""}`)},
-	{op: "GQL Mutation.createSandboxGroup", note: "w34-routine/618", call: graphQLRow(`mutation { createSandboxGroup(name: "group", environmentId: "") { id } }`)},
-	{op: "MCP create_sandbox_group", note: "w34-routine/618", call: mcpRow("create_sandbox_group", `{"name": "group", "environmentId": ""}`)},
-	{op: "GQL Mutation.setSandboxGroupEnvironment", note: "w34-routine/618", call: graphQLRow(`mutation { setSandboxGroupEnvironment(id: "sbg-d0000000000000000000", environmentId: "") { id } }`)},
-	{op: "MCP set_sandbox_group_environment", note: "w34-routine/618", call: mcpRow("set_sandbox_group_environment", `{"id": "sbg-d0000000000000000000", "environmentId": ""}`)},
-	// w34-routine/622: a blank repository, branch, project, status or key is
-	// refused, after the caller's access.
-	{op: "GQL Mutation.createService", note: "w34-routine/622", call: graphQLRow(`mutation { createService(name: "web", type: "web_service", repo: "https://github.com/acme/app", branch: "") { id } }`)},
 	{op: "REST POST /v1/blueprints/deploy", note: "w34-routine/622", call: restRow(http.MethodPost, "/v1/blueprints/deploy", `{"ownerId": "{ws}", "bexYaml": "services: []", "repo": "", "branch": ""}`)},
-	{op: "MCP deploy", note: "w34-routine/622", call: mcpRow("deploy", `{"bexYaml": "services: []", "repo": "", "branch": ""}`)},
-	{op: "GQL Mutation.createBuildSource", note: "w34-routine/622", call: graphQLRow(`mutation { createBuildSource(ownerId: "{ws}", name: "mono", projectId: "", git: {repoUrl: "https://github.com/acme/app", runtime: "node", branch: ""}) { id } }`)},
-	{op: "MCP create_build_source", note: "w34-routine/622", call: mcpRow("create_build_source", `{"name": "mono", "projectId": "", "git": {"repoUrl": "https://github.com/acme/app", "runtime": "node", "branch": ""}}`)},
-	{op: "GQL Mutation.createEnvironment", note: "w34-routine/622", call: graphQLRow(`mutation { createEnvironment(name: "prod", projectId: "prj-d0000000000000000000", protectedStatus: "") { id } }`)},
-	{op: "MCP create_environment", note: "w34-routine/622", call: mcpRow("create_environment", `{"name": "prod", "projectId": "prj-d0000000000000000000", "protectedStatus": ""}`)},
 	{op: "REST POST /v1/agent-sessions", note: "w34-routine/622", call: restRow(http.MethodPost, "/v1/agent-sessions?ownerId={ws}", `{"repo": "", "idempotencyKey": "", "agentConfig": {"agent": "codex", "task": "x"}}`)},
-	{op: "GQL Mutation.createAgentSession", note: "w34-routine/622", call: graphQLRow(`mutation { createAgentSession(repo: "acme/app", agentConfig: {agent: "codex", task: "x"}, idempotencyKey: "") { id } }`)},
-	{op: "MCP create_agent_session", note: "w34-routine/622", call: mcpRow("create_agent_session", `{"repo": "", "idempotencyKey": "", "agentConfig": {"agent": "codex", "task": "x"}}`)},
 	{op: "REST POST /v1/agent-sessions/{id}/steer", note: "w34-routine/622", call: restRow(http.MethodPost, "/v1/agent-sessions/"+missingSession+"/steer", `{"prompt": "x", "idempotencyKey": ""}`)},
-	{op: "GQL Mutation.steerAgentSession", note: "w34-routine/622", call: graphQLRow(`mutation { steerAgentSession(id: "` + missingSession + `", prompt: "x", idempotencyKey: "") { id } }`)},
-	{op: "MCP send_agent_session_message", note: "w34-routine/622", call: mcpRow("send_agent_session_message", `{"id": "`+missingSession+`", "prompt": "x", "idempotencyKey": ""}`)},
 	{op: "REST POST /v1/agent-automations", note: "w34-routine/622", call: restRow(http.MethodPost, "/v1/agent-automations?ownerId={ws}", `{"name": "nightly", "template": {"task": "x", "repo": "", "agentConfig": {"agent": "codex"}}}`)},
-	{op: "GQL Mutation.createAgentAutomation", note: "w34-routine/622", call: graphQLRow(`mutation { createAgentAutomation(input: {name: "nightly", template: {task: "x", repo: "", agentConfig: {agent: "codex"}}}) { id } }`)},
-	{op: "MCP create_agent_automation", note: "w34-routine/622", call: mcpRow("create_agent_automation", `{"name": "nightly", "template": {"task": "x", "repo": "", "agentConfig": {"agent": "codex"}}}`)},
 	// The API-key half of w34-routine/233 needs a deployment that scopes keys:
 	// apikeys' TestPermissionsUpdateFindsTheKeyBeforeJudgingTheGrant.
 

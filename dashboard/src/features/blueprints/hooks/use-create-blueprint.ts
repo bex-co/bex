@@ -78,7 +78,9 @@ export function useCreateBlueprint(): UseCreateBlueprintResult {
           mutate({
             variables: {
               repo,
-              branch,
+              // bex-api refuses a blank branch, name or path (w7/m1092): one
+              // left out is the repository's default branch.
+              branch: branch || undefined,
               path: path || "render.yaml",
               name: name || undefined,
               confirm: confirmation,

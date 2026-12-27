@@ -106,13 +106,13 @@ type OrganizationWorkspaceView struct {
 }
 
 // parsePrivacy reads an optional privacy argument for workspace creation:
-// public or invite_only (also hyphenated invite-only), either case, trimmed,
-// and "" as Render's default, Invite-only.
-func parsePrivacy(privacy string) (string, error) {
-	if privacy == "" {
+// one left out (nil) is Render's default, Invite-only, and one sent is read
+// as parseRequiredPrivacy reads it, so a blank one is refused (w7/m1092).
+func parsePrivacy(privacy *string) (string, error) {
+	if privacy == nil {
 		return core.PrivacyInviteOnly, nil
 	}
-	return parseRequiredPrivacy(privacy)
+	return parseRequiredPrivacy(*privacy)
 }
 
 // parseRequiredPrivacy reads an explicit privacy argument: public or
@@ -252,7 +252,7 @@ func requireOwner(ctx context.Context, orgs OrganizationStore, orgID string) (st
 // with no plan fee and no payment step, Public or Invite-only (Invite-only by
 // default), and makes the caller its first admin. Owner only (ADR115 D3:
 // "Org Owners can create a new workspace").
-func (s *Service) CreateOrganizationWorkspace(ctx context.Context, orgID, name, privacy string) (WorkspaceView, error) {
+func (s *Service) CreateOrganizationWorkspace(ctx context.Context, orgID, name string, sentPrivacy *string) (WorkspaceView, error) {
 	// A new workspace is a durable administrator authority, as in Create.
 	if err := s.AuthorizeMintClass(ctx); err != nil {
 		return WorkspaceView{}, err
@@ -268,7 +268,7 @@ func (s *Service) CreateOrganizationWorkspace(ctx context.Context, orgID, name, 
 	if err := validWorkspaceName(name); err != nil {
 		return WorkspaceView{}, err
 	}
-	privacy, err := parsePrivacy(privacy)
+	privacy, err := parsePrivacy(sentPrivacy)
 	if err != nil {
 		return WorkspaceView{}, err
 	}

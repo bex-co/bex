@@ -342,7 +342,7 @@ query BlueprintFileContents(
 
 mutation CreateBlueprint(
   $repo: String!
-  $branch: String!
+  $branch: String
   $path: String
   $name: String
   $confirm: String

@@ -244,6 +244,10 @@ type CreateRequest struct {
 	Secret       string
 	ExpiresAt    *time.Time
 	ExpiresAtRaw string
+	// registrySent is GraphQL's: the call named a registry, so a blank one is
+	// refused once the caller is authorized, as MCP's enum refuses it,
+	// rather than read from host (w7/m1092).
+	registrySent bool
 }
 
 // Create stores a new credential: the metadata row in Postgres, the secret in
@@ -258,6 +262,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (CredentialView
 	}
 	if !s.configured() {
 		return CredentialView{}, core.ErrRegistryCredentialsUnavailable
+	}
+	if req.registrySent && strings.TrimSpace(req.Registry) == "" {
+		return CredentialView{}, checkRenderRegistry("registry", "")
 	}
 	req, err := normalizeCreateCredential(req)
 	if err != nil {

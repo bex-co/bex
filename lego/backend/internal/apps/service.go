@@ -5184,9 +5184,12 @@ func normalizeType(t string) (string, error) {
 		appv1alpha1.TypeBackgroundWorker, appv1alpha1.TypeCronJob, appv1alpha1.TypeStaticSite:
 		return t, nil
 	default:
-		return "", fmt.Errorf("%w: type must be one of web_service|private_service|background_worker|cron_job|static_site", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: type must be one of "+serviceTypes, core.ErrBadRequest)
 	}
 }
+
+// serviceTypes is every type normalizeType takes.
+const serviceTypes = "web_service|private_service|background_worker|cron_job|static_site"
 
 const (
 	defaultMaxShutdownDelaySeconds int32 = 30

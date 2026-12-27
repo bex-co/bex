@@ -66,7 +66,8 @@ func newKeyWalk(t *testing.T) (*keyWalk, *grantStore) {
 		encoded, _ := json.Marshal(tool.InputSchema)
 		var in map[string]any
 		_ = json.Unmarshal(encoded, &in)
-		w.tools[tool.Name] = schemaArgVariants(in)[0]
+		args, _ := schemaArgVariants(in)
+		w.tools[tool.Name] = args[0]
 		w.descriptions[tool.Name] = tool.Description
 	}
 	return w, grants

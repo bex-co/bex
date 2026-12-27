@@ -58,7 +58,7 @@ func TestWorkspaceRefusalsDoNotRepeatTheValue(t *testing.T) {
 	})
 	t.Run("createOrganizationWorkspace privacy", func(t *testing.T) {
 		svc, _, _, _, orgID, _ := newPrivacyTestService(t)
-		_, err := svc.CreateOrganizationWorkspace(owner, orgID, "value-free", valueFreeMarker)
+		_, err := svc.CreateOrganizationWorkspace(owner, orgID, "value-free", new(valueFreeMarker))
 		assertValueFreeCoded(t, err, core.ErrBadRequest, core.CodeInvalidPrivacy)
 	})
 	t.Run("setWorkspaceOverlappingDeployPolicy", func(t *testing.T) {

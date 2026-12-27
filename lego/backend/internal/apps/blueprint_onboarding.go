@@ -79,6 +79,10 @@ type RenderCreateBlueprintRequest struct {
 	Source            RenderBlueprintSource `json:"source"`
 	AutoSync          *bool                 `json:"autoSync,omitempty"`
 	ExistingResources *string               `json:"existingResources,omitempty"`
+	// invalid is GraphQL's branch or path sent blank (blankBlueprintSource),
+	// refused once the caller is authorized, as MCP's create_blueprint
+	// refuses it (w7/m1092).
+	invalid error
 }
 
 // BlueprintNotice is Render's planning error or warning.
@@ -169,6 +173,9 @@ func (s *Service) CreatePlannedBlueprint(ctx context.Context, req RenderCreateBl
 	}
 	if err := s.RequireMissingKeyGrants(ctx, core.KeyBlueprintsManage, core.KeyGitView); err != nil {
 		return BlueprintPlanResult{}, err
+	}
+	if req.invalid != nil {
+		return BlueprintPlanResult{}, req.invalid
 	}
 	plans, err := s.blueprintPlans()
 	if err != nil {
@@ -947,6 +954,7 @@ func (s *Service) onboardingGraphQLMutations() graphql.Fields {
 				if v, ok := p.Args["path"].(string); ok {
 					req.Source.Path = &v
 				}
+				req.invalid = blankBlueprintSource(nil, req.Source.Branch, req.Source.Path)
 				if v, ok := p.Args["autoSync"].(bool); ok {
 					req.AutoSync = &v
 				}
@@ -1199,6 +1207,27 @@ func blankSetting(v *string, refusal string) error {
 	return nil
 }
 
+// blankBlueprintSource refuses a Blueprint name, branch or path sent blank,
+// in upstream's order and words (pkg/blueprint/tools.go
+// validateCreateBlueprintParams): MCP's create_blueprint before anything
+// else, as upstream does, and GraphQL's createBlueprint and
+// createPlannedBlueprint once the caller is authorized (w7/m1092).
+func blankBlueprintSource(name, branch, path *string) error {
+	for _, c := range []struct {
+		v       *string
+		refusal string
+	}{
+		{name, "name cannot be empty; omit it to use the repository name"},
+		{branch, "branch cannot be empty; omit it to use the repository's default branch"},
+		{path, "path cannot be empty; omit it to use render.yaml"},
+	} {
+		if err := blankSetting(c.v, c.refusal); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // source is create_blueprint's repository and Blueprint name, after
 // upstream's checks of repoUrl and of a blank name, branch or path, in its
 // order (pkg/blueprint/tools.go validateCreateBlueprintParams).
@@ -1207,17 +1236,8 @@ func (in createBlueprintArgs) source() (repo, name string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	for _, c := range []struct {
-		v       *string
-		refusal string
-	}{
-		{in.Name, "name cannot be empty; omit it to use the repository name"},
-		{in.Branch, "branch cannot be empty; omit it to use the repository's default branch"},
-		{in.Path, "path cannot be empty; omit it to use render.yaml"},
-	} {
-		if err := blankSetting(c.v, c.refusal); err != nil {
-			return "", "", err
-		}
+	if err := blankBlueprintSource(in.Name, in.Branch, in.Path); err != nil {
+		return "", "", err
 	}
 	if in.Name != nil {
 		name = *in.Name

@@ -978,6 +978,9 @@ func gqlCreateKeyGrantNeeds(args map[string]any) createKeyGrantNeeds {
 	}
 }
 
+// blankServiceRegion is createService's refusal of a region sent blank.
+var blankServiceRegion = "region must be one of: " + strings.Join(resourcemeta.RenderRegions, ", ") + "; leave it out to create the service in the default region"
+
 // gqlCreateRequest maps createService's arguments onto the neutral
 // CreateRequest: GraphQL's twin of REST's decodeCreateService and MCP's
 // createRequest, so one guard drives every create transport
@@ -1010,10 +1013,20 @@ func gqlCreateRequest(args map[string]any) (CreateRequest, error) {
 	if err := checkCreatePort(int32(gqlutil.Int(args, "port"))); err != nil {
 		return CreateRequest{}, err
 	}
-	// A blank branch made a service that tracks the default one (w34-routine/622).
+	// A blank branch made a service that tracks the default one
+	// (w34-routine/622), and a blank type, plan, region, runtime, rootDir,
+	// startCommand or healthCheckPath was read as left out, where MCP's
+	// create tools refuse each (w7/m1092).
 	if err := cmp.Or(
 		core.BlankEnvironment(gqlutil.StrPtr(args, "environmentId"), core.CreateInNoEnvironment),
 		core.BlankArgument(gqlutil.StrPtr(args, "branch"), "branch must name the branch to deploy; leave it out to deploy the repository's default branch"),
+		core.BlankArgument(gqlutil.StrPtr(args, "type"), "type must be one of "+serviceTypes+"; leave it out to create a web service"),
+		core.BlankArgument(gqlutil.StrPtr(args, "plan"), "plan must name a compute plan; leave it out to create the service on the default one"),
+		core.BlankArgument(gqlutil.StrPtr(args, "region"), blankServiceRegion),
+		core.BlankArgument(gqlutil.StrPtr(args, "runtime"), "runtime must name the runtime to build with; leave it out to read it from the source"),
+		core.BlankArgument(gqlutil.StrPtr(args, "rootDir"), "rootDir must name a subdirectory of the repository; leave it out to use the repository root"),
+		core.BlankArgument(gqlutil.StrPtr(args, "startCommand"), "startCommand cannot be empty; leave it out to run the image's own command"),
+		core.BlankArgument(gqlutil.StrPtr(args, "healthCheckPath"), "healthCheckPath must name a path starting with /; leave it out to create the service without a health check"),
 	); err != nil {
 		return CreateRequest{}, err
 	}
@@ -2732,10 +2745,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					Path:              gqlutil.Str(p.Args, "path"),
 					Name:              gqlutil.Str(p.Args, "name"),
 					EnvVarValues:      values,
-					envVarValuesErr:   valuesErr,
 					Confirm:           gqlutil.Str(p.Args, "confirm"),
 					ExistingResources: gqlutil.Str(p.Args, "existingResources"),
 					ResourceSuffix:    gqlutil.Str(p.Args, "resourceSuffix"),
+					invalid: cmp.Or(blankBlueprintSource(gqlutil.StrPtr(p.Args, "name"), gqlutil.StrPtr(p.Args, "branch"), gqlutil.StrPtr(p.Args, "path")),
+						blankExistingResources(gqlutil.StrPtr(p.Args, "existingResources")), valuesErr),
 				})
 			},
 		},

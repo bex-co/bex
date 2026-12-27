@@ -2667,12 +2667,11 @@ func (s *Service) AttachTicket(ctx context.Context, sessionID, action string) (V
 			return View{}, err
 		}
 	}
-	if action != "" && action != agentsessionticket.ActionRead && action != agentsessionticket.ActionTurn {
+	// Each surface reads an action left out as read, and REST a blank one
+	// too; GraphQL's blank one is refused here, as MCP's enum refuses it
+	// (w7/m1092).
+	if action != agentsessionticket.ActionRead && action != agentsessionticket.ActionTurn {
 		return View{}, fmt.Errorf("%w: invalid action: must be 'read' or 'turn'", core.ErrBadRequest)
-	}
-	// Default to "read" for compatibility with callers that don't specify action
-	if action == "" {
-		action = agentsessionticket.ActionRead
 	}
 	if !loaded {
 		record, err = s.Store.GetAgentSession(ctx, sessionID)

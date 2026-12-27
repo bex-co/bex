@@ -239,10 +239,10 @@ func TestSetWorkspacePrivacyValidValuesAndCreateDefault(t *testing.T) {
 		}
 	})
 
-	t.Run("create defaults omitted privacy to invite_only and rejects whitespace", func(t *testing.T) {
+	t.Run("create defaults omitted privacy to invite_only and rejects a blank one", func(t *testing.T) {
 		svc, st, tuples, sink, orgID, _ := newPrivacyTestService(t)
 
-		v, err := svc.CreateOrganizationWorkspace(ctx, orgID, "default-priv", "")
+		v, err := svc.CreateOrganizationWorkspace(ctx, orgID, "default-priv", nil)
 		if err != nil {
 			t.Fatalf("CreateOrganizationWorkspace(omitted privacy): %v", err)
 		}
@@ -251,7 +251,7 @@ func TestSetWorkspacePrivacyValidValuesAndCreateDefault(t *testing.T) {
 				v.OrganizationID, v.Privacy, orgID, core.PrivacyInviteOnly)
 		}
 
-		pub, err := svc.CreateOrganizationWorkspace(ctx, orgID, "explicit-pub", "PUBLIC")
+		pub, err := svc.CreateOrganizationWorkspace(ctx, orgID, "explicit-pub", new("PUBLIC"))
 		if err != nil {
 			t.Fatalf("CreateOrganizationWorkspace(PUBLIC): %v", err)
 		}
@@ -263,8 +263,8 @@ func TestSetWorkspacePrivacyValidValuesAndCreateDefault(t *testing.T) {
 		createsBefore := st.createCalls
 		tuplesBefore := len(tuples.writes)
 		eventsBefore := len(sink.events)
-		for _, bad := range []string{"   ", "bogus"} {
-			if _, err := svc.CreateOrganizationWorkspace(ctx, orgID, "bad-priv", bad); !isCoded(err, core.ErrBadRequest, core.CodeInvalidPrivacy) {
+		for _, bad := range []string{"", "   ", "bogus"} {
+			if _, err := svc.CreateOrganizationWorkspace(ctx, orgID, "bad-priv", &bad); !isCoded(err, core.ErrBadRequest, core.CodeInvalidPrivacy) {
 				t.Fatalf("CreateOrganizationWorkspace(%q) = %v, want 400 %s", bad, err, core.CodeInvalidPrivacy)
 			}
 		}

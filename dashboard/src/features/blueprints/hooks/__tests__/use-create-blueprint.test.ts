@@ -63,6 +63,20 @@ describe("useCreateBlueprint existingResources (w8/m153)", () => {
     });
   });
 
+  // w7/m1092: bex-api refuses a blank branch, name or path, so the hook
+  // leaves a blank one out and the default applies.
+  it("leaves a blank branch, path and name out", async () => {
+    const { result } = renderHook(() => useCreateBlueprint());
+
+    await act(async () => {
+      await result.current.create(REPO, "", "", "");
+    });
+
+    expect(variables().branch).toBeUndefined();
+    expect(variables().name).toBeUndefined();
+    expect(variables().path).toBe("render.yaml");
+  });
+
   it("sends neither for a Blueprint that manages the names its file gives", async () => {
     const { result } = renderHook(() => useCreateBlueprint());
 

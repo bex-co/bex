@@ -302,6 +302,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					Registry: gqlutil.Str(p.Args, "registry"), Host: gqlutil.Str(p.Args, "host"),
 					Username: p.Args["username"].(string), Secret: p.Args["authToken"].(string),
 					ExpiresAtRaw: gqlutil.Str(p.Args, "expiresAt"),
+					registrySent: gqlutil.StrPtr(p.Args, "registry") != nil,
 				})
 				return s.gqlCredential(p, v, err)
 			},

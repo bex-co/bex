@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -45,7 +44,9 @@ const (
 // read as left out says why: it is harmless, or Render's own tool reads it so.
 //
 // Not listed: an argument with an enum, whose schema refuses "", and
-// workspaceId, which mcpBindCallWorkspace refuses.
+// workspaceId, which mcpBindCallWorkspace refuses. An mcpForwardedEnums
+// argument is listed: tools/list shows its enum, but the schema the go-sdk
+// checks declares none, so a blank one reaches the handler.
 var blankArguments = []struct{ does, why, args string }{
 	{does: blankRefused, args: `
 		approve_blueprint syncId
@@ -58,16 +59,16 @@ var blankArguments = []struct{ does, why, args string }{
 		create_agent_skill body content description name
 		create_blueprint branch name path
 		create_build_source git.branch git.repoUrl git.runtime image.imageUrl projectId
-		create_cron_job environmentId rootDir startCommand
+		create_cron_job autoDeploy environmentId region rootDir runtime startCommand
 		create_env_group environmentId
 		create_environment protectedStatus
-		create_key_value environmentId
-		create_postgres connectionPool environmentId version
+		create_key_value environmentId maxmemoryPolicy persistenceMode region
+		create_postgres connectionPool environmentId region version
 		create_sandbox_group environmentId
 		create_sandbox_group_credential injection.name
 		create_sandbox_snapshot expiresAt kind name
-		create_static_site environmentId repo rootDir
-		create_web_service environmentId healthCheckPath rootDir startCommand
+		create_static_site autoDeploy environmentId repo rootDir
+		create_web_service autoDeploy environmentId healthCheckPath region rootDir runtime startCommand
 		deploy branch repo
 		link_service_to_build_source startCommand
 		move_env_group environmentId
@@ -80,7 +81,7 @@ var blankArguments = []struct{ does, why, args string }{
 		set_agent_secret repo scope value
 		set_sandbox_group_environment environmentId
 		spawn_agent_session idempotencyKey parentSessionId repo resumeSessionId
-		spawn_sandbox buildId buildName networkPolicy.default networkPolicy.rules[].protocol networkPolicy.type sandboxGroupId snapshotId snapshotName
+		spawn_sandbox buildId buildName networkPolicy.default networkPolicy.type sandboxGroupId snapshotId snapshotName
 		steer_agent_session idempotencyKey
 		sync_blueprint bexYaml commitId path repo
 		trigger_build_source_build clearCache commitId
@@ -89,7 +90,7 @@ var blankArguments = []struct{ does, why, args string }{
 		update_agent_environment modelApiKey networkTier
 		update_agent_skill body content description name
 		update_blueprint branch name path
-		update_build_source git.region git.repoUrl git.runtime image.imageUrl name
+		update_build_source git.region git.repoUrl git.runtime name
 		update_disk mountPath name
 		update_environment name protectedStatus
 		update_key_value name
@@ -150,7 +151,11 @@ var blankArguments = []struct{ does, why, args string }{
 		invite_organization_member role
 		invite_organization_members role
 		spawn_agent_session agentConfig.modelEndpoint
+		spawn_sandbox networkPolicy.rules[].protocol
 		update_build_source image.ownerId
+	`},
+	{does: blankLeftOut, why: "an image source keeps its image, as with imageUrl left out; a git source switching to an image is refused without one", args: `
+		update_build_source image.imageUrl
 	`},
 	{does: blankLeftOut, why: "a call that needs the phrase is refused without it", args: `
 		sync_blueprint confirm
@@ -195,8 +200,31 @@ var blankArguments = []struct{ does, why, args string }{
 	`},
 }
 
+// sdkCheckedSchema is the input schema the go-sdk checks a call to tool
+// against: listed, the schema tools/list shows, less the enum it shows on each
+// mcpForwardedEnums argument (withForwardedEnums), which the registered schema
+// does not declare. A blank one reaches the handler, so the census classifies it.
+func sdkCheckedSchema(tool string, listed map[string]any) map[string]any {
+	forwarded := mcpForwardedEnums[tool]
+	properties, _ := listed["properties"].(map[string]any)
+	if len(forwarded) == 0 || properties == nil {
+		return listed
+	}
+	checked := maps.Clone(listed)
+	checked["properties"] = maps.Clone(properties)
+	for arg := range forwarded {
+		if property, ok := properties[arg].(map[string]any); ok {
+			property = maps.Clone(property)
+			delete(property, "enum")
+			checked["properties"].(map[string]any)[arg] = property
+		}
+	}
+	return checked
+}
+
 // optionalTexts adds the optional text arguments schema declares to found,
-// under path: those of its objects and of its lists' items too.
+// under path: those of its objects and of its lists' items too. Each is true
+// when a blank one reaches the tool, false when the schema's enum refuses it.
 func optionalTexts(schema map[string]any, path string, found map[string]bool) {
 	required, _ := schema["required"].([]any)
 	properties, _ := schema["properties"].(map[string]any)
@@ -204,9 +232,8 @@ func optionalTexts(schema map[string]any, path string, found map[string]bool) {
 		property, _ := raw.(map[string]any)
 		encoded, _ := json.Marshal(property)
 		enum := jsonSchemaEnum(encoded)
-		if slices.Contains(jsonSchemaTypes(encoded), "string") && !slices.Contains(required, any(name)) &&
-			(len(enum) == 0 || slices.Contains(enum, "")) {
-			found[path+name] = true
+		if slices.Contains(jsonSchemaTypes(encoded), "string") && !slices.Contains(required, any(name)) {
+			found[path+name] = len(enum) == 0 || slices.Contains(enum, "")
 		}
 		optionalTexts(property, path+name+".", found)
 		if items, ok := property["items"].(map[string]any); ok {
@@ -215,48 +242,53 @@ func optionalTexts(schema map[string]any, path string, found map[string]bool) {
 	}
 }
 
-// TestEveryOptionalTextArgumentSaysWhatABlankOneDoes is w34-routine/619: five
-// rounds of QA each found another argument whose blank value was read as left
-// out. A write tool's new text argument fails here until blankArguments says
-// what a blank one does.
-func TestEveryOptionalTextArgumentSaysWhatABlankOneDoes(t *testing.T) {
-	listed := map[string]bool{}
-	for _, group := range blankArguments {
-		if group.does != blankRefused && group.why == "" {
-			t.Errorf("a blank argument is read as %q with no reason: %s", group.does, group.args)
-		}
-		for line := range strings.Lines(group.args) {
-			fields := strings.Fields(line)
-			for i := 1; i < len(fields); i++ {
-				row := fields[0] + " " + fields[i]
-				if listed[row] {
-					t.Errorf("%s is listed twice", row)
-				}
-				listed[row] = true
-			}
-		}
-	}
-
-	live := map[string]bool{}
+// writeToolTexts is each optional text argument of every MCP write tool but
+// workspaceId, which the session fills, as "tool argument": true where a
+// blank one reaches the tool, false where the input schema the go-sdk checks
+// refuses it (optionalTexts). named is every tool listed.
+func writeToolTexts(t *testing.T) (texts, named map[string]bool) {
+	t.Helper()
+	texts, named = map[string]bool{}, map[string]bool{}
 	for _, tools := range listedTools(t) {
 		for _, tool := range tools {
+			named[tool.Name] = true
 			if tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
 				continue
 			}
 			schema, _ := tool.InputSchema.(map[string]any)
 			found := map[string]bool{}
-			optionalTexts(schema, "", found)
+			optionalTexts(sdkCheckedSchema(tool.Name, schema), "", found)
 			delete(found, "workspaceId")
-			for argument := range found {
-				live[tool.Name+" "+argument] = true
+			for argument, reaches := range found {
+				texts[tool.Name+" "+argument] = reaches
 			}
+		}
+	}
+	return texts, named
+}
+
+// TestEveryOptionalTextArgumentSaysWhatABlankOneDoes is w34-routine/619: five
+// rounds of QA each found another argument whose blank value was read as left
+// out. A write tool's new text argument fails here until blankArguments says
+// what a blank one does.
+func TestEveryOptionalTextArgumentSaysWhatABlankOneDoes(t *testing.T) {
+	listed, wrong := listedBlankRows(blankArguments)
+	for _, w := range wrong {
+		t.Error(w)
+	}
+
+	texts, _ := writeToolTexts(t)
+	live := map[string]bool{}
+	for row, reaches := range texts {
+		if reaches {
+			live[row] = true
 		}
 	}
 	if len(live) == 0 {
 		t.Fatal("no write tool has an optional text argument; the census would be vacuous")
 	}
 	for _, row := range slices.Sorted(maps.Keys(live)) {
-		if !listed[row] {
+		if _, ok := listed[row]; !ok {
 			t.Errorf("%s: say in blankArguments what a blank one does. If it names something, refuse it with core.BlankArgument", row)
 		}
 	}

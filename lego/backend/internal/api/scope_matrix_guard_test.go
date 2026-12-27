@@ -354,7 +354,7 @@ var otherMints = map[string][]string{
 		"agentsessions.Service.UpdateEnvironment",
 	},
 	"it decides where logs, metrics or alerts go": {
-		"logstreams.Service.authorizeOwnerWrite", "logstreams.Service.DeleteOwner", "logstreams.Service.authorizeResourceWrite",
+		"logstreams.Service.authorizeOwnerWrite", "logstreams.Service.deleteOwner", "logstreams.Service.authorizeResourceWrite",
 		"metricsstream.Service.authorizePutCreate", "metricsstream.Service.Put", "metricsstream.Service.Delete",
 		"postgres.Service.authorizeDatadogAPIKey",
 		"notifications.Service.RegisterDeviceSubscription", "notifications.Service.RegisterWebPushSubscription",

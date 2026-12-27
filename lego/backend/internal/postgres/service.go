@@ -516,9 +516,13 @@ type CreatePostgresRequest struct {
 	// invalid is a blank environmentId from GraphQL or MCP, refused once the
 	// caller is authorized (core.BlankEnvironment).
 	invalid error
-	// regionSent is REST's: the body named a region, so a blank one is
-	// refused rather than read as none (resourcemeta.CheckSentRegion).
+	// regionSent: the call named a region, so a blank one is refused rather
+	// than read as none (resourcemeta.CheckSentRegion).
 	regionSent bool
+	// planSent is GraphQL's: the call named a plan, so a blank one is
+	// refused rather than read as the default, as REST and MCP refuse it
+	// (w7/m1092).
+	planSent bool
 	// renderCreate is REST's and MCP's: the name and the version are judged
 	// as Render's REST create judges them, in its words: a name left out or
 	// empty (checkCreateName), and a version left out, null or blank
@@ -1324,7 +1328,7 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if err := checkCreateVersion(req.Version, req.renderCreate); err != nil {
 		return PostgresView{}, err
 	}
-	if req.Plan != "" && !postgresPlanKnown(req.Plan) {
+	if (req.Plan != "" || req.planSent) && !postgresPlanKnown(req.Plan) {
 		return PostgresView{}, UnsupportedPlanError()
 	}
 	if err := core.ValidateAllowList(req.IPAllowList); err != nil {

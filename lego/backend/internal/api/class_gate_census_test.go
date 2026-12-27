@@ -187,7 +187,7 @@ var classGateCensus = map[string]classGate{
 	// Where a workspace's logs, metrics and notifications are sent.
 	"logstreams.Service.authorizeOwnerWrite": {gate: exportGate, ops: []string{
 		"REST PUT /v1/logs/streams/owner/{ownerId}", "GQL Mutation.updateLogStream"}},
-	"logstreams.Service.DeleteOwner": {gate: exportGate, ops: []string{
+	"logstreams.Service.deleteOwner": {gate: exportGate, ops: []string{
 		"REST DELETE /v1/logs/streams/owner/{ownerId}", "GQL Mutation.deleteLogStreamSetting"}},
 	"logstreams.Service.authorizeResourceWrite": {gate: exportGate, ops: []string{
 		"REST PUT /v1/logs/streams/resource/{resourceId}", "REST DELETE /v1/logs/streams/resource/{resourceId}",

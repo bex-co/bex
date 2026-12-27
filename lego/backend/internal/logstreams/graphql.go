@@ -111,6 +111,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	}
 }
 
+// blankResource is the refusal of a resourceId sent blank, once the caller
+// may manage the workspace's default stream: read as left out, it changed or
+// deleted that default (w7/m1092).
+const blankResource = "resourceId must name the resource whose log stream setting to change; leave it out to change the workspace's default"
+
 // GraphQLMutation returns updateLogStream and deleteLogStreamSetting. Naming a
 // resourceId acts on that resource's override (setting, endpoint, token);
 // without one it acts on the workspace default (preview, endpoint, token).
@@ -144,6 +149,9 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					if err != nil {
 						return nil, err
 					}
+					if err := core.BlankArgument(gqlutil.StrPtr(p.Args, "resourceId"), blankResource); err != nil {
+						return nil, err
+					}
 					preview := gqlutil.Str(p.Args, "preview")
 					if preview == "" {
 						return nil, fmt.Errorf("%w: preview is required", core.ErrBadRequest)
@@ -166,7 +174,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				if resource := gqlutil.Str(p.Args, "resourceId"); resource != "" {
 					err = s.DeleteResource(p.Context, resource)
 				} else {
-					err = s.DeleteOwner(p.Context, gqlutil.Str(p.Args, "ownerId"))
+					err = s.deleteOwner(p.Context, gqlutil.Str(p.Args, "ownerId"), core.BlankArgument(gqlutil.StrPtr(p.Args, "resourceId"), blankResource))
 				}
 				return err == nil, err
 			},

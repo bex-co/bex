@@ -156,6 +156,7 @@ func newCensusEnv(t *testing.T, extra ...client.Object) *censusEnv {
 	}
 	fixture := map[string]string{
 		"blp-1": ids.New(ids.Blueprint), "whk-1": ids.New(ids.Webhook), "bds-1": "bds-aaaaaaaaaaaaaaaaaaaa",
+		"kv-1": kvEarly.Name, "pg-1": dbEarly.Name,
 	}
 	bps, bpID := newConformBlueprintStore("tea-a")
 	bps.bps[fixture["blp-1"]], bps.syncs[fixture["blp-1"]] = bps.bps[bpID], bps.syncs[bpID]
@@ -265,6 +266,7 @@ func newCensusEnv(t *testing.T, extra ...client.Object) *censusEnv {
 		d.CreatedAt = early.Add(time.Duration(i) * 7 * 24 * time.Hour)
 		d.UpdatedAt = d.CreatedAt
 		dks.disks[d.ID] = d
+		fixture["dsk-"+name] = d.ID
 	}
 	foreignDisk, _ := dks.CreateDisk(context.Background(), "tea-b", "", "other", "/other", 1)
 	rcs := newFakeRCStore()
@@ -273,6 +275,7 @@ func newCensusEnv(t *testing.T, extra ...client.Object) *censusEnv {
 		c.CreatedAt = early.Add(time.Duration(i) * 7 * 24 * time.Hour)
 		c.UpdatedAt = c.CreatedAt
 		rcs.rows[c.ID] = c
+		fixture["rgc-"+c.Name] = c.ID
 	}
 	foreignCred := store.RegistryCredential{ID: ids.New(ids.RegistryCredential), WorkspaceID: "tea-b", Name: "other", Host: "docker.io", Username: "carol", CreatedAt: at, UpdatedAt: at}
 	rcs.rows[foreignCred.ID] = foreignCred
@@ -288,6 +291,7 @@ func newCensusEnv(t *testing.T, extra ...client.Object) *censusEnv {
 		g.CreatedAt = early.Add(time.Duration(i) * 7 * 24 * time.Hour)
 		g.UpdatedAt = g.CreatedAt
 		evgs.groups[g.ID] = g
+		fixture["evg-"+g.Name] = g.ID
 	}
 	foreignGroupEnv := store.EnvGroup{ID: ids.New(ids.EnvGroup), TenantID: "tea-b", Name: "other", CreatedAt: at, UpdatedAt: at}
 	evgs.groups[foreignGroupEnv.ID] = foreignGroupEnv

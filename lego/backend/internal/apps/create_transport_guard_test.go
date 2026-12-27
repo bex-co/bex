@@ -694,7 +694,7 @@ func gqlCreateTransport(t *testing.T, svc *Service, shapes []createShape) create
 		name:   "GraphQL createService",
 		table:  "gqlCreateRules",
 		leaves: leaves,
-		shapes: spellShapes(shapes, leaves, nil),
+		shapes: spellShapes(shapes, leaves, gqlSpelling),
 		decode: func(in map[string]any) (CreateRequest, error) {
 			mapped.ran = false
 			res := graphql.Do(graphql.Params{Schema: schema, RequestString: "mutation { createService(" + gqlArgs(in) + ") }"})
@@ -860,6 +860,16 @@ func spellShapes(shapes []createShape, leaves []wireLeaf, spell func(map[string]
 		out[i] = shape
 	}
 	return out
+}
+
+// gqlSpelling leaves a shape's blank runtime, REST's spelling of none, out:
+// GraphQL refuses a runtime sent blank (w7/m1092).
+func gqlSpelling(flat map[string]any) map[string]any {
+	in := cloneWire(flat)
+	if in["runtime"] == "" {
+		delete(in, "runtime")
+	}
+	return in
 }
 
 // restSpelling nests a flat create the way a Render client sends it: the

@@ -1236,9 +1236,9 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				action := gqlutil.Str(p.Args, "action")
-				if action == "" {
-					action = agentsessionticket.ActionRead // Default to read for safety
+				action := agentsessionticket.ActionRead // Default to read for safety
+				if sent := gqlutil.StrPtr(p.Args, "action"); sent != nil {
+					action = *sent // a blank one is refused once the caller is authorized
 				}
 				return s.AttachTicket(p.Context, gqlutil.Str(p.Args, "id"), action)
 			},

@@ -203,7 +203,10 @@ func measureReach(t *testing.T) reachTable {
 // reachCalls is every call that can show what reaches the operations of want:
 // the sweep's, and those with a value its placeholders do not reach.
 func (f *authzFirstFixture) reachCalls(want func(op string) bool) []sweptAuthzCall {
-	calls := f.sweep(want)
+	// The call with each optional text blank holds the refusal's order, not
+	// what reaches the operation: a read may judge a blank against another
+	// relation, as list_logs' asks can_view_logs.
+	calls := f.sweep(want, false)
 	for _, row := range authorizeFirstRows {
 		if want(row.op) {
 			calls = append(calls, row.call(f, row.op))

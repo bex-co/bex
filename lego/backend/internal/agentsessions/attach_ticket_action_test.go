@@ -61,6 +61,14 @@ func TestAttachTicketUnknownActionIsABadRequest(t *testing.T) {
 	if len(res.Errors) != 1 || !strings.Contains(res.Errors[0].Message, core.ErrBadRequest.Error()) {
 		t.Errorf("GraphQL errors = %v, want one bad request", res.Errors)
 	}
+	// A blank action is refused too, as MCP's enum refuses it (w7/m1092).
+	res = graphql.Do(graphql.Params{
+		Schema: schema, Context: caller("alice"),
+		RequestString: `mutation { attachAgentSession(id: "` + id + `", action: "") { id } }`,
+	})
+	if len(res.Errors) != 1 || !strings.Contains(res.Errors[0].Message, want) {
+		t.Errorf("GraphQL blank action errors = %v, want one naming the two actions", res.Errors)
+	}
 
 	// MCP's schema refuses it before the call; an omitted action still reads.
 	client := newMCPClient(t, caller("alice"), svc)

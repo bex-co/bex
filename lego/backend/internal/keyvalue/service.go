@@ -240,13 +240,17 @@ type CreateKeyValueRequest struct {
 	// invalid is a blank environmentId from GraphQL or MCP, refused once the
 	// caller is authorized (core.BlankEnvironment).
 	invalid error
-	// regionSent is REST's: the body named a region, so a blank one is
-	// refused rather than read as none (resourcemeta.CheckSentRegion).
+	// regionSent: the call named a region, so a blank one is refused rather
+	// than read as none (resourcemeta.CheckSentRegion).
 	regionSent bool
-	// maxmemoryPolicySent and persistenceModeSent are MCP's: the call named
-	// the setting, so a blank one is refused rather than read as the
-	// default, as Render's create refuses it (w6/423).
+	// maxmemoryPolicySent and persistenceModeSent: the call named the
+	// setting, so a blank one is refused rather than read as the default, as
+	// Render's create refuses it (w6/423).
 	maxmemoryPolicySent, persistenceModeSent bool
+	// planSent is GraphQL's: the call named a plan, so a blank one is
+	// refused rather than read as the default, as REST and MCP refuse it
+	// (w7/m1092).
+	planSent bool
 }
 
 // validMaxmemoryPolicies / validPersistenceModes are the KeyValue CRD's enum
@@ -811,7 +815,7 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 		return KeyValueView{}, err
 	}
 	req.Plan = tiers.Valkey.CanonicalID(req.Plan)
-	if req.Plan == "" {
+	if req.Plan == "" && !req.planSent {
 		// An omitted plan is the catalog default (free): spell it out before
 		// every gate below, so the one-free pre-check, the tenant lock, the
 		// in-create holder check and the stored spec all see the free plan

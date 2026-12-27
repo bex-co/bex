@@ -784,11 +784,13 @@ type CreateBlueprintRequest struct {
 	Path         string            // defaults to render.yaml
 	Name         string            // defaults to repo basename
 	EnvVarValues map[string]string // values for sync:false env vars
-	// envVarValuesErr is why the caller's surface could not decode
-	// EnvVarValues. CreateBlueprint refuses with it after authorizing, so a
-	// caller with no access never reads it.
-	envVarValuesErr error
-	Confirm         string
+	// invalid is why the caller's surface refused the request: a name,
+	// branch, path or existingResources sent blank (blankBlueprintSource,
+	// blankExistingResources), or EnvVarValues it could not decode.
+	// CreateBlueprint refuses with it after authorizing, so a caller with no
+	// access never reads it.
+	invalid error
+	Confirm string
 	// ExistingResources is Render's existingResources for this one-step
 	// create: "" or adopt manages the resources the file names, create_new a
 	// separate set whose names carry this Blueprint's suffix (w8/m153).
@@ -832,6 +834,16 @@ type BlueprintResourceRef struct {
 }
 
 var errBlueprintExistingResourcesMode = fmt.Errorf("%w: existingResources must be adopt or create_new", core.ErrBadRequest)
+
+// blankExistingResources refuses GraphQL's existingResources sent blank,
+// which blueprintExistingResourcesMode reads as adopt, as MCP's enum and
+// createPlannedBlueprint refuse it (w7/m1092).
+func blankExistingResources(v *string) error {
+	if v != nil && *v == "" {
+		return errBlueprintExistingResourcesMode
+	}
+	return nil
+}
 
 // blueprintExistingResourcesMode reads Render's existingResources: empty or
 // adopt, or create_new.
@@ -1730,8 +1742,8 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 	if err := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate); err != nil {
 		return BlueprintView{}, err
 	}
-	if req.envVarValuesErr != nil {
-		return BlueprintView{}, req.envVarValuesErr
+	if req.invalid != nil {
+		return BlueprintView{}, req.invalid
 	}
 	if s.Blueprints == nil {
 		return BlueprintView{}, ErrBlueprintsUnavailable
