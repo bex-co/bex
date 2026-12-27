@@ -186,8 +186,10 @@ func (b *heldBody) release() {
 }
 
 // holdBody reads r's body before r passes on, in workspace's share of the
-// edge pod's room. The first read has Go's server write "100 Continue" at
-// once to a client that waits for it, and the app gets no Expect.
+// edge pod's room. A client that waits for "100 Continue" has it at once,
+// from bex's Traefik build as soon as the request has been read
+// (w8-routine/534), or from Go's server on this first read, and the app
+// gets no Expect, whatever its value.
 // X-Request-Start names the moment r passes on, as Render's proxy stamps it
 // once the edge has held the body (3.2 s after the header, for a body sent
 // 3 s after it, w8-routine/525). It reports false when it answered r

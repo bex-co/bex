@@ -457,8 +457,8 @@ func keepAlive(w http.ResponseWriter, r *http.Request) {
 // the whole body came with the request (captured 2026-12-27,
 // w8-routine/533). bex's Traefik build sends an answer keepAlive marks at
 // once, and ends the connection after it unless the body has been read; a
-// client that waits for "100 Continue" reads it as the body is read, as on
-// Render.
+// client that waits for "100 Continue" has read it before either, as on
+// Render (w8-routine/534).
 func readBody(r *http.Request) {
 	if r.ProtoMajor == 1 && r.Body != nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxHeldBody))
@@ -836,9 +836,10 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // redirect answers r with Render's redirect to the same path and raw query
 // on https://host; onward marks the hop on to a pair's canonical host.
 //
-// Render's edge reads the request's body before it redirects, and so
-// writes "100 Continue" first to a client that waits for it to send the
-// body (Expect: 100-continue), as Go's server does on the first read
+// Render's edge reads the request's body before it redirects, a "100
+// Continue" first to a client that waits for it to send the body (Expect:
+// 100-continue), which bex's Traefik build writes as soon as the request
+// has been read (w8-routine/534) and Go's server on this first read
 // (captured 2026-12-25, w8-routine/m997).
 func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host string, onward bool) {
 	if r.Body != nil {

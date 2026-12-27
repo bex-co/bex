@@ -37,11 +37,13 @@ import (
 // "Connection: keep-alive" and the connection then ends, unless the whole
 // body came with the request; error 1000, the 405 to a method Cloudflare
 // does not pass, the empty 400 to too many header fields and, over HTTPS,
-// the 520 of a cut-short escape come once the body has arrived, a "100
-// Continue" first to a client that waits for it, and keep the connection.
-// bex.22 fails it: PURGE waited for the body over HTTP/1.1, the others came
-// at once and closed over HTTP/1.0, and to a client that waits for "100
-// Continue" they came at once with no 100 and closed. Opt-in: needs Docker.
+// the 520 of a cut-short escape come once the body has arrived and keep
+// the connection. A client that waits for "100 Continue" reads it first,
+// ahead of each (w8-routine/534). bex.22 fails it: PURGE waited for the
+// body over HTTP/1.1, the others came at once and closed over HTTP/1.0,
+// and to a client that waits for "100 Continue" they came at once with no
+// 100 and closed; bex.23 wrote PURGE's 400 no 100 and "Connection: close".
+// Opt-in: needs Docker.
 func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send refused requests with a body on its way to the deployed Traefik build")
@@ -92,24 +94,21 @@ func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 			}
 			for _, row := range rows {
 				what := way.name + ", " + version + ": " + row.what
-				want := refusalBodyAnswer{row.status, "keep-alive", !row.waits, false, row.waits}
+				want := refusalBodyAnswer{row.status, "keep-alive", !row.waits, false, row.waits, ""}
 				if got := refusalBodyExchange(t, way.base, row.request+cl+"\r\n", "abc"); got != want {
 					t.Errorf("%s, the body on its way: %+v, want %+v", what, got, want)
 				}
-				want = refusalBodyAnswer{row.status, "keep-alive", true, false, true}
+				want = refusalBodyAnswer{row.status, "keep-alive", true, false, true, ""}
 				if got := refusalBodyExchange(t, way.base, row.request+cl+"\r\nabc", ""); got != want {
 					t.Errorf("%s, the whole body: %+v, want %+v", what, got, want)
 				}
 				if version == "HTTP/1.0" {
 					continue
 				}
-				// A client that waits for "100 Continue": before PURGE's
-				// 400 the edge still writes none (w8-routine/534), and the
-				// connection ends at once.
-				want = refusalBodyAnswer{row.status, "close", true, false, false}
-				if row.waits {
-					want = refusalBodyAnswer{row.status, "keep-alive", false, true, true}
-				}
+				// A client that waits for "100 Continue" reads it first,
+				// ahead of PURGE's 400 too, which then ends the connection
+				// at once (w8-routine/534).
+				want = refusalBodyAnswer{row.status, "keep-alive", !row.waits, true, row.waits, ""}
 				if got := refusalBodyExchange(t, way.base, row.request+"Expect: 100-continue\r\n"+cl+"\r\n", "abc"); got != want {
 					t.Errorf("%s, 100-continue: %+v, want %+v", what, got, want)
 				}
@@ -122,24 +121,31 @@ func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 type refusalBodyAnswer struct {
 	status, connection string
 	// early: the answer came before the rest of the body was sent;
-	// continued: a 100 Continue came first; kept: the connection then
-	// served the next request.
+	// continued: a 100 Continue came before it too; kept: the connection
+	// then served the next request.
 	early, continued, kept bool
+	// body is a 200's body, the app's.
+	body string
 }
 
 // refusalBodyExchange sends request on a new connection to base, waits
 // half a second for an answer, sends rest and the next request, and reads
-// the answer, if it has not come, and the next one.
+// the answer, if it has not come, and the next one. A 100 Continue after
+// the rest was sent, or one that carries a field, fails the test.
 func refusalBodyExchange(t *testing.T, base, request, rest string) (a refusalBodyAnswer) {
 	t.Helper()
 	conn, br := keepAliveDial(t, base)
 	defer func() { _ = conn.Close() }()
 	method := strings.Fields(request)[0]
+	sent := false
 	final := func() (*http.Response, error) {
 		for {
 			resp, err := http.ReadResponse(br, &http.Request{Method: method})
 			if err != nil || resp.StatusCode != http.StatusContinue {
 				return resp, err
+			}
+			if sent || len(resp.Header) > 0 {
+				t.Errorf("%q: a 100 Continue with %v, after the rest was sent: %v", keepAliveLine(request), resp.Header, sent)
 			}
 			a.continued = true
 		}
@@ -156,6 +162,7 @@ func refusalBodyExchange(t *testing.T, base, request, rest string) (a refusalBod
 		t.Fatalf("%q: %v", keepAliveLine(request), err)
 	}
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	sent = true
 	if _, err := io.WriteString(conn, rest+keepAliveNext); err != nil && !a.early {
 		t.Fatalf("%q: sending the rest: %v", keepAliveLine(request), err)
 	}
@@ -164,8 +171,11 @@ func refusalBodyExchange(t *testing.T, base, request, rest string) (a refusalBod
 			t.Fatalf("%q: no answer after the rest of the body: %v", keepAliveLine(request), err)
 		}
 	}
-	_, _ = io.Copy(io.Discard, resp.Body)
+	body, _ := io.ReadAll(resp.Body)
 	a.status = strconv.Itoa(resp.StatusCode)
+	if resp.StatusCode == http.StatusOK {
+		a.body = string(body)
+	}
 	a.connection = resp.Header.Get("Connection")
 	if resp.Close {
 		a.connection = "close"
