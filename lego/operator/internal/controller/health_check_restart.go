@@ -120,12 +120,9 @@ func (r *AppReconciler) healthCheckRestart(ctx context.Context, pod *corev1.Pod,
 // livenessKillOf reads events, all of pod's, for a liveness kill of cs during
 // the run that ended at t, and what the failing check last got back.
 func livenessKillOf(events []corev1.Event, pod *corev1.Pod, cs corev1.ContainerStatus, t *corev1.ContainerStateTerminated) healthCheckKill {
-	container := "spec.containers{" + cs.Name + "}"
 	for _, e := range events {
 		m := livenessKillMessage.FindStringSubmatch(e.Message)
-		if e.Reason != killingEventReason || m == nil || m[1] != cs.Name ||
-			e.InvolvedObject.UID != "" && e.InvolvedObject.UID != pod.UID ||
-			e.InvolvedObject.FieldPath != "" && e.InvolvedObject.FieldPath != container ||
+		if e.Reason != killingEventReason || m == nil || m[1] != cs.Name || !eventNames(e, pod, cs.Name) ||
 			!seenDuring(e, t.StartedAt.Time, t.FinishedAt.Time) {
 			continue
 		}

@@ -530,12 +530,22 @@ func (r *AppReconciler) prePullPod(ctx context.Context, job *batchv1.Job) (*core
 // boundFor is how long ago pod was bound to its node, 0 when its status does
 // not say yet.
 func boundFor(pod *corev1.Pod) time.Duration {
+	at := boundAt(pod)
+	if at.IsZero() {
+		return 0
+	}
+	return time.Since(at)
+}
+
+// boundAt is when pod was bound to its node, zero when its status does not say
+// yet.
+func boundAt(pod *corev1.Pod) time.Time {
 	for _, c := range pod.Status.Conditions {
-		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionTrue && !c.LastTransitionTime.IsZero() {
-			return time.Since(c.LastTransitionTime.Time)
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionTrue {
+			return c.LastTransitionTime.Time
 		}
 	}
-	return 0
+	return time.Time{}
 }
 
 // settleDiskPrePull ends prePull once its rollout's template is written and

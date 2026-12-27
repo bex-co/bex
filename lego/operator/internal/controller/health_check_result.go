@@ -173,11 +173,8 @@ func (r *AppReconciler) readHealthCheckResult(ctx context.Context, app *appv1alp
 // newestHealthCheckResult is the newest of the stalled container's Unhealthy
 // events that carries a check's result, in Render's words; "" when none does.
 func newestHealthCheckResult(events []corev1.Event, stall *probeStall) string {
-	container := "spec.containers{" + stall.status.Name + "}"
 	events = slices.DeleteFunc(slices.Clone(events), func(e corev1.Event) bool {
-		return e.Reason != unhealthyEventReason ||
-			e.InvolvedObject.UID != "" && e.InvolvedObject.UID != stall.pod.UID ||
-			e.InvolvedObject.FieldPath != "" && e.InvolvedObject.FieldPath != container
+		return e.Reason != unhealthyEventReason || !eventNames(e, stall.pod, stall.status.Name)
 	})
 	slices.SortStableFunc(events, func(a, b corev1.Event) int { return eventLastSeen(b).Compare(eventLastSeen(a)) })
 	for _, e := range events {
@@ -186,6 +183,14 @@ func newestHealthCheckResult(events []corev1.Event, stall *probeStall) string {
 		}
 	}
 	return ""
+}
+
+// eventNames reports whether e, one of the events listed for pod's name, is
+// about this pod and its container name: not an earlier pod of the same name,
+// nor another container. An event that leaves either out counts.
+func eventNames(e corev1.Event, pod *corev1.Pod, name string) bool {
+	return (e.InvolvedObject.UID == "" || e.InvolvedObject.UID == pod.UID) &&
+		(e.InvolvedObject.FieldPath == "" || e.InvolvedObject.FieldPath == "spec.containers{"+name+"}")
 }
 
 // eventLastSeen is when an event last happened, whichever API wrote it: the

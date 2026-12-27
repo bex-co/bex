@@ -327,6 +327,70 @@ var _ = Describe("One-off jobs (AppJob)", func() {
 		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "an ended job's configuration copy is deleted")
 	})
 
+	It("ends a job whose image still cannot be pulled 30 minutes after its pod was scheduled, but never cuts a retry", func() {
+		f := setUp("appjob-pull-limit")
+		create(f, "job-pull000000000000000001", "exit 0", "starter")
+		reconcileJob(f, "job-pull000000000000000001")
+		kj := kubeJob("job-pull000000000000000001")
+		copyName := kj.Spec.Template.Spec.Containers[0].EnvFrom[0].SecretRef.Name
+
+		scheduled := metav1.NewTime(time.Now().Truncate(time.Second))
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: kj.Name + "-abcde", Namespace: "default", Labels: kj.Spec.Template.Labels},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: appContainerName, Image: servedImage}}},
+		}
+		Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+		pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: scheduled}}
+		const cause = "429 Too Many Requests"
+		observeAt := func(after time.Duration, reason, message string) {
+			GinkgoHelper()
+			pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+				Name: appContainerName, Image: servedImage,
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: message}},
+			}}
+			Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+			f.jobs.Now = func() time.Time { return scheduled.Add(after) }
+			reconcileJob(f, kj.Name)
+		}
+		expectPending := func(why string) {
+			GinkgoHelper()
+			status := appJob(kj.Name).Status
+			Expect(status.Phase).To(Equal(appv1alpha1.AppJobPending), why)
+			Expect(status.Reason+status.Message).To(BeEmpty(), why)
+			kubeJob(kj.Name)
+		}
+		event := func(reason string, after time.Duration) {
+			GinkgoHelper()
+			Expect(k8sClient.Create(ctx, &corev1.Event{
+				ObjectMeta: metav1.ObjectMeta{Name: pod.Name + "." + strings.ToLower(reason), Namespace: "default"},
+				InvolvedObject: corev1.ObjectReference{Kind: "Pod", Namespace: "default", Name: pod.Name, UID: pod.UID,
+					FieldPath: "spec.containers{" + appContainerName + "}"},
+				Reason: reason, Type: corev1.EventTypeNormal, LastTimestamp: metav1.NewTime(scheduled.Add(after)),
+			})).To(Succeed())
+		}
+
+		observeAt(29*time.Minute, "ErrImagePull", cause)
+		expectPending("before the limit")
+		observeAt(31*time.Minute, imagePullBackOff, "Back-off pulling image: ErrImagePull: "+cause)
+		expectPending("in back-off, whose next attempt may be running")
+		event("Pulling", 35*time.Minute)
+		observeAt(36*time.Minute, "ErrImagePull", cause)
+		expectPending("while a retry runs under the last error")
+
+		event("Failed", 37*time.Minute)
+		observeAt(37*time.Minute, "ErrImagePull", cause)
+		status := appJob(kj.Name).Status
+		Expect(status.Phase).To(Equal(appv1alpha1.AppJobFailed))
+		Expect(status.Reason).To(Equal(appv1alpha1.AppJobReasonImagePullFailed))
+		Expect(status.Message).To(HavePrefix("The job's image could not be pulled: "))
+		Expect(status.Message).To(ContainSubstring("registry.test"))
+		Expect(status.Message).To(ContainSubstring("rate"))
+		Expect(status.StartedAt).To(BeNil(), "a job that never started is not billed")
+		Expect(status.FinishedAt.Time).To(BeTemporally("==", scheduled.Add(37*time.Minute)))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(kj), &batchv1.Job{}))).To(BeTrue(), "the Job is deleted")
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Namespace: "default", Name: copyName}, &corev1.Secret{}))).To(BeTrue())
+	})
+
 	// w6/m1000 t001: an ephemeral shell is the same release and plan running
 	// bex's idle helper in place of the start command.
 	for _, imageVolume := range []bool{true, false} {

@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -66,6 +67,11 @@ const (
 	appJobTTLSeconds = 3600
 	// appJobResync re-reads a job in flight even when no event arrives.
 	appJobResync = time.Minute
+	// appJobPullLimit is how long after its pod was scheduled a job's image
+	// may keep failing to pull before the job ends: a pre-deploy step's 30
+	// minutes. Counted from scheduling, so the wait for a node is free. A
+	// refusal ends the job sooner (predeploy.PermanentPullFailure).
+	appJobPullLimit = 30 * time.Minute
 )
 
 // AppJobReconciler reconciles AppJob objects.
@@ -198,9 +204,17 @@ func (r *AppJobReconciler) observe(ctx context.Context, job *appv1alpha1.AppJob)
 	if seen.phase.Terminal() {
 		return ctrl.Result{}, r.end(ctx, job, seen.phase, seen.reason, seen.message, &seen)
 	}
-	if seen.failedPullPod != nil {
-		// A pull that can never succeed would otherwise hold the job pending
-		// until its 30-day deadline.
+	pullFailed := seen.failedPullPod != nil
+	if pullFailed && seen.pullTransient {
+		retrying, err := r.pullRetrying(ctx, seen.failedPullPod)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("list the image pulls of job %s: %w", job.Name, err)
+		}
+		pullFailed = !retrying
+	}
+	if pullFailed {
+		// The failing pull would otherwise hold the job pending until its
+		// 30-day deadline.
 		if err := r.Delete(ctx, kj, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, err
 		}
@@ -300,9 +314,13 @@ type appJobObservation struct {
 	exitCode                    *int32
 	podName                     string
 	// failedPull is the app container of failedPullPod, whose image can never
-	// be pulled; the pod is nil otherwise.
+	// be pulled or still could not be after appJobPullLimit; the pod is nil
+	// otherwise.
 	failedPullPod *corev1.Pod
 	failedPull    corev1.ContainerStatus
+	// pullTransient says failedPull may still succeed on a retry, so one that
+	// is running must not be cut (pullRetrying).
+	pullTransient bool
 }
 
 // observeAppJob reads a job's state from its Kubernetes Job and pods: Running
@@ -327,6 +345,8 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 				seen.startedAt = startedOrNil(cs.State.Running.StartedAt)
 			case cs.State.Waiting != nil && predeploy.PermanentPullFailure(cs.State.Waiting, pods[i].CreationTimestamp.Time, now):
 				seen.failedPullPod, seen.failedPull = &pods[i], cs
+			case cs.State.Waiting != nil && pullPastLimit(&pods[i], cs.State.Waiting, now):
+				seen.failedPullPod, seen.failedPull, seen.pullTransient = &pods[i], cs, true
 			}
 		}
 	}
@@ -357,7 +377,58 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 	return seen
 }
 
-// appJobPullFailure says why a job's image can never be pulled, with the cause
+// pullPastLimit reports a pull attempt of pod's app container that failed
+// appJobPullLimit or more after the pod was scheduled.
+//
+// Only ErrImagePull says an attempt has just ended: the kubelet shows it until
+// it next looks at the pod, 10 to 15 seconds later, and then ImagePullBackOff
+// until the next attempt has failed too. That attempt may be downloading the
+// image, and the pod's events cannot rule it out: the kubelet's recorder allows
+// a pod 25 events of a type and then one per 5 minutes, back-off spends them,
+// and the attempt's Pulling event is usually dropped. A job in back-off at the
+// limit therefore ends with its next failed attempt, which the kubelet starts
+// at most 5 minutes after the last.
+func pullPastLimit(pod *corev1.Pod, w *corev1.ContainerStateWaiting, now time.Time) bool {
+	scheduled := boundAt(pod)
+	return w.Reason == "ErrImagePull" && !scheduled.IsZero() && now.Sub(scheduled) >= appJobPullLimit
+}
+
+// pullRetrying reports whether pod's events say its app container is being
+// pulled again. After an attempt that took over ten minutes to fail the
+// kubelet's back-off starts afresh, and it retries while the pod still shows
+// ErrImagePull.
+func (r *AppJobReconciler) pullRetrying(ctx context.Context, pod *corev1.Pod) (bool, error) {
+	// Never the cached client, which would watch every event in the cluster
+	// (health_check_result.go).
+	var events corev1.EventList
+	if err := cmp.Or(r.Apps.APIReader, client.Reader(r.Client)).List(ctx, &events, client.InNamespace(pod.Namespace),
+		client.MatchingFields{"involvedObject.name": pod.Name}); err != nil {
+		return false, err
+	}
+	return pullNewest(events.Items, pod), nil
+}
+
+// pullNewest reports whether events show a pull of pod's app container that
+// started after the last failure. Their times are whole seconds, so an attempt
+// whose start and failure tie is over.
+func pullNewest(events []corev1.Event, pod *corev1.Pod) bool {
+	var started, failed time.Time
+	for _, e := range events {
+		if !eventNames(e, pod, appContainerName) {
+			continue
+		}
+		at := eventLastSeen(e)
+		switch {
+		case e.Reason == "Pulling" && at.After(started):
+			started = at
+		case (e.Reason == "Failed" || e.Reason == "BackOff") && at.After(failed):
+			failed = at
+		}
+	}
+	return started.After(failed)
+}
+
+// appJobPullFailure says why a job's image could not be pulled, with the cause
 // a deploy of the same image names (pullFailureMessage), as the outcome of a
 // job that has ended.
 func (r *AppReconciler) appJobPullFailure(ctx context.Context, pod *corev1.Pod, cs corev1.ContainerStatus) string {

@@ -139,6 +139,88 @@ func TestObserveAppJob(t *testing.T) {
 	}
 }
 
+// An image that keeps failing to pull ends its job 30 minutes after its pod was
+// scheduled, on the first attempt that fails from then on. A pull that is only
+// slow never does, nor does back-off, under which the next attempt may already
+// be downloading.
+func TestAppJobPullLimit(t *testing.T) {
+	const (
+		rateLimited = `failed to pull and unpack image "docker.io/acme/job:v1": unexpected status from HEAD request to https://registry-1.docker.io/v2/acme/job/manifests/v1: 429 Too Many Requests`
+		unavailable = `failed to resolve reference "ghcr.io/acme/job:v1": unexpected status from HEAD request to https://ghcr.io/v2/acme/job/manifests/v1: 503 Service Unavailable`
+		timedOut    = `failed to resolve reference "registry.example/job:v1": failed to do request: Head "https://registry.example/v2/job/manifests/v1": dial tcp 192.0.2.1:443: i/o timeout`
+		bareBackOff = `Back-off pulling image "docker.io/acme/job:v1"`
+	)
+	scheduled := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, reason, message string
+		createdBefore, after  time.Duration
+		unscheduled           bool
+		ended                 bool
+	}{
+		{name: "429 at 29 minutes", reason: "ErrImagePull", message: rateLimited, after: 29 * time.Minute},
+		{name: "429 at 30 minutes", reason: "ErrImagePull", message: rateLimited, after: 30 * time.Minute, ended: true},
+		{name: "503 at 29 minutes", reason: "ErrImagePull", message: unavailable, after: 29 * time.Minute},
+		{name: "503 at 30 minutes", reason: "ErrImagePull", message: unavailable, after: 30 * time.Minute, ended: true},
+		{name: "timeout at 29 minutes", reason: "ErrImagePull", message: timedOut, after: 29 * time.Minute},
+		{name: "timeout at 30 minutes", reason: "ErrImagePull", message: timedOut, after: 30 * time.Minute, ended: true},
+		{name: "an attempt that failed after a bare back-off at 29 minutes", reason: "ErrImagePull", message: bareBackOff, after: 29 * time.Minute},
+		{name: "an attempt that failed after a bare back-off at 30 minutes", reason: "ErrImagePull", message: bareBackOff, after: 30 * time.Minute, ended: true},
+		{name: "bare back-off past the limit waits for its next attempt", reason: imagePullBackOff, message: bareBackOff, after: 34 * time.Minute},
+		{name: "back-off naming its cause past the limit waits too", reason: imagePullBackOff, message: bareBackOff + ": ErrImagePull: " + rateLimited, after: 34 * time.Minute},
+		{name: "a slow first pull at 24 hours", reason: "ContainerCreating", after: 24 * time.Hour},
+		{name: "created 31 minutes ago, scheduled 5 minutes ago", reason: "ErrImagePull", message: rateLimited, createdBefore: 26 * time.Minute, after: 5 * time.Minute},
+		{name: "not known to be scheduled", reason: "ErrImagePull", message: rateLimited, after: 24 * time.Hour, unscheduled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "job-1-pod", CreationTimestamp: metav1.NewTime(scheduled.Add(-tc.createdBefore))},
+				Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+					Name: appContainerName, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: tc.reason, Message: tc.message}},
+				}}},
+			}
+			if !tc.unscheduled {
+				pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(scheduled)}}
+			}
+			seen := observeAppJob(&batchv1.Job{}, []corev1.Pod{pod}, scheduled.Add(tc.after), false)
+			if seen.phase != appv1alpha1.AppJobPending || (seen.failedPullPod != nil) != tc.ended || seen.pullTransient != tc.ended {
+				t.Fatalf("observed %+v, want ended %v", seen, tc.ended)
+			}
+		})
+	}
+}
+
+// The start of a pull counts as running until an event says it failed. Another
+// pod's or another container's events say nothing about this one.
+func TestPullNewest(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 30, 0, 0, time.UTC)
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-1-pod", UID: "uid-1"}}
+	event := func(reason string, ago time.Duration) corev1.Event {
+		return corev1.Event{
+			InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: pod.Name, UID: pod.UID, FieldPath: "spec.containers{" + appContainerName + "}"},
+			Reason:         reason, LastTimestamp: metav1.NewTime(now.Add(-ago)),
+		}
+	}
+	otherPod, sidecar := event("Failed", 0), event("Failed", 0)
+	otherPod.InvolvedObject.UID, sidecar.InvolvedObject.FieldPath = "uid-0", "spec.containers{sidecar}"
+	for _, tc := range []struct {
+		name   string
+		events []corev1.Event
+		want   bool
+	}{
+		{"no events", nil, false},
+		{"a retry since the failure", []corev1.Event{event("Pulling", time.Minute), event("Failed", 70*time.Second)}, true},
+		{"a retry since the back-off", []corev1.Event{event("BackOff", 70*time.Second), event("Pulling", time.Minute)}, true},
+		{"the attempt failed", []corev1.Event{event("Pulling", time.Minute), event("Failed", 30*time.Second)}, false},
+		{"the attempt failed within its second", []corev1.Event{event("Failed", time.Minute), event("Pulling", time.Minute)}, false},
+		{"back-off since the attempt", []corev1.Event{event("Pulling", time.Minute), event("BackOff", 30*time.Second)}, false},
+		{"only other containers failed since", []corev1.Event{event("Pulling", time.Minute), otherPod, sidecar}, true},
+	} {
+		if got := pullNewest(tc.events, pod); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // TestAppJobObservePersistsFailureMetadata pins w38/m1052: AppJobReconciler
 // persists observed memoryLimit on OOMKilled and evictionReason on Evicted onto
 // AppJob.Status when the backing Kubernetes Job fails.
