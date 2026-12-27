@@ -3073,6 +3073,31 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
     expect(acceptBody(calls).grant_access_token_audience).toEqual([RESOURCE]);
   });
 
+  // That endpoint's 401 asks for bex.cloud_agents alone, and Claude Code
+  // 2.1.358 and Codex 0.177.3 then ask for it with offline_access (w37/050).
+  it.each(["claude", "codex"])(
+    "lists and grants %s only bex.cloud_agents and offline_access for /mcp/cloud-agents, so it refreshes",
+    async (clientId) => {
+      const asked = ["bex.cloud_agents", "offline_access"];
+      const calls = mockUpstreams({
+        lookupBody: agentConsent({
+          clientId,
+          resources: [`${RESOURCE}/cloud-agents`],
+          scope: asked,
+        }),
+      });
+
+      const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect(view).toMatchObject({ scopes: asked, audiences: [RESOURCE] });
+
+      await handleConsentDecision(decisionReq(approve));
+      expect(acceptBody(calls)).toMatchObject({
+        grant_scope: asked,
+        grant_access_token_audience: [RESOURCE],
+      });
+    },
+  );
+
   it.each([
     ["another server", ["https://mcp.render.com/mcp"]],
     ["a near-match", [`${RESOURCE}/`]],

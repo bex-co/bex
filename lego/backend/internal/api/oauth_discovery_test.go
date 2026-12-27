@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -111,7 +112,9 @@ func TestWWWAuthenticateResourceMetadata(t *testing.T) {
 // path-inserted URL (RFC 9728 §3.1), each naming the endpoint as its resource:
 // §3.3 has a client refuse a document whose resource is not the URL it was
 // inserted into. Render's server serves /.well-known/oauth-protected-resource/mcp
-// as its root, naming https://mcp.render.com/mcp (w37/m1144).
+// as its root, naming https://mcp.render.com/mcp (w37/m1144). The root and
+// /mcp documents list every advertised scope; /mcp/cloud-agents' lists only
+// bex.cloud_agents, as Devin's lists only `devin` (w37/050).
 func TestProtectedResourceMetadataEndpoint(t *testing.T) {
 	newHandler := func(issuer, resource string) http.Handler {
 		t.Helper()
@@ -125,10 +128,19 @@ func TestProtectedResourceMetadataEndpoint(t *testing.T) {
 		}
 		return h
 	}
-	documents := []struct{ path, resource string }{
-		{"/.well-known/oauth-protected-resource", "https://api.bex.co/mcp"},
-		{"/.well-known/oauth-protected-resource/mcp", "https://api.bex.co/mcp"},
-		{"/.well-known/oauth-protected-resource/mcp/cloud-agents", "https://api.bex.co/mcp/cloud-agents"},
+	// Round-14 #1 / w8/m27 / w2/m78: discovery advertises the closed
+	// least-privilege vocabulary so MCP clients request exactly those scopes.
+	// bex.api is a platform-client compatibility alias and is not advertised;
+	// there is no bex.api.read rename. OAUTH_API_SCOPE is not a derivation
+	// base for this list.
+	every := []string{core.ScopeRead, core.ScopeWrite, core.ScopeSensitive, core.ScopeCloudAgents}
+	documents := []struct {
+		path, resource string
+		scopes         []string
+	}{
+		{"/.well-known/oauth-protected-resource", "https://api.bex.co/mcp", every},
+		{"/.well-known/oauth-protected-resource/mcp", "https://api.bex.co/mcp", every},
+		{"/.well-known/oauth-protected-resource/mcp/cloud-agents", "https://api.bex.co/mcp/cloud-agents", []string{core.ScopeCloudAgents}},
 	}
 
 	t.Run("serves-metadata-when-configured", func(t *testing.T) {
@@ -156,13 +168,8 @@ func TestProtectedResourceMetadataEndpoint(t *testing.T) {
 			if len(body.BearerMethods) != 1 || body.BearerMethods[0] != "header" {
 				t.Fatalf("%s: bearer_methods_supported = %v, want [header] as Render's", doc.path, body.BearerMethods)
 			}
-			// Round-14 #1 / w8/m27 / w2/m78: discovery advertises the closed
-			// least-privilege vocabulary so MCP clients request exactly those
-			// scopes. bex.api is a platform-client compatibility alias and is
-			// not advertised; there is no bex.api.read rename. OAUTH_API_SCOPE
-			// is not a derivation base for this list.
-			if got := body.ScopesSupported; len(got) != 4 || got[0] != core.ScopeRead || got[1] != core.ScopeWrite || got[2] != core.ScopeSensitive || got[3] != core.ScopeCloudAgents {
-				t.Fatalf("%s: scopes_supported = %v, want %v", doc.path, body.ScopesSupported, core.AdvertisedScopes())
+			if !slices.Equal(body.ScopesSupported, doc.scopes) {
+				t.Fatalf("%s: scopes_supported = %v, want %v", doc.path, body.ScopesSupported, doc.scopes)
 			}
 		}
 	})
@@ -181,7 +188,9 @@ func TestProtectedResourceMetadataEndpoint(t *testing.T) {
 // `Bearer realm="https://mcp.render.com/mcp", resource_metadata="https://mcp.render.com/.well-known/oauth-protected-resource/mcp"`:
 // the endpoint as the realm and its own path-inserted metadata URL, for a
 // request with no credential and one with a token Hydra does not know alike.
-// The rest of the API keeps the root document's (w37/m1144).
+// /mcp/cloud-agents' then asks for its scope, as Devin's 401 ends in
+// `scope="devin"` (w37/050). The rest of the API keeps the root document's
+// (w37/m1144).
 func TestMCPChallengesNameTheirOwnMetadata(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
 	srv.HydraAdminURL = fakeHydraURL(t)
@@ -189,7 +198,7 @@ func TestMCPChallengesNameTheirOwnMetadata(t *testing.T) {
 	h := buildHandler(t, srv)
 	const (
 		mcp         = `Bearer realm="https://api.bex.co/mcp", resource_metadata="https://api.bex.co/.well-known/oauth-protected-resource/mcp"`
-		cloudAgents = `Bearer realm="https://api.bex.co/mcp/cloud-agents", resource_metadata="https://api.bex.co/.well-known/oauth-protected-resource/mcp/cloud-agents"`
+		cloudAgents = `Bearer realm="https://api.bex.co/mcp/cloud-agents", resource_metadata="https://api.bex.co/.well-known/oauth-protected-resource/mcp/cloud-agents", scope="bex.cloud_agents"`
 		api         = `Bearer resource_metadata="https://api.bex.co/.well-known/oauth-protected-resource"`
 	)
 	for _, tc := range []struct{ method, path, token, want string }{
@@ -215,7 +224,10 @@ func TestMCPChallengesNameTheirOwnMetadata(t *testing.T) {
 // does, finds each endpoint's authorization server from its 401 alone.
 // Before w37/m1144 /mcp/cloud-agents' 401 named the root document, whose
 // resource is /mcp, and its own document named /mcp too, so such a client
-// refused both and took bex-api's origin for the authorization server.
+// refused both and took bex-api's origin for the authorization server. The
+// scope it then asks for is the challenge's, the first source of the MCP
+// authorization spec's scope selection: bex.cloud_agents on
+// /mcp/cloud-agents, and none on /mcp, as on Render's (w37/050).
 func TestStrictMCPClientDiscoversEachEndpointsAuthorizationServer(t *testing.T) {
 	ts := httptest.NewUnstartedServer(nil)
 	origin := "http://" + ts.Listener.Addr().String()
@@ -225,7 +237,7 @@ func TestStrictMCPClientDiscoversEachEndpointsAuthorizationServer(t *testing.T) 
 	ts.Config.Handler = buildHandler(t, srv)
 	ts.Start()
 	t.Cleanup(ts.Close)
-	for _, path := range []string{"/mcp", cloudAgentsMountPath} {
+	for path, scope := range map[string]string{"/mcp": "", cloudAgentsMountPath: core.ScopeCloudAgents} {
 		endpoint := origin + path
 		resp, err := ts.Client().Post(endpoint, "application/json", strings.NewReader(`{}`))
 		if err != nil {
@@ -239,11 +251,14 @@ func TestStrictMCPClientDiscoversEachEndpointsAuthorizationServer(t *testing.T) 
 		if err != nil {
 			t.Fatalf("%s: the challenge does not parse: %v", path, err)
 		}
-		var metadataURL string
+		var metadataURL, asked string
 		for _, c := range challenges {
 			if c.Scheme == "bearer" {
-				metadataURL = c.Params["resource_metadata"]
+				metadataURL, asked = c.Params["resource_metadata"], c.Params["scope"]
 			}
+		}
+		if asked != scope {
+			t.Errorf("%s: the challenge asks for scope %q, want %q", path, asked, scope)
 		}
 		prm, err := oauthex.GetProtectedResourceMetadata(t.Context(), metadataURL, endpoint, ts.Client())
 		if err != nil {

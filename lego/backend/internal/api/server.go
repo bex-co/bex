@@ -2280,11 +2280,15 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// exactly these; bex.api is a platform-client compatibility alias and is
 	// not advertised.
 	for _, pr := range s.protectedResources() {
+		scopes := core.AdvertisedScopes()
+		if pr.scope != "" {
+			scopes = []string{pr.scope}
+		}
 		doc := map[string]any{
 			"resource":                 pr.resource,
 			"authorization_servers":    []string{s.OAuthIssuer},
 			"bearer_methods_supported": []string{"header"},
-			"scopes_supported":         core.AdvertisedScopes(),
+			"scopes_supported":         scopes,
 		}
 		mux.HandleFunc("GET "+protectedResourceMetadataPath+pr.path, func(w http.ResponseWriter, _ *http.Request) {
 			core.WriteJSON(w, http.StatusOK, doc)
@@ -2434,6 +2438,11 @@ func (s *Server) resourceMetadataURL() string {
 // well-known path followed by path, naming resource.
 type protectedResource struct {
 	path, resource string
+	// scope is the one scope the endpoint's 401 asks for and its document
+	// lists, as Devin's server asks for `devin` (w37/050). Empty for the root
+	// document and /mcp, which list every advertised scope and whose 401, like
+	// Render's, asks for none.
+	scope string
 }
 
 // protectedResources are the documents bex-api serves, none when discovery
@@ -2442,7 +2451,9 @@ type protectedResource struct {
 // naming the endpoint's URL, which is what RFC 9728 §3.3 has a client check
 // (w37/m1144). Every token is bound to BEX_OAUTH_RESOURCE, the /mcp URL
 // (agentsetup), and the consent page grants it for the /cloud-agents
-// resource too, so the cloud-agents document mints no second audience.
+// resource too, so the cloud-agents document mints no second audience. That
+// endpoint asks for bex.cloud_agents alone, the scope its toolset needs
+// (ADR094 D9).
 func (s *Server) protectedResources() []protectedResource {
 	origin := s.resourceOrigin()
 	if origin == "" {
@@ -2450,21 +2461,31 @@ func (s *Server) protectedResources() []protectedResource {
 	}
 	out := []protectedResource{{resource: s.OAuthResource}}
 	for _, path := range mcpEndpointPaths {
-		out = append(out, protectedResource{path: path, resource: origin + path})
+		pr := protectedResource{path: path, resource: origin + path}
+		if path == cloudAgentsMountPath {
+			pr.scope = core.ScopeCloudAgents
+		}
+		out = append(out, pr)
 	}
 	return out
 }
 
 // mcpChallenges is the WWW-Authenticate challenge of each MCP endpoint's 401,
 // by path, as Render's server words its own: the endpoint's URL as the realm
-// and its path-inserted metadata URL (w37/m1144).
+// and its path-inserted metadata URL (w37/m1144), then the endpoint's own
+// scope when it has one, as Devin's server names `devin` (w37/050).
 func (s *Server) mcpChallenges() map[string]string {
 	metadata := s.resourceMetadataURL()
 	out := map[string]string{}
 	for _, pr := range s.protectedResources() {
-		if pr.path != "" {
-			out[pr.path] = `Bearer realm="` + pr.resource + `", resource_metadata="` + metadata + pr.path + `"`
+		if pr.path == "" {
+			continue
 		}
+		challenge := `Bearer realm="` + pr.resource + `", resource_metadata="` + metadata + pr.path + `"`
+		if pr.scope != "" {
+			challenge += `, scope="` + pr.scope + `"`
+		}
+		out[pr.path] = challenge
 	}
 	return out
 }
