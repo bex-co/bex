@@ -218,7 +218,7 @@ func (e *unreadEdge) testReadAsCloudflare(t *testing.T) {
 			status, _, header, body := rawAnswerParts(answer)
 			var seen http.Header
 			_ = json.Unmarshal([]byte(body), &seen)
-			if status != "HTTP/1.1 200 OK" || header["X-Probe-Host"] != "probe.onbex.co" || e.reached.Load() != before+1 ||
+			if status != "HTTP/1.1 200 OK" || header["x-probe-host"] != "probe.onbex.co" || e.reached.Load() != before+1 ||
 				seen.Get("X-After") != row.after || seen.Get("X-Foo") != "" || len(seen.Values("X Y")) != 0 {
 				t.Errorf("%s: %s: %q; want the app's 200 for probe.onbex.co without the fields Cloudflare leaves out", l.name, row.what, answer)
 			}

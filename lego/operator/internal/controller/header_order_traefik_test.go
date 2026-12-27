@@ -52,7 +52,10 @@ import (
 // Cloudflare adds to an answer the app encoded follows the app's fields
 // (w8-routine/528), which bex.16 fails. An answer Cloudflare decodes leads
 // with Transfer-Encoding, and a HEAD's with no framing field
-// (w8-routine/531), which bex.19 fails. Opt-in: needs Docker.
+// (w8-routine/531), which bex.19 fails. An app's field names read in lower
+// case, whatever case the app wrote, but for those Cloudflare spells itself
+// (w8-routine/538), which bex.27 fails: every name read in Go's canonical
+// case. Opt-in: needs Docker.
 func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of the deployed Traefik build's answers")
@@ -66,11 +69,11 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	request := func(line, header string) string {
 		return line + "\r\nHost: probe.onbex.co\r\n" + header + "Connection: close\r\n\r\n"
 	}
-	acao := []string{"Access-Control-Allow-Credentials", "Access-Control-Allow-Origin"}
+	acao := []string{"access-control-allow-credentials", "access-control-allow-origin"}
 	jsonAnswer := func(lead []string, middle ...string) []string {
-		return slices.Concat(lead, []string{"A-Alpha"}, acao, middle)
+		return slices.Concat(lead, []string{"a-alpha"}, acao, middle)
 	}
-	cookies := []string{"Rndr-Id", "Server", "Set-Cookie", "Set-Cookie", "vary", "X-Render-Origin-Server", "X-Zeta"}
+	cookies := []string{"rndr-id", "Server", "Set-Cookie", "Set-Cookie", "vary", "x-render-origin-server", "x-zeta"}
 	sized := []string{"Date", "Content-Type", "Content-Length", "Connection"}
 	chunked := []string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}
 	coded := []string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Expires", "Referrer-Policy", "X-Frame-Options", "Server", "CF-RAY"}
@@ -89,21 +92,28 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		{"HEAD", tlsBase, request("HEAD /json HTTP/1.1", ""),
 			jsonAnswer([]string{"Date", "Content-Type", "Connection"}, slices.Concat(cookies, []string{"cf-cache-status", "CF-RAY"})...)},
 		{"an image", tlsBase, request("GET /png HTTP/1.1", ""),
-			slices.Concat(sized, acao, []string{"Rndr-Id", "Server", "X-Render-Origin-Server", "cf-cache-status", "CF-RAY"})},
+			slices.Concat(sized, acao, []string{"rndr-id", "Server", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
+		// go-httpbin.onrender.com's /response-headers (w8-routine/538):
+		// Accept-Ranges, Age, Cache-Control, Server and Set-Cookie in
+		// Cloudflare's spelling, every other name in lower case, the one the
+		// app wrote as x-API-key too.
+		{"the fields Cloudflare spells itself", tlsBase, request("GET /fields HTTP/1.1", ""),
+			slices.Concat(sized, []string{"Accept-Ranges"}, acao, []string{"Age", "Cache-Control", "etag", "expires", "location", "rndr-id", "Server",
+				"www-authenticate", "x-api-key", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
 		{"a 204", tlsBase, request("GET /204 HTTP/1.1", ""),
-			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"Content-Encoding", "Rndr-Id", "Server", "vary", "X-Render-Origin-Server", "cf-cache-status", "CF-RAY"})},
+			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"Content-Encoding", "rndr-id", "Server", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
 		{"a stream", tlsBase, request("GET /stream HTTP/1.1", ""),
-			slices.Concat(chunked, acao, []string{"cf-cache-status", "Rndr-Id", "Server", "vary", "X-Render-Origin-Server", "CF-RAY"})},
+			slices.Concat(chunked, acao, []string{"cf-cache-status", "rndr-id", "Server", "vary", "x-render-origin-server", "CF-RAY"})},
 		// go-httpbin.onrender.com's /gzip (w8-routine/528): passed on as it
 		// came to a client that takes gzip, Cloudflare's vary after the
 		// app's fields; decoded for one that names no encoding; and the
 		// app's own Vary, Cloudflare's value a line beside it.
 		{"an app's gzip", tlsBase, request("GET /gzip HTTP/1.1", "Accept-Encoding: gzip\r\n"),
-			slices.Concat(sized, acao, []string{"Content-Encoding", "Rndr-Id", "Server", "X-Render-Origin-Server", "vary", "cf-cache-status", "CF-RAY"})},
+			slices.Concat(sized, acao, []string{"Content-Encoding", "rndr-id", "Server", "x-render-origin-server", "vary", "cf-cache-status", "CF-RAY"})},
 		{"an app's gzip, decoded", tlsBase, request("GET /gzip HTTP/1.1", ""),
-			slices.Concat(chunked, acao, []string{"cf-cache-status", "Rndr-Id", "Server", "X-Render-Origin-Server", "vary", "CF-RAY"})},
+			slices.Concat(chunked, acao, []string{"cf-cache-status", "rndr-id", "Server", "x-render-origin-server", "vary", "CF-RAY"})},
 		{"an app's gzip with its own Vary", tlsBase, request("GET /gzip-vary HTTP/1.1", "Accept-Encoding: gzip\r\n"),
-			slices.Concat(sized, acao, []string{"Content-Encoding", "Rndr-Id", "Server", "vary", "vary", "X-Render-Origin-Server", "cf-cache-status", "CF-RAY"})},
+			slices.Concat(sized, acao, []string{"Content-Encoding", "rndr-id", "Server", "vary", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
 		{"port 80's 301", base, request("GET /json HTTP/1.1", ""),
 			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Location", "cf-cache-status", "Server", "CF-RAY"}},
 		{"port 80's 307", base, request("POST /json HTTP/1.1", "Content-Length: 0\r\n"),
@@ -305,6 +315,17 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 			h.Add("Set-Cookie", "b=2")
 		case "/png":
 			h.Set("Content-Type", "image/png")
+		case "/fields":
+			h.Set("Content-Type", "image/png")
+			h.Set("Accept-Ranges", "bytes")
+			h.Set("Age", "5")
+			h.Set("Cache-Control", "no-cache")
+			h.Set("ETag", `"e"`)
+			h.Set("Expires", "0")
+			h.Set("Location", "/")
+			h.Set("WWW-Authenticate", "Basic")
+			// Written as the app wrote it; Go's client canonicalizes it.
+			h["x-API-key"] = []string{"v"}
 		case "/gzip", "/gzip-vary":
 			// go-httpbin's /gzip encodes whatever the request named.
 			h.Set("Content-Type", "application/json; charset=utf-8")
@@ -362,7 +383,10 @@ func (orderSite) Resolve(string) (staticserver.Site, bool) {
 // the gzip Cloudflare writes last, and the site's own answers with
 // cf-cache-status and Server last, over HTTP/1.1 and HTTP/2, with no line of
 // the static server's list. bex.26 fails it: every answer read as an app's,
-// Accept-Ranges first and Server among the fields. Opt-in: needs Docker.
+// Accept-Ranges first and Server among the fields. Over HTTP/1.1 the
+// origin's field names read in lower case but for those Cloudflare spells
+// itself, a copy Cloudflare's cache holds or fetched its Cache-Control too
+// (w8-routine/538), which bex.27 fails. Opt-in: needs Docker.
 func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of a static site's answers on the deployed Traefik build")
@@ -385,7 +409,7 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	request := func(line, header string) string {
 		return line + "\r\nHost: probe.onbex.co\r\n" + header + "Connection: close\r\n\r\n"
 	}
-	file := []string{"Etag", "Last-Modified", "Rndr-Id", "Server", "Strict-Transport-Security", "vary", "X-Content-Type-Options"}
+	file := []string{"etag", "last-modified", "rndr-id", "Server", "strict-transport-security", "vary", "x-content-type-options"}
 	sized := []string{"Date", "Content-Type", "Content-Length", "Connection"}
 	chunked := []string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}
 	for _, row := range []struct {
@@ -394,23 +418,23 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	}{
 		// vue.onrender.com's /favicon.ico, fetched, then stored.
 		{"an icon, fetched", request("GET /favicon.ico HTTP/1.1", ""),
-			slices.Concat(sized, []string{"Cache-Control", "Accept-Ranges"}, file, []string{"cf-cache-status", "CF-RAY"})},
+			slices.Concat(sized, []string{"cache-control", "Accept-Ranges"}, file, []string{"cf-cache-status", "CF-RAY"})},
 		{"an icon, stored", request("GET /favicon.ico HTTP/1.1", ""),
-			slices.Concat(sized, []string{"Cache-Control"}, file, []string{"Accept-Ranges", "cf-cache-status", "CF-RAY"})},
+			slices.Concat(sized, []string{"cache-control"}, file, []string{"Accept-Ranges", "cf-cache-status", "CF-RAY"})},
 		// create-react-app.onrender.com's stylesheet, fetched for a gzip
 		// client: cf-cache-status among the fields and Cloudflare's gzip
 		// last; then stored, decoded for a client that names no coding.
 		{"a stylesheet, fetched, gzipped", request("GET /app.css HTTP/1.1", "Accept-Encoding: gzip\r\n"),
-			slices.Concat(chunked, []string{"Cache-Control", "cf-cache-status"}, file, []string{"Content-Encoding", "CF-RAY"})},
+			slices.Concat(chunked, []string{"cache-control", "cf-cache-status"}, file, []string{"Content-Encoding", "CF-RAY"})},
 		{"a stylesheet, stored, decoded", request("GET /app.css HTTP/1.1", ""),
-			slices.Concat(chunked, []string{"Cache-Control"}, file, []string{"cf-cache-status", "CF-RAY"})},
+			slices.Concat(chunked, []string{"cache-control"}, file, []string{"cf-cache-status", "CF-RAY"})},
 		// The site's own answers, with no Server of its origin's.
 		{"a route redirect", request("GET /old/page HTTP/1.1", ""),
-			slices.Concat(sized, []string{"Location", "Rndr-Id", "vary", "cf-cache-status", "Server", "CF-RAY"})},
+			slices.Concat(sized, []string{"location", "rndr-id", "vary", "cf-cache-status", "Server", "CF-RAY"})},
 		{"a bare 404", request("GET /missing.js HTTP/1.1", ""),
-			slices.Concat(chunked, []string{"Rndr-Id", "vary", "X-Content-Type-Options", "cf-cache-status", "Server", "CF-RAY"})},
+			slices.Concat(chunked, []string{"rndr-id", "vary", "x-content-type-options", "cf-cache-status", "Server", "CF-RAY"})},
 		{"POST", request("POST / HTTP/1.1", "Content-Length: 0\r\n"),
-			[]string{"Date", "Content-Length", "Connection", "Rndr-Id", "cf-cache-status", "Server", "CF-RAY"}},
+			[]string{"Date", "Content-Length", "Connection", "rndr-id", "cf-cache-status", "Server", "CF-RAY"}},
 	} {
 		answers, _ := keepAliveExchange(t, tlsBase, row.request)
 		if len(answers) != 1 {
