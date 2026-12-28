@@ -1,6 +1,6 @@
 # w37 · m1151 — Node, Python and Ruby versions that Render builds also build on bex, and the build-image pins are current
 
-**Worker:** worker37 **Goal:** a customer's version signal gives the release Render gives, on images that carry the current security fixes. **Status:** todo (t001, t002, t003, t004, t005, t006 done)
+**Worker:** worker37 **Goal:** a customer's version signal gives the release Render gives, on images that carry the current security fixes. **Status:** blocked (t001, t002, t003, t004, t005, t006 done; the production check waits for the deploy)
 
 ## Tasks (in order)
 
@@ -56,8 +56,27 @@ How should Node and Python keep up after this? Recommended: a bump workflow like
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm quality improvement for w37`, 2026-12-28, item 2, reshaped by its verification against Render and bex the same day. The proposal was a pin refresh; the check found builds that Render accepts and bex refuses. Precedents: [w6/m291](../../w6/done/m291/README.md) and [w3-routine/m635](../../w3-routine/done/m635/README.md).
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), and build freshness ([ADR060 D7](../../../docs/ADR060-build-worker-reliability-and-performance.md)).
+- **Source:** `/pm-brainstorm quality improvement for w37`, 2026-12-28, item 2, reshaped by its verification against Render and bex the same day. The proposal was a pin refresh; the check found builds that Render accepts and bex refuses. Precedents: [w6/m291](../../../w6/done/m291/README.md) and [w3-routine/m635](../../../w3-routine/done/m635/README.md).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), and build freshness ([ADR060 D7](../../../../docs/ADR060-build-worker-reliability-and-performance.md)).
 - **Expected outcome:** those version signals build instead of failing, new builds carry the December security releases, and the freshness issue means something when it opens.
 - **Why now:** the Node security releases are three weeks old, Ruby 4.1 has been out since 2026-12-25, `ClusterBuilderImageStale` is firing, and issue 256 has been open since 2026-11-26 with no owner on the board.
 - **Render parity included:** no API or dashboard field changes, but which versions build does.
+
+## Parked — 2026-12-28 (the production check waits for the deploy, and the monitor's next scheduled run)
+
+**Shipped:** `53c8e26b7b` (w37/m1151/t001 to w37/m1151/t005: Node ranges past a pin, the Ruby 4.1 line, every native pin on its current release, the agent image's 3.14.10 bake, the monitor's release, rebuild and own classes, the `families-tag` job) and `718e51003d` (w37/m1151/t006: the common image of families run [52381385500](https://github.com/bex-co/bex/actions/runs/52381385500), `sha256:fcbb5510bf20…`). The details are in [t001](done/t001.md) to [t006](done/t006.md); w37/m1151/t004 was already met by [w9-routine/185](../../../w9-routine/done/185.md).
+
+**Met:**
+
+- **DoD 2:** `toolchain-freshness.py resolve` at 21:50Z, with the adopted image: 63 entries, none reported, no `missing_line`, `newer_line` or `version_mismatch`. The one moved digest is `native-hugo-image`, bex's own republish (`movement` `own`).
+- **DoD 3, first half:** the workflow's own dispatched run [52381459394](https://github.com/bex-co/bex/actions/runs/52381459394) on `53c8e26b7b` closed GitHub issue 256 at 2026-12-28T20:43:19Z (`issue-action` close). No commit message names the issue.
+- **DoD 4:** `ClusterBuilderImageStale` has had no series since 16:18:52Z ([w9-routine/185](../../../w9-routine/done/185.md)).
+- In tests: the six refused ranges resolve to the newest release that meets them, and `NODE_VERSION=24`, `.python-version` `3.14` and `.ruby-version` `4.1.0` select 24.24.0, 3.14.11 and 4.1.0. Families run 52381385500 built and ran every family case on the adopted image, `ruby/ruby41` included.
+
+**Gate (clears by itself):** production's operator image carries the native pins (`native.go`, `lego/types/toolchains/python.go`, `nativebases.go`) only after a deploy carrying `718e51003d`, and the monitor's next scheduled run is Thursday 2026-12-31 at 06:17Z.
+
+**Check that releases it:**
+
+1. w37/m1151/t007 in `bex-canary`, as the QA user (`bash scripts/qa-login.sh`), with Free services created for the walk and deleted after it, each marked `(disposable)`: native services with `engines.node` `^24.24.0`, `NODE_VERSION=24`, `.python-version` `3.14` and `.ruby-version` `4.1.0`, whose build logs name 24.24.0, 24.24.0, 3.14.11 and 4.1.0 (or newer) and which answer 200; one `buildpack` service that answers 200; then each deleted and checked `404`. Read `ALERTS{alertname="ClusterBuilderImageStale"}` again.
+2. DoD 3, second half: the scheduled `build-toolchain-freshness.yml` run of 2026-12-31 ends `noop` and opens no issue labelled `build-toolchain-stale`.
+3. w37/m1151/t008: compare each signal with Render's version pages again, and read on Render itself, if the user's rules for that account allow it, whether Ruby 4.1.0 builds and how a partial Ruby version resolves; update the rows in [ADR018 § services lifecycle](../../../../docs/ADR018/services-lifecycle.md). Then w37/m1151/t009, w37/m1151/t010 and w37/m1151/t011.

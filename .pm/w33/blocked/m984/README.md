@@ -118,7 +118,7 @@ Moved from w8-routine/blocked, whose checkout has no production access; this one
 - **The mechanism is unproven.** BuildKit v0.30.0 skips unpacking a layer whose snapshot exists, but documents no read-only extra store. If overlayfs is refused there, it falls back to `native`, which took 128.9 s against 19.7 s in t001.
 - **Production's admission policy refuses it today.** `bex-build` Jobs may mount only `emptyDir`, Secret and projected volumes (`deploy/gitops/base/operator-workload-admission.yaml`).
 - **Disk.** The burst nodes (80 GB) peaked at 75.6% used, and image cleanup starts at 70%. The copy adds an estimated 5 to 6 GB.
-- **[w37/m1151](../../../w37/m1151/README.md)** moves the same native pins and qualifies a new common image. The copy follows the pins, so t003 starts after its t006, or is written so that a moved pin needs no second change.
+- **[w37/m1151](../../../w37/blocked/m1151/README.md)** moves the same native pins and qualifies a new common image. The copy follows the pins, so t003 starts after its t006, or is written so that a moved pin needs no second change.
 
 **Who benefits, said plainly:** 316 of the 326 builds look like bex's own; ten came from one other workspace. The case is Render parity and a new customer's first deploy, not current load. The most a build can save is about 43 s at p50.
 
