@@ -1,0 +1,63 @@
+# w37 · m1151 — Node, Python and Ruby versions that Render builds also build on bex, and the build-image pins are current
+
+**Worker:** worker37 **Goal:** a customer's version signal gives the release Render gives, on images that carry the current security fixes. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | A Node range above the pinned release builds on the newest release that meets it | 1h | — |
+| [t002](t002.md) | Ruby 4.1 builds, and the monitor reports a new Ruby or Elixir line | 1h | — |
+| [t003](t003.md) | The native pins move to the current releases | 1h | t002 |
+| [t004](t004.md) | The Paketo builder, its stacks and the run image move together | 40m | — |
+| [t005](t005.md) | The freshness monitor tells a release from a rebuild | 1h | — |
+| [t006](t006.md) | A families run qualifies the new common image | 45m | t001, t002, t003 |
+| [t007](t007.md) | Production check | 45m | t001, t002, t003, t004, t005, t006 |
+| [t008](t008.md) | Render parity | 20m | t001, t002, t003, t004, t005, t006, t007 |
+| [t009](t009.md) | Simplify | 15m | t008 |
+| [t010](t010.md) | Test coverage | 30m | t008 |
+| [t011](t011.md) | Closeout | 10m | t009, t010 |
+
+Total: **11 tasks, about 7h25m**, plus about 70 minutes of CI in t006.
+
+## Definition of done
+
+1. On production, native services with `engines.node` `^24.24.0`, `NODE_VERSION=24`, `.python-version` `3.14` and `.ruby-version` `4.1.0` build on 24.24.0, 24.24.0, 3.14.11 and 4.1.0, or newer, and answer 200.
+2. When t006 adopts the image, `python3 scripts/lib/toolchain-freshness.py resolve` shows no pin behind an upstream release and no missing line.
+3. The workflow's own run closes GitHub issue 256, and its next scheduled run opens no issue for rebuilds alone.
+4. `ClusterBuilderImageStale` no longer fires.
+
+## What differs from Render
+
+bex's column is a throwaway test at `3226883b1c`, not a production build. Render's is from its docs, read 2026-12-28.
+
+| Customer's signal | Render | bex |
+| --- | --- | --- |
+| `engines.node` `^24.24.0`, `~24.24.0`, `^22.24.0`, `^26.15.0`, `>=26.14`; `NODE_VERSION=^24.24.0` | the newest release that satisfies it | refused: "is not a supported Node version" |
+| `NODE_VERSION` `24`, `24.x`, `22`; `>=20` | 24.24.0, 24.24.0, 22.24.0; 26.15.1 | 24.22.3, 24.22.3, 22.23.5; 26.13.1 |
+| `.python-version` `3.14`, `3.15` | "the latest corresponding patch version": 3.14.11, 3.15.3 | 3.14.10, 3.15.2 |
+| `.ruby-version` `4.1.0` | a minimum (3.1.0) and no maximum; no build seen | refused; the newest line is 4.0 |
+
+## What moved upstream
+
+`resolve` at `3226883b1c`: 28 of 61 pins.
+
+| Kind | Pins |
+| --- | --- |
+| New release (8) | `native-node` 24.22.3 → 24.24.0, `native-node-22` 22.23.5 → 22.24.0, `native-node-26` 26.13.1 → 26.15.1, `native-python-3-14` 3.14.10 → 3.14.11, `native-python-3-15` 3.15.2 → 3.15.3, and the three `native-pnpm` pins 10.34.9 → 10.34.10 |
+| Same Elixir, probably a newer OTP (4) | `native-elixir`, `native-elixir-1-17`, `native-elixir-1-19`, `native-elixir-1-20` (inferred from dates; t003 reads the images) |
+| Debian rebuild (10) | `native-python`, `native-python-3-11`, `native-python-3-12`, `native-ruby`, `native-ruby-3-3`, `native-ruby-4-0`, `native-go`, `native-rust`, `native-busybox`, `native-common-bookworm-source` |
+| Republished by bex (3) | `cnb-run-image`, `native-common-bookworm`, `native-hugo-image` |
+| Paketo (3) | `cnb-builder`, `cnb-stack-build`, `cnb-stack-run` |
+
+## Open question for the user (blocks nothing)
+
+How should Node and Python keep up after this? Recommended: a bump workflow like the ones ADR060 D7 already accepts for Go and Rust. Looking up the newest release at build time would follow Render sooner, but builds would leave the reviewed images.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm quality improvement for w37`, 2026-12-28, item 2, reshaped by its verification against Render and bex the same day. The proposal was a pin refresh; the check found builds that Render accepts and bex refuses. Precedents: [w6/m291](../../w6/done/m291/README.md) and [w3-routine/m635](../../w3-routine/done/m635/README.md).
+- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), and build freshness ([ADR060 D7](../../../docs/ADR060-build-worker-reliability-and-performance.md)).
+- **Expected outcome:** those version signals build instead of failing, new builds carry the December security releases, and the freshness issue means something when it opens.
+- **Why now:** the Node security releases are three weeks old, Ruby 4.1 has been out since 2026-12-25, `ClusterBuilderImageStale` is firing, and issue 256 has been open since 2026-11-26 with no owner on the board.
+- **Render parity included:** no API or dashboard field changes, but which versions build does.
