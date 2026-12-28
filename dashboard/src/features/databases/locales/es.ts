@@ -51,6 +51,12 @@ const esDatabases: Record<string, string> = {
     "Acepta conexiones con credenciales válidas desde cualquier dirección IP hasta que las restrinjas en Redes.",
   "databases.fieldPublicHintOff":
     "Las conexiones externas están bloqueadas. Los servicios de la red privada aún pueden conectarse.",
+  "databases.monthlyTotalTitle": "Total mensual",
+  "databases.monthlyTotalDescription":
+    "Las bases de datos se facturan de forma prorrateada por segundo.",
+  "databases.monthlyTotalCompute": "Cómputo",
+  "databases.monthlyTotalStorageInstances": "{size} GB (x{instances})",
+  "databases.createStorageFigure": "{size} GB de almacenamiento",
   "databases.fieldHighAvailability": "Alta disponibilidad",
   "databases.fieldHighAvailabilityHint":
     "Ejecuta una réplica en espera en otro nodo que toma el relevo si el primario falla. La réplica en espera se factura igual que el primario.",

@@ -184,6 +184,30 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "Create-database public toggle helper text once switched off: the database is created private (w4/553)",
   },
+  "databases.monthlyTotalTitle": {
+    message: "Monthly Total",
+    description:
+      "New Postgres: the form's last row, listing what the database costs a month (Render's copy, w3-routine/286)",
+  },
+  "databases.monthlyTotalDescription": {
+    message: "Databases are billed and prorated by the second.",
+    description: "New Postgres: under Monthly Total (Render's copy)",
+  },
+  "databases.monthlyTotalCompute": {
+    message: "Compute",
+    description:
+      "New Postgres's Monthly Total: the compute plan's line, before the plan's name and its price",
+  },
+  "databases.monthlyTotalStorageInstances": {
+    message: "{size} GB (x{instances})",
+    description:
+      "New Postgres's Monthly Total: the Storage line's figure while high availability bills the size on two instances (Render's copy)",
+  },
+  "databases.createStorageFigure": {
+    message: "{size} GB Storage",
+    description:
+      "New Postgres's action bar: the storage chosen, after the plan's CPU and RAM; a button that goes to the storage field (Render's copy)",
+  },
   "databases.fieldHighAvailability": {
     message: "High Availability",
     description: "Create-database high availability toggle label (w2/m171)",

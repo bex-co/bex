@@ -77,6 +77,11 @@ export const DATASTORE_CREATE = {
         label: "databases.fieldPublic",
         description: "databases.fieldPublicHint",
       },
+      // Render's Monthly Total closes the form (w3-routine/286).
+      "monthly-total": {
+        label: "databases.monthlyTotalTitle",
+        description: "databases.monthlyTotalDescription",
+      },
     },
   },
   keyvalue: {

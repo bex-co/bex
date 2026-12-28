@@ -51,6 +51,12 @@ const deDatabases: Record<string, string> = {
     "Akzeptiert Verbindungen mit gültigen Zugangsdaten von jeder IP-Adresse, bis du sie unter Netzwerk einschränkst.",
   "databases.fieldPublicHintOff":
     "Externe Verbindungen sind blockiert. Services im privaten Netzwerk können weiterhin eine Verbindung herstellen.",
+  "databases.monthlyTotalTitle": "Monatliche Gesamtsumme",
+  "databases.monthlyTotalDescription":
+    "Datenbanken werden sekundengenau anteilig abgerechnet.",
+  "databases.monthlyTotalCompute": "Compute",
+  "databases.monthlyTotalStorageInstances": "{size} GB (x{instances})",
+  "databases.createStorageFigure": "{size} GB Speicher",
   "databases.fieldHighAvailability": "Hochverfügbarkeit",
   "databases.fieldHighAvailabilityHint":
     "Betreibe einen Standby auf einem anderen Node, der übernimmt, wenn der Primary ausfällt. Der Standby wird wie der Primary abgerechnet.",

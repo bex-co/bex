@@ -368,6 +368,34 @@ export function CreateAdvanced({
   );
 }
 
+/** Words in the action bar that take the user, and focus, to the field they are
+ *  about. */
+export function GoToFieldButton({
+  id,
+  fieldId,
+  children,
+}: {
+  id?: string;
+  fieldId: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      id={id}
+      // The text keeps its line; the tap target reaches 44 px.
+      className="text-muted-foreground hover:text-foreground focus-visible:outline-ring relative rounded-sm text-left underline decoration-dotted underline-offset-4 after:absolute after:inset-x-0 after:-inset-y-3 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2"
+      onClick={() => {
+        const field = document.getElementById(fieldId);
+        field?.scrollIntoView?.({ block: "center" });
+        field?.focus({ preventScroll: true });
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
 /**
  * The sticky action bar under every create page (PageFrame's `footer`):
  * the type-specific submit first, Cancel, then what the choice costs, as on
@@ -432,19 +460,9 @@ export function CreateActionBar({
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
             {summary}
             {blockedReason && blockedFieldId ? (
-              <button
-                type="button"
-                id={reasonId}
-                // The text keeps its line; the tap target reaches 44 px.
-                className="text-muted-foreground hover:text-foreground focus-visible:outline-ring relative rounded-sm text-left underline decoration-dotted underline-offset-4 after:absolute after:inset-x-0 after:-inset-y-3 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2"
-                onClick={() => {
-                  const field = document.getElementById(blockedFieldId);
-                  field?.scrollIntoView?.({ block: "center" });
-                  field?.focus({ preventScroll: true });
-                }}
-              >
+              <GoToFieldButton id={reasonId} fieldId={blockedFieldId}>
                 {blockedReason}
-              </button>
+              </GoToFieldButton>
             ) : blockedReason ? (
               <p id={reasonId} className="text-muted-foreground">
                 {blockedReason}
@@ -506,6 +524,8 @@ export function PlanSummary({
   runTimePricing = false,
   loading = false,
   reserved = false,
+  total,
+  children,
 }: {
   plan:
     | Pick<ComputePlanTier, "cpu" | "memory" | "monthlyUsd" | "usdPerMinute">
@@ -517,6 +537,11 @@ export function PlanSummary({
   /** A loading frame's summary: the plan's words, inkless under a bar, so the
    *  reason beside them wraps as it will on the ready bar (w1/190). */
   reserved?: boolean;
+  /** What the form costs in all, already worded, where more than the plan has
+   *  a price (New Postgres's storage and standby). */
+  total?: string;
+  /** Figures after the RAM: New Postgres's storage. */
+  children?: ReactNode;
 }) {
   const { t } = useTranslations();
   if (!plan) {
@@ -528,7 +553,7 @@ export function PlanSummary({
       </span>
     ) : null;
   }
-  const price = planPriceLabel(plan, runTimePricing, t);
+  const price = total ?? planPriceLabel(plan, runTimePricing, t);
   const ink = reserved ? "invisible" : undefined;
   return (
     <span
@@ -545,6 +570,7 @@ export function PlanSummary({
       ) : null}
       <span className={ink}>{formatInstanceCPU(plan.cpu)}</span>
       <span className={ink}>{formatInstanceMemory(plan.memory)} RAM</span>
+      {children}
       {reserved ? <SkeletonSpan /> : null}
     </span>
   );

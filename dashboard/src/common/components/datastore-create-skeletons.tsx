@@ -34,7 +34,13 @@ import {
 } from "@/common/lib/datastore-create";
 import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 import { cn } from "@/common/lib/utils/utils";
+import {
+  DatabaseCreateSummary,
+  DatabaseMonthlyTotal,
+  PricedControl,
+} from "@/features/databases/components/database-create-price";
 import { FixedDiskNote } from "@/features/databases/components/fixed-disk-note";
+import { databaseCreatePricing } from "@/features/databases/lib/plan-review";
 import { planStorageFixed } from "@/features/databases/lib/storage";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 
@@ -58,14 +64,15 @@ const SHARED_CONTROLS: Record<string, ReactNode> = {
  */
 function DatastoreCreateSkeleton<Kind extends DatastoreCreateKind>({
   kind,
-  plan,
+  summary,
   controls,
   descriptions = {},
   environmentChosen,
 }: FrameProps & {
   kind: Kind;
-  /** The plan the form preselects, once the loader's catalog read lands. */
-  plan: Parameters<typeof PlanSummary>[0]["plan"];
+  /** What the form costs as it opens: the plan it preselects, once the
+   *  loader's catalog read lands. */
+  summary: ReactNode;
   controls: { [Field in DatastoreCreateField<Kind>]?: ReactNode };
   /** A row whose description the plan decides. */
   descriptions?: { [Field in DatastoreCreateField<Kind>]?: string };
@@ -100,7 +107,7 @@ function DatastoreCreateSkeleton<Kind extends DatastoreCreateKind>({
           <CreateActionBarSkeleton
             submitLabel={t(copy.submit)}
             cancelLabel={t(copy.cancel)}
-            summary={<PlanSummary plan={plan} loading reserved />}
+            summary={summary}
             blocked={t("common.createBlockedName")}
           />
         </Region>
@@ -130,7 +137,7 @@ export function KeyValueCreatePageSkeleton({ environmentChosen }: FrameProps) {
   return (
     <DatastoreCreateSkeleton
       kind="keyvalue"
-      plan={plans.at(0)}
+      summary={<PlanSummary plan={plans.at(0)} loading reserved />}
       environmentChosen={environmentChosen}
       // Free, the preselected plan, locks persistence at Off (w4/m726).
       descriptions={
@@ -161,10 +168,19 @@ export function DatabaseCreatePageSkeleton({ environmentChosen }: FrameProps) {
   // its first plan, whose disk and high availability decide two rows.
   const plans = useCachedDatabasePlans();
   const plan = plans.at(0);
+  // The form opens with its storage empty and high availability off.
+  const pricing =
+    plan &&
+    databaseCreatePricing({
+      plan,
+      diskSizeGB: null,
+      storageInvalid: false,
+      highAvailability: false,
+    });
   return (
     <DatastoreCreateSkeleton
       kind="database"
-      plan={plan}
+      summary={<DatabaseCreateSummary pricing={pricing} loading reserved />}
       environmentChosen={environmentChosen}
       controls={{
         "plan-picker": (
@@ -181,21 +197,26 @@ export function DatabaseCreatePageSkeleton({ environmentChosen }: FrameProps) {
         ),
         // A fixed disk (Free's) is a sentence that wraps at 390 px; any other
         // plan's is the size input.
-        storage:
-          plan && planStorageFixed(plan) ? (
-            <FixedDiskNote>
-              <span className="relative">
-                <ReservedText>
-                  {t("databases.fieldDiskFixed", { size: plan.storageGB })}
-                </ReservedText>
-              </span>
-            </FixedDiskNote>
-          ) : (
-            <Skeleton className={cn(CREATE_INPUT_CLASS, "w-40 rounded-md")} />
-          ),
+        storage: (
+          <PricedControl cents={pricing?.storageFieldCents} reserved>
+            {plan && planStorageFixed(plan) ? (
+              <FixedDiskNote>
+                <span className="relative">
+                  <ReservedText>
+                    {t("databases.fieldDiskFixed", { size: plan.storageGB })}
+                  </ReservedText>
+                </span>
+              </FixedDiskNote>
+            ) : (
+              <Skeleton className={cn(CREATE_INPUT_CLASS, "w-40 rounded-md")} />
+            )}
+          </PricedControl>
+        ),
         "high-availability": (
           <>
-            <SwitchSkeleton />
+            <PricedControl cents={pricing?.standbyCents} reserved>
+              <SwitchSkeleton />
+            </PricedControl>
             {plan == null ? (
               // The plan decides whether a reason follows: hold its line, as
               // the form does until the catalog loads.
@@ -213,6 +234,7 @@ export function DatabaseCreatePageSkeleton({ environmentChosen }: FrameProps) {
             )}
           </>
         ),
+        "monthly-total": <DatabaseMonthlyTotal pricing={pricing} reserved />,
       }}
     />
   );

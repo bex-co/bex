@@ -696,6 +696,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     maxStorageGB: 16384,
     supportsHighAvailability: true,
     monthlyUsd: "28.00",
+    storageMonthlyUsdPerGB: "0.21",
   };
   function databaseFrameRows() {
     const { container, unmount } = render(<DatabaseCreatePageSkeleton />);
@@ -705,6 +706,8 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
       picker: region("plan-picker"),
       storage: region("storage"),
       ha: region("high-availability"),
+      total: region("monthly-total"),
+      footer: region("actions"),
       unmount,
     };
   }
@@ -735,6 +738,32 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     expect(ha).not.toHaveTextContent("does not offer");
     expect(ha.querySelector(".w-3\\/4")).toBeNull();
     expect(picker).not.toHaveTextContent("Free databases expire");
+    unmount();
+  });
+
+  // w3-routine/286: the frame prices the form as it opens, its storage empty and
+  // high availability off, with the page's own lines, inkless.
+  it("reserves the price New Postgres opens with from the read catalog", () => {
+    vi.mocked(useCachedDatabasePlans).mockReturnValue([PAID_POSTGRES_PLAN]);
+    const { storage, ha, total, footer, unmount } = databaseFrameRows();
+    const lines = [...total.querySelectorAll("li")];
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "Compute 1c-2g$28.00/month",
+      "Storage 10 GB$2.10/month",
+      "Total$30.10/month",
+    ]);
+    for (const line of lines) {
+      for (const part of line.children) {
+        expect(part.firstElementChild).toHaveClass("invisible");
+      }
+    }
+    expect(storage).toHaveTextContent("$2.10/month");
+    expect(ha).toHaveTextContent("$28.00/month");
+    expect(footer).toHaveTextContent("$30.10/month1 CPU2 GB RAM10 GB Storage");
+    // Inkless: nothing to focus or click.
+    expect(
+      within(footer).queryByRole("button", { name: /Storage/ }),
+    ).toBeNull();
     unmount();
   });
 

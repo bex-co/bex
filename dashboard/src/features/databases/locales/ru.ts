@@ -48,6 +48,12 @@ const ruDatabases: Record<string, string> = {
     "Принимает подключения с верными учётными данными с любого IP-адреса, пока вы не ограничите их в разделе «Сеть».",
   "databases.fieldPublicHintOff":
     "Внешние подключения заблокированы. Сервисы в частной сети по-прежнему могут подключаться.",
+  "databases.monthlyTotalTitle": "Итого в месяц",
+  "databases.monthlyTotalDescription":
+    "Базы данных оплачиваются пропорционально, посекундно.",
+  "databases.monthlyTotalCompute": "Вычисления",
+  "databases.monthlyTotalStorageInstances": "{size} ГБ (x{instances})",
+  "databases.createStorageFigure": "{size} ГБ хранилища",
   "databases.fieldHighAvailability": "Высокая доступность",
   "databases.fieldHighAvailabilityHint":
     "Запускает резервный инстанс на другом узле, который берёт нагрузку на себя при сбое основного. Резервный инстанс оплачивается так же, как основной.",

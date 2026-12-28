@@ -51,6 +51,12 @@ const koDatabases: Record<string, string> = {
     "네트워킹에서 제한하기 전까지는 유효한 자격 증명이 있으면 모든 IP 주소의 연결을 허용합니다.",
   "databases.fieldPublicHintOff":
     "외부 연결이 차단됩니다. 프라이빗 네트워크의 서비스는 계속 연결할 수 있습니다.",
+  "databases.monthlyTotalTitle": "월 합계",
+  "databases.monthlyTotalDescription":
+    "데이터베이스는 초 단위로 비례 청구됩니다.",
+  "databases.monthlyTotalCompute": "컴퓨팅",
+  "databases.monthlyTotalStorageInstances": "{size} GB (x{instances})",
+  "databases.createStorageFigure": "스토리지 {size} GB",
   "databases.fieldHighAvailability": "고가용성",
   "databases.fieldHighAvailabilityHint":
     "다른 노드에서 대기 인스턴스를 실행하며, 프라이머리에 장애가 발생하면 대신 역할을 이어받습니다. 대기 인스턴스는 프라이머리와 동일하게 과금됩니다.",

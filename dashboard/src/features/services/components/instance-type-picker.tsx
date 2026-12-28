@@ -12,7 +12,7 @@ import {
   type CardRadioProps,
 } from "@/common/hooks/use-card-radio-group";
 import {
-  centsToUsd,
+  monthlyPriceLabel,
   planPriceLabel,
   usdToCents,
 } from "@/common/lib/plan-list";
@@ -176,9 +176,7 @@ export function InstanceTypePicker({
           };
         }
         const formatMonthly = (cents: number | null) =>
-          cents == null
-            ? "—"
-            : t("common.pricePerMonth", { price: centsToUsd(cents) });
+          monthlyPriceLabel(cents, t);
         const planCents = usdToCents(selectedType.monthlyUsd);
         const extraInstances =
           !autoscalingEnabled && selectedType.id !== "free" && instances > 1

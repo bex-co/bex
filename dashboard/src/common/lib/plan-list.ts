@@ -77,3 +77,11 @@ export function usdToCents(usd: string | undefined): number | null {
 export function centsToUsd(cents: number): string {
   return (cents / 100).toFixed(2);
 }
+
+/** A monthly amount in whole cents as the price lines print it, or "—" for one
+ *  the price sheet does not give. */
+export function monthlyPriceLabel(cents: number | null, t: Translate): string {
+  return cents == null
+    ? "—"
+    : t("common.pricePerMonth", { price: centsToUsd(cents) });
+}

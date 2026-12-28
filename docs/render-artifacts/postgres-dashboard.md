@@ -197,6 +197,27 @@ Read 2026-12-03 from Render's public dashboard bundle, without signing in: `NewD
 - Render titles an option with the bare number; bex writes "PostgreSQL {n}".
 - Versions 11 and 12, which Render offers a workspace that already runs one, are not offered on bex.
 
+## New Postgres form: the price (w3-routine/286)
+
+Read 2026-12-28 from Render's public dashboard bundle, without sign-in: `NewDatabase-Do2278FJ.js` (sha256 `5eb7b65da145…`) holds the form and its action bar, `PlanPickerAddOns__Repricing-Bg5bnBvU.js` (`bb9ad9f3390c…`) the storage and High Availability rows with their arithmetic, and `AddOnTotal__Repricing-CQsfBE89.js` (`572b9c817068…`) the Monthly Total. Find them by "Databases are billed and prorated by the second."
+
+- **Action bar.** The price is the sum of the selected line items and "/ month", or "—" while the storage value is invalid. After it come CPU, RAM and, except on Free, "`<n>` GB Storage", a button that scrolls to the storage field.
+- **Beside each control.** High Availability shows the plan's price, whether the switch is on or off (dimmed while off), and nothing on a plan under 1 CPU. Storage shows GB × rate, "—" while invalid and $0 on Free.
+  - Each control prices itself alone: the row hands `calcPrice` only its own line item, so the storage field names one instance's storage even with High Availability on. Only the Monthly Total and the bar bill it on every instance.
+- **Monthly Total**, the form's last section: "Databases are billed and prorated by the second.", then **Compute** (the plan's name), **Storage** ("500 GB", or "500 GB (x2)" with High Availability on; "—" while invalid), **High Availability** ("Enabled", only while it is on) and **Total**.
+
+### What bex does (w3-routine/286)
+
+- The bar, the two controls and the Monthly Total show the same figures in the same places and order, in all eight languages. Until then the bar showed the plan's price alone, so `1c-2g` with 500 GB and High Availability read $28.00/month and billed $266.00.
+- `databaseCreatePricing` (`dashboard/src/features/databases/lib/plan-review.ts`) prices the form with the Plan page's own arithmetic ([Plan review](#plan-review-w3-routinem674)) at bex's rates. An empty storage field prices the plan's own storage, which the create applies.
+- A plan the price sheet does not list shows no price in the bar, and a catalogue without a storage rate shows "—", never the plan's price as the total.
+- The loading frame reserves all of it from the cached catalogue.
+
+### Still apart
+
+- The bar's CPU and RAM are text on bex; Render's scroll to the plan list.
+- Public Access, which Render's form does not have, stands between High Availability and the Monthly Total.
+
 ## Info cards (w6/m1096)
 
 Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-CyDLP_q0.js` (sha256 `1837e4b2a707…`), which the page's import map serves for `index-C1TLYQNg.js`, holds the Info page and its General, Connections, credentials and Networking cards. `VariablesActionButtons-D-pbiaMI.js` (`bb28d43bc4b6…`) holds General's Created, Status, Region, Storage, Datadog API Key and Connection Pool fields, and `ConfirmDeleteModal-DyA-o-sg.js` (`5cbd1cf73f9e…`) Connection Pool's confirmation. Find the Info page by ``title:`Info` `` beside ``title:`Credentials` ``, and the field by ``label:`Connection Pool` ``.

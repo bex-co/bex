@@ -50,6 +50,12 @@ const ptDatabases: Record<string, string> = {
     "Aceita conexões com credenciais válidas de qualquer endereço IP até você restringi-las em Rede.",
   "databases.fieldPublicHintOff":
     "As conexões externas estão bloqueadas. Serviços na rede privada ainda podem se conectar.",
+  "databases.monthlyTotalTitle": "Total mensal",
+  "databases.monthlyTotalDescription":
+    "Os bancos de dados são cobrados proporcionalmente por segundo.",
+  "databases.monthlyTotalCompute": "Computação",
+  "databases.monthlyTotalStorageInstances": "{size} GB (x{instances})",
+  "databases.createStorageFigure": "{size} GB de armazenamento",
   "databases.fieldHighAvailability": "Alta disponibilidade",
   "databases.fieldHighAvailabilityHint":
     "Execute um standby em outro nó que assume se o primário falhar. O standby é cobrado como o primário.",

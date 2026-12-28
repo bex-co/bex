@@ -25,7 +25,7 @@ import {
 import { RelativeUntil } from "@/common/components/relative-time";
 import { useComputePlanFigures } from "@/common/hooks/use-compute-plan-figures";
 import { useNow } from "@/common/hooks/use-now";
-import { centsToUsd } from "@/common/lib/plan-list";
+import { monthlyPriceLabel } from "@/common/lib/plan-list";
 import { ComputePlanList } from "@/common/components/compute-plan-list";
 import { FreePlanNote } from "@/common/components/free-plan-note";
 import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
@@ -501,11 +501,7 @@ function StorageRow({
 function useDatabaseReviewLines(database: DatabaseDetailView) {
   const { t } = useTranslations();
   const figures = useComputePlanFigures();
-  // "—" for a plan the sheet does not price.
-  const price = (cents: number | null) =>
-    cents == null
-      ? "—"
-      : t("common.pricePerMonth", { price: centsToUsd(cents) });
+  const price = (cents: number | null) => monthlyPriceLabel(cents, t);
   return ({
     plan,
     storageGB,

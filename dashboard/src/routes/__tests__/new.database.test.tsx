@@ -658,7 +658,7 @@ describe("NewDatabasePage", () => {
   });
 
   // w4/156: the plans state their price at the point of choice, and the action
-  // bar repeats the selected plan's, as on Render.
+  // bar repeats the selected plan's figures, as on Render.
   it("prices each plan and summarizes the selected one in the action bar", async () => {
     const user = userEvent.setup();
     const { container } = renderPage();
@@ -668,7 +668,6 @@ describe("NewDatabasePage", () => {
     const footer = container.querySelector<HTMLElement>("[data-page-footer]")!;
     expect(footer).toHaveTextContent("$0.00/month");
     await pickPlan(user, /Basic 1GB/);
-    expect(footer).toHaveTextContent("$14.00/month");
     expect(footer).toHaveTextContent("1 GB RAM");
   });
 
@@ -692,6 +691,168 @@ describe("NewDatabasePage", () => {
       plan: "professional",
       next: "/",
     });
+  });
+});
+
+// w3-routine/286: the price an owner agrees to is the bill. bex bills storage
+// and a standby like the primary (ADR030), so the action bar, the Monthly
+// Total and the price beside each control follow every choice, in the
+// arithmetic of the Plan page (plan-review.ts).
+describe("NewDatabasePage's price (w3-routine/286)", () => {
+  const ONE_CPU: DatabaseInstanceTypeView = {
+    ...BASIC,
+    id: "1c-2g",
+    name: "1c-2g",
+    cpu: "1",
+    memory: "2Gi",
+    storageGB: 10,
+    supportsHighAvailability: true,
+    monthlyUsd: "28.00",
+  };
+
+  async function openForm(...plans: DatabaseInstanceTypeView[]) {
+    instanceTypesState.instanceTypes = plans;
+    const user = userEvent.setup();
+    const { container } = renderPage();
+    await user.type(await screen.findByLabelText("Name"), "shop-db");
+    const footer = container.querySelector<HTMLElement>("[data-page-footer]")!;
+    return {
+      user,
+      footer,
+      disk: () => screen.getByRole("spinbutton", { name: "Storage" }),
+      ha: () => screen.getByRole("switch", { name: "High Availability" }),
+      /** The bar's price, first among what the choice costs. */
+      barPrice: () => footer.querySelector(".tabular-nums")?.textContent,
+      total: () =>
+        within(screen.getByRole("list", { name: "Monthly Total" }))
+          .getAllByRole("listitem")
+          .map((line) =>
+            [...line.children].map((part) => part.textContent).join(" | "),
+          ),
+    };
+  }
+
+  it("adds the plan's own storage to a plan alone", async () => {
+    const form = await openForm(BASIC);
+    // $14.00 and the 5 GB it starts with at $0.21.
+    expect(form.barPrice()).toBe("$15.05/month");
+    expect(form.footer).toHaveTextContent("0.5 CPU1 GB RAM5 GB Storage");
+    expect(form.total()).toEqual([
+      "Compute Basic 1GB | $14.00/month",
+      "Storage 5 GB | $1.05/month",
+      "Total | $15.05/month",
+    ]);
+    expect(form.disk()).toHaveAccessibleDescription(/\$1\.05\/month$/);
+  });
+
+  it("follows the storage field", async () => {
+    const form = await openForm(BASIC);
+    await form.user.type(form.disk(), "15");
+    expect(form.barPrice()).toBe("$17.15/month");
+    expect(form.footer).toHaveTextContent("15 GB Storage");
+    expect(form.disk()).toHaveAccessibleDescription(/\$3\.15\/month$/);
+    await form.user.clear(form.disk());
+    expect(form.barPrice()).toBe("$15.05/month");
+  });
+
+  it("bills the standby its plan and its own copy of the storage", async () => {
+    const form = await openForm(ONE_CPU);
+    expect(form.barPrice()).toBe("$30.10/month");
+    // The switch names its price before it is on, as Render's does.
+    expect(form.ha()).toHaveAccessibleDescription(/\$28\.00\/month$/);
+
+    await form.user.click(form.ha());
+    expect(form.barPrice()).toBe("$60.20/month");
+
+    await form.user.type(form.disk(), "500");
+    expect(form.barPrice()).toBe("$266.00/month");
+    expect(form.total()).toEqual([
+      "Compute 1c-2g | $28.00/month",
+      "Storage 500 GB (x2) | $210.00/month",
+      "High Availability Enabled | $28.00/month",
+      "Total | $266.00/month",
+    ]);
+    // Each control prices itself alone, as on Render: one instance's storage.
+    expect(form.disk()).toHaveAccessibleDescription(/\$105\.00\/month$/);
+    expect(form.ha()).toHaveAccessibleDescription(/\$28\.00\/month$/);
+
+    await form.user.click(form.ha());
+    expect(form.barPrice()).toBe("$133.00/month");
+    expect(form.total()).toEqual([
+      "Compute 1c-2g | $28.00/month",
+      "Storage 500 GB | $105.00/month",
+      "Total | $133.00/month",
+    ]);
+  });
+
+  it("drops the standby on a plan that cannot run one", async () => {
+    const form = await openForm(BASIC, ONE_CPU);
+    await pickPlan(form.user, /^1c-2g/);
+    await form.user.click(form.ha());
+    await pickPlan(form.user, /Basic 1GB/);
+    expect(form.barPrice()).toBe("$15.05/month");
+    expect(form.ha()).not.toHaveAccessibleDescription(/\/month/);
+  });
+
+  it("bills nothing on Free, whose storage is included", async () => {
+    const form = await openForm(FREE, BASIC);
+    expect(form.barPrice()).toBe("$0.00/month");
+    expect(form.footer).not.toHaveTextContent("Storage");
+    expect(form.total()).toEqual([
+      "Compute Free | $0.00/month",
+      "Total | $0.00/month",
+    ]);
+  });
+
+  it("shows no price while the storage value is invalid", async () => {
+    const form = await openForm({ ...ONE_CPU, maxStorageGB: 25 });
+    await form.user.type(form.disk(), "26");
+    expect(form.barPrice()).toBe("—");
+    // The bar says what was typed, not a size the plan would take.
+    expect(form.footer).toHaveTextContent("26 GB Storage");
+    expect(form.total()).toEqual([
+      "Compute 1c-2g | $28.00/month",
+      "Storage — | —",
+      "Total | —",
+    ]);
+    await form.user.clear(form.disk());
+    await form.user.type(form.disk(), "25");
+    expect(form.barPrice()).toBe("$33.25/month");
+  });
+
+  it("does not pass the plan's price off as the total without a storage rate", async () => {
+    const form = await openForm({ ...BASIC, storageMonthlyUsdPerGB: "" });
+    expect(form.barPrice()).toBe("—");
+    expect(form.total()).toEqual([
+      "Compute Basic 1GB | $14.00/month",
+      "Storage 5 GB | —",
+      "Total | —",
+    ]);
+  });
+
+  it("shows no price in the bar for a plan the sheet does not list", async () => {
+    const form = await openForm({ ...BASIC, monthlyUsd: "" });
+    expect(form.barPrice()).toBeUndefined();
+    expect(form.footer).toHaveTextContent("1 GB RAM");
+    expect(form.footer).not.toHaveTextContent("—");
+    expect(form.total().at(-1)).toBe("Total | —");
+  });
+
+  it("goes to the storage field from the bar's storage", async () => {
+    const form = await openForm(BASIC);
+    await form.user.click(
+      within(form.footer).getByRole("button", { name: "5 GB Storage" }),
+    );
+    expect(form.disk()).toHaveFocus();
+  });
+
+  it("holds the total's place while the catalog loads, and drops it when the catalog fails", async () => {
+    instanceTypesState.loading = true;
+    const loading = await openForm();
+    expect(loading.total()).toEqual(["Compute  | ", "Total | "]);
+    instanceTypesState.loading = false;
+    await loading.user.type(screen.getByLabelText("Name"), "2"); // any render
+    expect(screen.queryByRole("list", { name: "Monthly Total" })).toBeNull();
   });
 });
 
@@ -784,6 +945,7 @@ describe("the New Postgres page and its loading frame", () => {
     "storage",
     "high-availability",
     "public-access",
+    "monthly-total",
   ];
 
   const drawBoth = async (inEnvironment: boolean) => {

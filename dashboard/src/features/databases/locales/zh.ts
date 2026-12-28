@@ -51,6 +51,11 @@ const zhDatabases: Record<string, string> = {
     "在“网络”中加以限制之前，持有效凭据即可从任意 IP 地址连接。",
   "databases.fieldPublicHintOff":
     "外部连接已被阻止，私有网络中的服务仍可连接。",
+  "databases.monthlyTotalTitle": "每月总计",
+  "databases.monthlyTotalDescription": "数据库按秒计费并按比例折算。",
+  "databases.monthlyTotalCompute": "计算",
+  "databases.monthlyTotalStorageInstances": "{size} GB（x{instances}）",
+  "databases.createStorageFigure": "{size} GB 存储",
   "databases.fieldHighAvailability": "高可用",
   "databases.fieldHighAvailabilityHint":
     "在另一节点上运行备用实例，主实例故障时自动接管。备用实例按主实例同等价格计费。",

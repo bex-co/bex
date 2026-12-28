@@ -94,6 +94,60 @@ export function reviewStorageGB(
     : Math.max(diskSizeGB ?? 0, plan.storageGB);
 }
 
+/** New Postgres's choices that set its price (w3-routine/286). */
+export interface DatabaseCreateChoice {
+  plan: DatabaseInstanceTypeView;
+  /** The storage field's size, or null while it is empty and takes the plan's. */
+  diskSizeGB: number | null;
+  /** The plan refuses that size, so what it would cost is unknown. */
+  storageInvalid: boolean;
+  highAvailability: boolean;
+}
+
+export interface DatabaseCreatePricing
+  extends DatabaseCreateChoice, DatabaseReviewPricing {
+  /** The storage chosen, or null when the plan includes its own (Free). */
+  storageGB: number | null;
+  /** The storage field's own price: the size on one instance. */
+  storageFieldCents: number | null;
+  /** The High Availability switch's own price, on or off: the standby's plan.
+   *  Undefined on a plan that cannot run one. */
+  standbyCents: number | null | undefined;
+}
+
+/**
+ * What New Postgres's form costs a month as it stands: the review of the
+ * database it would create, and the price Render puts beside each control. A
+ * control prices itself alone, so with high availability on the storage field
+ * still names one instance's storage, and the Storage line bills it twice.
+ */
+export function databaseCreatePricing(
+  choice: DatabaseCreateChoice,
+): DatabaseCreatePricing {
+  const { plan, diskSizeGB, storageInvalid } = choice;
+  const storageGB = storageInvalid
+    ? diskSizeGB
+    : reviewStorageGB(plan, diskSizeGB);
+  const review = (highAvailability: boolean) =>
+    databaseReviewPricing({
+      planMonthlyUsd: plan.monthlyUsd,
+      // Without a rate the Storage line and the total are unknown.
+      storageMonthlyUsdPerGB: storageInvalid ? "" : plan.storageMonthlyUsdPerGB,
+      highAvailability,
+      readReplicas: 0,
+      storageGB,
+    });
+  return {
+    ...choice,
+    ...review(choice.highAvailability),
+    storageGB,
+    storageFieldCents: storageGB == null ? 0 : review(false).storageCents,
+    standbyCents: plan.supportsHighAvailability
+      ? review(true).highAvailabilityCents
+      : undefined,
+  };
+}
+
 /**
  * What turning high availability on adds a month (w6/m1093): the standby at
  * the plan's price and its own copy of the storage, as Render bills it ("Your

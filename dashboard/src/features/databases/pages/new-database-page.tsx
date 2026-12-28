@@ -17,7 +17,6 @@ import {
   CreateForm,
   CreateSelectField,
   CreateTextField,
-  PlanSummary,
 } from "@/common/components/create-form";
 import {
   CREATE_PLAN_ROWS,
@@ -49,9 +48,15 @@ import {
   reservedRoleMessageKey,
   reservedRoleOwner,
 } from "@/features/databases/lib/identifiers";
+import { databaseCreatePricing } from "@/features/databases/lib/plan-review";
 import { planStorageFixed } from "@/features/databases/lib/storage";
 import { CreateDataCenterField } from "@/common/components/create-data-center-field";
 import { DEFAULT_DATADOG_SITE } from "@/features/databases/lib/datadog";
+import {
+  DatabaseCreateSummary,
+  DatabaseMonthlyTotal,
+  PricedControl,
+} from "@/features/databases/components/database-create-price";
 import { DatadogSiteItems } from "@/features/databases/components/datadog-fields";
 import { FixedDiskNote } from "@/features/databases/components/fixed-disk-note";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
@@ -129,6 +134,8 @@ export function NewDatabasePage({
   const diskDescriptionId = useId();
   const haDescriptionId = useId();
   const haNoteId = useId();
+  const haPriceId = useId();
+  const diskPriceId = useId();
   const publicDescriptionId = useId();
 
   const plan = planOverride ?? instanceTypes[0]?.id ?? "";
@@ -173,6 +180,15 @@ export function NewDatabasePage({
       diskCeiling != null &&
       diskNum <= diskCeiling);
   const showDiskError = diskEntered && !diskValid && diskCeiling != null;
+  // What the form costs a month as it stands (w3-routine/286).
+  const pricing =
+    selectedPlan &&
+    databaseCreatePricing({
+      plan: selectedPlan,
+      diskSizeGB: diskEntered ? diskNum : null,
+      storageInvalid: !diskValid,
+      highAvailability: enableHighAvailability,
+    });
   const canSubmit =
     nameValid &&
     databaseNameValid &&
@@ -233,7 +249,10 @@ export function NewDatabasePage({
             cancelLabel={t(pageCopy.cancel)}
             onCancel={() => void navigate({ to: "/" })}
             summary={
-              <PlanSummary plan={selectedPlan} loading={catalogLoading} />
+              <DatabaseCreateSummary
+                pricing={pricing}
+                loading={catalogLoading}
+              />
             }
             blocked={
               !nameValid
@@ -390,38 +409,43 @@ export function NewDatabasePage({
                   ) : diskFixed ? (
                     // A fixed disk is a fact of the plan, not a field: no input
                     // that looks editable but ignores typing (w4/376) — a note.
-                    <FixedDiskNote>
-                      {t("databases.fieldDiskFixed", { size: diskFloor })}
-                    </FixedDiskNote>
+                    <PricedControl cents={pricing?.storageFieldCents} off>
+                      <FixedDiskNote>
+                        {t("databases.fieldDiskFixed", { size: diskFloor })}
+                      </FixedDiskNote>
+                    </PricedControl>
                   ) : (
                     <>
-                      <div className="flex items-center gap-2">
-                        <Input
-                          id="db-disk"
-                          type="number"
-                          inputMode="numeric"
-                          min={diskFloor}
-                          max={diskCeiling ?? undefined}
-                          disabled={diskCeiling == null}
-                          value={diskSizeGB}
-                          onChange={(e) => setDiskSizeGB(e.target.value)}
-                          placeholder={
-                            selectedPlan
-                              ? String(selectedPlan.storageGB)
-                              : undefined
-                          }
-                          aria-invalid={showDiskError}
-                          aria-describedby={
-                            showDiskError
-                              ? `${diskDescriptionId} db-disk-error`
-                              : diskDescriptionId
-                          }
-                          className={`w-32 tabular-nums ${CREATE_INPUT_CLASS}`}
-                        />
-                        <span className="text-sm text-muted-foreground">
-                          {t("databases.fieldDiskUnit")}
-                        </span>
-                      </div>
+                      <PricedControl
+                        id={diskPriceId}
+                        cents={pricing?.storageFieldCents}
+                      >
+                        <div className="flex items-center gap-2">
+                          <Input
+                            id="db-disk"
+                            type="number"
+                            inputMode="numeric"
+                            min={diskFloor}
+                            max={diskCeiling ?? undefined}
+                            disabled={diskCeiling == null}
+                            value={diskSizeGB}
+                            onChange={(e) => setDiskSizeGB(e.target.value)}
+                            placeholder={
+                              selectedPlan
+                                ? String(selectedPlan.storageGB)
+                                : undefined
+                            }
+                            aria-invalid={showDiskError}
+                            aria-describedby={`${diskDescriptionId} ${
+                              showDiskError ? "db-disk-error" : diskPriceId
+                            }`}
+                            className={`w-32 tabular-nums ${CREATE_INPUT_CLASS}`}
+                          />
+                          <span className="text-sm text-muted-foreground">
+                            {t("databases.fieldDiskUnit")}
+                          </span>
+                        </div>
+                      </PricedControl>
                       {showDiskError ? (
                         <p
                           id="db-disk-error"
@@ -444,17 +468,23 @@ export function NewDatabasePage({
                   htmlFor="db-ha"
                   descriptionId={haDescriptionId}
                 >
-                  <CreateSwitch
-                    id="db-ha"
-                    checked={enableHighAvailability}
-                    disabled={!haSupported}
-                    aria-describedby={
-                      !haSupported && selectedPlan != null
-                        ? `${haDescriptionId} ${haNoteId}`
-                        : haDescriptionId
-                    }
-                    onCheckedChange={setHighAvailability}
-                  />
+                  <PricedControl
+                    id={haPriceId}
+                    cents={pricing?.standbyCents}
+                    off={!enableHighAvailability}
+                  >
+                    <CreateSwitch
+                      id="db-ha"
+                      checked={enableHighAvailability}
+                      disabled={!haSupported}
+                      aria-describedby={
+                        selectedPlan == null
+                          ? haDescriptionId
+                          : `${haDescriptionId} ${haSupported ? haPriceId : haNoteId}`
+                      }
+                      onCheckedChange={setHighAvailability}
+                    />
+                  </PricedControl>
                   {selectedPlan == null && catalogLoading ? (
                     // The plan decides whether a reason follows: hold its line.
                     <span aria-hidden className="flex h-5 items-center">
@@ -489,6 +519,12 @@ export function NewDatabasePage({
                   />
                 </CreateField>
               ),
+              "monthly-total":
+                pricing || catalogLoading ? (
+                  <CreateField {...copy("monthly-total")}>
+                    <DatabaseMonthlyTotal pricing={pricing} />
+                  </CreateField>
+                ) : null,
             }}
           />
 

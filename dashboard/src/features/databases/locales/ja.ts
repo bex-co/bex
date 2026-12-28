@@ -51,6 +51,12 @@ const jaDatabases: Record<string, string> = {
     "ネットワークで制限するまで、任意の IP アドレスからの有効な認証情報による接続を受け付けます。",
   "databases.fieldPublicHintOff":
     "外部からの接続はブロックされます。プライベートネットワーク上のサービスは引き続き接続できます。",
+  "databases.monthlyTotalTitle": "月額合計",
+  "databases.monthlyTotalDescription":
+    "データベースは秒単位で按分して請求されます。",
+  "databases.monthlyTotalCompute": "コンピュート",
+  "databases.monthlyTotalStorageInstances": "{size} GB（x{instances}）",
+  "databases.createStorageFigure": "{size} GB ストレージ",
   "databases.fieldHighAvailability": "高可用性",
   "databases.fieldHighAvailabilityHint":
     "プライマリに障害が発生した場合に引き継ぐスタンバイを別のノードで実行します。スタンバイはプライマリと同様に課金されます。",

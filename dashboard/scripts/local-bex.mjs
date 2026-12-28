@@ -1273,7 +1273,8 @@ function domainsFor(serviceId) {
 
 // The managed-Postgres tier catalog (backend databaseInstanceTypes, w5/m8) — the
 // create dialog's plan picker source. Kept in sync with lego/types/tiers.yaml's
-// postgres family so the offline stub renders the same plans as the real API.
+// postgres family, and its prices with the backend's pricing.yaml, so the offline
+// stub renders the same plans as the real API.
 const DB_INSTANCE_TYPES = [
   {
     __typename: "DatabaseInstanceType",
@@ -1285,6 +1286,9 @@ const DB_INSTANCE_TYPES = [
     maxStorageGB: 1,
     supportsDiskAutoscaling: false,
     supportsConnectionPooling: false,
+    supportsHighAvailability: false,
+    monthlyUsd: "0.00",
+    storageMonthlyUsdPerGB: "0.00",
   },
   {
     __typename: "DatabaseInstanceType",
@@ -1296,6 +1300,9 @@ const DB_INSTANCE_TYPES = [
     maxStorageGB: 16384,
     supportsDiskAutoscaling: true,
     supportsConnectionPooling: true,
+    supportsHighAvailability: false,
+    monthlyUsd: "4.20",
+    storageMonthlyUsdPerGB: "0.21",
   },
   {
     __typename: "DatabaseInstanceType",
@@ -1307,6 +1314,9 @@ const DB_INSTANCE_TYPES = [
     maxStorageGB: 16384,
     supportsDiskAutoscaling: true,
     supportsConnectionPooling: true,
+    supportsHighAvailability: false,
+    monthlyUsd: "13.30",
+    storageMonthlyUsdPerGB: "0.21",
   },
   {
     __typename: "DatabaseInstanceType",
@@ -1318,6 +1328,9 @@ const DB_INSTANCE_TYPES = [
     maxStorageGB: 16384,
     supportsDiskAutoscaling: true,
     supportsConnectionPooling: true,
+    supportsHighAvailability: true,
+    monthlyUsd: "28.00",
+    storageMonthlyUsdPerGB: "0.21",
   },
   {
     __typename: "DatabaseInstanceType",
@@ -1329,6 +1342,9 @@ const DB_INSTANCE_TYPES = [
     maxStorageGB: 16384,
     supportsDiskAutoscaling: true,
     supportsConnectionPooling: true,
+    supportsHighAvailability: true,
+    monthlyUsd: "38.50",
+    storageMonthlyUsdPerGB: "0.21",
   },
   {
     __typename: "DatabaseInstanceType",
@@ -1340,6 +1356,9 @@ const DB_INSTANCE_TYPES = [
     maxStorageGB: 16384,
     supportsDiskAutoscaling: true,
     supportsConnectionPooling: true,
+    supportsHighAvailability: true,
+    monthlyUsd: "52.50",
+    storageMonthlyUsdPerGB: "0.21",
   },
 ];
 
