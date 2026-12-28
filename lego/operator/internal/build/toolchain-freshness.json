@@ -5,9 +5,9 @@
       "id": "cnb-builder",
       "kind": "builder",
       "upstream": "docker.io/paketobuildpacks/builder-jammy-base:latest",
-      "committed": "paketobuildpacks/builder-jammy-base@sha256:906ba1546346a9102a1d3b583bda361ebeedca286ca537e87c282c32cc1a14f2",
-      "resolved_at": "2026-11-26T15:45:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): builder-jammy-base latest, linux/amd64 manifest as before, stack io.buildpacks.stacks.jammy unchanged and built on the stack released 2026-11-26T12:43:57Z (the cnb-stack-build and cnb-stack-run pins), lifecycle 0.21.30 (was 0.21.29) and 135 buildpack entries as before",
+      "committed": "paketobuildpacks/builder-jammy-base@sha256:531c8becc2d21832af60577c990ccd51916e604f287b6f8fd675b54a751f2015",
+      "resolved_at": "2026-12-28T11:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w9-routine/185): builder-jammy-base latest, linux/amd64 manifest as before, stack io.buildpacks.stacks.jammy unchanged and built on the stack released 2026-12-25T00:50:40Z (the cnb-stack-build and cnb-stack-run pins), lifecycle 0.21.32 (was 0.21.30), 135 buildpack entries as before; .NET 8 and 9 and Node 18 are gone upstream, and the defaults move to .NET 10, Node 26 and Java 25, with no service on production on the buildpack path at review; Paketo's Node, Python, Ruby, Go, NGINX, .NET and Java samples built and served on it before the pin",
       "files": [
         "lego/operator/cmd/manager/main.go",
         "lego/operator/config/manager/manager.yaml",
@@ -18,9 +18,9 @@
       "id": "cnb-stack-build",
       "kind": "stack",
       "upstream": "docker.io/paketobuildpacks/build-jammy-base:latest",
-      "committed": "paketobuildpacks/build-jammy-base@sha256:763449c86cdd10ead656e2371fa800be57fb3b07bde2566c1eff89a50ea46d46",
-      "resolved_at": "2026-11-26T13:37:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): Paketo build-jammy-base latest, linux/amd64+arm64 index, stack released 2026-11-26T12:43:57Z (the day's second release), stack io.buildpacks.stacks.jammy unchanged; paired with the cnb-stack-run base of the same release",
+      "committed": "paketobuildpacks/build-jammy-base@sha256:3d788cccfb6aadf80ec8e354486cfed18f5b3b49f3bebce9c9c9a4c09c93f6f1",
+      "resolved_at": "2026-12-28T11:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w9-routine/185): Paketo build-jammy-base latest, linux/amd64+arm64 index, stack released 2026-12-25T00:50:40Z, stack io.buildpacks.stacks.jammy unchanged, Ubuntu package updates only (none removed); paired with the cnb-stack-run base of the same release",
       "files": [
         "deploy/gitops/charts/kpack/platform.yaml"
       ]
@@ -40,9 +40,9 @@
       "id": "cnb-run-image",
       "kind": "stack",
       "upstream": "ghcr.io/bex-co/bex-cnb-run:latest",
-      "committed": "ghcr.io/bex-co/bex-cnb-run@sha256:69aa695c7ce153936d8777e5603c8f8e1764902246525cc58f5a55eb74e17d21",
-      "resolved_at": "2026-11-26T14:45:00Z",
-      "source": "ghcr.io multi-arch index (linux/amd64 + linux/arm64), cnb-run-image.yml run 45839852703 from 9874e5ea21 on run-jammy-base sha256:031b3fa694e7… (stack released 2026-11-26T12:43:57Z, w3/m635): both platforms passed the libatomic1 ldconfig gate and Node 26 startup check before the signature and the latest tag; the signature verifies against cnb-run-image.yml on refs/heads/main; revision label 9874e5ea21, stack io.buildpacks.stacks.jammy and CNB user 1002:1000 verified on both platforms",
+      "committed": "ghcr.io/bex-co/bex-cnb-run@sha256:89c28e010f6a4ab4275fa65cbe7361745eeae77cbb796e111495ce8ab5a2d4b2",
+      "resolved_at": "2026-12-28T11:20:00Z",
+      "source": "ghcr.io multi-arch index (linux/amd64 + linux/arm64), cnb-run-image.yml run 52283432199 from ee35a10bf3 on run-jammy-base sha256:4e83f5cbcc67… (stack released 2026-12-25T00:50:40Z, w9-routine/185): both platforms passed the libatomic1 ldconfig gate and Node 26 startup check before the signature and the latest tag; the signature verifies against cnb-run-image.yml on refs/heads/main; revision label ee35a10bf3, stack io.buildpacks.stacks.jammy and CNB user 1002:1000 verified on both platforms",
       "files": [
         "deploy/gitops/charts/kpack/platform.yaml"
       ]

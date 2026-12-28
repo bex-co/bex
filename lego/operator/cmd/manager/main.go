@@ -67,7 +67,7 @@ var (
 )
 
 const defaultCNBBuilder = "paketobuildpacks/builder-jammy-base@" +
-	"sha256:906ba1546346a9102a1d3b583bda361ebeedca286ca537e87c282c32cc1a14f2"
+	"sha256:531c8becc2d21832af60577c990ccd51916e604f287b6f8fd675b54a751f2015"
 
 // appActivityReader observes free web services' served traffic before they
 // auto-sleep (w1/m151), over the same Prometheus the database disk autoscaler
