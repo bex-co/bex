@@ -81,3 +81,4 @@
 - [x] [069](done/069.md) — Mobile, Android: with the phone on its side, the tab bar runs under the notch and the navigation buttons (~20m, minor; done 2026-12-28: the bar keeps clear of both, and the strip behind the buttons has the page's color; customers get it with the next mobile release) ← from the 2026-12-28 `mobile-qa` run
 - [ ] [070](070.md) — Mobile, Android: Live logs says "Live" and gets no new lines (~1h, major) ← from w42-routine/065
 - [ ] [071](071.md) — Mobile, Android: a sign-in does not finish when Android ends the app behind the browser, and a link opened while signed out costs one more Back (~45m, minor) ← from w42-routine/067
+- [ ] [072](072.md) — Mobile: a burst of new log lines can leave the list flipping by the height of one row

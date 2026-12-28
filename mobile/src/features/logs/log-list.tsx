@@ -16,6 +16,9 @@ type ScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
 /** This close to the end, in points, is at the end, as on the dashboard. */
 const NEAR_END = 24;
 
+/** Two or three frames, in ms, for the native view to do what it was asked. */
+const SCROLL_CHECK = 50;
+
 /**
  * One set of results, open at its newest line. It stays there while lines
  * arrive, until the reader scrolls up: that pauses the session, and scrolling
@@ -49,15 +52,27 @@ export function LogList({
    * lines that arrive under the finger move the end away, not the reader.
    */
   const lowest = useRef(0);
+  /** The heights React Native told, and where the native view says it is. */
+  const place = useRef({ content: 0, list: 0, offset: 0 });
+  const check = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   // FlatList.scrollToEnd goes where the average row height puts the end, which
   // is wrong for lines that wrap. The native view knows its own end. The rows
-  // drawn there make the content longer, which leads here again.
+  // drawn there make the content longer, which leads here again. Android tells
+  // the new length first and scrolls before it puts the rows up, so the view
+  // may stop at its old end: ask until it is at the new one.
   const showEnd = useCallback(() => {
+    clearTimeout(check.current);
     if (!hasLines || !atEnd.current || hand.current === "down") return;
     const scroll = list.current?.getNativeScrollRef() as ScrollView | null;
     scroll?.scrollToEnd({ animated: false });
+    check.current = setTimeout(() => {
+      const { content, list: height, offset } = place.current;
+      if (offset < content - height - 1) showEnd();
+    }, SCROLL_CHECK);
   }, [hasLines]);
+
+  useEffect(() => () => clearTimeout(check.current), []);
 
   useEffect(() => {
     if (paused) return;
@@ -94,6 +109,7 @@ export function LogList({
     const end = endOf(nativeEvent);
     // Without the bounce past either edge.
     const offset = Math.max(0, Math.min(nativeEvent.contentOffset.y, end));
+    place.current.offset = offset;
     if (hand.current === "off" || offset > lowest.current)
       lowest.current = offset;
     if (hand.current === "off") return;
@@ -119,12 +135,16 @@ export function LogList({
       windowSize={9}
       removeClippedSubviews
       keyboardDismissMode="on-drag"
-      onLayout={() => {
+      onLayout={({ nativeEvent }) => {
+        place.current.list = nativeEvent.layout.height;
         // A drag closes the keyboard, and the list grows under the finger.
         lowest.current = 0;
         showEnd();
       }}
-      onContentSizeChange={showEnd}
+      onContentSizeChange={(_, height) => {
+        place.current.content = height;
+        showEnd();
+      }}
       onScroll={onScroll}
       onScrollBeginDrag={() => {
         hand.current = "down";

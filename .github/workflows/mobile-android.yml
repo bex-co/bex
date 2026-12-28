@@ -106,7 +106,7 @@ jobs:
               sed -i 's/^    throwIfAborted(signal);/    (signal as any).throwIfAborted();/' src/features/logs/rest-transport.ts ;;
             logs-end) # 3848e82985
               sed -i -e 's/if (!hasLines || !atEnd.current .*/return;/' \
-                -e 's/onContentSizeChange={showEnd}/onContentSizeChange={() => { if (!paused) list.current?.scrollToEnd({ animated: false }); }}/' \
+                -e 's/place.current.content = height;/if (!paused) list.current?.scrollToEnd({ animated: false });/' \
                 src/features/logs/log-list.tsx ;;
             session-restore) # 6d4d9bd8cc
               sed -i 's/if (status === "loading" || status === "expired")/if (status)/' src/features/auth/auth-provider.tsx ;;

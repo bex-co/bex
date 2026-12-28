@@ -31,6 +31,7 @@ class ScrollView extends React.Component {
   }
   componentWillUnmount() {
     this.closed = true;
+    clearTimeout(this.mounting);
   }
   scheduleLayout() {
     if (this.props.horizontal) return;
@@ -40,7 +41,6 @@ class ScrollView extends React.Component {
   }
   /** Reports what moved in the phone's order: the content, then each row. */
   layOut() {
-    this.settled = true;
     this.rows = [];
     const moved = [];
     let y = 0;
@@ -58,12 +58,22 @@ class ScrollView extends React.Component {
       }
       y += height;
     }
-    if (y !== this.height) {
-      this.height = y;
-      if (this.offset > this.end()) this.move(this.end());
+    if (y !== this.said) {
+      this.said = y;
+      clearTimeout(this.mounting);
+      if (mountDelay)
+        this.mounting = setTimeout(() => this.mount(y), mountDelay);
+      else this.mount(y);
       this.props.onContentSizeChange(390, y);
     }
     for (const [node, event] of moved) node.props.onLayout(event);
+    this.settled = this.height === y;
+  }
+  /** The view itself has its new height, which a scroll goes by. */
+  mount(height) {
+    this.height = height;
+    this.settled = true;
+    if (this.offset > this.end()) this.move(this.end());
   }
   end = () => Math.max(0, this.height - this.listHeight);
   within = (y) => Math.min(Math.max(0, y), this.end());
@@ -133,6 +143,8 @@ const layoutEvent = (y, height) => ({
 });
 /** How tall a line is, and the text of an empty log. Set before the viewer opens. */
 let rowHeight = () => 20;
+/** Android tells the new height first, and scrolls before it puts the rows up. */
+let mountDelay = 0;
 let fontScale = 1;
 const View = (props) => h("View", props, props.children);
 const StyleSheet = {
@@ -409,6 +421,29 @@ for (const [name, height] of [
       await viewer.settle();
       assertFollows(viewer, next);
     }
+    viewer.root.unmount();
+  });
+
+for (const delay of [5, 120])
+  test(`rows put up ${delay} ms after their height is told still open at the newest`, async (t) => {
+    rowHeight = uneven;
+    mountDelay = delay;
+    t.after(() => {
+      rowHeight = () => 20;
+      mountDelay = 0;
+    });
+    const viewer = await openViewer(500);
+    await until(() => logs.inView().at(-1) === 99, "the newest line");
+    viewer.send(...range(100, 130));
+    await until(() => logs.inView().at(-1) === 129, "the new lines");
+    await viewer.settle();
+    assertFollows(viewer, 129);
+    // Scrolled up, it is left where the reader put it.
+    logs.drag(-400);
+    await until(() => viewer.screen().includes(PAUSED), "paused");
+    const { offset } = logs;
+    await sleep(300);
+    assert.equal(logs.offset, offset);
     viewer.root.unmount();
   });
 
