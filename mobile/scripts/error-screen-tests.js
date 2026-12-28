@@ -141,6 +141,8 @@ const adapters = {
   "@/common/lib/server-log": {
     writeServerLog: (line) => logged.push(line),
   },
+  // Only a content security policy's report reads it, and the app sends none.
+  "@/common/lib/route-skeleton-manifest": { ROUTE_SKELETON_MANIFEST: {} },
 };
 loadAppWith(adapters);
 

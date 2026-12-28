@@ -194,6 +194,17 @@ class Repo(Throwaway):
         ignored = {"lego/backend/fixture.go": "a sample path"}
         self.assertEqual(self.run_check(ignored), [])
 
+    def test_a_read_of_one_file_per_name_is_a_read_of_each(self):
+        self.write("mobile/locales/en.ts", "x")
+        self.write("dashboard/src/__tests__/locales.test.ts", 'read(`../mobile/locales/${language}.ts`);\n')
+        listed = ["dashboard/**", "lego/backend/pricing.yaml", WORKFLOW]
+        ignored = {"lego/backend/fixture.go": "a sample path"}
+        self.write(WORKFLOW, workflow(listed))
+        problems = self.run_check(ignored)
+        self.assertTrue(any("miss mobile/locales/*.ts" in p for p in problems), problems)
+        self.write(WORKFLOW, workflow([*listed, "mobile/locales/*.ts"]))
+        self.assertEqual(self.run_check(ignored), [])
+
     def test_push_must_match_pull_request(self):
         self.write(WORKFLOW, workflow(["dashboard/**", "lego/backend/**", WORKFLOW], ["dashboard/**", WORKFLOW]))
         problems = self.run_check({"lego/backend/fixture.go": "x"})

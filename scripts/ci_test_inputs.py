@@ -446,6 +446,8 @@ def resolve(value: str, source: str, root: str, tracked: set[str]) -> str | None
     if HOLE in value:
         rest = value.rpartition(HOLE)[2].lstrip("/")
         candidates = [os.path.normpath(os.path.join(base, rest)) for base in ("", root, directory)]
+        if relative:  # a read of one file per name, `../locales/${language}.ts`, is a read of each
+            candidates += [os.path.normpath(os.path.join(base, value.replace(HOLE, "*"))) for base in (directory, root)]
     elif relative:
         candidates = [os.path.normpath(os.path.join(base, value)) for base in (directory, root)]
     else:

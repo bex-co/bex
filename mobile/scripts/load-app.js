@@ -7,20 +7,13 @@ const babel = require("@babel/core");
 const React = require("react");
 const ts = require("typescript");
 const sourceRoot = path.resolve(__dirname, "../src");
-const dashboardRoot = path.resolve(__dirname, "../../dashboard/src");
 
 exports.loadAppWith = function loadAppWith(adapters) {
   const originalLoad = Module._load;
   Module._load = function (request, parent, isMain) {
     if (Object.hasOwn(adapters, request)) return adapters[request];
-    if (request.startsWith("@/")) {
-      // `@/` is the source root of the app the importing file belongs to.
-      const inDashboard = parent?.filename?.startsWith(
-        dashboardRoot + path.sep,
-      );
-      const root = inDashboard ? dashboardRoot : sourceRoot;
-      request = path.join(root, request.slice(2));
-    }
+    if (request.startsWith("@/"))
+      request = path.join(sourceRoot, request.slice(2));
     return originalLoad.call(this, request, parent, isMain);
   };
   for (const extension of [".ts", ".tsx"]) {

@@ -28,6 +28,8 @@ on:
       - "dashboard/src/features/auth/locales/*.ts"
       - "dashboard/src/features/capabilities/locales/*.ts"
       - "dashboard/src/features/connected-agents/locales/*.ts"
+      - "dashboard/src/features/databases/locales/*.ts"
+      - "dashboard/src/features/metrics/locales/*.ts"
       - "dashboard/src/features/services/locales/*.ts"
       # src/features/logs/__tests__/search-operators.test.ts reads this.
       - "dashboard/src/features/logs/lib/__tests__/log-search-operator-vectors.json"
@@ -60,6 +62,8 @@ on:
       - "dashboard/src/features/auth/locales/*.ts"
       - "dashboard/src/features/capabilities/locales/*.ts"
       - "dashboard/src/features/connected-agents/locales/*.ts"
+      - "dashboard/src/features/databases/locales/*.ts"
+      - "dashboard/src/features/metrics/locales/*.ts"
       - "dashboard/src/features/services/locales/*.ts"
       # src/features/logs/__tests__/search-operators.test.ts reads this.
       - "dashboard/src/features/logs/lib/__tests__/log-search-operator-vectors.json"
