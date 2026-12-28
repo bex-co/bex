@@ -149,5 +149,5 @@ Total: **8 tasks, ~5h50m**.
   - One refresh sends 10 `metrics` reads in one batch, run one after another, so the CPU and memory charts wait behind Loki. All percentiles make 3 Loki reads, also one after another.
 - **Goal linkage:** pillar 1, [ADR008](../../../../docs/ADR008-vision.md), and [ADR010](../../../../docs/ADR010-observability.md): a service's Metrics page is how a customer sees their traffic, and at 7 days it does not answer for the busiest services.
 - **Expected outcome:** the Metrics page's charts render in about a second at every range, and Loki has room for the reads it serves.
-- **Why now:** the 7-day range is broken today for the services that need it most, and Loki is at its CPU limit. Sequence it after [m1131](../m1131/README.md), which changes the same cards.
+- **Why now:** the 7-day range is broken today for the services that need it most, and Loki is at its CPU limit. Sequence it after [m1131](../../m1131/README.md), which changes the same cards.
 - **Render parity included:** chart reads change shape, and window alignment could move bucket edges; the values must stay the same on every surface.
