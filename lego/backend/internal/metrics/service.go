@@ -194,12 +194,14 @@ type MetricQuery struct {
 	// its series answer in (inRESTQuantileOrder). Quantiles holds the distinct
 	// ones it reads.
 	restQuantiles []float64
-	// restLabels marks a read REST or MCP get_metrics answers, which label
-	// series as Render's REST reads do: a one-instance Postgres's by its
-	// resource (DatastoreMetricQuery.byResource, w6/389), and each instance's
-	// series of a service with its service (labelServiceInstances, w6/405).
-	// GraphQL keeps the labels Render's dashboard reads.
-	restLabels bool
+	// restAnswer marks a read REST or MCP get_metrics answers, whose answer is
+	// Render's REST one. Its labels are: a one-instance Postgres's series by
+	// its resource (DatastoreMetricQuery.restAnswer, w6/389), and each
+	// instance's series of a service with its service (labelServiceInstances,
+	// w6/405). So is what it answers for a resource the metric has no series
+	// for: none (instancesNotCounted, noDatastoreSeriesOf, w6/455). GraphQL
+	// keeps the labels Render's dashboard reads, and its own refusals.
+	restAnswer bool
 	// reads is how many metric reads the request this one is part of makes
 	// (0: this one alone). They share its fan-out budget and its answer's
 	// points (checkAnswerPoints). The adapter that knows its resources sets it.
@@ -875,7 +877,7 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 	if err := s.requireRequestFilters(ctx, app.Labels[core.LabelTenant], q); err != nil {
 		return nil, err
 	}
-	if q.statusCodeMatchesNone || q.nanQuantilesOnly() {
+	if q.statusCodeMatchesNone || q.nanQuantilesOnly() || q.restAnswer && q.Metric == MetricInstanceCount && instancesNotCounted(app.Spec.Type) {
 		return []MetricSeries{}, nil
 	}
 	// Nothing an App owns predates it: a service recreated under a deleted
@@ -938,7 +940,7 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 	if series, err = applyInstanceSelection(q, series, live); err != nil {
 		return nil, err
 	}
-	if q.restLabels && app.Spec.Type != appv1alpha1.TypeCronJob {
+	if q.restAnswer && app.Spec.Type != appv1alpha1.TypeCronJob {
 		labelServiceInstances(q.App, series)
 	}
 	return series, nil
@@ -1650,6 +1652,13 @@ func (s *Service) instanceCountMetric(ctx context.Context, q MetricQuery, app *a
 	}}, nil
 }
 
+// instancesNotCounted reports whether Render's REST instance-count answers a
+// service of type typ no series: a cron job, running or suspended, and a
+// static site (read live 2026-12-27, w6/455).
+func instancesNotCounted(typ string) bool {
+	return typ == appv1alpha1.TypeCronJob || typ == appv1alpha1.TypeStaticSite
+}
+
 // requestMetric delegates to the injected request-metrics source.
 func (s *Service) requestMetric(ctx context.Context, q MetricQuery, app *appv1alpha1.App) ([]MetricSeries, error) {
 	// A host/path filter is served from the request-log store (Loki) — Traefik's
@@ -1800,6 +1809,8 @@ func resourceUnit(metric string) string {
 	switch metric {
 	case MetricMemory, MetricMemoryLimit, MetricMemoryRSS, MetricMemoryCache:
 		return unitBytes
+	case MetricInstanceCount:
+		return unitCount
 	}
 	return unitCores
 }
@@ -2020,6 +2031,10 @@ type MetricsFiltersQuery struct {
 	// `instance`, read live 2026-12-22, w6/336).
 	Instances     []string
 	OutputFilters []string
+	// datastoresAnswerNoHTTP marks REST's filters/http, which answers a
+	// Postgres or Key Value no status code and no host, as Render's does (read
+	// live 2026-12-27, w6/455). GraphQL refuses the HTTP fields of one.
+	datastoresAnswerNoHTTP bool
 }
 
 // MetricsFilterValues is one {field, values} entry of a MetricsFilters result.
@@ -2120,7 +2135,8 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 	}
 	hasCrossFilter := len(hosts) > 0 || len(statusCodes) > 0
 	needsHTTP := needsStatusCode || needsHost
-	if needsHTTP || hasCrossFilter {
+	services := core.Filter(targets, func(t filterTarget) bool { return t.kind == "" })
+	if (needsHTTP || hasCrossFilter) && !q.datastoresAnswerNoHTTP {
 		for _, t := range targets {
 			if t.kind != "" {
 				return nil, fmt.Errorf("%w: HTTP filters apply to services, not %s %s",
@@ -2144,7 +2160,7 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 	// so requesting both in one call performs a single Loki scan per resource.
 	var httpCodes, httpHosts []string
 	if needsHTTP {
-		httpCodes, httpHosts, err = s.discoverHTTPFilterValues(ctx, targets, q.Start, q.End, hosts, statusCodes, needsStatusCode, needsHost)
+		httpCodes, httpHosts, err = s.discoverHTTPFilterValues(ctx, services, q.Start, q.End, hosts, statusCodes, needsStatusCode, needsHost)
 		if err != nil {
 			return nil, err
 		}

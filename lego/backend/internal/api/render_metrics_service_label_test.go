@@ -224,7 +224,12 @@ func TestRenderMetricsLabelAServiceInstanceSeriesWithItsService(t *testing.T) {
 		for _, metricType := range mcpTypes {
 			expect("MCP get_metrics", metricType+" of "+id, got[metricType], want)
 		}
-		expect("MCP get_metrics", "instance_count of "+id, got["instance_count"], [][]string{{"resource=" + id}})
+		// Render counts no cron job's instances (w6/455).
+		count := [][]string{{"resource=" + id}}
+		if id == cron || id == oldCron {
+			count = [][]string{}
+		}
+		expect("MCP get_metrics", "instance_count of "+id, got["instance_count"], count)
 	}
 
 	// GraphQL keeps the labels the dashboard reads: INSTANCE and RESOURCE.

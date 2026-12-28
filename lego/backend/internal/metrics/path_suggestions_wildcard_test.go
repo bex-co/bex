@@ -497,7 +497,7 @@ func TestPathFilterSuggestionsRESTAndGraphQLParity(t *testing.T) {
 	// REST with multiple resources + path wildcard.
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
-	req := httptest.NewRequest(http.MethodGet, "/v1/metrics/filters/path?resource=srv-web&service=srv-api&path=/api/*", nil).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/v1/metrics/filters/path?service=srv-web&service=srv-api&path=/api/*", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

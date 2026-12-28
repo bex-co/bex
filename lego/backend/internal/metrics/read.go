@@ -115,18 +115,24 @@ func (s *Service) namedFilterTargets(ctx context.Context, resolved savedsearch.R
 }
 
 // namedPathFilterTargets authorizes each service a filters/path read names
-// alone.
-func (s *Service) namedPathFilterTargets(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, string, error) {
-	workspaces := make([]string, 0, len(resolved.IDs))
-	for _, id := range resolved.IDs {
-		app, err := s.AuthorizeAppAs(ctx, AuditVerbPathFilterSuggestions, core.RelCanViewActivity, id)
-		if err != nil {
-			return nil, "", err
+// alone. One finds does not keep, when it is set, answers as one that exists
+// nowhere.
+func (s *Service) namedPathFilterTargets(finds func(savedsearch.Resource) bool) func(context.Context, savedsearch.ResolvedScope) ([]string, string, error) {
+	return func(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, string, error) {
+		workspaces := make([]string, 0, len(resolved.IDs))
+		for _, id := range resolved.IDs {
+			app, err := s.AuthorizeAppAs(ctx, AuditVerbPathFilterSuggestions, core.RelCanViewActivity, id)
+			if err != nil {
+				return nil, "", err
+			}
+			if finds != nil && !finds(savedsearch.Resource{ID: id, Type: app.Spec.Type}) {
+				return nil, "", core.ErrNotFound
+			}
+			workspaces = append(workspaces, app.Labels[core.LabelTenant])
 		}
-		workspaces = append(workspaces, app.Labels[core.LabelTenant])
+		workspace, err := oneWorkspace(workspaces, errPathServicesOfTwoWorkspaces)
+		return resolved.IDs, workspace, err
 	}
-	workspace, err := oneWorkspace(workspaces, errPathServicesOfTwoWorkspaces)
-	return resolved.IDs, workspace, err
 }
 
 // Render's refusals of a /metrics read whose resources two workspaces hold,

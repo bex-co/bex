@@ -614,7 +614,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				resolved, err := s.openMetricRead(ctx, metricRead{
 					scope:        savedsearch.ScopeRequest{Resources: q.Apps},
 					maxResources: maxMetricResources,
-					named:        s.namedPathFilterTargets,
+					named:        s.namedPathFilterTargets(nil),
 					scopeFirst:   true,
 				})
 				if err != nil {

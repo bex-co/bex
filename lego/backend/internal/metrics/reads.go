@@ -72,7 +72,7 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggre
 		return nil, s.checkEmptyMetricRead(ctx, resolved.WorkspaceID, q)
 	}
 	skip := skipsUnreadable(resolved, scope)
-	q.restLabels = true
+	q.restAnswer = true
 	var all []MetricSeries
 	for _, res := range resolved.IDs {
 		if core.IsDatastoreResource(res) {
@@ -197,7 +197,7 @@ func (s *Service) datastoreSeries(ctx context.Context, base DatastoreMetricQuery
 		// Render's paths, which take an aggregationMethod, answer a
 		// Postgres by its resource; bex's own keep each Pod's instance, as
 		// GraphQL datastoreMetrics and MCP get_datastore_metrics do.
-		q.byResource = agg.metric != ""
+		q.restAnswer = agg.metric != ""
 		if q.Kind == "" {
 			q.Kind = datastoreKindFor(res)
 		}

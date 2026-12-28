@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
 // w1/m180: Render scopes cpu, memory and their limits to Postgres and Key
@@ -495,4 +497,69 @@ func TestActiveConnectionsGuardsRunAuthzThenValidation(t *testing.T) {
 	if storeCalls != 0 {
 		t.Errorf("refused active-connections reached the backend %d times, want 0", storeCalls)
 	}
+}
+
+// TestDatastoreInstanceCountOnPrometheus evaluates a datastore's instance
+// count in Prometheus's engine (w6/455): its own instances alone, 0 while none
+// runs, as Render answers a suspended Postgres, and no sample where a node's
+// cAdvisor or Prometheus itself was away, when nobody knows.
+func TestDatastoreInstanceCountOnPrometheus(t *testing.T) {
+	promtool, err := exec.LookPath("promtool")
+	if err != nil {
+		testenv.Skip(t, "promtool not on PATH")
+	}
+	count := func(resource string, resolution time.Duration) string {
+		return promDatastoreResourceQuery(DatastoreResourceRequest{
+			Kind: DatastoreDatabase, Namespace: "ns", Resource: resource, Container: postgresContainer,
+			Metric: MetricInstanceCount, Resolution: resolution,
+		})
+	}
+	var b strings.Builder
+	b.WriteString("rule_files: []\nevaluation_interval: 15s\ntests:\n  - interval: 15s\n    input_series:\n")
+	workingSet := func(namespace, pod, container string) string {
+		return fmt.Sprintf(`container_memory_working_set_bytes{namespace=%q,pod=%q,container=%q}`, namespace, pod, container)
+	}
+	for _, s := range []struct{ series, values string }{
+		// Node b's cAdvisor answers no scrape from 8m, and Prometheus takes
+		// none from 14m.
+		{`up{job="kubernetes-cadvisor",node="a"}`, "1x56"},
+		{`up{job="kubernetes-cadvisor",node="b"}`, "1x31 0x15 1x7"},
+		{`up{job="bex-api"}`, "0x56"},
+		// pg runs until it is suspended at 3m, its sidecar and all.
+		{workingSet("ns", "pg-1", "postgres"), "5x12"},
+		{workingSet("ns", "pg-1", "plugin-barman-cloud"), "5x12"},
+		// ha is a primary and a standby.
+		{workingSet("ns", "ha-1", "postgres"), "5x56"},
+		{workingSet("ns", "ha-2", "postgres"), "5x56"},
+		// None of these is an instance of pg.
+		{workingSet("ns", "pg-1-initdb-x2k4p", "postgres"), "5x56"},
+		{workingSet("ns", "pg-extra-1", "postgres"), "5x56"},
+		{workingSet("other", "pg-1", "postgres"), "5x56"},
+	} {
+		fmt.Fprintf(&b, "      - series: '%s'\n        values: '%s'\n", s.series, s.values)
+	}
+	b.WriteString("    promql_expr_test:\n")
+	const unknown = -1
+	for _, tc := range []struct {
+		at, resource string
+		step         time.Duration
+		want         float64
+	}{
+		{"2m", "pg", time.Minute, 1},
+		{"6m", "pg", time.Minute, 0},
+		// A coarse step holds the most instances that ran inside it.
+		{"6m", "pg", 5 * time.Minute, 1},
+		{"10m", "pg", time.Minute, unknown},
+		{"13m30s", "pg", time.Minute, 0},
+		{"17m", "pg", time.Minute, unknown},
+		{"2m", "ha", time.Minute, 2},
+		// An instance that reports counts, whichever node is away.
+		{"10m", "ha", time.Minute, 2},
+	} {
+		fmt.Fprintf(&b, "      - expr: '%s'\n        eval_time: %s\n        exp_samples:\n", count(tc.resource, tc.step), tc.at)
+		if tc.want != unknown {
+			fmt.Fprintf(&b, "          - labels: '{}'\n            value: %g\n", tc.want)
+		}
+	}
+	runPromtoolTests(t, promtool, b.String())
 }

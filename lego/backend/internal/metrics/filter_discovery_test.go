@@ -300,9 +300,12 @@ func TestApplicationFilterDiscoveryHistoricalPodsStaticAndDatastores(t *testing.
 		t.Fatalf("replica filters/application = %d %s, want []", rec.Code, rec.Body)
 	}
 
-	// 4. Datastores on /filters/http are refused with 400 (after authorization).
-	if rec := serveREST(svc, "/v1/metrics/filters/http?resource="+pgID); rec.Code != http.StatusBadRequest {
-		t.Errorf("filters/http on Postgres = %d %s, want 400", rec.Code, rec.Body)
+	// 4. A Postgres or Key Value has no value on /filters/http (w6/455), and
+	// one that exists nowhere is still a 404.
+	for _, id := range []string{pgID, kvID} {
+		if rec := serveREST(svc, "/v1/metrics/filters/http?resource="+id); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Errorf("filters/http on %s = %d %s, want 200 []", id, rec.Code, rec.Body)
+		}
 	}
 	if rec := serveREST(svc, "/v1/metrics/filters/http?resource=dpg-d0000000000000000099"); rec.Code != http.StatusNotFound {
 		t.Errorf("filters/http on unknown Postgres = %d %s, want 404", rec.Code, rec.Body)

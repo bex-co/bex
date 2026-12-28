@@ -580,9 +580,9 @@ func TestRESTDatastorePathsInferTheKindFromTheID(t *testing.T) {
 // TestRenderAppMetricPathsAnswerForDatastores is w8/061 and w1/m180: Render
 // scopes its cpu/memory/... paths to Postgres and Key Value too. cpu, memory
 // and their limits answer from the datastore's own container (a Key Value's
-// memory is its kv_memory series); bandwidth is Render's 404 for an id that
-// is not a service (w6/318); every other datastore pair is a coded refusal
-// naming the metric, and a missing id is 404.
+// memory is its kv_memory series), and so does instance-count; bandwidth is
+// Render's 404 for an id that is not a service (w6/318); every other path
+// answers a datastore no series (w6/455), and a missing id is 404.
 func TestRenderAppMetricPathsAnswerForDatastores(t *testing.T) {
 	const kvID, pgID = "red-c185th5c2rvvnhbfiltg", "dpg-c185th5c2rvvnhbfiltg"
 	svc := newService(nil, nil, sampleKeyValue(kvID), sampleDatabase(pgID, false))
@@ -605,7 +605,7 @@ func TestRenderAppMetricPathsAnswerForDatastores(t *testing.T) {
 		t.Fatalf("Key Value memory = %d %s (asked %+v), want the kv_memory series", rec.Code, rec.Body, asked)
 	}
 
-	served := map[string]bool{"cpu": true, "memory": true, "cpu-limit": true, "memory-limit": true}
+	served := map[string]bool{"cpu": true, "memory": true, "cpu-limit": true, "memory-limit": true, "instance-count": true}
 	for seg := range metricPaths {
 		for _, id := range []string{kvID, pgID} {
 			if seg == "memory" && id == kvID {
@@ -628,8 +628,8 @@ func TestRenderAppMetricPathsAnswerForDatastores(t *testing.T) {
 				}
 				continue
 			}
-			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "is not served for") || !strings.Contains(rec.Body.String(), id) {
-				t.Errorf("%s on %s = %d %s, want a coded 400 naming the pair", seg, id, rec.Code, rec.Body)
+			if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+				t.Errorf("%s on %s = %d %s, want 200 []", seg, id, rec.Code, rec.Body)
 			}
 		}
 	}
@@ -668,18 +668,18 @@ func TestMCPGetMetricsAnswersForDatastores(t *testing.T) {
 		}
 		return result
 	}
-	for _, metricType := range []string{"memory_usage", "cpu_usage", "cpu_limit", "memory_limit"} {
+	for _, metricType := range []string{"memory_usage", "cpu_usage", "cpu_limit", "memory_limit", "instance_count"} {
 		if result := call(metricType); result.IsError {
 			t.Fatalf("%s on a Key Value: %+v", metricType, result.Content)
 		}
 	}
-	if len(resources) != 3 || resources[0].Container != keyValueContainer {
-		t.Errorf("container reads = %+v, want cpu and both limits from the valkey container", resources)
+	if len(resources) != 4 || resources[0].Container != keyValueContainer {
+		t.Errorf("container reads = %+v, want cpu, both limits and the instance count from the valkey container", resources)
 	}
-	result := call("instance_count")
-	raw, _ := json.Marshal(result.Content)
-	if result.IsError || !strings.Contains(rendertest.MCPText(t, result), `"metrics":[{"type":"instance_count","data":[]}]`) {
-		t.Errorf("instance_count on a Key Value = %s, want an empty series", raw)
+	for _, metricType := range []string{"http_request_count", "http_latency", "cpu_target", "memory_target"} {
+		if result := call(metricType); result.IsError || !strings.Contains(rendertest.MCPText(t, result), `"metrics":[{"type":"`+metricType+`","data":[]}]`) {
+			t.Errorf("%s on a Key Value = %+v, want no series", metricType, result.Content)
+		}
 	}
 }
 

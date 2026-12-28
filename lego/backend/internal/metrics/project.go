@@ -106,6 +106,21 @@ func keepBandwidthService(r savedsearch.Resource) bool {
 	return keepMetricResource(MetricBandwidth)(r) && r.Type != appv1alpha1.TypeCronJob
 }
 
+// keepRESTMetricResource is keepMetricResource for Render's REST reads, and so
+// for MCP get_metrics, which forwards them: bandwidth's scope
+// (keepBandwidthService), and on instance-count a Postgres beside the
+// services, as Render's project and environment reads answer the ones they
+// hold (read live 2026-12-28, w6/455). GraphQL charts services' alone.
+func keepRESTMetricResource(metric string) func(savedsearch.Resource) bool {
+	switch metric {
+	case MetricBandwidth:
+		return keepBandwidthService
+	case MetricInstanceCount:
+		return func(r savedsearch.Resource) bool { return !instancesNotCounted(r.Type) }
+	}
+	return keepMetricResource(metric)
+}
+
 // metricResourcePredicate reports whether a resource in a project or
 // environment scope applies to metricType (Render MCP or internal spelling).
 func metricResourcePredicate(metricType string) func(savedsearch.Resource) bool {
@@ -115,13 +130,13 @@ func metricResourcePredicate(metricType string) func(savedsearch.Resource) bool 
 	return keepMetricResource(metricIDFor(metricType))
 }
 
-// mcpMetricResourcePredicate is metricResourcePredicate for get_metrics, whose
-// bandwidth_usage reads REST's /metrics/bandwidth scope.
+// mcpMetricResourcePredicate is metricResourcePredicate for get_metrics, which
+// reads REST's scopes (keepRESTMetricResource).
 func mcpMetricResourcePredicate(metricType string) func(savedsearch.Resource) bool {
-	if metricIDFor(metricType) == MetricBandwidth {
-		return keepBandwidthService
+	if metricType == renderActiveConnections {
+		return keepActiveConnectionsResource
 	}
-	return metricResourcePredicate(metricType)
+	return keepRESTMetricResource(metricIDFor(metricType))
 }
 
 func isMCPMetricType(metricType string) bool {
@@ -145,6 +160,20 @@ func unionMetricResourcePredicate(metricTypes []string) func(savedsearch.Resourc
 		}
 		return false
 	}
+}
+
+// hasPaths reports whether Render's REST filters/path finds a resource of r's
+// type: it answers a Postgres and a cron job, running or suspended, as an id
+// that exists nowhere, named alone, and as one the project or environment
+// does not hold beside it, held or not (read live 2026-12-27 and 2026-12-28,
+// w6/455). A Key Value, which the account read has none of, answers as the
+// Postgres does.
+func hasPaths(r savedsearch.Resource) bool {
+	switch r.Type {
+	case appv1alpha1.TypeCronJob, savedsearch.KindPostgres, savedsearch.KindKeyValue:
+		return false
+	}
+	return true
 }
 
 func keepFilterResource(httpOnly bool) func(savedsearch.Resource) bool {

@@ -317,12 +317,6 @@ func (s *Service) mcpMetricReadError(q MetricQuery, err error) error {
 	if err == nil {
 		return nil
 	}
-	switch q.Metric {
-	case MetricHTTPLatency, MetricCPUTarget, MetricMemoryTarget, MetricInstanceCount:
-		if errors.Is(err, errDatastoreMetricInapplicable) {
-			return nil
-		}
-	}
 	var coded *core.CodedError
 	if q.Metric == MetricHTTPLatency && errors.As(err, &coded) &&
 		coded.Code == core.PlanFeatureRequiredCode && coded.Params["feature"] == "latencyMetrics" {
@@ -581,7 +575,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				var series []MetricSeries
 				var data []renderMetricSeries
 				read := scope.forMetric(q, metricIDFor(metricType))
-				read.restLabels = true
+				read.restAnswer = true
 				if metricType == renderActiveConnections {
 					series, err = s.activeConnections(ctx, read, id)
 				} else if read.Metric == MetricBandwidth {

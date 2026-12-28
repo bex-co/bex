@@ -669,14 +669,24 @@ func TestMCPGetMetricsMultiMetricMixedProject(t *testing.T) {
 		}
 	})
 
-	t.Run("explicit resourceId still refuses incompatible metricType", func(t *testing.T) {
+	t.Run("instance_count counts a datastore's instances beside a service's", func(t *testing.T) {
+		got := callScoped(t, []string{"instance_count"})
+		want := map[string][]string{webID: {"instance_count"}, pgID: {"instance_count"}, kvID: {"instance_count"}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	})
+
+	// Render's server relays the REST answer, [] for a Postgres's requests
+	// (w6/455).
+	t.Run("explicit resourceId answers no series of a metric it has none of", func(t *testing.T) {
 		for _, args := range []map[string]any{
 			{"resourceId": pgID, "metricTypes": []string{"cpu_usage", "http_request_count"}},
 			{"project": prjID, "resource": []string{pgID}, "metricTypes": []string{"cpu_usage", "http_request_count"}},
 		} {
 			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: args})
-			if err != nil || !res.IsError {
-				t.Errorf("explicit %v succeeded, want 400 refusal", args)
+			if err != nil || res.IsError || !strings.Contains(rendertest.MCPText(t, res), `{"type":"http_request_count","data":[]}`) {
+				t.Errorf("explicit %v = %v %q, want http_request_count's data empty", args, err, rendertest.MCPText(t, res))
 			}
 		}
 	})

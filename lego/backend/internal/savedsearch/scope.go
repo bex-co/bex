@@ -112,7 +112,8 @@ type ScopeRequest struct {
 	// Narrow, when set, keeps only the project's or environment's resources it
 	// accepts, before Resources must belong to the scope: GraphQL metrics'
 	// RESOURCE_TYPE filter and filterDocument, as Render's project Service
-	// Metrics page sends them (w2/m852). It needs a project or environment.
+	// Metrics page sends them (w2/m852), and the types REST filters/path finds
+	// (w6/455). It needs a project or environment.
 	Narrow func(Resource) bool
 	// RegionErr refuses a region filter that names no one region, a blank
 	// one or several, as Render's REST /metrics reads do (w6/384); Region is

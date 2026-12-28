@@ -18,7 +18,6 @@ package metrics
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -198,13 +197,14 @@ type DatastoreResourceRequest struct {
 	Namespace  string
 	Resource   string
 	Container  string
-	Metric     string // cpu | memory | cpu_limit | memory_limit
+	Metric     string // cpu | memory | cpu_limit | memory_limit | instance_count
 	Start, End time.Time
 	Resolution time.Duration
 }
 
 // DatastoreResourceSource returns per-instance resource series for a datastore
-// in the App metrics' units (cores, bytes).
+// in the App metrics' units (cores, bytes), and for instance_count the one
+// series of how many of its instances run, 0 while none does.
 type DatastoreResourceSource func(ctx context.Context, req DatastoreResourceRequest) ([]MetricSeries, error)
 
 // LabelReplica names the read replica a replication_lag series is the lag of
@@ -237,11 +237,13 @@ type DatastoreMetricQuery struct {
 	// trustworthy limit from DatastoreResource over the same window
 	// (w34/m589).
 	Percentage bool
-	// byResource answers a one-instance Postgres's series by its resource
-	// (byResource), as Render's REST paths and MCP get_metrics do. GraphQL
-	// keeps each Pod's INSTANCE, which names the dashboard's lines, and
-	// bex's own REST paths and get_datastore_metrics agree with it (w6/389).
-	byResource bool
+	// restAnswer marks a read whose answer is Render's REST one
+	// (MetricQuery.restAnswer). It answers a one-instance Postgres's series by
+	// its resource (byResource), where GraphQL keeps each Pod's INSTANCE,
+	// which names the dashboard's lines, and bex's own REST paths and
+	// get_datastore_metrics agree with it (w6/389). It alone reads a
+	// datastore's instance count (w6/455).
+	restAnswer bool
 }
 
 // datastoreLimitMetric returns the DatastoreResource limit metric paired with a
@@ -256,8 +258,6 @@ func datastoreLimitMetric(metric string) (string, bool) {
 		return "", false
 	}
 }
-
-var errDatastoreMetricInapplicable = errors.New("is not served for")
 
 // errUnknownDatastoreKind refuses a `kind` that names no datastore by the
 // kinds it accepts, never the one sent (w22/m1214).
@@ -556,9 +556,9 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 	if q.Resolution, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {
 		return nil, err
 	}
-	if !isDatastoreMetric(q.Metric) {
+	if !isDatastoreMetric(q.Metric) && !(q.restAnswer && q.Metric == MetricInstanceCount) {
 		// The resource named is the one authorized above, by its own id.
-		return nil, fmt.Errorf("%w: %s %w %s %s", core.ErrBadRequest, metricNamed(q.Metric), errDatastoreMetricInapplicable, datastoreNoun(q.Kind), t.resourceID)
+		return nil, fmt.Errorf("%w: %s is not served for %s %s", core.ErrBadRequest, metricNamed(q.Metric), datastoreNoun(q.Kind), t.resourceID)
 	}
 	limitMetric, canPercentage := datastoreLimitMetric(q.Metric)
 	if q.Percentage && !canPercentage {
@@ -622,7 +622,7 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 		setLabelOnEach(series, LabelResource, t.resourceID)
 		projectInstanceLabels(t.resourceID, series)
 		// Replication lag names each replica by its host instead.
-		if q.byResource && t.pg.oneInstance() && !isReplicationLagMetric(q.Metric) {
+		if q.restAnswer && t.pg.oneInstance() && !isReplicationLagMetric(q.Metric) {
 			series = byResource(series)
 		}
 	}
@@ -665,6 +665,9 @@ type datastoreTarget struct {
 	// workspaceID is the resource's own workspace, whose plan floors the read
 	// (w7/m427).
 	workspaceID string
+	// created is when the datastore was made: its instance count, 0 while none
+	// of its instances runs, starts there.
+	created time.Time
 	// notBefore drops a same-named earlier service's pods from its disk I/O,
 	// as it does from the service's CPU and memory (w8/m124).
 	notBefore time.Time
@@ -729,6 +732,7 @@ func (s *Service) databaseTarget(ctx context.Context, resource string) (datastor
 		resource:      pg.cluster,
 		resourceID:    pg.id,
 		workspaceID:   db.Labels[core.LabelTenant],
+		created:       core.CreatedAt(db),
 		container:     postgresContainer,
 		logicalDiskGB: tiers.Postgres.EffectiveStorageGB(db.Spec.Plan, db.Spec.StorageGB, db.Status.AllocatedStorageGB),
 	}, nil
@@ -749,6 +753,7 @@ func (s *Service) keyValueTarget(ctx context.Context, resource string) (datastor
 		resource:      kv.Name,
 		resourceID:    kv.Name,
 		workspaceID:   kv.Labels[core.LabelTenant],
+		created:       core.CreatedAt(kv),
 		container:     keyValueContainer,
 		logicalDiskGB: tiers.Valkey.EffectiveStorageGB(kv.Spec.Plan, kv.Spec.StorageGB, kv.Status.AllocatedStorageGB),
 	}
@@ -942,14 +947,18 @@ func (s *Service) readDatastoreSeries(ctx context.Context, q DatastoreMetricQuer
 		return s.LockWaits(ctx, LockWaitsRequest{
 			Namespace: t.namespace, Database: t.resource, Metric: q.Metric, Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
-	case MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit, MetricMemoryRSS, MetricMemoryCache:
+	case MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit, MetricMemoryRSS, MetricMemoryCache, MetricInstanceCount:
 		if t.kvInMemory && q.Metric == MetricMemoryLimit {
 			return logicalMemoryLimitSeries(t.resource, t.kvInMemoryLimitBytes, s.Now()), nil
 		}
-		return s.readDatastoreResource(ctx, DatastoreResourceRequest{
+		series, err := s.readDatastoreResource(ctx, DatastoreResourceRequest{
 			Kind: q.Kind, Namespace: t.namespace, Resource: t.resource, Container: t.container, Metric: q.Metric,
 			Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
+		if q.Metric == MetricInstanceCount {
+			series = dropPointsBefore(series, t.created)
+		}
+		return series, err
 	}
 	return nil, nil
 }
@@ -1148,7 +1157,7 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 	}
 	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: metric,
-		Start: q.Start, End: q.End, Resolution: q.Resolution, byResource: q.restLabels,
+		Start: q.Start, End: q.End, Resolution: q.Resolution, restAnswer: q.restAnswer,
 	})
 	if err != nil {
 		return nil, err
@@ -1164,8 +1173,11 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 // kv_memory series), normalizes percentage requests against each instance's
 // limit history from DatastoreResource before public instance-id projection,
 // and refuses every other pair by name after authorizing the resource, so it
-// is never mistaken for a missing id. Instance filtering and replica
-// aggregation apply to its per-instance series identically to a service's.
+// is never mistaken for a missing id. A read that answers as Render's REST
+// (MetricQuery.restAnswer) refuses none of them: its instance-count reads the
+// datastore's instances, and the rest answer no series (noDatastoreSeriesOf).
+// Instance filtering and replica aggregation apply to its per-instance series
+// identically to a service's.
 func (s *Service) datastoreAppMetric(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
 	return s.datastoreAppMetricRead(ctx, q, resource, true)
 }
@@ -1177,17 +1189,32 @@ func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery,
 	return s.datastoreAppMetricRead(ctx, q, resource, false)
 }
 
+// noDatastoreSeriesOf reports whether metric is one Render's REST answers a
+// Postgres `[]` for, running or suspended: its requests, its response times
+// and its autoscaling targets (read live 2026-12-27, w6/455). bex answers a
+// Key Value alike, which the account read has none of.
+func noDatastoreSeriesOf(metric string) bool {
+	switch metric {
+	case MetricHTTPRequests, MetricHTTPLatency, MetricCPUTarget, MetricMemoryTarget:
+		return true
+	}
+	return false
+}
+
 func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, resource string, capWindow bool) ([]MetricSeries, error) {
 	kind := datastoreKindFor(resource)
 	// Authorization before window and filter validation, like Metrics
 	// authorizes the App before judging its window or filters, so a denied
 	// caller leaves its row. The REST and MCP reads have already answered a
 	// refusal that holds for every resource (argumentsBeforeResource).
-	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
+	_, workspace, err := s.authorizeDatastoreResourceID(ctx, kind, resource)
+	if err != nil {
 		return nil, err
 	}
+	if q.restAnswer && noDatastoreSeriesOf(q.Metric) {
+		return nil, s.checkEmptyMetricRead(ctx, workspace, q)
+	}
 	if capWindow {
-		var err error
 		if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 			return nil, err
 		}
@@ -1226,7 +1253,7 @@ func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, res
 	series, err := s.datastoreMetricsInWindow(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: q.Metric,
 		Start: q.Start, End: q.End, Resolution: q.Resolution,
-		Percentage: q.Percentage, byResource: q.restLabels,
+		Percentage: q.Percentage, restAnswer: q.restAnswer,
 	})
 	if err != nil {
 		return nil, err

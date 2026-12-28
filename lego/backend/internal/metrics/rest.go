@@ -332,9 +332,10 @@ func (s *Service) applicationFilters(r *http.Request) (any, error) {
 func (s *Service) httpFilters(r *http.Request) (any, error) {
 	v := r.URL.Query()
 	values, err := s.restFilterValues(r, true, MetricsFiltersQuery{
-		Hosts:         nonEmptyValues(v["host"]),
-		StatusCodes:   nonEmptyValues(v["statusCode"]),
-		OutputFilters: []string{filterFieldStatusCode, filterFieldHost},
+		Hosts:                  nonEmptyValues(v["host"]),
+		StatusCodes:            nonEmptyValues(v["statusCode"]),
+		OutputFilters:          []string{filterFieldStatusCode, filterFieldHost},
+		datastoresAnswerNoHTTP: true,
 	})
 	if err != nil {
 		return nil, err
@@ -363,6 +364,13 @@ func (s *Service) pathFilters(r *http.Request) (any, error) {
 	// A region that names no one region answers before the scope is judged
 	// at all, here alone among the /metrics reads (read live 2026-12-24,
 	// w6/384).
+	//
+	// Beside a `resource`, a blank one included, Render reads no `service`
+	// here, alone among the /metrics reads: one of nothing, or of a workspace
+	// the caller is not in, changes no answer (read live 2026-12-27, w6/455).
+	if v.Has("resource") {
+		v.Del("service")
+	}
 	scopeReq := metricScopeFromQuery(v)
 	if scopeReq.RegionErr != nil {
 		return nil, scopeReq.RegionErr
@@ -370,11 +378,14 @@ func (s *Service) pathFilters(r *http.Request) (any, error) {
 	if len(scopeReq.Resources) == 0 && scopeReq.Project == "" && scopeReq.Environment == "" {
 		return nil, errPathFiltersScopeMissing
 	}
+	if scopeReq.Project != "" || scopeReq.Environment != "" {
+		scopeReq.Narrow = hasPaths
+	}
 	resolved, err := s.openMetricRead(r.Context(), metricRead{
 		scope:        scopeReq,
 		maxResources: maxMetricResources,
 		keep:         keepFilterResource(true),
-		named:        s.namedPathFilterTargets,
+		named:        s.namedPathFilterTargets(hasPaths),
 	})
 	if err != nil {
 		return nil, restScopeNotFound(err)
@@ -404,7 +415,7 @@ func (s *Service) metricQuery(r *http.Request, metric string, agg restAggregatio
 	resolved, err := s.openMetricRead(r.Context(), metricRead{
 		scope:        scopeReq,
 		maxResources: maxMetricResources,
-		keep:         keepMetricResource(metric),
+		keep:         keepRESTMetricResource(metric),
 		named:        s.namedResources,
 		arguments:    instanceArguments(parseErr, instanceFilterSupported(metric), v, scopeReq),
 		judge: func() error {

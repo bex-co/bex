@@ -320,7 +320,7 @@ func TestMCPGetMetricsKeepsApplicableSeries(t *testing.T) {
 		want  []int
 	}{
 		{"web", []string{"cpu_usage", "http_latency", "bandwidth_usage"}, []int{1, 0, 1}},
-		{pgID, []string{"cpu_usage", "cpu_target", "memory_target", "instance_count", "http_latency"}, []int{1, 0, 0, 0, 0}},
+		{pgID, []string{"cpu_usage", "cpu_target", "memory_target", "instance_count", "http_latency"}, []int{1, 0, 0, 1, 0}},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
