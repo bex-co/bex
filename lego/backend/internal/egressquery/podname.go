@@ -103,15 +103,22 @@ func PodNameRegex(objectName string) string {
 			escapedJob, podRandomSuffixLength, escapedJob, maxPodNameLength-len(cronJob)-1)
 	}
 	if len(objectName) > maxGeneratedNameLength {
-		// The generateName base is already over the cut, so the truncation lands
-		// inside objectName itself and the pod name is not even prefixed by it —
-		// no anchored regex built from the full name can match. Emit the
-		// (unreachable) two-segment form rather than a wrong alternative.
-		return named
+		// The cut lands inside objectName itself (a recreated service's
+		// suffixed object name reaches 60 chars), so a truncated pod carries
+		// only its first maxGeneratedNameLength chars plus the five random
+		// ones. Two objects sharing that prefix — a service and its own
+		// recreated successor — cannot be told apart by name here; their
+		// webhook-named pods above still can.
+		return fmt.Sprintf(`%s|%s[a-z0-9]{%d}`, named,
+			RegexEscape(objectName[:maxGeneratedNameLength]), podRandomSuffixLength)
+	}
+	if len(objectName) == maxGeneratedNameLength {
+		// The cut eats the separating hyphen itself: the pod is the object
+		// name plus five random chars, with no hyphen between.
+		return fmt.Sprintf(`%s|%s[a-z0-9]{%d}`, named, escaped, podRandomSuffixLength)
 	}
 	// A truncated name is always exactly maxPodNameLength, so the tail is
-	// whatever the object name and its separating hyphen leave — necessarily
-	// positive here, since objectName fits within maxGeneratedNameLength.
+	// whatever the object name and its separating hyphen leave.
 	truncated := maxPodNameLength - len(objectName) - 1
 	return fmt.Sprintf(`%s|%s-[a-z0-9]{%d}`, named, escaped, truncated)
 }

@@ -146,6 +146,62 @@ func TestPodNameRegexCoversEveryGeneratedName(t *testing.T) {
 	}
 }
 
+// TestPodNameRegexCoversLongObjectNames walks the generator at the object
+// lengths past TestPodNameRegexCoversEveryGeneratedName's 55-char ceiling:
+// a service recreated while its predecessor tears down takes CRName plus a
+// "-xxxx" suffix (appObjectName), so object names reach 60 chars. At 58 the
+// generateName cut eats the separating hyphen itself (pod = object + five
+// random, no hyphen); past 58 the cut lands inside the object name, so the
+// pod carries only its first 58 chars. The selector must still name those
+// pods — they are what the API server produces while the naming webhook is
+// unreachable — and no other tenant's.
+func TestPodNameRegexCoversLongObjectNames(t *testing.T) {
+	const tenant = "tea-d98210cbbpdc73dcrkvg" // 24 chars, the real id shape
+	generatePod := func(object, hash string) string {
+		base := object + "-" + hash + "-"
+		if len(base) > maxGeneratedNameLength {
+			base = base[:maxGeneratedNameLength]
+		}
+		return base + "c2d4e"
+	}
+	for objLen := 50; objLen <= 60; objLen++ {
+		rest := ""
+		for len(tenant)+1+len(rest) < objLen {
+			rest += "a"
+		}
+		object := tenant + "-" + rest
+		if len(object) != objLen {
+			t.Fatalf("object %q is %d chars, want %d", object, len(object), objLen)
+		}
+		for _, hash := range []string{"5f557c45fd", "6d6cfb"} {
+			pod := generatePod(object, hash)
+			if !mustMatchPod(t, object, pod) {
+				t.Errorf("object %d chars, hash %d chars: generated pod %q unmatched\nregex: %s",
+					objLen, len(hash), pod, PodNameRegex(object))
+			}
+			stamped := object + "-" + hash + "-c2d4e"
+			if !mustMatchPod(t, object, stamped) {
+				t.Errorf("object %d chars, hash %d chars: webhook-named pod %q unmatched", objLen, len(hash), stamped)
+			}
+		}
+		// Another tenant's long-named App stays out in either shape.
+		other := "tea-aaaaaaaaaaaaaaaaaaaa" + object[len(tenant):]
+		for _, pod := range []string{generatePod(other, "5f557c45fd"), other + "-5f557c45fd-c2d4e"} {
+			if mustMatchPod(t, object, pod) {
+				t.Errorf("object %d chars: sibling pod %q is selected", objLen, pod)
+			}
+		}
+	}
+	// The recreated shape itself: CRName(24+1+30) plus "-xxxx" is 60 chars.
+	recreated := tenant + "-" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + "-x7q2"
+	if len(recreated) != 60 {
+		t.Fatalf("recreated %q is %d chars, want 60", recreated, len(recreated))
+	}
+	if pod := generatePod(recreated, "5f557c45fd"); !mustMatchPod(t, recreated, pod) {
+		t.Errorf("recreated object: generated pod %q unmatched\nregex: %s", pod, PodNameRegex(recreated))
+	}
+}
+
 // TestPodNameMatcherIsShared pins the matcher string both the usage meter and
 // the metrics feature build from, so the two can never drift into charging for
 // pods the Metrics page does not chart.
