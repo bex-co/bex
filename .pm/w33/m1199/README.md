@@ -1,15 +1,15 @@
 # w33 · m1199 — A platform deploy rolls bex-api, the SSH gateway and the dashboard once each, in the order the release needs
 
-**Worker:** worker33 **Goal:** a deploy replaces each control-plane component once, and no new gateway pod serves before its release's migrations and grants. **Status:** todo
+**Worker:** worker33 **Goal:** a deploy replaces each control-plane component once, and no new gateway pod serves before its release's migrations and grants. **Status:** in progress (t001, t003, t004 done; the first half of t002 shipped)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A deploy with an unchanged control-plane token leaves bex-api running | 10m | — |
+| [t001](done/t001.md) | A deploy with an unchanged control-plane token leaves bex-api running — **DONE** | 10m | — |
 | [t002](t002.md) | The agent image is pinned beside the platform images, so one Argo CD sync carries both | 35m | — |
-| [t003](t003.md) | `operator-pins.sh` waits for bex-api, the gateway and the dashboard as it waits for the operator | 35m | — |
-| [t004](t004.md) | A new gateway pod takes no session before its release's migrations and grants | 45m | — |
+| [t003](done/t003.md) | `operator-pins.sh` waits for bex-api, the gateway and the dashboard as it waits for the operator — **DONE** | 35m | — |
+| [t004](done/t004.md) | A new gateway pod takes no session before its release's migrations and grants — **DONE** | 45m | — |
 | [t005](t005.md) | `deploy.yml` stops restarting the three, and a check refuses the restarts' return | 20m | t001, t002, t003, t004 |
 | [t006](t006.md) | Read 24 hours of production deploys | 15m | t005 |
 | [t007](t007.md) | Simplify | 10m | t006 |
