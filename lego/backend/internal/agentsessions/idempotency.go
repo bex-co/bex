@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -77,8 +78,9 @@ func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurn
 		// The normalized output contract (ADR094 D5), likewise omitted when unset.
 		OutputSchema   json.RawMessage `json:"o,omitempty"`
 		OutputRequired bool            `json:"q,omitempty"`
-		// The per-session spend ceiling (ADR094 D8), omitted when unset.
-		MaxSpendUSD *float64 `json:"m,omitempty"`
+		// The per-session spend ceiling (ADR094 D8), in the micro-USD the
+		// stored ceiling keeps, omitted when unset.
+		MaxSpendUSD *int64 `json:"m,omitempty"`
 		// Attached secret names (ADR098), never their values; omitted when none.
 		Secrets []string `json:"s,omitempty"`
 		// Invoked skills and their arguments (ADR099 D4); omitted when none.
@@ -91,7 +93,7 @@ func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurn
 		Takeover int `json:"x,omitempty"`
 		// The pull request a review session reviews; omitted otherwise.
 		Review int `json:"v,omitempty"`
-	}{workspaceID, deref(req.Repo), req.Branch, req.AgentConfig, egress, req.Title, sortedIDsOf(req.Tags), sortedIDsOf(req.AttachmentIDs), output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), sortedSkillsOf(req.Skills), req.parent(), req.parent() != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
+	}{workspaceID, deref(req.Repo), req.Branch, req.AgentConfig, egress, req.Title, sortedIDsOf(req.Tags), sortedIDsOf(req.AttachmentIDs), output.Schema, output.Required, spendCeilingMicroOf(req.MaxSpendUSD), secretNamesOf(req.SessionSecretsInput), sortedSkillsOf(req.Skills), req.parent(), req.parent() != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
 	if err != nil {
 		return "", "", err
 	}
@@ -170,6 +172,19 @@ func sortedSkillsOf(in []SkillInvocation) []SkillInvocation {
 		return strings.Compare(a.Arguments, b.Arguments)
 	})
 	return out
+}
+
+// spendCeilingMicroOf is the digest spelling of the spend ceiling: the
+// micro-USD amount parseSessionCeiling stores, so a retry that only respells
+// the ceiling at a precision the stored amount rounds away (5.0000001 and 5
+// both store 5000000) hashes as the first send did. A ceiling the parse
+// refuses stores nothing, so its digest only needs to be deterministic.
+func spendCeilingMicroOf(usd *float64) *int64 {
+	if usd == nil {
+		return nil
+	}
+	micro := pricing.USDToMicro(*usd)
+	return &micro
 }
 
 // secretNamesOf is the sorted, distinct names a request attaches.

@@ -254,6 +254,46 @@ func TestIdempotentCreateEmptyEgressAllowlistReplay(t *testing.T) {
 	}
 }
 
+// A retry that spells the spend ceiling at a precision the stored ceiling
+// rounds away (5.0000001 and 5 both store 5000000 micro-USD, the form
+// parseSessionCeiling keeps) is the same request: it replays instead of
+// conflicting on the key (ADR094 D4: same normalized request, as #648 for
+// the padded task). A ceiling one micro-USD higher is a different request.
+func TestIdempotentCreateRespeltSpendCeilingReplay(t *testing.T) {
+	enablePlatformRoute(t)
+	svc, st, _, _ := fixture()
+	req := createInput()
+	req.AgentConfig = AgentConfig{Agent: "claude", Task: "fix the tests"}
+	req.MaxSpendUSD = ptr(5.0000001)
+	req.IdempotencyKey = str("ceiling-respell")
+	first, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := st.rows[first.ID]; row.MaxSpendMicroUSD == nil || *row.MaxSpendMicroUSD != 5_000_000 {
+		t.Fatalf("stored ceiling = %v, want 5000000 micro-USD", row.MaxSpendMicroUSD)
+	}
+	req.MaxSpendUSD = ptr(5.0)
+	second, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatalf("respelt retry = %v, want replay of %s", err, first.ID)
+	}
+	if second.ID != first.ID || second.Created == nil || *second.Created {
+		t.Fatalf("respelt retry = %+v, want the first session with created=false", second)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("respelt retry created a session: rows=%d", len(st.rows))
+	}
+	// One micro-USD higher is a different request under the same key.
+	req.MaxSpendUSD = ptr(5.000001)
+	if _, err := svc.Create(caller("alice"), req); !isCode(err, "AGENT_SESSION_IDEMPOTENCY_KEY_REUSED") {
+		t.Fatalf("different ceiling, same key = %v, want AGENT_SESSION_IDEMPOTENCY_KEY_REUSED", err)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("a refused retry created a session: rows=%d", len(st.rows))
+	}
+}
+
 // Class guard for the respelt-retry fixes (#627 set-like lists, #648 padded
 // task, #680 skills order, #682 model endpoint, and the empty egress list
 // above): every list field the create digest covers, with the respelling
