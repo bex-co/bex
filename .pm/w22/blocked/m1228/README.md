@@ -1,6 +1,6 @@
 # w22 · m1228 — Six bex-only aliases are retired: each operation keeps one name on REST, GraphQL and MCP
 
-**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** todo (t001 to t005 done in `b268eaec69`, t006 to t009 done; t010 reads production once it runs t006)
+**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** blocked (pin must carry `bef457ad54`; t001 to t005 done in `b268eaec69`, t006 to t009 in `bef457ad54`, t010 next)
 
 ## Tasks (in order)
 
@@ -79,6 +79,12 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 - **Open tabs:** none of the 501 chunks production's dashboard serves names `instanceCountFrom` or `instanceCountTo`; four name `fromInstances`. No decision changes. It affects t006 to t010.
 - **Next:** t006, then t007 to t010 as written. t010 reads the two fields' absence on production, so if production has not run t006 by then, the milestone parks once more on t006's pin.
 
+## Parked (2026-12-28, after `bef457ad54`)
+
+- t006 to t009 shipped in `bef457ad54`: GraphQL `ServiceEventDetails` no longer serves `instanceCountFrom` and `instanceCountTo`, and `retired_aliases_test.go` holds the nine retired names and the kept ones. The ship also filed w22/151, the released mobile app's metrics query, which predates this milestone.
+- **Gate:** pin must carry `bef457ad54`. Point 2 of the definition of done names the two fields, so t010 reads production only once it runs that commit. No open-tab wait applies: no dashboard bundle since pin `0b50592a0e70` asks for them.
+- **On resume:** t010 as written, signed in as the QA user (`bash scripts/qa-login.sh`; an unsigned request to `/v1/git/connection`, `/v1/git/connections` or `/mcp` answers 401): `tools/list`, the schema's `ServiceEventDetails`, `Query`, `Mutation` and `Service`, `GET` and `DELETE /v1/git/connection` against an unknown route's 404, `get_datastore_metrics`, and `update_service` with `idleTTLSeconds` 0 (dry run) and 600.
+
 ## Not in this milestone
 
 - `fromCount` and `toCount`, which the released mobile app reads.
@@ -87,7 +93,7 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm deletion and cleanup, simplification opportunities` 2026-12-26, item 3, checked by an independent agent told to refute it, reshaped to what held up, and filed at the user's request.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): the names that stay are Render's where Render has the operation. It is the second round of w1/m55, which retired the first aliases on 2026-07-27.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): the names that stay are Render's where Render has the operation. It is the second round of w1/m55, which retired the first aliases on 2026-07-27.
 - **Expected outcome:** two fewer tools in every agent's context, and seven fewer deprecated entries to keep working through each change of events, Git and services.
 - **Why now:** most of today's calls look like bex's own QA. Each week of outside use makes a removal dearer, and ADR078 calls the Git one "ours to schedule".
 - **Render parity:** included; REST, GraphQL and MCP all change.
