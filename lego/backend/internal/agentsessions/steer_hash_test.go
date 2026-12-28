@@ -113,4 +113,15 @@ func TestSteerRequestHashNormalizesSetLikeLists(t *testing.T) {
 	if got, err := steerRequestHash("go", different, output); err != nil || got == want {
 		t.Errorf("different skill arguments digest = %s, %v; want a change from %s", got, err, want)
 	}
+	// An empty list digests as an omitted one on every list field, as the
+	// create digest's census pins (#685's egress cell; sortedIDsOf now
+	// nils an empty result, and the steer's fields carry omitempty).
+	omitted, err := steerRequestHash("go", SteerRequest{}, output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spelt := SteerRequest{EgressAllowlist: []string{}, AttachmentIDs: []string{}, Skills: []SkillInvocation{}}
+	if got, err := steerRequestHash("go", spelt, output); err != nil || got != omitted {
+		t.Errorf("empty lists vs omitted: digest = %s, %v; want %s", got, err, omitted)
+	}
 }

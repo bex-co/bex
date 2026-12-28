@@ -134,11 +134,19 @@ func (s *Service) replayCreate(ctx context.Context, workspaceID, key, hash strin
 // sortedIDsOf is the digest spelling of a set-like id list (tags,
 // attachmentIds): sorted and deduped, so a retry that only reorders it hashes
 // as the first send did. The stored request keeps its order; only the digest
-// normalizes.
+// normalizes. An empty list digests as an omitted one (nil), as
+// sortedDestinations does: the tags field carries no omitempty, so "tags":[]
+// hashed apart from no tags at all, and a retry respelling the one as the
+// other was refused as a different request under its key. A create that sent
+// no tags keeps the digest it was recorded with.
 func sortedIDsOf(in []string) []string {
 	out := slices.Clone(in)
 	slices.Sort(out)
-	return slices.Compact(out)
+	out = slices.Compact(out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // sortedDestinations is the digest spelling of an egress allowlist: the

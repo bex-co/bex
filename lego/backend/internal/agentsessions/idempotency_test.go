@@ -341,8 +341,8 @@ func TestCreateDigestListFieldsAreNormalized(t *testing.T) {
 			r.AgentConfig.ModelEndpoint = "  https://api.openai.com/v1/  "
 		},
 	}
-	// The empty-egress case needs its own base (emptying the list above
-	// would change the digest), so it is checked separately below.
+	// The empty-list cases need their own bases (emptying a list above
+	// would change the digest), so they are checked separately below.
 	for name, mutate := range respelt {
 		req := base
 		mutate(&req)
@@ -359,6 +359,33 @@ func TestCreateDigestListFieldsAreNormalized(t *testing.T) {
 	empty.EgressAllowlist = []string{}
 	if _, got, err := idempotencyOf("tea-a", empty, store.AgentTurnOutput{}); err != nil || got != emptyWant {
 		t.Errorf("egress empty vs omitted: digest = %s, %v; want %s", got, err, emptyWant)
+	}
+	// Every list field digests an empty list as an omitted one, so a retry
+	// that spells "tags":[] (or an empty attachments/secrets/skills list)
+	// where the first send left the field out replays instead of
+	// conflicting on its key. Tags was the uncovered field: its digest
+	// entry carries no omitempty, so [] hashed apart from null (#685's
+	// egress cell, applied to the remaining lists).
+	for _, tc := range []struct {
+		name  string
+		omit  func(*CreateRequest)
+		empty func(*CreateRequest)
+	}{
+		{"tags", func(r *CreateRequest) { r.Tags = nil }, func(r *CreateRequest) { r.Tags = []string{} }},
+		{"attachments", func(r *CreateRequest) { r.AttachmentIDs = nil }, func(r *CreateRequest) { r.AttachmentIDs = []string{} }},
+		{"secrets", func(r *CreateRequest) { r.SecretNames = nil; r.Secrets = nil }, func(r *CreateRequest) { r.SecretNames = []string{} }},
+		{"skills", func(r *CreateRequest) { r.Skills = nil }, func(r *CreateRequest) { r.Skills = []SkillInvocation{} }},
+	} {
+		req := base
+		tc.omit(&req)
+		_, wantEmpty, err := idempotencyOf("tea-a", req, store.AgentTurnOutput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc.empty(&req)
+		if _, got, err := idempotencyOf("tea-a", req, store.AgentTurnOutput{}); err != nil || got != wantEmpty {
+			t.Errorf("%s empty vs omitted: digest = %s, %v; want %s", tc.name, got, err, wantEmpty)
+		}
 	}
 	different := map[string]func(*CreateRequest){
 		"model endpoint": func(r *CreateRequest) {
