@@ -626,7 +626,7 @@ async function launch() {
   };
   const { InviteProvider } = require("../src/features/invites/invite-provider");
   const { apolloClient } = require("../src/common/apollo/apollo-client");
-  const root = createRoot();
+  let root;
   const waves = [];
   const requests = [];
   const screens = [];
@@ -639,20 +639,24 @@ async function launch() {
   };
   // Every commit is recorded, not only what is left after a wave.
   const onRender = () => queueMicrotask(look);
-  await React.act(async () =>
-    root.render(
-      h(
-        React.Profiler,
-        { id: "app", onRender },
+  const mount = async () => {
+    root = createRoot();
+    await React.act(async () =>
+      root.render(
         h(
-          ApolloProvider,
-          { client: apolloClient },
-          h(AuthProvider, null, h(InviteProvider, null, h(Shell))),
+          React.Profiler,
+          { id: "app", onRender },
+          h(
+            ApolloProvider,
+            { client: apolloClient },
+            h(AuthProvider, null, h(InviteProvider, null, h(Shell))),
+          ),
         ),
       ),
-    ),
-  );
-  await settle();
+    );
+    await settle();
+  };
+  await mount();
   const answer = async () => {
     const wave = inFlight;
     inFlight = [];
@@ -691,6 +695,14 @@ async function launch() {
       assert.ok(button, `no ${label} on: ${look()}`);
       await React.act(async () => void button.props.onPress());
       await settle();
+    },
+    /**
+     * As Android does after a new font size: the activity ends and another one
+     * starts in the same process, which keeps its modules and its timers.
+     */
+    rebuild: async () => {
+      await React.act(async () => root.unmount());
+      await mount();
     },
     close: async () => {
       await React.act(async () => root.unmount());
@@ -789,6 +801,52 @@ test("a cold start waits four times in a row and a return twice", async () => {
       ["MobileResourceStatus"],
     ]);
     assert.ok(!a.screens.some((s) => s.includes("Restricted")), a.screens);
+  });
+});
+
+test("an app that Android builds again in its process opens where it was", async () => {
+  seed();
+  await launched(async (a) => {
+    await a.finish();
+    a.waves.length = 0;
+    a.screens.length = 0;
+    await a.rebuild();
+    assert.equal(await a.finish(), "status of tea-b loaded");
+    // The session is the one the process holds: no token is asked for.
+    assert.deepEqual(a.waves, signedIn.slice(2));
+    assert.deepEqual(a.screens, [
+      OPENING,
+      "status of tea-b",
+      "status of tea-b loaded",
+    ]);
+  });
+  // The first start was still waiting for its token: that one is taken up.
+  seed();
+  await launched(async (a) => {
+    await a.rebuild();
+    assert.equal(await a.finish(), "status of tea-b loaded");
+    assert.deepEqual(a.waves, signedIn);
+  });
+});
+
+test("an app built again still looks for a session it lost, and still ends a refused one", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  seed();
+  server["/token"] = lost;
+  await launched(async (a) => {
+    await a.finish();
+    assert.equal(auth.state.status, "expired");
+    server["/token"] = newServer()["/token"];
+    await a.rebuild();
+    assert.equal(await a.finish(), "status of tea-b loaded");
+    // The token runs out, and the server takes no refresh token any more.
+    t.mock.timers.setTime(Date.now() + 900_000);
+    server["/token"] = () => json({ error: "invalid_grant" }, 400);
+    a.requests.length = 0;
+    await a.rebuild();
+    assert.equal(await a.finish(), "redirect /sign-in");
+    assert.ok(!a.requests.some(({ name }) => name.startsWith("Mobile")));
+    assert.equal(storedSession(), null);
   });
 });
 
@@ -2400,6 +2458,8 @@ test("a revocation the issuer refuses is not sent again, and counts as missed", 
     await network("online");
     assert.deepEqual(inFlight, []);
     assert.equal(auth.state.unrevoked, true);
+    await a.rebuild();
+    assert.equal(auth.state.unrevoked, true, "a new activity knows it too");
   });
 });
 

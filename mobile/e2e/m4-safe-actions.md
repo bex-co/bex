@@ -21,6 +21,7 @@ Run this release gate against a disposable, non-production workspace on one phys
 ## Text size
 
 - Open the page of a service above Free, of a Postgres database and of a Key Value store. With each open, set the phone's largest text size and then the normal one again: every chart is whole inside its card, beside its value, and so is every other value. Then start the app at the largest size, and go to the normal one and back on the same pages: at the largest size each chart is whole below its value. On a cron job's page every run keeps its state inside the card.
+- On Android, with the app open, choose another font size and then another display size, and return to bex each time. Then close the app, start it from an invitation link, leave with Back and open it from its icon. It opens on a loaded page every time, never on "Workspace unavailable".
 
 ## Network and lifecycle
 

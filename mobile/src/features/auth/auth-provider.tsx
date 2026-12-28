@@ -49,7 +49,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>(authManager.getState());
   useEffect(() => {
     const unsubscribe = authManager.subscribe(setState);
-    authManager.restore().catch(() => undefined);
+    // Android can build the activity again in a process that keeps running.
+    // What that process already knows needs no restore, which would abort the
+    // reads that this mount has just begun.
+    const { status } = authManager.getState();
+    if (status === "loading" || status === "expired")
+      authManager.restore().catch(() => undefined);
     return unsubscribe;
   }, []);
   const network = useNetworkState();
