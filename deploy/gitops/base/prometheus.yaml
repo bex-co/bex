@@ -425,7 +425,8 @@ spec:
           # request-line counts and latency buckets to /api/v1/write, and the
           # request and latency charts read the minutes they cover from here
           # (docs/ADR010-observability.md § Recorded request-log series). Only
-          # monitoring and bex-system reach this pod (deny-tenant-ingress in
+          # monitoring and the bex-system workloads that query it reach this pod
+          # (deny-tenant-ingress and allow-bex-system-prometheus in
           # network-policies.yaml), the same pods that may already reload it.
           extraFlags:
             - web.enable-lifecycle

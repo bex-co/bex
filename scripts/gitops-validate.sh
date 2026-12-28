@@ -192,6 +192,7 @@ independent bash scripts/gitops-checks/host-privileged-pods-stay-out-operator-se
 independent bash scripts/gitops-checks/edge-cache-tier-boundary.sh
 independent bash scripts/gitops-checks/client-side-applied-objects-fit-annotation.sh
 independent bash scripts/gitops-checks/control-plane-ports-refuse-edge-monitoring.sh
+independent bash scripts/gitops-checks/monitoring-admits-its-callers.sh
 independent bash scripts/gitops-checks/sandbox-snapshot-jobs-admission-knows-its-nodes.sh
 independent bash scripts/gitops-checks/argocd-install-needs-no-patch.sh
 for i in "${!independent_pids[@]}"; do

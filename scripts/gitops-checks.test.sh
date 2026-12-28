@@ -170,6 +170,40 @@ probe_job='select(.kind == "CronJob" and .metadata.name == "analytics-datasource
 refuses $ports "must carry app.kubernetes.io/name: analytics-datasource-probe" "del($probe_job | .spec.jobTemplate.spec.template.metadata)" prod-apps
 refuses $ports "must carry app.kubernetes.io/name: analytics-datasource-probe" \
   "($probe_job | .spec.jobTemplate.spec.template.metadata.labels.\"app.kubernetes.io/name\") = \"probe\"" prod-apps
+callers=monitoring-admits-its-callers
+rules="monitoring's rules for bex-system are not the five this check names"
+workloads="the bex-system workloads monitoring admits are not the ones whose manifests name Loki or Prometheus"
+# monitoring_edit NAME EDIT: the yq edit that changes monitoring's NetworkPolicy NAME's spec so.
+monitoring_edit() {
+  printf '(select(.kind == "NetworkPolicy" and .metadata.namespace == "monitoring" and .metadata.name == "%s") | .spec) |= (%s)' "$1" "$2"
+}
+for edit in \
+  '.ingress += [{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bex-system"}}}]}]' \
+  '.ingress += [{"from": [{"namespaceSelector": {}}], "ports": [{"port": 9093}]}]' \
+  '.ingress += [{"from": [{"namespaceSelector": {"matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "NotIn", "values": ["default"]}]}}]}]' \
+  '.ingress += [{"ports": [{"port": 3100}]}]'; do
+  refuses $callers "$rules" "$(monitoring_edit deny-tenant-ingress "$edit")" prod-apps
+done
+for edit in \
+  'del(.ingress[0].ports)' \
+  '.ingress[0].ports[0].port = 9095' \
+  '.ingress[0].ports[0].endPort = 9095' \
+  '.podSelector = {}' \
+  'del(.ingress[0].from[1])' \
+  'del(.ingress[0].from[0].podSelector)' \
+  '.ingress[0].from[0].podSelector = {"matchExpressions": [{"key": "app.bex.co/component", "operator": "Exists"}]}'; do
+  refuses $callers "$rules" "$(monitoring_edit allow-bex-system-loki "$edit")" prod-apps
+done
+refuses $callers "$rules" "$(monitoring_edit allow-bex-system-prometheus 'del(.podSelector.matchLabels."app.kubernetes.io/component")')" prod-apps
+refuses $callers "$rules" 'select(.kind != "NetworkPolicy" or .metadata.name != "allow-bex-system-prometheus")' prod-apps
+refuses $callers "$rules" \
+  '(select(.kind == "CiliumNetworkPolicy" and .metadata.name == "allow-node-image-pulls") | .metadata.namespace) = "monitoring"' prod-apps
+refuses $callers "$workloads" "($api | .spec.template.metadata.labels.\"app.kubernetes.io/name\") = \"api\""
+refuses $callers "$workloads" \
+  'del(select(.kind == "Deployment" and .metadata.name == "bex-controller-manager") | .spec.template.metadata.labels."control-plane")'
+refuses $callers "extra:   bex-kv-sni-proxy ->" "($kv | .spec.template.metadata.labels.\"app.bex.co/component\") = \"log-forwarder\""
+refuses $callers "missing: bex-kv-sni-proxy -> prometheus-alertmanager" \
+  "($kv | .spec.template.spec.containers[0].env) += [{\"name\": \"ALERTS\", \"value\": \"http://prometheus-alertmanager.monitoring.svc:9093\"}]"
 snapshots=sandbox-snapshot-jobs-admission-knows-its-nodes
 snapshot_jobs='select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-sandbox-snapshot-jobs")'
 refuses $snapshots "the controller runs as system:serviceaccount:opensandbox-system:opensandbox-controller-manager" \

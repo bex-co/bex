@@ -666,10 +666,11 @@ spec:
           port: 8200
 
 ---
-# monitoring: Prometheus
-# Allowed: monitoring itself (internal Alertmanager / Grafana),
-#   bex-system (bex-api queries Prometheus for request + resource metrics via BEX_PROM_URL).
-# Blocked: tenant pods (they must not scrape cross-tenant metrics).
+# monitoring: Prometheus, Loki, Alertmanager, Grafana and the log shipper
+# Allowed: monitoring itself, on every port. The bex-system workloads that use
+#   Loki or Prometheus are admitted by name in the two policies after this one.
+# Blocked: everything else, tenant pods included (they must not read
+#   cross-tenant logs or metrics).
 # Note: Prometheus scrapes targets in OTHER namespaces by design — that is
 # egress from monitoring, not ingress to it; this policy does not restrict it.
 apiVersion: networking.k8s.io/v1
@@ -686,10 +687,82 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
+
+---
+# The bex-system workloads that use Loki (BEX_LOKI_URL): bex-api and the log
+# forwarder, on Loki's HTTP port alone. Here and in the policy after this one,
+# each caller is named by a label its Deployment selects on, which cannot
+# change while the Deployment exists. A new caller is added here:
+# scripts/gitops-checks/monitoring-admits-its-callers.sh compares both policies
+# with the workloads whose manifests name Loki or Prometheus.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-bex-system-loki
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+  policyTypes:
+    - Ingress
+  ingress:
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: bex-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bex-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bex-system
+          podSelector:
+            matchLabels:
+              app.bex.co/component: log-forwarder
+      ports:
+        - { protocol: TCP, port: 3100 }
+
+---
+# The bex-system workloads that use Prometheus (BEX_PROM_URL): bex-api, which
+# also writes the recorded request-log series, the log forwarder, and the
+# operator, which reads an App's traffic before it lets the App sleep and a
+# database's disk use before it grows the disk. :9090 is the server's own port,
+# behind the prometheus-server Service's :80.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-bex-system-prometheus
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+      app.kubernetes.io/component: server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bex-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bex-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bex-system
+          podSelector:
+            matchLabels:
+              app.bex.co/component: log-forwarder
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bex-system
+          podSelector:
+            matchLabels:
+              control-plane: controller-manager
+      ports:
+        - { protocol: TCP, port: 9090 }
 
 ---
 # The observability portal is the ONLY monitoring pod the edge may reach:
