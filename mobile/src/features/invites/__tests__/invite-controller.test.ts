@@ -1,9 +1,11 @@
 import {
   InviteFlowController,
+  PREVIEW_LIMIT_MS,
   classifyInviteAcceptanceError,
   type AcceptedMembership,
-  type InviteAcceptanceClient,
+  type InviteClient,
   type InviteFlowState,
+  type InvitePreview,
 } from "../invite-controller";
 import type { InviteStore } from "../invite-storage";
 import type { PendingInvite, StoredInvite } from "../invite-token";
@@ -15,6 +17,12 @@ const accepted: AcceptedMembership = {
   kind: "workspace",
   id: "tea-workspace1",
   name: "Acme",
+};
+
+const preview: InvitePreview = {
+  membership: accepted,
+  inviter: "Ann",
+  alreadyMember: false,
 };
 
 class MemoryStore implements InviteStore {
@@ -88,11 +96,17 @@ async function settled() {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 }
 
-class Client implements InviteAcceptanceClient {
+class Client implements InviteClient {
   calls = 0;
   received: PendingInvite[] = [];
   signal?: AbortSignal;
   result: Promise<AcceptedMembership> = Promise.resolve(accepted);
+  previewed: Array<{ invite: PendingInvite; signal: AbortSignal }> = [];
+  previewResult: Promise<InvitePreview> = Promise.resolve(preview);
+  preview(invite: PendingInvite, signal: AbortSignal) {
+    this.previewed.push({ invite, signal });
+    return this.previewResult;
+  }
   accept(invite: PendingInvite, signal: AbortSignal) {
     this.calls += 1;
     this.signal = signal;
@@ -287,6 +301,7 @@ describe("native invite flow", () => {
       status: "accepted",
       membership: accepted,
       refreshFailed: false,
+      alreadyMember: false,
     });
 
     // Used up: the same person signing in again is not offered it.
@@ -389,6 +404,7 @@ describe("native invite flow", () => {
       status: "accepted",
       membership: accepted,
       refreshFailed: true,
+      alreadyMember: false,
     });
   });
 
@@ -679,6 +695,153 @@ describe("an invite whose store answers late", () => {
   });
 });
 
+describe("what an invite gives, read before it is accepted", () => {
+  const offered = async (kit = setup()) => {
+    await kit.controller.bootstrap("identity-a");
+    await kit.controller.capture(link, "identity-a");
+    return kit;
+  };
+
+  it("is asked for once, and accepts nothing", async () => {
+    const { controller, store, client, states } = await offered();
+    expect(client.previewed).toEqual([]);
+    await Promise.all([
+      controller.readPreview("identity-a"),
+      controller.readPreview("identity-a"),
+    ]);
+    await controller.readPreview("identity-a");
+    expect(client.previewed.map(({ invite }) => invite)).toEqual([link]);
+    expect(controller.getState()).toEqual({
+      status: "ready",
+      kind: "workspace",
+      preview,
+    });
+    expect(client.calls).toBe(0);
+    expect(store.value?.token).toBe(token);
+    expect(JSON.stringify(states).includes(token)).toBe(false);
+  });
+
+  it("is not read for another person than the invite is bound to", async () => {
+    const { controller, client } = await offered();
+    await controller.readPreview("identity-b");
+    expect(client.previewed).toEqual([]);
+    expect(controller.getState()).toEqual({
+      status: "terminal",
+      failure: "subject-changed",
+    });
+  });
+
+  it("leaves the invite to accept without names when it cannot be read", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const answer of [
+      Promise.reject({ errors: [{ extensions: { code: "INVITE_EXPIRED" } }] }),
+      Promise.reject(new TypeError("Network request failed")),
+      new Promise<InvitePreview>(() => {}),
+    ]) {
+      const { controller, client } = await offered();
+      client.previewResult = answer;
+      const reading = controller.readPreview("identity-a");
+      await settled();
+      t.mock.timers.tick(PREVIEW_LIMIT_MS);
+      await reading;
+      expect(controller.getState()).toEqual({
+        status: "ready",
+        kind: "workspace",
+        preview: null,
+      });
+      await controller.accept("identity-a");
+      expect(client.received).toEqual([link]);
+      expect(controller.getState().status).toBe("accepted");
+    }
+  });
+
+  it("ends the invite of someone who belongs there already, and accepts nothing", async () => {
+    for (const refreshFailed of [false, true]) {
+      const kit = await offered();
+      if (refreshFailed) kit.failRefresh();
+      kit.client.previewResult = Promise.resolve({
+        ...preview,
+        alreadyMember: true,
+      });
+      await kit.controller.readPreview("identity-a");
+      expect(kit.controller.getState()).toEqual({
+        status: "accepted",
+        membership: accepted,
+        refreshFailed,
+        alreadyMember: true,
+      });
+      expect(kit.store.value).toBe(null);
+      expect(kit.refreshes()).toBe(1);
+      expect(kit.client.calls).toBe(0);
+    }
+  });
+
+  it("says so when the invite of a member cannot be cleared", async () => {
+    const { controller, store, client } = await offered();
+    store.clearError = new Error("keychain unavailable");
+    client.previewResult = Promise.resolve({ ...preview, alreadyMember: true });
+    await controller.readPreview("identity-a");
+    expect(controller.getState()).toEqual({
+      status: "terminal",
+      failure: "storage",
+    });
+  });
+
+  it("names only the invite on screen", async () => {
+    for (const next of ["a newer link", "the same link", "a sign-out"]) {
+      const { controller, client } = await offered();
+      let answer = (_preview: InvitePreview) => {};
+      client.previewResult = new Promise((resolve) => (answer = resolve));
+      const reading = controller.readPreview("identity-a");
+      await settled();
+      if (next === "a sign-out") await controller.endSession();
+      else
+        await controller.capture(
+          next === "a newer link" ? newer : link,
+          "identity-a",
+        );
+      expect(client.previewed[0].signal.aborted).toBe(true);
+      const shown = controller.getState();
+      answer(preview);
+      await reading;
+      expect(controller.getState()).toBe(shown);
+      if (next === "a sign-out") continue;
+
+      const other = { ...preview, inviter: "Ben" };
+      client.previewResult = Promise.resolve(other);
+      await controller.readPreview("identity-a");
+      expect(controller.getState()).toEqual({
+        status: "ready",
+        kind: next === "a newer link" ? "organization" : "workspace",
+        preview: other,
+      });
+    }
+  });
+
+  it("changes nothing once the invite is being accepted", async () => {
+    const { controller, client, refreshes } = await offered();
+    let answer = (_preview: InvitePreview) => {};
+    client.previewResult = new Promise((resolve) => (answer = resolve));
+    const reading = controller.readPreview("identity-a");
+    await settled();
+    const answerAccept = client.hold();
+    const accepting = controller.accept("identity-a");
+    await settled();
+    answer({ ...preview, alreadyMember: true });
+    await reading;
+    expect(controller.getState().status).toBe("accepting");
+    await answerAccept();
+    await accepting;
+    expect(controller.getState()).toEqual({
+      status: "accepted",
+      membership: accepted,
+      refreshFailed: false,
+      alreadyMember: false,
+    });
+    expect(refreshes()).toBe(1);
+  });
+});
+
 describe("an invite link opened while an earlier invite is being accepted", () => {
   const newerAccepted: AcceptedMembership = {
     kind: "organization",
@@ -759,6 +922,7 @@ describe("an invite link opened while an earlier invite is being accepted", () =
         status: "accepted",
         membership: newerAccepted,
         refreshFailed: error !== undefined,
+        alreadyMember: false,
       });
     }
   });
@@ -852,7 +1016,12 @@ describe("an invite link opened while an earlier invite is being accepted", () =
     expect(store.saves).toBe(saves);
     expect(store.value).toBe(null);
     expect(states.slice(before)).toEqual([
-      { status: "accepted", membership: accepted, refreshFailed: false },
+      {
+        status: "accepted",
+        membership: accepted,
+        refreshFailed: false,
+        alreadyMember: false,
+      },
     ]);
 
     // Its acceptance has ended: opened once more, the link is an invite again.

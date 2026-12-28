@@ -82,6 +82,10 @@ const allowedGraphqlOperations: Record<string, string> = {
     "mutation|inviteId,token|acceptOrganizationInvite,organizationId,organizationName,role",
   MobileReceivedInvites:
     "query||id,inviterEmail,inviterName,organizationId,organizationName,viewerOrganizationInvites,viewerWorkspaceInvites,workspaceId,workspaceName",
+  MobileWorkspaceInvitePreview:
+    "query|token|alreadyMember,inviterEmail,inviterName,workspaceId,workspaceInvitePreview,workspaceName",
+  MobileOrganizationInvitePreview:
+    "query|token|alreadyMember,inviterEmail,inviterName,organizationId,organizationInvitePreview,organizationName",
   MobileAcceptWorkspaceInvite:
     "mutation|inviteId,token|acceptWorkspaceInvite,role,workspaceId,workspaceName",
   MobileAgentRepos: "query|ownerId|defaultBranch,fullName,private,repos",

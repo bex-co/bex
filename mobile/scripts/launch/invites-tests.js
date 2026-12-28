@@ -7,7 +7,9 @@ const {
   adapters,
   appState,
   hold,
+  html,
   inviteLink,
+  invitePreview,
   joinable,
   json,
   launched,
@@ -15,6 +17,7 @@ const {
   newServer,
   openLink,
   opensInvite,
+  preferences,
   redeemed,
   refusing,
   resetRoute,
@@ -24,12 +27,136 @@ const {
   signInAs,
   signOut,
   translations,
+  until,
 } = require("./harness");
 const { test } = require("../harness");
 const assert = require("node:assert/strict");
 const React = require("react");
 
+const SELECTED_KEY = "bex.mobile.workspace.session-0000000001";
 const listed = () => world.workspace.workspaces.map(({ id }) => id);
+/** Leaving the invite screen goes back to the app, or opens it. */
+function leavable(t) {
+  const { router: pages } = adapters["expo-router"];
+  const { replace } = pages;
+  const opened = [];
+  pages.replace = (href) => {
+    opened.push(href);
+    world.inviteOpen = false;
+    world.redraw();
+  };
+  t.after(() => {
+    pages.replace = replace;
+    resetRoute();
+  });
+  return opened;
+}
+/** As after a cold start by a link: the app opens once the invite is left. */
+function InviteBeforeApp() {
+  [, world.redraw] = React.useReducer((count) => count + 1, 0);
+  return React.createElement(
+    world.inviteOpen ? world.app.InviteScreen : world.app.AppLayout,
+  );
+}
+const { open: goToWorkspace } = translations.invite.received;
+test("a workspace joined from a link opens, over a running app and after a cold start, and stays chosen", async (t) => {
+  const opened = leavable(t);
+  const { accept, openWorkspace } = translations.invite;
+  for (const Screen of [AppBehindInvite, InviteBeforeApp]) {
+    world.Screen = Screen;
+    seed();
+    joinable(["tea-a", "tea-b"]);
+    world.linkingURL = inviteLink("1");
+    world.inviteOpen = true;
+    opened.length = 0;
+    await launched(async (a) => {
+      await a.finish();
+      await a.press(accept);
+      const shown = await a.finish();
+      assert.ok(shown.endsWith(goToWorkspace), shown);
+      assert.ok(!shown.includes(openWorkspace), shown);
+      await a.press(goToWorkspace);
+      assert.deepEqual(opened, ["/"], Screen.name);
+      assert.equal(await a.finish(), "status of tea-new loaded", Screen.name);
+      assert.deepEqual(listed(), ["tea-a", "tea-b", "tea-new"]);
+    });
+    assert.equal(preferences.get(SELECTED_KEY), "tea-new", Screen.name);
+    await launched(async (a) =>
+      assert.equal(await a.finish(), "status of tea-new loaded", Screen.name),
+    );
+  }
+});
+test("an invite names who invites to what before it can be accepted", async (t) => {
+  t.after(resetRoute);
+  const { accept, reading, readyBody, received } = translations.invite;
+  for (const [answer, said] of [
+    [invitePreview(), received.from],
+    [invitePreview({ inviterName: null }), received.from],
+    [invitePreview({ inviterName: null, inviterEmail: null }), received.to],
+    [() => html(500), readyBody],
+    [() => json({ data: null, errors: [{ message: "gone" }] }), readyBody],
+  ])
+    await launchedBy(inviteLink("1"), async (a) => {
+      world.server.MobileWorkspaceInvitePreview = answer;
+      await until(a, "MobileWorkspaceInvitePreview");
+      assert.ok(a.screen().endsWith(`${reading}  ${OFFER}`), a.screen());
+      await assert.rejects(a.press(accept), /waits on/);
+      const shown = await a.finish();
+      assert.ok(shown.endsWith(`${said} ${OFFER}`), shown);
+      assert.deepEqual(
+        a.requests
+          .filter(({ name }) => name === "MobileWorkspaceInvitePreview")
+          .map(({ variables }) => variables),
+        [{ token: "1".repeat(32) }],
+      );
+      await a.press(accept);
+      assert.ok((await a.finish()).endsWith(goToWorkspace));
+    });
+});
+test("a link that takes the place of one being read is read itself", async (t) => {
+  t.after(resetRoute);
+  // On a busy phone React draws once for all that a link changes.
+  const atOnce = (link) => React.act(() => openLink(link));
+  for (const open of [openLink, atOnce])
+    await launchedBy(null, async (a) => {
+      await a.finish();
+      await openLink(inviteLink("1"));
+      const early = hold("MobileWorkspaceInvitePreview");
+      await open(inviteLink("2"));
+      assert.equal(early.signal.aborted, true);
+      assert.ok((await a.finish()).endsWith(OFFER));
+      await a.press(translations.invite.accept);
+      await a.finish();
+      assert.deepEqual(redeemed(a), ["2".repeat(32)]);
+    });
+});
+test("a member of the workspace already goes there and accepts nothing", async (t) => {
+  const opened = leavable(t);
+  const { title, alreadyMember, refreshFailed, openWorkspace } =
+    translations.invite;
+  for (const listFails of [false, true])
+    await launchedBy(null, async (a) => {
+      await a.finish();
+      // Joined meanwhile, on another device.
+      joinable(["tea-b", "tea-new"]);
+      world.server.MobileWorkspaceInvitePreview = invitePreview({
+        alreadyMember: true,
+      });
+      if (listFails) world.server.MobileWorkspaceAccess = () => html(500);
+      await openLink(inviteLink("1"));
+      const shown = await a.finish();
+      const button = listFails ? openWorkspace : goToWorkspace;
+      assert.ok(shown.endsWith(`${title} ${alreadyMember} ${button}`), shown);
+      assert.ok(!shown.includes(refreshFailed));
+      assert.equal(storedInvite(), null);
+      opened.length = 0;
+      await a.press(button);
+      assert.deepEqual(opened, ["/"]);
+      const next = listFails ? "tea-b" : "tea-new";
+      assert.equal(await a.finish(), `status of ${next} loaded`);
+      assert.deepEqual(redeemed(a), []);
+    });
+});
 test("a workspace joined from a link is in the app behind the invite screen", async (t) => {
   t.after(resetRoute);
   await acceptOverApp(["tea-a", "tea-b"], async (a, accept) => {
@@ -70,7 +197,9 @@ test("a list that cannot be read after a join says so and keeps what it had", as
     world.server.MobileWorkspaceAccess = () =>
       json({ data: null, errors: [{ message: "down" }] });
     await accept();
-    assert.ok((await a.finish()).includes(translations.invite.refreshFailed));
+    const shown = await a.finish();
+    const { refreshFailed, openWorkspace } = translations.invite;
+    assert.ok(shown.endsWith(`${refreshFailed} ${openWorkspace}`), shown);
     await openLink(null);
     assert.equal(a.screen(), "status of tea-b loaded");
     assert.deepEqual(listed(), ["tea-b"]);
@@ -168,6 +297,7 @@ test("accepting takes the invite link opened last, whatever link came before it"
       }
       await openLink(inviteLink("4"));
       assert.equal(world.linkingURL, null, name);
+      await a.finish();
       await a.press(accept);
       const shown = await a.finish();
       assert.ok(shown.includes(translations.invite.acceptedTitle), shown);
@@ -200,7 +330,7 @@ test("leaving an invite sends nothing, and its link offers it again", async (t) 
   };
   const again = async (a) => {
     await openLink(inviteLink("1"));
-    return a.screen();
+    return a.finish();
   };
 
   await launchedBy(inviteLink("1"), async (a) => {
@@ -246,6 +376,7 @@ test("signing out leaves no opened link for the next person", async (t) => {
     await openLink(inviteLink("2"));
     const { token, subject } = storedInvite();
     assert.deepEqual([token, subject], ["2".repeat(32), "someone-else"]);
+    await a.finish();
     await a.press(translations.invite.accept);
     await a.finish();
     assert.deepEqual(redeemed(a), ["2".repeat(32)]);
@@ -278,6 +409,7 @@ test("a bad invite link says so once, and the waiting invite is one step away", 
       assert.ok(!a.screen().includes(failures.invalid));
     };
     await waits(bad, OFFER);
+    await a.finish();
     await a.press(accept);
     await waits(
       `https://dashboard.bex.co/invite?a=b#invite=${token}`,

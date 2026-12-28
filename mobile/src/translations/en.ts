@@ -671,6 +671,7 @@ export const en = {
     notNow: "Not now",
     signInError:
       "Sign-in did not complete. The invitation remains secured on this device so you can try again.",
+    reading: "Loading this invitation.",
     readyBody:
       "Accepting gives your current bex account the access this single-use link describes. Only the email address it was sent to can accept it.",
     accept: "Accept invitation",
@@ -685,6 +686,7 @@ export const en = {
     },
     acceptedTitle: "Invitation accepted",
     acceptedBody: "You joined %{name}.",
+    alreadyMember: "You are already a member of %{name}.",
     refreshFailed:
       "The invitation was accepted, but the workspace list could not refresh. Reopening Status will retry it.",
     openWorkspace: "Open Status",

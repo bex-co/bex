@@ -636,6 +636,7 @@ export const zh = {
     signIn: "登录并查看",
     notNow: "暂不",
     signInError: "登录未完成。邀请仍安全保存在本设备上，你可以重试。",
+    reading: "正在加载此邀请。",
     readyBody:
       "接受后，当前 bex 账户将获得此一次性链接所授予的访问权限。只有收到邀请的邮箱才能接受。",
     accept: "接受邀请",
@@ -650,6 +651,7 @@ export const zh = {
     },
     acceptedTitle: "已接受邀请",
     acceptedBody: "你已加入 %{name}。",
+    alreadyMember: "你已经是 %{name} 的成员。",
     refreshFailed:
       "邀请已接受，但无法刷新工作区列表。重新打开“状态”时会再次刷新。",
     openWorkspace: "打开状态",

@@ -688,6 +688,7 @@ export const de = {
     notNow: "Nicht jetzt",
     signInError:
       "Die Anmeldung wurde nicht abgeschlossen. Die Einladung bleibt auf diesem Gerät gesichert, sodass du es erneut versuchen kannst.",
+    reading: "Diese Einladung wird geladen.",
     readyBody:
       "Mit dem Annehmen erhält dein aktuelles bex-Konto den Zugriff, den dieser Einmal-Link beschreibt. Nur die E-Mail-Adresse, an die die Einladung ging, kann sie annehmen.",
     accept: "Einladung annehmen",
@@ -703,6 +704,7 @@ export const de = {
     },
     acceptedTitle: "Einladung angenommen",
     acceptedBody: "Du bist %{name} beigetreten.",
+    alreadyMember: "Du bist bereits Mitglied von %{name}.",
     refreshFailed:
       "Die Einladung wurde angenommen, aber die Workspace-Liste konnte nicht aktualisiert werden. Beim erneuten Öffnen von Status wird es noch einmal versucht.",
     openWorkspace: "Status öffnen",

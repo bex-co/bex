@@ -692,6 +692,7 @@ export const es = {
     notNow: "Ahora no",
     signInError:
       "El inicio de sesión no se completó. La invitación sigue protegida en este dispositivo para que puedas intentarlo de nuevo.",
+    reading: "Cargando esta invitación.",
     readyBody:
       "Al aceptar, tu cuenta actual de bex obtiene el acceso que describe este enlace de un solo uso. Solo puede aceptarla la dirección de correo a la que se envió.",
     accept: "Aceptar invitación",
@@ -706,6 +707,7 @@ export const es = {
     },
     acceptedTitle: "Invitación aceptada",
     acceptedBody: "Te has unido a %{name}.",
+    alreadyMember: "Ya eres miembro de %{name}.",
     refreshFailed:
       "La invitación se aceptó, pero no se pudo actualizar la lista de espacios de trabajo. Al volver a abrir Estado se reintentará.",
     openWorkspace: "Abrir Estado",

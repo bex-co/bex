@@ -31,6 +31,8 @@ export const OPERATION_ACCESS: Readonly<
   MobileWorkspaceAccess: null,
   MobileViewerCapabilities: null,
   MobileReceivedInvites: null,
+  MobileWorkspaceInvitePreview: null,
+  MobileOrganizationInvitePreview: null,
   MobileAcceptWorkspaceInvite: null,
   MobileAcceptOrganizationInvite: null,
   MobileNotificationDeviceSubscriptions: null,

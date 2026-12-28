@@ -1,6 +1,7 @@
 // The sign-in and invitation screens.
 const {
   world,
+  accessData,
   adapters,
   appRouter,
   disabled,
@@ -67,6 +68,14 @@ test("a full-screen message scrolls between margins, and every invitation has a 
     kind: "workspace",
     failure: "transport",
   };
+  const named = {
+    ...readyInvite,
+    preview: {
+      membership: { kind: "workspace", id: "tea-a", name: "Acme" },
+      inviter: "Ann",
+      alreadyMember: false,
+    },
+  };
   const back = "common.backToStatus";
   const later = ["invite.signIn", "invite.notNow"];
   // The last button of a case that has a target leads there, and does no more.
@@ -77,6 +86,7 @@ test("a full-screen message scrolls between margins, and every invitation has a 
     [InviteScreen, "signedOut", readyInvite, later, "/"],
     [InviteScreen, "expired", readyInvite, later, "/"],
     [InviteScreen, "signedIn", readyInvite, ["invite.accept", back], "/"],
+    [InviteScreen, "signedIn", named, ["invite.accept", back], "/"],
     [InviteScreen, "signedIn", retryable, ["invite.retry", back], "/"],
   ];
   for (const state of [
@@ -164,21 +174,31 @@ function followRedirects() {
 test("leaving an invitation opens Status, and leaves no other page or app open behind it", async (t) => {
   t.after(() => (world.inviteState = readyInvite));
   followRedirects();
-  const membership = { kind: "workspace", id: "tea-a", name: "Acme" };
-  for (const [state, leaveKey] of [
+  const accepted = (kind, id, refreshFailed) => ({
+    status: "accepted",
+    membership: { kind, id, name: "Acme" },
+    refreshFailed,
+    alreadyMember: false,
+  });
+  for (const [state, leaveKey, opens = "tea-a"] of [
     [readyInvite, "common.backToStatus"],
     [{ status: "terminal", failure: "invalid" }, "common.backToStatus"],
-    [
-      { status: "accepted", membership, refreshFailed: false },
-      "invite.openWorkspace",
-    ],
+    [accepted("workspace", "tea-a", false), "invite.received.open"],
+    [accepted("workspace", "tea-b", false), "invite.received.open", "tea-b"],
+    [accepted("workspace", "tea-b", true), "invite.openWorkspace"],
+    [accepted("organization", "org-a", false), "invite.openWorkspace"],
   ])
     for (const before of ["a cold start", "Status", "a service"]) {
-      const name = `${state.status} over ${before}`;
+      const name = `${state.status} ${opens} over ${before}`;
       world.inviteState = state;
       const cold = before === "a cold start";
+      const lists = () => accessData("allowed", ["tea-a", "tea-b"]);
       const app = await openLayout(
-        healthyAnswers(),
+        {
+          ...healthyAnswers(),
+          MobileWorkspaces: lists,
+          MobileWorkspaceAccess: lists,
+        },
         cold ? "/invite" : undefined,
         undefined,
         ["index", "invite"],
@@ -194,6 +214,7 @@ test("leaving an invitation opens Status, and leaves no other page or app open b
         // the drawer would go back to it.
         assert.deepEqual(app.rootScreens(), ["(app)"], name);
         assert.equal(app.text().trim(), "Tabs", name);
+        assert.equal(app.selected(), opens, name);
       } finally {
         await app.close();
       }

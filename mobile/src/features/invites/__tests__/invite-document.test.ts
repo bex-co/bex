@@ -8,7 +8,7 @@ import {
 } from "../invite-link-bootstrap";
 
 describe("mobile invite operation", () => {
-  it("reads received invites and redeems one, and administers nothing", () => {
+  it("reads invites and redeems one, and administers nothing", () => {
     const parsed = parse(
       fs.readFileSync(
         path.resolve(process.cwd(), "src/features/invites/api/invites.graphql"),
@@ -27,6 +27,8 @@ describe("mobile invite operation", () => {
     expect(roots).toEqual([
       "query:viewerWorkspaceInvites",
       "query:viewerOrganizationInvites",
+      "query:workspaceInvitePreview",
+      "query:organizationInvitePreview",
       "mutation:acceptWorkspaceInvite",
       "mutation:acceptOrganizationInvite",
     ]);

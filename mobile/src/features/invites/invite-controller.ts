@@ -1,4 +1,6 @@
 import { errorCodeOf } from "../../common/apollo/error-code";
+import { withinTimeLimit } from "../../common/time-limit";
+import type { Translate } from "../../common/vocabulary";
 import {
   isValidInviteSubject,
   parsePendingInvite,
@@ -12,6 +14,19 @@ export type AcceptedMembership = {
   kind: InviteKind;
   id: string;
   name: string | null;
+};
+
+/** What to call it on the screen. */
+export const membershipName = ({ name, id }: AcceptedMembership): string =>
+  name || id;
+
+/** What an invite gives, read without accepting it. */
+export type InvitePreview = {
+  membership: AcceptedMembership;
+  /** The name of who sent it, or else the email address. */
+  inviter: string | null;
+  /** The signed-in person belongs there already: nothing is left to accept. */
+  alreadyMember: boolean;
 };
 
 export type InviteTerminalFailure =
@@ -32,17 +47,25 @@ export type InviteRetryableFailure = "transport" | "unavailable";
 export type InviteFlowState =
   | { status: "loading" }
   | { status: "empty" }
-  | { status: "ready"; kind: InviteKind }
+  | {
+      status: "ready";
+      kind: InviteKind;
+      /** Missing until it is read; null when it could not be. */
+      preview?: InvitePreview | null;
+    }
   | { status: "accepting"; kind: InviteKind }
   | { status: "retryable"; kind: InviteKind; failure: InviteRetryableFailure }
   | {
       status: "accepted";
       membership: AcceptedMembership;
       refreshFailed: boolean;
+      /** Nothing was accepted: the person belonged there before. */
+      alreadyMember: boolean;
     }
   | { status: "terminal"; failure: InviteTerminalFailure };
 
-export type InviteAcceptanceClient = {
+export type InviteClient = {
+  preview(invite: PendingInvite, signal: AbortSignal): Promise<InvitePreview>;
   accept(
     invite: PendingInvite,
     signal: AbortSignal,
@@ -52,6 +75,9 @@ export type InviteAcceptanceClient = {
 /** How long one acceptance waits for its answer; it is never sent again. */
 export const ACCEPT_LIMIT_MS = 15_000;
 
+/** How long an invite waits to be named before it can be accepted without. */
+export const PREVIEW_LIMIT_MS = 8_000;
+
 export class InviteFlowController {
   private state: InviteFlowState = { status: "loading" };
   private pending: StoredInvite | null = null;
@@ -59,11 +85,13 @@ export class InviteFlowController {
   private acceptance?: Promise<void>;
   /** What `acceptance` sends, from the request until its outcome shows. */
   private sending?: { token: string; abort: AbortController };
+  /** The read of what the invite on screen gives, while it runs. */
+  private reading?: AbortController;
   private generation = 0;
 
   constructor(
     private readonly store: InviteStore,
-    private readonly client: InviteAcceptanceClient,
+    private readonly client: InviteClient,
     private readonly refreshWorkspaces: () => Promise<void>,
     private readonly onState: (state: InviteFlowState) => void = () => {},
     private readonly timeoutMs = ACCEPT_LIMIT_MS,
@@ -91,6 +119,43 @@ export class InviteFlowController {
     this.detachAcceptance();
     this.setState({ status: "loading" });
     return this.hold({ version: 2, ...parsed, subject });
+  }
+
+  /**
+   * Reads what the invite on screen gives, once. An invite that cannot be named
+   * can still be accepted: only that answer says why one is refused.
+   */
+  async readPreview(subject: string): Promise<void> {
+    if (this.state.status !== "ready" || this.reading) return;
+    if (this.state.preview !== undefined) return;
+    const generation = this.generation;
+    const abort = new AbortController();
+    this.reading = abort;
+    try {
+      await this.bindSubject(subject);
+      const pending = this.pending;
+      if (this.generation !== generation || pending?.subject !== subject)
+        return;
+      const preview = await withinTimeLimit(
+        (signal) =>
+          this.client.preview(
+            { kind: pending.kind, token: pending.token },
+            signal,
+          ),
+        { signal: abort.signal, limitMs: PREVIEW_LIMIT_MS },
+      ).catch(() => null);
+      // By now it may be on its way, or not the one on screen.
+      if (this.generation !== generation || this.state.status !== "ready")
+        return;
+      if (preview?.alreadyMember)
+        await this.settle(pending, generation, preview.membership, true);
+      else this.setState({ status: "ready", kind: pending.kind, preview });
+    } catch {
+      if (this.generation === generation)
+        await this.discard({ status: "terminal", failure: "storage" });
+    } finally {
+      if (this.reading === abort) this.reading = undefined;
+    }
   }
 
   /** Accepts the invite on screen; there is none while a new one is secured. */
@@ -200,21 +265,7 @@ export class InviteFlowController {
         ),
         abort.signal,
       );
-      // A newer invite, even one still being saved, is not this one's to clear.
-      if (this.pending === pending) {
-        this.pending = null;
-        await this.store.clear();
-      }
-      // Joined, whatever shows by now.
-      let refreshFailed = false;
-      try {
-        await this.refreshWorkspaces();
-      } catch {
-        refreshFailed = true;
-      }
-      // A session that ended, or a newer invite, decides what shows now.
-      if (isCurrent())
-        this.setState({ status: "accepted", membership, refreshFailed });
+      await this.settle(pending, generation, membership, false);
     } catch (error) {
       if (!isCurrent()) return;
       const failure = classifyInviteAcceptanceError(error);
@@ -227,6 +278,35 @@ export class InviteFlowController {
       clearTimeout(timer);
       if (isCurrent()) this.sending = undefined;
     }
+  }
+
+  /** The person belongs where the invite leads, so it has nothing left to give. */
+  private async settle(
+    pending: StoredInvite,
+    generation: number,
+    membership: AcceptedMembership,
+    alreadyMember: boolean,
+  ): Promise<void> {
+    // A newer invite, even one still being saved, is not this one's to clear.
+    if (this.pending === pending) {
+      this.pending = null;
+      await this.store.clear();
+    }
+    // Joined, whatever shows by now.
+    let refreshFailed = false;
+    try {
+      await this.refreshWorkspaces();
+    } catch {
+      refreshFailed = true;
+    }
+    // A session that ended, or a newer invite, decides what shows now.
+    if (this.generation === generation)
+      this.setState({
+        status: "accepted",
+        membership,
+        refreshFailed,
+        alreadyMember,
+      });
   }
 
   private async discard(state: InviteFlowState): Promise<void> {
@@ -250,6 +330,8 @@ export class InviteFlowController {
   /** An acceptance still running ends by itself, and shows nothing more. */
   private detachAcceptance(): void {
     this.generation += 1;
+    this.reading?.abort();
+    this.reading = undefined;
     this.acceptance = undefined;
     this.sending = undefined;
   }
@@ -258,6 +340,16 @@ export class InviteFlowController {
     this.state = state;
     this.onState(state);
   }
+}
+
+/** Who invites to what, in one sentence. */
+export function invitationText(
+  t: Translate,
+  { inviter, name }: { inviter: string | null; name: string },
+): string {
+  return inviter
+    ? t("invite.received.from", { inviter, name })
+    : t("invite.received.to", { name });
 }
 
 const retryableFailures: readonly string[] = ["transport", "unavailable"];

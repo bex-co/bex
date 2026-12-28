@@ -674,6 +674,7 @@ export const ja = {
     notNow: "今はしない",
     signInError:
       "ログインが完了しませんでした。招待はこのデバイスで保護されたままなので、もう一度お試しいただけます。",
+    reading: "この招待を読み込んでいます。",
     readyBody:
       "承諾すると、この 1 回限りのリンクが示すアクセス権が現在の bex アカウントに付与されます。承諾できるのは、招待の送信先メールアドレスだけです。",
     accept: "招待を承諾",
@@ -689,6 +690,7 @@ export const ja = {
     },
     acceptedTitle: "招待を承諾しました",
     acceptedBody: "%{name} に参加しました。",
+    alreadyMember: "すでに %{name} のメンバーです。",
     refreshFailed:
       "招待は承諾されましたが、ワークスペースの一覧を更新できませんでした。ステータスを開き直すと、再試行されます。",
     openWorkspace: "ステータスを開く",

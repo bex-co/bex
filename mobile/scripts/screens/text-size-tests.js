@@ -195,6 +195,7 @@ test("at the largest text size a full-screen message keeps its words whole, on l
     "invite.organizationTitle",
   );
   const membership = { kind: "workspace", id: "tea-a", name: "bex-canary" };
+  const preview = { membership, inviter: "Ann Lee", alreadyMember: false };
   const messages = [
     signIn,
     ...[
@@ -213,6 +214,16 @@ test("at the largest text size a full-screen message keeps its words whole, on l
     [() => React.createElement(NotFound), "common.notFoundTitle"],
     organization,
     invitation(readyInvite, "invite.title"),
+    invitation({ ...readyInvite, preview }, "invite.title"),
+    invitation(
+      {
+        status: "accepted",
+        membership,
+        refreshFailed: false,
+        alreadyMember: true,
+      },
+      "invite.title",
+    ),
     invitation(
       { status: "retryable", kind: "workspace", failure: "transport" },
       "invite.retryTitle",

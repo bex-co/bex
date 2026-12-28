@@ -8,8 +8,14 @@ import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { useAuth } from "@/features/auth/auth-provider";
 import { authFailureCode } from "@/features/auth/errors";
 import { backToStatus } from "@/features/navigation/open-page";
+import { selectWorkspace } from "@/features/workspaces/workspace-provider";
 import { useInvite } from "./invite-provider";
-import { inviteFailureKey, type InviteFlowState } from "./invite-controller";
+import {
+  invitationText,
+  inviteFailureKey,
+  membershipName,
+  type InviteFlowState,
+} from "./invite-controller";
 
 type InviteContent = {
   title: string;
@@ -24,12 +30,23 @@ export function InviteScreen() {
   const theme = useTheme().colorTheme;
   const { state: auth, signIn } = useAuth();
   const invite = useInvite();
-  const { badLink, dismissBadLink } = invite;
+  const { badLink, dismissBadLink, readPreview } = invite;
   const [signingIn, setSigningIn] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [signInFailed, setSignInFailed] = useState(false);
 
   // What this screen says about a bad link ends with it.
   useEffect(() => dismissBadLink, [dismissBadLink]);
+
+  const reading =
+    !badLink &&
+    auth.status === "signedIn" &&
+    invite.state.status === "ready" &&
+    invite.state.preview === undefined;
+  // `invite.state` too: a newer link can take the place of one being read.
+  useEffect(() => {
+    if (reading) void readPreview();
+  }, [reading, readPreview, invite.state]);
 
   // An invite of its own: the bad link neither shows it nor ends it.
   const waiting =
@@ -38,6 +55,23 @@ export function InviteScreen() {
       invite.state.status === "retryable" ||
       invite.state.status === "accepting" ||
       invite.state.status === "accepted");
+  // Not after a failed refresh: the app does not list the workspace yet.
+  const joinedWorkspace =
+    invite.state.status === "accepted" &&
+    invite.state.membership.kind === "workspace" &&
+    !invite.state.refreshFailed
+      ? invite.state.membership.id
+      : null;
+  const sessionId = auth.status === "signedIn" ? auth.session.sessionId : null;
+  const goToWorkspace =
+    sessionId && joinedWorkspace
+      ? () => {
+          setOpening(true);
+          void selectWorkspace(sessionId, joinedWorkspace)
+            .catch(() => undefined)
+            .finally(backToStatus);
+        }
+      : null;
   const content: InviteContent = waiting
     ? {
         title: t("invite.failedTitle"),
@@ -50,6 +84,7 @@ export function InviteScreen() {
           : invite.state,
         auth.status,
         signInFailed,
+        goToWorkspace !== null,
         t,
       );
   const busy =
@@ -57,7 +92,8 @@ export function InviteScreen() {
     (invite.state.status === "loading" ||
       invite.state.status === "accepting" ||
       auth.status === "loading" ||
-      signingIn);
+      signingIn ||
+      opening);
   const action = waiting
     ? dismissBadLink
     : invite.state.status === "ready" && auth.status === "signedIn"
@@ -67,7 +103,7 @@ export function InviteScreen() {
         : invite.state.status === "accepted" ||
             invite.state.status === "terminal" ||
             invite.state.status === "empty"
-          ? backToStatus
+          ? (goToWorkspace ?? backToStatus)
           : (invite.state.status === "ready" ||
                 invite.state.status === "retryable") &&
               auth.status !== "loading"
@@ -93,7 +129,8 @@ export function InviteScreen() {
       </MessageText>
       {!waiting &&
       invite.state.status === "accepted" &&
-      invite.state.refreshFailed ? (
+      invite.state.refreshFailed &&
+      !invite.state.alreadyMember ? (
         <MessageText
           accessibilityRole="alert"
           style={[styles.note, { color: theme.warning }]}
@@ -105,8 +142,8 @@ export function InviteScreen() {
         <Button
           style={styles.action}
           onPress={action}
-          disabled={busy}
-          loading={busy}
+          disabled={busy || reading}
+          loading={busy || reading}
           accessibilityLabel={content.action}
         >
           {content.action}
@@ -131,6 +168,7 @@ function inviteContent(
   state: InviteFlowState,
   authStatus: "loading" | "signedOut" | "expired" | "signedIn",
   signInFailed: boolean,
+  opensWorkspace: boolean,
   t: Translate,
 ): InviteContent {
   if (state.status === "loading" || authStatus === "loading") {
@@ -139,10 +177,14 @@ function inviteContent(
       body: t("invite.loading"),
     };
   }
+  const kind =
+    state.status === "accepted"
+      ? state.membership.kind
+      : "kind" in state
+        ? state.kind
+        : null;
   const title = t(
-    "kind" in state && state.kind === "organization"
-      ? "invite.organizationTitle"
-      : "invite.title",
+    kind === "organization" ? "invite.organizationTitle" : "invite.title",
   );
   // The way out of this screen, and the only way on without an invitation.
   const leave = t(
@@ -150,11 +192,14 @@ function inviteContent(
   );
   if (state.status === "accepted") {
     return {
-      title: t("invite.acceptedTitle"),
-      body: t("invite.acceptedBody", {
-        name: state.membership.name || state.membership.id,
-      }),
-      action: t("invite.openWorkspace"),
+      title: state.alreadyMember ? title : t("invite.acceptedTitle"),
+      body: t(
+        state.alreadyMember ? "invite.alreadyMember" : "invite.acceptedBody",
+        { name: membershipName(state.membership) },
+      ),
+      action: t(
+        opensWorkspace ? "invite.received.open" : "invite.openWorkspace",
+      ),
     };
   }
   if (state.status === "terminal") {
@@ -191,9 +236,16 @@ function inviteContent(
       leave,
     };
   }
+  const { preview } = state;
   return {
     title,
-    body: t("invite.readyBody"),
+    // Without its names an invitation can still be accepted.
+    body: preview
+      ? invitationText(t, {
+          inviter: preview.inviter,
+          name: membershipName(preview.membership),
+        })
+      : t(preview === undefined ? "invite.reading" : "invite.readyBody"),
     action: t("invite.accept"),
     leave,
   };

@@ -2,6 +2,7 @@
 const {
   world,
   LISTS,
+  accessData,
   answerAll,
   appState,
   connection,
@@ -16,6 +17,7 @@ const {
   mockPollClock,
   openApp,
   openList,
+  press,
   serviceRow,
   stops,
   translate,
@@ -102,6 +104,76 @@ test("the usage card reads every five minutes, retries a failure each minute, an
     await app.close();
   }
 });
+for (const chosen of ["Second", "Third"])
+  test(`with two invites accepted on the card, the way to the workspace ${chosen} stays`, async (t) => {
+    const open = { "tea-b": "Second", "tea-c": "Third", "org-a": "Acme" };
+    const names = { ...open };
+    const ids = ["tea-a"];
+    const lists = () => {
+      const data = accessData("allowed", ids);
+      for (const row of data.workspaces) row.name = names[row.id] ?? row.id;
+      return data;
+    };
+    const invite = (id, field) => ({
+      __typename: "ReceivedInvite",
+      id: `inv-${id}`,
+      [`${field}Id`]: id,
+      [`${field}Name`]: open[id],
+      inviterName: null,
+      inviterEmail: null,
+    });
+    const accepts =
+      (field, answer) =>
+      ({ inviteId }) => {
+        const id = inviteId.replace("inv-", "");
+        const joined = invite(id, field);
+        delete open[id];
+        if (field === "workspace") ids.push(id);
+        return { [answer]: { ...joined, role: "Member" } };
+      };
+    const app = await openApp(t, {
+      changes: {
+        MobileWorkspaces: lists,
+        MobileWorkspaceAccess: lists,
+        MobileReceivedInvites: () => ({
+          viewerWorkspaceInvites: Object.keys(open)
+            .filter((id) => id.startsWith("tea-"))
+            .map((id) => invite(id, "workspace")),
+          viewerOrganizationInvites: Object.keys(open)
+            .filter((id) => id.startsWith("org-"))
+            .map((id) => invite(id, "organization")),
+        }),
+        MobileAcceptWorkspaceInvite: accepts(
+          "workspace",
+          "acceptWorkspaceInvite",
+        ),
+        MobileAcceptOrganizationInvite: accepts(
+          "organization",
+          "acceptOrganizationInvite",
+        ),
+      },
+    });
+    const ways = () =>
+      stops(app.f.root.container).filter((said) =>
+        said.startsWith(translate("invite.received.open")),
+      );
+    const wayTo = (name) => `${translate("invite.received.open")}: ${name}`;
+    try {
+      for (const name of ["Second", "Acme", "Third"]) {
+        await press(app.f, `${translate("invite.accept")}: ${name}`);
+        await app.answer();
+        const joined = translate("invite.acceptedBody", { name });
+        assert.ok(treeText(app.f.root).includes(joined), joined);
+      }
+      // An organization has no page in the app.
+      assert.deepEqual(ways(), [wayTo("Second"), wayTo("Third")]);
+      await press(app.f, wayTo(chosen));
+      await app.answer();
+      assert.equal(app.f.observed.workspace.selected.name, chosen);
+    } finally {
+      await app.close();
+    }
+  });
 test("the usage card says that it could not refresh until it does", async (t) => {
   const app = await openApp(t, { changes: { MobileUsageGlance: lost } });
   const shown = () => {

@@ -679,6 +679,7 @@ async function launch() {
         (node) => node.props.onPress && text(node).trim() === label,
       );
       assert.ok(button, `no ${label} on: ${look()}`);
+      assert.ok(!button.props.disabled, `${label} waits on: ${look()}`);
       await React.act(async () => void button.props.onPress());
       await settle();
     },
@@ -910,10 +911,26 @@ async function openLink(url) {
   });
   await settle();
 }
+/** What the server says an invite gives, before anyone accepts it. */
+const invitePreview = (changes) => () =>
+  json({
+    data: {
+      workspaceInvitePreview: {
+        __typename: "WorkspaceInvitePreview",
+        workspaceId: "tea-new",
+        workspaceName: "New",
+        inviterEmail: "ann@example.com",
+        inviterName: "Ann",
+        alreadyMember: false,
+        ...changes,
+      },
+    },
+  });
 /** Accepting adds the workspace to every list the server is asked for later. */
 function joinable(before) {
   let ids = before;
   Object.assign(world.server, {
+    MobileWorkspaceInvitePreview: invitePreview(),
     MobileAcceptWorkspaceInvite: () => {
       ids = [...before, "tea-new"];
       return json({
@@ -932,7 +949,7 @@ function joinable(before) {
       json({ data: { ...workspaces(...ids), ...access() } }),
   });
 }
-/** Launches with these workspaces, and accepts the first link over the app. */
+/** Launches with these workspaces, and offers the first link over the app. */
 async function acceptOverApp(before, run) {
   world.Screen = AppBehindInvite;
   seed();
@@ -940,6 +957,7 @@ async function acceptOverApp(before, run) {
   await launched(async (a) => {
     await a.finish();
     await openLink(inviteLink("1"));
+    await a.finish();
     await run(a, () => a.press(translations.invite.accept));
   });
 }
@@ -1045,6 +1063,7 @@ module.exports = {
   html,
   idToken,
   inviteLink,
+  invitePreview,
   isRefresh,
   joinable,
   json,

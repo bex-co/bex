@@ -1,6 +1,7 @@
 # The native invite surface redeems one invite for the current identity: the
 # emailed bearer, or the id of an invite addressed to the caller's own email.
-# Member administration stays desktop.
+# Member administration stays desktop. The previews say what a bearer gives,
+# without redeeming it.
 query MobileReceivedInvites {
   viewerWorkspaceInvites {
     id
@@ -15,6 +16,26 @@ query MobileReceivedInvites {
     organizationName
     inviterEmail
     inviterName
+  }
+}
+
+query MobileWorkspaceInvitePreview($token: String!) {
+  workspaceInvitePreview(token: $token) {
+    workspaceId
+    workspaceName
+    inviterEmail
+    inviterName
+    alreadyMember
+  }
+}
+
+query MobileOrganizationInvitePreview($token: String!) {
+  organizationInvitePreview(token: $token) {
+    organizationId
+    organizationName
+    inviterEmail
+    inviterName
+    alreadyMember
   }
 }
 

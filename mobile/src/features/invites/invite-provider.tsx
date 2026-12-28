@@ -17,7 +17,7 @@ import {
   InviteFlowController,
   type InviteFlowState,
 } from "./invite-controller";
-import { ApolloInviteAcceptanceClient } from "./graphql-client";
+import { ApolloInviteClient } from "./graphql-client";
 import { createExpoInviteStore } from "./expo-invite-storage";
 import { isInviteLink, verifiedInvite } from "./invite-link-bootstrap";
 
@@ -26,6 +26,8 @@ type InviteContextValue = {
   /** The last link was not a genuine invite, whatever else is waiting. */
   badLink: boolean;
   dismissBadLink: () => void;
+  /** Asks who invites to what; the answer is in `state`. */
+  readPreview: () => Promise<void>;
   accept: () => Promise<void>;
 };
 
@@ -42,7 +44,7 @@ export function InviteProvider({ children }: { children: ReactNode }) {
   if (!controllerRef.current) {
     controllerRef.current = new InviteFlowController(
       createExpoInviteStore(),
-      new ApolloInviteAcceptanceClient(apollo),
+      new ApolloInviteClient(apollo),
       refreshMountedWorkspaces,
       setState,
     );
@@ -91,12 +93,21 @@ export function InviteProvider({ children }: { children: ReactNode }) {
   );
 
   const dismissBadLink = useCallback(() => setBadLink(null), []);
+  const readPreview = useCallback(async () => {
+    if (subject) await controller.readPreview(subject);
+  }, [controller, subject]);
   const accept = useCallback(async () => {
     if (subject) await controller.accept(subject);
   }, [controller, subject]);
   const value = useMemo(
-    () => ({ state, badLink: badLink !== null, dismissBadLink, accept }),
-    [accept, badLink, dismissBadLink, state],
+    () => ({
+      state,
+      badLink: badLink !== null,
+      dismissBadLink,
+      readPreview,
+      accept,
+    }),
+    [accept, badLink, dismissBadLink, readPreview, state],
   );
   return (
     <InviteContext.Provider value={value}>{children}</InviteContext.Provider>

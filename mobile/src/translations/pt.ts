@@ -684,6 +684,7 @@ export const pt = {
     notNow: "Agora não",
     signInError:
       "O login não foi concluído. O convite continua protegido neste dispositivo para que você possa tentar novamente.",
+    reading: "Carregando este convite.",
     readyBody:
       "Aceitar concede à sua conta atual do bex o acesso descrito por este link de uso único. Somente o endereço de e-mail que recebeu o convite pode aceitá-lo.",
     accept: "Aceitar convite",
@@ -698,6 +699,7 @@ export const pt = {
     },
     acceptedTitle: "Convite aceito",
     acceptedBody: "Você entrou em %{name}.",
+    alreadyMember: "Você já é membro de %{name}.",
     refreshFailed:
       "O convite foi aceito, mas a lista de workspaces não pôde ser atualizada. Reabrir Status tentará novamente.",
     openWorkspace: "Abrir Status",

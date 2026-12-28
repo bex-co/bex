@@ -41,7 +41,7 @@ const turn = (next) =>
     world.phone = next;
     for (const listener of phoneListeners) listener();
   });
-const readyInvite = { status: "ready", kind: "workspace" };
+const readyInvite = { status: "ready", kind: "workspace", preview: null };
 let translations;
 const translate = (key, values = {}) => {
   const message = key
@@ -178,7 +178,10 @@ const adapters = {
     clearInitialURL: () => undefined,
   },
   "./invite-provider": {
-    useInvite: () => ({ state: world.inviteState }),
+    useInvite: () => ({
+      state: world.inviteState,
+      readPreview: async () => undefined,
+    }),
   },
   "expo-crypto": {
     randomUUID: () => "11111111-1111-4111-8111-111111111111",
@@ -1193,6 +1196,7 @@ async function openLayout(
     rootScreens: () =>
       ref.getRootState().routes[0].state.routes.map(({ name }) => name),
     switchTo: (id) => React.act(async () => workspace.switchWorkspace(id)),
+    selected: () => workspace.selected?.id,
     close: async () => {
       await React.act(async () => root.unmount());
       world.container = noContainer;

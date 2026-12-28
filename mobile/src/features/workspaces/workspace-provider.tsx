@@ -98,6 +98,24 @@ export async function refreshMountedWorkspaces(): Promise<void> {
   await Promise.all([...mountedRefreshes].map((refresh) => refresh()));
 }
 
+const mountedSwitches = new Set<(workspaceId: string) => Promise<void>>();
+
+/**
+ * Selects a workspace from outside the app, as the invite screen does: in every
+ * mounted app that lists it, and for one that mounts later, which reads the
+ * stored choice.
+ */
+export async function selectWorkspace(
+  sessionId: string,
+  workspaceId: string,
+): Promise<void> {
+  await AsyncStorage.setItem(
+    workspaceSelectionKey(sessionId),
+    workspaceId,
+  ).catch(() => undefined);
+  await Promise.all([...mountedSwitches].map((change) => change(workspaceId)));
+}
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { state: auth } = useAuth();
   const network = useNetworkState();
@@ -240,6 +258,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     },
     [sessionId, workspaces],
   );
+
+  useEffect(() => {
+    mountedSwitches.add(switchWorkspace);
+    return () => void mountedSwitches.delete(switchWorkspace);
+  }, [switchWorkspace]);
 
   const retry = useCallback(async () => {
     // As at launch: on a silent network the answer takes its whole time limit.

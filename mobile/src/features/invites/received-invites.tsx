@@ -17,14 +17,16 @@ import {
 } from "@/features/workspaces/workspace-provider";
 import { MobileReceivedInvitesDocument } from "@/generated-graphql";
 import {
-  ApolloInviteAcceptanceClient,
+  ApolloInviteClient,
   receivedInvites,
   type ReceivedInvite,
 } from "./graphql-client";
 import {
   ACCEPT_LIMIT_MS,
   classifyInviteAcceptanceError,
+  invitationText,
   inviteFailureKey,
+  membershipName,
   type AcceptedMembership,
 } from "./invite-controller";
 
@@ -38,10 +40,7 @@ export function ReceivedInvites() {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   const apollo = useApolloClient();
-  const client = useMemo(
-    () => new ApolloInviteAcceptanceClient(apollo),
-    [apollo],
-  );
+  const client = useMemo(() => new ApolloInviteClient(apollo), [apollo]);
   const { workspaces, selected, switchWorkspace } = useWorkspace();
   const query = useQuery(MobileReceivedInvitesDocument, {
     fetchPolicy: "no-cache",
@@ -58,7 +57,7 @@ export function ReceivedInvites() {
   const [failure, setFailure] = useState<{ id: string; key: string } | null>(
     null,
   );
-  const [joined, setJoined] = useState<AcceptedMembership | null>(null);
+  const [joined, setJoined] = useState<AcceptedMembership[]>([]);
   const invites = receivedInvites(data);
 
   const join = async (invite: ReceivedInvite) => {
@@ -67,12 +66,14 @@ export function ReceivedInvites() {
     setJoining(invite.id);
     setFailure(null);
     try {
-      setJoined(
-        await withinTimeLimit(
-          (signal) => client.acceptReceived(invite, signal),
-          { limitMs: ACCEPT_LIMIT_MS },
-        ),
+      const membership = await withinTimeLimit(
+        (signal) => client.acceptReceived(invite, signal),
+        { limitMs: ACCEPT_LIMIT_MS },
       );
+      setJoined((before) => [
+        ...before.filter(({ id }) => id !== membership.id),
+        membership,
+      ]);
     } catch (error) {
       setFailure({
         id: invite.id,
@@ -91,42 +92,44 @@ export function ReceivedInvites() {
     failure && !invites.some((invite) => invite.id === failure.id)
       ? failure
       : null;
-  if (!invites.length && !joined && !orphanFailure) return null;
+  if (!invites.length && !joined.length && !orphanFailure) return null;
 
-  const openable =
-    joined?.kind === "workspace" &&
-    joined.id !== selected?.id &&
-    workspaces.some((workspace) => workspace.id === joined.id);
+  const openable = ({ kind, id }: AcceptedMembership) =>
+    kind === "workspace" &&
+    id !== selected?.id &&
+    workspaces.some((workspace) => workspace.id === id);
 
   return (
     <DashboardCard title={t("invite.received.title")}>
       <View style={styles.list}>
-        {joined ? (
-          <View accessibilityLiveRegion="polite" style={styles.row}>
+        {joined.map((membership) => (
+          <View
+            key={membership.id}
+            accessibilityLiveRegion="polite"
+            style={styles.row}
+          >
             <Text style={[styles.name, { color: theme.foreground }]}>
-              {t("invite.acceptedBody", { name: joined.name || joined.id })}
+              {t("invite.acceptedBody", {
+                name: membershipName(membership),
+              })}
             </Text>
-            {openable ? (
+            {openable(membership) ? (
               <Button
                 type="outline"
                 onPress={() =>
-                  void switchWorkspace(joined.id).catch(() => undefined)
+                  void switchWorkspace(membership.id).catch(() => undefined)
                 }
+                accessibilityLabel={`${t("invite.received.open")}: ${membershipName(membership)}`}
               >
                 {t("invite.received.open")}
               </Button>
             ) : null}
           </View>
-        ) : null}
+        ))}
         {invites.map((invite) => (
           <View key={invite.id} style={styles.row}>
             <Text style={[styles.name, { color: theme.foreground }]}>
-              {invite.inviter
-                ? t("invite.received.from", {
-                    inviter: invite.inviter,
-                    name: invite.name,
-                  })
-                : t("invite.received.to", { name: invite.name })}
+              {invitationText(t, invite)}
             </Text>
             {failure?.id === invite.id ? (
               <Text accessibilityRole="alert" style={{ color: theme.error }}>

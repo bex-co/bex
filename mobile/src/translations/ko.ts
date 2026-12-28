@@ -668,6 +668,7 @@ export const ko = {
     notNow: "나중에",
     signInError:
       "로그인을 완료하지 못했습니다. 초대는 이 기기에 안전하게 보관되어 있으므로 다시 시도할 수 있습니다.",
+    reading: "이 초대를 불러오는 중입니다.",
     readyBody:
       "수락하면 현재 bex 계정에 이 일회용 링크가 부여하는 접근 권한이 주어집니다. 초대를 받은 이메일 주소만 수락할 수 있습니다.",
     accept: "초대 수락",
@@ -682,6 +683,7 @@ export const ko = {
     },
     acceptedTitle: "초대를 수락했습니다",
     acceptedBody: "%{name} 워크스페이스에 참여했습니다.",
+    alreadyMember: "이미 %{name}의 멤버입니다.",
     refreshFailed:
       "초대를 수락했지만 워크스페이스 목록을 새로 고치지 못했습니다. 상태를 다시 열면 다시 시도합니다.",
     openWorkspace: "상태 열기",
