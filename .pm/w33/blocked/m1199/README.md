@@ -1,6 +1,6 @@
 # w33 · m1199 — A platform deploy rolls bex-api, the SSH gateway and the dashboard once each, in the order the release needs
 
-**Worker:** worker33 **Goal:** a deploy replaces each control-plane component once, and no new gateway pod serves before its release's migrations and grants. **Status:** in progress (t001 to t005, t007 and t008 done; t006 reads production)
+**Worker:** worker33 **Goal:** a deploy replaces each control-plane component once, and no new gateway pod serves before its release's migrations and grants. **Status:** blocked (t001 to t005, t007 and t008 done; t006 waits for production's pin to carry `9989cf33ae` and for 24 hours of deploys after it)
 
 ## Tasks (in order)
 
@@ -49,8 +49,8 @@ Points 3, 4 and 5 of the definition of done hold in the code. Points 1 and 2 are
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm simplification and quality, performance improvement` 2026-12-27, item 1, checked and reshaped by an independent verifier. The verifier added t002 and t006 and replaced t004's design. [w5/196](../../w5/done/196.md) fixed the same restart for the operator (`2a4e2f4a28`) and left bex-api out. [w8-routine/446](../../w8-routine/done/446.md) named one roll per deploy as a follow-up.
-- **Goal linkage:** the control plane every surface runs on stays up through a release ([ADR008](../../../docs/ADR008-vision.md)); the deploy path loses three special cases.
+- **Source:** `/pm-brainstorm simplification and quality, performance improvement` 2026-12-27, item 1, checked and reshaped by an independent verifier. The verifier added t002 and t006 and replaced t004's design. [w5/196](../../../w5/done/196.md) fixed the same restart for the operator (`2a4e2f4a28`) and left bex-api out. [w8-routine/446](../../../w8-routine/done/446.md) named one roll per deploy as a follow-up.
+- **Goal linkage:** the control plane every surface runs on stays up through a release ([ADR008](../../../../docs/ADR008-vision.md)); the deploy path loses three special cases.
 - **Expected outcome:** about 110 fewer rolls a week, roughly 80 s off a deploy job of 7.5 to 12.5 minutes, and a release that adds a gateway table can no longer block itself.
 - **Why now:** deploys run about four times a day, and the next release that adds a gateway grant would meet the deadlock t004 describes.
 - **Limits, said plainly:** customers see almost nothing today. Seven days of deploys held 16 bex-api `503`s, none of them in the last deploy, and open sessions already drain for an hour. The value is a correct order and a simpler deploy.
