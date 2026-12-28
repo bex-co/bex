@@ -1210,7 +1210,9 @@ const itemRow = (typename, id, ownerId) => ({
   deliveryMode: null,
   deliveryNote: null,
   headSha: null,
+  title: null,
   prNumber: null,
+  prState: null,
   prUrl: null,
 });
 /** One permission's answer changes; the others stay allowed. */
@@ -1328,7 +1330,10 @@ const scansAnswer = (name) => ({
     },
   ],
 });
-const sessionRow = (repo) => ({ ...itemRow("AgentSession", "ags-a"), repo });
+const sessionRow = (repo) => ({
+  ...itemRow("AgentSession", "ags-a", "tea-a"),
+  repo,
+});
 /** Each list or card: its read, what two answers show, and its two errors. */
 const LISTS = [
   {
@@ -1457,6 +1462,16 @@ const pageText = (app) =>
 // --- Large text, long names and a turned phone (w42-routine/013) ---
 const { StyleSheet } = adapters["react-native"];
 const styleOf = (node) => StyleSheet.flatten([node.props.style]);
+const textsIn = (node) =>
+  node.type === "Text"
+    ? [node]
+    : node.queryAll((child) => child.type === "Text");
+/** The row of a list that starts with `name`. */
+const rowOf = (app, name) =>
+  app.f.root.container.queryAll(
+    (node) =>
+      node.type === "Pressable" && textsIn(node)[0]?.children.join("") === name,
+  )[0];
 /** How a text is drawn: its lines, and its size and longest word on the screen. */
 const drawn = (page, text) => {
   const [node] = page.queryAll(
@@ -1783,6 +1798,7 @@ module.exports = {
   restartOption,
   restricted,
   routes,
+  rowOf,
   scansAnswer,
   searchLogs,
   serviceRow,
@@ -1795,6 +1811,7 @@ module.exports = {
   swipe,
   swipeFrom,
   taskInput,
+  textsIn,
   timedOut,
   translate,
   translations,

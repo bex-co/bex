@@ -86,11 +86,11 @@ const allowedGraphqlOperations: Record<string, string> = {
     "mutation|inviteId,token|acceptWorkspaceInvite,role,workspaceId,workspaceName",
   MobileAgentRepos: "query|ownerId|defaultBranch,fullName,private,repos",
   MobileAgentSession:
-    "query|id|agentSession,branch,canceledAt,createdAt,deliveryMode,deliveryNote,failureReason,headSha,id,ownerId,phase,prNumber,prUrl,repo,status,turns,updatedAt",
+    "query|id|agentSession,branch,canceledAt,createdAt,deliveryMode,deliveryNote,failureReason,headSha,id,ownerId,phase,prNumber,prState,prUrl,repo,status,title,turns,updatedAt",
   MobileAgentSessionCapabilities:
     "query|ownerId|accountLogin,agentSessionCapabilities,agents,connected,cpu,defaultTemplate,enabled,github,id,installUrl,label,memoryGb,model,modelKeyReady,models,name,ready,templates",
   MobileAgentSessions:
-    "query|ownerId|agentSessions,branch,createdAt,failureReason,id,phase,prNumber,prUrl,repo,status,updatedAt",
+    "query|cursor,limit,ownerId|agentSessions,createdAt,id,phase,prNumber,prState,repo,title,updatedAt",
   MobileCancelAgentSession:
     "mutation|id|cancelAgentSession,canceledAt,id,phase,status",
   MobileCreateAgentSession:

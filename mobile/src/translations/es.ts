@@ -260,6 +260,11 @@ export const es = {
       static_site: "Sitio estático",
       build_source: "Origen de build",
     },
+    prState: {
+      open: "Abierta",
+      merged: "Fusionada",
+      closed: "Cerrada",
+    },
     reason: {
       image_pull_backoff: "No se pudo descargar la imagen",
       readiness_failed: "Falló la comprobación de disponibilidad",
@@ -579,6 +584,7 @@ export const es = {
     refreshError:
       "No se pudo actualizar. Se muestran las sesiones cargadas anteriormente.",
     unavailable: "No se pudieron cargar las sesiones. Inténtalo de nuevo.",
+    loadMore: "Cargar más",
     emptyTitle: "Aún no hay sesiones de agente",
     emptyBody:
       "Asigna una tarea de agente de programación a un repositorio desde tu teléfono.",
@@ -631,6 +637,7 @@ export const es = {
       connectGithub: "Conectar GitHub",
     },
     detail: {
+      title: "Sesión",
       overview: "Resumen",
       phase: "Fase",
       updated: "Actualizado %{time}",

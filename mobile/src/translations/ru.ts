@@ -254,6 +254,11 @@ export const ru = {
       static_site: "Статический сайт",
       build_source: "Источник сборки",
     },
+    prState: {
+      open: "Открыт",
+      merged: "Слит",
+      closed: "Закрыт",
+    },
     reason: {
       image_pull_backoff: "не удалось загрузить образ",
       readiness_failed: "проверка готовности не пройдена",
@@ -557,6 +562,7 @@ export const ru = {
     loading: "Загрузка сессий…",
     refreshError: "Не удалось обновить. Показаны ранее загруженные сессии.",
     unavailable: "Не удалось загрузить сессии. Повторите попытку.",
+    loadMore: "Показать ещё",
     emptyTitle: "Сессий агентов пока нет",
     emptyBody:
       "Назначьте агенту для написания кода задачу в репозитории прямо с телефона.",
@@ -609,6 +615,7 @@ export const ru = {
       connectGithub: "Подключить GitHub",
     },
     detail: {
+      title: "Сессия",
       overview: "Обзор",
       phase: "Этап",
       updated: "Обновлено %{time}",

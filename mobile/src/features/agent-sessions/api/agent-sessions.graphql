@@ -1,13 +1,12 @@
-query MobileAgentSessions($ownerId: String!) {
-  agentSessions(ownerId: $ownerId) {
+# Newest first. `cursor` is the id of the last session before the page.
+query MobileAgentSessions($ownerId: String!, $cursor: String, $limit: Int) {
+  agentSessions(ownerId: $ownerId, cursor: $cursor, limit: $limit) {
     id
+    title
     repo
-    branch
     phase
-    status
     prNumber
-    prUrl
-    failureReason
+    prState
     createdAt
     updatedAt
   }
@@ -80,6 +79,7 @@ query MobileAgentSession($id: String!) {
   agentSession(id: $id) {
     id
     ownerId
+    title
     repo
     branch
     phase
@@ -87,6 +87,7 @@ query MobileAgentSession($id: String!) {
     headSha
     prUrl
     prNumber
+    prState
     failureReason
     deliveryNote
     turns

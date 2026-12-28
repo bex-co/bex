@@ -33,6 +33,7 @@ import {
   type OnMissing,
 } from "@/features/resources/missing-resource";
 import { isCancelablePhase, sessionPhaseView } from "../lifecycle";
+import { pullRequestText, sessionName } from "../session-text";
 import { isGitHubPrUrl } from "./github-links";
 import { sessionDetailPollIntervalMs } from "./session-detail-refresh";
 
@@ -144,7 +145,7 @@ function SessionDetail({
             target: {
               kind: "agent-session",
               id: session.id,
-              label: session.repo,
+              label: sessionName(session),
             },
             label: t("agentSessions.detail.cancel"),
             run: async () => {
@@ -164,10 +165,7 @@ function SessionDetail({
       edges={["top", "bottom", "left", "right"]}
       style={[styles.safe, { backgroundColor: theme.background }]}
     >
-      <DetailHeader
-        title={session?.repo ?? sessionId}
-        subtitle={session?.branch ?? ""}
-      />
+      <DetailHeader title={t("agentSessions.detail.title")} subtitle="" />
       <DashboardScrollView
         refreshing={recovery.pulling}
         onRefresh={() => void recovery.manualRetry()}
@@ -196,6 +194,23 @@ function SessionDetail({
           </DashboardCard>
         ) : (
           <>
+            <View style={styles.intro}>
+              <Text
+                accessibilityRole="header"
+                style={[styles.name, { color: theme.foreground }]}
+              >
+                {sessionName(session)}
+              </Text>
+              {[session.repo, session.branch].filter(Boolean).map((place) => (
+                <Text
+                  key={place}
+                  style={[styles.body, { color: theme.mutedForeground }]}
+                >
+                  {place}
+                </Text>
+              ))}
+            </View>
+
             <DashboardCard title={t("agentSessions.detail.overview")}>
               <View style={styles.row}>
                 <Text style={[styles.body, { color: theme.mutedForeground }]}>
@@ -246,9 +261,8 @@ function SessionDetail({
             {isGitHubPrUrl(session.prUrl) ? (
               <DashboardCard title={t("agentSessions.detail.pullRequest")}>
                 <Text style={[styles.body, { color: theme.mutedForeground }]}>
-                  {session.prNumber
-                    ? `#${session.prNumber}`
-                    : t("agentSessions.detail.draftPr")}
+                  {pullRequestText(t, session) ??
+                    t("agentSessions.detail.draftPr")}
                 </Text>
                 <Button
                   type="outline"
@@ -271,6 +285,8 @@ function SessionDetail({
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   content: { gap: space.md },
+  intro: { gap: space.xs },
+  name: { fontSize: fontSizes.xl, fontWeight: fontWeights.semibold },
   row: {
     flexDirection: "row",
     alignItems: "center",

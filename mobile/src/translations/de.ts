@@ -260,6 +260,11 @@ export const de = {
       static_site: "Statische Website",
       build_source: "Build-Quelle",
     },
+    prState: {
+      open: "Offen",
+      merged: "Gemergt",
+      closed: "Geschlossen",
+    },
     reason: {
       image_pull_backoff: "Image-Pull fehlgeschlagen",
       readiness_failed: "Bereitschaftsprüfung fehlgeschlagen",
@@ -575,6 +580,7 @@ export const de = {
     refreshError:
       "Aktualisieren nicht möglich. Zuvor geladene Sitzungen werden angezeigt.",
     unavailable: "Sitzungen konnten nicht geladen werden. Versuche es erneut.",
+    loadMore: "Mehr laden",
     emptyTitle: "Noch keine Agent-Sitzungen",
     emptyBody:
       "Weise einem Repository von deinem Handy aus eine Coding-Agent-Aufgabe zu.",
@@ -627,6 +633,7 @@ export const de = {
       connectGithub: "GitHub verbinden",
     },
     detail: {
+      title: "Sitzung",
       overview: "Übersicht",
       phase: "Phase",
       updated: "Aktualisiert %{time}",

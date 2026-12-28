@@ -172,6 +172,16 @@ describe("backend vocabulary", () => {
     ).toEqual([]);
   });
 
+  it("translates every pull request state", () => {
+    const states = constants(
+      read("backend/internal/store/agentsession_pr_state.go"),
+      "PRState",
+    );
+    expect(
+      missing(states.values(), 3, (state) => translatedToken("prState", state)),
+    ).toEqual([]);
+  });
+
   it("opens every push notification the server sends", () => {
     const rules = block(
       read("backend/internal/store/push_deliveries.go"),

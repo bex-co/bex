@@ -254,6 +254,11 @@ export const ko = {
       static_site: "정적 사이트",
       build_source: "빌드 소스",
     },
+    prState: {
+      open: "열림",
+      merged: "병합됨",
+      closed: "닫힘",
+    },
     reason: {
       image_pull_backoff: "이미지 가져오기 실패",
       readiness_failed: "준비 상태 확인 실패",
@@ -556,6 +561,7 @@ export const ko = {
     loading: "세션을 불러오는 중…",
     refreshError: "새로 고치지 못했습니다. 이전에 불러온 세션을 표시합니다.",
     unavailable: "세션을 불러오지 못했습니다. 다시 시도하세요.",
+    loadMore: "더 보기",
     emptyTitle: "아직 에이전트 세션이 없습니다",
     emptyBody: "휴대폰에서 저장소에 코딩 에이전트 작업을 할당하세요.",
     phase: {
@@ -607,6 +613,7 @@ export const ko = {
       connectGithub: "GitHub 연결",
     },
     detail: {
+      title: "세션",
       overview: "개요",
       phase: "단계",
       updated: "%{time}에 업데이트됨",

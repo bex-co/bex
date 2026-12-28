@@ -256,6 +256,11 @@ export const ja = {
       static_site: "静的サイト",
       build_source: "ビルドソース",
     },
+    prState: {
+      open: "オープン",
+      merged: "マージ済み",
+      closed: "クローズ",
+    },
     reason: {
       image_pull_backoff: "イメージの取得に失敗",
       readiness_failed: "準備状態チェックに失敗",
@@ -560,6 +565,7 @@ export const ja = {
     refreshError:
       "更新できませんでした。以前に読み込んだセッションを表示しています。",
     unavailable: "セッションを読み込めませんでした。もう一度お試しください。",
+    loadMore: "さらに読み込む",
     emptyTitle: "エージェントセッションはまだありません",
     emptyBody:
       "スマートフォンから、リポジトリにコーディングエージェントのタスクを割り当てましょう。",
@@ -613,6 +619,7 @@ export const ja = {
       connectGithub: "GitHub に接続",
     },
     detail: {
+      title: "セッション",
       overview: "概要",
       phase: "フェーズ",
       updated: "%{time} に更新",

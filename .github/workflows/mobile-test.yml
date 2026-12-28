@@ -25,6 +25,7 @@ on:
       # scripts/error-screen-tests.js runs this.
       - "dashboard/src/common/server-fn/client-errors.ts"
       # src/translations/__tests__/translations.test.ts reads these.
+      - "dashboard/src/features/agent-sessions/locales/*.ts"
       - "dashboard/src/features/auth/locales/*.ts"
       - "dashboard/src/features/capabilities/locales/*.ts"
       - "dashboard/src/features/connected-agents/locales/*.ts"
@@ -59,6 +60,7 @@ on:
       # scripts/error-screen-tests.js runs this.
       - "dashboard/src/common/server-fn/client-errors.ts"
       # src/translations/__tests__/translations.test.ts reads these.
+      - "dashboard/src/features/agent-sessions/locales/*.ts"
       - "dashboard/src/features/auth/locales/*.ts"
       - "dashboard/src/features/capabilities/locales/*.ts"
       - "dashboard/src/features/connected-agents/locales/*.ts"

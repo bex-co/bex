@@ -251,6 +251,11 @@ export const zh = {
       static_site: "静态站点",
       build_source: "构建源",
     },
+    prState: {
+      open: "已打开",
+      merged: "已合并",
+      closed: "已关闭",
+    },
     reason: {
       image_pull_backoff: "镜像拉取失败",
       readiness_failed: "就绪检查失败",
@@ -535,6 +540,7 @@ export const zh = {
     refreshError: "刷新失败。显示上次加载的会话。",
 
     unavailable: "无法加载会话。请重试。",
+    loadMore: "加载更多",
     emptyTitle: "还没有智能体会话",
     emptyBody: "从手机上为某个代码仓库分派一个编码智能体任务。",
     phase: {
@@ -583,6 +589,7 @@ export const zh = {
       connectGithub: "连接 GitHub",
     },
     detail: {
+      title: "会话",
       overview: "概览",
       phase: "阶段",
       updated: "更新于 %{time}",

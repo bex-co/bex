@@ -117,6 +117,17 @@ describe("translations", () => {
       );
     });
 
+    it(`calls a session's pull request, and the way to more sessions, what the dashboard does in ${language}`, () => {
+      const file = `../dashboard/src/features/agent-sessions/locales/${language}.ts`;
+      for (const [state, word] of Object.entries(catalog.vocabulary.prState))
+        expect(word).toBe(
+          dashboardMessage(file, `agentSessions.prState.${state}`),
+        );
+      expect(catalog.agentSessions.loadMore).toBe(
+        dashboardMessage(file, "agentSessions.loadMore"),
+      );
+    });
+
     // The server sends one reason whether a first deploy runs or has failed.
     it(`says why a service without a live deploy cannot restart as the dashboard does in ${language}`, () => {
       expect(catalog.resourceActions.blocked.noRunningInstance).toBe(

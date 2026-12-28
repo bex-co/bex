@@ -184,6 +184,7 @@ test("a finished session is not read again on return, a running one is", async (
       ownerId: "tea-a",
       phase,
       status: phase,
+      title: null,
       repo: "acme/web",
       branch: "main",
       turns: 1,
@@ -195,6 +196,7 @@ test("a finished session is not read again on return, a running one is", async (
       deliveryNote: null,
       headSha: null,
       prNumber: null,
+      prState: null,
       prUrl: null,
     },
   });

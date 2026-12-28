@@ -127,6 +127,12 @@ This is a real native API client, not a WebView wrapper. It uses the system brow
 - **A failed read empties nothing.** An item's page (`useWorkspaceItem`), the Status and Sessions lists, the cron runs, the metrics and the database and Key Value insights (`useLastAnswer`) keep their last answer, with a notice that it may be old, until a read answers. "Database reachability" says "Last response is stale" meanwhile, not that the database responded. A suspended or starting database refuses to give its sizes and table scans: that is an answer, and takes the earlier ones away. The notice stands while the next read is on its way, also where nothing was ever read, so a page does not move at every poll. Actions wait for a current read. What the server refuses goes at once, and so does everything of a workspace that is left or lost.
 - **The "New agent session" form says which read failed** (w42-routine/063), and **Try again** reads it in place. Without its setup the form says that the setup could not be loaded; it asks to connect GitHub only when the server says that GitHub is not connected. Without repositories it says whether they could not be loaded or there are none. The form does not poll, so after a later read that failed it keeps the task and the choices and says so until a read answers.
 
+**The Sessions list says what each session is about, and goes all the way back (w42-routine/068).**
+
+- **A row** is the session's title, or its id without one, on two lines (four at large text sizes), then its repository if it has one, then when it last changed and its pull request with that one's state. A session's page has the whole title, because nothing else on the phone shows a long one, with the repository and the branch below it. Its confirmations name it the same way.
+- **Load more** adds the next 50. The refresh every 30 seconds keeps them. It reads the newest 50 again and up to 200 of the rows below them, so an older session does not stay "Running" after it ended.
+- **Alerts have no titles** ([ADR087](ADR087-mobile-role-views.md)): these pages are behind the sign-in.
+
 **An error in the app costs one screen, and bex hears of it (2026-12-27, w6/m1174).** Before this, an error while drawing closed a release build.
 
 - **A page that fails to draw** shows "This screen stopped working", with Try again and Back to Status, while the tabs and the session stay (`screenErrorBoundary` in `mobile/app/_layout.tsx`). A layout or a provider that fails leaves only a screen with Try again. Neither shows the error's message.

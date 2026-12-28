@@ -26,10 +26,12 @@ const {
   press,
   readyInvite,
   replyNotification,
+  rowOf,
   serviceRow,
   sessionRow,
   statusAnswer,
   styleOf,
+  textsIn,
   translate,
   translations,
   treeText,
@@ -42,10 +44,6 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const React = require("react");
 
-const textsIn = (node) =>
-  node.type === "Text"
-    ? [node]
-    : node.queryAll((child) => child.type === "Text");
 /** Each row of `page` that is not free to wrap, as the texts it puts beside each other. */
 const textsBeside = (page) =>
   page
@@ -348,12 +346,6 @@ test("at the largest text size Status puts each count and each amount on its own
     }
   }
 });
-/** The row of a list that starts with `name`. */
-const rowOf = (app, name) =>
-  app.f.root.container.queryAll(
-    (node) =>
-      node.type === "Pressable" && textsIn(node)[0]?.children.join("") === name,
-  )[0];
 test("every state on Sessions keeps its words whole, and at the largest text size it stands below its session", async (t) => {
   t.after(() => (world.fontScale = 1));
   const phases = Object.keys(translations.en.agentSessions.phase);
@@ -377,7 +369,7 @@ test("every state on Sessions keeps its words whole, and at the largest text siz
         await app.tab("sessions");
         await app.run(31);
         for (const phase of phases) {
-          const row = rowOf(app, `acme/${phase}`);
+          const row = rowOf(app, `ags-${phase}`);
           const state = translate(`agentSessions.phase.${phase}`);
           const what = `${state} at ${scale}`;
           const shown = drawn(row, state);

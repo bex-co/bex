@@ -1,5 +1,4 @@
-import { useMemo, useState } from "react";
-import { useQuery } from "@apollo/client/react";
+import { useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -23,16 +22,13 @@ import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { openPage } from "@/features/navigation/open-page";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { useTranslations } from "@/common/hooks/use-translations";
-import {
-  useForegroundPollInterval,
-  useScreenRecovery,
-} from "@/common/hooks/use-recovery";
+import { useScreenRecovery } from "@/common/hooks/use-recovery";
 import { useLargeText } from "@/common/hooks/window-fit";
-import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { formatTimestamp } from "@/common/format-util";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
-import { MobileAgentSessionsDocument } from "@/generated-graphql";
-import { orderSessions, sessionPhaseView, type SessionTone } from "./lifecycle";
+import { sessionPhaseView, type SessionTone } from "./lifecycle";
+import { pullRequestText, sessionName } from "./session-text";
+import { useAgentSessions } from "./use-agent-sessions";
 import { SessionComposer } from "./composer/session-composer-screen";
 
 const ICON = 36;
@@ -80,25 +76,12 @@ function SessionsList() {
   // must not imply "can delegate". It opens on a current grant, and an open one
   // keeps its text while access is checked again.
   const create = useHeldAccess("can_create");
-  const query = useQuery(MobileAgentSessionsDocument, {
-    variables: { ownerId: selected?.id ?? "" },
-    skip: !selected,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    notifyOnNetworkStatusChange: true,
-    pollInterval: useForegroundPollInterval(),
-  });
-  const { loading, refetch } = query;
-  const { data, error } = useLastAnswer(query);
+  const list = useAgentSessions(selected?.id);
+  const { sessions, loaded, error } = list;
   const recovery = useScreenRecovery({
-    query,
-    attempt: async () => void (await refetch()),
+    query: list,
+    attempt: async () => void (await list.refetch()),
   });
-
-  const sessions = useMemo(
-    () => orderSessions((data?.agentSessions ?? []).filter((s) => s?.id)),
-    [data],
-  );
 
   const toneColor = (tone: SessionTone): string => {
     switch (tone) {
@@ -113,7 +96,7 @@ function SessionsList() {
     }
   };
 
-  const initialLoading = loading && !error && !data;
+  const initialLoading = list.loading && !error && !loaded;
 
   return (
     <SafeAreaView
@@ -124,7 +107,7 @@ function SessionsList() {
         header={
           <TopBar
             refreshing={
-              loading && !initialLoading && recovery.reason !== "focus"
+              list.loading && !initialLoading && recovery.reason !== "focus"
             }
             right={
               create.open ? (
@@ -167,7 +150,7 @@ function SessionsList() {
             {t("agentSessions.description")}
           </Text>
         </View>
-        {error && data ? (
+        {error && loaded ? (
           <Text
             accessibilityRole="alert"
             style={[styles.notice, { color: theme.warning }]}
@@ -189,7 +172,7 @@ function SessionsList() {
               </Text>
             </View>
           </DashboardCard>
-        ) : error && !data ? (
+        ) : error && !loaded ? (
           <DashboardCard>
             <Text
               accessibilityRole="alert"
@@ -280,23 +263,38 @@ function SessionsList() {
                   </View>
                   <View style={styles.rowMain}>
                     <Text
-                      numberOfLines={2}
-                      style={[styles.repo, { color: theme.foreground }]}
+                      // Two lines of the largest text hold two or three words.
+                      numberOfLines={largeText ? 4 : 2}
+                      style={[styles.name, { color: theme.foreground }]}
                     >
-                      {session.repo}
+                      {sessionName(session)}
                     </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.branch, { color: theme.mutedForeground }]}
-                    >
-                      {session.branch}
-                    </Text>
-                    <Text
-                      style={[styles.meta, { color: theme.mutedForeground }]}
-                    >
-                      {formatTimestamp(session.updatedAt, language)}
-                      {session.prNumber ? ` · #${session.prNumber}` : ""}
-                    </Text>
+                    {session.repo ? (
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.repo, { color: theme.mutedForeground }]}
+                      >
+                        {session.repo}
+                      </Text>
+                    ) : null}
+                    <View style={styles.metaLine}>
+                      {[
+                        formatTimestamp(session.updatedAt, language),
+                        pullRequestText(t, session),
+                      ]
+                        .filter(Boolean)
+                        .map((text) => (
+                          <Text
+                            key={text}
+                            style={[
+                              styles.meta,
+                              { color: theme.mutedForeground },
+                            ]}
+                          >
+                            {text}
+                          </Text>
+                        ))}
+                    </View>
                     {largeText ? state : null}
                   </View>
                   <View style={styles.rowRight}>
@@ -310,6 +308,17 @@ function SessionsList() {
                 </Pressable>
               );
             })}
+            {list.hasMore ? (
+              <Button
+                type="outline"
+                style={styles.loadMore}
+                loading={list.loadingMore}
+                onPress={() => void list.loadMore().catch(() => undefined)}
+                accessibilityLabel={t("agentSessions.loadMore")}
+              >
+                {t("agentSessions.loadMore")}
+              </Button>
+            ) : null}
           </DashboardCard>
         )}
       </DashboardScrollView>
@@ -370,8 +379,9 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   rowMain: { flex: 1, gap: 2 },
-  repo: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold },
-  branch: { fontSize: fontSizes.sm },
+  name: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold },
+  repo: { fontSize: fontSizes.sm },
+  metaLine: { flexDirection: "row", flexWrap: "wrap", columnGap: space.sm },
   meta: { fontSize: fontSizes.xs },
   rowRight: {
     flexDirection: "row",
@@ -380,6 +390,7 @@ const styles = StyleSheet.create({
     maxWidth: STATE_COLUMN,
     flexShrink: 1,
   },
+  loadMore: { marginTop: space.sm },
   phase: {
     flexShrink: 1,
     fontSize: fontSizes.sm,

@@ -256,6 +256,11 @@ export const en = {
       static_site: "Static site",
       build_source: "Build source",
     },
+    prState: {
+      open: "Open",
+      merged: "Merged",
+      closed: "Closed",
+    },
     reason: {
       image_pull_backoff: "Image pull backoff",
       readiness_failed: "Readiness failed",
@@ -561,6 +566,7 @@ export const en = {
     refreshError: "Could not refresh. Showing previously loaded sessions.",
 
     unavailable: "Sessions could not be loaded. Try again.",
+    loadMore: "Load more",
     emptyTitle: "No agent sessions yet",
     emptyBody: "Assign a coding-agent task to a repository from your phone.",
     phase: {
@@ -611,6 +617,7 @@ export const en = {
       connectGithub: "Connect GitHub",
     },
     detail: {
+      title: "Session",
       overview: "Overview",
       phase: "Phase",
       updated: "Updated %{time}",
