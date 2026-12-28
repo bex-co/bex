@@ -471,7 +471,7 @@ No option is needed because the image carries a wrapper as `dockerd` (`lego/agen
 
 **An agent session's image** has Docker, Compose and Buildx installed, and the first `docker` command starts the daemon, for the session's own user and without `sudo` ([README](../lego/agent-image/README.md#docker-w9-routinem1116)). Devin's instructions assume a machine with Docker on it ([Template library](https://docs.devin.ai/onboard-devin/environment/templates), read 2026-12-25). A session that never uses Docker runs no daemon.
 
-**A registry mirror in an agent session (w9-routine/176, shipped 2026-12-27; it reaches sessions with the first agent image built after that).** Devin's Docker template writes `registry-mirrors` to `/etc/docker/daemon.json` with `sudo` in its maintenance step and restarts the service. A session has no `sudo`, so a setup step writes the file Docker itself reads for a daemon without root:
+**A registry mirror in an agent session (w9-routine/176, in production since 2026-12-28).** Devin's Docker template writes `registry-mirrors` to `/etc/docker/daemon.json` with `sudo` in its maintenance step and restarts the service. A session has no `sudo`, so a setup step writes the file Docker itself reads for a daemon without root:
 
 ```sh
 mkdir -p ~/.config/docker
