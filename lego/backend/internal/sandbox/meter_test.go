@@ -165,6 +165,10 @@ func (f *fakeMeterStore) TerminateMissingSandboxMeters(_ context.Context, ws str
 	return nil
 }
 
+func (f *fakeMeterStore) EndKeylessSandboxes(context.Context, time.Time) (int, error) {
+	return 0, nil
+}
+
 func TestComputeWeightMilliUsesAgentCoreCPUAndMemoryRatio(t *testing.T) {
 	for _, tc := range []struct {
 		cpu, memory string

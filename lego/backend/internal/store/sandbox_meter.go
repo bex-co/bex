@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -269,34 +270,117 @@ func (s *PGStore) terminateSandboxMeter(ctx context.Context, workspaceID, sandbo
 	if !found || !observedAt.After(prior.observedAt) || prior.phase == "terminated" {
 		return tx.Commit(ctx)
 	}
+	if err := s.closeSandboxMeterTx(ctx, tx, workspaceID, sandboxID, &prior, observedAt.UTC()); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// closeSandboxMeterTx ends a live cursor at at, never before its last sample,
+// in the caller's transaction, which holds the sandbox's advisory lock.
+func (s *PGStore) closeSandboxMeterTx(ctx context.Context, tx pgx.Tx, workspaceID, sandboxID string, prior *sandboxMeterState, at time.Time) error {
 	if prior.phase == "running" {
-		if err := s.accrueSandboxInterval(ctx, tx, workspaceID, sandboxID, &prior, observedAt.UTC()); err != nil {
+		if err := s.accrueSandboxInterval(ctx, tx, workspaceID, sandboxID, prior, at); err != nil {
 			return err
 		}
 	}
-	_, err = tx.Exec(ctx, `
+	_, err := tx.Exec(ctx, `
 		UPDATE sandbox_meter_states
 		SET phase = 'terminated', observed_at = $3, remainder_nanos = $4, memory_remainder = $5
 		WHERE workspace_id = $1 AND sandbox_id = $2`,
-		workspaceID, sandboxID, observedAt.UTC(), prior.remainder, prior.memoryRemainder)
+		workspaceID, sandboxID, at, prior.remainder, prior.memoryRemainder)
 	if err != nil {
 		return err
 	}
-	if err := endSandboxIntervalTx(ctx, tx, workspaceID, sandboxID, observedAt.UTC()); err != nil {
+	if err := endSandboxIntervalTx(ctx, tx, workspaceID, sandboxID, at); err != nil {
 		return err
 	}
 	// A sandbox that vanished (terminated, or expired at pause + 30 days) no
 	// longer retains its image, and what the registry still holds is queued for
 	// deletion.
 	if retainsImage(prior.phase) {
-		if err := endSandboxStorageTx(ctx, tx, workspaceID, sandboxID, observedAt); err != nil {
+		if err := endSandboxStorageTx(ctx, tx, workspaceID, sandboxID, at); err != nil {
 			return err
 		}
 	}
-	if err := queueSandboxImageReapTx(ctx, tx, workspaceID, sandboxID); err != nil {
-		return err
+	return queueSandboxImageReapTx(ctx, tx, workspaceID, sandboxID)
+}
+
+// keylessPastDeadline is the SQL condition, on sandbox_records r with now as
+// parameter $n, for a live record past its lifetime deadline (pastDeadline)
+// whose workspace has no tenant key.
+func keylessPastDeadline(n int) string {
+	return pastDeadline(n) + ` AND NOT EXISTS (SELECT 1 FROM sandbox_tenant_keys k WHERE k.workspace_id = r.workspace_id)`
+}
+
+// EndKeylessSandboxes ends the sandboxes past their lifetime deadline in
+// workspaces without an OpenSandbox tenant key, and reports how many (w6/493).
+// Every sweep lists a workspace's sandboxes through its key, so without one
+// neither TerminateMissingSandboxMeters nor EndAbsentSandboxes runs for it, and
+// a suspended sandbox's storage accrued with no end. The deadline needs no
+// list: only a call made with a key moves it. Each sandbox ends at its deadline,
+// not at now: its record, its meter and its retained image, which is queued
+// for the reaper as any ended sandbox's is. One before its deadline, or without
+// one, waits for the workspace's next sandbox call, which mints a key again
+// (SandboxKeyForWorkspace).
+func (s *PGStore) EndKeylessSandboxes(ctx context.Context, now time.Time) (int, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT workspace_id, sandbox_id FROM sandbox_records r
+		WHERE `+keylessPastDeadline(1)+`
+		ORDER BY expires_at`, now)
+	if err != nil {
+		return 0, err
 	}
-	return tx.Commit(ctx)
+	type key struct{ WorkspaceID, SandboxID string }
+	due, err := pgx.CollectRows(rows, pgx.RowToStructByPos[key])
+	if err != nil {
+		return 0, err
+	}
+	ended := 0
+	var errs []error
+	for _, k := range due {
+		ok, err := s.endKeylessSandbox(ctx, k.WorkspaceID, k.SandboxID, now)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("end sandbox %s: %w", k.SandboxID, err))
+		} else if ok {
+			ended++
+		}
+	}
+	return ended, errors.Join(errs...)
+}
+
+// endKeylessSandbox ends one sandbox EndKeylessSandboxes found. It is false
+// when the record is no longer due: another replica ended it, or its workspace
+// has a key again, and so its sweeps.
+func (s *PGStore) endKeylessSandbox(ctx context.Context, workspaceID, sandboxID string, now time.Time) (bool, error) {
+	ended := false
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if err := lockSandboxMeter(ctx, tx, workspaceID, sandboxID); err != nil {
+			return err
+		}
+		var deadline time.Time
+		err := tx.QueryRow(ctx, `
+			UPDATE sandbox_records r SET terminated_at = expires_at
+			WHERE workspace_id = $1 AND sandbox_id = $2 AND `+keylessPastDeadline(3)+`
+			RETURNING expires_at`, workspaceID, sandboxID, now).Scan(&deadline)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ended = true
+		// First, so that a sample taken after the deadline does not extend it.
+		if err := endSandboxStorageTx(ctx, tx, workspaceID, sandboxID, deadline); err != nil {
+			return err
+		}
+		prior, found, err := loadSandboxMeterState(ctx, tx, workspaceID, sandboxID)
+		if err != nil || !found || prior.phase == "terminated" {
+			return err
+		}
+		return s.closeSandboxMeterTx(ctx, tx, workspaceID, sandboxID, &prior, laterOf(deadline, prior.observedAt).UTC())
+	})
+	return ended && err == nil, err
 }
 
 // The two running meters divide nanoseconds x per-second amount by these:

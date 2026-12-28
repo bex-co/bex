@@ -49,6 +49,7 @@ type MeterStore interface {
 	ListSandboxTenantKeys(context.Context) ([]store.SandboxTenantKey, error)
 	ObserveSandboxMeter(context.Context, store.SandboxMeterObservation) error
 	TerminateMissingSandboxMeters(context.Context, string, []string, time.Time) error
+	EndKeylessSandboxes(ctx context.Context, now time.Time) (int, error)
 	RecordResourceDisplayNames(context.Context, string, []store.ResourceDisplayName) error
 	ClaimUnsizedSandboxStorage(ctx context.Context, now time.Time, limit int) ([]store.SandboxStorageObject, error)
 	SetSandboxStorageBytes(ctx context.Context, workspaceID, objectID string, startedAt time.Time, bytes int64) error
@@ -375,6 +376,15 @@ func (m *Meter) poll(ctx context.Context) {
 		if err := m.Store.TerminateMissingSandboxMeters(ctx, key.WorkspaceID, seen, at); err != nil {
 			log.Printf("sandbox meter: close missing workspace=%s: %v", key.WorkspaceID, err)
 		}
+	}
+	// Before the accrual, which would add the seconds after the deadline of a
+	// sandbox no list above can end.
+	ended, err := m.Store.EndKeylessSandboxes(ctx, m.now())
+	if err != nil {
+		log.Printf("sandbox meter: end sandboxes in workspaces without a tenant key: %v", err)
+	}
+	if ended > 0 {
+		log.Printf("sandbox meter: ended %d sandboxes past their deadline in workspaces without a tenant key", ended)
 	}
 	m.settleStorage(ctx)
 	m.settleCPU(ctx)

@@ -80,6 +80,20 @@ sum by (kind, reason) (increase(bex_controlplane_prune_refused_total[10m]))
 
 Each log line names one kept object once per replica process: `keeping app <namespace>/<name> (<reason>)` or `keeping namespace /<name> (<reason>)`.
 
+### Sandboxes, and a rotation of their tenant keys
+
+A sandbox is an OpenSandbox object in the cluster's etcd, and a suspended one's files are an image on Zot's volume. A restore of `bex-db` brings back neither. On its first pass bex-api ends every sandbox its OpenSandbox no longer lists: the record reads terminated, metering stops, and the image, if the registry still has it, is deleted. To recover suspended sandboxes from an old registry, copy its volume before bex-api starts.
+
+bex-api finds a workspace's sandboxes through its row in `sandbox_tenant_keys`, and takes a workspace without one for a workspace that never had a sandbox: no sweep looks at it until its next sandbox call mints a key. So when the rebuild rotates credentials, **give each row a new key and never delete or truncate them**:
+
+```sql
+UPDATE sandbox_tenant_keys SET api_key = 'osk-' || replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+```
+
+Nothing else holds these keys: OpenSandbox asks bex-api which workspace a key names and keeps the answer for a minute, so a replaced key stops working within that.
+
+Example, 2026-12-18: the table was truncated. A workspace that made no sandbox call afterwards kept two suspended sandboxes metered for ten days although neither they nor their images existed any more. Such a sandbox now ends at its deadline, 30 days after its suspension, without a key (w6/493), which is still later than the first pass would have ended it.
+
 ## 4. Decide each kept object
 
 **`reason="paused"`**: the recovered database recorded deleting it. Its prune runs when you unpause (step 5). Nothing to decide.
