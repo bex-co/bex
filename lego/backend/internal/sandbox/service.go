@@ -1112,6 +1112,41 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 		}
 	}
 	ws := s.WorkspaceOrDefault(ctx)
+	// What the caller sent is judged as sent, before restoreSource resolves
+	// (and, unnamed, ensures) the group: pure validation answers ahead of
+	// lookups and writes, so a refused create changes nothing — the
+	// malformed-snapshot-reference cells' sibling. What inheritance fills
+	// (plan, timeouts, policy) is judged again after it fills, below.
+	if req.Plan != "" && !ValidPlan(req.Plan) {
+		return Sandbox{}, invalidPlan(req.Plan)
+	}
+	if err := validateRegion(req.Region); err != nil {
+		return Sandbox{}, err
+	}
+	if _, err := resolveTimeout(req.TimeoutSeconds); err != nil {
+		return Sandbox{}, err
+	}
+	if _, err := resolveIdleTimeout(req.IdleTimeoutSeconds); err != nil {
+		return Sandbox{}, err
+	}
+	if _, err := normalizeNetworkPolicy(req.NetworkPolicy); err != nil {
+		return Sandbox{}, err
+	}
+	if err := validateSandboxName(req.Name); err != nil {
+		return Sandbox{}, err
+	}
+	if err := validateSandboxEnv(req.Env); err != nil {
+		return Sandbox{}, err
+	}
+	if templateName := req.Template; templateName != "" || s.DefaultTemplate != "" {
+		name := templateName
+		if name == "" {
+			name = s.DefaultTemplate
+		}
+		if tmpl, ok := s.Templates[name]; !ok || tmpl.SessionOnly {
+			return Sandbox{}, s.unknownTemplate()
+		}
+	}
 	// A snapshot's source sets what the request leaves out, so it is resolved
 	// before anything is defaulted.
 	restored, restoredImage, err := s.restoreSource(ctx, ws, req)

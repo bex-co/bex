@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -263,4 +264,57 @@ func TestMalformedSnapshotCreateMeetsNoGroup(t *testing.T) {
 			t.Fatalf("pure validation ensured the default group %d times, want 0", groups.ensureDefault)
 		}
 	})
+}
+
+// The snapshot sibling the malformed-reference cells above leave behind:
+// restoreSource resolves (and, unnamed, ensures) the group before Create
+// judges the request's other pure validation — plan, region, timeouts,
+// policy, name, env, template — so a snapshot create carrying an invalid
+// one ensured the default group and looked the snapshot up before refusing.
+// Pure validation of what was sent answers first; what inheritance fills is
+// judged again after it fills.
+func TestSnapshotCreatePureValidationMeetsNoGroup(t *testing.T) {
+	digest := "sha256:abc"
+	snap := store.SandboxSnapshot{
+		ID: ids.New(ids.SandboxSnapshot), WorkspaceID: "tea-a", SandboxGroupID: "grp-1",
+		SourceSandboxID: "sbx-1", Status: store.SandboxSnapshotAvailable,
+		Plan: string(PlanStarter), ImageDigest: &digest,
+	}
+	wired := func(t *testing.T) (*Service, *sandboxRejectingPaymentGate, *countingGroupStore) {
+		t.Helper()
+		svc, gate := gatedSandboxService(t)
+		groups := &countingGroupStore{fakeGroupStore: &fakeGroupStore{}}
+		svc.Groups = groups
+		svc.Images = &Images{Store: &gateOrderImageStore{}, Registry: RegistryConfig{BaseURL: "https://registry.example.com"}}
+		svc.Snapshots = &Snapshots{Store: &availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: snap}}
+		return svc, gate, groups
+	}
+
+	shortTimeout := 30
+	for _, tc := range []struct {
+		name string
+		want string
+		req  CreateRequest
+	}{
+		{"an invalid plan", "unknown sandbox plan", CreateRequest{Template: "base", SnapshotID: snap.ID, Plan: Plan("nope-plan")}},
+		{"an invalid region", "region", CreateRequest{Template: "base", SnapshotID: snap.ID, Region: "bad region"}},
+		{"an invalid timeout", "timeoutSeconds", CreateRequest{Template: "base", SnapshotID: snap.ID, TimeoutSeconds: &shortTimeout}},
+		{"an invalid env value", "environment variable", CreateRequest{Template: "base", SnapshotID: snap.ID, Env: map[string]string{"GOOD_NAME": "bad\x00value"}}},
+		{"a too-long name", "sandbox name", CreateRequest{Template: "base", SnapshotID: snap.ID, Name: strings.Repeat("n", maxSandboxName+1)}},
+		{"an unknown template", "unknown template", CreateRequest{Template: "nope", SnapshotID: snap.ID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, gate, groups := wired(t)
+			_, err := svc.Create(callerCtx(), tc.req)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("snapshot create with %s = %v, want the %q refusal", tc.name, err, tc.want)
+			}
+			if len(gate.calls) != 0 {
+				t.Fatalf("payment gate calls = %v, want none before pure validation", gate.calls)
+			}
+			if groups.ensureDefault != 0 {
+				t.Fatalf("pure validation ensured the default group %d times, want 0", groups.ensureDefault)
+			}
+		})
+	}
 }
