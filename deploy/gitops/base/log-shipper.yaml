@@ -662,7 +662,7 @@ spec:
 
               loki.source.kubernetes "platform_pods" {
                 targets    = discovery.relabel.platform_pods.output
-                forward_to = [loki.process.platform_logs.receiver, loki.process.zot_gc_metrics.receiver, loki.process.dashboard_policy_metrics.receiver, loki.process.dashboard_client_error_metrics.receiver]
+                forward_to = [loki.process.platform_logs.receiver, loki.process.zot_gc_metrics.receiver, loki.process.dashboard_policy_metrics.receiver, loki.process.dashboard_client_error_metrics.receiver, loki.process.admission_refusal_metrics.receiver]
               }
 
               // A separate branch leaves retained Loki entries and labels intact.
@@ -799,6 +799,50 @@ spec:
                     name              = "dashboard_client_errors_total"
                     prefix            = "bex_"
                     description       = "Crashes that browsers and the mobile app reported to the dashboard."
+                    match_all         = true
+                    action            = "inc"
+                    max_idle_duration = "8760h"
+                  }
+                }
+                forward_to = []
+              }
+
+              // Counts what bex's own admission policies refused of the
+              // platform's controllers, from the API server's answer in the
+              // controller's log. The API server's own counter also counts the
+              // refusals that CI's isolation checks provoke, and a person's.
+              // AdmissionPolicyRefusals reads the count. A branch of its own,
+              // like zot_gc_metrics, so its drops take nothing from Loki.
+              loki.process "admission_refusal_metrics" {
+                stage.match {
+                  selector            = "{service!~\"operator|opensandbox|bex-api|node-fence|drain-guard\"}"
+                  action              = "drop"
+                  drop_counter_reason = "not_a_controller"
+                }
+                stage.match {
+                  selector            = "{service=~\".+\"} !~ \"ValidatingAdmissionPolicy 'bex-[a-z0-9-]+' with binding '[a-z0-9-]+' denied request\""
+                  action              = "drop"
+                  drop_counter_reason = "not_an_admission_refusal"
+                }
+                stage.drop {
+                  older_than          = "5m"
+                  drop_counter_reason = "admission_refusal_metrics_replay"
+                }
+                stage.regex {
+                  expression = "ValidatingAdmissionPolicy '(?P<policy>bex-[a-z0-9-]+)' with binding"
+                }
+                stage.labels {
+                  values = { policy = "policy" }
+                }
+                stage.label_keep {
+                  values = ["service", "policy"]
+                }
+                // Kept while the collector runs, as dashboard_policy_metrics' is.
+                stage.metrics {
+                  metric.counter {
+                    name              = "admission_refusals_total"
+                    prefix            = "bex_"
+                    description       = "Requests of a platform controller that one of bex's admission policies refused, as its log shows them."
                     match_all         = true
                     action            = "inc"
                     max_idle_duration = "8760h"

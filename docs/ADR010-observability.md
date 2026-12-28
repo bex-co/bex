@@ -709,6 +709,7 @@ The groups carry actionable descriptions and links to diagnosis procedures:
 | `bex` | `DashboardAssetsMissing` | dashboard.bex.co answered 404 for its own `.js` or `.css` files at least 5 times in 15m ([dashboard asset misses](#dashboard-asset-misses)) | critical |
 | `bex` | `DashboardPolicyRefusals` | dashboard.bex.co's content security policy refused what the dashboard itself asked for at least 3 times in 25h ([dashboard policy refusals](#dashboard-policy-refusals)) | warning |
 | `bex` | `ClientErrorsReported` | browsers or phones reported at least 3 crashes of the dashboard or of the mobile app in 25h, by platform ([client errors](#client-errors)) | warning |
+| `bex` | `AdmissionPolicyRefusals` | one of bex's admission policies refused a request of the operator, opensandbox, bex-api, the node fence or the drain guard in the last 25h ([admission policy refusals](#admission-policy-refusals)) | warning |
 | `log-delivery` | `LogDeliveryEntriesDropped` | final Alloy writer drops were observed within 15m | warning |
 | `log-delivery` | `LogDeliveryLokiRejected` | Loki rejected ingestion attempts in every 15m window for 20m | warning |
 | `log-delivery` | `LogDeliveryRetriesPersistent` | retry activity appears in every rolling 5m window for 10m | warning |
@@ -878,6 +879,18 @@ curl -sG localhost:3100/loki/api/v1/query_range -d since=48h -d limit=5000 --dat
 ```
 
 Anyone can post a line, so reproduce the crash before fixing it: open the page in `path`, with that browser's console or that version of the app. `/rt-fix-prod-crashes logs` does the whole round.
+
+#### Admission policy refusals
+
+bex's ValidatingAdmissionPolicies (`bex-*`) hold each platform controller to what it is meant to do. When a policy and a controller's manifest disagree, the API server refuses the write, and what the customer or the operator sees is often nothing: a refused disk backup schedule is one line in the operator's log, and the App stays Ready without backups.
+
+The log shipper's `admission_refusal_metrics` branch counts those lines in `bex_admission_refusals_total`, by `policy` and `service`, from the logs of the operator, opensandbox, bex-api, the node fence and the drain guard alone. `AdmissionPolicyRefusals` puts the first one in the morning digest, and it stays for 25h after the last. The API server's own counter would not do: it also counts the refusals that the isolation checks provoke with `--dry-run=server`, and its series first appears at 1, which `increase()` cannot see. A line is counted, not a request, so a retried write counts again. Refusals of kpack and the activator are not counted, because the log shipper does not read their logs. Find the lines:
+
+```logql
+{type="platform", service=~"operator|opensandbox|bex-api|node-fence|drain-guard"} |= "ValidatingAdmissionPolicy 'bex-" |= "denied request"
+```
+
+Each names the object, the policy and, after `denied request:`, the rule. If the write is one the controller should make, one of the two changed without the other: correct the policy's manifest (`deploy/gitops/`, `grep -rl 'name: <policy>'`) or what the controller writes, and add the case to that policy's admission test. If the controller should never make it, find out what asked for it before allowing anything.
 
 #### Durable log ingestion
 

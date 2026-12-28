@@ -38,6 +38,7 @@ KEEP_ALL_SOURCES=(
   "bex_ssh_=bex-ssh-gateway"   # the gateway's own registry, scraped whole
   "bex_zot_=alloy"             # log-shipper's Zot metrics branch (log-shipper.yaml)
   "bex_dashboard_=alloy"       # its dashboard request branch (log-shipper.yaml)
+  "bex_admission_=alloy"       # its admission refusal branch (log-shipper.yaml)
 )
 
 # Where the readers live; gitops.yml runs on every one of them. Left out: the

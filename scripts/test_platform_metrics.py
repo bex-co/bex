@@ -161,6 +161,12 @@ def verify_log_metric_filtering(alloy, loki):
                   component_id="loki.process.dashboard_client_error_metrics", component_path="/", **own)
     assert retained(alloy, labels) == dict(identity, __name__=labels["__name__"], **own)
     assert retained(alloy, dict(labels, component_id="loki.process.platform_logs")) is None
+    # What bex's admission policies refused of a controller (AdmissionPolicyRefusals reads it), by policy.
+    labels = dict(identity, __name__="bex_admission_refusals_total", component_id="loki.process.admission_refusal_metrics",
+                  component_path="/", service="operator", policy="bex-operator-workloads")
+    assert retained(alloy, labels) == dict(identity, __name__=labels["__name__"], service="operator",
+                                           policy="bex-operator-workloads")
+    assert retained(alloy, dict(labels, component_id="loki.process.platform_logs")) is None
     assert retained(alloy, dict(writer, __name__="loki_process_dropped_lines_total", reason="cnpg_instance_manager")) is None
     # Render's per-instance line cap (w3/m506): app_logs' drops are kept, with
     # the capped pod; every other pipeline's intentional filtering is not.
@@ -809,9 +815,11 @@ def main():
             # so at most 256 values and never the path (w35/018).
             # kind/platform: of a reported crash, three values each, taken
             # from fixed lists by the shipper, never what a report says.
+            # policy: the bex-* admission policy that a platform controller's log
+            # says refused it, from admission_refusal_metrics alone.
             assert set(kept_labels) == {
                 "__name__", "job", "instance", "node", "pod", "service", "reason", "status_code", "health_type",
-                "label_name", "label_value", "file_hash", "kind", "platform",
+                "label_name", "label_value", "file_hash", "kind", "platform", "policy",
             }, "No repository, path, tenant or credential labels in Alloy metrics"
             loki_jobs = [job for job in prometheus["scrape_configs"] if job["job_name"] == "loki"]
             assert len(loki_jobs) == 1

@@ -1016,6 +1016,23 @@ groups:
           summary: "Pages crash for people using bex ({{ $labels.platform }})"
           description: "Browsers or phones reported at least 3 crashes in 25h from {{ $labels.platform }} (dashboard is the web dashboard; ios and android are the mobile app). The client_error lines in Loki name each error, its place in the code and the page. Runbook: docs/ADR010-observability.md#client-errors"
 
+      # One of bex's admission policies refused what a platform controller
+      # asked for, so a build, a deploy, a disk's backup schedule or a sandbox
+      # does not get what it needs, and often only the controller's log says so.
+      # The log shipper counts those lines (admission_refusal_metrics). One is
+      # enough: the policies allow all that the controllers are meant to do.
+      # The expression is DashboardPolicyRefusals', which sees a first refusal.
+      - alert: AdmissionPolicyRefusals
+        expr: |
+          sum(max_over_time(bex_admission_refusals_total{job="alloy"}[25h]))
+            - (sum(bex_admission_refusals_total{job="alloy"} offset 25h) or vector(0))
+            >= 1
+        labels:
+          severity: warning
+        annotations:
+          summary: "One of bex's admission policies refuses what a platform controller asks for"
+          description: "In the last 25h the operator, opensandbox, bex-api, the node fence or the drain guard logged at least one request that a bex ValidatingAdmissionPolicy refused, so what it was creating or changing is missing or stale. The controller's log line names the object, the policy and the rule; bex_admission_refusals_total counts them by policy and service. Runbook: docs/ADR010-observability.md#admission-policy-refusals"
+
       # Credential activation (w4/m347, ADR022 § Credential activation).
       # A new per-App registry credential activates by hot reload: the
       # operator nudges the zot pod, the kubelet re-projects its Secrets

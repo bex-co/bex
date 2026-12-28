@@ -1652,5 +1652,56 @@ class DevShipperTest(unittest.TestCase):
                          f"{DEV_VALUES}'s app_logs must level lines as production's does: copy its stages from stage.json on")
 
 
+class AdmissionRefusalMetricsTest(unittest.TestCase):
+    def test_counts_only_a_controllers_own_fresh_refusals(self):
+        def line(error, age=0):
+            stamp = datetime.fromtimestamp(time.time() - age, timezone.utc).isoformat()
+            return json.dumps({"level": "error", "msg": "disk snapshot schedule not converged", "error": error,
+                               "fixture_time": stamp}, separators=(",", ":"))
+
+        def refusal(policy, resource="cronjobs.batch", name="dskbak-web"):
+            return (f"{resource} \"{name}\" is forbidden: ValidatingAdmissionPolicy '{policy}' with binding '{policy}' "
+                    "denied request: operator-authored containers outside the execution boundary must be restricted")
+
+        workloads, jobs = "bex-operator-workloads", "bex-sandbox-snapshot-jobs"
+        operator = [line(refusal(workloads)), line(refusal(workloads), age=120), line(refusal("bex-build-job-shape", "jobs.batch", "b"))]
+        # The operator's console format, and opensandbox-server's: the API server's whole answer.
+        operator.append("2026-12-28T09:00:00Z\tERROR\tReconciler error\t" + line(refusal(workloads)))
+        opensandbox = [line(refusal(jobs, "jobs.batch", "snap")),
+                       "HTTP response body: " + json.dumps({"kind": "Status", "code": 403, "message": refusal(jobs, "jobs.batch", "thaw")})]
+        ignored = [
+            line('admission webhook "validate.kpack.io" denied the request: no'),
+            line('secrets "s3" is forbidden: User "system:serviceaccount:bex-system:bex-controller-manager" cannot get resource "secrets"'),
+            line(refusal("another-policy")),
+            line("the ValidatingAdmissionPolicy 'bex-operator-workloads' is not there yet"),
+        ]
+        replayed = line(refusal(workloads), age=3600)
+        barrier = line(refusal(workloads, name=uuid.uuid4().hex))
+        files = [
+            ("operator", "bex-system", [*ignored, replayed, *operator, barrier]),
+            ("opensandbox", "opensandbox-system", opensandbox),
+            ("bex-api", "bex-system", [line(refusal("bex-api-app-namespaces"))]),
+            ("node-fence", "bex-capi", [line(refusal("bex-node-fence-writes"))]),
+            ("drain-guard", "bex-system", [line(refusal("bex-drain-guard-writes"))]),
+            # No controller of ours: a line there can hold a visitor's text.
+            ("dashboard", "dashboard", [line(refusal(workloads))]),
+        ]
+        everything = [entry for _, _, lines in files for entry in lines]
+        metrics, shipped = replay_branch(
+            self, "platform_pods", "platform_logs", "admission_refusal_metrics",
+            [(f'service = "{service}", namespace = "{namespace}"', lines) for service, namespace, lines in files],
+            barrier, ships=len(everything))
+        counted = {}
+        for series, value in re.findall(r'^bex_admission_refusals_total\{([^}]*)\} (\S+)$', metrics, re.M):
+            labels = dict(re.findall(r'(\w+)="([^"\\]*)"', series))
+            counted[labels.pop("service"), labels.pop("policy")] = float(value)
+            self.assertEqual(labels, {"component_path": "/", "component_id": "loki.process.admission_refusal_metrics"})
+        self.assertEqual(counted, {
+            ("operator", workloads): 4, ("operator", "bex-build-job-shape"): 1, ("opensandbox", jobs): 2,
+            ("bex-api", "bex-api-app-namespaces"): 1, ("node-fence", "bex-node-fence-writes"): 1,
+            ("drain-guard", "bex-drain-guard-writes"): 1})
+        self.assertEqual(Counter(shipped), Counter(everything), "the branch must not take a line from Loki")
+
+
 if __name__ == "__main__":
     unittest.main()

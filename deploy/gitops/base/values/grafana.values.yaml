@@ -4600,6 +4600,37 @@ dashboards:
               ]
             },
             {
+             "id": 44,
+             "type": "timeseries",
+             "title": "Controller requests bex's admission policies refused",
+             "description": "What bex's own admission policies refused of the operator, opensandbox, bex-api, the node fence and the drain guard, over 25h, by policy and controller, counted from the controllers' logs. AdmissionPolicyRefusals warns at the first (red line): something a controller was creating or changing is missing or stale. A retried request counts again. No line means no refusal in that time. Find the lines in Loki: ADR010, Admission policy refusals.",
+             "gridPos": { "h": 8, "w": 24, "x": 0, "y": 220 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "short",
+                 "min": 0,
+                 "decimals": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "green", "value": null },
+                      { "color": "red", "value": 1 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (policy, service) (max_over_time(bex_admission_refusals_total{job=\"alloy\"}[25h])) - (sum by (policy, service) (bex_admission_refusals_total{job=\"alloy\"} offset 25h) or sum by (policy, service) (max_over_time(bex_admission_refusals_total{job=\"alloy\"}[25h])) * 0) > 0",
+                 "legendFormat": "{{policy}} ({{service}})"
+                }
+              ]
+            },
+            {
              "id": 38,
              "type": "timeseries",
              "title": "drain-guard: node holds, releases by reason, left to the drain",
