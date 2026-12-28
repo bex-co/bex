@@ -47,10 +47,11 @@ const (
 	diskChownInitName  = "bex-disk-chown"
 	diskChownMountPath = "/disk"
 	// maxImageUserReads is how many image-user reads run at once, at most one of
-	// them for each workspace. Each may hold a zstd window
-	// (appv1alpha1.MaxLayerZstdWindowBytes) on top of the manager's live set, and
-	// two are what its memory limit holds (config/manager/manager.yaml).
+	// them for each workspace, besides the one that reads zstd layers.
 	maxImageUserReads = 2
+	// zstdLayerLine is the line for AppReconciler.layerDecoder. No workspace's
+	// line has its name, which no namespace can have.
+	zstdLayerLine = "zstd layers"
 )
 
 // diskOwnership is the non-root numeric owner a newly created disk's mount
@@ -267,7 +268,7 @@ func (r *AppReconciler) resolveDiskOwnerForNewDisk(ctx context.Context, app *app
 // (cmd/manager/main.go always wires boundedhttp.Shared), and an image that is
 // neither the platform registry's nor external (a unit test fixture's synthetic
 // name) leaves ownership nil.
-func (r *AppReconciler) imageUserReader(ctx context.Context, app *appv1alpha1.App, image string) (func(context.Context) (registry.ImageUser, error), error) {
+func (r *AppReconciler) imageUserReader(ctx context.Context, app *appv1alpha1.App, image string) (imageUserReadFunc, error) {
 	if reference, ok := r.ownImageReference(app, image); ok {
 		if r.HTTPClient == nil {
 			return nil, nil
@@ -280,8 +281,8 @@ func (r *AppReconciler) imageUserReader(ctx context.Context, app *appv1alpha1.Ap
 			return nil, errRegistryCredentialPending
 		}
 		repo := appIdentity(app).Repo()
-		return func(ctx context.Context) (registry.ImageUser, error) {
-			return registry.ReadImageUser(ctx, r.HTTPClient, r.Registry, repo, reference, authorization)
+		return func(ctx context.Context, decoder *registry.LayerDecoder) (registry.ImageUser, error) {
+			return registry.ReadImageUser(ctx, r.HTTPClient, r.Registry, repo, reference, authorization, decoder)
 		}, nil
 	}
 	credentials, external, err := r.externalImageCredentials(ctx, app, image)
@@ -300,10 +301,14 @@ func (r *AppReconciler) imageUserReader(ctx context.Context, app *appv1alpha1.Ap
 		return nil, &clusterReadError{err}
 	}
 	namespace := app.Namespace
-	return func(ctx context.Context) (registry.ImageUser, error) {
-		return r.readExternalImageUser(ctx, namespace, host, repo, reference, authorization)
+	return func(ctx context.Context, decoder *registry.LayerDecoder) (registry.ImageUser, error) {
+		return r.readExternalImageUser(ctx, namespace, host, repo, reference, authorization, decoder)
 	}, nil
 }
+
+// imageUserReadFunc is registry.ReadImageUser for one image: without a decoder,
+// an image with zstd layers is registry.ErrNeedsLayerDecoder.
+type imageUserReadFunc func(ctx context.Context, decoder *registry.LayerDecoder) (registry.ImageUser, error)
 
 // imageUserRead is one read of a new disk's image user, run off the reconcile
 // worker: finding a named user streams the image's layers, for up to 90 s. user
@@ -342,7 +347,7 @@ func (r *AppReconciler) dropImageUserRead(app client.ObjectKey) {
 }
 
 // startImageUserRead runs readUser in the background and wakes app when it ends.
-func (r *AppReconciler) startImageUserRead(ctx context.Context, app *appv1alpha1.App, image string, readUser func(context.Context) (registry.ImageUser, error)) {
+func (r *AppReconciler) startImageUserRead(ctx context.Context, app *appv1alpha1.App, image string, readUser imageUserReadFunc) {
 	ctx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	read := &imageUserRead{uid: app.UID, image: image, revision: releaseRevision(app), stop: stop, done: make(chan struct{})}
 	key := client.ObjectKeyFromObject(app)
@@ -357,32 +362,47 @@ func (r *AppReconciler) startImageUserRead(ctx context.Context, app *appv1alpha1
 
 // readImageUserInTurn runs readUser once the workspace has no other image-user
 // read running, of an external image or of one bex built, and fewer than
-// maxImageUserReads run in all. A workspace waits for its own turn first, so it
-// never holds more than one place in the line for the shared ones.
-func (r *AppReconciler) readImageUserInTurn(ctx context.Context, workspace string, readUser func(context.Context) (registry.ImageUser, error)) (user registry.ImageUser, err error) {
+// maxImageUserReads run in all. An image with zstd layers leaves that place for
+// the line of the one decoder that reads them, so a read that waits for the
+// decoder holds up none that does not need it. A workspace waits for its own turn
+// first, so it never holds more than one place in the lines all workspaces share.
+func (r *AppReconciler) readImageUserInTurn(ctx context.Context, workspace string, readUser imageUserReadFunc) (registry.ImageUser, error) {
 	leaveWorkspace, err := r.enterImageUserLine(ctx, workspace, 1)
 	if err != nil {
 		return registry.ImageUser{}, err
 	}
 	defer leaveWorkspace()
-	leaveShared, err := r.enterImageUserLine(ctx, "", maxImageUserReads)
+	user, err := r.readImageUserInLine(ctx, "", maxImageUserReads, readUser, nil)
+	if errors.Is(err, registry.ErrNeedsLayerDecoder) {
+		return r.readImageUserInLine(ctx, zstdLayerLine, 1, readUser, &r.layerDecoder)
+	}
+	return user, err
+}
+
+// readImageUserInLine runs readUser with decoder in one of the places of line.
+func (r *AppReconciler) readImageUserInLine(ctx context.Context, line string, places int, readUser imageUserReadFunc, decoder *registry.LayerDecoder) (user registry.ImageUser, err error) {
+	leave, err := r.enterImageUserLine(ctx, line, places)
 	if err != nil {
 		return registry.ImageUser{}, err
 	}
-	defer leaveShared()
+	defer leave()
 	// A panic here is outside the controller's own recovery and would end the
 	// manager.
 	defer func() {
 		if p := recover(); p != nil {
 			logf.FromContext(ctx).Error(fmt.Errorf("%v", p), "image user read panicked", "stack", string(debug.Stack()))
 			err = errors.New("an internal error stopped the read of the image's user")
+			if decoder != nil {
+				*decoder = registry.LayerDecoder{} // its state is unknown
+			}
 		}
 	}()
-	return readUser(ctx)
+	return readUser(ctx, decoder)
 }
 
-// enterImageUserLine waits for one of the places of a line, a workspace's or
-// ("") the one all workspaces share. Those who wait enter in the order they came.
+// enterImageUserLine waits for one of the places of a line: a workspace's, or one
+// that all workspaces share ("" and zstdLayerLine). Those who wait enter in the
+// order they came.
 func (r *AppReconciler) enterImageUserLine(ctx context.Context, line string, places int) (leave func(), err error) {
 	v, _ := r.imageUserLines.LoadOrStore(line, make(chan struct{}, places))
 	entered := v.(chan struct{})

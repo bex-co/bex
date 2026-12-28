@@ -18,7 +18,9 @@ package controller
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -28,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -47,10 +50,11 @@ import (
 // layerRegistry is every registry host at once, in process. Each repository
 // holds one image, and its layer is not sent until the test lets it go.
 type layerRegistry struct {
-	blobs    map[string][]byte // the manifest, config and layer, by digest
+	blobs    map[string][]byte // the manifests, configs and layers, by digest
 	manifest string
-	layer    string
-	refuse   bool // answer the layer with 403
+	zstd     map[string]string // repository -> its manifest, when its layer is a zstd one
+	layers   map[string]bool   // by digest
+	refuse   bool              // answer the layer with 403
 
 	mu      sync.Mutex
 	held    map[string]chan struct{} // repository -> closed once its layer may go
@@ -59,17 +63,20 @@ type layerRegistry struct {
 	peak    int                      // the most layer reads at once
 }
 
+var appPasswd = map[string]string{"etc/passwd": "app:x:1000:1000::/app:/bin/sh\n"}
+
 // newLayerRegistry serves an image that runs as the named user app, 1000:1000,
 // and holds the layers of the repositories in held until the test ends or
 // letGo.
 func newLayerRegistry(t testing.TB, held ...string) *layerRegistry {
 	t.Helper()
-	layer, layerDigest := buildDiskOwnershipTestLayer(t, map[string]string{"etc/passwd": "app:x:1000:1000::/app:/bin/sh\n"})
+	layer, layerDigest := buildDiskOwnershipTestLayer(t, appPasswd)
 	manifest, config := diskOwnershipImage(t, "app", "application/vnd.oci.image.layer.v1.tar+gzip", layer)
 	reg := &layerRegistry{
 		blobs:    map[string][]byte{blobDigest(manifest): manifest, blobDigest(config): config, layerDigest: layer},
 		manifest: blobDigest(manifest),
-		layer:    layerDigest,
+		zstd:     map[string]string{},
+		layers:   map[string]bool{layerDigest: true},
 		held:     map[string]chan struct{}{},
 		reading:  map[string]int{},
 		reads:    map[string]int{},
@@ -81,6 +88,26 @@ func newLayerRegistry(t testing.TB, held ...string) *layerRegistry {
 	return reg
 }
 
+// packZstd gives repos the same image with its layer packed as zstd.
+func (reg *layerRegistry) packZstd(t testing.TB, repos ...string) {
+	t.Helper()
+	zw, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer := zw.EncodeAll(diskOwnershipTestTar(t, appPasswd), nil)
+	manifest, config := diskOwnershipImage(t, "app", "application/vnd.oci.image.layer.v1.tar+zstd", layer)
+	for _, blob := range [][]byte{layer, manifest, config} {
+		reg.blobs[blobDigest(blob)] = blob
+	}
+	reg.layers[blobDigest(layer)] = true
+	for _, repo := range repos {
+		reg.zstd[repo] = blobDigest(manifest)
+	}
+}
+
+func (reg *layerRegistry) manifestOf(repo string) string { return cmp.Or(reg.zstd[repo], reg.manifest) }
+
 func (reg *layerRegistry) letGo(repo string) {
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
@@ -91,12 +118,14 @@ func (reg *layerRegistry) letGo(repo string) {
 }
 
 func (reg *layerRegistry) RoundTrip(req *http.Request) (*http.Response, error) {
-	repo, digest, isBlob := strings.Cut(strings.TrimPrefix(req.URL.Path, "/v2/"), "/blobs/")
+	path := strings.TrimPrefix(req.URL.Path, "/v2/")
+	repo, digest, isBlob := strings.Cut(path, "/blobs/")
 	if !isBlob {
-		digest = reg.manifest // by tag or by digest
+		repo, _, _ = strings.Cut(path, "/manifests/")
+		digest = reg.manifestOf(repo) // by tag or by digest
 	}
 	status := http.StatusOK
-	if digest == reg.layer {
+	if reg.layers[digest] {
 		if reg.refuse {
 			status = http.StatusForbidden
 		}
@@ -194,10 +223,10 @@ func newDiskApp(workspace, name, host string) *appv1alpha1.App {
 func diskAppImage(reg *layerRegistry, app *appv1alpha1.App) (image, repo string) {
 	if app.Spec.Image == "" {
 		repo = appIdentity(app).Repo()
-		return testOwnRegistry + "/" + repo + "@" + reg.manifest, repo
+		return testOwnRegistry + "/" + repo + "@" + reg.manifestOf(repo), repo
 	}
 	host, rest, _ := strings.Cut(strings.TrimSuffix(app.Spec.Image, ":v1"), "/")
-	return host + "/" + rest + "@" + reg.manifest, rest
+	return host + "/" + rest + "@" + reg.manifestOf(rest), rest
 }
 
 // resolveDiskOwnerPass is one pass's resolution of app's disk owner.
@@ -323,6 +352,62 @@ func TestImageUserReadsShareTheirPlaces(t *testing.T) {
 	}
 	if reg.peak != maxImageUserReads {
 		t.Errorf("%d layer reads ran at once, want %d", reg.peak, maxImageUserReads)
+	}
+}
+
+// Images with zstd layers are read one at a time, whoever they belong to and
+// wherever they are from, and in the order they came. One that waits for its turn
+// holds no worker and none of the places of the reads that need no decoder, and a
+// read gives the decoder back however it ends.
+func TestZstdImageUserReadsTakeTurns(t *testing.T) {
+	for name, end := range map[string]func(r *AppReconciler, reg *layerRegistry, first *appv1alpha1.App){
+		"the first read is done": func(_ *AppReconciler, reg *layerRegistry, _ *appv1alpha1.App) { reg.letGo("first") },
+		"the first read is stopped": func(r *AppReconciler, _ *layerRegistry, first *appv1alpha1.App) {
+			r.dropImageUserRead(client.ObjectKeyFromObject(first))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first, second := newDiskApp("tea-a", "first", "a.example"), newDiskApp("tea-b", "second", "")
+			gone, plain := newDiskApp("tea-c", "gone", "c.example"), newDiskApp("tea-d", "plain", "d.example")
+			_, secondRepo := diskAppImage(&layerRegistry{}, second)
+			reg := newLayerRegistry(t, "first")
+			reg.packZstd(t, "first", secondRepo, "gone")
+			r := imageUserReconciler(reg)
+			g := NewWithT(t)
+			start := func(app *appv1alpha1.App) *imageUserRead {
+				t.Helper()
+				image, _ := diskAppImage(reg, app)
+				if !resolveDiskOwnerPass(t, r, app, image) {
+					t.Fatalf("%s's deploy went on without its image's user", app.Name)
+				}
+				return runningImageUserRead(t, r, app)
+			}
+			resolved := func(app *appv1alpha1.App) {
+				t.Helper()
+				image, _ := diskAppImage(reg, app)
+				if resolveDiskOwnerPass(t, r, app, image) {
+					t.Fatalf("%s is still held after its read ended", app.Name)
+				}
+				assertResolvedDiskOwner(t, app, 1000, 1000)
+			}
+
+			start(first)
+			g.Eventually(func() int { return reg.isReading("first") }, 5*time.Second).Should(Equal(1))
+			waits, leaves := start(second), start(gone)
+			awaitImageUserRead(t, start(plain))
+			resolved(plain)
+			g.Consistently(func() int { return reg.readCount(secondRepo) + reg.readCount("gone") }, 200*time.Millisecond).
+				Should(BeZero(), "a second zstd layer was read while the decoder was in use")
+			r.dropImageUserRead(client.ObjectKeyFromObject(gone))
+			awaitImageUserRead(t, leaves)
+
+			end(r, reg, first)
+			awaitImageUserRead(t, waits)
+			resolved(second)
+			if got := reg.readCount("gone"); got != 0 {
+				t.Errorf("the layer of a read stopped in the line was read %d times, want none", got)
+			}
+		})
 	}
 }
 
@@ -508,12 +593,28 @@ func TestARefusedImageUserReadFailsTheDeployOnce(t *testing.T) {
 	}
 }
 
-// A read that panics fails like any other and gives its places back.
+// A read that panics fails like any other and gives its places back, and the
+// decoder it used is not used again.
 func TestAPanickingImageUserReadIsAFailedRead(t *testing.T) {
-	r := &AppReconciler{}
-	for range maxImageUserReads + 1 {
-		if _, err := r.readImageUserInTurn(t.Context(), "tea-a", func(context.Context) (registry.ImageUser, error) { panic("bad layer") }); err == nil {
-			t.Fatal("the read did not fail")
+	reg := newLayerRegistry(t)
+	reg.packZstd(t, "app")
+	r := imageUserReconciler(reg)
+	for name, panics := range map[string]imageUserReadFunc{
+		"any layer": func(context.Context, *registry.LayerDecoder) (registry.ImageUser, error) { panic("bad layer") },
+		"a zstd layer": func(ctx context.Context, decoder *registry.LayerDecoder) (registry.ImageUser, error) {
+			if _, err := registry.ReadImageUser(ctx, r.HTTPClient, "a.example", "app", "v1", "", decoder); err != nil {
+				return registry.ImageUser{}, err
+			}
+			panic("bad layer")
+		},
+	} {
+		for range maxImageUserReads + 1 {
+			if _, err := r.readImageUserInTurn(t.Context(), "tea-a", panics); err == nil || errors.Is(err, registry.ErrNeedsLayerDecoder) {
+				t.Fatalf("%s: err = %v, want a failed read", name, err)
+			}
+			if r.layerDecoder != (registry.LayerDecoder{}) {
+				t.Fatalf("%s: the decoder of a read that panicked is kept", name)
+			}
 		}
 	}
 }

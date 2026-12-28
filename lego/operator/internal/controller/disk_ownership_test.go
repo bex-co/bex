@@ -46,7 +46,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-func buildDiskOwnershipTestLayer(t testing.TB, files map[string]string) ([]byte, string) {
+func diskOwnershipTestTar(t testing.TB, files map[string]string) []byte {
 	t.Helper()
 	var raw bytes.Buffer
 	tw := tar.NewWriter(&raw)
@@ -66,9 +66,14 @@ func buildDiskOwnershipTestLayer(t testing.TB, files map[string]string) ([]byte,
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return raw.Bytes()
+}
+
+func buildDiskOwnershipTestLayer(t testing.TB, files map[string]string) ([]byte, string) {
+	t.Helper()
 	var gz bytes.Buffer
 	gw := gzip.NewWriter(&gz)
-	if _, err := gw.Write(raw.Bytes()); err != nil {
+	if _, err := gw.Write(diskOwnershipTestTar(t, files)); err != nil {
 		t.Fatal(err)
 	}
 	if err := gw.Close(); err != nil {
@@ -529,22 +534,11 @@ func TestResolveDiskOwnerZstdWindowOverTheCapFailsTheDeployOnce(t *testing.T) {
 	_ = appsv1.AddToScheme(scheme)
 	_ = appv1alpha1.AddToScheme(scheme)
 
-	var layerTar bytes.Buffer
-	tw := tar.NewWriter(&layerTar)
-	passwd := "app:x:1000:1000::/app:/bin/sh\n"
-	if err := tw.WriteHeader(&tar.Header{Name: "etc/passwd", Mode: 0o644, Size: int64(len(passwd)), Typeflag: tar.TypeReg}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write([]byte(passwd)); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
+	layerTar := diskOwnershipTestTar(t, map[string]string{"etc/passwd": "app:x:1000:1000::/app:/bin/sh\n"})
 	// One zstd frame whose Window_Descriptor (0x98) declares 512 MiB, with the
 	// tar in one raw last block.
-	block := layerTar.Len()<<3 | 1
-	frame := append([]byte{0x28, 0xb5, 0x2f, 0xfd, 0, 0x98, byte(block), byte(block >> 8), byte(block >> 16)}, layerTar.Bytes()...)
+	block := len(layerTar)<<3 | 1
+	frame := append([]byte{0x28, 0xb5, 0x2f, 0xfd, 0, 0x98, byte(block), byte(block >> 8), byte(block >> 16)}, layerTar...)
 
 	const helper = "ghcr.io/bex-co/bex@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	host, _, layerHits := startDiskOwnershipRegistryWithLayer(t, "acme/wide", "v1", "app", "application/vnd.oci.image.layer.v1.tar+zstd", frame)

@@ -106,10 +106,9 @@ spec:
         name: manager
         env:
           # Below the 256Mi limit, so the heap is collected before the
-          # container nears it: each image layer read may hold a 32 MiB zstd
-          # window (appv1alpha1.MaxLayerZstdWindowBytes) on top of the live
-          # set. Two run at once at most (maxImageUserReads,
-          # internal/controller/disk_ownership.go); raise that only with this.
+          # container nears it. The live set includes the one 32 MiB zstd window
+          # that image layer reads share once an image has needed it
+          # (registry.LayerDecoder, internal/registry/image_user.go).
           - name: GOMEMLIMIT
             value: 200MiB
           - name: POD_NAMESPACE

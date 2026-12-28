@@ -234,10 +234,10 @@ func (r *AppReconciler) readExternalImageConfig(ctx context.Context, namespace, 
 
 // readExternalImageUser resolves a tenant-named registry image's runtime
 // UID/GID through the same read gate.
-func (r *AppReconciler) readExternalImageUser(ctx context.Context, namespace, host, repo, reference, authorization string) (registry.ImageUser, error) {
+func (r *AppReconciler) readExternalImageUser(ctx context.Context, namespace, host, repo, reference, authorization string, decoder *registry.LayerDecoder) (registry.ImageUser, error) {
 	var user registry.ImageUser
 	err := gatedRegistryRead(ctx, r.registryReads(), host, namespace, func() (err error) {
-		user, err = registry.ReadImageUser(ctx, r.externalRegistryHTTPClient(), host, repo, reference, authorization)
+		user, err = registry.ReadImageUser(ctx, r.externalRegistryHTTPClient(), host, repo, reference, authorization, decoder)
 		return err
 	})
 	return user, err
@@ -253,8 +253,8 @@ func gatedRegistryRead(ctx context.Context, gate *registryReadGate, host, namesp
 	}
 	err := read()
 	var failure error
-	if errors.Is(ctx.Err(), context.Canceled) {
-		failure = context.Canceled
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, registry.ErrNeedsLayerDecoder) {
+		failure = context.Canceled // no verdict: the read did not reach its end
 	} else if transient, ok := errors.AsType[*registry.TransientError](err); ok && ctx.Err() == nil {
 		failure = transient
 	}

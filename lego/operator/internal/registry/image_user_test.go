@@ -309,7 +309,7 @@ func TestReadImageUserForms(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := newFakeUserRegistry(t, "acme/app", "v1", tc.userSpec, tc.layers)
-			got, err := readImageUser(context.Background(), reg.server.Client(), reg.host, "acme/app", "v1", "", DefaultPlatform)
+			got, err := readImageUser(context.Background(), reg.server.Client(), reg.host, "acme/app", "v1", "", DefaultPlatform, new(LayerDecoder))
 			if tc.wantUnknown {
 				if _, ok := errors.AsType[*UnknownImageUserError](err); !ok {
 					t.Fatalf("readImageUser err = %v, want *UnknownImageUserError", err)
@@ -333,14 +333,14 @@ func TestReadImageUserTellsADamagedLayerFromAFailedRead(t *testing.T) {
 	for _, compression := range []string{"gzip", "zstd"} {
 		mediaType, blob, digest := buildTarLayer(t, compression, files)
 		reg := newFakeUserRegistry(t, "acme/app", "v1", "app", []testImageLayer{{mediaType: mediaType, blob: blob, digest: digest}})
-		_, err := readImageUser(t.Context(), cutAnswers(reg.server.Client(), "/blobs/"+digest), reg.host, "acme/app", "v1", "", DefaultPlatform)
+		_, err := readImageUser(t.Context(), cutAnswers(reg.server.Client(), "/blobs/"+digest), reg.host, "acme/app", "v1", "", DefaultPlatform, new(LayerDecoder))
 		if _, ok := errors.AsType[*TransientError](err); !ok {
 			t.Errorf("a %s layer cut halfway: err = %#v (%v), want a transient failure", compression, err, err)
 		}
 
 		junk := []byte("not a layer")
 		reg = newFakeUserRegistry(t, "acme/app", "v1", "app", []testImageLayer{{mediaType: mediaType, blob: junk, digest: fmt.Sprintf("sha256:%x", sha256.Sum256(junk))}})
-		_, err = readImageUser(t.Context(), reg.server.Client(), reg.host, "acme/app", "v1", "", DefaultPlatform)
+		_, err = readImageUser(t.Context(), reg.server.Client(), reg.host, "acme/app", "v1", "", DefaultPlatform, new(LayerDecoder))
 		if unusable, ok := errors.AsType[*UnusableImageError](err); !ok || unusable.Platform != "" {
 			t.Errorf("a damaged %s layer: err = %#v (%v), want an unusable image", compression, err, err)
 		}
@@ -376,7 +376,7 @@ func TestReadImageUserCapsTheDecompressedBytesOfAllLayers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			maxImageUserDecompressedBytes = tc.limit
 			reg := newFakeUserRegistry(t, "acme/app", "v1", "app", layers)
-			user, err := readImageUser(t.Context(), reg.server.Client(), reg.host, "acme/app", "v1", "", DefaultPlatform)
+			user, err := readImageUser(t.Context(), reg.server.Client(), reg.host, "acme/app", "v1", "", DefaultPlatform, new(LayerDecoder))
 			if !tc.refuse {
 				if err != nil || user != (ImageUser{UID: 1000, GID: 1000}) {
 					t.Fatalf("readImageUser = %+v, %v, want 1000:1000", user, err)

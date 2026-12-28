@@ -409,10 +409,14 @@ type AppReconciler struct {
 	// or ended, until status records the answer (disk_ownership.go).
 	imageUserReads sync.Map // client.ObjectKey -> *imageUserRead
 	// imageUserLines holds the places those reads run in (enterImageUserLine):
-	// workspace namespace, or "" for the line all workspaces share -> chan
-	// struct{} with the line's places as its capacity. A line is never removed:
-	// it is one empty channel for each workspace that has needed such a read.
+	// workspace namespace, or "" and zstdLayerLine for those all workspaces
+	// share -> chan struct{} with the line's places as its capacity. A line is
+	// never removed: it is one empty channel for each workspace that has needed
+	// such a read.
 	imageUserLines sync.Map
+	// layerDecoder reads the zstd layers of all of them, for the one read that
+	// holds the place of zstdLayerLine.
+	layerDecoder registry.LayerDecoder
 	// appWoken wakes an App whose listener sweep or image-user read ended
 	// (wakeApp). Made by SetupWithManager; nil in tests that drive Reconcile
 	// directly.

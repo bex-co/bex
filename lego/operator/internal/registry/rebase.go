@@ -890,6 +890,7 @@ func synthesizeSubtreeLayer(ctx context.Context, src ImageSource, srcLayers []La
 		seen := map[string]struct{}{}
 		opaque := map[string]struct{}{}
 		deleted := map[string]struct{}{}
+		var decoder LayerDecoder
 
 		// Walk layers from top (newest) to bottom (oldest) so the newest version
 		// of every file under prefix wins without buffering layer contents.
@@ -914,7 +915,7 @@ func synthesizeSubtreeLayer(ctx context.Context, src ImageSource, srcLayers []La
 				cancel()
 				return "", fmt.Errorf("fetch primary layer %s: %w", layer.Digest, err)
 			}
-			layerOpaque, layerDeleted, count, copyErr := copyMatchingTarEntries(resp.Body, layer, prefix, seen, opaque, deleted, tw)
+			layerOpaque, layerDeleted, count, copyErr := copyMatchingTarEntries(resp.Body, layer, &decoder, prefix, seen, opaque, deleted, tw)
 			_ = resp.Body.Close()
 			cancel()
 			if copyErr != nil {
@@ -959,7 +960,10 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func openLayerTarReader(body io.Reader, mediaType string) (io.Reader, func(), error) {
+// openLayerTarReader reads the tar in body, a layer of mediaType. A zstd layer
+// is read through decoder, and the returned func, which ends the read, frees it
+// for the next one.
+func openLayerTarReader(body io.Reader, mediaType string, decoder *LayerDecoder) (io.Reader, func(), error) {
 	switch mediaType {
 	case ociLayerGzipMediaType, dockerLayerGzipMediaType:
 		gz, err := gzip.NewReader(body)
@@ -968,7 +972,7 @@ func openLayerTarReader(body io.Reader, mediaType string) (io.Reader, func(), er
 		}
 		return gz, func() { _ = gz.Close() }, nil
 	case ociLayerZstdMediaType:
-		return openLayerZstd(body)
+		return decoder.open(body)
 	case ociLayerTarMediaType, dockerLayerTarMediaType:
 		return body, func() {}, nil
 	default:
@@ -979,13 +983,14 @@ func openLayerTarReader(body io.Reader, mediaType string) (io.Reader, func(), er
 func copyMatchingTarEntries(
 	body io.Reader,
 	layer LayerDescriptor,
+	decoder *LayerDecoder,
 	prefix string,
 	seen, opaque, deleted map[string]struct{},
 	tw *tar.Writer,
 ) (layerOpaque, layerDeleted map[string]struct{}, emitted int, err error) {
 	compHash := sha256.New()
 	stream := io.TeeReader(io.LimitReader(body, layer.Size+1), compHash)
-	tarStream, closeDec, err := openLayerTarReader(stream, layer.MediaType)
+	tarStream, closeDec, err := openLayerTarReader(stream, layer.MediaType, decoder)
 	if err != nil {
 		return nil, nil, 0, err
 	}

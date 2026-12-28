@@ -18,13 +18,16 @@ package registry
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"math/bits"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -128,12 +131,14 @@ func ParseDirectImageUser(spec string) (user ImageUser, resolved bool, err error
 // ReadImageUser resolves the hosting-platform runtime UID and GID of an image.
 // Root images and numeric uid:gid images read only the manifest and config.
 // Named users/groups and bare numeric UIDs stream layers top-down in constant
-// memory until /etc/passwd (and /etc/group when needed) are resolved.
-func ReadImageUser(ctx context.Context, httpClient *http.Client, registryHost, repo, reference, authorization string) (ImageUser, error) {
-	return readImageUser(ctx, httpClient, registryHost, repo, reference, authorization, hostingPlatform)
+// memory until /etc/passwd (and /etc/group when needed) are resolved. Zstd
+// layers stream through decoder; without one, an image that has any is
+// ErrNeedsLayerDecoder and none of its layers is read.
+func ReadImageUser(ctx context.Context, httpClient *http.Client, registryHost, repo, reference, authorization string, decoder *LayerDecoder) (ImageUser, error) {
+	return readImageUser(ctx, httpClient, registryHost, repo, reference, authorization, hostingPlatform, decoder)
 }
 
-func readImageUser(ctx context.Context, httpClient *http.Client, registryHost, repo, reference, authorization string, platform Platform) (ImageUser, error) {
+func readImageUser(ctx context.Context, httpClient *http.Client, registryHost, repo, reference, authorization string, platform Platform, decoder *LayerDecoder) (ImageUser, error) {
 	_, _, document, session, err := readImageConfigDocumentWithSession(ctx, httpClient, registryHost, repo, reference, authorization, platform)
 	if err != nil {
 		return ImageUser{}, unusable(err)
@@ -155,7 +160,10 @@ func readImageUser(ctx context.Context, httpClient *http.Client, registryHost, r
 			needGroup = true
 		}
 	}
-	passwd, group, err := readIdentityFiles(ctx, session, document.layers, needPasswd, needGroup)
+	if decoder == nil && slices.ContainsFunc(document.layers, func(layer layerDescriptor) bool { return layer.MediaType == ociLayerZstdMediaType }) {
+		return ImageUser{}, ErrNeedsLayerDecoder
+	}
+	passwd, group, err := readIdentityFiles(ctx, session, document.layers, decoder, needPasswd, needGroup)
 	if err != nil {
 		return ImageUser{}, unusable(err)
 	}
@@ -165,7 +173,7 @@ func readImageUser(ctx context.Context, httpClient *http.Client, registryHost, r
 // readIdentityFiles scans layers from top to bottom until every requested
 // identity file (etc/passwd and/or etc/group) is found or masked by an OCI
 // whiteout.
-func readIdentityFiles(ctx context.Context, session *repoSession, layers []layerDescriptor, needPasswd, needGroup bool) (passwd, group []byte, err error) {
+func readIdentityFiles(ctx context.Context, session *repoSession, layers []layerDescriptor, decoder *LayerDecoder, needPasswd, needGroup bool) (passwd, group []byte, err error) {
 	ctx, cancel := context.WithTimeout(ctx, imageUserTimeout)
 	defer cancel()
 	streamClient := *session.client
@@ -196,7 +204,7 @@ func readIdentityFiles(ctx context.Context, session *repoSession, layers []layer
 		}
 		totalCompressed += layer.Size
 
-		found, err := scanLayerIdentityFiles(ctx, streamSession, layer, &decompressedLeft, !passwdDone, !groupDone)
+		found, err := scanLayerIdentityFiles(ctx, streamSession, layer, decoder, &decompressedLeft, !passwdDone, !groupDone)
 		if errors.Is(err, errLayerZstdWindow) {
 			return nil, nil, fmt.Errorf("layer %s: %w; recompress it with gzip, or with zstd at level 20 or lower and without --long, or set the image's USER to a numeric uid:gid, which bex resolves without reading layers", layer.Digest, errLayerZstdWindow)
 		}
@@ -231,7 +239,7 @@ type layerIdentityResult struct {
 	etcOpaque     bool
 }
 
-func scanLayerIdentityFiles(ctx context.Context, session *repoSession, layer layerDescriptor, decompressedLeft *int64, wantPasswd, wantGroup bool) (layerIdentityResult, error) {
+func scanLayerIdentityFiles(ctx context.Context, session *repoSession, layer layerDescriptor, decoder *LayerDecoder, decompressedLeft *int64, wantPasswd, wantGroup bool) (layerIdentityResult, error) {
 	resp, err := session.doStream(ctx, http.MethodGet, "blobs/"+layer.Digest)
 	if err != nil {
 		return layerIdentityResult{}, err
@@ -239,7 +247,7 @@ func scanLayerIdentityFiles(ctx context.Context, session *repoSession, layer lay
 	defer func() { _ = resp.Body.Close() }()
 
 	limited := io.LimitReader(answerBody{resp.Body}, layer.Size+1)
-	stream, closeDecompressor, err := openLayerTarReader(limited, layer.MediaType)
+	stream, closeDecompressor, err := openLayerTarReader(limited, layer.MediaType, decoder)
 	if err != nil {
 		return layerIdentityResult{}, fmt.Errorf("open image layer %s: %w", layer.Digest, err)
 	}
@@ -289,21 +297,59 @@ func scanLayerIdentityFiles(ctx context.Context, session *repoSession, layer lay
 // over appv1alpha1.MaxLayerZstdWindowBytes.
 var errLayerZstdWindow = fmt.Errorf("its zstd window is over %d MiB, the most bex reads", appv1alpha1.MaxLayerZstdWindowBytes>>20)
 
-// openLayerZstd reads the zstd stream r one block at a time on the calling
-// goroutine, holding at most a window of appv1alpha1.MaxLayerZstdWindowBytes.
-// A frame that declares a larger window, or a single-segment frame whose
-// content is larger, fails the read with errLayerZstdWindow before its window
-// is allocated.
-func openLayerZstd(r io.Reader) (io.Reader, func(), error) {
-	dec, err := zstd.NewReader(r,
+// ErrNeedsLayerDecoder is what ReadImageUser returns for an image with zstd
+// layers when it is given no LayerDecoder.
+var ErrNeedsLayerDecoder = errors.New("the image has zstd layers, which only a LayerDecoder reads")
+
+// LayerDecoder reads zstd layers one at a time, all through one window buffer
+// of appv1alpha1.MaxLayerZstdWindowBytes. The first layer allocates it, and it
+// is kept for the next ones, so neither the number of layers nor the windows
+// their frames declare change what reading them holds or allocates. The zero
+// value is ready to use, by one read at a time.
+type LayerDecoder struct{ dec *zstd.Decoder }
+
+// open reads the zstd stream r one block at a time on the calling goroutine,
+// until the returned func ends the read. A frame that declares a window over
+// appv1alpha1.MaxLayerZstdWindowBytes, or a single-segment frame whose content
+// is larger, fails the read with errLayerZstdWindow.
+func (d *LayerDecoder) open(r io.Reader) (io.Reader, func(), error) {
+	if d.dec == nil {
+		dec, err := newLayerZstdDecoder()
+		if err != nil {
+			return nil, nil, err
+		}
+		d.dec = dec
+	}
+	// As a plain Reader, because Reset decodes a small *bytes.Buffer whole, into
+	// memory.
+	if err := d.dec.Reset(struct{ io.Reader }{r}); err != nil {
+		return nil, nil, err
+	}
+	return layerZstdReader{d.dec}, func() { _ = d.dec.Reset(nil) }, nil
+}
+
+// newLayerZstdDecoder returns a decoder that already holds its largest window:
+// it keeps its buffer for every window that fits in it, and it has read an
+// empty frame that declares the largest one.
+func newLayerZstdDecoder() (*zstd.Decoder, error) {
+	exponent := bits.TrailingZeros(appv1alpha1.MaxLayerZstdWindowBytes >> 10) // it counts from 1 KiB
+	widest := []byte{
+		0x28, 0xb5, 0x2f, 0xfd, // Magic_Number
+		0, byte(exponent << 3), // Frame_Header_Descriptor, Window_Descriptor
+		1, 0, 0, // the last block, raw and empty
+	}
+	dec, err := zstd.NewReader(bytes.NewReader(widest),
 		zstd.WithDecoderConcurrency(1),
 		zstd.WithDecoderLowmem(true),
 		zstd.WithDecoderMaxWindow(appv1alpha1.MaxLayerZstdWindowBytes),
 	)
 	if err != nil {
-		return nil, func() {}, err
+		return nil, err
 	}
-	return layerZstdReader{dec}, dec.Close, nil
+	if _, err := io.Copy(io.Discard, dec); err != nil {
+		return nil, fmt.Errorf("allocate the zstd window: %w", err)
+	}
+	return dec, nil
 }
 
 type layerZstdReader struct{ dec *zstd.Decoder }
