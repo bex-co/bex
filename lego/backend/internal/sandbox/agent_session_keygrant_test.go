@@ -380,6 +380,9 @@ func snapshotTestService(grants staticAPIKeyGrants, client *Client, snapshotsSt 
 		Snapshots: &Snapshots{Store: snapshotsSt},
 		Images:    &Images{},
 		Groups:    &fakeGroupStore{},
+		// A create that names no template takes the default, as in production.
+		Templates:       map[string]Template{"base": {Image: "alpine:3"}},
+		DefaultTemplate: "base",
 	}
 }
 
@@ -474,6 +477,9 @@ func TestRestoreAgentSessionSnapshotRefusesWithoutSessionAccess(t *testing.T) {
 				Snapshots: &Snapshots{Store: &availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: tc.snap}},
 				Images:    &Images{},
 				Groups:    &fakeGroupStore{},
+
+				Templates:       map[string]Template{"base": {Image: "alpine:3"}},
+				DefaultTemplate: "base",
 			}
 			humanCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: core.MethodSession})
 			_, err = human.Create(humanCtx, req)
