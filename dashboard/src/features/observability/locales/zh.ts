@@ -117,8 +117,6 @@ const zhObservability: Record<string, string> = {
   "observability.metricsSelect": "选择{field}",
   "observability.metricsRequired": "必填项",
   "observability.metricsUrlInvalid": "不是有效的 URL",
-  "observability.metricsTokenStoredPlaceholder": "留空以保留已保存的令牌",
-  "observability.metricsTokenKeep": "已保存令牌。留空以保留。",
   "observability.metricsAddConfirm": "添加目标",
   "observability.metricsDeleteTitle": "删除指标流",
   "observability.metricsDeleteBody":

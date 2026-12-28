@@ -128,10 +128,6 @@ const ptObservability: Record<string, string> = {
   "observability.metricsSelect": "Selecione {field}",
   "observability.metricsRequired": "Campo obrigatório",
   "observability.metricsUrlInvalid": "URL inválida",
-  "observability.metricsTokenStoredPlaceholder":
-    "Deixe em branco para manter o token salvo",
-  "observability.metricsTokenKeep":
-    "Há um token salvo. Deixe em branco para mantê-lo.",
   "observability.metricsAddConfirm": "Adicionar destino",
   "observability.metricsDeleteTitle": "Excluir stream de métricas",
   "observability.metricsDeleteBody":

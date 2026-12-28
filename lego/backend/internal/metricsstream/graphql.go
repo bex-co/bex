@@ -29,7 +29,7 @@ import (
 // graphql.go serves the operations Render's dashboard reads and writes the
 // stream with (otelIntegrationForOwner, createOtelIntegration,
 // updateOtelIntegration, deleteOtelIntegration), with REST's rules. No type
-// has a token field.
+// carries the token; hasToken says one is stored.
 
 var otelIntegrationGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "OtelIntegration",
@@ -37,6 +37,7 @@ var otelIntegrationGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"ownerId":  gqlutil.StrField(func(v View) any { return v.OwnerID }),
 		"provider": gqlutil.StrField(func(v View) any { return v.Provider }),
 		"url":      gqlutil.StrField(func(v View) any { return v.URL }),
+		"hasToken": gqlutil.ReqBoolField(func(v View) any { return v.HasToken }),
 	},
 })
 

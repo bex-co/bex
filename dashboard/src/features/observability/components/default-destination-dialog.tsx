@@ -14,7 +14,7 @@ import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { logEndpointError } from "@/features/observability/lib/endpoint";
-import { LOG_STREAMS_DOCS } from "@/features/observability/lib/log-stream-anchors";
+import { LOG_STREAM_TOKENS_DOCS } from "@/features/observability/lib/log-stream-anchors";
 import type { LogStreamDefaultView } from "@/features/observability/types";
 
 /**
@@ -130,7 +130,7 @@ export function DefaultDestinationDialog({
                     : "observability.fieldTokenHelp",
               )}{" "}
               <a
-                href={LOG_STREAMS_DOCS}
+                href={LOG_STREAM_TOKENS_DOCS}
                 target="_blank"
                 rel="noreferrer"
                 className="text-primary hover:underline"

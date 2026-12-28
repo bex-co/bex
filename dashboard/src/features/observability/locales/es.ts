@@ -134,10 +134,6 @@ const esObservability: Record<string, string> = {
   "observability.metricsSelect": "Selecciona {field}",
   "observability.metricsRequired": "Campo obligatorio",
   "observability.metricsUrlInvalid": "No es una URL válida",
-  "observability.metricsTokenStoredPlaceholder":
-    "Déjalo en blanco para conservar el token guardado",
-  "observability.metricsTokenKeep":
-    "Hay un token guardado. Déjalo en blanco para conservarlo.",
   "observability.metricsAddConfirm": "Añadir destino",
   "observability.metricsDeleteTitle": "Eliminar flujo de métricas",
   "observability.metricsDeleteBody":

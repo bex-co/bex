@@ -238,6 +238,20 @@ it("links the card to the log streams docs in a new tab", () => {
   expect(link).toHaveAttribute("target", "_blank");
 });
 
+it("opens the docs' section on endpoints and tokens from the token help", async () => {
+  const user = userEvent.setup();
+  render(<LogStreamsPanel />);
+  await user.click(screen.getByRole("button", { name: /Set default/ }));
+  const link = within(
+    screen.getByRole("dialog", { name: "Add Log Stream" }),
+  ).getByRole("link", { name: "Learn more about tokens in our docs." });
+  expect(link).toHaveAttribute(
+    "href",
+    "https://bex.co/docs/platform/log-streams#providers",
+  );
+  expect(link).toHaveAttribute("target", "_blank");
+});
+
 describe("who may change it", () => {
   it("disables every control for a non-admin and says why", () => {
     canManage = false;

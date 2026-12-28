@@ -213,6 +213,7 @@ describe("a stored destination", () => {
     state.stream = {
       provider: "DATADOG",
       url: "https://api.datadoghq.com/api/v2/series",
+      hasToken: true,
     };
   });
 
@@ -227,7 +228,7 @@ describe("a stored destination", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("edits with a blank token, which keeps the stored one", async () => {
+  it("edits the provider's own fields, and not the provider", async () => {
     const user = userEvent.setup();
     render(<MetricsStreamPanel />);
     await user.click(
@@ -248,11 +249,12 @@ describe("a stored destination", () => {
       within(dialog).getByLabelText("Datadog site"),
       "https://api.datadoghq.eu/api/v2/series",
     );
+    await user.type(within(dialog).getByLabelText("API key"), "k3y");
     await user.click(save);
     expect(edit).toHaveBeenCalledWith({
       provider: "DATADOG",
       url: "https://api.datadoghq.eu/api/v2/series",
-      token: "",
+      token: "k3y",
     });
   });
 
@@ -276,6 +278,98 @@ describe("a stored destination", () => {
     );
     await user.click(confirm);
     expect(remove).toHaveBeenCalledTimes(1);
+  });
+});
+
+// bex-api keeps a stored token only while the URL stays the same.
+describe("what an edit says of the stored token", () => {
+  const KEEP = /A token is stored\. Leave this blank to keep it\./;
+  const DROP = /The stored token is removed when the endpoint changes\./;
+
+  async function openEdit(stream: MetricsStreamView) {
+    state.stream = stream;
+    const user = userEvent.setup();
+    render(<MetricsStreamPanel />);
+    await user.click(
+      screen.getByRole("button", { name: "Manage metrics destination" }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Edit destination" }),
+    );
+    return { user, dialog: within(screen.getByRole("dialog")) };
+  }
+
+  const custom = (hasToken: boolean) => ({
+    provider: "CUSTOM",
+    url: "https://otel.example.com",
+    hasToken,
+  });
+
+  it("a blank token keeps it while the URL is the same", async () => {
+    const { user, dialog } = await openEdit(custom(true));
+    expect(dialog.getByText(KEEP)).toBeVisible();
+    expect(dialog.getByLabelText("Token")).toHaveAttribute(
+      "placeholder",
+      "•••••• (stored)",
+    );
+    // Space around the URL is trimmed before it is sent.
+    await user.type(dialog.getByLabelText("Endpoint"), " ");
+    expect(dialog.getByText(KEEP)).toBeVisible();
+    expect(dialog.queryByText(DROP)).toBeNull();
+  });
+
+  it("a blank token loses it once the URL differs", async () => {
+    const { user, dialog } = await openEdit(custom(true));
+    const url = dialog.getByLabelText("Endpoint");
+    await user.type(url, "/v2");
+    expect(dialog.getByText(DROP)).toBeVisible();
+    expect(dialog.queryByText(KEEP)).toBeNull();
+    expect(dialog.getByLabelText("Token")).toHaveAttribute(
+      "placeholder",
+      "e.g. tok_1a2b3c4d5e6f",
+    );
+    await user.type(url, "{Backspace}{Backspace}{Backspace}");
+    expect(dialog.getByText(KEEP)).toBeVisible();
+  });
+
+  it("a new token for a new URL replaces it, with nothing to warn of", async () => {
+    const { user, dialog } = await openEdit(custom(true));
+    await user.type(dialog.getByLabelText("Endpoint"), "/v2");
+    await user.type(dialog.getByLabelText("Token"), "n3w");
+    expect(dialog.queryByText(DROP)).toBeNull();
+    expect(dialog.queryByText(KEEP)).toBeNull();
+    await user.click(dialog.getByRole("button", { name: "Save Changes" }));
+    expect(edit).toHaveBeenCalledWith({
+      provider: "CUSTOM",
+      url: "https://otel.example.com/v2",
+      token: "n3w",
+    });
+  });
+
+  it("names no stored token for a stream set without one", async () => {
+    const { user, dialog } = await openEdit(custom(false));
+    const token = dialog.getByLabelText("Token");
+    expect(dialog.queryByText(KEEP)).toBeNull();
+    expect(token).toHaveAttribute("placeholder", "e.g. tok_1a2b3c4d5e6f");
+    await user.type(dialog.getByLabelText("Endpoint"), "/v2");
+    expect(dialog.queryByText(DROP)).toBeNull();
+    expect(
+      dialog.getByText("API key or token for the custom provider."),
+    ).toBeVisible();
+  });
+
+  it("reads a Better Stack host typed without https:// as the stored URL", async () => {
+    const { user, dialog } = await openEdit({
+      provider: "BETTER_STACK",
+      url: "https://s1.eu-nbg-2.betterstackdata.com",
+      hasToken: true,
+    });
+    const host = dialog.getByLabelText("Ingesting host");
+    await user.clear(host);
+    expect(dialog.getByText(DROP)).toBeVisible();
+    await user.type(host, "s1.eu-nbg-2.betterstackdata.com");
+    expect(dialog.getByText(KEEP)).toBeVisible();
+    expect(dialog.queryByText(DROP)).toBeNull();
   });
 });
 

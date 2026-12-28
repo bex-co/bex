@@ -77,7 +77,7 @@ func metricsStreamServer(t *testing.T, plan string) (http.Handler, *memSecretSto
 
 // TestRenderConformanceMetricsStream validates each metrics stream operation's
 // answer against Render's pinned OpenAPI schema (w6/m1003), and that no answer
-// carries the token.
+// carries the token or says whether one is stored, which only GraphQL does.
 func TestRenderConformanceMetricsStream(t *testing.T) {
 	const ws = "tea-conform"
 	h, _ := metricsStreamServer(t, store.PlanPro)
@@ -97,7 +97,7 @@ func TestRenderConformanceMetricsStream(t *testing.T) {
 	do(http.MethodDelete, "", http.StatusNoContent)
 	do(http.MethodGet, "", http.StatusNotFound)
 
-	if strings.Contains(strings.Join(bodies, ""), "token") {
+	if strings.Contains(strings.ToLower(strings.Join(bodies, "")), "token") {
 		t.Errorf("a response names a token: %v", bodies)
 	}
 }

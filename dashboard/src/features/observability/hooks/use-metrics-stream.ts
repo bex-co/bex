@@ -7,11 +7,14 @@ import { PRIMED_WORKSPACE_READ } from "@/common/lib/fetch-policy";
 export interface MetricsStreamView {
   provider: string;
   url: string;
+  /** Whether bex-api holds a token for this stream. */
+  hasToken: boolean;
 }
 
 /**
  * The workspace's metrics stream from bex-api's `otelIntegrationForOwner`
- * (w6/m1003): null when none is set. The token is never read back. Its one
+ * (w6/m1003): null when none is set. The token is never read back: `hasToken`
+ * says one is stored. Its one
  * reader is the Observability page, whose loader reads it on every entry.
  */
 export function useMetricsStream(): {
@@ -30,7 +33,13 @@ export function useMetricsStream(): {
   const raw = data?.otelIntegrationForOwner;
   return useMemo(
     () => ({
-      stream: raw ? { provider: raw.provider ?? "", url: raw.url ?? "" } : null,
+      stream: raw
+        ? {
+            provider: raw.provider ?? "",
+            url: raw.url ?? "",
+            hasToken: raw.hasToken,
+          }
+        : null,
       loading: skip || loading,
       error,
     }),

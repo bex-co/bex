@@ -130,10 +130,6 @@ const ruObservability: Record<string, string> = {
   "observability.metricsSelect": "Выберите: {field}",
   "observability.metricsRequired": "Обязательное поле",
   "observability.metricsUrlInvalid": "Некорректный URL",
-  "observability.metricsTokenStoredPlaceholder":
-    "Оставьте пустым, чтобы сохранить текущий токен",
-  "observability.metricsTokenKeep":
-    "Токен сохранён. Оставьте поле пустым, чтобы сохранить его.",
   "observability.metricsAddConfirm": "Добавить назначение",
   "observability.metricsDeleteTitle": "Удалить поток метрик",
   "observability.metricsDeleteBody":

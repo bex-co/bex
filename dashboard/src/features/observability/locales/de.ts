@@ -134,10 +134,6 @@ const deObservability: Record<string, string> = {
   "observability.metricsSelect": "{field} auswählen",
   "observability.metricsRequired": "Pflichtfeld",
   "observability.metricsUrlInvalid": "Keine gültige URL",
-  "observability.metricsTokenStoredPlaceholder":
-    "Leer lassen, um das gespeicherte Token zu behalten",
-  "observability.metricsTokenKeep":
-    "Ein Token ist gespeichert. Leer lassen, um es zu behalten.",
   "observability.metricsAddConfirm": "Ziel hinzufügen",
   "observability.metricsDeleteTitle": "Metrics-Stream löschen",
   "observability.metricsDeleteBody":

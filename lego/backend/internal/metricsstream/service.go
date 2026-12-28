@@ -95,6 +95,9 @@ type View struct {
 	OwnerID  string
 	Provider string
 	URL      string
+	// HasToken says a token is stored, for GraphQL only: the dashboard's edit
+	// dialog reads it, and Render's REST schema has no such field.
+	HasToken bool
 }
 
 // Input is PUT /metrics-stream/{ownerId}'s body. A nil field is absent.
@@ -170,7 +173,7 @@ func (s *Service) Get(ctx context.Context, ownerID string) (View, error) {
 	if !ok {
 		return View{}, core.NotFound("metrics stream")
 	}
-	return View{OwnerID: ws, Provider: row.Provider, URL: row.URL}, nil
+	return View{OwnerID: ws, Provider: row.Provider, URL: row.URL, HasToken: row.HasToken}, nil
 }
 
 // Put creates or updates the workspace's stream. Admin only, Pro and higher
@@ -263,7 +266,7 @@ func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, erro
 		verb = core.AuditVerbUpdateMetricsStream
 	}
 	s.RecordAllowedWrite(ctx, verb, core.RelCanManage, ws, "", "")
-	return View{OwnerID: ws, Provider: row.Provider, URL: row.URL}, nil
+	return View{OwnerID: ws, Provider: row.Provider, URL: row.URL, HasToken: row.HasToken}, nil
 }
 
 // Delete removes the workspace's stream and its token, which stops the export.

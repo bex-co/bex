@@ -19,9 +19,12 @@ package metricsstream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
+
+	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -106,7 +109,7 @@ func TestStreamRoundTripKeepsTheTokenWriteOnly(t *testing.T) {
 		t.Fatalf("an unset stream = %v, want not found", err)
 	}
 	got, err := svc.Put(ctx, testWS, Input{Provider: str(ProviderCustom), URL: str("https://otel.example.com"), Token: str("s3cret")})
-	if err != nil || got != (View{OwnerID: testWS, Provider: ProviderCustom, URL: "https://otel.example.com"}) {
+	if err != nil || got != (View{OwnerID: testWS, Provider: ProviderCustom, URL: "https://otel.example.com", HasToken: true}) {
 		t.Fatalf("Put = %+v, %v", got, err)
 	}
 	if kv.m[SecretPath(testWS)][SecretKey] != "s3cret" || !st.rows[testWS].HasToken {
@@ -134,6 +137,51 @@ func TestStreamRoundTripKeepsTheTokenWriteOnly(t *testing.T) {
 	}
 	if err := svc.Delete(ctx, testWS); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("a second DELETE = %v, want not found", err)
+	}
+}
+
+// TestGraphQLSaysOnlyWhetherATokenIsStored pins hasToken on the write's answer
+// and on the read, for a stream with a token, one whose URL changed without a
+// new token, and one set without a token, and that no answer holds the token.
+func TestGraphQLSaysOnlyWhetherATokenIsStored(t *testing.T) {
+	svc, _, _ := newTest("pro")
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(q string) *graphql.Result {
+		return graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: as("admin")})
+	}
+	ws := `ownerId:"` + testWS + `"`
+	for _, tc := range []struct {
+		name, write string
+		want        bool
+	}{
+		{"set with a token", `updateOtelIntegration(` + ws + `,provider:"CUSTOM",url:"https://otel.example.com",token:"s3cret")`, true},
+		{"the same url again", `updateOtelIntegration(` + ws + `,url:"https://otel.example.com")`, true},
+		{"a new url without a token", `updateOtelIntegration(` + ws + `,url:"https://other.example.com")`, false},
+		{"set without a token", `createOtelIntegration(` + ws + `,provider:"GRAFANA",url:"https://otel.example.com")`, false},
+	} {
+		wrote := run(`mutation{out:` + tc.write + `{url hasToken}}`)
+		read := run(`{out:otelIntegrationForOwner(` + ws + `){url hasToken}}`)
+		for op, res := range map[string]*graphql.Result{"write": wrote, "read": read} {
+			if len(res.Errors) != 0 {
+				t.Fatalf("%s: %s: %v", tc.name, op, res.Errors)
+			}
+			out := res.Data.(map[string]any)["out"].(map[string]any)
+			if out["hasToken"] != tc.want {
+				t.Errorf("%s: %s hasToken = %v, want %v", tc.name, op, out["hasToken"], tc.want)
+			}
+			if strings.Contains(fmt.Sprint(res.Data), "s3cret") {
+				t.Errorf("%s: %s answers the token: %v", tc.name, op, res.Data)
+			}
+		}
+	}
+	if res := run(`{otelIntegrationForOwner(` + ws + `){token}}`); len(res.Errors) == 0 {
+		t.Error("GraphQL exposes a token field")
 	}
 }
 

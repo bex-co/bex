@@ -1,13 +1,15 @@
 # bex-api's metrics stream (backend/internal/metricsstream/graphql.go, w6/m1003):
 # Render's otelIntegrationForOwner, createOtelIntegration, updateOtelIntegration
 # and deleteOtelIntegration, with bex's flat arguments. No type carries the
-# token: the dashboard sends one as a mutation argument and never reads it back.
+# token: the dashboard learns only that one is stored (hasToken), and sends a
+# new one as a mutation argument.
 
 query OtelIntegration($ownerId: String) {
   otelIntegrationForOwner(ownerId: $ownerId) {
     ownerId
     provider
     url
+    hasToken
   }
 }
 
@@ -26,6 +28,7 @@ mutation CreateOtelIntegration(
     ownerId
     provider
     url
+    hasToken
   }
 }
 
@@ -44,6 +47,7 @@ mutation UpdateOtelIntegration(
     ownerId
     provider
     url
+    hasToken
   }
 }
 

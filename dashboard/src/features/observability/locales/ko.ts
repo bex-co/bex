@@ -125,10 +125,6 @@ const koObservability: Record<string, string> = {
   "observability.metricsSelect": "{field} 선택",
   "observability.metricsRequired": "필수 항목입니다",
   "observability.metricsUrlInvalid": "올바른 URL이 아닙니다",
-  "observability.metricsTokenStoredPlaceholder":
-    "저장된 토큰을 유지하려면 비워 두세요",
-  "observability.metricsTokenKeep":
-    "저장된 토큰이 있습니다. 유지하려면 비워 두세요.",
   "observability.metricsAddConfirm": "대상 추가",
   "observability.metricsDeleteTitle": "메트릭 스트림 삭제",
   "observability.metricsDeleteBody":

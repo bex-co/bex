@@ -434,14 +434,6 @@ const enObservability: Record<string, TranslationEntry> = {
     message: "Not a valid URL",
     description: "Error under a metrics stream URL that is not a URL",
   },
-  "observability.metricsTokenStoredPlaceholder": {
-    message: "Leave blank to keep the stored token",
-    description: "Token placeholder when editing a metrics stream",
-  },
-  "observability.metricsTokenKeep": {
-    message: "A token is stored. Leave this blank to keep it.",
-    description: "Help in the edit dialog's token field",
-  },
   "observability.metricsAddConfirm": {
     message: "Add destination",
     description: "Add metrics stream dialog confirm button",

@@ -34,7 +34,8 @@ import type { MetricsStreamView } from "@/features/observability/hooks/use-metri
  * Render's Add Metrics Stream and Edit Metrics Stream dialog
  * (docs/render-artifacts/observability-page.md): a provider, then its two
  * fields. The token is write-only. An edit keeps the provider and opens with
- * the token blank, which keeps the stored one while the URL stays the same.
+ * the token blank, which keeps a stored one while the URL stays the same;
+ * bex-api removes it when the URL changes, so the dialog says which it will be.
  */
 export function MetricsStreamDialog({
   current,
@@ -70,13 +71,14 @@ export function MetricsStreamDialog({
     spec && provider
       ? metricsUrlError(provider, url)
       : "observability.metricsRequired";
-  const tokenMissing = !editing && token.trim() === "";
-  const unchanged =
-    editing &&
-    token.trim() === "" &&
-    spec !== undefined &&
-    provider !== "" &&
-    normalizeMetricsUrl(provider, url) === current?.url;
+  const tokenBlank = token.trim() === "";
+  const tokenMissing = !editing && tokenBlank;
+  const sameUrl =
+    provider !== "" && normalizeMetricsUrl(provider, url) === current?.url;
+  const unchanged = tokenBlank && sameUrl;
+  const hasToken = current?.hasToken ?? false;
+  const keepsToken = hasToken && sameUrl;
+  const dropsToken = hasToken && !sameUrl && tokenBlank;
   const canSave =
     spec !== undefined && urlReason === null && !tokenMissing && !unchanged;
 
@@ -186,8 +188,8 @@ export function MetricsStreamDialog({
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
                   placeholder={
-                    editing
-                      ? t("observability.metricsTokenStoredPlaceholder")
+                    keepsToken
+                      ? t("observability.fieldTokenStoredPlaceholder")
                       : spec.token.placeholder
                   }
                   autoComplete="new-password"
@@ -204,7 +206,10 @@ export function MetricsStreamDialog({
                   </p>
                 ) : null}
                 <p className="text-muted-foreground text-xs">
-                  {editing ? `${t("observability.metricsTokenKeep")} ` : ""}
+                  {keepsToken ? `${t("observability.fieldTokenKeep")} ` : ""}
+                  {dropsToken
+                    ? `${t("observability.fieldTokenWillDrop")} `
+                    : ""}
                   {spec.token.help}
                 </p>
               </div>

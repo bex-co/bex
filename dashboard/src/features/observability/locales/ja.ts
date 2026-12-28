@@ -124,10 +124,6 @@ const jaObservability: Record<string, string> = {
   "observability.metricsSelect": "{field} を選択",
   "observability.metricsRequired": "必須項目です",
   "observability.metricsUrlInvalid": "有効な URL ではありません",
-  "observability.metricsTokenStoredPlaceholder":
-    "保存済みのトークンを使う場合は空欄のままにします",
-  "observability.metricsTokenKeep":
-    "トークンが保存されています。維持するには空欄のままにします。",
   "observability.metricsAddConfirm": "送信先を追加",
   "observability.metricsDeleteTitle": "メトリクスストリームを削除",
   "observability.metricsDeleteBody":
