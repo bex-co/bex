@@ -4,6 +4,10 @@
 
 ## Milestones
 
+- [ ] **m984** — [A native build reaches its build command within seconds of its checkout, as on Render: the build nodes keep the platform's base and runtime images ready](m984/README.md) (8 tasks, ~9h20m; w33/m984/t001 done, parity) ← re-homed from w8-routine 2026-12-28 with production's split read, from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 1, reshaped by an independent verifier; checkout to command takes 48 to 63 s at p50 against 0.7 to 16.7 s in nine public Render logs, and w33/m984/t002 is a go or no-go on the mechanism
+
+- [ ] **m1199** — [A platform deploy rolls bex-api, the SSH gateway and the dashboard once each, in the order the release needs](m1199/README.md) (9 tasks, ~3h25m) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-27, item 1, reshaped by an independent verifier and filed by `/pm` the same day; 27 deploys made 97, 53 and 55 ReplicaSets in a week
+
 - [x] **m1184** — [Search deploy and Build Source logs before paging](done/m1184/README.md) (9 tasks) ← Log Explorer parity review, item 1, 2026-12-14 — **DONE 2026-12-14**. Search runs before paging and on the live feed. Both viewers found the colored marker on line 20 of 500. See the milestone for desktop, phone and API checks.
 
 - [x] **m1185** — [Submit log searches with Enter](done/m1185/README.md) (7 tasks) ← Log Explorer parity review, item 2, 2026-12-14 — **DONE 2026-12-15**. Enter submits one search using the current reader’s fields. Typing alone leaves the URL, history and live connection unchanged.
@@ -96,6 +100,16 @@
 - [x] **m1112** — [Bring Dashboard Static-Site Redirects/Rewrites and Headers editors to Render parity](done/m1112/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w5` (2026-12-13, Static Sites Render parity, item 4; verified and deduped against `origin/main` `3dcb933b94`, orthogonal to `w34-routine/blocked/105`; follows `m1111` for server `id`/`priority` GraphQL selection) — **DONE 2026-12-14**: updated `RoutesEditor` (`dashboard/src/features/services/components/static-site-section.tsx`) to Render's `Source | Destination | Action` column order with keyboard-accessible Move up / Move down priority reordering (disabled at list ends and held disabled for read-only roles via `useCapabilityGate("canCreate")`); selected `StaticRoute.{id,priority}` and `StaticHeader.id` in `static-site.graphql` and `server.graphql` (updating `schema-types.ts`, `definitions.ts`, `types.ts`, `status.ts`, and stripping read-only fields before mutation in `use-static-site.ts`), unified `RoutesEditor` and `HeadersEditor` on `useEdgeRuleEditor` with server-`id`-seeded / monotonic client row keys (`row._key`) and `useUnsavedChangesWarning`; exported `MAX_STATIC_ROUTES`/`MAX_STATIC_HEADERS` (100) and added canonical private/loopback/link-local/CGNAT/unspecified/IPv6/cluster-internal external-rewrite host validation (`type === "rewrite"` only, keeping `type === "redirect"` to local URLs allowed and staying strictly orthogonal to `w34-routine/blocked/105`) in `static-rule-validation.ts` plus 100-rule limit notices and over-cap Save blocking in both editors across all 8 service locales; updated `docs/ADR018/deployment-sources-iac.md`. Verified with `cd dashboard && yarn lint && yarn test` (1,106 files / 17,471 tests, including `locale-parity.test.ts`, `schema-validity.test.ts`, `validation-corpus.test.ts`, and `services.$serviceId.redirects.test.tsx`).
 
 ## Inbox
+
+- [ ] **041** — [The platform and sandbox nodes clean up old images before they run out of disk](041.md) (~25m, then a production step that needs the user's yes) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 2, corrected by an independent verifier; three platform nodes under disk pressure within 41 hours, and one fills again around 2026-12-30
+
+- [ ] **042** — [A deploy leaves Argo CD running, and tells it to sync at once](042.md) (~25m) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 3, corrected by an independent verifier; 31 deploys rolled its seven workloads twice each, then waited 152 s at the median for its poll; land it before w33/m1199/t006
+
+- [ ] **043** — [Listing repositories takes about a second less](043.md) (~20m, small) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 4, corrected by an independent verifier; 75 of 208 reads in 7 days took over a second
+
+- [ ] **044** — [A Postgres insight opens one connection to the database, not three or ten](044.md) (~20m, small) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 5, corrected by an independent verifier; sizes open three sessions in a row, a cold Top queries read ten
+
+- [ ] **040** — [OpenBao's readiness check is an HTTP read, not a run of the `bao` program](040.md) (~30m) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-27, item 5, reshaped by an independent verifier and filed by `/pm` the same day; config only, taken up when each pod is next replaced
 
 - [ ] **039** — [Sign off the cap on MCP listening streams, or size it otherwise](blocked/039.md) (~20m; needs the user's answer) ← the unsigned divergence in ADR018 § Surface pins and corrections, 2026-12-26 — **BLOCKED (user: keep 20 per subject, 100 per workspace and 1,000 in all with 429 and `Retry-After: 60`, or size the caps otherwise)**.
 

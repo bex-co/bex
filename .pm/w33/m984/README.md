@@ -1,13 +1,13 @@
-# w8-routine · m984 — A native build reaches its build command within seconds of its version lines, as on Render: the build nodes keep the platform's base and runtime images ready
+# w33 · m984 — A native build reaches its build command within seconds of its checkout, as on Render: the build nodes keep the platform's base and runtime images ready
 
-**Worker:** worker8 **Goal:** a native build stops spending about a minute between `Checking out commit` and `==> Running build command`. Today BuildKit starts empty in every build pod and unpacks the 3.2 GB common base and the runtime before the command's step can run. Render's build hosts already hold their build image, and Render's log goes from the version lines to the build command in 0.03–4.4 s. **Status:** blocked (t001's report shipped in `97416a37b6` and is on production since pin `882ad4b76eee`; its local measurements and the 2026-12-22 production timings and snapshotter are below; the report's production split and t002 need production cluster access from this host)
+**Worker:** worker33 **Goal:** a native build stops spending most of a minute between `Checking out commit` and `==> Running build command`. BuildKit starts empty in every build pod and unpacks the 3.2 GB common base and the runtime before the command's step can run. Nine public Render logs show 0.7 to 16.7 s for the same stretch. **Status:** todo (t001 done; t002 decides whether the rest goes ahead)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Where the minute goes: pulling, importing and unpacking the common base and the runtime, measured on a build-shaped pod and reported by every production build | 1h30m | — |
-| [t002](t002.md) | Choose how a build starts with the platform images ready, and amend ADR034 § 6 and ADR060 D3 for it | 1h | t001 |
+| [t001](done/t001.md) | Where the minute goes: pulling, importing and unpacking the common base and the runtime, measured on a build-shaped pod and reported by every production build — **DONE** | 1h30m | — |
+| [t002](t002.md) | Go or no-go: BuildKit starts from unpacked snapshots on a read-only volume in a build-shaped pod; then amend ADR034 § 6 and ADR060 D3 | 1h30m | t001 |
 | [t003](t003.md) | Build nodes keep the platform images ready, and the buildkit phase starts from them, falling back to today's pull | 3h | t002 |
 | [t004](t004.md) | Build test: the phases in pod order against a fake BuildKit, held to the new budget | 1h | t003 |
 | [t005](t005.md) | Render parity | 30m | t004 |
@@ -15,19 +15,65 @@
 | [t007](t007.md) | Test coverage | 45m | t005, t006 |
 | [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t007 |
 
-Total: **8 tasks, about 8h50m**.
+Total: **8 tasks, about 9h20m**, of which t001 is done. Estimates are not measured.
 
 ## Definition of done
 
-1. A build test (t004) runs the clone, cache-restore, resolve and buildkit phases' scripts in pod order against a fake BuildKit that takes 30 s to load platform images the node does not hold ready. On a first build, a cached build with no dependency archive and a `--clear-cache` build, with the node's ready copy present, `==> Running build command` follows the last version line within t002's budget, which is at most 10 s. The test fails with the fix reverted.
-2. A build whose node has no ready copy, or whose runtime version the copy does not hold, still builds and goes live. The copy only saves time ([ADR034 § 6](../../../../docs/ADR034-scalable-build-pipeline.md#6-prefer-remote-tenant-scoped-cache-over-node-local-cache): "cache loss may make a build slower, never change its result"). A test covers this.
-3. On production, in `bex-canary` with the bex CLI and the QA user, check a disposable free native Node service from `examples/hello-node` (`https://github.com/bex-co/bex` `main`, build `npm install`, start `node main.js`) on its first deploy, a cached deploy and a `--clear-cache` deploy. Check a disposable free native Python service from `render-examples/flask-hello-world` `master` on its first deploy. On each, `==> Running build command` follows the last version line within 10 s. The services are then deleted, and `GET /v1/services/<id>` answers `404`.
-4. The ADRs say what the node keeps and why it does not break tenant isolation: ADR034 § 6 and a new ADR060 D3 amendment. [`docs/render-artifacts/live-deploy-following.md`](../../../../docs/render-artifacts/live-deploy-following.md) § The clone lines records the new timing.
+The stretch is measured from `Checking out commit` to `==> Running build command`. From the last version line, as this milestone first had it, 70 of 97 cached builds with an archive already met 10 s, because their wait had only moved above those lines.
+
+1. t002 records a go or a no-go on the mechanism, with measurements. On a no-go, t003 to t008 are not started and the milestone ends as t002 says.
+2. A build test (t004) runs the clone, cache-restore, resolve and buildkit phases' scripts in pod order against a fake BuildKit that takes 30 s to load platform images the node does not hold ready. With the ready copy present, each build shape meets t002's budget for it. The test fails with the fix reverted.
+3. A build whose node has no ready copy, or whose runtime version the copy does not hold, still builds and goes live. The copy only saves time ([ADR034 § 6](../../../docs/ADR034-scalable-build-pipeline.md#6-prefer-remote-tenant-scoped-cache-over-node-local-cache): "cache loss may make a build slower, never change its result"). A test covers this.
+4. On production, in `bex-canary` with the bex CLI and the QA user, a disposable free native Node service from `examples/hello-node` (`https://github.com/bex-co/bex` `main`, build `npm install`, start `node main.js`) on its first, a cached and a `--clear-cache` deploy, and a disposable free native Python service from `render-examples/flask-hello-world` `master` on its first deploy, each meet t002's budget for their shape, which is at most 20 s. The services are then deleted, and `GET /v1/services/<id>` answers `404`.
+5. The ADRs say what the node keeps and why it does not break tenant isolation: ADR034 § 6 and an ADR060 D3 amendment, with ADR060's rejected `hostPath` cache kept rejected for tenant data. [`docs/render-artifacts/live-deploy-following.md`](../../../docs/render-artifacts/live-deploy-following.md) § The clone lines records the new timing.
+
+## Re-homed to w33 and reshaped (2026-12-28)
+
+Moved from w8-routine/blocked, whose checkout has no production access; this one has it. The basis is `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 1, as corrected by an independent verifier. No user decision was taken on the mechanism.
+
+**What production says** (326 `build prepare seconds` lines over 7 days, all overlayfs). The histogram's p95s (105 s and 96 s) are its 60 to 120 s bucket, not the builds:
+
+| part | p50 | p95 | mean |
+| --- | --- | --- | --- |
+| total | 47.6 s | 75.1 s | 48.7 s |
+| unpack | 33.7 s | 67.0 s | 32.9 s |
+| pull | 12.4 s | 30.8 s | 14.5 s |
+| steps | 6.7 s | 29.0 s | 8.3 s |
+
+`unpack` is summed over chains that run side by side and exceeds `total` in 93 builds, so it is not a share of the wait.
+
+**What the customer waits** (291 builds with log lines):
+
+| build | builds | version lines to command, p50 | checkout to command, p50 |
+| --- | --- | --- | --- |
+| no cache | 156 | 54.3 s | 62.9 s |
+| cached, no archive | 38 | 33.8 s | 47.6 s |
+| cached, with an archive | 97 | 8.3 s | 50.7 s |
+
+**The six builds of the 2026-12-22 walk,** t001's production half, in seconds:
+
+| build | total | pull | unpack | steps |
+| --- | --- | --- | --- | --- |
+| Node, first | 65.4 | 27.0 | 43.1 | 20.5 |
+| Node, cached | 60.9 | 6.0 | 23.8 | 16.2 |
+| Node, `--clear-cache` | 70.9 | 26.9 | 52.5 | 19.9 |
+| Python, first | 66.3 | 15.6 | 60.7 | 31.3 |
+| Python, cached | 38.1 | 1.5 | 5.1 | 0 |
+| Python, `--clear-cache` | 81.1 | 29.2 | 63.0 | 33.9 |
+
+**What had been missed**
+
+- **The mechanism is unproven.** BuildKit v0.30.0 skips unpacking a layer whose snapshot exists, but documents no read-only extra store. If overlayfs is refused there, it falls back to `native`, which took 128.9 s against 19.7 s in t001.
+- **Production's admission policy refuses it today.** `bex-build` Jobs may mount only `emptyDir`, Secret and projected volumes (`deploy/gitops/base/operator-workload-admission.yaml`).
+- **Disk.** The burst nodes (80 GB) peaked at 75.6% used, and image cleanup starts at 70%. The copy adds an estimated 5 to 6 GB.
+- **[w37/m1151](../../w37/m1151/README.md)** moves the same native pins and qualifies a new common image. The copy follows the pins, so t003 starts after its t006, or is written so that a moved pin needs no second change.
+
+**Who benefits, said plainly:** 316 of the 326 builds look like bex's own; ten came from one other workspace. The case is Render parity and a new customer's first deploy, not current load. The most a build can save is about 43 s at p50.
 
 ## Findings from triage (2026-12-21, `96819d121e`)
 
 - **Production, from w8-routine/477's sweep** (pin `c7652b19a3c4`): no line between the last version line and `Running build command` for 63.4 s (Node, first), 52.3 s (Node, cached, `Downloaded 1.0GB in 11s. Extraction took 0s.`), 60.5 s (Node, `--clear-cache`) and 69.1 s (Python, first). The cached build pulls nothing from a registry for its layers, because they come from the restored layout. It still took 52 s against the first build's 63 s, so on the build nodes the minute is mostly unpacking, not pulling.
-- **Sizes** (`docker manifest inspect -v`, amd64): the common base `ghcr.io/bex-co/bex-cnb-run@sha256:a29b7452…` has 20 layers, 799 MB compressed and 3.23 GB unpacked. Node 26's runtime comes from the official `node:26-bookworm` (7 layers, 415 MB), whose `/usr/local/` alone is copied (`COPY --link`, `nativebases.go:149`). `node:26-bookworm-slim` is 85 MB, and `python:3.14-bookworm` is 385 MB.
+- **Sizes** (`docker manifest inspect -v`, amd64): the common base `ghcr.io/bex-co/bex-cnb-run@sha256:a29b7452…` has 20 layers, 799 MB compressed and 3.23 GB unpacked. Node 26's runtime comes from the official `node:26-bookworm` (7 layers, 415 MB), whose `/usr/local/` alone is copied (`COPY --link`, `nativebases.go:173`). `node:26-bookworm-slim` is 85 MB, and `python:3.14-bookworm` is 385 MB.
 - **Local reproduction** (the pinned `moby/buildkit:v0.30.0`, `--cpus 2 --memory 8g`, an arm64 host with NVMe, `--opt platform=linux/amd64`). The Dockerfile has the native shape up to the build command: the base, `COPY --link --from=<node:26-bookworm> /usr/local/ /usr/local/`, then a step that changes every build.
   - **Cold** (first build): 53 s to that step. 34 s of it pulled the base from ghcr.io, and about 10 s unpacked it. The full `node:26-bookworm` was pulled and unpacked (11.9 s) only for its `/usr/local/`.
   - **Cached** (`--import-cache type=local` from the first build's `mode=max` export, the source changed): 14 s to that step, 10.1 s of it unpacking 21 layers. The linked runtime came back as its one 66 MB layer, so the full Node image was not needed.
@@ -97,12 +143,13 @@ What these do not settle is the report's pull, unpack and steps for each build, 
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/477](../../done/477.md) on 2026-12-21 by `/loopx w8-routine`. Found in routine `cli-qa` sweep 9456 on 2026-12-21, production pin `c7652b19a3c4`, in `bex-canary`. That note has the repro, the timestamped bex logs and 11 public Render logs. It is the rest of [w8-routine/429](../../done/429.md), whose production check already noted the gap.
-- **Root cause:** every native build runs BuildKit as one ephemeral daemon per build pod ([ADR060 D3](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3--per-app-remote-build-cache-in-zot-registry-backend-modemax), the XDG seed and export). Before the build command's `RUN`, it pulls or imports the digest-pinned common base and the runtime image, then unpacks them. bex bakes no runtime into the base (w32/098, [`native-version-narration.md` § Seen but not adopted](../../../../docs/render-artifacts/native-version-narration.md#seen-but-not-adopted)). `nativeLogDisplay` (`build.go:274`) prints nothing from BuildKit until the step carrying the build command's mount starts (`build.go:318`). The XDG seed (`xdgcache.go:344-369`) puts the base load before the cache line only when a dependency archive came back.
+- **Re-homed by:** `/pmx them all to w33` 2026-12-28; the history above it is w8-routine's.
+- **Source:** promoted from [w8-routine/477](../../w8-routine/done/477.md) on 2026-12-21 by `/loopx w8-routine`. Found in routine `cli-qa` sweep 9456 on 2026-12-21, production pin `c7652b19a3c4`, in `bex-canary`. That note has the repro, the timestamped bex logs and 11 public Render logs. It is the rest of [w8-routine/429](../../w8-routine/done/429.md), whose production check already noted the gap.
+- **Root cause:** every native build runs BuildKit as one ephemeral daemon per build pod ([ADR060 D3](../../../docs/ADR060-build-worker-reliability-and-performance.md#d3--per-app-remote-build-cache-in-zot-registry-backend-modemax), the XDG seed and export). Before the build command's `RUN`, it pulls or imports the digest-pinned common base and the runtime image, then unpacks them. bex bakes no runtime into the base (w32/098, [`native-version-narration.md` § Seen but not adopted](../../../docs/render-artifacts/native-version-narration.md#seen-but-not-adopted)). `nativeLogDisplay` (`build.go:274`) prints nothing from BuildKit until the step carrying the build command's mount starts (`build.go:318`). The XDG seed (`xdgcache.go:344-369`) puts the base load before the cache line only when a dependency archive came back.
 - **Render:** Render's log reaches the build command 0.03–4.4 s after the version lines, on first and cached builds alike. The public logs are cited in w8-routine/477 § Expected, for example `zerot-atomic/TaskManagerDevOps#20` (0.03 s, no cache line) and `thedimlebowski/soakup#35` (1.08 s, cached, including `Installing Node.js version 22.22.3...`).
-- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). Deploy speed is part of the Render-class experience, and [ADR060](../../../../docs/ADR060-build-worker-reliability-and-performance.md) owns build-worker performance.
-- **Expected outcome:** every native deploy is about a minute faster. On every runtime, on first, cached and `--clear-cache` builds, the log no longer stops for a minute after the version lines.
-- **Why now:** every native build on every service pays this minute. It is the biggest silent stretch left in the build log since w8-routine/429 moved the cache line, and w3-routine/232, the deploy page tail dropping during silences, gets worse the longer they last.
+- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). Deploy speed is part of the Render-class experience, and [ADR060](../../../docs/ADR060-build-worker-reliability-and-performance.md) owns build-worker performance.
+- **Expected outcome:** a typical native build reaches its command 30 to 40 s sooner (estimate), on first, cached and `--clear-cache` builds.
+- **Why now:** every native build pays it, it is the biggest silent stretch left in the build log, and the access that parked it is here.
 - **Render parity task included:** the build log is tenant-facing on REST `GET /v1/logs`, GraphQL, the MCP log tool, `bex logs` and the dashboard's deploy page.
 - **Severity:** minor (latency and log narration, no functional effect).
-- **Related, not duplicates:** [w8-routine/478](../../done/478.md), the first build's slow upload, which comes after the build command. The `build-image-prewarm` DaemonSet (`deploy/gitops/base/build-image-prewarm.yaml`, w1/030 and w7/m83) already keeps the BuildKit image itself on every build node. It is the pattern for placement, its build-taint toleration and the `scripts/clusterapi-validate.sh` guard.
+- **Related, not duplicates:** [w8-routine/478](../../w8-routine/done/478.md), the first build's slow upload, which comes after the build command. The `build-image-prewarm` DaemonSet (`deploy/gitops/base/build-image-prewarm.yaml`, w1/030 and w7/m83) already keeps the BuildKit image itself on every build node. It is the pattern for placement, its build-taint toleration and the `scripts/clusterapi-validate.sh` guard.
