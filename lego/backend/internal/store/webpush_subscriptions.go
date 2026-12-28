@@ -18,12 +18,10 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -76,14 +74,14 @@ func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubs
 	digest := pushTokenDigest("webpush", sub.Endpoint)
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
-		return WebPushSubscription{}, classifyWebPushSubscriptionError(err)
+		return WebPushSubscription{}, classifyPushSubscriptionError("webpush subscription", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "webpush-workspace:"+sub.TenantID); err != nil {
-		return WebPushSubscription{}, classifyWebPushSubscriptionError(err)
+		return WebPushSubscription{}, classifyPushSubscriptionError("webpush subscription", err)
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, digest); err != nil {
-		return WebPushSubscription{}, classifyWebPushSubscriptionError(err)
+		return WebPushSubscription{}, classifyPushSubscriptionError("webpush subscription", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE webpush_subscriptions
@@ -92,7 +90,7 @@ func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubs
 		  AND ROW(subject, browser_id) IS DISTINCT FROM ROW($2, $3)`,
 		digest, sub.Subject, sub.BrowserID,
 	); err != nil {
-		return WebPushSubscription{}, classifyWebPushSubscriptionError(err)
+		return WebPushSubscription{}, classifyPushSubscriptionError("webpush subscription", err)
 	}
 
 	var subjectCount, workspaceCount int
@@ -104,7 +102,7 @@ func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubs
 		WHERE tenant_id = $1 AND revoked_at IS NULL`,
 		sub.TenantID, sub.Subject, sub.BrowserID,
 	).Scan(&subjectCount, &workspaceCount, &alreadyActive); err != nil {
-		return WebPushSubscription{}, classifyWebPushSubscriptionError(err)
+		return WebPushSubscription{}, classifyPushSubscriptionError("webpush subscription", err)
 	}
 	if !alreadyActive && subjectCount >= MaxActiveWebPushBrowsersPerSubject {
 		return WebPushSubscription{}, ErrWebPushSubjectLimit
@@ -138,10 +136,10 @@ func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubs
 		sub.TenantID, sub.Subject, sub.BrowserID, sub.Endpoint, sub.P256dh, sub.Auth, digest, sub.SessionID,
 	).Scan(&sub.PreferenceID, &sub.RevokedAt, &sub.CreatedAt, &sub.UpdatedAt, &sub.LastRegisteredAt)
 	if err != nil {
-		return WebPushSubscription{}, classifyWebPushSubscriptionError(err)
+		return WebPushSubscription{}, classifyPushSubscriptionError("webpush subscription", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return WebPushSubscription{}, classifyWebPushSubscriptionError(err)
+		return WebPushSubscription{}, classifyPushSubscriptionError("webpush subscription", err)
 	}
 	return sub, nil
 }
@@ -207,11 +205,11 @@ func (s *PGStore) ClaimWebPushSessions(ctx context.Context, now, askedBefore tim
 		SELECT session_id, COALESCE(max(session_expires_at), 'epoch')
 		FROM claimed GROUP BY session_id`, now, askedBefore, limit)
 	if err != nil {
-		return nil, classifyWebPushSubscriptionError(err)
+		return nil, classifyPushSubscriptionError("webpush subscription", err)
 	}
 	sessions, err := pgx.CollectRows(rows, pgx.RowToStructByPos[WebPushSession])
 	if err != nil {
-		return nil, classifyWebPushSubscriptionError(err)
+		return nil, classifyPushSubscriptionError("webpush subscription", err)
 	}
 	return sessions, nil
 }
@@ -226,7 +224,7 @@ func (s *PGStore) RecordWebPushSession(ctx context.Context, session WebPushSessi
 		    session_id = CASE WHEN $2 > $3::timestamptz THEN session_id ELSE '' END
 		WHERE session_id = $1`, session.ID, session.ExpiresAt, now)
 	if err != nil {
-		return classifyWebPushSubscriptionError(err)
+		return classifyPushSubscriptionError("webpush subscription", err)
 	}
 	return nil
 }
@@ -254,28 +252,7 @@ func (s *PGStore) RevokeAllWebPushSubscriptions(ctx context.Context, tenantID, s
 func (s *PGStore) revokeWebPush(ctx context.Context, where string, args ...any) ([]string, error) {
 	tenants, err := s.revokePush(ctx, "webpush_subscriptions", "browser_id", where, args...)
 	if err != nil {
-		return nil, classifyWebPushSubscriptionError(err)
+		return nil, classifyPushSubscriptionError("webpush subscription", err)
 	}
 	return tenants, nil
-}
-
-func classifyWebPushSubscriptionError(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("webpush subscription: %w", ErrNotFound)
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return err
-	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case "23505":
-			return fmt.Errorf("webpush subscription: %w", ErrConflict)
-		case "23503":
-			return fmt.Errorf("webpush subscription reference: %w", ErrNotFound)
-		case "23514":
-			return fmt.Errorf("webpush subscription: %w", ErrInvalid)
-		}
-	}
-	return errors.New("webpush subscription store operation failed")
 }

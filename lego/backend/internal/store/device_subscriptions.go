@@ -76,7 +76,7 @@ func (s *PGStore) UpsertDevicePushSubscription(ctx context.Context, sub DevicePu
 	digest := pushTokenDigest(sub.Provider, sub.Token)
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
-		return DevicePushSubscription{}, classifyPushSubscriptionError(err)
+		return DevicePushSubscription{}, classifyPushSubscriptionError("device push subscription", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -90,10 +90,10 @@ func (s *PGStore) UpsertDevicePushSubscription(ctx context.Context, sub DevicePu
 	// tenant id is `tea-<xid>` so ":" cannot occur inside one. It also cannot
 	// collide with the digest key below, which is always 64 hex characters.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "push-workspace:"+sub.TenantID); err != nil {
-		return DevicePushSubscription{}, classifyPushSubscriptionError(err)
+		return DevicePushSubscription{}, classifyPushSubscriptionError("device push subscription", err)
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, digest); err != nil {
-		return DevicePushSubscription{}, classifyPushSubscriptionError(err)
+		return DevicePushSubscription{}, classifyPushSubscriptionError("device push subscription", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE device_push_subscriptions
@@ -102,7 +102,7 @@ func (s *PGStore) UpsertDevicePushSubscription(ctx context.Context, sub DevicePu
 		  AND ROW(tenant_id, subject, device_id) IS DISTINCT FROM ROW($3, $4, $5)`,
 		sub.Provider, digest, sub.TenantID, sub.Subject, sub.DeviceID,
 	); err != nil {
-		return DevicePushSubscription{}, classifyPushSubscriptionError(err)
+		return DevicePushSubscription{}, classifyPushSubscriptionError("device push subscription", err)
 	}
 
 	var subjectCount, workspaceCount int
@@ -114,7 +114,7 @@ func (s *PGStore) UpsertDevicePushSubscription(ctx context.Context, sub DevicePu
 		WHERE tenant_id = $1 AND revoked_at IS NULL`,
 		sub.TenantID, sub.Subject, sub.DeviceID,
 	).Scan(&subjectCount, &workspaceCount, &alreadyActive); err != nil {
-		return DevicePushSubscription{}, classifyPushSubscriptionError(err)
+		return DevicePushSubscription{}, classifyPushSubscriptionError("device push subscription", err)
 	}
 	if !alreadyActive && subjectCount >= MaxActivePushDevicesPerSubject {
 		return DevicePushSubscription{}, ErrPushDeviceSubjectLimit
@@ -145,10 +145,10 @@ func (s *PGStore) UpsertDevicePushSubscription(ctx context.Context, sub DevicePu
 		sub.TenantID, sub.Subject, sub.DeviceID, sub.SessionID, sub.Provider, sub.Platform, sub.Token, digest,
 	).Scan(&sub.PreferenceID, &sub.RevokedAt, &sub.CreatedAt, &sub.UpdatedAt, &sub.LastRegisteredAt)
 	if err != nil {
-		return DevicePushSubscription{}, classifyPushSubscriptionError(err)
+		return DevicePushSubscription{}, classifyPushSubscriptionError("device push subscription", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return DevicePushSubscription{}, classifyPushSubscriptionError(err)
+		return DevicePushSubscription{}, classifyPushSubscriptionError("device push subscription", err)
 	}
 	return sub, nil
 }
@@ -198,11 +198,11 @@ func (s *PGStore) DevicePushSubscriptionWorkspaces(ctx context.Context, subject,
 		WHERE subject = $1 AND device_id = $2 AND revoked_at IS NULL
 		ORDER BY tenant_id`, subject, deviceID)
 	if err != nil {
-		return nil, classifyPushSubscriptionError(err)
+		return nil, classifyPushSubscriptionError("device push subscription", err)
 	}
 	tenants, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, classifyPushSubscriptionError(err)
+		return nil, classifyPushSubscriptionError("device push subscription", err)
 	}
 	return tenants, nil
 }
@@ -226,7 +226,7 @@ func (s *PGStore) RevokeAllDevicePushSubscriptions(ctx context.Context, tenantID
 func (s *PGStore) revokeDevicePush(ctx context.Context, where string, args ...any) ([]string, error) {
 	tenants, err := s.revokePush(ctx, "device_push_subscriptions", "device_id", where, args...)
 	if err != nil {
-		return nil, classifyPushSubscriptionError(err)
+		return nil, classifyPushSubscriptionError("device push subscription", err)
 	}
 	return tenants, nil
 }
@@ -264,12 +264,15 @@ func pushTokenDigest(provider, token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// classifyPushSubscriptionError intentionally never returns the database
+// classifyPushSubscriptionError maps a push-subscription store error to the
+// shared taxonomy classify uses, under entity's name ("device push
+// subscription" or "webpush subscription"). Unlike classify it intentionally
+// never returns the database
 // driver's message: a constraint error's Detail may contain the failing row,
 // including the bearer token. Keep only the shared taxonomy and safe constants.
-func classifyPushSubscriptionError(err error) error {
+func classifyPushSubscriptionError(entity string, err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("device push subscription: %w", ErrNotFound)
+		return fmt.Errorf("%s: %w", entity, ErrNotFound)
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
@@ -277,13 +280,15 @@ func classifyPushSubscriptionError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
+		case "22021": // invalid byte sequence: the value was refused, not stored
+			return fmt.Errorf("%s: %w: not valid text", entity, ErrInvalid)
 		case "23505":
-			return fmt.Errorf("device push subscription: %w", ErrConflict)
+			return fmt.Errorf("%s: %w", entity, ErrConflict)
 		case "23503":
-			return fmt.Errorf("device push subscription reference: %w", ErrNotFound)
+			return fmt.Errorf("%s reference: %w", entity, ErrNotFound)
 		case "23514":
-			return fmt.Errorf("device push subscription: %w", ErrInvalid)
+			return fmt.Errorf("%s: %w", entity, ErrInvalid)
 		}
 	}
-	return errors.New("device push subscription store operation failed")
+	return errors.New(entity + " store operation failed")
 }
