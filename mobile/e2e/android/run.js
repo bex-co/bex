@@ -192,7 +192,7 @@ async function main([apk, evidence = "tmp/android-evidence"]) {
     await device.prepare(apk);
     for (const port of [PORT, METRO_PORT])
       await device.adb("reverse", `tcp:${port}`, `tcp:${port}`);
-    await device.waitForMetro(`http://10.0.2.2:${METRO_PORT}/status`);
+    await device.waitForMetro(METRO_PORT);
     const failed = await walk(evidence);
     if (failed.length) throw new Error(`failed: ${failed.join(", ")}`);
   } finally {

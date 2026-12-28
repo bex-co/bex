@@ -204,20 +204,23 @@ async function prepare(apk) {
  * listens, or before the emulator's network is up, finds no script and stops.
  * An emulator's app asks for Metro at 10.0.2.2, not through `adb reverse`.
  */
-async function waitForMetro(url) {
+async function waitForMetro(port) {
+  // The image has no curl.
+  const ask =
+    `printf 'GET /status HTTP/1.0\\r\\nHost: 10.0.2.2:${port}\\r\\n\\r\\n'` +
+    ` | nc -w 5 10.0.2.2 ${port} 2>&1`;
   const started = Date.now();
-  let reason = "at once";
+  let before = "at once";
   while (Date.now() - started < 120_000) {
-    try {
-      await shell("curl", "-sS", "-f", "-m", "5", url);
+    const answer = await shell(ask).catch((error) => error.stdout);
+    if (answer.includes("packager-status:running")) {
       const waited = Math.round((Date.now() - started) / 1000);
-      return console.log(`note Metro answers after ${waited}s: ${reason}`);
-    } catch (error) {
-      reason = error.stderr || error.message;
-      await sleep(1000);
+      return console.log(`note Metro answers after ${waited}s: ${before}`);
     }
+    before = answer.trim() || "no answer";
+    await sleep(1000);
   }
-  throw new Error(`the emulator got no answer from ${url}: ${reason}`);
+  throw new Error(`the emulator does not reach Metro: ${before}`);
 }
 
 /** What a person needs to see why a journey failed. */
