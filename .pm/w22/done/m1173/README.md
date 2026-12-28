@@ -1,6 +1,6 @@
 # w22 · m1173 — The agent image keeps its heavy layers across deploys and is on every sandbox node before the first session after a deploy
 
-**Worker:** worker22 **Goal:** a bex-api deploy no longer makes the next agent session wait about 85 s for a new agent image: a deploy changes only the layers whose inputs changed, the sandbox pool pulls the image before the first session, and the provision histogram counts the cold provisions it misses today. **Status:** todo (the user amended point 2 on 2026-12-28, see the last section; t004 then t007 are next. Was: t001, t002, t003, t005, t006 done in `8035b02327`, which bex-api and its agent image have run on production since 2026-12-15T10:08Z; t004 read production on 2026-12-22: points 3 and 4 hold where the 7-day window can be read, point 2 does not, because each Go dependency change rebuilds the 787 MB warm Go cache layer, and the user decides what point 2 asks of that)
+**Worker:** worker22 **Goal:** a bex-api deploy no longer makes the next agent session wait about 85 s for a new agent image: a deploy changes only the layers whose inputs changed, the sandbox pool pulls the image before the first session, and the provision histogram counts the cold provisions it misses today. **Status:** done (2026-12-28: t001, t002, t003, t005, t006 shipped in `8035b02327`, which bex-api and its agent image have run on production since 2026-12-15T10:08Z; t004 read points 3 and 4 on production on 2026-12-22 and point 2, as the user amended it on 2026-12-28, the same day; t007 closed it. See § Closeout (2026-12-28))
 
 ## Tasks (in order)
 
@@ -9,10 +9,10 @@
 | [t001](done/t001.md) | The profile install is its own stage keyed on `agent-profiles.json`, the driver is copied last, and apt refreshes on a date instead of every commit — **DONE** | 1h30 | — |
 | [t002](done/t002.md) | A pre-pull DaemonSet on the sandbox pool, pinned in the same deploy step as the agent image — **DONE** | 1h | — |
 | [t003](done/t003.md) | The provision and create histograms pre-create their label series, so a pod's first (cold) sample is counted — **DONE** | 30m | — |
-| [t004](t004.md) | Production: changed layer bytes over 5 deploys, and the first dispatch after each deploy | 45m | t001, t002, t003 |
+| [t004](done/t004.md) | Production: changed layer bytes over 5 deploys, and the first dispatch after each deploy — **DONE** | 45m | t001, t002, t003 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
-| [t007](t007.md) | Closeout | 10m | t006 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t006 |
 
 Total: **7 tasks, ~4h50m**.
 
@@ -26,7 +26,7 @@ Total: **7 tasks, ~4h50m**.
 ## Progress (2026-12-15)
 
 - **t001, t002, t003, t005, t006 done.**
-  - **Layers (t001).** The agent CLIs are the `agent-profiles` stage, built from `agent-profiles.json`, the profile installer (`install-profiles.ts` and the two modules it imports, compiled in `profile-installer`), the native binaries and Node 24, and copied into the image as one linked layer. The Go toolchain and the driver's runtime packages (`driver-deps`) are linked too. The driver's `dist/` and the manifest come last, followed by `install-profiles.js --check`, which verifies the agent CLIs layer without installing anything. [lego/agent-image/README.md § Layers across deploys](../../../lego/agent-image/README.md#layers-across-deploys-w22m1173) describes it.
+  - **Layers (t001).** The agent CLIs are the `agent-profiles` stage, built from `agent-profiles.json`, the profile installer (`install-profiles.ts` and the two modules it imports, compiled in `profile-installer`), the native binaries and Node 24, and copied into the image as one linked layer. The Go toolchain and the driver's runtime packages (`driver-deps`) are linked too. The driver's `dist/` and the manifest come last, followed by `install-profiles.js --check`, which verifies the agent CLIs layer without installing anything. [lego/agent-image/README.md § Layers across deploys](../../../../lego/agent-image/README.md#layers-across-deploys-w22m1173) describes it.
   - **Apt, not on a date.** `deploy.yml` passes the commit as `AGENT_APT_CHECK` to the `apt-plan` stage, which lists the `.deb` files apt would fetch (URI, size, SHA-256). The apt layer is cached on that list, so it is rebuilt by the first deploy after Debian ships an update and by no other. A date key would rebuild 150 MB a day with no update and hold an update back up to a day.
   - **Measured locally.** Two BuildKit v0.30.0 builds, the second with one driver file changed and a new `AGENT_APT_CHECK`, shared 35 of 37 layers; the two new ones total 0.2 MB compressed. The Go, Python and tool stages were stubbed to fit the shared VM's disk. Production's last five pins each changed 12 of 39 layers, 752 MB.
   - **Pre-pull (t002).** `bex-agent-image-prewarm`, a DaemonSet on the sandbox pool, runs the agent image's `/bin/true` as an init container beside a pause container, so the kubelet pulls the image when the pod starts and its image GC keeps it. It sits beside bex-api in `lego/operator/config/api/`, not `deploy/gitops/base/`: a kustomize replacement copies its image from bex-api's `BEX_AGENT_SESSION_IMAGE`, so the deploy's write-back moves both and `deploy.yml` and `scripts/ops/deploy-superseded.sh` are unchanged. `scripts/gitops-validate.sh` fails when the two differ, and its self-test moves the pin and pins the pre-pull by hand. It rolls with `maxSurge: 100%`, so a node keeps the previous pod and image until the new one holds the new image. Argo's `bex-operator` application tracks `main`, so it starts on the sandbox nodes with the image production already runs.
@@ -44,7 +44,7 @@ Total: **7 tasks, ~4h50m**.
   - Each deploy changes 12 of 39 agent image layers, 0.75 of 2.40 GB compressed, the same ones across the last 4 deploys: the agent CLI install (523 MB), the apt layer (150 MB) and the Go toolchain copy (71 MB). `AGENT_REBUILD=${{ github.sha }}` in `.github/workflows/deploy.yml` rebuilds every layer after it.
   - Nothing pre-pulls the agent image on sandbox nodes; `deploy/gitops/base/build-image-prewarm.yaml` covers only the tenant pool.
   - The dashboards hide it: the 7-day provision histogram shows 1 sample over 60 s, the database 24, because a series appears only on its first observation and `increase()` drops a new pod's first sample, the cold one.
-- **Goal linkage:** pillar 5, [ADR047](../../../docs/ADR047-cloud-coding-agent-sessions.md), and observability ([ADR010](../../../docs/ADR010-observability.md)): the provision histogram is where a cold start should show, and it hides exactly that one. [ADR059](../../../docs/ADR059-agent-sandbox-hibernation.md) expected a cold pull to take about 23 s.
+- **Goal linkage:** pillar 5, [ADR047](../../../../docs/ADR047-cloud-coding-agent-sessions.md), and observability ([ADR010](../../../../docs/ADR010-observability.md)): the provision histogram is where a cold start should show, and it hides exactly that one. [ADR059](../../../../docs/ADR059-agent-sandbox-hibernation.md) expected a cold pull to take about 23 s.
 - **Expected outcome:** no session waits for an image pull after a deploy, a deploy ships tens of megabytes of agent image instead of 750, and the histogram shows cold provisions.
 - **Why now:** bex-api deploys several times a day (35 times in 8 days), and each deploy costs the next session about 85 s that no dashboard shows.
 - **Render parity omitted:** an image layout, a DaemonSet and a metric. No REST, GraphQL, MCP or dashboard field, semantic or error shape changes.
@@ -94,3 +94,15 @@ Total: **7 tasks, ~4h50m**.
 - **Decision:** definition of done point 2 now reads "On production, 5 consecutive deploys after the pin each change at most 50 MB of compressed agent-image layers besides the warm Go cache, which a Go dependency change rebuilds (before: 0.75 GB)". The 8 deploys from `36945351f56d` to `d5815b32e711` each change under 1 MB, so it holds. A Go dependency change still rebuilds the warm Go cache whole (about 790 MB); sessions do not wait for it, because bex-api moves to an agent image only after the pre-pull has it on every sandbox node.
 - **Not taken:** (b), splitting the warm Go cache into a stable base and a per-change delta.
 - **Next (worker):** t004 records point 2 against the amended text and is marked done; then t007 closes the milestone.
+
+## Closeout (2026-12-28)
+
+- **Point 1 holds** (t001, t002, t003, t006 in `8035b02327`). Each test is on `main` today: `TestADriverChangeRebuildsOnlyTheDriversLayers`, `scripts/gitops-validate.sh`'s check (now `scripts/gitops-checks/agent-image-pre-pull-takes-bex-api-agent.sh`), `TestProvisionSeriesExistBeforeTheFirstDispatch` and `TestCreateTimeSeriesExistBeforeTheFirstCreate`.
+- **Point 2 holds as amended.** Read again from `ghcr.io/bex-co/bex-agent-sandbox`'s linux/amd64 manifests, each pinned agent image against the one the pin before it named:
+  - 0 MB: `36945351f56d`, `391bac72e236`, `b30b6c89aab8`, `0d34442c686a`, `96819d121ef8`.
+  - 0.20 MB: `882ad4b76eee`, the driver's `dist/` and the check after it.
+  - `c7652b19a3c4` and `d5815b32e711`: 787.6 and 788.6 MB in all. The warm Go cache layer (`COPY /opt/bex-go`) is 787.4 and 788.4 MB of that, and the rest is 0.20 MB: the driver's `dist/`, the profile manifest and the check after them.
+  - So the 8 consecutive deploys from `36945351f56d` to `d5815b32e711` each changed at most 0.20 MB besides the warm Go cache, against at most 50 MB (before: 752 MB on every deploy).
+- **Points 3 and 4 hold where the window can be read**, as § Unblock record (2026-12-22T21:45Z) records. The first turn after 10 of the window's 12 deploys reached Running in 3.2 to 9.3 s (before: a median 89.2 s). The histogram counted 92 provisions against the database's 91 turns. Production was rebuilt on 2026-12-18, so neither source covers 2026-12-15T22:03Z to 2026-12-18T07:58Z, which held 2 of the window's 12 deploys.
+- **The pre-pull still holds.** On 2026-12-28 `bex-agent-image-prewarm` had 1 pod desired, ready and up to date on the sandbox pool's one node, a node that joined about 3 h earlier. Its init container image is bex-api's `BEX_AGENT_SESSION_IMAGE`, `22ba8a45…`.
+- **What is left as it is:** a Go dependency change still rebuilds the warm Go cache whole, about 790 MB. The user's decision (§ Unblock record (2026-12-28)) accepts that. Sessions do not wait for it, because bex-api moves to a new agent image only after the pre-pull has it. Splitting the cache into a stable base and a per-change delta, choice (b), was not taken and is not filed.
