@@ -171,7 +171,9 @@
 #      warns. Under 200 GiB on the build cache's disk (its loops add about 250
 #      GiB a day) it first removes the Go cache files unused for 24 hours, at
 #      most once an hour and in the background while the suites have room, and
-#      nothing else (user decision 2026-12-26).
+#      nothing else (user decision 2026-12-26). A refusal after that cleanup
+#      says more files age out every hour, so a later run often passes, and
+#      prints a `date gate:` three hours ahead to park on instead.
 #      BEX_SHIP_GATES_GOCACHE_GC_GIB moves that limit; 0 never removes any.
 #  30. The push changes an edge plugin under deploy/gitops/charts/traefik-plugins,
 #      the base Traefik values or the guard, and a plugin's ConfigMap name,
@@ -1584,7 +1586,7 @@ run_operator_checks() {
 disk_checked=0
 require_disk_space() {
   local gocache rows lowest free disk cache_free need_gib=20 gib=1048576 # in KiB, as df answers
-  local gc_gib=${BEX_SHIP_GATES_GOCACHE_GC_GIB:-200} gc_log="$status_dir/gocache-gc.log"
+  local gc_gib=${BEX_SHIP_GATES_GOCACHE_GC_GIB:-200} gc_log="$status_dir/gocache-gc.log" cleaned=0 before park
   [ "$disk_checked" = 0 ] || return 0
   disk_checked=1
   if ! [[ $gc_gib =~ ^[0-9]{1,6}$ ]]; then
@@ -1601,6 +1603,7 @@ require_disk_space() {
       echo "ship-gates: $(gib_text "$free") GiB free on $disk; removing the Go build cache files unused for 24 hours before the suites start" >&2
       bash "$root/scripts/local-cache-gc.sh" --apply --gocache-only >"$gc_log" 2>&1 </dev/null \
         || echo "ship-gates: warning: the Go build cache cleanup failed; see $gc_log" >&2
+      before=$free cleaned=1
       read_free_space
     elif [ -z "$(find "$gc_log" -mmin -60 2>/dev/null)" ]; then
       # The log's age is what keeps other clones' gates from cleaning too. The
@@ -1614,6 +1617,11 @@ require_disk_space() {
   elif [ "$free" -lt $((need_gib * gib)) ]; then
     {
       echo "ship-gates: $(gib_text "$free") GiB free on $disk, which holds the build caches; the suites need $need_gib GiB, so none was started. This says nothing about the push."
+      if [ "$cleaned" = 1 ]; then
+        # Three hours ahead, as a gate scripts/pm_gates.py reads (DATE_FORM).
+        park=$(python3 -B -c 'import datetime as d; print(f"{d.datetime.now(d.timezone.utc) + d.timedelta(hours=3):%Y-%m-%dT%H:%MZ}")')
+        echo "ship-gates: this run first removed the Go build cache files unused for 24 hours ($(gib_text "$before") → $(gib_text "$free") GiB free); more age out every hour and each run removes them, so run the gate again later. To park instead: date gate: $park."
+      fi
       echo "ship-gates: what else to clean up is the user's choice. This command frees more space; then run the gate again:"
       echo "  bash scripts/local-cache-gc.sh --apply"
     } >&2

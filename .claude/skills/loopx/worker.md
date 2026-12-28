@@ -154,7 +154,7 @@ What stops a ship is the push's **own** defect: `/land`'s real-DB backend suite 
 
 A red main is never a reason to stop or to hold commits locally (user decision 2026-10-21; `AGENTS.md` Rules). `/land`'s gate only warns about it. Unpushed commits in a checkout other sessions share look like unexplained divergence, and a teammate's `git reset` can discard them, so the paused item ships in the same run either way:
 
-A gate suite that fails on your change and also at `origin/main` on this host is a red main too, of this host: CI passes, so only a fix here lets your push through. Check before you call a failure yours, as `/land` says, and fix the host first rather than parking finished code in a stash.
+A gate suite that fails on your change and also at `origin/main` on this host is a red main too, of this host: CI passes, so only a fix here lets your push through. Check before you call a failure yours, as `/land` says, and fix the host first rather than parking finished code in a stash. A disk-space stop that prints a `date gate:` usually clears by itself, so park with that date gate, not "the user frees space"; only a second disk stop after that gate names the user.
 
 1. **Pause the item and diagnose the red run.** Commit the item locally. Read the failing job's log (`gh run view <id> --log-failed`) and compare it with the last green run (`gh run list --workflow deploy.yml`), including what changed between the two SHAs. Also check whether main already contains a fix: a red verdict can be stale when every later run was cancelled.
 2. **Fix it if you can, whatever the cause.** Fixing main is in scope for every workstream.

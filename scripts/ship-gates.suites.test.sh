@@ -496,6 +496,42 @@ grep -q '12\.6 GiB free on /, ' "$tmp/err" || fail "the space left was misread: 
 [ "$(uniq -c "$tmp/df.log" | sed 's/^ *//')" = "2 -Pk $tmp/tree $tmp/gocache/go-build" ] || fail "df was asked about another disk, or not once before and once after the cleanup: $(cat "$tmp/df.log")"
 grep -qx 'state=failed' "$BEX_SHIP_GATES_STATUS_FILE" || fail "a stop for space was not recorded as a failed run"
 [ ! -e "$tmp/tree.lock" ] || fail "a stop for space kept the worktree's lock"
+# A stop after that cleanup says what it freed and that a later run often
+# passes, and gives a date gate three hours ahead in the form the board reads
+# (scripts/pm_gates.py), so a worker parks on that, not on the user (w7/115).
+rerun=$(grep -F 'run the gate again later' "$tmp/err" || true)
+[ "$(grep -cF 'run the gate again later' "$tmp/err")" = 1 ] && grep -qF '(12.6 → 12.6 GiB free)' <<<"$rerun" \
+  || fail "a stop after the cleanup did not say once what it freed and that a later run may pass: $(cat "$tmp/err")"
+grep -A1 -F 'run the gate again later' "$tmp/err" | grep -qF "is the user's choice" \
+  || fail "the rerun line did not come just before the user's choice: $(cat "$tmp/err")"
+python3 -B - "$root/scripts" "$rerun" <<'PY' || fail "the stop's date gate is not one the board reads, three hours ahead: $rerun"
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import pm_gates
+line = sys.argv[2]
+ahead = (pm_gates.parse(line).after or 0) - time.time()
+sys.exit(0 if not pm_gates.problems(line) and 3 * 3600 - 300 < ahead <= 3 * 3600 else 1)
+PY
+df_row 15728640 | df_says
+mv "$tmp/df.out" "$tmp/df.after"
+df_row 13212058 | df_says
+if disk_gate; then fail "a cleanup that freed too little let the suites run"; fi
+nothing_started "a cleanup that freed too little"
+grep -qF '(12.6 → 15.0 GiB free)' "$tmp/err" || fail "a cleanup that freed too little did not say how much: $(cat "$tmp/err")"
+# A stop with no cleanup before it, because the cache's disk has room or the
+# limit is 0, says nothing about a later run.
+no_rerun() { # <what the disk was>
+  [ ! -e "$tmp/cli.log" ] || fail "$1: a suite started: $(cat "$tmp/cli.log")"
+  [ ! -e "$tmp/gc-ran" ] || fail "$1: the gate cleaned up: $(cat "$tmp/gc-ran")"
+  grep -qxF '  bash scripts/local-cache-gc.sh --apply' "$tmp/err" || fail "$1: the cleanup command was not named: $(cat "$tmp/err")"
+  if grep -qE 'run the gate again later|date gate' "$tmp/err"; then fail "$1: a stop with no cleanup said a later run may pass: $(cat "$tmp/err")"; fi
+}
+{ df_row 13212058; df_row 499450612 /cache; } | df_says
+if disk_gate; then fail "a nearly full worktree disk beside a roomy cache disk passed"; fi
+no_rerun "a roomy cache disk beside a nearly full one"
+df_row 13212058 | df_says
+if BEX_SHIP_GATES_GOCACHE_GC_GIB=0 disk_gate; then fail "a nearly full disk that may not be cleaned passed"; fi
+no_rerun "a nearly full disk that may not be cleaned"
 # The worktree and the build cache may be on two disks: the fuller one counts.
 { df_row 499450612; df_row 1048576 /cache; } | df_says
 if disk_gate; then fail "a full build-cache disk passed behind a roomy one"; fi
