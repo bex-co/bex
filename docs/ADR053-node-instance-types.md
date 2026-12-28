@@ -6,7 +6,7 @@
 
 Every production node but the AX42-1 bare-metal sandbox node ([ADR105](ADR105-agent-sandbox-hetzner-bare-metal.md)) is a Hetzner Cloud server in fsn1, created by Cluster API and CAPH from an immutable `HCloudMachineTemplate` in [`infra/clusterapi/overlays/hetzner-caph/cluster.yaml`](../infra/clusterapi/overlays/hetzner-caph/cluster.yaml) (the sandbox pool in `sandbox-pool.yaml`). The cluster autoscaler (v1.35.3, Cluster API provider) sizes the pools that have a range.
 
-Hetzner sells two shared-vCPU x86 lines in matching sizes. The `cx` line (`cost_optimized`) costs under a quarter of the `cpx` line (`regular_purpose`), which has twice the disk. Net monthly prices in fsn1 on 2026-12-27, in US dollars, the account's currency (`GET /v1/pricing` answers `currency: USD`, as [ADR082's pre-GA cost check](ADR082-persistent-disks.md) found):
+Hetzner sells two shared-vCPU x86 lines in matching sizes. The `cx` line (`cost_optimized`) costs under a quarter of the `cpx` line (`regular_purpose`), which has twice the disk. Net monthly prices in fsn1 on 2026-12-27, read again unchanged on 2026-12-28, in US dollars, the account's currency (`GET /v1/pricing` answers `currency: USD`, as [ADR082's pre-GA cost check](ADR082-persistent-disks.md) found):
 
 | vCPU / memory | cx                      | cpx                    |
 | ------------- | ----------------------- | ---------------------- |

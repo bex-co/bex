@@ -1512,16 +1512,18 @@ metadata:
     # cx line keeps selling out (no cx43 in fsn1, nbg1 or hel1 that day), and a
     # node the autoscaler hands back during a stock-out may not come back, as
     # the one it removed after w22/144 did not 40 minutes later (w22/145). About
-    # €153 a month at fsn1's net prices that day (cx43 €18.49 + a Primary IPv4
-    # €0.60, × 8); three idle cx43 cost less than one cpx42. The autoscaler
-    # raises the pool to eight by itself (--enforce-node-group-min-size,
-    # infra/clusterapi/autoscaler-values.yaml), and bex-tenant-0-joining-ready-10m
-    # retries a server Hetzner refused. max 8 (user decision, w2/m171): spread
-    # group tenant-0 holds ten servers, shared with bex-tenant-lg and a rollout
-    # surge, so the pool grows by node size: a cx43 holds three 2-CPU instances
-    # (a Pro service, an HA standby, a read replica) after its DaemonSets. How
-    # max reached 8: docs/ADR060 D8 § Serving overflow; the move to cx43 and the
-    # fixed size: docs/ADR053 § General tenant pool on cx43.
+    # $153 a month: cx43 $18.49 + a Primary IPv4 $0.60, × 8, at fsn1's net
+    # monthly prices in USD, the account's billing currency (Hetzner API
+    # server_types and pricing, read 2026-12-28); three idle cx43 cost less
+    # than one cpx42. The autoscaler raises the pool to eight by itself
+    # (--enforce-node-group-min-size, infra/clusterapi/autoscaler-values.yaml),
+    # and bex-tenant-0-joining-ready-10m retries a server Hetzner refused.
+    # max 8 (user decision, w2/m171): spread group tenant-0 holds ten servers,
+    # shared with bex-tenant-lg and a rollout surge, so the pool grows by node
+    # size: a cx43 holds three 2-CPU instances (a Pro service, an HA standby, a
+    # read replica) after its DaemonSets. How max reached 8: docs/ADR060 D8
+    # § Serving overflow; the move to cx43 and the fixed size: docs/ADR053
+    # § General tenant pool on cx43.
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "8"
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "8"
     # While a Machine here is being replaced, the autoscaler counts it as an
@@ -1576,12 +1578,17 @@ metadata:
     # move back, with no disk, no serving pool and no persistentVolumeClaim or
     # emptyDir. The taints below keep everything else off, so nothing pins a
     # node here. min 0: nothing is billed while it is empty; max 3: at most
-    # about €248 a month with the IPv4s.
+    # about $248 a month (cpx42 $81.99 + a Primary IPv4 $0.60, × 3, at fsn1's
+    # net monthly prices in USD, Hetzner API read 2026-12-28).
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "0"
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "3"
     # Every node here counts as removable whatever its use: one goes once its
-    # pods fit on the eight, about ten minutes later (scale-down-unneeded-time
-    # and node-delete-delay-after-taint), through drain-guard.
+    # pods fit on the eight, 15m24s later as measured on production on
+    # 2026-12-28 (w22/m1231). The autoscaler found the node unneeded 4m21s
+    # after its last service was deleted, marked it 5m15s later
+    # (scale-down-unneeded-time, 5m), and removed it 5m after that
+    # (node-delete-delay-after-taint, 5m, the window in which drain-guard moves
+    # the node's services off); the pool read 0 48s later.
     cluster.x-k8s.io/autoscaling-options-scaledownutilizationthreshold: "1.0"
     # A server Hetzner refused is removed and the pool backs off before
     # bex-tenant-0-joining-ready-10m would recreate it.
