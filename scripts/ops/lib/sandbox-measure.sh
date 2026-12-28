@@ -143,8 +143,8 @@ create_sandbox() {
 # does not answer after a minute and a half: a bex-api rollout drops calls for
 # about that long, and a leg that runs ten minutes can overlap one.
 sandbox_status() {
-  local out="$fixture_dir/status-$1.json" try
-  for try in 1 2 3 4 5 6 7 8 9; do
+  local out="$fixture_dir/status-$1.json"
+  for _ in 1 2 3 4 5 6 7 8 9; do
     if [ "$(api_call "$fixture_dir/owner.curl" GET "/v1/sandboxes/$1?ownerId=$BEX_WORKSPACE_A" "$out")" = 200 ]; then
       jq -r '.status // "unknown"' "$out"
       return
@@ -266,6 +266,7 @@ runc_reference_pod() {
 # so the same work can be priced in two pods whose quota both loads fill
 # (w22/019). Each prints a line every 10 s, so neither is a silent stream.
 # busy_load: one core of shell arithmetic for 60 s; prints `loops <n>`, then `times`.
+# shellcheck disable=SC2034 # the cpu leg reads it
 busy_load='n=0; end=$((SECONDS + 60)); beat=$((SECONDS + 10))
 while [ "$SECONDS" -lt "$end" ]; do
   n=$((n + 1))
@@ -275,6 +276,7 @@ echo "loops $n"
 times'
 # syscall_load: one thread of `dd bs=1` (a read and a write per byte) for 60 s;
 # dd prints its byte count on SIGUSR1 (GNU and BusyBox alike), then `times`.
+# shellcheck disable=SC2034 # the cpu leg reads it
 syscall_load='dd if=/dev/zero of=/dev/null bs=1 2>&1 &
 p=$!
 for i in 1 2 3 4 5 6; do sleep 10; echo beat; done

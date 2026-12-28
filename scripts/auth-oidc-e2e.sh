@@ -165,6 +165,7 @@ fragment() { # extra NAME=value assignments... → the fragment on stdout
       BEX_GITHUB_OIDC_CLIENT_ID=github-unused BEX_GITHUB_OIDC_CLIENT_SECRET=github-unused \
       KRATOS_OIDC_GOOGLE_ISSUER="$DEX_ISSUER" \
       KRATOS_SETTINGS_GUARD_URL="http://host.docker.internal:$GUARD_PORT" KRATOS_SETTINGS_GUARD_TOKEN="$GUARD_TOKEN"
+    # shellcheck disable=SC2163 # NAME=value words
     [ $# -eq 0 ] || export "$@"
     kratos_oidc_fragment
   )

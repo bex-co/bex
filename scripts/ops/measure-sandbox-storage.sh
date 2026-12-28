@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2154 # printf -v assigns s1 and s2
 # Production measurement leg for w22/m321 t005 and w22/m313 t006: a suspended
 # sandbox is sized from the registry, accrues storage and nothing else while it
 # is suspended, stops accruing when it ends, and its images are deleted by the
@@ -64,7 +65,7 @@ for n in 1 2; do
   id="$(create_sandbox "$fixture_dir/s$n.json" '{"type":"deny-all"}')"
   printf -v "s$n" '%s' "$id"
   wait_status "$id" running 300
-  read -r pod node cr < <(find_pod "$id")
+  read -r pod _ cr < <(find_pod "$id")
   cr_of[$id]="$cr"
   sandbox_exec "$id" "dd if=/dev/urandom of=/root/payload bs=1M count=$payload_mb 2>&1 | tail -1; sync" "$fixture_dir/write-$n.txt" \
     || fail "sandbox $id could not write its payload"

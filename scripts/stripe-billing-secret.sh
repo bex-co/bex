@@ -46,7 +46,7 @@ require BEX_STRIPE_SECRET_KEY
 require BEX_STRIPE_EPOCH
 
 case "$BEX_STRIPE_SECRET_KEY" in
-  rk_test_*) stripe_mode=test ;;
+  rk_test_*) stripe_mode='test' ;;
   rk_live_*)
     [ "${BEX_STRIPE_ALLOW_LIVE:-0}" = 1 ] || {
       echo "error: live restricted keys are refused by default; BEX_STRIPE_ALLOW_LIVE=1 is a separate future go-live decision" >&2

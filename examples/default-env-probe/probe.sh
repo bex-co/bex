@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2154 # eval assigns value
 # Prints every environment variable Render documents as a platform default
 # (render.com/docs/environment-variables), plus PORT, XDG_CACHE_HOME (Render's
 # build cache directory, which that page does not list, w9/m493), and

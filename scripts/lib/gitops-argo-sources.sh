@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2154 # eval of jq @sh assigns them
 # Print what production's Argo CD Applications deploy, for the checks that ask
 # what runs in production (scripts/lib/gitops-check.sh's argo-sources render):
 #

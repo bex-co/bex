@@ -27,6 +27,7 @@ on:
       - ".prettierrc.json"
       - ".prettierignore"
       - ".gitleaks.toml"
+      - ".shellcheckrc"
       # npx.test.sh runs the Playwright MCP launch this names.
       - ".mcp.json"
       # dev-env.test.sh asks git whether a new dev-N directory is ignored.
@@ -73,6 +74,7 @@ on:
       - ".prettierrc.json"
       - ".prettierignore"
       - ".gitleaks.toml"
+      - ".shellcheckrc"
       # npx.test.sh runs the Playwright MCP launch this names.
       - ".mcp.json"
       # dev-env.test.sh asks git whether a new dev-N directory is ignored.
@@ -217,67 +219,8 @@ jobs:
           tar -xJf "$archive" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" --version
-      # Four at a time, as the four cores allow: one after another took 50-80 s.
       - name: Production script shellcheck
-        run: >-
-          printf '%s\n' scripts/ops/lib/restore.sh scripts/ops/restore-etcd.sh
-          scripts/ops/restore-openbao.sh scripts/ops/restore-postgres.sh
-          scripts/ops/restore-keyvalue.sh scripts/ops/restore.test.sh
-          scripts/ops/restore-prometheus.sh scripts/ops/restore-prometheus.test.sh
-          scripts/ops/ssh-gateway-db-role.sh scripts/ops/ssh-gateway-db-role.test.sh
-          scripts/agent-session-verify.sh
-          scripts/adr-registry-validate.sh scripts/adr-registry-validate.test.sh
-          scripts/render-mcp-drift.sh scripts/render-mcp-drift.test.sh
-          scripts/render-schema-drift.sh scripts/render-schema-drift.test.sh
-          scripts/render-changelog-drift.sh scripts/render-changelog-drift.test.sh
-          scripts/render-dashboard-ops.sh scripts/render-dashboard-ops.test.sh
-          scripts/render-docs-drift.sh scripts/render-docs-drift.test.sh
-          scripts/render-version-drift.sh scripts/render-version-drift.test.sh
-          scripts/render-pricing-drift.sh scripts/render-pricing-drift.test.sh
-          scripts/render-skills-drift.sh scripts/render-skills-drift.test.sh
-          scripts/cloudflare-ranges-drift.sh scripts/cloudflare-ranges-drift.test.sh
-          scripts/render-examples-corpus.sh scripts/render-examples-corpus.test.sh
-          scripts/ops/render-examples-live.sh scripts/ops/render-examples-live.test.sh
-          scripts/dev-env.sh scripts/dev-env.test.sh
-          scripts/sandbox-docker-spike.sh scripts/sandbox-docker-spike.test.sh
-          scripts/ops/fetch-app-kubeconfig.test.sh
-          scripts/ops/lib/ssh-hostkey.sh scripts/ops/lib/curl-auth.sh scripts/ops/curl-auth.test.sh scripts/ops/ssh-hostkey.test.sh
-          scripts/secret-argv-validate.sh scripts/secret-argv-validate.test.sh
-          scripts/ops/auth-bootstrap-client.sh
-          scripts/kind-kubeconfig-validate.sh scripts/kind-kubeconfig-validate.test.sh
-          scripts/ops/wait-capi-rollout.sh scripts/ops/wait-capi-rollout.test.sh
-          scripts/ops/primary-ip-headroom.sh scripts/ops/primary-ip-headroom.test.sh scripts/verify-substrate.sh
-          scripts/ops/verify-sandbox-isolation-live.sh scripts/ops/verify-sandbox-isolation-live.test.sh
-          scripts/ops/sandbox-measure.test.sh
-          scripts/verify-static-site-security.sh scripts/verify-static-site-security.test.sh
-          scripts/samples-lifecycle.sh scripts/samples-lifecycle.test.sh
-          scripts/stale-key-name-validate.sh scripts/stale-key-name-validate.test.sh
-          scripts/mock-cluster.sh scripts/mock-cluster.test.sh scripts/lib/helm-isolated.sh scripts/helm-isolated.test.sh
-          scripts/build-toolchain-freshness.sh scripts/build-toolchain-freshness.test.sh
-          scripts/go-line-smoke.sh scripts/go-line-smoke.test.sh
-          scripts/rust-line-smoke.sh scripts/rust-line-smoke.test.sh
-          scripts/ci-schedule-drift.sh scripts/ci-schedule-drift.test.sh
-          scripts/image-pin-validate.sh scripts/image-pin-validate.test.sh
-          scripts/ops/hashicorp-install.sh scripts/ops/hashicorp-install.test.sh
-          scripts/gitleaks.sh scripts/gitleaks.test.sh scripts/secret-scan-alert.sh
-          scripts/lib/image-digest-exists.sh scripts/lib/docker-pull.sh
-          scripts/disk-snapshot-secret.sh scripts/disk-snapshot-secret.test.sh
-          scripts/backup-s3-credentials.sh scripts/backup-s3-credentials.test.sh
-          scripts/ops/sfs-store-secret.sh scripts/ops/sfs-store-secret.test.sh
-          scripts/object-storage-s3-credentials.sh scripts/object-storage-s3-credentials.test.sh
-          scripts/build-cache-s3-credentials.sh scripts/build-cache-s3-credentials.test.sh
-          scripts/s3-contract.sh
-          scripts/ops/request-logs-liveness.sh
-          scripts/ops/cluster-diagnose.sh scripts/ops/cluster-diagnose.test.sh
-          scripts/ops/disk-snapshot-drill.sh
-          scripts/ops/lib/canary-api.sh scripts/ops/tenant-view-liveness.sh scripts/ops/tenant-view-liveness.test.sh
-          scripts/lib/verify-bootstrap-secret.sh scripts/verify-bootstrap-secret.test.sh
-          scripts/cli-release-staleness.sh scripts/cli-release-staleness.test.sh
-          scripts/ops/bex-cli-release-notes.sh scripts/ops/bex-cli-release-notes.test.sh
-          scripts/ops/sign-image.sh scripts/ops/sign-image.test.sh
-          scripts/ops/deploy-canary.sh
-          scripts/funnel-counters.sh scripts/qa-sign-up-code.sh
-          | xargs -P4 -n8 shellcheck --severity=warning
+        run: bash scripts/shellcheck-validate.sh
       # A script nothing runs rots unseen: it is deleted, or registered with a
       # review date in scripts/manual-scripts.txt.
       - name: Every script has a caller or a review date

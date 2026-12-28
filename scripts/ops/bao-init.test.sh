@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034 # assert evals strings that read out
 # Unit tests for the OpenBao prod-wiring scripts (docs/ADR013-secrets.md, w1/m10):
 #   1. bao-init.sh's set_env_var — the in-file .env editor that writes the
 #      Shamir unseal keys + root token. A regression here (dropping a value,
@@ -20,7 +21,7 @@ assert() { # desc  condition
 }
 
 echo "==> set_env_var (bao-init.sh)"
-# shellcheck disable=SC1091 — main guard means sourcing defines set_env_var only
+# shellcheck disable=SC1091 # main guard means sourcing defines set_env_var only
 source scripts/ops/bao-init.sh
 
 tmp="$(mktemp -d)"

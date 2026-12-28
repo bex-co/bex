@@ -436,7 +436,6 @@ k -n bex-system delete pod -l egress-gw-matrix=image-pull --ignore-not-found --w
 REG_CERT_DIR=$(mktemp -d)
 (cd "$ROOT/scripts/fixtures/egress-matrix" && GOWORK=off go run ./main.go gen-cert "$PUBLIC_IP" "$REG_CERT_DIR")
 REG_GOOD_CRED="tenant-a:secret-a"
-REG_BAD_CRED="tenant-b:wrong-secret"
 
 k create namespace bex-system --dry-run=client -o yaml | k apply -f - >/dev/null
 k -n default create secret generic egress-reg-tls \

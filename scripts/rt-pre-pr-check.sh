@@ -533,7 +533,7 @@ while IFS= read -r path; do
 done <<<"$changed"
 
 if [ "${#sh_files[@]}" -gt 0 ] && command -v shellcheck >/dev/null 2>&1; then
-  if ! shellcheck "${sh_files[@]}"; then
+  if ! shellcheck "${sh_files[@]}" </dev/null; then
     echo "rt-pre-pr-check: FAIL — shellcheck failed" >&2
     fail=1
   fi

@@ -32,7 +32,10 @@
 2027-04-30 scripts/verify-elastic.sh After an autoscaler or scheduler change
 2027-04-30 scripts/verify-per-app-registry-isolation.sh After a registry auth or pull-policy change
 2027-04-30 scripts/verify-registry-auth.sh After a Zot auth, credential or network-policy change
+2027-05-31 scripts/auth-verify.sh After a Kratos, Hydra or auth database change
+2027-05-31 scripts/samples-lifecycle.sh After a change to how a deploy, suspend or delete works, on a dev-N
 2027-05-31 scripts/sandbox-probe.sh To compare sandbox substrates while ADR105 is undecided
+2027-05-31 scripts/verify-substrate.sh After a control-plane roll or a node pool change
 
 # Drills on a disposable cluster.
 2027-05-31 scripts/control-plane-roll-drill.sh Before a control-plane roll or handoff change ships
@@ -45,6 +48,7 @@
 2027-06-30 scripts/capi-metal-host-vswitch.sh When a bare-metal sandbox host joins
 2027-06-30 scripts/capi-template-drift.sh Before and after a machine template edit
 2027-06-30 scripts/ci-runner-load.py Before and after a CI change meant to shorten runner waits, over the same weekdays (w37/m1143)
+2027-06-30 scripts/funnel-counters.sh To read the open-signup funnel (docs/ADR075-user-onboarding.md)
 2027-06-30 scripts/metal-robot-firewall.sh When a bare-metal sandbox host joins
 2027-06-30 scripts/rule_test_inventory.py To compare the alert-rule tests' assertions before and after moving them
 2027-06-30 scripts/seccomp-render-v1/generate.sh When the seccomp profile or containerd's default changes

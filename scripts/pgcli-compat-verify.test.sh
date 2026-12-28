@@ -3,7 +3,6 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 verifier="$repo_root/scripts/pgcli-compat-verify.sh"
-pty_runner="$repo_root/scripts/render-cli-pty.py"
 shim="$repo_root/scripts/pgcli-verify-client.sh"
 tmp="$(mktemp -d)"
 server_pid=""

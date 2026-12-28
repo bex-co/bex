@@ -130,7 +130,7 @@ fi
 # keys and root token. This derives the list from the tree rather than naming
 # workflows, so a NEW admin.conf fetcher is caught the day it is added. A
 # fetcher runs one of the scripts (`bash|sh <script>`, or `run: <script>`); a
-# workflow that only names one, such as scripts.yml's shellcheck file list,
+# workflow that only names one, such as a shellcheck file list,
 # fetches nothing. Check 11 reads the same rule (RUNS_FETCHER in
 # scripts/lib/public_log_check.py); change both together.
 admin_conf_fetchers() {

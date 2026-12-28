@@ -142,6 +142,7 @@ if [ -z "$fn" ]; then
   bad "deploy.yml no longer defines opensandbox_converged"
 else
   # shellcheck disable=SC1090
+  # shellcheck source=/dev/null
   source /dev/stdin <<<"$fn"
   sleep() { :; }
   # converged <deployment json>: 0 when the deploy would leave it alone.

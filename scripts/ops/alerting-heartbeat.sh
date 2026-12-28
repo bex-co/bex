@@ -55,14 +55,14 @@ cleanup() {
 trap cleanup EXIT
 forward_url="" forward_err=""
 forward() {
-  local log="$pf_dir/${1##*/}.log" i port
+  local log="$pf_dir/${1##*/}.log" port
   forward_url="" forward_err=""
   # The background job opens $log itself, possibly after the first read below:
   # create it here so that read never fails on a missing file.
   : >"$log"
   kubectl -n monitoring port-forward "$1" ":$2" --request-timeout=20s >"$log" 2>&1 &
   pf_pids+=("$!")
-  for i in $(seq 1 40); do
+  for _ in $(seq 1 40); do
     port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" | head -1)"
     [ -n "$port" ] && { forward_url="http://127.0.0.1:$port"; return 0; }
     kill -0 "${pf_pids[${#pf_pids[@]}-1]}" 2>/dev/null || break
@@ -128,11 +128,11 @@ fi
 
 # probe <name> <url> — any HTTP answer below 500 is up; three tries.
 probe() {
-  local name="$1" url="$2" code=000 i
+  local name="$1" url="$2" code=000
   if [ -n "$FIXTURES" ]; then
     code="$(cat "$FIXTURES/$name.code" 2>/dev/null || echo 000)"
   else
-    for i in 1 2 3; do
+    for _ in 1 2 3; do
       code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$url" 2>/dev/null || echo 000)"
       [ "$code" != 000 ] && [ "$code" -lt 500 ] && break
       sleep 5

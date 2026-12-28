@@ -46,7 +46,8 @@ CHECK_FILES = {"scripts/script_callers.py": "python3", "scripts/run_tests.py": "
                "scripts/skill-layout-validate.sh": "bash", "scripts/skills-lock-validate.mjs": "node",
                "scripts/platform-deprecations-validate.sh": "bash", "scripts/ci-schedule-drift.sh": "bash",
                "scripts/build-toolchain-freshness.sh": "bash", "scripts/github-actions-validate.sh": "bash",
-               "scripts/image-pin-validate.sh": "bash", "scripts/ops/install-hcloud-csi.sh": "bash"}
+               "scripts/image-pin-validate.sh": "bash", "scripts/shellcheck-validate.sh": "bash",
+               "scripts/ops/install-hcloud-csi.sh": "bash"}
 
 
 class Gate(unittest.TestCase):
@@ -112,12 +113,13 @@ class Gate(unittest.TestCase):
         self.assertNotIn("install-hcloud-csi.sh", log)
         self.assertIn("passed", err)
 
-    def test_the_actions_guard_runs_only_for_github_or_scripts_changes_and_the_csi_pin_with_its_file(self):
+    def test_the_actions_guard_and_shellcheck_run_only_for_what_they_read_and_the_csi_pin_with_its_file(self):
         self.write("deploy/hcloud-csi/reviewed.values.json", "{}\n")
         self.commit("a values file")
         code, err = self.gate()
         self.assertEqual(code, 0, err)
         self.assertNotIn("github-actions-validate.sh", self.ran())
+        self.assertNotIn("shellcheck-validate.sh", self.ran())
         self.assertIn("install-hcloud-csi.sh validate-pin", self.ran())
 
     def test_a_check_the_push_breaks_refuses_it_naming_the_new_line(self):
@@ -304,7 +306,7 @@ class RealTree(unittest.TestCase):
                  if line.strip().startswith("- name:")}
         jobs, _ = scripts_gate.plan(["scripts/x.sh"], set(), HERE.parent, tests=False)
         here = {job.name for job in jobs}
-        self.assertEqual(len(here), len(scripts_gate.CHECKS) + 3, "a check scripts.yml no longer runs")
+        self.assertEqual(len(here), len(scripts_gate.CHECKS) + 4, "a check scripts.yml no longer runs")
         self.assertEqual(steps - here - scripts_gate.NOT_HERE.keys(), set(), "a step neither runs here nor is placed")
         self.assertEqual((here | scripts_gate.NOT_HERE.keys()) - steps, set(), "a check or placement names no step")
 

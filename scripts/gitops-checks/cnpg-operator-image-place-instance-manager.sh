@@ -106,7 +106,7 @@ for chart in kratos hydra openfga openbao traefik; do
   done
   for values in "${layerings[@]}"; do
     echo "==> helm template locked $chart -n $ns -f $values"
-    # shellcheck disable=SC2086 — $values intentionally splits into -f args
+    # shellcheck disable=SC2086 # $values intentionally splits into -f args
     helm template "$chart" "${chart_archives[$chart]}" -n "$ns" -f $values >/dev/null \
       || { echo "FAIL: $chart values do not render against its locked chart" >&2; fail=1; }
   done

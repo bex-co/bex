@@ -50,7 +50,7 @@ main() {
   # broke `bash bao-init.sh` from inside scripts/).
   local here; here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   cd "$here/../.."
-  # shellcheck disable=SC1091 — defines bao_resolve_endpoints / bao_cleanup_forwards
+  # shellcheck disable=SC1091 # defines bao_resolve_endpoints / bao_cleanup_forwards
   source "$here/bao-endpoints.sh"
 
   # Load .env for the unseal keys + root token, but only when they aren't

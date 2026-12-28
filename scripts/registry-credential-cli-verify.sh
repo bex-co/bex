@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2154 # the ERR trap assigns rc
 # Prove the unmodified render-oss/cli threads --registry-credential through
 # service create and update and that bex binds it to the resulting App. Invoke through
 # scripts/cli-compat.sh so RENDER_HOST/API_KEY/WORKSPACE and RENDER_BIN are set.

@@ -414,7 +414,7 @@ echo parallel >>"$repo/lego/backend/internal/cachetest/a.txt"
 commit "backend and dashboard inputs"
 cli_gate HEAD~1 || fail "concurrent suites failed: $(cat "$tmp/err")"
 rm -f "$tmp/backend.started" "$tmp/dashboard.started"
-if YARN_FAIL=test cli_gate HEAD~1; then fail "parallel dashboard failure was ignored"; fi
+if YARN_FAIL="test" cli_gate HEAD~1; then fail "parallel dashboard failure was ignored"; fi
 [ -f "$tmp/backend.started" ] && [ -f "$tmp/dashboard.started" ] || fail "the failing dashboard run did not join both suites"
 rm -f "$tmp/backend.started" "$tmp/dashboard.started"
 if CLI_FAIL='test -count=1 -timeout 60m -p 4 -exec /stub/testdb example/db' cli_gate HEAD~1; then fail "parallel backend failure was ignored"; fi
@@ -927,7 +927,7 @@ mkdir -p "$tmp/tc-gh" "$tmp/explicit-npx" \
   "$tmp/tc-home/.local/toolchains/node-v23.0.0/bin" \
   "$tmp/tc-home/.local/toolchains/go/bin" \
   "$tmp/tc-home/.local/toolchains/bin"
-cp "$tmp/gh" "$tmp/tc-gh/gh"
+cp "$tmp/gh" "$tmp/df" "$tmp/tc-gh/" # not the machine's df: a full disk would fail the suites below
 printf '#!/bin/sh\necho "node-v20.9.0 $*" >>"%s"\nexit 0\n' "$tmp/npx-resolve.log" >"$tmp/tc-home/.local/toolchains/node-v20.9.0/bin/npx"
 printf '#!/bin/sh\necho "node-v22.0.0 $*" >>"%s"\nexit 0\n' "$tmp/npx-resolve.log" >"$tmp/tc-home/.local/toolchains/node-v22.0.0/bin/npx"
 printf '#!/bin/sh\necho "shared-bin-yarn $*" >>"%s"\nexit 0\n' "$tmp/yarn-resolve.log" >"$tmp/tc-home/.local/toolchains/bin/yarn"

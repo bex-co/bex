@@ -60,7 +60,7 @@ import run_tests  # noqa: E402
 
 WORKFLOW = ".github/workflows/scripts.yml"
 # scripts.yml's static checks by its step names, each with the file it runs and its command, run from the
-# tree's root as the steps run them; plan() adds the CSI pin, the Actions guard and the image pin guard.
+# tree's root as the steps run them; plan() adds the CSI pin, the Actions guard, ShellCheck and the image pin guard.
 CHECKS = [
     ("Every script has a caller or a review date", "scripts/script_callers.py",
      ["python3", "-B", "scripts/script_callers.py"]),
@@ -85,10 +85,8 @@ NOT_HERE = {
     "Credential-holding jobs run scripts only from scripts/ops/": "ship-gates.sh's gate 20, on every push",
     "Production credential argv guard": "ship-gates.sh's gate 11, on every push",
     "kind kubeconfig guard": "ship-gates.sh, on every push",
-    # Neither turned main red from 2026-12-21 to 12-26.
     "Render SDK hosting leg, objects walks and models check self-test": "CI alone: it installs the pinned SDKs",
-    "Install ShellCheck": "CI alone",
-    "Production script shellcheck": "CI alone: it needs the checksum-pinned ShellCheck",
+    "Install ShellCheck": "scripts/shellcheck-validate.sh, which fetches the same build where PATH has none",
 }
 # scripts.yml's checkout: the board left out but the dev-N slices and its AGENTS.md (w6/m157).
 SPARSE = ("/*", "!/.pm/", "/.pm/w*/dev-*/", "/.pm/AGENTS.md")
@@ -116,6 +114,10 @@ def plan(paths: list[str], tracked: set[str], repo: pathlib.Path, tests: bool) -
     if any(path.startswith((".github/", "scripts/")) for path in paths):
         found.append(Job("GitHub Actions SHA-pin + inventory guard", "scripts/github-actions-validate.sh",
                          ["bash", "scripts/github-actions-validate.sh"]))
+    # The one check that takes half a minute, on what it alone reads.
+    if any(path.endswith(".sh") or path in (".shellcheckrc", "scripts/githooks/pre-push") for path in paths):
+        found.append(Job("Production script shellcheck", "scripts/shellcheck-validate.sh",
+                         ["bash", "scripts/shellcheck-validate.sh"]))
     # At a base older than --changed, the whole tree, whose findings hold the push's.
     found.append(Job("Image digest-pin guard", "scripts/image-pin-validate.sh",
                      ["bash", "scripts/image-pin-validate.sh", "--changed"], stdin="".join(f"{p}\n" for p in paths),

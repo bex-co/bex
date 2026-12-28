@@ -110,8 +110,8 @@ echo "  (Launching a probe pod using App A's credential to try pulling App B's i
 
 # Extract App A's registry credential from its pull Secret.
 PULL_CFG=$(kubectl get secret "reg-pull-${APP_A}" -n "$APPS_NS" -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d 2>/dev/null)
-A_USER=$(echo "$PULL_CFG" | python3 -c "import sys,json; d=json.load(sys.stdin); a=d['auths']['$REGISTRY']; print(a['username'])")
-A_PASS=$(echo "$PULL_CFG" | python3 -c "import sys,json; d=json.load(sys.stdin); a=d['auths']['$REGISTRY']; print(a['password'])")
+# Without a login for this registry the pull below fails for want of one, which proves nothing.
+python3 -c "import sys,json; a=json.load(sys.stdin)['auths']['$REGISTRY']; a['username'], a['password']" <<<"$PULL_CFG"
 
 # Probe: try to pull App B's latest tag using App A's credential.
 # We use a Job (not kubectl run) so we can capture the pull error.

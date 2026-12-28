@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2154 # hint assigns the variable it is named
 # Structural guard for the CAPH overlay — pure client-side, no cluster (w1/m36 t007).
 # The baked-worker-image win (w1/m36) is only preserved if a future template edit
 # can't silently reintroduce the ~350MB of scale-up-hot-path downloads, and a

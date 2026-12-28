@@ -59,7 +59,7 @@ cd "$(dirname "$0")/.."
 # `go run`'s own PID is a wrapper, not its compiled child — walking up from the
 # repo root (no go.mod there; the workspace is lego/go.work) also fails to
 # resolve the module. Both bit this script before; build once instead (below).
-export GOWORK="$(pwd)/lego/go.work"
+export GOWORK="$PWD/lego/go.work"
 
 # shellcheck source=scripts/lib/throwaway-postgres.sh
 . scripts/lib/throwaway-postgres.sh
@@ -69,7 +69,6 @@ export GOWORK="$(pwd)/lego/go.work"
 . scripts/lib/wait-server.sh
 
 MON_NS=monitoring
-SYS_NS=bex-system
 AUTH_NS=${AUTH_NS:-auth} # a dev-N stack's Hydra is in dev-N-auth
 TRAEFIK_NS=traefik
 SVC=whoami-logs   # a dedicated App so a rerun never collides with examples/whoami
@@ -228,14 +227,13 @@ lokiq() { # $1=query $2=start(ns) $3=end(ns)
     --data-urlencode "limit=100" --data-urlencode "direction=backward"
 }
 WINDOW_START="$(date -u -v-5M +%s 2>/dev/null || date -u -d '5 min ago' +%s)000000000"
-for i in $(seq 1 30); do
+for _ in $(seq 1 30); do
   now="$(date -u +%s)000000000"
   n="$(lokiq "{namespace=\"$APP_NS\", app=\"$SVC\", container=\"app\"}" "$WINDOW_START" "$now" | jq '[.data.result[].values[]] | length')"
   [ "${n:-0}" -gt 0 ] && break
   sleep 2
 done
 [ "${n:-0}" -gt 0 ] || fail "no lines shipped to Loki after 60s — check the log-shipper DaemonSet"
-PRE_RESTART_END="$(date -u +%s)000000000"
 pass "boot line(s) for $OLD_POD are in Loki ($n line(s))"
 # A line names its instance by a public id derived from the pod name
 # (<resource>-<slug>, w4/m736), never by the name, and an `instance` filter
@@ -325,7 +323,7 @@ curl -sfk --connect-to "$HOST:443:127.0.0.1:$EDGE_PORT" "https://$HOST/$NONCE" >
 info "requested https://$HOST/$NONCE through the edge; waiting for the access line to ship"
 
 req=""
-for i in $(seq 1 30); do
+for _ in $(seq 1 30); do
   req="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&type=request&limit=100")"
   # The nonce is the request path, a label since w4/m325 (the message is
   # Render's summary); an older bex-api kept it in the raw access line.
@@ -408,14 +406,14 @@ spec:
     echo '{"level":"error","msg":"planted failure $NONCE"}';
     echo 'plain text, not json $NONCE'
 YAML
-for i in $(seq 1 30); do kubectl -n "$APP_NS" get cronjob "$JSVC" >/dev/null 2>&1 && break; sleep 2; done
+for _ in $(seq 1 30); do kubectl -n "$APP_NS" get cronjob "$JSVC" >/dev/null 2>&1 && break; sleep 2; done
 kubectl -n "$APP_NS" get cronjob "$JSVC" >/dev/null 2>&1 || fail "the operator never created CronJob/$JSVC"
 kubectl -n "$APP_NS" create job "$JSVC-$NONCE" --from="cronjob/$JSVC" >/dev/null
 kubectl -n "$APP_NS" wait --for=condition=complete "job/$JSVC-$NONCE" --timeout=120s >/dev/null \
   || fail "the JSON-logging fixture job never completed"
 
 errs=""
-for i in $(seq 1 30); do
+for _ in $(seq 1 30); do
   errs="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$JSVC&type=app&level=error&limit=100")"
   [ "$(echo "$errs" | jq '.logs | length')" -gt 0 ] && break
   sleep 2

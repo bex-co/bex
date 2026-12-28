@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034 # the loops read each fragment by name
 # Pins scripts/ops/lib/kratos-oidc-fragment.sh, the Kratos oidc.yaml config
 # fragment scripts/ops/auth-secrets.sh writes (docs/ADR012-auth.md §10, §9b;
 # w7/m465, w7/m468): each of the four social providers is enabled on its own

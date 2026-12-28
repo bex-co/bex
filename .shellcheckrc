@@ -1,0 +1,10 @@
+# scripts/shellcheck-validate.sh runs ShellCheck on every tracked shell script.
+# A sourced file is read wherever it is, so a finding never depends on which
+# files one run was given.
+external-sources=true
+source-path=SCRIPTDIR
+source-path=.
+# `VAR= command`, a loop over one item and a name with a dash in it, all meant.
+disable=SC1007
+disable=SC2043
+disable=SC2100

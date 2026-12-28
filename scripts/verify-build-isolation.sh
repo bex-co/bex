@@ -82,8 +82,8 @@ deny_nc() {
 }
 
 server_dry_run() {
-  local name="$1" image="$2" verify_label="$3" expect="$4" output rc=0
-  output="$(kubectl create --dry-run=server -f - >/dev/null 2>&1 <<EOF
+  local name="$1" image="$2" verify_label="$3" expect="$4" rc=0
+  kubectl create --dry-run=server -f - >/dev/null 2>&1 <<EOF || rc=$?
 apiVersion: v1
 kind: Pod
 metadata:
@@ -109,7 +109,6 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
 EOF
-  )" || rc=$?
   if [ "$expect" = allow ] && [ "$rc" -eq 0 ]; then
     pass "$name"
   elif [ "$expect" = deny ] && [ "$rc" -ne 0 ]; then
@@ -117,7 +116,6 @@ EOF
   else
     fail "$name (server dry-run outcome did not match $expect)"
   fi
-  unset output
 }
 
 cleanup() {

@@ -101,7 +101,7 @@ wait_status "$busy" running 300
 wait_status "$idle" running 300
 idle_from=$SECONDS
 read -r busy_pod busy_node busy_cr < <(find_pod "$busy")
-read -r idle_pod idle_node idle_cr < <(find_pod "$idle")
+read -r idle_pod _ idle_cr < <(find_pod "$idle")
 memory_mib="$(kubectl -n "$namespace_a" get pod "$busy_pod" -o json | jq -r '.metadata.labels["bex.co/memory-mib"] // empty')"
 limits="$(kubectl -n "$namespace_a" get pod "$busy_pod" -o json | jq -c '{plan: .metadata.labels["bex.co/plan"], containers: [.spec.containers[] | {name, cpu: .resources.limits.cpu, memory: .resources.limits.memory}], initContainers: [.spec.initContainers[]? | {name, cpu: .resources.limits.cpu}], overhead: .spec.overhead}')"
 measure sandboxes "$(jq -cn --arg b "$busy" --arg bp "$busy_pod" --arg bc "$busy_cr" --arg i "$idle" --arg ip "$idle_pod" --arg ic "$idle_cr" --arg m "${memory_mib:-}" --argjson l "$limits" \

@@ -40,7 +40,7 @@ set -euo pipefail
 # any cwd (a relative dirname would be stale after the cd).
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/../.."
-# shellcheck disable=SC1091 — defines bao_resolve_endpoints / bao_cleanup_forwards
+# shellcheck disable=SC1091 # defines bao_resolve_endpoints / bao_cleanup_forwards
 source "$here/bao-endpoints.sh"
 
 # bex-api logs in with this role (internal/secrets/store.go), and it is bound to

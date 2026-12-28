@@ -319,6 +319,7 @@ write_back_case() (
       git show origin/main:deploy/gitops/base/bex.yaml | grep -qF "controller=$IMAGE@$digest"
       [ "$(grep -c '^OPERATOR_IMAGE=' env)" = 1 ]
       # A repeat with all digests pinned still publishes rollout values.
+      # shellcheck disable=SC2238 # a file named env
       : >env
       bash -e "$tmp/write-back.sh" >output 2>&1
       [ "$(wc -l <attempts)" -eq "$count" ]

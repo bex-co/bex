@@ -53,6 +53,7 @@ bao_resolve_endpoints() {
       port=$((port + 1))
     done
   fi
+  # shellcheck disable=SC2034 # the callers read it
   bao_leader="${bao_urls[0]}"
 }
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034,SC2261 # check evals strings that read them; one : truncates three files
 # Custody contract of scripts/lib/analytics-bootstrap.sh (w7/m153): an unowned
 # Secret is applied and made adoptable, a SealedSecret-owned Secret is never
 # rewritten, and SEAL_TO reseals. The Secret is password-only — Grafana connects

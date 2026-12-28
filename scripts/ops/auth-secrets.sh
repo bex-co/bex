@@ -253,7 +253,9 @@ kratos_keys=(dsn "$(dsn kratos-db kratos)" secretsDefault "$(ory_list "$KRATOS_S
 oidc_yaml="$(kratos_oidc_fragment)"
 secret_values_unchanged "$NS" kratos "${kratos_keys[@]}"
 held_oidc_yaml="$(kubectl -n "$NS" get secret kratos --ignore-not-found -o jsonpath='{.data.oidc\.yaml}' | base64 --decode)"
+# shellcheck disable=SC2178 # a string here; a sourced function has a local array so named
 changed="$(kratos_oidc_changed_credentials "$held_oidc_yaml" "$oidc_yaml" | paste -sd, -)"
+# shellcheck disable=SC2128 # as above
 if [ -n "$changed" ] && [ "${BEX_SECRET_CHANGE:-0}" != "1" ]; then
   echo "auth-secrets: $NS/kratos oidc.yaml already holds a different $changed; refusing to replace it (BEX_SECRET_CHANGE=1 rotates on purpose)" >&2
   exit 3

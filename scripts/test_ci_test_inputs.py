@@ -451,7 +451,7 @@ class RealTree(unittest.TestCase):
 
     def test_the_new_suites_scan_what_their_lists_missed(self):
         # Registered after gitops.yml: each read below was missing from its
-        # workflow's paths, and scripts.yml's folded shellcheck list only reads.
+        # workflow's paths.
         repo, tracked = HERE.parent, cti._tracked(HERE.parent)
 
         def scan(workflow):
@@ -464,7 +464,6 @@ class RealTree(unittest.TestCase):
         self.assertIn(".github/workflows/s3-contract.yml", found["lego/backend/go.mod"], "setup-go's version file")
         _, scripts = scan(".github/workflows/scripts.yml")
         self.assertIn("scripts/secret-argv-validate.sh", scripts)
-        self.assertNotIn("scripts/adr-registry-validate.sh", scripts, "shellcheck reads it; docs.yml runs it")
 
     def test_every_suite_fails_its_own_run_when_its_paths_drop_a_read(self):
         # The seven script-running suites once relied on scripts.yml and the

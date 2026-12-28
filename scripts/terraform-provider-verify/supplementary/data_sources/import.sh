@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Import each resource by its ID
 terraform import render_project.project prj-placeholder
 terraform import render_background_worker.worker srv-placeholder

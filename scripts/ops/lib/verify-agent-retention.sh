@@ -1,4 +1,4 @@
-# shellcheck shell=bash
+# shellcheck shell=bash disable=SC2154 # fixture_dir and run_id are the caller's
 # The agent leg's retention probe (ADR047 D12, w22/m413): a turn a person stops
 # keeps its disk, and the session's next message runs in a new sandbox that
 # starts from it.
@@ -80,6 +80,7 @@ verify_agent_retention() {
     sleep 5
   done
   [ -n "$next" ] || fail "the follow-up message got no new sandbox: $(jq -c '{phase, state, status, sandboxId}' "$read_out" 2>/dev/null)"
+  # shellcheck disable=SC2034 # the caller's cleanup reads it
   agent_retention_next_cr="$next"
   pod="$(wait_ready_pod "$namespace" "$next")" || fail "the follow-up turn's sandbox never reached Ready"
   container="$(workload_container "$namespace" "$pod")"
@@ -100,14 +101,14 @@ verify_agent_retention() {
 # agent_retention_registry: forward the registry, set agent_retention_zot_url,
 # and write a curl config with the read-only meter user (never printed).
 agent_retention_registry() {
-  local log="$fixture_dir/agent-retention-zot-pf.log" user pass port i
+  local log="$fixture_dir/agent-retention-zot-pf.log" user pass port
   user="$(kubectl -n bex-registry get secret bex-sandbox-registry -o jsonpath='{.data.reader-username}' | base64 -d)"
   pass="$(kubectl -n bex-registry get secret bex-sandbox-registry -o jsonpath='{.data.reader-password}' | base64 -d)"
   [ -n "$user" ] && [ -n "$pass" ] || return 1
   (umask 077 && printf 'user = "%s:%s"\n' "$user" "$pass" >"$fixture_dir/agent-retention-zot.curl")
   kubectl -n bex-registry port-forward svc/zot :5000 --request-timeout=20s >"$log" 2>&1 &
   agent_retention_forward_pid=$!
-  for i in $(seq 1 40); do
+  for _ in $(seq 1 40); do
     port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" 2>/dev/null | head -1 || true)"
     [ -n "$port" ] && { agent_retention_zot_url="http://127.0.0.1:$port"; return 0; }
     sleep 0.5
