@@ -1,6 +1,6 @@
 # w22 · m1233 — A script sends a credential through a port-forward only after its own forward is up
 
-**Worker:** worker22 **Goal:** every script that reaches a cluster service through `kubectl port-forward` uses one helper, so a key or token goes to that service and never to another process on the port. **Status:** in progress (t001 to t007 done; definition of done point 4 waits for a production deploy that carries the change)
+**Worker:** worker22 **Goal:** every script that reaches a cluster service through `kubectl port-forward` uses one helper, so a key or token goes to that service and never to another process on the port. **Status:** blocked (t001 to t007 done in `11e38d6799`; definition of done point 4 waits for the first production deploy that carries it, then t008)
 
 ## Tasks (in order)
 
@@ -53,8 +53,8 @@ Total: **8 tasks, ~2h30m** of agent time.
 - **Evidence:** reproduced twice with a stub `kubectl` and a dummy key. With another process on 38080, `scripts/ops/authz-model.sh:42-48` sent `OPENFGA_PRESHARED_KEY` to it in its first readiness probe, because the probe carries the bearer and any HTTP answer counts as ready. Under `DRY_RUN=1` it then exited 0.
 - **A second reason, apart from the first:** reading a forward's log too early was fixed one script at a time in `e5dff5697b`, `e8cd3c4700`, `aeda84c654` and `f1012f7bcc`. One helper holds that fix once. None of the four concerns credentials.
 - **Reach:** `deploy.yml` runs `authz-model.sh` on a hosted runner, where nothing else holds the port. The exposure is an operator's own machine, where another forward, to another cluster for example, can hold it.
-- **Goal linkage:** platform credentials reach only the service they are for ([ADR019](../../../docs/ADR019-infra-credentials.md)).
+- **Goal linkage:** platform credentials reach only the service they are for ([ADR019](../../../../docs/ADR019-infra-credentials.md)).
 - **Expected outcome:** a taken port ends a script with an error that names it, and the next port-forward bug is fixed in one place.
 - **Why now:** the defect is live in scripts operators run by hand, and three of the four log-race fixes landed in the last week.
-- **Collision:** [w22/146](../done/146.md) is editing `scripts/logs-verify.sh`. Land after it, or rebase onto it.
+- **Collision:** [w22/146](../../done/146.md) is editing `scripts/logs-verify.sh`. Land after it, or rebase onto it.
 - **Render parity task omitted:** no REST, GraphQL, MCP or dashboard surface changes.
