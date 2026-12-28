@@ -192,7 +192,7 @@ jobs:
       - name: validate the Cursor plugin and marketplace
         run: |
           validator="$RUNNER_TEMP/validate-template.mjs"
-          curl -fsSL -o "$validator" https://raw.githubusercontent.com/cursor/plugin-template/46216072ac5750f782f95bb325b4d12b7c3ae9c9/scripts/validate-template.mjs
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$validator" https://raw.githubusercontent.com/cursor/plugin-template/46216072ac5750f782f95bb325b4d12b7c3ae9c9/scripts/validate-template.mjs
           echo "826f55f546ce59500a6e3d7d32a15d90f3373cecc3b41486e75ae28b60647a4a  $validator" | sha256sum -c -
           node "$validator"
       # bex's OpenCode plugin (w4/789): the installer's and the plugin's
