@@ -340,10 +340,12 @@ if [ -n "$api_cloud_provider" ]; then
 fi
 
 # 2. Every replacement path must use server capacity fsn1 can still create.
+# The control plane runs cx33 (w22/m1232): never the 4 GB cx23, since a
+# member's working set is about 3.8 GiB, and cpx32 only through a flip here.
 echo "==> $OVERLAY control-plane replacement capacity"
 control_plane_type="$(yq -N "select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$control_plane_infra\") | .spec.template.spec.type" "$OVERLAY")"
-if [ "$control_plane_type" != "cpx32" ]; then
-  echo "FAIL: control-plane template '$control_plane_infra' uses '$control_plane_type' (want cpx32 while fsn1 cannot create cx33, since 2026-12-11; flip back to cx33 here and in the overlay once it can — docs/ADR053)" >&2
+if [ "$control_plane_type" != "cx33" ]; then
+  echo "FAIL: control-plane template '$control_plane_infra' uses '$control_plane_type' (want cx33: never the 4 GB cx23, and cpx32 only while fsn1 cannot create cx33 — then repoint to bex-control-plane-cpx32-k135 and flip this check in the same commit, docs/ADR053 § Fallback)" >&2
   fail=1
 fi
 

@@ -758,10 +758,22 @@ d="$(fixture dual-stack-list-stale)"
 yq -i 'select((.kind=="HCloudMachineTemplate" and .metadata.name=="bex-tenant-xxl-k135-ccx43") | not)' "$d/cluster.yaml"
 assert "an exemption left behind by a removed template" 1 "$d" "names HCloudMachineTemplate/bex-tenant-xxl-k135-ccx43, which no overlay declares"
 # The control plane is out of the rule's scope: a new control-plane template
-# without publicNetwork passes.
+# without publicNetwork passes, with the KubeadmControlPlane pointed at it.
 d="$(fixture public-network-control-plane)"
 yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-control-plane-k135") | .metadata.name) = "bex-control-plane-k136"' "$d/cluster.yaml"
+yq -i '(select(.kind=="KubeadmControlPlane") | .spec.machineTemplate.infrastructureRef.name) = "bex-control-plane-k136"' "$d/cluster.yaml"
 assert "a new dual-stack control-plane template" 0 "$d"
+
+# The control plane runs cx33 (w22/m1232). cpx32 is its stock-out fallback,
+# reached only by flipping the check with the overlay, and the 4 GB cx23 is
+# below a member's working set.
+kcp_ref='select(.kind=="KubeadmControlPlane") | .spec.machineTemplate.infrastructureRef.name'
+d="$(fixture control-plane-back-on-cpx32)"
+yq -i "($kcp_ref) = \"bex-control-plane-cpx32-k135\"" "$d/cluster.yaml"
+assert "the control plane back on cpx32 without the check's flip" 1 "$d" "control-plane template 'bex-control-plane-cpx32-k135' uses 'cpx32' (want cx33"
+d="$(fixture control-plane-on-cx23)"
+yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-control-plane-k135") | .spec.template.spec.type) = "cx23"' "$d/cluster.yaml"
+assert "the control plane on the 4 GB cx23" 1 "$d" "control-plane template 'bex-control-plane-k135' uses 'cx23' (want cx33: never the 4 GB cx23"
 
 # ── No check pipes its text into `grep -q` ───────────────────────────────────
 # The race clusterapi-validate.sh's header describes lost about one match in 600

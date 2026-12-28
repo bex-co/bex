@@ -2537,14 +2537,15 @@ spec:
     infrastructureRef:
       apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
       kind: HCloudMachineTemplate
-      # cx33 (Intel, 4 vCPU / 8 GB) capacity returned to fsn1 (docs/ADR053);
-      # the control plane is rotated back to the cx33 template below. Roll ONE
-      # etcd member at a time and keep CP on 8 GB cx33 (never 4 GB cx23 — CP
-      # live memory is ~3.8 GiB). cpx32 stays the fallback for the next
-      # stock-out (repoint to bex-control-plane-cpx32-k135). That stock-out
-      # came back on 2026-12-11: fsn1 refused every cx33 for the 1.35 hop
-      # (w5/m988), so the control plane runs cpx32 until cx33 returns.
-      name: bex-control-plane-cpx32-k135
+      # cx33, 4 vCPU / 8 GB (docs/ADR053). Never the 4 GB cx23: each member's
+      # memory working set was 3.4-3.9 GiB and its root filesystem 40-43 GiB on
+      # 2026-12-28. The KCP rolls ONE etcd member at a time. fsn1 refused every
+      # cx33 for the 1.35 hop on 2026-12-11 (w5/m988), so the control plane ran
+      # on cpx32 until w22/m1232 moved it back, after a probe server of the
+      # type was created in fsn1 (docs/ADR053 § Fallback). cpx32 stays the
+      # fallback for the next stock-out: repoint to bex-control-plane-cpx32-k135
+      # here and flip scripts/clusterapi-validate.sh in the same commit.
+      name: bex-control-plane-k135
   # 3 = etcd quorum (rearchitecture decision 2) — CP is HA and tainted; the KCP
   # webhook forbids even counts with stacked etcd.
   replicas: 3
