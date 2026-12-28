@@ -81,6 +81,32 @@ The hold releases at once when the Machine has no node or its node is gone or no
 kubectl -n bex-capi annotate machine <machine> pre-terminate.delete.hook.machine.cluster.x-k8s.io/bex-apiserver-handoff-
 ```
 
+### Putting a stopped API server back
+
+The agent only moves the manifest aside, and drain-guard never withdraws a request, because the node is on its way out. When such a node stays after all, put its API server back by hand. A Machine that is still being deleted is asked again, so let that one go.
+
+**Another API server answers.** Withdraw the request first, then put the file back:
+
+```bash
+kubectl annotate node <node> drain-guard.bex.co/stop-apiserver-
+kubectl uncordon <node>
+# on the node, as root
+cd /etc/kubernetes/manifests && mv .kube-apiserver.yaml.stopped-by-bex kube-apiserver.yaml
+```
+
+**No API server answers.** The request cannot be withdrawn yet, and the agent moves `kube-apiserver.yaml` aside again within 2 s of an API server answering. Start one under another file name, which the agent leaves alone:
+
+1. On one control-plane node, as root: `cd /etc/kubernetes/manifests && mv .kube-apiserver.yaml.stopped-by-bex kube-apiserver-recovery.yaml`. The API server answers in about 40 s.
+2. Withdraw every request, and uncordon the nodes that stay:
+
+   ```bash
+   kubectl annotate nodes -l node-role.kubernetes.io/control-plane drain-guard.bex.co/stop-apiserver-
+   kubectl uncordon <node>
+   ```
+
+3. On each other control-plane node, put the file back under its own name, as above.
+4. Once those answer, rename the first node's file: `mv kube-apiserver-recovery.yaml kube-apiserver.yaml`. This restarts its API server, about 40 s. Do not skip it: the agent and kubeadm know the manifest only by that name.
+
 To check the hand-off before a production roll, run `scripts/control-plane-roll-drill.sh up`, then `run --handoff` (and `run` for the behavior without it) on the CAPD mock, and `down`.
 
 ## What the identity can do
@@ -94,7 +120,7 @@ To check the hand-off before a production roll, run `scripts/control-plane-roll-
 The fail-closed policy `bex-drain-guard-writes` (`deploy/gitops/base/drain-guard-admission.yaml`) narrows every write to six changes:
 
 - its own hook annotations on a Machine (the pre-drain hook and the control-plane hand-off hook);
-- `spec.unschedulable: true` on a Node;
+- `spec.unschedulable: true` on a Node outside the control plane (Cluster API's own drain cordons a control-plane node it removes);
 - `drain-guard.bex.co/leaving:NoSchedule` on a Node that Cluster API's `outdated-revision` taint already marks, and its removal;
 - `drain-guard.bex.co/stop-apiserver`, set once to a UTC time, on a cordoned control-plane Node;
 - the evacuation annotation on an App Deployment's pod template;
@@ -105,5 +131,6 @@ Check it with:
 ```bash
 kubectl auth can-i get secret/bex-kubeconfig -n bex-capi --as=system:serviceaccount:bex-system:bex-drain-guard   # no
 kubectl label node <n> x=y --as=system:serviceaccount:bex-system:bex-drain-guard --dry-run=server                # denied
-kubectl cordon <n> --as=system:serviceaccount:bex-system:bex-drain-guard --dry-run=server                       # allowed
+kubectl cordon <worker> --as=system:serviceaccount:bex-system:bex-drain-guard --dry-run=server                  # allowed
+kubectl cordon <control-plane> --as=system:serviceaccount:bex-system:bex-drain-guard --dry-run=server           # denied
 ```

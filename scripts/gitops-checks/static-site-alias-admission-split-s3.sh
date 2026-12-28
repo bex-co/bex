@@ -156,6 +156,7 @@ for required_activator_guard in \
 done
 for required_drain_guard_clause in \
   "request.userInfo.username == 'system:serviceaccount:bex-system:bex-drain-guard'" \
+  "!('node-role.kubernetes.io/control-plane' in oldObject.metadata.?labels.orValue({}))" \
   "object.spec.selector.?matchLabels['app.bex.co/app'].orValue('') == object.metadata.name" \
   "object.spec.template.metadata.?finalizers.orValue([])" \
   "object.spec.template.metadata.?ownerReferences.orValue([])" \

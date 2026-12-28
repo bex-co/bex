@@ -53,8 +53,8 @@ const drainGuardUser = "system:serviceaccount:bex-system:bex-drain-guard"
 // TestAdmissionPolicyConfinesDrainGuard runs the production policy
 // (deploy/gitops/base/drain-guard-admission.yaml) in a real API server. The
 // identity holds cluster-admin here, so every denial below is the policy's,
-// not RBAC's: drain-guard may set or clear its own hook, cordon, and mark an
-// App for evacuation, and nothing else.
+// not RBAC's: drain-guard may set or clear its own hook, cordon a node outside
+// the control plane, and mark an App for evacuation, and nothing else.
 func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 	env := &envtest.Environment{BinaryAssetsDirectory: envtestAssets(t), CRDs: []*apiextensionsv1.CustomResourceDefinition{machineCRD()}}
 	cfg, err := env.Start()
@@ -194,6 +194,7 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 		{"node: a request plus another annotation", false, merge(cpCordoned, `{"metadata":{"annotations":{"`+apiserverhandoff.StopAnnotation+`":"2026-12-11T08:59:00Z","x":"y"}}}`)},
 		{"node: a request plus an uncordon", false, merge(cpCordoned, `{"metadata":{"annotations":{"`+apiserverhandoff.StopAnnotation+`":"2026-12-11T08:59:00Z"}},"spec":{"unschedulable":false}}`)},
 		{"node: cordon", true, merge(nodeA, `{"spec":{"unschedulable":true}}`)},
+		{"node: cordon a control-plane node", false, merge(cpServing, `{"spec":{"unschedulable":true}}`)},
 		{"node: uncordon", false, merge(nodeA, `{"spec":{"unschedulable":false}}`)},
 		{"node: cordon plus a label", false, merge(nodeA, `{"metadata":{"labels":{"x":"y"}},"spec":{"unschedulable":true}}`)},
 		{"node: cordon plus a taint", false, merge(nodeA, `{"spec":{"unschedulable":true,"taints":[{"key":"x","effect":"NoSchedule"}]}}`)},

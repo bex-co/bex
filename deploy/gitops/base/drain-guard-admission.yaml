@@ -8,7 +8,8 @@
 #
 #   - Machines: add or remove its own pre-drain hook annotation, or its own
 #     pre-terminate API-server hand-off hook (w9/m1192), nothing else;
-#   - Nodes: cordon (spec.unschedulable true), nothing else; never uncordon;
+#   - Nodes: cordon one outside the control plane (spec.unschedulable true),
+#     nothing else; never uncordon;
 #     or put its own NoSchedule taint (drain-guard.bex.co/leaving, w9/m1194) on
 #     a node Cluster API already marks outdated, and take it off;
 #     or ask a cordoned control-plane node to stop its kube-apiserver
@@ -96,10 +97,13 @@ spec:
         has(object.spec.configSource) == has(oldObject.spec.configSource) &&
         (!has(object.spec.configSource) || object.spec.configSource == oldObject.spec.configSource)
     # A cordon: unschedulable ends true, and every other spec field, label and
-    # annotation is untouched.
+    # annotation is untouched. Never a control-plane node: drain-guard guards
+    # only the serving pools, and Cluster API's own drain cordons a control-plane
+    # node it removes.
     - name: nodeWrite
       expression: >-
         variables.sameNode &&
+        !('node-role.kubernetes.io/control-plane' in oldObject.metadata.?labels.orValue({})) &&
         object.spec.?unschedulable.orValue(false) &&
         object.spec.?taints.orValue([]) == oldObject.spec.?taints.orValue([])
     # The leaving mark (w9/m1194): only drain-guard's own taint comes or goes, a
@@ -180,10 +184,10 @@ spec:
       reason: Forbidden
       message: >-
         drain-guard may only set or clear its pre-drain or API-server hand-off hook
-        on a Machine, cordon a Node, set or clear drain-guard.bex.co/leaving on a Node
-        of an outgoing MachineSet, ask a cordoned control-plane Node to stop its
-        API server, or set drain-guard.bex.co/moving-from on an App's Deployment or
-        drain-guard.bex.co/evacuated-from on its pod template
+        on a Machine, cordon a Node outside the control plane, set or clear
+        drain-guard.bex.co/leaving on a Node of an outgoing MachineSet, ask a cordoned
+        control-plane Node to stop its API server, or set drain-guard.bex.co/moving-from
+        on an App's Deployment or drain-guard.bex.co/evacuated-from on its pod template
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
