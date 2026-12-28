@@ -285,7 +285,7 @@ func TestRepoEnvironmentBuildToPrebuiltSession(t *testing.T) {
 	if names := builder.env[secretNamesEnv]; !strings.Contains(names, "WS_TOKEN") || !strings.Contains(names, "NPM_TOKEN") || strings.Contains(names, "NAMED") {
 		t.Fatalf("scrub list = %q", names)
 	}
-	for _, key := range []string{"BEX_AGENT_PROMPT", "BEX_AGENT_MODEL_PROXY_URL", "BEX_AGENT_ARGS", sandbox.ModelAPIKeyEnvVar} {
+	for _, key := range []string{"BEX_AGENT_PROMPT", "BEX_AGENT_MODEL_PROXY_URL", "BEX_AGENT_PROFILE", sandbox.ModelAPIKeyEnvVar} {
 		if _, ok := builder.env[key]; ok {
 			t.Fatalf("builder env carries %s", key)
 		}

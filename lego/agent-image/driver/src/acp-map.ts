@@ -15,7 +15,10 @@
  */
 
 import type { UIMessageChunk } from "ai";
-import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
+import type {
+  PlanEntry,
+  SessionUpdate,
+} from "@agentclientprotocol/sdk/unstable";
 import { stampSourceTimestamp, utcNow } from "./timestamp.js";
 
 // The single ACP → UI-message-stream translation. Every `session/update` the
@@ -35,6 +38,12 @@ import { stampSourceTimestamp, utcNow } from "./timestamp.js";
 // (replace) successive plans into a single evolving block instead of appending.
 const PLAN_PART_ID = "acp-plan";
 
+// DeepSeek Harness keeps its task list with this tool. Its ACP server reports
+// the call like any other, titled with the tool's name and holding the whole
+// list, and never sends a plan.
+const TODO_TOOL = "todo_write";
+const planStatuses = ["pending", "in_progress", "completed"] as const;
+
 // `name` is the part's identity from the opening update; `title` and `input`
 // follow refinements until the call publishes its output.
 interface ToolState {
@@ -43,6 +52,11 @@ interface ToolState {
   input: unknown;
   finished: boolean;
 }
+
+type ToolCallUpdate = Extract<
+  SessionUpdate,
+  { sessionUpdate: "tool_call" | "tool_call_update" }
+>;
 
 type ToolContent =
   | ReadonlyArray<{ type: string; [key: string]: unknown }>
@@ -77,6 +91,11 @@ export function createUpdateMapper(
   let open: TextBlock | null = null;
   let sequence = 0;
   const tools = new Map<string, ToolState>();
+  // Calls of the task list tool the agent has no answer to yet.
+  const todoCalls = new Map<
+    string,
+    { call: ToolCallUpdate; entries: PlanEntry[] }
+  >();
   // One publication instant per map()/flush() so start/delta/end in the same
   // ACP update share a clock reading; the fake test clock then advances per update.
   let publishedAt = "";
@@ -172,6 +191,34 @@ export function createUpdateMapper(
     });
   };
 
+  const pushPlan = (out: UIMessageChunk[], entries: PlanEntry[]): void => {
+    out.push({ type: "data-acp-plan", id: PLAN_PART_ID, data: { entries } });
+  };
+
+  // mapTodoCall shows an accepted task list as the plan and not as a tool
+  // call, as claude-agent-acp does for Claude Code's. A refused one changes no
+  // plan, so it is opened as the failed call it is. It reports whether update
+  // is dealt with.
+  const mapTodoCall = (
+    out: UIMessageChunk[],
+    update: ToolCallUpdate,
+  ): boolean => {
+    const { toolCallId, status } = update;
+    const listed = todoEntries(update);
+    if (listed) todoCalls.set(toolCallId, { call: update, entries: listed });
+    const todo = todoCalls.get(toolCallId);
+    if (!todo) return false;
+    if (status !== "completed" && status !== "failed") return true;
+    todoCalls.delete(toolCallId);
+    if (status === "completed") {
+      pushPlan(out, todo.entries);
+      return true;
+    }
+    const { title, kind, rawInput } = todo.call;
+    ensureToolStarted(out, toolCallId, title, kind, rawInput);
+    return false;
+  };
+
   const map = (update: SessionUpdate): UIMessageChunk[] => {
     publishedAt = now();
     const out: UIMessageChunk[] = [];
@@ -196,16 +243,13 @@ export function createUpdateMapper(
       }
       case "plan": {
         closeOpen(out);
-        out.push({
-          type: "data-acp-plan",
-          id: PLAN_PART_ID,
-          data: { entries: update.entries },
-        });
+        pushPlan(out, update.entries);
         break;
       }
       case "tool_call":
       case "tool_call_update": {
         closeOpen(out);
+        if (mapTodoCall(out, update)) break;
         ensureToolStarted(
           out,
           update.toolCallId,
@@ -332,6 +376,21 @@ export function createUpdateMapper(
       return stampAll(out);
     },
   };
+}
+
+// todoEntries is the list a call of the task list tool holds, as plan entries,
+// or undefined for any other call.
+function todoEntries({ title, rawInput }: ToolCallUpdate) {
+  if (title !== TODO_TOOL) return undefined;
+  const todos = (rawInput as { todos?: unknown } | null | undefined)?.todos;
+  if (!Array.isArray(todos)) return undefined;
+  const entries: PlanEntry[] = [];
+  for (const todo of todos) {
+    const status = planStatuses.find((known) => known === todo?.status);
+    if (!status || typeof todo.content !== "string") return undefined;
+    entries.push({ content: todo.content, status, priority: "medium" });
+  }
+  return entries;
 }
 
 function hasInput(rawInput: unknown): boolean {

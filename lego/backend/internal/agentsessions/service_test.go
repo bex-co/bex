@@ -110,14 +110,6 @@ func TestAgentSelectorIsClosedAndResolvesOnlyAbsoluteImagePaths(t *testing.T) {
 			t.Errorf("agentCommand(%q) = %q, want absolute %q", id, got, want)
 		}
 	}
-	codexArgs, codexEnv := agentRuntimeConfig(" CODEX ")
-	if codexArgs != "" || codexEnv != `{"DEFAULT_AUTH_REQUEST":"{\"methodId\":\"api-key\"}","NO_BROWSER":"1"}` {
-		t.Fatalf("codex runtime config = args %q env %q", codexArgs, codexEnv)
-	}
-	geminiArgs, geminiEnv := agentRuntimeConfig("gemini")
-	if geminiArgs != `["--acp"]` || geminiEnv != `{"GEMINI_CLI_INTEGRATION_TEST":"true"}` {
-		t.Fatalf("gemini runtime config = args %q env %q", geminiArgs, geminiEnv)
-	}
 	for _, agent := range []string{"./adapter", "/workspace/adapter", "claude-agent-acp", "unknown"} {
 		req := CreateRequest{Repo: str("bex-co/example"), Branch: "bex-agent/test", AgentConfig: AgentConfig{Agent: agent, Task: "test"}}
 		if err := validateCreate(&req); err == nil {
@@ -1540,12 +1532,13 @@ func TestCreateInjectsGitProxyAndTurnGrantConfig(t *testing.T) {
 	if env["BEX_AGENT_REPOSITORY"] != "bex-co/example" || env["BEX_AGENT_BRANCH"] != "bex-agent/session-test" {
 		t.Fatalf("repo/branch env = %q/%q", env["BEX_AGENT_REPOSITORY"], env["BEX_AGENT_BRANCH"])
 	}
-	var childEnv map[string]string
-	if err := json.Unmarshal([]byte(env["BEX_AGENT_ENV_JSON"]), &childEnv); err != nil {
-		t.Fatalf("codex child env = %q: %v", env["BEX_AGENT_ENV_JSON"], err)
-	}
-	if childEnv["DEFAULT_AUTH_REQUEST"] != `{"methodId":"api-key"}` || childEnv["NO_BROWSER"] != "1" {
-		t.Fatalf("codex child env = %#v", childEnv)
+	// The driver takes the adapter's arguments and environment from its own
+	// image. An image from before w3-routine/291 refuses the session when these
+	// differ from its release's, and a deploy or a rollback can pair the two.
+	for _, name := range []string{"BEX_AGENT_ARGS", "BEX_AGENT_ENV_JSON"} {
+		if value, ok := env[name]; ok {
+			t.Errorf("%s = %q, want it left to the image", name, value)
+		}
 	}
 }
 

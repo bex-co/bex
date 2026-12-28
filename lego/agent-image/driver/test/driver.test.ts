@@ -52,10 +52,8 @@ test("configuration accepts only operator-owned adapter paths", () => {
   const config = loadConfig(
     hosted({
       BEX_AGENT_COMMAND: "/usr/local/bin/gemini",
-      BEX_AGENT_ARGS: '["--acp"]',
       BEX_AGENT_CWD: "/tmp/repo",
       BEX_AGENT_LISTEN_PORT: "9000",
-      BEX_AGENT_ENV_JSON: '{"GEMINI_CLI_INTEGRATION_TEST":"true"}',
     }),
   );
   assert.equal(config.command, "/usr/local/bin/gemini");
@@ -114,10 +112,6 @@ test("configuration accepts only operator-owned adapter paths", () => {
     "open",
   );
   assert.throws(
-    () => loadConfig(hosted({ BEX_AGENT_ARGS: "--flag" })),
-    /JSON array/,
-  );
-  assert.throws(
     () => loadConfig(hosted({ BEX_AGENT_COMMAND: "./tenant-adapter" })),
     /installed agent adapter path/,
   );
@@ -125,13 +119,6 @@ test("configuration accepts only operator-owned adapter paths", () => {
     () =>
       loadConfig(hosted({ BEX_AGENT_COMMAND: "/workspace/tenant-adapter" })),
     /installed agent adapter path/,
-  );
-  assert.throws(
-    () =>
-      loadConfig(
-        hosted({ BEX_AGENT_ENV_JSON: '{"ANTHROPIC_API_KEY":"bypass"}' }),
-      ),
-    /model credentials must use BEX_AGENT_MODEL_API_KEY/,
   );
 });
 

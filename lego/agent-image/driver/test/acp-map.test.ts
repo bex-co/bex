@@ -345,3 +345,106 @@ test("a repeated identical refinement publishes nothing new", () => {
   const repeat = mapper.map(claudeAgentBash[1]!);
   assert.ok(!repeat.some((chunk) => chunk.type === "tool-input-available"));
 });
+
+// DeepSeek Harness's task list call and its answer, as dsh-acp 0.2.2-rc.3
+// sends them (src/updates.ts).
+const todoWrite = (
+  todos: { content: string; status: string }[],
+  status: "completed" | "failed",
+  text: string,
+): SessionUpdate[] => [
+  {
+    sessionUpdate: "tool_call",
+    toolCallId: "call_1",
+    title: "todo_write",
+    kind: "other",
+    status: "in_progress",
+    rawInput: { todos },
+  },
+  {
+    sessionUpdate: "tool_call_update",
+    toolCallId: "call_1",
+    status,
+    content: [{ type: "content", content: { type: "text", text } }],
+  },
+];
+
+test("DeepSeek Harness's task list is one plan that changes, not tool calls", async () => {
+  const mapper = createUpdateMapper();
+  const chunks = [
+    ...todoWrite(
+      [
+        { content: "Read the file", status: "in_progress" },
+        { content: "Fix it", status: "pending" },
+      ],
+      "completed",
+      "ok",
+    ),
+    ...todoWrite(
+      [
+        { content: "Read the file", status: "completed" },
+        { content: "Fix it", status: "in_progress" },
+      ],
+      "completed",
+      "ok",
+    ),
+  ].flatMap((update) => mapper.map(update));
+  const { parts } = await replay(chunks);
+  assert.deepEqual(
+    parts.map((part) => [part.type, "data" in part && part.data]),
+    [
+      [
+        "data-acp-plan",
+        {
+          entries: [
+            {
+              content: "Read the file",
+              status: "completed",
+              priority: "medium",
+            },
+            { content: "Fix it", status: "in_progress", priority: "medium" },
+          ],
+        },
+      ],
+    ],
+  );
+});
+
+test("a task list the agent refuses is a failed call and changes no plan", async () => {
+  const mapper = createUpdateMapper();
+  const twice = { content: "Fix it", status: "pending" };
+  const { parts } = await replay(
+    todoWrite([twice, twice], "failed", "duplicate content").flatMap((update) =>
+      mapper.map(update),
+    ),
+  );
+  assert.equal(parts.length, 1);
+  const [call] = parts as Array<Record<string, unknown>>;
+  assert.equal(call!.type, "dynamic-tool");
+  assert.equal(call!.toolName, "todo_write");
+  assert.deepEqual(call!.input, { todos: [twice, twice] });
+  assert.equal(call!.errorText, "duplicate content");
+});
+
+test("a call that only shares the task list tool's name stays a tool call", async () => {
+  for (const rawInput of [
+    "{not json",
+    { todos: "none" },
+    { todos: [{ content: "Fix it", status: "blocked" }] },
+    { todos: [null] },
+  ]) {
+    const mapper = createUpdateMapper();
+    const chunks = mapper.map({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_1",
+      title: "todo_write",
+      status: "completed",
+      rawInput,
+    });
+    const { parts } = await replay(chunks);
+    assert.deepEqual(
+      parts.map((part) => part.type),
+      ["dynamic-tool"],
+    );
+  }
+});

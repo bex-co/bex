@@ -25,8 +25,7 @@ import (
 
 // ADR090: with the dev model route on, a claude session is provisioned against
 // OpenRouter and its sandbox env names the route's model under every variable
-// Claude Code reads; the release profile env (BEX_AGENT_ENV_JSON) is unchanged
-// because the driver requires it to match the manifest exactly.
+// Claude Code reads.
 func TestCreateUnderDevModelRouteTargetsOpenRouter(t *testing.T) {
 	if err := agentsession.EnableDevModelRoute(agentsession.DevModelRouteOpenRouter, "", "dev-10"); err != nil {
 		t.Fatal(err)
@@ -46,10 +45,6 @@ func TestCreateUnderDevModelRouteTargetsOpenRouter(t *testing.T) {
 		if lifecycle.driverEnv[name] != agentsession.DefaultDevModel {
 			t.Fatalf("%s = %q, want %q", name, lifecycle.driverEnv[name], agentsession.DefaultDevModel)
 		}
-	}
-	_, releaseEnv := agentsession.AgentProfileRuntimeJSON("claude")
-	if lifecycle.driverEnv["BEX_AGENT_ENV_JSON"] != releaseEnv {
-		t.Fatalf("BEX_AGENT_ENV_JSON = %q, want the release profile's %q", lifecycle.driverEnv["BEX_AGENT_ENV_JSON"], releaseEnv)
 	}
 }
 

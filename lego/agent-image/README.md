@@ -19,8 +19,8 @@ Agent choice is configuration, not image logic:
 
 | variable | purpose |
 | --- | --- |
-| `BEX_AGENT_COMMAND` | ACP agent executable (default `claude-agent-acp`) |
-| `BEX_AGENT_ARGS` | JSON string array of arguments |
+| `BEX_AGENT_PROFILE` | the release profile (`agent-profiles.json`), by default `claude`; the adapter's arguments and environment come from this image's own copy of it, and bex-api names neither (w3-routine/291) |
+| `BEX_AGENT_COMMAND` | the profile's ACP agent executable; the driver refuses any other |
 | `BEX_AGENT_CWD` | working directory / repository checkout (default `/workspace`) |
 | `BEX_AGENT_PROMPT` | starts one headless ACP turn when non-empty |
 | `BEX_AGENT_DELIVER` | `1` marks a repo session (ADR090): setup-phase clone of the session branch, the `bex` MCP PR tool, and the post-turn delivery check; requires `BEX_AGENT_BRANCH` |
@@ -35,7 +35,6 @@ Agent choice is configuration, not image logic:
 | `BEX_AGENT_REVIEW_COMMIT` | the commit under review when that pull request comes from a fork (w9-routine/172): the driver fetches exactly it and does not check it out, and the checkout is the branch the pull request merges into (`BEX_AGENT_BASE_BRANCH`) |
 | `BEX_AGENT_GIT_NAME` / `BEX_AGENT_GIT_EMAIL` | repo-local author identity for the agent's commits (defaults `bex agent` / `agent@bex.co`) |
 | `BEX_AGENT_EXISTING_SESSION_ID` | resume candidate, gated by an ACP `loadSession` probe |
-| `BEX_AGENT_ENV_JSON` | non-secret string-to-string child environment |
 | `BEX_AGENT_SESSION_ID` | session id; required |
 | `BEX_AGENT_MODEL_PROXY_URL` | gateway model-proxy URL; required (no direct-to-vendor mode) |
 | `BEX_AGENT_MODEL_API_KEY` | must be exactly the session placeholder `bex-model-proxy-placeholder-<session id>`; the driver refuses anything else |

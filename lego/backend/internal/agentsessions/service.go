@@ -1968,10 +1968,6 @@ func agentCommand(agent string) string {
 	return agentsession.AgentProfileCommand(agent)
 }
 
-func agentRuntimeConfig(agent string) (argsJSON, envJSON string) {
-	return agentsession.AgentProfileRuntimeJSON(agent)
-}
-
 // defaultCredentialURL is the trusted in-cluster Git smart-HTTP proxy origin the
 // sandbox clones from (BEX_AGENT_REPO_URL). It MUST be the fully-qualified
 // `.svc.cluster.local` name, not the short `.svc` form: the sandbox's phase-split
@@ -2112,13 +2108,6 @@ func (s *Service) driverEnv(config AgentConfig, record store.AgentSession, works
 	}
 	// ADR102 D9: a session that can still spawn gets its Pod-bound spawn URL.
 	s.withSpawnEnv(env, record)
-	argsJSON, childEnvJSON := agentRuntimeConfig(config.Agent)
-	if argsJSON != "" {
-		env["BEX_AGENT_ARGS"] = argsJSON
-	}
-	if childEnvJSON != "" {
-		env["BEX_AGENT_ENV_JSON"] = childEnvJSON
-	}
 	if base := s.modelProxyBaseURL(); base != "" {
 		// The per-session model base URL carries no credential; the driver appends
 		// the per-provider path suffix and points the agent at it (ADR062 D5).
@@ -2136,8 +2125,7 @@ func (s *Service) driverEnv(config AgentConfig, record store.AgentSession, works
 	env["BEX_AGENT_TOOL_CALL_TIMEOUT_MS"] = fmt.Sprintf("%d", s.toolCallTimeout().Milliseconds())
 	// The session's model (agentConfig.model, else the workspace default) for
 	// the claude profile, whose CLI reads ANTHROPIC_MODEL. Other profiles keep
-	// their release default. Pod env, not BEX_AGENT_ENV_JSON, because the driver
-	// requires that to equal the release profile's env exactly.
+	// their release default.
 	if config.Model != "" && agentsession.PinnedAgent(config.Agent) {
 		env["ANTHROPIC_MODEL"] = config.Model
 	}

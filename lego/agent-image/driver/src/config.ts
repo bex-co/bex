@@ -21,7 +21,6 @@ import {
 import path from "node:path";
 import { describeError } from "./errors.js";
 import { loadAgentProfiles, lookupAgentProfile } from "./profiles.js";
-import { isDeepStrictEqual } from "node:util";
 import { secretValuesFromEnv } from "./redact.js";
 import { parseRepoEnvironment, type RepoEnvironment } from "./repo-setup.js";
 import { parseSkillManifest, type SkillManifest } from "./skills.js";
@@ -234,45 +233,6 @@ function outputContract(env: NodeJS.ProcessEnv): {
 }
 
 const envNamePattern = /^[A-Z_][A-Z0-9_]*$/;
-
-function jsonArray(value: string | undefined, name: string): string[] {
-  if (!value) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value);
-  } catch (error) {
-    throw new Error(`${name} must be a JSON array: ${describeError(error)}`);
-  }
-  if (
-    !Array.isArray(parsed) ||
-    parsed.some((item) => typeof item !== "string")
-  ) {
-    throw new Error(`${name} must be a JSON array of strings`);
-  }
-  return parsed;
-}
-
-function jsonObject(
-  value: string | undefined,
-  name: string,
-): Record<string, string> {
-  if (!value) return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value);
-  } catch (error) {
-    throw new Error(`${name} must be a JSON object: ${describeError(error)}`);
-  }
-  if (
-    parsed === null ||
-    Array.isArray(parsed) ||
-    typeof parsed !== "object" ||
-    Object.values(parsed).some((item) => typeof item !== "string")
-  ) {
-    throw new Error(`${name} must be a JSON object with string values`);
-  }
-  return parsed as Record<string, string>;
-}
 
 function positivePort(value: string | undefined): number {
   const port = Number(value || 8787);
@@ -503,33 +463,12 @@ export function loadConfig(
   if (env.BEX_AGENT_DELIVER === "1" && !(env.BEX_AGENT_BRANCH || "")) {
     throw new Error("BEX_AGENT_DELIVER=1 requires BEX_AGENT_BRANCH");
   }
-  const agentEnv = env.BEX_AGENT_ENV_JSON
-    ? jsonObject(env.BEX_AGENT_ENV_JSON, "BEX_AGENT_ENV_JSON")
-    : { ...profile.env };
-  if (
-    Object.hasOwn(agentEnv, "BEX_AGENT_MODEL_API_KEY") ||
-    Object.hasOwn(agentEnv, credentialEnvName) ||
-    Object.hasOwn(agentEnv, modelBaseUrlEnvName)
-  ) {
-    throw new Error(
-      "model credentials must use BEX_AGENT_MODEL_API_KEY, not BEX_AGENT_ENV_JSON",
-    );
-  }
-
-  const args = env.BEX_AGENT_ARGS
-    ? jsonArray(env.BEX_AGENT_ARGS, "BEX_AGENT_ARGS")
-    : [...profile.args];
-  if (
-    !isDeepStrictEqual(args, profile.args) ||
-    !isDeepStrictEqual(agentEnv, profile.env)
-  ) {
-    throw new Error(
-      "BEX_AGENT_ARGS and BEX_AGENT_ENV_JSON must match the selected release profile",
-    );
-  }
   return {
     command,
-    args,
+    // The adapter's arguments and environment are this image's own release's.
+    // bex-api names neither: a deploy moves it and the agent image one after
+    // the other, and a session started in between runs all the same.
+    args: [...profile.args],
     profile: profile.id,
     model: profile.model ?? "",
     sessionConfig: { ...profile.sessionConfig },
@@ -576,7 +515,7 @@ export function loadConfig(
     sessionID,
     turn: Math.max(1, Number.parseInt(env.BEX_AGENT_TURN || "1", 10) || 1),
     grantPublicKey: env.BEX_AGENT_GRANT_PUBLIC_KEY || "",
-    agentEnv,
+    agentEnv: { ...profile.env },
     modelBaseUrl,
     modelBaseUrlEnvName,
     networkTier: networkTier(env.BEX_AGENT_NETWORK_TIER),

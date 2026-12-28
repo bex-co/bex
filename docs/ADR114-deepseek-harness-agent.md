@@ -73,6 +73,8 @@ The profile is `platformOnly` ([ADR108](ADR108-muse-code-agent.md) D5), generali
 
 dsh has no ACP `systemPrompt`, so the bex overlay goes in the first-prompt preamble, as for Gemini and Muse. It has no `session/load`, so a follow-up turn primes from the durable transcript ([ADR047](ADR047-cloud-coding-agent-sessions.md) D3).
 
+**The plan (w3-routine/291, 2026-12-28).** dsh's ACP server sends no plan: its `todo_write` arrives as an ordinary tool call that holds the whole list. The driver (`driver/src/acp-map.ts`) shows an accepted list as the session's plan and not as a tool call, as claude-agent-acp does with Claude Code's. A list dsh refuses is shown as the failed call.
+
 ### D7 — Availability in a workspace
 
 DeepSeek sessions go through OpenRouter under the same no-training routing as the claude route, so the profile needs no data-use acknowledgement. It is on by default where the route serves it, and admins can turn it off like any agent (w7/m392).

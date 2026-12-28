@@ -52,7 +52,7 @@ const hosted = {
   BEX_AGENT_MODEL_API_KEY: "bex-model-proxy-placeholder-session",
 };
 
-test("driver resolves profile facts and rejects runtime overrides", () => {
+test("driver resolves profile facts from its own release alone", () => {
   for (const profile of loadAgentProfiles().profiles) {
     const config = loadConfig({ ...hosted, BEX_AGENT_PROFILE: profile.id });
     assert.equal(config.profile, profile.id);
@@ -65,13 +65,26 @@ test("driver resolves profile facts and rejects runtime overrides", () => {
       config.modelBaseUrl,
       "http://gateway/model/ns/session" + profile.modelProxy.baseUrlSuffix,
     );
+    // Before w3-routine/291 bex-api sent its own release's arguments and
+    // environment, and a deploy runs it against the next agent image for a
+    // minute or more: what it sends neither ends the session nor applies.
+    for (const childEnv of [
+      '{"CLAUDE_CODE_EAGER_FLUSH":"1"}',
+      '{"NODE_OPTIONS":"--require=/workspace/evil.js"}',
+    ])
+      assert.deepEqual(
+        loadConfig({
+          ...hosted,
+          BEX_AGENT_PROFILE: profile.id,
+          BEX_AGENT_ARGS: '["--arbitrary"]',
+          BEX_AGENT_ENV_JSON: childEnv,
+        }),
+        config,
+      );
   }
   for (const env of [
     { BEX_AGENT_PROFILE: "unknown" },
     { BEX_AGENT_PROFILE: "codex", BEX_AGENT_COMMAND: "/usr/local/bin/gemini" },
-    { BEX_AGENT_ARGS: '["--arbitrary"]' },
-    { BEX_AGENT_ENV_JSON: '{"NODE_OPTIONS":"--require=/workspace/evil.js"}' },
-    { BEX_AGENT_ENV_JSON: '{"OPENAI_BASE_URL":"https://api.openai.com"}' },
   ])
     assert.throws(() => loadConfig({ ...hosted, ...env }));
 });
@@ -110,15 +123,4 @@ test("the agent's JVMs get a full-tier session's proxy before their own options"
 test("Claude native transcript flush stays enabled in the child environment", () => {
   const config = loadConfig({ ...hosted, BEX_AGENT_PROFILE: "claude" });
   assert.equal(agentEnvironment(config, {}).CLAUDE_CODE_EAGER_FLUSH, "1");
-  for (const env of [{}, { CLAUDE_CODE_EAGER_FLUSH: "0" }]) {
-    assert.throws(
-      () =>
-        loadConfig({
-          ...hosted,
-          BEX_AGENT_PROFILE: "claude",
-          BEX_AGENT_ENV_JSON: JSON.stringify(env),
-        }),
-      /must match the selected release profile/,
-    );
-  }
 });

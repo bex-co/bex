@@ -293,20 +293,3 @@ func AgentProfileCommand(agent string) string {
 	profile, _ := LookupAgentProfile(agent)
 	return profile.Executable
 }
-
-// AgentProfileRuntimeJSON renders args/env JSON for the sandbox driver environment.
-func AgentProfileRuntimeJSON(agent string) (argsJSON, envJSON string) {
-	profile, ok := LookupAgentProfile(agent)
-	if !ok {
-		return "", ""
-	}
-	if len(profile.Args) > 0 {
-		raw, _ := json.Marshal(profile.Args)
-		argsJSON = string(raw)
-	}
-	if len(profile.Env) > 0 {
-		raw, _ := json.Marshal(profile.Env)
-		envJSON = string(raw)
-	}
-	return argsJSON, envJSON
-}

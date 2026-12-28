@@ -42,7 +42,7 @@ func TestAgentProfilesManifestCoversLegacyAdapters(t *testing.T) {
 			if profile.Executable != "/usr/local/bin/codex-acp" {
 				t.Fatalf("codex executable = %q", profile.Executable)
 			}
-			if profile.Env["NO_BROWSER"] != "1" {
+			if profile.Env["NO_BROWSER"] != "1" || profile.Env["DEFAULT_AUTH_REQUEST"] != `{"methodId":"api-key"}` {
 				t.Fatalf("codex env = %#v", profile.Env)
 			}
 		case "gemini":
@@ -163,14 +163,15 @@ func TestAgentProfileLookupCannotMutateReleaseContract(t *testing.T) {
 	}
 }
 
-func TestClaudeRuntimeEnvPreservesNativeTranscriptBeforeExit(t *testing.T) {
-	_, envJSON := AgentProfileRuntimeJSON("claude")
-	var env map[string]string
-	if err := json.Unmarshal([]byte(envJSON), &env); err != nil {
-		t.Fatal(err)
-	}
-	if env["CLAUDE_CODE_EAGER_FLUSH"] != "1" {
-		t.Fatal("Claude must flush native session state before returning the result the driver terminates on")
+func TestClaudeProfileEnv(t *testing.T) {
+	claude, _ := LookupAgentProfile("claude")
+	for name, why := range map[string]string{
+		"CLAUDE_CODE_EAGER_FLUSH":       "Claude must flush native session state before returning the result the driver terminates on",
+		"CLAUDE_CODE_ENABLE_TODO_TOOLS": "Claude Code offers no task list tool, so a session shows no plan, on a model newer than the 4.x ones without it",
+	} {
+		if claude.Env[name] != "1" {
+			t.Errorf("%s = %q: %s", name, claude.Env[name], why)
+		}
 	}
 }
 
