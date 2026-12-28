@@ -162,12 +162,36 @@ func (unavailableChecker) Check(context.Context, string, string, string) (bool, 
 	return false, errors.New("fga down")
 }
 
-// w3/m292: a Blueprint's own sync (no identity, core.WithBlueprintSync) places
-// into and out of a protected environment, as Render applies a pushed
-// render.yaml whoever pushed it; a member's call carrying the mark is gated.
-func TestABlueprintSyncPlacesInAProtectedEnvironment(t *testing.T) {
+// w3/m292: a Blueprint's own sync (no identity, core.WithBlueprintSync) creates
+// in and moves into a protected environment, as Render applies a pushed
+// render.yaml whoever pushed it. It takes nothing out of one, whatever else the
+// environment sets: that is an Admin's. A member's call carrying the mark is
+// gated both ways.
+func TestABlueprintSyncEntersAProtectedEnvironmentAndLeavesNone(t *testing.T) {
 	f := newExitFixture(t)
 	dev := f.developer()
+	acl := func(name, protectedStatus string, isolated bool, rules ...core.IPAllowListEntry) string {
+		t.Helper()
+		v, err := f.admin.CreateWithACL(ctxAs("user-a"), CreateEnvironmentRequest{ProjectID: "prj-1", Name: name,
+			ProtectedStatus: protectedStatus, NetworkIsolationEnabled: isolated, IPAllowList: rules})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id.EnvironmentStorageID(v.ID)
+	}
+	rule := core.IPAllowListEntry{CIDRBlock: "203.0.113.7/32"}
+	leaves := []struct {
+		name, id string
+		refused  bool
+		coded    bool // with the placement code
+	}{
+		{"protected", acl("protected", ProtectedStatusProtected, false), true, true},
+		{"protected and isolated", f.prod.ID, true, true},
+		{"protected with IP rules", acl("protected-rules", ProtectedStatusProtected, false, rule), true, true},
+		{"isolated", acl("isolated", ProtectedStatusUnprotected, true), true, false},
+		{"IP rules", acl("rules", ProtectedStatusUnprotected, false, rule), true, false},
+		{"none of these", f.staging.ID, false, false},
+	}
 	sync := core.WithBlueprintSync(core.WithActingTenant(context.Background(), "tea-a"))
 	if got, err := core.ResolveEnvironmentForCreate(sync, NewCreateResolver(dev), f.prod.ID, "tea-a"); err != nil || got.ID != f.prod.ID {
 		t.Fatalf("Blueprint sync create in prod = %+v, %v; want prod", got, err)
@@ -176,8 +200,17 @@ func TestABlueprintSyncPlacesInAProtectedEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := guard(f.prod.ID); err != nil {
-		t.Fatalf("Blueprint sync leaving prod = %v, want admitted", err)
+	adminGuard, err := ExitGuards(f.admin).Load(ctxAs("user-a"), "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range leaves {
+		if err := guard(from.id); errors.Is(err, core.ErrForbidden) != from.refused || placementRefused(err) != from.coded {
+			t.Errorf("Blueprint sync leaving an environment (%s) = %v, want refused %v, coded %v", from.name, err, from.refused, from.coded)
+		}
+		if err := adminGuard(from.id); err != nil {
+			t.Errorf("an Admin leaving an environment (%s) = %v, want admitted", from.name, err)
+		}
 	}
 
 	member := core.WithBlueprintSync(ctxAs("user-a"))

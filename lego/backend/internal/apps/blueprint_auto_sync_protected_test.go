@@ -76,18 +76,24 @@ func (s pushTestStore) CreateApp(ctx context.Context, a store.App) (store.App, e
 }
 
 func (s pushTestStore) GetAppProtectedStatus(ctx context.Context, id string) (string, error) {
-	placed, ok := s.placements[id]
-	if !ok {
-		for _, row := range s.appCreates {
-			if row.ID == id {
-				placed = [2]string{row.ProjectID, row.EnvironmentID}
-			}
-		}
-	}
-	if placed[1] == "" {
+	placed, err := s.rowEnvironment(ctx, id)
+	if err != nil || placed == "" {
 		return core.ProtectedStatusUnprotected, nil
 	}
-	return groupingProtection{s.blueprintGroupingTestStore}.GetEnvironmentProtectedStatus(ctx, placed[1])
+	return groupingProtection{s.blueprintGroupingTestStore}.GetEnvironmentProtectedStatus(ctx, placed)
+}
+
+// rowEnvironment is the environment service id's row is in.
+func (s pushTestStore) rowEnvironment(_ context.Context, id string) (string, error) {
+	if placed, moved := s.placements[id]; moved {
+		return placed[1], nil
+	}
+	for _, row := range s.appCreates {
+		if row.ID == id {
+			return row.EnvironmentID, nil
+		}
+	}
+	return "", core.ErrNotFound
 }
 
 type pushWorkspace struct {
@@ -109,7 +115,8 @@ func newPushWorkspace(t *testing.T) *pushWorkspace {
 	svc.ExitGuards = refusedApplyExitGuards(svc, st.blueprintGroupingTestStore)
 	kv, rows := newMemKV(), envgroupstest.New()
 	env := &secrets.Service{Base: svc.Base, Store: kv, Protection: svc.ProtectionGuard()}
-	groups := &envgroups.Service{Base: svc.Base, Store: kv, Groups: rows, Protection: svc.EnvironmentProtection, Environments: st, ExitGuards: svc.ExitGuards}
+	groups := &envgroups.Service{Base: svc.Base, Store: kv, Groups: rows, Protection: svc.EnvironmentProtection, Environments: st, ExitGuards: svc.ExitGuards,
+		ServiceEnvironment: st.rowEnvironment}
 	svc.EnvGroups, svc.EnvSeeder, svc.EnvNames, svc.EnvCopier = groups, env, env, secrets.NewEnvCopier(env)
 	svc.CreateSecrets = secrets.NewCreateSecretsSeeder(env)
 	svc.EnvStoreHeld, svc.EnvSeedsFit = secrets.BlueprintEnvHeld(env), secrets.BlueprintSeedsFit(env)
@@ -167,7 +174,8 @@ func (w *pushWorkspace) mustPush(t *testing.T, file string) {
 func (w *pushWorkspace) pushError(file string) error {
 	w.svc.GitFetcher = fakeBlueprintFetcher{contents: file}
 	b := w.blueprints.blueprints[pushTestBlueprint]
-	_, err := w.svc.runSync(core.WithBlueprintSync(core.WithActingTenant(context.Background(), "tea-a")), b, "", "", nil, nil)
+	ctx := core.WithActingTenant(core.WithWorkspace(context.Background(), "tea-a"), "tea-a") // as the worker's
+	_, err := w.svc.runSync(core.WithBlueprintSync(ctx), b, "", "", nil, nil)
 	return err
 }
 
@@ -539,6 +547,33 @@ func TestAPushAppliesWhatNeedsNoAdmin(t *testing.T) {
 				}
 			},
 		},
+		"moving into a protected environment from one that is not": {
+			setup: adminDeploys(strings.ReplaceAll(productionFile("helper", "nginx:1"), "production", "staging")),
+			file:  productionFile("helper", "a:1"),
+			check: func(t *testing.T, w *pushWorkspace) { w.isIn(t, BlueprintResourceService, "helper", "production") },
+		},
+		"moving out of an environment that is not protected": {
+			setup: adminDeploys(strings.ReplaceAll(productionFile("helper", "nginx:1"), "production", "staging")),
+			file:  "ungrouped:\n  " + strings.ReplaceAll(webFile("helper", "a:1"), "\n ", "\n   "),
+			check: func(t *testing.T, w *pushWorkspace) { w.isIn(t, BlueprintResourceService, "helper", "") },
+		},
+		"no longer declaring what is in a protected environment": {
+			setup: func(t *testing.T, w *pushWorkspace) { w.mustSyncAsAdmin(t, productionDatastores) },
+			file:  webFile("web", "a:1"),
+			check: func(t *testing.T, w *pushWorkspace) {
+				w.isIn(t, BlueprintResourcePostgres, "orders", "production")
+				w.isIn(t, BlueprintResourceKeyValue, "sessions", "production")
+			},
+		},
+		"declaring what is in a protected environment at the top level": {
+			setup: func(t *testing.T, w *pushWorkspace) { w.mustSyncAsAdmin(t, productionDatastores) },
+			file: "databases:\n  - {name: orders, plan: basic-256mb, ipAllowList: []}\n" + webFile("web", "a:1") +
+				"  - {name: sessions, type: keyvalue, plan: starter, ipAllowList: []}\n",
+			check: func(t *testing.T, w *pushWorkspace) {
+				w.isIn(t, BlueprintResourcePostgres, "orders", "production")
+				w.isIn(t, BlueprintResourceKeyValue, "sessions", "production")
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newPushWorkspace(t)
@@ -616,6 +651,219 @@ func TestNewReachIntoAProtectedEnvironmentTakesAnAdminOnce(t *testing.T) {
 			w.refused(t, "a Developer's Manual sync", func() error { return w.manualSync("dev", tc.file) })
 			w.mustSyncAsAdmin(t, tc.file)
 			w.mustPush(t, strings.ReplaceAll(tc.file, "a:1", "a:2"))
+		})
+	}
+}
+
+// isIn checks the environment of the project shop that a resource is in, ""
+// for none; a service's row and App agree on it.
+func (w *pushWorkspace) isIn(t *testing.T, kind BlueprintResourceKind, name, environment string) {
+	t.Helper()
+	ctx, want := context.Background(), ""
+	if environment != "" {
+		want = storageEnvID(t, w.st.blueprintGroupingTestStore, "shop", environment)
+	}
+	var got string
+	switch kind {
+	case BlueprintResourceService:
+		app := w.app(t, name)
+		got = app.Labels[core.LabelEnvironment]
+		if row, err := w.st.rowEnvironment(ctx, managedAppID(app)); err != nil || row != got {
+			t.Errorf("%s's row is in %q (%v), its App in %q", name, row, err, got)
+		}
+	case BlueprintResourcePostgres:
+		got = w.database(t, name).Labels[core.LabelEnvironment]
+	case BlueprintResourceKeyValue:
+		var list appv1alpha1.KeyValueList
+		if err := w.svc.Client.List(ctx, &list); err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(list.Items, func(kv appv1alpha1.KeyValue) bool { return kv.Spec.Name == name })
+		if i < 0 {
+			t.Fatalf("no Key Value %q", name)
+		}
+		got = list.Items[i].Labels[core.LabelEnvironment]
+	case BlueprintResourceEnvVarGroup:
+		groups, err := w.groups.ListEnvGroups(ctx, "tea-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(groups, func(g store.EnvGroup) bool { return g.Name == name })
+		if i < 0 {
+			t.Fatalf("no env group %q", name)
+		}
+		got = groups[i].EnvironmentID
+	default:
+		t.Fatalf("no placement for %s", kind)
+	}
+	if got != want {
+		t.Errorf("%s %q is in environment %q, want %q (%s)", kind, name, got, want, environment)
+	}
+}
+
+// movable is one resource of each kind that can be in an environment, as a
+// file declares it.
+type movable struct {
+	kind                 BlueprintResourceKind
+	name, section, entry string
+}
+
+var movables = []movable{
+	{BlueprintResourceService, "web", "services", `{name: web, type: web, runtime: image, image: {url: "nginx:1"}, plan: starter}`},
+	{BlueprintResourcePostgres, "orders", "databases", "{name: orders, plan: basic-256mb, ipAllowList: []}"},
+	{BlueprintResourceKeyValue, "sessions", "services", "{name: sessions, type: keyvalue, plan: starter, ipAllowList: []}"},
+	{BlueprintResourceEnvVarGroup, "prod-secrets", "envVarGroups", "{name: prod-secrets, envVars: [{key: API_KEY, value: live}]}"},
+}
+
+// in declares m in environment of the project shop, "" for ungrouped, beside a
+// service at the top level that runs image.
+func (m movable) in(environment, image string) string {
+	file := "ungrouped:\n  " + m.section + ":\n    - " + m.entry + "\n"
+	if environment != "" {
+		file = "projects:\n  - name: shop\n    environments:\n      - name: " + environment + "\n        " + m.section + ":\n          - " + m.entry + "\n"
+	}
+	return file + webFile("beside", image)
+}
+
+// environmentSettings has an Admin create staging, which is not protected, and
+// vault, which is, with a service each, and gives production, protected
+// already, these settings too.
+func (w *pushWorkspace) environmentSettings(t *testing.T, isolated bool, rules ...core.IPAllowListEntry) {
+	t.Helper()
+	adminDeploys("projects:\n  - name: shop\n    environments:\n      - name: staging\n        services:\n"+webEntry("          ", "stays", "nginx:1")+
+		"      - name: vault\n        permissions: {protection: enabled}\n        services:\n"+webEntry("          ", "locked", "nginx:1"))(t, w)
+	production := storageEnvID(t, w.st.blueprintGroupingTestStore, "shop", "production")
+	if err := w.st.SetEnvironmentACL(context.Background(), production, core.ProtectedStatusProtected, isolated, rules); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A resource leaves a protected environment only as an Admin has it, whatever
+// kind it is, wherever it goes and whatever else the environment sets: a push
+// waits, and so does everything else in its file. One Manual sync by an Admin
+// makes the move, and later pushes of the file apply.
+func TestAMoveOutOfAProtectedEnvironmentTakesAnAdminOnce(t *testing.T) {
+	waits := func(t *testing.T, w *pushWorkspace, m movable, to string) {
+		t.Helper()
+		w.mustSyncAsAdmin(t, m.in("production", "a:0"))
+		w.isIn(t, m.kind, m.name, "production")
+		file := m.in(to, "a:1")
+		w.pushWaitsForAnAdmin(t, file, "a push cannot move "+namedResource(m.kind, m.name)+" out of the protected environment", "later pushes then apply")
+		w.refused(t, "a Developer's Manual sync", func() error { return w.manualSync("dev", file) })
+		w.mustSyncAsAdmin(t, file)
+		w.isIn(t, m.kind, m.name, to)
+		w.mustPush(t, m.in(to, "a:2"))
+		w.isIn(t, m.kind, m.name, to)
+		if image := w.app(t, "beside").Spec.Image; image != "a:2" {
+			t.Errorf("beside runs %s, want what the last push declares", image)
+		}
+	}
+	for _, m := range movables {
+		for to, name := range map[string]string{"": "none", "staging": "another", "fresh": "a new one", "vault": "another protected one"} {
+			t.Run(string(m.kind)+" to "+name, func(t *testing.T) {
+				w := newPushWorkspace(t)
+				w.environmentSettings(t, false)
+				waits(t, w, m, to)
+			})
+		}
+		t.Run(string(m.kind)+" from an isolated one", func(t *testing.T) {
+			w := newPushWorkspace(t)
+			w.environmentSettings(t, true)
+			waits(t, w, m, "")
+		})
+		t.Run(string(m.kind)+" from one with inbound IP rules", func(t *testing.T) {
+			w := newPushWorkspace(t)
+			w.environmentSettings(t, false, core.IPAllowListEntry{CIDRBlock: "203.0.113.7/32"})
+			waits(t, w, m, "")
+		})
+	}
+	// The dashboard's Manual sync plans the file and approves the plan.
+	t.Run("an approved plan", func(t *testing.T) {
+		w, m := newPushWorkspace(t), movables[1]
+		w.mustSyncAsAdmin(t, m.in("production", "a:0"))
+		w.pushWaitsForAnAdmin(t, m.in("", "a:1"))
+		planned, err := w.svc.PlanBlueprint(asMember("admin"), pushTestBlueprint, "tea-a")
+		if err != nil || planned.PlanningOutcome != PlanningPlanned {
+			t.Fatalf("plan = %+v, %v; want planned", planned, err)
+		}
+		approve := func(subject string) error {
+			_, err := w.svc.ApproveBlueprint(asMember(subject), pushTestBlueprint, "tea-a", "", nil)
+			return err
+		}
+		w.refused(t, "a Developer's approval", func() error { return approve("dev") })
+		if planned, err = w.svc.PlanBlueprint(asMember("admin"), pushTestBlueprint, "tea-a"); err != nil {
+			t.Fatalf("plan again = %+v, %v", planned, err)
+		}
+		if err := approve("admin"); err != nil {
+			t.Fatalf("an Admin's approval = %v", err)
+		}
+		w.isIn(t, m.kind, m.name, "")
+		w.mustPush(t, m.in("", "a:2"))
+	})
+}
+
+// A resource renamed outside the file, and a service whose move an earlier sync
+// left halfway, are where they are, not where their name or their App says.
+func TestAPushFindsWhatItMovesWhereItIs(t *testing.T) {
+	const leaves = "out of the protected environment"
+	t.Run("a renamed env group", func(t *testing.T) {
+		w, group := newPushWorkspace(t), movables[3]
+		w.mustSyncAsAdmin(t, group.in("production", "a:0"))
+		byName, err := w.svc.EnvGroups.GroupIDsByName(asMember("admin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.svc.EnvGroupRename(asMember("admin"), byName["prod-secrets"], "renamed"); err != nil {
+			t.Fatal(err)
+		}
+		w.pushWaitsForAnAdmin(t, group.in("", "a:1"), `env group "prod-secrets" `+leaves)
+	})
+	t.Run("a renamed Postgres", func(t *testing.T) {
+		w, postgres := newPushWorkspace(t), movables[1]
+		w.mustSyncAsAdmin(t, postgres.in("production", "a:0"))
+		renamed := w.database(t, "orders")
+		renamed.Spec.Name = "renamed"
+		if err := w.svc.Client.Update(context.Background(), &renamed); err != nil {
+			t.Fatal(err)
+		}
+		w.pushWaitsForAnAdmin(t, postgres.in("", "a:1"), `database "orders" `+leaves)
+	})
+	t.Run("a service whose row did not follow its App", func(t *testing.T) {
+		w, service := newPushWorkspace(t), movables[0]
+		w.mustSyncAsAdmin(t, service.in("production", "a:0"))
+		app := w.app(t, "web")
+		core.MarkServiceMove(app, app.Labels[core.LabelEnvironment], "")
+		delete(app.Labels, core.LabelProject)
+		delete(app.Labels, core.LabelEnvironment)
+		if err := w.svc.Client.Update(context.Background(), app); err != nil {
+			t.Fatal(err)
+		}
+		w.pushWaitsForAnAdmin(t, service.in("", "a:1"), `service "web" `+leaves)
+		w.mustSyncAsAdmin(t, service.in("", "a:1"))
+		w.isIn(t, service.kind, service.name, "")
+		w.mustPush(t, service.in("", "a:2"))
+	})
+}
+
+// An environment protected after the push was judged keeps what is in it: the
+// write asks again.
+func TestAPushMovesNothingOutOfAnEnvironmentProtectedMeanwhile(t *testing.T) {
+	for _, m := range movables {
+		t.Run(string(m.kind), func(t *testing.T) {
+			w := newPushWorkspace(t)
+			w.environmentSettings(t, false)
+			w.mustSyncAsAdmin(t, m.in("staging", "a:0"))
+			staging := storageEnvID(t, w.st.blueprintGroupingTestStore, "shop", "staging")
+			w.svc.BlueprintGroupsTx = changeOnGroupingTx{passThroughGroupingTx{groups: w.st}, func() {
+				if err := w.st.SetEnvironmentACL(context.Background(), staging, core.ProtectedStatusProtected, false, nil); err != nil {
+					t.Fatal(err)
+				}
+			}, new(bool)}
+			err := w.pushError(m.in("fresh", "a:1"))
+			if code := blueprintRefusalCode(err); code != core.ProtectedPlacementCode {
+				t.Fatalf("push = %v, want %s", err, core.ProtectedPlacementCode)
+			}
+			w.isIn(t, m.kind, m.name, "staging")
 		})
 	}
 }

@@ -39,7 +39,8 @@ import (
 // environment under a Blueprint takes an Admin, since every later push may
 // then change it. A push has no member to ask: it keeps what the Blueprint
 // already manages or uses, and whatever it would newly take over or read in a
-// protected environment waits for one Manual sync by an Admin.
+// protected environment, or move out of one, waits for one Manual sync by an
+// Admin.
 //
 // An existing service or build source counts for the secrets it runs with too,
 // wherever it is: declaring it takes over its env groups and datastore
@@ -79,13 +80,18 @@ func (s *Service) requireStackReach(ctx context.Context, st parsedStack, bluepri
 		if err != nil {
 			return err
 		}
-		reached = append(reached, referenced...)
+		leaving, err := r.leaving(ctx)
+		if err != nil {
+			return err
+		}
+		reached = slices.Concat(reached, leaving, referenced)
 	}
 	return r.refuseProtected(ctx, reached)
 }
 
 // reachedResource is a live resource of the workspace that a file declares or
-// reads and that its Blueprint does not manage.
+// reads and that its Blueprint does not manage, or that the file moves out of
+// its environment.
 type reachedResource struct {
 	kind          BlueprintResourceKind
 	name          string
@@ -93,8 +99,10 @@ type reachedResource struct {
 	// linked says that environmentID is that of a service the env group links,
 	// not the group's own.
 	linked bool
+	// leaves says that the file moves the resource out of environmentID.
+	leaves bool
 	// app is the service, whose own row says whether it is protected; nil for
-	// the other kinds.
+	// the other kinds and for one that leaves, whose row names environmentID.
 	app *appv1alpha1.App
 	// use is what the file reads, as used spells it; "" when the file
 	// declares the resource.
@@ -256,6 +264,42 @@ func (r *stackReach) declared(ctx context.Context) ([]reachedResource, error) {
 				return nil, err
 			}
 			out = append(out, group)
+		}
+	}
+	return out, nil
+}
+
+// leaving is each live resource that the file takes out of the environment it is
+// in, to another or to none. One the file no longer declares stays where it is.
+// A service is where its row is, as the write's own check has it
+// (stampStackServiceMove).
+func (r *stackReach) leaving(ctx context.Context) ([]reachedResource, error) {
+	if r.s.BlueprintGroups == nil || !r.st.hasPlacementIntent() {
+		return nil, nil
+	}
+	placements, err := r.s.blueprintEnvironmentPlacements(ctx, r.snap, r.st.groupings)
+	if err != nil {
+		return nil, err
+	}
+	renames, err := r.s.renamedBlueprintEnvGroups(ctx, r.blueprintID, r.st.envGroups, r.groupIDs)
+	if err != nil {
+		return nil, err
+	}
+	declared, err := r.s.declaredPlacements(ctx, r.st, r.snap, renames)
+	if err != nil {
+		return nil, err
+	}
+	var out []reachedResource
+	for _, d := range declared {
+		if d.app != nil {
+			stored, err := r.s.storedEnvironment(ctx, d.app)
+			if err != nil {
+				return nil, err
+			}
+			d.current.environmentID = ids.EnvironmentStorageID(stored)
+		}
+		if from := d.current.environmentID; from != "" && !placements.stays(d.grouping, d.ungrouped, d.current) {
+			out = append(out, reachedResource{kind: d.kind, name: d.name, environmentID: from, leaves: true})
 		}
 	}
 	return out, nil
@@ -670,6 +714,8 @@ func (r *stackReach) refusal(ctx context.Context, res reachedResource) error {
 		if r.blueprintID != "" {
 			msg += ": one must sync it once"
 		}
+	case res.leaves:
+		msg = "a push cannot move " + what + ": a workspace Admin must run Manual sync once, and later pushes then apply"
 	case res.use == "" || res.adopted != "":
 		msg = "a push cannot put " + what + " under this Blueprint: a workspace Admin must run Manual sync once, and later pushes then update it"
 	case res.copiedFrom != "":
@@ -687,11 +733,15 @@ func reachRefusal(res reachedResource, msg string) error {
 	})
 }
 
-// located names res and the protected environment it is in or linked to.
+// located names res and the protected environment it is in, linked to or
+// leaves.
 func (r *stackReach) located(ctx context.Context, res reachedResource) string {
 	in := "in"
-	if res.linked {
+	switch {
+	case res.linked:
 		in = "linked to a service in"
+	case res.leaves:
+		in = "out of"
 	}
 	return fmt.Sprintf("%s %s %s", namedResource(res.kind, res.name), in, r.environmentName(ctx, res.environmentID))
 }

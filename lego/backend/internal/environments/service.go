@@ -2289,14 +2289,11 @@ func (s *Service) loadExitGuard(ctx context.Context, workspaceID string) (core.E
 		for _, raw := range environmentIDs {
 			if eid := ids.EnvironmentStorageID(raw); eid != "" && !bare[eid] {
 				// Leaving a protected environment is a "move" Render restricts
-				// to Admins (w3/m281), refused with the placement code — except
-				// in a Blueprint's own sync, which Render applies (w3/m292). A
-				// cleared placement (core.PlacementCleared) is not honored here:
-				// the Blueprint pre-check already covered its moves out.
+				// to Admins (w3/m281), refused with the placement code, also in
+				// a Blueprint's own sync, which holds no can_manage. A cleared
+				// placement (core.PlacementCleared) is not honored here: the
+				// Blueprint pre-check already covered its moves out.
 				if protected[eid] {
-					if core.BlueprintSync(ctx) {
-						continue
-					}
 					return core.PlacementRefusal(eid, admin)
 				}
 				return admin

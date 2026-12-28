@@ -22,6 +22,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // blueprintProtectedPlacementProblems is every declared resource a Blueprint
@@ -30,8 +31,9 @@ import (
 // apply runs it before its first write, so a refusal writes nothing, and
 // validation reports each as a located entry, so the plan shows it. A resource
 // the apply leaves in place is never listed: Render lets non-Admins update
-// Blueprint-managed resources in a protected environment, and a Blueprint's
-// own (auto-)sync applies whoever pushed (core.BlueprintSync, w3/m292).
+// Blueprint-managed resources in a protected environment. A Blueprint's own
+// (auto-)sync has no caller: it creates and moves in whoever pushed
+// (core.BlueprintSync, w3/m292), and what it moves out is stackReach.leaving's.
 //
 // A grouping counts as protected when its environment is protected now or the
 // manifest arms it, so a new protected environment admits no non-Admin
@@ -45,81 +47,14 @@ func (s *Service) blueprintProtectedPlacementProblems(ctx context.Context, st pa
 	if err != nil || !placements.anyProtected() {
 		return nil, false, err
 	}
+	declared, err := s.declaredPlacements(ctx, st, snap, renames)
+	if err != nil {
+		return nil, false, err
+	}
 	var candidates []blueprintResourceError
-	refuse := func(kind BlueprintResourceKind, name, environmentID string) {
-		candidates = append(candidates, blueprintResourceError{kind: kind, name: name, err: core.ProtectedPlacementRefusal(environmentID)})
-	}
-	if len(st.services) > 0 {
-		services, err := snap.services(ctx)
-		if err != nil {
-			return nil, false, err
-		}
-		for _, svc := range st.services {
-			current := placementOf{}
-			if existing := services[svc.req.Name]; existing != nil {
-				current = placedIn(existing.Labels)
-			}
-			if envID, refused := placements.check(svc.grouping, svc.ungrouped, current); refused {
-				refuse(BlueprintResourceService, svc.req.Name, envID)
-			}
-		}
-	}
-	if len(st.databases) > 0 {
-		databases, err := snap.databases(ctx)
-		if err != nil {
-			return nil, false, err
-		}
-		for _, db := range st.databases {
-			current := placementOf{}
-			if existing, _ := uniqueDatabaseByDisplayName(databases.Items, scoped, tenantID, db.name); existing != nil {
-				current = placedIn(existing.Labels)
-			}
-			if envID, refused := placements.check(db.grouping, db.ungrouped, current); refused {
-				refuse(BlueprintResourcePostgres, db.name, envID)
-			}
-		}
-	}
-	if len(st.keyValues) > 0 {
-		keyValues, err := snap.keyValues(ctx)
-		if err != nil {
-			return nil, false, err
-		}
-		for _, kv := range st.keyValues {
-			current := placementOf{}
-			if existing, _ := uniqueKeyValueByDisplayName(keyValues.Items, scoped, tenantID, kv.name); existing != nil {
-				current = placedIn(existing.Labels)
-			}
-			if envID, refused := placements.check(kv.grouping, kv.ungrouped, current); refused {
-				refuse(BlueprintResourceKeyValue, kv.name, envID)
-			}
-		}
-	}
-	if len(st.envGroups) > 0 && s.EnvGroups != nil {
-		var current map[string]string
-		if s.EnvGroupPlacements != nil {
-			if current, err = s.EnvGroupPlacements(ctx); err != nil {
-				return nil, false, err
-			}
-		}
-		for _, g := range st.envGroups {
-			// A group declared at the top level keeps its scope: the apply
-			// moves only a grouped or ungrouped one (applyStackEnvGroups).
-			if g.grouping == "" && !g.ungrouped {
-				continue
-			}
-			// A group renamed outside the file reads by its live name, as
-			// the plan and the apply do: the placements are keyed by the
-			// name the group has now, and reading by the declared name
-			// would mistake it for a create and miss the protected
-			// environment a move leaves.
-			name := g.name
-			if renamed, ok := renames[g.name]; ok {
-				name = renamed.current
-			}
-			envID, exists := current[name]
-			if envID, refused := placements.check(g.grouping, g.ungrouped, placementOf{exists: exists, environmentID: envID, unknown: current == nil}); refused {
-				refuse(BlueprintResourceEnvVarGroup, g.name, envID)
-			}
+	for _, d := range declared {
+		if envID, refused := placements.check(d.grouping, d.ungrouped, d.current); refused {
+			candidates = append(candidates, blueprintResourceError{kind: d.kind, name: d.name, err: core.ProtectedPlacementRefusal(envID)})
 		}
 	}
 	if len(candidates) == 0 {
@@ -140,6 +75,89 @@ func (s *Service) blueprintProtectedPlacementProblems(ctx context.Context, st pa
 		}
 	}
 	return candidates, false, nil
+}
+
+// declaredPlacement is a resource a file declares: where the file places it,
+// under grouping or ungrouped (neither when it says nothing), and where it is.
+type declaredPlacement struct {
+	kind      BlueprintResourceKind
+	name      string
+	grouping  string
+	ungrouped bool
+	current   placementOf
+	// app is the live service, nil for the other kinds and for one the apply
+	// creates.
+	app *appv1alpha1.App
+}
+
+// declaredPlacements is the placement of each service, Postgres, Key Value and
+// env group st declares. renames are the groups renamed outside the file.
+func (s *Service) declaredPlacements(ctx context.Context, st parsedStack, snap *workspaceSnapshot, renames map[string]blueprintEnvGroupRename) ([]declaredPlacement, error) {
+	tenantID, scoped := s.Tenant(ctx)
+	var out []declaredPlacement
+	if len(st.services) > 0 {
+		services, err := snap.services(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, svc := range st.services {
+			d := declaredPlacement{kind: BlueprintResourceService, name: svc.req.Name, grouping: svc.grouping, ungrouped: svc.ungrouped}
+			if d.app = services[svc.req.Name]; d.app != nil {
+				d.current = placedIn(d.app.Labels)
+			}
+			out = append(out, d)
+		}
+	}
+	if len(st.databases) > 0 {
+		databases, err := snap.databases(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, db := range st.databases {
+			d := declaredPlacement{kind: BlueprintResourcePostgres, name: db.name, grouping: db.grouping, ungrouped: db.ungrouped}
+			if existing, _ := uniqueDatabaseByDisplayName(databases.Items, scoped, tenantID, db.name); existing != nil {
+				d.current = placedIn(existing.Labels)
+			}
+			out = append(out, d)
+		}
+	}
+	if len(st.keyValues) > 0 {
+		keyValues, err := snap.keyValues(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, kv := range st.keyValues {
+			d := declaredPlacement{kind: BlueprintResourceKeyValue, name: kv.name, grouping: kv.grouping, ungrouped: kv.ungrouped}
+			if existing, _ := uniqueKeyValueByDisplayName(keyValues.Items, scoped, tenantID, kv.name); existing != nil {
+				d.current = placedIn(existing.Labels)
+			}
+			out = append(out, d)
+		}
+	}
+	if len(st.envGroups) > 0 && s.EnvGroups != nil {
+		var current map[string]string
+		if s.EnvGroupPlacements != nil {
+			var err error
+			if current, err = s.EnvGroupPlacements(ctx); err != nil {
+				return nil, err
+			}
+		}
+		for _, g := range st.envGroups {
+			// A group renamed outside the file reads by its live name, as
+			// the plan and the apply do: the placements are keyed by the
+			// name the group has now, and reading by the declared name
+			// would mistake it for a create and miss the protected
+			// environment a move leaves.
+			name := g.name
+			if renamed, ok := renames[g.name]; ok {
+				name = renamed.current
+			}
+			envID, exists := current[name]
+			out = append(out, declaredPlacement{kind: BlueprintResourceEnvVarGroup, name: g.name, grouping: g.grouping, ungrouped: g.ungrouped,
+				current: placementOf{exists: exists, environmentID: envID, unknown: current == nil}})
+		}
+	}
+	return out, nil
 }
 
 // placementAdmin is what environments.Service asks of a create in, or a move
@@ -229,34 +247,31 @@ func (p blueprintPlacements) anyProtected() bool {
 	return false
 }
 
+// stays reports whether the apply leaves a resource declared under grouping (or
+// ungrouped) in the environment current has it in. One declared without a
+// placement always stays; a create, and a placement the check could not read,
+// never do.
+func (p blueprintPlacements) stays(grouping string, ungrouped bool, current placementOf) bool {
+	if grouping == "" && !ungrouped {
+		return true
+	}
+	if !current.exists || current.unknown {
+		return false
+	}
+	// The zero target of an ungrouped resource is no environment; a grouping's
+	// "" is one the apply has yet to create.
+	target := p.targets[grouping].environmentID
+	return current.environmentID == target && (target != "" || grouping == "")
+}
+
 // check reports whether placing a resource declared under grouping (or at the
 // top level, ungrouped) from current is a protected placement, and the
-// protected environment it names. A resource declared without a placement
-// stays where it is.
+// protected environment it names: the one it enters, or else the one it leaves.
 func (p blueprintPlacements) check(grouping string, ungrouped bool, current placementOf) (string, bool) {
-	var target groupingTarget
-	switch {
-	case grouping != "":
-		target = p.targets[grouping]
-	case ungrouped:
-		// Declared ungrouped: the apply takes it out of any environment.
-	default:
+	if p.stays(grouping, ungrouped, current) {
 		return "", false
 	}
-	if !current.exists && !current.unknown {
-		// A create.
-		if target.protected {
-			return target.environmentID, true
-		}
-		return "", false
-	}
-	if !current.unknown && current.environmentID == target.environmentID && target.environmentID != "" {
-		return "", false // stays put
-	}
-	if !current.unknown && current.environmentID == "" && target.environmentID == "" && grouping == "" {
-		return "", false // stays unassigned
-	}
-	if target.protected {
+	if target := p.targets[grouping]; target.protected {
 		return target.environmentID, true
 	}
 	if p.protected[current.environmentID] {

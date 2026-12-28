@@ -273,6 +273,40 @@ func TestBlueprintPlacementIntoAProtectedEnvironmentNeedsAnAdminPG(t *testing.T)
 	if _, err := srv.Apps.DeployStack(marked, apps.DeployRequest{OwnerID: owner.ID, Manifest: pushed}); !isPlacementRefusal(err) {
 		t.Fatalf("a member's marked apply = %v, want %s", err, core.ProtectedPlacementCode)
 	}
+
+	// The auto-sync itself creates there, and takes nothing out: a file that
+	// also adds a service is refused whole until an Admin applies it.
+	push := core.WithBlueprintSync(core.WithActingTenant(core.WithWorkspace(ctx, owner.ID), owner.ID))
+	if _, err := srv.Apps.DeployStack(push, apps.DeployRequest{OwnerID: owner.ID, Manifest: pushed}); err != nil {
+		t.Fatalf("a push's create in production = %v, want applied", err)
+	}
+	service := func(name string) string {
+		return "    - {name: " + name + ", type: web, runtime: image, image: {url: \"docker.io/library/nginx:alpine\"}}\n"
+	}
+	moved := "ungrouped:\n  services:\n" + service("storefront") + "services:\n" + service("late")
+	inProduction := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM apps WHERE tenant_id=$1 AND environment_id=$2`, owner.ID, ids.EnvironmentStorageID(prod)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := srv.Apps.DeployStack(push, apps.DeployRequest{OwnerID: owner.ID, Manifest: moved}); !isPlacementRefusal(err) || !strings.Contains(err.Error(), `service "storefront" out of the protected environment "shop / production"`) {
+		t.Fatalf("a push's move out of production = %v, want %s naming it", err, core.ProtectedPlacementCode)
+	}
+	if rows, in := serviceRows(t, pool, owner.ID), inProduction(); rows != 2 || in != 2 {
+		t.Fatalf("after the refused push %d services, %d in production; want both still there and no other", rows, in)
+	}
+	role.admin = true
+	if _, err := srv.Apps.DeployStack(caller, apps.DeployRequest{OwnerID: owner.ID, Manifest: moved}); err != nil {
+		t.Fatalf("an Admin's move out of production = %v", err)
+	}
+	if in := inProduction(); in != 1 {
+		t.Fatalf("%d services in production after the Admin's move, want api alone", in)
+	}
+	if _, err := srv.Apps.DeployStack(push, apps.DeployRequest{OwnerID: owner.ID, Manifest: moved}); err != nil {
+		t.Fatalf("the push after the Admin's = %v, want applied", err)
+	}
 }
 
 // An app an Admin connected is not the Admin where a protected environment is

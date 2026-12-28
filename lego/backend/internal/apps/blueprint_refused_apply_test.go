@@ -423,7 +423,7 @@ func refusedApplyCases() []refusedApplyCase {
 				asConnectedApp(w.svc)
 			},
 			refusal: connectedAppRefusal, path: "ungrouped.services[0]",
-			exempt: []string{theCLI, aPushOwnSync},
+			exempt: []string{theCLI},
 		},
 		{
 			// the workspace's grouping limit, over the whole file.
@@ -682,8 +682,7 @@ func (hostBoundCredentials) FindCredentialIDByName(context.Context, string, stri
 
 // refusedApplyExitGuards is environments.loadExitGuard over the grouping
 // store: leaving a protected, isolated or allow-listed environment needs the
-// workspace's fresh can_manage and a credential of the export class, a
-// protected one's waived in a Blueprint's own sync.
+// workspace's fresh can_manage and a credential of the export class.
 func refusedApplyExitGuards(svc *Service, st *blueprintGroupingTestStore) core.ExitGuardLoader {
 	return func(ctx context.Context, workspaceID string) (core.EnvironmentExitGuard, error) {
 		admin := svc.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID))
@@ -697,9 +696,6 @@ func refusedApplyExitGuards(svc *Service, st *blueprintGroupingTestStore) core.E
 						continue
 					}
 					if e.ProtectedStatus == core.ProtectedStatusProtected {
-						if core.BlueprintSync(ctx) {
-							continue
-						}
 						return core.PlacementRefusal(id, admin)
 					}
 					return admin
