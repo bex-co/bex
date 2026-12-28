@@ -20,7 +20,7 @@ import { TopBar } from "@/components/top-bar";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { openPage } from "@/features/navigation/open-page";
-import { useLargeText } from "@/common/hooks/window-fit";
+import { FILLS_ROW, useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useFreshness } from "@/common/hooks/freshness";
 import {
@@ -637,7 +637,7 @@ const styles = StyleSheet.create({
   intro: { gap: space.xs },
   sectionTitle: { fontSize: fontSizes.xl, fontWeight: fontWeights.semibold },
   summary: { flexDirection: "row", gap: space.sm },
-  summaryItem: { flex: 1, gap: space.xs },
+  summaryItem: { ...FILLS_ROW, gap: space.xs },
   summaryList: { gap: space.xs },
   // A word that does not fit beside its count goes below it.
   summaryLine: {

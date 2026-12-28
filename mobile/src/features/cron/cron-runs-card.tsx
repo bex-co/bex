@@ -23,7 +23,7 @@ import { dataBoundary } from "@/common/apollo/data-boundary";
 import { hasAuthoritativeCurrentEvidence } from "@/common/apollo/authoritative-evidence";
 import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
-import { useLargeText } from "@/common/hooks/window-fit";
+import { FILLS_ROW, useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useAccessReturn } from "@/features/capabilities/use-access-return";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
@@ -650,7 +650,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
   },
   rowStacked: { flexDirection: "column", gap: space.xs },
-  rowCopy: { flex: 1, minWidth: 0 },
+  rowCopy: FILLS_ROW,
   runId: {
     fontFamily: fonts.mono,
     fontSize: fontSizes.xs,

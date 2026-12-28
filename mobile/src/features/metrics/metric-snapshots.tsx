@@ -7,7 +7,7 @@ import { DashboardCard } from "@/components/dashboard-card";
 import { CompactSparkline } from "@/common/d3/compact-sparkline";
 import { formatTimestamp } from "@/common/format-util";
 import { useFreshness } from "@/common/hooks/freshness";
-import { useLargeText } from "@/common/hooks/window-fit";
+import { FILLS_ROW, useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   useForegroundPollInterval,
@@ -209,7 +209,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
   },
   stacked: { flexDirection: "column", alignItems: "flex-start" },
-  copy: { flex: 1, minWidth: 110 },
+  copy: { ...FILLS_ROW, minWidth: 110 },
   name: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium },
   value: { fontSize: fontSizes.xl, fontWeight: "600", marginTop: space.xs },
   note: { fontSize: fontSizes.xs, marginTop: space.xs },

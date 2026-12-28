@@ -18,6 +18,10 @@ Run this release gate against a disposable, non-production workspace on one phys
 - On the protected resource, verify the first refusal displays the exact server phrase and requires a second explicit confirmation.
 - Remove the caller's `can_operate` relation and verify authorization denial is explained without optimistic success.
 
+## Text size
+
+- Open the page of a service above Free, of a Postgres database and of a Key Value store. With each open, set the phone's largest text size and then the normal one again: every chart is whole inside its card, beside its value, and so is every other value. Then start the app at the largest size, and go to the normal one and back on the same pages: at the largest size each chart is whole below its value. On a cron job's page every run keeps its state inside the card.
+
 ## Network and lifecycle
 
 - Interrupt the network after confirming an action but before the response arrives. Verify the result is reported as possibly committed, no blind retry is offered, and pull-to-refresh reconciles server truth before another confirmation.

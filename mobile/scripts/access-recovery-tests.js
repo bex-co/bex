@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
+const { isDeepStrictEqual } = require("node:util");
 const React = require("react");
 const { createRoot } = require("test-renderer");
 const { ApolloClient, ApolloLink, InMemoryCache } = require("@apollo/client");
@@ -6948,19 +6949,21 @@ const textsBeside = (page) =>
     )
     .filter((beside) => beside.length > 1);
 
+/** Enough samples for a chart. */
+const series = [
+  {
+    __typename: "MetricSeries",
+    unit: "bytes",
+    labels: [],
+    values: [
+      { __typename: "MetricValue", time: "2026-12-21T00:00:00Z", value: 1 },
+      { __typename: "MetricValue", time: "2026-12-21T00:01:00Z", value: 2 },
+    ],
+  },
+];
+
 test("at the largest text size a label has its own line, and its longest word fits it", async (t) => {
   t.after(() => (fontScale = 1));
-  const series = [
-    {
-      __typename: "MetricSeries",
-      unit: "bytes",
-      labels: [],
-      values: [
-        { __typename: "MetricValue", time: "2026-12-21T00:00:00Z", value: 1 },
-        { __typename: "MetricValue", time: "2026-12-21T00:01:00Z", value: 2 },
-      ],
-    },
-  ];
   // The longest names these pages show, in the two languages checked on a phone.
   const pages = {
     cronJob: ["cron.title", "metrics.network"],
@@ -7465,6 +7468,74 @@ test("at the normal text size the counts stay in a row, and the header on one li
   } finally {
     await app.close();
   }
+});
+
+// Only a phone lays a page out (mobile/e2e/m4-safe-actions.md). For a view with
+// `flex: 1` React Native works out just once where its size starts from, so one
+// that was measured in a column starts its width in a row from its old height.
+test("a text-size change that turns a column into a row leaves no view with an old size to start from", async (t) => {
+  t.after(() => (fontScale = 1));
+  /** How each view is laid out: what `flex` decides, and in what direction. */
+  const layout = (app) =>
+    new Map(
+      app.f.root.container
+        .queryAll((node) => node.type === "View")
+        .map((node) => {
+          const { flex, flexBasis = "auto" } = styleOf(node);
+          const { flexDirection = "column" } = styleOf(node.parent);
+          return [
+            node,
+            { once: flex > 0 || flexBasis !== "auto", flexDirection },
+          ];
+        }),
+    );
+  const turned = [];
+  const old = [];
+  // Status lies under each of these pages.
+  for (const [page, type] of [
+    ["service", "web_service"],
+    ["service", "cron_job"],
+    ["keyValue"],
+  ]) {
+    fontScale = 3.571;
+    const app = await openApp(t);
+    try {
+      Object.assign(app.answers, datastoreAnswers(series), {
+        MobileServiceSupervision: () => serviceRow({ type }),
+        MobileMetricSnapshot: () => ({
+          metrics: { __typename: "Metrics", series, degradedSources: [] },
+        }),
+        MobileCronRuns: () => ({ cronJobRuns: [cronRun(1)] }),
+      });
+      await app.push(page);
+      await app.run(1);
+      for (const size of [1, 3.571, 1]) {
+        const before = layout(app);
+        fontScale = size;
+        await turn({ ...UPRIGHT });
+        for (const [node, now] of layout(app)) {
+          if (!before.has(node) || isDeepStrictEqual(now, before.get(node)))
+            continue;
+          const text = treeText({ container: node });
+          turned.push(text);
+          if (now.once) old.push(text);
+        }
+      }
+    } finally {
+      await app.close();
+    }
+  }
+  assert.deepEqual([...new Set(old)], []);
+  for (const text of [
+    translate("status.unknown"),
+    translate("metrics.memory"),
+    translate("keyValueInsights.storage"),
+    "crr-1",
+  ])
+    assert.ok(
+      turned.some((shown) => shown.includes(text)),
+      `${text} turns`,
+    );
 });
 
 test("a label and its value share a row at the normal text size", async (t) => {
