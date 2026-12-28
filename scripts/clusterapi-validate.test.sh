@@ -66,7 +66,7 @@ fixture() {
   cp "$OVERLAY_SRC" "$dir/cluster.yaml"
   cp "$SANDBOX_SRC" "$dir/sandbox-pool.yaml"
   cp "$METAL_SRC" "$dir/sandbox-metal.yaml"
-  cp "$root/deploy/gitops/base/build-image-prewarm.yaml" "$root/deploy/gitops/base/log-shipper.yaml" "$dir/gitops/"
+  cp "$root/deploy/gitops/base/build-image-prewarm.yaml" "$root/deploy/gitops/base/native-ready.yaml" "$root/deploy/gitops/base/log-shipper.yaml" "$dir/gitops/"
   cp "$PACKER_SRC" "$dir/bex-worker.pkr.hcl"
   cp "$TIERS_SRC" "$dir/tiers.yaml"
   cp "$RELEASE_SRC" "$dir/release.conf"
@@ -254,6 +254,27 @@ d="$(fixture exists-toleration)"
 yq -i '.spec.template.spec.tolerations = [{"operator":"Exists"}]' "$d/gitops/build-image-prewarm.yaml"
 assert "prewarm with a keyless Exists toleration" 0 "$d"
 
+# ── RED (w33/m984): the ready copy goes to the build pools, all and only ─────
+MD_LABEL='.spec.template.metadata.labels."node.cluster.x-k8s.io/build"'
+d="$(fixture ready-copy-missing)"
+rm "$d/gitops/native-ready.yaml"
+assert "no ready copy" 1 "$d" "native-ready.yaml missing"
+d="$(fixture ready-copy-untolerating)"
+yq -i 'del(.spec.template.spec.tolerations)' "$d/gitops/native-ready.yaml"
+assert "a ready copy that cannot reach build nodes" 1 "$d" "native-ready does not tolerate bex.co/build-only"
+d="$(fixture ready-copy-everywhere)"
+yq -i 'del(.spec.template.spec.nodeSelector."node.cluster.x-k8s.io/build")' "$d/gitops/native-ready.yaml"
+assert "a ready copy on every tenant node" 1 "$d" "want one node.cluster.x-k8s.io label"
+d="$(fixture ready-copy-image)"
+yq -i '.spec.template.spec.containers[0].image = "busybox:1"' "$d/gitops/native-ready.yaml"
+assert "a ready copy held by another image" 1 "$d" "not the builds' own BuildKit image"
+d="$(fixture ready-copy-unlabelled-pool)"
+yq -i "(select(.kind==\"MachineDeployment\" and .metadata.name==\"bex-tenant-lg\") | $MD_LABEL) |= \"no\"" "$d/cluster.yaml"
+assert "a build pool without the ready copy" 1 "$d" "They must be one set"
+d="$(fixture ready-copy-serving-pool)"
+yq -i "(select(.kind==\"MachineDeployment\" and .metadata.name==\"bex-tenant-0\") | $MD_LABEL) = \"true\"" "$d/cluster.yaml"
+assert "a serving pool with the ready copy" 1 "$d" "They must be one set"
+
 # ── RED (t003): a drifted prewarm image warms the wrong bytes ────────────────
 d="$(fixture drifted-image)"
 yq -i '(.spec.template.spec.containers[] | select(.name == "buildkit") | .image) = "moby/buildkit:v0.29.0"' \
@@ -268,7 +289,7 @@ floor_line() {
 d="$(fixture floor-composition)"
 canonical="$(floor_line "$d")"
 case "$canonical" in
-  *"DaemonSet floor 186Mi"*"build-image-prewarm log-shipper"*) echo "ok: floor sums both tolerating DaemonSets (8Mi + 128Mi + 50Mi off-repo sidecar)" ;;
+  *"DaemonSet floor 194Mi"*"build-image-prewarm native-ready log-shipper"*) echo "ok: floor sums every tolerating DaemonSet (8Mi + 8Mi + 128Mi + 50Mi off-repo sidecar)" ;;
   *) echo "FAIL: unexpected floor composition: $canonical" >&2; fails=$((fails + 1)) ;;
 esac
 # A DaemonSet that stops tolerating the taint must take its ENTIRE contribution
@@ -277,7 +298,7 @@ esac
 yq -i '.spec.source.helm.values |= (from_yaml | .controller.tolerations = [] | to_yaml)' "$d/gitops/log-shipper.yaml"
 without="$(floor_line "$d")"
 case "$without" in
-  *"DaemonSet floor 8Mi"*) echo "ok: an untolerating DaemonSet leaves the floor entirely (sidecar allowance included)" ;;
+  *"DaemonSet floor 16Mi"*) echo "ok: an untolerating DaemonSet leaves the floor entirely (sidecar allowance included)" ;;
   *) echo "FAIL: floor kept part of a DaemonSet that no longer tolerates the taint: $without" >&2; fails=$((fails + 1)) ;;
 esac
 

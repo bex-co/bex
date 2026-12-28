@@ -700,6 +700,40 @@ if [ -f "$prewarm" ] && [ -f "$BUILD_SOURCE" ]; then
   fi
 fi
 
+# The native builds' ready copy (w33/m984) goes to every build pool and to no
+# other: a build pool without it keeps the operator from ever giving builds the
+# copy, or leaves its builds waiting for a pull, and a serving node has no use
+# for 8 GB of it. A taint cannot place a pod, so the pools carry a node label,
+# in the domain Cluster API copies from a Machine to its Node.
+ready_copy="$GITOPS_BASE/native-ready.yaml"
+if [ ! -f "$ready_copy" ]; then
+  echo "FAIL: $ready_copy missing — native builds go back to a minute before their build command (w33/m984)" >&2
+  fail=1
+else
+  ready_label="$(yq -N '.spec.template.spec.nodeSelector | to_entries | .[] | select(.key == "node.cluster.x-k8s.io/*") | .key + "=" + .value' "$ready_copy")"
+  if [ -z "$ready_label" ] || [ "$(wc -l <<<"$ready_label")" -ne 1 ]; then
+    echo "FAIL: native-ready selects build nodes by '${ready_label:-no label}', want one node.cluster.x-k8s.io label" >&2
+    fail=1
+  fi
+  if ! tolerates_build_taint "$ready_copy" ".spec.template.spec.tolerations"; then
+    echo "FAIL: native-ready does not tolerate $BUILD_TAINT_KEY=$BUILD_TAINT_VALUE:$BUILD_TAINT_EFFECT, so no build node ever holds the ready copy (w33/m984)" >&2
+    fail=1
+  fi
+  ready_holder="$(yq -N '.spec.template.spec.containers[] | select(.name == "hold") | .image' "$ready_copy")"
+  if [ "$ready_holder" != "$(go_const defaultBuildkitImage "$BUILD_SOURCE")" ]; then
+    echo "FAIL: native-ready holds the copy with '$ready_holder', not the builds' own BuildKit image, which every build node already has" >&2
+    fail=1
+  fi
+  ready_key="${ready_label%%=*}" ready_value="${ready_label#*=}"
+  # The build pools, and those whose Machines carry the label: one set.
+  build_pools="$(yq -N "select(.kind==\"MachineDeployment\") | select((.metadata.annotations.\"capacity.cluster-autoscaler.kubernetes.io/taints\" // \"\") | test(\"$BUILD_TAINT_KEY\")) | .metadata.name" "$OVERLAY" | sort)"
+  labelled_pools="$(yq -N "select(.kind==\"MachineDeployment\") | select(.spec.template.metadata.labels.\"$ready_key\" == \"$ready_value\") | .metadata.name" "$OVERLAY" | sort)"
+  if [ "$labelled_pools" != "$build_pools" ]; then
+    echo "FAIL: the build pools are [${build_pools//$'\n'/ }]; Machines labelled $ready_label, which native-ready selects: [${labelled_pools//$'\n'/ }]. They must be one set (w33/m984)" >&2
+    fail=1
+  fi
+fi
+
 build_request="$(go_const buildMemoryRequest "$BUILD_SOURCE")"
 if [ -z "$build_request" ] || ! build_req_bytes="$(mem_bytes "$build_request")"; then
   echo "FAIL: could not read buildMemoryRequest from $BUILD_SOURCE — the floor must be computed from the real request, never a copied literal" >&2

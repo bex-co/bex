@@ -865,8 +865,9 @@ The claim that a 7 Gi build fits a cx33 was, until this measurement, an assumpti
 | DaemonSet memory requests on a tainted build node | log-shipper **128Mi + 50Mi** (the chart's config-reloader sidecar) |
 | cilium · cilium-envoy · hcloud-csi-node · kube-proxy | **0Mi requested each** |
 | build-image-prewarm (added by w7/m83) | 8Mi |
+| native-ready (added by w33/m984) | 8Mi |
 
-So a cx33 fits one build with **~297 MiB** spare, a cx43 fits two with **~1.0 GiB** spare, and the CA hint (`8G` = 7,812,500Ki) sits slightly _below_ real allocatable — scale-from-zero simulation is conservative, which is the correct direction.
+So a cx33 fits one build with **~289 MiB** spare, a cx43 fits two with **~1.0 GiB** spare, and the CA hint (`8G` = 7,812,500Ki) sits slightly _below_ real allocatable — scale-from-zero simulation is conservative, which is the correct direction.
 
 That margin is thin enough to erode silently: if a DaemonSet request grows, another DaemonSet gains the build toleration, or the build request rises, a cx33 stops fitting and **cluster-autoscaler declines to scale up without emitting an error**. `scripts/clusterapi-validate.sh` therefore computes the floor — build request (read from `build.go`, never a copied literal) + the summed requests of every repository-declared DaemonSet that tolerates the build taint + the off-repo sidecar — and fails closed if any build pool's hint drops below it, if the hint ever exceeds measured allocatable, or if a build pool appears on a server type whose allocatable is not recorded here. `scripts/clusterapi-validate.test.sh` proves it red in each of those directions.
 

@@ -1,0 +1,89 @@
+# native-ready (w33/m984, docs/ADR060 D3): keeps the native builds' ready copy
+# on the build nodes. The copy is one public image, bex's own, that holds a
+# BuildKit state with the toolchains most services build on already solved and
+# unpacked. A native build mounts it read-only and starts from it, so it
+# reaches its build command within seconds of its checkout instead of a minute
+# (lego/operator/internal/build/nativeready.go).
+#
+# The pod mounts the image as a build does, so it is Ready once the node has
+# the copy pulled and unpacked, and while it runs the kubelet's image cleanup
+# leaves the image alone. The operator reads the image from this DaemonSet and
+# gives it to builds only while every build node's pod is Ready; until then,
+# and with this DaemonSet gone, builds pull what they need as they did before.
+#
+# The digest and key are written by .github/workflows/native-ready-image.yml,
+# which makes the copy again whenever what it holds changes: a moved runtime
+# pin, a new BuildKit, a new default. Nothing here is edited by hand.
+#
+# About 6.5 GB of a build node's disk (80 GB on bex-tenant-burst). A build that
+# starts from the copy writes 5 to 6.5 GB less of its own.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: native-ready
+  namespace: bex-system
+  annotations:
+    # The root app's last wave, as build-image-prewarm's (w27/013).
+    argocd.argoproj.io/sync-wave: "10"
+    bex.co/native-ready-key: "0000000000000000000000000000000000000000000000000000000000000000"
+  labels:
+    app: native-ready
+spec:
+  selector:
+    matchLabels:
+      app: native-ready
+  updateStrategy:
+    rollingUpdate:
+      # Every build node fetches a new copy at once: builds use none until all
+      # have it.
+      maxUnavailable: 100%
+  template:
+    metadata:
+      labels:
+        app: native-ready
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Only the build pools' Machines have this label (infra/clusterapi). A
+      # taint alone cannot place a pod, and the serving nodes have no use for
+      # the copy.
+      nodeSelector:
+        bex.co/pool: tenant
+        node.cluster.x-k8s.io/build: "true"
+      tolerations:
+        - key: bex.co/build-only
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: hold
+          # Any image every build node already has: this is the build's own
+          # (= lego/operator/internal/build/build.go defaultBuildkitImage).
+          image: moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
+          # A copy without its last file is not whole: the pod then fails, and
+          # builds go on without it.
+          command: ["/bin/sh", "-ec", "cat /native-ready/bex-ready; while true; do sleep 3600; done"]
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests:
+              cpu: 1m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: native-ready
+              mountPath: /native-ready
+              readOnly: true
+      volumes:
+        - name: native-ready
+          image:
+            reference: ghcr.io/bex-co/bex-cnb-run@sha256:0000000000000000000000000000000000000000000000000000000000000000
+            pullPolicy: IfNotPresent
