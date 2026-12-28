@@ -23,12 +23,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"k8s.io/apimachinery/pkg/runtime"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -42,16 +37,13 @@ var (
 
 // TestK8sListerListsEachReadReplicaAsItsOwnResource: a read replica's lines
 // carry its CNPG cluster's name, and the replica is a resource of its own,
-// keyed by its id and named as the metrics stream names it (ADR129 D13).
+// keyed by its id and named by its Postgres's name and its own key.
 func TestK8sListerListsEachReadReplicaAsItsOwnResource(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = clientgoscheme.AddToScheme(scheme)
-	_ = appv1alpha1.AddToScheme(scheme)
 	db := &appv1alpha1.Database{
-		ObjectMeta: objectIn("tea-a", "dpg-1", map[string]string{core.LabelServiceName: "main-db"}),
-		Spec:       appv1alpha1.DatabaseSpec{ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}, {Name: "b"}}},
+		ObjectMeta: objectIn("tea-a", "dpg-1", nil),
+		Spec:       appv1alpha1.DatabaseSpec{Name: "main-db", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}, {Name: "b"}}},
 	}
-	dir, err := K8sLister{Client: client.Reader(fake.NewClientBuilder().WithScheme(scheme).WithObjects(db).Build())}.Resources(context.Background())
+	dir, err := K8sLister{Client: kubeWith(db)}.Resources(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,14 +71,11 @@ func TestK8sListerListsEachReadReplicaAsItsOwnResource(t *testing.T) {
 // from "a" keeps "a" as its key, so its lines still come from the key's
 // cluster and go out under the same id and slug; its new name names nothing.
 func TestK8sListerKeepsARenamedReplicaUnderItsKey(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = clientgoscheme.AddToScheme(scheme)
-	_ = appv1alpha1.AddToScheme(scheme)
 	db := &appv1alpha1.Database{
-		ObjectMeta: objectIn("tea-a", "dpg-1", map[string]string{core.LabelServiceName: "main-db"}),
-		Spec:       appv1alpha1.DatabaseSpec{ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "Reports EU", Key: "a"}}},
+		ObjectMeta: objectIn("tea-a", "dpg-1", nil),
+		Spec:       appv1alpha1.DatabaseSpec{Name: "main-db", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "Reports EU", Key: "a"}}},
 	}
-	dir, err := K8sLister{Client: client.Reader(fake.NewClientBuilder().WithScheme(scheme).WithObjects(db).Build())}.Resources(context.Background())
+	dir, err := K8sLister{Client: kubeWith(db)}.Resources(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

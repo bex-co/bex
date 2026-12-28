@@ -31,7 +31,8 @@ type Resource struct {
 	// ID is the public id the settings are keyed by (srv-, dpg-, red-, or a
 	// Postgres read replica's `<dpg- id>-ro-<key>`).
 	ID string
-	// Slug is the name the syslog line carries as its host.
+	// Slug is the name the line carries: the syslog HOSTNAME, Loggly's
+	// render_service and Coralogix's application_name.
 	Slug string
 	// Type is the type word of the line's app name.
 	Type string
@@ -141,12 +142,11 @@ func (k K8sLister) Resources(ctx context.Context) (Directory, error) {
 	}
 	for i := range dbs.Items {
 		d := &dbs.Items[i]
-		ws, slug := d.Labels[core.LabelTenant], slugOf(d.Labels, d.Name)
+		ws, slug := d.Labels[core.LabelTenant], datastoreSlug(d.Spec.Name, d.Name)
 		add(ws, dirKey(kindDatabase, d.Name), Resource{ID: d.Name, Slug: slug, Type: "postgres"})
-		// Each read replica is a resource of its own, named as the metrics
-		// stream names it (ADR129 D13), so its override applies to its lines
-		// and not to its Postgres's. Its slug takes its key, which a rename
-		// keeps (w6/m1160).
+		// Each read replica is a resource of its own, so its override applies
+		// to its lines and not to its Postgres's. Its slug is its Postgres's
+		// and its own key, which a rename of the replica keeps (w6/m1160).
 		for _, r := range d.Spec.ReadReplicas {
 			add(ws, dirKey(kindDatabase, appv1alpha1.ReadReplicaClusterName(d.Name, r.IDKey())), Resource{
 				ID: core.ReadReplicaID(d.Name, r.IDKey()), Slug: slug + "-" + r.IDKey(), Type: "postgres", Parent: d.Name,
@@ -159,14 +159,20 @@ func (k K8sLister) Resources(ctx context.Context) (Directory, error) {
 	}
 	for i := range kvs.Items {
 		kv := &kvs.Items[i]
-		add(kv.Labels[core.LabelTenant], dirKey(kindKeyValue, kv.Name), Resource{ID: kv.Name, Slug: slugOf(kv.Labels, kv.Name), Type: "keyvalue"})
+		add(kv.Labels[core.LabelTenant], dirKey(kindKeyValue, kv.Name), Resource{ID: kv.Name, Slug: datastoreSlug(kv.Spec.Name, kv.Name), Type: "keyvalue"})
 	}
 	return out, nil
 }
 
-func slugOf(labels map[string]string, fallback string) string {
-	if n := labels[core.LabelServiceName]; n != "" {
-		return n
+// datastoreSlug is the slug of a Postgres or Key Value: its name, which is a
+// free-form label (core.CheckDatastoreName) where a service's is a slug
+// already, with a hyphen for each run of spaces. A name a syslog header cannot
+// hold whole ("données", or none) gives way to the id, since what header would
+// leave of it names nothing.
+func datastoreSlug(name, id string) string {
+	slug := strings.Join(strings.Fields(name), "-")
+	if header(slug, 255) != slug {
+		return id
 	}
-	return fallback
+	return slug
 }

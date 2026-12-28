@@ -33,7 +33,7 @@ type Line struct {
 	Time time.Time
 	// Level is the line's Loki `level` label (Render's eight levels).
 	Level string
-	// Slug is the service's name, the syslog HOSTNAME.
+	// Slug is the resource's name, the syslog HOSTNAME (Resource.Slug).
 	Slug string
 	// Type is the resource's type word (web, pserv, worker, cron, postgres,
 	// keyvalue) and Instance the pod's suffix: together the APP-NAME.
@@ -155,7 +155,7 @@ func dialectOf(endpoint string) dialect {
 //
 // as Render's example shows (`<6>1 2021-03-31T16:00:00-08:00 test-service
 // cron-12345 74440 cron-12345 - hello this is a test`): facility 0, so PRI is
-// the severity; the service slug is the hostname; the type and instance are
+// the severity; the resource's slug is the hostname; the type and instance are
 // the app name; the resource id is the message id. A token of 32 or fewer
 // SD-safe bytes goes in the structured data as an element named by the token
 // (ADR129 D4); any other goes whole in front of the message, as Sumo Logic's
@@ -165,7 +165,7 @@ func dialectOf(endpoint string) dialect {
 func FormatTo(endpoint string, l Line, token string) []byte {
 	token = strings.TrimSpace(token)
 	app := header(l.Type+"-"+l.Instance, 48)
-	msgID := header(l.ResourceID, 32)
+	procID, msgID := "-", header(l.ResourceID, 32)
 	sd := "-"
 	msg := clip(strings.TrimRight(l.Message, "\r\n"))
 	switch d := dialectOf(endpoint); {
@@ -187,13 +187,18 @@ func FormatTo(endpoint string, l Line, token string) []byte {
 			sdParam(token), sdParam(header(l.Slug, 255)), sdParam(header(l.Type, 32)))
 	case d == dialectLaunchDarkly:
 		app, msgID = header(token, 255), header(token, 255)
+		// The token takes the message id's place, so the process id keeps a
+		// datastore's id on its lines (ADR129 D8b).
+		if l.Type == "postgres" || l.Type == "keyvalue" {
+			procID = header(l.ResourceID, 128)
+		}
 	case sdSafe(token):
 		sd = "[" + token + "]"
 	default:
 		msg = token + " " + msg
 	}
-	return fmt.Appendf(nil, "<%d>1 %s %s %s - %s %s %s",
-		Severity(l.Level), l.Time.UTC().Format(time.RFC3339Nano), header(l.Slug, 255), app, msgID, sd, msg)
+	return fmt.Appendf(nil, "<%d>1 %s %s %s %s %s %s %s",
+		Severity(l.Level), l.Time.UTC().Format(time.RFC3339Nano), header(l.Slug, 255), app, procID, msgID, sd, msg)
 }
 
 // Frame is RFC 5425's octet-counting frame for one message: its length in

@@ -21,10 +21,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -32,6 +35,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/logstreams"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -43,28 +48,32 @@ func objectIn(ws, name string, labels map[string]string) metav1.ObjectMeta {
 	return metav1.ObjectMeta{Name: name, Namespace: ws, Labels: l}
 }
 
+func kubeWith(objects ...client.Object) client.Reader {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
+}
+
 // TestK8sListerStreamsServicesAndDatastoresButNeverStaticSites: Render "does
 // not emit logs for static sites" (ADR129 D2), so a static site is not a
 // resource a line can belong to, and each type reads as its Render type word.
 func TestK8sListerStreamsServicesAndDatastoresButNeverStaticSites(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = clientgoscheme.AddToScheme(scheme)
-	_ = appv1alpha1.AddToScheme(scheme)
 	app := func(name, typ string) *appv1alpha1.App {
 		return &appv1alpha1.App{
 			ObjectMeta: objectIn("tea-a", name, map[string]string{core.LabelAppID: "srv-" + name, core.LabelServiceName: "pub-" + name}),
 			Spec:       appv1alpha1.AppSpec{Type: typ},
 		}
 	}
-	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+	kube := kubeWith(
 		app("web", appv1alpha1.TypeWebService), app("legacy", ""), app("pserv", appv1alpha1.TypePrivateService),
 		app("worker", appv1alpha1.TypeBackgroundWorker), app("cron", appv1alpha1.TypeCronJob), app("site", appv1alpha1.TypeStaticSite),
 		app("carrier", appv1alpha1.TypeBuildSource),
-		&appv1alpha1.Database{ObjectMeta: objectIn("tea-a", "dpg-1", map[string]string{core.LabelServiceName: "main-db"})},
-		&appv1alpha1.KeyValue{ObjectMeta: objectIn("tea-b", "red-1", nil)},
-	).Build()
+		&appv1alpha1.Database{ObjectMeta: objectIn("tea-a", "dpg-1", nil), Spec: appv1alpha1.DatabaseSpec{Name: "main-db"}},
+		&appv1alpha1.KeyValue{ObjectMeta: objectIn("tea-b", "red-1", nil), Spec: appv1alpha1.KeyValueSpec{Name: "cache"}},
+	)
 
-	dir, err := K8sLister{Client: client.Reader(kube)}.Resources(context.Background())
+	dir, err := K8sLister{Client: kube}.Resources(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,8 +95,100 @@ func TestK8sListerStreamsServicesAndDatastoresButNeverStaticSites(t *testing.T) 
 			t.Errorf("%s is a resource a line can belong to", never)
 		}
 	}
-	if got := dir["tea-b"]["keyvalue/red-1"]; got.ID != "red-1" || got.Type != "keyvalue" || got.Slug != "red-1" {
-		t.Errorf("tea-b's Key Value = %+v", got)
+	if got, want := dir["tea-b"]["keyvalue/red-1"], (Resource{ID: "red-1", Slug: "cache", Type: "keyvalue"}); got != want {
+		t.Errorf("tea-b's Key Value = %+v, want %+v", got, want)
+	}
+}
+
+// TestADatastoresSlugIsANameAHeaderHoldsWhole: a Postgres or Key Value name is
+// a free-form label, and a syslog hostname is printable ASCII with no space.
+func TestADatastoresSlugIsANameAHeaderHoldsWhole(t *testing.T) {
+	for name, want := range map[string]string{
+		"orders-db": "orders-db", "Orders DB": "Orders-DB", "Orders  (EU) v2": "Orders-(EU)-v2",
+		"données": "dpg-1", "заказы 2": "dpg-1", "": "dpg-1",
+		strings.Repeat("a", core.MaxLabelLength): strings.Repeat("a", core.MaxLabelLength),
+	} {
+		if got := datastoreSlug(name, "dpg-1"); got != want {
+			t.Errorf("datastoreSlug(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestADatastoresLinesCarryItsNameAndItsID (w6/474): from the objects as
+// bex-api creates them to the bytes each kind of destination receives, a
+// Postgres's, a read replica's and a Key Value's line names it by its name, and
+// still carries its id.
+func TestADatastoresLinesCarryItsNameAndItsID(t *testing.T) {
+	const db, kv, key = "dpg-dcnus9pjg4r7cb71flpg", "red-dcnut4hjg4r7cb71flrg", "analytics"
+	kube := kubeWith(
+		&appv1alpha1.Database{ObjectMeta: objectIn("tea-a", db, nil), Spec: appv1alpha1.DatabaseSpec{
+			Name: "orders-db", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "Reports EU", Key: key}},
+		}},
+		&appv1alpha1.KeyValue{ObjectMeta: objectIn("tea-a", kv, nil), Spec: appv1alpha1.KeyValueSpec{Name: "cache"}},
+	)
+	src := fakeSource{"tea-a": {
+		postgresLine(t0, db, "primary"),
+		postgresLine(t0, appv1alpha1.ReadReplicaClusterName(db, key), "replica"),
+		{Time: t0, Line: "kv", Labels: map[string]string{"type": "keyvalue", "keyvalue": kv, "pod": kv + "-0", "level": "info"}},
+	}}
+	// The message id holds 32 characters, so it cuts a read replica's id.
+	const cut = db + "-ro-anal"
+	for _, tc := range []struct {
+		name, endpoint string
+		want           []string
+	}{
+		{"syslog", "a.example.com:6514", []string{
+			"<6>1 2026-12-12T10:00:00Z orders-db postgres-1 - " + db + " [tok] primary",
+			"<6>1 2026-12-12T10:00:00Z orders-db-analytics postgres-1 - " + cut + " [tok] replica",
+			"<6>1 2026-12-12T10:00:00Z cache keyvalue-0 - " + kv + " [tok] kv",
+		}},
+		{"coralogix", "syslog.eu2.coralogix.com:6514", []string{
+			"<6>1 2026-12-12T10:00:00Z orders-db postgres-1 - " + db + ` [coralogix@1 private_key="tok" application_name="orders-db" subsystem_name="postgres"] primary`,
+			"<6>1 2026-12-12T10:00:00Z orders-db-analytics postgres-1 - " + cut + ` [coralogix@1 private_key="tok" application_name="orders-db-analytics" subsystem_name="postgres"] replica`,
+			"<6>1 2026-12-12T10:00:00Z cache keyvalue-0 - " + kv + ` [coralogix@1 private_key="tok" application_name="cache" subsystem_name="keyvalue"] kv`,
+		}},
+		// The token is the message id here, so the process id holds the id.
+		{"launchdarkly", "syslog.observability.app.launchdarkly.com:34302", []string{
+			"<6>1 2026-12-12T10:00:00Z orders-db tok " + db + " tok - primary",
+			"<6>1 2026-12-12T10:00:00Z orders-db-analytics tok " + db + "-ro-analytics tok - replica",
+			"<6>1 2026-12-12T10:00:00Z cache tok " + kv + " tok - kv",
+		}},
+		{"loggly", llEndpoint, []string{
+			`{"level":"info","log":"primary","render_instance":"` + db + `-1","render_service":"orders-db"}`,
+			`{"level":"info","log":"replica","render_instance":"` + db + `-ro-analytics-1","render_service":"orders-db-analytics"}`,
+			`{"level":"info","log":"kv","render_instance":"` + kv + `-0","render_service":"cache"}`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ca := newTestCert(t)
+			r := newReceiver(t, ca, false)
+			in, httpClient := newIntake(t, ca)
+			settings := &fakeSettings{}
+			settings.set(store.LogStreamSetting{WorkspaceID: "tea-a", Setting: "send", Endpoint: tc.endpoint, HasToken: true})
+			f := newForwarder(ca, settings, fakeTokens{logstreams.SecretPath("tea-a", ""): "tok"}, nil, src,
+				map[string]string{tc.endpoint: r.ln.Addr().String()}, prometheus.NewRegistry())
+			f.Resources, f.HTTP = K8sLister{Client: kube}, httpClient
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f.Sync(ctx)
+			t.Cleanup(f.Stop)
+			f.tick(ctx, "tea-a", t0.Add(-time.Second))
+			var got []string
+			if providerOf(tc.endpoint) == nil {
+				got = r.wait(t, len(tc.want))
+			} else {
+				in.waitFor(t, "every line", func(reqs []recorded) bool {
+					got = nil
+					for _, req := range reqs {
+						got = append(got, strings.Split(strings.TrimSpace(req.body), "\n")...)
+					}
+					return len(got) >= len(tc.want)
+				})
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("received\n %s\nwant\n %s", strings.Join(got, "\n "), strings.Join(tc.want, "\n "))
+			}
+		})
 	}
 }
 
