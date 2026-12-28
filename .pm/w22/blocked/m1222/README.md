@@ -21,11 +21,11 @@ Total: **10 tasks, ~8h05m**.
 
 ## Definition of done
 
-1. On production, the busiest request-log service's Metrics page at the default 12-hour range: the CPU and Memory charts draw within 0.5 s of their sections appearing, on 5 hard loads and on 5 in-app navigations from Events.
+1. On production, the busiest request-log service's Metrics page at the default 12-hour range: the CPU and Memory charts draw within 0.5 s of their chart reads leaving on 5 hard loads, and within 0.5 s of their sections appearing on 5 in-app navigations from Events. _Hard-load bar amended 2026-12-28 by the user's decision; see the last section._
    - The method is [w22/118's](../../done/118.md#reading-on-production-2026-12-23-loopx-w22-every-chart-read-goes-alone-and-nothing-is-shed-but-cpu-and-memory-draw-055-to-106-s-after-their-sections): the QA user, from a host about 0.26 s from bex-api through Cloudflare, with a script in the page.
    - A section appears when its title first draws, the pending skeleton's title included, as w22/118 counted it.
 2. The page's session is not shed: `bex_api_auth_admission_sheds_total` is unchanged for every cause on every bex-api pod, and no answer during the runs is a 429 or carries `RATE_LIMITED` or `AUTH_OVERLOADED`.
-3. A 12-hour CPU, memory, CPU percentage or memory percentage read at 30 s answers within t001's bound once gzipped, for the busiest request-log service. REST, GraphQL and MCP still agree on every point of it.
+3. A 12-hour CPU percentage or memory percentage read at 30 s answers within t001's bound once gzipped (narrowed 2026-12-28 by the user's decision: the absolute CPU and memory reads keep full precision; see the last section), for the busiest request-log service. REST, GraphQL and MCP still agree on every point of it.
 4. A test pins each mechanism and fails without it:
    - the answer's bound (t002);
    - a percentage read's two Prometheus queries in flight together (t003);
@@ -144,7 +144,7 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
 - **For t006.** w22/m1223/t003 timed this page with w22/118's method on the pin that carries w22/m1223's changes ([its reading](../m1223/README.md#reading-on-production-2026-12-24-loopx-w22-pin-21240698efad-whoami-and-the-list-are-cheap-now-but-the-burst-queues-on-its-rate-limit-rows-and-cpu-still-draws-063-to-080-s-after-its-section-on-a-hard-load)). t006 may cite it for points 1 and 2.
   - Point 1: **not met.** On 5 hard loads CPU drew 0.63 to 0.80 s after its section and Memory 0.48 to 0.79 s. On 5 in-app navigations from Events CPU drew 0.31 to 0.58 s and Memory 0.46 to 0.65 s. Each chart drew when its percentage read answered.
   - Point 2: **met.** `bex_api_auth_admission_sheds_total` stayed 0 for every cause on both pods, and every answer was 200.
-- **What changed in bex-api.** A request of the burst now waits 7 to 25 ms for its Kratos whoami and 2 to 6 ms for its List of Apps. The rate-limit transaction's two row locks now queue the burst instead, 10 to 162 ms a request. [w22/129](../../done/129.md) carries that, and w22/m1223 is parked behind it. On 2026-12-24 w22/129 removed that queue on production, but CPU still drew 0.47 to 0.77 s after its section on a hard load, [w22/130](../../done/130.md) then cut the large reads' completion to a few milliseconds, but CPU still drew 0.50 to 0.74 s after its section, and [w22/132](../../blocked/132.md) carries what is left.
+- **What changed in bex-api.** A request of the burst now waits 7 to 25 ms for its Kratos whoami and 2 to 6 ms for its List of Apps. The rate-limit transaction's two row locks now queue the burst instead, 10 to 162 ms a request. [w22/129](../../done/129.md) carries that, and w22/m1223 is parked behind it. On 2026-12-24 w22/129 removed that queue on production, but CPU still drew 0.47 to 0.77 s after its section on a hard load, [w22/130](../../done/130.md) then cut the large reads' completion to a few milliseconds, but CPU still drew 0.50 to 0.74 s after its section, and [w22/132](../../132.md) carries what is left.
 - t006 stays open, and so does the user's decision on CPU and memory values (t002).
 
 ## Source + Goal linkage
@@ -155,3 +155,13 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
 - **Why now:** [w22/m1176](../m1176/README.md)'s definition of done point 3 waits on it. The work touches both bex-api and the dashboard, which is why the note was promoted.
   - t004 changes how a metrics read finds its service. [w22/m1218](../../done/m1218/README.md) moves every metrics read onto one flow, so t004 makes its change in whichever flow is on `main`.
 - **Render parity included:** t002 may change the values REST, GraphQL and MCP answer, and t005 changes when the dashboard reads. t007 checks the three surfaces against each other and against what Render publishes.
+
+## Unblock record (2026-12-28, `/unblock w22`): point 1's hard-load bar is measured from the reads leaving, and point 3 covers the percentage reads only
+
+- **IDs:** w22/m1222 (t002, t006), with w22/132, w22/m1223 and w22/m1176 point 3.
+- **Source:** the user's decisions. Point 1 follows w22/132's [record](../../132.md). Point 3 takes the recommended choice of the gate.
+- **Decision, point 1:** the hard-load bar is measured from the chart reads leaving. The in-app bar does not change.
+- **Decision, point 3:** point 3 covers the 12-hour CPU percentage and memory percentage reads at 30 s, which the CPU and Memory charts draw from: 8.0 and 5.1 KB gzipped, under t001's bound. The absolute CPU and memory reads keep their full precision on REST, GraphQL and MCP, as Render's own clients read them (a `float32`, about 7 digits), so no ADR018 divergence is needed.
+- **Not taken:** 4 significant digits on the absolute reads (9.4 and 9.2 KB), a divergence that would have needed a signed-off ADR018 row.
+- **Remaining gate:** w22/m1223 closes.
+- **Next (worker):** t002 records point 3 against the narrowed text, which the shipped 3-significant-digit percentages meet, and is marked done. t006 then times again or cites w22/m1223's reading against the amended point 1. Then come t007 onward.

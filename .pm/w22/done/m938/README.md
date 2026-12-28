@@ -33,4 +33,4 @@ Total: **7 tasks, ~5h30m**.
 
 ## Outcome (2026-12-10)
 
-Every DoD item held on dev-10 and in promtool, with the evidence in each task's Result. Public URL bytes feed `SandboxWorkspaceEgressHigh`; each edge replica refuses past 4096 open requests with 503 and `Retry-After`, memory sized for it; an operator hold takes a sandbox's or a workspace's URLs offline within about 2 s with an audit row; and the review in ADR104 § Ports and public URLs fixed two findings and filed one. The ceiling waits on the user's sign-off in [w22/061](../../blocked/061.md).
+Every DoD item held on dev-10 and in promtool, with the evidence in each task's Result. Public URL bytes feed `SandboxWorkspaceEgressHigh`; each edge replica refuses past 4096 open requests with 503 and `Retry-After`, memory sized for it; an operator hold takes a sandbox's or a workspace's URLs offline within about 2 s with an audit row; and the review in ADR104 § Ports and public URLs fixed two findings and filed one. The ceiling waits on the user's sign-off in [w22/061](../../061.md).
