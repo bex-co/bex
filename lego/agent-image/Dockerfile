@@ -5,7 +5,7 @@
 # below take it from the same digest. The final stage's check fails the build
 # unless each interpreter reports its patch, and lego/backend/cmd/agent-toolchain's
 # tests fail when either drifts from the table.
-ARG PYTHON_VERSIONS="3.8.20 3.9.25 3.10.22 3.11.18 3.12.16 3.13.18 3.14.10 3.15.2"
+ARG PYTHON_VERSIONS="3.8.20 3.9.25 3.10.22 3.11.18 3.12.16 3.13.18 3.14.10 3.15.3"
 # Tools baked in beside the language toolchains (w10/m513), each pinned by
 # version here and by digest, SHA-256 or module sum where it is fetched. The
 # final stage's check fails the build unless each reports its pin.
@@ -137,15 +137,17 @@ FROM python:3.9-bookworm@sha256:ff12c273af1e1814efcd8dfdefe16a70a4d901afe94dce72
 RUN --mount=type=bind,source=agent-image/python-tree.sh,target=/python-tree.sh sh /python-tree.sh 3.9
 FROM python:3.10-bookworm@sha256:f72a86806f92fe13a49f49aeca1db0b19ea5cf4a0470b842a01b0e14314945b8 AS python-3.10
 RUN --mount=type=bind,source=agent-image/python-tree.sh,target=/python-tree.sh sh /python-tree.sh 3.10
-FROM python:3.11-bookworm@sha256:9884c17ef6d305098e3111a7d285941b247fadbd5e0292563b32f8c04bb8ebe0 AS python-3.11
+FROM python:3.11-bookworm@sha256:59ce5371bb6eb927616f5882ac7a38a9230df547ef128c25f2e52327c2639fc6 AS python-3.11
 RUN --mount=type=bind,source=agent-image/python-tree.sh,target=/python-tree.sh sh /python-tree.sh 3.11
-FROM python:3.12-bookworm@sha256:5f0cc9bc924d72614831d2b1575de5d7c4114609a0d42ca60dfc2f0abca10dd6 AS python-3.12
+FROM python:3.12-bookworm@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3 AS python-3.12
 RUN --mount=type=bind,source=agent-image/python-tree.sh,target=/python-tree.sh sh /python-tree.sh 3.12
-FROM python:3.13-bookworm@sha256:ee1a30c36c5cf43df939eb664489fb167e1bbe07cd884ea694054f6aff4dd9d9 AS python-3.13
+FROM python:3.13-bookworm@sha256:13fd93ea124518ab0c504b2eabd13e11d22706a958c82c0091b0399f22c2f82f AS python-3.13
 RUN --mount=type=bind,source=agent-image/python-tree.sh,target=/python-tree.sh sh /python-tree.sh 3.13
-FROM python:3.14-bookworm@sha256:fbaf91204f2758a70a7f7d6cf3c2871851227152a54e6a7b5b59941c4566b6b5 AS python-3.14
+# The 3.14 line has moved past Render's current default, 3.14.10, so its
+# stage bakes the default's own build instead (toolchains.SessionBake).
+FROM python:3.14.10-bookworm@sha256:13a57226943464d23f343a209504f1c2771d497f23b3306c3eda85ec214ac9ca AS python-3.14
 RUN --mount=type=bind,source=agent-image/python-tree.sh,target=/python-tree.sh sh /python-tree.sh 3.14
-FROM python:3.15-bookworm@sha256:2bf848386eab766326ae3fc2f061788ae858d7945aefce74967d4a861ebdad12 AS python-3.15
+FROM python:3.15-bookworm@sha256:24821a1f4b9c4e486aa3f4229dee2c509587aa71e52141ed8bb7aca96f83ab14 AS python-3.15
 RUN --mount=type=bind,source=agent-image/python-tree.sh,target=/python-tree.sh sh /python-tree.sh 3.15
 
 # The resolver the driver asks which Python a session runs (w4/m544): the

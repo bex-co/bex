@@ -156,7 +156,7 @@ func nativeFileMounts(o Options) (mounts, assemble string) {
 // would exfiltrate every tenant build secret. The tag is kept readable for
 // humans; the digest is the 1.37.0 multi-arch OCI index.
 const (
-	nativePreparerImage = "busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
+	nativePreparerImage = "busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
 	nativeNodeRuntime   = "node"
 	nativePythonRuntime = "python"
 	nativeRubyRuntime   = "ruby"
@@ -187,10 +187,10 @@ var nativeToolchains = map[string]nativeToolchain{
 	// Render's minimum 1.12.0 on, installs from hexpm's build on a compatible
 	// Erlang/OTP (elixirOTP, w8/373).
 	nativeElixirRuntime: {label: "Elixir", defaultLine: "1.18", anyRelease: nativeElixirAnyRelease, lines: []nativeLine{
-		{line: "1.17", version: "1.17.3", otp: "27", image: "elixir:1.17@sha256:0dcd5012ce7449eef13e92ae5dcd67094bedd71857b825d9a6076e9f51633b81", debian: "bookworm"},
-		{line: "1.18", version: "1.18.6", otp: "28", image: "elixir:1.18@sha256:6aff289bc053eadc3dfd50e44d3fb4030af9100af748c09e9461dd2a177cb5aa", debian: "trixie"},
-		{line: "1.19", version: "1.19.7", otp: "28", image: "elixir:1.19@sha256:c30251c267e35a7252873a0573d99e401b214c34315c782a833d1c4c7c9f7dec", debian: "trixie"},
-		{line: "1.20", version: "1.20.5", otp: "29", image: "elixir:1.20@sha256:028a755eef5692f4f64b06c68104b7a326e0f610646e9d8faa8d3a651f1060f3", debian: "trixie"},
+		{line: "1.17", version: "1.17.3", otp: "27", image: "elixir:1.17@sha256:230d6d952c8fbae32161c5306f1bb4b20114ead71a2eefef48d27c14665c653a", debian: "bookworm"},
+		{line: "1.18", version: "1.18.6", otp: "28", image: "elixir:1.18@sha256:655f4e816c97653eba05f9f87b66c004ea55819854d4924c86bfc5236199cb5e", debian: "trixie"},
+		{line: "1.19", version: "1.19.7", otp: "28", image: "elixir:1.19@sha256:e251147697977aba16f633a32c46f9b34c9f473d583c5ba16ee926b77520f1f5", debian: "trixie"},
+		{line: "1.20", version: "1.20.5", otp: "29", image: "elixir:1.20@sha256:236299437b11381a951b01fb245507e3cd183e387b06096184aef3ded823b854", debian: "trixie"},
 	}},
 	// Render offers no Go version selection for native services; neither does
 	// bex. Render builds with Go's latest stable release, so this line tracks
@@ -200,7 +200,7 @@ var nativeToolchains = map[string]nativeToolchain{
 	// Render does within a day (w4/719). It rewrites this entry, so keep its
 	// shape: one line, the default, tagged golang:<line>-bookworm.
 	"go": {label: "Go", defaultLine: "1.27", lines: []nativeLine{
-		{line: "1.27", image: "golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f"},
+		{line: "1.27", image: "golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e"},
 	}},
 	// Any other Node release installs from its own official image, as Render
 	// installs whatever node-version-alias resolves (w8/398, w8/401).
@@ -209,9 +209,9 @@ var nativeToolchains = map[string]nativeToolchain{
 		{line: "16", version: "16.20.2", image: "node:16-bookworm@sha256:73e677f85fbc56d22c817b4e5d7f72086c5343c0859f3bf8aaadab22aab29ce6"},
 		{line: "18", version: "18.20.8", image: "node:18-bookworm@sha256:c6ae79e38498325db67193d391e6ec1d224d96c693a8a4d943498556716d3783"},
 		{line: "20", version: "20.20.2", image: "node:20-bookworm@sha256:8f693eaa7e0a8e71560c9a82b55fd54c2ae920a2ba5d2cde28bac7d1c01c9ba5"},
-		{line: "22", version: "22.23.5", image: "node:22-bookworm@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e"},
-		{line: "24", version: "24.22.3", image: "node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623"},
-		{line: "26", version: "26.13.1", image: "node:26-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255"},
+		{line: "22", version: "22.24.0", image: "node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63"},
+		{line: "24", version: "24.24.0", image: "node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f"},
+		{line: "26", version: "26.15.1", image: "node:26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be"},
 	}},
 	// Python's table is shared with agent sessions (w4/m544): lego/types/toolchains.
 	nativePythonRuntime: nativeToolchainOf(toolchains.Python),
@@ -219,9 +219,10 @@ var nativeToolchains = map[string]nativeToolchain{
 		{line: "3.0", version: "3.0.7", image: "ruby:3.0-bullseye@sha256:dcb8a8a6ee981f949da505cb9f4f15cde696e7bcb088955bc1f92f23a4cd7a72"},
 		{line: "3.1", version: "3.1.7", image: "ruby:3.1-bookworm@sha256:91627f55e8969006aab67d15c92fb930500ff73948803da1330b8a853fecebb5"},
 		{line: "3.2", version: "3.2.11", image: "ruby:3.2-bookworm@sha256:bf13a46a498fb4055d0e52495c351a2648c8bc8d41b473ee3f734041a74c7f56"},
-		{line: "3.3", version: "3.3.14", image: "ruby:3.3-bookworm@sha256:e2bd2e75c5543d79ce392526f3b53ebae08d7004449771fac54d4303ab1ec22d"},
-		{line: "3.4", version: "3.4.13", image: "ruby:3.4-bookworm@sha256:9d047dfbfd4d94305e66bcb5317d58af0ac6b8b77f892d497c728e45c0e0afba"},
-		{line: "4.0", version: "4.0.10", image: "ruby:4.0-bookworm@sha256:a74fe73b00b18a1d329486025f4753d4f4b051fa763b8e08a3d0da9d81f26080"},
+		{line: "3.3", version: "3.3.14", image: "ruby:3.3-bookworm@sha256:20ffbb0a184b19ac2023651efbe8e838240a49339645fe7666fade23d644ae89"},
+		{line: "3.4", version: "3.4.13", image: "ruby:3.4-bookworm@sha256:be3c89fc9dc7303d785963dee26b0ce14a871bd5e935b97574e7c28e0cdc69b8"},
+		{line: "4.0", version: "4.0.10", image: "ruby:4.0-bookworm@sha256:24aa2a6ced93ea15c4aa8ac5b3da69b1858a89fddc8449c4e7e3c229e373aeae"},
+		{line: "4.1", version: "4.1.0", image: "ruby:4.1-bookworm@sha256:effdf217300f6c0425982d51ec3ff2c531f26c24904a6a28f0dc0d7eed03b697"},
 	}},
 	// Rust stays one stable image: rustup inside it applies Render's own
 	// RUSTUP_TOOLCHAIN / rust-toolchain signals itself. version is the image's
@@ -231,7 +232,7 @@ var nativeToolchains = map[string]nativeToolchain{
 	// image carrying it (w3/m638). It rewrites this entry, so keep its shape:
 	// one line "1", the default, on rust:1-bookworm.
 	nativeRustRuntime: {label: "Rust", defaultLine: "1", lines: []nativeLine{
-		{line: "1", version: "1.100.1", image: "rust:1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86"},
+		{line: "1", version: "1.100.1", image: "rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d"},
 	}},
 }
 

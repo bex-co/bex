@@ -472,7 +472,7 @@ func TestNodeAndElixirDefaultsAreRendersExactPatch(t *testing.T) {
 // PYTHON_VERSION=3.14 keeps the reviewed patch, and an unknown-age service
 // (or one older than the row, which no bex service is) keeps its 3.13 default.
 func TestPythonDefaultIsRendersExactPatch(t *testing.T) {
-	exactEnv := map[string][]string{"3.14.3": {"PYTHON_VERSION=3.14.3"}, "3.14.8": {"PYTHON_VERSION=3.14.8"}}
+	exactEnv := map[string][]string{"3.14.3": {"PYTHON_VERSION=3.14.3"}, "3.14.8": {"PYTHON_VERSION=3.14.8"}, "3.14.10": {"PYTHON_VERSION=3.14.10"}}
 	fake := &fakeExact{digests: map[string]string{}, envByImage: map[string]fakeExactMetadata{}}
 	for version, env := range exactEnv {
 		fake.digests["python:"+version+"-bookworm"] = exactDigest
@@ -507,15 +507,10 @@ func TestPythonDefaultIsRendersExactPatch(t *testing.T) {
 	wantExact("service created just before 2026-10-12", run(toolchains.RenderDefaults20261012.Add(-time.Hour), nil), "3.14.3")
 	wantExact("service created 2026-05-01", run(on2026(time.May, 1), nil), "3.14.3")
 	wantExact("service created at Render's 2026-02-11 row", run(toolchains.RenderDefaults20260211, nil), "3.14.3")
-	// w4/620: Render's default moved to 3.14.10, the line's reviewed patch, for
-	// services created since 2026-11-03; one created before keeps 3.14.8.
-	if c := run(toolchains.RenderDefaults20261103.Add(time.Hour), nil); c.Line != "3.14" || c.Image != reviewed.image || reviewed.version != "3.14.10" {
-		t.Errorf("service created after 2026-11-03 must build on the reviewed 3.14.10: %+v (reviewed %s)", c, reviewed.version)
-	}
-	// …and its log names that exact patch, not the bare line (w4/668).
-	if c := run(toolchains.RenderDefaults20261103.Add(time.Hour), nil); shown(c.Narration()) != "==> Using Python version 3.14.10 (default)"+pythonDocs {
-		t.Errorf("narration = %q, want the exact 3.14.10", shown(c.Narration()))
-	}
+	// w4/620: Render's default moved to 3.14.10 for services created since
+	// 2026-11-03; one created before keeps 3.14.8. The 3.14 line has moved
+	// past it (3.14.11, w37/m1151), and the default stays exactly 3.14.10.
+	wantExact("service created after 2026-11-03", run(toolchains.RenderDefaults20261103.Add(time.Hour), nil), "3.14.10")
 	if c := run(toolchains.RenderDefaults20261103.Add(-time.Hour), nil); c.Line != "3.14.8" {
 		t.Errorf("service created just before 2026-11-03 must keep 3.14.8: %+v", c)
 	}
@@ -887,10 +882,14 @@ func TestNodeDefaultFollowsRendersDatedRows(t *testing.T) {
 		{"created 2026-12-22", on2026(time.December, 22), "26.15.1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			image := "node:" + tc.want + "-bookworm@" + exactDigest
+			line, image := tc.want, "node:"+tc.want+"-bookworm@"+exactDigest
+			// A default the line's pin carries needs no swap (w37/m1151).
+			if reviewed, _ := nativeToolchains[nativeNodeRuntime].find(nodeLine(tc.want)); reviewed.version == tc.want {
+				line, image = reviewed.line, reviewed.image
+			}
 			narration := "==> Using Node.js version " + tc.want + " (default)" + nodeDocs
 			choices, _ := resolveExactAt(t, fake, tc.created, nativeNodeRuntime, nil, nil)
-			if c := choices[0]; c.Line != tc.want || c.Image != image || shown(c.Narration()) != narration {
+			if c := choices[0]; c.Line != line || c.Image != image || shown(c.Narration()) != narration {
 				t.Errorf("node service: %+v narration %q, want %s", c, shown(c.Narration()), tc.want)
 			}
 			for runtime := range nativeJSCompanionRuntimes {

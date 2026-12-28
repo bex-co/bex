@@ -18,6 +18,7 @@ package build
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -25,6 +26,8 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+
+	"github.com/bex-co/bex/lego/types/toolchains"
 )
 
 // w8/398: Render resolves every Node request with node-version-alias, the
@@ -337,6 +340,125 @@ func TestNodeReleaseWithoutAnImageFailsByName(t *testing.T) {
 			_, err := ResolveNativeBuildExact(t.Context(), &fakeExact{err: errors.New("registry down")}, time.Time{}, nativeNodeRuntime, bundle, dockerfile, src, "")
 			if _, tenant := errors.AsType[*UnsupportedVersionError](err); err == nil || tenant || !strings.Contains(err.Error(), "registry down") || !strings.Contains(err.Error(), "Node 25") {
 				t.Fatalf("err = %v, want a platform error naming the lookup", err)
+			}
+		})
+	}
+}
+
+// nodeIndexWith is nodejs.org's index (nodeIndexFixture) with releases
+// published since the review added, and an official image of each, tagged in
+// its line's image variant.
+func nodeIndexWith(releases ...string) (index []string, digests map[string]string) {
+	index, digests = slices.Concat(nodeIndexFixture(), releases), map[string]string{}
+	for _, release := range index {
+		line, _ := nativeToolchains[nativeNodeRuntime].find(nodeLine(release))
+		_, suffix, ok := toolchains.ImageVariant(line.image, line.line)
+		if !ok {
+			suffix = "-bookworm"
+		}
+		digests["node:"+release+suffix] = exactDigest
+	}
+	return index, digests
+}
+
+// nodePastThePins is, for each reviewed line pinned at M.m.p, the first
+// release past its pin, M.(m+1).0, and the newest, M.(m+1).1.
+func nodePastThePins() (first map[string]string, releases []string) {
+	first = map[string]string{}
+	for _, l := range nativeToolchains[nativeNodeRuntime].lines {
+		pin := semver.MustParse(l.version)
+		first[l.line] = fmt.Sprintf("%d.%d.0", pin.Major(), pin.Minor()+1)
+		releases = append(releases, first[l.line], fmt.Sprintf("%d.%d.1", pin.Major(), pin.Minor()+1))
+	}
+	return first, releases
+}
+
+// w37/m1151: a Node range that only releases newer than its line's pin meet
+// (`^24.24.0` while 24 was pinned at 24.22.3) builds on the newest release
+// that meets it, as node-version-alias resolves it on Render, from NODE_VERSION
+// and engines.node alike, instead of being refused. The ranges found refused
+// on 2026-12-28 resolve against the releases published by then, and the same
+// shapes past whatever the pins are now against releases past them.
+func TestNodeRangePastThePinInstallsTheNewestRelease(t *testing.T) {
+	first, past := nodePastThePins()
+	lines := nativeToolchains[nativeNodeRuntime].lines
+	relative := make([]string, 0, 2*len(lines)+1)
+	for _, l := range lines {
+		relative = append(relative, "^"+first[l.line], "~"+first[l.line])
+	}
+	relative = append(relative, ">="+first[lines[len(lines)-1].line])
+	for _, set := range []struct {
+		requests, releases []string
+	}{
+		{[]string{"^24.24.0", "~24.24.0", "^22.24.0", "^26.15.0", ">=26.14"}, []string{"22.24.0", "24.23.0", "24.24.0", "26.14.0", "26.15.0", "26.15.1"}},
+		{relative, past},
+	} {
+		index, digests := nodeIndexWith(set.releases...)
+		for _, request := range set.requests {
+			want := maxSatisfying(t, index, request)
+			for name, signal := range map[string]struct{ env, files map[string]string }{
+				"NODE_VERSION": {env: map[string]string{"NODE_VERSION": request}},
+				"engines.node": {files: map[string]string{"package.json": `{"engines":{"node":"` + request + `"}}`}},
+			} {
+				t.Run(request+"/"+name, func(t *testing.T) {
+					choices, _ := resolveExact(t, &fakeExact{digests: digests}, nativeNodeRuntime, signal.env, signal.files)
+					got := choices[0].Line
+					if line, reviewed := nativeToolchains[nativeNodeRuntime].find(got); reviewed {
+						got = line.version
+					}
+					if got != want || !strings.Contains(shown(choices[0].Narration()), "==> Using Node.js version "+want+" via ") {
+						t.Fatalf("installed %q (narration %q), want node-version-alias's %s", got, shown(choices[0].Narration()), want)
+					}
+				})
+			}
+		}
+	}
+}
+
+// w37/m1151: a newer pin that leaves a range's upper bound behind keeps the
+// range on its line, as node-version-alias does: `>=20 <P` for the newest
+// line's pin P installs that line's newest release below P, never the line
+// below's pin.
+func TestNodeRangeBelowTheNewestPinKeepsItsLine(t *testing.T) {
+	lines := nativeToolchains[nativeNodeRuntime].lines
+	newest := lines[len(lines)-1]
+	index, digests := nodeIndexWith(newest.line+".0.0", newest.line+".0.1")
+	request := ">=20 <" + newest.version
+	want := maxSatisfying(t, index, request)
+	choices, _ := resolveExact(t, &fakeExact{digests: digests}, nativeNodeRuntime, map[string]string{"NODE_VERSION": request}, nil)
+	if want != newest.line+".0.1" || choices[0].Line != want {
+		t.Fatalf("%s installed %+v, want node-version-alias's %s", request, choices[0], want)
+	}
+}
+
+// w37/m1151: a range past every pin that no published release meets fails by
+// name, and so does one whose releases cannot be listed: the reviewed patch
+// never stands in for a range it does not meet.
+func TestNodeRangePastThePinWithoutAReleaseFailsByName(t *testing.T) {
+	_, past := nodePastThePins()
+	_, digests := nodeIndexWith(past...)
+	o := nativeOptions()
+	o.Runtime = nativeNodeRuntime
+	line, _ := nativeToolchains[nativeNodeRuntime].find("24")
+	pin := semver.MustParse(line.version)
+	request := fmt.Sprintf("^24.%d.0", pin.Minor()+5)
+	for name, fake := range map[string]*fakeExact{
+		"no release":    {digests: digests},
+		"registry down": {err: errors.New("registry down")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bundle, dockerfile, src := writeResolveFixture(t, o, nil, map[string]string{"package.json": `{"engines":{"node":"` + request + `"}}`})
+			before, _ := os.ReadFile(dockerfile)
+			_, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeNodeRuntime, bundle, dockerfile, src, "")
+			_, tenant := errors.AsType[*UnsupportedVersionError](err)
+			switch {
+			case name == "no release" && (!tenant || err.Error() != `package.json engines.node "`+request+`" matches no Node release: no official node:24.x image (bookworm, bullseye or buster) satisfies it; set a published Node release or a supported Node line (14, 16, 18, 20, 22, 24, 26)`):
+				t.Fatalf("err = %v, want the tenant error naming %s", err, request)
+			case name == "registry down" && (err == nil || tenant || !strings.Contains(err.Error(), "registry down") || !strings.Contains(err.Error(), request)):
+				t.Fatalf("err = %v, want a platform error naming the lookup for %s", err, request)
+			}
+			if after, _ := os.ReadFile(dockerfile); string(after) != string(before) {
+				t.Error("a range no release meets rewrote the Dockerfile")
 			}
 		})
 	}

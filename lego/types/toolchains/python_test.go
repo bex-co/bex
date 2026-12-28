@@ -48,12 +48,12 @@ func TestResolvePython(t *testing.T) {
 		{name: "a major.minor PYTHON_VERSION runs the line's patch", created: created, env: map[string]string{"PYTHON_VERSION": " 3.12 "}, line: "3.12", version: "3.12.16", source: "PYTHON_VERSION=3.12"},
 		{name: ".python-version with a line gets the line's patch", created: created, files: map[string]string{".python-version": "3.13\n"}, line: "3.13", version: "3.13.18", source: ".python-version"},
 		{name: ".python-version skips comments and blank lines", created: created, files: map[string]string{".python-version": "# pyenv\n\n  python-3.10.4  \n3.12\n"}, line: "3.10", version: "3.10.4", source: ".python-version", exact: "3.10.4"},
-		{name: "an empty .python-version is no signal", created: created, files: map[string]string{".python-version": "\n# none\n"}, line: "3.14", version: "3.14.10"},
-		{name: "no signal gets Render's dated default", created: created, line: "3.14", version: "3.14.10"},
+		{name: "an empty .python-version is no signal", created: created, files: map[string]string{".python-version": "\n# none\n"}, line: "3.14", version: "3.14.10", exact: "3.14.10"},
+		{name: "no signal gets Render's dated default", created: created, line: "3.14", version: "3.14.10", exact: "3.14.10"},
 		// w3/m636: every row of Render's table from bex's first service on,
 		// at its boundary and inside it.
-		{name: "created exactly at 2026-11-03 gets 3.14.10", created: RenderDefaults20261103, line: "3.14", version: "3.14.10"},
-		{name: "created 2026-11-05 gets 3.14.10", created: day(2026, time.November, 5), line: "3.14", version: "3.14.10"},
+		{name: "created exactly at 2026-11-03 gets 3.14.10", created: RenderDefaults20261103, line: "3.14", version: "3.14.10", exact: "3.14.10"},
+		{name: "created 2026-11-05 gets 3.14.10", created: day(2026, time.November, 5), line: "3.14", version: "3.14.10", exact: "3.14.10"},
 		{name: "a service from before Render's 2026-11-03 move keeps 3.14.8", created: RenderDefaults20261103.Add(-time.Hour), line: "3.14", version: "3.14.8", exact: "3.14.8"},
 		{name: "created 2026-10-15 gets 3.14.8", created: day(2026, time.October, 15), line: "3.14", version: "3.14.8", exact: "3.14.8"},
 		{name: "created exactly at 2026-10-12 gets 3.14.8", created: RenderDefaults20261012, line: "3.14", version: "3.14.8", exact: "3.14.8"},
@@ -100,18 +100,23 @@ func TestResolvePythonRefusesUnsupportedByName(t *testing.T) {
 	}
 }
 
-func TestPythonChoiceExactImage(t *testing.T) {
+func TestPythonChoiceImageFor(t *testing.T) {
 	exact, err := ResolvePython(time.Time{}, map[string]string{"PYTHON_VERSION": "3.11.9"}, files(nil))
-	if err != nil || exact.ExactImage() != "python:3.11.9-bookworm" {
-		t.Fatalf("exact image = %q, %v", exact.ExactImage(), err)
+	if err != nil || exact.ImageFor(exact.Patch) != "python:3.11.9-bookworm" {
+		t.Fatalf("exact image = %q, %v", exact.ImageFor(exact.Patch), err)
 	}
 	legacy, _ := ResolvePython(time.Time{}, map[string]string{"PYTHON_VERSION": "3.7.3"}, files(nil))
-	if legacy.ExactImage() != "python:3.7.3-bullseye" {
-		t.Fatalf("a bullseye line's exact image = %q", legacy.ExactImage())
+	if legacy.ImageFor(legacy.Patch) != "python:3.7.3-bullseye" {
+		t.Fatalf("a bullseye line's exact image = %q", legacy.ImageFor(legacy.Patch))
 	}
 	reviewed, _ := ResolvePython(time.Time{}, nil, files(nil))
-	if reviewed.ExactImage() != "" {
-		t.Fatalf("the reviewed patch needs no exact image, got %q", reviewed.ExactImage())
+	if reviewed.ImageFor(reviewed.Patch) != "" {
+		t.Fatalf("the reviewed patch needs no exact image, got %q", reviewed.ImageFor(reviewed.Patch))
+	}
+	// A line whose baked patch is not its reviewed one fetches the reviewed one.
+	line, _ := ResolvePython(time.Time{}, nil, files(map[string]string{".python-version": "3.14\n"}))
+	if want := "python:" + line.Patch + "-bookworm"; line.ImageFor("3.14.0") != want {
+		t.Fatalf("the line's patch past the baked one = %q, want %s", line.ImageFor("3.14.0"), want)
 	}
 }
 

@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.7
 # One Bookworm system/tool layer. Selected primary runtimes are installed above
 # this image by the native resolver; this factory installs no primary runtime.
-ARG BASE_IMAGE=buildpack-deps:bookworm@sha256:c82cc01646f8d244ddc4f095488f261cef7634d445dc5829fc67215bbec98ab8
+ARG BASE_IMAGE=buildpack-deps:bookworm@sha256:7b33840603e93b1a5ce7bcca1ea536e8bfcc2c2916f176a361641678fb125e4a
 
-FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS node-tools
+FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS node-tools
 WORKDIR /opt/bex/native-node-tools
 COPY native-base/package.json native-base/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund \

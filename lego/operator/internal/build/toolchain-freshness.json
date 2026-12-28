@@ -118,9 +118,9 @@
       "id": "native-busybox",
       "kind": "helper",
       "upstream": "docker.io/library/busybox:1.37.0",
-      "committed": "busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec",
-      "resolved_at": "2026-11-16T11:10:46Z",
-      "source": "Docker Hub library/busybox:1.37.0 multi-arch index (linux/amd64 + linux/arm64 included), rebuild reviewed 2026-11-16 (w6/m291)",
+      "committed": "busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub library/busybox:1.37.0 multi-arch index (linux/amd64 + linux/arm64 included), rebuild reviewed 2026-12-28 (w37/m1151): BusyBox 1.37.0 unchanged, every platform manifest rebuilt",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -129,9 +129,9 @@
       "id": "native-elixir",
       "kind": "native-base",
       "upstream": "docker.io/library/elixir:1.18",
-      "committed": "elixir:1.18@sha256:6aff289bc053eadc3dfd50e44d3fb4030af9100af748c09e9461dd2a177cb5aa",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official elixir:1.18 rebuilt on Debian trixie root @1795392000, same suite as before; ELIXIR_VERSION=1.18.6 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published; OTP_VERSION 28.5.0.8 -> 28.5.0.9 (the line names only OTP 28)",
+      "committed": "elixir:1.18@sha256:655f4e816c97653eba05f9f87b66c004ea55819854d4924c86bfc5236199cb5e",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official elixir:1.18 rebuilt on Debian trixie root @1797552000, same suite as before; ELIXIR_VERSION=1.18.6 (unchanged); OTP_VERSION 28.5.0.9 -> 28.5.0.11 (the line names only OTP 28) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -140,9 +140,9 @@
       "id": "native-go",
       "kind": "native-base",
       "upstream": "docker.io/library/golang:1.27-bookworm",
-      "committed": "golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f",
-      "resolved_at": "2026-12-08T23:39:09Z",
-      "source": "Go 1.27.5 (was 1.27.4), go.dev's newest stable release, applied 2026-12-08 by go-line-bump.yml (w4/719): official golang:1.27-bookworm carries GOLANG_VERSION=1.27.5 on the linux/amd64 and linux/arm64 image configs",
+      "committed": "golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official golang:1.27-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; GOLANG_VERSION=1.27.5 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -239,9 +239,9 @@
       "id": "native-pnpm",
       "kind": "npm-package",
       "upstream": "registry.npmjs.org/pnpm:latest-10",
-      "committed": "pnpm-10.34.9.tgz@sha256:7e8a946108e7baab119e51d27c24d6178b46545422643dbc91e34e2f1ee32e0f",
-      "resolved_at": "2026-11-16T11:10:46Z",
-      "source": "npm registry pnpm@latest-10 = 10.34.9 tarball sha256 (registry integrity sha512-9JtajqD97bRLs8DB1ldQkqU8KVDZW3rRXfEfF5dId6LeOgHAfpNOmyjOcW5RwJqUlixzBtCb4uHksYqMh2L9Mg== verified 2026-11-16, w6/m291); pure-JS, no dependencies or install scripts, engines node>=18.12, installed into every native Node image (w8/m73)",
+      "committed": "pnpm-10.34.10.tgz@sha256:e1e379211d52c551571212c14ec5def5de6634ca3833e522088ae0ef9b796bc9",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "npm registry pnpm@latest-10 = 10.34.10 (was 10.34.9, published 2026-12-10) tarball sha256 (registry integrity sha512-0/VP2B0ZRYbSINWus5ieYnqjzQrYomFiuuKkpuCkF41emQVtjTP2MDSwYz2pQsf1n4Q7q6Nxapg3qCbJqqAeSg== verified 2026-12-28, w37/m1151); pure-JS, no dependencies or install scripts, engines node>=18.12, installed into every native Node image (w8/m73)",
       "files": [
         "lego/operator/internal/build/nativepnpm.go"
       ]
@@ -250,9 +250,9 @@
       "id": "native-pnpm-linux-x64",
       "kind": "npm-package",
       "upstream": "registry.npmjs.org/@pnpm/linux-x64:latest-10",
-      "committed": "linux-x64-10.34.9.tgz@sha256:bd473ea50a48475508dedddb92a6b8e704da867053a112271e9bd9e5ed1256b3",
-      "resolved_at": "2026-11-16T11:10:46Z",
-      "source": "npm registry @pnpm/linux-x64@10.34.9 tarball sha256 (registry integrity sha512-Szrlhj0L/VeKBWEi3ZmPILKwt/gC/e0HT+zTH3N47gyEd6pjyyZKXPwAuFA5GH6jQnWFt1cz3RlLA2Sr9KRWFA== verified 2026-11-16, w6/m291); pnpm's official standalone build of the native-pnpm release, installed only for native Node 14/16, whose versions the pure-JS package refuses (w8/226)",
+      "committed": "linux-x64-10.34.10.tgz@sha256:5a4df078a3e3661859f3ead85c30d8d782dfa5a026cf33266b36c15af5eb1864",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "npm registry @pnpm/linux-x64@latest-10 = 10.34.10 (was 10.34.9, published 2026-12-10) tarball sha256 (registry integrity sha512-j1UpfI4Kd2zJFcmRVHYtVyaVymYKh6cHk8mP5s0gBXE82O89lhZbjrViEbvjbISBaIo6vpjqxrPMpGDzqpjDoA== verified 2026-12-28, w37/m1151); pnpm's official standalone build of the native-pnpm release, installed only for native Node 14/16, whose versions the pure-JS package refuses (w8/226)",
       "files": [
         "lego/operator/internal/build/nativepnpm.go"
       ]
@@ -261,9 +261,9 @@
       "id": "native-pnpm-linux-arm64",
       "kind": "npm-package",
       "upstream": "registry.npmjs.org/@pnpm/linux-arm64:latest-10",
-      "committed": "linux-arm64-10.34.9.tgz@sha256:555753d2d2dff1b1b34179926de643150158061c76c26611ed0ca79250f5f472",
-      "resolved_at": "2026-11-16T11:10:46Z",
-      "source": "npm registry @pnpm/linux-arm64@10.34.9 tarball sha256 (registry integrity sha512-h0qqyPkbaZFEn+keoOOgXsCvYjhyBo+UUtFTCUFVOjWfcTHrMzTmmHkzPaqbj7XyN/09zlwMlj5aqUcx/4Fm2Q== verified 2026-11-16, w6/m291); pnpm's official standalone build of the native-pnpm release, installed only for native Node 14/16, whose versions the pure-JS package refuses (w8/226)",
+      "committed": "linux-arm64-10.34.10.tgz@sha256:353dd59429f99417354b50b69738394053bc3e80789cfe45a431a8707c9503a0",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "npm registry @pnpm/linux-arm64@latest-10 = 10.34.10 (was 10.34.9, published 2026-12-10) tarball sha256 (registry integrity sha512-qEUC0rs6b7lPyy8veh/j/kgQjE6bXlWEhf7m0mwcSwYg6SxK0XrWMU/Yxztv3oQaCCRRqA6fTZh1py3E3cQ7cA== verified 2026-12-28, w37/m1151); pnpm's official standalone build of the native-pnpm release, installed only for native Node 14/16, whose versions the pure-JS package refuses (w8/226)",
       "files": [
         "lego/operator/internal/build/nativepnpm.go"
       ]
@@ -272,9 +272,9 @@
       "id": "native-node",
       "kind": "native-base",
       "upstream": "docker.io/library/node:24-bookworm",
-      "committed": "node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official node:24-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; NODE_VERSION=24.22.3 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official node:24-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; NODE_VERSION=24.24.0 (was 24.22.3, Node's 2026-12-07 security release) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/operator/internal/build/native.go",
         "deploy/native-base/Dockerfile",
@@ -285,9 +285,9 @@
       "id": "native-python",
       "kind": "native-base",
       "upstream": "docker.io/library/python:3.13-bookworm",
-      "committed": "python:3.13-bookworm@sha256:ee1a30c36c5cf43df939eb664489fb167e1bbe07cd884ea694054f6aff4dd9d9",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official python:3.13-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; PYTHON_VERSION=3.13.18 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "python:3.13-bookworm@sha256:13fd93ea124518ab0c504b2eabd13e11d22706a958c82c0091b0399f22c2f82f",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official python:3.13-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; PYTHON_VERSION=3.13.18 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/types/toolchains/python.go"
       ]
@@ -296,9 +296,9 @@
       "id": "native-ruby",
       "kind": "native-base",
       "upstream": "docker.io/library/ruby:3.4-bookworm",
-      "committed": "ruby:3.4-bookworm@sha256:9d047dfbfd4d94305e66bcb5317d58af0ac6b8b77f892d497c728e45c0e0afba",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official ruby:3.4-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; RUBY_VERSION=3.4.13 (was 3.4.12) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "ruby:3.4-bookworm@sha256:be3c89fc9dc7303d785963dee26b0ce14a871bd5e935b97574e7c28e0cdc69b8",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official ruby:3.4-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; RUBY_VERSION=3.4.13 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -307,9 +307,9 @@
       "id": "native-rust",
       "kind": "native-base",
       "upstream": "docker.io/library/rust:1-bookworm",
-      "committed": "rust:1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86",
-      "resolved_at": "2026-12-01T06:09:53Z",
-      "source": "Rust 1.100.1 (was 1.100.0), static.rust-lang.org's stable channel, applied 2026-12-01 by rust-line-bump.yml (w3/m638): official rust:1-bookworm carries RUST_VERSION=1.100.1 on the linux/amd64 and linux/arm64 image configs",
+      "committed": "rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official rust:1-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; RUST_VERSION=1.100.1 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -329,9 +329,9 @@
       "id": "native-python-3-11",
       "kind": "native-base",
       "upstream": "docker.io/library/python:3.11-bookworm",
-      "committed": "python:3.11-bookworm@sha256:9884c17ef6d305098e3111a7d285941b247fadbd5e0292563b32f8c04bb8ebe0",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official python:3.11-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; PYTHON_VERSION=3.11.18 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "python:3.11-bookworm@sha256:59ce5371bb6eb927616f5882ac7a38a9230df547ef128c25f2e52327c2639fc6",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official python:3.11-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; PYTHON_VERSION=3.11.18 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/types/toolchains/python.go"
       ]
@@ -340,9 +340,9 @@
       "id": "native-python-3-12",
       "kind": "native-base",
       "upstream": "docker.io/library/python:3.12-bookworm",
-      "committed": "python:3.12-bookworm@sha256:5f0cc9bc924d72614831d2b1575de5d7c4114609a0d42ca60dfc2f0abca10dd6",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official python:3.12-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; PYTHON_VERSION=3.12.16 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "python:3.12-bookworm@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official python:3.12-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; PYTHON_VERSION=3.12.16 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/types/toolchains/python.go"
       ]
@@ -351,9 +351,20 @@
       "id": "native-python-3-14",
       "kind": "native-base",
       "upstream": "docker.io/library/python:3.14-bookworm",
-      "committed": "python:3.14-bookworm@sha256:fbaf91204f2758a70a7f7d6cf3c2871851227152a54e6a7b5b59941c4566b6b5",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official python:3.14-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; PYTHON_VERSION=3.14.10 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "python:3.14-bookworm@sha256:e49d39abd1c4bea92dcd5ef3fc2d7af4428bddae392507ab0e9fcca47dbe50d4",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official python:3.14-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; PYTHON_VERSION=3.14.11 (was 3.14.10, a security release) on linux/amd64 and linux/arm64 image configs, both published",
+      "files": [
+        "lego/types/toolchains/python.go"
+      ]
+    },
+    {
+      "id": "native-python-3-14-10",
+      "kind": "native-base",
+      "upstream": "docker.io/library/python:3.14.10-bookworm",
+      "committed": "python:3.14.10-bookworm@sha256:13a57226943464d23f343a209504f1c2771d497f23b3306c3eda85ec214ac9ca",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official python:3.14.10-bookworm, last rebuilt 2026-12-04 on Debian bookworm root @1795392000 (no longer rebuilt since 3.14.11); PYTHON_VERSION=3.14.10, Render's default for services created since 2026-11-03, on linux/amd64 and linux/arm64 image configs, both published; the agent image bakes it as its 3.14 (toolchains.SessionBake) while the 3.14 line runs 3.14.11",
       "files": [
         "lego/types/toolchains/python.go"
       ]
@@ -362,9 +373,9 @@
       "id": "native-python-3-15",
       "kind": "native-base",
       "upstream": "docker.io/library/python:3.15-bookworm",
-      "committed": "python:3.15-bookworm@sha256:2bf848386eab766326ae3fc2f061788ae858d7945aefce74967d4a861ebdad12",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official python:3.15-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; PYTHON_VERSION=3.15.2 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "python:3.15-bookworm@sha256:24821a1f4b9c4e486aa3f4229dee2c509587aa71e52141ed8bb7aca96f83ab14",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official python:3.15-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; PYTHON_VERSION=3.15.3 (was 3.15.2, a security release) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/types/toolchains/python.go"
       ]
@@ -373,9 +384,9 @@
       "id": "native-node-22",
       "kind": "native-base",
       "upstream": "docker.io/library/node:22-bookworm",
-      "committed": "node:22-bookworm@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official node:22-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; NODE_VERSION=22.23.5 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official node:22-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; NODE_VERSION=22.24.0 (was 22.23.5, Node's 2026-12-07 security release) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -384,9 +395,9 @@
       "id": "native-node-26",
       "kind": "native-base",
       "upstream": "docker.io/library/node:26-bookworm",
-      "committed": "node:26-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official node:26-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; NODE_VERSION=26.13.1 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "node:26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official node:26-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; NODE_VERSION=26.15.1 (was 26.13.1; 26.15.0 was Node's 2026-12-07 security release) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -395,9 +406,9 @@
       "id": "native-ruby-3-3",
       "kind": "native-base",
       "upstream": "docker.io/library/ruby:3.3-bookworm",
-      "committed": "ruby:3.3-bookworm@sha256:e2bd2e75c5543d79ce392526f3b53ebae08d7004449771fac54d4303ab1ec22d",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official ruby:3.3-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; RUBY_VERSION=3.3.14 (was 3.3.13) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "ruby:3.3-bookworm@sha256:20ffbb0a184b19ac2023651efbe8e838240a49339645fe7666fade23d644ae89",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official ruby:3.3-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; RUBY_VERSION=3.3.14 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -406,9 +417,20 @@
       "id": "native-ruby-4-0",
       "kind": "native-base",
       "upstream": "docker.io/library/ruby:4.0-bookworm",
-      "committed": "ruby:4.0-bookworm@sha256:a74fe73b00b18a1d329486025f4753d4f4b051fa763b8e08a3d0da9d81f26080",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official ruby:4.0-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; RUBY_VERSION=4.0.10 (was 4.0.9) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "ruby:4.0-bookworm@sha256:24aa2a6ced93ea15c4aa8ac5b3da69b1858a89fddc8449c4e7e3c229e373aeae",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official ruby:4.0-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; RUBY_VERSION=4.0.10 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
+      "files": [
+        "lego/operator/internal/build/native.go"
+      ]
+    },
+    {
+      "id": "native-ruby-4-1",
+      "kind": "native-base",
+      "upstream": "docker.io/library/ruby:4.1-bookworm",
+      "committed": "ruby:4.1-bookworm@sha256:effdf217300f6c0425982d51ec3ff2c531f26c24904a6a28f0dc0d7eed03b697",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official ruby:4.1-bookworm, published 2026-12-27 on Debian bookworm root @1797552000; RUBY_VERSION=4.1.0 (Ruby 4.1.0 released 2026-12-25) on linux/amd64 and linux/arm64 image configs, both published; a new reviewed line",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -417,9 +439,9 @@
       "id": "native-elixir-1-17",
       "kind": "native-base",
       "upstream": "docker.io/library/elixir:1.17",
-      "committed": "elixir:1.17@sha256:0dcd5012ce7449eef13e92ae5dcd67094bedd71857b825d9a6076e9f51633b81",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official elixir:1.17 rebuilt on Debian bookworm root @1795392000, same suite as before; ELIXIR_VERSION=1.17.3 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published; OTP_VERSION 27.3.4.19 -> 27.3.4.20 (the line names only OTP 27)",
+      "committed": "elixir:1.17@sha256:230d6d952c8fbae32161c5306f1bb4b20114ead71a2eefef48d27c14665c653a",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official elixir:1.17 rebuilt on Debian bookworm root @1797552000, same suite as before; ELIXIR_VERSION=1.17.3 (unchanged); OTP_VERSION 27.3.4.20 -> 27.3.4.21 (the line names only OTP 27) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -428,9 +450,9 @@
       "id": "native-elixir-1-19",
       "kind": "native-base",
       "upstream": "docker.io/library/elixir:1.19",
-      "committed": "elixir:1.19@sha256:c30251c267e35a7252873a0573d99e401b214c34315c782a833d1c4c7c9f7dec",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official elixir:1.19 rebuilt on Debian trixie root @1795392000, same suite as before; ELIXIR_VERSION=1.19.7 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published; OTP_VERSION 28.5.0.8 -> 28.5.0.9 (the line names only OTP 28)",
+      "committed": "elixir:1.19@sha256:e251147697977aba16f633a32c46f9b34c9f473d583c5ba16ee926b77520f1f5",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official elixir:1.19 rebuilt on Debian trixie root @1797552000, same suite as before; ELIXIR_VERSION=1.19.7 (unchanged); OTP_VERSION 28.5.0.9 -> 28.5.0.11 (the line names only OTP 28) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -551,9 +573,9 @@
       "id": "native-elixir-1-20",
       "kind": "native-base",
       "upstream": "docker.io/library/elixir:1.20",
-      "committed": "elixir:1.20@sha256:028a755eef5692f4f64b06c68104b7a326e0f610646e9d8faa8d3a651f1060f3",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official elixir:1.20 rebuilt on Debian trixie root @1795392000, same suite as before; ELIXIR_VERSION=1.20.5 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published; OTP_VERSION 29.1.2 -> 29.1.3 (the line names only OTP 29)",
+      "committed": "elixir:1.20@sha256:236299437b11381a951b01fb245507e3cd183e387b06096184aef3ded823b854",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official elixir:1.20 rebuilt on Debian trixie root @1797552000, same suite as before; ELIXIR_VERSION=1.20.5 (unchanged); OTP_VERSION 29.1.3 -> 29.2.1 (the line names only OTP 29) on linux/amd64 and linux/arm64 image configs, both published",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
@@ -562,9 +584,9 @@
       "id": "native-common-bookworm-source",
       "kind": "native-base",
       "upstream": "docker.io/library/buildpack-deps:bookworm",
-      "committed": "buildpack-deps:bookworm@sha256:c82cc01646f8d244ddc4f095488f261cef7634d445dc5829fc67215bbec98ab8",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Anonymous Docker Hub index and linux/amd64 + linux/arm64 child manifests resolved 2026-11-26 (w3/m635), Debian bookworm root @1795392000; common factory input only, no published common candidate or runtime compatibility/adoption claim.",
+      "committed": "buildpack-deps:bookworm@sha256:7b33840603e93b1a5ce7bcca1ea536e8bfcc2c2916f176a361641678fb125e4a",
+      "resolved_at": "2026-12-28T20:00:00Z",
+      "source": "Anonymous Docker Hub index and linux/amd64 + linux/arm64 child manifests resolved 2026-12-28 (w37/m1151), Debian bookworm root @1797552000; common factory input only, no published common candidate or runtime compatibility/adoption claim.",
       "files": [
         "deploy/native-common/Dockerfile"
       ]

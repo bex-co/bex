@@ -442,10 +442,11 @@ inventory["images"] += [
 PYFIXTURE
 version_resolve() {
   printf '{"%s":"%s","%s":"v1.18.6"}\n' "$DIGEST_B" "$1" "$DIGEST_C" >"$tmp/version/versions.json"
+  echo '{}' >"$tmp/version/lines.json"
   env FRESHNESS_ROOT="$tmp/version" FRESHNESS_INVENTORY="$tmp/version/inv.json" \
       FRESHNESS_PIN_SITES=$'pin.go\nlego/operator/internal/build/native.go' \
       FRESHNESS_DIGESTS="$tmp/version/digests.json" FRESHNESS_IMAGE_VERSIONS="$tmp/version/versions.json" \
-      "$SCRIPT" resolve
+      FRESHNESS_LATEST_LINES="$tmp/version/lines.json" "$SCRIPT" resolve
 }
 version_resolve 3.4.13 >"$tmp/version/stale.json"
 if python3 - "$tmp/version/stale.json" <<'PYCHECK'
@@ -511,6 +512,112 @@ PY
   echo "ok: image versions come from the linux/amd64 config's Env or label"
 else
   echo "FAIL: image version read — $version_out" >&2
+  fails=$((fails + 1))
+fi
+
+# What moved decides when it is reported (w37/m1151): a new release or a
+# missing line at once, a same-release rebuild only once its pin is over 30
+# days old, and a tag bex republishes itself only when it is the
+# families-qualified one, so a native*.go push alone opens no issue.
+mkdir -p "$tmp/movement"
+python3 - "$tmp/movement" <<'PYFIXTURE'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+d = lambda c: "sha256:" + c * 64
+native = root / "lego/operator/internal/build/native.go"
+native.parent.mkdir(parents=True)
+native.write_text(
+    '\t{line: "24", version: "24.22.3", image: "node:24-bookworm@' + d("1") + '"},\n'
+    '\t{line: "3.4", version: "3.4.13", image: "ruby:3.4-bookworm@' + d("2") + '"},\n'
+    '\t{line: "3.3", version: "3.3.14", image: "ruby:3.3-bookworm@' + d("3") + '"},\n'
+    '\t{line: "1.18", version: "1.18.6", otp: "28", image: "elixir:1.18@' + d("4") + '", debian: "trixie"},\n'
+    '\t{line: "1.20", version: "1.20.5", otp: "29", image: "elixir:1.20@' + d("5") + '", debian: "trixie"},\n')
+# id, kind, upstream, committed name, committed, observed, resolved_at
+entries = [
+    ("cnb-builder", "builder", "docker.io/example/builder:latest", "example/builder", "a", "a", "2026-12-01T00:00:00Z"),
+    ("new-release", "native-base", "docker.io/library/node:24-bookworm", "node:24-bookworm", "1", "6", "2026-12-27T00:00:00Z"),
+    ("fresh-rebuild", "native-base", "docker.io/library/ruby:3.4-bookworm", "ruby:3.4-bookworm", "2", "7", "2026-12-27T00:00:00Z"),
+    ("old-rebuild", "native-base", "docker.io/library/ruby:3.3-bookworm", "ruby:3.3-bookworm", "3", "8", "2026-11-01T00:00:00Z"),
+    ("otp-patch", "native-base", "docker.io/library/elixir:1.18", "elixir:1.18", "4", "9", "2026-12-27T00:00:00Z"),
+    ("otp-major", "native-base", "docker.io/library/elixir:1.20", "elixir:1.20", "5", "b", "2026-12-27T00:00:00Z"),
+    ("pnpm-tag", "npm-package", "registry.npmjs.org/pnpm:latest-10", "pnpm-10.34.9.tgz", "c", "e", "2026-12-27T00:00:00Z"),
+    ("own-tag", "native-base", "ghcr.io/bex-co/bex-cnb-run:native-common-bookworm", "ghcr.io/bex-co/bex-cnb-run", "d", "f", "2026-11-01T00:00:00Z"),
+    ("families-tag", "native-base", "ghcr.io/bex-co/bex-cnb-run:native-common-bookworm-families", "ghcr.io/bex-co/bex-cnb-run", "0", "a", "2026-12-27T00:00:00Z"),
+]
+images = [{"id": i, "kind": k, "upstream": u, "committed": n + "@" + d(c), "resolved_at": r, "source": "x",
+           "files": [str(native.relative_to(root)) if k == "native-base" and not u.startswith("ghcr") else "pin.go"]}
+          for i, k, u, n, c, o, r in entries]
+(root / "inv.json").write_text(json.dumps({"schema": "bex.build-toolchain-freshness/v1", "images": images}))
+(root / "pin.go").write_text("".join(f'"{image["committed"]}"\n' for image in images))
+(root / "digests.json").write_text(json.dumps({u: d(o) for i, k, u, n, c, o, r in entries}))
+(root / "versions.json").write_text(json.dumps({
+    d("1"): "24.22.3", d("6"): "24.24.0", d("2"): "3.4.13", d("7"): "3.4.13", d("3"): "3.3.14", d("8"): "3.3.14",
+    d("4"): {"version": "v1.18.6", "otp": "28.5.0.9"}, d("9"): {"version": "v1.18.6", "otp": "28.5.0.11"},
+    d("5"): {"version": "v1.20.5", "otp": "29.1.3"}, d("b"): {"version": "v1.20.5", "otp": "30.0.1"}}))
+PYFIXTURE
+movement_resolve() {
+  printf '%s\n' "$1" >"$tmp/movement/lines.json"
+  env FRESHNESS_ROOT="$tmp/movement" FRESHNESS_INVENTORY="$tmp/movement/inv.json" \
+      FRESHNESS_PIN_SITES=$'pin.go\nlego/operator/internal/build/native.go' \
+      FRESHNESS_DIGESTS="$tmp/movement/digests.json" FRESHNESS_IMAGE_VERSIONS="$tmp/movement/versions.json" \
+      FRESHNESS_LATEST_LINES="$tmp/movement/lines.json" FRESHNESS_NOW=2026-12-28T00:00:00Z "$SCRIPT" resolve
+}
+movement_resolve '{"docker.io/library/ruby":"3.4.8","docker.io/library/elixir":"1.20.5"}' >"$tmp/movement/report.json"
+if python3 - "$tmp/movement/report.json" <<'PYCHECK'
+import json, sys
+report = {image["id"]: image for image in json.load(open(sys.argv[1]))["images"]}
+want = {"cnb-builder": (None, False), "new-release": ("release", True), "fresh-rebuild": ("rebuild", False),
+        "old-rebuild": ("rebuild", True), "otp-patch": ("rebuild", False), "otp-major": ("release", True),
+        "pnpm-tag": ("release", True), "own-tag": ("own", False), "families-tag": ("release", True)}
+got = {ident: (image.get("movement"), image["changed"]) for ident, image in report.items()}
+sys.exit(0 if got == want else f"got {got}")
+PYCHECK
+then
+  echo "ok: a new release, an OTP major and a families image report at once, a rebuild after 30 days, bex's own tag never"
+else
+  echo "FAIL: movement classes: $(cat "$tmp/movement/report.json")" >&2
+  fails=$((fails + 1))
+fi
+assert_stdout "the issue says an old rebuild is the same release" \
+  'the same release rebuilt upstream; the pin is over 30 days old' "$SCRIPT" issue-body "$tmp/movement/report.json"
+# Ruby 4.1 shipped while the lines stopped at 4.0 (w37/m1151): a released
+# Ruby or Elixir line newer than every pinned one is a missing line.
+movement_resolve '{"docker.io/library/ruby":"4.1.0","docker.io/library/elixir":"1.21.0"}' >"$tmp/movement/missing.json"
+if python3 - "$tmp/movement/missing.json" <<'PYCHECK'
+import json, sys
+report = {image["id"]: image for image in json.load(open(sys.argv[1]))["images"]}
+flagged = {ident: image["missing_line"] for ident, image in report.items() if "missing_line" in image}
+sys.exit(0 if flagged == {"fresh-rebuild": "4.1", "otp-major": "1.21"} and report["fresh-rebuild"]["changed"] else f"got {flagged}")
+PYCHECK
+then
+  echo "ok: a released Ruby or Elixir line newer than every pinned one is flagged"
+else
+  echo "FAIL: missing Ruby 4.1 or Elixir 1.21 line not flagged: $(cat "$tmp/movement/missing.json")" >&2
+  fails=$((fails + 1))
+fi
+# Each feed's final releases only: Node's alphas, Ruby's previews and
+# Elixir's release candidates and branch builds are no released line.
+if feed_out="$(python3 - "$here/lib/toolchain-freshness.py" <<'PY' 2>&1
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("freshness", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+os.environ.pop("FRESHNESS_LATEST_LINES", None)
+feeds = {
+    "nodejs.org": '[{"version":"v27.0.0-alpha.0.5.0"},{"version":"v26.15.1"},{"version":"v24.24.0"}]',
+    "python.org": '[{"name":"Python 3.16.0a3"},{"name": "Python 3.15.3"},{"name":"Python 3.9.25"}]',
+    "ruby-lang.org": "ruby-4.2.0-preview1\thttps://x\nruby-4.1.0\thttps://x\nruby-3.4.13\thttps://x\n",
+    "hex.pm": "main abc 2026-12-28T00:00:00Z sum\nv1.21-otp-29 abc d s\nv1.21.0-rc.0 abc d s\nv1.20.5 abc d s\nv1.9.4 abc d s\n",
+}
+m.http_text = lambda url, headers=None: next(body for host, body in feeds.items() if host in url)
+got = {repo.rsplit("/", 1)[1]: m.newest_release_line(repo) for repo in m.RELEASE_LINE_SOURCES}
+assert got == {"python": (3, 15), "node": (26,), "ruby": (4, 1), "elixir": (1, 20)}, got
+PY
+)"; then
+  echo "ok: each release feed yields its newest final line"
+else
+  echo "FAIL: release feeds — $feed_out" >&2
   fails=$((fails + 1))
 fi
 

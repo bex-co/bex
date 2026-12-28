@@ -81,7 +81,7 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 	bundle := filepath.Join(dir, "render-env")
 	// The real python default base, as the preparer writes it.
 	base := "# syntax=docker/dockerfile:1.7\n" +
-		"FROM python:3.13-bookworm@sha256:ee1a30c36c5cf43df939eb664489fb167e1bbe07cd884ea694054f6aff4dd9d9\n" +
+		"FROM python:3.13-bookworm@sha256:13fd93ea124518ab0c504b2eabd13e11d22706a958c82c0091b0399f22c2f82f\n" +
 		"RUN true\n"
 	write := func(env string) {
 		if err := os.WriteFile(dockerfile, []byte(base), 0o600); err != nil {
@@ -103,7 +103,7 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 		"==> Docs on specifying a Python version: https://render.com/docs/python-version\n" +
 		"==> Using Poetry version 2.1.3 (default)\n" +
 		"==> Docs on specifying a Poetry version: https://render.com/docs/poetry-version\n" +
-		rendersOpen + "Using Node.js version 24.22.3 (default)" + rendersClose + "\n" +
+		rendersOpen + "Using Node.js version 24.24.0 (default)" + rendersClose + "\n" +
 		rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
 	if got := strings.TrimSpace(out.String()); got != wantPython {
 		t.Errorf("narration = %q", got)
@@ -140,7 +140,7 @@ func TestRunReadsAStaticSitesBuildCommand(t *testing.T) {
 		dockerfile, bundle := filepath.Join(dir, "Dockerfile"), filepath.Join(dir, "render-env")
 		// The static install step's COPY is what marks a static site's build.
 		base := "# syntax=docker/dockerfile:1.7\n" +
-			"FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623\n" +
+			"FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f\n" +
 			"COPY --chmod=0755 <<'BEX_INSTALL_DEPS' /opt/bex/install-deps\n#!/bin/bash\nBEX_INSTALL_DEPS\n" +
 			"RUN true\n"
 		files := map[string]string{"Dockerfile": base, "render-env": "", "docs/pyproject.toml": "[project]\n"}
@@ -173,7 +173,7 @@ func TestRunNarratesAnOptedInBun(t *testing.T) {
 	dir := t.TempDir()
 	dockerfile, bundle := filepath.Join(dir, "Dockerfile"), filepath.Join(dir, "render-env")
 	base := "# syntax=docker/dockerfile:1.7\n" +
-		"FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623\n" +
+		"FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f\n" +
 		"RUN true\n"
 	if err := os.WriteFile(dockerfile, []byte(base), 0o600); err != nil {
 		t.Fatal(err)
@@ -188,7 +188,7 @@ func TestRunNarratesAnOptedInBun(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
-	const want = rendersOpen + "Using Node.js version 24.22.3 (default)" + rendersClose + "\n" +
+	const want = rendersOpen + "Using Node.js version 24.24.0 (default)" + rendersClose + "\n" +
 		rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose + "\n" +
 		"==> Using Bun 1.3.4 (from BUN_VERSION=1.3.4)\n" +
 		"==> Docs on specifying a Bun version: https://render.com/docs/bun-version"
@@ -203,7 +203,7 @@ func TestRunNamesAVersionFileUnderTheProjectDir(t *testing.T) {
 	dir := t.TempDir()
 	dockerfile, bundle := filepath.Join(dir, "Dockerfile"), filepath.Join(dir, "render-env")
 	base := "# syntax=docker/dockerfile:1.7\n" +
-		"FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623\n" +
+		"FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f\n" +
 		"RUN true\n"
 	for name, content := range map[string]string{"Dockerfile": base, "render-env": "", ".nvmrc": "22\n"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
@@ -216,7 +216,7 @@ func TestRunNamesAVersionFileUnderTheProjectDir(t *testing.T) {
 		false, &out, io.Discard, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
-	const want = rendersOpen + "Using Node.js version 22.23.5 via /opt/render/project/src/apps/web/.nvmrc" +
+	const want = rendersOpen + "Using Node.js version 22.24.0 via /opt/render/project/src/apps/web/.nvmrc" +
 		rendersClose + "\n" +
 		rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
 	if got := strings.TrimSpace(out.String()); got != want {
@@ -231,7 +231,7 @@ func TestRunEchoesANodeRangeBeforeItsVersion(t *testing.T) {
 	dir := t.TempDir()
 	dockerfile, bundle := filepath.Join(dir, "Dockerfile"), filepath.Join(dir, "render-env")
 	base := "# syntax=docker/dockerfile:1.7\n" +
-		"FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623\n" +
+		"FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f\n" +
 		"RUN true\n"
 	const pkg = `{"engines":{"node":">=22.12.0 <23"}}`
 	for name, content := range map[string]string{"Dockerfile": base, "render-env": "", "package.json": pkg} {
@@ -246,7 +246,7 @@ func TestRunEchoesANodeRangeBeforeItsVersion(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	const want = "==> Requesting Node.js version >=22.12.0 <23\n" +
-		rendersOpen + "Using Node.js version 22.23.5 via /opt/render/project/src/package.json" + rendersClose + "\n" +
+		rendersOpen + "Using Node.js version 22.24.0 via /opt/render/project/src/package.json" + rendersClose + "\n" +
 		rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
 	if got := strings.TrimSpace(out.String()); got != want {
 		t.Errorf("narration = %q, want %q", got, want)
@@ -278,13 +278,13 @@ func TestRunWarnsOfANodeReleasePastItsEndOfLife(t *testing.T) {
 	for _, tc := range []struct{ request, want string }{
 		{"18.18.0", ended("18.18.0")},
 		{"25.8.1", ended("25.8.1")}, // a release no reviewed line carries (w8/398)
-		{"22", using("22.23.5") + docs},
+		{"22", using("22.24.0") + docs},
 	} {
 		t.Run(tc.request, func(t *testing.T) {
 			dir := t.TempDir()
 			dockerfile, bundle := filepath.Join(dir, "Dockerfile"), filepath.Join(dir, "render-env")
 			base := "# syntax=docker/dockerfile:1.7\n" +
-				"FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623\n" +
+				"FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f\n" +
 				"RUN true\n"
 			repo := map[string]string{"Dockerfile": base, "render-env": "", ".node-version": tc.request + "\n"}
 			for name, content := range repo {
@@ -311,7 +311,7 @@ func TestRunWarnsOfANodeReleasePastItsEndOfLife(t *testing.T) {
 // package.json engines.node) or quiet is off, and preserving companion lines.
 func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 	base := "# syntax=docker/dockerfile:1.7\n" +
-		"FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623\n" +
+		"FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f\n" +
 		"RUN true\n"
 	const docs = rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
 
@@ -333,7 +333,7 @@ func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 			name:  "unpinned package.json without quiet keeps default Node lines",
 			quiet: false,
 			files: map[string]string{"package.json": `{"name":"site"}`},
-			wantExact: rendersOpen + "Using Node.js version 24.22.3 (default)" + rendersClose + "\n" +
+			wantExact: rendersOpen + "Using Node.js version 24.24.0 (default)" + rendersClose + "\n" +
 				docs + "\n",
 		},
 		{
@@ -342,14 +342,14 @@ func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 			env:   map[string]string{"NODE_VERSION": "22"},
 			files: map[string]string{"package.json": `{"name":"site"}`},
 			wantExact: rendersOpen +
-				"Using Node.js version 22.23.5 via environment variable NODE_VERSION" +
+				"Using Node.js version 22.24.0 via environment variable NODE_VERSION" +
 				rendersClose + "\n" + docs + "\n",
 		},
 		{
 			name:  ".nvmrc pin stays narrated under quiet",
 			quiet: true,
 			files: map[string]string{"package.json": `{"name":"site"}`, ".nvmrc": "22\n"},
-			wantExact: rendersOpen + "Using Node.js version 22.23.5 via /opt/render/project/src/.nvmrc" + rendersClose + "\n" +
+			wantExact: rendersOpen + "Using Node.js version 22.24.0 via /opt/render/project/src/.nvmrc" + rendersClose + "\n" +
 				docs + "\n",
 		},
 		{
@@ -357,7 +357,7 @@ func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 			quiet: true,
 			files: map[string]string{"package.json": `{"engines":{"node":">=22.12.0 <23"}}`},
 			wantExact: "==> Requesting Node.js version >=22.12.0 <23\n" +
-				rendersOpen + "Using Node.js version 22.23.5 via /opt/render/project/src/package.json" + rendersClose + "\n" +
+				rendersOpen + "Using Node.js version 22.24.0 via /opt/render/project/src/package.json" + rendersClose + "\n" +
 				docs + "\n",
 		},
 		{

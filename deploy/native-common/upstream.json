@@ -1,9 +1,9 @@
 {
-  "ref": "buildpack-deps:bookworm@sha256:c82cc01646f8d244ddc4f095488f261cef7634d445dc5829fc67215bbec98ab8",
-  "resolved_at": "2026-11-26T12:50:00+00:00",
+  "ref": "buildpack-deps:bookworm@sha256:7b33840603e93b1a5ce7bcca1ea536e8bfcc2c2916f176a361641678fb125e4a",
+  "resolved_at": "2026-12-28T20:00:00+00:00",
   "platforms": {
-    "amd64": "sha256:b765161432055d7be460cd148fd0b04e2ccafde49235e0e81bf95abc08295f1b",
-    "arm64": "sha256:5b4a005180735ad29d155fd33e3472dab0dde183d612bde8ec5ebad4b294a618"
+    "amd64": "sha256:d58d31e7fb9803d0479ba69caa3e077e2653152ab179caa7f8dce7405d60a1d6",
+    "arm64": "sha256:da0b484afcedc428ca30d455ccc6da5084eaa5bf44697404e35c5372b08f9e78"
   },
   "scope": "Anonymous upstream manifest metadata only. This is a factory input, not a published common-image catalog pin or runtime/ABI acceptance."
 }

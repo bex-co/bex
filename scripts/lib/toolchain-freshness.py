@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
 
@@ -378,7 +378,7 @@ def config_env(config: dict, name: str) -> str | None:
 # otherwise (w3/m635).
 LINE_VERSION_SITES = ("lego/operator/internal/build/native.go", "lego/types/toolchains/python.go")
 LINE_VERSION_RE = re.compile(
-    r'\{[Ll]ine: "[^"]+", [Vv]ersion: "(?P<version>[^"]+)",(?: otp: "[^"]+",)? '
+    r'\{[Ll]ine: "[^"]+", [Vv]ersion: "(?P<version>[^"]+)",(?: otp: "(?P<otp>[^"]+)",)? '
     r'[Ii]mage: "[^"@]+@(?P<digest>sha256:[a-f0-9]{64})"'
 )
 # Where each upstream repository's image config records its patch: an Env
@@ -393,43 +393,51 @@ IMAGE_VERSION_KEYS = {
 }
 
 
-def pinned_line_versions() -> dict[str, str]:
-    """digest → the version field of every reviewed line that names one."""
+def pinned_line_versions() -> dict[str, dict[str, str | None]]:
+    """digest → the version (and an Elixir line's otp) field of every reviewed line that names one."""
     root = repo_root()
-    versions: dict[str, str] = {}
+    fields: dict[str, dict[str, str | None]] = {}
     for rel in LINE_VERSION_SITES:
         target = root / rel
         if target.is_file():
             for match in LINE_VERSION_RE.finditer(target.read_text(encoding="utf-8")):
-                versions[match.group("digest")] = match.group("version")
-    return versions
+                fields[match.group("digest")] = {"version": match.group("version"), "otp": match.group("otp")}
+    return fields
 
 
-def image_version(upstream: str, digest: str) -> str | None:
-    """The patch an image's linux/amd64 config records, or None if unrecorded.
+def image_versions(upstream: str, digest: str) -> dict[str, str | None]:
+    """The patch an image's linux/amd64 config records, and an Elixir image's OTP_VERSION.
 
-    FRESHNESS_IMAGE_VERSIONS (tests) maps a digest to that patch; with the
-    FRESHNESS_DIGESTS fixture alone nothing is read from a registry.
+    FRESHNESS_IMAGE_VERSIONS (tests) maps a digest to that patch, or to
+    {"version": …, "otp": …}; with the FRESHNESS_DIGESTS fixture alone
+    nothing is read from a registry.
     """
     repo = parse_upstream(upstream)[1]
     if repo not in IMAGE_VERSION_KEYS:
-        return None
+        return {"version": None, "otp": None}
     fixture = os.environ.get("FRESHNESS_IMAGE_VERSIONS")
     if fixture or os.environ.get("FRESHNESS_DIGESTS"):
         try:
             value = (json.loads(Path(fixture).read_text(encoding="utf-8")) if fixture else {}).get(digest)
         except (OSError, json.JSONDecodeError, AttributeError) as err:
             fail(f"FRESHNESS_IMAGE_VERSIONS is not a readable JSON object: {err}")
+        version, otp = (value.get("version"), value.get("otp")) if isinstance(value, dict) else (value, None)
     else:
         config = platform_configs(upstream, digest, ("linux/amd64",)).get("linux/amd64", {})
         section, name = IMAGE_VERSION_KEYS[repo]
-        value = config_env(config, name) if section == "Env" else (config.get("Labels") or {}).get(name)
-    return value.removeprefix("v") if isinstance(value, str) else None
+        version = config_env(config, name) if section == "Env" else (config.get("Labels") or {}).get(name)
+        otp = config_env(config, "OTP_VERSION")
+    return {"version": version.removeprefix("v") if isinstance(version, str) else None,
+            "otp": otp if isinstance(otp, str) else None}
 
 
-def line_version_mismatches(images: list[dict]) -> dict[str, dict[str, str]]:
-    """Inventory id → {field, image} for each line whose version field is not its image's patch."""
-    fields = pinned_line_versions()
+def image_version(upstream: str, digest: str) -> str | None:
+    """The patch an image's linux/amd64 config records, or None if unrecorded."""
+    return image_versions(upstream, digest)["version"]
+
+
+def line_version_mismatches(images: list[dict], fields: dict[str, dict[str, str | None]]) -> dict[str, dict[str, str]]:
+    """Inventory id → {field, image} for each line whose version field (pinned_line_versions) is not its image's patch."""
     mismatches = {}
     for image in images:
         digest = digest_of(image["committed"])
@@ -442,9 +450,52 @@ def line_version_mismatches(images: list[dict]) -> dict[str, dict[str, str]]:
         except (RuntimeError, KeyError, TypeError, AttributeError) as err:
             print(f"warning: {image['id']}: image version unavailable: {err}", file=sys.stderr)
             continue
-        if carried and carried != fields[digest]:
-            mismatches[image["id"]] = {"field": fields[digest], "image": carried}
+        if carried and carried != fields[digest]["version"]:
+            mismatches[image["id"]] = {"field": fields[digest]["version"], "image": carried}
     return mismatches
+
+
+# A moved digest is reported by what moved (w37/m1151), so the issue opens
+# for something to act on and can stay closed:
+#   release  a new version: a line image carrying another patch (or an
+#            Elixir image another OTP major), a moved npm dist-tag or release
+#            asset, or a newer families-qualified common image. At once.
+#   rebuild  the same version rebuilt (Debian, a newer OTP patch, Paketo's
+#            latest): only once the pin is over REBUILD_GRACE old, the age
+#            ClusterBuilderImageStale allows a builder (ADR060 D7).
+#   own      a tag bex republishes itself from pinned inputs (every native*.go
+#            push republishes native-common-bookworm): never, except the
+#            families-qualified tag native-common-image.yml moves only after
+#            a families run passes.
+REBUILD_GRACE = timedelta(days=30)
+OWN_REGISTRY = "ghcr.io/bex-co/"
+FAMILIES_TAG = "-families"
+
+
+def movement(image: dict, observed: str, fields: dict[str, dict[str, str | None]]) -> str:
+    """release, rebuild or own: what moved when image's upstream digest did."""
+    upstream = image["upstream"]
+    if upstream.startswith(OWN_REGISTRY):
+        return "release" if upstream.endswith(FAMILIES_TAG) else "own"
+    if image["kind"] in ("npm-package", "release-asset"):
+        return "release"
+    field = fields.get(digest_of(image["committed"]))
+    if not field:
+        return "rebuild"
+    try:
+        carried = image_versions(upstream, observed)
+    except (RuntimeError, KeyError, TypeError, AttributeError) as err:
+        print(f"warning: {image['id']}: observed image version unavailable: {err}", file=sys.stderr)
+        return "release"
+    otp_moved = field["otp"] and carried["otp"] and carried["otp"].split(".")[0] != field["otp"]
+    return "release" if carried["version"] and carried["version"] != field["version"] or otp_moved else "rebuild"
+
+
+def pin_age(image: dict) -> timedelta:
+    """How long ago the pin was reviewed, at FRESHNESS_NOW (tests) or now."""
+    now = os.environ.get("FRESHNESS_NOW")
+    at = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if now else datetime.now(timezone.utc)
+    return at - datetime.strptime(image["resolved_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 # LINE_SOURCES are the native toolchains whose pinned LINE (not just digest)
@@ -502,13 +553,17 @@ def upstream_version(image_id: str) -> object:
 # line released upstream but newer than every pinned one is missing, and a
 # service asking for it fails at version selection, which is how Python 3.15
 # shipped four days after the lines stopped at 3.14. The finding rides on the
-# newest pinned entry. Each feed's version key, its prefix, and the line depth.
+# newest pinned entry, and Ruby 4.1 (2026-12-25) was found missing the same
+# way (w37/m1151). Each feed's URL, the pattern of a final release in it, and
+# the line depth.
 RELEASE_LINE_SOURCES = {
     "docker.io/library/python": (
         "https://www.python.org/api/v2/downloads/release/?is_published=true&pre_release=false",
-        "name", "Python ", 2,
+        r'"name":\s*"Python (\d+\.\d+\.\d+)"', 2,
     ),
-    "docker.io/library/node": ("https://nodejs.org/dist/index.json", "version", "v", 1),
+    "docker.io/library/node": ("https://nodejs.org/dist/index.json", r'"version":\s*"v(\d+\.\d+\.\d+)"', 1),
+    "docker.io/library/ruby": ("https://cache.ruby-lang.org/pub/ruby/index.txt", r"^ruby-(\d+\.\d+\.\d+)\t", 2),
+    "docker.io/library/elixir": ("https://builds.hex.pm/builds/elixir/builds.txt", r"^v(\d+\.\d+\.\d+) ", 2),
 }
 
 
@@ -521,15 +576,13 @@ def release_line(version: str, depth: int) -> tuple[int, ...] | None:
 
 def newest_release_line(repo: str) -> tuple[int, ...] | None:
     """Upstream's newest released line of a RELEASE_LINE_SOURCES runtime."""
-    url, key, prefix, depth = RELEASE_LINE_SOURCES[repo]
+    url, pattern, depth = RELEASE_LINE_SOURCES[repo]
     fixed, version = fixture_version(repo)
     if fixed:
         return release_line(version, depth) if version else None
-    # Final releases only: Node's index leads with its alphas and Python's
-    # feed is filtered but checked here too.
-    lines = [release_line(item[key].removeprefix(prefix), depth) for item in http_json(url)
-             if re.fullmatch(r"\d+\.\d+\.\d+", item[key].removeprefix(prefix))]
-    return max(lines, default=None)
+    # Final releases only: the patterns skip Node's alphas, Ruby's previews
+    # and Elixir's release candidates and branch builds.
+    return max((release_line(v, depth) for v in re.findall(pattern, http_text(url), re.MULTILINE)), default=None)
 
 
 def missing_release_lines(images: list[dict]) -> dict[str, str]:
@@ -538,7 +591,7 @@ def missing_release_lines(images: list[dict]) -> dict[str, str]:
     for image in images:
         repo, _, tag = image["upstream"].rpartition(":")
         if repo in RELEASE_LINE_SOURCES:
-            line = release_line(tag, RELEASE_LINE_SOURCES[repo][3])
+            line = release_line(tag, RELEASE_LINE_SOURCES[repo][2])
             if line and (repo not in newest or line > newest[repo][1]):
                 newest[repo] = (image["id"], line)
     missing = {}
@@ -558,7 +611,8 @@ def missing_release_lines(images: list[dict]) -> dict[str, str]:
 def resolve(path: Path) -> dict:
     inventory = validate(path)
     missing = missing_release_lines(inventory["images"])
-    versions = line_version_mismatches(inventory["images"])
+    fields = pinned_line_versions()
+    versions = line_version_mismatches(inventory["images"], fields)
     images = []
     for image in sorted(inventory["images"], key=lambda item: item["id"]):
         try:
@@ -567,7 +621,7 @@ def resolve(path: Path) -> dict:
             fail(f"{image['id']}: resolve {image['upstream']}: {err}")
         committed = digest_of(image["committed"])
         entry = {
-            "changed": observed != committed,
+            "changed": False,
             "committed": committed,
             "files": list(image["files"]),
             "id": image["id"],
@@ -575,6 +629,10 @@ def resolve(path: Path) -> dict:
             "observed": observed,
             "upstream": image["upstream"],
         }
+        if observed != committed:
+            entry["movement"] = movement(image, observed, fields)
+            entry["changed"] = entry["movement"] == "release" or (
+                entry["movement"] == "rebuild" and pin_age(image) > REBUILD_GRACE)
         if image["id"] in LINE_SOURCES:
             # Advisory: an unreachable release feed must not fail the digest
             # check this resolve exists for.
@@ -869,6 +927,8 @@ def issue_body(report: dict) -> str:
                 f"- **newer line upstream: `{image['newer_line']}`**: move the pin to that"
                 " line's tag and digest (Render builds with the newest), not to the observed digest"
             )
+        if image.get("movement") == "rebuild":
+            section.append(f"- the same release rebuilt upstream; the pin is over {REBUILD_GRACE.days} days old")
         moving = next((spec for spec in MOVING_LINES.values() if spec.ident == image["id"]), None)
         if moving:
             section.append(

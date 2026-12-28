@@ -452,6 +452,54 @@ jobs:
           include-hidden-files: true
           retention-days: 30
 
+  families-tag:
+    # Only a families dispatch whose utility cohort and every family case
+    # passed on this run's one image moves the families-qualified tag, which
+    # the freshness monitor resolves native-common-bookworm against. Every
+    # native*.go push republishes native-common-bookworm itself, which is
+    # bex's own work, not a newer qualified image (w37/m1151).
+    # With no status function the job runs only when every job it needs passed.
+    needs: [plan, publish, qualify, qualify-profile]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && needs.plan.outputs.profile == 'families' && needs.publish.outputs.ref != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
+      - name: log in to GHCR with bounded transport retries
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for attempt in 1 2 3; do
+            if printf '%s' "$GHCR_TOKEN" | timeout 60s docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin; then
+              exit 0
+            fi
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep "$((attempt * 5))"
+          done
+      - name: move the families-qualified tag to this run's image
+        env:
+          REF: ${{ needs.publish.outputs.ref }}
+        run: |
+          [[ "$REF" =~ ^ghcr\.io/bex-co/bex-cnb-run@sha256:[a-f0-9]{64}$ ]]
+          # GHCR at times answers "not found" for a manifest it holds and
+          # serves it 30 s later (native-base-image.yml).
+          for attempt in $(seq 1 30); do
+            if docker buildx imagetools create --tag ghcr.io/bex-co/bex-cnb-run:native-common-bookworm-families "$REF"; then
+              echo "families-qualified: $REF" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            [ "$attempt" -lt 30 ] || exit 1
+            sleep 10
+          done
+      - name: remove GHCR credentials
+        if: always()
+        run: docker logout ghcr.io
+
   common-arm64-local:
     # D3: one local-development variant, never a runtime-family/production gate.
     needs: plan

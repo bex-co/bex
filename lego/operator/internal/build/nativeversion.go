@@ -368,8 +368,9 @@ var (
 //
 // A plain version maps onto its line by major.minor (major for Node), and a
 // fully qualified one is then installed exactly (exactRequest, w8/175). A
-// range (Node engines, Ruby requirements) resolves to the highest line whose
-// pinned toolchain satisfies it. A Node request no reviewed line serves (an
+// range (Ruby requirements) resolves to the highest line whose pinned
+// toolchain satisfies it, and a Node range to the line of the newest release
+// it admits (nodeRangeLine). A Node request no reviewed line serves (an
 // odd line's, a line's before 14, or a release no line carries) resolves to
 // the release Render's node-version-alias picks, which the resolve phase
 // installs or refuses by name (w8/398, w8/401). created is when the service
@@ -403,6 +404,13 @@ func resolveNativeVersion(created, now time.Time, runtime string, env map[string
 			// one: no line's newest release met it, the default line's
 			// standing in for that line included (w8/398).
 			choice.rangeRequest = excludedNodeRange(choice, request)
+			if onlyNewerReleases(choice) {
+				// No release up to the reviewed patch meets the range, so
+				// the reviewed patch never stands in for it: the resolve
+				// phase installs the newest release that does, or fails
+				// by name, as for a released line (w37/m1151).
+				choice.releaseLine, choice.unreviewed = choice.Line, true
+			}
 		}
 		choice.requested = renderNodeRequest(request)
 	}
@@ -995,11 +1003,31 @@ func (r resolver) nodeRequest(request string) (string, bool) {
 	if line, ok := nodeLTSAliasLine(lower, r.now); ok {
 		return r.releasedRequest(line, line)
 	}
-	line, ok := r.highestSatisfying(lower)
+	line, ok := r.nodeRangeLine(lower)
 	if !ok {
 		return "", false
 	}
 	return r.releasedRequest(line, lower)
+}
+
+// nodeRangeLine is the line of the newest Node release a semver range admits,
+// as node-version-alias picks it: the newest line that has such a release,
+// whether its pinned patch, an older release of it, or, on a reviewed line, a
+// release newer than the pin, which the resolve phase looks up by tag and
+// installs or refuses by name (w37/m1151). So a pin that moves past a range's
+// upper bound (`>=22 <26.14` once 26 is pinned at 26.15.1) keeps the line, and
+// `^24.24.0` builds before 24.24.0 is pinned, as on Render.
+func (r resolver) nodeRangeLine(rng string) (string, bool) {
+	c, err := semver.NewConstraint(rng)
+	if err != nil {
+		return "", false
+	}
+	for _, l := range slices.Backward(r.t.rangeLines()) {
+		if _, reviewed := r.t.find(l.line); lineHasRelease(l, c) || reviewed && lineHasNewerRelease(l, c) {
+			return l.line, true
+		}
+	}
+	return "", false
 }
 
 // nodeReleasedLTS are the LTS lines before 14, oldest first, as nodeLTS holds
@@ -1040,12 +1068,11 @@ func (r resolver) releasedRequest(line, request string) (string, bool) {
 	return line, true
 }
 
-// highestSatisfying resolves a semver range against each line's pinned
-// toolchain version, preferring the newest line, released lines no reviewed
-// image carries included (w8/398). A range the pinned patch misses but
-// another release of the line meets (`~16.13.0` against 16.20.2) still
-// selects that line: the pinned patch stands in for the requested one, as it
-// does for a plain version (w8/173).
+// highestSatisfying resolves a Ruby or Bun range against each line's pinned
+// toolchain version, preferring the newest line. A range the pinned patch
+// misses but an older release of the line meets (`< 3.3.10` against 3.3.14)
+// still selects that line: the pinned patch stands in for the requested one,
+// as it does for a plain version (w8/173). Node's is nodeRangeLine.
 func (r resolver) highestSatisfying(rng string) (string, bool) {
 	c, err := semver.NewConstraint(rng)
 	if err != nil {
@@ -1084,6 +1111,25 @@ func lineHasRelease(l nativeLine, c *semver.Constraints) bool {
 		}
 		for patch := range maxPatch + 1 {
 			if c.Check(semver.New(pin.Major(), minor, patch, "", "")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// lineHasNewerRelease reports whether some version of the line's major newer
+// than its pin meets c: a release published since the line was reviewed, or
+// one not published yet, which the resolve phase then refuses by name. It
+// probes 40 minors past the pin's, more than any Node line has had.
+func lineHasNewerRelease(l nativeLine, c *semver.Constraints) bool {
+	pin, err := semver.NewVersion(l.version)
+	if err != nil {
+		return false
+	}
+	for minor := pin.Minor(); minor <= pin.Minor()+40; minor++ {
+		for patch := range uint64(61) {
+			if v := semver.New(pin.Major(), minor, patch, "", ""); v.GreaterThan(pin) && c.Check(v) {
 				return true
 			}
 		}
@@ -1414,6 +1460,17 @@ func excludedNodeRange(choice NativeChoice, raw string) string {
 		return ""
 	}
 	return request
+}
+
+// onlyNewerReleases reports whether choice's range lies past its reviewed
+// line's pin: no release up to that pin meets it (`^24.24.0` against 24.22.3).
+func onlyNewerReleases(choice NativeChoice) bool {
+	if choice.rangeRequest == "" || choice.unreviewed {
+		return false
+	}
+	line, ok := nativeToolchains[nativeNodeRuntime].find(choice.Line)
+	c, err := semver.NewConstraint(choice.rangeRequest)
+	return ok && err == nil && !lineHasRelease(line, c)
 }
 
 // nodeRequestText is the Node request behind a choice's signal, as the

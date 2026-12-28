@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 // GNU cp fails on an attribute it may not set; busybox's says so and goes on.
 const (
 	gnuCpImage     = "debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c"
-	busyboxCpImage = "busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
+	busyboxCpImage = "busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
 )
 
 // A site is staged from an image whatever its USER and its cp

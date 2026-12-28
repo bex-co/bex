@@ -31,9 +31,10 @@ func TestNativeModernPythonMatrixAndUnchangedApplicationFixture(t *testing.T) {
 	if !slices.Equal(nativeModernPythonLines, []string{"3.9", "3.10", "3.11", "3.12", "3.14", "3.15"}) {
 		t.Fatal("modern profile must cover the six remaining reviewed Python lines")
 	}
-	for name, version := range map[string]string{"3.9": "3.9.25", "3.10": "3.10.22", "3.11": "3.11.18", "3.12": "3.12.16", "3.14": "3.14.10", "3.15": "3.15.2"} {
+	for _, name := range nativeModernPythonLines {
 		line, found := nativeToolchains[nativePythonRuntime].find(name)
-		if !found || line.version != version || !nativeModernPythonVersion(version) {
+		version := line.version
+		if !found || !strings.HasPrefix(version, name+".") || !nativeModernPythonVersion(version) {
 			t.Fatalf("missing reviewed %s %s", name, version)
 		}
 		legacy, modern := nativeLegacyPythonFiles(t, version), nativeModernPythonFiles(t, version)

@@ -76,9 +76,10 @@ func pythonDrift(dockerfile string) []string {
 			}
 			continue
 		}
-		want = append(want, line.Version)
-		if image := stages[line.Line]; image != line.Image {
-			drift = append(drift, fmt.Sprintf("stage python-%s is %q, want the table's %s assembled by python-tree.sh", line.Line, image, line.Image))
+		baked := toolchains.SessionBaked(line)
+		want = append(want, baked.Version)
+		if image := stages[line.Line]; image != baked.Image {
+			drift = append(drift, fmt.Sprintf("stage python-%s is %q, want the table's %s assembled by python-tree.sh", line.Line, image, baked.Image))
 		}
 		if !slices.Contains(copied, line.Line) {
 			drift = append(drift, fmt.Sprintf("the final stage does not copy python-%s", line.Line))
@@ -111,13 +112,19 @@ func TestAgentImageBakesTheTablesPythonLines(t *testing.T) {
 	// The guard itself: one hand-edited patch, digest or stage is drift.
 	dockerfile := string(raw)
 	for name, edit := range map[string]func(string) string{
-		"a patch": func(s string) string { return strings.Replace(s, " 3.11.18 ", " 3.11.17 ", 1) },
+		"a patch": func(s string) string {
+			line, _ := toolchains.Python.Find("3.11")
+			return strings.Replace(s, " "+line.Version+" ", " 3.11.0 ", 1)
+		},
 		"a digest": func(s string) string {
 			line, _ := toolchains.Python.Find("3.13")
 			return strings.Replace(s, line.Image, strings.Replace(line.Image, "sha256:", "sha256:0", 1), 1)
 		},
-		"a missing line": func(s string) string { return strings.Replace(s, " 3.15.2\"", "\"", 1) },
-		"a copy":         func(s string) string { return strings.Replace(s, "COPY --link --from=python-3.9 /out/ /\n", "", 1) },
+		"a missing line": func(s string) string {
+			last := toolchains.Python.Lines[len(toolchains.Python.Lines)-1]
+			return strings.Replace(s, " "+last.Version+"\"", "\"", 1)
+		},
+		"a copy": func(s string) string { return strings.Replace(s, "COPY --link --from=python-3.9 /out/ /\n", "", 1) },
 		"an assembly": func(s string) string {
 			return strings.Replace(s, "/python-tree.sh 3.10\n", "/python-tree.sh 3.11\n", 1)
 		},
@@ -130,12 +137,17 @@ func TestAgentImageBakesTheTablesPythonLines(t *testing.T) {
 
 // Render's current default for a new service is a baked patch, so a session
 // created today needs no download for it (the image's build check asserts
-// the same). When Render's default moves off a line's reviewed patch, bake it.
+// the same). When Render's default moves off a line's reviewed patch, bake it:
+// move the line to it, or, when the line has moved past it, SessionBake.
 func TestRendersCurrentPythonDefaultIsBaked(t *testing.T) {
 	current := toolchains.PythonDefaults[len(toolchains.PythonDefaults)-1]
-	choice, err := toolchains.ResolvePython(current.From, nil, func(string) ([]byte, bool) { return nil, false })
-	if err != nil || choice.Exact != "" || choice.Version() != current.Version {
-		t.Fatalf("a session created %s runs %+v (%v), want the baked %s", current.From, choice, err, current.Version)
+	sel, err := resolvePython(current.From, nil, t.TempDir())
+	if err != nil || sel.Image != "" || sel.Version != current.Version || sel.Baked != current.Version {
+		t.Fatalf("a session created %s runs %+v (%v), want the baked %s", current.From, sel, err, current.Version)
+	}
+	line, _ := toolchains.Python.Find(toolchains.SessionBake.Line)
+	if bake := toolchains.SessionBake; bake.Line != "" && (bake.Version != current.Version || bake.Version == line.Version) {
+		t.Errorf("SessionBake %+v is not Render's current default %s beside its line's patch %s", bake, current.Version, line.Version)
 	}
 }
 

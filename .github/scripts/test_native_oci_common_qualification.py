@@ -1368,7 +1368,7 @@ class ProfileRoutingControls(unittest.TestCase):
 
     def test_all_routes_are_exact_single_cases_and_bounds_are_fixed(self):
         expected = {"node-addon": (4, 120, 150), "node": (8, 90, 120), "node-donors": (12, 90, 120), "modern-python": (6, 110, 140),
-                    "legacy-python": (2, 110, 140), "ruby": (10, 75, 105),
+                    "legacy-python": (2, 110, 140), "ruby": (11, 75, 105),
                     "go-rust": (2, 75, 105), "elixir": (5, 90, 120), "native-init": (1, 60, 90)}
         self.assertEqual(set(qualification.PROFILES), set(expected))
         for profile, (test, flag, cases, minutes, job_minutes) in qualification.PROFILES.items():
@@ -1516,7 +1516,7 @@ class ProfileRoutingControls(unittest.TestCase):
                 self.assertEqual({c for p, c in legs if p == "node"}, {"node-22", "node-26"})
                 self.assertEqual({c for p, c in legs if p == "node-addon"},
                                  {"common-node14-primary", "common-node16-primary", "common-python313-node16"})
-                self.assertEqual(len(legs), 43)
+                self.assertEqual(len(legs), 44)
                 for leg in actual["matrix"]:
                     selected = qualification.profile_selection(leg["profile"], leg["case"])
                     self.assertEqual(leg["job_minutes"], int(selected["job_minutes"]))
@@ -1559,7 +1559,14 @@ class ProfileRoutingControls(unittest.TestCase):
 
     def test_workflow_preserves_complete_amd64_job_before_pilot(self):
         jobs = self.jobs()
-        self.assertEqual(set(jobs), {"plan", "publish", "qualify", "qualify-profile", "common-arm64-local"})
+        self.assertEqual(set(jobs), {"plan", "publish", "qualify", "qualify-profile", "families-tag", "common-arm64-local"})
+        # Only a families dispatch every job of which passed moves the tag the
+        # freshness monitor reads the common image from (w37/m1151).
+        families = jobs["families-tag"]
+        self.assertIn("needs: [plan, publish, qualify, qualify-profile]\n", families)
+        self.assertIn("needs.plan.outputs.profile == 'families'", families)
+        self.assertNotIn("always()", re.search(r"(?m)^    if: .*$", families).group(0))
+        self.assertIn("--tag ghcr.io/bex-co/bex-cnb-run:native-common-bookworm-families \"$REF\"", families)
         self.assertIn("needs: plan\n", jobs["publish"])
         self.assertIn("runtime: common-bookworm\n", jobs["publish"])
         self.assertIn("    if: github.ref == 'refs/heads/main'\n", jobs["publish"])

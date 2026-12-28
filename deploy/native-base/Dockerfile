@@ -4,7 +4,7 @@
 ARG BASE_IMAGE=scratch
 FROM ${BASE_IMAGE} AS primary
 
-FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS node-tools
+FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS node-tools
 WORKDIR /opt/bex/native-node-tools
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund \
@@ -35,7 +35,7 @@ RUN --mount=type=bind,from=primary,source=/usr/local,target=/opt/bex-primary,rea
 # Node 24 needs GCC 12.2, so Render's dated 24.14.1 and 24.21.0 compile on
 # Bookworm (w3/m672). Final images use the Bookworm common base. patch.sh
 # leaves a 24 release that already carries Node's fix alone.
-FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS node-backport-bookworm
+FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS node-backport-bookworm
 COPY node-brotli/patch.sh node-brotli/node-24-brotli-49dff6f57aa7.patch /tmp/bex-node-brotli/
 RUN --mount=type=bind,from=primary,source=/usr/local,target=/opt/bex-primary,readonly \
   set -eu; \

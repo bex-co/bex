@@ -207,8 +207,9 @@ func TestCommonFoundationCoversEveryExistingReviewedChoice(t *testing.T) {
 		}
 	}
 	// A new line joins its family qualification first: Python 3.15 is the
-	// modern-python profile's 3.15 case (w8/335).
-	if count != 28 {
+	// modern-python profile's 3.15 case (w8/335), Ruby 4.1 the ruby
+	// profile's ruby41 (w37/m1151).
+	if count != 29 {
 		t.Fatalf("reviewed matrix changed; qualify all %d choices", count)
 	}
 }

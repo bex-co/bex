@@ -31,8 +31,8 @@ import (
 // toolchain-freshness.json; changing the pin changes the generated Dockerfile
 // and therefore BuildKit's cache key for the pnpm layers.
 var nativePnpm = struct{ version, checksum string }{
-	version:  "10.34.9",
-	checksum: "sha256:7e8a946108e7baab119e51d27c24d6178b46545422643dbc91e34e2f1ee32e0f",
+	version:  "10.34.10",
+	checksum: "sha256:e1e379211d52c551571212c14ec5def5de6634ca3833e522088ae0ef9b796bc9",
 }
 
 // nativeNodeTools is the generated layers that complete a primary Node
@@ -70,8 +70,8 @@ func nativePnpmInstall() string {
 // silent downgrade to an older major. Each checksum is that architecture's
 // tarball sha256, inventoried in toolchain-freshness.json.
 var nativeLegacyPnpm = struct{ amd64, arm64 string }{
-	amd64: "sha256:bd473ea50a48475508dedddb92a6b8e704da867053a112271e9bd9e5ed1256b3",
-	arm64: "sha256:555753d2d2dff1b1b34179926de643150158061c76c26611ed0ca79250f5f472",
+	amd64: "sha256:5a4df078a3e3661859f3ead85c30d8d782dfa5a026cf33266b36c15af5eb1864",
+	arm64: "sha256:353dd59429f99417354b50b69738394053bc3e80789cfe45a431a8707c9503a0",
 }
 
 // nativeLegacyPnpmLine reports whether a Node line (major or full version)

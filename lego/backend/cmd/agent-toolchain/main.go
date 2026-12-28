@@ -57,7 +57,9 @@ type selection struct {
 	Line string `json:"line"`
 	// Version is the Python the session runs.
 	Version string `json:"version"`
-	// Baked is the line's reviewed patch, which the image carries.
+	// Baked is the patch the image carries for the line: its reviewed patch,
+	// or Render's current default where the line has moved past it
+	// (toolchains.SessionBaked).
 	Baked string `json:"baked"`
 	// Image is set when Version is not Baked: the official image the driver
 	// fetches it from.
@@ -130,12 +132,13 @@ func resolvePython(created time.Time, env map[string]string, dir string) (select
 		from = source
 	}
 	using := func(version string) string { return fmt.Sprintf("==> Using Python %s (%s)", version, from) }
+	baked := toolchains.SessionBaked(line).Version
 	sel := selection{
-		Line: choice.Line, Version: choice.Version(), Baked: choice.Patch, Image: choice.ExactImage(),
+		Line: choice.Line, Version: choice.Version(), Baked: baked, Image: choice.ImageFor(baked),
 		Source: source, Narration: using(choice.Version()),
 	}
 	if sel.Image != "" {
-		sel.Fallback = using(choice.Patch)
+		sel.Fallback = using(baked)
 	}
 	return sel, nil
 }

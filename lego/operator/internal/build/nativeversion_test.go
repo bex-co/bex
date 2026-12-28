@@ -127,6 +127,10 @@ func TestResolveNativeVersion(t *testing.T) {
 		{"ruby pessimistic minor", "ruby", nil, map[string]string{"Gemfile": `ruby "~> 3.3.0"`}, "3.3", "Gemfile"},
 		{"ruby pessimistic major", "ruby", nil, map[string]string{"Gemfile": `ruby "~> 3.3"`}, "3.4", "Gemfile"},
 		{"ruby file", "ruby", nil, map[string]string{".ruby-version": "ruby-4.0.0"}, "4.0", ".ruby-version"},
+		// Ruby 4.1.0 shipped 2026-12-25 (w37/m1151).
+		{"ruby 4.1.0 file", "ruby", nil, map[string]string{".ruby-version": "4.1.0"}, "4.1", ".ruby-version"},
+		{"ruby 4.1 line file", "ruby", nil, map[string]string{".ruby-version": "4.1"}, "4.1", ".ruby-version"},
+		{"ruby open Gemfile range takes the newest line", "ruby", nil, map[string]string{"Gemfile": `ruby ">= 3.4"`}, "4.1", "Gemfile"},
 		{"ruby file: directive falls through", "ruby", nil, map[string]string{"Gemfile": `ruby file: ".ruby-version"`, ".ruby-version": "3.3.1"}, "3.3", ".ruby-version"},
 		{"elixir env", "elixir", map[string]string{"ELIXIR_VERSION": "1.17.3"}, nil, "1.17", "ELIXIR_VERSION=1.17.3"},
 		{"elixir with matching erlang", "elixir", map[string]string{"ELIXIR_VERSION": "1.19", "ERLANG_VERSION": "28.1"}, nil, "1.19", "ELIXIR_VERSION=1.19, ERLANG_VERSION=28.1"},
