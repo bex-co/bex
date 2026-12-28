@@ -116,6 +116,11 @@ class Changed(Repo):
         self.assertEqual(self.changed("scripts/pass.test.sh"), (["scripts/pass.test.sh"], []))
         self.assertEqual(self.changed("scripts/unit.py"), (["scripts/test_unit.py"], []))
         self.assertEqual(self.changed("scripts/dash-name.sh"), (["scripts/test_dash_name.py"], []))
+        # A test split into parts answers for its script in each of them.
+        self.write("scripts/dash-name.test.sh", "")
+        self.write("scripts/dash-name.more.test.sh", "")
+        self.assertEqual(self.changed("scripts/dash-name.sh"),
+                         (["scripts/dash-name.more.test.sh", "scripts/dash-name.test.sh", "scripts/test_dash_name.py"], []))
         # Nothing under scripts/ and nothing a test runs: no test.
         self.assertEqual(self.changed("docs/a.md", "lego/x.go"), ([], []))
 
@@ -171,6 +176,16 @@ class Shard(Repo):
             seconds = [sum(rt.SLOWEST.get(t, rt.SECONDS) for t in s) for s in (one, two)]
             self.assertLessEqual(abs(seconds[0] - seconds[1]), 100)
         self.assertEqual(rt.shard(tests, 1, 1), sorted(tests))
+        # A slow test --changed still runs counts at its own time too.
+        with mock.patch.dict(rt.SLOWEST, {}, clear=True), mock.patch.dict(rt.SLOW, {tests[0]: 1000}, clear=True):
+            self.assertEqual(rt.shard(tests, 1, 2), [tests[0]])
+
+    def test_every_weighted_test_is_one_this_runs(self):
+        """A test renamed or split would else count as a quick one, and the shards drift apart unseen."""
+        tracked = subprocess.run(["git", "ls-files", "scripts"], cwd=HERE.parent, capture_output=True, text=True,
+                                 check=True).stdout.split()
+        self.assertEqual(set(rt.SLOWEST) & set(rt.SLOW), set())
+        self.assertEqual((set(rt.SLOWEST) | set(rt.SLOW)) - set(rt.selected(tracked)), set())
 
     def test_a_shard_runs_and_fails_on_its_own_tests_alone(self):
         shards = [self.main("--list", "--shard", f"{k}/2")[1].split() for k in (1, 2)]

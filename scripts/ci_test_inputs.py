@@ -147,12 +147,12 @@ SUITES = {
         "docs/ADR079-security-review-round18.md": "named in env-file.sh's permission error",
         "docs/cli-compatibility-checklist.md": "named in render-schema-drift.sh's drift report",
         "docs/runbooks/main-history-rewrite.md": "named in the repository security drift report",
-        "mobile/.prettierrc": "written into ship-gates.test.sh's throwaway repository (gate 16's nested config)",
-        "mobile/README.md": "written into ship-gates.test.sh's throwaway repository (gate 16's nested config)",
+        "mobile/.prettierrc": "written into ship-gates.checks.test.sh's throwaway repository (gate 16's nested config)",
+        "mobile/README.md": "written into ship-gates.checks.test.sh's throwaway repository (gate 16's nested config)",
         "mobile/app.json": "written into test_qa_mobile.py's throwaway checkout",
         "mobile/src/features/auth/authorize-request.json": "read by auth-oauth21-e2e.sh, which sign-in-acceptance.yml "
                                                            "runs",
-        "mobile/src/generated-graphql/index.ts": "written into ship-gates.test.sh's throwaway repository (gate 27)",
+        "mobile/src/generated-graphql/index.ts": "written into ship-gates.checks.test.sh's throwaway repository (gate 27)",
         "package.json": "a marker name in rt-pre-pr-check.sh's nearest-package lookup (the root, with no eslint, is "
                         "skipped) and a word in github-actions-validate.test.sh's message about tools/eas/package.json",
     }, runs=True),
@@ -365,7 +365,7 @@ def _single_quoted(line: str) -> list[bool]:
 
 def runner():
     """scripts/run_tests.py beside this file, imported only by a scan that
-    reaches it: a copy of this file alone (ship-gates.test.sh's fixture) runs."""
+    reaches it: a copy of this file alone (scripts/lib/ship-gates-fixture.sh's) runs."""
     if "run_tests" not in sys.modules:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import run_tests  # noqa: F401

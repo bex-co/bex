@@ -48,10 +48,7 @@ fail() { printf '\033[1;31mFAIL: %s\033[0m\n' "$*" >&2; exit 1; }
 # ── 1. Rule logic (offline) ──────────────────────────────────────────────────
 say "1. promtool: rule pack checks + unit tests"
 if command -v promtool >/dev/null 2>&1; then
-  # The rule pack's single source (w3/m177), same file gitops-validate.sh tests.
-  cp deploy/gitops/base/rules/alerting_rules.yml "$TMP/alerting_rules.yml"
-  cp deploy/gitops/base/rules/*_test.yml "$TMP/"
-  ( cd "$TMP" && promtool check rules alerting_rules.yml ) && bash scripts/promtool-test-rules.sh "$TMP" \
+  bash scripts/gitops-alert-rules.sh \
     || fail "rule pack failed promtool"
 else
   fail "promtool not installed — install it (see .github/workflows/gitops.yml) or run scripts/gitops-validate.sh"

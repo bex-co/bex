@@ -60,6 +60,14 @@ on:
 permissions:
   contents: read
 
+# The two tools both `rules` and `render` install, each checksum-pinned.
+# promtool matches the explicitly pinned server image.
+env:
+  YQ_VERSION: 4.44.6
+  YQ_LINUX_ARM64_SHA256: 9477ac3cc447b6c083986129e35af8122eb2b938fe55c9c3e40436fb966e5813
+  PROMTOOL_VERSION: 3.13.5
+  PROMTOOL_LINUX_ARM64_SHA256: e705357ffa5b3189e98bf145d044364d75dd994470c706a07731292932b2ee0f
+
 concurrency:
   group: gitops-${{ github.ref }}
   # Only PRs cancel a running check: on main, steady pushes cancelled every
@@ -102,6 +110,47 @@ jobs:
       - name: stop Postgres
         if: always()
         run: docker rm -f gitops-cli-analytics-postgres
+
+  # The alert rules' check and unit tests (w3/m6), beside `render`, whose validate
+  # step leaves them here (GITOPS_RULES_JOB).
+  rules:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - name: install yq
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="$RUNNER_TEMP/yq"
+          bash scripts/ci-fetch-verified.sh \
+            "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_arm64" \
+            "$YQ_LINUX_ARM64_SHA256" "$archive"
+          chmod +x "$archive"
+          install -m755 -D "$archive" "$RUNNER_TEMP/bin/yq"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/yq" --version
+      - name: install promtool
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/ci-fetch-verified.sh \
+            "https://github.com/prometheus/prometheus/releases/download/v${PROMTOOL_VERSION}/prometheus-${PROMTOOL_VERSION}.linux-arm64.tar.gz" \
+            "$PROMTOOL_LINUX_ARM64_SHA256" \
+            "$RUNNER_TEMP/prometheus.tar.gz"
+          tar -xzf "$RUNNER_TEMP/prometheus.tar.gz" -C "$RUNNER_TEMP" "prometheus-${PROMTOOL_VERSION}.linux-arm64/promtool"
+          install -m755 -D "$RUNNER_TEMP/prometheus-${PROMTOOL_VERSION}.linux-arm64/promtool" \
+            "$RUNNER_TEMP/bin/promtool"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: alert rules check and pass their tests
+        run: bash scripts/gitops-alert-rules.sh
 
   render:
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
@@ -146,8 +195,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          YQ_VERSION=4.44.6
-          YQ_LINUX_ARM64_SHA256=9477ac3cc447b6c083986129e35af8122eb2b938fe55c9c3e40436fb966e5813
           archive="$RUNNER_TEMP/yq"
           bash scripts/ci-fetch-verified.sh \
             "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_arm64" \
@@ -169,18 +216,18 @@ jobs:
           tar -xzf "$RUNNER_TEMP/fga.tar.gz" -C "$RUNNER_TEMP/bin" fga
           chmod +x "$RUNNER_TEMP/bin/fga"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: install promtool # alerting-rule check + unit tests (w3/m6); matches the explicitly pinned server image
+      - name: install promtool # test_platform_metrics.py and the guards below
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Resumed across attempts: the 95 MB tarball outlasts single attempts
           # on a slow link (scripts/ci-fetch-verified.sh).
           bash scripts/ci-fetch-verified.sh \
-            https://github.com/prometheus/prometheus/releases/download/v3.13.5/prometheus-3.13.5.linux-arm64.tar.gz \
-            e705357ffa5b3189e98bf145d044364d75dd994470c706a07731292932b2ee0f \
+            "https://github.com/prometheus/prometheus/releases/download/v${PROMTOOL_VERSION}/prometheus-${PROMTOOL_VERSION}.linux-arm64.tar.gz" \
+            "$PROMTOOL_LINUX_ARM64_SHA256" \
             "$RUNNER_TEMP/prometheus.tar.gz"
-          tar -xzf "$RUNNER_TEMP/prometheus.tar.gz" -C "$RUNNER_TEMP" prometheus-3.13.5.linux-arm64/promtool
-          install -m755 -D "$RUNNER_TEMP/prometheus-3.13.5.linux-arm64/promtool" \
+          tar -xzf "$RUNNER_TEMP/prometheus.tar.gz" -C "$RUNNER_TEMP" "prometheus-${PROMTOOL_VERSION}.linux-arm64/promtool"
+          install -m755 -D "$RUNNER_TEMP/prometheus-${PROMTOOL_VERSION}.linux-arm64/promtool" \
             "$RUNNER_TEMP/bin/promtool"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: install amtool # Alertmanager config check (w10/m1181); the version production runs, the prometheus chart's alertmanager appVersion
@@ -198,6 +245,7 @@ jobs:
       - name: validate
         env:
           GITOPS_TEST_FILESYSTEM_COLLECTOR: "1"
+          GITOPS_RULES_JOB: "1"
         run: bash scripts/gitops-validate.sh
       - name: each independent GitOps check refuses the manifest it guards against
         run: bash scripts/gitops-checks.test.sh

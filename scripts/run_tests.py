@@ -46,7 +46,7 @@ each with the command to run it by hand.
 
 scripts.yml runs it as two jobs, --shard 1/2 and 2/2: four at a time on a hosted
 runner's four cores, the tests took 5 to 8 minutes of CPU-bound wall time in one.
-Shard 1 holds the slowest test, so it goes to the job without the checks.
+Shard 1 goes to the job without the checks.
 """
 
 from __future__ import annotations
@@ -127,11 +127,15 @@ ELSEWHERE = {
 MANUAL: dict[str, str] = {}
 
 # The tests that take over a minute on a hosted runner, with about their seconds there four at a time
-# (run 51489601439, less what w37/m1143 cut): they start first, so none is left running alone at the end,
-# and --shard deals them out first. Every other test counts as SECONDS.
-SLOWEST = {"scripts/ship-gates.test.sh": 350, "scripts/clusterapi-validate.test.sh": 150,
-           "scripts/render-schema-drift.test.sh": 140, "scripts/test_loopx_guard.py": 110,
-           "scripts/ops/render-examples-live.test.sh": 90}
+# (the middle of ten runs, 2026-12-27; ship-gates.*'s were one test then, and take a third of it each): they start
+# first, so none is left running alone at the end, and --shard deals them out first. Every other test counts as
+# SECONDS.
+SLOWEST = {"scripts/clusterapi-validate.test.sh": 220, "scripts/test_loopx_guard.py": 205,
+           "scripts/render-schema-drift.test.sh": 190, "scripts/ship-gates.test.sh": 150,
+           "scripts/ship-gates.checks.test.sh": 150, "scripts/ship-gates.suites.test.sh": 150,
+           "scripts/ops/render-examples-live.test.sh": 80}
+# As slow, but --changed still runs them: only their share counts here.
+SLOW = {"scripts/render-pricing-drift.test.sh": 150, "scripts/render-version-drift.test.sh": 140}
 SECONDS = 4
 
 # Tests that read the whole of scripts/ rather than one script, which --changed runs on any change there.
@@ -172,15 +176,10 @@ def selected(tracked) -> list[str]:
 
 
 def stem(path: str) -> str:
-    """The name a test shares with the script it tests: x_y for x-y.test.sh, test_x_y.py and x-y.sh alike."""
-    name = os.path.basename(path)
-    for suffix in (".test.sh", ".test.mjs"):
-        if name.endswith(suffix):
-            name = name[: -len(suffix)]
-            break
-    else:
-        name = name[len("test_"):-len(".py")] if kind(path) == "python" else os.path.splitext(name)[0]
-    return name.replace("-", "_")
+    """The name a test shares with the script it tests: x_y for x-y.test.sh, x-y.part.test.sh, test_x_y.py and
+    x-y.sh alike."""
+    name = os.path.basename(path).partition(".")[0]
+    return (name[len("test_"):] if kind(path) == "python" else name).replace("-", "_")
 
 
 def changed(repo: pathlib.Path, tracked, paths) -> tuple[list[str], list[str]]:
@@ -210,10 +209,15 @@ def changed(repo: pathlib.Path, tracked, paths) -> tuple[list[str], list[str]]:
     return sorted(picked - SLOWEST.keys()), sorted(picked & SLOWEST.keys())
 
 
+def expected(test: str) -> int:
+    """About how many seconds the test takes on a hosted runner."""
+    return SLOWEST.get(test) or SLOW.get(test, SECONDS)
+
+
 def shard(tests: list[str], index: int, count: int) -> list[str]:
     """Shard index (from 1) of count, split as the backend suite's shards are (slowest first onto the shard
     with the fewest seconds so far): every test runs in exactly one, and they take about as long."""
-    seconds = {test: SLOWEST.get(test, SECONDS) for test in tests}
+    seconds = {test: expected(test) for test in tests}
     return sorted(_sibling("backend_gate").shard(tests, seconds, count)[index - 1])
 
 
@@ -325,7 +329,7 @@ def run(repo: pathlib.Path, tests: list[str], jobs: int = 1) -> int:
     failed = []
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         # The slowest start first, so none of them is left running alone at the end.
-        started = {test: pool.submit(execute, repo, test) for test in sorted(tests, key=lambda t: -SLOWEST.get(t, SECONDS))}
+        started = {test: pool.submit(execute, repo, test) for test in sorted(tests, key=lambda t: -expected(t))}
         for test in tests:
             code, output, seconds = started[test].result()
             if actions:

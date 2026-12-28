@@ -7,7 +7,8 @@
 #      values and the base+local layering the local overlay declares.
 #   3. promtool check + unit-test of the platform alerting rules embedded in
 #      prometheus.yaml (w3/m6), against deploy/gitops/base/rules/*_test.yml,
-#      one file per promtool side by side (scripts/promtool-test-rules.sh).
+#      one file per promtool side by side (scripts/gitops-alert-rules.sh, which
+#      GITOPS_RULES_JOB=1 leaves to gitops.yml's rules job).
 # Run locally before pushing gitops changes; CI runs it via .github/workflows/gitops.yml.
 # Requires: kubectl (built-in kustomize), helm, yq v4, ssh-keygen. Optional: fga, promtool
 # (steps skipped with a WARN when absent; CI installs both). A dev host's

@@ -24,17 +24,21 @@ set -euo pipefail
 cd "${KIND_KUBECONFIG_ROOT:-$(dirname "$0")/..}"
 rev="${1:-}"
 
-files() {
-  if [ -n "$rev" ]; then git ls-tree -r --name-only "$rev" -- scripts; else git ls-files -- scripts; fi
-}
+# The files that spell the command at all: awk below judges their lines. Asked
+# of git once, not of each file: a process or two for each of 600 files took 20 s
+# of every ship gate.
+rc=0
+files=$(git grep -lE 'kind create cluster|"kind", *"create", *"cluster"' ${rev:+"$rev"} -- 'scripts/*.sh' 'scripts/*.py') || rc=$?
+[ "$rc" -le 1 ] || exit "$rc" # 1 is no match
 content() {
-  if [ -n "$rev" ]; then git show "$rev:$1"; else cat -- "$1"; fi
+  if [ -n "$rev" ]; then git show "$1"; else cat -- "$1"; fi
 }
 
 bad=0
 while IFS= read -r file; do
-  case "$file" in *.sh | *.py) ;; *) continue ;; esac
-  hits=$(content "$file" | awk -v file="$file" '
+  [ -n "$file" ] || continue
+  # At a tree-ish git grep names a file <tree-ish>:<path>, as git show takes it.
+  hits=$(content "$file" | awk -v file="${file#"${rev:+$rev:}"}" '
     /^[[:space:]]*#/ { next }
     /^[[:space:]]*export KUBECONFIG=/ { exported = 1 }
     /(^|[;&|(!]|then|do|else)[[:space:]]*kind create cluster|"kind", *"create", *"cluster"/ && !/--kubeconfig/ && !exported { print file ":" NR ": " $0 }
@@ -43,7 +47,7 @@ while IFS= read -r file; do
     printf '%s\n' "$hits" >&2
     bad=1
   fi
-done < <(files)
+done <<<"$files"
 
 if [ "$bad" = 1 ]; then
   echo "kind-kubeconfig-validate: give each kind create cluster above its own kubeconfig (--kubeconfig <file>, or export KUBECONFIG first), so the user's ~/.kube/config is never changed" >&2

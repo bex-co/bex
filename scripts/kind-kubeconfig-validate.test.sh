@@ -53,4 +53,13 @@ printf '%s\n' "$create --name x" > "$work/repo/scripts/matrix.sh"
 check HEAD || fail "HEAD's clean file failed on a dirty working tree"
 if check; then fail "the dirty working tree passed"; fi
 
+# At a tree-ish the hit is named by its path alone, a clean tree passes, and a
+# tree-ish git cannot read is a failure, never a pass.
+git -C "$work/repo" -c user.name=t -c user.email=t@example.invalid commit -qam dirty
+if check HEAD; then fail "a commit's create into the user's kubeconfig passed"; fi
+grep -q '^scripts/matrix.sh:1:' "$work/err" || fail "HEAD's hit was not named by its path: $(cat "$work/err")"
+repo '#!/usr/bin/env bash' 'echo no cluster'
+check HEAD || fail "a commit that creates no cluster failed: $(cat "$work/err")"
+if check no-such-tree; then fail "a tree-ish git cannot read passed"; fi
+
 echo "PASS: kind-kubeconfig-validate refuses a kind cluster created into the user's kubeconfig"

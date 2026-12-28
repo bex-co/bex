@@ -24,20 +24,11 @@ if command -v promtool >/dev/null 2>&1; then
     platform_metrics_args+=(--collector)
   fi
   python3 scripts/test_platform_metrics.py "${platform_metrics_args[@]}" || fail=1
-  echo "==> promtool check + test rules (extracted from prometheus.yaml)"
-  # helm `values:` is a block-scalar string — from_yaml re-parses it in-process so
-  # we can pull the rule groups out in a single yq (no second pipe stage).
-  cp deploy/gitops/base/rules/alerting_rules.yml "$tmp/alerting_rules.yml"
-  yq '.spec.source.helm.values | from_yaml | .serverFiles."platform_gitops_expected.yml"' \
-    deploy/gitops/base/prometheus.yaml >"$tmp/platform_gitops_expected.yml"
-  cp deploy/gitops/base/rules/*_test.yml "$tmp/"
-  # Run inside $tmp so the test file's `rule_files: [alerting_rules.yml]` resolves
-  # to the freshly-extracted pack (promtool resolves rule_files from the CWD).
-  ( cd "$tmp" && promtool check rules alerting_rules.yml platform_gitops_expected.yml ) \
-    || { echo "FAIL: alerting rules do not check clean — see deploy/gitops/base/prometheus.yaml + rules/alerting_rules.yml" >&2; fail=1; }
-  # One promtool per test file, side by side, each held to a time budget
-  # (w37/m1140; docs/ADR010-observability.md, the rule tests).
-  bash scripts/promtool-test-rules.sh "$tmp" || fail=1
+  if [ "${GITOPS_RULES_JOB:-0}" = "1" ]; then
+    echo "==> the alert rules' own check and tests run in gitops.yml's rules job"
+  else
+    bash scripts/gitops-alert-rules.sh || fail=1
+  fi
 else
   echo "WARN: promtool not installed — skipping alerting-rule check/test (docs/ADR010-observability.md)" >&2
 fi

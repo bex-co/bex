@@ -293,8 +293,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 -B scripts/run_tests.py --shard 2/2
 
-  # The other half of the script tests, with the tools they use: shard 1,
-  # which holds the slowest test, since this job has no checks to run first.
+  # The other half of the script tests, with the tools they use: this job has no
+  # checks to run first.
   test-2:
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
