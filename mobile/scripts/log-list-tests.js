@@ -17,6 +17,7 @@ let logs;
 class ScrollView extends React.Component {
   offset = 0;
   height = 0;
+  listHeight = LIST_HEIGHT;
   rows = [];
   laidOut = new Map();
   componentDidMount() {
@@ -64,7 +65,7 @@ class ScrollView extends React.Component {
     }
     for (const [node, event] of moved) node.props.onLayout(event);
   }
-  end = () => Math.max(0, this.height - LIST_HEIGHT);
+  end = () => Math.max(0, this.height - this.listHeight);
   within = (y) => Math.min(Math.max(0, y), this.end());
   scrollTo = ({ y }) => this.move(this.within(y));
   scrollToEnd = () => this.move(this.end());
@@ -77,7 +78,7 @@ class ScrollView extends React.Component {
     nativeEvent: {
       contentOffset: { x: 0, y: this.offset },
       contentSize: { width: 390, height: this.height },
-      layoutMeasurement: { width: 390, height: LIST_HEIGHT },
+      layoutMeasurement: { width: 390, height: this.listHeight },
       velocity: { x: 0, y: velocity },
     },
   });
@@ -97,12 +98,26 @@ class ScrollView extends React.Component {
     this.move(this.within(this.offset));
     this.props.onMomentumScrollEnd(this.event());
   }
+  /** The keyboard opens over the end of the list, or closes. */
+  moveKeyboard(event, listHeight) {
+    const said = layoutEvent(0, listHeight);
+    // iOS says where the list's edge will be, and then moves it there.
+    if (Platform.OS === "ios") this.props.onLayout(said);
+    this.listHeight = listHeight;
+    if (Platform.OS === "android") {
+      if (this.offset > this.end()) this.move(this.end());
+      this.props.onLayout(said);
+    }
+    for (const listener of keyboard[event]) listener();
+  }
+  openKeyboard = () => this.moveKeyboard("keyboardDidShow", 264);
+  closeKeyboard = () => this.moveKeyboard("keyboardDidHide", LIST_HEIGHT);
   /** The lines in view from edge to edge, oldest first. */
   inView = () =>
     this.rows
       .filter(
         ({ y, height }) =>
-          y >= this.offset && y + height <= this.offset + LIST_HEIGHT,
+          y >= this.offset && y + height <= this.offset + this.listHeight,
       )
       .map(({ number }) => number);
   render() {
@@ -128,8 +143,16 @@ const StyleSheet = {
   hairlineWidth: 1,
 };
 const Platform = { OS: "ios", select: (values) => values.ios };
+/** Who hears that the keyboard has stopped moving. */
+const keyboard = { keyboardDidShow: new Set(), keyboardDidHide: new Set() };
 const reactNative = {
   Platform,
+  Keyboard: {
+    addListener: (event, listener) => {
+      keyboard[event].add(listener);
+      return { remove: () => keyboard[event].delete(listener) };
+    },
+  },
   StyleSheet,
   View,
   ScrollView,
@@ -481,6 +504,69 @@ test("lines that arrive under a resting finger neither pause nor pull", async (t
   assertFollows(viewer, 102);
   viewer.root.unmount();
 });
+
+for (const os of ["ios", "android"]) {
+  test(`on ${os} the newest line stays above the keyboard, and a paused reader's place stays`, async (t) => {
+    Platform.OS = os;
+    rowHeight = tall;
+    t.after(() => {
+      Platform.OS = "ios";
+      rowHeight = () => 20;
+    });
+    const viewer = await openViewer(500);
+    logs.openKeyboard();
+    await viewer.settle();
+    assertFollows(viewer, 99);
+    viewer.send(100);
+    await until(() => viewer.shown().includes(100), "the new line");
+    await viewer.settle();
+    assertFollows(viewer, 100);
+    logs.closeKeyboard();
+    await viewer.settle();
+    assertFollows(viewer, 100);
+    assert.equal(logs.offset, logs.end(), "and no empty room below it");
+
+    logs.drag(-400);
+    await until(() => viewer.screen().includes(PAUSED), "paused");
+    const { offset } = logs;
+    logs.openKeyboard();
+    await viewer.settle();
+    assert.equal(logs.offset, offset);
+    viewer.root.unmount();
+    const heard = () => Object.values(keyboard).some(({ size }) => size > 0);
+    await until(() => !heard(), "a closed list hears nothing");
+  });
+
+  test(`on ${os} a drag closes the keyboard, and pauses only when it goes up`, async (t) => {
+    Platform.OS = os;
+    rowHeight = tall;
+    t.after(() => {
+      Platform.OS = "ios";
+      rowHeight = () => 20;
+    });
+    const viewer = await openViewer(500);
+    assert.equal(logs.props.keyboardDismissMode, "on-drag");
+    for (const [up, newest] of [
+      [5, 102],
+      [60, 105],
+    ]) {
+      logs.openKeyboard();
+      await viewer.settle();
+      logs.props.onScrollBeginDrag(logs.event());
+      logs.closeKeyboard();
+      logs.move(logs.end());
+      viewer.send(newest - 2, newest - 1, newest);
+      await until(() => viewer.shown().includes(newest), "the new lines");
+      await viewer.settle();
+      logs.move(logs.offset - up);
+      logs.props.onScrollEndDrag(logs.event());
+      await viewer.settle();
+      if (up < 24) assertFollows(viewer, newest);
+      else assert.ok(viewer.screen().includes(PAUSED));
+    }
+    viewer.root.unmount();
+  });
+}
 
 test("a pre-deploy log with no lines says so, and not that it is live", async () => {
   const viewer = await openViewer(500, ({ types }) =>

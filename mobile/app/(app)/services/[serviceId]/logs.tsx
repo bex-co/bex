@@ -2,7 +2,12 @@ import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import { useLocalSearchParams } from "expo-router";
 import { DetailHeader } from "@/components/detail-header";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  StyleSheet,
+  View,
+} from "react-native";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { mobileConfig } from "@/features/auth/config";
@@ -110,14 +115,16 @@ function ServiceLogs({
     >
       <DetailHeader title={t("logs.title")} subtitle={serviceId} />
       {owned ? (
-        <LogViewer
-          resource={serviceId}
-          session={session}
-          initialType={staticSite ? "build" : "app"}
-          requests={hasRequestLines(shown?.type, plan)}
-          instances={shown?.type !== "cron_job"}
-          buildOnly={staticSite}
-        />
+        <KeyboardAvoidingView behavior="padding" style={styles.viewer}>
+          <LogViewer
+            resource={serviceId}
+            session={session}
+            initialType={staticSite ? "build" : "app"}
+            requests={hasRequestLines(shown?.type, plan)}
+            instances={shown?.type !== "cron_job"}
+            buildOnly={staticSite}
+          />
+        </KeyboardAvoidingView>
       ) : query.loading ? (
         <ActivityIndicator color={theme.primary} style={styles.pending} />
       ) : (
@@ -139,6 +146,7 @@ function ServiceLogs({
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  viewer: { flex: 1 },
   pending: { padding: space.lg, gap: space.md },
   message: { fontSize: fontSizes.sm, lineHeight: fontSizes.sm * 1.5 },
 });

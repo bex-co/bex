@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState, type ReactElement } from "react";
 import {
   FlatList,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   StyleSheet,
   TextInput,
@@ -72,7 +71,9 @@ export function SearchableListModal({
       onRequestClose={onCancel}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior="padding"
+        // The sheet's own room for the system's bar goes behind the keyboard.
+        keyboardVerticalOffset={-insets.bottom}
         style={styles.overlay}
       >
         <Pressable
@@ -84,7 +85,11 @@ export function SearchableListModal({
         <View
           style={[
             styles.sheet,
-            { paddingLeft: insets.left, paddingRight: insets.right },
+            {
+              paddingBottom: 16 + insets.bottom,
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
           ]}
         >
           <ScreenToolbar
@@ -192,7 +197,6 @@ const getStyles = (theme: ColorTheme) =>
       backgroundColor: theme.white,
       borderTopLeftRadius: 16,
       borderTopRightRadius: 16,
-      paddingBottom: 16,
     },
     close: {
       width: 44,

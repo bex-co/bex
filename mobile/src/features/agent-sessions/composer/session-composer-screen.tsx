@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Linking,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -351,10 +350,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
         />
 
         {composing ? (
-          <KeyboardAvoidingView
-            style={styles.flex}
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
-          >
+          <KeyboardAvoidingView style={styles.flex} behavior="padding">
             {/* Under the keyboard of a turned phone there is room beside the
                 task only. */}
             <View style={[styles.flex, shortWindow && styles.beside]}>

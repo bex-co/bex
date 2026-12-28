@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, type ReactElement } from "react";
 import {
   FlatList,
+  Keyboard,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   type ScrollView,
@@ -65,6 +66,15 @@ export function LogList({
     showEnd();
   }, [paused, showEnd]);
 
+  // iOS moves the list's edge along with the keyboard, after `onLayout` told
+  // where it will be. Until it is there, the native view's end is the old one.
+  useEffect(() => {
+    const listeners = (["keyboardDidShow", "keyboardDidHide"] as const).map(
+      (moved) => Keyboard.addListener(moved, showEnd),
+    );
+    return () => listeners.forEach((listener) => listener.remove());
+  }, [showEnd]);
+
   // A scroll's pause ends with the lines it was made for.
   useEffect(
     () => () => {
@@ -108,7 +118,12 @@ export function LogList({
       maxToRenderPerBatch={30}
       windowSize={9}
       removeClippedSubviews
-      onLayout={showEnd}
+      keyboardDismissMode="on-drag"
+      onLayout={() => {
+        // A drag closes the keyboard, and the list grows under the finger.
+        lowest.current = 0;
+        showEnd();
+      }}
       onContentSizeChange={showEnd}
       onScroll={onScroll}
       onScrollBeginDrag={() => {

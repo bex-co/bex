@@ -24,10 +24,12 @@ let chooseLanguage = () => undefined;
 const ADA = { status: "ready", user: { name: "Ada", email: "" } };
 let account = ADA;
 let fontScale = 1;
-/** The window, and how much of its left side a notch covers. */
-const UPRIGHT = { width: 390, height: 844, left: 0 };
-const TURNED = { width: 844, height: 390, left: 47 };
+/** The window, and how much of its left side a notch covers, or of its foot a bar. */
+const UPRIGHT = { width: 390, height: 844, left: 0, bottom: 0 };
+const TURNED = { width: 844, height: 390, left: 47, bottom: 0 };
 let phone = UPRIGHT;
+/** The field that has the focus, as React Native keeps it. */
+let focusedField = null;
 const phoneListeners = new Set();
 const usePhone = () =>
   React.useSyncExternalStore(
@@ -91,7 +93,10 @@ const adapters = {
     View: "View",
     ...nativeText,
     Pressable: "Pressable",
-    TextInput: "TextInput",
+    TextInput: Object.assign((props) => h("TextInput", props), {
+      State: { currentlyFocusedInput: () => focusedField },
+    }),
+    Keyboard: { addListener: () => ({ remove: () => undefined }) },
     ActivityIndicator: "ActivityIndicator",
     TouchableOpacity: "TouchableOpacity",
     ScrollView: "ScrollView",
@@ -150,12 +155,10 @@ const adapters = {
   "react-native-safe-area-context": {
     SafeAreaView: "SafeAreaView",
     SafeAreaProvider: "SafeAreaProvider",
-    useSafeAreaInsets: () => ({
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: usePhone().left,
-    }),
+    useSafeAreaInsets: () => {
+      const { left, bottom } = usePhone();
+      return { top: 0, right: 0, bottom, left };
+    },
   },
   // Draws with Animated, which has no part in what these tests check.
   "@/components/picker": { Picker: () => null },
@@ -7644,6 +7647,101 @@ test("the page moves its search field above the keyboard", async (t) => {
   }
 });
 
+test("on a phone of either kind the keyboard leaves in view what belongs to its field", async (t) => {
+  const { Platform } = adapters["react-native"];
+  t.after(() => {
+    Platform.OS = "ios";
+    phone = UPRIGHT;
+  });
+  /** The view that makes room for the keyboard, around a field. */
+  const roomAround = (container, placeholder) =>
+    container
+      .queryAll((node) => node.type === "KeyboardAvoidingView")
+      .find(
+        (node) =>
+          node.queryAll(({ props }) => props.placeholder === placeholder)
+            .length,
+      ).props;
+  const bar = 24;
+  phone = { ...UPRIGHT, bottom: bar };
+  for (const os of ["ios", "android"]) {
+    Platform.OS = os;
+    const app = await openComposerWith(t);
+    try {
+      const { container } = app.f.root;
+      const form = roomAround(container, composerText("promptPlaceholder"));
+      assert.equal(form.behavior, "padding", os);
+
+      await press(app.f, composerText("repo"));
+      const list = roomAround(container, composerText("searchRepo"));
+      assert.equal(list.behavior, "padding", os);
+      const sheet = container
+        .queryAll((node) => styleOf(node).borderTopLeftRadius > 0)
+        .at(-1);
+      const below = styleOf(sheet).paddingBottom;
+      assert.equal(below, 16 + bar, `${os}: the last row, above the bar`);
+      assert.equal(
+        below + list.keyboardVerticalOffset,
+        16,
+        `${os}: and above the keyboard, which covers the bar`,
+      );
+    } finally {
+      await app.close();
+    }
+
+    const layout = await openLayout(healthyAnswers(), "/services/srv-a/logs");
+    try {
+      const { container } = layout.root;
+      const [search] = container.queryAll((node) => node.type === "TextInput");
+      const page = roomAround(container, search.props.placeholder);
+      assert.equal(page.behavior, "padding", os);
+    } finally {
+      await layout.close();
+    }
+  }
+});
+
+test("on Android the field of a modal takes the focus again once the modal's window can open the keyboard", async (t) => {
+  const { Platform } = adapters["react-native"];
+  const { Modal } = require("../src/components/modal");
+  enableMockTimers(t, { apis: ["setTimeout"] });
+  const root = createRoot();
+  t.after(async () => {
+    Platform.OS = "ios";
+    focusedField = null;
+    await React.act(async () => root.unmount());
+  });
+  let asked = [];
+  const field = (name) => ({
+    blur: () => asked.push(`${name} blur`),
+    focus: () => asked.push(`${name} focus`),
+  });
+  const onPage = field("page");
+  const inModal = field("modal");
+  /** Opens the modal over the page's field; `taken` has the focus in it. */
+  const open = async (taken) => {
+    asked = [];
+    focusedField = onPage;
+    const render = (visible) =>
+      React.act(async () => root.render(h(Modal, { visible }, "form")));
+    await render(false);
+    await render(true);
+    focusedField = taken;
+    const [native] = root.container.queryAll((node) => node.type === "Modal");
+    native.props.onShow({});
+    assert.deepEqual(asked, [], "the window has no focus yet");
+    t.mock.timers.tick(1000);
+    return asked;
+  };
+  Platform.OS = "android";
+  assert.deepEqual(await open(inModal), ["modal blur", "modal focus"]);
+  assert.deepEqual(await open(inModal), ["modal blur", "modal focus"], "again");
+  assert.deepEqual(await open(onPage), [], "no field in the modal has it");
+  assert.deepEqual(await open(null), []);
+  Platform.OS = "ios";
+  assert.deepEqual(await open(inModal), [], "iOS opens the keyboard itself");
+});
+
 test("at the normal text size the counts stay in a row, and the header on one line without room for a spinner", async (t) => {
   const app = await openApp(t);
   try {
@@ -7951,7 +8049,10 @@ async function openDrawerLayout(changes = {}) {
   const keyboard = { closed: 0 };
   Object.assign(native, {
     Image: "Image",
-    Keyboard: { dismiss: () => (keyboard.closed += 1) },
+    Keyboard: {
+      ...native.Keyboard,
+      dismiss: () => (keyboard.closed += 1),
+    },
     BackHandler: { addEventListener: listen },
     Animated: {
       Value: class {
