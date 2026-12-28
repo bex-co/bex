@@ -32,8 +32,10 @@
 #     none is left the controller runs `unpause`
 #     (patches/controller-save-failure.patch), which, like `stop`, retries and
 #     exits non-zero while a container may still be paused.
-#   - A failed push is retried in the same attempt (10, 30, 60 s), so a registry
-#     that is slow to answer does not cost a second commit. It is quiet: a
+#   - A failed push is retried in the same attempt (30, 30, 60 s), so a registry
+#     that is slow to answer does not cost a second commit. The first wait lets
+#     Zot finish storing the layer nerdctl gave up on: after 10 s it had not, so
+#     the retry sent the same 4 GiB again and failed again. It is quiet: a
 #     failed push prints its output, and its progress bars were 31,000 lines.
 #   - Every nerdctl call but commit and push has a time limit.
 # Tracking: .pm/w3/m807, .pm/w38/m1064 (docs/ADR042-sandbox-cluster-substrate.md
@@ -136,10 +138,10 @@ index 7717fdf..03ba418 100644
 +	abortPauseWait = 10 * time.Second
 +)
 +
-+// pushRetryDelays spaces the retries of a failed push within one attempt. The
-+// layers the registry already took are not sent again, while a new Job attempt
-+// commits the whole filesystem once more.
-+var pushRetryDelays = []time.Duration{10 * time.Second, 30 * time.Second, 60 * time.Second}
++// pushRetryDelays spaces the retries of a failed push within one attempt, which
++// send only the layers the registry lacks. nerdctl gives up 30 s after a layer's
++// last byte, and Zot stores a 4 GiB one up to 24 s later, inside the first wait.
++var pushRetryDelays = []time.Duration{30 * time.Second, 30 * time.Second, 60 * time.Second}
 +
 +// settleRetryDelay spaces the retries of an unpause or a kill, and
 +// settleAttempts bounds them.
