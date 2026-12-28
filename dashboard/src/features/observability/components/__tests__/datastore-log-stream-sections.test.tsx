@@ -74,6 +74,16 @@ describe("DatastoreLogStreamSections", () => {
     expect(screen.queryByText("Log Stream")).toBeNull();
   });
 
+  it("links the section to the log streams docs in a new tab", () => {
+    render(<DatastoreLogStreamSections id={PG} name="main" />);
+    const link = screen.getByRole("link", { name: "Learn more." });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/log-streams",
+    );
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
   it("sets a Key Value's redirect under its own id", async () => {
     const user = userEvent.setup();
     render(<DatastoreLogStreamSections id={KV} name="cache" />);

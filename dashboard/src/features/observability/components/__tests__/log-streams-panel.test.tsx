@@ -228,6 +228,16 @@ describe("the default destination", () => {
   });
 });
 
+it("links the card to the log streams docs in a new tab", () => {
+  render(<LogStreamsPanel />);
+  const link = screen.getByRole("link", { name: "Learn more." });
+  expect(link).toHaveAttribute(
+    "href",
+    "https://bex.co/docs/platform/log-streams",
+  );
+  expect(link).toHaveAttribute("target", "_blank");
+});
+
 describe("who may change it", () => {
   it("disables every control for a non-admin and says why", () => {
     canManage = false;

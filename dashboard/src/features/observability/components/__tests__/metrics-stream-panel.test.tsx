@@ -279,6 +279,16 @@ describe("a stored destination", () => {
   });
 });
 
+it("links the card to the metrics streams docs in a new tab", () => {
+  render(<MetricsStreamPanel />);
+  const link = screen.getByRole("link", { name: "Learn more." });
+  expect(link).toHaveAttribute(
+    "href",
+    "https://bex.co/docs/platform/metrics-streams",
+  );
+  expect(link).toHaveAttribute("target", "_blank");
+});
+
 describe("plan and role states", () => {
   it("disables Add for a non-Admin", () => {
     canManage = false;
