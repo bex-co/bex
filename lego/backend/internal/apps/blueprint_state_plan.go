@@ -902,7 +902,7 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 		// w34-routine/644), nor the commit someone rolled back to or chose
 		// (w34-routine/650, w34-routine/651).
 		// A new group link alone opens one that reruns what the service runs
-		// (envgroups' selectServedBuild), and a suspended service deploys
+		// (envgroups' selectSavedBuild), and a suspended service deploys
 		// nothing.
 		if r.service != nil && !current.Spec.Suspended && r.service.syncDeploysSpec(current, served, probe, storeWrite) {
 			if r.ownDeploys == nil {

@@ -49,26 +49,33 @@ import (
 // a saved source of its own, or a source held for the next deploy, runs that
 // source whatever is ahead. Under Render's Override policy the new release
 // replaces the one in progress, whose outcome is known then (overrides).
+//
+// It also waits when the deploy that waits already ships code, such as a git
+// push made before the operator adopted the deploy ahead: released, the save
+// would cancel that push, and in its place it ships the push's code (w7/m1097).
 func (t *Tracker) waitsForOutcome(ctx context.Context, trigger string, before *Snapshot, a *appv1alpha1.App) error {
 	lister, appID := t.history(a)
-	if lister == nil || before.runs != nil || before.selected == nil || before.saveOnly || before.held || before.heldOnEmptyRepo(a) ||
-		a.Spec.Suspended || overrides(a) || !appv1alpha1.SpecRollsRelease(before.spec, a.Spec) || rerunsArtifact(*before, a) || changesArtifactSource(before.spec, a.Spec) {
+	if lister == nil || before.runs != nil || before.saveOnly || before.held || before.heldOnEmptyRepo(a) ||
+		a.Spec.Suspended || !appv1alpha1.SpecRollsRelease(before.spec, a.Spec) || rerunsArtifact(*before, a) || changesArtifactSource(before.spec, a.Spec) {
 		return nil
 	}
 	deferrer, ok := t.Store.(deployDeferrer)
 	if !ok {
 		return nil
 	}
-	ahead, rolling, err := t.selectedRelease(ctx, lister, appID, a, before.selected)
-	if err != nil || !rolling || ahead.Trigger == store.TriggerRestart {
-		return err
-	}
-	if live, err := t.ServedRelease(ctx, a); err != nil || (before.selected.StaticPrefix == "" && runsImage(live, before.selected.Image)) {
-		return err
+	saves := trigger == store.TriggerSettingsChange || trigger == store.TriggerConfigChange
+	if !saves && before.selected == nil {
+		return nil
 	}
 	waiting, err := deferrer.WaitingRequest(ctx, appID)
 	if err != nil {
 		return err
+	}
+	replacesCode := saves && waiting.ShipsCode && a.Spec.Repo == before.spec.Repo && a.Spec.Branch == before.spec.Branch
+	if !replacesCode {
+		if open, err := t.outcomeOpen(ctx, lister, appID, before, a); err != nil || !open {
+			return err
+		}
 	}
 	var change store.SavedChange
 	if buildsOwnRepo(a) {
@@ -77,12 +84,28 @@ func (t *Tracker) waitsForOutcome(ctx context.Context, trigger string, before *S
 			return nil // another repository or branch, whose head it builds
 		}
 		change = savedChange(trigger, held, before.spec, a)
-	} else if held, err := t.linkHeld(ctx, lister, appID, a); err != nil || held {
-		return err
+	} else if !replacesCode { // a deploy of code ships a held link itself
+		if held, err := t.linkHeld(ctx, lister, appID, a); err != nil || held {
+			return err
+		}
 	}
 	before.waits = &store.DeferredRequest{ServedBuild: true, SavedChange: change.And(waiting.SavedChange)}
 	before.held = true
 	return nil
+}
+
+// outcomeOpen reports whether a rollback or an image deploy that still rolls
+// out decides which build a runs next: its own, or the other one that is live.
+func (t *Tracker) outcomeOpen(ctx context.Context, lister DeployLister, appID string, before *Snapshot, a *appv1alpha1.App) (bool, error) {
+	if before.selected == nil || overrides(a) {
+		return false, nil
+	}
+	ahead, rolling, err := t.selectedRelease(ctx, lister, appID, a, before.selected)
+	if err != nil || !rolling || ahead.Trigger == store.TriggerRestart {
+		return false, err
+	}
+	live, err := t.ServedRelease(ctx, a)
+	return err == nil && (before.selected.StaticPrefix != "" || !runsImage(live, before.selected.Image)), err
 }
 
 // runsImage reports whether d, which may be nil, runs image, named as it

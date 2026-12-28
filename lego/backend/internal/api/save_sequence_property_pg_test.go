@@ -21,6 +21,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -41,6 +42,10 @@ const (
 	stepFail     = "fail"
 	stepLive     = "go live"
 	stepSync     = "plan, then approve"
+	stepPush     = "push"
+	stepBuilding = "push, which still builds"
+	stepUnpicked = "deploy the operator has not adopted"
+	stepAdopt    = "adopt"
 )
 
 // sequenceDeploy is a deploy of the model: its row, the step or save that
@@ -49,10 +54,18 @@ type sequenceDeploy struct {
 	deploy      store.Deploy
 	kind, ended string
 	build       int
+	// spec is what its release requested, and rolls is whether the operator
+	// rolls it out, past its build.
+	spec  appv1alpha1.AppSpec
+	rolls bool
 }
 
-// saveSequenceModel is what a service runs, as w34-routine/649, w6/m1170 and
-// w6/445 say it should, after each step of a sequence of deploys, rollbacks,
+// shipsCode is whether d is a deploy of code, a manual deploy or a push, or a
+// save that ships one's.
+func (d *sequenceDeploy) shipsCode() bool { return d != nil && d.kind == stepDeploy }
+
+// saveSequenceModel is what a service runs, as w34-routine/649, w6/m1170,
+// w6/445 and w7/m1097 say it should, after each step of a sequence of deploys, rollbacks,
 // cancels and saves. Build n is commit n, and a prebuilt image's digest n, pulled from
 // tag 1.n by a standard deploy or 2.n by an imageUrl deploy.
 type saveSequenceModel struct {
@@ -60,7 +73,7 @@ type saveSequenceModel struct {
 	saved   string            // the saved tag, on a prebuilt image
 	history []*sequenceDeploy // every deploy that opened a release, oldest first
 	ahead   *sequenceDeploy   // the deploy in flight
-	waiting *sequenceDeploy   // the save's deploy that waits for it
+	waiting *sequenceDeploy   // the push's or save's deploy that waits for it
 	next    int               // the next new build
 }
 
@@ -124,37 +137,39 @@ func sequenceBuild(s string) int {
 	return int(n)
 }
 
-// w6/m1170: sequences nobody wrote down, of deploys, rollbacks, Restarts,
-// imageUrl deploys, cancels, failures, deploys going live and saves of every
-// kind but a group link, on a service built from its own repository and on a
-// prebuilt image, under each Overlapping Deploy Policy. Behind a rollback or an
-// imageUrl deploy in flight a save waits, and under Override it cancels that
-// deploy, so the model needs no rule of its own there. After every save the build the played operator runs and the
+// w6/m1170, w7/m1097: sequences nobody wrote down, of deploys, pushes,
+// rollbacks, Restarts, imageUrl deploys, cancels, failures, deploys going live
+// and saves of every kind but a group link, on every kind of service, under
+// each Overlapping Deploy Policy. Behind a rollback or an imageUrl deploy in
+// flight a save waits, and under Override it cancels that deploy, so the model
+// needs no rule of its own there. A push can wait behind any deploy, adopted or
+// not, and a save that takes its place ships it. After every save the build the played operator runs and the
 // build its deploy names are the model's, after every step servingImage is,
 // and at the end every surface names each save's build. The seeds are fixed,
 // and a failing sequence prints its steps, so it fails the same way again.
 func TestPGASaveSequenceRunsWhatTheModelSays(t *testing.T) {
 	const seeds = 24
 	for _, service := range tableServices {
-		if service.native || service.linked {
-			continue
-		}
 		for _, policy := range []string{store.OverlapWait, store.OverlapOverride} {
 			t.Run(service.name+", "+policy, func(t *testing.T) {
-				r := newSaveRig(t, service)
 				t.Parallel()
-				if err := r.st.SetOverlappingDeployPolicy(r.ctx, r.owner, policy); err != nil {
-					t.Fatal(err)
-				}
 				for seed := uint64(1); seed <= seeds; seed++ {
-					t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) { runSaveSequence(t, r, policy, seed) })
+					t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
+						// A workspace of its own: a build source's builds are
+						// told apart by digest, which the seeds number alike.
+						r := newEarlierWork(t, service.name)
+						if err := r.st.SetOverlappingDeployPolicy(r.ctx, r.owner, policy); err != nil {
+							t.Fatal(err)
+						}
+						runSaveSequence(t, r, policy, seed)
+					})
 				}
 			})
 		}
 	}
 }
 
-func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
+func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 	rng := rand.New(rand.NewPCG(seed, 1170))
 	image := r.service.image
 	tag := func(n int) string { return fmt.Sprintf("docker.io/library/nginx:1.%d", n) }
@@ -165,7 +180,6 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 		t.Fatalf("after %s: %s", strings.Join(steps, ", "), fmt.Sprintf(format, args...))
 	}
 
-	r.build(t, 1)
 	c, _ := r.cell(t, tableSaveNamed(saveGroup))
 	r.blueprint.name, r.blueprint.bpID = c.name, "" // a Blueprint of its own, once a step plans one
 	if !image {
@@ -173,8 +187,10 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 	}
 	// sources is the tag each build of a prebuilt image was pulled from.
 	sources := map[int]string{1: m.saved}
-	// serve is the operator taking d live on build n, resolved from its tag.
-	serve := func(d store.Deploy, n int) {
+	spec := func() appv1alpha1.AppSpec { return *c.app(t, c.id).Spec.DeepCopy() }
+	// serve is the operator taking d, which requested spec, live on build n,
+	// resolved from its tag.
+	serve := func(d store.Deploy, n int, spec appv1alpha1.AppSpec) {
 		t.Helper()
 		if image {
 			a := c.app(t, c.id)
@@ -184,7 +200,7 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 				t.Fatal(err)
 			}
 		}
-		c.adopt(t, r.image(c.name, n))
+		c.adopted, c.artifact = spec, r.image(c.name, n)
 		c.live(t, d, r.image(c.name, n))
 	}
 	m.history = append(m.history, &sequenceDeploy{deploy: c.first, kind: stepDeploy, build: 1, ended: store.DeployLive})
@@ -199,19 +215,34 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 		}
 		callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id})
 	}
+	// push is deploy by the service's own way to ship a new build.
+	push := func() *sequenceDeploy {
+		t.Helper()
+		r.pushed = m.next - 1
+		n := r.ships(t, c)
+		m.next++
+		if image {
+			sources[n], m.saved = tag(n), tag(n)
+		}
+		return &sequenceDeploy{deploy: c.deploys(t)[0], kind: stepDeploy, build: n, spec: spec()}
+	}
 	// Then build 2 goes live, so that a rollback has somewhere to go.
 	deploy(2)
 	second := c.deploys(t)[0]
-	serve(second, 2)
+	serve(second, 2, spec())
 	m.live = 2
 	m.history = append(m.history, &sequenceDeploy{deploy: second, kind: stepDeploy, build: 2, ended: store.DeployLive})
 
 	named := map[string]string{} // what each save's deploy is to be named by
 	// saveRan checks d, the deploy of save, which has its release: it runs and
 	// names the build the model says, and then goes live.
-	saveRan := func(save string, d store.Deploy) {
+	// ships is the build of the push whose place it took, 0 for none.
+	saveRan := func(save string, d store.Deploy, ships int) {
 		t.Helper()
-		want := m.runs(save)
+		want, kind := m.runs(save), save
+		if ships != 0 {
+			want, kind = ships, stepDeploy
+		}
 		if runs := c.runs(c.app(t, c.id)); sequenceBuild(runs) != want {
 			fatal("%s runs %s, want build %d", save, runs, want)
 		}
@@ -223,22 +254,36 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 			fatal("the deploy of %s names %q, build %d; want build %d", save, name, got, want)
 		}
 		named[d.ID] = name
-		serve(d, want)
+		serve(d, want, spec())
 		m.live = want
-		m.history = append(m.history, &sequenceDeploy{deploy: d, kind: save, build: want, ended: store.DeployLive})
+		m.history = append(m.history, &sequenceDeploy{deploy: d, kind: kind, build: want, ended: store.DeployLive})
 	}
-	// start is the operator adopting the release of a deploy verb's kind,
+	// goes makes d, whose release is open, the deploy in flight, and rolls is
+	// the operator rolling it out.
+	goes := func(d *sequenceDeploy) {
+		m.ahead = d
+		m.history = append(m.history, d)
+	}
+	rolls := func() {
+		t.Helper()
+		if d := m.ahead; !d.rolls {
+			c.reportRelease(t, appv1alpha1.PhaseDeploying, d.deploy.Generation, metav1.ConditionFalse)
+			c.adopted, c.artifact, d.rolls = d.spec, r.image(c.name, d.build), true
+		}
+	}
+	// start is the operator rolling out the newest deploy, of a verb's kind,
 	// which runs build n.
 	start := func(kind string, n int) {
 		t.Helper()
-		ahead := c.start(t)
-		c.adopt(t, r.image(c.name, n))
-		m.ahead = &sequenceDeploy{deploy: ahead, kind: kind, build: n}
-		m.history = append(m.history, m.ahead)
+		goes(&sequenceDeploy{deploy: c.deploys(t)[0], kind: kind, build: n, spec: spec()})
+		rolls()
 	}
 	end := func(how string) {
 		t.Helper()
 		ahead := m.ahead
+		if how != stepCancel { // a push canceled while it builds leaves no artifact
+			rolls()
+		}
 		switch how {
 		case stepCancel:
 			callTool[any](t, r.session, "cancel_deploy", map[string]any{"serviceId": c.id, "deployId": ahead.deploy.ID})
@@ -248,7 +293,7 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 			c.reportRelease(t, appv1alpha1.PhaseFailed, ahead.deploy.Generation, metav1.ConditionFalse)
 			ahead.ended = store.DeployUpdateFailed
 		case stepLive:
-			serve(ahead.deploy, ahead.build)
+			serve(ahead.deploy, ahead.build, ahead.spec)
 			ahead.ended, m.live = store.DeployLive, ahead.build
 		}
 		if d := c.deploy(t, ahead.deploy.ID); d.Status != ahead.ended {
@@ -257,8 +302,17 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 		m.ahead = nil
 		if waiting := m.waiting; waiting != nil {
 			m.waiting = nil
-			c.runWaiting(t, waiting.deploy.ID)
-			saveRan(waiting.kind, c.deploy(t, waiting.deploy.ID))
+			if waiting.deploy.Deferred {
+				c.runWaiting(t, waiting.deploy.ID)
+				waiting.spec = spec()
+			}
+			waiting.deploy = c.deploy(t, waiting.deploy.ID)
+			if waiting.kind == stepDeploy {
+				goes(waiting)
+				rolls()
+			} else {
+				saveRan(waiting.kind, waiting.deploy, waiting.build)
+			}
 		}
 	}
 	var saves []string
@@ -268,7 +322,7 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 		}
 	}
 
-	for range 4 + rng.IntN(5) {
+	for range 5 + rng.IntN(8) {
 		var targets []*sequenceDeploy // the standard deploys a rollback can go back to
 		for _, d := range m.history {
 			if d.kind == stepDeploy && d.ended == store.DeployLive && d.build != m.live {
@@ -278,17 +332,35 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 		var choices []string
 		switch {
 		case m.ahead == nil:
-			choices = append([]string{stepDeploy, stepRestart, stepSync}, saves...)
+			choices = append([]string{stepDeploy, stepRestart, stepPush, stepBuilding}, saves...)
+			if policy == store.OverlapWait {
+				choices = append(choices, stepUnpicked)
+			}
+			if !r.service.linked { // a Blueprint declares the build source of a linked service too
+				choices = append(choices, stepSync)
+			}
 			if image {
 				choices = append(choices, stepImageURL)
 			}
 			if len(targets) > 0 {
 				choices = append(choices, stepRollback)
 			}
-		case m.waiting == nil && (m.ahead.kind == stepRollback || m.ahead.kind == stepImageURL):
-			choices = append([]string{stepCancel, stepFail, stepLive}, saves...)
 		default:
-			choices = []string{stepCancel, stepFail, stepLive}
+			choices = []string{stepPush, stepPush, stepCancel, stepFail, stepLive}
+			unpicked := m.ahead.kind == stepDeploy && !m.ahead.rolls && c.app(t, c.id).Status.ReleaseGeneration < m.ahead.deploy.Generation
+			if unpicked {
+				choices = []string{stepPush, stepPush, stepAdopt}
+			}
+			switch {
+			case m.waiting != nil && m.waiting.build != 0,
+				m.waiting == nil && !unpicked && m.ahead.kind != stepRestart:
+				choices = append(choices, saves...)
+			}
+			if m.waiting != nil && m.waiting.kind != stepDeploy && m.ahead.shipsCode() {
+				// A setting queued behind a push that is then canceled still
+				// ships it (w7/118).
+				choices = slices.DeleteFunc(choices, func(s string) bool { return s == stepCancel })
+			}
 		}
 		step := choices[rng.IntN(len(choices))]
 		steps = append(steps, step)
@@ -314,6 +386,30 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 			sources[build] = fmt.Sprintf("docker.io/library/nginx:2.%d", build)
 			callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id, "imageUrl": sources[build]})
 			start(stepImageURL, build)
+		case stepUnpicked:
+			build := m.next
+			m.next++
+			deploy(build)
+			goes(&sequenceDeploy{deploy: c.deploys(t)[0], kind: stepDeploy, build: build, spec: spec()})
+		case stepAdopt:
+			rolls()
+		case stepPush, stepBuilding:
+			pushed := push()
+			if ahead := m.ahead; ahead != nil && policy == store.OverlapWait {
+				if pushed.deploy.Status != store.DeployQueued {
+					fatal("the push's deploy = %+v, want it waiting for the deploy in flight", pushed.deploy)
+				}
+				m.waiting = pushed
+				break
+			} else if ahead != nil {
+				ahead.ended = store.DeployCanceled
+			}
+			goes(pushed)
+			if step == stepBuilding && !image && !r.service.linked {
+				c.reportRelease(t, appv1alpha1.PhaseBuilding, pushed.deploy.Generation, metav1.ConditionFalse)
+			} else {
+				rolls()
+			}
 		case stepCancel, stepFail, stepLive:
 			end(step)
 		case stepSync:
@@ -327,7 +423,12 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 				want, head = sequenceBuild(m.saved), ""
 				file += fmt.Sprintf("  runtime: image\n  image: {url: %s}\n", m.saved)
 			} else {
-				file += "  runtime: docker\n  repo: https://github.com/acme/web\n  branch: main\n  autoDeployTrigger: commit\n"
+				runtime := "docker"
+				if r.service.native {
+					saved := spec()
+					runtime = fmt.Sprintf("node\n  buildCommand: %s\n  startCommand: %s", saved.BuildCommand, saved.StartCommand)
+				}
+				file += "  runtime: " + runtime + "\n  repo: https://github.com/acme/web\n  branch: main\n  autoDeployTrigger: commit\n"
 			}
 			pulls := map[string]string{}
 			for n, tag := range sources {
@@ -350,11 +451,17 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 				fatal("the sync's deploy names %q, build %d; want build %d", name, got, want)
 			}
 			named[d.ID] = name
-			serve(d, want)
+			serve(d, want, spec())
 			m.live = want
 			m.history = append(m.history, &sequenceDeploy{deploy: d, kind: stepDeploy, build: want, ended: store.DeployLive})
 		default: // a save
-			before := c.deploys(t)[0]
+			before, ships := c.deploys(t)[0], 0
+			switch {
+			case m.waiting != nil:
+				ships = m.waiting.build
+			case m.ahead.shipsCode() && (policy == store.OverlapOverride || (step != saveEnv && step != saveGroup)):
+				ships = m.ahead.build // what an environment save runs depends on how the push ends
+			}
 			c.save, c.mutation = step, r.mutation(tableSaveNamed(step))
 			saved := r.save(t, &c)
 			switch {
@@ -365,15 +472,15 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 					fatal("%s opened %+v and left the deploy in flight %s, want that one canceled", step, saved, d.Status)
 				}
 				m.ahead.ended, m.ahead = store.DeployCanceled, nil
-				saveRan(step, saved)
-			case m.ahead != nil && !saved.Deferred:
+				saveRan(step, saved, ships)
+			case m.ahead != nil && saved.Status != store.DeployQueued:
 				fatal("the deploy of %s = %+v, want it waiting for the deploy in flight", step, saved)
 			case m.ahead != nil:
-				m.waiting = &sequenceDeploy{deploy: saved, kind: step}
+				m.waiting = &sequenceDeploy{deploy: saved, kind: step, build: ships}
 			case saved.Deferred:
 				fatal("the deploy of %s = %+v waits, with nothing in flight", step, saved)
 			default:
-				saveRan(step, saved)
+				saveRan(step, saved, 0)
 			}
 		}
 		// servingImage names the live build when it is not the saved image's.
@@ -389,7 +496,7 @@ func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 			fatal("servingImage is %q, want build %d", read.ServingImage, want)
 		}
 	}
-	if m.ahead != nil {
+	for m.ahead != nil {
 		steps = append(steps, stepLive)
 		end(stepLive)
 	}

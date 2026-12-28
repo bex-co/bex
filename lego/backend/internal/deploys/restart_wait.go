@@ -56,7 +56,9 @@ import (
 // group's deploy (w34-routine/646) select the build serving when they run, so
 // they wait here too (rollout.Tracker.DeferServedBuild opens them), and so does
 // a setting saved behind a Rollback or an image override (w34-routine/649):
-// rollout.Tracker.DeploySavedChange runs all three. A git push and a build-source
+// rollout.Tracker.DeploySavedChange runs all three. One that takes the place of a
+// waiting deploy of code runs that code instead, as that deploy would have
+// (store.DeferredRequest.ShipsCode, w7/m1097). A git push and a build-source
 // fan-out wait here behind a deploy the operator has not adopted (w8/390);
 // behind an adopted one they, a configuration save and a Blueprint sync write
 // through and wait behind the operator's pin, and a configuration save or a
@@ -273,7 +275,7 @@ func whileAutoDeployOn(waits func(context.Context, *appv1alpha1.App) (bool, erro
 // rollout.ErrAutoDeployOff means that the service's auto-deploy has been turned
 // off since the push read it, and nothing deploys.
 func (s *Service) DeferNewCommit(ctx context.Context, a *appv1alpha1.App, commit store.CommitInfo) (bool, error) {
-	_, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerNewCommit}, store.DeferredRequest{CommitID: commit.Hash}, whileAutoDeployOn(s.deployAheadUnadopted))
+	_, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerNewCommit}, store.DeferredRequest{CommitID: commit.Hash, ShipsCode: true, Pushed: true}, whileAutoDeployOn(s.deployAheadUnadopted))
 	return deferred, err
 }
 
@@ -393,6 +395,7 @@ func (s *Service) runDeferredDeploy(ctx context.Context, queue DeferredDeployQue
 		_, err = s.triggerFetched(ctx, service, a, TriggerParams{
 			ImageURL: r.Request.ImageURL, CommitID: r.Request.CommitID, BuildID: r.Request.BuildID,
 			DeployMode: r.Request.DeployMode, ClearCache: r.Request.ClearCache, DisableAutoDeploy: r.Request.DisableAutoDeploy,
+			pushed: r.Request.Pushed,
 		}, r.Trigger)
 	}
 	switch {

@@ -3601,6 +3601,12 @@ type DeferredRequest struct {
 	// other waiting config_change is an environment "Save and deploy" on the
 	// build serving (w4/667).
 	Rebuild bool `json:"rebuild,omitempty"`
+	// ShipsCode marks a deploy of code: a git push, a build source's build, a
+	// manual deploy, one of a commit, a build or an image. A save's deploy that
+	// takes its place ships that code (withCodeOf).
+	ShipsCode bool `json:"shipsCode,omitempty"`
+	// Pushed marks CommitID as a git push's, which nobody chose.
+	Pushed bool `json:"pushed,omitempty"`
 	// ServedBuild marks a deploy of saved configuration that chooses what it
 	// runs when it runs, whichever trigger it records: a Blueprint sync's
 	// environment group deploys too (w34-routine/646), and so does a setting
@@ -3612,6 +3618,16 @@ type DeferredRequest struct {
 	// (appv1alpha1.AnnotationPendingSourceGeneration), 0 when it holds none. A
 	// later one was held for the next deploy by something else.
 	HeldAt int64 `json:"heldAt,omitempty"`
+}
+
+// withCodeOf is what a save's deploy runs that asked for r and takes the place
+// of the waiting deploy of code replaced: that code, with the configuration
+// saved by then, which any deploy of code ships (w7/m1097).
+func (r DeferredRequest) withCodeOf(replaced DeferredRequest) DeferredRequest {
+	replaced.SavedChange, replaced.HeldAt = r.SavedChange, r.HeldAt
+	// A waiting config_change that is no rebuild reruns the build serving.
+	replaced.Rebuild = true
+	return replaced
 }
 
 // SavedChange is what a waiting deploy of a saved change has to do on a
@@ -3645,13 +3661,13 @@ func (c SavedChange) And(other SavedChange) SavedChange {
 // is opened when it runs. deferred=false (no row) means nothing is in flight,
 // or the workspace's policy is Override (w4/653), and the caller deploys at
 // once.
+//
+// A save's deploy (req.ServedBuild) that replaces a waiting deploy of code, such
+// as a git push's, ships that code, so the push is not lost (w7/m1097). It waits
+// even when the deploy ahead has just ended: deployed at once, the save would
+// cancel the push before the deferred-deploy worker ran it.
 func (s *PGStore) CreateDeferredDeploy(ctx context.Context, d Deploy, req DeferredRequest) (_ Deploy, deferred bool, err error) {
 	d.ID, d.Generation, d.Status, d.OverlapPending, d.Deferred = ids.New(ids.Deploy), 0, DeployQueued, true, true
-	d.ClearCache = req.ClearCache == "clear"
-	d.BuildDeployScope = cmp.Or(d.BuildDeployScope, req.BuildDeployScope, BuildDeployScopeFrom(ctx))
-	if req.BuildDeployScope == "" {
-		req.BuildDeployScope = d.BuildDeployScope
-	}
 	switch d.Trigger {
 	case TriggerRollback:
 		d.ResolvedImage = cmp.Or(d.ResolvedImage, d.Image)
@@ -3674,9 +3690,24 @@ func (s *PGStore) CreateDeferredDeploy(ctx context.Context, d Deploy, req Deferr
 		if err := proceedToWaitingDeploy(ctx, tx, d.AppID); err != nil {
 			return err
 		}
-		if deferred, err = appWaitsForActiveDeploy(ctx, tx, d.AppID); err != nil || !deferred {
+		if deferred, err = appWaitsForActiveDeploy(ctx, tx, d.AppID); err != nil {
 			return err
 		}
+		if req.ServedBuild {
+			waiting, err := waitingRequest(ctx, tx, d.AppID)
+			if err != nil {
+				return err
+			}
+			if waiting.ShipsCode {
+				deferred, req, d.Image = true, req.withCodeOf(waiting), waiting.ImageURL
+			}
+		}
+		if !deferred {
+			return nil
+		}
+		d.ClearCache = req.ClearCache == "clear"
+		d.BuildDeployScope = cmp.Or(d.BuildDeployScope, req.BuildDeployScope, BuildDeployScopeFrom(ctx))
+		req.BuildDeployScope = cmp.Or(req.BuildDeployScope, d.BuildDeployScope)
 		if err := cancelPendingDeploys(ctx, tx, d.AppID, replaced); err != nil {
 			return err
 		}
@@ -3854,8 +3885,12 @@ type DeferredDeploy struct {
 // WaitingRequest is what appID's waiting deferred deploy runs, zero when none
 // waits.
 func (s *PGStore) WaitingRequest(ctx context.Context, appID string) (DeferredRequest, error) {
+	return waitingRequest(ctx, s.Pool, appID)
+}
+
+func waitingRequest(ctx context.Context, q queryRower, appID string) (DeferredRequest, error) {
 	var req DeferredRequest
-	err := s.Pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`SELECT COALESCE(deferred_request, '{}') FROM deploys WHERE app_id = $1 AND restart_deferred AND status = $2`,
 		appID, DeployQueued).Scan(&req)
 	if errors.Is(err, pgx.ErrNoRows) {

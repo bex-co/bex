@@ -19,6 +19,7 @@ package secrets
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -167,8 +168,10 @@ type liveDeploys struct {
 	live []store.Deploy
 }
 
-func (l *liveDeploys) ListDeploys(_ context.Context, _ string, _ store.DeployFilter) ([]store.Deploy, error) {
-	return l.live, nil
+func (l *liveDeploys) ListDeploys(_ context.Context, _ string, filter store.DeployFilter) ([]store.Deploy, error) {
+	return slices.DeleteFunc(slices.Clone(l.live), func(d store.Deploy) bool {
+		return len(filter.Statuses) > 0 && !slices.Contains(filter.Statuses, d.Status)
+	}), nil
 }
 
 func sourceBuiltService(serviceType string, live ...store.Deploy) (*Service, *liveDeploys) {

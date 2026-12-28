@@ -762,6 +762,9 @@ type TriggerParams struct {
 	// restart marks a Restart's trigger: CommitID is the live deploy's commit,
 	// not a caller-chosen ref. Unexported, so no surface can set it.
 	restart bool
+	// pushed marks CommitID as a git push's, on the deploy of a save that took
+	// the place of the push's (store.DeferredRequest.Pushed).
+	pushed bool
 	// BuildID deploys this build of the service's build source (Render's
 	// buildId) instead of the source's current build.
 	BuildID string
@@ -1342,7 +1345,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	// (w8/390).
 	if !p.restart && !p.firstBuild && p.resume == nil {
 		req := store.DeferredRequest{ImageURL: p.ImageURL, CommitID: p.CommitID, BuildID: p.BuildID, BuildDeployScope: store.BuildDeployScopeFrom(ctx), DeployMode: p.DeployMode, ClearCache: p.ClearCache,
-			DisableAutoDeploy: p.DisableAutoDeploy, Rebuild: trigger == store.TriggerConfigChange}
+			DisableAutoDeploy: p.DisableAutoDeploy, Rebuild: trigger == store.TriggerConfigChange, ShipsCode: true, Pushed: p.pushed || trigger == store.TriggerNewCommit}
 		waits := func(ctx context.Context, a *appv1alpha1.App) (bool, error) {
 			if p.ImageURL != "" || a.ActiveReleaseConfig() != nil {
 				return true, nil
@@ -1350,7 +1353,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 			return s.deployAheadUnadopted(ctx, a)
 		}
 		if p.build != nil {
-			req = store.DeferredRequest{BuildID: p.build.id}
+			req = store.DeferredRequest{BuildID: p.build.id, ShipsCode: true}
 			waits = s.deployAheadUnadopted
 		}
 		if p.autoDeploy {
@@ -1521,7 +1524,7 @@ func (s *Service) triggerFetchedCommit(ctx context.Context, a *appv1alpha1.App, 
 	}
 	// A Restart keeps the running commit, a push that waited brings its own, and
 	// the branch by name is its latest commit: nobody chose any of them.
-	commit.Chosen = p.CommitID != "" && !p.restart && trigger != store.TriggerNewCommit &&
+	commit.Chosen = p.CommitID != "" && !p.restart && !p.pushed && trigger != store.TriggerNewCommit &&
 		p.CommitID != cmp.Or(a.Spec.Branch, appv1alpha1.DefaultBranch)
 	return commit, nil
 }

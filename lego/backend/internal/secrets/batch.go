@@ -650,7 +650,7 @@ func (s *Service) finalizeEnvironmentPatch(ctx context.Context, a *appv1alpha1.A
 		// A suspend that landed after PatchEnvironment's read stages too.
 		suspendedAtWrite = saveMode == SaveModeDeploy && a.Spec.Suspended
 		if saveMode == SaveModeDeploy && !suspendedAtWrite && waiting == "" {
-			return s.selectServedBuild(ctx, a)
+			return s.selectSavedBuild(ctx, a)
 		}
 		stagePendingProjectionReferences(a, read, env, txn.env.changed, txn.files.changed)
 		if a.Annotations == nil {
@@ -690,15 +690,16 @@ func (s *Service) finalizeEnvironmentPatch(ctx context.Context, a *appv1alpha1.A
 	return result, nil
 }
 
-// selectServedBuild makes a's patch an environment "Save and deploy": the
+// selectSavedBuild makes a's patch an environment "Save and deploy": the
 // staged configuration activates, and the release reruns the build serving now
-// with it instead of building (rollout.Tracker.SelectServedBuild). "Save,
+// with it instead of building, or ships the code of the deploy whose place it
+// takes (rollout.Tracker.SelectSavedBuild). "Save,
 // rebuild, and deploy" does not come here, so a prebuilt image pulls its saved
 // image, as there is nothing to build.
-func (s *Service) selectServedBuild(ctx context.Context, a *appv1alpha1.App) error {
+func (s *Service) selectSavedBuild(ctx context.Context, a *appv1alpha1.App) error {
 	rollout.ActivatePendingProjectionReferences(a)
 	s.bumpRestart(a)
-	return needsLiveRelease(a, s.Rollout.SelectServedBuild(ctx, a))
+	return needsLiveRelease(a, s.Rollout.SelectSavedBuild(ctx, a))
 }
 
 // deferServedBuildDeploy records an environment "Save and deploy" of a as a

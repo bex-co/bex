@@ -160,6 +160,54 @@ func TestASavedChangeWaitsForTheRollbackAhead(t *testing.T) {
 	}
 }
 
+// w7/m1097: a change saved while a deploy of code waits takes that one's place at
+// the row level, where the store hands it the code, whatever is ahead and under
+// either policy. A release of its own would cancel the code. A change of
+// repository or branch builds another source, so it releases at once, and a
+// Blueprint sync brings the branch's latest commit itself.
+func TestASavedChangeTakesThePlaceOfWaitingCode(t *testing.T) {
+	behind := []store.Deploy{{ID: "dep-ahead", Status: store.DeployUpdateInProgress, Generation: 4}, goodDeploy}
+	for _, tc := range []struct {
+		name, trigger string
+		waiting       store.DeferredRequest
+		tweak         func(*appv1alpha1.App)
+		mutate        func(*appv1alpha1.App) error
+		waits         bool
+	}{
+		{name: "a setting", waiting: store.DeferredRequest{ShipsCode: true}, waits: true},
+		{name: "a group's change", trigger: store.TriggerConfigChange, waiting: store.DeferredRequest{ShipsCode: true}, waits: true},
+		{name: "a setting under the Override policy", waiting: store.DeferredRequest{ShipsCode: true}, waits: true, tweak: func(a *appv1alpha1.App) {
+			a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] = appv1alpha1.OverlappingDeployPolicyOverride
+		}},
+		{name: "behind a Restart that waits"},
+		{name: "a branch", waiting: store.DeferredRequest{ShipsCode: true}, mutate: func(a *appv1alpha1.App) error {
+			a.Spec.Branch, a.Spec.BuildCommit = "next", ""
+			return nil
+		}},
+		{name: "a Blueprint sync", trigger: store.TriggerBlueprintSync, waiting: store.DeferredRequest{ShipsCode: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cl, a := rolledBackService(t, func(a *appv1alpha1.App) {
+				a.Spec.ReleaseConfig = nil
+				if tc.tweak != nil {
+					tc.tweak(a)
+				}
+			})
+			mutate := tc.mutate
+			if mutate == nil {
+				mutate = savedSettings["shutdown delay"]
+			}
+			ds := &waitingStore{liveStore: liveStore{live: behind}, waiting: tc.waiting}
+			if err := (&Tracker{Store: ds, AdoptionWait: -1}).PatchLocked(context.Background(), cl, a, cmp.Or(tc.trigger, store.TriggerSettingsChange), mutate); err != nil {
+				t.Fatal(err)
+			}
+			if waits := len(ds.opened) == 1 && len(ds.created) == 0 && holdsSave(a, nil); waits != tc.waits || len(ds.opened)+len(ds.created) != 1 {
+				t.Fatalf("waiting deploys %+v, releases %+v; want it waiting: %v", ds.opened, ds.created, tc.waits)
+			}
+		})
+	}
+}
+
 // A waiting change chooses its build when it runs, from what the deploy ahead
 // left: the rollback's when it went live, else the one still live, and a build
 // of that one's commit when it has to build.

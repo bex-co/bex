@@ -1729,7 +1729,7 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 // service's own files reference a secrets write just set. A write that loses
 // re-reads the App and applies mutate again.
 //
-// The release reruns the build the service serves now (selectServedBuild).
+// The release reruns the build the service serves now (selectSavedBuild).
 // Behind a deploy in flight the deploy waits for it instead, and nothing is
 // released yet (deferServedBuild): stage saves on the App what the waiting
 // deploy has to carry, nil when that is all in the group already.
@@ -1741,7 +1741,7 @@ func (s *Service) rollLinkedService(ctx context.Context, a *appv1alpha1.App, tri
 	if waiting == "" {
 		return s.Rollout.PatchLocked(ctx, s.Client, a, trigger, func(a *appv1alpha1.App) error {
 			mutate(a)
-			return s.selectServedBuild(ctx, a)
+			return s.selectSavedBuild(ctx, a)
 		})
 	}
 	if stage == nil {
@@ -1764,15 +1764,12 @@ func (s *Service) rollLinkedService(ctx context.Context, a *appv1alpha1.App, tri
 //
 // It releases at once behind a release already written to the App, which waits
 // there: the group's takes its place and runs the same code
-// (selectServedBuild), where a waiting deploy would leave a push out. So does
+// (selectSavedBuild), where a waiting deploy would leave a push out. So does
 // a service with no live build to rerun, which one group write must not fail
 // for, and a static site, which rebuilds; the Tracker holds that rebuild behind
 // a rollback in progress (w34-routine/649). A deploy that waits in place of a
 // saved setting's also does what that one had to do.
 func (s *Service) deferServedBuild(ctx context.Context, a *appv1alpha1.App, trigger string) (string, error) {
-	if waits, err := s.Rollout.ReleaseWaits(ctx, a); err != nil || waits {
-		return "", err
-	}
 	waiting, err := s.Rollout.DeferServedBuild(ctx, a, trigger, true)
 	if errors.Is(err, rollout.ErrNoLiveBuild) {
 		return "", nil
@@ -1780,7 +1777,7 @@ func (s *Service) deferServedBuild(ctx context.Context, a *appv1alpha1.App, trig
 	return waiting, err
 }
 
-// selectServedBuild makes a group write's release a deploy, not a rebuild:
+// selectSavedBuild makes a group write's release a deploy, not a rebuild:
 // like the service's own environment "Save and deploy" (ADR013 w4/m180), it
 // reruns the build the service serves with the new group values (w4/708), and
 // a prebuilt image never rolls an image override back to its saved tag
@@ -1793,21 +1790,13 @@ func (s *Service) deferServedBuild(ctx context.Context, a *appv1alpha1.App, trig
 //
 // A release written while a deploy is still in flight or waiting
 // (deferServedBuild, or the workspace's Override policy) runs what that deploy
-// runs (rollout.SelectImageAhead): rerunning the build serving now would roll
-// the older code back over it. A source build checks out the commit the
+// runs, as the service's own save does (rollout.Tracker.SelectSavedBuild). A
+// source build checks out the commit the
 // release pins (spec.buildCommit), so no other code ships. Under Override a
 // rollback or an image deploy in progress is none to run: this release cancels
 // it, and the live build reruns (w6/445).
-func (s *Service) selectServedBuild(ctx context.Context, a *appv1alpha1.App) error {
-	busy, err := s.Rollout.DeployInFlight(ctx, a)
-	if err != nil {
-		return err
-	}
-	if busy {
-		rollout.SelectImageAhead(a)
-		return nil
-	}
-	if err := s.Rollout.SelectServedBuild(ctx, a); !errors.Is(err, rollout.ErrNoLiveBuild) {
+func (s *Service) selectSavedBuild(ctx context.Context, a *appv1alpha1.App) error {
+	if err := s.Rollout.SelectSavedBuild(ctx, a); !errors.Is(err, rollout.ErrNoLiveBuild) {
 		return err
 	}
 	return nil

@@ -154,7 +154,7 @@ func (t *Tracker) keepLiveBuild(ctx context.Context, before *Snapshot, a *appv1a
 	if before.selected != nil || !before.canceled || holdsSave(a, nil) {
 		return nil
 	}
-	if inFlight, err := t.DeployInFlight(ctx, a); err != nil || inFlight {
+	if inFlight, err := t.deployInFlight(ctx, a); err != nil || inFlight {
 		return err
 	}
 	live, err := t.ServedRelease(ctx, a)
@@ -306,14 +306,34 @@ func (t *Tracker) SelectServedBuild(ctx context.Context, a *appv1alpha1.App) err
 	return nil
 }
 
-// DeployInFlight reports whether a release written to a now comes after a
+// SelectSavedBuild makes the release a's locked patch opens for a save that
+// builds nothing, a service's environment "Save and deploy" or an environment
+// group's change, run the code the service is on its way to (w7/m1097).
+//
+// That is the build a serves now (SelectServedBuild, with its ErrNoLiveBuild),
+// unless the save takes the place of a deploy in progress or of a release
+// waiting behind one: rerunning the live build would put the older code back
+// over a push's, so it runs what that release runs (selectImageAhead).
+func (t *Tracker) SelectSavedBuild(ctx context.Context, a *appv1alpha1.App) error {
+	busy, err := t.deployInFlight(ctx, a)
+	if err != nil {
+		return err
+	}
+	if busy {
+		selectImageAhead(a)
+		return nil
+	}
+	return t.SelectServedBuild(ctx, a)
+}
+
+// deployInFlight reports whether a release written to a now comes after a
 // deploy that is executing, or one already written to a that waits. Rerunning
 // the build serving now would then roll the older build back over that deploy's
 // (w4/667). A deploy that only waits at the row level has released nothing,
 // and the new one replaces it. So it does, under Override, a rollback, an image
 // deploy or a Restart in progress, whose build then never serves (overrides).
 // Unknown history reports none.
-func (t *Tracker) DeployInFlight(ctx context.Context, a *appv1alpha1.App) (bool, error) {
+func (t *Tracker) deployInFlight(ctx context.Context, a *appv1alpha1.App) (bool, error) {
 	if overrides(a) && selectionInForce(a) != nil {
 		return false, nil
 	}
@@ -321,12 +341,12 @@ func (t *Tracker) DeployInFlight(ctx context.Context, a *appv1alpha1.App) (bool,
 	return executing || released, err
 }
 
-// ReleaseWaits reports whether a release already written to a, such as a git
+// releaseWaits reports whether a release already written to a, such as a git
 // push's or a Blueprint sync's, waits behind the deploy in flight. A deploy
 // that waits at the row level instead (DeferServedBuild) replaces that
 // release's row, and then runs the build the deploy in flight left: the push
 // would never ship.
-func (t *Tracker) ReleaseWaits(ctx context.Context, a *appv1alpha1.App) (bool, error) {
+func (t *Tracker) releaseWaits(ctx context.Context, a *appv1alpha1.App) (bool, error) {
 	executing, released, err := t.deploysAhead(ctx, a)
 	return executing && released, err
 }
@@ -354,13 +374,13 @@ func (t *Tracker) deploysAhead(ctx context.Context, a *appv1alpha1.App) (executi
 // the deploy ahead of it nor for a build source's build.
 func inProgress(d store.Deploy) bool { return !d.AwaitingBuild && !d.OverlapPending }
 
-// SelectImageAhead makes the release a's locked patch opens run what the
+// selectImageAhead makes the release a's locked patch opens run what the
 // release last stamped on a runs: the image that one selects (a rollback, a
 // Restart, an image override), or what the spec names when it selects none. It
 // is for a release that takes the place of a deploy in flight or waiting
 // rather than following it. A static site selects nothing: only a build puts
 // a changed environment into its files.
-func SelectImageAhead(a *appv1alpha1.App) {
+func selectImageAhead(a *appv1alpha1.App) {
 	if ref := selectionInForce(a); ref != nil && ref.Image != "" && !a.Spec.Suspended && a.Spec.Type != appv1alpha1.TypeStaticSite {
 		SelectReleaseImage(a, ref.Image)
 	}
@@ -399,10 +419,13 @@ type deployDeferrer interface {
 // It replaces the deploy waiting before it. keeps carries over what that one
 // had to do, so a build setting it was to build still ships; without it, the
 // setting stays saved for the next deploy, as an environment "Save and deploy"
-// leaves one (w32/060).
+// leaves one (w32/060). In place of a waiting deploy of code, such as a git
+// push's, it ships that code with everything saved
+// (store.PGStore.CreateDeferredDeploy, w7/m1097).
 //
-// It answers "" when the caller's own write decides: nothing is in flight, the
-// workspace's policy is Override (w4/653), a has no live release to rerun (a
+// It answers "" when the caller's own write decides (SelectSavedBuild): nothing
+// is in flight, a release already written to a waits behind the deploy in
+// flight (releaseWaits), the workspace's policy is Override (w4/653), a has no live release to rerun (a
 // source-built one with ErrNoLiveBuild), it is suspended, or billing
 // enforcement stops the deploy, which that write refuses or holds.
 func (t *Tracker) DeferServedBuild(ctx context.Context, a *appv1alpha1.App, trigger string, keeps bool) (string, error) {
@@ -415,6 +438,9 @@ func (t *Tracker) DeferServedBuild(ctx context.Context, a *appv1alpha1.App, trig
 		return "", nil
 	}
 	if image, err := t.ServedArtifact(ctx, a); err != nil || image == "" {
+		return "", err
+	}
+	if waits, err := t.releaseWaits(ctx, a); err != nil || waits {
 		return "", err
 	}
 	if t.RequireBillingMutation != nil {

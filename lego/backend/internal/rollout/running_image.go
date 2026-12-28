@@ -121,7 +121,8 @@ func (t *Tracker) RunningImages(ctx context.Context, apps []*appv1alpha1.App) (m
 // runs it selects it: an image deploy's as it was sent, and a rollback's at the
 // digest it pulls. A Restart or a saved change names only the digest it kept,
 // which is the image the deploy that brought it in named, as the operator's
-// record of the release keeps it (ReleaseRecordSpec.ImageSource).
+// record of the release keeps it (ReleaseRecordSpec.ImageSource). That one can
+// be a saved change's, which took the place of an image deploy (w7/m1097).
 func (t *Tracker) deployedImage(ctx context.Context, a *appv1alpha1.App, d store.Deploy) (string, error) {
 	image := d.Image
 	if !namesAnother(image, a) {
@@ -142,7 +143,8 @@ func (t *Tracker) deployedImage(ctx context.Context, a *appv1alpha1.App, d store
 		return "", err
 	}
 	// The newest first.
-	if i := slices.IndexFunc(served, func(o store.Deploy) bool { return !keepsImage(o) && o.PulledDigest() == digest }); i >= 0 && !namesAnother(served[i].Image, a) {
+	brings := func(o store.Deploy) bool { return !keepsImage(o) || !strings.Contains(o.Image, "@") }
+	if i := slices.IndexFunc(served, func(o store.Deploy) bool { return brings(o) && o.PulledDigest() == digest }); i >= 0 && !namesAnother(served[i].Image, a) {
 		return "", nil
 	}
 	return image, nil
@@ -227,23 +229,26 @@ func (t *Tracker) earlierPull(ctx context.Context, a *appv1alpha1.App, d store.D
 // pickedOver reports whether someone picked what the first of rows, a history
 // with the newest first, runs, by rolling back to it or by naming its commit,
 // and answers what the last standard deploy that went live ran, "" for none.
-// ran names what a deploy ran. A deploy that reruns the one before it brought
-// nothing, so it is passed over.
+// ran names what a deploy ran. One that reruns the code of a deploy before it
+// counts as that one, which can have failed: a setting corrected since then
+// built its commit. With no such deploy it brought the code itself: a saved
+// change ships the push whose place it took (w7/m1097).
 func pickedOver(rows []store.Deploy, ran func(store.Deploy) string, reruns, standard func(store.Deploy) bool) (picked bool, last string) {
-	runs := ran(rows[0])
-	brought := slices.DeleteFunc(rows, reruns)
-	// It can have failed: a setting corrected since then built its commit.
-	i := slices.IndexFunc(brought, func(d store.Deploy) bool { return ran(d) == runs })
-	if i < 0 || !isPicked(brought[i]) {
+	pickedRow := func(i int) bool {
+		if from := slices.IndexFunc(rows[i:], func(d store.Deploy) bool { return !reruns(d) && ran(d) == ran(rows[i]) }); from >= 0 {
+			i += from
+		}
+		return isPicked(rows[i])
+	}
+	if !pickedRow(0) {
 		return false, ""
 	}
-	i = slices.IndexFunc(brought, func(d store.Deploy) bool {
-		return (d.Status == store.DeployLive || d.Status == store.DeployDeactivated) && !isPicked(d) && standard(d)
-	})
-	if i >= 0 {
-		last = ran(brought[i])
+	for i, d := range rows {
+		if (d.Status == store.DeployLive || d.Status == store.DeployDeactivated) && standard(d) && !pickedRow(i) && (!reruns(d) || ran(d) != "") {
+			return true, ran(d)
+		}
 	}
-	return true, last
+	return true, ""
 }
 
 func isPicked(d store.Deploy) bool { return d.RollbackOf != "" || d.CommitChosen }

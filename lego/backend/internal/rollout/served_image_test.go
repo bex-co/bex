@@ -34,7 +34,7 @@ import (
 )
 
 // liveStore answers the deploy-history reads by status, as the store does:
-// ServedRelease's live row and DeployInFlight's open ones.
+// ServedRelease's live row and deployInFlight's open ones.
 type liveStore struct {
 	fakeDeployStore
 	live []store.Deploy
@@ -203,7 +203,7 @@ func TestSelectServedBuild(t *testing.T) {
 // A deploy executing, or waiting with its release written to the App, is in
 // flight. A live or finished one is not, nor one that only waits at the row
 // level or for its build source's build, and with no history nothing is known
-// to be. Only a written release behind another deploy waits (ReleaseWaits).
+// to be. Only a written release behind another deploy waits (releaseWaits).
 // Under Override a new release ends the deploy in progress: one that selected
 // another build is none to come after, and a standard deploy's code still ships.
 func TestDeployInFlight(t *testing.T) {
@@ -219,7 +219,7 @@ func TestDeployInFlight(t *testing.T) {
 		name string
 		rows []store.Deploy
 		want bool
-		// waits is ReleaseWaits' answer.
+		// waits is releaseWaits' answer.
 		waits bool
 		tweak func(*appv1alpha1.App)
 	}{
@@ -240,19 +240,19 @@ func TestDeployInFlight(t *testing.T) {
 			if tc.tweak != nil {
 				tc.tweak(a)
 			}
-			if got, err := tr.DeployInFlight(context.Background(), a); err != nil || got != tc.want {
-				t.Fatalf("DeployInFlight = %v, %v; want %v", got, err, tc.want)
+			if got, err := tr.deployInFlight(context.Background(), a); err != nil || got != tc.want {
+				t.Fatalf("deployInFlight = %v, %v; want %v", got, err, tc.want)
 			}
-			if got, err := tr.ReleaseWaits(context.Background(), a); err != nil || got != tc.waits {
-				t.Fatalf("ReleaseWaits = %v, %v; want %v", got, err, tc.waits)
+			if got, err := tr.releaseWaits(context.Background(), a); err != nil || got != tc.waits {
+				t.Fatalf("releaseWaits = %v, %v; want %v", got, err, tc.waits)
 			}
 		})
 	}
-	if got, err := (&Tracker{Store: &fakeDeployStore{}}).DeployInFlight(context.Background(), sourceApp()); err != nil || got {
-		t.Fatalf("no history: DeployInFlight = %v, %v; want false", got, err)
+	if got, err := (&Tracker{Store: &fakeDeployStore{}}).deployInFlight(context.Background(), sourceApp()); err != nil || got {
+		t.Fatalf("no history: deployInFlight = %v, %v; want false", got, err)
 	}
 	boom := errors.New("db down")
-	if _, err := (&Tracker{Store: &liveStore{err: boom}}).DeployInFlight(context.Background(), sourceApp()); !errors.Is(err, boom) {
+	if _, err := (&Tracker{Store: &liveStore{err: boom}}).deployInFlight(context.Background(), sourceApp()); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want %v", err, boom)
 	}
 }
