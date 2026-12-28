@@ -33,7 +33,6 @@ for required_operator_workload_guard in \
   "system:serviceaccount:bex-system:bex-controller-manager" \
   "system:serviceaccount:kube-system:bex-operator" \
   "kubernetes.io/metadata.name: bex-build" \
-  "app.bex.co/execution-boundary" \
   "app.bex.co/regime'].orValue('') == 'hosting'" \
   "automountServiceAccountToken == false" \
   "request.operation == 'DELETE' ? oldObject : object" \
@@ -82,18 +81,20 @@ done
 # just somewhere in the file: a projected volume may not source a crown Secret
 # (the workload and day-to-day policies; the build Job policy admits a
 # projection of non-crown Secrets alone, the packed secret files a build reads,
-# w32/027), no policy admits the platform taint, and a host port is refused in
-# containers, init containers and ephemeral containers of all three. The one
-# capability a static site's publish adds is pinned the same way, in the two
-# policies that judge its Job. So is what a restricted container says of itself,
-# once for containers and once for init containers in each of the three: no
-# escalation, ALL dropped (and once more in each siteReaders), and RuntimeDefault
-# as its effective seccomp, which a container's own profile decides over the
-# pod's.
+# w32/027), every policy admits only the three tenant pools' tolerations, and a
+# host port is refused in containers, init containers and ephemeral containers of
+# all three. The workload and day-to-day policies know bex-build by its name,
+# never by a label. The one capability a static site's publish adds is pinned the
+# same way, in the two policies that judge its Job. So is what a restricted
+# container says of itself, once for containers and once for init containers in
+# each of the three: no escalation, ALL dropped (and once more in each
+# siteReaders), and RuntimeDefault as its effective seccomp, which a container's
+# own profile decides over the pod's.
 for required_privilege_clause in \
   "2|has(s.secret) ? !(s.secret.name in variables.crownSecrets) : (has(s.configMap) || has(s.downwardAPI))" \
   "1|v.projected.?sources.orValue([]).all(s, has(s.secret) && !(s.secret.name in variables.crownSecrets))" \
-  "3|t.key != 'bex.co/platform'" \
+  "3|t.?key.orValue('') in ['bex.co/serving-pool', 'bex.co/build-only', 'bex.co/overflow']" \
+  "2|namespaceObject != null && namespaceObject.metadata.name == 'bex-build'" \
   "9|p.?hostPort.orValue(0) == 0" \
   "2|c.?securityContext.?capabilities.?add.orValue([]) == ['DAC_OVERRIDE']).map(c, c.name)" \
   "6|c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false" \
@@ -109,15 +110,16 @@ for required_privilege_clause in \
 done
 # DELETE is namespace-confined above, but must not re-validate the old Pod
 # against today's CREATE/UPDATE grammar: doing so could make a legacy workload
-# impossible for the operator to clean up. Each of the eleven shape
+# impossible for the operator to clean up. Each of the fourteen shape
 # validations (the seventh is the w2/m247 priority grammar, the eighth the
 # w2/m250 pool grammar, the ninth the w21/m409 host-port rule, the tenth the
 # w41/m9 rule that the only CSI volume is Managed OIDC's, read-only, the
-# eleventh the w22/m1231 overflow toleration) explicitly short-circuits on
-# DELETE.
+# eleventh the w22/m1231 overflow toleration, the last three the PgBouncer
+# EndpointSlice's ports and targets, the Pooler template and the Cluster's
+# Pod-shaping fields) explicitly short-circuits on DELETE.
 operator_delete_shape_bypasses="$(grep -Fc "request.operation == 'DELETE' ||" deploy/gitops/base/operator-workload-admission.yaml || true)"
-if [ "$operator_delete_shape_bypasses" -ne 11 ]; then
-  echo "FAIL: operator workload admission has $operator_delete_shape_bypasses DELETE shape bypasses, want 11" >&2
+if [ "$operator_delete_shape_bypasses" -ne 14 ]; then
+  echo "FAIL: operator workload admission has $operator_delete_shape_bypasses DELETE shape bypasses, want 14" >&2
   fail=1
 fi
 # w21/m409: the activator, drain-guard and node-fence (w10/m779) identities hold

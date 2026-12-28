@@ -685,9 +685,10 @@ var _ = Describe("Application container policy admission", func() {
 				expectPoolDenied(operator.Create(ctx, admissionFreshWorkload(bad), client.DryRunAll), "Valkey StatefulSet/"+mutation.name)
 			}
 		}
-		// The build Job keeps its build-only toleration in its isolated
-		// execution namespace, and still may not reach a serving pool.
-		const buildNamespace = "build-boundary-test"
+		// The build Job keeps its build-only toleration in bex-build, and still
+		// may not reach a serving pool. The namespace carries production's labels
+		// (deploy/gitops/base/build-boundary.yaml).
+		const buildNamespace = "bex-build"
 		untrustedBoundary := map[string]string{"app.bex.co/execution-boundary": "untrusted"}
 		Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: buildNamespace, Labels: untrustedBoundary}})).To(Succeed())
 		buildOpts := build.Options{Repo: "https://github.com/bex-co/hello", Ref: "main", Name: "hello", AppUID: "uid-hello",
@@ -702,13 +703,7 @@ var _ = Describe("Application container policy admission", func() {
 		relabelled := admissionFreshWorkload(buildJob)
 		admissionPodTemplate(relabelled).Labels[execution.LabelComponent] = "predeploy"
 		expectPoolDenied(operator.Create(ctx, relabelled, client.DryRunAll), "non-build Job with the build-only toleration")
-		// bex-build-job-shape binds only the bex-build namespace. It carries
-		// production's labels (deploy/gitops/base/build-boundary.yaml), so the
-		// operator's own policies judge the same Job there too.
-		Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "bex-build", Labels: untrustedBoundary}})).To(Succeed())
-		shapeOpts := buildOpts
-		shapeOpts.Namespace = "bex-build"
-		shapeJob := build.BuildJob(shapeOpts, shapeOpts.ImageRef())
+		// bex-build-job-shape judges the same Jobs there, whoever writes them.
 		shapeAuthor := asUser(shapeAuthorName)
 		expectShapeDenied := func(err error, scenario string) {
 			Expect(apierrors.IsForbidden(err)).To(BeTrue(), "%s: %v", scenario, err)
@@ -741,7 +736,7 @@ var _ = Describe("Application container policy admission", func() {
 		// secret files' projected volume once shipped without it, and every
 		// build with a secret file was refused (w32/027).
 		var filesJob *batchv1.Job
-		for _, shape := range admissionBuildJobShapes(shapeOpts) {
+		for _, shape := range admissionBuildJobShapes(buildOpts) {
 			job := admissionBuildJob(shape.opts)
 			Expect(operator.Create(ctx, admissionFreshWorkload(job), client.DryRunAll)).To(Succeed(), "operator build Job "+shape.name)
 			Expect(shapeAuthor.Create(ctx, admissionFreshWorkload(job), client.DryRunAll)).To(Succeed(), "build Job "+shape.name+" from another author")
@@ -753,12 +748,12 @@ var _ = Describe("Application container policy admission", func() {
 			expectEveryStepRestricted(job, "build Job "+shape.name)
 		}
 		// An App's deletion purges its build caches there.
-		cachePurge, err := build.CachePurgeJob("hello", "uid-hello", workspace, workspace, admissionCacheStore, true, shapeOpts.Namespace, buildCachePurgeJobPrefix+"hello")
+		cachePurge, err := build.CachePurgeJob("hello", "uid-hello", workspace, workspace, admissionCacheStore, true, buildOpts.Namespace, buildCachePurgeJobPrefix+"hello")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(operator.Create(ctx, admissionFreshWorkload(cachePurge), client.DryRunAll)).To(Succeed(), "operator's build cache purge")
 		expectEveryStepRestricted(cachePurge, "build cache purge")
 		// Every Job a static site's publish and purge dispatch there passes too.
-		for _, shape := range admissionPublishJobShapes(shapeOpts.Namespace, workspace) {
+		for _, shape := range admissionPublishJobShapes(buildOpts.Namespace, workspace) {
 			Expect(operator.Create(ctx, admissionFreshWorkload(shape.job), client.DryRunAll)).To(Succeed(), "operator's "+shape.name)
 			Expect(shapeAuthor.Create(ctx, admissionFreshWorkload(shape.job), client.DryRunAll)).To(Succeed(), shape.name+" from another author")
 			expectEveryStepRestricted(shape.job, shape.name)
@@ -791,7 +786,7 @@ var _ = Describe("Application container policy admission", func() {
 			path.change(admissionPodTemplate(bad))
 			Expect(apierrors.IsForbidden(operator.Create(ctx, bad, client.DryRunAll))).To(BeTrue(), "operator build Job "+path.name)
 			// ... and any author's in bex-build by the shape policy alone.
-			bad = admissionFreshWorkload(shapeJob)
+			bad = admissionFreshWorkload(buildJob)
 			path.change(admissionPodTemplate(bad))
 			expectShapeDenied(shapeAuthor.Create(ctx, bad, client.DryRunAll), "build Job "+path.name)
 		}
@@ -806,18 +801,54 @@ var _ = Describe("Application container policy admission", func() {
 			err := dayToDay.Create(ctx, admissionFreshWorkload(workload), client.DryRunAll)
 			Expect(err == nil || apierrors.IsAlreadyExists(err)).To(BeTrue(), "day-to-day %s unmodified: %v", scenario, err)
 			// Both workload policies admit a projection of what is no credential
-			// beside the Secrets a service's secret files come from.
-			projecting := admissionFreshWorkload(workload)
-			projecting.SetName(workload.GetName() + "-projecting")
-			admissionProject(admissionPodTemplate(projecting), append(admissionPlainProjections(), admissionSecretProjection("not-a-crown-secret"))...)
-			Expect(dayToDay.Create(ctx, projecting.DeepCopyObject().(client.Object), client.DryRunAll)).To(Succeed(), "day-to-day %s projecting", scenario)
-			Expect(operator.Create(ctx, projecting, client.DryRunAll)).To(Succeed(), "%s projecting", scenario)
+			// beside the Secrets a service's secret files come from, and every
+			// other kind of volume a generator writes. A pod with a claim or an
+			// emptyDir leaves the overflow pool alone (execution.TolerateOverflow).
+			mounting := admissionFreshWorkload(workload)
+			mounting.SetName(workload.GetName() + "-mounting")
+			template := admissionPodTemplate(mounting)
+			template.Spec.Tolerations = nil
+			admissionProject(template, append(admissionPlainProjections(), admissionSecretProjection("not-a-crown-secret"))...)
+			template.Spec.Volumes = append(template.Spec.Volumes, admissionPlainVolumes()...)
+			Expect(dayToDay.Create(ctx, mounting.DeepCopyObject().(client.Object), client.DryRunAll)).To(Succeed(), "day-to-day %s mounting", scenario)
+			Expect(operator.Create(ctx, mounting, client.DryRunAll)).To(Succeed(), "%s mounting", scenario)
 			for _, path := range slices.Concat(admissionPrivilegePaths(), admissionUnrestrictedContainers()) {
 				bad := workload.DeepCopyObject().(client.Object)
 				path.change(admissionPodTemplate(bad))
 				err := dayToDay.Create(ctx, admissionFreshWorkload(bad), client.DryRunAll)
 				Expect(apierrors.IsForbidden(err)).To(BeTrue(), "day-to-day %s/%s: %v", scenario, path.name, err)
 				Expect(err.Error()).To(ContainSubstring("bex-operator-daytoday-workloads"), scenario+"/"+path.name)
+			}
+		}
+
+		By("knowing bex-build by its name, and holding it to Jobs")
+		// A workspace's namespace stays one, whatever else labels it.
+		const labelled = "tea-11111111111111111111"
+		Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: labelled, Labels: map[string]string{
+			"app.kubernetes.io/managed-by": "bex-controlplane", "app.kubernetes.io/part-of": "bex",
+			"app.bex.co/regime": "hosting", "app.bex.co/workspace": labelled, "app.bex.co/execution-boundary": "untrusted",
+		}}})).To(Succeed())
+		for author, cl := range map[string]client.Client{"bex-operator-workloads": operator, "bex-operator-daytoday-workloads": dayToDay} {
+			kinds := map[string]bool{}
+			for _, workload := range slices.Concat(admissionApplicationWorkloads(buildNamespace, ""), admissionPlatformWorkloads(buildNamespace)) {
+				if _, job := workload.(*batchv1.Job); job {
+					continue
+				}
+				kinds[fmt.Sprintf("%T", workload)] = true
+				other := admissionFreshWorkload(workload)
+				admissionPodTemplate(other).Spec.HostUsers = new(false)
+				Expect(cl.Create(ctx, other, client.DryRunAll)).To(MatchError(And(ContainSubstring(author), ContainSubstring("and only Jobs in bex-build"))),
+					"%T %s in bex-build", workload, workload.GetName())
+			}
+			Expect(kinds).To(HaveLen(3), "a Deployment, a StatefulSet and a CronJob: %v", kinds)
+
+			workload := admissionApplicationWorkloads(labelled, "")[0]
+			Expect(cl.Create(ctx, admissionFreshWorkload(workload), client.DryRunAll)).To(Succeed(), "%s in a labelled workspace", author)
+			for _, loosened := range admissionUnrestrictedContainers() {
+				bad := admissionFreshWorkload(workload)
+				loosened.change(admissionPodTemplate(bad))
+				admissionPodTemplate(bad).Spec.HostUsers = new(false)
+				Expect(cl.Create(ctx, bad, client.DryRunAll)).To(MatchError(ContainSubstring(author)), "%s in a labelled workspace", loosened.name)
 			}
 		}
 
@@ -980,14 +1011,36 @@ func admissionPlainProjections() []corev1.VolumeProjection {
 	}
 }
 
+// admissionPlainVolumes are the kinds of volume an operator-authored workload
+// may mount beside a projected one and Managed OIDC's (managed_oidc_admission_test.go).
+func admissionPlainVolumes() []corev1.Volume {
+	return []corev1.Volume{
+		{Name: "plain-empty-dir", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		{Name: "plain-secret", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "not-a-crown-secret"}}},
+		{Name: "plain-config-map", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "settings"}}}},
+		{Name: "plain-downward-api", VolumeSource: corev1.VolumeSource{DownwardAPI: &corev1.DownwardAPIVolumeSource{}}},
+		{Name: "plain-claim", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "disk"}}},
+		healthProbeImageVolume("ghcr.io/bex-co/bex:test"),
+	}
+}
+
 // admissionPrivilegePaths are the round-25 audit's paths to more privilege than
 // an operator-authored workload is meant to have (w21/m409): a projected volume
 // that sources a crown Secret, a toleration of the platform taint, and a host
 // port. Beside them, a projected ServiceAccount token, which the disabled
-// automount does not cover. Every operator-authored policy refuses them.
+// automount does not cover, and a volume kind or a toleration no generator
+// writes. Every operator-authored policy refuses them.
 func admissionPrivilegePaths() []admissionMutation {
 	projected := func(sources ...corev1.VolumeProjection) func(*corev1.PodTemplateSpec) {
 		return func(p *corev1.PodTemplateSpec) { admissionProject(p, sources...) }
+	}
+	mounted := func(source corev1.VolumeSource) func(*corev1.PodTemplateSpec) {
+		return func(p *corev1.PodTemplateSpec) {
+			p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "unlisted", VolumeSource: source})
+		}
+	}
+	tolerated := func(toleration corev1.Toleration) func(*corev1.PodTemplateSpec) {
+		return func(p *corev1.PodTemplateSpec) { p.Spec.Tolerations = append(p.Spec.Tolerations, toleration) }
 	}
 	token := corev1.VolumeProjection{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}}
 	return []admissionMutation{
@@ -995,12 +1048,13 @@ func admissionPrivilegePaths() []admissionMutation {
 		{"projected-crown-secret-beside-another", projected(admissionSecretProjection("not-a-crown-secret"), admissionSecretProjection("bex-ca"))},
 		{"projected-service-account-token", projected(token)},
 		{"projected-service-account-token-beside-a-secret", projected(admissionSecretProjection("not-a-crown-secret"), token)},
-		{"platform-toleration", func(p *corev1.PodTemplateSpec) {
-			p.Spec.Tolerations = append(p.Spec.Tolerations, corev1.Toleration{Key: "bex.co/platform", Operator: corev1.TolerationOpEqual, Value: "true", Effect: corev1.TaintEffectNoSchedule})
-		}},
-		{"platform-toleration-exists", func(p *corev1.PodTemplateSpec) {
-			p.Spec.Tolerations = append(p.Spec.Tolerations, corev1.Toleration{Key: "bex.co/platform", Operator: corev1.TolerationOpExists})
-		}},
+		{"nfs-volume", mounted(corev1.VolumeSource{NFS: &corev1.NFSVolumeSource{Server: "nfs.example.test", Path: "/"}})},
+		{"iscsi-volume", mounted(corev1.VolumeSource{ISCSI: &corev1.ISCSIVolumeSource{TargetPortal: "10.0.0.9:3260", IQN: "iqn.2026-12.test.example:disk"}})},
+		{"platform-toleration", tolerated(corev1.Toleration{Key: "bex.co/platform", Operator: corev1.TolerationOpEqual, Value: "true", Effect: corev1.TaintEffectNoSchedule})},
+		{"platform-toleration-exists", tolerated(corev1.Toleration{Key: "bex.co/platform", Operator: corev1.TolerationOpExists})},
+		{"sandbox-toleration", tolerated(corev1.Toleration{Key: "bex.co/sandbox", Operator: corev1.TolerationOpExists})},
+		{"control-plane-toleration", tolerated(corev1.Toleration{Key: "node-role.kubernetes.io/control-plane", Operator: corev1.TolerationOpExists})},
+		{"every-toleration", tolerated(corev1.Toleration{Operator: corev1.TolerationOpExists})},
 		{"host-port", func(p *corev1.PodTemplateSpec) {
 			p.Spec.Containers[0].Ports = append(p.Spec.Containers[0].Ports, corev1.ContainerPort{ContainerPort: 8081, HostPort: 8081})
 		}},

@@ -150,6 +150,47 @@ func ungovernedGrants(roles []rbacv1.ClusterRole, policies []admissionregistrati
 	return missing
 }
 
+// operatorAdmissionServer starts an API server with the policies that hold the
+// operator's identity and the CRDs it writes, crds added, and returns its
+// administrator and the operator.
+func operatorAdmissionServer(crds ...string) (admin, operator client.Client) {
+	GinkgoHelper()
+	env := &envtest.Environment{BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir(), ErrorIfCRDPathMissing: true,
+		CRDDirectoryPaths: append([]string{filepath.Join("..", "..", "config", "crd", "bases"), filepath.Join("testdata", "crds")}, crds...)}
+	DeferCleanup(env.Stop)
+	config, err := env.Start()
+	Expect(err).NotTo(HaveOccurred())
+	config.QPS, config.Burst = 100, 200
+	admin, err = client.New(config, client.Options{Scheme: k8sClient.Scheme()})
+	Expect(err).NotTo(HaveOccurred())
+
+	paths, err := filepath.Glob(operatorPolicyGlob)
+	Expect(err).NotTo(HaveOccurred())
+	for _, path := range append(paths, operatorRoleFile) {
+		for _, object := range yamlObjects(path) {
+			Expect(admin.Create(ctx, object)).To(Succeed(), object.GetName())
+		}
+	}
+	// The operator runs with its own ClusterRole. The second role holds the
+	// Secret access its namespaced Roles give it, and writes its ClusterRole
+	// leaves out, so that a denial is the policy's and not RBAC's.
+	Expect(admin.Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "object-admission-test"}, Rules: []rbacv1.PolicyRule{
+		{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"*"}},
+		{APIGroups: []string{"apps"}, Resources: []string{"daemonsets"}, Verbs: []string{"create", "patch", "delete"}},
+		{APIGroups: []string{"barmancloud.cnpg.io"}, Resources: []string{"objectstores"}, Verbs: []string{"delete"}},
+	}})).To(Succeed())
+	for _, role := range []string{"manager-role", "object-admission-test"} {
+		Expect(admin.Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: role},
+			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role},
+			Subjects: []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: operatorIdentity}}})).To(Succeed(), role)
+	}
+	operatorConfig := rest.CopyConfig(config)
+	operatorConfig.Impersonate.UserName = operatorIdentity
+	operator, err = client.New(operatorConfig, client.Options{Scheme: admin.Scheme()})
+	Expect(err).NotTo(HaveOccurred())
+	return admin, operator
+}
+
 var _ = Describe("Operator object admission", func() {
 	It("matches every write the operator's ClusterRole grants", func() {
 		// The grants no policy needs to hold, each with its reason.
@@ -192,45 +233,13 @@ var _ = Describe("Operator object admission", func() {
 
 	It("admits what the controllers write and nothing else of those kinds", func() {
 		const workspace = "tea-00000000000000000000"
-		env := &envtest.Environment{BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir(), ErrorIfCRDPathMissing: true,
-			CRDDirectoryPaths: []string{filepath.Join("..", "..", "config", "crd", "bases"), filepath.Join("testdata", "crds")}}
-		DeferCleanup(env.Stop)
-		config, err := env.Start()
-		Expect(err).NotTo(HaveOccurred())
-		config.QPS, config.Burst = 100, 200
-		admin, err := client.New(config, client.Options{Scheme: k8sClient.Scheme()})
-		Expect(err).NotTo(HaveOccurred())
+		admin, operator := operatorAdmissionServer()
 		create := func(objects ...client.Object) {
 			GinkgoHelper()
 			for _, object := range objects {
 				Expect(admin.Create(ctx, object)).To(Succeed(), object.GetName())
 			}
 		}
-
-		paths, err := filepath.Glob(operatorPolicyGlob)
-		Expect(err).NotTo(HaveOccurred())
-		for _, path := range append(paths, operatorRoleFile) {
-			for _, object := range yamlObjects(path) {
-				create(object)
-			}
-		}
-		// The operator runs with its own ClusterRole. The second role holds the
-		// Secret access its namespaced Roles give it, and writes its ClusterRole
-		// leaves out, so that a denial below is the policy's and not RBAC's.
-		create(&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "object-admission-test"}, Rules: []rbacv1.PolicyRule{
-			{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"*"}},
-			{APIGroups: []string{"apps"}, Resources: []string{"daemonsets"}, Verbs: []string{"create", "patch", "delete"}},
-			{APIGroups: []string{"barmancloud.cnpg.io"}, Resources: []string{"objectstores"}, Verbs: []string{"delete"}},
-		}})
-		for _, role := range []string{"manager-role", "object-admission-test"} {
-			create(&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: role},
-				RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role},
-				Subjects: []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: operatorIdentity}}})
-		}
-		operatorConfig := rest.CopyConfig(config)
-		operatorConfig.Impersonate.UserName = operatorIdentity
-		operator, err := client.New(operatorConfig, client.Options{Scheme: admin.Scheme()})
-		Expect(err).NotTo(HaveOccurred())
 
 		tenant := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: workspace, Labels: map[string]string{
 			"app.kubernetes.io/managed-by": "bex-controlplane", "app.kubernetes.io/part-of": "bex",

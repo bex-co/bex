@@ -2,16 +2,23 @@
 # namespaces are dynamic. RBAC cannot express the intended namespace and Pod
 # grammar, so enforce it at the API server for the exact operator identity.
 # This is a compromise-containment boundary: even arbitrary controller code may
-# author workloads only in tenant hosting / isolated execution namespaces, with
+# author workloads only in tenant hosting namespaces and Jobs in bex-build, with
 # no Kubernetes credential, host namespace, hostPath, privileged container, or
 # direct mount of known CAPI crown-jewel Secrets.
 #
+# The build namespace is bex-build, by name: no label makes another namespace
+# one. Of the kinds matched here, the operator writes only Jobs, kpack objects
+# and NetworkPolicies there. Volume kinds and toleration keys are allowlists, so
+# a generator that needs a new one adds it here in the same commit. The objects
+# CloudNativePG builds Pods from (Clusters, Poolers) are held to the same
+# limits, and an EndpointSlice to PgBouncer Pods of its own namespace.
+#
 # codex round-9 #13 extends the grammar to the fields the generators already
 # set, so a compromised controller cannot regress them: no direct nodeName
-# placement, no Unmasked procMount, no wildcard/control-plane tolerations; in
-# the isolated execution namespaces every pod MUST run in a user namespace
+# placement, no Unmasked procMount, no toleration but a tenant pool's; in
+# bex-build every pod MUST run in a user namespace
 # (hostUsers=false — that is what confines BuildKit's mount capabilities and
-# unconfined seccomp to a pod user namespace); outside them (tenant hosting +
+# unconfined seccomp to a pod user namespace); outside it (tenant hosting +
 # legacy bootstrap) every container is restricted — only bounded App
 # image-v1/render-v1 and disk backup profiles add capabilities, with no
 # privilege escalation and RuntimeDefault seccomp. Security round 10 also
@@ -56,13 +63,12 @@ spec:
       expression: namespaceObject.metadata.?labels['app.bex.co/workspace'].orValue('')
     - name: untrustedExecutionNamespace
       expression: >-
-        namespaceObject != null &&
-        namespaceObject.metadata.?labels['app.bex.co/execution-boundary'].orValue('') == 'untrusted'
+        namespaceObject != null && namespaceObject.metadata.name == 'bex-build'
     - name: canonicalNamespace
       expression: >-
         variables.target.metadata.namespace == 'default' ||
         (namespaceObject != null &&
-         ((namespaceObject.metadata.?labels['app.bex.co/execution-boundary'].orValue('') == 'untrusted') ||
+         ((namespaceObject.metadata.name == 'bex-build' && request.resource.resource == 'jobs') ||
           (namespaceObject.metadata.?labels['app.kubernetes.io/managed-by'].orValue('') == 'bex-controlplane' &&
            namespaceObject.metadata.?labels['app.kubernetes.io/part-of'].orValue('') == 'bex' &&
            namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'hosting' &&
@@ -194,7 +200,7 @@ spec:
   validations:
     - expression: variables.canonicalNamespace
       reason: Forbidden
-      message: the bex operator may mutate workloads only in canonical tenant hosting, isolated execution, or legacy bootstrap namespaces
+      message: the bex operator may mutate workloads only in canonical tenant hosting or legacy bootstrap namespaces, and only Jobs in bex-build
     - expression: >-
         request.operation == 'DELETE' ||
         ((!has(variables.pod.serviceAccountName) || variables.pod.serviceAccountName in ['', 'default']) &&
@@ -237,25 +243,30 @@ spec:
              has(s.secret) ? !(s.secret.name in variables.crownSecrets) : (has(s.configMap) || has(s.downwardAPI)))))))
       reason: Forbidden
       message: operator-authored workloads may not join host namespaces, pin a node directly, mount host paths, mount CAPI administrator Secrets directly or through a projected volume, or project any source but a Secret, a ConfigMap or the downward API
+    # Volume grammar: only the kinds a generator writes, `image` included (the
+    # health-probe helper's), and ConfigMap, which a projection may name too.
     # Managed OIDC per-instance tokens (docs/ADR116-managed-oidc.md D9,
     # w41/m9): the one inline CSI volume an operator-authored workload may
     # carry is the node driver managed-oidc.csi.bex.co's, read-only. Another
     # driver could hand a tenant pod whatever its node plugin mounts.
     - expression: >-
         request.operation == 'DELETE' || !has(variables.pod.volumes) ||
-        variables.pod.volumes.all(v, !has(v.csi) ||
-          (v.csi.driver == 'managed-oidc.csi.bex.co' && v.csi.?readOnly.orValue(false)))
+        variables.pod.volumes.all(v,
+          has(v.emptyDir) || has(v.secret) || has(v.configMap) || has(v.projected) || has(v.downwardAPI) ||
+          has(v.persistentVolumeClaim) || has(v.image) ||
+          (has(v.csi) && v.csi.driver == 'managed-oidc.csi.bex.co' && v.csi.?readOnly.orValue(false)))
       reason: Forbidden
-      message: operator-authored workloads may mount no CSI volume but managed-oidc.csi.bex.co's, and that one read-only
-    # Placement grammar: tolerations must name a key — an empty-key Exists
-    # toleration tolerates every taint (control-plane included), and the
-    # control-plane/master keys reach the etcd nodes directly.
+      message: operator-authored workloads may mount only emptyDir, Secret, ConfigMap, projected, downward API, PersistentVolumeClaim and image volumes, and may mount no CSI volume but managed-oidc.csi.bex.co's, and that one read-only
+    # Placement grammar: a toleration names one of the three tenant pools'
+    # taints. An empty-key Exists toleration tolerates every taint, and every
+    # other key belongs to nodes no operator-authored workload runs on. The two
+    # rules below hold each key to its exact shape and workloads.
     - expression: >-
         request.operation == 'DELETE' ||
         (!has(variables.pod.tolerations) || variables.pod.tolerations.all(t,
-          (has(t.key) && t.key != '' && !t.key.startsWith('node-role.kubernetes.io/control-plane') && t.key != 'node-role.kubernetes.io/master' && t.key != 'bex.co/platform')))
+          t.?key.orValue('') in ['bex.co/serving-pool', 'bex.co/build-only', 'bex.co/overflow']))
       reason: Forbidden
-      message: operator-authored workloads may not carry wildcard, control-plane or platform tolerations
+      message: operator-authored workloads may tolerate only the taints of the serving, build-only and overflow pools, never every taint, the control plane's or the platform's
     # A host port publishes a container on its node's address, past every
     # Service and NetworkPolicy; no operator-authored workload needs one.
     - expression: >-
@@ -322,15 +333,15 @@ spec:
            (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) || !(e.valueFrom.secretKeyRef.name in variables.crownSecrets))))))
       reason: Forbidden
       message: operator-authored containers may not be privileged, use an unmasked procMount, or consume CAPI administrator Secrets
-    # In the isolated execution namespaces (BuildKit's mount capabilities and
-    # unconfined seccomp live there), a pod user namespace is REQUIRED: it is
-    # what confines those powers off the host kernel.
+    # In bex-build (BuildKit's mount capabilities and unconfined seccomp live
+    # there), a pod user namespace is REQUIRED: it is what confines those
+    # powers off the host kernel.
     - expression: >-
         request.operation == 'DELETE' ||
         !variables.untrustedExecutionNamespace ||
         (has(variables.pod.hostUsers) && variables.pod.hostUsers == false)
       reason: Forbidden
-      message: operator-authored workloads in isolated execution namespaces must run in a pod user namespace (hostUsers=false)
+      message: operator-authored workloads in bex-build must run in a pod user namespace (hostUsers=false)
     # Outside the execution boundary (tenant hosting + legacy bootstrap), every
     # container is restricted: its own explicit no-escalation and drop ALL, no
     # added capabilities, effective RuntimeDefault seccomp (its own, or the
@@ -415,14 +426,13 @@ spec:
     - expression: >-
         variables.target.metadata.namespace == 'default' ||
         (namespaceObject != null &&
-         ((namespaceObject.metadata.?labels['app.bex.co/execution-boundary'].orValue('') == 'untrusted') ||
-          (namespaceObject.metadata.?labels['app.kubernetes.io/managed-by'].orValue('') == 'bex-controlplane' &&
-           namespaceObject.metadata.?labels['app.kubernetes.io/part-of'].orValue('') == 'bex' &&
-           namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'hosting' &&
-           variables.workspace.matches('^tea-[0-9a-v]{20}$') &&
-           namespaceObject.metadata.name == variables.workspace)))
+         namespaceObject.metadata.?labels['app.kubernetes.io/managed-by'].orValue('') == 'bex-controlplane' &&
+         namespaceObject.metadata.?labels['app.kubernetes.io/part-of'].orValue('') == 'bex' &&
+         namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'hosting' &&
+         variables.workspace.matches('^tea-[0-9a-v]{20}$') &&
+         namespaceObject.metadata.name == variables.workspace)
       reason: Forbidden
-      message: the bex operator may mutate Services only in canonical tenant hosting, isolated execution, or legacy bootstrap namespaces
+      message: the bex operator may mutate Services only in canonical tenant hosting or legacy bootstrap namespaces
     # The legacy bootstrap namespace also holds the API server's own Service.
     - expression: >-
         variables.target.metadata.namespace != 'default' || variables.target.metadata.name != 'kubernetes'
@@ -442,7 +452,8 @@ spec:
 # The operator also authors routing, certificate, kpack, CNPG, and bex CRs.
 # Several of those controllers can materialize workloads on its behalf, so the
 # namespace boundary must cover the declarative objects as well as direct Pod
-# templates and Services.
+# templates and Services, and the ones that shape a Pod are held to the limits
+# above. In bex-build only kpack's objects and NetworkPolicies are written.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -527,14 +538,15 @@ spec:
     - expression: >-
         variables.target.metadata.namespace == 'default' ||
         (namespaceObject != null &&
-         ((namespaceObject.metadata.?labels['app.bex.co/execution-boundary'].orValue('') == 'untrusted') ||
+         ((namespaceObject.metadata.name == 'bex-build' &&
+           (request.resource.group == 'kpack.io' || request.resource.resource == 'networkpolicies')) ||
           (namespaceObject.metadata.?labels['app.kubernetes.io/managed-by'].orValue('') == 'bex-controlplane' &&
            namespaceObject.metadata.?labels['app.kubernetes.io/part-of'].orValue('') == 'bex' &&
            namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'hosting' &&
            variables.workspace.matches('^tea-[0-9a-v]{20}$') &&
            namespaceObject.metadata.name == variables.workspace)))
       reason: Forbidden
-      message: the bex operator may mutate managed objects only in canonical tenant hosting, isolated execution, or legacy bootstrap namespaces
+      message: the bex operator may mutate managed objects only in canonical tenant hosting or legacy bootstrap namespaces, and only kpack objects and NetworkPolicies in bex-build
     # GitOps owns every backup store outside the tenant namespaces, the source
     # copy in the bootstrap namespace included (reconcileTenantBackupStore).
     - expression: >-
@@ -557,6 +569,34 @@ spec:
           (o.metadata.namespace != 'default' || o.metadata.name != 'kubernetes-pgbouncer'))
       reason: Forbidden
       message: the bex operator may write only its own PgBouncer EndpointSlices
+    # Its endpoints are PgBouncer Pods of its own namespace, on their port. It
+    # has no ports (null) while no such Pod is up.
+    - expression: >-
+        request.resource.resource != 'endpointslices' || request.operation == 'DELETE' ||
+        (dyn(object).addressType == 'IPv4' &&
+         (!has(dyn(object).ports) || dyn(object).ports == null || dyn(object).ports.all(p, p.?name.orValue('') == 'pgbouncer' && p.?port.orValue(0) == 5432 && p.?protocol.orValue('TCP') == 'TCP')) &&
+         (!has(dyn(object).endpoints) || dyn(object).endpoints == null || dyn(object).endpoints.all(e, e.?targetRef.?kind.orValue('') == 'Pod' && e.?targetRef.?namespace.orValue('') == object.metadata.namespace)))
+      reason: Forbidden
+      message: a PgBouncer EndpointSlice may list only Pods of its own namespace on port 5432
+    # CloudNativePG builds Pods from Poolers and Clusters under its own
+    # identity, so the fields that shape those Pods are judged here. A Pooler's
+    # template is held to what poolerTemplate writes. A Cluster is held by the
+    # fields the operator never writes, not by those it does, because CNPG's
+    # webhook adds its defaults to the object before this policy reads it.
+    - expression: >-
+        request.resource.resource != 'poolers' || request.operation == 'DELETE' ||
+        (dyn(object).spec.?serviceAccountName.orValue('') == '' &&
+         dyn(object).spec.?template.?spec.orValue({}).all(k, k in ['containers', 'priorityClassName']) &&
+         dyn(object).spec.?template.?spec.?containers.orValue([]).all(c, c.name == 'pgbouncer' && c.all(k, k in ['name', 'command', 'resources'])))
+      reason: Forbidden
+      message: a Pooler may choose no ServiceAccount, and its Pod template may set only the PgBouncer container's command and resources and the priority class
+    - expression: >-
+        request.resource.resource != 'clusters' || request.operation == 'DELETE' ||
+        (!('cnpg.io/podPatch' in dyn(object).metadata.?annotations.orValue({})) &&
+         ['projectedVolumeTemplate', 'podSecurityContext', 'securityContext', 'seccompProfile', 'serviceAccountName', 'serviceAccountTemplate', 'schedulerName', 'env', 'envFrom', 'ephemeralVolumeSource', 'tablespaces'].all(k, !(k in dyn(object).spec)) &&
+         ['tolerations', 'nodeSelector', 'nodeAffinity'].all(k, !(k in dyn(object).spec.?affinity.orValue({}))))
+      reason: Forbidden
+      message: a Cluster may not patch its Pods, place them on chosen nodes or change their security context, identity or volumes
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -662,13 +702,12 @@ spec:
       expression: namespaceObject.metadata.?labels['app.bex.co/workspace'].orValue('')
     - name: untrustedExecutionNamespace
       expression: >-
-        namespaceObject != null &&
-        namespaceObject.metadata.?labels['app.bex.co/execution-boundary'].orValue('') == 'untrusted'
+        namespaceObject != null && namespaceObject.metadata.name == 'bex-build'
     - name: canonicalNamespace
       expression: >-
         object.metadata.namespace == 'default' ||
         (namespaceObject != null &&
-         ((namespaceObject.metadata.?labels['app.bex.co/execution-boundary'].orValue('') == 'untrusted') ||
+         ((namespaceObject.metadata.name == 'bex-build' && request.resource.resource == 'jobs') ||
           (namespaceObject.metadata.?labels['app.kubernetes.io/managed-by'].orValue('') == 'bex-controlplane' &&
            namespaceObject.metadata.?labels['app.kubernetes.io/part-of'].orValue('') == 'bex' &&
            namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'hosting' &&
@@ -679,7 +718,7 @@ spec:
   validations:
     - expression: variables.canonicalNamespace
       reason: Forbidden
-      message: the day-to-day operator credential may author workloads only in canonical tenant hosting, isolated execution, or legacy bootstrap namespaces
+      message: the day-to-day operator credential may author workloads only in canonical tenant hosting or legacy bootstrap namespaces, and only Jobs in bex-build
     - expression: >-
         ((!has(variables.pod.serviceAccountName) || variables.pod.serviceAccountName in ['', 'default']) &&
          has(variables.pod.automountServiceAccountToken) && variables.pod.automountServiceAccountToken == false)
@@ -698,15 +737,17 @@ spec:
       message: day-to-day-authored workloads may not join host namespaces, pin a node directly, mount host paths, mount CAPI administrator Secrets directly or through a projected volume, or project any source but a Secret, a ConfigMap or the downward API
     - expression: >-
         !has(variables.pod.volumes) ||
-        variables.pod.volumes.all(v, !has(v.csi) ||
-          (v.csi.driver == 'managed-oidc.csi.bex.co' && v.csi.?readOnly.orValue(false)))
+        variables.pod.volumes.all(v,
+          has(v.emptyDir) || has(v.secret) || has(v.configMap) || has(v.projected) || has(v.downwardAPI) ||
+          has(v.persistentVolumeClaim) || has(v.image) ||
+          (has(v.csi) && v.csi.driver == 'managed-oidc.csi.bex.co' && v.csi.?readOnly.orValue(false)))
       reason: Forbidden
-      message: day-to-day-authored workloads may mount no CSI volume but managed-oidc.csi.bex.co's, and that one read-only
+      message: day-to-day-authored workloads may mount only emptyDir, Secret, ConfigMap, projected, downward API, PersistentVolumeClaim and image volumes, and may mount no CSI volume but managed-oidc.csi.bex.co's, and that one read-only
     - expression: >-
         (!has(variables.pod.tolerations) || variables.pod.tolerations.all(t,
-          (has(t.key) && t.key != '' && !t.key.startsWith('node-role.kubernetes.io/control-plane') && t.key != 'node-role.kubernetes.io/master' && t.key != 'bex.co/platform')))
+          t.?key.orValue('') in ['bex.co/serving-pool', 'bex.co/build-only', 'bex.co/overflow']))
       reason: Forbidden
-      message: day-to-day-authored workloads may not carry wildcard, control-plane or platform tolerations
+      message: day-to-day-authored workloads may tolerate only the taints of the serving, build-only and overflow pools, never every taint, the control plane's or the platform's
     # A host port publishes a container on its node's address, past every
     # Service and NetworkPolicy; no operator-authored workload needs one.
     - expression: >-
@@ -732,7 +773,7 @@ spec:
         !variables.untrustedExecutionNamespace ||
         (has(variables.pod.hostUsers) && variables.pod.hostUsers == false)
       reason: Forbidden
-      message: day-to-day-authored workloads in isolated execution namespaces must run in a pod user namespace (hostUsers=false)
+      message: day-to-day-authored workloads in bex-build must run in a pod user namespace (hostUsers=false)
     - expression: >-
         variables.untrustedExecutionNamespace ||
         (variables.pod.containers.all(c,
@@ -827,13 +868,13 @@ spec:
         !variables.pod.?hostIPC.orValue(false) &&
         !has(variables.pod.nodeName) &&
         (!has(variables.pod.tolerations) || variables.pod.tolerations.all(t,
-          (has(t.key) && t.key != '' && !t.key.startsWith('node-role.kubernetes.io/control-plane') && t.key != 'node-role.kubernetes.io/master' && t.key != 'bex.co/platform'))) &&
+          t.?key.orValue('') in ['bex.co/serving-pool', 'bex.co/build-only', 'bex.co/overflow'])) &&
         has(variables.pod.volumes) && variables.pod.volumes.all(v,
           (has(v.emptyDir) || has(v.secret) || has(v.projected)) &&
           (!has(v.secret) || !(v.secret.secretName in variables.crownSecrets)) &&
           (!has(v.projected) || v.projected.?sources.orValue([]).all(s, has(s.secret) && !(s.secret.name in variables.crownSecrets))))
       reason: Forbidden
-      message: bex-build Jobs may not join host namespaces, pin a node, carry wildcard/control-plane/platform tolerations, or use any volume but emptyDir, a non-crown Secret, or a projected volume whose every source is a non-crown Secret
+      message: bex-build Jobs may not join host namespaces, pin a node, tolerate any taint but the serving, build-only and overflow pools', or use any volume but emptyDir, a non-crown Secret, or a projected volume whose every source is a non-crown Secret
     # A host port publishes a container on its node's address, past every
     # Service and NetworkPolicy; no operator-authored workload needs one.
     - expression: >-
