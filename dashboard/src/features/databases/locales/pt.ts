@@ -758,6 +758,20 @@ const ptDatabases: Record<string, string> = {
     "O usuário do Postgres dono do banco de dados, definido apenas na criação. Deixe em branco para gerar um.",
   "databases.fieldPlanDescription":
     "Defina a RAM e a CPU do seu banco de dados. Você pode alterar a computação depois.",
+  "databases.planPaymentAddTitle": "Adicione uma forma de pagamento",
+  "databases.planPaymentUpdateTitle": "Atualize sua forma de pagamento",
+  "databases.planPaymentAddToUpgradeTitle":
+    "Adicione uma forma de pagamento para fazer upgrade",
+  "databases.planPaymentUpdateToUpgradeTitle":
+    "Atualize sua forma de pagamento para fazer upgrade",
+  "databases.planPaymentHeldMessage":
+    "Este banco de dados continua suspenso até que seu workspace tenha um cartão válido.",
+  "databases.planPaymentInvalidMessage":
+    "O cartão do seu workspace não é válido.",
+  "databases.planPaymentResumeMessage":
+    "Fazer upgrade retoma este banco de dados.",
+  "databases.planPaymentAddCard": "Adicionar cartão",
+  "databases.planPaymentUpdateCard": "Atualizar cartão",
   "databases.planPickerFree":
     "Bancos de dados gratuitos expiram após 30 dias e são destinados a testes e prototipagem.",
   "databases.fieldDiskDescription":

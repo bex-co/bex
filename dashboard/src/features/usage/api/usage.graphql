@@ -238,6 +238,9 @@ query BillingReadiness($workspaceId: String!) {
     # When a card can be added again after the workspace removed its own; null
     # when one can be added now (w10/m1209).
     paymentMethodLockedUntil
+    # Render's owner.billingStatus as a paid plan change's own billing gate
+    # answers it: anything but ACTIVE refuses the upgrade (w37/068).
+    billingStatus
     lifecycle {
       status
       reason

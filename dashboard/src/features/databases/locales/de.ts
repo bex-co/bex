@@ -751,6 +751,20 @@ const deDatabases: Record<string, string> = {
     "Der Postgres-Benutzer, dem die Datenbank gehört, nur beim Erstellen festlegbar. Leer lassen, um einen zu erzeugen.",
   "databases.fieldPlanDescription":
     "Legen Sie RAM und CPU Ihrer Datenbank fest. Die Compute-Größe können Sie später ändern.",
+  "databases.planPaymentAddTitle": "Zahlungsmethode hinzufügen",
+  "databases.planPaymentUpdateTitle": "Zahlungsmethode aktualisieren",
+  "databases.planPaymentAddToUpgradeTitle":
+    "Für ein Upgrade eine Zahlungsmethode hinzufügen",
+  "databases.planPaymentUpdateToUpgradeTitle":
+    "Für ein Upgrade die Zahlungsmethode aktualisieren",
+  "databases.planPaymentHeldMessage":
+    "Diese Datenbank bleibt gesperrt, bis der Workspace eine gültige Karte hat.",
+  "databases.planPaymentInvalidMessage":
+    "Die Karte des Workspace ist nicht gültig.",
+  "databases.planPaymentResumeMessage":
+    "Ein Upgrade setzt diese Datenbank fort.",
+  "databases.planPaymentAddCard": "Karte hinzufügen",
+  "databases.planPaymentUpdateCard": "Karte aktualisieren",
   "databases.planPickerFree":
     "Kostenlose Datenbanken laufen nach 30 Tagen ab und sind für Tests und Prototypen gedacht.",
   "databases.fieldDiskDescription":

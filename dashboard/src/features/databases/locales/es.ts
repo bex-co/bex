@@ -762,6 +762,20 @@ const esDatabases: Record<string, string> = {
     "El usuario de Postgres propietario de la base de datos; solo se define al crearla. Déjalo vacío para generar uno.",
   "databases.fieldPlanDescription":
     "Define la RAM y la CPU de tu base de datos. Puedes cambiar el cómputo más adelante.",
+  "databases.planPaymentAddTitle": "Añade un método de pago",
+  "databases.planPaymentUpdateTitle": "Actualiza tu método de pago",
+  "databases.planPaymentAddToUpgradeTitle":
+    "Añade un método de pago para mejorar el plan",
+  "databases.planPaymentUpdateToUpgradeTitle":
+    "Actualiza tu método de pago para mejorar el plan",
+  "databases.planPaymentHeldMessage":
+    "Esta base de datos seguirá suspendida hasta que tu espacio de trabajo tenga una tarjeta válida.",
+  "databases.planPaymentInvalidMessage":
+    "La tarjeta de tu espacio de trabajo no es válida.",
+  "databases.planPaymentResumeMessage":
+    "Mejorar el plan reanuda esta base de datos.",
+  "databases.planPaymentAddCard": "Añadir tarjeta",
+  "databases.planPaymentUpdateCard": "Actualizar tarjeta",
   "databases.planPickerFree":
     "Las bases de datos gratuitas caducan a los 30 días y están pensadas para pruebas y prototipos.",
   "databases.fieldDiskDescription":

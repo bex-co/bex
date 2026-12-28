@@ -73,9 +73,27 @@ type Readiness struct {
 	// binding (ADR091 D10.5–D10.6): "prepaid_card" or "unpaid_balance"; empty
 	// when none is pending. Cleared once a card is accepted.
 	PaymentMethodRejection store.PaymentMethodRejection `json:"paymentMethodRejection,omitempty"`
-	Tax                    TaxReadiness                 `json:"tax"`
-	Lifecycle              LifecycleView                `json:"lifecycle"`
+	// BillingStatus is Render's owner.billingStatus as the gates a paid plan
+	// change runs answer it (core.RequirePlanBilling): ACTIVE when both pass;
+	// SUSPENDED while dunning enforcement holds billed changes
+	// (BILLING_ENFORCED); PAYMENT_METHOD_REMOVED or PAYMENT_METHOD_REQUIRED
+	// while the payment gate refuses paid intent (PAYMENT_REQUIRED); UNKNOWN
+	// when a check could not be answered. A database's Plan page asks for a
+	// card only while it refuses (w37/068).
+	BillingStatus string        `json:"billingStatus"`
+	Tax           TaxReadiness  `json:"tax"`
+	Lifecycle     LifecycleView `json:"lifecycle"`
 }
+
+// The owner.billingStatus values bex reports (Readiness.BillingStatus), named
+// as Render's enum names them.
+const (
+	BillingStatusActive                = "ACTIVE"
+	BillingStatusPaymentMethodRequired = "PAYMENT_METHOD_REQUIRED"
+	BillingStatusPaymentMethodRemoved  = "PAYMENT_METHOD_REMOVED"
+	BillingStatusSuspended             = "SUSPENDED"
+	BillingStatusUnknown               = "UNKNOWN"
+)
 
 type LifecycleView struct {
 	Status           string   `json:"status"`
@@ -171,7 +189,10 @@ func (s *Service) Status(ctx context.Context, workspaceID string) (Readiness, er
 	}
 	status.WorkspaceID = tenantID
 	status.PaymentMethodRequired = s.Payment != nil
-	status.PaymentMethodOnboardingRequired, err = s.onboardingRequired(ctx, tenantID)
+	// The payment gate a paid create or upgrade consults, asked once: the
+	// sign-up wall and billingStatus both read its answer.
+	paidIntent := s.RequirePaymentMethod(ctx, tenantID)
+	status.PaymentMethodOnboardingRequired, err = s.onboardingRequired(paidIntent)
 	if errors.Is(err, core.ErrBillingUnavailable) {
 		return Readiness{}, err // the payment gate already hid and logged its cause
 	}
@@ -205,26 +226,49 @@ func (s *Service) Status(ctx context.Context, workspaceID string) (Readiness, er
 			status.PaymentMethodOnboardingRequired = false
 		}
 	}
+	status.BillingStatus = s.billingStatus(ctx, tenantID, paidIntent, status.PaymentMethodRemoved)
 	return status, nil
 }
 
-// onboardingRequired asks the injected PaymentGate the exact question a create
-// would ask, but only when the gate covers every plan (`all` mode): in
-// paid-intent-only mode a card-less workspace can still run the free tier, so
-// there is nothing to wall at sign-up. A refused workspace reads true; a marker
-// read failure surfaces as the same ErrBillingUnavailable as the rest of Status.
-func (s *Service) onboardingRequired(ctx context.Context, workspaceID string) (bool, error) {
+// billingStatus is Readiness.BillingStatus: the dunning check a paid plan
+// change runs (core.RequireBillingMutation), then paidIntent, the payment
+// gate's answer (core.RequirePaymentMethod). Either refusal makes a paid
+// upgrade fail, so only their joint pass is ACTIVE.
+func (s *Service) billingStatus(ctx context.Context, workspaceID string, paidIntent error, removed bool) string {
+	held := s.RequireBillingMutation(ctx, workspaceID)
+	switch {
+	case errors.Is(held, core.ErrBillingEnforced):
+		return BillingStatusSuspended
+	case held != nil:
+		log.Printf("billing: dunning check of %s: %v (billingStatus UNKNOWN)", workspaceID, held)
+		return BillingStatusUnknown
+	case paidIntent == nil:
+		return BillingStatusActive
+	case !errors.Is(paidIntent, core.ErrPaymentRequired):
+		return BillingStatusUnknown // the gate already hid and logged its cause
+	case removed:
+		return BillingStatusPaymentMethodRemoved
+	}
+	return BillingStatusPaymentMethodRequired
+}
+
+// onboardingRequired reads paidIntent, the injected PaymentGate's answer to the
+// exact question a create would ask, but only when the gate covers every plan
+// (`all` mode): in paid-intent-only mode a card-less workspace can still run
+// the free tier, so there is nothing to wall at sign-up. A refused workspace
+// reads true; a marker read failure surfaces as the same ErrBillingUnavailable
+// as the rest of Status.
+func (s *Service) onboardingRequired(paidIntent error) (bool, error) {
 	if s.Payment == nil || !s.PaymentAllPlans {
 		return false, nil
 	}
-	err := s.RequirePaymentMethod(ctx, workspaceID)
 	switch {
-	case err == nil:
+	case paidIntent == nil:
 		return false, nil
-	case errors.Is(err, core.ErrPaymentRequired):
+	case errors.Is(paidIntent, core.ErrPaymentRequired):
 		return true, nil
 	default:
-		return false, err
+		return false, paidIntent
 	}
 }
 

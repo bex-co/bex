@@ -2451,6 +2451,52 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "Set your database's RAM and CPU. You can change compute later.",
     description: "Create-Postgres plan row description (Render's Compute)",
   },
+  "databases.planPaymentAddTitle": {
+    message: "Add a payment method",
+    description:
+      "Title of the payment-method warning above the plan rows of a database billing alone holds suspended, in a workspace with no valid card (Render's database Plan page (`eT`, w37/068))",
+  },
+  "databases.planPaymentUpdateTitle": {
+    message: "Update your payment method",
+    description:
+      "Title of the payment-method warning above the plan rows of a database billing alone holds suspended, in a workspace whose card is not valid (Render's database Plan page (`eT`, w37/068))",
+  },
+  "databases.planPaymentAddToUpgradeTitle": {
+    message: "Add a payment method to upgrade",
+    description:
+      "Title of the payment-method warning above the plan rows while the workspace has no card a paid upgrade needs (Render's database Plan page (`eT`, w37/068))",
+  },
+  "databases.planPaymentUpdateToUpgradeTitle": {
+    message: "Update your payment method to upgrade",
+    description:
+      "Title of the payment-method warning above the plan rows while the workspace's card is not valid (Render's database Plan page (`eT`, w37/068))",
+  },
+  "databases.planPaymentHeldMessage": {
+    message:
+      "This database stays suspended until your workspace has a valid card.",
+    description:
+      "Payment-method warning sentence for a database billing alone holds suspended (Render's database Plan page (`eT`, w37/068))",
+  },
+  "databases.planPaymentInvalidMessage": {
+    message: "Your workspace's card isn't valid.",
+    description:
+      "Payment-method warning sentence while the workspace's card is not valid (Render's database Plan page (`eT`, w37/068))",
+  },
+  "databases.planPaymentResumeMessage": {
+    message: "Upgrading resumes this database.",
+    description:
+      "Payment-method warning sentence for an expired free database an upgrade resumes (Render's database Plan page (`eT`, w37/068))",
+  },
+  "databases.planPaymentAddCard": {
+    message: "Add card",
+    description:
+      "Payment-method warning button: adds the workspace's card (Render's database Plan page (`eT`, w37/068))",
+  },
+  "databases.planPaymentUpdateCard": {
+    message: "Update card",
+    description:
+      "Payment-method warning button: replaces the workspace's card that is not valid (Render's database Plan page (`eT`, w37/068))",
+  },
   "databases.planPickerFree": {
     message:
       "Free databases expire after 30 days and are intended for testing and prototyping.",

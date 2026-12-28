@@ -30,7 +30,7 @@ export function nextCardDate(now: Date): string {
  * Render does (w10/m1209). Undefined when one can be added.
  */
 export function useCardWait(
-  readiness: BillingReadiness | null,
+  readiness: Pick<BillingReadiness, "paymentMethodLockedUntil"> | null,
 ): string | undefined {
   const { t, i18n } = useTranslations();
   const date = formatDateLongUtc(

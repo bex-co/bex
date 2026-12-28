@@ -8,6 +8,11 @@ import { uncodedGraphQLError } from "@/test/mocks/apollo";
 import { shape } from "@/test/card-shape";
 import { DatastorePlanPreview } from "@/common/components/datastore-plan-preview";
 import type { DatabaseDetailView } from "@/features/databases/types";
+import {
+  useBillingStatus,
+  type UseBillingStatusResult,
+} from "@/features/usage/hooks/use-billing-status";
+import { BillingStatus } from "@/graphql/schema-types";
 
 const updatePlan = vi.fn();
 const mutate = vi.hoisted(() => vi.fn());
@@ -654,9 +659,7 @@ describe("DatabasePlanSection storage", () => {
     expect(
       screen.getByText("Storage was increased recently and can grow again"),
     ).toBeInTheDocument();
-    const time = document.querySelector(
-      `time[dateTime="${cooldownUntil}"]`,
-    );
+    const time = document.querySelector(`time[dateTime="${cooldownUntil}"]`);
     expect(time).not.toBeNull();
     cleanup();
 
@@ -821,4 +824,112 @@ describe("DatabasePlanSection Free note (w4/m727, w37/056)", () => {
       }
     },
   );
+});
+
+// w37/068: Render's Plan page puts a payment-method warning with Add card in
+// the Free note's place while billing refuses an upgrade. Its billing input is
+// bex-api's own plan gate (readiness `billingStatus`), so it shows exactly
+// while that gate refuses and never while it would accept.
+describe("DatabasePlanSection payment-method warning (w37/068)", () => {
+  const NOTE =
+    "Free databases expire after 30 days and are intended for testing and prototyping.";
+  const addCard = vi.fn();
+  const billing = (
+    status: BillingStatus | null,
+    addCardReason?: string,
+  ): UseBillingStatusResult => ({
+    status,
+    addCard,
+    addingCard: false,
+    addCardReason,
+  });
+  const ENFORCED: DatabaseDetailView = {
+    ...DATABASE,
+    plan: "starter",
+    diskSizeGB: 10,
+    suspended: "suspended",
+    billingSuspended: true,
+  };
+
+  beforeEach(() => addCard.mockReset());
+
+  it("takes the Free note's place while the workspace's card is not valid, and Update card adds one", async () => {
+    vi.mocked(useBillingStatus).mockReturnValue(
+      billing(BillingStatus.Suspended),
+    );
+    const user = userEvent.setup();
+    render(<DatabasePlanSection database={DATABASE} onChanged={vi.fn()} />);
+
+    const warning = screen.getByTestId("plan-payment-warning");
+    expect(warning).toHaveTextContent("Update your payment method to upgrade");
+    expect(warning).toHaveTextContent("Your workspace's card isn't valid.");
+    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(
+      warning.compareDocumentPosition(screen.getByRole("radiogroup")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await user.click(
+      within(warning).getByRole("button", { name: "Update card" }),
+    );
+    expect(addCard).toHaveBeenCalledOnce();
+  });
+
+  it("draws the Free note, and no warning, while the gate would accept the upgrade", () => {
+    for (const status of [BillingStatus.Active, null]) {
+      vi.mocked(useBillingStatus).mockReturnValue(billing(status));
+      render(<DatabasePlanSection database={DATABASE} onChanged={vi.fn()} />);
+      expect(screen.getByText(NOTE)).toBeInTheDocument();
+      expect(screen.queryByTestId("plan-payment-warning")).toBeNull();
+      cleanup();
+      render(<DatabasePlanSection database={ENFORCED} onChanged={vi.fn()} />);
+      expect(screen.queryByTestId("plan-payment-warning")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("says a database billing holds stays suspended until a card is added", () => {
+    vi.mocked(useBillingStatus).mockReturnValue(
+      billing(BillingStatus.PaymentMethodRemoved),
+    );
+    render(<DatabasePlanSection database={ENFORCED} onChanged={vi.fn()} />);
+    const warning = screen.getByTestId("plan-payment-warning");
+    expect(warning).toHaveTextContent("Add a payment method");
+    expect(warning).not.toHaveTextContent("to upgrade");
+    expect(warning).toHaveTextContent(
+      "This database stays suspended until your workspace has a valid card.",
+    );
+    expect(
+      within(warning).getByRole("button", { name: "Add card" }),
+    ).toBeEnabled();
+  });
+
+  it("holds Add card, saying why, for a role that cannot add a card", () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "DEVELOPER", canManage: false }),
+    );
+    vi.mocked(useBillingStatus).mockReturnValue(
+      billing(
+        BillingStatus.Suspended,
+        "Your role can’t manage billing. Ask a workspace admin or billing member.",
+      ),
+    );
+    render(<DatabasePlanSection database={DATABASE} onChanged={vi.fn()} />);
+    const button = within(screen.getByTestId("plan-payment-warning")).getByRole(
+      "button",
+      { name: "Update card" },
+    );
+    expect(button).toBeDisabled();
+  });
+
+  it("is not shown to a role that may not change the plan", () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
+    );
+    vi.mocked(useBillingStatus).mockReturnValue(
+      billing(BillingStatus.Suspended),
+    );
+    render(<DatabasePlanSection database={DATABASE} onChanged={vi.fn()} />);
+    expect(screen.queryByTestId("plan-payment-warning")).toBeNull();
+  });
 });

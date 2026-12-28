@@ -732,6 +732,20 @@ const koDatabases: Record<string, string> = {
     "데이터베이스를 소유하는 Postgres 사용자이며 생성할 때만 설정할 수 있습니다. 비워 두면 자동으로 생성됩니다.",
   "databases.fieldPlanDescription":
     "데이터베이스의 RAM과 CPU를 설정합니다. 컴퓨팅은 나중에 변경할 수 있습니다.",
+  "databases.planPaymentAddTitle": "결제 수단을 추가하세요",
+  "databases.planPaymentUpdateTitle": "결제 수단을 업데이트하세요",
+  "databases.planPaymentAddToUpgradeTitle":
+    "업그레이드하려면 결제 수단을 추가하세요",
+  "databases.planPaymentUpdateToUpgradeTitle":
+    "업그레이드하려면 결제 수단을 업데이트하세요",
+  "databases.planPaymentHeldMessage":
+    "워크스페이스에 유효한 카드가 등록될 때까지 이 데이터베이스는 일시 중지된 상태로 유지됩니다.",
+  "databases.planPaymentInvalidMessage":
+    "워크스페이스의 카드가 유효하지 않습니다.",
+  "databases.planPaymentResumeMessage":
+    "업그레이드하면 이 데이터베이스가 재개됩니다.",
+  "databases.planPaymentAddCard": "카드 추가",
+  "databases.planPaymentUpdateCard": "카드 업데이트",
   "databases.planPickerFree":
     "무료 데이터베이스는 30일 후 만료되며 테스트와 프로토타이핑 용도로 제공됩니다.",
   "databases.fieldDiskDescription":

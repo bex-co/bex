@@ -46,6 +46,20 @@ var paymentMethodRejectionGQLEnum = graphql.NewEnum(graphql.EnumConfig{
 	},
 })
 
+// billingStatusGQLEnum is Readiness.BillingStatus, the values of Render's
+// BillingStatus enum that bex reports.
+var billingStatusGQLEnum = graphql.NewEnum(graphql.EnumConfig{
+	Name:        "BillingStatus",
+	Description: "The workspace's billing status as a paid plan change's gates answer it: ACTIVE (a paid upgrade passes), PAYMENT_METHOD_REQUIRED or PAYMENT_METHOD_REMOVED (refused until a card is added), SUSPENDED (refused while an overdue invoice holds the workspace) or UNKNOWN (a check could not be answered).",
+	Values: graphql.EnumValueConfigMap{
+		BillingStatusActive:                &graphql.EnumValueConfig{Value: BillingStatusActive},
+		BillingStatusPaymentMethodRequired: &graphql.EnumValueConfig{Value: BillingStatusPaymentMethodRequired},
+		BillingStatusPaymentMethodRemoved:  &graphql.EnumValueConfig{Value: BillingStatusPaymentMethodRemoved},
+		BillingStatusSuspended:             &graphql.EnumValueConfig{Value: BillingStatusSuspended},
+		BillingStatusUnknown:               &graphql.EnumValueConfig{Value: BillingStatusUnknown},
+	},
+})
+
 // removalField is a readiness field that a removal answers a token without
 // bex.read too: it reads a PaymentMethodRemovalResult. The other fields read a
 // Readiness, which that answer does not hold, so they are null in it.
@@ -85,6 +99,12 @@ var billingReadinessGQLType = graphql.NewObject(graphql.ObjectConfig{
 				return nil
 			}
 			return r.PaymentMethodRejection
+		}),
+		"billingStatus": gqlutil.Typed(billingStatusGQLEnum, func(r Readiness) any {
+			if r.BillingStatus == "" {
+				return nil
+			}
+			return r.BillingStatus
 		}),
 		"tax":       gqlutil.Typed(taxReadinessGQLType, func(r Readiness) any { return r.Tax }),
 		"lifecycle": gqlutil.Typed(billingLifecycleGQLType, func(r Readiness) any { return r.Lifecycle }),

@@ -740,6 +740,20 @@ const jaDatabases: Record<string, string> = {
     "データベースを所有する Postgres ユーザー。作成時にのみ設定できます。空欄の場合は自動で生成されます。",
   "databases.fieldPlanDescription":
     "データベースのメモリと CPU を設定します。コンピュートは後から変更できます。",
+  "databases.planPaymentAddTitle": "お支払い方法を追加してください",
+  "databases.planPaymentUpdateTitle": "お支払い方法を更新してください",
+  "databases.planPaymentAddToUpgradeTitle":
+    "アップグレードするにはお支払い方法を追加してください",
+  "databases.planPaymentUpdateToUpgradeTitle":
+    "アップグレードするにはお支払い方法を更新してください",
+  "databases.planPaymentHeldMessage":
+    "ワークスペースに有効なカードが登録されるまで、このデータベースは停止したままです。",
+  "databases.planPaymentInvalidMessage":
+    "ワークスペースのカードが有効ではありません。",
+  "databases.planPaymentResumeMessage":
+    "アップグレードするとこのデータベースが再開されます。",
+  "databases.planPaymentAddCard": "カードを追加",
+  "databases.planPaymentUpdateCard": "カードを更新",
   "databases.planPickerFree":
     "Free データベースは 30 日後に期限切れとなり、テストやプロトタイピング向けです。",
   "databases.fieldDiskDescription":

@@ -746,6 +746,20 @@ const ruDatabases: Record<string, string> = {
     "Пользователь Postgres, которому принадлежит база, задаётся только при создании. Оставьте пустым, чтобы сгенерировать его.",
   "databases.fieldPlanDescription":
     "Задайте память и CPU базы данных. Тариф вычислений можно сменить позже.",
+  "databases.planPaymentAddTitle": "Добавьте способ оплаты",
+  "databases.planPaymentUpdateTitle": "Обновите способ оплаты",
+  "databases.planPaymentAddToUpgradeTitle":
+    "Добавьте способ оплаты, чтобы повысить тариф",
+  "databases.planPaymentUpdateToUpgradeTitle":
+    "Обновите способ оплаты, чтобы повысить тариф",
+  "databases.planPaymentHeldMessage":
+    "База данных останется приостановленной, пока у рабочего пространства не будет действительной карты.",
+  "databases.planPaymentInvalidMessage":
+    "Карта рабочего пространства недействительна.",
+  "databases.planPaymentResumeMessage":
+    "Повышение тарифа возобновит работу этой базы данных.",
+  "databases.planPaymentAddCard": "Добавить карту",
+  "databases.planPaymentUpdateCard": "Обновить карту",
   "databases.planPickerFree":
     "Бесплатные базы данных истекают через 30 дней и предназначены для тестирования и прототипирования.",
   "databases.fieldDiskDescription":

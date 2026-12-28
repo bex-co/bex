@@ -127,6 +127,24 @@ afterEach(() => {
   }
 });
 
+// A database's Plan page reads the workspace's billing status through Apollo
+// (w37/068), so default to unknown, which asks for no card. Tests of the
+// payment-method warning override per file with
+// vi.mocked(useBillingStatus).mockReturnValue; the hook's own test unmocks it.
+vi.mock("@/features/usage/hooks/use-billing-status", () => ({
+  useBillingStatus: vi.fn(() => ({
+    status: null,
+    addCard: () => undefined,
+    addingCard: false,
+    addCardReason: undefined,
+  })),
+}));
+afterEach(() => {
+  if (vi.isMockFunction(useBillingStatus)) {
+    vi.mocked(useBillingStatus).mockReset();
+  }
+});
+
 // The protected-environment gates of a datastore's and an environment group's
 // controls (w4/m594) read the resource's action projection through Apollo, so
 // default to "nothing refused", as useCapabilities above grants everything.
@@ -389,6 +407,7 @@ afterEach(() => {
 import i18n from "@/i18n/init";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
+import { useBillingStatus } from "@/features/usage/hooks/use-billing-status";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import {
   useCachedDatabasePlans,

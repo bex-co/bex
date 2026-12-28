@@ -950,6 +950,14 @@ type BillingOverdueInvoice {
   id: String
 }
 
+enum BillingStatus {
+  ACTIVE
+  PAYMENT_METHOD_REMOVED
+  PAYMENT_METHOD_REQUIRED
+  SUSPENDED
+  UNKNOWN
+}
+
 type BillingTaxId {
   type: String!
   value: String!
@@ -4347,6 +4355,7 @@ type WorkspaceBillingInfo {
 }
 
 type WorkspaceBillingReadiness {
+  billingStatus: BillingStatus
   customerReady: Boolean
   lifecycle: BillingLifecycle
   mode: String

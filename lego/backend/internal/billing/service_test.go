@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -117,7 +118,7 @@ func readinessOnEverySurface(t *testing.T, svc *Service, lifecycleFields string)
 	gql := graphql.Do(graphql.Params{
 		Schema: schema,
 		RequestString: `{ workspaceBillingReadiness(workspaceId:"tea-a") {
-			workspaceId mode customerReady subscriptionReady paymentMethodReady paymentMethodBrand paymentMethodLast4 paymentMethodRequired paymentMethodOnboardingRequired paymentMethodRemoved
+			workspaceId mode customerReady subscriptionReady paymentMethodReady paymentMethodBrand paymentMethodLast4 paymentMethodRequired paymentMethodOnboardingRequired paymentMethodRemoved billingStatus
 			tax { configured enabled reason productTaxCode taxBehavior registrationCount }
 			lifecycle { ` + lifecycleFields + ` }
 		} }`,
@@ -279,6 +280,90 @@ func TestReadinessTellsARemovedPaymentMethodFromOneNeverAdded(t *testing.T) {
 				if got.PaymentMethodRemoved != tc.removed || got.PaymentMethodOnboardingRequired != tc.wall {
 					t.Errorf("%s removed=%v wall=%v, want %v and %v", name, got.PaymentMethodRemoved, got.PaymentMethodOnboardingRequired, tc.removed, tc.wall)
 				}
+			}
+		})
+	}
+}
+
+// lifecycleHold is the dunning check over a workspace in a lifecycle status,
+// holding billed changes in the statuses the store's check holds them in.
+type lifecycleHold string
+
+func (l lifecycleHold) CheckBillingMutationAllowed(context.Context, string) error {
+	switch string(l) {
+	case store.BillingEnforcing, store.BillingEnforced, store.BillingRecovering:
+		return fmt.Errorf("%w: workspace billing state is %s", core.ErrBillingEnforced, string(l))
+	}
+	return nil
+}
+
+type failingHold struct{}
+
+func (failingHold) CheckBillingMutationAllowed(context.Context, string) error {
+	return errors.New("lifecycle read failed")
+}
+
+// billingStatus is what a paid plan change's own billing gate answers
+// (core.RequirePlanBilling, which a database upgrade runs): ACTIVE exactly when
+// that gate lets the upgrade through, the same on every surface, so a Plan page
+// that asks for a card only while it is not ACTIVE never asks when bex-api
+// would accept the upgrade, and asks whenever billing would refuse it
+// (w37/068). A check that cannot be answered is UNKNOWN, never a refusal of
+// the card.
+func TestBillingStatusIsThePaidPlanGatesAnswer(t *testing.T) {
+	bound := store.PaymentEligibility{Bound: true}
+	for _, tc := range []struct {
+		name        string
+		eligibility store.PaymentEligibility
+		gateOff     bool
+		allPlans    bool
+		hold        core.BillingMutationGate
+		markerErr   error
+		want        string
+	}{
+		{name: "never added", want: BillingStatusPaymentMethodRequired},
+		{name: "never added, every plan gated", allPlans: true, want: BillingStatusPaymentMethodRequired},
+		{name: "bound", eligibility: bound, want: BillingStatusActive},
+		{name: "removed", eligibility: store.PaymentEligibility{Bound: true, Removed: true}, want: BillingStatusPaymentMethodRemoved},
+		{name: "removal in progress", eligibility: store.PaymentEligibility{Bound: true, Removing: true}, want: BillingStatusPaymentMethodRequired},
+		{name: "comped without a card", eligibility: store.PaymentEligibility{Comped: true}, want: BillingStatusActive},
+		{name: "excluded without a card", eligibility: store.PaymentEligibility{Excluded: true}, want: BillingStatusActive},
+		{name: "gate off", gateOff: true, want: BillingStatusActive},
+		{name: "bound, in grace", eligibility: bound, hold: lifecycleHold(store.BillingGrace), want: BillingStatusActive},
+		{name: "bound, enforcing", eligibility: bound, hold: lifecycleHold(store.BillingEnforcing), want: BillingStatusSuspended},
+		{name: "bound, enforced", eligibility: bound, hold: lifecycleHold(store.BillingEnforced), want: BillingStatusSuspended},
+		{name: "bound, recovering", eligibility: bound, hold: lifecycleHold(store.BillingRecovering), want: BillingStatusSuspended},
+		{name: "removed and enforced", eligibility: store.PaymentEligibility{Bound: true, Removed: true}, hold: lifecycleHold(store.BillingEnforced), want: BillingStatusSuspended},
+		{name: "gate off, enforced", gateOff: true, hold: lifecycleHold(store.BillingEnforced), want: BillingStatusSuspended},
+		{name: "lifecycle unreadable", eligibility: bound, hold: failingHold{}, want: BillingStatusUnknown},
+		{name: "marker unreadable", eligibility: bound, markerErr: errors.New("marker read failed"), want: BillingStatusUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := billingTestService(&billingProviderFake{status: Readiness{Mode: "test"}})
+			eligibility := &paymentEligibilityStoreFake{eligibility: tc.eligibility, err: tc.markerErr}
+			svc.Eligibility, svc.PaymentAllPlans, svc.Billing = eligibility, tc.allPlans, tc.hold
+			if !tc.gateOff {
+				svc.Payment = &PaymentGate{Store: eligibility}
+			}
+			ctx := billingIdentity(context.Background())
+			if tc.want == BillingStatusUnknown {
+				// Readiness's own marker read would fail Status instead.
+				svc.Eligibility = nil
+				got, err := svc.Status(ctx, "tea-a")
+				if err != nil || got.BillingStatus != BillingStatusUnknown {
+					t.Fatalf("billingStatus=%q err=%v, want UNKNOWN", got.BillingStatus, err)
+				}
+				return
+			}
+			rest, graph, agent := readinessOnEverySurface(t, svc, "status")
+			for name, got := range map[string]Readiness{"REST": rest, "GraphQL": graph, "MCP": agent} {
+				if got.BillingStatus != tc.want {
+					t.Errorf("%s billingStatus=%q, want %q", name, got.BillingStatus, tc.want)
+				}
+			}
+			upgrade := svc.RequirePlanBilling(ctx, "tea-a", "basic-256mb")
+			if accepted := upgrade == nil; accepted != (tc.want == BillingStatusActive) {
+				t.Fatalf("billingStatus=%q but a paid plan change's gate answers %v", tc.want, upgrade)
 			}
 		})
 	}

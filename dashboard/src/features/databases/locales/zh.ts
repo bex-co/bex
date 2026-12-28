@@ -655,6 +655,16 @@ const zhDatabases: Record<string, string> = {
     "拥有该数据库的 Postgres 用户，仅能在创建时设置。留空则自动生成。",
   "databases.fieldPlanDescription":
     "设置数据库的内存和 CPU，之后可以更改计算套餐。",
+  "databases.planPaymentAddTitle": "添加付款方式",
+  "databases.planPaymentUpdateTitle": "更新付款方式",
+  "databases.planPaymentAddToUpgradeTitle": "添加付款方式以升级",
+  "databases.planPaymentUpdateToUpgradeTitle": "更新付款方式以升级",
+  "databases.planPaymentHeldMessage":
+    "在工作区拥有有效的银行卡之前，此数据库将保持暂停状态。",
+  "databases.planPaymentInvalidMessage": "工作区的银行卡无效。",
+  "databases.planPaymentResumeMessage": "升级后此数据库将恢复运行。",
+  "databases.planPaymentAddCard": "添加银行卡",
+  "databases.planPaymentUpdateCard": "更新银行卡",
   "databases.planPickerFree":
     "免费数据库会在 30 天后过期，仅适用于测试和原型开发。",
   "databases.fieldDiskDescription":

@@ -1,5 +1,11 @@
 import { useRef, useState } from "react";
+import { TriangleAlert } from "lucide-react";
 import { PlanCatalogUnavailable } from "@/common/components/plan-catalog-unavailable";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+} from "@/common/components/ui/alert";
 import {
   Card,
   CardContent,
@@ -36,6 +42,10 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
+import {
+  useBillingStatus,
+  type UseBillingStatusResult,
+} from "@/features/usage/hooks/use-billing-status";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import { useUpdateDatabasePlan } from "@/features/databases/hooks/use-update-database-plan";
 import { useUpdateDatabaseDiskSize } from "@/features/databases/hooks/use-update-database-disk-size";
@@ -47,6 +57,10 @@ import {
   storageGrowProblem,
 } from "@/features/databases/lib/storage";
 import { highAvailabilityRequested } from "@/features/databases/lib/status";
+import {
+  planPaymentNotice,
+  type PlanPaymentNotice,
+} from "@/features/databases/lib/plan-payment";
 import {
   databaseReviewPricing,
   reviewStorageGB,
@@ -76,11 +90,20 @@ export function DatabasePlanSection({
   const [reviewError, setReviewError] = useState<string | null>(null);
   const reviewLines = useDatabaseReviewLines(database);
   const haEdit = useEditHighAvailability();
+  const billing = useBillingStatus();
+  const now = useNow();
 
   const selectedType = instanceTypes.find((it) => it.id === selected);
   // Render's Free note follows a Free selection, above the plan rows as its
-  // shared plan list draws it (w4/m727, w37/056).
+  // shared plan list draws it (w4/m727, w37/056). Its payment-method warning
+  // takes the note's place while billing refuses an upgrade (w37/068).
   const freeSelected = isFreeDatastorePlan(selected, selectedType?.name);
+  const paymentNotice = planPaymentNotice({
+    database,
+    billingStatus: billing.status,
+    mayEdit: !createDenied,
+    now,
+  });
   const dirty = selected != null && selected !== database.plan;
   let planError: string | null = null;
   if (dirty && selectedType) {
@@ -173,7 +196,9 @@ export function DatabasePlanSection({
             {createReason}
           </p>
         ) : null}
-        {freeSelected ? (
+        {paymentNotice ? (
+          <PlanPaymentWarning notice={paymentNotice} billing={billing} />
+        ) : freeSelected ? (
           <FreePlanNote note={t("databases.planPickerFree")} />
         ) : null}
         {loading && instanceTypes.length === 0 ? (
@@ -260,6 +285,62 @@ export function DatabasePlanSection({
         />
       ) : null}
     </Card>
+  );
+}
+
+/**
+ * Render's payment-method warning (`planPaymentNotice`): its title and
+ * sentence for the database's state, and Add card or Update card, which opens
+ * the hosted Checkout bex adds every card through.
+ */
+function PlanPaymentWarning({
+  notice,
+  billing,
+}: {
+  notice: PlanPaymentNotice;
+  billing: UseBillingStatusResult;
+}) {
+  const { t } = useTranslations();
+  const { update, heldByBilling } = notice;
+  const title = heldByBilling
+    ? update
+      ? "databases.planPaymentUpdateTitle"
+      : "databases.planPaymentAddTitle"
+    : update
+      ? "databases.planPaymentUpdateToUpgradeTitle"
+      : "databases.planPaymentAddToUpgradeTitle";
+  const message = heldByBilling
+    ? "databases.planPaymentHeldMessage"
+    : update
+      ? "databases.planPaymentInvalidMessage"
+      : "databases.planPaymentResumeMessage";
+  return (
+    <Alert
+      role="status"
+      data-testid="plan-payment-warning"
+      className="border-amber-500/40 bg-amber-500/5 [&>svg]:text-amber-600 dark:[&>svg]:text-amber-400"
+    >
+      <TriangleAlert aria-hidden="true" />
+      <AlertTitle className="line-clamp-none">{t(title)}</AlertTitle>
+      <AlertDescription className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p>{t(message)}</p>
+        <PermissionTooltip reason={billing.addCardReason}>
+          <Button
+            variant="outline"
+            size="sm"
+            loading={billing.addingCard}
+            disabled={billing.addCardReason != null}
+            onClick={billing.addCard}
+          >
+            {t(
+              update
+                ? "databases.planPaymentUpdateCard"
+                : "databases.planPaymentAddCard",
+            )}
+          </Button>
+        </PermissionTooltip>
+      </AlertDescription>
+    </Alert>
   );
 }
 

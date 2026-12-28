@@ -2969,6 +2969,13 @@ function resolveGraphQL({ operationName, variables = {} }) {
           paymentMethodLast4: paymentWall ? "" : "4242",
           paymentMethodRequired: paymentWall || createPaymentRequired,
           paymentMethodOnboardingRequired: paymentWall,
+          // What a paid plan change's billing gate answers (w37/068);
+          // LOCAL_BEX_BILLING_STATUS=SUSPENDED shows a dunning hold.
+          billingStatus:
+            process.env.LOCAL_BEX_BILLING_STATUS ||
+            (paymentWall || createPaymentRequired
+              ? "PAYMENT_METHOD_REQUIRED"
+              : "ACTIVE"),
           lifecycle: {
             __typename: "BillingLifecycle",
             status: "healthy",

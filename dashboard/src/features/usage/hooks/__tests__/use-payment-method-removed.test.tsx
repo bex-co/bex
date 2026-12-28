@@ -60,6 +60,7 @@ const answer = (over: Record<string, unknown>) => ({
   paymentMethodRemoved: false,
   paymentMethodRejection: null,
   paymentMethodLockedUntil: null,
+  billingStatus: "PAYMENT_METHOD_REQUIRED",
   lifecycle: null,
   tax: null,
   ...over,
