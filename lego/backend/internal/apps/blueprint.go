@@ -1851,8 +1851,9 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 		return BlueprintView{}, err
 	}
 	// So is reaching a datastore or a protected environment the caller may
-	// not: the apply asks again, but a refusal here leaves no Blueprint behind.
-	if err := s.requireStackReach(ctx, checked, retryOf, true, preflight); err != nil {
+	// not, or placing a resource in one: the apply asks again, but a refusal
+	// here leaves no Blueprint behind.
+	if err := s.requireBlueprintReach(ctx, checked, retryOf, preflight); err != nil {
 		return BlueprintView{}, err
 	}
 
@@ -2309,9 +2310,9 @@ func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, br
 		return store.Blueprint{}, nil, nil, err
 	}
 	// So is reaching a datastore or a protected environment the caller, or a
-	// push, may not, as a create asks before admission: the apply asks again
-	// under its claim.
-	if err := s.requireStackReach(ctx, parsed, b.ID, true, snap); err != nil {
+	// push, may not, or placing a resource in one, as a create asks before
+	// admission: the apply asks again under its claim.
+	if err := s.requireBlueprintReach(ctx, parsed, b.ID, snap); err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
 	staged, err := s.Blueprints.StageBlueprintManifest(ctx, b.ID, b.TenantID, run.ExecutionGeneration, run.ID, manifest)

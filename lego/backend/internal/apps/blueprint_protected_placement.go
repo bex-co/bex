@@ -186,6 +186,22 @@ func (s *Service) requireBlueprintPlacement(ctx context.Context, st parsedStack,
 	return ctx, refused
 }
 
+// requireBlueprintReach is requireStackReach and requireBlueprintPlacement for
+// a Blueprint's create or sync, which asks them before it records anything, so
+// a refused create leaves no Blueprint and a refused sync no stored file.
+// blueprintID is "" for a Blueprint that does not exist yet.
+func (s *Service) requireBlueprintReach(ctx context.Context, st parsedStack, blueprintID string, snap *workspaceSnapshot) error {
+	if err := s.requireStackReach(ctx, st, blueprintID, true, snap); err != nil {
+		return err
+	}
+	renames, err := s.renamedBlueprintEnvGroups(ctx, blueprintID, st.envGroups, nil)
+	if err != nil {
+		return err
+	}
+	_, err = s.requireBlueprintPlacement(ctx, st, snap, renames)
+	return err
+}
+
 // placementOf is a declared resource's current placement: whether it exists,
 // and the environment it is in ("" for none). unknown marks a current
 // environment the check could not read, which counts as a move.

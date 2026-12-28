@@ -207,7 +207,7 @@ func TestBlueprintPlacementIntoAProtectedEnvironmentNeedsAnAdminPG(t *testing.T)
 	base.Client = fakeClient()
 	base.Authz = role
 	base.KeyCreators = coretest.KeyCreators{"client-1": "identity-1"}
-	_, srv := serverWith(t, base, Deps{WorkspaceStore: st, Store: st, ProjectsStore: st, EnvironmentsStore: st, AppPlacements: st})
+	handler, srv := serverWith(t, base, Deps{WorkspaceStore: st, Store: st, ProjectsStore: st, EnvironmentsStore: st, AppPlacements: st, BlueprintsStore: st})
 	caller := core.WithIdentity(ctx, core.Identity{Subject: "client-1", Method: "session"})
 	manifest := `projects:
   - name: shop
@@ -234,6 +234,23 @@ func TestBlueprintPlacementIntoAProtectedEnvironmentNeedsAnAdminPG(t *testing.T)
 	}
 	if n := serviceRows(t, pool, owner.ID); n != 0 {
 		t.Fatalf("a refused Blueprint apply wrote %d services", n)
+	}
+	// Creating a Blueprint from the file is refused the same way, and the list
+	// has no Blueprint after it.
+	srv.Apps.GitFetcher = movingBlueprintFile{contents: &manifest}
+	listed := func() []any {
+		t.Helper()
+		rec := do(t, handler, http.MethodGet, "/v1/blueprints?ownerId="+owner.ID, testToken, "")
+		var page []any
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("list Blueprints = %d %s", rec.Code, rec.Body)
+		}
+		return page
+	}
+	createBlueprint := fmt.Sprintf(`mutation { createBlueprint(ownerId: %q, name: "shop", repo: "https://github.com/bex-co/shop", branch: "main", path: "render.yaml") { id } }`, owner.ID)
+	codedRefusal{status: http.StatusForbidden, code: core.ProtectedPlacementCode, params: map[string]any{"environmentId": prod}}.onGraphQL(t, handler, createBlueprint)
+	if page := listed(); len(page) != 0 {
+		t.Fatalf("a refused create left %v", page)
 	}
 
 	role.admin = true
@@ -306,6 +323,10 @@ func TestBlueprintPlacementIntoAProtectedEnvironmentNeedsAnAdminPG(t *testing.T)
 	}
 	if _, err := srv.Apps.DeployStack(push, apps.DeployRequest{OwnerID: owner.ID, Manifest: moved}); err != nil {
 		t.Fatalf("the push after the Admin's = %v, want applied", err)
+	}
+	gql(t, handler, createBlueprint)
+	if page := listed(); len(page) != 1 {
+		t.Fatalf("after an Admin's create the list holds %v, want one Blueprint", page)
 	}
 }
 

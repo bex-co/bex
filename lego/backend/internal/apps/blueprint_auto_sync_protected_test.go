@@ -24,6 +24,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -894,17 +895,30 @@ func (w *pushWorkspace) pushWaitsForAnAdmin(t *testing.T, file string, names ...
 // file nor a Blueprint.
 func (w *pushWorkspace) developerWaitsForAnAdmin(t *testing.T, file string) {
 	t.Helper()
-	stored, blueprints := w.file(), len(w.blueprints.blueprints)
-	w.refused(t, "a Developer's Manual sync", func() error { return w.manualSync("dev", file) })
-	w.refused(t, "a Developer's create", func() error {
-		_, err := w.svc.CreateBlueprint(asMember("dev"), "tea-a", CreateBlueprintRequest{Repo: "https://github.com/a/other", Branch: "main"})
-		return err
-	})
-	if got := w.file(); got != stored {
-		t.Errorf("the refused Manual sync stored %q, want %q", got, stored)
-	}
-	if got := len(w.blueprints.blueprints); got != blueprints {
-		t.Errorf("the refused create left %d Blueprints, want %d", got, blueprints)
+	w.refusedUnrecorded(t, "a Developer's Manual sync", func() error { return w.manualSync("dev", file) })
+	w.refusedUnrecorded(t, "a Developer's create", func() error { return w.create("dev", file) })
+}
+
+const otherRepo = "https://github.com/a/other"
+
+// create is subject's create of a Blueprint from otherRepo, which holds file.
+func (w *pushWorkspace) create(subject, file string) error {
+	w.svc.GitFetcher = fakeBlueprintFetcher{contents: file}
+	_, err := w.svc.CreateBlueprint(asMember(subject), "tea-a", CreateBlueprintRequest{Repo: otherRepo, Branch: "main"})
+	return err
+}
+
+// refusedUnrecorded is refused for an apply that also leaves the Blueprints,
+// with their stored files and statuses, as they were.
+func (w *pushWorkspace) refusedUnrecorded(t *testing.T, who string, apply func() error) {
+	t.Helper()
+	before := maps.Clone(w.blueprints.blueprints)
+	w.refused(t, who, apply)
+	for id, b := range w.blueprints.blueprints {
+		b.ExecutionGeneration = before[id].ExecutionGeneration // counts refused syncs too
+		if !reflect.DeepEqual(b, before[id]) {
+			t.Errorf("%s was refused and left Blueprint %+v, want %+v", who, b, before[id])
+		}
 	}
 }
 
@@ -1265,16 +1279,8 @@ func TestOnlyAnAdminPutsAProtectedResourceUnderABlueprint(t *testing.T) {
 	unchanged := "databases:\n  - {name: orders, plan: basic-256mb, ipAllowList: []}\n"
 	t.Run("a create", func(t *testing.T) {
 		w := newPushWorkspace(t)
-		w.svc.GitFetcher = fakeBlueprintFetcher{contents: unchanged}
-		create := func(subject string) error {
-			_, err := w.svc.CreateBlueprint(asMember(subject), "tea-a", CreateBlueprintRequest{Repo: "https://github.com/a/other", Branch: "main"})
-			return err
-		}
-		w.refused(t, "a Developer's create", func() error { return create("dev") })
-		if n := len(w.blueprints.blueprints); n != 1 {
-			t.Fatalf("the refused create left %d Blueprints, want the one there was", n)
-		}
-		if err := create("admin"); err != nil {
+		w.refusedUnrecorded(t, "a Developer's create", func() error { return w.create("dev", unchanged) })
+		if err := w.create("admin", unchanged); err != nil {
 			t.Fatalf("an Admin's create = %v", err)
 		}
 	})
@@ -1322,6 +1328,68 @@ func TestOnlyAnAdminPutsAProtectedResourceUnderABlueprint(t *testing.T) {
 		w.refused(t, "a Developer's takeover", func() error { return takeOver("dev") })
 		if err := takeOver("admin"); err != nil {
 			t.Fatalf("an Admin's takeover = %v", err)
+		}
+	})
+}
+
+// Whether a member may place a file's resources is asked before their apply
+// records anything: a refused create leaves no Blueprint behind, a refused
+// Manual sync or repeat of a failed create leaves the one there is as it was,
+// and a refused approval leaves the Blueprint waiting for one.
+func TestARefusedPlacementLeavesTheBlueprintsAsTheyWere(t *testing.T) {
+	inProduction := func(kind, entry string) string {
+		return "projects:\n  - name: shop\n    environments:\n      - name: production\n        " + kind + ":\n          - " + entry + "\n"
+	}
+	for name, file := range map[string]string{
+		"a service":                     productionFile("web", "a:1"),
+		"a Postgres":                    inProduction("databases", "{name: ledger, plan: basic-256mb, ipAllowList: []}"),
+		"a Key Value":                   inProduction("services", "{name: queue, type: keyvalue, plan: starter, ipAllowList: []}"),
+		"an env group":                  inProduction("envVarGroups", "{name: tokens, envVars: [{key: A, value: b}]}"),
+		"an existing service":           productionFile("helper", "nginx:1"),
+		"a new environment it protects": strings.Replace(productionFile("web", "a:1"), "name: production\n", "name: vault\n        permissions: {protection: enabled}\n", 1),
+		"one of several resources":      webFile("web", "a:1") + inProduction("services", "{name: queue, type: keyvalue, plan: starter, ipAllowList: []}"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPushWorkspace(t)
+			w.developerWaitsForAnAdmin(t, file)
+			if err := w.create("admin", file); err != nil {
+				t.Fatalf("an Admin's create = %v, want applied", err)
+			}
+			if n := len(w.blueprints.blueprints); n != 2 {
+				t.Fatalf("the Admin's create left %d Blueprints, want 2", n)
+			}
+		})
+	}
+	t.Run("the repeat of a failed create", func(t *testing.T) {
+		w := newPushWorkspace(t)
+		w.blueprints.blueprints["blp-failed"] = store.Blueprint{ID: "blp-failed", TenantID: "tea-a", Repo: otherRepo, Branch: "main",
+			Path: CanonicalBlueprintFilename, Status: store.BlueprintStatusError, Name: "other", AutoSync: true, Manifest: storedFile}
+		file := productionFile("web", "a:1")
+		w.refusedUnrecorded(t, "a Developer's repeat", func() error { return w.create("dev", file) })
+		if err := w.create("admin", file); err != nil {
+			t.Fatalf("an Admin's repeat = %v, want applied", err)
+		}
+		if b := w.blueprints.blueprints["blp-failed"]; b.Status != store.BlueprintStatusInSync || b.Manifest != file || len(w.blueprints.blueprints) != 2 {
+			t.Fatalf("the Admin's repeat left %+v of %d Blueprints, want that one in sync", b, len(w.blueprints.blueprints))
+		}
+	})
+	t.Run("an approval", func(t *testing.T) {
+		w := newPushWorkspace(t)
+		w.svc.GitFetcher = fakeBlueprintFetcher{contents: productionFile("web", "a:1")}
+		planned, err := w.svc.CreatePlannedBlueprint(asMember("admin"), RenderCreateBlueprintRequest{Name: "other", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: otherRepo}})
+		if err != nil || planned.PlanningOutcome != PlanningPlanned {
+			t.Fatalf("an Admin's plan = %+v, %v; want planned", planned, err)
+		}
+		approve := func(subject string) error {
+			_, err := w.svc.ApproveBlueprint(asMember(subject), planned.Blueprint.ID, "tea-a", "", nil)
+			return err
+		}
+		w.refusedUnrecorded(t, "a Developer's approval", func() error { return approve("dev") })
+		if _, err := w.svc.PlanBlueprint(asMember("admin"), planned.Blueprint.ID, "tea-a"); err != nil {
+			t.Fatal(err)
+		}
+		if err := approve("admin"); err != nil {
+			t.Fatalf("an Admin's approval = %v, want applied", err)
 		}
 	})
 }
