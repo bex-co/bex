@@ -13,9 +13,10 @@ import {
 } from "@/common/components/ai-elements/collapsible.tsx";
 
 // The agent's plan (AI Elements `Task`) — the ACP `plan` update, rendered as
-// the Devin "Worked" checklist. Each entry carries a status the icon reflects.
+// the Devin "Worked" checklist. Each entry carries a status the icon reflects
+// and `statusLabel` says to a screen reader (w3-routine/279).
 
-export type TaskItemStatus = "pending" | "in_progress" | "completed" | string;
+export type TaskItemStatus = "pending" | "in_progress" | "completed";
 
 export function Task({
   defaultOpen = true,
@@ -57,11 +58,14 @@ export function TaskContent({
 }
 
 export function TaskItem({
-  status = "pending",
+  status,
+  statusLabel,
   className,
   children,
 }: {
-  status?: TaskItemStatus;
+  status: TaskItemStatus;
+  /** The drawn status in words, read before the step and never shown. */
+  statusLabel: string;
   className?: string;
   children: ReactNode;
 }) {
@@ -86,12 +90,15 @@ export function TaskItem({
               : "text-muted-foreground",
         )}
       />
+      {/* `relative` keeps the hidden words inside the step: they are absolutely
+          positioned, and would otherwise escape the transcript's scroll box. */}
       <span
         className={cn(
-          "min-w-0 break-words",
+          "relative min-w-0 break-words",
           status === "completed" && "text-muted-foreground line-through",
         )}
       >
+        <span className="sr-only">{statusLabel} </span>
         {children}
       </span>
     </div>

@@ -709,6 +709,63 @@ describe("SessionConversationImpl", () => {
     expect(container.querySelector(".animate-spin")).toBeNull();
   });
 
+  // The icon is hidden from a screen reader and a line through the words says
+  // nothing to it (w3-routine/279).
+  it("says each plan step's drawn status in words only a screen reader gets", async () => {
+    const manual = makeManualStream();
+    render(
+      <SessionConversationImpl
+        sessionId="as-plan-words"
+        isTerminal={false}
+        transport={createAgentSessionTransport({
+          sessionId: "as-plan-words",
+          mintTicket,
+          fetch: manual.fetch,
+        })}
+      />,
+    );
+    await act(async () => {
+      manual.push({ type: "start", messageId: "asm-pw" });
+      manual.push({
+        type: "data-acp-plan",
+        data: {
+          entries: [
+            { content: "Wire the handler", status: "completed" },
+            { content: "Run the tests", status: "in_progress" },
+            { content: "Open a draft PR", status: "pending" },
+            { content: "Tell the team" },
+          ],
+        },
+      } as UIMessageChunk);
+    });
+    const step = (words: string) => screen.getByText(words).textContent;
+
+    await screen.findByText("Wire the handler");
+    expect(step("Wire the handler")).toBe("Done: Wire the handler");
+    expect(step("Run the tests")).toBe("Running: Run the tests");
+    expect(step("Open a draft PR")).toBe("Pending: Open a draft PR");
+    expect(step("Tell the team")).toBe("Pending: Tell the team");
+    for (const words of ["Done:", "Running:"]) {
+      const hidden = screen.getByText(words);
+      expect(hidden).toHaveClass("sr-only");
+      // Not anchored in its step, it stretches the page to the transcript's
+      // full height. jsdom has no layout to measure that with.
+      expect(hidden.parentElement).toHaveClass("relative");
+    }
+
+    // The session settles with a step still in_progress: it is drawn as
+    // pending, so it must not read as running.
+    await act(async () => {
+      manual.push({ type: "finish" });
+      manual.done();
+    });
+    await waitFor(() =>
+      expect(step("Run the tests")).toBe("Pending: Run the tests"),
+    );
+    expect(step("Wire the handler")).toBe("Done: Wire the handler");
+    expect(screen.queryByText("Running:")).not.toBeInTheDocument();
+  });
+
   it("renders native tool titles and inline commands without trivial ack noise", async () => {
     const TOOL: UIMessageChunk[] = [
       { type: "start", messageId: "asm-e" },

@@ -1048,6 +1048,21 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     message: "Plan",
     description: "Collapsible header for the agent's plan/task checklist group",
   },
+  "agentSessions.planStepDone": {
+    message: "Done:",
+    description:
+      "Read by a screen reader before a completed step of the agent's plan (w3-routine/279); never shown",
+  },
+  "agentSessions.planStepRunning": {
+    message: "Running:",
+    description:
+      "Read by a screen reader before the step of the agent's plan it is working on (w3-routine/279); never shown",
+  },
+  "agentSessions.planStepPending": {
+    message: "Pending:",
+    description:
+      "Read by a screen reader before a step of the agent's plan that is not finished and not running (w3-routine/279); never shown",
+  },
   "agentSessions.groupTerminal": {
     message: "Terminal",
     description: "Collapsible header for a terminal-output group",

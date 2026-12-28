@@ -55,6 +55,7 @@ import {
   TaskTrigger,
   TaskContent,
   TaskItem,
+  type TaskItemStatus,
 } from "@/common/components/ai-elements/task";
 
 // The transcript reports connection state only. Steering and queueing go
@@ -743,6 +744,13 @@ const DurableUserTurn = memo(function DurableUserTurn({
   );
 });
 
+// What a screen reader hears before a step: the status drawn, not the agent's.
+const PLAN_STEP_STATUS_LABELS: Record<TaskItemStatus, string> = {
+  completed: "agentSessions.planStepDone",
+  in_progress: "agentSessions.planStepRunning",
+  pending: "agentSessions.planStepPending",
+};
+
 // The agent's plan, rendered with the vendored AI Elements `Task` checklist.
 // Once the session has settled, a trailing `in_progress` entry drops to a
 // neutral (pending) icon instead of a live loader — ACP agents routinely end a
@@ -760,17 +768,28 @@ const PlanBlock = memo(function PlanBlock({
     <Task defaultOpen className="my-1.5">
       <TaskTrigger title={t("agentSessions.groupPlan")} />
       <TaskContent>
-        {entries.map((entry, i) => (
-          <TaskItem key={i} status={planItemStatus(entry.status, settled)}>
-            {entry.content}
-          </TaskItem>
-        ))}
+        {entries.map((entry, i) => {
+          const status = planItemStatus(entry.status, settled);
+          return (
+            <TaskItem
+              key={i}
+              status={status}
+              statusLabel={t(PLAN_STEP_STATUS_LABELS[status])}
+            >
+              {entry.content}
+            </TaskItem>
+          );
+        })}
       </TaskContent>
     </Task>
   );
 });
 
-function planItemStatus(status: string | undefined, settled: boolean): string {
-  if (settled && status === "in_progress") return "pending";
-  return status ?? "pending";
+function planItemStatus(
+  status: string | undefined,
+  settled: boolean,
+): TaskItemStatus {
+  if (status === "completed") return "completed";
+  if (status === "in_progress" && !settled) return "in_progress";
+  return "pending";
 }
