@@ -85,6 +85,14 @@ func IsReservedImagePort(port int32) bool {
 // w4/754) both apply it.
 const MaxImageCompressedBytes int64 = 10_000_000_000
 
+// MaxLayerZstdWindowBytes is the largest window a zstd image layer may declare
+// for bex to read it. A zstd reader holds one whole window in memory, so this,
+// not the layer's size, bounds what reading a layer costs. 32 MiB reads what
+// zstd writes at level 20 and below and what klauspost/compress writes at every
+// level by default; it refuses zstd's --ultra -21 and -22 and its default
+// --long. The operator's layer reads apply it.
+const MaxLayerZstdWindowBytes = 32 << 20
+
 // VerifiedImageStatus caches the prebuilt external image resolved and verified
 // before dispatch for a service that does not run image port discovery
 // (background worker, cron job, or configured-port web/private service,

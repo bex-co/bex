@@ -172,6 +172,9 @@ func readIdentityFiles(ctx context.Context, session *repoSession, layers []layer
 		totalCompressed += layer.Size
 
 		found, err := scanLayerIdentityFiles(ctx, streamSession, layer, !passwdDone, !groupDone)
+		if errors.Is(err, errLayerZstdWindow) {
+			return nil, nil, fmt.Errorf("layer %s: %w; recompress it with gzip, or with zstd at level 20 or lower and without --long, or set the image's USER to a numeric uid:gid, which bex resolves without reading layers", layer.Digest, errLayerZstdWindow)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -266,17 +269,50 @@ func openLayerTar(r io.Reader, mediaType string) (*tar.Reader, func(), error) {
 		}
 		return tar.NewReader(io.LimitReader(gz, maxImageUserLayerDecompressedBytes)), func() { _ = gz.Close() }, nil
 	case "application/vnd.oci.image.layer.v1.tar+zstd":
-		dec, err := zstd.NewReader(r)
+		dec, closeDec, err := openLayerZstd(r)
 		if err != nil {
 			return nil, func() {}, fmt.Errorf("open zstd layer: %w", err)
 		}
-		return tar.NewReader(io.LimitReader(dec, maxImageUserLayerDecompressedBytes)), dec.Close, nil
+		return tar.NewReader(io.LimitReader(dec, maxImageUserLayerDecompressedBytes)), closeDec, nil
 	case "application/vnd.oci.image.layer.v1.tar",
 		"application/vnd.docker.image.rootfs.diff.tar":
 		return tar.NewReader(io.LimitReader(r, maxImageUserLayerDecompressedBytes)), func() {}, nil
 	default:
 		return nil, func() {}, fmt.Errorf("unsupported image layer media type %q", mediaType)
 	}
+}
+
+// errLayerZstdWindow is a zstd layer read stopped at a frame whose window is
+// over appv1alpha1.MaxLayerZstdWindowBytes.
+var errLayerZstdWindow = fmt.Errorf("its zstd window is over %d MiB, the most bex reads", appv1alpha1.MaxLayerZstdWindowBytes>>20)
+
+// openLayerZstd reads the zstd stream r one block at a time on the calling
+// goroutine, holding at most a window of appv1alpha1.MaxLayerZstdWindowBytes.
+// A frame that declares a larger window, or a single-segment frame whose
+// content is larger, fails the read with errLayerZstdWindow before its window
+// is allocated.
+func openLayerZstd(r io.Reader) (io.Reader, func(), error) {
+	dec, err := zstd.NewReader(r,
+		zstd.WithDecoderConcurrency(1),
+		zstd.WithDecoderLowmem(true),
+		zstd.WithDecoderMaxWindow(appv1alpha1.MaxLayerZstdWindowBytes),
+	)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	return layerZstdReader{dec}, dec.Close, nil
+}
+
+type layerZstdReader struct{ dec *zstd.Decoder }
+
+func (z layerZstdReader) Read(p []byte) (int, error) {
+	n, err := z.dec.Read(p)
+	// With one decoder goroutine, both errors come only from a frame's window
+	// check: a stream read has no total size limit.
+	if errors.Is(err, zstd.ErrWindowSizeExceeded) || errors.Is(err, zstd.ErrDecoderSizeExceeded) {
+		err = errLayerZstdWindow
+	}
+	return n, err
 }
 
 func cleanTarPath(name string) string {

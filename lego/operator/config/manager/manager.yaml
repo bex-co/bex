@@ -105,6 +105,12 @@ spec:
         imagePullPolicy: Always
         name: manager
         env:
+          # Below the 256Mi limit, so the heap is collected before the
+          # container nears it: each App worker's image layer read may hold
+          # a 32 MiB zstd window (appv1alpha1.MaxLayerZstdWindowBytes) on top
+          # of the live set.
+          - name: GOMEMLIMIT
+            value: 200MiB
           - name: POD_NAMESPACE
             valueFrom:
               fieldRef:

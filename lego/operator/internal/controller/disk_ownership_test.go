@@ -80,7 +80,15 @@ func buildDiskOwnershipTestLayer(t *testing.T, files map[string]string) ([]byte,
 
 func startDiskOwnershipRegistry(t *testing.T, repo, ref, userSpec string, files map[string]string) (host, manifestDigest string, layerHits *atomic.Int32) {
 	t.Helper()
-	layerBlob, layerDigest := buildDiskOwnershipTestLayer(t, files)
+	layerBlob, _ := buildDiskOwnershipTestLayer(t, files)
+	return startDiskOwnershipRegistryWithLayer(t, repo, ref, userSpec, "application/vnd.oci.image.layer.v1.tar+gzip", layerBlob)
+}
+
+// startDiskOwnershipRegistryWithLayer serves an image of one layer, layerBlob
+// of mediaType, whose config sets userSpec.
+func startDiskOwnershipRegistryWithLayer(t *testing.T, repo, ref, userSpec, mediaType string, layerBlob []byte) (host, manifestDigest string, layerHits *atomic.Int32) {
+	t.Helper()
+	layerDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(layerBlob))
 	cfgBytes, err := json.Marshal(map[string]any{
 		"os":           "linux",
 		"architecture": "amd64",
@@ -98,7 +106,7 @@ func startDiskOwnershipRegistry(t *testing.T, repo, ref, userSpec string, files 
 		"mediaType":     "application/vnd.oci.image.manifest.v1+json",
 		"config":        map[string]any{"digest": cfgDigest, "size": len(cfgBytes)},
 		"layers": []map[string]any{{
-			"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+			"mediaType": mediaType,
 			"digest":    layerDigest,
 			"size":      len(layerBlob),
 		}},
@@ -465,6 +473,69 @@ func TestResolveDiskOwnerUnknownUserFailsClosedBeforeDispatch(t *testing.T) {
 	var dep appsv1.Deployment
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err == nil {
 		t.Fatal("Deployment was created despite unresolvable image user")
+	}
+}
+
+// A layer whose zstd window is over the cap ends the deploy on its first read,
+// with a reason that names the image and what to change.
+func TestResolveDiskOwnerZstdWindowOverTheCapFailsTheDeployOnce(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = appsv1.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+
+	var layerTar bytes.Buffer
+	tw := tar.NewWriter(&layerTar)
+	passwd := "app:x:1000:1000::/app:/bin/sh\n"
+	if err := tw.WriteHeader(&tar.Header{Name: "etc/passwd", Mode: 0o644, Size: int64(len(passwd)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte(passwd)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// One zstd frame whose Window_Descriptor (0x98) declares 512 MiB, with the
+	// tar in one raw last block.
+	block := layerTar.Len()<<3 | 1
+	frame := append([]byte{0x28, 0xb5, 0x2f, 0xfd, 0, 0x98, byte(block), byte(block >> 8), byte(block >> 16)}, layerTar.Bytes()...)
+
+	const helper = "ghcr.io/bex-co/bex@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	host, _, layerHits := startDiskOwnershipRegistryWithLayer(t, "acme/wide", "v1", "app", "application/vnd.oci.image.layer.v1.tar+zstd", frame)
+	image := host + "/acme/wide:v1"
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "wide-window", Namespace: "default", Generation: 1},
+		Spec: appv1alpha1.AppSpec{
+			Type:  appv1alpha1.TypeBackgroundWorker,
+			Tier:  "starter",
+			Image: image,
+			Disk:  &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 1},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(app).WithObjects(app).Build()
+	r := &AppReconciler{Client: cl, Scheme: scheme, Mode: ModeKubernetes, BackupHelperImage: helper, HTTPClient: http.DefaultClient}
+
+	for range 3 {
+		if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := layerHits.Load(); got != 1 {
+		t.Errorf("layer hits = %d, want the layer read once", got)
+	}
+	values := wantImageReadFailure(t, liveApp(t, cl, client.ObjectKeyFromObject(app)), appv1alpha1.DeployReasonImageUnreadable)
+	if !strings.HasPrefix(values["image"], host+"/acme/wide") {
+		t.Errorf("the reason names image %q, want %s's repository", values["image"], image)
+	}
+	for _, want := range []string{"zstd window is over 32 MiB", "recompress it", "numeric uid:gid"} {
+		if !strings.Contains(values["cause"], want) {
+			t.Errorf("the reason's cause %q does not say %q", values["cause"], want)
+		}
+	}
+	var dep appsv1.Deployment
+	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err == nil {
+		t.Fatal("a Deployment was created for an image whose user could not be read")
 	}
 }
 

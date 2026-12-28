@@ -36,8 +36,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
-
 	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
 )
 
@@ -970,11 +968,7 @@ func openLayerTarReader(body io.Reader, mediaType string) (io.Reader, func(), er
 		}
 		return gz, func() { _ = gz.Close() }, nil
 	case ociLayerZstdMediaType:
-		dec, err := zstd.NewReader(body, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
-		if err != nil {
-			return nil, nil, err
-		}
-		return dec, dec.Close, nil
+		return openLayerZstd(body)
 	case ociLayerTarMediaType, dockerLayerTarMediaType:
 		return body, func() {}, nil
 	default:
