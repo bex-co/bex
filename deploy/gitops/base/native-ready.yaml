@@ -25,7 +25,7 @@ metadata:
   annotations:
     # The root app's last wave, as build-image-prewarm's (w27/013).
     argocd.argoproj.io/sync-wave: "10"
-    bex.co/native-ready-key: "68f0190f75d056179d60a5644e75e90961c4bc61e57e194060927d15a7bdbb7b"
+    bex.co/native-ready-key: "616e9387ab186201611ea04ab9e274483d738bda653b4d824dca156ed1f0bd4c"
   labels:
     app: native-ready
 spec:
@@ -85,5 +85,5 @@ spec:
       volumes:
         - name: native-ready
           image:
-            reference: ghcr.io/bex-co/bex-cnb-run@sha256:1becd54fa9cf6539d50f5312237ad40db4255ead8c1b1f32bb843e6456da2c84
+            reference: ghcr.io/bex-co/bex-cnb-run@sha256:8df0eef0b7406477957c40e004e184f636d09b1cba394f0284c1f7086ba4b157
             pullPolicy: IfNotPresent
