@@ -115,13 +115,19 @@ if [ -f "$EGRESS" ]; then
   # ranges, so with it a pod the node deny leaves out (CNPG pods, above) would
   # reach every node's public address on every port. The option's only value is
   # `nodes`, so no Cilium install or config this repository holds may name it.
+  # The board (.pm/) holds none, and CI's sparse checkout leaves it out, so a
+  # board file git still lists is skipped rather than read as missing.
   echo "==> no Cilium install lets CIDR rules select nodes (policyCIDRMatchMode)"
   # cidr_match_mode_hits reads NUL-separated paths and prints those naming it.
   cidr_match_mode_hits() {
     xargs -0 grep -lIE 'policyCIDRMatchMode|policy-cidr-match-mode' || true
   }
   cidr_match_mode_set="$(git ls-files -z -- '*.yml' '*.yaml' '*.sh' '*.json' '*.tf' '*.tpl' '*.py' \
-    ':!scripts/gitops-checks/production-prometheus-receives-recorded.sh' | cidr_match_mode_hits | tr '\n' ' ')"
+    ':!scripts/gitops-checks/production-prometheus-receives-recorded.sh' ':!.pm' |
+    cidr_match_mode_hits 2>"$tmp/cidr-match.err" | tr '\n' ' ')"
+  # A file the scan cannot read is a file it did not check.
+  [ ! -s "$tmp/cidr-match.err" ] \
+    || { echo "FAIL: the policyCIDRMatchMode scan could not read: $(cat "$tmp/cidr-match.err")" >&2; fail=1; }
   [ -z "$cidr_match_mode_set" ] \
     || { echo "FAIL: Cilium's policyCIDRMatchMode lets the tenant namespaces' 0.0.0.0/0 egress allow select node addresses; remove it from: $cidr_match_mode_set" >&2; fail=1; }
   printf '%s\n' "helm upgrade --install cilium \"\$chart\" --set 'policyCIDRMatchMode={nodes}'" >"$tmp/cidr-match-helm.sh"
