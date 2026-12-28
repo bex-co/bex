@@ -1,6 +1,6 @@
 # w37 · m1151 — Node, Python and Ruby versions that Render builds also build on bex, and the build-image pins are current
 
-**Worker:** worker37 **Goal:** a customer's version signal gives the release Render gives, on images that carry the current security fixes. **Status:** todo (t001, t002, t003, t004, t005 done)
+**Worker:** worker37 **Goal:** a customer's version signal gives the release Render gives, on images that carry the current security fixes. **Status:** todo (t001, t002, t003, t004, t005, t006 done)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | The native pins move to the current releases — **DONE** | 1h | t002 |
 | [t004](done/t004.md) | The Paketo builder, its stacks and the run image move together — **DONE** | 40m | — |
 | [t005](done/t005.md) | The freshness monitor tells a release from a rebuild — **DONE** | 1h | — |
-| [t006](t006.md) | A families run qualifies the new common image | 45m | t001, t002, t003 |
+| [t006](done/t006.md) | A families run qualifies the new common image — **DONE** | 45m | t001, t002, t003 |
 | [t007](t007.md) | Production check | 45m | t001, t002, t003, t004, t005, t006 |
 | [t008](t008.md) | Render parity | 20m | t001, t002, t003, t004, t005, t006, t007 |
 | [t009](t009.md) | Simplify | 15m | t008 |

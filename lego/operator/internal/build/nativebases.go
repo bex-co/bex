@@ -30,12 +30,13 @@ import (
 // (2026-10-29): every native build's final stage starts from it, with the
 // selected runtime copied on top. Pin only a digest that one
 // native-common-image.yml families run published and passed on every family
-// case; this one is run 47748701988 (w6/m821, adding Debian redis-tools
-// 5:7.0.15-1~deb12u10 for /usr/bin/redis-cli; w3/m635 adopted run
-// 45839946482's on buildpack-deps:bookworm's 2026-11-24 rebuild, w6/m549 run
-// 44906752907's with magic-wormhole, w8/335 run 43900534897's, w8/m91 t008 run
-// 43883107194's).
-var nativeCommonBase = "ghcr.io/bex-co/bex-cnb-run@sha256:a29b74521a0733573ed70b5f8995f46dc9b1fe830ebb8f38f6477bd89de0371d"
+// case, the one that run tags native-common-bookworm-families; this one is
+// run 52381385500 (w37/m1151, on buildpack-deps:bookworm's 2026-12-19
+// rebuild with the December runtime pins; w33/m867 adopted run 48263353845's
+// with zstd, w6/m821 run 47748701988's with redis-cli, w3/m635 run
+// 45839946482's, w6/m549 run 44906752907's with magic-wormhole, w8/335 run
+// 43900534897's, w8/m91 t008 run 43883107194's).
+var nativeCommonBase = "ghcr.io/bex-co/bex-cnb-run@sha256:fcbb5510bf20a2d37a13e644cb5a9657605829b87eafce80618a0b9beb995d21"
 
 // NativeImageBase is the pinned image o's native build exports its image on,
 // whose layers the image carries as they are: nativePreparerImage for a
