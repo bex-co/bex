@@ -66,10 +66,31 @@ Render's order on every page: loading → its skeleton; data → the page; then 
 | Webhook (`/webhooks/:id`) | `routes/webhook.$webhookId.tsx` | Access denied, **Go to Webhooks** | Page not found, **Go to Webhooks** | redirect home | blank |
 | Project (`/project/:id`) | `routes/project.$projectId.tsx` | Access denied + join hint | Page not found | Page not found | Page not found |
 | Sandbox group (`/sandbox-group/:id`) | `routes/sandbox-groups_.$sandboxGroupId.tsx` | Access denied + join hint | An error occurred | An error occurred | "Sandbox group not found" / "Sandbox group deleted" |
-| Workspace (`/w/:id/…`) | `routes/w.$.tsx` | not read from the bundle: `WorkspaceSettings` waits on the workspace's read and switches to its owner | — | — | — |
+| Workspace (`/w/:id/*`) | `routes/w.$.tsx` | Access denied + join hint, read from the user's own workspaces and not from an error ([§ Lists](#lists-of-a-workspace-the-user-is-not-in)) | the same Access denied | — | — |
 | `/resource/<id>` (`ResourceRedirector-DwoXTM_f.js`) | `routes/resource.$.tsx` (w3-routine/m705, w3-routine/159) | Access denied + join hint | "`<Label>` not found" by the id's prefix (Service, Cron job, Database, Key Value instance, Environment group, Sandbox group, Sandbox, Sandbox snapshot, Build source, Blueprint, Webhook, …; "Resource" otherwise), Return home only | redirect home | the same not found |
 
 Pages outside bex's call sites draw the same components: Dedicated IPs ("Go to Dedicated IPs") and Private Links ("Go to Private Links") use Page not found, and the workflow pages use all four. Workflows and preview environments are non-goals here.
+
+## Lists of a workspace the user is not in
+
+**Captured:** 2026-12-28 for [w6/454](../../.pm/w6/blocked/454.md), from the same public bundle read without sign-in (`index-D8BgFBVb.js` and the chunks it imports; no request was sent to Render's API).
+
+- **A link to such a workspace sends no list.** `/w/:id/*` (`AccountHomeRedirect-Dbbf4dxl.js`) looks the id up in the user's own workspaces (`workspacesForUser`). For one of them it switches to it and opens the rest of the path. For any other id it draws Access denied with the id, and the join paragraph when `joinHintLookup` finds the workspace in one of the user's organizations. A workspace that exists nowhere reads the same as one the user is not in.
+- **Every list is sent for the workspace the browser has stored** (`render-owner` in local storage). The dashboard sets it from the user's own workspaces and does not check it again when it loads. So only a browser whose stored workspace the user has since left, or been removed from, sends a list for a workspace the user is not in.
+- **What the Overview (`/`, `DashboardRoot-CXuplO6o.js`) then draws depends on the answer:**
+
+| The answer to `servicesForOwnerOverview`, `databasesForOwner`, `redisesForOwner` and `projectsForOwner` | The page |
+| --- | --- |
+| an error with `extensions.code` 403 and no data | "We couldn't load your projects and services", "You don't have permission to view this workspace's resources." and **Try again** |
+| any other error with no data, a `not found` one included | the same title, "Something went wrong on our end. Try again, and … if it keeps happening." and **Try again** (`unavailable` and `rate-limited` have sentences of their own) |
+| an error beside data whose lists are null | nothing: a blank page |
+| empty lists | the empty workspace |
+
+- Blueprints and Environment Groups draw the same block ("We couldn't load your Blueprints", "… environment groups"). Build Sources draws Access denied with no id for a 403, Page not found for a `not found` error and An error occurred for any other. Webhooks draws "An error occurred."
+- **No list reads `joinHint`.** Only the pages of one resource do.
+- **Not in the bundle:** which of these answers Render's API gives. The client has a sentence for a refused workspace and none for one it cannot find, which fits a 403, but it would draw a 403 for a role as well.
+
+bex's `/w/<id>` draws the same Access denied, from the user's own workspaces too. Its dashboard checks the stored workspace against them on every load and falls back to the first, so it sends no list for a workspace the user is not in. A GraphQL client that does reads `forbidden` ([ADR018 § API contract](../ADR018/api-contract.md), "List `ownerId` and `environmentId` it cannot find").
 
 ## What bex draws
 

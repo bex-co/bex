@@ -18,10 +18,14 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -229,6 +233,50 @@ func TestRenderListsAnswerAnOwnerTheyCannotFindAsRendersDo(t *testing.T) {
 		}
 		if got := env.graphql(field, map[string]any{"environmentId": []string{evm}}); got.refused {
 			t.Errorf("%s(environmentId: [%s]) = %s, want its rows", field, evm, got)
+		}
+	}
+}
+
+// TestGraphQLListsRefuseAWorkspaceTheCallerIsNotIn pins what every GraphQL
+// list that takes an ownerId answers for a workspace that holds rows and the
+// caller is not in (tea-b), and for one that exists nowhere: the same error to
+// the byte, with no joinHint, so the answer is no existence oracle (w6/454).
+// It is `forbidden`, and on the sandbox lists a not-found, as their by-id
+// reads answer (ADR072).
+func TestGraphQLListsRefuseAWorkspaceTheCallerIsNotIn(t *testing.T) {
+	env := newCensusEnv(t)
+	var read []string
+	for _, op := range slices.Sorted(maps.Keys(listTwins)) {
+		tw := env.twin(op)
+		def := env.schema.QueryType().Fields()[tw.graphql]
+		if def == nil || !slices.ContainsFunc(def.Args, func(a *graphql.Argument) bool { return a.PrivateName == "ownerId" }) {
+			continue
+		}
+		read = append(read, tw.graphql)
+		of := func(owner string) answer {
+			args := map[string]any{}
+			maps.Copy(args, tw.gqlFixed)
+			args["ownerId"] = owner
+			return env.graphql(tw.graphql, args)
+		}
+		foreign, nowhere, own := of("tea-b"), of("tea-nowhere"), of("tea-a")
+		if foreign.raw != nowhere.raw {
+			t.Errorf("%s tells a workspace the caller is not in from one that exists nowhere: %s, want %s", tw.graphql, foreign.raw, nowhere.raw)
+		}
+		refusal := strings.Contains(foreign.raw, `"code":"FORBIDDEN"`)
+		if strings.HasPrefix(tw.graphql, "sandbox") && tw.graphql != "sandboxImages" {
+			refusal = strings.Contains(foreign.raw, `NOT_FOUND"`)
+		}
+		if !refusal || strings.Contains(foreign.raw, "joinHint") {
+			t.Errorf("%s(ownerId: tea-b) = %s, want the refusal of a workspace the caller is not in", tw.graphql, foreign.raw)
+		}
+		if own.raw == foreign.raw {
+			t.Errorf("%s refuses the caller's own workspace alike: %s", tw.graphql, own.raw)
+		}
+	}
+	for _, field := range []string{"services", "databases", "keyValues", "projects", "envGroups", "blueprints", "buildSources", "webhookEndpoints", "registryCredentials"} {
+		if !slices.Contains(read, field) {
+			t.Errorf("%s was not read: it is no list of listTwins that takes an ownerId", field)
 		}
 	}
 }
