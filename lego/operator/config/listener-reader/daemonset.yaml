@@ -49,9 +49,13 @@ spec:
           type: RuntimeDefault
       # The nodes that run tenant App pods, the same set as egress-meter
       # (config/egress-meter/daemonset.yaml): the untainted tenant pool, the
-      # serving pools and the sandbox pool. Keep both in step.
+      # serving pools, the overflow pool and the sandbox pool. Keep both in
+      # step.
       tolerations:
         - key: bex.co/serving-pool
+          operator: Exists
+          effect: NoSchedule
+        - key: bex.co/overflow
           operator: Exists
           effect: NoSchedule
         - key: bex.co/sandbox

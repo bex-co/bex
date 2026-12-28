@@ -35,6 +35,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
+	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/placement"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -52,9 +53,10 @@ const (
 	diskVolumeName = "disk"
 	// safeToEvictAnnotation keeps the cluster-autoscaler from bin-packing a
 	// node away under a pod whose eviction causes downtime or cuts a non-retryable
-	// run short (disk-bearing pods, KeyValue StatefulSets, and active cron runs;
-	// w35/m933). Manual and CAPI drains (node upgrades) still evict it.
-	safeToEvictAnnotation     = "cluster-autoscaler.kubernetes.io/safe-to-evict"
+	// run short (disk-bearing pods, KeyValue StatefulSets, active cron runs,
+	// w35/m933, and pre-deploy commands). Manual and CAPI drains (node
+	// upgrades) still evict it.
+	safeToEvictAnnotation     = execution.SafeToEvictAnnotation
 	diskSafeToEvictAnnotation = safeToEvictAnnotation
 	// annotDiskProvisioned marks an App whose disk children exist, so a detach
 	// knows there is something to delete without reading the cluster.

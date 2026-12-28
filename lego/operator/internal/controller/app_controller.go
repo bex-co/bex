@@ -7552,6 +7552,10 @@ func (r *AppReconciler) cronPodSpec(app *appv1alpha1.App, image string, port int
 	spec.HostUsers = appHostUsers(app.Spec.ContainerPolicy, r.userNamespacesFor(app))
 	withElixirNodeHostname(&spec, app)
 	execution.PlaceOnServingPool(&spec, tiers.Compute.ServingPool(app.Spec.Tier))
+	// A run the autoscaler can wait out may start on the overflow pool
+	// (ADR053 § Overflow onto cpx); its safe-to-evict pin below keeps the
+	// node until the run ends.
+	execution.TolerateOverflow(&spec)
 	// Last, always — this PodSpec is built from nothing every pass. See
 	// server_defaults.go.
 	applyPodSpecServerDefaults(&spec)
@@ -8123,7 +8127,7 @@ func (r *AppReconciler) stuckPodMessage(ctx context.Context, dep *appsv1.Deploym
 			}
 		}
 	}
-	if reason, msg := pendingPodMessage(pods.Items, time.Now()); msg != "" {
+	if reason, msg := pendingPodMessage(pods.Items, time.Now(), func(p *corev1.Pod) bool { return r.nodeComingFor(ctx, p) }); msg != "" {
 		return reason, msg
 	}
 	// No container is Waiting, so nothing above fired. The remaining stall
@@ -8186,8 +8190,9 @@ const (
 
 // pendingPodMessage diagnoses a live pod that has not started: unschedulable
 // past a scheduling retry, or still creating its container long after it was
-// placed on a node.
-func pendingPodMessage(pods []corev1.Pod, now time.Time) (string, string) {
+// placed on a node. An unschedulable pod the cluster autoscaler is adding a
+// node for (nodeComing) is waiting for that node, not out of room.
+func pendingPodMessage(pods []corev1.Pod, now time.Time, nodeComing func(*corev1.Pod) bool) (string, string) {
 	for i := range pods {
 		p := &pods[i]
 		if p.DeletionTimestamp != nil || p.Status.Phase != corev1.PodPending {
@@ -8200,6 +8205,9 @@ func pendingPodMessage(pods []corev1.Pod, now time.Time) (string, string) {
 			}
 			if c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable &&
 				now.Sub(c.LastTransitionTime.Time) > pendingStallGrace {
+				if nodeComing(p) {
+					return appv1alpha1.ReasonUnschedulable, nodeComingMessage
+				}
 				return appv1alpha1.ReasonUnschedulable, unschedulableMessage(c.Message)
 			}
 			if c.Status == corev1.ConditionTrue {
@@ -8229,6 +8237,57 @@ func unschedulableMessage(scheduler string) string {
 		msg += " (not enough " + strings.Join(short, ", ") + " free for its compute plan)"
 	}
 	return msg + ". Nothing has run yet, so there are no service logs; " + unschedulableWaiting + ", or choose a smaller compute plan."
+}
+
+// nodeComingMessage is an unschedulable instance's diagnosis while the
+// cluster autoscaler adds a node for it (ADR053 § Overflow onto cpx): the wait
+// is the node's start, so it names no plan to shrink.
+const nodeComingMessage = "a new node is being added for this service's instance, which usually takes a few minutes." +
+	" Nothing has run yet, so there are no service logs; " + unschedulableWaiting + "."
+
+// Events the cluster autoscaler records on a pending pod: it started adding
+// a node the pod fits on, or no node group can take it (or one is backing
+// off after a failed scale-up). A scale-up older than
+// scaleUpNodeProvisionTime has either landed or failed: the autoscaler's
+// default max-node-provision-time, which bex's pools only shorten.
+const (
+	eventTriggeredScaleUp    = "TriggeredScaleUp"
+	eventNotTriggerScaleUp   = "NotTriggerScaleUp"
+	scaleUpNodeProvisionTime = 15 * time.Minute
+)
+
+// nodeComingFor reports whether the cluster autoscaler is adding a node for
+// pod: its newest scale-up event for this pod is a TriggeredScaleUp within
+// scaleUpNodeProvisionTime. The events are listed through the API reader, as
+// readHealthCheckResult lists them; with none, or on an error, it reports
+// false and the pod reads as out of room.
+func (r *AppReconciler) nodeComingFor(ctx context.Context, pod *corev1.Pod) bool {
+	if r.APIReader == nil {
+		return false
+	}
+	var events corev1.EventList
+	if err := r.APIReader.List(ctx, &events, client.InNamespace(pod.Namespace),
+		client.MatchingFields{"involvedObject.name": pod.Name}); err != nil {
+		logf.FromContext(ctx).V(1).Info("listing a pending instance's events failed", "pod", pod.Name, "error", err.Error())
+		return false
+	}
+	return scaleUpTriggered(events.Items, pod, time.Now())
+}
+
+// scaleUpTriggered is nodeComingFor's verdict on pod's listed events.
+func scaleUpTriggered(events []corev1.Event, pod *corev1.Pod, now time.Time) bool {
+	var newest *corev1.Event
+	for i := range events {
+		e := &events[i]
+		if (e.Reason != eventTriggeredScaleUp && e.Reason != eventNotTriggerScaleUp) ||
+			e.InvolvedObject.Kind != "Pod" || (e.InvolvedObject.UID != "" && e.InvolvedObject.UID != pod.UID) {
+			continue
+		}
+		if newest == nil || eventLastSeen(*e).After(eventLastSeen(*newest)) {
+			newest = e
+		}
+	}
+	return newest != nil && newest.Reason == eventTriggeredScaleUp && now.Sub(eventLastSeen(*newest)) < scaleUpNodeProvisionTime
 }
 
 // unschedulableWaiting is the in-flight half of an unschedulable diagnosis;

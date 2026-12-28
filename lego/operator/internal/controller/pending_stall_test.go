@@ -22,9 +22,16 @@ import (
 	"time"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+// noNodeComing is a pod the cluster autoscaler adds no node for.
+func noNodeComing(*corev1.Pod) bool { return false }
 
 // w6/080: a pod that never starts — unschedulable, or stuck creating its
 // container — is named on the rollout instead of the bare progress deadline,
@@ -69,14 +76,14 @@ func TestPendingPodMessage(t *testing.T) {
 		{"terminating", terminating, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reason, msg := pendingPodMessage([]corev1.Pod{tc.pod}, now)
+			reason, msg := pendingPodMessage([]corev1.Pod{tc.pod}, now, noNodeComing)
 			if reason != tc.reason || (reason == "") != (msg == "") {
 				t.Fatalf("reason=%q msg=%q, want reason %q", reason, msg, tc.reason)
 			}
 		})
 	}
 
-	_, msg := pendingPodMessage([]corev1.Pod{unschedulable(2 * time.Minute)}, now)
+	_, msg := pendingPodMessage([]corev1.Pod{unschedulable(2 * time.Minute)}, now, noNodeComing)
 	if !strings.Contains(msg, "not enough cpu, memory free") || strings.Contains(msg, "taint") || strings.Contains(msg, "bex.co/pool") {
 		t.Fatalf("unschedulable message must keep the resource verdict and drop platform layout: %q", msg)
 	}
@@ -96,6 +103,85 @@ func TestLastStallDiagnosisKeepsPendingReasons(t *testing.T) {
 		}}
 		if got, msg := lastStallDiagnosis(app); got != reason || msg != "m" {
 			t.Errorf("%s: lastStallDiagnosis = %q %q", reason, got, msg)
+		}
+	}
+}
+
+// scaleUpEvent is an event the cluster autoscaler records on a pending pod,
+// last seen ago.
+func scaleUpEvent(name, reason string, uid types.UID, ago time.Duration, now time.Time) corev1.Event {
+	return corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: name, Namespace: "tea-a"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Pod", Namespace: "tea-a", Name: "web-1", UID: uid},
+		Reason:         reason, Source: corev1.EventSource{Component: "cluster-autoscaler"},
+		FirstTimestamp: metav1.NewTime(now.Add(-ago)), LastTimestamp: metav1.NewTime(now.Add(-ago)),
+	}
+}
+
+// w22/m1231/t005: while the cluster autoscaler adds a node for an
+// unschedulable instance (an overflow node, ADR053 § Overflow onto cpx), the
+// instance is waiting for that node. Telling the user no node has room and
+// to choose a smaller plan would send them to change a plan that fits.
+func TestPendingPodWaitingForANewNode(t *testing.T) {
+	now := time.Date(2026, 12, 28, 7, 0, 0, 0, time.UTC)
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-1", Namespace: "tea-a", UID: "uid-1"}}
+	for _, tc := range []struct {
+		name   string
+		events []corev1.Event
+		want   bool
+	}{
+		{"no autoscaler event", nil, false},
+		{"a scale-up triggered a minute ago", []corev1.Event{scaleUpEvent("a", eventTriggeredScaleUp, "uid-1", time.Minute, now)}, true},
+		{"no node group can take it", []corev1.Event{scaleUpEvent("a", eventNotTriggerScaleUp, "uid-1", time.Minute, now)}, false},
+		{"a scale-up that failed since: the pool backs off", []corev1.Event{
+			scaleUpEvent("a", eventTriggeredScaleUp, "uid-1", 8*time.Minute, now),
+			scaleUpEvent("b", eventNotTriggerScaleUp, "uid-1", time.Minute, now),
+		}, false},
+		{"a new scale-up after an earlier refusal", []corev1.Event{
+			scaleUpEvent("a", eventNotTriggerScaleUp, "uid-1", 8*time.Minute, now),
+			scaleUpEvent("b", eventTriggeredScaleUp, "uid-1", time.Minute, now),
+		}, true},
+		{"a scale-up older than a node's provision time", []corev1.Event{scaleUpEvent("a", eventTriggeredScaleUp, "uid-1", 20*time.Minute, now)}, false},
+		{"an earlier pod of the same name", []corev1.Event{scaleUpEvent("a", eventTriggeredScaleUp, "uid-0", time.Minute, now)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := scaleUpTriggered(tc.events, pod, now); got != tc.want {
+				t.Fatalf("scaleUpTriggered = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	// The diagnosis the deploy shows, and the outcome a failed deploy keeps.
+	unschedulable := corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "web-1", Namespace: "tea-a", UID: "uid-1", Labels: map[string]string{labelApp: "web"}},
+		Status: corev1.PodStatus{Phase: corev1.PodPending, Conditions: []corev1.PodCondition{{
+			Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable,
+			Message:            "0/12 nodes are available: 8 Insufficient cpu, 4 node(s) had untolerated taint {bex.co/overflow: true}",
+			LastTransitionTime: metav1.NewTime(time.Now().Add(-2 * time.Minute)),
+		}}},
+	}
+	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a"},
+		Spec: appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{labelApp: "web"}}}}
+	for _, triggered := range []bool{true, false} {
+		objects := []client.Object{unschedulable.DeepCopy()}
+		if triggered {
+			e := scaleUpEvent("web-1.scaleup", eventTriggeredScaleUp, "uid-1", time.Minute, time.Now())
+			objects = append(objects, &e)
+		}
+		cl := fake.NewClientBuilder().WithObjects(objects...).
+			WithIndex(&corev1.Event{}, "involvedObject.name", func(o client.Object) []string { return []string{o.(*corev1.Event).InvolvedObject.Name} }).
+			Build()
+		r := &AppReconciler{Client: cl, APIReader: cl}
+		reason, msg := r.stuckPodMessage(t.Context(), dep, 8080)
+		if reason != appv1alpha1.ReasonUnschedulable {
+			t.Fatalf("triggered=%v: reason %q, want %q", triggered, reason, appv1alpha1.ReasonUnschedulable)
+		}
+		if triggered != strings.Contains(msg, "a new node is being added") || triggered == strings.Contains(msg, "choose a smaller compute plan") ||
+			strings.Contains(msg, "bex.co/") {
+			t.Fatalf("triggered=%v: message %q", triggered, msg)
+		}
+		if final := appv1alpha1.TerminalStallText(msg); strings.Contains(final, unschedulableWaiting) || !strings.Contains(final, unschedulableFailed) {
+			t.Fatalf("triggered=%v: the failed deploy's record still promises a start: %q", triggered, final)
 		}
 	}
 }

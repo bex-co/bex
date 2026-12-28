@@ -312,6 +312,11 @@ func Job(o Options) *batchv1.Job {
 		placeBesideInstance(&podSpec, o.Name, o.HostUsers)
 		podSpec.Containers[0].Resources = spareCapacityResources(o.Resources)
 	}
+	// A command beside no disk may run on the overflow pool (ADR053 §
+	// Overflow onto cpx); a Job the operator does not control keeps off it.
+	if len(owners) > 0 {
+		execution.TolerateOverflow(&podSpec)
+	}
 
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -331,6 +336,10 @@ func Job(o Options) *batchv1.Job {
 					Labels: podLabels,
 					Annotations: map[string]string{
 						"app.bex.co/generation": fmt.Sprintf("%d", o.Generation),
+						// The Job never retries its command (a migration that
+						// ran halfway may not be safe to run again), so node
+						// scale-down waits for it to end, as for a cron run.
+						execution.SafeToEvictAnnotation: "false",
 					},
 				},
 				Spec: podSpec,

@@ -390,12 +390,14 @@ func TestDesiredPodResourcesAttributesDualStackSandboxPod(t *testing.T) {
 }
 
 // The sandbox pool is tainted bex.co/sandbox, so a meter that does not tolerate
-// it never runs where sandbox pods do and no sandbox byte is counted.
-// EgressMeterTargetMissing's expected-node expression (deploy/gitops/base/rules)
-// names exactly these two pool taints, and the Grafana "Egress meter fleet"
+// it never runs where sandbox pods do and no sandbox byte is counted; the
+// same holds for the overflow pool's bex.co/overflow (ADR053 § Overflow onto
+// cpx). EgressMeterTargetMissing's expected-node expression
+// (deploy/gitops/base/rules) names exactly these three pool taints, and the
+// Grafana "Egress meter fleet"
 // panel mirrors it: change all three together. Platform, build-only and
 // control-plane nodes stay un-metered by design.
-func TestDaemonSetToleratesTheServingAndSandboxPoolsOnly(t *testing.T) {
+func TestDaemonSetToleratesTheServingOverflowAndSandboxPoolsOnly(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "egress-meter", "daemonset.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -413,6 +415,7 @@ func TestDaemonSetToleratesTheServingAndSandboxPoolsOnly(t *testing.T) {
 	}
 	want := map[string]corev1.TaintEffect{
 		"bex.co/serving-pool": corev1.TaintEffectNoSchedule,
+		"bex.co/overflow":     corev1.TaintEffectNoSchedule,
 		"bex.co/sandbox":      corev1.TaintEffectNoSchedule,
 	}
 	if len(got) != len(want) {

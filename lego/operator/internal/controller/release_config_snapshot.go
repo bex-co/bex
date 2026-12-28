@@ -681,6 +681,7 @@ func (r *AppReconciler) applyServingDeployment(ctx context.Context, app *appv1al
 		params.platform.gitCommit, announces = provenance.Commit, provenance.NativeInitAnnounces
 		params.healthProbeImage = r.BackupHelperImage
 		params.healthProbeImageVolume = r.HealthProbeImageVolume
+		params.overflow = true
 		// The node the disk's volume is on, which a rolling pass prefers.
 		params.diskNode = r.diskNode(ctx, runtime)
 		params.diskChownImage = r.BackupHelperImage

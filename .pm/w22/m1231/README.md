@@ -1,16 +1,16 @@
 # w22 · m1231 — `bex-tenant-0` overflows onto cpx42 by itself, and hands the nodes back once the eight cx43 have room
 
-**Worker:** worker22 **Goal:** a service that outgrows the eight cx43 gets a node at once from whatever Hetzner has in stock, and that node goes away again as soon as the cx nodes can hold its pods, with no one acting. **Status:** todo
+**Worker:** worker22 **Goal:** a service that outgrows the eight cx43 gets a node at once from whatever Hetzner has in stock, and that node goes away again as soon as the cx nodes can hold its pods, with no one acting. **Status:** todo (t001–t005 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Check what the overflow pool needs before it is built | 30m | — |
-| [t002](t002.md) | The operator gives eligible services the overflow toleration | 2h | t001 |
-| [t003](t003.md) | Admission allows the overflow toleration only where ADR053 says | 1h | t001 |
-| [t004](t004.md) | The node agents run on overflow nodes | 45m | t001 |
-| [t005](t005.md) | A pod waiting for a node the autoscaler is adding says so | 1h | t001 |
+| [t001](done/t001.md) | Check what the overflow pool needs before it is built — **DONE** | 30m | — |
+| [t002](done/t002.md) | The operator gives eligible services the overflow toleration — **DONE** | 2h | t001 |
+| [t003](done/t003.md) | Admission allows the overflow toleration only where ADR053 says — **DONE** | 1h | t001 |
+| [t004](done/t004.md) | The node agents run on overflow nodes — **DONE** | 45m | t001 |
+| [t005](done/t005.md) | A pod waiting for a node the autoscaler is adding says so — **DONE** | 1h | t001 |
 | [t006](t006.md) | Add `bex-tenant-0-overflow` to the overlay, with the validator and the rollout wait | 2h | t002, t003, t004 |
 | [t007](t007.md) | Alerts, dashboards and the records that describe the general pool | 1h | t006 |
 | [t008](t008.md) | Prove on production that the pool grows and hands back | 1h30m | t005, t006, t007 |

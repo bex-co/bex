@@ -289,6 +289,25 @@ spec:
             variables.podMetadata.?labels['app.bex.co/component'].orValue('') == 'build')))
       reason: Forbidden
       message: only an App's own workloads or a KeyValue's StatefulSet may tolerate a dedicated serving pool (exact Equal/NoSchedule toleration of a cataloged pool), and only build Jobs the build-only pool
+    # The overflow pool (docs/ADR053-node-instance-types.md § Overflow onto
+    # cpx, w22/m1231): bex-tenant-0-overflow's cpx42 nodes, which the cluster
+    # autoscaler adds and hands back alone. Its taint is tolerated only in the
+    # exact shape execution.TolerateOverflow writes, only by an App's own
+    # workload, and only by a pod with no persistentVolumeClaim and no
+    # emptyDir: a datastore, a disk, a platform Job or any pod with local
+    # storage would keep the autoscaler from handing the node back.
+    - expression: >-
+        request.operation == 'DELETE' ||
+        !has(variables.pod.tolerations) ||
+        variables.pod.tolerations.all(t,
+          t.?key.orValue('') != 'bex.co/overflow' ||
+          (variables.appOwnedWorkload &&
+           t.?operator.orValue('Equal') == 'Equal' &&
+           t.?value.orValue('') == 'true' &&
+           t.?effect.orValue('') == 'NoSchedule' &&
+           variables.pod.?volumes.orValue([]).all(v, !has(v.persistentVolumeClaim) && !has(v.emptyDir))))
+      reason: Forbidden
+      message: only an App's own workload with no persistentVolumeClaim and no emptyDir may tolerate the overflow pool, and only as Equal bex.co/overflow=true:NoSchedule
     - expression: >-
         request.operation == 'DELETE' ||
         (variables.pod.containers.all(c,

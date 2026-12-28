@@ -59,6 +59,9 @@ spec:
         - key: bex.co/serving-pool
           operator: Exists
           effect: NoSchedule
+        - key: bex.co/overflow
+          operator: Exists
+          effect: NoSchedule
       containers:
         - name: node-driver-registrar
           image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.17.0@sha256:f9de845b170155199f2a2a3f9531cf13d78e31235e9db6b6582a8b0db0a50dad

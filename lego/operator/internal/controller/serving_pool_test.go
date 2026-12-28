@@ -45,12 +45,19 @@ var wantServingPool = map[string]string{
 
 // assertServingPlacement checks a pod spec carries exactly the pool's
 // toleration and required node affinity, or neither for the standard pool.
-func assertServingPlacement(t *testing.T, where, tier string, spec corev1.PodSpec) {
+// A standard-pool pod the projection lets onto the overflow pool (overflow)
+// carries that toleration alone (ADR053 § Overflow onto cpx); a serving-pool
+// pod never does.
+func assertServingPlacement(t *testing.T, where, tier string, spec corev1.PodSpec, overflow bool) {
 	t.Helper()
 	pool := wantServingPool[tier]
 	if pool == "" {
-		if spec.Tolerations != nil || spec.Affinity != nil {
-			t.Errorf("%s tier %q: want no toleration/affinity, got %v / %v", where, tier, spec.Tolerations, spec.Affinity)
+		var want []corev1.Toleration
+		if overflow {
+			want = []corev1.Toleration{overflowToleration}
+		}
+		if !equality.Semantic.DeepEqual(spec.Tolerations, want) || spec.Affinity != nil {
+			t.Errorf("%s tier %q: want tolerations %v and no affinity, got %v / %v", where, tier, want, spec.Tolerations, spec.Affinity)
 		}
 		return
 	}
@@ -80,14 +87,17 @@ func TestTierServingPoolPlacement(t *testing.T) {
 	}
 	for tier := range wantServingPool {
 		app := projectionApp(func(a *appv1alpha1.App) { a.Spec.Tier = tier })
-		assertServingPlacement(t, "deployment", tier, project(app, webParams()).Spec.Template.Spec)
+		p := webParams()
+		p.overflow = true
+		assertServingPlacement(t, "deployment", tier, project(app, p).Spec.Template.Spec, true)
 
 		cron := projectionApp(func(a *appv1alpha1.App) { a.Spec.Tier = tier; a.Spec.Type = appv1alpha1.TypeCronJob })
-		assertServingPlacement(t, "cron", tier, (&AppReconciler{}).cronPodSpec(cron, "image", 0, nil, launchUnknown, "").Spec)
+		assertServingPlacement(t, "cron", tier, (&AppReconciler{}).cronPodSpec(cron, "image", 0, nil, launchUnknown, "").Spec, true)
 
 		job := predeploy.Job(predeploy.Options{Name: "api", Namespace: "default", Revision: "gen-1",
 			Command: []string{"/bin/sh", "-c", "true"}, Resources: resourcesForTier(tier), ServingPool: tiers.Compute.ServingPool(tier)})
-		assertServingPlacement(t, "predeploy", tier, job.Spec.Template.Spec)
+		// No App owns this Job, so it keeps off the overflow pool.
+		assertServingPlacement(t, "predeploy", tier, job.Spec.Template.Spec, false)
 		// HardenPod's pool selector still applies: the dedicated pools'
 		// nodes are tenant nodes too.
 		if got := job.Spec.Template.Spec.NodeSelector[execution.NodePoolLabel]; got != execution.UntrustedNodePool {
@@ -168,7 +178,7 @@ func TestServingPoolPlacementFollowsTierChanges(t *testing.T) {
 	for _, tier := range []string{"pro-ultra", "pro", "pro-max"} {
 		app.Spec.Tier = tier
 		applyDeploymentSpec(dep, app, webParams())
-		assertServingPlacement(t, "re-projected deployment", tier, dep.Spec.Template.Spec)
+		assertServingPlacement(t, "re-projected deployment", tier, dep.Spec.Template.Spec, false)
 	}
 }
 
@@ -217,7 +227,7 @@ func TestValkeyPodServingPoolPlacement(t *testing.T) {
 		intent := keyValueIntent{plan: plan, authSecretName: "a", platformSecretName: "p"}
 		applyValkeyPodSpec(&spec, kv, intent)
 		// assertServingPlacement reads the compute routing; reuse it by tier name.
-		assertServingPlacement(t, "valkey", tier, spec)
+		assertServingPlacement(t, "valkey", tier, spec, false)
 		again := *spec.DeepCopy()
 		applyValkeyPodSpec(&again, kv, intent)
 		if !equality.Semantic.DeepEqual(spec, again) {

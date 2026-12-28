@@ -20,6 +20,7 @@ package execution
 
 import (
 	"context"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -102,6 +103,18 @@ const (
 	// workload — smaller tiers, builds, datastores — off them, so a pool node
 	// exists (and is billed) only while such a service runs.
 	ServingPoolKey = "bex.co/serving-pool"
+
+	// OverflowTaintKey/Value name the NoSchedule (and PreferNoSchedule) taint
+	// of bex-tenant-0-overflow, the cpx42 nodes the cluster autoscaler adds
+	// when bex-tenant-0's eight cx43 are full and removes once their pods fit
+	// back on them (docs/ADR053-node-instance-types.md § Overflow onto cpx).
+	// Only a pod the autoscaler can move back tolerates it (TolerateOverflow).
+	OverflowTaintKey   = "bex.co/overflow"
+	OverflowTaintValue = "true"
+
+	// SafeToEvictAnnotation set to "false" on a pod keeps the cluster
+	// autoscaler from removing its node while it runs.
+	SafeToEvictAnnotation = "cluster-autoscaler.kubernetes.io/safe-to-evict"
 
 	// LabelProtectedFromTenantMount marks an operator-projected Secret that a
 	// tenant workload must never mount (codex F1) — e.g. the shared S3 backup
@@ -212,6 +225,41 @@ func PlaceOnServingPool(spec *corev1.PodSpec, pool string) {
 			}},
 		},
 	}}
+}
+
+// TolerateOverflow settles an App's own pod's overflow toleration (ADR053 §
+// Overflow onto cpx): Equal bex.co/overflow=true:NoSchedule when the pod is
+// one the cluster autoscaler can move back off an overflow node, none
+// otherwise. That is a pod with no serving pool, no persistentVolumeClaim and
+// no emptyDir: a serving-pool pod belongs on its own pool, and a volume of
+// either kind would keep the autoscaler from handing the node back. The pod
+// does not tolerate the pool's PreferNoSchedule taint, so the scheduler still
+// prefers a bex-tenant-0 node with room. Call it after PlaceOnServingPool and
+// after the last volume is added; the admission policy
+// (operator-workload-admission.yaml) refuses the toleration anywhere else.
+func TolerateOverflow(spec *corev1.PodSpec) {
+	spec.Tolerations = slices.DeleteFunc(spec.Tolerations, func(t corev1.Toleration) bool { return t.Key == OverflowTaintKey })
+	if len(spec.Tolerations) == 0 {
+		spec.Tolerations = nil
+	}
+	if !movableToOverflow(spec) {
+		return
+	}
+	spec.Tolerations = append(spec.Tolerations, corev1.Toleration{
+		Key:      OverflowTaintKey,
+		Operator: corev1.TolerationOpEqual,
+		Value:    OverflowTaintValue,
+		Effect:   corev1.TaintEffectNoSchedule,
+	})
+}
+
+// movableToOverflow reports a pod TolerateOverflow lets onto the overflow
+// pool: no serving-pool toleration, no persistentVolumeClaim, no emptyDir.
+func movableToOverflow(spec *corev1.PodSpec) bool {
+	return !slices.ContainsFunc(spec.Tolerations, func(t corev1.Toleration) bool { return t.Key == ServingPoolKey }) &&
+		!slices.ContainsFunc(spec.Volumes, func(v corev1.Volume) bool {
+			return v.PersistentVolumeClaim != nil || v.EmptyDir != nil
+		})
 }
 
 // TolerateServingPool lets a pod that must sit beside an App's own pod — the

@@ -8204,7 +8204,7 @@ dashboards:
              "targets": [
                 {
                  "refId": "A",
-                 "expr": "count(kube_node_info unless on (node) kube_node_spec_taint{effect=~\"NoSchedule|NoExecute\", key!~\"node\\\\.kubernetes\\\\.io/.*|bex\\\\.co/serving-pool|bex\\\\.co/sandbox\"})",
+                 "expr": "count(kube_node_info unless on (node) kube_node_spec_taint{effect=~\"NoSchedule|NoExecute\", key!~\"node\\\\.kubernetes\\\\.io/.*|bex\\\\.co/serving-pool|bex\\\\.co/overflow|bex\\\\.co/sandbox\"})",
                  "legendFormat": "expected (metered nodes: serving, sandbox and untainted)"
                 },
                 {

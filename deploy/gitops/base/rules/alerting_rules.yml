@@ -1348,14 +1348,14 @@ groups:
           !=
           count(
             kube_node_info
-            unless on (node) kube_node_spec_taint{effect=~"NoSchedule|NoExecute", key!~"node\\.kubernetes\\.io/.*|bex\\.co/serving-pool|bex\\.co/sandbox"}
+            unless on (node) kube_node_spec_taint{effect=~"NoSchedule|NoExecute", key!~"node\\.kubernetes\\.io/.*|bex\\.co/serving-pool|bex\\.co/overflow|bex\\.co/sandbox"}
           )
         for: 2m
         labels:
           severity: critical
         annotations:
           summary: "Not every metered node has a scrapeable egress meter"
-          description: "Outbound accounting is incomplete: the Ready egress-meter target count differs from the number of nodes the meter DaemonSet can schedule on (nodes with no pool taint, plus the serving and sandbox pools). Do not collect affected hourly egress windows. Debug: kubectl -n bex-system get pods -l app.bex.co/component=egress-meter -o wide; kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key"
+          description: "Outbound accounting is incomplete: the Ready egress-meter target count differs from the number of nodes the meter DaemonSet can schedule on (nodes with no pool taint, plus the serving, overflow and sandbox pools). Do not collect affected hourly egress windows. Debug: kubectl -n bex-system get pods -l app.bex.co/component=egress-meter -o wide; kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key"
 
       - alert: EgressMeterUnhealthy
         expr: min by (node) (bex_egress_meter_healthy) == 0

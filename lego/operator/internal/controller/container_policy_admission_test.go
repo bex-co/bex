@@ -532,6 +532,77 @@ var _ = Describe("Application container policy admission", func() {
 			}
 		}
 
+		By("confining the overflow toleration to an App's own movable pods (ADR053 § Overflow onto cpx, w22/m1231)")
+		expectOverflowDenied := func(err error, scenario string) {
+			expectDenied(err, scenario)
+			Expect(err.Error()).To(ContainSubstring("may tolerate the overflow pool"), scenario)
+		}
+		overflowed := 0
+		for _, workload := range admissionApplicationWorkloads(workspace, "") {
+			if !toleratesOverflow(admissionPodTemplate(workload).Spec) {
+				continue
+			}
+			overflowed++
+			scenario := fmt.Sprintf("%T %s", workload, workload.GetName())
+			Expect(operator.Create(ctx, admissionFreshWorkload(workload), client.DryRunAll)).To(Succeed(), scenario)
+			overflowAt := func(p *corev1.PodTemplateSpec) *corev1.Toleration {
+				i := slices.IndexFunc(p.Spec.Tolerations, func(t corev1.Toleration) bool { return t.Key == execution.OverflowTaintKey })
+				return &p.Spec.Tolerations[i]
+			}
+			for _, mutation := range []struct {
+				name   string
+				change func(client.Object, *corev1.PodTemplateSpec)
+			}{
+				{"every-effect", func(_ client.Object, p *corev1.PodTemplateSpec) { overflowAt(p).Effect = "" }},
+				{"any-value", func(_ client.Object, p *corev1.PodTemplateSpec) {
+					overflowAt(p).Operator, overflowAt(p).Value = corev1.TolerationOpExists, ""
+				}},
+				{"other-value", func(_ client.Object, p *corev1.PodTemplateSpec) { overflowAt(p).Value = "false" }},
+				{"unowned", func(o client.Object, _ *corev1.PodTemplateSpec) { o.SetOwnerReferences(nil) }},
+				{"forged-app-uid", func(_ client.Object, p *corev1.PodTemplateSpec) { p.Labels["app.bex.co/app-uid"] = "foreign-uid" }},
+				{"persistent-volume-claim", func(_ client.Object, p *corev1.PodTemplateSpec) {
+					p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "claimed", VolumeSource: corev1.VolumeSource{
+						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "claimed"}}})
+				}},
+				{"empty-dir", func(_ client.Object, p *corev1.PodTemplateSpec) {
+					p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "scratch", VolumeSource: corev1.VolumeSource{
+						EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+				}},
+			} {
+				bad := workload.DeepCopyObject().(client.Object)
+				mutation.change(bad, admissionPodTemplate(bad))
+				expectOverflowDenied(operator.Create(ctx, admissionFreshWorkload(bad), client.DryRunAll), scenario+"/"+mutation.name)
+			}
+		}
+		// The three services' Deployments, the CronJob and its manual run,
+		// the pre-deploy Job and the one-off job's Job.
+		Expect(overflowed).To(Equal(7), "every App runtime workload of a free service takes the overflow toleration")
+		// A datastore's or a static site's workload may not carry it, nor an
+		// App's disk backup or restore beside its volume; the rule admits an
+		// App's own pod with no local storage, whatever it runs (the disk
+		// snapshot purge mounts nothing).
+		deniedPlatform := 0
+		for _, workload := range admissionPlatformWorkloads(workspace) {
+			bad := admissionFreshWorkload(workload)
+			pod := admissionPodTemplate(bad)
+			pod.Spec.Tolerations = append(pod.Spec.Tolerations, overflowToleration)
+			scenario := fmt.Sprintf("%T %s with the overflow toleration", workload, workload.GetName())
+			appControlled := slices.ContainsFunc(workload.GetOwnerReferences(), func(o metav1.OwnerReference) bool {
+				return o.Kind == "App" && o.Controller != nil && *o.Controller
+			})
+			localStorage := slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool {
+				return v.PersistentVolumeClaim != nil || v.EmptyDir != nil
+			})
+			if appControlled && !localStorage {
+				Expect(operator.Create(ctx, bad, client.DryRunAll)).To(Succeed(), scenario)
+				continue
+			}
+			deniedPlatform++
+			expectOverflowDenied(operator.Create(ctx, bad, client.DryRunAll), scenario)
+		}
+		Expect(deniedPlatform).To(BeNumerically(">=", len(admissionPlatformWorkloads(workspace))-1),
+			"every platform workload but the volume-free disk purge is refused the overflow toleration")
+
 		By("confining the bex-disk-chown init container to App-owned disk Deployments (w6/m716)")
 		for _, hostUsers := range []bool{false, true} {
 			app := &appv1alpha1.App{

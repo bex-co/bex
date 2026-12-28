@@ -565,6 +565,9 @@ func (r *AppReconciler) appJobPodTemplate(ctx context.Context, app *appv1alpha1.
 		return corev1.PodTemplateSpec{}, "", err
 	}
 	withManagedOIDCPod(&tmpl, view, oidc)
+	// Settled again over the shell's volumes: a helper installed into an
+	// emptyDir keeps the job off the overflow pool.
+	execution.TolerateOverflow(&tmpl.Spec)
 	return tmpl, image, nil
 }
 

@@ -239,6 +239,11 @@ type deploymentParams struct {
 	// sshHelper is an App the SSH gateway opens sessions on, whose pods
 	// carry bex's helpers for its file transfer (sshHelperEligible, w6/m996).
 	sshHelper bool
+	// overflow gives a pod the autoscaler can move back the overflow pool's
+	// toleration (execution.TolerateOverflow, ADR053 § Overflow onto cpx).
+	// Adopted lazily on stored templates (keepStoredTemplate), so the
+	// operator release that ships it rolls no service by itself.
+	overflow bool
 }
 
 // usesHealthProbeBinary reports whether the App's pods carry bex's
@@ -886,8 +891,13 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 	if renderAPIURLStale {
 		keptRenderAPIURL = ""
 	}
+	// So is the overflow toleration (w22/m1231): an eligible service takes
+	// it with its next deploy, restart or settings change, and until then
+	// its new instances wait for room on bex-tenant-0 as before.
+	keptOverflow := storedToleratesOverflow(stored.Spec)
+	overflowStale := keptOverflow != p.overflow
 	stale := slices.Contains([]bool{
-		probeStale, imageVolumeStale, startupStale, nodeStale, diskChownImageStale, renderAPIURLStale,
+		probeStale, imageVolumeStale, startupStale, nodeStale, diskChownImageStale, renderAPIURLStale, overflowStale,
 	}, true)
 	if stale {
 		// Keep whatever the stored template carries when nothing else
@@ -905,12 +915,19 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		kept.healthProbeImageVolume = keptImageVolume
 		kept.diskChownImage = keptDiskChownImage
 		kept.renderAPIURL = keptRenderAPIURL
+		kept.overflow = keptOverflow
 		projectDeployment(unchanged, app, kept, probeHost)
 		if templateEqualIgnoringIsolation(&unchanged.Spec.Template, &stored) {
 			return kept
 		}
 	}
 	return p
+}
+
+// storedToleratesOverflow reports whether a stored pod template carries the
+// overflow pool's toleration.
+func storedToleratesOverflow(stored corev1.PodSpec) bool {
+	return slices.ContainsFunc(stored.Tolerations, func(t corev1.Toleration) bool { return t.Key == execution.OverflowTaintKey })
 }
 
 // storedHasEnv reports whether the stored app container declares an env entry
@@ -1067,6 +1084,11 @@ func projectDeployment(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymen
 	// A tier no standard serving node can hold runs on its dedicated pool
 	// (w2/m250); every other tier keeps no toleration/affinity at all.
 	execution.PlaceOnServingPool(&dep.Spec.Template.Spec, tiers.Compute.ServingPool(app.Spec.Tier))
+	// One the autoscaler can move back may also run on the overflow pool
+	// (ADR053 § Overflow onto cpx), after every volume above is in place.
+	if p.overflow {
+		execution.TolerateOverflow(&dep.Spec.Template.Spec)
+	}
 	// A disk-bearing App's next instance prefers its volume's node (disk.go).
 	preferDiskNode(&dep.Spec.Template.Spec, app, p.diskNode)
 	// A service that can scale runs each instance on a node of its own

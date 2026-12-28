@@ -40,11 +40,16 @@ spec:
       # Apps, so the meter tolerates their taint — any pool value. The sandbox
       # pool (taint bex.co/sandbox, ADR042 D3) runs every /v1/sandboxes
       # sandbox, whose public egress is metered per workspace (ADR104
-      # D11), so the meter tolerates that taint too. Keep
+      # D11), so the meter tolerates that taint too. So do the overflow
+      # pool's nodes (taint bex.co/overflow, ADR053 § Overflow onto cpx),
+      # which run the tenant Apps bex-tenant-0 has no room for. Keep
       # EgressMeterTargetMissing's expected-node expression (and the Grafana
       # "Egress meter fleet" panel that mirrors it) in step.
       tolerations:
         - key: bex.co/serving-pool
+          operator: Exists
+          effect: NoSchedule
+        - key: bex.co/overflow
           operator: Exists
           effect: NoSchedule
         - key: bex.co/sandbox
