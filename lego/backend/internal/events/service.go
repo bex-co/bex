@@ -1269,8 +1269,9 @@ type Filter struct {
 }
 
 // typeArg is the type filter's name where it is one string, several types
-// joined by commas: REST and GraphQL's `type`. The others are lists,
-// list_events' eventTypes and GraphQL's include.
+// joined by commas: REST and GraphQL's `type`, and list_events' eventTypes,
+// which Render's handler joins into its REST list's `type`. The other is a
+// list, GraphQL's include.
 const typeArg = "type"
 
 // FilterOf builds a Filter from the five params Render's endpoint takes, as
@@ -1308,15 +1309,26 @@ func filterOf(arg string, eventTypes []string, since, until time.Time, cursor st
 	if err := core.ZeroFirstThousand.CheckPageLimit(limit); err != nil {
 		return Filter{}, err
 	}
-	f := Filter{Since: since, Until: until, Cursor: cursor, Limit: core.ZeroFirstThousand.PageLimitOrAbsent(limit)}
-	for i, t := range eventTypes {
-		types := splitTypes(t)
-		if j := slices.IndexFunc(types, func(t string) bool { return !KnownEventType(t) }); j >= 0 {
-			return Filter{}, errUnknownEventType(arg, i, types[j])
-		}
-		f.Types = appendMissing(f.Types, types...)
+	types, err := typesOf(arg, eventTypes)
+	if err != nil {
+		return Filter{}, err
 	}
-	return f, nil
+	return Filter{Types: types, Since: since, Until: until, Cursor: cursor, Limit: core.ZeroFirstThousand.PageLimitOrAbsent(limit)}, nil
+}
+
+// typesOf is the types a filter's entries name, each entry split at its commas
+// (splitTypes) and each type kept once, or errUnknownEventType for the first
+// the feed does not know.
+func typesOf(arg string, entries []string) ([]string, error) {
+	var types []string
+	for i, entry := range entries {
+		listed := splitTypes(entry)
+		if j := slices.IndexFunc(listed, func(t string) bool { return !KnownEventType(t) }); j >= 0 {
+			return nil, errUnknownEventType(arg, i, listed[j])
+		}
+		types = appendMissing(types, listed...)
+	}
+	return types, nil
 }
 
 // renderListEventTypes is Render's list-events `type` enum in the pinned
@@ -1362,9 +1374,9 @@ func KnownEventType(t string) bool {
 }
 
 // errUnknownEventType refuses a type the feed does not know under the name
-// the call sent it as: a `type` in Render's sentence (RefuseEventType), or a
-// list argument's entry, `eventTypes[1] must be one of …` with Render's types
-// in the pinned OpenAPI's order (w34-routine/582).
+// the call sent it as: a `type` in Render's sentence (RefuseEventType), or an
+// entry of GraphQL's include, bex's own argument, `include[1] must be one of
+// …` with Render's types in the pinned OpenAPI's order (w34-routine/582).
 func errUnknownEventType(arg string, entry int, sent string) error {
 	if arg == typeArg {
 		return RefuseEventType(sent)

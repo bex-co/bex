@@ -44,8 +44,11 @@ import (
 // same types, ids, details and cursors, and the same multi-type semantics —
 // eventTypes ["a","b"] is REST's `?type=a,b`, exactly the collapse Render's own
 // server performs (pkg/event/tools.go: strings.Join(eventTypes, ",")). It
-// refuses what REST's request gate refuses (FilterOf, w2/m1008): an unknown
-// type, a limit outside 1-100, a malformed bound and an inverted window.
+// refuses what REST's request gate refuses (w2/m1008), relayed as Render's
+// handler relays its REST list's 400 (mcputil.RelayedRefusal, w6/453): an
+// unknown type, a cursor no list issued and a limit outside 0-100. A bound that
+// does not parse is the handler's own refusal, in its own words. An inverted
+// window lists nothing.
 
 // listEventsDefaultLookback is upstream list_events' window when the caller
 // names no startTime (render-mcp-server pkg/event/tools.go defaultLookback).
@@ -94,23 +97,29 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			"Events cover services only, not Postgres or Key Value instances.",
 		InputSchema: mcputil.InputSchema[listEventsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEventsArgs) (*mcp.CallToolResult, any, error) {
+		// Render's handler reads the bounds, then its REST list judges the
+		// types, before the service (read live 2026-12-27 and 2026-12-28,
+		// w6/453). The types are a public vocabulary, so their refusal tells a
+		// caller who may not read the service nothing about it; every other
+		// refusal waits for the authorization.
+		since, until, boundErr := in.window()
+		if boundErr == nil {
+			if _, err := typesOf(typeArg, in.EventTypes); err != nil {
+				return nil, nil, mcputil.RelayedRefusal(err)
+			}
+		}
 		events, err := s.listWith(ctx, in.ServiceID, func() (Filter, error) {
-			// An explicit limit outside 0-100 is refused as Render's REST
-			// refuses the limit its list_events forwards unchanged, a zero
-			// reads REST's first 1000, and an omitted one is the default page.
-			limit, _, err := core.ZeroFirstThousand.OptionalPageLimit(in.Limit)
+			if boundErr != nil {
+				return Filter{}, boundErr
+			}
+			if _, err := core.DecodeKeysetCursor(in.Cursor); err != nil {
+				return Filter{}, mcputil.RelayedRefusal(err)
+			}
+			limit, err := in.pageLimit()
 			if err != nil {
 				return Filter{}, err
 			}
-			since, err := parseListEventsTime("startTime", in.StartTime)
-			if err != nil {
-				return Filter{}, err
-			}
-			until, err := parseListEventsTime("endTime", in.EndTime)
-			if err != nil {
-				return Filter{}, err
-			}
-			filter, err := filterOf("eventTypes", in.EventTypes, since, until, in.Cursor, limit)
+			filter, err := filterOf(typeArg, in.EventTypes, since, until, in.Cursor, limit)
 			if err != nil {
 				return Filter{}, err
 			}
@@ -133,6 +142,27 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// by the last item's cursor (or a quoted empty string for an empty page).
 		return mcputil.RenderListWithCursor(out, cursor)
 	})
+}
+
+// window is the call's bounds, or Render's handler's refusal of the first that
+// does not parse.
+func (in listEventsArgs) window() (since, until time.Time, err error) {
+	if since, err = parseListEventsTime("startTime", in.StartTime); err != nil {
+		return since, until, err
+	}
+	until, err = parseListEventsTime("endTime", in.EndTime)
+	return since, until, err
+}
+
+// pageLimit is the page the call's limit reads: the default when it is left
+// out, the first 1000 events for a zero, as Render's REST list reads the one
+// its tool forwards, and that list's refusal, relayed, of one outside 0-100.
+func (in listEventsArgs) pageLimit() (int, error) {
+	limit, _, err := core.ZeroFirstThousand.OptionalPageLimit(in.Limit)
+	if err != nil {
+		return 0, mcputil.RelayedRefusal(core.BadRequestSentence(core.LimitRangeSentence(int64(*in.Limit), core.MaxPageLimit, core.ZeroLimitSentence)))
+	}
+	return limit, nil
 }
 
 // parseListEventsTime reads list_events' startTime or endTime as Render's

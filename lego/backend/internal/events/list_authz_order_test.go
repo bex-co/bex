@@ -153,7 +153,10 @@ func TestMCPListEventsAuthorizesBeforeJudgingTimeBounds(t *testing.T) {
 // TestServiceEventsAuthorizeBeforeJudgingArguments is the invariant through
 // REST, GraphQL serviceEvents and MCP list_events: a caller
 // outside the workspace naming a bad bound, type or limit reads the authz
-// refusal, and a member reads the argument's 400.
+// refusal, and a member reads the argument's 400. list_events' event type is
+// the exception: Render's tool refuses one before it looks the service up
+// (w6/453), so a caller outside the workspace reads its refusal, the same for
+// a service that exists and one that does not.
 func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 	svc, _ := orderService()
 	mux := http.NewServeMux()
@@ -216,14 +219,24 @@ func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	for _, args := range []map[string]any{{"startTime": "yesterday"}, {"eventTypes": []string{"not_a_type"}}, {"limit": -1}} {
-		args["serviceId"] = "web"
+	refusal := func(args map[string]any) string {
+		t.Helper()
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_events", Arguments: args})
 		if err != nil || !res.IsError {
 			t.Fatalf("denied list_events(%v) = %+v, %v; want a refusal", args, res, err)
 		}
-		if text := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "forbidden") {
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	for _, args := range []map[string]any{{"startTime": "yesterday"}, {"limit": -1}, {"cursor": "zzz"},
+		{"startTime": "yesterday", "eventTypes": []string{"not_a_type"}}} {
+		args["serviceId"] = "web"
+		if text := refusal(args); !strings.Contains(text, "forbidden") {
 			t.Errorf("denied list_events(%v) = %q, want forbidden, not the argument", args, text)
+		}
+	}
+	for _, service := range []string{"web", "no-such-service"} {
+		if text := refusal(map[string]any{"serviceId": service, "eventTypes": []string{"not_a_type"}}); text != "received response code 400: event type is invalid" {
+			t.Errorf("denied list_events of %s naming an unknown type = %q, want the type's refusal", service, text)
 		}
 	}
 }

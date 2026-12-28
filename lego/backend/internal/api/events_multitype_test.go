@@ -188,6 +188,8 @@ func TestABlankEventTypeIsRefusedOnEverySurface(t *testing.T) {
 	const (
 		blank  = `"event type is invalid: "`
 		padded = `"event type is invalid"`
+		// list_events relays that sentence as Render's tool does (w6/453).
+		relayed = "received response code 400: event type is invalid: "
 	)
 	for name, tc := range map[string]struct {
 		call func() string
@@ -200,10 +202,10 @@ func TestABlankEventTypeIsRefusedOnEverySurface(t *testing.T) {
 		`GraphQL type ""`:      {func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "") { id } }`) }, blank},
 		`GraphQL type "  "`:    {func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "  ") { id } }`) }, padded},
 		`GraphQL include [""]`: {func() string { return graphQL(`{ serviceEvents(serviceId: "web", include: [""]) { id } }`) }, "include[0] must be one of"},
-		`MCP list_events [""]`: {func() string { return mcpTool("list_events", map[string]any{"eventTypes": []string{""}}) }, "eventTypes[0] must be one of"},
+		`MCP list_events [""]`: {func() string { return mcpTool("list_events", map[string]any{"eventTypes": []string{""}}) }, relayed},
 		`MCP list_events [type, ""]`: {func() string {
 			return mcpTool("list_events", map[string]any{"eventTypes": []string{"deploy_ended", ""}})
-		}, "eventTypes[1] must be one of"},
+		}, relayed},
 	} {
 		fake.gotFil = store.ServiceEventFilter{}
 		if got := tc.call(); !strings.Contains(got, tc.want) {
@@ -221,7 +223,7 @@ func TestABlankEventTypeIsRefusedOnEverySurface(t *testing.T) {
 		"MCP list_events": func() string { return mcpTool("list_events", map[string]any{}) },
 	} {
 		fake.gotFil = store.ServiceEventFilter{}
-		if got := call(); fake.gotFil.Limit == 0 || strings.Contains(got, "must be one of") {
+		if got := call(); fake.gotFil.Limit == 0 || strings.Contains(got, "event type is invalid") {
 			t.Errorf("%s with no type = %.120s, want every type listed", name, got)
 		}
 	}

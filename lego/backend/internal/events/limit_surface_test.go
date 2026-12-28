@@ -152,8 +152,10 @@ func TestOutOfRangeLimitIsRefusedOnEverySurface(t *testing.T) {
 		if got := graphQLEventsError(t, limitFixture(), ctx, `, limit: `+n); got != want {
 			t.Errorf("GraphQL limit: %d = %q, want %q", limit, got, want)
 		}
-		if got := mcpEventsError(t, limitFixture(), ctx, "list_events", map[string]any{"serviceId": "web", "limit": limit}); got != want {
-			t.Errorf("MCP list_events limit %d = %q, want %q", limit, got, want)
+		// list_events relays the sentence as Render's tool does (w6/453).
+		relayed := "received response code 400: " + coretest.LimitRefusal(limit)
+		if got := mcpEventsError(t, limitFixture(), ctx, "list_events", map[string]any{"serviceId": "web", "limit": limit}); got != relayed {
+			t.Errorf("MCP list_events limit %d = %q, want %q", limit, got, relayed)
 		}
 	}
 	// Both ends of the range are served.
