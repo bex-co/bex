@@ -28,6 +28,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"golang.org/x/sys/unix"
 )
 
 type ByteMeter struct {
@@ -49,7 +50,7 @@ func NewByteMeter(registry prometheus.Registerer, subsystem, resourceKind string
 		}, []string{"resource_id", "resource_kind"}),
 		rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: namespace, Subsystem: subsystem, Name: "connections_rejected_total",
-			Help: "Connections shed by the admission limiter, by reason (global|source|handshake|resource).",
+			Help: "Connections shed by the admission limiter, by reason (global|source|handshake|resource|workspace).",
 		}, []string{"reason"}),
 		healthy: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: namespace, Subsystem: subsystem, Name: "healthy",
@@ -163,13 +164,17 @@ func (m *ByteMeter) AwaitFinalScrape(wait time.Duration) bool {
 // arrive (w6/148). maxLifetime caps the total duration of the routed copy,
 // however busy. A non-positive value disables that bound, and both proxies
 // disable both by default (StreamBounds, w6/149). Either direction ending
-// closes both conns so the peer copy unblocks — no leaked goroutine.
+// closes both conns so the peer copy unblocks — no leaked goroutine. A side
+// that pauses holds back the other's sender (boundUnsent) and loses nothing,
+// however long the pause.
 func CopyBidirectional(
 	client, backend net.Conn,
 	meter *ByteMeter,
 	resourceID, resourceKind string,
 	idle, maxLifetime time.Duration,
 ) {
+	boundUnsent(client)
+	boundUnsent(backend)
 	bounds := newStreamBounds(idle, maxLifetime)
 	var once sync.Once
 	closeBoth := func() {
@@ -194,6 +199,34 @@ func CopyBidirectional(
 	}()
 	<-done
 	<-done
+}
+
+// maxUnsent is about how many bytes a relayed stream leaves waiting in the
+// pod's kernel memory for a peer that has paused; the rest stays with its
+// sender (docs/ADR009-postgresql-management.md § Memory for what a proxy
+// admits). It is no cap on the send buffer, which still grows with what is in
+// flight, so a distant client keeps its throughput.
+const maxUnsent = 32 * 1024
+
+// boundUnsent applies maxUnsent to the TCP socket under conn, through the TLS
+// and replay layers a regional stream puts over it. A conn with no TCP socket,
+// such as a test's pipe, is left as it is.
+func boundUnsent(conn net.Conn) {
+	for {
+		switch c := conn.(type) {
+		case *net.TCPConn:
+			if raw, err := c.SyscallConn(); err == nil {
+				_ = raw.Control(func(fd uintptr) {
+					_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, maxUnsent)
+				})
+			}
+			return
+		case interface{ NetConn() net.Conn }:
+			conn = c.NetConn()
+		default:
+			return
+		}
+	}
 }
 
 // streamBounds is one relayed stream's idle and lifetime bounds. Both

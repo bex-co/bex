@@ -912,7 +912,7 @@ func TestStalledBackendSSLReplyReleasesTheSlots(t *testing.T) {
 			t.Fatal("a global slot is still held")
 		}
 	}
-	if _, ok := limiter.AcquireRoute("default/mydb/mydb", 1); !ok {
+	if _, shed := limiter.AcquireRoute("default", "default/mydb/mydb", 1); shed != "" {
 		t.Fatal("the route's slot is still held")
 	}
 }

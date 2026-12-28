@@ -50,16 +50,18 @@ const (
 	refusedSrcTwo = "198.51.100.10"
 )
 
-// countingListener counts the connections it accepts.
+// countingListener counts the connections it accepts, and keeps the latest.
 type countingListener struct {
 	net.Listener
 	accepted atomic.Int64
+	latest   atomic.Pointer[net.TCPConn]
 }
 
 func (l *countingListener) Accept() (net.Conn, error) {
 	conn, err := l.Listener.Accept()
 	if err == nil {
 		l.accepted.Add(1)
+		l.latest.Store(conn.(*net.TCPConn))
 	}
 	return conn, err
 }

@@ -31,26 +31,26 @@ import (
 
 // Environment is where a proxy reads its configuration at startup
 // (w22/m1217). Each variable is Prefix and its suffix, ADDR, METRICS_ADDR,
-// MAX_CONNS, MAX_CONNS_PER_SOURCE, MAX_HANDSHAKES_PER_NETWORK, IDLE_TIMEOUT,
-// MAX_LIFETIME or DRAIN_SECONDS, except the trusted PROXY peers, which both
-// proxies read from BEX_PROXY_PROTOCOL_TRUSTED_CIDRS. The other fields are
-// the defaults.
+// MAX_CONNS, MAX_CONNS_PER_WORKSPACE, MAX_CONNS_PER_SOURCE,
+// MAX_HANDSHAKES_PER_NETWORK, IDLE_TIMEOUT, MAX_LIFETIME or DRAIN_SECONDS,
+// except the trusted PROXY peers, which both proxies read from
+// BEX_PROXY_PROTOCOL_TRUSTED_CIDRS. The other fields are the defaults.
 type Environment struct {
 	// Prefix is BEX_PROXY_ for pg-sni-proxy and BEX_KV_PROXY_ for
 	// kv-sni-proxy, the names their DaemonSets set.
 	Prefix string
 	// Addr and MetricsAddr are the client and Prometheus listeners' addresses.
 	Addr, MetricsAddr string
-	// MaxConns, MaxConnsPerSource and MaxHandshakesPerNetwork are the
-	// Limiter's caps; 0 disables one.
-	MaxConns, MaxConnsPerSource, MaxHandshakesPerNetwork int
+	// MaxConns, MaxConnsPerWorkspace, MaxConnsPerSource and
+	// MaxHandshakesPerNetwork are the Limiter's caps; 0 disables one.
+	MaxConns, MaxConnsPerWorkspace, MaxConnsPerSource, MaxHandshakesPerNetwork int
 }
 
 // Config is what a proxy read from its Environment.
 type Config struct {
-	Addr, MetricsAddr                                    string
-	TrustedProxyCIDRs                                    []netip.Prefix
-	MaxConns, MaxConnsPerSource, MaxHandshakesPerNetwork int
+	Addr, MetricsAddr                                                          string
+	TrustedProxyCIDRs                                                          []netip.Prefix
+	MaxConns, MaxConnsPerWorkspace, MaxConnsPerSource, MaxHandshakesPerNetwork int
 	// Idle and MaxLifetime bound each stream (StreamBounds), and DrainTimeout
 	// the drain a release's SIGTERM starts (DrainSeconds).
 	Idle, MaxLifetime, DrainTimeout time.Duration
@@ -71,6 +71,7 @@ func (e Environment) Load(log logr.Logger) (Config, bool) {
 		MetricsAddr:             env.Or(e.Prefix+"METRICS_ADDR", e.MetricsAddr),
 		TrustedProxyCIDRs:       trusted,
 		MaxConns:                envInt(log, e.Prefix+"MAX_CONNS", e.MaxConns),
+		MaxConnsPerWorkspace:    envInt(log, e.Prefix+"MAX_CONNS_PER_WORKSPACE", e.MaxConnsPerWorkspace),
 		MaxConnsPerSource:       envInt(log, e.Prefix+"MAX_CONNS_PER_SOURCE", e.MaxConnsPerSource),
 		MaxHandshakesPerNetwork: envInt(log, e.Prefix+"MAX_HANDSHAKES_PER_NETWORK", e.MaxHandshakesPerNetwork),
 	}
@@ -85,6 +86,7 @@ func (e Environment) Load(log logr.Logger) (Config, bool) {
 // NewLimiter builds a Limiter with c's caps.
 func (c Config) NewLimiter() *Limiter {
 	limiter := NewLimiter(c.MaxConns, c.MaxConnsPerSource)
+	limiter.SetWorkspaceLimit(c.MaxConnsPerWorkspace)
 	limiter.SetHandshakeLimit(c.MaxHandshakesPerNetwork)
 	return limiter
 }

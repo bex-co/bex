@@ -101,6 +101,10 @@ func (c *replayConn) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
+// NetConn is the connection under c, as tls.Conn's is, so the relay reaches
+// the stream's TCP socket.
+func (c *replayConn) NetConn() net.Conn { return c.Conn }
+
 type sniMode int
 
 const (
@@ -225,11 +229,12 @@ func handleRegionalConn(
 	_ = tlsServer.SetDeadline(time.Time{})
 	_ = conn.SetDeadline(time.Time{})
 
-	releaseRoute, ok := limiter.AcquireRoute(route.Route, route.Capacity)
-	if !ok {
+	releaseRoute, shed := limiter.AcquireRoute(route.Workspace, route.Route, route.Capacity)
+	if shed != "" {
 		clear(raw.Bytes())
-		meter.Reject(sniproxy.ScopeResource)
-		logger.Info("connection rejected: route at capacity", "resource", route.ResourceID, "capacity", route.Capacity)
+		meter.Reject(shed)
+		logger.Info("connection rejected: at capacity", "reason", shed,
+			"resource", route.ResourceID, "capacity", route.Capacity, "workspace", route.Workspace)
 		_ = tlsServer.SetWriteDeadline(time.Now().Add(handshakeTimeout))
 		_, _ = io.WriteString(tlsServer, maxClientsReply)
 		return

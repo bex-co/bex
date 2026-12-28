@@ -45,9 +45,13 @@ const (
 
 	// Admission bounds (finding 6); 0 disables a dimension. The pg-sni-proxy
 	// mirror: each store's route admits twice its plan's limit, and these
-	// protect the process only (w6/m457, docs/ADR021 § 9).
-	defaultMaxConns          = 4096 // BEX_KV_PROXY_MAX_CONNS
-	defaultMaxConnsPerSource = 0    // BEX_KV_PROXY_MAX_CONNS_PER_SOURCE
+	// protect the process and its other clients (docs/ADR021 § 9). All of one
+	// workspace's stores share half the process: 6,144 over three replicas
+	// holds every plan up to pro's 5,000, and not pro_plus or pro_max
+	// (docs/ADR018, Datastore connection limits by plan).
+	defaultMaxConns             = 4096 // BEX_KV_PROXY_MAX_CONNS
+	defaultMaxConnsPerWorkspace = 2048 // BEX_KV_PROXY_MAX_CONNS_PER_WORKSPACE
+	defaultMaxConnsPerSource    = 0    // BEX_KV_PROXY_MAX_CONNS_PER_SOURCE
 	// Connections still in their handshake (PROXY header to SNI) are bounded
 	// per network, apart from established ones, so a botnet inside a few
 	// networks cannot hold the global cap for the whole handshake deadline. One
@@ -80,8 +84,8 @@ const (
 // idle timeout.
 var environment = sniproxy.Environment{
 	Prefix: "BEX_KV_PROXY_", Addr: ":6379", MetricsAddr: ":9093",
-	MaxConns: defaultMaxConns, MaxConnsPerSource: defaultMaxConnsPerSource,
-	MaxHandshakesPerNetwork: defaultMaxHandshakesPerNetwork,
+	MaxConns: defaultMaxConns, MaxConnsPerWorkspace: defaultMaxConnsPerWorkspace,
+	MaxConnsPerSource: defaultMaxConnsPerSource, MaxHandshakesPerNetwork: defaultMaxHandshakesPerNetwork,
 }
 
 type kvRoute struct {
@@ -92,6 +96,9 @@ type kvRoute struct {
 	// Refusal is the same Service's allow-list refusal port (w8/m562).
 	Refusal string
 	Allow   sniproxy.AllowLayers
+	// Workspace is the workspace whose cap the store's connections share
+	// (sniproxy.Workspace).
+	Workspace string
 	// Route and Capacity are the store's admission bucket and its size,
 	// twice its plan's connection limit (sniproxy.RouteCapacity).
 	Route    string
@@ -155,6 +162,7 @@ func (r *kvRouter) apply(kv *sniproxy.KeyValue) error {
 		Region:     region,
 		Backend:    service + ":6380",
 		Refusal:    fmt.Sprintf("%s:%d", service, allowListRefusalPort),
+		Workspace:  sniproxy.Workspace(kv),
 		Route:      kv.Namespace + "/" + kv.Name,
 		Capacity:   sniproxy.RouteCapacity(connlimit.Valkey.Resolve(kv.Spec.Plan)),
 	}
@@ -373,10 +381,11 @@ func handleConn(
 	_ = conn.SetReadDeadline(time.Time{})
 	// The store's route admits twice its plan's limit, so the client past the
 	// limit reaches kv-internal-proxy and reads Valkey's refusal (w6/m457).
-	releaseRoute, ok := limiter.AcquireRoute(route.Route, route.Capacity)
-	if !ok {
-		meter.Reject(sniproxy.ScopeResource)
-		logger.Info("connection rejected: route at capacity", "resource", route.ResourceID, "capacity", route.Capacity)
+	releaseRoute, shed := limiter.AcquireRoute(route.Workspace, route.Route, route.Capacity)
+	if shed != "" {
+		meter.Reject(shed)
+		logger.Info("connection rejected: at capacity", "reason", shed,
+			"resource", route.ResourceID, "capacity", route.Capacity, "workspace", route.Workspace)
 		return
 	}
 	defer releaseRoute()

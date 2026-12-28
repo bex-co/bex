@@ -139,6 +139,7 @@ func TestAStoreAtItsLimitAnswersTheNextExternalClientWithValkeysRefusal(t *testi
 	registry := prometheus.NewRegistry()
 	meter := sniproxy.NewByteMeter(registry, "kv_proxy", "key_value")
 	limiter := sniproxy.NewLimiter(defaultMaxConns, defaultMaxConnsPerSource)
+	limiter.SetWorkspaceLimit(defaultMaxConnsPerWorkspace)
 	limiter.SetHandshakeLimit(defaultMaxHandshakesPerNetwork)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -194,7 +195,9 @@ func TestAStoreAtItsLimitAnswersTheNextExternalClientWithValkeysRefusal(t *testi
 	if string(reply) != "-ERR max number of clients reached\r\n" {
 		t.Fatalf("client %d read %q, want Valkey's refusal", limit+1, reply)
 	}
-	for _, reason := range []string{sniproxy.ScopeResource, sniproxy.ScopeHandshake, "source", "global"} {
+	for _, reason := range []string{
+		sniproxy.ScopeResource, sniproxy.ScopeWorkspace, sniproxy.ScopeHandshake, "source", "global",
+	} {
 		if got := rejectedCount(t, registry, reason); got != 0 {
 			t.Fatalf("kv-sni-proxy shed %v clients (%s) below the store's refusal", got, reason)
 		}

@@ -22,6 +22,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -30,6 +31,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestLimiterGlobalCapRejectsAndReleases(t *testing.T) {
@@ -124,48 +126,163 @@ func TestLimiterDisabledDimensionsAlwaysAdmit(t *testing.T) {
 }
 
 // TestLimiterRouteCapacityIsPerRoute pins w6/m457: each route admits exactly
-// the capacity it is acquired with, and nothing else shares its count — not the
-// same database's pooled or replica hostname, not another workspace's
-// identically named resource, and no per-workspace total. The capacity comes
-// with each admission, so a plan change applies to the next client.
+// the capacity it is acquired with, and no other route shares its count: not
+// the same database's pooled or replica hostname, and not another workspace's
+// identically named resource. The capacity comes with each admission, so a
+// plan change applies to the next client.
 func TestLimiterRouteCapacityIsPerRoute(t *testing.T) {
 	l := NewLimiter(0, 0)
 	held := make([]func(), 0, 3)
 	for i := range 3 {
-		release, ok := l.AcquireRoute("tea-a/dpg-a", 3)
-		if !ok {
-			t.Fatalf("route refused connection %d of its 3", i+1)
+		release, shed := l.AcquireRoute("tea-a", "tea-a/dpg-a", 3)
+		if shed != "" {
+			t.Fatalf("route refused connection %d of its 3: %s", i+1, shed)
 		}
 		held = append(held, release)
 	}
-	if _, ok := l.AcquireRoute("tea-a/dpg-a", 3); ok {
-		t.Fatal("route admitted a fourth connection past its capacity of 3")
+	if _, shed := l.AcquireRoute("tea-a", "tea-a/dpg-a", 3); shed != ScopeResource {
+		t.Fatalf("a fourth connection past the route's capacity of 3: shed = %q, want %q", shed, ScopeResource)
 	}
-	for _, other := range []string{"tea-a/dpg-a-pool", "tea-a/dpg-b", "tea-b/dpg-a"} {
+	for _, other := range []struct{ workspace, route string }{
+		{"tea-a", "tea-a/dpg-a-pool"}, {"tea-a", "tea-a/dpg-b"}, {"tea-b", "tea-b/dpg-a"},
+	} {
 		for i := range 3 {
-			if _, ok := l.AcquireRoute(other, 3); !ok {
-				t.Fatalf("%s refused connection %d: it shares a full route's count", other, i+1)
+			if _, shed := l.AcquireRoute(other.workspace, other.route, 3); shed != "" {
+				t.Fatalf("%s refused connection %d (%s): it shares a full route's count", other.route, i+1, shed)
 			}
 		}
 	}
 
 	// An upgraded plan admits the next client at once; a downgrade below what
 	// is held admits none until enough have left.
-	upgraded, ok := l.AcquireRoute("tea-a/dpg-a", 4)
-	if !ok {
+	upgraded, shed := l.AcquireRoute("tea-a", "tea-a/dpg-a", 4)
+	if shed != "" {
 		t.Fatal("a larger capacity did not admit the next client")
 	}
-	if _, ok := l.AcquireRoute("tea-a/dpg-a", 3); ok {
+	if _, shed := l.AcquireRoute("tea-a", "tea-a/dpg-a", 3); shed == "" {
 		t.Fatal("the smaller capacity admitted a client while the route holds 4")
 	}
 	upgraded()
 	held[0]()
 	held[0]() // a double release must not create capacity
-	if _, ok := l.AcquireRoute("tea-a/dpg-a", 3); !ok {
+	if _, shed := l.AcquireRoute("tea-a", "tea-a/dpg-a", 3); shed != "" {
 		t.Fatal("route refused a client after one of its 3 left")
 	}
-	if _, ok := l.AcquireRoute("tea-a/dpg-a", 3); ok {
+	if _, shed := l.AcquireRoute("tea-a", "tea-a/dpg-a", 3); shed == "" {
 		t.Fatal("a double release leaked a route slot")
+	}
+}
+
+// TestLimiterWorkspaceCapSpansItsRoutes: the routes of one workspace share one
+// count, whatever room each has left, and a full workspace takes nothing from
+// another. A route that is full itself answers first, as its server does.
+func TestLimiterWorkspaceCapSpansItsRoutes(t *testing.T) {
+	l := NewLimiter(0, 0)
+	l.SetWorkspaceLimit(5)
+	var leave func()
+	for i, route := range []string{"tea-a/dpg-a", "tea-a/dpg-a", "tea-a/dpg-a-pool", "tea-a/dpg-b", "tea-a/dpg-b"} {
+		release, shed := l.AcquireRoute("tea-a", route, 3)
+		if shed != "" {
+			t.Fatalf("connection %d of the workspace's 5, to %s, was refused: %s", i+1, route, shed)
+		}
+		leave = release
+	}
+	for _, route := range []string{"tea-a/dpg-a", "tea-a/dpg-c"} {
+		if _, shed := l.AcquireRoute("tea-a", route, 3); shed != ScopeWorkspace {
+			t.Fatalf("a sixth connection, to %s: shed = %q, want %q", route, shed, ScopeWorkspace)
+		}
+	}
+	if _, shed := l.AcquireRoute("tea-a", "tea-a/dpg-b", 2); shed != ScopeResource {
+		t.Fatalf("a full route of a full workspace: shed = %q, want %q", shed, ScopeResource)
+	}
+	for i := range 5 {
+		if _, shed := l.AcquireRoute("tea-b", "tea-b/dpg-a", 9); shed != "" {
+			t.Fatalf("another workspace's connection %d was refused: %s", i+1, shed)
+		}
+	}
+	// A refused connection took no slot, and a release frees exactly one.
+	leave()
+	leave()
+	if _, shed := l.AcquireRoute("tea-a", "tea-a/dpg-c", 3); shed != "" {
+		t.Fatalf("the workspace refused a client after one of its 5 left: %s", shed)
+	}
+	if _, shed := l.AcquireRoute("tea-a", "tea-a/dpg-c", 3); shed != ScopeWorkspace {
+		t.Fatalf("a double release leaked a workspace slot: shed = %q", shed)
+	}
+}
+
+// TestTheWorkspaceCapIsRead: a proxy's limiter holds the workspace cap its
+// environment gave, and 0 leaves a workspace without one.
+func TestTheWorkspaceCapIsRead(t *testing.T) {
+	for limit, admitted := range map[int]int{2: 2, 0: 100} {
+		l := Config{MaxConnsPerWorkspace: limit}.NewLimiter()
+		held := 0
+		for range 100 {
+			if _, shed := l.AcquireRoute("tea-a", "tea-a/dpg-a", 0); shed == "" {
+				held++
+			}
+		}
+		if held != admitted {
+			t.Errorf("a cap of %d admitted %d of 100 connections, want %d", limit, held, admitted)
+		}
+	}
+}
+
+// TestWorkspaceIsTheLabelOrTheNamespace: a datastore without the workspace
+// label counts under its namespace, where a workspace's own datastores are, so
+// both share one count.
+func TestWorkspaceIsTheLabelOrTheNamespace(t *testing.T) {
+	for _, tc := range []struct {
+		namespace string
+		labels    map[string]string
+		want      string
+	}{
+		{"tea-a", map[string]string{tenantLabel: "tea-a"}, "tea-a"},
+		{"tea-a", nil, "tea-a"},
+		{"tea-a", map[string]string{tenantLabel: ""}, "tea-a"},
+		{"default", map[string]string{tenantLabel: "tea-a"}, "tea-a"},
+	} {
+		db := &Database{ObjectMeta: metav1.ObjectMeta{Namespace: tc.namespace, Labels: tc.labels}}
+		if got := Workspace(db); got != tc.want {
+			t.Errorf("Workspace(namespace %q, labels %v) = %q, want %q", tc.namespace, tc.labels, got, tc.want)
+		}
+	}
+}
+
+// TestLimiterAdmitsNoMoreThanItsCapsAtOnce: a thousand clients that arrive
+// together, over several routes, are admitted up to the workspace's cap
+// exactly, and once they have left the workspace holds nothing.
+func TestLimiterAdmitsNoMoreThanItsCapsAtOnce(t *testing.T) {
+	const arrivals, limit = 1000, 40
+	l := NewLimiter(0, 0)
+	l.SetWorkspaceLimit(limit)
+	for round := range 20 {
+		var admitted atomic.Int64
+		var arrived, left sync.WaitGroup
+		start, leave := make(chan struct{}), make(chan struct{})
+		arrived.Add(arrivals)
+		for i := range arrivals {
+			left.Go(func() {
+				<-start
+				release, shed := l.AcquireRoute("tea-a", fmt.Sprintf("tea-a/dpg-%d", i%4), arrivals)
+				if shed == "" {
+					admitted.Add(1)
+				}
+				arrived.Done()
+				<-leave
+				release()
+			})
+		}
+		close(start)
+		arrived.Wait()
+		if got := admitted.Load(); got != limit {
+			t.Fatalf("round %d: %d of %d clients at once were admitted, want %d", round, got, arrivals, limit)
+		}
+		close(leave)
+		left.Wait()
+	}
+	if len(l.perWorkspace) != 0 || len(l.perRoute) != 0 {
+		t.Fatalf("every client has left, yet the limiter holds %v and %v", l.perWorkspace, l.perRoute)
 	}
 }
 
@@ -178,7 +295,7 @@ func TestRouteCapacityIsTwiceTheDatastoreLimit(t *testing.T) {
 			t.Errorf("RouteCapacity(%d) = %d, want %d", limit, got, want)
 		}
 	}
-	if _, ok := NewLimiter(0, 0).AcquireRoute("tea-a/dpg-a", 0); !ok {
+	if _, shed := NewLimiter(0, 0).AcquireRoute("tea-a", "tea-a/dpg-a", 0); shed != "" {
 		t.Error("a route without a capacity refused a client")
 	}
 }

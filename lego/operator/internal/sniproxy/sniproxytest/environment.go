@@ -32,9 +32,10 @@ import (
 // Names are the variables a proxy reads at startup, written out in its own
 // test: its DaemonSet sets them, so none may change (w22/m1217).
 type Names struct {
-	Addr, MetricsAddr                                    string
-	MaxConns, MaxConnsPerSource, MaxHandshakesPerNetwork string
-	IdleTimeout, MaxLifetime, DrainSeconds               string
+	Addr, MetricsAddr                          string
+	MaxConns, MaxConnsPerWorkspace             string
+	MaxConnsPerSource, MaxHandshakesPerNetwork string
+	IdleTimeout, MaxLifetime, DrainSeconds     string
 }
 
 // trustedCIDRs is the variable both proxies read their trusted PROXY peers from.
@@ -48,7 +49,8 @@ const trustedCIDRs = "BEX_PROXY_PROTOCOL_TRUSTED_CIDRS"
 func RequireEnvironment(t *testing.T, env sniproxy.Environment, names Names, defaults sniproxy.Config) {
 	t.Helper()
 	all := []string{
-		names.Addr, names.MetricsAddr, names.MaxConns, names.MaxConnsPerSource, names.MaxHandshakesPerNetwork,
+		names.Addr, names.MetricsAddr, names.MaxConns, names.MaxConnsPerWorkspace,
+		names.MaxConnsPerSource, names.MaxHandshakesPerNetwork,
 		names.IdleTimeout, names.MaxLifetime, names.DrainSeconds, trustedCIDRs,
 	}
 	for _, name := range all {
@@ -78,6 +80,8 @@ func RequireEnvironment(t *testing.T, env sniproxy.Environment, names Names, def
 		{names.Addr, ":15432", func(c *sniproxy.Config) { c.Addr = ":15432" }, ""},
 		{names.MetricsAddr, ":19092", func(c *sniproxy.Config) { c.MetricsAddr = ":19092" }, ""},
 		{names.MaxConns, "11", func(c *sniproxy.Config) { c.MaxConns = 11 }, ""},
+		{names.MaxConnsPerWorkspace, "17", func(c *sniproxy.Config) { c.MaxConnsPerWorkspace = 17 }, ""},
+		{names.MaxConnsPerWorkspace, "0", func(c *sniproxy.Config) { c.MaxConnsPerWorkspace = 0 }, ""},
 		{names.MaxConnsPerSource, "12", func(c *sniproxy.Config) { c.MaxConnsPerSource = 12 }, ""},
 		{names.MaxHandshakesPerNetwork, "13", func(c *sniproxy.Config) { c.MaxHandshakesPerNetwork = 13 }, ""},
 		{names.IdleTimeout, "14s", func(c *sniproxy.Config) { c.Idle = 14 * time.Second }, ""},
@@ -86,6 +90,7 @@ func RequireEnvironment(t *testing.T, env sniproxy.Environment, names Names, def
 		{trustedCIDRs, "10.10.0.7/32", func(c *sniproxy.Config) { c.TrustedProxyCIDRs = trusted }, ""},
 		// A malformed tuning knob is logged, and its default kept.
 		{names.MaxConns, "many", keep, "invalid integer env var; using default"},
+		{names.MaxConnsPerWorkspace, "half", keep, "invalid integer env var; using default"},
 		{names.MaxHandshakesPerNetwork, "1.5", keep, "invalid integer env var; using default"},
 		{names.IdleTimeout, "soon", keep, "invalid duration env var; using default"},
 		{names.MaxLifetime, "60", keep, "invalid duration env var; using default"},

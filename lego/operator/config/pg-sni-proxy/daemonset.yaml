@@ -82,10 +82,10 @@ spec:
             # Only it may assert the original public client via PROXY protocol.
             - name: BEX_PROXY_PROTOCOL_TRUSTED_CIDRS
               value: "10.10.0.7/32"
-            # The GC ramps before the 512Mi limit below; what the heap cannot
-            # free is the connections themselves (w6/m457).
+            # The heap at 4,096 connections stays below this. Socket memory
+            # comes on top of it, so the limit below is the two together.
             - name: GOMEMLIMIT
-              value: 400MiB
+              value: 700MiB
             # The old pod stops accepting on SIGTERM and relays its open streams
             # for up to this many seconds (w6/m515), so a command in flight
             # gets its reply and a session that ends within the hour is never
@@ -113,8 +113,11 @@ spec:
             readOnlyRootFilesystem: true
           resources:
             requests: { cpu: 10m, memory: 32Mi }
-            # The process admits 4,096 connections (BEX_*PROXY_MAX_CONNS, its
-            # share of the edge LB's 10,000). 4,096 idle routed connections
-            # measured 412 MB in the container's cgroup (374 MB anonymous,
-            # 36 MB kernel), about 95 KB each (w6/m457, linux/arm64).
-            limits: { cpu: 100m, memory: 512Mi }
+            # Room for the 4,096 connections the process admits
+            # (BEX_PROXY_MAX_CONNS), in use rather than idle: GOMEMLIMIT
+            # above, the 714 MiB the kernel gives all of a platform node's TCP
+            # sockets (net.ipv4.tcp_mem), and about 35 MiB of other kernel
+            # memory. Measured: 4,096 streams that had each carried a 64 KiB
+            # reply peaked at 393 MiB; an idle one is about 95 KB (docs/ADR009,
+            # Memory for what a proxy admits).
+            limits: { cpu: 100m, memory: 1536Mi }

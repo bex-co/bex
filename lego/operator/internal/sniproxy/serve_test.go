@@ -84,8 +84,8 @@ func startDrainHarness(t *testing.T, drain Drain) *drainHarness {
 			return
 		}
 		releaseHandshake()
-		releaseRoute, ok := limiter.AcquireRoute("tenant/store", 8)
-		if !ok {
+		releaseRoute, shed := limiter.AcquireRoute("tenant", "tenant/store", 8)
+		if shed != "" {
 			return
 		}
 		defer releaseRoute()

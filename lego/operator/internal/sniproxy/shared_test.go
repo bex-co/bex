@@ -38,6 +38,7 @@ var sharedCalls = map[string]string{
 	"StreamBounds":           "Environment.Load",
 	"DrainSeconds":           "Environment.Load",
 	"SetHandshakeLimit":      "Config.NewLimiter",
+	"SetWorkspaceLimit":      "Config.NewLimiter",
 	"AddToScheme":            "NewManager",
 	"NewControllerManagedBy": "Watch",
 	"ControllerManagedBy":    "Watch",

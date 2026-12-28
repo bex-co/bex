@@ -17,6 +17,7 @@ limitations under the License.
 package sniproxy
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -43,6 +44,13 @@ func Hostname(name string) string {
 // tenantLabel is appv1alpha1.LabelTenant, kept as a string literal so that no
 // proxy links the CRD package (w6/150).
 const tenantLabel = "bex.co/tenant"
+
+// Workspace is the workspace a datastore's connections count under
+// (Limiter.AcquireRoute): the one its label names, or its namespace, a
+// workspace's own, when it has no label.
+func Workspace(obj client.Object) string {
+	return cmp.Or(obj.GetLabels()[tenantLabel], obj.GetNamespace())
+}
 
 // Router is a proxy's routing table, which its Watcher keeps. It is keyed by
 // name, as the public hostnames are, and the Watcher gives it one resource of
@@ -184,8 +192,7 @@ func liveCopy[PT client.Object](copies map[string]PT) PT {
 // inOwnWorkspaceNamespace is bex-api's core.DatastoreInOwnWorkspaceNamespace:
 // a resource without a workspace label has no other place to be.
 func inOwnWorkspaceNamespace(obj client.Object) bool {
-	workspace := obj.GetLabels()[tenantLabel]
-	return workspace == "" || obj.GetNamespace() == workspace
+	return Workspace(obj) == obj.GetNamespace()
 }
 
 // Watch sets up a Watcher of T on mgr that keeps router and publishes its

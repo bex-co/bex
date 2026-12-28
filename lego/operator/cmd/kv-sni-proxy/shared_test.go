@@ -43,10 +43,14 @@ func TestMainReadsTheEnvironmentItAlwaysRead(t *testing.T) {
 	sniproxytest.RequireEnvironment(t, environment, sniproxytest.Names{
 		Addr: "BEX_KV_PROXY_ADDR", MetricsAddr: "BEX_KV_PROXY_METRICS_ADDR",
 		MaxConns: "BEX_KV_PROXY_MAX_CONNS", MaxConnsPerSource: "BEX_KV_PROXY_MAX_CONNS_PER_SOURCE",
+		MaxConnsPerWorkspace:    "BEX_KV_PROXY_MAX_CONNS_PER_WORKSPACE",
 		MaxHandshakesPerNetwork: "BEX_KV_PROXY_MAX_HANDSHAKES_PER_NETWORK",
 		IdleTimeout:             "BEX_KV_PROXY_IDLE_TIMEOUT", MaxLifetime: "BEX_KV_PROXY_MAX_LIFETIME",
 		DrainSeconds: "BEX_KV_PROXY_DRAIN_SECONDS",
-	}, sniproxy.Config{Addr: ":6379", MetricsAddr: ":9093", MaxConns: 4096, MaxHandshakesPerNetwork: 128})
+	}, sniproxy.Config{
+		Addr: ":6379", MetricsAddr: ":9093",
+		MaxConns: 4096, MaxConnsPerWorkspace: 2048, MaxHandshakesPerNetwork: 128,
+	})
 }
 
 func TestTheWatcherAsBothProxiesShareIt(t *testing.T) {

@@ -54,16 +54,19 @@ const (
 
 	dialTimeout = 10 * time.Second
 
-	// Admission bounds (finding 6); 0 disables a dimension. Each
-	// route admits twice its server's own limit (sniproxy.RouteCapacity), so
-	// these protect the process only, sized so no tenant within its plan
-	// reaches them (w6/m457, docs/ADR009-postgresql-management.md § External
-	// connection admission). The global cap covers this replica's share of the
-	// edge load balancer, which admits 10,000 connections across three
-	// replicas. No per-source cap by default: one client host may hold its
-	// datastores' whole limits, as on Render.
-	defaultMaxConns          = 4096 // BEX_PROXY_MAX_CONNS
-	defaultMaxConnsPerSource = 0    // BEX_PROXY_MAX_CONNS_PER_SOURCE
+	// Admission bounds (finding 6); 0 disables a dimension. Each route admits
+	// twice its server's own limit (sniproxy.RouteCapacity), so these protect
+	// the process and its other clients (docs/ADR009-postgresql-management.md
+	// § External connection admission). The global cap covers this replica's
+	// share of the edge load balancer, which admits 10,000 connections across
+	// three replicas. One workspace's databases share half of it, 6,144 over
+	// the three, which holds every server's limit but not a pooler's 30,000
+	// (docs/ADR018, Datastore connection limits by plan). No per-source cap by
+	// default: one client host may hold its datastores' whole limits, as on
+	// Render.
+	defaultMaxConns             = 4096 // BEX_PROXY_MAX_CONNS
+	defaultMaxConnsPerWorkspace = 2048 // BEX_PROXY_MAX_CONNS_PER_WORKSPACE
+	defaultMaxConnsPerSource    = 0    // BEX_PROXY_MAX_CONNS_PER_SOURCE
 	// Connections still in their handshake (PROXY header to SNI) are bounded
 	// per network, apart from established ones, so a botnet inside a few
 	// networks cannot hold the global cap for the whole handshake deadline. One
@@ -80,8 +83,8 @@ const (
 // is an incident lever, and the drain bound never exceeds a set idle timeout.
 var environment = sniproxy.Environment{
 	Prefix: "BEX_PROXY_", Addr: ":5432", MetricsAddr: ":9092",
-	MaxConns: defaultMaxConns, MaxConnsPerSource: defaultMaxConnsPerSource,
-	MaxHandshakesPerNetwork: defaultMaxHandshakesPerNetwork,
+	MaxConns: defaultMaxConns, MaxConnsPerWorkspace: defaultMaxConnsPerWorkspace,
+	MaxConnsPerSource: defaultMaxConnsPerSource, MaxHandshakesPerNetwork: defaultMaxHandshakesPerNetwork,
 }
 
 // handshakeTimeoutNanos bounds the PROXY/TLS preamble and protocol refusals so
@@ -128,6 +131,7 @@ type dbRouter struct {
 
 type dbRoutingEntry struct {
 	namespace string
+	workspace string // sniproxy.Workspace
 	pooler    bool
 	replicas  map[string]bool
 	allow     sniproxy.AllowLayers
@@ -138,11 +142,12 @@ type dbRoutingEntry struct {
 
 // hostRoute is one precomputed resolution of a public hostname label.
 type hostRoute struct {
-	db       string // owning database name (allowlist identity)
-	metered  string // the id its egress is metered under
-	backend  string // resolved backend address
-	key      string // admission bucket: namespace, database and label
-	capacity int    // connections the route admits at once
+	db        string // owning database name (allowlist identity)
+	metered   string // the id its egress is metered under
+	backend   string // resolved backend address
+	workspace string // the workspace whose cap its connections share
+	key       string // admission bucket: namespace, database and label
+	capacity  int    // connections the route admits at once
 }
 
 type dbRoute struct {
@@ -151,6 +156,9 @@ type dbRoute struct {
 	// of the replica's (w6/261).
 	Metered string
 	Backend string
+	// Workspace is the workspace whose cap the route's connections share
+	// (sniproxy.Workspace).
+	Workspace string
 	// Route and Capacity are the admission bucket and its size: twice the
 	// limit of the server behind this hostname (sniproxy.RouteCapacity).
 	Route    string
@@ -177,7 +185,8 @@ func (r *dbRouter) apply(db *sniproxy.Database) error {
 		return nil
 	}
 	entry := dbRoutingEntry{
-		namespace: db.Namespace, pooler: db.Spec.Pooler, replicas: map[string]bool{},
+		namespace: db.Namespace, workspace: sniproxy.Workspace(db),
+		pooler: db.Spec.Pooler, replicas: map[string]bool{},
 		maxConnections: connlimit.Postgres.Resolve(db.Spec.Plan),
 	}
 	for _, replica := range db.Spec.ReadReplicas {
@@ -211,11 +220,12 @@ func (r *dbRouter) indexLocked(name string, entry dbRoutingEntry) {
 	r.dropIndexLocked(name)
 	add := func(label, service, metered string, limit int32) {
 		r.hosts[label] = append(r.hosts[label], hostRoute{
-			db:       name,
-			metered:  metered,
-			backend:  fmt.Sprintf("%s.%s.svc.cluster.local:5432", service, entry.namespace),
-			key:      entry.namespace + "/" + name + "/" + label,
-			capacity: sniproxy.RouteCapacity(limit),
+			db:        name,
+			metered:   metered,
+			backend:   fmt.Sprintf("%s.%s.svc.cluster.local:5432", service, entry.namespace),
+			workspace: entry.workspace,
+			key:       entry.namespace + "/" + name + "/" + label,
+			capacity:  sniproxy.RouteCapacity(limit),
 		})
 	}
 	add(name, name+"-rw", name, entry.maxConnections)
@@ -294,7 +304,10 @@ func (r *dbRouter) resolve(sni string, source netip.Addr) (dbRoute, bool) {
 		if !entry.allow.Admits(source) {
 			continue
 		}
-		return dbRoute{Metered: rt.metered, Backend: rt.backend, Route: rt.key, Capacity: rt.capacity}, true
+		return dbRoute{
+			Metered: rt.metered, Backend: rt.backend,
+			Workspace: rt.workspace, Route: rt.key, Capacity: rt.capacity,
+		}, true
 	}
 	return dbRoute{}, false
 }
@@ -466,10 +479,11 @@ func handleConn(
 	}
 	// The route admits twice its server's limit, so the client past the
 	// limit reaches PostgreSQL and reads its refusal (w6/m457).
-	releaseRoute, ok := limiter.AcquireRoute(route.Route, route.Capacity)
-	if !ok {
-		meter.Reject(sniproxy.ScopeResource)
-		log.Info("connection rejected: route at capacity", "route", route.Route, "capacity", route.Capacity)
+	releaseRoute, shed := limiter.AcquireRoute(route.Workspace, route.Route, route.Capacity)
+	if shed != "" {
+		meter.Reject(shed)
+		log.Info("connection rejected: at capacity", "reason", shed,
+			"route", route.Route, "capacity", route.Capacity, "workspace", route.Workspace)
 		return
 	}
 	defer releaseRoute()

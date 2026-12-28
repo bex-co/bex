@@ -27,8 +27,9 @@ import (
 
 // Limiter bounds concurrent proxied connections. A global cap protects the
 // process (goroutines, file descriptors, backend dials), an optional
-// per-source cap stops one client IP from holding the process, and each route
-// admits its RouteCapacity, sized from its datastore's own limit. Every
+// per-source cap stops one client IP from holding the process, each route
+// admits its RouteCapacity, sized from its datastore's own limit, and the
+// routes of one workspace share a cap below the process's. Every
 // acquisition is non-blocking (try-acquire semantics): an overloaded proxy
 // sheds the excess connection immediately rather than queueing unbounded work
 // (finding 6). A non-positive cap disables that dimension.
@@ -42,6 +43,10 @@ type Limiter struct {
 	// hostname of one datastore. Its capacity comes with each admission, so it
 	// follows the datastore's plan without a restart (w6/m457).
 	perRoute map[string]int
+	// perWorkspace counts the same connections by the workspace that owns the
+	// datastore, over all of its routes.
+	perWorkspace map[string]int
+	maxWorkspace int
 
 	// Handshake slots are held only from the PROXY header until the SNI is
 	// resolved, so a connection that never finishes its handshake cannot keep
@@ -59,6 +64,10 @@ const ScopeSource = "source"
 // ScopeResource is the reason a connection is shed when its route already
 // holds its capacity.
 const ScopeResource = "resource"
+
+// ScopeWorkspace is the reason a connection is shed when the routes of its
+// datastore's workspace already hold the workspace's cap.
+const ScopeWorkspace = "workspace"
 
 // ScopeHandshake is the reason a connection is shed when its network already
 // has its share of connections still in their handshake.
@@ -88,10 +97,11 @@ func SetPreHeaderTimeout(d time.Duration) (previous time.Duration) {
 // connection caps. A cap <= 0 disables that dimension.
 func NewLimiter(maxGlobal, maxSource int) *Limiter {
 	return &Limiter{
-		maxGlobal: maxGlobal,
-		maxSource: maxSource,
-		perSource: make(map[netip.Addr]int),
-		perRoute:  make(map[string]int),
+		maxGlobal:    maxGlobal,
+		maxSource:    maxSource,
+		perSource:    make(map[netip.Addr]int),
+		perRoute:     make(map[string]int),
+		perWorkspace: make(map[string]int),
 
 		handshakeNetwork: make(map[netip.Addr]int),
 	}
@@ -106,6 +116,18 @@ func (l *Limiter) SetHandshakeLimit(maxPerNetwork int) {
 	}
 	l.mu.Lock()
 	l.maxHandshakeNetwork = maxPerNetwork
+	l.mu.Unlock()
+}
+
+// SetWorkspaceLimit configures how many connections the routes of one
+// workspace may hold together. It must be called before the limiter is shared
+// with connection handlers. A non-positive cap disables it.
+func (l *Limiter) SetWorkspaceLimit(maxPerWorkspace int) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.maxWorkspace = maxPerWorkspace
 	l.mu.Unlock()
 }
 
@@ -201,14 +223,36 @@ func acquireCounted[K comparable](l *Limiter, counts map[K]int, max int, key K) 
 func RouteCapacity(limit int32) int { return 2 * int(limit) }
 
 // AcquireRoute reserves one of route's capacity slots (RouteCapacity of its
-// datastore's limit). The route key must include its namespace so identically
-// named tenant resources never share a bucket. ok is false when the route is
-// full; the release frees the slot exactly once. A capacity <= 0 admits.
-func (l *Limiter) AcquireRoute(route string, capacity int) (release func(), ok bool) {
-	if l == nil || capacity <= 0 {
-		return func() {}, true
+// datastore's limit) and one of its workspace's (SetWorkspaceLimit). The route
+// key must include its namespace so identically named tenant resources never
+// share a bucket. shed is empty when the connection is admitted, and otherwise
+// the reason it is not, ScopeResource or ScopeWorkspace. A capacity <= 0 leaves
+// the route without a cap.
+//
+// Both counts are read and raised in one hold of the lock, so clients that
+// arrive together never pass either cap. The release frees both slots exactly
+// once, under the keys the connection was admitted with: a datastore that
+// changes workspace meanwhile takes no slot from its new one.
+func (l *Limiter) AcquireRoute(workspace, route string, capacity int) (release func(), shed string) {
+	if l == nil {
+		return func() {}, ""
 	}
-	return acquireCounted(l, l.perRoute, capacity, route)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch {
+	case capacity > 0 && l.perRoute[route] >= capacity:
+		return func() {}, ScopeResource
+	case l.maxWorkspace > 0 && l.perWorkspace[workspace] >= l.maxWorkspace:
+		return func() {}, ScopeWorkspace
+	}
+	l.perRoute[route]++
+	l.perWorkspace[workspace]++
+	return sync.OnceFunc(func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		decrementKey(l.perRoute, route)
+		decrementKey(l.perWorkspace, workspace)
+	}), ""
 }
 
 func decrementKey[K comparable](counts map[K]int, key K) {

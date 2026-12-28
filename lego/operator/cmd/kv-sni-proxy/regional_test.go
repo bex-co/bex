@@ -43,6 +43,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
+	"golang.org/x/sys/unix"
 
 	"github.com/bex-co/bex/lego/operator/internal/sniproxy"
 	"github.com/bex-co/bex/lego/types/datacenters"
@@ -165,7 +166,7 @@ type mockValkeyTLSBackend struct {
 }
 
 func startMockValkeyTLSBackend(
-	t *testing.T, cert tls.Certificate, expectedUser, expectedPass string,
+	t *testing.T, cert tls.Certificate, expectedUser string,
 ) *mockValkeyTLSBackend {
 	t.Helper()
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
@@ -184,7 +185,7 @@ func startMockValkeyTLSBackend(
 				return
 			}
 			m.accepted.Add(1)
-			go m.serveConn(conn, expectedUser, expectedPass)
+			go m.serveConn(conn, expectedUser, testRegionalSecretPass)
 		}
 	}()
 	return m
@@ -270,6 +271,8 @@ type regionalFixture struct {
 	router        *kvRouter
 	registry      *prometheus.Registry
 	logger        *recordingLogger
+	limiter       *sniproxy.Limiter
+	edge          *countingListener
 	edgeAddr      string
 	backendOne    *mockValkeyTLSBackend
 	backendFra    *mockValkeyTLSBackend
@@ -297,22 +300,25 @@ func newRegionalFixture(t *testing.T) *regionalFixture {
 	}
 
 	storeCert, _, _ := ca.issue(t, "red-one-store", 20, "red-one.kv.bex.co")
-	backendOne := startMockValkeyTLSBackend(t, storeCert, "red-one", testRegionalSecretPass)
+	backendOne := startMockValkeyTLSBackend(t, storeCert, "red-one")
 
 	storeFraCert, _, _ := ca.issue(t, "red-fra-store", 21, "red-fra.kv.bex.co")
-	backendFra := startMockValkeyTLSBackend(t, storeFraCert, "red-fra", testRegionalSecretPass)
+	backendFra := startMockValkeyTLSBackend(t, storeFraCert, "red-fra")
+
+	storeTwoCert, _, _ := ca.issue(t, "red-two-store", 23, "red-two.kv.bex.co")
+	backendTwo := startMockValkeyTLSBackend(t, storeTwoCert, "red-two")
 
 	wrongSANStoreCert, _, _ := ca.issue(t, "red-badsan-store", 22, "red-other.kv.bex.co")
-	backendBadSAN := startMockValkeyTLSBackend(t, wrongSANStoreCert, "red-badsan", testRegionalSecretPass)
+	backendBadSAN := startMockValkeyTLSBackend(t, wrongSANStoreCert, "red-badsan")
 
 	router := newRouter("kv.bex.co")
 	router.regional = &regionalTLSConfig{
 		certs:           newCertReloader(certPath, keyPath),
 		upstreamRootCAs: ca.pool,
 	}
-	addPublic := func(name, region, backendAddr string) {
+	addPublic := func(name, namespace, region, backendAddr string) {
 		kv := &sniproxy.KeyValue{}
-		kv.Name, kv.Namespace = name, "tea-one"
+		kv.Name, kv.Namespace = name, namespace
 		if region != "" {
 			kv.Annotations = map[string]string{annotationRegion: region}
 		}
@@ -326,9 +332,10 @@ func newRegionalFixture(t *testing.T) *regionalFixture {
 		r.Backend = backendAddr
 		router.table[name] = r
 	}
-	addPublic("red-one", "", backendOne.addr)
-	addPublic("red-fra", "frankfurt", backendFra.addr)
-	addPublic("red-badsan", "oregon", backendBadSAN.addr)
+	addPublic("red-one", "tea-one", "", backendOne.addr)
+	addPublic("red-fra", "tea-one", "frankfurt", backendFra.addr)
+	addPublic("red-badsan", "tea-one", "oregon", backendBadSAN.addr)
+	addPublic("red-two", "tea-two", "ohio", backendTwo.addr)
 
 	privKV := &sniproxy.KeyValue{}
 	privKV.Name, privKV.Namespace = "red-priv", "tea-one"
@@ -357,6 +364,8 @@ func newRegionalFixture(t *testing.T) *regionalFixture {
 		router:        router,
 		registry:      registry,
 		logger:        logger,
+		limiter:       limiter,
+		edge:          edge,
 		edgeAddr:      edge.Addr().String(),
 		backendOne:    backendOne,
 		backendFra:    backendFra,
@@ -715,4 +724,81 @@ func hasLabel(m *dto.Metric, k, v string) bool {
 		}
 	}
 	return false
+}
+
+// authenticate signs client in to store over the regional endpoint and returns
+// the first line it reads back.
+func (f *regionalFixture) authenticate(client *tls.Conn, store string) string {
+	f.t.Helper()
+	writeOrFatal(f.t, client, respCmd("AUTH", store, testRegionalSecretPass))
+	return readReplyLine(f.t, bufio.NewReader(client))
+}
+
+// TestAWorkspaceAtItsCapReadsValkeysRefusal: one workspace's stores share its
+// cap, whether a client dials the store's own hostname or the regional one.
+// Past it a regional client, whose TLS ends here, reads Valkey's own refusal,
+// a store's own hostname closes, and another workspace's client is relayed.
+func TestAWorkspaceAtItsCapReadsValkeysRefusal(t *testing.T) {
+	t.Parallel()
+	f := newRegionalFixture(t)
+	f.limiter.SetWorkspaceLimit(3)
+
+	for _, one := range []struct{ host, store string }{
+		{"oregon-keyvalue", "red-one"}, {"frankfurt-keyvalue", "red-fra"}, {"red-one", "red-one"},
+	} {
+		client := f.dialTLS(admittedSrc, one.host+".kv.bex.co", false)
+		if got := f.authenticate(client, one.store); got != "+OK\r\n" {
+			t.Fatalf("%s to %s, within the workspace's 3, read %q", one.host, one.store, got)
+		}
+	}
+
+	refused := f.dialTLS(admittedSrc, "frankfurt-keyvalue.kv.bex.co", false)
+	if got := f.authenticate(refused, "red-fra"); got != maxClientsReply {
+		t.Fatalf("the workspace's fourth client read %q, want %q", got, maxClientsReply)
+	}
+	raw, err := net.Dial("tcp", f.edgeAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+	writeOrFatal(t, raw, fmt.Sprintf("PROXY TCP4 %s 203.0.113.1 40000 6379\r\n", admittedSrc))
+	shed := tls.Client(raw, &tls.Config{RootCAs: f.ca.pool, ServerName: "red-one.kv.bex.co"})
+	if err := shed.Handshake(); err == nil {
+		t.Fatal("a store's own hostname completed TLS past its workspace's cap")
+	}
+	if got := rejectedCount(t, f.registry, sniproxy.ScopeWorkspace); got != 2 {
+		t.Fatalf("workspace rejections = %v, want 2", got)
+	}
+
+	other := f.dialTLS(admittedSrc, "ohio-keyvalue.kv.bex.co", false)
+	if got := f.authenticate(other, "red-two"); got != "+OK\r\n" {
+		t.Fatalf("another workspace's client read %q", got)
+	}
+}
+
+// TestARegionalStreamBoundsWhatWaitsForItsClient: the relay's bound on what
+// waits for a client that has stopped reading reaches the TCP socket under the
+// TLS that ends here (sniproxy.CopyBidirectional).
+func TestARegionalStreamBoundsWhatWaitsForItsClient(t *testing.T) {
+	t.Parallel()
+	f := newRegionalFixture(t)
+	client := f.dialTLS(admittedSrc, "oregon-keyvalue.kv.bex.co", false)
+	if got := f.authenticate(client, "red-one"); got != "+OK\r\n" {
+		t.Fatalf("AUTH read %q", got)
+	}
+	raw, err := f.edge.latest.Load().SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var limit int
+	var optErr error
+	if err := raw.Control(func(fd uintptr) {
+		limit, optErr = unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT)
+	}); err != nil || optErr != nil {
+		t.Fatal(err, optErr)
+	}
+	if limit <= 0 || limit > 64*1024 {
+		t.Fatalf("a regional stream leaves up to %d bytes waiting for its client, want at most 64 KiB", limit)
+	}
 }
