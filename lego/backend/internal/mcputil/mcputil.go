@@ -147,6 +147,28 @@ func RelayedRefusal(err error) error {
 	return core.BadRequestSentence("received response code 400: " + err.Error())
 }
 
+// ServiceListRefusal is what a tool whose Render handler forwards a call to one
+// service's REST list answers before it lists, given found, from finding and
+// authorizing the service (core.AuthorizeVisibleAppAs), and arguments, from
+// judging what that list judges before it looks the service up, each nil when
+// it passed. A refusal of the arguments is the same for every service, so it
+// takes the place of a service the caller cannot find or may not read and tells
+// them nothing about it. A missing service answers the list's 404, relayed:
+// `not found: service`, sep and the id sent, when it is made of an id's
+// characters (core.RepeatedID). Any other error of found stands (read live
+// 2026-12-28, w6/477).
+func ServiceListRefusal(found, arguments error, sep, id string) error {
+	switch {
+	case found != nil && !core.CannotFind(found):
+		return found
+	case arguments != nil:
+		return arguments
+	case errors.Is(found, core.ErrNotFound):
+		return RelayedRefusal(core.NotFoundSentence("not found: service" + core.RepeatedID(sep, id)))
+	}
+	return found
+}
+
 // RelayedPageLimit is zero's OptionalPageLimit on a tool whose Render handler
 // forwards `limit` to a REST list: one outside 0-100 answers that list's
 // refusal, relayed, `received response code 400: invalid limit: negative` or

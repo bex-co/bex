@@ -124,33 +124,29 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "List a service's deploy history, newest first, with Render lifecycle status and created/updated/finished timestamp filters. Returns Render's text: a JSON array of up to `limit` deploys (default 10), then `cursor: <id>` — pass it back as cursor to fetch the next page; an empty page (`[]`, cursor \"\") means the end.",
 		InputSchema: mcputil.InputSchema[listDeploysArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeploysArgs) (*mcp.CallToolResult, any, error) {
-		// Authorize before judging the filter arguments, like the REST list
-		// and the metrics surface: an unauthorized caller reads forbidden,
-		// never the argument's refusal, the cursor's and the limit's too. The
-		// As seam keeps the deploys.List audit verb the s.List call recorded
-		// instead of the closure's frame.
-		a, err := s.AuthorizeAppAs(ctx, "deploys.List", core.RelCanViewActivity, in.ServiceID)
-		if err != nil {
-			return nil, nil, err
-		}
+		// Authorize first, so a denied caller leaves its row; the As seam names
+		// the deploys.List audit verb the s.List call recorded instead of the
+		// closure's frame.
+		a, found := s.AuthorizeVisibleAppAs(ctx, "deploys.List", core.RelCanViewActivity, in.ServiceID)
 		// The two arguments Render's tool forwards to its REST list answer that
-		// list's refusal, relayed, the cursor's first (read live 2026-12-28,
-		// w6/476). The status and the times are bex's own and keep FilterOf's
-		// words.
+		// list's refusal, relayed, the cursor's first, and both before the
+		// service (read live 2026-12-28, w6/476, w6/477).
+		limit, set, refusal := mcputil.RelayedPageLimit(core.ZeroFirstThousand, mcputil.TruncatedNumber(in.Limit))
 		if err := core.CheckBareCursor(in.Cursor, nil, ids.Deploy); err != nil {
-			return nil, nil, mcputil.RelayedRefusal(err)
+			refusal = mcputil.RelayedRefusal(err)
+		}
+		if err := mcputil.ServiceListRefusal(found, refusal, " ", in.ServiceID); err != nil {
+			return nil, nil, err
 		}
 		// Render's own tool's default page of 10 when unset (w2/m31: an agent
 		// polling a long-lived service should not re-fetch hundreds of deploys
 		// per call; page with cursor), and REST's first 1000 for a zero
 		// (w6/m1164).
-		limit, set, err := mcputil.RelayedPageLimit(core.ZeroFirstThousand, mcputil.TruncatedNumber(in.Limit))
-		if err != nil {
-			return nil, nil, err
-		}
 		if !set {
 			limit = 10
 		}
+		// The status and the times are bex's own: they keep FilterOf's words
+		// and wait for the service.
 		filter, err := FilterOf(
 			in.Statuses,
 			in.CreatedBefore, in.CreatedAfter,

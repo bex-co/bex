@@ -121,7 +121,7 @@ var renderCustomPlans = map[string]struct{ kind, page string }{
 // Render's list_blueprints (pkg/blueprint/tools.go:100-107) and list_logs
 // (pkg/logs/tools.go:462-478) check math.Trunc(limit) != limit; list_deploys,
 // list_events and create_postgres truncate via int(v) and have no refusal, and
-// bex's list_deploys truncates with them (mcputil.TruncatedNumber, w6/476).
+// bex's first two truncate with them (mcputil.TruncatedNumber, w6/476, w6/477).
 var renderNonIntegerRefusals = map[string]func(float64) string{
 	"list_blueprints.limit": func(float64) string {
 		return "limit must be an integer from 1 to 100"

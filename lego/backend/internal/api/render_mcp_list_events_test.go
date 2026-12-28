@@ -84,6 +84,11 @@ func TestRenderMCPListEventsRelaysItsRESTListsRefusals(t *testing.T) {
 		{"limit 101", map[string]any{"serviceId": "web", "limit": 101}, relayedTooLarge},
 		{"cursor", map[string]any{"serviceId": "web", "cursor": "zzz"}, relayedCursor},
 		{"cursor before the limit", map[string]any{"serviceId": "web", "cursor": "zzz", "limit": 101}, relayedCursor},
+		// Read as Go's int(v), as list_deploys' is (w6/477).
+		{"limit -1.5", map[string]any{"serviceId": "web", "limit": -1.5}, relayedNegative},
+		{"limit 101.2", map[string]any{"serviceId": "web", "limit": 101.2}, relayedTooLarge},
+		{"limit 1e18", map[string]any{"serviceId": "web", "limit": 1e18}, relayedTooLarge},
+		{"limit 1e30, past 64 bits", map[string]any{"serviceId": "web", "limit": 1e30}, relayedNegative},
 	} {
 		fake.gotFil = store.ServiceEventFilter{}
 		if isError, got := callResult(t, cs, "list_events", tc.args); !isError || got != tc.want {
@@ -109,6 +114,10 @@ func TestRenderMCPListEventsRelaysItsRESTListsRefusals(t *testing.T) {
 		{"bex's own type", map[string]any{"eventTypes": types(events.TypeEnvVarsChanged)}, nil, false, true, 20},
 		{"an empty list, every type", map[string]any{"eventTypes": []string{}}, everyPhase, true, true, 20},
 		{"limit 0, the first 1000", map[string]any{"limit": 0}, everyPhase, true, true, 1000},
+		{"limit 0.5", map[string]any{"limit": 0.5}, everyPhase, true, true, 1000},
+		{"limit -0.5", map[string]any{"limit": -0.5}, everyPhase, true, true, 1000},
+		{"limit 2.7", map[string]any{"limit": 2.7}, everyPhase, true, true, 2},
+		{"limit 100.9", map[string]any{"limit": 100.9}, everyPhase, true, true, 100},
 	} {
 		fake.gotFil = store.ServiceEventFilter{}
 		tc.args["serviceId"] = "web"

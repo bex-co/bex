@@ -205,7 +205,7 @@ var blankArguments = []struct{ does, why, args string }{
 // mcpForwardedEnums argument (withForwardedEnums), which the registered schema
 // does not declare. A blank one reaches the handler, so the census classifies it.
 func sdkCheckedSchema(tool string, listed map[string]any) map[string]any {
-	forwarded := mcpForwardedEnums[tool]
+	forwarded := mcpForwardedEnums()[tool]
 	properties, _ := listed["properties"].(map[string]any)
 	if len(forwarded) == 0 || properties == nil {
 		return listed

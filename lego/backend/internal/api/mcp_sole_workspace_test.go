@@ -969,8 +969,9 @@ func inferredWorkspaceServer(t *testing.T) (srv *Server, base *core.Base, cl cli
 }
 
 // Mirrors render-mcp-server cmd/server_test.go TestOnlyReadOnlyToolsInferWorkspaceFromResources:
-// among Render's shared tools, only the 12 read-only resource tools infer a
-// workspace, so a write tool annotated read-only by mistake fails the build.
+// among Render's shared tools, only read-only resource tools infer a workspace,
+// so a write tool annotated read-only by mistake fails the build. Its 12 less
+// the two that answer a missing service themselves (mcpAnswersMissingService).
 // Also pins that get_datastore_metrics is the only registered tool whose
 // `resource` property is a string rather than an array.
 func TestMCPOnlyReadOnlyToolsInferWorkspaceFromResources(t *testing.T) {
@@ -997,7 +998,7 @@ func TestMCPOnlyReadOnlyToolsInferWorkspaceFromResources(t *testing.T) {
 			continue
 		}
 		up, inPin := pin.Tool(tool.Name)
-		if !inPin {
+		if _, answersMissing := mcpAnswersMissingService[tool.Name]; answersMissing || !inPin {
 			continue
 		}
 		for _, param := range resourceParams {
@@ -1010,8 +1011,7 @@ func TestMCPOnlyReadOnlyToolsInferWorkspaceFromResources(t *testing.T) {
 	slices.Sort(sharedInferring)
 	want := []string{
 		"get_blueprint", "get_deploy", "get_key_value", "get_metrics", "get_postgres", "get_service",
-		"list_deploys", "list_environment_variables", "list_events", "list_log_label_values", "list_logs",
-		"query_render_postgres",
+		"list_environment_variables", "list_log_label_values", "list_logs", "query_render_postgres",
 	}
 	if !slices.Equal(sharedInferring, want) {
 		t.Fatalf("read-only shared tools that infer workspace = %v, want %v", sharedInferring, want)

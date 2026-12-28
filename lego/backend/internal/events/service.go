@@ -644,23 +644,22 @@ func pushDown(types []string) store.ServiceEventFilter {
 	return f
 }
 
+// selectiveTypes are the types that are a deploy's phase, or one of the
+// several a verb's row can be, each with the store query for it.
+var selectiveTypes = map[string]store.ServiceEventFilter{
+	TypeDeployStarted:      {Phases: []string{store.EventPhaseStarted}},
+	TypeDeployEnded:        {Phases: []string{store.EventPhaseEnded}},
+	TypeAutoDeployEnabled:  {Verbs: []string{core.AuditVerbSetAutoDeploy}, AutoDeploy: store.AutoDeployFilterEnabled},
+	TypeAutoDeployDisabled: {Verbs: []string{core.AuditVerbSetAutoDeploy}, AutoDeploy: store.AutoDeployFilterDisabled},
+	TypeAutoDeployChanged:  {Verbs: []string{core.AuditVerbSetAutoDeploy}, AutoDeploy: store.AutoDeployFilterChanged},
+	TypeEdgeCacheEnabled:   {Verbs: core.EdgeCacheToggleVerbs, EdgeCache: store.EdgeCacheFilterEnabled},
+	TypeEdgeCacheDisabled:  {Verbs: core.EdgeCacheToggleVerbs, EdgeCache: store.EdgeCacheFilterDisabled},
+}
+
 // pushDownOne is pushDown for exactly one (non-empty) type.
 func pushDownOne(eventType string) store.ServiceEventFilter {
-	switch eventType {
-	case TypeDeployStarted:
-		return store.ServiceEventFilter{Phases: []string{store.EventPhaseStarted}}
-	case TypeDeployEnded:
-		return store.ServiceEventFilter{Phases: []string{store.EventPhaseEnded}}
-	case TypeAutoDeployEnabled:
-		return store.ServiceEventFilter{Verbs: []string{core.AuditVerbSetAutoDeploy}, AutoDeploy: store.AutoDeployFilterEnabled}
-	case TypeAutoDeployDisabled:
-		return store.ServiceEventFilter{Verbs: []string{core.AuditVerbSetAutoDeploy}, AutoDeploy: store.AutoDeployFilterDisabled}
-	case TypeAutoDeployChanged:
-		return store.ServiceEventFilter{Verbs: []string{core.AuditVerbSetAutoDeploy}, AutoDeploy: store.AutoDeployFilterChanged}
-	case TypeEdgeCacheEnabled:
-		return store.ServiceEventFilter{Verbs: core.EdgeCacheToggleVerbs, EdgeCache: store.EdgeCacheFilterEnabled}
-	case TypeEdgeCacheDisabled:
-		return store.ServiceEventFilter{Verbs: core.EdgeCacheToggleVerbs, EdgeCache: store.EdgeCacheFilterDisabled}
+	if f, ok := selectiveTypes[eventType]; ok {
+		return f
 	}
 	// A type may come from both arms: suspender_added is the owner's audit
 	// row and a platform hold's fact (w5/m776).
@@ -1372,6 +1371,14 @@ func KnownEventType(t string) bool {
 	f := pushDownOne(t)
 	return len(f.Verbs)+len(f.Phases)+len(f.FactTypes) > 0
 }
+
+// FilterTypes is every type KnownEventType takes: Render's, in its enum's
+// order, then bex's own by name.
+var FilterTypes = sync.OnceValue(func() []string {
+	own := slices.Concat(allFactTypes, slices.Collect(maps.Values(eventTypes)), slices.Collect(maps.Keys(selectiveTypes)))
+	slices.Sort(own)
+	return appendMissing(slices.Clone(renderListEventTypes()), own...)
+})
 
 // errUnknownEventType refuses a type the feed does not know under the name
 // the call sent it as: a `type` in Render's sentence (RefuseEventType), or an

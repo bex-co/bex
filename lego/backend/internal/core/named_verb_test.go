@@ -105,6 +105,10 @@ func TestAsEntryPointsRecordTheVerbTheyAreGiven(t *testing.T) {
 			_, err := b.AuthorizeAppAs(ctx, verb, RelCanOperate, "web")
 			return err
 		}},
+		{"AuthorizeVisibleAppAs", func(b *Base, ctx context.Context) error {
+			_, err := b.AuthorizeVisibleAppAs(ctx, verb, RelCanOperate, "web")
+			return err
+		}},
 		{"AuthorizeDatabaseAs", func(b *Base, ctx context.Context) error {
 			_, err := b.AuthorizeDatabaseAs(ctx, verb, RelCanOperate, "dpg-x")
 			return err

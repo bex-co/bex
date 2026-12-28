@@ -34,6 +34,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/events"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
@@ -160,8 +161,9 @@ func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Conte
 // check of a named one (requireCallResource, canAccessCallWorkspace, w37/m990).
 // With no selection, a read-only tool infers the workspace from the resources
 // the call names (gate.inferredWorkspace, render-mcp-server #292, w37/023)
-// without saving it; otherwise the call runs only if the caller has a sole
-// workspace (mcpRequireSoleWorkspace), as Render's Resolve orders them.
+// without saving it, unless the tool answers a missing one itself
+// (mcpAnswersMissingService); otherwise the call runs only if the caller has a
+// sole workspace (mcpRequireSoleWorkspace), as Render's Resolve orders them.
 // A caller-scoped tool (one that answers about the caller rather than a
 // workspace) passes straight through, as does any request shape that isn't a
 // tool call; list_workspaces then selects a sole listed workspace for the
@@ -243,7 +245,8 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 		}
 		return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
 	}
-	if info, ok := gate.registry.lookup(ctx, call); ok && info.readOnly {
+	_, answersMissing := mcpAnswersMissingService[call.Params.Name]
+	if info, ok := gate.registry.lookup(ctx, call); ok && info.readOnly && !answersMissing {
 		inferred, err := gate.inferredWorkspace(ctx, resolved.Params.Arguments, info.resourceIsString)
 		if err != nil {
 			return mcpCallError(ctx, err), nil
@@ -532,6 +535,18 @@ var mcpWorkspaceFreeTools = map[string]struct{}{
 	"get_postgres":          {},
 	"get_key_value":         {},
 	"query_render_postgres": {},
+}
+
+// mcpAnswersMissingService are the workspace-free tools that answer a service
+// they cannot find in the words of the REST list Render's handler forwards
+// them to, after the refusals of their other arguments. Render's server answers
+// so with no workspace selected too (read live 2026-12-28, w6/477), so with
+// none to run in they skip resource-workspace inference, whose own not-found
+// sentence would come first: an id finds its service in any of the caller's
+// workspaces without it.
+var mcpAnswersMissingService = map[string]struct{}{
+	"list_deploys": {},
+	"list_events":  {},
 }
 
 // mcpRequireSoleWorkspace is Render's sole-workspace rule (render-mcp-server
@@ -1251,20 +1266,25 @@ func listedInputSchema(tool *mcp.Tool) any {
 // label reaches /logs/values, which takes thirteen labels (w6/368). The create
 // tools' region (w6/415), runtime, autoDeploy, maxmemoryPolicy and
 // persistenceMode (w6/423) reach the REST create, whose refusal of a value it
-// does not take each tool relays in that create's place.
-var mcpForwardedEnums = map[string]map[string][]string{
-	"list_log_label_values": {"label": nil},
-	"create_web_service":    {"region": nil, "autoDeploy": nil, "runtime": apps.MCPCreateRuntimes},
-	"create_cron_job":       {"region": nil, "autoDeploy": nil, "runtime": apps.MCPCreateRuntimes},
-	"create_static_site":    {"autoDeploy": nil},
-	"create_postgres":       {"region": nil},
-	"create_key_value":      {"region": nil, "maxmemoryPolicy": keyvalue.MCPMaxmemoryPolicies, "persistenceMode": keyvalue.MCPPersistenceModes},
-}
+// does not take each tool relays in that create's place. list_events' eventTypes
+// is a list, whose items carry the enum, which the pin does not record
+// (w6/477). A func, since those types are read from the pinned OpenAPI.
+var mcpForwardedEnums = sync.OnceValue(func() map[string]map[string][]string {
+	return map[string]map[string][]string{
+		"list_log_label_values": {"label": nil},
+		"create_web_service":    {"region": nil, "autoDeploy": nil, "runtime": apps.MCPCreateRuntimes},
+		"create_cron_job":       {"region": nil, "autoDeploy": nil, "runtime": apps.MCPCreateRuntimes},
+		"create_static_site":    {"autoDeploy": nil},
+		"create_postgres":       {"region": nil},
+		"create_key_value":      {"region": nil, "maxmemoryPolicy": keyvalue.MCPMaxmemoryPolicies, "persistenceMode": keyvalue.MCPPersistenceModes},
+		"list_events":           {"eventTypes": events.FilterTypes()},
+	}
+})
 
 // withForwardedEnums is tool's input schema with its listed enum on each of
 // its mcpForwardedEnums arguments.
 func withForwardedEnums(tool *mcp.Tool) any {
-	args := mcpForwardedEnums[tool.Name]
+	args := mcpForwardedEnums()[tool.Name]
 	schema, ok := tool.InputSchema.(*jsonschema.Schema)
 	if len(args) == 0 || !ok {
 		return tool.InputSchema
@@ -1288,6 +1308,10 @@ func withForwardedEnums(tool *mcp.Tool) any {
 			continue
 		}
 		withEnum := *prop
+		if prop.Items != nil {
+			items := *prop.Items
+			withEnum.Items = &items
+		}
 		listed.Properties[arg] = &withEnum
 		mcputil.PropEnum(arg, enum...)(&listed)
 	}

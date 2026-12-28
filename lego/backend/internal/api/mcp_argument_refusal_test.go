@@ -234,9 +234,9 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"runtime outside Render's beside a bad plan", "create_web_service", map[string]any{"name": "w", "runtime": "cobol", "plan": "bogus"}, "required parameter not present: buildCommand"},
 		{"forwarded runtime", "create_web_service", map[string]any{"name": "w", "runtime": "cobol", "buildCommand": "", "startCommand": "x"}, "received response code 400: invalid runtime: cobol. valid runtimes are: [docker, elixir, go, node, python, ruby, rust, image]"},
 		// Render has no sentence for these, so the SDK's text stays, with
-		// the value redacted: a limit only bex's integer schema refuses, a
+		// the value redacted: a disk size only bex's integer schema refuses, a
 		// bex-only argument and a bex-only tool.
-		{"bex narrower", "list_events", map[string]any{"serviceId": "web", "limit": 1.5}, `validating "arguments": validating root: validating /properties/limit: type: the value has type "number", want "integer"`},
+		{"bex narrower", "create_postgres", map[string]any{"name": "d", "plan": "free", "diskSizeGb": 1.5}, `validating "arguments": validating root: validating /properties/diskSizeGb: type: the value has type "number", want "integer"`},
 		{"bex argument", "create_web_service", map[string]any{"name": "w", "runtime": "image", "image": "nginx", "dryRun": "yes"}, `validating "arguments": validating root: validating /properties/dryRun: type: the value has type "string", want "boolean"`},
 		{"bex tool missing", "get_agent_session", map[string]any{}, `validating "arguments": validating root: required: missing properties: ["id"]`},
 		{"bex tool mistyped", "update_agent_environment", map[string]any{"agentModelMonthlySpendCapUsd": "x"}, `validating "arguments": validating root: validating /properties/agentModelMonthlySpendCapUsd: type: the value has type "string", want one of "null, number"`},

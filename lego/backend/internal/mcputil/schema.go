@@ -108,15 +108,20 @@ func narrowAllNullableSeen(s *jsonschema.Schema, seen map[*jsonschema.Schema]boo
 	return changed
 }
 
-// PropEnum sets a JSON Schema "enum" constraint on property name. When the
-// field was inferred from a nullable *string pointer (["null", "string"]), the
-// type is narrowed to "string" so the advertised type agrees with the enum.
+// PropEnum sets a JSON Schema "enum" constraint on property name, or on each
+// item of a list. When the field was inferred from a nullable *string pointer
+// (["null", "string"]), the type is narrowed to "string" so the advertised type
+// agrees with the enum.
 func PropEnum(name string, values ...string) SchemaOption {
 	return func(s *jsonschema.Schema) {
 		if len(values) == 0 {
 			panic(fmt.Sprintf("mcputil.PropEnum(%q): empty enum", name))
 		}
-		setStringEnum(mustProperty(s, name), values)
+		prop := mustProperty(s, name)
+		if prop.Items != nil {
+			prop = prop.Items
+		}
+		setStringEnum(prop, values)
 	}
 }
 

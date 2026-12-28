@@ -24,6 +24,8 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // list_authz_order_test.go pins the deploy-list authz invariant: a list read
@@ -33,7 +35,9 @@ import (
 // argument's 400 — otherwise the 400/403 split tells an unauthorized caller
 // which argument was wrong. An authorized caller still reads each argument's
 // 400. REST, GraphQL and MCP share the one Service.List verb, so all three
-// adapters authorize first.
+// adapters authorize first. The list_deploys tool then answers its cursor's and
+// its limit's refusal in Render's order, before the service (w6/477, ADR018
+// § API contract).
 
 // denyAllDeploys refuses every relation on every object: the unauthorized
 // caller for these cells.
@@ -123,30 +127,49 @@ func TestGraphQLDeploysAuthorizesBeforeJudgingFilter(t *testing.T) {
 }
 
 // TestMCPListDeploysAuthorizesBeforeJudgingFilter is the same invariant
-// through the real list_deploys tool.
+// through the real list_deploys tool. The status and the times are bex's own
+// arguments and wait for the authorization; the cursor and the limit, which
+// Render's list judges before it looks the service up, answer their refusal
+// once the denial is recorded, the same for a service that exists and one that
+// does not, so it tells the caller nothing (w6/477).
 func TestMCPListDeploysAuthorizesBeforeJudgingFilter(t *testing.T) {
 	ds := newFakeStore()
 	seedHistory(ds)
-	cs := newMCPSession(t, deniedListService(ds))
+	svc := deniedListService(ds)
+	sink := &deployHookAuditSink{}
+	svc.Audit = sink
+	cs := newMCPSession(t, svc)
 	ctx := context.Background()
 
-	for _, args := range []map[string]any{
-		{"serviceId": "web", "limit": -1},
-		{"serviceId": "web", "limit": 500},
-		{"serviceId": "web", "createdBefore": "yesterday"},
-		{"serviceId": "web", "finishedAfter": "1699999999"},
+	for _, bad := range []struct {
+		args    map[string]any
+		refusal string
+	}{
+		{map[string]any{}, "forbidden"},
+		{map[string]any{"createdBefore": "yesterday"}, "forbidden"},
+		{map[string]any{"finishedAfter": "1699999999"}, "forbidden"},
+		{map[string]any{"status": []string{"bogus"}}, "forbidden"},
+		{map[string]any{"limit": -1}, "received response code 400: invalid limit: negative"},
+		{map[string]any{"limit": 500}, "received response code 400: invalid limit: too large"},
+		{map[string]any{"cursor": "zzz"}, "received response code 400: invalid cursor"},
 	} {
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_deploys", Arguments: args})
-		msg := mcpCallText(res, err)
-		if !strings.Contains(msg, "forbidden") {
-			t.Errorf("denied list_deploys(%v) = %q, want it to name forbidden, not the argument", args, msg)
+		for _, service := range []string{"web", "no-such-service"} {
+			bad.args["serviceId"], sink.events = service, nil
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_deploys", Arguments: bad.args})
+			if msg := mcpCallText(res, err); !strings.HasPrefix(msg, "isError: ") || !strings.Contains(msg, bad.refusal) {
+				t.Errorf("denied list_deploys(%v) = %q, want %q", bad.args, msg, bad.refusal)
+			}
+			if len(sink.events) != 1 || sink.events[0].Verb != "deploys.List" || sink.events[0].Outcome != core.AuditDenied {
+				t.Errorf("denied list_deploys(%v) recorded %+v, want deploys.List denied once", bad.args, sink.events)
+			}
 		}
 	}
 }
 
 // TestDeployListNonexistentServiceBeforeJudgingFilter pins w34-routine/172:
 // an authorized caller listing deploys for a nonexistent service ID with bad
-// timestamps or limit receives 404 / NOT_FOUND across REST, GraphQL, and MCP.
+// timestamps or limit receives 404 / NOT_FOUND across REST, GraphQL, and MCP,
+// but for MCP's limit, which Render's tool judges first (w6/477).
 func TestDeployListNonexistentServiceBeforeJudgingFilter(t *testing.T) {
 	const missingID = "srv-00000000000000000000"
 	ds := newFakeStore()
@@ -172,14 +195,9 @@ func TestDeployListNonexistentServiceBeforeJudgingFilter(t *testing.T) {
 	}
 
 	cs := newMCPSession(t, svc)
-	for _, args := range []map[string]any{
-		{"serviceId": missingID, "createdAfter": "not-a-date"},
-		{"serviceId": missingID, "limit": -1},
-	} {
-		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_deploys", Arguments: args})
-		if msg := mcpCallText(res, err); !strings.Contains(msg, "NOT_FOUND") && !strings.Contains(strings.ToLower(msg), "not found") {
-			t.Errorf("nonexistent MCP list_deploys(%v) = %q, want NOT_FOUND", args, msg)
-		}
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_deploys", Arguments: map[string]any{"serviceId": missingID, "createdAfter": "not-a-date"}})
+	if msg, want := mcpCallText(res, err), "isError: received response code 404: not found: service "+missingID; msg != want {
+		t.Errorf("nonexistent MCP list_deploys = %q, want %q", msg, want)
 	}
 }
 

@@ -17,6 +17,7 @@ limitations under the License.
 package events
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
@@ -45,23 +47,28 @@ import (
 // eventTypes ["a","b"] is REST's `?type=a,b`, exactly the collapse Render's own
 // server performs (pkg/event/tools.go: strings.Join(eventTypes, ",")). It
 // refuses what REST's request gate refuses (w2/m1008), relayed as Render's
-// handler relays its REST list's 400 (mcputil.RelayedRefusal, w6/453): an
-// unknown type, a cursor no list issued and a limit outside 0-100. A bound that
-// does not parse is the handler's own refusal, in its own words. An inverted
-// window lists nothing.
+// handler relays its REST list's answer (mcputil.RelayedRefusal, w6/453,
+// w6/477): an unknown type, a cursor no list issued, a limit outside 0-100 and
+// a service it cannot find. tools/list shows FilterTypes as eventTypes' enum,
+// which the registered schema leaves to that refusal, as Render's server does
+// (api.mcpForwardedEnums). A bound that does not parse and a datastore's id are
+// the handler's own refusals, in its own words. An inverted window lists
+// nothing.
 
 // listEventsDefaultLookback is upstream list_events' window when the caller
 // names no startTime (render-mcp-server pkg/event/tools.go defaultLookback).
 const listEventsDefaultLookback = 7 * 24 * time.Hour
 
 // listEventsArgs is Render's list_events input, names verbatim from the pin.
+// Limit is a number, not an integer, since Render's handler drops a fraction
+// (w6/477).
 type listEventsArgs struct {
 	ServiceID  string   `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	EventTypes []string `json:"eventTypes,omitempty" jsonschema:"filter to any of these event types, e.g. server_failed and deploy_ended; omit for all types"`
 	StartTime  *string  `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window; defaults to 7 days ago on the first page"`
 	EndTime    *string  `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window; defaults to now"`
 	Cursor     string   `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the last event of the previous page)"`
-	Limit      *int     `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
+	Limit      *float64 `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
 }
 
 type getServiceEventArgs struct {
@@ -97,38 +104,28 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			"Events cover services only, not Postgres or Key Value instances.",
 		InputSchema: mcputil.InputSchema[listEventsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEventsArgs) (*mcp.CallToolResult, any, error) {
-		// Render's handler reads the bounds, then its REST list judges the
-		// types, before the service (read live 2026-12-27 and 2026-12-28,
-		// w6/453). The types are a public vocabulary, so their refusal tells a
-		// caller who may not read the service nothing about it; every other
-		// refusal waits for the authorization.
-		since, until, boundErr := in.window()
-		if boundErr == nil {
-			if _, err := typesOf(typeArg, in.EventTypes); err != nil {
-				return nil, nil, mcputil.RelayedRefusal(err)
-			}
+		// Render's handler reads the bounds, then refuses a datastore's id, and
+		// its REST list judges the types, the cursor and the limit before it
+		// looks the service up (read live 2026-12-28, w6/453, w6/477). Each
+		// refusal is the same for every service. The service is authorized
+		// first all the same, so a denied caller leaves its row.
+		a, found := s.AuthorizeVisibleAppAs(ctx, "events.List", core.RelCanViewActivity, in.ServiceID)
+		since, until, refusal := in.window()
+		if refusal == nil && core.CannotFind(found) {
+			refusal = datastoreRefusal(in.ServiceID)
 		}
-		events, err := s.listWith(ctx, in.ServiceID, func() (Filter, error) {
-			if boundErr != nil {
-				return Filter{}, boundErr
-			}
-			if _, err := core.DecodeKeysetCursor(in.Cursor); err != nil {
-				return Filter{}, mcputil.RelayedRefusal(err)
-			}
-			limit, _, err := mcputil.RelayedPageLimit(core.ZeroFirstThousand, in.Limit)
-			if err != nil {
-				return Filter{}, err
-			}
-			filter, err := filterOf(typeArg, in.EventTypes, since, until, in.Cursor, limit)
-			if err != nil {
-				return Filter{}, err
-			}
-			filter.OpenStart = in.StartTime == nil && in.Cursor != ""
-			if filter.Since.IsZero() && !filter.OpenStart {
-				filter.Since = s.Now().Add(-listEventsDefaultLookback)
-			}
-			return filter, nil
-		})
+		filter, listRefusal := in.filter(since, until)
+		if refusal == nil {
+			refusal = listRefusal
+		}
+		if err := mcputil.ServiceListRefusal(found, refusal, ": ", in.ServiceID); err != nil {
+			return nil, nil, err
+		}
+		filter.OpenStart = in.StartTime == nil && in.Cursor != ""
+		if filter.Since.IsZero() && !filter.OpenStart {
+			filter.Since = s.Now().Add(-listEventsDefaultLookback)
+		}
+		events, err := s.listFetched(ctx, a, filter)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -152,6 +149,43 @@ func (in listEventsArgs) window() (since, until time.Time, err error) {
 	}
 	until, err = parseListEventsTime("endTime", in.EndTime)
 	return since, until, err
+}
+
+// filter is the call's Filter over its bounds, or Render's REST list's refusal,
+// relayed, of the first argument it does not take: the types, the cursor, then
+// the limit.
+func (in listEventsArgs) filter(since, until time.Time) (Filter, error) {
+	if _, err := typesOf(typeArg, in.EventTypes); err != nil {
+		return Filter{}, mcputil.RelayedRefusal(err)
+	}
+	if _, err := core.DecodeKeysetCursor(in.Cursor); err != nil {
+		return Filter{}, mcputil.RelayedRefusal(err)
+	}
+	limit, _, err := mcputil.RelayedPageLimit(core.ZeroFirstThousand, mcputil.TruncatedNumber(in.Limit))
+	if err != nil {
+		return Filter{}, err
+	}
+	return filterOf(typeArg, in.EventTypes, since, until, in.Cursor, limit)
+}
+
+// datastoreRefusal is Render's handler's answer to a serviceId that starts as
+// a Postgres's or a Key Value's id does, and nil for any other (read live
+// 2026-12-28, w6/477). It says nothing of whether the datastore exists: one of
+// another workspace, one that exists nowhere and a bare `dpg-` answer alike. A
+// bex service may be named that way, so it answers only for a value that finds
+// no service.
+func datastoreRefusal(id string) error {
+	var is, tool string
+	switch kind, _ := mcputil.MetricsResourcePrefixKind(id); kind {
+	case ids.Postgres:
+		is, tool = "Postgres database", "get_postgres"
+	case ids.KeyValue:
+		is, tool = "Key Value instance", "get_key_value"
+	default:
+		return nil
+	}
+	return core.BadRequestSentence(fmt.Sprintf("%s is a %s; events are only available for services. Use %s for its current status",
+		cmp.Or(core.RepeatedID("", id), "serviceId"), is, tool))
 }
 
 // parseListEventsTime reads list_events' startTime or endTime as Render's

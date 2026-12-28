@@ -48,6 +48,7 @@ func TestInputSchemaOptions(t *testing.T) {
 	sch := mcputil.InputSchema[sampleSchemaArgs](
 		mcputil.PropEnum("mode", "a", "b"),
 		mcputil.PropEnum("optMode", "x", "y"),
+		mcputil.PropEnum("optSlice", "x", "y"),
 		mcputil.PropItemEnum("items", "kind", "web", "cron"),
 		mcputil.PropTypes("union", "number", "string"),
 	)
@@ -61,6 +62,7 @@ func TestInputSchemaOptions(t *testing.T) {
 			Enum        []string `json:"enum"`
 			Description string   `json:"description"`
 			Items       *struct {
+				Enum       []string `json:"enum"`
 				Properties map[string]struct {
 					Type any      `json:"type"`
 					Enum []string `json:"enum"`
@@ -84,6 +86,10 @@ func TestInputSchemaOptions(t *testing.T) {
 	}
 	if doc.Properties["optSlice"].Type != "array" {
 		t.Errorf("optSlice = %+v, want type=array", doc.Properties["optSlice"])
+	}
+	// A list's enum is each item's.
+	if list := doc.Properties["optSlice"]; len(list.Enum) != 0 || !slices.Equal(list.Items.Enum, []string{"x", "y"}) {
+		t.Errorf("optSlice enum = %v, its items' %v, want none and [x y]", list.Enum, list.Items.Enum)
 	}
 	// Required ones are narrowed too.
 	if doc.Properties["reqSlice"].Type != "array" {

@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -502,5 +504,68 @@ func TestAuthorizeAppAuditsOnceAgainstTheResourceWorkspace(t *testing.T) {
 	}
 	if e.Outcome != AuditAllowed {
 		t.Errorf("audit outcome = %q, want %q", e.Outcome, AuditAllowed)
+	}
+}
+
+// activityChecker refuses can_view_activity in the workspaces it names, as a
+// Billing member's role does, and, down, cannot answer can_view for the second.
+type activityChecker struct {
+	refused []string
+	down    bool
+}
+
+func (c activityChecker) Check(_ context.Context, _, relation, object string) (bool, error) {
+	if c.down && relation == RelCanView && object == WorkspaceObject("tea-b") {
+		return false, errors.New("openfga is down")
+	}
+	return relation != RelCanViewActivity || !slices.Contains(c.refused, strings.TrimPrefix(object, WorkspaceObjectPrefix)), nil
+}
+
+// w6/477: through AuthorizeVisibleAppAs a service the caller may not see
+// answers exactly what one that exists nowhere does, whatever that is in the
+// acting workspace, and one they may see and not read this way stays forbidden.
+func TestAuthorizeVisibleAppAsHidesAServiceTheCallerMayNotSee(t *testing.T) {
+	service := func(id, workspace string) *appv1alpha1.App {
+		a := sampleApp(CRName(workspace, id), workspace)
+		a.Labels[LabelAppID], a.Labels[LabelServiceName] = id, "the-"+id
+		return a
+	}
+	const verb = "feature.List"
+	member, both := multiWorkspace{"identity-a": {"tea-a"}}, multiWorkspace{"identity-a": {"tea-a", "tea-b"}}
+	for _, tc := range []struct {
+		name      string
+		workspace multiWorkspace
+		authz     activityChecker
+		service   string
+		want      error
+		rows      int
+	}{
+		{"own", member, activityChecker{}, "srv-own", nil, 0},
+		{"nowhere", member, activityChecker{}, "srv-nowhere", ErrServiceNotFound, 0},
+		{"another workspace's", member, activityChecker{}, "srv-other", ErrServiceNotFound, 1},
+		{"another workspace's, by name", member, activityChecker{}, "the-srv-other", ErrServiceNotFound, 1},
+		{"own, by a Billing member", member, activityChecker{refused: []string{"tea-a"}}, "srv-own", ErrForbidden, 1},
+		{"nowhere, to a Billing member", member, activityChecker{refused: []string{"tea-a"}}, "srv-nowhere", ErrForbidden, 1},
+		{"another workspace's, to a Billing member", member, activityChecker{refused: []string{"tea-a"}}, "srv-other", ErrForbidden, 2},
+		{"in a second workspace, by its Billing member", both, activityChecker{refused: []string{"tea-b"}}, "srv-other", ErrForbidden, 1},
+		{"while whether they may see it is unknown", both, activityChecker{refused: []string{"tea-b"}, down: true}, "srv-other", ErrAuthzUnavailable, 1},
+	} {
+		sink := &recordingSink{}
+		b := &Base{
+			Client: fakeAppClient(service("srv-own", "tea-a"), service("srv-other", "tea-b")), Namespace: "default",
+			Workspace: tc.workspace, Authz: tc.authz, Audit: sink,
+		}
+		a, err := b.AuthorizeVisibleAppAs(actingCtx(), verb, RelCanViewActivity, tc.service)
+		if !errors.Is(err, tc.want) || (err == nil) != (a != nil) || (err != nil && err.Error() != tc.want.Error()) {
+			t.Errorf("%s: AuthorizeVisibleAppAs(%s) = %v, %v; want %v", tc.name, tc.service, a, err, tc.want)
+		}
+		if len(sink.events) != tc.rows {
+			t.Errorf("%s: recorded %+v, want %d denied rows", tc.name, sink.events, tc.rows)
+		}
+		for _, row := range sink.events {
+			if row.Verb != verb || row.Outcome != AuditDenied {
+				t.Errorf("%s: recorded %+v, want %s denied", tc.name, row, verb)
+			}
+		}
 	}
 }

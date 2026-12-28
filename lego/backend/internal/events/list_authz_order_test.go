@@ -20,6 +20,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,13 +34,15 @@ import (
 
 // list_authz_order_test.go pins the events-list authz invariant: a service or
 // database list read authorizes before judging its filter arguments, the way
-// the deploy and jobs lists do. An unauthorized caller naming a bad time
-// bound reads forbidden, never the bound's 400 — otherwise the 400/403 split
-// tells an unauthorized caller which argument was wrong. An authorized caller
-// still reads each argument's 400. The list_events tool and the
-// databaseEvents field parsed their bounds first; the service feed's REST and
-// GraphQL adapters judged nothing until FilterOf began refusing what REST's
-// gate refuses (w2/m1008), and now authorize first through listWith.
+// the deploy and jobs lists do. On REST and GraphQL an unauthorized caller
+// naming a bad time bound reads forbidden, never the bound's 400 — otherwise
+// the 400/403 split tells an unauthorized caller which argument was wrong. An
+// authorized caller still reads each argument's 400. The databaseEvents field
+// parsed its bounds first; the service feed's REST and GraphQL adapters judged
+// nothing until FilterOf began refusing what REST's gate refuses (w2/m1008),
+// and now authorize first through listWith. The list_events tool authorizes
+// first too, so a denied caller leaves its row, and then answers in Render's
+// order, a bad argument before the service (w6/477, ADR018 § API contract).
 
 // orderService is a service feed over one app "web" in workspace tea-a:
 // alice is its member, mallory is outside it.
@@ -73,90 +76,13 @@ func orderCtx(subject string) context.Context {
 	return core.WithIdentity(context.Background(), core.Identity{Subject: subject, Method: "session"})
 }
 
-// TestMCPListEventsAuthorizesBeforeJudgingTimeBounds is the invariant through
-// the list_events tool: a denied caller naming a bad startTime reads the
-// authz refusal, not the bound's 400.
-func TestMCPListEventsAuthorizesBeforeJudgingTimeBounds(t *testing.T) {
-	svc := deniedOrderService()
-	server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
-	svc.RegisterMCP(server)
-	client, serverT := mcp.NewInMemoryTransports()
-	ctx := context.Background()
-	if _, err := server.Connect(ctx, client, nil); err != nil {
-		t.Fatal(err)
-	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "events", Version: "0"}, nil).Connect(ctx, serverT, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cs.Close() })
-
-	call := func(args map[string]any) string {
-		t.Helper()
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_events", Arguments: args})
-		if err != nil {
-			return err.Error()
-		}
-		var sb strings.Builder
-		for _, c := range res.Content {
-			if tc, ok := c.(*mcp.TextContent); ok {
-				sb.WriteString(tc.Text)
-			}
-		}
-		if res.IsError {
-			return "isError: " + sb.String()
-		}
-		return sb.String()
-	}
-
-	if msg := call(map[string]any{"serviceId": "web", "startTime": "yesterday"}); !strings.Contains(msg, "forbidden") {
-		t.Errorf("denied list_events(bad startTime) = %q, want it to name forbidden, not the argument", msg)
-	}
-	// Control: the same caller with valid arguments is still refused.
-	if msg := call(map[string]any{"serviceId": "web"}); !strings.Contains(msg, "forbidden") {
-		t.Errorf("denied valid list_events = %q, want forbidden", msg)
-	}
-
-	// Control: an authorized caller still reads the bound's 400. Authz is
-	// unenforced here (nil checker, as in limit_surface_test.go), so the
-	// rejection under test can only come from the bound's own guard.
-	allowed := newService(&fakeStore{}, sampleApp("web", "srv-1", "tea-a"))
-	allowedServer := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
-	allowed.RegisterMCP(allowedServer)
-	allowedClient, allowedT := mcp.NewInMemoryTransports()
-	if _, err := allowedServer.Connect(ctx, allowedClient, nil); err != nil {
-		t.Fatal(err)
-	}
-	allowedCS, err := mcp.NewClient(&mcp.Implementation{Name: "events", Version: "0"}, nil).Connect(ctx, allowedT, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = allowedCS.Close() })
-	res, err := allowedCS.CallTool(ctx, &mcp.CallToolParams{Name: "list_events", Arguments: map[string]any{"serviceId": "web", "startTime": "yesterday"}})
-	if err != nil {
-		t.Fatalf("authorized list_events(bad startTime) transport error: %v", err)
-	}
-	if !res.IsError {
-		t.Fatalf("authorized list_events(bad startTime) succeeded, want the bound's 400")
-	}
-	var sb strings.Builder
-	for _, c := range res.Content {
-		if tc, ok := c.(*mcp.TextContent); ok {
-			sb.WriteString(tc.Text)
-		}
-	}
-	if !strings.Contains(sb.String(), "startTime") {
-		t.Errorf("authorized list_events(bad startTime) = %q, want the bound's 400", sb.String())
-	}
-}
-
 // TestServiceEventsAuthorizeBeforeJudgingArguments is the invariant through
-// REST, GraphQL serviceEvents and MCP list_events: a caller
-// outside the workspace naming a bad bound, type or limit reads the authz
-// refusal, and a member reads the argument's 400. list_events' event type is
-// the exception: Render's tool refuses one before it looks the service up
-// (w6/453), so a caller outside the workspace reads its refusal, the same for
-// a service that exists and one that does not.
+// REST, GraphQL serviceEvents and MCP list_events: a caller outside the
+// workspace naming a bad bound, type or limit reads the authz refusal on the
+// first two, and a member reads the argument's 400. list_events records the
+// same denial and then answers the argument's refusal, as Render's tool judges
+// its arguments before it looks the service up (w6/453, w6/477): the same for a
+// service that exists and one that does not, so it tells the caller nothing.
 func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 	svc, _ := orderService()
 	mux := http.NewServeMux()
@@ -204,9 +130,11 @@ func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 		t.Errorf("authorized GET events = %d, want 200", code)
 	}
 
-	// MCP, denied through the checker as in the test above, with each bad
-	// argument in list_events' own spelling.
+	// MCP, denied through the checker, with each bad argument in list_events'
+	// own spelling.
 	denied := deniedOrderService()
+	sink := &deniedRows{}
+	denied.Audit = sink
 	server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
 	denied.RegisterMCP(server)
 	client, serverT := mcp.NewInMemoryTransports()
@@ -219,26 +147,41 @@ func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	refusal := func(args map[string]any) string {
-		t.Helper()
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_events", Arguments: args})
-		if err != nil || !res.IsError {
-			t.Fatalf("denied list_events(%v) = %+v, %v; want a refusal", args, res, err)
+	for _, bad := range []struct {
+		args    map[string]any
+		refusal string
+	}{
+		{map[string]any{}, "forbidden"},
+		{map[string]any{"startTime": "yesterday"}, "invalid startTime, expected RFC3339"},
+		{map[string]any{"startTime": "yesterday", "eventTypes": []string{"not_a_type"}}, "invalid startTime, expected RFC3339"},
+		{map[string]any{"eventTypes": []string{"not_a_type"}}, "received response code 400: event type is invalid"},
+		{map[string]any{"cursor": "zzz"}, "received response code 400: invalid cursor"},
+		{map[string]any{"limit": -1}, "received response code 400: invalid limit: negative"},
+	} {
+		for _, service := range []string{"web", "no-such-service"} {
+			bad.args["serviceId"], sink.verbs = service, nil
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_events", Arguments: bad.args})
+			if err != nil || !res.IsError {
+				t.Fatalf("denied list_events(%v) = %+v, %v; want a refusal", bad.args, res, err)
+			}
+			if text := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, bad.refusal) {
+				t.Errorf("denied list_events(%v) = %q, want %q", bad.args, text, bad.refusal)
+			}
+			if !slices.Equal(sink.verbs, []string{"events.List"}) {
+				t.Errorf("denied list_events(%v) recorded denied %v, want events.List once", bad.args, sink.verbs)
+			}
 		}
-		return res.Content[0].(*mcp.TextContent).Text
 	}
-	for _, args := range []map[string]any{{"startTime": "yesterday"}, {"limit": -1}, {"cursor": "zzz"},
-		{"startTime": "yesterday", "eventTypes": []string{"not_a_type"}}} {
-		args["serviceId"] = "web"
-		if text := refusal(args); !strings.Contains(text, "forbidden") {
-			t.Errorf("denied list_events(%v) = %q, want forbidden, not the argument", args, text)
-		}
+}
+
+// deniedRows keeps the verb of each denied row.
+type deniedRows struct{ verbs []string }
+
+func (d *deniedRows) Record(_ context.Context, ev core.AuditEvent) error {
+	if ev.Outcome == core.AuditDenied {
+		d.verbs = append(d.verbs, ev.Verb)
 	}
-	for _, service := range []string{"web", "no-such-service"} {
-		if text := refusal(map[string]any{"serviceId": service, "eventTypes": []string{"not_a_type"}}); text != "received response code 400: event type is invalid" {
-			t.Errorf("denied list_events of %s naming an unknown type = %q, want the type's refusal", service, text)
-		}
-	}
+	return nil
 }
 
 // TestGraphQLDatabaseEventsAuthorizesBeforeJudgingTimeBounds is the invariant

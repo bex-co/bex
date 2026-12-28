@@ -286,14 +286,15 @@ func featurePackages(t *testing.T) []string {
 // The ...As twins (w21/093) take the verb ahead of the relation, so the relation
 // is one argument later (relationArg); they record the same targets.
 var targetingCalls = map[string]bool{
-	"AuthorizeTarget":     true,
-	"AuthorizeOnTarget":   true,
-	"AuthorizeApp":        true,
-	"AuthorizeDatabase":   true,
-	"AuthorizeKeyValue":   true,
-	"AuthorizeAppAs":      true,
-	"AuthorizeDatabaseAs": true,
-	"AuthorizeKeyValueAs": true,
+	"AuthorizeTarget":       true,
+	"AuthorizeOnTarget":     true,
+	"AuthorizeApp":          true,
+	"AuthorizeDatabase":     true,
+	"AuthorizeKeyValue":     true,
+	"AuthorizeAppAs":        true,
+	"AuthorizeVisibleAppAs": true,
+	"AuthorizeDatabaseAs":   true,
+	"AuthorizeKeyValueAs":   true,
 }
 
 // relationArg is the index of the relation among a targeting call's arguments:

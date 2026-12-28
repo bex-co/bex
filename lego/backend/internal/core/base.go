@@ -1801,6 +1801,30 @@ func (b *Base) AuthorizeAppAs(ctx context.Context, verb, relation, name string) 
 	return b.authorizeApp(ctx, verb, relation, name)
 }
 
+// AuthorizeVisibleAppAs is AuthorizeAppAs where a service the caller may not
+// see answers as one that exists nowhere does, so a tool that names a missing
+// service in its answer is no existence oracle (w6/477). A service the caller
+// may see and not read this way (a Billing member's own, for its activity)
+// stays forbidden. Each denial leaves its row: the hidden service's own
+// workspace's, then the acting one's, which a missing service is asked of.
+func (b *Base) AuthorizeVisibleAppAs(ctx context.Context, verb, relation, name string) (*appv1alpha1.App, error) {
+	a, err := b.authorizeApp(ctx, verb, relation, name)
+	if !IsRoleRefusal(err) {
+		return a, err
+	}
+	switch _, hidden := b.GetApp(ctx, RelCanView, name); {
+	case hidden == nil || errors.Is(hidden, ErrNotFound):
+		return nil, err
+	case !IsRoleRefusal(hidden):
+		return nil, hidden // an outage: whether the caller may see it is unknown
+	}
+	object, actingErr := b.callerWorkspace(ctx)
+	if err := b.authorizeAndAudit(ctx, relation, object, ServiceTarget(name), verb, actingErr); err != nil {
+		return nil, err
+	}
+	return nil, missingApp(ctx, name).absent
+}
+
 // authorizeApp is the body AuthorizeApp and AuthorizeAppAs share. verb is a
 // parameter, not derived here: see verbFrameSkip.
 //
