@@ -32,7 +32,7 @@ Total: **9 tasks, ~8h**.
 | Found | Where | Settled |
 | --- | --- | --- |
 | The plan and the sync each decided whether a sync deploys a service, the plan adding a variable write to the spec's answer on its own | `syncDeploysSpec`, `patchChangedStackService` | t004: both call `stackSyncDeploys` (`lego/backend/internal/apps/deploy.go`) |
-| A sync that changes only a group's variables redeploys the services linked to it, which the plan lists as unchanged | "environment group", last step | filed as [w7/115](../../blocked/115.md): the fix needs a read-only answer from `envgroups` of the services a group save rolls, past the hour. The step allows only that disagreement and fails once it is gone |
+| A sync that changes only a group's variables redeploys the services linked to it, which the plan lists as unchanged | "environment group", last step | filed as [w7/115](../../115.md): the fix needs a read-only answer from `envgroups` of the services a group save rolls, past the hour. The step allows only that disagreement and fails once it is gone |
 | The `bex.co/blueprint-env` write, which w33/m960 needs read as `envVars` | the recorder's map | mapped to `envVars` in `serviceSpecPaths` |
 
 t003's property test found nothing: over 24 seeds of each kind, every "plan, then approve" step made what its plan says, and the model agreed.
