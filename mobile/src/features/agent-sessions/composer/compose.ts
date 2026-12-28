@@ -1,5 +1,5 @@
 // Pure composer logic for assigning a fire-and-forget agent session
-// (w11/m6 t003). Kept render-free so the jest-lite runner can assert the submit
+// (w11/m6 t003). Kept render-free so a unit test can assert the submit
 // gate and the secret-free create payload. The composer carries an agent
 // profile id, the prompt and, where offered, a model from the platform catalog
 // (w10/029) and a sandbox template (w10/031); model endpoints and egress are

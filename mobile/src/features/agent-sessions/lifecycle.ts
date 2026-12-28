@@ -2,7 +2,7 @@
 // (ADR047 / w11/m6). The backend owns the phase vocabulary (agentsessions
 // models.go); this mirrors it as display metadata + supervision predicates so
 // the phone never invents a phase and cancel eligibility stays consistent with
-// the server's terminal states. Kept pure so the jest-lite runner can assert it.
+// the server's terminal states. Kept pure so a unit test can assert it.
 
 export type SessionTone = "active" | "success" | "danger" | "neutral";
 

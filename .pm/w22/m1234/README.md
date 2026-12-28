@@ -1,12 +1,12 @@
 # w22 · m1234 — The mobile app's tests run on Node's own runner, split by feature, and a test that never ends fails
 
-**Worker:** worker22 **Goal:** the home-made test runner is gone, a failing mobile test names its feature, and no test can hang the suite. **Status:** todo
+**Worker:** worker22 **Goal:** the home-made test runner is gone, a failing mobile test names its feature, and no test can hang the suite. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | `node --test` runs the 86 unit test files, and the home-made runner is deleted | 30m | — |
+| [t001](done/t001.md) | `node --test` runs the 86 unit test files, and the home-made runner is deleted — **DONE** | 30m | — |
 | [t002](t002.md) | One harness for rendered tests: each test starts clean, ends clean and has a time limit | 50m | t001 |
 | [t003](t003.md) | `access-recovery-tests.js` is split by feature | 1h | t002 |
 | [t004](t004.md) | `startup-requests-tests.js` is split by feature | 40m | t002 |

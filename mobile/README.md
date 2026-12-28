@@ -28,7 +28,7 @@ simulator through `scripts/qa-mobile.py`, signed in as the QA user.
   pickers, progress indicators, and time-range controls.
 - Domain-neutral D3/SVG bar, line, and interactive charts.
 - JetBrains Mono for logs, identifiers, SHAs, and metrics.
-- Formatting, TypeScript, ESLint, and the lightweight unit-test runner.
+- Formatting, TypeScript, and ESLint.
 
 The provenance and license inventory is in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). No source authentication,

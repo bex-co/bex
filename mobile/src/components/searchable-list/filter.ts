@@ -10,7 +10,7 @@ function nameSegment(label: string): string {
 // Filter by case-insensitive, trimmed substring, then sort **by repo name**:
 // entries whose name segment matches the query rank above owner-only matches,
 // then alphabetically by name. A blank query keeps every item, still name-sorted.
-// Kept in a JSX-free module so the jest-lite runner can unit-test it.
+// Kept in a JSX-free module so a unit test can load it without React Native.
 export function filterItems<T extends SearchableItem>(
   items: T[],
   query: string,
