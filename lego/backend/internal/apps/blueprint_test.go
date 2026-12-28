@@ -114,6 +114,20 @@ func newFakeBlueprintStore(bs ...store.Blueprint) *fakeBlueprintStore {
 	return f
 }
 
+// recorded is the Blueprints a refused apply must leave as they were: their
+// settings, statuses and stored files, without the generation, which counts
+// refused syncs too.
+func (f *fakeBlueprintStore) recorded() map[string]store.Blueprint {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := maps.Clone(f.blueprints)
+	for id, b := range out {
+		b.ExecutionGeneration = 0
+		out[id] = b
+	}
+	return out
+}
+
 // pushTriggeredSync syncs one Blueprint the way a push does: no caller
 // identity, the acting tenant taken from the Blueprint's own row (w1/m69), as
 // BlueprintAutoSyncWorker.process builds it. A Blueprint is named by its id:

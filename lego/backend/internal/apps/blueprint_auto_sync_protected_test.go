@@ -912,13 +912,10 @@ func (w *pushWorkspace) create(subject, file string) error {
 // with their stored files and statuses, as they were.
 func (w *pushWorkspace) refusedUnrecorded(t *testing.T, who string, apply func() error) {
 	t.Helper()
-	before := maps.Clone(w.blueprints.blueprints)
+	before := w.blueprints.recorded()
 	w.refused(t, who, apply)
-	for id, b := range w.blueprints.blueprints {
-		b.ExecutionGeneration = before[id].ExecutionGeneration // counts refused syncs too
-		if !reflect.DeepEqual(b, before[id]) {
-			t.Errorf("%s was refused and left Blueprint %+v, want %+v", who, b, before[id])
-		}
+	if after := w.blueprints.recorded(); !reflect.DeepEqual(after, before) {
+		t.Errorf("%s was refused and left the Blueprints %+v, want %+v", who, after, before)
 	}
 }
 

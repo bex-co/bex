@@ -23,6 +23,7 @@ package apps
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -164,18 +165,16 @@ func TestBlueprintOwnershipWebhookNeverTakesOver(t *testing.T) {
 
 	// A push-triggered auto-sync of A (no confirm) must record an error run,
 	// not silently take the resource back.
+	before := fs.recorded()
 	pushTriggeredSync(core.WithWorkspace(ctx, "tea-a"), svc, "tea-a", a.ID)
 	if owner := appOwner(t, svc, "web"); owner != b.ID {
 		t.Fatalf("webhook sync must not take over, owner = %q", owner)
 	}
-	// The fake store doesn't persist sync runs; the recorded ERROR outcome is
-	// visible on the blueprint's own status, which runSync updates.
-	row, err := fs.GetBlueprint(context.Background(), a.ID, "tea-a")
-	if err != nil {
-		t.Fatal(err)
+	if run := fs.lastSyncUpdate; run.State != store.BlueprintSyncStateError || run.ErrorMessage == nil || !strings.Contains(*run.ErrorMessage, "is managed by blueprint") {
+		t.Fatalf("webhook conflict recorded %+v, want an error run that names the conflict", run)
 	}
-	if row.Status != store.BlueprintStatusError {
-		t.Fatalf("webhook conflict blueprint status = %q, want %q", row.Status, store.BlueprintStatusError)
+	if after := fs.recorded(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("webhook conflict left the Blueprints %+v, want %+v", after, before)
 	}
 }
 

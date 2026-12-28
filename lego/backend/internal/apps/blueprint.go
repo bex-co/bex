@@ -1857,6 +1857,13 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 	if err := s.requireBlueprintReach(ctx, checked, retryOf, preflight); err != nil {
 		return BlueprintView{}, err
 	}
+	// And so is whatever else the apply refuses before its first write. The
+	// request names no repo, so that no other Blueprint of this file stands in
+	// for a new one (deployRegistration), and no actions, whose creates were
+	// asked above.
+	if _, _, err := s.deployParsedStackPreflight(ctx, DeployRequest{BlueprintID: retryOf, Confirm: req.Confirm}, checked, preflight); err != nil {
+		return BlueprintView{}, err
+	}
 
 	// Admission claims the initial apply and records its run atomically (w8/m37
 	// t002): a failed admission blocks every workload side effect, and a
@@ -2279,16 +2286,17 @@ const BlueprintAwaitingApprovalCode = "BLUEPRINT_AWAITING_APPROVAL"
 // prepareSyncManifest validates one candidate manifest and stages it as the
 // blueprint's syncing manifest under the admitted generation. Both sync
 // sources — a caller-supplied YAML and a git-fetched file — run the identical
-// compile → action-plan → billing-gate preflight before anything is persisted,
-// so a manifest that cannot be applied never becomes the stored one. Only the
-// manifest (the sync-owned field) is written: current name/path/autoSync
-// settings survive the sync (w8/m37 t005). branch is the one the manifest was
-// read from, which the services on the Blueprint's repo inherit: the
-// Blueprint's, or an approved plan's own (w32/074).
+// compile → action-plan → billing-gate preflight, and then the apply's own
+// (deployParsedStackPreflight), before anything is persisted, so a manifest that
+// cannot be applied never becomes the stored one. Only the manifest (the
+// sync-owned field) is written: current name/path/autoSync settings survive the
+// sync (w8/m37 t005). branch is the one the manifest was read from, which the
+// services on the Blueprint's repo inherit: the Blueprint's, or an approved
+// plan's own (w32/074).
 //
 // It also returns the plan's actions, which the run records for its page
 // (w3/m678).
-func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, branch string, run store.BlueprintSync, manifest string, envVarValues map[string]string, snap *workspaceSnapshot) (store.Blueprint, *parsedStack, []BlueprintPlanAction, error) {
+func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, branch string, run store.BlueprintSync, manifest, confirm string, envVarValues map[string]string, snap *workspaceSnapshot) (store.Blueprint, *parsedStack, []BlueprintPlanAction, error) {
 	parsed, ir, err := compileStack(DeployRequest{
 		Repo: b.Repo, Branch: branch, ContainingSource: true, Manifest: manifest,
 		EnvVarValues: envVarValues, resourceSuffix: b.ResourceSuffix, blueprintUpdate: blueprintUpdate(b),
@@ -2316,6 +2324,10 @@ func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, br
 	// push, may not, or placing a resource in one, as a create asks before
 	// admission: the apply asks again under its claim.
 	if err := s.requireBlueprintReach(ctx, parsed, b.ID, snap); err != nil {
+		return store.Blueprint{}, nil, nil, err
+	}
+	// And so is whatever else the apply refuses before its first write.
+	if _, _, err := s.deployParsedStackPreflight(ctx, DeployRequest{BlueprintID: b.ID, Confirm: confirm, currentActions: plan.Actions}, parsed, snap); err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
 	staged, err := s.Blueprints.StageBlueprintManifest(ctx, b.ID, b.TenantID, run.ExecutionGeneration, run.ID, manifest)
@@ -2476,7 +2488,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 		}
 		b = staged
 	} else {
-		staged, parsed, actions, err := s.prepareSyncManifest(ctx, b, src.Branch, run, manifest, envVarValues, snap)
+		staged, parsed, actions, err := s.prepareSyncManifest(ctx, b, src.Branch, run, manifest, confirm, envVarValues, snap)
 		if err != nil {
 			return settleStage(err, "")
 		}

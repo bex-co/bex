@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -822,6 +823,100 @@ func TestEveryBlueprintApplyRefusesWhatValidateRefusesBeforeItWrites(t *testing.
 						t.Errorf("%s says %q, want validate's sentence %q", apply.name, err, want)
 					}
 				})
+			}
+		})
+	}
+}
+
+// A Manual sync and an approval refused for the workspace's limits, or for what
+// a repository's connection allows, leave the Blueprint's status and file as
+// they were, and a create leaves no Blueprint.
+func TestARefusedApplyRecordsNothing(t *testing.T) {
+	cases := map[string]refusedApplyCase{}
+	for _, tc := range refusedApplyCases() {
+		cases[tc.name] = tc
+	}
+	for _, name := range []string{
+		"a create past the service count cap",
+		"a group past the workspace's group limit",
+		"two services' domains that fit the workspace's limit alone and not together",
+		"checksPass on a repository without the Checks permission",
+	} {
+		tc, found := cases[name]
+		if !found {
+			t.Fatalf("no case %q", name)
+		}
+		// Each prepares the Blueprint its apply is of, while the file is still
+		// one the workspace takes.
+		for apply, prepare := range map[string]func(*testing.T, refusedApplyWorkspace) func() error{
+			"create": func(_ *testing.T, w refusedApplyWorkspace) func() error {
+				return func() error {
+					_, err := w.svc.CreateBlueprint(w.ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/app", Branch: "main"})
+					return err
+				}
+			},
+			"sync": func(t *testing.T, w refusedApplyWorkspace) func() error {
+				w.svc.GitFetcher = fakeBlueprintFetcher{contents: refusedApplyFixture}
+				bp, err := w.svc.CreateBlueprint(w.ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/app", Branch: "main"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return func() error {
+					_, err := w.svc.SyncBlueprint(w.ctx, bp.ID, "tea-a", "", "", nil)
+					return err
+				}
+			},
+			"approve": func(t *testing.T, w refusedApplyWorkspace) func() error {
+				planned, err := w.svc.CreatePlannedBlueprint(w.ctx, RenderCreateBlueprintRequest{Name: "stack", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/acme/app"}})
+				if err != nil || planned.PlanningOutcome != PlanningPlanned {
+					t.Fatalf("plan = %+v, %v; want planned", planned, err)
+				}
+				return func() error {
+					_, err := w.svc.ApproveBlueprint(w.ctx, planned.Blueprint.ID, "tea-a", "", nil)
+					return err
+				}
+			},
+		} {
+			t.Run(name+"/"+apply, func(t *testing.T) {
+				w := newRefusedApplyWorkspace(t)
+				w.svc.GitFetcher = fakeBlueprintFetcher{contents: tc.manifest}
+				run := prepare(t, w)
+				w.svc.GitFetcher = fakeBlueprintFetcher{contents: tc.manifest}
+				tc.change(t, w)
+				blueprints := w.svc.Blueprints.(*fakeBlueprintStore)
+				rows := blueprints.recorded()
+				if err := run(); !refusedBy(tc.refusal, err) {
+					t.Fatalf("%s = %v, want refused with %q", apply, err, tc.refusal)
+				}
+				if after := blueprints.recorded(); !reflect.DeepEqual(after, rows) {
+					t.Errorf("the refused %s left the Blueprints %+v, want %+v", apply, after, rows)
+				}
+			})
+		}
+	}
+}
+
+// So do a create and a Manual sync of a file that names a group, a datastore or
+// a service the workspace does not have.
+func TestAnApplyRefusedForItsReferencesRecordsNothing(t *testing.T) {
+	for name, entry := range map[string]string{
+		"an environment group": "{fromGroup: nope}",
+		"a Postgres":           "{key: D, fromDatabase: {name: nope, property: connectionString}}",
+		"a service":            "{key: D, fromService: {type: web, name: nope, property: host}}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, file := newPushWorkspace(t), webFile("fresh", "nginx:1", entry)
+			for apply, run := range map[string]func() error{
+				"create":      func() error { return w.create("dev", file) },
+				"Manual sync": func() error { return w.manualSync("dev", file) },
+			} {
+				before := w.blueprints.recorded()
+				if err := run(); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), `"nope"`) {
+					t.Fatalf("%s = %v, want refused for the name", apply, err)
+				}
+				if after := w.blueprints.recorded(); !reflect.DeepEqual(after, before) {
+					t.Errorf("the refused %s left the Blueprints %+v, want %+v", apply, after, before)
+				}
 			}
 		})
 	}

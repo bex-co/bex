@@ -1168,16 +1168,6 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.requireBlueprintBuildSourceKeyGrants(ctx, st); err != nil {
 		return StackResult{}, err
 	}
-	// A Postgres or Key Value this Blueprint manages and someone renamed
-	// outside the file is the one the apply renames back and updates, never a
-	// second create (w33/m959). A taken declared name is refused here, before
-	// any write.
-	if err := snap.followBlueprintDatastores(ctx, req.BlueprintID, st); err != nil {
-		return StackResult{}, err
-	}
-	if err := s.resolveBlueprintRegistryCredentials(ctx, &st); err != nil {
-		return StackResult{}, err
-	}
 	ctx, pre, err := s.deployParsedStackPreflight(ctx, req, st, snap)
 	if err != nil {
 		return StackResult{}, err
@@ -1352,8 +1342,20 @@ type parsedStackPreflight struct {
 }
 
 // deployParsedStackPreflight runs deployParsedStack's refusals before any
-// write, in its order.
+// write, in its order. It resolves the registry credentials st names, in place.
+// A create and a sync run it before they record anything too, so that a refused
+// one leaves no Blueprint and no stored file.
 func (s *Service) deployParsedStackPreflight(ctx context.Context, req DeployRequest, st parsedStack, snap *workspaceSnapshot) (context.Context, parsedStackPreflight, error) {
+	// A Postgres or Key Value this Blueprint manages and someone renamed
+	// outside the file is the one the apply renames back and updates, never a
+	// second create (w33/m959). A taken declared name is refused here, before
+	// any write.
+	if err := snap.followBlueprintDatastores(ctx, req.BlueprintID, st); err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	if err := s.resolveBlueprintRegistryCredentials(ctx, &st); err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
 	if err := s.validateBlueprintServices(core.WithRequestMemo(ctx), st, snap); err != nil {
 		return ctx, parsedStackPreflight{}, err
 	}
@@ -1428,6 +1430,9 @@ func (s *Service) deployParsedStackPreflight(ctx context.Context, req DeployRequ
 	// create after deployParsedStack wrote the groupings, groups, datastores
 	// and build sources (w34-routine/300).
 	if err := s.refuseStackCreates(ctx, st, req.currentActions, snap); err != nil {
+		return ctx, parsedStackPreflight{}, err
+	}
+	if err := s.requireCopyDeployGrant(ctx, st, existingServices); err != nil {
 		return ctx, parsedStackPreflight{}, err
 	}
 	return ctx, parsedStackPreflight{manager: manager, dbRefs: dbRefs, kvCRNames: kvCRNames, envGroupRenames: envGroupRenames}, nil

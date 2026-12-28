@@ -135,6 +135,61 @@ func (s *Service) requireReadableCopies(ctx context.Context, st parsedStack, sna
 	return err
 }
 
+// requireCopyDeployGrant refuses, before any write, an apply that copies a value
+// into an existing service for a scoped API key without deploys.run: storing the
+// value deploys the service, so the write asks for it (secrets.WriteEnvCopies).
+// Like the write, it asks nothing for a copy without a value, of a sync:false
+// variable nobody has answered. A service the apply creates takes its copies
+// with its first write, which asks for no more. Services go in the order they
+// take their copies (applyStackServices), so the refusal names the same one.
+func (s *Service) requireCopyDeployGrant(ctx context.Context, st parsedStack, services map[string]*appv1alpha1.App) error {
+	if granted, err := s.KeyGrantAllows(ctx, core.KeyDeploysRun); err != nil || granted {
+		return err
+	}
+	for _, svc := range referencedFirst(st.services, nil) {
+		if services[svc.req.Name] == nil {
+			continue
+		}
+		for _, c := range svc.generatedCopies {
+			written, err := s.copyHasValue(ctx, st, c, services[c.source])
+			if err != nil {
+				return err
+			}
+			if written {
+				return fmt.Errorf("copying values into %q: %w", svc.req.Name, core.NewKeyPermissionDeniedError([]core.KeyAction{core.KeyDeploysRun}))
+			}
+		}
+	}
+	return nil
+}
+
+// copyHasValue reports whether the apply has a value for c, whose source is the
+// existing service source, nil for one it creates.
+func (s *Service) copyHasValue(ctx context.Context, st parsedStack, c generatedCopy, source *appv1alpha1.App) (bool, error) {
+	if c.live || !c.optional {
+		return true, nil // without one the apply is refused
+	}
+	if svc, declared := parsedBlueprintService(st, c.source); declared {
+		if _, answered := svc.seedLiterals[c.sourceKey]; answered {
+			return true, nil
+		}
+	}
+	if source == nil {
+		return false, nil
+	}
+	_, held, err := s.ownCopyValue(ctx, source, c)
+	return held, err
+}
+
+// ownCopyValue is c's variable as source, an existing service, sets it itself
+// (its env store and spec, references resolved), and whether it does.
+func (s *Service) ownCopyValue(ctx context.Context, source *appv1alpha1.App, c generatedCopy) (string, bool, error) {
+	sourceCtx, ref := stackServiceTarget(ctx, source)
+	values, err := s.EnvCopier.CopiedEnvValues(sourceCtx, []core.EnvVarCopy{{From: ref, FromKey: c.sourceKey, ToKey: c.key, Optional: true}})
+	value, held := values[c.key]
+	return value, held, err
+}
+
 // copiesLive reports whether a service copies what a source runs with.
 func (st parsedStack) copiesLive() bool {
 	for _, svc := range st.services {
@@ -216,12 +271,11 @@ func (s *Service) readLiveCopy(ctx context.Context, st parsedStack, c generatedC
 			// below can make an excluded default a copyable setting.
 			out.unknown = !renderenv.ExcludedFromBlueprintReferences(c.sourceKey)
 		} else {
-			sourceCtx, ref := stackServiceTarget(ctx, app)
-			values, err := s.EnvCopier.CopiedEnvValues(sourceCtx, []core.EnvVarCopy{{From: ref, FromKey: c.sourceKey, ToKey: c.key, Optional: true}})
+			value, held, err := s.ownCopyValue(ctx, app, c)
 			if err := tolerate(err); err != nil {
 				return liveCopyRead{}, err
 			}
-			if value, ok := values[c.key]; ok {
+			if held {
 				return liveCopyRead{value: value, found: true}, nil
 			}
 		}
