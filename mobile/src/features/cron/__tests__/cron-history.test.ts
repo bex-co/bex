@@ -1,5 +1,6 @@
 import {
   cronRunDuration,
+  cronRunStatusKey,
   currentCronRun,
   isActiveCronRun,
   isTerminalCronRun,
@@ -23,6 +24,19 @@ describe("cron history", () => {
     expect(isTerminalCronRun("canceled")).toBe(true);
     expect(isTerminalCronRun("failed")).toBe(true);
     expect(isTerminalCronRun("pending")).toBe(false);
+  });
+
+  it("has one word for each outcome, whichever of the API's it came as", () => {
+    const words = {
+      inProgress: ["pending", "running"],
+      succeeded: ["successful", "succeeded"],
+      failed: ["unsuccessful", "failed"],
+      canceled: ["canceled", " Canceled "],
+      unknown: ["", "future_status"],
+    };
+    for (const [word, statuses] of Object.entries(words))
+      for (const status of statuses)
+        expect(cronRunStatusKey(status)).toBe(word);
   });
 
   it("selects only the current active run and keeps cursor pages stable", () => {

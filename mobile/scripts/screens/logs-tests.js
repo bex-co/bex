@@ -11,6 +11,8 @@ const {
   healthyAnswers,
   inputs,
   leaveAndReturn,
+  lines,
+  lost,
   openLayout,
   openLogs,
   press,
@@ -572,7 +574,7 @@ test("a service's log search takes the operators of its type and its workspace's
     globalThis.fetch = realFetch;
   }
 });
-test("a static site's logs open on Build and offer no filter that is always empty", async () => {
+test("a service's logs carry its name, and offer no filter that its type leaves empty", async () => {
   const realFetch = globalThis.fetch;
   let read;
   globalThis.fetch = async (url) => {
@@ -580,9 +582,16 @@ test("a static site's logs open on Build and offer no filter that is always empt
     return new Response(JSON.stringify({ logs: [], hasMore: false }));
   };
   const every = Object.keys(translate("logs.type"));
+  const subtitle = ({ root }) => {
+    const shown = lines(root.container);
+    return shown[shown.indexOf(translate("logs.title")) + 1];
+  };
   try {
     for (const [type, offered, opensOn] of [
       ["static_site", ["all", "build"], "build"],
+      ["cron_job", ["all", "app", "build"], "app"],
+      ["private_service", ["all", "app", "build", "predeploy"], "app"],
+      ["background_worker", ["all", "app", "build", "predeploy"], "app"],
       ["web_service", every, "app"],
     ]) {
       const layout = await openLayout({
@@ -598,6 +607,7 @@ test("a static site's logs open on Build and offer no filter that is always empt
         await layout.answer();
         await React.act(() => new Promise((done) => setTimeout(done, 0)));
         assert.deepEqual(every.filter(chip), offered, type);
+        assert.equal(subtitle(layout), "Web", type);
         assert.deepEqual(selected(), [opensOn], type);
         assert.deepEqual(read.getAll("type"), [opensOn], type);
         await press(layout, translate("logs.type.all"));
@@ -605,6 +615,17 @@ test("a static site's logs open on Build and offer no filter that is always empt
       } finally {
         await layout.close();
       }
+    }
+    const unread = await openLayout({
+      ...healthyAnswers(),
+      MobileServiceSupervision: lost,
+    });
+    try {
+      await unread.link("/services/srv-a/logs");
+      await unread.answer();
+      assert.equal(subtitle(unread), "srv-a", "its id until the name is read");
+    } finally {
+      await unread.close();
     }
   } finally {
     globalThis.fetch = realFetch;

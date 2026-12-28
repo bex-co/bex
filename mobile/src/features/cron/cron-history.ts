@@ -22,6 +22,28 @@ export function isTerminalCronRun(status: string): boolean {
   return TERMINAL_STATUSES.has(status.trim().toLowerCase());
 }
 
+/** A run's word in `cron.status`, in the history and on the run's event. The
+ * API calls a run "pending" until it ends, also while it runs. */
+export function cronRunStatusKey(
+  status: string,
+): "inProgress" | "succeeded" | "failed" | "canceled" | "unknown" {
+  switch (status.trim().toLowerCase()) {
+    case "pending":
+    case "running":
+      return "inProgress";
+    case "successful":
+    case "succeeded":
+      return "succeeded";
+    case "failed":
+    case "unsuccessful":
+      return "failed";
+    case "canceled":
+      return "canceled";
+    default:
+      return "unknown";
+  }
+}
+
 export function currentCronRun(
   runs: readonly CronRunSummary[],
 ): CronRunSummary | null {

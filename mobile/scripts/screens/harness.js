@@ -808,7 +808,7 @@ const cronRun = (number, status = "successful") => ({
   id: `crr-${number}`,
   status,
   startedAt: "2026-12-21T00:01:00Z",
-  finishedAt: status === "running" ? null : "2026-12-21T00:02:00Z",
+  finishedAt: status === "pending" ? null : "2026-12-21T00:02:00Z",
 });
 /** The background work of the app itself, whichever screen is in view. */
 const APP_READS = ["MobileViewerCapabilities", "MobileNotificationInbox"];

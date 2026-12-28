@@ -180,6 +180,7 @@ export const ko = {
     description:
       "서버에서 가져온 최근 실행 내역과 시간입니다. 지금 실행하면 현재 진행 중인 실행이 대체됩니다.",
     runNow: "지금 실행",
+    endsRun: "진행 중인 실행(%{run})이 취소됩니다.",
     cancelCurrent: "현재 실행 취소",
     suspended:
       "이 서비스가 일시 중지된 동안에는 지금 실행을 사용할 수 없습니다. 이미 진행 중인 실행은 취소할 수 있습니다.",
@@ -192,15 +193,13 @@ export const ko = {
       "새로 고치지 못했습니다. 이전에 불러온 실행 기록을 표시합니다.",
     empty: "아직 Cron 실행 내역이 없습니다.",
     loadMore: "이전 실행 불러오기",
-    openLogs: "서비스 일반 로그 열기",
     started: "시작: %{time}",
     finished: "종료: %{time}",
     duration: "소요 시간: %{duration}",
     notStarted: "보고되지 않음",
     status: {
-      pending: "대기 중",
-      running: "실행 중",
-      successful: "성공",
+      inProgress: "진행 중",
+      succeeded: "성공",
       failed: "실패",
       canceled: "취소됨",
       unknown: "알 수 없음",
@@ -821,7 +820,7 @@ export const ko = {
   logs: {
     title: "실시간 로그",
     description:
-      "셸을 열지 않고도 최근 앱, 빌드, 사전 배포, 요청 로그를 확인하고 실시간 출력을 따라가세요.",
+      "셸을 열지 않고도 최근 로그(%{types})를 확인하고 실시간 출력을 따라가세요.",
     open: "로그 확인",
     back: "서비스 정보로 돌아가기",
     searchLabel: "로그 검색",

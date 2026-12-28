@@ -186,6 +186,7 @@ export const es = {
     description:
       "Ejecuciones recientes y sus tiempos, según el servidor. Ejecutar ahora reemplaza cualquier ejecución activa.",
     runNow: "Ejecutar ahora",
+    endsRun: "Se cancelará la ejecución en curso, %{run}.",
     cancelCurrent: "Cancelar ejecución actual",
     suspended:
       "Ejecutar ahora no está disponible mientras este servicio está suspendido. Aún se puede cancelar una ejecución ya activa.",
@@ -198,15 +199,13 @@ export const es = {
       "No se pudo actualizar. Se muestran las ejecuciones cargadas anteriormente.",
     empty: "Aún no hay ejecuciones de cron.",
     loadMore: "Cargar ejecuciones anteriores",
-    openLogs: "Abrir los logs generales del servicio",
     started: "Inicio: %{time}",
     finished: "Fin: %{time}",
     duration: "Duración: %{duration}",
     notStarted: "no informado",
     status: {
-      pending: "Pendiente",
-      running: "En ejecución",
-      successful: "Correcta",
+      inProgress: "En curso",
+      succeeded: "Correcta",
       failed: "Fallida",
       canceled: "Cancelada",
       unknown: "Desconocido",
@@ -859,7 +858,7 @@ export const es = {
   logs: {
     title: "Logs en vivo",
     description:
-      "Ponte al día con los logs recientes de la app, el build, el predespliegue y las solicitudes, y luego sigue la salida en vivo sin abrir un shell.",
+      "Ponte al día con los logs recientes (%{types}) y luego sigue la salida en vivo sin abrir un shell.",
     open: "Inspeccionar logs",
     back: "Volver a la evidencia del servicio",
     searchLabel: "Buscar en los logs",

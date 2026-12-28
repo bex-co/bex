@@ -186,6 +186,7 @@ export const de = {
     description:
       "Letzte Ausführungen und Zeiten vom Server. Jetzt ausführen ersetzt jede aktuell aktive Ausführung.",
     runNow: "Jetzt ausführen",
+    endsRun: "Die laufende Ausführung %{run} wird abgebrochen.",
     cancelCurrent: "Aktuelle Ausführung abbrechen",
     suspended:
       "Jetzt ausführen ist nicht verfügbar, solange dieser Service pausiert ist. Eine bereits aktive Ausführung kann weiterhin abgebrochen werden.",
@@ -198,15 +199,13 @@ export const de = {
       "Aktualisieren nicht möglich. Zuvor geladene Ausführungen werden angezeigt.",
     empty: "Noch keine Cron-Ausführungen.",
     loadMore: "Frühere Ausführungen laden",
-    openLogs: "Allgemeine Service-Logs öffnen",
     started: "Gestartet: %{time}",
     finished: "Beendet: %{time}",
     duration: "Dauer: %{duration}",
     notStarted: "nicht gemeldet",
     status: {
-      pending: "Ausstehend",
-      running: "Läuft",
-      successful: "Erfolgreich",
+      inProgress: "Läuft",
+      succeeded: "Erfolgreich",
       failed: "Fehlgeschlagen",
       canceled: "Abgebrochen",
       unknown: "Unbekannt",
@@ -859,7 +858,7 @@ export const de = {
   logs: {
     title: "Live-Logs",
     description:
-      "Hole aktuelle App-, Build-, Pre-Deploy- und Request-Logs nach und verfolge dann die Live-Ausgabe, ohne eine Shell zu öffnen.",
+      "Hole aktuelle Logs nach (%{types}) und verfolge dann die Live-Ausgabe, ohne eine Shell zu öffnen.",
     open: "Logs ansehen",
     back: "Zurück zu den Service-Nachweisen",
     searchLabel: "Logs durchsuchen",

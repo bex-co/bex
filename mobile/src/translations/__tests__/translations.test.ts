@@ -139,6 +139,17 @@ describe("translations", () => {
         );
     });
 
+    it(`calls a cron run in progress, and a canceled one, what the dashboard does in ${language}`, () => {
+      const file = `../dashboard/src/features/services/locales/${language}.ts`;
+      const { inProgress, canceled } = catalog.cron.status;
+      expect(inProgress).toBe(
+        dashboardMessage(file, "services.cronRunStatusInProgress"),
+      );
+      expect(canceled).toBe(
+        dashboardMessage(file, "services.cronRunStatusCanceled"),
+      );
+    });
+
     // The server sends one reason whether a first deploy runs or has failed.
     it(`says why a service without a live deploy cannot restart as the dashboard does in ${language}`, () => {
       expect(catalog.resourceActions.blocked.noRunningInstance).toBe(

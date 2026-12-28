@@ -23,15 +23,6 @@ const fieldNamed = new Map<string, SearchField>(
   SEARCH_FIELDS.map((field) => [OPERATORS[field], field]),
 );
 
-/** Whether bex-api has request lines of a service: those of a web service, on
- * the plans above Hobby. What is not known yet does not rule them out. */
-export function hasRequestLines(
-  type: string | null | undefined,
-  plan: string | null,
-): boolean {
-  return (type ?? "web_service") === "web_service" && plan !== "hobby";
-}
-
 /**
  * The fields a search can name: a request line adds its method, status code,
  * host and path to the level and the instance.

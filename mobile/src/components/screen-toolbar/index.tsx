@@ -47,7 +47,7 @@ export function ScreenToolbar({
         ) : null}
         {subtitle ? (
           <Label
-            numberOfLines={1}
+            {...NAME_LINES}
             {...line}
             style={[styles.subtitle, { color: theme.mutedForeground }]}
           >

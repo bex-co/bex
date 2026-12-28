@@ -15,6 +15,7 @@ import type { ColorTheme } from "@/types/theme-props";
 import { ansiSpanStyle, needsAnsiParse, parseAnsi } from "./ansi";
 import { LogList } from "./log-list";
 import { LogSession } from "./log-session";
+import { logTypes } from "./log-types";
 import { requestLead } from "./request-line";
 import {
   isInvalidSearch,
@@ -25,40 +26,31 @@ import {
 import type { LogFilters, LogLine, LogType } from "./types";
 import { useLogSession } from "./use-log-session";
 
-const filterTypes: Array<LogType | "all"> = [
-  "all",
-  "app",
-  "build",
-  "predeploy",
-  "request",
-];
-const buildFilterTypes: typeof filterTypes = ["all", "build"];
-
 const SEARCH_DELAY_MS = 300;
 
 export function LogViewer({
   resource,
   session,
   initialType = "all",
+  offered = logTypes(null),
   requests = true,
   instances = true,
-  buildOnly = false,
 }: {
   resource: string;
   session: LogSession;
   initialType?: LogType | "all";
+  /** The types of lines the service can have. */
+  offered?: readonly LogType[];
   /** Whether the service has request lines to read. */
   requests?: boolean;
   /** Whether its lines name an instance. */
   instances?: boolean;
-  /** Whether a build's lines are all it has: a static site runs nothing. */
-  buildOnly?: boolean;
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   // Beside a large-text time the message would have no room left.
   const stacked = useLargeText();
-  const types = buildOnly ? buildFilterTypes : filterTypes;
+  const types = useMemo(() => ["all", ...offered] as const, [offered]);
   const [picked, setPicked] = useState<LogType | "all" | null>(null);
   const selectedType = picked && types.includes(picked) ? picked : initialType;
   const [text, setText] = useState("");

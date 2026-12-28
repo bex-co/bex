@@ -54,6 +54,7 @@ import {
 } from "./cron-action-controller";
 import {
   cronRunDuration,
+  cronRunStatusKey,
   composeCronRunPages,
   currentCronRun,
   isActiveCronRun,
@@ -77,10 +78,9 @@ export const CronRunsCard = forwardRef<
     serviceLabel: string;
     suspended: boolean | string | null;
     serviceEvidenceCurrent: boolean;
-    onOpenLogs: () => void;
   }
 >(function CronRunsCard(
-  { serviceId, serviceLabel, suspended, serviceEvidenceCurrent, onOpenLogs },
+  { serviceId, serviceLabel, suspended, serviceEvidenceCurrent },
   ref,
 ) {
   const { t, language } = useTranslations();
@@ -88,7 +88,6 @@ export const CronRunsCard = forwardRef<
   const { selected } = useWorkspace();
   const workspaceId = selected?.id ?? null;
   const canOperate = useHeldAccess("can_operate").open;
-  const canViewLogs = useHeldAccess("can_view_logs").open;
   const [extraRuns, setExtraRuns] = useState<CronRunSummary[]>([]);
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -398,6 +397,9 @@ export const CronRunsCard = forwardRef<
         definition: runCronNow,
         target: { kind: "service", id: serviceId, label: serviceLabel },
         label: t("cron.runNow"),
+        warning: activeRun
+          ? t("cron.endsRun", { run: activeRun.id })
+          : undefined,
         disabledReason: cronBlockedCopy(runDecision),
         checking,
         run: (_confirmation, retryIdentity, accepted) =>
@@ -522,17 +524,6 @@ export const CronRunsCard = forwardRef<
           ) : null}
         </View>
       )}
-
-      {canViewLogs ? (
-        <Button
-          type="outline"
-          style={styles.logs}
-          onPress={onOpenLogs}
-          accessibilityLabel={t("cron.openLogs")}
-        >
-          {t("cron.openLogs")}
-        </Button>
-      ) : null}
     </DashboardCard>
   );
 });
@@ -588,7 +579,7 @@ function CronRunRow({
         ) : null}
       </View>
       <Label style={[styles.status, { color: statusColor }]}>
-        {t(`cron.status.${cronStatusKey(run.status)}`)}
+        {t(`cron.status.${cronRunStatusKey(run.status)}`)}
       </Label>
     </View>
   );
@@ -609,27 +600,6 @@ function cronRuns(
         ]
       : [],
   );
-}
-
-function cronStatusKey(
-  status: string,
-): "pending" | "running" | "successful" | "failed" | "canceled" | "unknown" {
-  switch (status.toLowerCase()) {
-    case "pending":
-      return "pending";
-    case "running":
-      return "running";
-    case "successful":
-    case "succeeded":
-      return "successful";
-    case "failed":
-    case "unsuccessful":
-      return "failed";
-    case "canceled":
-      return "canceled";
-    default:
-      return "unknown";
-  }
 }
 
 const styles = StyleSheet.create({
@@ -659,5 +629,4 @@ const styles = StyleSheet.create({
   timing: { fontSize: fontSizes.xs, marginTop: space.xxs },
   status: { fontSize: fontSizes.sm },
   loadMore: { marginTop: space.sm },
-  logs: { marginTop: space.md },
 });

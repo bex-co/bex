@@ -326,7 +326,6 @@ test("a list that stays on screen shows nothing of another workspace or service"
         serviceLabel: id,
         suspended: false,
         serviceEvidenceCurrent: true,
-        onOpenLogs: () => undefined,
       }),
     MobileAgentSessions: () => h(SessionsListScreen),
     // Without the AccessBoundary that would unmount it.

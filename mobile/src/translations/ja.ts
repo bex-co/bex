@@ -182,6 +182,7 @@ export const ja = {
     description:
       "サーバーから取得した最近の実行とタイミングです。「今すぐ実行」は、現在実行中の実行を置き換えます。",
     runNow: "今すぐ実行",
+    endsRun: "進行中の実行 %{run} はキャンセルされます。",
     cancelCurrent: "現在の実行をキャンセル",
     suspended:
       "このサービスの一時停止中は「今すぐ実行」を利用できません。すでに実行中のものはキャンセルできます。",
@@ -194,15 +195,13 @@ export const ja = {
       "更新できませんでした。以前に読み込んだ実行履歴を表示しています。",
     empty: "Cron の実行はまだありません。",
     loadMore: "以前の実行を読み込む",
-    openLogs: "サービスの一般ログを開く",
     started: "開始: %{time}",
     finished: "終了: %{time}",
     duration: "所要時間: %{duration}",
     notStarted: "未報告",
     status: {
-      pending: "保留中",
-      running: "実行中",
-      successful: "成功",
+      inProgress: "進行中",
+      succeeded: "成功",
       failed: "失敗",
       canceled: "キャンセル済み",
       unknown: "不明",
@@ -840,7 +839,7 @@ export const ja = {
   logs: {
     title: "ライブログ",
     description:
-      "最近のアプリ、ビルド、プレデプロイ、リクエストのログを確認し、シェルを開かずにライブ出力を追跡できます。",
+      "最近のログ（%{types}）を確認し、シェルを開かずにライブ出力を追跡できます。",
     open: "ログを確認",
     back: "サービスの情報に戻る",
     searchLabel: "ログを検索",

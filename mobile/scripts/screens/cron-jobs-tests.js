@@ -47,7 +47,7 @@ test("a cron run started from the phone keeps its result through the re-read", a
   const run = {
     __typename: "CronJobRun",
     id: "crr-a",
-    status: "running",
+    status: "pending",
     startedAt: "2026-12-21T00:01:00Z",
     finishedAt: null,
   };
@@ -84,10 +84,11 @@ test("a cron run's outcome is on its event and has its color, there and in the h
   const f = await openService(["tea-a"], ["can_view_activity"], {
     type: "cron_job",
   });
+  // Where a run and a deploy each have their own word for "succeeded".
+  world.locale = "es";
   const time = (minute) => formatTimestamp(minuteOf(minute), world.locale);
-  const { types, branchTransition } = translations.en.events;
-  const vocabulary = translations.en.vocabulary;
-  const history = translations.en.cron.status;
+  const { types, branchTransition } = translations.es.events;
+  const words = translations.es.cron.status;
   // bex-api sends "" for each text that an event does not have.
   const event = (minute, type, details) => ({
     ...eventRow(minute, type),
@@ -104,7 +105,7 @@ test("a cron run's outcome is on its event and has its color, there and in the h
   });
   try {
     await replyNotification(f, "MobileCronRuns", {
-      cronJobRuns: ["running", "unsuccessful", "canceled", "successful"].map(
+      cronJobRuns: ["pending", "unsuccessful", "canceled", "successful"].map(
         (status, number) => cronRun(number, status),
       ),
     });
@@ -130,12 +131,12 @@ test("a cron run's outcome is on its event and has its color, there and in the h
         [types.cron_job_run_started, time(24)],
         [
           ended,
-          vocabulary.status.failed,
+          words.failed,
           time(23),
-          "The run exited with status 7.",
+          translate("events.reasons.non_zero_exit", { exitCode: 7 }),
         ],
-        [ended, vocabulary.status.canceled, time(22)],
-        [ended, vocabulary.status.succeeded, time(21)],
+        [ended, words.canceled, time(22)],
+        [ended, words.succeeded, time(21)],
         [
           types.branch_deleted,
           time(20),
@@ -143,7 +144,7 @@ test("a cron run's outcome is on its event and has its color, there and in the h
         ],
       ].flat(),
     );
-    const outcomes = [vocabulary.status, history].flatMap(Object.values);
+    const outcomes = Object.values(words);
     assert.deepEqual(
       f.root.container
         .queryAll((node) => node.type === "Text")
@@ -154,13 +155,13 @@ test("a cron run's outcome is on its event and has its color, there and in the h
         ])
         .filter(([text]) => outcomes.includes(text)),
       [
-        [history.running, colorTheme.warning],
-        [history.failed, colorTheme.error],
-        [history.canceled, colorTheme.mutedForeground],
-        [history.successful, colorTheme.success],
-        [vocabulary.status.failed, colorTheme.error],
-        [vocabulary.status.canceled, colorTheme.mutedForeground],
-        [vocabulary.status.succeeded, colorTheme.success],
+        [words.inProgress, colorTheme.warning],
+        [words.failed, colorTheme.error],
+        [words.canceled, colorTheme.mutedForeground],
+        [words.succeeded, colorTheme.success],
+        [words.failed, colorTheme.error],
+        [words.canceled, colorTheme.mutedForeground],
+        [words.succeeded, colorTheme.success],
       ],
     );
   } finally {
@@ -175,14 +176,14 @@ test("a cron run started before leaving still settles and shows its result", asy
     await app.run(1);
     // Not in the history yet, so the result is waited for.
     app.answers.MobileRunCronJob = () => ({
-      runCronJob: cronRun(1, "running"),
+      runCronJob: cronRun(1, "pending"),
     });
     await press(f, translate("cron.runNow"));
     await press(f, translate("safeActions.confirm"));
     await app.answer();
     await app.push("logs");
     app.answers.MobileCronRuns = () => ({
-      cronJobRuns: [cronRun(1, "running")],
+      cronJobRuns: [cronRun(1, "pending")],
     });
     await app.run(10);
     await app.back();
@@ -192,6 +193,82 @@ test("a cron run started before leaving still settles and shows its result", asy
     );
   } finally {
     await app.close();
+  }
+});
+test("Run now names the run it ends, as long as that one is in progress", async (t) => {
+  const app = await openApp(t);
+  const { f, answers } = app;
+  const runNow = translate("cron.runNow");
+  const ends = (number) =>
+    treeText(f.root).includes(
+      translate("cron.endsRun", { run: `crr-${number}` }),
+    );
+  const history = (status) => () => ({
+    cronJobRuns: [cronRun(2, status), cronRun(1)],
+  });
+  try {
+    answers.MobileCronRuns = history("pending");
+    answers.MobileServerActions = () => ({
+      serverActions: [
+        ...lifecycleRows(false),
+        ...actionRows({ cron_run_now: "", cron_cancel_run: "" }),
+      ],
+    });
+    await app.push("service");
+    await app.run(1);
+    assert.ok(!ends(2), "nothing is asked yet");
+    await press(f, runNow);
+    assert.ok(ends(2));
+    // It ends by itself while the question is open.
+    answers.MobileCronRuns = history("successful");
+    await app.run(31);
+    assert.equal(modals(f), 1);
+    assert.ok(!ends(2));
+    await press(f, translate("safeActions.cancel"));
+
+    answers.MobileCronRuns = history("pending");
+    await app.run(31);
+    await press(f, translate("cron.cancelCurrent"));
+    assert.equal(modals(f), 1);
+    assert.ok(!ends(2), "only Run now says it");
+  } finally {
+    await app.close();
+  }
+});
+test("a service's page has one way to its logs, and names only the types it has", async () => {
+  for (const [type, types] of [
+    ["cron_job", ["app", "build"]],
+    ["static_site", ["build"]],
+    ["web_service", ["app", "build", "predeploy", "request"]],
+  ]) {
+    const f = await openService(
+      ["tea-a"],
+      ["can_view_activity", "can_view_logs", "can_operate"],
+      { type },
+    );
+    try {
+      if (type === "cron_job")
+        await replyNotification(f, "MobileCronRuns", {
+          cronJobRuns: [cronRun(1)],
+        });
+      const named = f.root.container
+        .queryAll((node) => node.type === "Pressable")
+        .map((node) => node.props.accessibilityLabel)
+        .filter((name) => /\blogs\b/i.test(name));
+      assert.deepEqual(named, [translate("logs.open")], type);
+      assert.ok(
+        lines(f.root.container).includes(
+          translate("logs.description", {
+            types: types
+              .map((name) => translate(`logs.type.${name}`))
+              .join(", "),
+          }),
+        ),
+        type,
+      );
+    } finally {
+      await f.close();
+    }
   }
 });
 const CRON_RUNS = LISTS.find(({ field }) => field === "cronJobRuns");

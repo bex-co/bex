@@ -1,6 +1,5 @@
 import fs from "fs";
 import {
-  hasRequestLines,
   isInvalidSearch,
   operatorNames,
   parseSearchOperators,
@@ -46,19 +45,6 @@ describe("log search operators", () => {
     expect(searchFields({ requests: false, instances: false })).toEqual([
       "level",
     ]);
-  });
-
-  it("knows which services have request lines", () => {
-    expect(hasRequestLines("web_service", "pro")).toBe(true);
-    expect(hasRequestLines(undefined, null)).toBe(true);
-    expect(hasRequestLines("web_service", "hobby")).toBe(false);
-    for (const type of [
-      "static_site",
-      "private_service",
-      "background_worker",
-      "cron_job",
-    ])
-      expect(hasRequestLines(type, "pro")).toBe(false);
   });
 
   it("sends each operator as its filter and the rest as text", () => {

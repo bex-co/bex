@@ -26,11 +26,13 @@ import {
   MobileServiceSupervisionDocument,
   type MobileServiceSupervisionQuery,
 } from "@/generated-graphql";
+import { logTypes } from "@/features/logs/log-types";
 import { MetricSnapshots } from "@/features/metrics/metric-snapshots";
 import {
   CronRunsCard,
   type CronRunsCardHandle,
 } from "@/features/cron/cron-runs-card";
+import { cronRunStatusKey } from "@/features/cron/cron-history";
 import { eventReason } from "@/features/events/reason";
 import {
   knownEventType,
@@ -193,8 +195,7 @@ function ServiceDetail({
             ) : null}
             {/* Render shows cron runs as service events: no run history
                 without can_view_activity, and nothing else on the card works
-                without it (run/cancel need current history evidence, and no
-                role opens logs without viewing events). */}
+                without it (run/cancel need current history evidence). */}
             {showActivity &&
             service.id &&
             service.type?.toLowerCase() === "cron_job" ? (
@@ -207,9 +208,6 @@ function ServiceDetail({
                 serviceEvidenceCurrent={
                   serviceQuery.networkStatus === NetworkStatus.ready &&
                   !serviceQuery.error
-                }
-                onOpenLogs={() =>
-                  openPage(`/services/${encodeURIComponent(service.id!)}/logs`)
                 }
               />
             ) : null}
@@ -226,7 +224,11 @@ function ServiceDetail({
         {owned && logAccess.open ? (
           <DashboardCard title={t("logs.title")}>
             <Text style={[styles.logBody, { color: theme.mutedForeground }]}>
-              {t("logs.description")}
+              {t("logs.description", {
+                types: logTypes(service?.type)
+                  .map((type) => t(`logs.type.${type}`))
+                  .join(", "),
+              })}
             </Text>
             <Button
               onPress={() =>
@@ -382,7 +384,9 @@ function TimelineRow({ item }: { item: TimelineItem }) {
                 { color: statusToneColor(status, theme) },
               ]}
             >
-              {tokenLabel(t, "status", status)}
+              {eventType === "cron_job_run_ended"
+                ? t(`cron.status.${cronRunStatusKey(status)}`)
+                : tokenLabel(t, "status", status)}
             </Label>
           ) : null}
         </View>

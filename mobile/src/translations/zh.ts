@@ -179,6 +179,7 @@ export const zh = {
     description:
       "服务器返回的近期运行及时间信息。立即运行会替换当前进行中的运行。",
     runNow: "立即运行",
+    endsRun: "进行中的运行 %{run} 将被取消。",
     cancelCurrent: "取消当前运行",
     suspended: "此服务暂停期间无法立即运行，但仍可取消已经进行中的运行。",
     refreshRequired:
@@ -189,15 +190,13 @@ export const zh = {
     refreshError: "刷新失败。显示上次加载的运行记录。",
     empty: "还没有定时任务运行记录。",
     loadMore: "加载更早的运行",
-    openLogs: "打开常规服务日志",
     started: "开始：%{time}",
     finished: "结束：%{time}",
     duration: "耗时：%{duration}",
     notStarted: "未报告",
     status: {
-      pending: "等待中",
-      running: "运行中",
-      successful: "成功",
+      inProgress: "进行中",
+      succeeded: "成功",
       failed: "失败",
       canceled: "已取消",
       unknown: "未知",
@@ -774,7 +773,7 @@ export const zh = {
   logs: {
     title: "实时日志",
     description:
-      "查看最近的应用、构建、预部署和请求日志，并在无需打开终端的情况下跟随实时输出。",
+      "查看最近的日志（%{types}），并在无需打开终端的情况下跟随实时输出。",
     open: "查看日志",
     back: "返回服务证据",
     searchLabel: "搜索日志",

@@ -19,6 +19,7 @@ import {
   hasRequestLines,
   LogSession,
   LogViewer,
+  logTypes,
   RestLogTransport,
 } from "@/features/logs";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -107,22 +108,25 @@ function ServiceLogs({
       ),
     [ownerId],
   );
-  const staticSite = shown?.type === "static_site";
+  const offered = logTypes(shown?.type);
   return (
     <SafeAreaView
       edges={["top", "bottom", "left", "right"]}
       style={[styles.safe, { backgroundColor: theme.background }]}
     >
-      <DetailHeader title={t("logs.title")} subtitle={serviceId} />
+      <DetailHeader
+        title={t("logs.title")}
+        subtitle={shown?.displayName || shown?.name || serviceId}
+      />
       {owned ? (
         <KeyboardAvoidingView behavior="padding" style={styles.viewer}>
           <LogViewer
             resource={serviceId}
             session={session}
-            initialType={staticSite ? "build" : "app"}
+            initialType={offered[0]}
+            offered={offered}
             requests={hasRequestLines(shown?.type, plan)}
             instances={shown?.type !== "cron_job"}
-            buildOnly={staticSite}
           />
         </KeyboardAvoidingView>
       ) : query.loading ? (

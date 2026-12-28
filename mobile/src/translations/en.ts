@@ -183,6 +183,7 @@ export const en = {
     description:
       "Recent runs and timing from the server. Run now replaces any currently active run.",
     runNow: "Run now",
+    endsRun: "The run in progress, %{run}, will be canceled.",
     cancelCurrent: "Cancel current run",
     suspended:
       "Run now is unavailable while this service is suspended. An already-active run can still be canceled.",
@@ -194,15 +195,13 @@ export const en = {
     refreshError: "Could not refresh. Showing previously loaded runs.",
     empty: "No cron runs yet.",
     loadMore: "Load earlier runs",
-    openLogs: "Open general service logs",
     started: "Started: %{time}",
     finished: "Finished: %{time}",
     duration: "Duration: %{duration}",
     notStarted: "not reported",
     status: {
-      pending: "Pending",
-      running: "Running",
-      successful: "Successful",
+      inProgress: "In progress",
+      succeeded: "Succeeded",
       failed: "Failed",
       canceled: "Canceled",
       unknown: "Unknown",
@@ -826,7 +825,7 @@ export const en = {
   logs: {
     title: "Live logs",
     description:
-      "Catch up on recent app, build, pre-deploy, and request logs, then follow live output without opening a shell.",
+      "Catch up on recent logs (%{types}), then follow live output without opening a shell.",
     open: "Inspect logs",
     back: "Back to service evidence",
     searchLabel: "Search logs",
