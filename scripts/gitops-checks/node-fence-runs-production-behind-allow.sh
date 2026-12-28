@@ -3,7 +3,9 @@
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
 echo "==> node fence runs in production only, behind its allow-only egress policy (w10/m779, ADR127 F8)"
-if ! python3 - \
+if tool_missing PyYAML "the node fence and its egress policy"; then
+  :
+elif ! python3 - \
   "$tmp/bex-operator-prod.yaml" \
   "$tmp/bex-operator-default.yaml" \
   deploy/gitops/base/node-fence-egress.yaml \

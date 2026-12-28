@@ -171,6 +171,37 @@ gate gate32-main || fail "a clean rebase failed gate 32: $(cat "$tmp/err")"
 grep -q "tool test" "$tmp/gate32.log" && fail "a clean rebase re-ran gate 32's tests: $(cat "$tmp/gate32.log")"
 grep -q "skill-layout-validate.sh" "$tmp/gate32.log" || fail "a clean rebase skipped gate 32's checks: $(cat "$tmp/err")"
 git -C "$repo" reset -q --hard "$pre_gate32"
+
+# Gate 34: a push that breaks a GitOps check blocks with its message, and one
+# that touches nothing the checks read starts none (scripts/test_gitops_gate.py
+# tests the comparison with the merge base and what only warns).
+mkdir -p "$tmp/gitopsbin"
+for tool in kubectl helm yq ssh-keygen sha256sum promtool; do printf '#!/bin/sh\nexit 0\n' >"$tmp/gitopsbin/$tool"; done
+chmod +x "$tmp/gitopsbin/"*
+gitops_gate() { PATH="$tmp/gitopsbin:$PATH" gate "$@"; }
+cp "$root/scripts/gitops_gate.py" "$repo/scripts/"
+{ printf 'on:\n  push:\n    paths:\n      - "deploy/**"\n      - "docs/**"\n'; cat "$repo/.github/workflows/gitops.yml"; } >"$tmp/gitops.yml"
+cp "$tmp/gitops.yml" "$repo/.github/workflows/gitops.yml"
+printf 'echo "rules $1" >>"%s"\n' "$tmp/gitops.log" >"$repo/scripts/gitops-alert-rules.sh"
+printf 'echo "validate $PWD" >>"%s"\n! grep -r REFUSED deploy/gitops || { echo "FAIL: the manifest is refused"; exit 1; }\n' \
+  "$tmp/gitops.log" >"$repo/scripts/gitops-validate.sh"
+commit gate34-checks
+echo more >>"$repo/docs/notes.md"
+commit gate34-docs
+rm -f "$tmp/gitops.log"
+gitops_gate HEAD~1 || fail "a docs push failed gate 34: $(cat "$tmp/err")"
+[ ! -e "$tmp/gitops.log" ] || fail "a push the GitOps checks do not read started them: $(cat "$tmp/gitops.log")"
+echo 'kind: A' >"$repo/deploy/gitops/base/app.yaml"
+commit gate34-manifest
+gitops_gate HEAD~1 || fail "a good manifest failed gate 34: $(cat "$tmp/err")"
+[ "$(sort "$tmp/gitops.log")" = "$(printf 'rules --changed\nvalidate %s' "$tmp/tree")" ] \
+  || fail "gate 34 did not run both scripts in the tree at HEAD: $(cat "$tmp/gitops.log")"
+echo 'kind: REFUSED' >"$repo/deploy/gitops/base/app.yaml"
+commit gate34-broken
+if gitops_gate HEAD~1; then fail "a broken manifest passed gate 34"; fi
+grep -q "FAIL: the manifest is refused" "$tmp/err" || fail "gate 34 did not show the check's message: $(cat "$tmp/err")"
+grep -q "ship-gates: ok" "$tmp/err" && fail "a refused gate 34 still reported ok"
+git -C "$repo" reset -q --hard "$pre_gate32"
 git -C "$repo" branch -q -D gate32-main
 # Gate 30 (w8-routine/527): a push that changes an edge plugin, the Traefik
 # values that mount its ConfigMap or the guard runs the guard on the tree at

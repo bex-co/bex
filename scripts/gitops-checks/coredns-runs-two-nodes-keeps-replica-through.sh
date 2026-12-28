@@ -34,13 +34,11 @@ if [ -n "$(coredns_objects "$tmp/local-gitops.yaml")" ]; then
 fi
 
 # The authz model ships as DSL (model.fga, human-edited) + JSON (model.json,
-# applied) — guard the pair against drift when the fga CLI is available.
-if command -v fga >/dev/null 2>&1; then
+# applied) — guard the pair against drift.
+if ! tool_missing fga "model.fga against model.json"; then
   echo "==> fga model transform (model.fga vs model.json)"
   if ! diff <(fga model transform --file deploy/gitops/authz/model.fga | yq -o=json 'sort_keys(..)' -)             <(yq -o=json 'sort_keys(..)' deploy/gitops/authz/model.json) >/dev/null; then
     echo "FAIL: deploy/gitops/authz/model.fga and model.json have drifted — regenerate: fga model transform --file model.fga > model.json" >&2
     fail=1
   fi
-else
-  echo "WARN: fga CLI not installed — skipping model.fga <-> model.json drift check" >&2
 fi

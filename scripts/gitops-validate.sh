@@ -10,14 +10,17 @@
 #      one file per promtool side by side (scripts/gitops-alert-rules.sh, which
 #      GITOPS_RULES_JOB=1 leaves to gitops.yml's rules job).
 # Run locally before pushing gitops changes; CI runs it via .github/workflows/gitops.yml.
-# Requires: kubectl (built-in kustomize), helm, yq v4, ssh-keygen. Optional: fga, promtool
-# (steps skipped with a WARN when absent; CI installs both). A dev host's
-# ~/.local/toolchains/bin copies are used when PATH lacks them (w37/040).
+# scripts/gitops_gate.py runs it before a push (ship-gates.sh, gate 34).
+# Requires: kubectl (built-in kustomize), helm, yq v4, ssh-keygen. fga, promtool,
+# amtool and PyYAML may be missing outside CI: their steps are skipped with a WARN.
+# A dev host's ~/.local/toolchains/bin copies are used when PATH lacks them (w37/040).
+# Exit 0 clean, 1 a check failed, 75 the network failed: outside CI a chart that
+# cannot be downloaded stops the run with a WARN, when nothing failed before it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=lib/toolchains-path.sh
 . scripts/lib/toolchains-path.sh
-toolchains_path kubectl helm yq promtool
+toolchains_path kubectl helm yq promtool fga amtool
 # 5: promtool-test-rules.sh, below, times each file with $EPOCHREALTIME.
 . scripts/ops/lib/require-bash.sh
 require_bash 5
@@ -56,6 +59,20 @@ scalar() {
     return 1
   fi
   return 0
+}
+
+# pull_chart CHART DIR: download CHART's locked archive into DIR and name it in
+# $chart_archive. Most checks after the first pull read a chart's render, so
+# without the network the run ends there.
+pull_chart() {
+  local rc=0 checker="${BASH_SOURCE[1]:-$0}"
+  chart_archive=$(bash scripts/ops/helm-artifact.sh pull "$1" "$2") || rc=$?
+  if [ "$rc" = 75 ] && ! in_ci; then
+    echo "WARN: the network failed for the $1 chart, so not checked: ${checker##*/} and every check after it" >&2
+    [ "$fail" = 0 ] || { echo "FAIL: see errors above" >&2; exit 1; }
+    exit 75
+  fi
+  return "$rc"
 }
 
 # One file per check. Those sourced here share this shell and run in this order:

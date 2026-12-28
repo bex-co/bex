@@ -123,7 +123,6 @@ SUITES = {
         ("deploy/opensandbox/patches", "deploy/opensandbox/controller"), ("_test.go",)),
     ".github/workflows/gitops.yml": Suite(("deploy/gitops", "lego/operator/config"), ("_test.go",), {
         "README.md": "a grep --exclude pattern, not the root README",
-        "docs/ADR010-observability.md": "named in a warning when promtool is missing",
         "docs/ADR011-etcd-backup-restore.md": "named in a failure message about the etcd image",
         "docs/ADR079-security-review-round18.md": "named in env-file.sh's permission error",
     }, runs=True),

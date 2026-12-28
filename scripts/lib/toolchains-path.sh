@@ -76,3 +76,26 @@ PY
   )
   export PATH
 }
+
+# In CI a check that cannot run fails; elsewhere it warns, as the host is not
+# the change's fault.
+in_ci() { case "${CI:-}" in "" | false | 0) return 1 ;; esac; }
+
+# tool_missing TOOL WHAT: true when TOOL (a command, or PyYAML) is not
+# installed. It says that WHAT was not checked, and in CI sets the caller's
+# fail=1:
+#
+#   if tool_missing fga "model.fga against model.json"; then :; elif ...
+tool_missing() {
+  case "$1" in
+    PyYAML) ! python3 -c 'import yaml' >/dev/null 2>&1 || return 1 ;;
+    *) ! command -v "$1" >/dev/null 2>&1 || return 1 ;;
+  esac
+  if in_ci; then
+    echo "FAIL: $1 is not installed, so not checked: $2" >&2
+    # shellcheck disable=SC2034 # the caller's
+    fail=1
+  else
+    echo "WARN: $1 is not installed, so not checked: $2" >&2
+  fi
+}

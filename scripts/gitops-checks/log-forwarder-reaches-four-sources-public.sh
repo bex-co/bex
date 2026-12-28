@@ -3,7 +3,9 @@
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
 echo "==> log forwarder reaches only its four sources and the public internet (w6/m1002, ADR129 D3)"
-if ! python3 - \
+if tool_missing PyYAML "the log forwarder and its egress policy"; then
+  :
+elif ! python3 - \
   "$tmp/bex-operator-default.yaml" \
   deploy/gitops/base/log-forwarder-egress.yaml \
   "$tmp/local-gitops.yaml" <<'PY'

@@ -16,21 +16,26 @@ if [ -n "$integer_le" ]; then
   fail=1
 fi
 
-if command -v promtool >/dev/null 2>&1; then
+if ! tool_missing promtool "the rendered Prometheus and the alert rules"; then
   # CI exercises the pinned filesystem exporter while reusing the same render;
   # ordinary local validation remains Docker-free unless explicitly requested.
   platform_metrics_args=()
   if [ "${GITOPS_TEST_FILESYSTEM_COLLECTOR:-0}" = "1" ]; then
     platform_metrics_args+=(--collector)
   fi
-  python3 scripts/test_platform_metrics.py "${platform_metrics_args[@]}" || fail=1
+  metrics_rc=0
+  python3 scripts/test_platform_metrics.py "${platform_metrics_args[@]}" || metrics_rc=$?
+  if [ "$metrics_rc" = 75 ] && ! in_ci; then
+    echo "WARN: the network failed for a chart, so not checked: the rendered Prometheus, Alloy and Loki" >&2
+  elif [ "$metrics_rc" != 0 ]; then
+    echo "FAIL: scripts/test_platform_metrics.py refuses the rendered monitoring stack" >&2
+    fail=1
+  fi
   if [ "${GITOPS_RULES_JOB:-0}" = "1" ]; then
     echo "==> the alert rules' own check and tests run in gitops.yml's rules job"
   else
     bash scripts/gitops-alert-rules.sh || fail=1
   fi
-else
-  echo "WARN: promtool not installed — skipping alerting-rule check/test (docs/ADR010-observability.md)" >&2
 fi
 
 # The Alertmanager config (w10/m1181): nothing loaded it before production
@@ -38,7 +43,7 @@ fi
 # alertmanager appVersion, v0.27.0; CI installs it beside promtool). Each tier
 # must reach its receiver (scripts/test_alert_digest.py replays the warning
 # digest's schedule over a year of Pacific time).
-if command -v amtool >/dev/null 2>&1; then
+if ! tool_missing amtool "the Alertmanager config"; then
   echo "==> amtool check-config + routes test (Alertmanager config from prometheus.yaml)"
   yq '.spec.source.helm.values | from_yaml | .alertmanager.config' \
     deploy/gitops/base/prometheus.yaml >"$tmp/alertmanager.yml"
@@ -55,6 +60,4 @@ platform alertname=ZotRegistryAlmostFull severity=critical namespace=bex-registr
 null alertname=TenantCustomDomainCertNotReady severity=info
 null alertname=Watchdog severity=none
 ROUTES
-else
-  echo "WARN: amtool not installed — skipping the Alertmanager config check (docs/ADR010-observability.md)" >&2
 fi

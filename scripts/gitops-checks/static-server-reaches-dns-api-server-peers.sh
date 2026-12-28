@@ -11,7 +11,9 @@
 # run against the shapes it must refuse as well, so a weakened check fails
 # here too.
 echo "==> static server reaches only DNS, the API server, its peers' :8080 and the public internet (ADR103)"
-if ! python3 - \
+if tool_missing PyYAML "the static server's egress policy"; then
+  :
+elif ! python3 - \
   "$tmp/prod-apps.yaml" \
   "$tmp/bex-operator-prod.yaml" \
   "$tmp/bex-operator-default.yaml" \

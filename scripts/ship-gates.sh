@@ -209,8 +209,16 @@
 #      4f955d6da7 passed its gate twice and turned test (operator) red on a type
 #      controller-gen cannot read, and the API server drops a field that a stale
 #      CRD lacks (w34-routine/664). What the merge base fails too only warns.
+#  34. The push changes a GitOps manifest, dashboard or alert rule, or a file
+#      gitops-validate.sh reads, and that script or an alert-rule test the push
+#      can break fails at HEAD and not at the merge base
+#      (scripts/gitops_gate.py; about 40 seconds, beside the suites). Blocks:
+#      gitops (render) failed 9 of 100 runs on main, each for something no
+#      gate here read (w7/m1099). A failure the merge base has too, a missing
+#      tool and a network failure only warn; gitops.yml runs everything after
+#      the push.
 #
-# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27, 30, 31, 32 and 33 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27, 30, 31, 32, 33 and 34 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -696,6 +704,8 @@ mobile_changed=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workfl
 go_lint_plan=$(python3 -B scripts/go_lint_gate.py "$base" HEAD)
 # Gate 32: the paths scripts.yml runs on, from the workflow itself.
 scripts_changed=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workflows/scripts.yml <<<"$all_changed")
+# Gate 34: the paths gitops.yml runs on; scripts/gitops_gate.py narrows them.
+gitops_changed=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workflows/gitops.yml <<<"$all_changed")
 # Gate 30: the edge plugins, the values that mount their ConfigMaps and the guard.
 traefik_plugins_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/charts/traefik-plugins \
   deploy/gitops/base/values/traefik.values.yaml scripts/traefik-plugin-configmap-guard.sh)
@@ -775,6 +785,7 @@ mobile_pid=""
 operator_pid=""
 go_lint_pid=""
 scripts_pid=""
+gitops_pid=""
 interrupted=0
 on_signal() {
   local sig=$1 code=$2 pid
@@ -784,8 +795,8 @@ on_signal() {
     [ -z "$pid" ] || kill "-$sig" "$pid" 2>/dev/null || true
   done
   # A background subshell ignores SIGINT, and the operator tests, Go lint and
-  # gate 32 stop on TERM.
-  for pid in "$operator_pid" "$go_lint_pid" "$scripts_pid"; do
+  # gates 32 and 34 stop on TERM.
+  for pid in "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid"; do
     [ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null || true
   done
   exit "$code"
@@ -794,7 +805,7 @@ release_tree() {
   # Keep the detached candidate and its lock until any still-running suite
   # has finished using them, including on an interrupted check.
   local pid deps_state=""
-  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid"; do
+  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid"; do
     [ -z "$pid" ] || wait "$pid" || true
   done
   # Backstop teardown for backend-test-deps (e.g. if run_backend_checks was
@@ -1112,7 +1123,7 @@ own_reused=0
 if own_change_passed; then
   own_reused=1
   analytics_changed="" cli_changed="" native_changed="" backend_changed="" dashboard_changed="" mobile_changed="" operator_changed=""
-  go_lint_plan=""
+  go_lint_plan="" gitops_changed=""
 fi
 
 # The Go files this push changes must be gofmt-clean: only the operator's
@@ -1735,8 +1746,12 @@ if [ -n "$scripts_changed" ]; then
   python3 -B scripts/scripts_gate.py "${scripts_args[@]}" "$base" <<<"$all_changed" &
   scripts_pid=$!
 fi
+if [ -n "$gitops_changed" ]; then
+  python3 -B scripts/gitops_gate.py --timeout "$step_timeout" "$base" <<<"$all_changed" &
+  gitops_pid=$!
+fi
 suite_status=0
-for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid"; do
+for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid"; do
   [ -z "$pid" ] || wait "$pid" || suite_status=$?
 done
 analytics_pid=""
@@ -1748,6 +1763,7 @@ mobile_pid=""
 operator_pid=""
 go_lint_pid=""
 scripts_pid=""
+gitops_pid=""
 [ "$suite_status" -eq 0 ] || exit "$suite_status"
 security_rc=0
 wait "$security_pid" || security_rc=$?

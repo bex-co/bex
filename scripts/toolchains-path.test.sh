@@ -94,6 +94,38 @@ want="$(printf '%s\n' "$shared/promtool" "$shared/kubectl" "$shared/helm" "$shar
 [ "$rc:$(cat "$tmp/out")" = "0:$want" ] ||
   fail "gitops-validate.sh's checks do not find promtool, kubectl, helm and yq in ~/.local/toolchains/bin (exit $rc): $(cat "$tmp/out" "$tmp/err")"
 
+# What this host cannot check warns and fails nothing, and in CI fails
+# (w7/m1099): a tool that is not installed, PyYAML among them, and a chart the
+# network does not give, which ends the run with 75 unless a check failed first.
+mkdir -p "$tmp/broken"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/broken/python3"
+printf '#!/bin/sh\necho "Error: Get chart: EOF" >&2\nexit 1\n' >"$tmp/broken/helm"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/broken/sleep"
+chmod +x "$tmp/broken/"*
+checks() { # CI-VALUE CHECKS: run under gitops-validate.sh's preamble
+  rc=0
+  CI="$1" PATH="$tmp/broken:$PATH" "$BASH" -c "$preamble"$'\n'"$2" scripts/gitops-validate.sh >"$tmp/out" 2>"$tmp/err" || rc=$?
+}
+for tool in PyYAML no-such-tool; do
+  # shellcheck disable=SC2016 # expanded by the bash -c, not here
+  use='if ! tool_missing '"$tool"' "the node fence"; then echo ran; fi; echo "fail=$fail"'
+  checks "" "$use"
+  [ "$(cat "$tmp/out")" = "fail=0" ] && grep -qxF "WARN: $tool is not installed, so not checked: the node fence" "$tmp/err" ||
+    fail "a missing $tool did not only warn: $(cat "$tmp/out" "$tmp/err")"
+  checks true "$use"
+  [ "$(cat "$tmp/out")" = "fail=1" ] && grep -qF "FAIL: $tool is not installed" "$tmp/err" ||
+    fail "a missing $tool did not fail CI: $(cat "$tmp/out" "$tmp/err")"
+done
+# shellcheck disable=SC2016 # expanded by the bash -c, not here
+pull='pull_chart zot "$(mktemp -d)"; echo went on'
+checks "" "$pull"
+[ "$rc:$(cat "$tmp/out")" = "75:" ] && grep -q "^WARN: the network failed for the zot chart, so not checked: " "$tmp/err" ||
+  fail "a failed download did not end the run with a warning (exit $rc): $(cat "$tmp/out" "$tmp/err")"
+checks "" "fail=1; $pull"
+[ "$rc" = 1 ] || fail "a failed download hid an earlier failure (exit $rc)"
+checks true "$pull"
+[ "$rc" != 0 ] && ! grep -q WARN "$tmp/err" || fail "a failed download did not fail CI (exit $rc): $(cat "$tmp/err")"
+
 # dev-env.sh's preflight finds every tool, then asks the stub kind for the
 # cluster it does not have: nothing else runs.
 run "$BASH" scripts/dev-env.sh 53 agent-stub

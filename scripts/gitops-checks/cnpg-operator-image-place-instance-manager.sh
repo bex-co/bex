@@ -5,9 +5,9 @@
 # Render the operator chart: its upgrade policy protects single-instance tenant
 # databases, and bex's build must reach the actual Deployment image.
 echo "==> CNPG operator image (bex's build) and in-place instance-manager upgrades"
-cnpg_archive=$(bash scripts/ops/helm-artifact.sh pull cloudnative-pg "$tmp/cnpg")
+pull_chart cloudnative-pg "$tmp/cnpg"
 yq -r '.spec.source.helm.values' deploy/gitops/base/cnpg-operator.yaml >"$tmp/cnpg-values.yaml"
-helm template cnpg-operator "$cnpg_archive" -n cnpg-system -f "$tmp/cnpg-values.yaml" >"$tmp/cnpg-render.yaml"
+helm template cnpg-operator "$chart_archive" -n cnpg-system -f "$tmp/cnpg-values.yaml" >"$tmp/cnpg-render.yaml"
 cnpg_image=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "$tmp/cnpg-render.yaml")
 scalar cnpg_image "$cnpg_image"
 # bex's build of 1.30.1 (deploy/cnpg-operator, w21/m606, w3/m724, w8/m110,
@@ -42,9 +42,9 @@ if [ -f "$ZOT" ]; then
   [ "$rev" = "$(awk -F '|' '$1 == "zot" { print $5 }' deploy/helm-artifacts.lock)" ] \
     || { echo "FAIL: zot targetRevision is '$rev' — require the reviewed OCI digest" >&2; fail=1; }
   vals="$(yq '.spec.source.helm.values' "$ZOT")"
-  zot_archive=$(bash scripts/ops/helm-artifact.sh pull zot "$tmp/zot")
+  pull_chart zot "$tmp/zot"
   printf '%s\n' "$vals" >"$tmp/zot-values.yaml"
-  helm template zot "$zot_archive" -n bex-registry -f "$tmp/zot-values.yaml" >"$tmp/zot-render.yaml"
+  helm template zot "$chart_archive" -n bex-registry -f "$tmp/zot-values.yaml" >"$tmp/zot-render.yaml"
   zot_image=$(yq -N 'select(.kind == "StatefulSet") | .spec.template.spec.containers[0].image' "$tmp/zot-render.yaml")
   scalar zot_image "$zot_image"
   # bex's build of v2.1.22 (deploy/zot): the GC fix and the reload patch (w37/m1146).
@@ -98,8 +98,9 @@ declare -A chart_archives
 for chart in kratos hydra openfga openbao traefik; do
   app="deploy/gitops/base/$chart.yaml"
   ns="$(yq '.spec.destination.namespace' "$app")"
-  chart_archives[$chart]=$(bash scripts/ops/helm-artifact.sh pull "$chart" "$tmp/$chart") \
+  pull_chart "$chart" "$tmp/$chart" \
     || { echo "FAIL: cannot authenticate locked $chart chart" >&2; fail=1; continue; }
+  chart_archives[$chart]=$chart_archive
   layerings=("deploy/gitops/base/values/$chart.values.yaml")
   for ov in deploy/gitops/overlays/*/values/$chart.values.yaml; do
     [ -f "$ov" ] && layerings+=("deploy/gitops/base/values/$chart.values.yaml -f $ov")

@@ -735,9 +735,12 @@ def exercise_filesystem_binary(container, environment, temporary):
 def main():
     with tempfile.TemporaryDirectory(prefix="bex-gitops-metrics-") as directory:
         temporary = Path(directory)
-        charts = {name: subprocess.check_output(
-            ["bash", "scripts/ops/helm-artifact.sh", "pull", name, directory], text=True, cwd=ROOT,
-        ).strip() for name in ("prometheus", "alloy", "loki", "cluster-autoscaler")}
+        try:
+            charts = {name: subprocess.check_output(
+                ["bash", "scripts/ops/helm-artifact.sh", "pull", name, directory], text=True, cwd=ROOT,
+            ).strip() for name in ("prometheus", "alloy", "loki", "cluster-autoscaler")}
+        except subprocess.CalledProcessError as error:
+            sys.exit(error.returncode)  # 75: the network failed; it said so on stderr
         for environment in ("prod", "local"):
             rendered = subprocess.check_output(
                 ["kubectl", "kustomize", f"deploy/gitops/overlays/{environment}"],

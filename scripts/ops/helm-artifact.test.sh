@@ -20,6 +20,10 @@ attempt=0
 attempt=$((attempt + 1))
 printf '%s\n' "$attempt" > "$FIXTURE/attempt"
 destination=${!#}
+if [ "$MODE" = absent ]; then
+  echo 'Error: chart "test-chart" version "1.0.0" not found in https://charts.example.test repository' >&2
+  exit 1
+fi
 if [ "$MODE" = permanent ] || { [ "$MODE" = transient ] && [ "$attempt" -lt 3 ]; }; then
   # A failed download must never make a partial archive usable.
   printf 'partial' > "$destination/test-chart-1.0.0.tgz"
@@ -36,20 +40,26 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/sleep"
 chmod +x "$tmp/bin/helm" "$tmp/bin/sleep"
 export PATH="$tmp/bin:$PATH" FIXTURE="$tmp"
 
-for mode in success transient permanent corrupt; do
+# Exit 75 says the network failed; a chart the repository lacks or a wrong
+# archive is the lock's own fault, 1.
+for mode in success transient permanent absent corrupt; do
   export MODE="$mode"
   rm -f "$tmp/attempt"
-  output=''
+  output='' rc=0
   if output=$(bash "$tmp/scripts/ops/helm-artifact.sh" pull test-chart "$tmp/$mode" 2> "$tmp/error"); then
-    case "$mode" in permanent|corrupt) echo "FAIL: accepted $mode download" >&2; exit 1 ;; esac
+    case "$mode" in permanent|absent|corrupt) echo "FAIL: accepted $mode download" >&2; exit 1 ;; esac
     [ "$output" = "$tmp/$mode/test-chart-1.0.0.tgz" ]
     cmp "$output" "$tmp/reviewed.tgz"
   else
-    case "$mode" in success|transient) cat "$tmp/error" >&2; exit 1 ;; esac
+    rc=$?
+    case "$mode:$rc" in
+      permanent:75|absent:1|corrupt:1) ;;
+      *) cat "$tmp/error" >&2; echo "FAIL: $mode exited $rc" >&2; exit 1 ;;
+    esac
     [ -z "$output" ]
   fi
   case "$mode" in
-    transient|permanent) [ "$(cat "$tmp/attempt")" = 3 ] ;;
+    transient|permanent|absent) [ "$(cat "$tmp/attempt")" = 3 ] ;;
     *) [ "$(cat "$tmp/attempt")" = 1 ] ;;
   esac
   echo "PASS: $mode"

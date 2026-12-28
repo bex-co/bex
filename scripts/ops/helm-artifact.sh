@@ -48,15 +48,24 @@ pull_locked() {
   # Upstream chart servers can close a download with EOF. Retry only the
   # fetch; a downloaded archive that fails authentication must still abort.
   # Keep Helm diagnostics off stdout: callers capture the archive path.
-  local attempt
+  local attempt output started=$SECONDS
   for attempt in 1 2 3; do
-    if helm pull "$locked_name" \
+    if output=$(helm pull "$locked_name" \
       --repo "$locked_repo" \
       --version "$locked_version" \
-      --destination "$destination" >&2; then
+      --destination "$destination" 2>&1); then
+      [ -z "$output" ] || printf '%s\n' "$output" >&2
       break
     fi
-    [ "$attempt" != 3 ] || die "failed to download $locked_name after 3 attempts"
+    printf '%s\n' "$output" >&2
+    # Exit 75 for a download that failed, 1 for a chart the repository does not
+    # have: gitops-validate.sh only warns of the first on a developer's machine.
+    # There a timeout is not tried again: three took minutes (w7/m1099).
+    if [ "$attempt" = 3 ] || { [ -z "${CI:-}" ] && [ "$((SECONDS - started))" -ge 60 ]; }; then
+      printf 'helm-artifact: failed to download %s after %s attempts\n' "$locked_name" "$attempt" >&2
+      grep -qiE 'not found|no chart (name|version)' <<<"$output" || exit 75
+      exit 1
+    fi
     printf 'helm-artifact: download failed for %s (%s/3); retrying\n' "$locked_name" "$attempt" >&2
     sleep 5
   done

@@ -3,7 +3,9 @@
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
 echo "==> egress-routed image-pull proxy hardening, service ports, and Cilium policies (w4/m717)"
-if ! python3 - \
+if tool_missing PyYAML "the image-pull proxy and its Cilium policies"; then
+  :
+elif ! python3 - \
   "$tmp/bex-operator-prod.yaml" \
   "$tmp/bex-operator-default.yaml" \
   deploy/gitops/base/network-policies.yaml \
