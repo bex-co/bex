@@ -95,6 +95,8 @@ cloudflare-ranges-drift.yml 40
 # w22/m904. Daily since 2026-12-10, weekly before; no daily history yet, so
 # the daily workflows' window.
 render-schema-drift.yml 40
+# w7/m1101. Daily; no history yet, so the daily workflows' window.
+mobile-android.yml 40
 # Weekly. Worst measured 178h30m (build-toolchain-freshness); one skipped week
 # (~336h) must still trip.
 build-toolchain-freshness.yml 216

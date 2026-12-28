@@ -1,0 +1,222 @@
+// The phone as a person has it: what is on the screen, and a finger. Every wait
+// ends with what was on the screen instead.
+const { execFile } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const path = require("node:path");
+const { setTimeout: sleep } = require("node:timers/promises");
+const { promisify } = require("node:util");
+
+const PACKAGE = "co.bex.mobile";
+// React Native's own notice of a console warning. It covers the tab bar.
+const WARNING_NOTICE = "Open debugger to view warnings.";
+
+// Never the Sync kind: the fixture API answers the app from this same process.
+async function run(encoding, args) {
+  const { stdout } = await promisify(execFile)("adb", args, {
+    encoding,
+    timeout: 60_000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return stdout;
+}
+const adb = (...args) => run("utf8", args);
+const shell = (...args) => adb("shell", ...args);
+
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+const decode = (value) =>
+  value.replace(/&(?:#(\d+)|(\w+));/g, (_, code, name) =>
+    code ? String.fromCodePoint(Number(code)) : ENTITIES[name],
+  );
+
+/** The nodes of a uiautomator dump that take up room on the screen. */
+function parseNodes(xml) {
+  return [...xml.matchAll(/<node((?: [\w-]+="[^"]*")*)/g)].flatMap(
+    ([, raw]) => {
+      const attributes = Object.fromEntries(
+        [...raw.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [
+          name,
+          decode(value),
+        ]),
+      );
+      const [left, top, right, bottom] = (attributes.bounds ?? "")
+        .match(/-?\d+/g)
+        ?.map(Number) ?? [0, 0, 0, 0];
+      if (right <= left || bottom <= top) return [];
+      return [
+        {
+          labels: [attributes.text, attributes["content-desc"]].filter(Boolean),
+          x: Math.round((left + right) / 2),
+          y: Math.round((top + bottom) / 2),
+        },
+      ];
+    },
+  );
+}
+
+const matches = (wanted) => (node) =>
+  node.labels.some((label) =>
+    wanted instanceof RegExp ? wanted.test(label) : label === wanted,
+  );
+
+async function tapAt({ x, y }) {
+  await shell("input", "tap", String(x), String(y));
+}
+
+let lastXml = "";
+
+/** What is on the screen now; null while uiautomator cannot tell. */
+async function look() {
+  try {
+    await shell("rm", "-f", "/sdcard/bex-ui.xml");
+    await shell("uiautomator", "dump", "/sdcard/bex-ui.xml");
+    lastXml = await shell("cat", "/sdcard/bex-ui.xml");
+  } catch {
+    return null;
+  }
+  const nodes = parseNodes(lastXml);
+  const notice = nodes.find(matches(WARNING_NOTICE));
+  if (!notice) return nodes;
+  const { width } = await screen();
+  await tapAt({ x: Math.round(width * 0.92), y: notice.y });
+  return null;
+}
+
+async function screen() {
+  const rotated = /mCurrentRotation=ROTATION_(90|270)/.test(
+    await shell("dumpsys", "window", "displays"),
+  );
+  const sides = (await shell("wm", "size")).match(/\d+/g).slice(-2).map(Number);
+  const [width, height] = rotated ? sides.reverse() : sides;
+  return { width, height };
+}
+
+const shown = (nodes) =>
+  [...new Set((nodes ?? []).flatMap(({ labels }) => labels))].join(" | ");
+
+async function until(what, find, seconds) {
+  const deadline = Date.now() + seconds * 1000;
+  let nodes = null;
+  do {
+    const seen = await look();
+    nodes = seen ?? nodes;
+    const found = seen && find(seen);
+    if (found) return found;
+    await sleep(300);
+  } while (Date.now() < deadline);
+  throw new Error(`no ${what} in ${seconds}s. On screen: ${shown(nodes)}`);
+}
+
+const see = (wanted, seconds = 30) =>
+  until(wanted, (nodes) => nodes.find(matches(wanted)), seconds);
+
+async function tap(wanted, seconds) {
+  await tapAt(await see(wanted, seconds));
+}
+
+/** A tab is the lowest of the nodes with its name. */
+async function tapTab(name) {
+  const lowest = (nodes) =>
+    nodes
+      .filter(matches(name))
+      .sort((a, b) => b.y - a.y)
+      .at(0);
+  await tapAt(await until(`tab ${name}`, lowest, 30));
+}
+
+/** Scrolls down, then up, until it is clear of the header and the tab bar. */
+async function reach(wanted) {
+  const { width, height } = await screen();
+  const x = String(Math.round(width / 2));
+  const at = (part) => String(Math.round(height * part));
+  const clear = (node) =>
+    matches(wanted)(node) && node.y > height * 0.15 && node.y < height * 0.82;
+  let before = "";
+  let nodes = [];
+  for (const [from, to] of [
+    [0.7, 0.4],
+    [0.4, 0.7],
+  ]) {
+    for (let swipe = 0; swipe < 20; swipe++) {
+      nodes = await until("screen", (seen) => seen, 30);
+      const node = nodes.find(clear);
+      if (node) return node;
+      if (lastXml === before) break;
+      before = lastXml;
+      await shell("input", "swipe", x, at(from), x, at(to), "400");
+      await sleep(500);
+    }
+  }
+  throw new Error(`cannot scroll to ${wanted}. On screen: ${shown(nodes)}`);
+}
+
+async function back() {
+  await shell("input", "keyevent", "KEYCODE_BACK");
+}
+
+async function restartApp() {
+  await shell("am", "force-stop", PACKAGE);
+  await shell("am", "start", "-n", `${PACKAGE}/.MainActivity`);
+}
+
+async function prepare(apk) {
+  for (const scale of ["window", "transition"])
+    await shell("settings", "put", "global", `${scale}_animation_scale`, "0");
+  await shell("settings", "put", "global", "animator_duration_scale", "0");
+  await shell("settings", "put", "global", "hide_error_dialogs", "1");
+  await shell("settings", "put", "system", "accelerometer_rotation", "0");
+  // Chrome asks about accounts and defaults before its first page.
+  await shell(
+    "echo 'chrome --disable-fre --no-first-run --no-default-browser-check' > /data/local/tmp/chrome-command-line",
+  );
+  await shell("am", "set-debug-app", "--persistent", "com.android.chrome");
+  await adb("install", "-r", apk);
+}
+
+/** What a person needs to see why a journey failed. */
+async function keepEvidence(directory, name) {
+  const save = async (file, read) => {
+    try {
+      writeFileSync(path.join(directory, `${name}${file}`), await read());
+    } catch (error) {
+      console.error(`could not save ${name}${file}: ${error.message}`);
+    }
+  };
+  await save(".png", () => run("buffer", ["exec-out", "screencap", "-p"]));
+  await save(".xml", () => lastXml);
+  await save(".log", () => adb("logcat", "-d", "-t", "3000"));
+}
+
+/** Android builds the app again in its process, and React mounts once more. */
+async function rebuildWith(change) {
+  await adb("logcat", "-c");
+  await change();
+  for (let second = 0; second < 30; second++) {
+    if (
+      /Running "main"/.test(await adb("logcat", "-d", "-s", "ReactNativeJS:*"))
+    )
+      return;
+    await sleep(1000);
+  }
+  throw new Error("Android did not build the app again");
+}
+
+const setFontScale = (scale) =>
+  shell("settings", "put", "system", "font_scale", String(scale));
+const setRotation = (quarter) =>
+  shell("settings", "put", "system", "user_rotation", String(quarter));
+
+module.exports = {
+  adb,
+  back,
+  keepEvidence,
+  prepare,
+  reach,
+  rebuildWith,
+  restartApp,
+  see,
+  setFontScale,
+  setRotation,
+  tap,
+  tapAt,
+  tapTab,
+};

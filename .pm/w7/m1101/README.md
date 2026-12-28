@@ -1,12 +1,12 @@
 # w7 · m1101 — CI launches the Android app and walks its main screens every night
 
-**Worker:** worker7 **Goal:** a mobile build that cannot sign in, load a page or show logs is found by a run, not by a person. **Status:** todo
+**Worker:** worker7 **Goal:** a mobile build that cannot sign in, load a page or show logs is found by a run, not by a person. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Spike: an emulator on a hosted runner starts the app | 1h30m | — |
+| [t001](done/t001.md) | Spike: an emulator on a hosted runner starts the app — **DONE** | 1h30m | — |
 | [t002](t002.md) | A fixture API and sign-in issuer | 2h30m | t001 |
 | [t003](t003.md) | Journeys through the main screens | 2h | t002 |
 | [t004](t004.md) | Font size and rotation with the app open | 45m | t003 |

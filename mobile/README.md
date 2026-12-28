@@ -63,6 +63,16 @@ feature, both on `scripts/harness.js`, which starts and ends each test clean. A
 test fails after a minute. Run one file with
 `node --test --require ./scripts/node-test-setup.js <file>`.
 
+**The app on a real Android, every night.** `.github/workflows/mobile-android.yml`
+builds the debug app, signs in through its own flow and opens the main screens
+against the fixture API in `e2e/fixtures/server.js`. It holds no release back. A
+failed run keeps a screenshot, the screen's text and the logs as an artifact. To
+run it against an emulator of your own, with a debug build of the app:
+
+```bash
+node e2e/android/run.js <app-debug.apk>
+```
+
 ## Release
 
 The app version lives in `app.json` and `package.json`; `yarn bump

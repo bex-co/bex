@@ -72,8 +72,8 @@ schema.json
 expo-env.d.ts
 # @end expo-cli
 
-ios
-android
+/ios
+/android
 !fastlane/metadata/android
 dist
 

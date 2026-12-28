@@ -14,8 +14,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint app src --quiet && yarn lint:unused",
     "lint:unused": "knip --include files,dependencies --no-progress",
-    "test:unit": "node --test --test-force-exit --test-reporter=spec --require ./scripts/node-test-setup.js $(find src app scripts -name '*.test.ts' -o -name '*.test.tsx' -o -name '*-tests.js')",
-
+    "test:unit": "node --test --test-force-exit --test-reporter=spec --require ./scripts/node-test-setup.js $(find src app scripts e2e -name '*.test.ts' -o -name '*.test.tsx' -o -name '*-tests.js')",
     "test": "yarn format:check && yarn typecheck && yarn lint && yarn test:unit && yarn expo:check",
     "format": "prettier . --cache --write",
     "format:check": "prettier . --cache --check",

@@ -1,0 +1,190 @@
+#!/usr/bin/env node
+// Opens the app on a running Android emulator, signs in and walks the main
+// screens against ../fixtures/server.js, as mobile-android.yml does nightly.
+// Usage: node e2e/android/run.js <debug.apk> [evidence directory]
+const { spawn } = require("node:child_process");
+const { mkdirSync, openSync } = require("node:fs");
+const path = require("node:path");
+const { createServer, LIVE_LOG, NEWEST_LOG } = require("../fixtures/server");
+const device = require("./device");
+
+const { back, reach, see, tap, tapAt, tapTab } = device;
+const PORT = 4010;
+const ORIGIN = `http://localhost:${PORT}`;
+const METRO_PORT = 8081;
+
+const SERVICE_ROW = /^fixture-web, Web service, status Running$/;
+
+/** Each starts on Status and ends there. */
+const journeys = {
+  // The first start waits for Metro to build the bundle.
+  "sign-in": async () => {
+    await device.restartApp();
+    await tap("Continue securely", 300);
+    await tap("Allow fixture sign-in", 60);
+    await see(SERVICE_ROW, 60);
+  },
+  status: async () => {
+    await see("Resource health");
+    await reach(SERVICE_ROW);
+    await reach(/^fixture-postgres, .*Available$/);
+    await reach(/^fixture-cache, .*Available$/);
+  },
+  service: async () => {
+    await tapAt(await reach(SERVICE_ROW));
+    await see("Current state");
+    await see("oregon");
+    await reach("Restart service");
+    await reach(/^CPU, current /);
+    await reach("Serve the fixture page");
+    await back();
+  },
+  logs: async () => {
+    await tapAt(await reach(SERVICE_ROW));
+    await tapAt(await reach("Inspect logs"));
+    await see(NEWEST_LOG);
+    await see("Live");
+    await see(LIVE_LOG, 40);
+    await back();
+    await see("Inspect logs");
+    await back();
+  },
+  postgres: async () => {
+    await tapAt(await reach(/^fixture-postgres, /));
+    await see("PostgreSQL 18");
+    await reach("Database responded");
+    await reach("42 MB");
+    await back();
+  },
+  "key-value": async () => {
+    await tapAt(await reach(/^fixture-cache, /));
+    await see("Valkey 8");
+    await reach("Key Value insights");
+    await reach(/^Memory used: .*observations$/);
+    await back();
+  },
+  activity: async () => {
+    await tapTab("Activity");
+    await see("Explore service activity");
+    await tapAt(await reach(SERVICE_ROW));
+    await see("Current state");
+    await back();
+    await tapTab("Status");
+  },
+  sessions: async () => {
+    await tapTab("Sessions");
+    await reach("Fix the fixture page");
+    await see("Completed");
+    await tapTab("Status");
+  },
+  alerts: async () => {
+    await tapTab("Alerts");
+    await see("Deploy failed for fixture-web");
+    await tapTab("Status");
+  },
+  settings: async () => {
+    await tap("Open menu");
+    await tap(/^Signed in as Fixture Owner /);
+    await see("Color scheme");
+    await see("owner@example.com");
+    await reach("Log out");
+    await tap("Close settings");
+    await back();
+  },
+  // Android builds the app again for a new font size. A session restored a
+  // second time once left "Workspace unavailable", in most tries but not all.
+  "font size": async () => {
+    for (const scale of [1.3, 1, 1.3, 1]) {
+      await device.rebuildWith(() => device.setFontScale(scale));
+      await tapAt(await reach(SERVICE_ROW));
+      await see("Current state");
+      await back();
+    }
+  },
+  rotation: async () => {
+    await tapAt(await reach(SERVICE_ROW));
+    for (const quarter of [1, 0]) {
+      await device.setRotation(quarter);
+      await see("Current state");
+      await reach("Inspect logs");
+    }
+    await back();
+  },
+};
+
+const problems = [];
+
+/** Back to a known screen after a failure, whatever is open. */
+async function recover() {
+  await device.setRotation(0);
+  await device.setFontScale(1);
+  await device.restartApp();
+  await see(SERVICE_ROW, 90);
+}
+
+async function walk(evidence) {
+  const failed = [];
+  for (const [name, journey] of Object.entries(journeys)) {
+    const started = Date.now();
+    try {
+      problems.length = 0;
+      await journey();
+      if (problems.length)
+        throw new Error(`the fixture was asked:\n${problems.join("\n")}`);
+      console.log(
+        `ok   ${name} (${Math.round((Date.now() - started) / 1000)}s)`,
+      );
+    } catch (error) {
+      failed.push(name);
+      console.error(`FAIL ${name}: ${[error.message, ...problems].join("\n")}`);
+      await device.keepEvidence(evidence, name.replace(" ", "-"));
+      if (name === "sign-in") break;
+      await recover().catch(({ message }) => console.error(message));
+    }
+  }
+  return failed;
+}
+
+async function main([apk, evidence = "tmp/android-evidence"]) {
+  if (!apk) throw new Error("usage: run.js <debug.apk> [evidence directory]");
+  mkdirSync(evidence, { recursive: true });
+
+  const server = createServer({
+    origin: ORIGIN,
+    onProblem: (problem) => problems.push(problem),
+  });
+  await new Promise((resolve) => server.listen(PORT, resolve));
+
+  const log = openSync(path.join(evidence, "metro.log"), "w");
+  const metro = spawn("yarn", ["expo", "start", "--port", `${METRO_PORT}`], {
+    cwd: path.join(__dirname, "../.."),
+    detached: true,
+    stdio: ["ignore", log, log],
+    env: {
+      ...process.env,
+      CI: "1",
+      EXPO_OFFLINE: "1",
+      EXPO_PUBLIC_BEX_API_URL: ORIGIN,
+      EXPO_PUBLIC_BEX_DASHBOARD_URL: ORIGIN,
+      EXPO_PUBLIC_BEX_OAUTH_ISSUER: ORIGIN,
+      EXPO_PUBLIC_BEX_OAUTH_AUDIENCE: `${ORIGIN}/mcp`,
+      EXPO_PUBLIC_BEX_OAUTH_CLIENT_ID: "bex-mobile",
+    },
+  });
+  try {
+    await device.prepare(apk);
+    for (const port of [PORT, METRO_PORT])
+      await device.adb("reverse", `tcp:${port}`, `tcp:${port}`);
+    const failed = await walk(evidence);
+    if (failed.length) throw new Error(`failed: ${failed.join(", ")}`);
+  } finally {
+    process.kill(-metro.pid);
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+main(process.argv.slice(2)).catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

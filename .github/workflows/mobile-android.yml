@@ -1,0 +1,123 @@
+name: mobile (Android, nightly)
+
+# Starts the app on an emulator, signs in through its own PKCE flow and walks the
+# main screens against a fixture API (mobile/e2e/android/run.js). jest and the
+# bundle step of mobile-test.yml never launch the app, which is how a build whose
+# logs could not load once passed both (w7/m1101). It gates nothing:
+# ci-red-streak.yml opens an issue once it keeps failing.
+on:
+  workflow_dispatch:
+    inputs:
+      # Temporary (w7/m1101): undoes one fix, to see its journey fail.
+      undo:
+        type: choice
+        default: nothing
+        options: [nothing, logs-request, logs-end, session-restore]
+  schedule:
+    - cron: "53 5 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-android-${{ inputs.undo || github.ref }}
+
+jobs:
+  walk:
+    # x64: the emulator needs KVM, which the arm runners do not have.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      IMAGE: system-images;android-35;google_apis;x86_64
+      EVIDENCE: ${{ github.workspace }}/evidence
+      APK: ${{ github.workspace }}/app-debug.apk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /mobile/
+            /lego/backend/internal/api/testdata/schema.graphql
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: prepare the runner
+        run: |
+          mkdir -p "$EVIDENCE" "$RUNNER_TEMP/avd"
+          # avdmanager and the emulator otherwise look in different directories.
+          echo "ANDROID_AVD_HOME=$RUNNER_TEMP/avd" >>"$GITHUB_ENV"
+          echo "$ANDROID_HOME/platform-tools" >>"$GITHUB_PATH"
+          # React Native's CMake step fails on JDK 24 and later.
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >>"$GITHUB_ENV"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+      - name: install dependencies
+        working-directory: mobile
+        run: |
+          corepack enable
+          yarn install --frozen-lockfile
+      # The debug app holds native code only and reads its JavaScript from Metro,
+      # so it changes with these files and not with a screen.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apk
+        with:
+          path: ${{ env.APK }}
+          key: mobile-debug-apk-${{ hashFiles('mobile/yarn.lock', 'mobile/package.json', 'mobile/app.json', 'mobile/google-services.json', 'mobile/src/assets/**', '.github/workflows/mobile-android.yml') }}
+      - name: build the debug app
+        if: steps.apk.outputs.cache-hit != 'true'
+        working-directory: mobile
+        run: |
+          CI=1 EXPO_OFFLINE=1 yarn expo prebuild --platform android --no-install
+          cd android
+          ./gradlew --no-daemon --console=plain -PreactNativeArchitectures=x86_64 :app:assembleDebug \
+            >"$EVIDENCE/gradle.log" 2>&1 || { tail -n 80 "$EVIDENCE/gradle.log"; exit 1; }
+          mv app/build/outputs/apk/debug/app-debug.apk "$APK"
+      - name: boot the emulator
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$sdk/sdkmanager" --licenses >/dev/null || true
+          "$sdk/sdkmanager" --install emulator platform-tools "$IMAGE" >"$EVIDENCE/sdkmanager.log"
+          echo no | "$sdk/avdmanager" create avd --force --name bex --package "$IMAGE" --device pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd bex -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 4096 -cores 4 >"$EVIDENCE/emulator.log" 2>&1 &
+          emulator=$!
+          SECONDS=0
+          until [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            if ! kill -0 "$emulator" || [ "$SECONDS" -gt 420 ]; then
+              tail -n 40 "$EVIDENCE/emulator.log"
+              echo "::error::the emulator did not boot in ${SECONDS}s"
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "booted in ${SECONDS}s"
+      - name: undo a fix
+        if: inputs.undo && inputs.undo != 'nothing'
+        working-directory: mobile
+        env:
+          UNDO: ${{ inputs.undo }}
+        run: |
+          case "$UNDO" in
+            logs-request) # e70501c9e7
+              sed -i 's/^    throwIfAborted(signal);/    (signal as any).throwIfAborted();/' src/features/logs/rest-transport.ts ;;
+            logs-end) # 3848e82985
+              sed -i -e 's/if (!hasLines || !atEnd.current .*/return;/' \
+                -e 's/onContentSizeChange={showEnd}/onContentSizeChange={() => { if (!paused) list.current?.scrollToEnd({ animated: false }); }}/' \
+                src/features/logs/log-list.tsx ;;
+            session-restore) # 6d4d9bd8cc
+              sed -i 's/if (status === "loading" || status === "expired")/if (status)/' src/features/auth/auth-provider.tsx ;;
+          esac
+          git diff --exit-code -- src && exit 1 || true
+      - name: sign in and walk the main screens
+        working-directory: mobile
+        run: node e2e/android/run.js "$APK" "$EVIDENCE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: mobile-android-evidence
+          path: evidence/
+          retention-days: 14
