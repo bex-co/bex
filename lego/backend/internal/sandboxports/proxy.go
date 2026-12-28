@@ -287,22 +287,20 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	key := portKey{sandboxID, port}
 	a, err := p.lookup(r.Context(), key)
+	atBound := false
 	if err == nil && a.waking() {
-		var atBound bool
 		a, atBound, err = p.awaitWake(r.Context(), key, a)
-		switch {
-		case r.Context().Err() != nil:
-			// The visitor left during the hold: there is no one to answer.
-			return
-		case atBound:
-			p.refuseAtBound(w, a)
-			return
-		}
 	}
-	if err != nil {
-		if r.Context().Err() == nil {
-			log.Printf("sandbox-ports: resolve %s: %v", key, err)
-		}
+	switch {
+	case r.Context().Err() != nil:
+		// The visitor left during the resolve or the hold: there is no one to
+		// answer, and no answer to count.
+		return
+	case atBound:
+		p.refuseAtBound(w, a)
+		return
+	case err != nil:
+		log.Printf("sandbox-ports: resolve %s: %v", key, err)
 		p.refuse(w, http.StatusServiceUnavailable, unavailableBody, resultUnavailable)
 		return
 	}

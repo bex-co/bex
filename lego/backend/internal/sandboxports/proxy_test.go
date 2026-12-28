@@ -51,15 +51,24 @@ type fakeResolver struct {
 	// the resume or predates the wake does.
 	woken *sandboxhost.Target
 	wakes atomic.Int32
+	// stallResolve and stallWake keep their verb from answering until they are
+	// closed, as a slow bex-api does; nil answers at once.
+	stallResolve, stallWake <-chan struct{}
 }
 
 func (f *fakeResolver) Resolve(_ context.Context, sandboxID string, port int) (sandboxhost.Target, error) {
 	f.calls.Add(1)
+	if f.stallResolve != nil {
+		<-f.stallResolve
+	}
 	return f.answer(sandboxID, port)
 }
 
 func (f *fakeResolver) Wake(_ context.Context, sandboxID string, port int) (sandboxhost.Target, error) {
 	f.wakes.Add(1)
+	if f.stallWake != nil {
+		<-f.stallWake
+	}
 	f.mu.Lock()
 	if t, ok := f.targets[port]; ok && f.woken != nil && f.fail == nil && t.Status == sandboxhost.StatusSuspended {
 		f.targets[port] = *f.woken
@@ -511,13 +520,9 @@ func TestProxyReleasesClosedSocketsAndCountsOnce(t *testing.T) {
 		t.Fatalf("open = %v with one socket up", open)
 	}
 	_ = c.Close()
-	deadline := time.Now().Add(5 * time.Second)
-	for testutil.ToFloat64(m.open.WithLabelValues(testNamespace)) != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("a WebSocket the visitor closed is still held")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	eventually(t, "the WebSocket the visitor closed is released", func() bool {
+		return testutil.ToFloat64(m.open.WithLabelValues(testNamespace)) == 0
+	})
 
 	if code, _ := get(t, srv, host(silent)); code != http.StatusBadGateway {
 		t.Fatalf("silent port = %d", code)

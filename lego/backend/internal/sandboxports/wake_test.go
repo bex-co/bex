@@ -104,6 +104,19 @@ func waitSamples(t *testing.T, p *Proxy) uint64 {
 	return 0
 }
 
+// eventually waits for ok, long enough for a machine that leaves the test no
+// CPU for a while.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("not within 30 s: %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func results(p *Proxy, r requestResult) float64 {
 	return testutil.ToFloat64(p.Metrics.requests.WithLabelValues(string(r)))
 }
@@ -303,31 +316,48 @@ func TestProxyHiddenDuringTheHoldIs404(t *testing.T) {
 	}
 }
 
-// A visitor who hangs up mid-wait is not answered, and leaves the replica's
-// slot.
+// A visitor who hangs up is not answered, and leaves the replica's slot,
+// whatever the edge waits for then: the first resolve, the wake, or the sandbox
+// to run. No result is counted, since no one received one. Each case hangs up
+// only once the request is known to wait there (w6/443).
 func TestProxyVisitorWhoLeavesTheHoldIsNotAnswered(t *testing.T) {
 	port, _ := sandboxServer(t)
-	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *suspended()}, woken: resuming()}
-	p, srv := wakeEdge(t, r, 10*time.Second)
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/", nil)
-	req.Host = host(port)
-	if resp, err := srv.Client().Do(req); err == nil {
-		_ = resp.Body.Close()
-		t.Fatalf("the visitor who left got %d", resp.StatusCode)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for p.inFlight.Load() != 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if n := p.inFlight.Load(); n != 0 {
-		t.Fatalf("%d requests still held after the visitor left", n)
-	}
-	for _, result := range allResults {
-		if got := results(p, result); got != 0 {
-			t.Fatalf("%s = %v, want no answer counted for a visitor who left", result, got)
-		}
+	for _, tc := range []struct {
+		name  string
+		r     *fakeResolver
+		waits func(r *fakeResolver) bool
+	}{
+		{"first resolve", &fakeResolver{stallResolve: t.Context().Done()}, func(r *fakeResolver) bool { return r.calls.Load() == 1 }},
+		{"wake", &fakeResolver{stallWake: t.Context().Done()}, func(r *fakeResolver) bool { return r.wakes.Load() == 1 }},
+		// The second resolve is the hold's own.
+		{"hold", &fakeResolver{woken: resuming()}, func(r *fakeResolver) bool { return r.calls.Load() >= 2 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.r.targets = map[int]sandboxhost.Target{port: *suspended()}
+			p, srv := wakeEdge(t, tc.r, time.Minute)
+			ctx, hangUp := context.WithCancel(t.Context())
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/", nil)
+			req.Host = host(port)
+			left := make(chan error, 1)
+			go func() {
+				resp, err := srv.Client().Do(req)
+				if err == nil {
+					_ = resp.Body.Close()
+				}
+				left <- err
+			}()
+			eventually(t, "the request waits", func() bool { return tc.waits(tc.r) })
+			hangUp()
+			if err := <-left; !errors.Is(err, context.Canceled) {
+				t.Fatalf("the visitor who left got err = %v, want no answer", err)
+			}
+			eventually(t, "the slot is free", func() bool { return p.inFlight.Load() == 0 })
+			for _, result := range allResults {
+				if got := results(p, result); got != 0 {
+					t.Errorf("%s = %v, want no answer counted for a visitor who left", result, got)
+				}
+			}
+		})
 	}
 }
 
