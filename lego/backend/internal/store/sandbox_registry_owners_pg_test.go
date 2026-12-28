@@ -108,16 +108,19 @@ func TestSandboxRegistryOwnersPG(t *testing.T) {
 	}
 	build("sbb-live", false)
 	build("sbb-deleted", true)
-	environment := func(id string, imageDeleted bool) {
-		var deletedAt *time.Time
-		if imageDeleted {
-			deletedAt = &now
+	environment := func(id string, retired, inRegistry bool, purgeAttempts int) {
+		var retiredAt *time.Time
+		if retired {
+			retiredAt = &now
 		}
-		exec(`INSERT INTO agent_repo_environment_builds (id, workspace_id, repo, version, trigger, status, image_deleted_at)
-			VALUES ($1, $2, 'org/repo', 1, 'manual', 'success', $3)`, id, ws, deletedAt)
+		exec(`INSERT INTO agent_repo_environment_builds (id, workspace_id, repo, version, trigger, status, image_deleted_at, image_digest, purge_attempts)
+			VALUES ($1, $2, 'org/repo', 1, 'manual', 'success', $3, CASE WHEN $4 THEN 'sha256:x' END, $5)`, id, ws, retiredAt, inRegistry, purgeAttempts)
 	}
-	environment("are-live", false)
-	environment("are-gone", true)
+	environment("are-live", false, true, 0)
+	environment("are-building", false, false, 0) // its image reaches the registry before its row says so
+	environment("are-retired", true, true, 0)    // waiting for its purge
+	environment("are-stuck", true, true, 5)      // its purge keeps failing
+	environment("are-gone", true, false, 1)
 	retained := func(id, state string) {
 		exec(`INSERT INTO agent_session_retained_images (id, session_id, workspace_id, turn, state, save_deadline,
 			image_digest, retained_until, released_at)
@@ -129,7 +132,7 @@ func TestSandboxRegistryOwnersPG(t *testing.T) {
 	owned, err := s.SandboxRegistryOwners(ctx, ws, SandboxRegistryObjects{
 		Rootfs:    []string{"os-open", "os-reap", "os-closed", "os-elsewhere", "os-session", "os-editor", "os-turn", "os-none"},
 		Snapshots: []string{"snp-live", "snp-deleting", "snp-reaped", "snp-none"},
-		Images:    []string{"sbb-live", "sbb-deleted", "are-live", "are-gone", "ari-kept", "ari-released", "sbb-none"},
+		Images:    []string{"sbb-live", "sbb-deleted", "are-live", "are-building", "are-retired", "are-stuck", "are-gone", "ari-kept", "ari-released", "sbb-none"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +143,7 @@ func TestSandboxRegistryOwnersPG(t *testing.T) {
 	}{
 		{"rootfs", owned.Rootfs, []string{"os-editor", "os-open", "os-reap", "os-session", "os-turn"}},
 		{"snapshots", owned.Snapshots, []string{"snp-deleting", "snp-live"}},
-		{"images", owned.Images, []string{"are-live", "ari-kept", "sbb-live"}},
+		{"images", owned.Images, []string{"are-building", "are-live", "are-retired", "ari-kept", "sbb-live"}},
 	} {
 		slices.Sort(c.got)
 		if !slices.Equal(c.got, c.want) {

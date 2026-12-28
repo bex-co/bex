@@ -37,7 +37,10 @@ type SandboxRegistryObjects struct {
 //     the reaper, or an agent session or session sandbox row naming the sandbox;
 //   - a snapshot's image: its snapshot row, until the image is reaped;
 //   - an image: its sandbox build until deleted, its environment build until
-//     its image is deleted, or its retained image until released.
+//     its image is deleted, or its retained image until released. A retired
+//     environment build's image waits a day for its purge, which owns it
+//     meanwhile; one whose purge was tried five times is nobody's, so the
+//     sweep reports it.
 //
 // A sandbox OpenSandbox still lists is an owner too, which the caller asks
 // OpenSandbox about. Rows of another workspace own nothing here.
@@ -63,7 +66,8 @@ func (s *PGStore) SandboxRegistryOwners(ctx context.Context, workspaceID string,
 			SELECT x FROM unnest($2::text[]) x WHERE
 			  EXISTS (SELECT 1 FROM sandbox_builds b WHERE b.workspace_id = $1 AND b.id = x AND b.deleted_at IS NULL)
 			  OR EXISTS (SELECT 1 FROM agent_repo_environment_builds b
-			             WHERE b.workspace_id = $1 AND b.id = x AND b.image_deleted_at IS NULL)
+			             WHERE b.workspace_id = $1 AND b.id = x
+			               AND (b.image_deleted_at IS NULL OR (b.image_digest IS NOT NULL AND b.purge_attempts < 5)))
 			  OR EXISTS (SELECT 1 FROM agent_session_retained_images r
 			             WHERE r.workspace_id = $1 AND r.id = x AND r.state <> 'released')`},
 	} {
