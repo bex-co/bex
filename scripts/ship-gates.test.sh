@@ -239,10 +239,15 @@ sg --detach no-such-ref || fail "--detach itself must succeed even when the gate
 wait_is 120 1 failed
 status_is 1 failed
 grep -qx "exit=[1-9][0-9]*" "$tmp/out" || fail "failed status lacks the exit status: $(cat "$tmp/out")"
+# The suites the log names last are the run's; a script test in it may name some.
+printf 'ship-gates: failed suites: nested (exit 2)\nok\nship-gates: failed suites: mobile (exit 1)\n' >>"$(sed -n 's/^log=//p' "$tmp/out")"
+status_is 1 failed
+[ "$(tail -n 1 "$tmp/out")" = "ship-gates: failed suites: mobile (exit 1)" ] || fail "--status does not name the failed suite: $(cat "$tmp/out")"
 # a run killed before it could record its end is reported failed, exit 255.
 sed -i.bak -e "s/^state=.*/state=running/" -e "s/^pid=.*/pid=999999/" "$BEX_SHIP_GATES_STATUS_FILE"
 status_is 1 failed
 grep -qx "exit=255" "$tmp/out" || fail "a dead run must report exit=255: $(cat "$tmp/out")"
+if grep -q "failed suites" "$tmp/out"; then fail "a dead run blames a suite: $(cat "$tmp/out")"; fi
 sed -i.bak -e "s/^state=.*/state=running/" -e "s/^pid=.*/pid=999999/" "$BEX_SHIP_GATES_STATUS_FILE"
 wait_is 60 1 failed
 grep -qx "exit=255" "$tmp/out" || fail "--wait on a dead run must report exit=255: $(cat "$tmp/out")"

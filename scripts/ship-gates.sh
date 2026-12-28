@@ -261,8 +261,9 @@
 # cherry-pick neither it nor a foreground run starts: exit 1, with the status
 # file left as it was. --status prints the status file and exits:
 #   0  state=passed and tree= is the tree of the current HEAD
-#   1  state=failed, or state=passed for a tree other than HEAD's (stale: the
-#      HEAD moved or was rebased since; run the gate again)
+#   1  state=failed, with the suites that failed named on a last line, or
+#      state=passed for a tree other than HEAD's (stale: the HEAD moved or was
+#      rebased since; run the gate again)
 #   2  state=running
 #   3  no detached run has been recorded for this repository
 # Read the verdict from this exit status, never from a pipeline's.
@@ -389,6 +390,11 @@ if [ "$status_only" = 1 ]; then
     running) exit 2 ;;
     passed) [ "$(status_get tree)" = "$(git rev-parse 'HEAD^{tree}')" ] && exit 0
       echo "stale: HEAD's tree is $(git rev-parse 'HEAD^{tree}'), the verdict is for another" ;;
+    # A stopped run (129, 130, 143) or a killed one (255) judged no suite.
+    failed) case "$(status_get exit)" in
+        129 | 130 | 143 | 255) ;;
+        *) grep '^ship-gates: failed suites: ' "$(status_get log)" 2>/dev/null | tail -n 1 || true ;;
+      esac ;;
   esac
   exit 1
 fi
@@ -1750,9 +1756,16 @@ if [ -n "$gitops_changed" ]; then
   python3 -B scripts/gitops_gate.py --timeout "$step_timeout" "$base" <<<"$all_changed" &
   gitops_pid=$!
 fi
+# Every suite runs to its end, so the output ends with whichever took longest,
+# often one that passed: the last line names the ones that failed.
 suite_status=0
-for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid"; do
-  [ -z "$pid" ] || wait "$pid" || suite_status=$?
+failed_suites=""
+for suite in analytics cli native backend dashboard mobile operator go_lint scripts gitops; do
+  pid="${suite}_pid"
+  [ -z "${!pid}" ] || wait "${!pid}" || {
+    suite_status=$?
+    failed_suites="$failed_suites${failed_suites:+, }$suite (exit $suite_status)"
+  }
 done
 analytics_pid=""
 cli_pid=""
@@ -1764,7 +1777,10 @@ operator_pid=""
 go_lint_pid=""
 scripts_pid=""
 gitops_pid=""
-[ "$suite_status" -eq 0 ] || exit "$suite_status"
+if [ "$suite_status" -ne 0 ]; then
+  echo "ship-gates: failed suites: $failed_suites" >&2
+  exit "$suite_status"
+fi
 security_rc=0
 wait "$security_pid" || security_rc=$?
 cd "$root"

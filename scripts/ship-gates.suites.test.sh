@@ -118,6 +118,7 @@ for sig in TERM HUP KILL; do
   }
   rm "$tmp/operator-blocks"
   [ "$op_rc" != 0 ] || fail "an operator gate stopped by $sig passed"
+  if grep -q 'failed suites' "$tmp/err"; then fail "a gate stopped by $sig blames a suite: $(tail -n 3 "$tmp/err")"; fi
   [ "$(op_ran "shard stopped")$(op_ran "packages stopped")" = 41 ] || fail "a gate stopped by $sig left operator tests running: $(cat "$tmp/operator.log")"
   [ "$sig" = KILL ] || [ ! -e "$tmp/tree.lock" ] || fail "an operator gate stopped by $sig left the worktree locked"
 done
@@ -415,9 +416,11 @@ commit "backend and dashboard inputs"
 cli_gate HEAD~1 || fail "concurrent suites failed: $(cat "$tmp/err")"
 rm -f "$tmp/backend.started" "$tmp/dashboard.started"
 if YARN_FAIL="test" cli_gate HEAD~1; then fail "parallel dashboard failure was ignored"; fi
+tail -n 1 "$tmp/err" | grep -q '^ship-gates: failed suites: dashboard (exit [0-9]*)$' || fail "the last line does not name the dashboard: $(tail -n 3 "$tmp/err")"
 [ -f "$tmp/backend.started" ] && [ -f "$tmp/dashboard.started" ] || fail "the failing dashboard run did not join both suites"
 rm -f "$tmp/backend.started" "$tmp/dashboard.started"
 if CLI_FAIL='test -count=1 -timeout 60m -p 4 -exec /stub/testdb example/db' cli_gate HEAD~1; then fail "parallel backend failure was ignored"; fi
+tail -n 1 "$tmp/err" | grep -q '^ship-gates: failed suites: backend (exit [0-9]*)$' || fail "the last line does not name the backend: $(tail -n 3 "$tmp/err")"
 [ -f "$tmp/backend.started" ] && [ -f "$tmp/dashboard.started" ] || fail "the failing backend run did not join both suites"
 rm -f "$tmp/check-overlap" "$tmp/backend.started" "$tmp/dashboard.started"
 
