@@ -105,8 +105,8 @@ const journeys = {
     await tapAt(await reach(SERVICE_ROW));
     for (const quarter of [1, 0]) {
       await device.setRotation(quarter);
-      await see("Current state");
       await reach("Inspect logs");
+      await reach("Current state");
     }
     await back();
   },

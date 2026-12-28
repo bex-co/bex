@@ -7,8 +7,8 @@ const { setTimeout: sleep } = require("node:timers/promises");
 const { promisify } = require("node:util");
 
 const PACKAGE = "co.bex.mobile";
-// React Native's own notice of a console warning. It covers the tab bar.
-const WARNING_NOTICE = "Open debugger to view warnings.";
+// A debug build's own notice of a console warning or error, over the tab bar.
+const CONSOLE_NOTICE = /^Open debugger to view warnings\.$|^!, /;
 
 // Never the Sync kind: the fixture API answers the app from this same process.
 async function run(encoding, args) {
@@ -74,8 +74,9 @@ async function look() {
     return null;
   }
   const nodes = parseNodes(lastXml);
-  const notice = nodes.find(matches(WARNING_NOTICE));
+  const notice = nodes.find(matches(CONSOLE_NOTICE));
   if (!notice) return nodes;
+  console.log(`note ${notice.labels.join(" ")}`);
   const { width } = await screen();
   await tapAt({ x: Math.round(width * 0.92), y: notice.y });
   return null;
@@ -123,24 +124,31 @@ async function tapTab(name) {
   await tapAt(await until(`tab ${name}`, lowest, 30));
 }
 
-/** Scrolls down, then up, until it is clear of the header and the tab bar. */
+/**
+ * Scrolls down, then up, until it is clear of the header and the tab bar. The
+ * last row of a page without a tab bar comes no higher than the page's end.
+ */
 async function reach(wanted) {
   const { width, height } = await screen();
   const x = String(Math.round(width / 2));
   const at = (part) => String(Math.round(height * part));
-  const clear = (node) =>
-    matches(wanted)(node) && node.y > height * 0.15 && node.y < height * 0.82;
-  let before = "";
+  const underHeader = (node) => node.y < height * 0.15;
+  const overTabBar = (node) => node.y > height * 0.82;
   let nodes = [];
-  for (const [from, to] of [
-    [0.7, 0.4],
-    [0.4, 0.7],
+  for (const [from, to, behind] of [
+    [0.7, 0.4, underHeader],
+    [0.4, 0.7, overTabBar],
   ]) {
+    let before = "";
     for (let swipe = 0; swipe < 20; swipe++) {
       nodes = await until("screen", (seen) => seen, 30);
-      const node = nodes.find(clear);
+      const found = nodes.filter(matches(wanted));
+      const ended = lastXml === before;
+      const node = found.find((one) =>
+        ended ? !behind(one) : !underHeader(one) && !overTabBar(one),
+      );
       if (node) return node;
-      if (lastXml === before) break;
+      if (ended) break;
       before = lastXml;
       await shell("input", "swipe", x, at(from), x, at(to), "400");
       await sleep(500);
