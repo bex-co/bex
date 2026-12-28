@@ -90,7 +90,8 @@ const MaxImageCompressedBytes int64 = 10_000_000_000
 // not the layer's size, bounds what reading a layer costs. 32 MiB reads what
 // zstd writes at level 20 and below and what klauspost/compress writes at every
 // level by default; it refuses zstd's --ultra -21 and -22 and its default
-// --long. The operator's layer reads apply it.
+// --long. The operator's layer reads and bex-api's sandbox image check both
+// apply it.
 const MaxLayerZstdWindowBytes = 32 << 20
 
 // VerifiedImageStatus caches the prebuilt external image resolved and verified

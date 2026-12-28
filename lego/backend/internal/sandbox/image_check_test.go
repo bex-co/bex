@@ -594,7 +594,7 @@ func (l streamLayer) Digest() (v1.Hash, error) {
 	return v1.Hash{Algorithm: "sha256", Hex: strings.Repeat("0", 64)}, nil
 }
 func (l streamLayer) DiffID() (v1.Hash, error)            { return l.Digest() }
-func (l streamLayer) Compressed() (io.ReadCloser, error)  { return nil, errors.New("unused") }
+func (l streamLayer) Compressed() (io.ReadCloser, error)  { return l.Uncompressed() } // stored as a plain tar
 func (l streamLayer) Size() (int64, error)                { return 0, nil }
 func (l streamLayer) MediaType() (types.MediaType, error) { return types.OCILayer, nil }
 

@@ -18,7 +18,10 @@ package sandbox
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -36,8 +39,10 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/partial"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // The check an import makes of the image it copied, as Render's conversion
@@ -275,7 +280,7 @@ type imageScanner struct {
 }
 
 func (sc *imageScanner) scanLayer(ctx context.Context, layer v1.Layer) error {
-	rc, err := layer.Uncompressed()
+	rc, err := layerTar(layer)
 	if err != nil {
 		return fmt.Errorf("reading layer contents: %w", err)
 	}
@@ -316,6 +321,84 @@ func (sc *imageScanner) scanLayer(ctx context.Context, layer v1.Layer) error {
 		return unwrapBuildFailure("verifying layer", err)
 	}
 	return nil
+}
+
+var (
+	gzipMagic = []byte{0x1f, 0x8b}
+	zstdMagic = []byte{0x28, 0xb5, 0x2f, 0xfd}
+)
+
+// layerTar is layer's tar stream, decoded from its compressed bytes as
+// go-containerregistry's Uncompressed decodes them: gzip or zstd by their magic
+// bytes, any other bytes as a plain tar. zstd is read one block at a time on
+// the calling goroutine, holding at most a window of
+// appv1alpha1.MaxLayerZstdWindowBytes. A frame that declares a larger window,
+// or a single-segment frame whose content is larger, fails the read as
+// invalid_image before its window is allocated.
+func layerTar(layer v1.Layer) (io.ReadCloser, error) {
+	rc, err := layer.Compressed()
+	if err != nil {
+		return nil, err
+	}
+	br := bufio.NewReader(rc)
+	magic, err := br.Peek(len(zstdMagic))
+	if err != nil && !errors.Is(err, io.EOF) {
+		_ = rc.Close()
+		return nil, err
+	}
+	switch {
+	case bytes.HasPrefix(magic, gzipMagic):
+		gz, err := gzip.NewReader(br)
+		if err != nil {
+			_ = rc.Close()
+			return nil, err
+		}
+		return layerStream{gz, func() { _ = gz.Close() }, rc}, nil
+	case bytes.Equal(magic, zstdMagic):
+		dec, err := zstd.NewReader(br,
+			zstd.WithDecoderConcurrency(1),
+			zstd.WithDecoderLowmem(true),
+			zstd.WithDecoderMaxWindow(appv1alpha1.MaxLayerZstdWindowBytes),
+		)
+		if err != nil {
+			_ = rc.Close()
+			return nil, err
+		}
+		digest, _ := layer.Digest()
+		return layerStream{layerZstdReader{dec, digest}, dec.Close, rc}, nil
+	default:
+		return layerStream{br, func() {}, rc}, nil
+	}
+}
+
+// layerStream is a layer's decoded bytes, closing its decoder and then its
+// compressed bytes.
+type layerStream struct {
+	io.Reader
+	closeDecoder func()
+	compressed   io.Closer
+}
+
+func (s layerStream) Close() error {
+	s.closeDecoder()
+	return s.compressed.Close()
+}
+
+type layerZstdReader struct {
+	dec    *zstd.Decoder
+	digest v1.Hash
+}
+
+func (z layerZstdReader) Read(p []byte) (int, error) {
+	n, err := z.dec.Read(p)
+	// With one decoder goroutine, both errors come only from a frame's window
+	// check: a stream read has no total size limit.
+	if errors.Is(err, zstd.ErrWindowSizeExceeded) || errors.Is(err, zstd.ErrDecoderSizeExceeded) {
+		err = &buildFailure{code: buildFailedInvalid, reason: fmt.Sprintf(
+			"read image tar: layer %s: its zstd window is over %d MiB, the most bex reads; recompress the layer with gzip, or with zstd at level 20 or lower and without --long",
+			z.digest, appv1alpha1.MaxLayerZstdWindowBytes>>20)}
+	}
+	return n, err
 }
 
 func unwrapBuildFailure(op string, err error) error {
