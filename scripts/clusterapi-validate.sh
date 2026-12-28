@@ -1582,18 +1582,23 @@ for tenant_kct in "${tenant_kcts[@]}"; do
     fail=1
   fi
 done
-# w9/159, w33/041: tenant, platform and sandbox nodes collect unused image layers well
+# w9/159, w33/041, ADR134 D2: every worker node collects unused image layers well
 # before the kubelet's 15%-free imagefs eviction point (the default 85% GC
-# trigger is that same point). The sandbox pool writes its args as a list.
-echo "==> tenant, platform and sandbox pools collect unused images at 70% disk use"
-for image_gc_pool in "${tenant_kcts[@]/#/$OVERLAY }" "$OVERLAY bex-platform" "$SANDBOX_OVERLAY bex-sandbox"; do
-  read -r file name <<<"$image_gc_pool"
-  gc_args="$(yq -o=json -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$name\") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs" "$file" \
-    | jq -r 'if type == "array" then from_entries else . end | "\(."image-gc-high-threshold")/\(."image-gc-low-threshold")"')"
-  if [ "$gc_args" != "70/55" ]; then
-    echo "FAIL: KubeadmConfigTemplate/$name image-gc-high/low-threshold is '$gc_args', want 70/55 (w9/159, w33/041)" >&2
-    fail=1
-  fi
+# trigger is that same point). The templates are read from the files, not from a
+# list: the platform and sandbox pools were once left off one. The Cloud sandbox
+# pool writes its args as a list.
+echo "==> every worker pool collects unused images at 70% disk use"
+for file in "$OVERLAY" "$SANDBOX_OVERLAY" "${METAL_OVERLAY_FILE:-$(dirname "$OVERLAY")/sandbox-metal.yaml}"; do
+  [ -f "$file" ] || continue
+  while IFS=$'\t' read -r name gc_args; do
+    if [ "$gc_args" != "70/55" ]; then
+      echo "FAIL: KubeadmConfigTemplate/$name image-gc-high/low-threshold is '$gc_args', want 70/55 (w9/159, w33/041)" >&2
+      fail=1
+    fi
+  done < <(yq -o=json -I=0 -N 'select(.kind=="KubeadmConfigTemplate")' "$file" |
+    jq -r '.metadata.name + "\t" + (.spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs
+      | if type == "array" then from_entries else . end
+      | "\(."image-gc-high-threshold")/\(."image-gc-low-threshold")")')
 done
 for non_tenant in \
   "KubeadmConfigTemplate bex-platform $OVERLAY" \

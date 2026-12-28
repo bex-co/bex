@@ -52,7 +52,7 @@ The sandbox pool's bootstrap refuses to join a node whose gVisor install did not
 
 ### Changing a kubelet flag in place
 
-**Awaiting the user's yes (w33/041): until it is given, replace the machines as step 3 says.** Replacing the three platform machines means unsealing three OpenBao members by hand and moving the platform databases, which is a lot of risk for a flag that only changes the kubelet's own housekeeping. The proposed exception covers such a flag when all of these hold:
+**The user approved this for the two image cleanup flags on 2026-12-28, and it was done on the three platform nodes and the sandbox node (w33/041, [ADR134](../../../../docs/ADR134-clean-up-platform-garbage-automatically.md) D2).** Ask again before any other flag. Replacing the three platform machines means unsealing three OpenBao members by hand and moving the platform databases, which is a lot of risk for a flag that only changes the kubelet's own housekeeping. The exception covers such a flag when all of these hold:
 
 - The flag changes only what the kubelet does by itself, such as `image-gc-high-threshold` and `image-gc-low-threshold`. Never one that decides which pods the node takes or evicts, or how they run (`node-labels`, taints, `max-pods`, `kube-reserved`, `system-reserved`, `eviction-hard`, `feature-gates`), and never an authentication, authorization or TLS flag.
 - The live template already has the same value (`scripts/capi-template-drift.sh` says `ok`), so the next machine gets it too.
@@ -61,7 +61,7 @@ The sandbox pool's bootstrap refuses to join a node whose gVisor install did not
 Then, one node at a time, and the next only once the last is Ready:
 
 1. Copy `/var/lib/kubelet/kubeadm-flags.env` to a backup beside it, and add the flags to `KUBELET_KUBEADM_ARGS`.
-2. Restart the kubelet. Containers keep running. If it is not `active` after 15 seconds, the same command must put the backup back and restart it again: the node fence powers a platform server off after about 80 seconds without a kubelet ([node-fence.md](../../../../docs/runbooks/node-fence.md)).
+2. Restart the kubelet, from a `systemd-run` unit on the node, so that a dropped SSH session cannot stop the rollback. Containers keep running. If it is not `active`, with `localhost:10248/healthz` answering `ok`, after 15 seconds, the same command must put the backup back and restart it again: the node fence powers a platform server off after about 80 seconds without a kubelet ([node-fence.md](../../../../docs/runbooks/node-fence.md)).
 3. Read the value back from the node's `configz` (`kubectl get --raw /api/v1/nodes/<node>/proxy/configz`).
 
 ## Bare-metal hosts (`sandbox-metal.yaml`, w6/m331)

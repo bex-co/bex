@@ -341,6 +341,11 @@ assert "no MachineDeployment registers the build taint" 1 "$d" "the dedicated bu
 d="$(fixture image-gc-default)"
 yq -i 'del(select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-tenant-xl") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.image-gc-high-threshold)' "$d/cluster.yaml"
 assert "xl pool without the early image GC" 1 "$d" "bex-tenant-xl image-gc-high/low-threshold"
+d="$(fixture image-gc-new-pool)"
+yq 'select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-platform") | .metadata.name = "bex-new"
+  | del(.spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.image-gc-high-threshold)' "$d/cluster.yaml" >"$d/new.yaml"
+{ echo "---"; cat "$d/new.yaml"; } >>"$d/cluster.yaml" && rm "$d/new.yaml"
+assert "a new pool without the early image GC" 1 "$d" "bex-new image-gc-high/low-threshold is 'null/55'"
 # The sandbox pool's args are a list of names and values (w33/041).
 sandbox_args='select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-sandbox") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs'
 d="$(fixture image-gc-sandbox-default)"
