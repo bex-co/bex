@@ -79,3 +79,4 @@
 - [ ] [067](067.md) — Mobile, Android: signing in from an invitation ends on Status, not on the invitation (~40m, minor) ← from the 2026-12-28 `mobile-qa` run
 - [ ] [068](068.md) — Mobile: the Sessions list does not say what each session is about, and ends at 50 (~1h, minor) ← from the 2026-12-28 `mobile-qa` run
 - [ ] [069](069.md) — Mobile, Android: with the phone on its side, the tab bar runs under the notch and the navigation buttons (~20m, minor) ← from the 2026-12-28 `mobile-qa` run
+- [ ] [070](070.md) — Mobile, Android: Live logs says "Live" and gets no new lines (~1h, major) ← from w42-routine/065
