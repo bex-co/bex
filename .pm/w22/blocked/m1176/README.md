@@ -80,7 +80,7 @@ Total: **8 tasks, ~5h50m**.
 - **What production ran.**
   - **Loki.** The 2026-12-18 rebuild started `loki-0` again at 07:57:24Z, with this milestone's configuration. Its config has `cache_results: true`, an embedded results cache of 100 MB kept 12 h and `max_cache_freshness_per_query: 10m`, and the pod runs with 3 CPU and 1536 MiB limits. The same pod has run since then.
   - **bex-api.** Every pin since 2026-12-15 carries `e65ee82b85`. From 2026-12-21T14:03Z, when its first pod started on pin `c7652b19a3c4`, bex-api has also run two later changes:
-    - [w22/m1206](../m1206/README.md)'s recorded request-log reads (`014133e676`). Their marker series begins at about 2026-12-21T13:47Z.
+    - [w22/m1206](../../done/m1206/README.md)'s recorded request-log reads (`014133e676`). Their marker series begins at about 2026-12-21T13:47Z.
     - [w22/108](../../done/108.md)'s Render steps (`93c7306eb0`): 240 s up to 12 hours and a day at 7 days for the request charts, and 30 s up to 12 hours for the Application card.
   - **What cannot be read.** Prometheus and Loki hold nothing before 2026-12-18T07:57:57Z.
 
@@ -113,7 +113,7 @@ Total: **8 tasks, ~5h50m**.
     - bex-api runs a batch's members one after another. That adds up to about 0.8 s of server time, and the batch took 1.0 to 1.7 s.
     - Render's dashboard sends each operation in its own request.
     - [w22/118](../../done/118.md) carries it. It closed on 2026-12-23 with the batch gone and the charts drawing 0.55 to 1.06 s after their sections; [w22/126](../../done/126.md) carried the rest, and was promoted to [w22/m1222](../../done/m1222/README.md) on 2026-12-23.
-- **Point 2.** The 12-hour half holds for a read alone, from 2026-12-16 above. The 7-day half for the busiest service is carried by [w22/m1206](../m1206/README.md), whose recorded series cover 7 days from about 2026-12-28T13:47Z. It was not timed again here: until then a 7-day read still scans most of its days in Loki.
+- **Point 2.** The 12-hour half holds for a read alone, from 2026-12-16 above. The 7-day half for the busiest service is carried by [w22/m1206](../../done/m1206/README.md), whose recorded series cover 7 days from about 2026-12-28T13:47Z. It was not timed again here: until then a 7-day read still scans most of its days in Loki.
 
 ### t005: Render parity
 
