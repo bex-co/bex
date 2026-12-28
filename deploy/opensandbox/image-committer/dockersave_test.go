@@ -413,9 +413,25 @@ func TestDockerSaveThatFailsLeavesTheSandboxAndItsLastSave(t *testing.T) {
 				if volume == "" {
 					volume = dockerVolume(t, "none", "image/db")
 				}
+				// A commit that fails ends the Job while the volume is still being
+				// archived. The archive's two looks at the disk come before the next
+				// case, which counts its own.
+				looks := make(chan struct{}, 2)
+				if tc.nerdctl == "commit" {
+					old := freeDisk
+					freeDisk = func(*os.File) (uint64, uint64, error) {
+						looks <- struct{}{}
+						return 100, 100, nil
+					}
+					t.Cleanup(func() { freeDisk = old })
+				}
 				c := &fakeContainerd{status: "running", failures: map[string]int{tc.nerdctl: 1}}
 				if _, err := (saveJob{volume: volume, from: "earlier", tag: "new", live: live}).run(t, f, c); err == nil {
 					t.Fatal("the save succeeded")
+				}
+				if tc.nerdctl == "commit" {
+					<-looks
+					<-looks
 				}
 				want := "paused" // for the next attempt
 				if live || tc.nerdctl == "pause" {
