@@ -151,3 +151,16 @@ patches:
       - op: add
         path: /spec/sources/0/helm/valueFiles/-
         value: $values/deploy/gitops/overlays/prod/values/traefik.values.yaml
+  # bex-kpack-build-pods (base) only records on production, without refusing
+  # (apiserver_validating_admission_policy_check_total), until a production
+  # buildpack build's Pod and kpack's patches of it have passed it. Then delete
+  # this patch, so production binds it with Deny as every other cluster does.
+  - target:
+      group: admissionregistration.k8s.io
+      version: v1
+      kind: ValidatingAdmissionPolicyBinding
+      name: bex-kpack-build-pods
+    patch: |-
+      - op: replace
+        path: /spec/validationActions
+        value: [Audit]

@@ -1,0 +1,127 @@
+# kpack's controller creates only the build Pods bex asks for.
+#
+# bex writes the kpack Image (lego/operator/internal/build/kpack.go) and kpack
+# v0.18.0 turns each of its Builds into one Pod (pkg/apis/build/v1alpha2
+# build_pod.go: BuildPod, or rebasePod for a rebase). Whatever the controller's
+# ClusterRole (deploy/gitops/charts/kpack/upstream/release-0.18.0.yaml) grows
+# into, a Pod the identity creates or updates must be that Pod:
+#
+#   - in bex-build, labelled kpack.io/build (on an update, already so labelled),
+#     never through a subresource;
+#   - run as an operator-made bex-kpack- ServiceAccount, with no token;
+#   - on the tenant pool by the default scheduler, tolerating only the build
+#     pool's taint and the not-ready/unreachable defaults, with no node or
+#     priority class of its own (the scheduler binds it, and kpack then patches
+#     only the build.kpack.io/ready annotation and activeDeadlineSeconds);
+#   - with no host namespace and only emptyDir and Secret volumes;
+#   - with every container, init containers included, restricted: non-root, no
+#     privilege escalation, ALL capabilities dropped and none added,
+#     RuntimeDefault seccomp and AppArmor, no host port;
+#   - on an update, with the labels and images it was created with.
+#
+# An Image field or kpack setting that changes the Pod (a volume cache, a
+# service binding, injected sidecars, priority classes) or a kpack upgrade
+# changes this policy in the same commit:
+# lego/operator/internal/controller/kpack_build_pod_admission_test.go admits the
+# Pods kpack builds for bex's Image.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-kpack-build-pods
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/*"]
+  matchConditions:
+    - name: kpack-controller-service-account
+      expression: request.userInfo.username == 'system:serviceaccount:kpack:controller'
+  variables:
+    # Variables are evaluated lazily, and the first rule refuses a subresource,
+    # whose object may not be a Pod.
+    - name: pod
+      expression: object.spec
+    - name: containers
+      expression: object.spec.containers + object.spec.?initContainers.orValue([])
+    - name: images
+      expression: >-
+        object.spec.containers.map(c, c.image) + object.spec.?initContainers.orValue([]).map(c, c.image)
+    - name: oldImages
+      expression: >-
+        oldObject.spec.containers.map(c, c.image) + oldObject.spec.?initContainers.orValue([]).map(c, c.image)
+  validations:
+    - expression: >-
+        request.?subResource.orValue('') == '' &&
+        request.namespace == 'bex-build' &&
+        object.metadata.?labels['kpack.io/build'].orValue('') != '' &&
+        (request.operation != 'UPDATE' || oldObject.metadata.?labels['kpack.io/build'].orValue('') != '')
+      reason: Forbidden
+      message: kpack's controller writes only its own build Pods, in bex-build
+    - expression: >-
+        variables.pod.?serviceAccountName.orValue('').startsWith('bex-kpack-') &&
+        !variables.pod.?automountServiceAccountToken.orValue(false)
+      reason: Forbidden
+      message: a kpack build Pod runs as an operator-made bex-kpack- ServiceAccount, with no token
+    - expression: >-
+        (request.operation != 'CREATE' || !has(variables.pod.nodeName)) &&
+        variables.pod.?nodeSelector['bex.co/pool'].orValue('') == 'tenant' &&
+        variables.pod.?schedulerName.orValue('default-scheduler') == 'default-scheduler' &&
+        !has(variables.pod.priorityClassName) &&
+        variables.pod.?tolerations.orValue([]).all(t, t.?key.orValue('') in
+          ['bex.co/build-only', 'node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'])
+      reason: Forbidden
+      message: >-
+        a kpack build Pod is scheduled onto the tenant pool like any build, with
+        no node, priority class or toleration of its own
+    - expression: >-
+        !variables.pod.?hostNetwork.orValue(false) && !variables.pod.?hostPID.orValue(false) &&
+        !variables.pod.?hostIPC.orValue(false) &&
+        variables.pod.?volumes.orValue([]).all(v, has(v.emptyDir) || has(v.secret))
+      reason: Forbidden
+      message: a kpack build Pod shares no host namespace and mounts only emptyDir and Secret volumes
+    - expression: >-
+        variables.pod.?securityContext.?runAsNonRoot.orValue(false) &&
+        variables.pod.?securityContext.?runAsUser.orValue(1) != 0 &&
+        variables.pod.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' &&
+        variables.pod.?securityContext.?appArmorProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+        !variables.pod.?securityContext.?seLinuxOptions.hasValue() &&
+        !variables.pod.?securityContext.?windowsOptions.hasValue() &&
+        size(variables.pod.?securityContext.?sysctls.orValue([])) == 0 &&
+        variables.containers.all(c,
+          !c.?securityContext.?privileged.orValue(false) &&
+          c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
+          size(c.?securityContext.?capabilities.?add.orValue([])) == 0 &&
+          c.?securityContext.?runAsNonRoot.orValue(true) &&
+          c.?securityContext.?runAsUser.orValue(1) != 0 &&
+          c.?securityContext.?procMount.orValue('Default') == 'Default' &&
+          c.?securityContext.?seccompProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+          c.?securityContext.?appArmorProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+          !c.?securityContext.?seLinuxOptions.hasValue() && !c.?securityContext.?windowsOptions.hasValue() &&
+          c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0))
+      reason: Forbidden
+      message: >-
+        every kpack build container is restricted: non-root, no privilege
+        escalation, ALL capabilities dropped, RuntimeDefault seccomp and
+        AppArmor, no host port
+    - expression: >-
+        request.operation != 'UPDATE' ||
+        (object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+         variables.images == variables.oldImages)
+      reason: Forbidden
+      message: an update of a kpack build Pod keeps its labels and images
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-kpack-build-pods
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-kpack-build-pods
+  validationActions: [Deny, Audit]
