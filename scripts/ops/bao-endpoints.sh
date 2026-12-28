@@ -1,7 +1,18 @@
 #!/usr/bin/env bash
-# Shared OpenBao endpoint resolution for bao-init.sh / bao-k8s-auth.sh.
-# Sourced, never executed directly — defines one function:
+# Shared by bao-init.sh, bao-k8s-auth.sh and bao-verify.sh: which keys a store's
+# operator uses, and how to reach its pods. Sourced from the repository root,
+# never executed directly. It defines:
 #
+#   bao_load_keys   loads the unseal keys and the root token (BAO_KEY_NAMES). The
+#       environment's are used as they are when it has the root token, .env's
+#       otherwise. BAO_KEYS_FILE names another file (an absolute path), for a
+#       store that is not the one .env belongs to: then only that file counts,
+#       and neither .env nor the environment's keys are read.
+#   bao_forward <namespace> <resource>   a port-forward to OpenBao that OpenBao
+#       answers through, at $pf_addr. Each try opens its own: a forward that
+#       reached a pod before its server listened exits, or never works again.
+#       Fails when none has answered BAO_ANSWER_TIMEOUT seconds (default 60)
+#       after the first one started.
 #   bao_resolve_endpoints [namespace]   builds the ordered list of reachable
 #       OpenBao endpoints and sets the global array `bao_urls` (plus
 #       `bao_leader` = its first element, the raft leader). When BAO_ADDR is
@@ -21,6 +32,40 @@
 # shellcheck source=scripts/ops/lib/port-forward.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/port-forward.sh"
 
+BAO_KEY_NAMES=(BAO_UNSEAL_KEY_1 BAO_UNSEAL_KEY_2 BAO_UNSEAL_KEY_3 BAO_ROOT_TOKEN)
+
+bao_load_keys() {
+  local file=./.env
+  if [ -n "${BAO_KEYS_FILE:-}" ]; then
+    file="$BAO_KEYS_FILE"
+    case "$file" in
+      /*) ;;
+      *) echo "error: BAO_KEYS_FILE must be an absolute path, not '$file'" >&2; return 1 ;;
+    esac
+    unset "${BAO_KEY_NAMES[@]}"
+  elif [ -n "${BAO_ROOT_TOKEN:-}" ]; then
+    # Blank template lines in .env (BAO_UNSEAL_KEY_1=, as `cp .env.example .env`
+    # leaves) would clobber the real values the caller exported.
+    return 0
+  fi
+  [ -f "$file" ] || return 0
+  . scripts/ops/lib/env-file.sh && bex_load_env "$file"
+}
+
+bao_forward() {
+  local deadline left
+  pf_start kubectl -n "$1" -- "$2" 8200 || return 1
+  deadline=$((SECONDS + ${BAO_ANSWER_TIMEOUT:-60}))
+  # A seal-status body with a `sealed` field, not just any response.
+  until curl -sf --max-time 5 "http://$pf_addr/v1/sys/seal-status" 2>/dev/null | yq -e 'has("sealed")' - >/dev/null 2>&1; do
+    pf_stop "$pf_pid"
+    sleep 2
+    left=$((deadline - SECONDS))
+    [ "$left" -gt 0 ] || { echo "error: $2 in ns $1 never answered a valid OpenBao seal-status through a port-forward" >&2; return 1; }
+    PF_TIMEOUT="$left" pf_start kubectl -n "$1" -- "$2" 8200 || return 1
+  done
+}
+
 bao_resolve_endpoints() {
   require_bash 4
   local NS="${1:-secrets}"
@@ -28,25 +73,14 @@ bao_resolve_endpoints() {
   if [ -n "${BAO_ADDR:-}" ]; then
     bao_urls=("$BAO_ADDR")
   else
-    local pods=() pod local_url ready
+    local pods=() pod
     mapfile -t pods < <(kubectl -n "$NS" get pods -l app.kubernetes.io/name=openbao \
       -o jsonpath='{.items[*].metadata.name}' 2>/dev/null | tr ' ' '\n' | sort)
     [ "${#pods[@]}" -gt 0 ] || { echo "error: no openbao pods found in ns $NS (is the OpenBao rollout done?)" >&2; exit 1; }
     for pod in "${pods[@]}"; do
-      pf_start kubectl -n "$NS" -- "pod/$pod" 8200 \
+      bao_forward "$NS" "pod/$pod" \
         || { echo "error: no port-forward to pod/$pod in ns $NS" >&2; exit 1; }
-      local_url="http://$pf_addr"
-      # Wait until OpenBao answers through it: a seal-status body with a
-      # `sealed` field, not just any response.
-      ready=""
-      for _ in $(seq 1 30); do
-        if curl -sf "$local_url/v1/sys/seal-status" 2>/dev/null | yq -e 'has("sealed")' - >/dev/null 2>&1; then
-          ready=1; break
-        fi
-        sleep 2
-      done
-      [ -n "$ready" ] || { echo "error: pod/$pod never answered a valid OpenBao seal-status through its port-forward" >&2; exit 1; }
-      bao_urls+=("$local_url")
+      bao_urls+=("http://$pf_addr")
     done
   fi
   # shellcheck disable=SC2034 # the callers read it

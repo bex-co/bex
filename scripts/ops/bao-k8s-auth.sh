@@ -28,8 +28,8 @@
 # Service) keeps this reliable in HA, and means a standalone run doesn't depend
 # on bao-init.sh having run first in the same shell.
 #
-# Requires BAO_ROOT_TOKEN (from .env, written by scripts/ops/bao-init.sh) — never
-# printed.
+# Requires BAO_ROOT_TOKEN (from .env, or the BAO_KEYS_FILE scripts/ops/bao-init.sh
+# wrote) — never printed.
 #
 # Usage: scripts/ops/bao-k8s-auth.sh          # port-forwards each OpenBao pod, uses the leader
 #        BAO_ADDR=http://... ...         # use an already-reachable OpenBao endpoint
@@ -40,7 +40,7 @@ set -euo pipefail
 # any cwd (a relative dirname would be stale after the cd).
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/../.."
-# shellcheck disable=SC1091 # defines bao_resolve_endpoints, and pf_stop_all
+# shellcheck disable=SC1091 # defines bao_load_keys, bao_resolve_endpoints and pf_stop_all
 source "$here/bao-endpoints.sh"
 
 # bex-api logs in with this role (internal/secrets/store.go), and it is bound to
@@ -52,11 +52,9 @@ SA_NAMESPACE=bex-system
 POLICY_NAME=tenants-rw
 ROLE_NAME=bex-api
 
-if [ -z "${BAO_ROOT_TOKEN:-}" ] && [ -f .env ]; then
-  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
-fi
+bao_load_keys || exit 1
 token="${BAO_ROOT_TOKEN:-}"
-[ -n "$token" ] || { echo "error: BAO_ROOT_TOKEN is missing or empty (.env or environment) — run scripts/ops/bao-init.sh first" >&2; exit 1; }
+[ -n "$token" ] || { echo "error: BAO_ROOT_TOKEN is missing or empty (${BAO_KEYS_FILE:-.env or environment}) — run scripts/ops/bao-init.sh first" >&2; exit 1; }
 
 if [ "${DRY_RUN:-}" = "1" ]; then
   echo "would ensure kubernetes auth method, policy $POLICY_NAME, role $ROLE_NAME ($SA_NAME.$SA_NAMESPACE)"

@@ -9,6 +9,12 @@
 # .env and unseals — including after a pod restart, which always comes back
 # sealed (no auto-unseal, by design: docs/ADR013-secrets.md#3).
 #
+# An init never replaces a key: when .env or the environment already has one of
+# the four, it stops before the init request, because those may be another
+# store's only copy (a developer's .env can hold production's). For a throwaway
+# store, BAO_KEYS_FILE names a file of its own, and .env is neither read nor
+# written.
+#
 # HA (server.ha.replicas >= 2, prod): init runs ONCE on the ordinal-first pod
 # (the raft leader that forms the cluster); unseal runs on EVERY pod. Shamir
 # seal state is per-node — each pod comes back sealed on restart and must be
@@ -20,13 +26,15 @@
 #
 # Usage: scripts/ops/bao-init.sh             # init (first run) / unseal / ensure tenants/ mount
 #        BAO_ADDR=http://... ...         # use an already-reachable OpenBao endpoint
+#        BAO_KEYS_FILE=/abs/path ...     # keep this store's keys there, not in .env
 #        DRY_RUN=1 scripts/ops/bao-init.sh   # print intent, change nothing
 # Requires: kubectl (respects $KUBECONFIG) unless BAO_ADDR is set, curl, yq v4.
 set -euo pipefail
 
 NS=secrets
 
-# set_env_var NAME VALUE — set/replace a key in .env without ever printing VALUE.
+# set_env_var NAME VALUE — set/replace a key in .env, or in the file BAO_KEYS_FILE
+# names, without ever printing VALUE.
 # Pure function (no cd, no .env read at define-time) so it is unit-testable via
 # `source scripts/ops/bao-init.sh` (the main guard below keeps sourcing side-effect-free).
 # .env aggregates the platform's most privileged material (cloud, registry,
@@ -34,14 +42,27 @@ NS=secrets
 # also pins the file to owner-only 0600: the awk/mv replace path would
 # otherwise recreate it with the umask default (typically 0644).
 set_env_var() {
-  local name="$1" val="$2"
-  if [ -f .env ] && grep -q "^${name}=" .env; then
-    awk -F= -v n="$name" -v v="$val" 'BEGIN{OFS="="} $1==n{print n,v; next} {print}' .env >.env.tmp
-    mv .env.tmp .env
+  local name="$1" val="$2" file="${BAO_KEYS_FILE:-.env}"
+  if [ -f "$file" ] && grep -q "^${name}=" "$file"; then
+    awk -F= -v n="$name" -v v="$val" 'BEGIN{OFS="="} $1==n{print n,v; next} {print}' "$file" >"$file.tmp"
+    mv "$file.tmp" "$file"
   else
-    printf '%s=%s\n' "$name" "$val" >>.env
+    printf '%s=%s\n' "$name" "$val" >>"$file"
   fi
-  chmod 600 .env
+  chmod 600 "$file"
+}
+
+# held_keys FILE — the keys that already have a value, one per line: on any line
+# of FILE that assigns one, or in the environment unless BAO_KEYS_FILE says to
+# leave that alone. Prints names, never a value.
+held_keys() {
+  local name
+  for name in "${BAO_KEY_NAMES[@]}"; do
+    if { [ -z "${BAO_KEYS_FILE:-}" ] && [ -n "${!name:-}" ]; } \
+      || grep -Eqs "^[[:space:]]*(export[[:space:]]+)?${name}=[\"']?[^\"'[:space:]#]" "$1"; then
+      echo "$name"
+    fi
+  done
 }
 
 main() {
@@ -50,16 +71,13 @@ main() {
   # broke `bash bao-init.sh` from inside scripts/).
   local here; here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   cd "$here/../.."
-  # shellcheck disable=SC1091 # defines bao_resolve_endpoints, and pf_stop_all
+  # shellcheck disable=SC1091 # defines bao_load_keys, bao_resolve_endpoints and pf_stop_all
   source "$here/bao-endpoints.sh"
 
-  # Load .env for the unseal keys + root token, but only when they aren't
-  # already supplied via the environment — otherwise blank template lines
-  # (BAO_UNSEAL_KEY_1=, as `cp .env.example .env` leaves) would clobber real
-  # values the caller exported. Mirrors bao-k8s-auth.sh's guarded load.
-  if [ -z "${BAO_ROOT_TOKEN:-}" ] && [ -f .env ]; then
-    . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
-  fi
+  local keys_file="${BAO_KEYS_FILE:-.env}" held
+  # Before the load, which replaces a key the caller exported with .env's line.
+  held="$(held_keys "$keys_file")"
+  bao_load_keys || exit 1
 
   if [ "${DRY_RUN:-}" = "1" ]; then
     echo "would init (if needed), unseal every pod (if needed), ensure tenants/ kv-v2 mount"
@@ -90,20 +108,31 @@ main() {
       echo "  then push the keys with scripts/gh-secrets.sh (docs/ADR013-secrets.md)." >&2
       exit 1
     fi
+    # Refuse before the request: once a store is initialized, its answer is the
+    # only copy of its keys, and there must be a place for them.
+    if [ -n "$held" ]; then
+      echo "error: $leader is not initialized, but ${BAO_KEYS_FILE:-.env or the environment} already has ${held//$'\n'/, } — refusing to init." >&2
+      echo "  They may be another store's only keys, and an init would write over them." >&2
+      echo "  Give this store a keys file of its own, outside the checkout:" >&2
+      echo "    BAO_KEYS_FILE=/path/to/new-file BAO_ALLOW_INIT=1 bash scripts/ops/bao-init.sh" >&2
+      echo "  or run from a copy of the checkout whose .env leaves the four blank, with none exported." >&2
+      exit 1
+    fi
+    (umask 077 && : >>"$keys_file") || { echo "error: cannot write $keys_file, where the new store's keys go — refusing to init." >&2; exit 1; }
     echo "==> initializing (5 shares / 3 threshold)"
     init_resp="$(curl -sf -X PUT "$leader/v1/sys/init" -d '{"secret_shares":5,"secret_threshold":3}')"
     set_env_var BAO_UNSEAL_KEY_1 "$(printf '%s' "$init_resp" | yq '.keys_base64[0]' -)"
     set_env_var BAO_UNSEAL_KEY_2 "$(printf '%s' "$init_resp" | yq '.keys_base64[1]' -)"
     set_env_var BAO_UNSEAL_KEY_3 "$(printf '%s' "$init_resp" | yq '.keys_base64[2]' -)"
     set_env_var BAO_ROOT_TOKEN "$(printf '%s' "$init_resp" | yq '.root_token' -)"
-    echo "initialized — unseal keys + root token written to .env (never printed)"
-    . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
+    echo "initialized — unseal keys + root token written to $keys_file (never printed)"
+    bao_load_keys || exit 1
   else
     echo "already initialized"
   fi
 
-  for name in BAO_UNSEAL_KEY_1 BAO_UNSEAL_KEY_2 BAO_UNSEAL_KEY_3 BAO_ROOT_TOKEN; do
-    [ -n "${!name:-}" ] || { echo "error: $name is missing from .env/env (delete the OpenBao PVC to re-init, or restore .env from backup)" >&2; exit 1; }
+  for name in "${BAO_KEY_NAMES[@]}"; do
+    [ -n "${!name:-}" ] || { echo "error: $name is missing from ${BAO_KEYS_FILE:-.env/env} (delete the OpenBao PVC to re-init, or restore $keys_file from backup)" >&2; exit 1; }
   done
 
   # --- 2. unseal (every endpoint) ----------------------------------------------
@@ -149,7 +178,8 @@ main() {
   # The root token goes in via a curl --config file on stdin, never argv, so it
   # can't leak through ps / /proc/<pid>/cmdline.
   local tokhdr; tokhdr="$(printf 'header = "X-Vault-Token: %s"' "$BAO_ROOT_TOKEN")"
-  mounts="$(printf '%s' "$tokhdr" | curl -sf --config - "$leader/v1/sys/mounts")"
+  mounts="$(printf '%s' "$tokhdr" | curl -sf --config - "$leader/v1/sys/mounts")" \
+    || { echo "error: $leader did not list its mounts for the BAO_ROOT_TOKEN from ${BAO_KEYS_FILE:-.env or the environment}: is that another store's?" >&2; exit 1; }
   if [ "$(printf '%s' "$mounts" | yq 'has("tenants/")' -)" = "true" ]; then
     echo "tenants/ mount exists"
   else

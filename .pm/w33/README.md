@@ -101,7 +101,7 @@
 
 ## Inbox
 
-- [ ] **046** — [Setting up OpenBao on a local cluster never replaces the unseal keys already in `.env`](046.md) (~20m) ← found by the w33/040 worker 2026-12-28; the first init of a throwaway store writes over a real one's keys
+- [x] **046** — [Setting up OpenBao on a local cluster never replaces the unseal keys already in `.env`](done/046.md) (~20m) — **DONE 2026-12-28**: an init stops when `.env` or the environment already has a key, `BAO_KEYS_FILE` names another file, and a port-forward that dies is opened again ← found by the w33/040 worker 2026-12-28; the first init of a throwaway store writes over a real one's keys
 
 - [ ] **041** — [The platform and sandbox nodes clean up old images before they run out of disk](blocked/041.md) (~25m, then a production step that needs the user's yes) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 2, corrected by an independent verifier; three platform nodes under disk pressure within 41 hours, and one fills again around 2026-12-30 — **BLOCKED (user: allow the two templates on production, since pushing the platform one applies it, then change the two kubelet flags in place on the three platform nodes and the sandbox node, or wait for their next replacement; `/unblock w33`)**. The sandbox setting, the check for the tenant and sandbox pools, and the README rule are shipped; the platform setting is held.
 

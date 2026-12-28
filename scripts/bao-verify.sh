@@ -13,34 +13,42 @@
 #      runs again with the same three keys, which restores it exactly (state
 #      lives in the raft PVC, not the seal state) and turns the pod Ready.
 #
+# A new store (BAO_ALLOW_INIT=1) gets a keys file of its own in the temporary
+# directory: this never writes a key to .env. The file outlives the run, because
+# it is the store's only copy, and the run says how to name it to the next one.
+# An initialized store's keys are read where bao-init.sh reads them.
+#
 # Usage: scripts/bao-verify.sh    # respects $KUBECONFIG; exits 0 on pass
+#        BAO_ALLOW_INIT=1 scripts/bao-verify.sh          # a new store
+#        BAO_KEYS_FILE=/abs/path scripts/bao-verify.sh   # a store whose keys are there
 # Requires: kubectl, curl, yq v4.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# shellcheck source=scripts/ops/lib/port-forward.sh
-. scripts/ops/lib/port-forward.sh
+# shellcheck source=scripts/ops/bao-endpoints.sh
+. scripts/ops/bao-endpoints.sh
 
 NS=secrets
-BAO="" # this run's own port-forward, set once kubectl has reported its port
+BAO="" # this run's own port-forward, set once OpenBao answers through it
+new_keys="" # the keys file this run made
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-trap pf_stop_all EXIT
+cleanup() {
+  pf_stop_all
+  [ -n "$new_keys" ] || return 0
+  if [ -s "$new_keys" ]; then
+    echo "The new store's only keys are in $new_keys. To use them again: export BAO_KEYS_FILE=$new_keys"
+  else
+    rm -f "$new_keys"
+  fi
+}
+trap cleanup EXIT
 
-# start_forward: a new forward to OpenBao (a restarted pod needs one) at $BAO,
-# once it answers. Each try opens its own: a forward that reached a pod before
-# its server listened never works again.
+# start_forward: a new forward to OpenBao (a restarted pod needs one) at $BAO.
 start_forward() {
-  for _ in $(seq 1 30); do
-    pf_start kubectl -n "$NS" -- service/openbao 8200 || fail "no port-forward to OpenBao"
-    BAO="$pf_addr"
-    code="$(curl -s -o /dev/null -w '%{http_code}' "http://$BAO/v1/sys/seal-status" || true)"
-    [ "$code" != "000" ] && return 0
-    pf_stop "$pf_pid"
-    sleep 2
-  done
-  fail "http://$BAO did not become reachable"
+  bao_forward "$NS" service/openbao || fail "no port-forward to OpenBao"
+  BAO="$pf_addr"
 }
 
 # wait_pod_running — the readiness probe (/v1/sys/health) fails while sealed by
@@ -58,13 +66,17 @@ wait_pod_running
 kubectl create namespace bex-system --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n bex-system create serviceaccount bex-api --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
+start_forward
+if [ -z "${BAO_KEYS_FILE:-}" ] && [ "$(curl -sf "http://$BAO/v1/sys/seal-status" | yq '.initialized' -)" = "false" ]; then
+  new_keys="$(mktemp "${TMPDIR:-/tmp}/bao-verify-keys.XXXXXX")"
+  export BAO_KEYS_FILE="$new_keys"
+fi
+
 echo "==> ensuring init/unseal/tenants mount (idempotent baseline)"
 bash scripts/ops/bao-init.sh
 
-. scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
+bao_load_keys || exit 1
 root_token="$BAO_ROOT_TOKEN"
-
-start_forward
 
 echo "==> init/unseal is idempotent — re-running changes nothing"
 before="$(curl -sf "http://$BAO/v1/sys/seal-status")"
