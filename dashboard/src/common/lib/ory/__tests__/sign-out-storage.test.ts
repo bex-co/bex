@@ -61,6 +61,8 @@ const KEPT: Record<string, string> = {
   "bex.auth.next": "where the next sign-in goes on to",
   "bex.auth.device-code": "the device sign-in the next account confirms",
   "bex.ory-flow.*": "the sign-in form in progress",
+  "bex.settings-save":
+    "the button or field an Account Settings Save was sent from, until its answer; no value typed",
   "bex.pendingInviteToken": "Switch accounts takes the invite as another one",
   "bex:preload-error-reload": "the build that already reloaded this tab",
   "bex:entry-error-reload:*": "the script that already reloaded this tab",

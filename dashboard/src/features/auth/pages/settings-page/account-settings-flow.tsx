@@ -16,17 +16,35 @@ import { orySettingsFormOverrides } from "@/common/lib/ory/auth-form-overrides";
 import { clearStoredOryFlow } from "@/common/hooks/use-ory-flow";
 import { ACCOUNT_TWO_FACTOR_HASH } from "@/features/auth/lib/account-security";
 import { settingsTransientPayload } from "@/features/auth/lib/settings-transient-payload";
+import { useFocusAfterSave } from "@/features/auth/pages/settings-page/use-focus-after-save";
 
 const SettingsSection = getOryComponents().Card.SettingsSection;
 
-function AccountSettingsSection(
-  props: OryCardSettingsSectionProps & { "data-testid"?: string },
-) {
-  const anchor =
-    props["data-testid"] === "ory/screen/settings/group/totp"
-      ? { id: ACCOUNT_TWO_FACTOR_HASH }
-      : {};
-  return <SettingsSection {...props} {...anchor} />;
+function AccountSettingsSection({
+  "data-testid": testId = "",
+  onSubmit,
+  ...props
+}: OryCardSettingsSectionProps & { "data-testid"?: string }) {
+  const { ref, noteSubmit } = useFocusAfterSave(testId);
+  // Ory's section hands these to its form.
+  const form = {
+    ref,
+    "data-testid": testId,
+    id:
+      testId === "ory/screen/settings/group/totp"
+        ? ACCOUNT_TWO_FACTOR_HASH
+        : undefined,
+  };
+  return (
+    <SettingsSection
+      {...props}
+      {...form}
+      onSubmit={(event) => {
+        noteSubmit(event);
+        onSubmit(event);
+      }}
+    />
+  );
 }
 
 const settingsComponents: OryFlowComponentOverrides = {

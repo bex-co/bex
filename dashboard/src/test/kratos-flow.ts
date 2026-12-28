@@ -54,13 +54,17 @@ export const oryField = (name: string) =>
 
 /**
  * For the rest of the test an element that gets disabled loses the focus, as
- * in a browser: jsdom leaves it there.
+ * in a browser: jsdom leaves it there, and does nothing for its `blur()`.
  */
 export function blurDisabledFields(): void {
   const observer = new MutationObserver(() => {
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && focused.matches(":disabled"))
-      focused.blur();
+    if (!focused?.matches(":disabled")) return;
+    const elsewhere = document.body.appendChild(
+      document.createElement("input"),
+    );
+    elsewhere.focus();
+    elsewhere.remove();
   });
   observer.observe(document.body, {
     subtree: true,
