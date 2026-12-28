@@ -1,4 +1,5 @@
-# w6/101: sustained drain-buffer fallbacks warn; a single burst does not.
+# w6/101: sustained drain-buffer fallbacks warn; a single burst does not. The
+# same holds for a full listener's refusals.
 rule_files:
 - alerting_rules.yml
 evaluation_interval: 1m
@@ -25,4 +26,40 @@ tests:
   alert_rule_test:
   - eval_time: 40m
     alertname: SSHGatewayDrainBudgetExhausted
+    exp_alerts: []
+- name: a listener that keeps refusing warns after ten minutes, whichever replica it is on
+  interval: 1m
+  input_series:
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-1",scope="listener_global"}
+    values: 0x5 0+6x40
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-2",scope="listener_global"}
+    values: 0x45
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: SSHGatewayListenerFull
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: SSHGatewayListenerFull
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: "The SSH gateway is refusing connections: one of its listeners is full"
+        description: "For ten minutes bex-ssh-gateway has reset new connections because a listener had every place taken. By port: 8080 the browser Shell, 8081 sandbox exec and files, 8082 agents' Git, 8083 the live session view, 8084 agents' model calls, 8085 agents' egress, 8086 and 8087 the sandbox credential broker. To see which one, run kubectl -n bex-system port-forward pod/<gateway pod> <port> for each and curl localhost:<port>/healthz: the full one closes the connection with no answer. The places are auxListenerCaps in lego/backend/cmd/ssh-gateway/main.go. Runbook: docs/ADR035-ssh.md#places-on-the-gateways-listeners"
+- name: a short burst, and one source at its own share, stay quiet
+  interval: 1m
+  input_series:
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-1",scope="listener_global"}
+    values: 0x5 200 400 600x50
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-1",scope="listener_source"}
+    values: 0+30x60
+  alert_rule_test:
+  - eval_time: 9m
+    alertname: SSHGatewayListenerFull
+    exp_alerts: []
+  - eval_time: 15m
+    alertname: SSHGatewayListenerFull
+    exp_alerts: []
+  - eval_time: 40m
+    alertname: SSHGatewayListenerFull
     exp_alerts: []

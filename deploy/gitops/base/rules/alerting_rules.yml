@@ -1847,6 +1847,18 @@ groups:
         annotations:
           summary: "SSH gateway exec output is bypassing the drain buffer"
           description: "The process-wide drain budget (BEX_SSH_DRAIN_BUFFER_TOTAL) has been spent for 15 minutes, so exec output reaches slow clients unbuffered and a large export can lose its tail. Runbook: docs/ADR035-ssh.md#ssh-protocol-and-exec-behavior"
+      # An auxiliary listener of the gateway has every place taken and resets
+      # new connections before they send a byte, so nobody gets an error to
+      # report. A burst passes on its own; ten minutes of it is an outage of
+      # what that port carries.
+      - alert: SSHGatewayListenerFull
+        expr: sum(rate(bex_ssh_gateway_limit_rejections_total{scope="listener_global"}[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The SSH gateway is refusing connections: one of its listeners is full"
+          description: "For ten minutes bex-ssh-gateway has reset new connections because a listener had every place taken. By port: 8080 the browser Shell, 8081 sandbox exec and files, 8082 agents' Git, 8083 the live session view, 8084 agents' model calls, 8085 agents' egress, 8086 and 8087 the sandbox credential broker. To see which one, run kubectl -n bex-system port-forward pod/<gateway pod> <port> for each and curl localhost:<port>/healthz: the full one closes the connection with no answer. The places are auxListenerCaps in lego/backend/cmd/ssh-gateway/main.go. Runbook: docs/ADR035-ssh.md#places-on-the-gateways-listeners"
       # w3-routine/252. The 2026-12-18 rebuild lost the ConfigMap BEX_SSH_HOST
       # came from: for days no paid service had sshAddress and every
       # Shell tab read unavailable, while ssh-edge-liveness.yml stayed green

@@ -17,16 +17,33 @@ limitations under the License.
 package main
 
 import (
+	"bufio"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"runtime"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/agentattach"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/agentcred"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/modelproxy"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/sandboxbroker"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/webshell"
 )
 
 // w22/m623 at the process's wiring: one subject's sandbox exec streams and
@@ -223,6 +240,416 @@ func TestOnlyTheModelListenerHasAPeerTimeout(t *testing.T) {
 		}
 		if time.Duration(got)*time.Millisecond != want {
 			t.Errorf("%s: peer timeout %d ms, want %s", name, got, want)
+		}
+	}
+}
+
+// auxListener is one auxiliary listener, served as main serves it.
+type auxListener struct {
+	*admissionListener
+	name  string
+	drain func(context.Context) error
+}
+
+func serveNamedAux(t *testing.T, name string, handler http.Handler) auxListener {
+	t.Helper()
+	sessionCtx, end := context.WithCancel(context.Background())
+	inner, err := listenAux(sessionCtx, name, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	global, perSource := auxListenerCaps(name)
+	admission := newAdmissionListener(inner, global, perSource, sshgateway.NewMetrics(prometheus.NewRegistry())).(*admissionListener)
+	drain := serveAux(name, name, admission, handler, sessionCtx, func() {})
+	t.Cleanup(func() {
+		end()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = drain(ctx)
+	})
+	return auxListener{admissionListener: admission, name: name, drain: drain}
+}
+
+func (a auxListener) addr() string { return a.Addr().String() }
+
+// held is how many of the listener's places are taken.
+func (l *admissionListener) held() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.active
+}
+
+// waitHeld waits until want places are taken and returns how long that took: a
+// connection's end takes a moment to reach the listener.
+func (a auxListener) waitHeld(t *testing.T, want int) time.Duration {
+	t.Helper()
+	start := time.Now()
+	for a.held() != want {
+		if time.Since(start) > 3*time.Second {
+			t.Fatalf("%s: %d places held, want %d", a.name, a.held(), want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return time.Since(start)
+}
+
+// dialFrom connects to addr as the source ip, until the test ends.
+func dialFrom(t *testing.T, ip, addr string) net.Conn {
+	t.Helper()
+	dialer := net.Dialer{Timeout: 2 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(ip)}}
+	conn, err := dialer.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+// answer sends one request on conn and returns the status it is answered with,
+// or an error when the listener closed the connection instead.
+func answer(conn net.Conn, request string) (int, error) {
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.WriteString(conn, request); err != nil {
+		return 0, err
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		return 0, err
+	}
+	_, err = io.Copy(io.Discard, response.Body)
+	return response.StatusCode, errors.Join(err, response.Body.Close())
+}
+
+const healthRequest = "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n"
+
+func agentModelMux() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("POST "+agentsession.ModelProxyPath, (&modelproxy.Broker{}).Handler())
+	return mux
+}
+
+// edgeRoute is a request that its listener's real handler refuses for want of
+// a ticket.
+type edgeRoute struct {
+	mux          *http.ServeMux
+	method, path string
+}
+
+// edgeRoutes are the two listeners behind the platform edge.
+func edgeRoutes() map[string]edgeRoute {
+	shell := http.NewServeMux()
+	shell.Handle("GET /shell", (&webshell.Server{TicketSecret: []byte("test"), Metrics: sshgateway.NewMetrics(prometheus.NewRegistry())}).Handler())
+	attach := http.NewServeMux()
+	attach.Handle("POST /v1/agent-sessions/{id}/stream", (&agentattach.Server{
+		Secret:  []byte("test"),
+		Store:   struct{ agentattach.Store }{},
+		Pods:    struct{ agentattach.PodIPResolver }{},
+		Metrics: sshgateway.NewMetrics(prometheus.NewRegistry()),
+	}).Handler())
+	return map[string]edgeRoute{
+		"web shell":    {shell, http.MethodGet, "/shell"},
+		"agent attach": {attach, http.MethodPost, "/v1/agent-sessions/ags-test/stream"},
+	}
+}
+
+// Every listener that sandboxes dial gives one Pod a share of its places, not
+// all of them, and a listener with no caps of its own does too. The share
+// leaves room for the 20 connections a busy sandbox opens. The broker's
+// transparent entry is the exception (TestSandboxBrokerTransparentListenerCaps).
+func TestASandboxGetsAShareOfAListenersPlaces(t *testing.T) {
+	for _, name := range []string{
+		"BEX_AGENT_GIT_MAX_PREAUTH_CONNS", "BEX_AGENT_GIT_MAX_PREAUTH_CONNS_PER_SOURCE",
+		"BEX_AGENT_MODEL_MAX_PREAUTH_CONNS", "BEX_AGENT_MODEL_MAX_PREAUTH_CONNS_PER_SOURCE",
+		"BEX_AGENT_EGRESS_MAX_PREAUTH_CONNS", "BEX_AGENT_EGRESS_MAX_PREAUTH_CONNS_PER_SOURCE",
+		"BEX_SANDBOX_BROKER_MAX_PREAUTH_CONNS", "BEX_SANDBOX_BROKER_MAX_PREAUTH_CONNS_PER_SOURCE",
+	} {
+		t.Setenv(name, "")
+	}
+	for _, name := range []string{"agent git proxy", "agent model proxy", "agent egress proxy", "sandbox credential broker", "a listener without caps of its own"} {
+		if global, perSource := auxListenerCaps(name); perSource > global/2 || perSource < 32 {
+			t.Errorf("%s: one source may take %d of %d places, want 32 or more and at most half", name, perSource, global)
+		}
+	}
+}
+
+// One source that holds its share of the agent Git or model listener leaves
+// the next source served.
+func TestAgentListenersServeASecondSource(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("dialing from 127.0.0.2 needs Linux's loopback range")
+	}
+	for name, mux := range map[string]*http.ServeMux{
+		"agent git proxy":   newCredentialMux(&agentcred.Broker{}),
+		"agent model proxy": agentModelMux(),
+	} {
+		aux := serveNamedAux(t, name, mux)
+		global, perSource := auxListenerCaps(name)
+		served := 0
+		for range global {
+			if status, err := answer(dialFrom(t, "127.0.0.2", aux.addr()), healthRequest); err == nil && status == http.StatusOK {
+				served++ // and the connection stays open, idle
+			}
+		}
+		if served != perSource {
+			t.Errorf("%s: one source got %d connections, want its share of %d", name, served, perSource)
+		}
+		if status, err := answer(dialFrom(t, "127.0.0.3", aux.addr()), healthRequest); err != nil || status != http.StatusOK {
+			t.Errorf("%s: a second source got status %d, %v beside the first; want 200", name, status, err)
+		}
+	}
+}
+
+// The edge pools the connections a listener leaves open. A request it
+// forwarded and the listener answered holds no place afterwards.
+func TestEdgeListenersKeepNoPlaceForAnAnsweredRequest(t *testing.T) {
+	const requests = 128
+	for name, route := range edgeRoutes() {
+		aux := serveNamedAux(t, name, route.mux)
+		target, err := url.Parse("http://" + aux.addr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy := httputil.NewSingleHostReverseProxy(target)
+		transport := &http.Transport{MaxIdleConnsPerHost: 200} // as Traefik's
+		proxy.Transport = transport
+		t.Cleanup(transport.CloseIdleConnections)
+		edge := httptest.NewServer(proxy)
+		t.Cleanup(edge.Close)
+
+		// The bodies end together, so the edge has every request in flight on
+		// a connection of its own.
+		bodiesEnd := make(chan struct{})
+		var started, answered sync.WaitGroup
+		started.Add(requests)
+		for range requests {
+			answered.Go(func() {
+				body, end := io.Pipe()
+				go func() {
+					started.Done()
+					<-bodiesEnd
+					_ = end.Close()
+				}()
+				request, err := http.NewRequest(route.method, edge.URL+route.path, body)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				response, err := edge.Client().Do(request)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer response.Body.Close()
+				if response.StatusCode != http.StatusUnauthorized {
+					t.Errorf("%s: status %d, want 401", name, response.StatusCode)
+				}
+			})
+		}
+		started.Wait()
+		time.Sleep(200 * time.Millisecond)
+		close(bodiesEnd)
+		answered.Wait()
+		aux.waitHeld(t, 0)
+	}
+}
+
+// A request is answered without its whole body, and its place is free as soon
+// as the edge has the answer: net/http keeps such a connection for another
+// half second.
+func TestEdgeListenersFreeAPlaceWithTheAnswer(t *testing.T) {
+	for name, route := range edgeRoutes() {
+		aux := serveNamedAux(t, name, route.mux)
+		for body, length := range map[string]int64{"small": 10, "large": 300_000, "of unknown length": -1} {
+			var edge http.Transport
+			// The best of three: a loaded machine can stall one.
+			fastest := time.Hour
+			for range 3 {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				t.Cleanup(cancel)
+				unfinished, end := io.Pipe()
+				context.AfterFunc(ctx, func() { _ = end.CloseWithError(ctx.Err()) }) // RoundTrip waits for its body's reader
+				request, err := http.NewRequestWithContext(ctx, route.method, "http://"+aux.addr()+route.path, unfinished)
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.ContentLength = length
+				response, err := edge.RoundTrip(request)
+				if err != nil {
+					t.Fatalf("%s, a body %s: no answer before it ended: %v", name, body, err)
+				}
+				_, _ = io.Copy(io.Discard, response.Body)
+				_ = response.Body.Close()
+				if response.StatusCode != http.StatusUnauthorized {
+					t.Fatalf("%s, a body %s: status %d, want 401", name, body, response.StatusCode)
+				}
+				fastest = min(fastest, aux.waitHeld(t, 0))
+			}
+			if fastest > 100*time.Millisecond {
+				t.Errorf("%s, a body %s: the place was free %s after the answer, want within 100ms", name, body, fastest)
+			}
+		}
+	}
+}
+
+// What the edge's listeners carry outlives the request that opened it: a shell
+// and an event stream each hold one place until they end, a whole turn body
+// arrives first, and a drain waits for both.
+func TestEdgeListenerCarriesAShellAndAStream(t *testing.T) {
+	const turnBytes = 256 << 10
+	finish := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /shell", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			kind, message, err := conn.ReadMessage()
+			if err != nil || conn.WriteMessage(kind, message) != nil {
+				return
+			}
+		}
+	})
+	mux.HandleFunc("POST /stream", func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		_, _ = fmt.Fprintf(w, "%d\n", n)
+		w.(http.Flusher).Flush()
+		<-finish
+		_, _ = io.WriteString(w, "last\n")
+	})
+	aux := serveNamedAux(t, "web shell", mux)
+	openShell := func() *websocket.Conn {
+		t.Helper()
+		shell, response, err := websocket.DefaultDialer.Dial("ws://"+aux.addr()+"/shell", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		return shell
+	}
+	echo := func(shell *websocket.Conn) {
+		t.Helper()
+		_ = shell.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if err := shell.WriteMessage(websocket.TextMessage, []byte("ls")); err != nil {
+			t.Fatal(err)
+		}
+		if _, message, err := shell.ReadMessage(); err != nil || string(message) != "ls" {
+			t.Fatalf("shell echo = %q, %v", message, err)
+		}
+	}
+
+	shell := openShell()
+	echo(shell)
+	aux.waitHeld(t, 1)
+	_ = shell.Close()
+	aux.waitHeld(t, 0)
+
+	shell = openShell()
+	defer shell.Close()
+	response, err := http.Post("http://"+aux.addr()+"/stream", "application/json", strings.NewReader(strings.Repeat("x", turnBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	stream := bufio.NewReader(response.Body)
+	if line, err := stream.ReadString('\n'); err != nil || line != fmt.Sprintln(turnBytes) {
+		t.Fatalf("first event = %q, %v; want the body's %d bytes", line, err, turnBytes)
+	}
+	aux.waitHeld(t, 2)
+
+	drained := asyncDrain(aux.drain, context.Background())
+	waitDialable(t, aux.addr(), false)
+	echo(shell)
+	close(finish)
+	if rest, err := io.ReadAll(stream); err != nil || string(rest) != "last\n" {
+		t.Fatalf("rest of the stream = %q, %v", rest, err)
+	}
+	select {
+	case err := <-drained:
+		t.Fatalf("drain returned %v with a shell open", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	_ = shell.Close()
+	select {
+	case err := <-drained:
+		if err != nil {
+			t.Fatalf("drain = %v, want nil", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("drain did not return after the shell closed")
+	}
+}
+
+// net/http half-closes a connection and then closes it. The place goes back
+// once, with the half-close, and the client's side stays readable until the
+// close.
+func TestAnAdmittedConnectionGivesItsPlaceBackOnce(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := newAdmissionListener(inner, 2, 2, sshgateway.NewMetrics(prometheus.NewRegistry())).(*admissionListener)
+	defer listener.Close()
+	held := func(want int) {
+		t.Helper()
+		if got := listener.held(); got != want {
+			t.Fatalf("%d places held, want %d", got, want)
+		}
+	}
+	accept := func() (client, server net.Conn) {
+		t.Helper()
+		client = dialFrom(t, "127.0.0.1", inner.Addr().String())
+		server, err := listener.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client, server
+	}
+	client, server := accept()
+	_, other := accept()
+	defer other.Close()
+	held(2)
+
+	if err := server.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	held(1)
+	deadline := time.Now().Add(2 * time.Second)
+	_, _ = client.SetReadDeadline(deadline), server.SetReadDeadline(deadline)
+	if _, err := client.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("the client read %v after the half-close, want EOF", err)
+	}
+	if _, err := io.WriteString(client, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Read(make([]byte, 1)); err != nil {
+		t.Fatalf("the client's side after the half-close: %v", err)
+	}
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	held(1)
+}
+
+// The listeners whose clients send small headers refuse large ones, so a place
+// never holds more than the bound.
+func TestListenersBoundARequestsHeaders(t *testing.T) {
+	muxes := map[string]*http.ServeMux{
+		"agent git proxy":   newCredentialMux(&agentcred.Broker{}),
+		"agent model proxy": agentModelMux(),
+	}
+	for name, route := range edgeRoutes() {
+		muxes[name] = route.mux
+	}
+	for name, mux := range muxes {
+		aux := serveNamedAux(t, name, mux)
+		for size, want := range map[int]int{32 << 10: http.StatusOK, 80 << 10: http.StatusRequestHeaderFieldsTooLarge} {
+			request := strings.Replace(healthRequest, "\r\n\r\n", "\r\nX-Large: "+strings.Repeat("a", size)+"\r\n\r\n", 1)
+			status, err := answer(dialFrom(t, "127.0.0.1", aux.addr()), request)
+			if err != nil || status != want {
+				t.Errorf("%s: %d bytes of headers got status %d, %v; want %d", name, size, status, err, want)
+			}
 		}
 	}
 }

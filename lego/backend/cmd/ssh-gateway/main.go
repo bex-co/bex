@@ -701,11 +701,7 @@ func main() {
 	// (the clone direction) is a write and stays unbounded.
 	if credentials.Enabled() {
 		credentialMux := newCredentialMux(credentials)
-		drainers = append(drainers, startAuxListener("agent git proxy", "agent git proxy", env.Or("BEX_AGENT_CREDENTIAL_ADDR", ":8082"), credentialMux, sessionCtx, stop, metrics,
-			func(server *http.Server) {
-				server.ReadTimeout = durationEnv("BEX_AGENT_GIT_READ_TIMEOUT", 10*time.Minute)
-				server.IdleTimeout = 2 * time.Minute
-			}))
+		drainers = append(drainers, startAuxListener("agent git proxy", "agent git proxy", env.Or("BEX_AGENT_CREDENTIAL_ADDR", ":8082"), credentialMux, sessionCtx, stop, metrics))
 	}
 	// Agent-session model proxy (ADR062). Internal-only (sandbox → gateway → vendor
 	// on :8084 by default); the sandbox's agent base URL points here so the BYO
@@ -714,26 +710,14 @@ func main() {
 	if model.Enabled() {
 		modelMux := http.NewServeMux()
 		modelMux.Handle("POST "+agentsession.ModelProxyPath, model.Handler())
-		drainers = append(drainers, startAuxListener("agent model proxy", "agent model proxy", env.Or("BEX_AGENT_MODEL_PROXY_ADDR", ":8084"), modelMux, sessionCtx, stop, metrics,
-			func(server *http.Server) {
-				server.ReadTimeout = durationEnv("BEX_AGENT_MODEL_READ_TIMEOUT", 2*time.Minute)
-				server.IdleTimeout = 2 * time.Minute
-			}))
+		drainers = append(drainers, startAuxListener("agent model proxy", "agent model proxy", env.Or("BEX_AGENT_MODEL_PROXY_ADDR", ":8084"), modelMux, sessionCtx, stop, metrics))
 	}
 	// Agent-session egress proxy (w10/m19). Internal-only (sandbox → gateway →
 	// internet on :8085 by default); only full-tier session policies admit
 	// this hop. Serves CONNECT and absolute-form HTTP, so it takes the broker
 	// handler directly rather than a path mux. Same start gate as the others.
 	if egress.Enabled() {
-		drainers = append(drainers, startAuxListener("agent egress proxy", "agent egress proxy", env.Or("BEX_AGENT_EGRESS_PROXY_ADDR", ":8085"), egress.Handler(), sessionCtx, stop, metrics,
-			func(server *http.Server) {
-				// Bounds a plain-HTTP request body, never the wait for its
-				// response; CONNECT tunnels and upgraded (WebSocket) streams
-				// clear the deadline after the hijack and run under their own
-				// idle timeout.
-				server.ReadTimeout = durationEnv("BEX_AGENT_EGRESS_READ_TIMEOUT", 2*time.Minute)
-				server.IdleTimeout = 2 * time.Minute
-			}))
+		drainers = append(drainers, startAuxListener("agent egress proxy", "agent egress proxy", env.Or("BEX_AGENT_EGRESS_PROXY_ADDR", ":8085"), egress.Handler(), sessionCtx, stop, metrics))
 	}
 	// Sandbox credential broker (w2/m534, ADR122 D6). Internal-only: a proxy
 	// entry (:8086 by default) for a client configured with it as its
@@ -741,17 +725,13 @@ func main() {
 	// sandbox labels, passes uncredentialed TLS through untouched, and
 	// terminates TLS + injects group credentials only for credentialed domains.
 	if sandboxBroker != nil && sandboxBroker.Enabled() {
-		brokerServer := func(server *http.Server) {
-			server.ReadTimeout = durationEnv("BEX_SANDBOX_BROKER_READ_TIMEOUT", 2*time.Minute)
-			server.IdleTimeout = 2 * time.Minute
-		}
-		drainers = append(drainers, startAuxListener("sandbox credential broker", "sandbox credential broker", sandboxBrokerAddr, sandboxBroker.Handler(), sessionCtx, stop, metrics, brokerServer))
+		drainers = append(drainers, startAuxListener("sandbox credential broker", "sandbox credential broker", sandboxBrokerAddr, sandboxBroker.Handler(), sessionCtx, stop, metrics))
 		// The broker's transparent entry (w4/m1208, ADR122 D6): the TCP 443
 		// connections Cilium's Envoy takes from group sandboxes, so even a
 		// client configured with no proxy gets its credential. Only Envoy
 		// reaches it, with the sandbox's identity; no sandbox policy admits
 		// the port itself.
-		drainers = append(drainers, startAuxListener("sandbox credential broker transparent", "sandbox credential broker (transparent)", env.Or("BEX_SANDBOX_BROKER_TRANSPARENT_ADDR", ":8087"), sandboxBroker.TransparentHandler(), sessionCtx, stop, metrics, brokerServer))
+		drainers = append(drainers, startAuxListener("sandbox credential broker transparent", "sandbox credential broker (transparent)", env.Or("BEX_SANDBOX_BROKER_TRANSPARENT_ADDR", ":8087"), sandboxBroker.TransparentHandler(), sessionCtx, stop, metrics))
 	}
 	// Agent-session conversation listener (ADR047 D9, w3/m43). Browser-facing via
 	// the platform edge, which path-routes api.bex.co/v1/agent-sessions/{id}/stream
@@ -858,13 +838,23 @@ func drainAll(ctx context.Context, drainers []func(context.Context) error) {
 	wg.Wait()
 }
 
-// startAuxListener runs one auxiliary HTTP listener (health-checked mux, fatal
-// on bind failure, stop() on serve failure) and returns its drain: close the
-// listener, then wait for the requests in flight, hijacked ones included,
-// which run under sessionCtx and so outlive the listener (w6/m482). Each opt
-// may still shape the server (e.g. a request-read deadline for a
-// body-carrying proxy listener); the defaults suit streaming listeners.
-func startAuxListener(name, logName, addr string, handler http.Handler, sessionCtx context.Context, stop func(), metrics *sshgateway.Metrics, opts ...func(*http.Server)) func(context.Context) error {
+// startAuxListener listens on addr for one auxiliary HTTP listener, fatal on a
+// bind failure, serves it (serveAux) and returns its drain.
+func startAuxListener(name, logName, addr string, handler http.Handler, sessionCtx context.Context, stop func(), metrics *sshgateway.Metrics) func(context.Context) error {
+	listener, err := listenAux(sessionCtx, name, addr)
+	if err != nil {
+		log.Fatalf("ssh gateway: %s listen %s: %v", name, addr, err)
+	}
+	log.Printf("%s listening on %s", logName, addr)
+	global, perSource := auxListenerCaps(name)
+	return serveAux(name, logName, newAdmissionListener(listener, global, perSource, metrics), handler, sessionCtx, stop)
+}
+
+// serveAux serves one auxiliary HTTP listener (health-checked mux, stop() on
+// serve failure) and returns its drain: close the listener, then wait for the
+// requests in flight, hijacked ones included, which run under sessionCtx and
+// so outlive the listener (w6/m482).
+func serveAux(name, logName string, listener net.Listener, handler http.Handler, sessionCtx context.Context, stop func()) func(context.Context) error {
 	// A path mux gets the shared health route; a raw handler (the egress
 	// proxy, which must see CONNECT) answers /healthz itself.
 	if mux, ok := handler.(*http.ServeMux); ok {
@@ -876,26 +866,52 @@ func startAuxListener(name, logName, addr string, handler http.Handler, sessionC
 		ReadHeaderTimeout: 5 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return sessionCtx },
 	}
-	for _, opt := range opts {
-		opt(server)
-	}
-	listener, err := listenAux(sessionCtx, name, addr)
-	if err != nil {
-		log.Fatalf("ssh gateway: %s listen %s: %v", name, addr, err)
-	}
-	global, perSource := auxListenerCaps(name)
-	listener = newAdmissionListener(listener, global, perSource, metrics)
+	boundAuxServer(name, server)
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			stop()
 		}
 	}()
-	log.Printf("%s listening on %s", logName, addr)
 	return func(ctx context.Context) error {
 		// Shutdown first: a request it still counts as active may yet hijack
 		// its connection, and is in sessions by then.
 		err := server.Shutdown(ctx)
 		return errors.Join(err, sessions.Wait(ctx))
+	}
+}
+
+// auxMaxHeaderBytes bounds a request's line and headers where no client sends
+// large ones. net/http's own bound is 1 MiB, and every place of a listener can
+// hold one request's headers at once.
+const auxMaxHeaderBytes = 64 << 10
+
+// boundAuxServer sets what one auxiliary listener's server allows a connection
+// beyond serveAux's defaults, which suit a streaming listener.
+func boundAuxServer(name string, server *http.Server) {
+	switch name {
+	case "web shell", "agent attach":
+		// One request a connection. The edge pools the connections left open,
+		// where each would keep its place, and a server that closes after its
+		// answer gives it without waiting for the rest of the request's body.
+		server.SetKeepAlivesEnabled(false)
+		server.MaxHeaderBytes = auxMaxHeaderBytes
+	case "agent git proxy":
+		server.ReadTimeout = durationEnv("BEX_AGENT_GIT_READ_TIMEOUT", 10*time.Minute)
+		server.IdleTimeout = 2 * time.Minute
+		server.MaxHeaderBytes = auxMaxHeaderBytes
+	case "agent model proxy":
+		server.ReadTimeout = durationEnv("BEX_AGENT_MODEL_READ_TIMEOUT", 2*time.Minute)
+		server.IdleTimeout = 2 * time.Minute
+		server.MaxHeaderBytes = auxMaxHeaderBytes
+	case "agent egress proxy":
+		// Bounds a plain-HTTP request body, never the wait for its response;
+		// CONNECT tunnels and upgraded (WebSocket) streams clear the deadline
+		// after the hijack and run under their own idle timeout.
+		server.ReadTimeout = durationEnv("BEX_AGENT_EGRESS_READ_TIMEOUT", 2*time.Minute)
+		server.IdleTimeout = 2 * time.Minute
+	case "sandbox credential broker", "sandbox credential broker transparent":
+		server.ReadTimeout = durationEnv("BEX_SANDBOX_BROKER_READ_TIMEOUT", 2*time.Minute)
+		server.IdleTimeout = 2 * time.Minute
 	}
 }
 
@@ -933,13 +949,17 @@ func listenPeerTimeout(ctx context.Context, addr string, timeout time.Duration) 
 }
 
 // auxListenerCaps returns the pre-parser TCP connection caps (global,
-// perSource) for one auxiliary HTTP listener. Browser-facing listeners sit
-// behind one edge peer and internal exec sits behind bex-api, so their
-// immediate-source cap equals the global cap. The sandbox-direct proxies
-// override this with a real per-Pod admission budget.
+// perSource) for one auxiliary HTTP listener. A listener that sandboxes dial
+// sees each Pod as a source of its own and gives it a share of the places. A
+// connection past the share is reset with no HTTP answer, so the share stays
+// well above the 10 to 20 a busy sandbox opens on one replica. Where the
+// source is no client of its own (the edge's pods, bex-api, a node's Cilium
+// proxy), the per-source cap equals the global one.
 func auxListenerCaps(name string) (global, perSource int) {
-	global, perSource = 128, 128
+	global, perSource = 512, 32
 	switch name {
+	case "web shell", "agent attach":
+		perSource = global
 	case "sandbox-exec":
 		// Held for a sandbox exec SSE stream's or file transfer's whole life,
 		// so the listener cap sits above both active stream pools (caller +
@@ -1032,10 +1052,24 @@ func (l *admissionListener) release(source string) {
 	}
 }
 
+// admittedConn holds one place of its listener until it is closed, or until
+// net/http has answered its last request.
 type admittedConn struct {
 	net.Conn
 	once    sync.Once
 	release func()
+}
+
+// CloseWrite gives the place back and half-closes the connection. net/http
+// calls it once it has answered a request whose body it did not read, then
+// keeps the socket for half a second so that the client can read the answer.
+// A handler that hijacks the connection ends it with Close.
+func (c *admittedConn) CloseWrite() error {
+	c.once.Do(c.release)
+	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return nil
 }
 
 func (c *admittedConn) Close() error {

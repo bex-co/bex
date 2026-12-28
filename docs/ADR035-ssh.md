@@ -241,6 +241,15 @@ The paragraph above governs failures **at and after** authentication, and its no
 
 The honest-failure decision is therefore: **the two are kept structurally distinguishable, and the pipeline fix plus observability — not a new in-band SSH message — carries it.** A client that reaches authentication and is refused sees the transport succeed and the auth attempt fail (`Permission denied (publickey)`); a client hitting an infrastructure fault never gets a `KEXINIT` and its handshake dies before authentication. There is no protocol-legitimate way to say more before `KEXINIT`: SSH forbids application messages (a `SSH_MSG_DISCONNECT` reason, a banner) until the transport is established, and inventing one would mean forking the handshake. Server-side, the `bex_ssh_gateway_handshakes_total{result}` counter separates `established` from `failed` with no subject, address, or cause — so a dead edge is loud in metrics and the always-on liveness synthetic below fails, while `authentications_total` (which `ADR035:106` governs) stays untouched and its opacity unchanged.
 
+### Places on the gateway's listeners
+
+Each auxiliary HTTP listener holds a fixed number of TCP connections on a replica, its places, counted before the server reads a byte (`auxListenerCaps` in `lego/backend/cmd/ssh-gateway/main.go`). A connection past them is closed with no HTTP answer and counted in `bex_ssh_gateway_limit_rejections_total`: `listener_global` when every place is taken, `listener_source` when one source has its whole share.
+
+- **The Web Shell (`:8080`) and agent attach (`:8083`)** have 512 places each. The source they see is an edge pod, which its visitors share, so there is no smaller share for one source. Each connection carries one request (HTTP keep-alive is off), and its place is free as soon as the request is answered. An open shell or conversation stream keeps its place until it ends.
+- **Agent Git (`:8082`) and the model proxy (`:8084`)** have 512 places each, 32 for one sandbox ([ADR047](ADR047-cloud-coding-agent-sessions.md#w36043--a-session-that-reaches-a-limit-of-the-model-proxy-says-so-and-the-limits-measured-2026-12-24)).
+- **These four** answer `431` to a request with more than 64 KiB of headers.
+- **`SSHGatewayListenerFull`** warns once a listener has refused for want of places for ten minutes. Its description says what each port carries and how to find the full one.
+
 ## Threat model
 
 - **Cross-workspace target guessing:** stable service ids resolve through `AuthorizeApp`; the resource's tenant label determines the OpenFGA object.
