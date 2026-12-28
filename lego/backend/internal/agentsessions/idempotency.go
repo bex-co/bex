@@ -72,6 +72,12 @@ func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurn
 	// hashes as the first send did.
 	config := req.AgentConfig
 	config.ModelEndpoint = agentsession.CanonicalModelEndpoint(config.Agent, config.ModelEndpoint)
+	// The model of a release-locked profile is likewise not the client's
+	// to choose: sessionModel stores the pinned model whether it is
+	// spelled out or omitted, so the digest carries the canonical
+	// spelling (omitted) for that profile and a retry that respells it
+	// hashes as the first send did.
+	config.Model = agentsession.CanonicalModel(config.Agent, config.Model)
 	digest, err := json.Marshal(struct {
 		Workspace string      `json:"w"`
 		Repo      string      `json:"r"`

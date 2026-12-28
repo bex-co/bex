@@ -2553,8 +2553,11 @@ func (s *Service) replayKeyedSteer(ctx context.Context, record store.AgentSessio
 	// started or the message it queued, in whatever state that is now.
 	keyHash := ""
 	if canQueue && key != "" {
-		var err error
-		if keyHash, err = steerRequestHash(prompt, req, output); err != nil {
+		config, err := decodeAgentConfig(record)
+		if err != nil {
+			return "", View{}, true, err
+		}
+		if keyHash, err = steerRequestHash(prompt, config.Agent, req, output); err != nil {
 			return "", View{}, true, err
 		}
 		if view, replayed, err := s.replaySteer(ctx, record, key, keyHash); replayed || err != nil {

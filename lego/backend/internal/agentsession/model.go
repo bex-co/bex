@@ -119,6 +119,23 @@ func CanonicalModelEndpoint(agent, requested string) string {
 	return requested
 }
 
+// CanonicalModel is the digest spelling of a requested model: for a
+// release-locked profile (one with a pinned Model), the omitted spelling
+// and the pinned model spelled out resolve to that one model, so both
+// canonicalize to "". Any other spelling is kept (trimmed as the callers
+// trim it), so a request naming another model still digests as itself.
+func CanonicalModel(agent, requested string) string {
+	requested = strings.TrimSpace(requested)
+	profile, ok := LookupAgentProfile(agent)
+	if !ok || profile.Model == "" {
+		return requested
+	}
+	if requested == "" || requested == profile.Model {
+		return ""
+	}
+	return requested
+}
+
 // ModelKeyPlaceholder is the deliberately-fake value the sandbox's agent-native
 // credential env holds when the model proxy is active (ADR062 D2). It is useless
 // off-pod by construction — the proxy authenticates the source Pod, not this

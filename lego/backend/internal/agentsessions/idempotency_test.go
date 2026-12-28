@@ -258,6 +258,62 @@ func TestIdempotentCreateOmittedModelEndpointReplay(t *testing.T) {
 	}
 }
 
+// A retry that omits the model where the first send spelled out the
+// pinned model (or the reverse) is the same request: a release-locked
+// profile runs only its pinned model, so sessionModel stores that model
+// either way and both sends store the identical config. It replays
+// instead of conflicting on the key (ADR094 D4: same normalized request,
+// as #690 for the model endpoint).
+func TestIdempotentCreateOmittedPinnedModelReplay(t *testing.T) {
+	enableMetaRoute(t)
+	svc, st, _, _ := fixture()
+	req := museInput()
+	req.IdempotencyKey = str("pinned-model-omitted")
+	first, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.AgentConfig.Model != "muse-ember-1.1" {
+		t.Fatalf("first create model = %q, want the pinned muse-ember-1.1", first.AgentConfig.Model)
+	}
+	req.AgentConfig.Model = "muse-ember-1.1"
+	second, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatalf("respelt retry = %v, want replay of %s", err, first.ID)
+	}
+	if second.ID != first.ID || second.Created == nil || *second.Created {
+		t.Fatalf("respelt retry = %+v, want the first session with created=false", second)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("respelt retry created a session: rows=%d", len(st.rows))
+	}
+	// The mirror spelling: pinned model first, omitted retry.
+	svc2, st2, _, _ := fixture()
+	req = museInput()
+	req.AgentConfig.Model = "muse-ember-1.1"
+	req.IdempotencyKey = str("pinned-model-explicit")
+	first, err = svc2.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AgentConfig.Model = ""
+	second, err = svc2.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatalf("respelt retry = %v, want replay of %s", err, first.ID)
+	}
+	if second.ID != first.ID || len(st2.rows) != 1 {
+		t.Fatalf("respelt retry = %+v rows=%d, want the first session only", second, len(st2.rows))
+	}
+	// A different model is a different request under the same key.
+	req.AgentConfig.Model = "muse-ember-1.0"
+	if _, err := svc2.Create(caller("alice"), req); !isCode(err, "AGENT_SESSION_IDEMPOTENCY_KEY_REUSED") {
+		t.Fatalf("different model, same key = %v, want AGENT_SESSION_IDEMPOTENCY_KEY_REUSED", err)
+	}
+	if len(st2.rows) != 1 {
+		t.Fatalf("a refused retry created a session: rows=%d", len(st2.rows))
+	}
+}
+
 // A retry that spells the egress allowlist out as an empty list where the
 // first send omitted it (or the reverse) is the same request: the effective
 // allowlist carries no extra destinations either way
@@ -306,9 +362,9 @@ func TestIdempotentCreateEmptyEgressAllowlistReplay(t *testing.T) {
 // A new list field joining the digest joins this table, so its respelling
 // is settled here instead of in a fifth follow-up fix. Scalar fields are
 // normalized by validateCreate before the digest and pinned beside their
-// fixes, except the model endpoint, whose omitted-vs-registered spelling
-// the digest itself canonicalizes and which is pinned here; the steer
-// digest's lists are enumerated in
+// fixes, except the model endpoint and a pinned profile's model, whose
+// omitted-vs-resolved spellings the digest itself canonicalizes and
+// which are pinned here; the steer digest's lists are enumerated in
 // TestSteerRequestHashNormalizesSetLikeLists.
 func TestCreateDigestListFieldsAreNormalized(t *testing.T) {
 	base := createInput()
@@ -376,6 +432,25 @@ func TestCreateDigestListFieldsAreNormalized(t *testing.T) {
 		if _, got, err := idempotencyOf("tea-a", req, store.AgentTurnOutput{}); err != nil || got == want {
 			t.Errorf("different %s: digest = %s, %v; want a change from %s", name, got, err, want)
 		}
+	}
+	// A pinned profile's model needs its own base (the table above is a
+	// non-pinned agent): omitted and the pinned model spelled out digest
+	// as one, any other model as itself.
+	pinned := base
+	pinned.AgentConfig.Agent = "muse"
+	pinned.AgentConfig.Model = ""
+	pinned.AgentConfig.ModelEndpoint = ""
+	_, pinnedWant, err := idempotencyOf("tea-a", pinned, store.AgentTurnOutput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned.AgentConfig.Model = "muse-ember-1.1"
+	if _, got, err := idempotencyOf("tea-a", pinned, store.AgentTurnOutput{}); err != nil || got != pinnedWant {
+		t.Errorf("pinned model spelled out: digest = %s, %v; want %s", got, err, pinnedWant)
+	}
+	pinned.AgentConfig.Model = "muse-ember-1.0"
+	if _, got, err := idempotencyOf("tea-a", pinned, store.AgentTurnOutput{}); err != nil || got == pinnedWant {
+		t.Errorf("different pinned-profile model: digest = %s, %v; want a change from %s", got, err, pinnedWant)
 	}
 }
 

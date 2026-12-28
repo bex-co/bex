@@ -75,6 +75,30 @@ func TestCanonicalModelEndpointSpellings(t *testing.T) {
 	}
 }
 
+// Every spelling sessionModel accepts for a release-locked profile —
+// omitted or its pinned model — canonicalizes to "", so a digest over
+// the spelling cannot tell them apart; any other model, and every model
+// of a profile without a pinned one, is kept trimmed.
+func TestCanonicalModelSpellings(t *testing.T) {
+	for _, requested := range []string{"", "muse-ember-1.1", "  muse-ember-1.1  "} {
+		if got := CanonicalModel("muse", requested); got != "" {
+			t.Fatalf("CanonicalModel(muse, %q) = %q, want the omitted spelling", requested, got)
+		}
+	}
+	if got := CanonicalModel("deepseek", "~deepseek/deepseek-flash-latest"); got != "" {
+		t.Fatalf("CanonicalModel(deepseek, its pinned model) = %q, want the omitted spelling", got)
+	}
+	if got := CanonicalModel("muse", "muse-ember-1.0"); got != "muse-ember-1.0" {
+		t.Fatalf("another muse model canonicalized to %q", got)
+	}
+	if got := CanonicalModel("codex", "muse-ember-1.1"); got != "muse-ember-1.1" {
+		t.Fatalf("non-pinned profile model canonicalized to %q", got)
+	}
+	if got := CanonicalModel("no-such-agent", " gpt-5 "); got != "gpt-5" {
+		t.Fatalf("unknown agent model = %q, want the trimmed spelling", got)
+	}
+}
+
 func TestDevModelRouteSwapsOnlyTheClaudeEndpoint(t *testing.T) {
 	if err := EnableDevModelRoute(DevModelRouteOpenRouter, "", "dev-10"); err != nil {
 		t.Fatal(err)

@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -177,13 +178,15 @@ func queuedMessagesOf(rows []store.QueuedAgentMessage) []QueuedMessage {
 // same key with another message is refused (ADR047 D12). It covers the
 // normalized request, as idempotencyOf does for a create: the order of
 // egressAllowlist, attachmentIds, secretNames and skills, an egress destination's
-// case or repetition, and an outputRequired that spells out its default
-// change nothing, and inline secrets count by name, never by value.
+// case or repetition, an outputRequired that spells out its default, and —
+// for a release-locked profile — a model that spells out the pinned model
+// an omitted one resolves to, change nothing, and inline secrets count by
+// name, never by value.
 //
 // The keys and their order are those of a stored queuedRequest, and a required
 // output is left out, so a retry still matches a digest recorded before this
 // encoding, unless the old one held what it now normalizes.
-func steerRequestHash(prompt string, req SteerRequest, output store.AgentTurnOutput) (string, error) {
+func steerRequestHash(prompt, agent string, req SteerRequest, output store.AgentTurnOutput) (string, error) {
 	type request struct {
 		EgressAllowlist []string          `json:"egressAllowlist,omitempty"`
 		AttachmentIDs   []string          `json:"attachmentIds,omitempty"`
@@ -194,7 +197,7 @@ func steerRequestHash(prompt string, req SteerRequest, output store.AgentTurnOut
 		Model           string            `json:"model,omitempty"`
 	}
 	r := request{EgressAllowlist: sortedDestinations(req.EgressAllowlist), AttachmentIDs: sortedIDsOf(req.AttachmentIDs), OutputSchema: output.Schema,
-		SecretNames: secretNamesOf(req.SessionSecretsInput), Skills: sortedSkillsOf(req.Skills), Model: req.Model}
+		SecretNames: secretNamesOf(req.SessionSecretsInput), Skills: sortedSkillsOf(req.Skills), Model: agentsession.CanonicalModel(agent, req.Model)}
 	if len(output.Schema) > 0 && !output.Required {
 		r.OutputRequired = &output.Required
 	}

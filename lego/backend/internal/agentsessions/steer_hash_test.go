@@ -20,6 +20,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // Digests are kept with every keyed turn and queued message, so the encoding
@@ -47,7 +49,7 @@ func TestSteerRequestHashKeepsItsStoredEncoding(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		got, err := steerRequestHash("go", tc.req, output)
+		got, err := steerRequestHash("go", "codex", tc.req, output)
 		sum := sha256.Sum256([]byte(tc.body))
 		if want := hex.EncodeToString(sum[:]); err != nil || got != want {
 			t.Errorf("%s: digest = %s, %v; want that of %s", name, got, err, tc.body)
@@ -71,7 +73,7 @@ func TestSteerRequestHashNormalizesSetLikeLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := steerRequestHash("go", base, output)
+	want, err := steerRequestHash("go", "codex", base, output)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,24 +95,48 @@ func TestSteerRequestHashNormalizesSetLikeLists(t *testing.T) {
 		},
 	}
 	for name, req := range variants {
-		got, err := steerRequestHash("go", req, output)
+		got, err := steerRequestHash("go", "codex", req, output)
 		if err != nil || got != want {
 			t.Errorf("%s: digest = %s, %v; want %s", name, got, err, want)
 		}
 	}
 	different := base
 	different.AttachmentIDs = []string{"att-1", "att-3"}
-	if got, err := steerRequestHash("go", different, output); err != nil || got == want {
+	if got, err := steerRequestHash("go", "codex", different, output); err != nil || got == want {
 		t.Errorf("different attachmentIds digest = %s, %v; want a change from %s", got, err, want)
 	}
 	different = base
 	different.EgressAllowlist = []string{"a.example.com", "c.example.com"}
-	if got, err := steerRequestHash("go", different, output); err != nil || got == want {
+	if got, err := steerRequestHash("go", "codex", different, output); err != nil || got == want {
 		t.Errorf("different egressAllowlist digest = %s, %v; want a change from %s", got, err, want)
 	}
 	different = base
 	different.Skills = []SkillInvocation{{Name: "release", Arguments: "v2"}, {Name: "deploy", Arguments: "api"}}
-	if got, err := steerRequestHash("go", different, output); err != nil || got == want {
+	if got, err := steerRequestHash("go", "codex", different, output); err != nil || got == want {
 		t.Errorf("different skill arguments digest = %s, %v; want a change from %s", got, err, want)
+	}
+}
+
+// A steer of a release-locked profile that spells out the pinned model
+// is the same message as one that omits it: sessionModel runs only the
+// pinned model either way, so both digest as the omitted spelling. Any
+// other model digests as itself, and a non-pinned profile's model is
+// never canonicalized.
+func TestSteerRequestHashPinnedModelSpellings(t *testing.T) {
+	output := store.AgentTurnOutput{}
+	want, err := steerRequestHash("go", "muse", SteerRequest{}, output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"muse-ember-1.1", " muse-ember-1.1 "} {
+		if got, err := steerRequestHash("go", "muse", SteerRequest{Model: model}, output); err != nil || got != want {
+			t.Errorf("pinned model %q: digest = %s, %v; want %s", model, got, err, want)
+		}
+	}
+	if got, err := steerRequestHash("go", "muse", SteerRequest{Model: "muse-ember-1.0"}, output); err != nil || got == want {
+		t.Errorf("different model: digest = %s, %v; want a change from %s", got, err, want)
+	}
+	if got, err := steerRequestHash("go", "codex", SteerRequest{Model: "muse-ember-1.1"}, output); err != nil || got == want {
+		t.Errorf("non-pinned model canonicalized: digest = %s, %v; want a change from %s", got, err, want)
 	}
 }
