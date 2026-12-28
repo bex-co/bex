@@ -15,6 +15,7 @@ import {
   cpSync,
   existsSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -140,6 +141,7 @@ async function startBrowser() {
   ].find((path) => path && existsSync(path));
   assert.ok(chrome, "Chrome/Chromium not found; set CHROME_BIN");
   const profile = join(scratch, "profile");
+  const log = join(scratch, "chrome.log");
   const child = spawn(
     chrome,
     [
@@ -157,15 +159,22 @@ async function startBrowser() {
       `--user-data-dir=${profile}`,
       "about:blank",
     ],
-    { stdio: "ignore" },
+    { stdio: ["ignore", "ignore", openSync(log, "w")] },
   );
   cleanups.push(() => child.kill());
   const active = join(profile, "DevToolsActivePort");
-  const [port, path] = (
-    await until("Chrome starts", async () => readFileSync(active, "utf8"))
-  )
-    .trim()
-    .split("\n");
+  // A hosted runner's first Chrome start takes from under 3 to over 15 seconds.
+  const started = await until(
+    "Chrome starts",
+    async () => readFileSync(active, "utf8"),
+    60_000,
+  ).catch((error) => {
+    const state = child.exitCode ?? child.signalCode ?? "still running";
+    throw new Error(
+      `${error.message} (exit: ${state})\n${readFileSync(log, "utf8")}`,
+    );
+  });
+  const [port, path] = started.trim().split("\n");
   const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
   await new Promise((resolve, reject) => {
     socket.onopen = resolve;
