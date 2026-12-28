@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -198,7 +199,8 @@ func newBase(cl client.Client, checker core.Checker, st *store.PGStore) *core.Ba
 func main() {
 	// Three lifetimes (w6/m482, w6/152, docs/ADR035-ssh.md § Sessions across a
 	// gateway release). readyCtx is readiness': SIGTERM ends it at once, so the
-	// pod leaves every route. ctx is the listeners': it ends BEX_SSH_ACCEPT_WINDOW
+	// pod leaves every route; until serving is set, below, the pod is not Ready
+	// either. ctx is the listeners': it ends BEX_SSH_ACCEPT_WINDOW
 	// later, so a connection the edge still routes here meanwhile is served.
 	// sessionCtx is the open sessions': they keep running until they end on
 	// their own or the drain bound passes, and a second signal ends them at once.
@@ -223,6 +225,32 @@ func main() {
 	fgaURL := requiredEnv("BEX_OPENFGA_URL")
 	hostKeyPath := requiredEnv("BEX_SSH_HOST_KEY_PATH")
 
+	// Health answers from here on, so a gateway that still waits for its
+	// database below is alive and not Ready instead of restarted. /readyz also
+	// turns 503 at SIGTERM, so a terminating pod leaves every Service endpoint
+	// (serving=false), not only the ready set, while it still accepts.
+	registry := prometheus.NewRegistry()
+	var serving atomic.Bool
+	metricsServer := &http.Server{Handler: metricsHandler(registry, func() bool { return serving.Load() && readyCtx.Err() == nil }), ReadHeaderTimeout: 5 * time.Second}
+	metricsAddr := env.Or("BEX_SSH_METRICS_ADDR", ":9090")
+	metricsListener, err := net.Listen("tcp", metricsAddr)
+	if err != nil {
+		log.Fatalf("ssh gateway: metrics listen %s: %v", metricsAddr, err)
+	}
+	metricsErr := make(chan error, 1)
+	go func() {
+		err := metricsServer.Serve(metricsListener)
+		metricsErr <- err
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			stop()
+		}
+	}()
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = metricsServer.Shutdown(shutdownCtx)
+	}()
+
 	pool, err := store.NewControlPlanePool(ctx, dbURI, store.ConsumerPoolConns)
 	if err != nil {
 		log.Fatalf("ssh gateway: database config: %v", err)
@@ -231,7 +259,11 @@ func main() {
 	if err := waitForDB(ctx, pool); err != nil {
 		log.Fatalf("ssh gateway: database unreachable: %v", err)
 	}
-	if err := dbrole.CheckRequiredPrivileges(ctx, pool); err != nil {
+	if err := waitForGrants(readyCtx, func(ctx context.Context) error { return dbrole.CheckRequiredPrivileges(ctx, pool) }, grantsPoll); err != nil {
+		if readyCtx.Err() != nil {
+			log.Printf("ssh gateway: stopped while it waited for its database privileges")
+			return
+		}
 		log.Fatalf("ssh gateway: database privilege preflight: %v", err)
 	}
 	// The gateway is a least-privilege CONSUMER of the control-plane store, not
@@ -239,12 +271,12 @@ func main() {
 	// checking are DDL/authority operations reserved for bex-api, which runs on
 	// the full-privilege app role; the gateway connects as bex_ssh_gateway — a
 	// role scoped to key lookup + its own session/nonce/audit rows (see
-	// scripts/ops/ssh-gateway-db-role.sh) — which by design cannot run them. bex-api
-	// has already migrated the schema by the time any tenant SSHes in. The
-	// privilege preflight above verifies the DEPLOYED role against every current
-	// method before listeners start, while deploy.yml applies dbrole.sql after the
-	// bex-api rollout; a missing table/grant is therefore a visible readiness
-	// failure rather than a user's first broken conversation stream.
+	// scripts/ops/ssh-gateway-db-role.sh) — which by design cannot run them. A
+	// release rolls the gateway beside bex-api, which migrates the schema and
+	// then grants this role what dbrole.sql adds. The preflight above checks the
+	// DEPLOYED role against every current method and waits for both before any
+	// listener starts, so a missing table or grant is a pod that is not Ready
+	// and says why, never a user's first broken conversation stream.
 	st := store.NewPGStore(pool)
 
 	keyPEM, err := os.ReadFile(hostKeyPath)
@@ -284,7 +316,6 @@ func main() {
 	sandboxResolver := newSandboxResolver(os.Getenv("BEX_SANDBOX_EXEC_SECRET"), api.SandboxSSH, api.SandboxSSHHold)
 	sshResolver := sshgateway.CompositeResolver{Apps: appService, AgentSessions: agentResolver, Sandboxes: sandboxResolver}
 
-	registry := prometheus.NewRegistry()
 	// The metrics, the limiters, and the nonce guard are each constructed ONCE
 	// and shared by the transports: the caps bound the whole process (not each
 	// feature), and an exec-ticket nonce cannot be redeemed once per feature.
@@ -617,27 +648,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("ssh gateway: listen %s: %v", addr, err)
 	}
-	// /readyz turns 503 at SIGTERM, so a terminating pod leaves every Service
-	// endpoint (serving=false), not only the ready set, while it still accepts.
-	metricsServer := &http.Server{Handler: metricsHandler(registry, func() bool { return readyCtx.Err() == nil }), ReadHeaderTimeout: 5 * time.Second}
-	metricsAddr := env.Or("BEX_SSH_METRICS_ADDR", ":9090")
-	metricsListener, err := net.Listen("tcp", metricsAddr)
-	if err != nil {
-		log.Fatalf("ssh gateway: metrics listen %s: %v", metricsAddr, err)
-	}
-	metricsErr := make(chan error, 1)
-	go func() {
-		err := metricsServer.Serve(metricsListener)
-		metricsErr <- err
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			stop()
-		}
-	}()
-	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = metricsServer.Shutdown(shutdownCtx)
-	}()
 
 	// Each auxiliary listener's drain: stop accepting, then wait for its open
 	// sessions.
@@ -760,6 +770,7 @@ func main() {
 		attachMux.Handle("OPTIONS /v1/agent-sessions/{id}/stream", attach.Handler())
 		drainers = append(drainers, startAuxListener("agent attach", "agent session attach", env.Or("BEX_AGENT_ATTACH_ADDR", ":8083"), attachMux, sessionCtx, stop, metrics))
 	}
+	serving.Store(true)
 	log.Printf("ssh gateway listening on %s", addr)
 	if err := serve(ctx, sessionCtx, endSessions, gateway, listener, shutdownTimeout, drainers); err != nil {
 		log.Fatalf("ssh gateway: %v", err)
@@ -1050,7 +1061,8 @@ func connectionSource(addr net.Addr) string {
 func healthzOK(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 
 // metricsHandler serves Prometheus, liveness (/healthz, always OK) and
-// readiness (/readyz, 503 once ready reports false: SIGTERM arrived).
+// readiness (/readyz, 503 while ready reports false: the gateway does not
+// serve yet, or SIGTERM arrived).
 func metricsHandler(gatherer prometheus.Gatherer, ready func() bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(gatherer, promhttp.HandlerOpts{}))
@@ -1219,6 +1231,35 @@ func waitForDB(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 	}
 	return fmt.Errorf("after 30 attempts: %w", last)
+}
+
+// grantsPoll is how often a waiting gateway looks again. The readiness probe
+// adds up to 5 s of its own.
+const grantsPoll = 2 * time.Second
+
+// waitForGrants runs check until it passes, while waiting can still make it
+// pass, and logs each new thing it waits for. It returns what waiting cannot
+// fix, or ctx's error.
+func waitForGrants(ctx context.Context, check func(context.Context) error, poll time.Duration) error {
+	logged := ""
+	for {
+		err := check(ctx)
+		if err == nil || !dbrole.WaitCanFix(err) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err.Error() != logged {
+			logged = err.Error()
+			log.Printf("ssh gateway: not Ready, waiting for bex-api to migrate and grant: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(poll):
+		}
+	}
 }
 
 // newCredentialMux routes the agent listener: the Git proxy (with the PR

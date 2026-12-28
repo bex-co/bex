@@ -65,6 +65,12 @@ refuses $waves "Deployment bex-system/tenant-headroom is in sync wave 3 of prod-
 refuses $waves "lists DaemonSet bex-system/bex-agent-image-prewarm as early" \
   "(select(.kind == \"DaemonSet\" and .metadata.name == \"bex-agent-image-prewarm\") | $wave) = \"1\""
 refuses $waves "prod-apps renders no DaemonSet" 'select(.kind != "DaemonSet")' prod-apps
+readers=bex-db-readers-roll-beside-bex-api
+for name in bex-ssh-gateway bex-log-forwarder; do
+  refuses $readers "Deployment/$name reads bex-db in sync wave 0, before bex-api migrates it in wave 1" \
+    "del(select(.kind == \"Deployment\" and .metadata.name == \"$name\") | $wave)"
+done
+refuses $readers "so this check looks at nothing" "del($api)"
 credentials=operator-credentials-keep-sessions-apart
 # grant ROLE GROUP RESOURCE VERB: the yq edit that adds the grant to the ClusterRole.
 grant() {

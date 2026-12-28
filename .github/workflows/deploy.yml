@@ -1501,11 +1501,11 @@ jobs:
           kubectl -n bex-system rollout status deploy/bex-api --timeout=300s
           kubectl -n bex-system rollout restart deploy/bex-api
           kubectl -n bex-system rollout status deploy/bex-api --timeout=300s
-          # bex-api owns schema migration. Once its new pods are Ready, reconcile
-          # the existing gateway role to THIS release's exact dbrole.sql without
-          # rotating the credential/Secret, then roll the gateway onto the new
-          # image. A new gateway DB method can no longer reach users before its
-          # accompanying grant is installed (w5/m72).
+          # bex-api migrates the schema and then grants the gateway's role what
+          # this release adds, and a new gateway pod is not Ready before that
+          # (w33/m1199). Now that bex-api's new pods are Ready, reconcile the
+          # role to THIS release's exact dbrole.sql, which also takes back what
+          # the release dropped, without rotating the credential/Secret (w5/m72).
           GRANTS_ONLY=1 bash scripts/ops/ssh-gateway-db-role.sh
           # The old gateway pods drain: they keep their open SSH and Shell
           # sessions for up to an hour (w6/m482, ADR035 § Sessions across a

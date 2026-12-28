@@ -19,7 +19,6 @@ package store
 import (
 	"context"
 	"maps"
-	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -28,7 +27,6 @@ import (
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -957,11 +955,7 @@ func TestAuditOriginReachesADatabaseThatSkipped0283(t *testing.T) {
 // database cannot go back to that state.
 func databaseAt(t *testing.T, ctx context.Context, version uint) (*pgxpool.Pool, *migrate.Migrate) {
 	t.Helper()
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	dbURI := throwawayDatabase(t, ctx, uri)
+	dbURI := testenv.EmptyDatabase(t)
 	src, err := iofs.New(migrationsFS, "migrations")
 	if err != nil {
 		t.Fatal(err)
@@ -980,33 +974,6 @@ func databaseAt(t *testing.T, ctx context.Context, version uint) (*pgxpool.Pool,
 	}
 	t.Cleanup(pool.Close)
 	return pool, m
-}
-
-// throwawayDatabase creates an empty database beside the one uri names, drops
-// it when t ends, and returns its URI.
-func throwawayDatabase(t *testing.T, ctx context.Context, uri string) string {
-	t.Helper()
-	admin, err := pgxpool.New(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(admin.Close)
-	raw := "bex_" + strings.ReplaceAll(ids.New(ids.Workspace), "-", "_")
-	name := pgx.Identifier{raw}.Sanitize()
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatalf("create throwaway database: %v", err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
-			t.Errorf("drop throwaway database: %v", err)
-		}
-	})
-	u, err := url.Parse(uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + raw
-	return u.String()
 }
 
 func TestBlueprintPathDefaultMigrationUsesCanonicalRenderFilename(t *testing.T) {

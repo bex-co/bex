@@ -121,7 +121,7 @@ func TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest(t *testing.T) {
 		` LOGIN PASSWORD '`+pw+`' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`); err != nil {
 		t.Fatalf("create role: %v", err)
 	}
-	if _, err := admin.Exec(ctx, RoleGrantsSQL(gatewayTestRole)); err != nil {
+	if _, err := admin.Exec(ctx, roleGrants(roleGrantsSQL, gatewayTestRole)); err != nil {
 		t.Fatalf("apply grants: %v", err)
 	}
 	t.Cleanup(func() {
@@ -330,10 +330,147 @@ func swapUserInfo(dbURI, user, password string) (string, error) {
 	return u.String(), nil
 }
 
-// RoleGrantsSQL returns the grant DDL with the __ROLE__ placeholder bound to the
-// concrete role name — the single-sourced privilege surface, so a change to the
-// gateway's database needs must be made in dbrole.sql (which both the script and
-// the CI test consume) and nowhere else.
-func RoleGrantsSQL(role string) string {
-	return strings.ReplaceAll(roleGrantsSQL, "__ROLE__", role)
+// grantTestRole is for the tests of GrantMissing, apart from gatewayTestRole.
+const grantTestRole = "bex_ssh_gw_grant_test"
+
+// grantRole returns a superuser pool on a migrated database of the test's own,
+// on whose server grantTestRole does not exist yet. The database is dropped
+// before the role, whose grants it holds: t's cleanups run in reverse.
+func grantRole(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	ctx := context.Background()
+	server := os.Getenv("BEX_TEST_DB_URI")
+	if server == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	conn, err := pgxpool.New(ctx, server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(conn.Close)
+	if _, err := conn.Exec(ctx, "DROP ROLE IF EXISTS "+grantTestRole); err != nil {
+		t.Fatalf("drop the role an earlier run left: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := conn.Exec(context.Background(), "DROP ROLE IF EXISTS "+grantTestRole); err != nil {
+			t.Errorf("drop the role: %v", err)
+		}
+	})
+	dbURI := testenv.EmptyDatabase(t)
+	if err := store.Migrate(dbURI); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	db, err := pgxpool.New(ctx, dbURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	return db
+}
+
+func createGrantRole(t *testing.T, db *pgxpool.Pool) {
+	t.Helper()
+	if _, err := db.Exec(context.Background(), "CREATE ROLE "+grantTestRole+" NOLOGIN"); err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+}
+
+func roleLacks(t *testing.T, db *pgxpool.Pool) []string {
+	t.Helper()
+	required, err := requiredPrivileges()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missing *MissingError
+	if err := checkPrivileges(context.Background(), db, grantTestRole, required); errors.As(err, &missing) {
+		return missing.Privileges
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return nil
+}
+
+func TestGrantMissingGrantsAReleaseOnceAndNothingWithoutTheRole(t *testing.T) {
+	ctx := context.Background()
+	db := grantRole(t)
+	if granted, err := GrantMissing(ctx, db, grantTestRole); !errors.Is(err, ErrNoRole) || granted != nil {
+		t.Fatalf("GrantMissing without the role = %v, %v, want ErrNoRole", granted, err)
+	}
+	createGrantRole(t, db)
+
+	// Several pods may start at once; one grants and the rest find nothing to do.
+	type result struct {
+		granted []string
+		err     error
+	}
+	results := make(chan result, 4)
+	for range cap(results) {
+		go func() {
+			granted, err := GrantMissing(ctx, db, grantTestRole)
+			results <- result{granted, err}
+		}()
+	}
+	granting := 0
+	for range cap(results) {
+		r := <-results
+		if r.err != nil {
+			t.Errorf("a concurrent GrantMissing: %v", r.err)
+		}
+		if len(r.granted) > 0 {
+			granting++
+		}
+	}
+	if granting != 1 {
+		t.Errorf("%d of %d concurrent calls granted, want 1", granting, cap(results))
+	}
+	if lacks := roleLacks(t, db); lacks != nil {
+		t.Errorf("after GrantMissing the role still lacks %v", lacks)
+	}
+
+	// A release's new grant alone is named, for the log.
+	if _, err := db.Exec(ctx, "REVOKE SELECT ON agent_session_turns FROM "+grantTestRole); err != nil {
+		t.Fatal(err)
+	}
+	if granted, err := GrantMissing(ctx, db, grantTestRole); err != nil || !reflect.DeepEqual(granted, []string{"public.agent_session_turns:SELECT"}) {
+		t.Errorf("GrantMissing of one new grant = %v, %v", granted, err)
+	}
+	if lacks := roleLacks(t, db); lacks != nil {
+		t.Errorf("after the new grant the role still lacks %v", lacks)
+	}
+}
+
+// A bex-api pod of the older release can restart after the newer one granted.
+// It knows fewer grants, and takes none back.
+func TestAnOlderReleaseNeverTakesBackAGrant(t *testing.T) {
+	ctx := context.Background()
+	db := grantRole(t)
+	createGrantRole(t, db)
+	const added = "GRANT SELECT ON agent_session_turns TO __ROLE__;\n"
+	older := strings.Replace(roleGrantsSQL, added, "", 1)
+	if older == roleGrantsSQL {
+		t.Fatalf("dbrole.sql no longer holds %q", added)
+	}
+
+	if _, err := grantMissing(ctx, db, grantTestRole, older); err != nil {
+		t.Fatalf("the older release's grants: %v", err)
+	}
+	if lacks := roleLacks(t, db); !reflect.DeepEqual(lacks, []string{"public.agent_session_turns:SELECT"}) {
+		t.Fatalf("after the older release the role lacks %v, want the newer grant alone", lacks)
+	}
+	if _, err := GrantMissing(ctx, db, grantTestRole); err != nil {
+		t.Fatalf("the newer release's grants: %v", err)
+	}
+	// The older pod restarts, first with nothing to do, then with a grant of
+	// its own to restore, when it runs its whole DDL.
+	for _, revoke := range []string{"", "REVOKE SELECT ON ssh_keys FROM " + grantTestRole} {
+		if _, err := db.Exec(ctx, revoke); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := grantMissing(ctx, db, grantTestRole, older); err != nil {
+			t.Fatalf("the older release's pod after the newer one: %v", err)
+		}
+		if lacks := roleLacks(t, db); lacks != nil {
+			t.Errorf("the older release's pod took back %v", lacks)
+		}
+	}
 }

@@ -3,6 +3,12 @@ kind: Deployment
 metadata:
   name: ssh-gateway
   namespace: system
+  annotations:
+    # Beside bex-api, which makes the tables a release adds and grants them to
+    # this gateway's role; a new pod is not Ready before that. A wave earlier,
+    # Argo would wait for that pod before it applied the bex-api it waits for,
+    # and the release would stop (w33/m1199).
+    argocd.argoproj.io/sync-wave: "1"
   labels:
     app.kubernetes.io/name: bex-ssh-gateway
     app.kubernetes.io/component: ssh-gateway
@@ -77,7 +83,8 @@ spec:
             # Secret, NOT bex-api's full-privilege bex-db-app. The Secret is
             # installed out of band by scripts/ops/ssh-gateway-db-role.sh (never
             # committed). The gateway does not migrate or own the schema — bex-api
-            # (on bex-db-app) does — so this role needs no DDL privilege.
+            # (on bex-db-app) does, and grants this role what a release adds —
+            # so it needs no DDL privilege.
             - name: BEX_CP_DB_URI
               valueFrom:
                 secretKeyRef:
@@ -308,9 +315,10 @@ spec:
             - name: sbx-transparent
               containerPort: 8087
               protocol: TCP
-          # /readyz fails from SIGTERM on, so a terminating pod is no Service
-          # endpoint at all while it still accepts for BEX_SSH_ACCEPT_WINDOW;
-          # /healthz stays OK while it drains.
+          # /readyz fails until this release's tables and grants are in the
+          # database (w33/m1199), and again from SIGTERM on, so a terminating pod
+          # is no Service endpoint at all while it still accepts for
+          # BEX_SSH_ACCEPT_WINDOW; /healthz stays OK while it waits or drains.
           readinessProbe:
             httpGet:
               path: /readyz

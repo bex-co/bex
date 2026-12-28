@@ -8,6 +8,13 @@ kind: Deployment
 metadata:
   name: log-forwarder
   namespace: bex-system
+  annotations:
+    # Beside bex-api, which runs the migrations its settings queries need. A
+    # wave earlier, a release that changes them left this one replica reading
+    # no settings, and sending nothing, until bex-api rolled. It has no grants
+    # to wait for (it uses bex-api's role) and reads its settings again every
+    # 30 s, so it needs no readiness gate as the SSH gateway has (w33/m1199).
+    argocd.argoproj.io/sync-wave: "1"
   labels:
     app.kubernetes.io/name: bex-log-forwarder
 spec:

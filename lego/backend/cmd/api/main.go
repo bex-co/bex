@@ -96,6 +96,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/settingsguard"
 	"github.com/bex-co/bex/lego/backend/internal/signins"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/dbrole"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/tenancy"
 	"github.com/bex-co/bex/lego/backend/internal/twofactor"
@@ -1032,7 +1033,25 @@ func openControlPlaneDB(ctx context.Context, cpDBURI string) *pgxpool.Pool {
 	if err := store.CheckOwnership(ctx, pool); err != nil {
 		log.Fatalf("bex-api: %v", err)
 	}
+	grantSSHGateway(ctx, pool)
 	return pool
+}
+
+// grantSSHGateway gives the SSH gateway's role what this release's tables add,
+// as soon as they exist: the gateway rolls beside bex-api and is not Ready
+// before it has them (w33/m1199). The API serves without it, so a failure is
+// logged and not fatal: the gateway then says what it misses, and the deploy's
+// own step (scripts/ops/ssh-gateway-db-role.sh) grants it.
+func grantSSHGateway(ctx context.Context, pool *pgxpool.Pool) {
+	granted, err := dbrole.GrantMissing(ctx, pool, dbrole.Role)
+	switch {
+	case errors.Is(err, dbrole.ErrNoRole):
+		log.Printf("bex-api: no database role %s to grant to: scripts/ops/ssh-gateway-db-role.sh creates it", dbrole.Role)
+	case err != nil:
+		log.Printf("bex-api: ERROR: %v", err)
+	case len(granted) > 0:
+		log.Printf("bex-api: granted the SSH gateway's role %s", strings.Join(granted, ", "))
+	}
 }
 
 // configureServerAuthOptions applies the OAuth discovery and webhook-key

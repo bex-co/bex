@@ -187,6 +187,7 @@ independent bash scripts/gitops-checks/sni-proxy-daemonsets-surge-drain-within.s
 independent bash scripts/gitops-checks/key-value-regional-multi-san-tls-certificate.sh
 independent bash scripts/gitops-checks/agent-session-hibernation-stays-retired.sh
 independent bash scripts/gitops-checks/daemonsets-sync-in-last-wave.sh
+independent bash scripts/gitops-checks/bex-db-readers-roll-beside-bex-api.sh
 independent bash scripts/gitops-checks/operator-credentials-keep-sessions-apart.sh
 independent bash scripts/gitops-checks/host-privileged-pods-stay-out-operator-sessions.sh
 independent bash scripts/gitops-checks/edge-cache-tier-boundary.sh

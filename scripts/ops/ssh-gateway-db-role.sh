@@ -22,6 +22,11 @@ set -euo pipefail
 # existing role's privilege surface WITHOUT rotating its password, rewriting its
 # Secret, or restarting the gateway. Set SKIP_SECRET=1 only for isolated role-
 # creation tests whose scoped credential is not consumed by Kubernetes.
+#
+# bex-api runs the grants of the same dbrole.sql after its migrations, so a new
+# gateway pod does not wait for this script (w33/m1199). Creating the role, and
+# taking back what a release dropped, are this script's alone: bex-api's own role
+# may not do the first, and must not do the second.
 
 role="${BEX_SSH_GATEWAY_ROLE:-bex_ssh_gateway}"
 namespace="${BEX_SYSTEM_NAMESPACE:-bex-system}"
