@@ -82,10 +82,12 @@ const (
 
 // The fixed sentences the query path answers for its own rails; a mistake
 // PostgreSQL found in the caller's SQL is answered in its words instead
-// (statementError). None of these embed the SQL or a row value. The caller-fault
-// ones wrap core.ErrBadRequest so they flow through the shared WriteErr
-// mapping as 400 on any surface, like every other feature's verbs; the two
-// internal-fault classes stay unclassified (500).
+// (statementError). MCP answers a write and several statements in Render's
+// words, which quote PostgreSQL's too (w3-routine/297). None of these embed the
+// SQL or a row value. The caller-fault ones wrap core.ErrBadRequest so they
+// flow through the shared WriteErr mapping as 400 on any surface, like every
+// other feature's verbs; the two internal-fault classes stay unclassified
+// (500).
 var (
 	errQueryReadOnly       = fmt.Errorf("%w: read-only transaction; write and DDL statements are not permitted", core.ErrBadRequest)
 	errQueryTimeout        = fmt.Errorf("%w: query exceeded the statement timeout", core.ErrBadRequest)
@@ -603,7 +605,7 @@ func (q *querySession) run(ctx context.Context, sql string) (QueryResult, error)
 		return QueryResult{}, lim.statementError(renderExecutingQuery, err)
 	}
 	if n := len(stmt.ParamOIDs); n > 0 {
-		return QueryResult{}, queryPlaceholderError(n)
+		return QueryResult{}, lim.placeholderError(n)
 	}
 	rows, err := tx.Query(ctx, sql)
 	if err != nil {
@@ -648,11 +650,14 @@ func (q *querySession) run(ctx context.Context, sql string) (QueryResult, error)
 	return out, nil
 }
 
-// queryPlaceholderError refuses a statement with n parameters: the query calls
+// placeholderError refuses a statement with n parameters: the query calls
 // carry SQL and no values, so it can never run as written. pgx would refuse it
-// too, but with a plain error that mapPGError can only call bex's own failure
-// (w34-routine/554).
-func queryPlaceholderError(n int) error {
+// too, but with a plain error that mapStatementError can only call bex's own
+// failure (w34-routine/554).
+func (lim queryLimits) placeholderError(n int) error {
+	if lim.renderJSONBytes > 0 {
+		return renderPlaceholderError(n)
+	}
 	if n == 1 {
 		return fmt.Errorf("%w: the SQL has 1 parameter placeholder ($1) and this call sends no values; write the value into the SQL", core.ErrBadRequest)
 	}
@@ -688,7 +693,8 @@ func mapPGError(err error) error {
 			pgerrcode.UndefinedFunction,
 			pgerrcode.UndefinedParameter,
 			pgerrcode.InvalidCatalogName,
-			pgerrcode.InvalidSchemaName:
+			pgerrcode.InvalidSchemaName,
+			pgerrcode.ReadOnlySQLTransaction: // bex's own sentence
 			return pgMessageError(pgErr)
 		}
 		return pgCodeError(pgErr)
@@ -698,10 +704,18 @@ func mapPGError(err error) error {
 // pgMessageError is PostgreSQL's message, and the position in the SQL it
 // points at when it has one. DETAIL is left out: a constraint violation's
 // quotes the row's stored values there. Never write the message to logs,
-// metrics or events.
+// metrics or events. A write in a read-only transaction and several statements
+// at once, which the session's rails refuse, keep bex's own sentences here.
 func pgMessageError(pgErr *pgconn.PgError) error {
 	msg := strings.TrimSpace(pgErr.Message)
-	if msg == "" {
+	switch {
+	case pgErr.Code == pgerrcode.ReadOnlySQLTransaction:
+		return errQueryReadOnly
+	case pgErr.Code == pgerrcode.SyntaxError && strings.Contains(strings.ToLower(msg), "multiple commands"):
+		// The extended protocol refuses several statements with 42601 and one
+		// fixed message, which speaks of a prepared statement nobody asked for.
+		return errQueryMultiStatement
+	case msg == "":
 		return pgCodeError(pgErr)
 	}
 	if pgErr.Position > 0 {
@@ -715,7 +729,7 @@ func pgCodeError(pgErr *pgconn.PgError) error {
 }
 
 // mapStatementError maps a Postgres/driver error onto a caller-facing one:
-// fixed sentences for the session's own rails, words for any other error
+// fixed sentences for bex's timeout and size limits, words for any other error
 // PostgreSQL answered, and errQueryFailed for the rest, whose text can carry
 // connection details.
 func mapStatementError(err error, words func(*pgconn.PgError) error) error {
@@ -724,17 +738,8 @@ func mapStatementError(err error, words func(*pgconn.PgError) error) error {
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case pgerrcode.ReadOnlySQLTransaction:
-			return errQueryReadOnly
-		case pgerrcode.QueryCanceled: // statement_timeout fired
+		if pgErr.Code == pgerrcode.QueryCanceled { // statement_timeout fired
 			return errQueryTimeout
-		case pgerrcode.SyntaxError:
-			// Extended protocol refuses multi-statement with 42601 + a fixed
-			// message; keep product copy rather than the driver prose.
-			if strings.Contains(strings.ToLower(pgErr.Message), "multiple commands") {
-				return errQueryMultiStatement
-			}
 		}
 		return words(pgErr)
 	}

@@ -27,8 +27,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // mcpQueryWire calls query_render_postgres through svc's real MCP registration
@@ -142,9 +140,9 @@ func TestMCPQueryErrorsStayToolErrors(t *testing.T) {
 	svc, _ := newService()
 	seedDatabaseAt(t, svc, "guarded-db", "postgres://resolved/uri")
 	ran := false
-	svc.queryExecutor = func(context.Context, string, string, queryLimits, bool) (QueryResult, error) {
+	svc.queryExecutor = func(_ context.Context, _, _ string, lim queryLimits, _ bool) (QueryResult, error) {
 		ran = true
-		return QueryResult{}, errQueryReadOnly
+		return QueryResult{}, lim.statementError(renderReadingQuery, readOnlyViolation)
 	}
 	toolError := func(args string) string {
 		t.Helper()
@@ -166,7 +164,7 @@ func TestMCPQueryErrorsStayToolErrors(t *testing.T) {
 		t.Fatalf("denied db => %q (executor ran=%v)", got, ran)
 	}
 	svc.Authz = nil
-	if got := toolError(`{"postgresId":"guarded-db","sql":"DELETE FROM t"}`); got != core.MCPError(errQueryReadOnly).Error() || !ran {
+	if got := toolError(`{"postgresId":"guarded-db","sql":"DELETE FROM t"}`); got != "Error reading query results: iterate rows: ERROR: cannot execute DELETE in a read-only transaction (SQLSTATE 25006)" || !ran {
 		t.Fatalf("read-only refusal => %q (executor ran=%v)", got, ran)
 	}
 }

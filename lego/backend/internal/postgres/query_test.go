@@ -128,13 +128,24 @@ var uniqueViolation = &pgconn.PgError{
 	Detail:   `Key (id)=(SECRETVALUE) already exists.`,
 }
 
+// readOnlyViolation is PostgreSQL's refusal of a write in a read-only
+// transaction.
+var readOnlyViolation = &pgconn.PgError{
+	Severity: "ERROR",
+	Code:     pgerrcode.ReadOnlySQLTransaction,
+	Message:  "cannot execute DELETE in a read-only transaction",
+}
+
 // TestStatementErrorWords pins whose words a failed statement is answered in:
 // PostgreSQL's for SQL the caller wrote, Render's around them on MCP, and the
 // code alone for bex's own SQL, which the Insights run under limits that do not
-// say otherwise. The rails keep their fixed sentences for the caller's SQL.
+// say otherwise. A write and several statements answer bex's sentence on the
+// console and Render's words on MCP (w3-routine/297); the timeout, which Render
+// does not have, answers bex's on both.
 func TestStatementErrorWords(t *testing.T) {
 	insight := queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap}
 	grouping := &pgconn.PgError{Severity: "ERROR", Code: pgerrcode.GroupingError, Message: `column "t.a" must appear in the GROUP BY clause`, Position: 8}
+	several := &pgconn.PgError{Severity: "ERROR", Code: pgerrcode.SyntaxError, Message: "cannot insert multiple commands into a prepared statement"}
 	for _, tc := range []struct {
 		name string
 		lim  queryLimits
@@ -144,9 +155,14 @@ func TestStatementErrorWords(t *testing.T) {
 		{"console", consoleQueryLimits, uniqueViolation, `bad request: duplicate key value violates unique constraint "t_pkey"`},
 		{"console with a position", consoleQueryLimits, grouping, `bad request: column "t.a" must appear in the GROUP BY clause (at character 8)`},
 		{"console without a message", consoleQueryLimits, &pgconn.PgError{Code: "XX000"}, "bad request (SQLSTATE XX000)"},
-		{"mcp", renderQueryLimits, uniqueViolation, `Error reading query results: ERROR: duplicate key value violates unique constraint "t_pkey" (SQLSTATE 23505)`},
-		{"mcp with a position", renderQueryLimits, grouping, `Error reading query results: ERROR: column "t.a" must appear in the GROUP BY clause (SQLSTATE 42803)`},
+		{"console write", consoleQueryLimits, readOnlyViolation, "bad request: read-only transaction; write and DDL statements are not permitted"},
+		{"console with several statements", consoleQueryLimits, several, "bad request: only one statement per query"},
+		{"mcp", renderQueryLimits, uniqueViolation, `Error reading query results: iterate rows: ERROR: duplicate key value violates unique constraint "t_pkey" (SQLSTATE 23505)`},
+		{"mcp with a position", renderQueryLimits, grouping, `Error reading query results: iterate rows: ERROR: column "t.a" must appear in the GROUP BY clause (SQLSTATE 42803)`},
+		{"mcp write", renderQueryLimits, readOnlyViolation, "Error reading query results: iterate rows: ERROR: cannot execute DELETE in a read-only transaction (SQLSTATE 25006)"},
+		{"mcp with several statements", renderQueryLimits, several, "Error reading query results: iterate rows: ERROR: cannot insert multiple commands into a prepared statement (SQLSTATE 42601)"},
 		{"insight", insight, uniqueViolation, "bad request (SQLSTATE 23505)"},
+		{"insight write", insight, readOnlyViolation, "bad request: read-only transaction; write and DDL statements are not permitted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.lim.statementError(renderReadingQuery, fmt.Errorf("driver: %w", tc.err))
@@ -157,10 +173,8 @@ func TestStatementErrorWords(t *testing.T) {
 	}
 	for _, lim := range []queryLimits{consoleQueryLimits, renderQueryLimits} {
 		for err, want := range map[error]error{
-			&pgconn.PgError{Code: pgerrcode.ReadOnlySQLTransaction, Message: "cannot execute INSERT in a read-only transaction"}: errQueryReadOnly,
-			&pgconn.PgError{Code: pgerrcode.QueryCanceled, Message: "canceling statement due to statement timeout"}:              errQueryTimeout,
-			&pgconn.PgError{Code: pgerrcode.SyntaxError, Message: "cannot insert multiple commands into a prepared statement"}:   errQueryMultiStatement,
-			errors.New("failed to receive message from 10.0.0.1:5432"):                                                           errQueryFailed,
+			&pgconn.PgError{Code: pgerrcode.QueryCanceled, Message: "canceling statement due to statement timeout"}: errQueryTimeout,
+			errors.New("failed to receive message from 10.0.0.1:5432"):                                              errQueryFailed,
 		} {
 			if got := lim.statementError(renderReadingQuery, err); !errors.Is(got, want) {
 				t.Errorf("mcp=%v %v => %v, want %v", lim.renderJSONBytes > 0, err, got, want)
@@ -428,6 +442,12 @@ func TestExecuteQueryRESTAndGraphQL(t *testing.T) {
 // queryRefusals is one statement's refusal on each surface, word for word.
 type queryRefusals struct{ rest, graphQL, mcp string }
 
+// consoleAndMCP is a refusal that REST and GraphQL, the console's two
+// surfaces, word alike.
+func consoleAndMCP(console, mcp string) queryRefusals {
+	return queryRefusals{rest: console, graphQL: console, mcp: mcp}
+}
+
 // refuseQuery sends sql to database id on the three surfaces and returns their
 // refusals, each asserted to be the caller's error. MCP has no write mode, so
 // it runs the statement read-only whatever writes says.
@@ -489,7 +509,7 @@ func TestQueryErrorSurfaces(t *testing.T) {
 		})
 	}
 	console := `bad request: column reference "id" is ambiguous (at character 8)`
-	want := queryRefusals{rest: console, graphQL: console, mcp: `Error executing query: ERROR: column reference "id" is ambiguous (SQLSTATE 42702)`}
+	want := consoleAndMCP(console, `Error executing query: ERROR: column reference "id" is ambiguous (SQLSTATE 42702)`)
 	if got := refuseQuery(t, svc, "err-db", "SELECT id FROM a JOIN b ON true", false); got != want {
 		t.Fatalf("refusals\n got %+v\nwant %+v", got, want)
 	}
@@ -630,8 +650,7 @@ func TestQueryIntegration(t *testing.T) {
 	uri := testDBURI(t)
 	ctx := context.Background()
 
-	// Set up a real table outside the read-only path so writes have a target that
-	// exists (a missing relation would mask the read-only rejection).
+	// Set up a real table outside the read-only path.
 	admin, err := pgx.Connect(ctx, uri)
 	if err != nil {
 		t.Fatalf("admin connect: %v", err)
@@ -651,30 +670,6 @@ func TestQueryIntegration(t *testing.T) {
 	}
 	if len(res.Columns) != 1 || res.Columns[0] != "id" || res.RowCount != 3 || res.Truncated {
 		t.Fatalf("select result = %+v", res)
-	}
-
-	// Every write shape is rejected inside the read-only transaction.
-	for _, w := range []string{
-		"INSERT INTO q_test VALUES (9)",
-		"UPDATE q_test SET id = 9",
-		"DELETE FROM q_test",
-		"CREATE TABLE q_evil(id int)",
-		"DROP TABLE q_test",
-	} {
-		if _, err := svc.Query(ctx, "live-db", w); !errors.Is(err, errQueryReadOnly) {
-			t.Errorf("write %q => %v, want errQueryReadOnly", w, err)
-		}
-	}
-
-	// Multi-statement escape (incl. the SET read-write trick) is rejected by the
-	// extended protocol, not by parsing.
-	for _, esc := range []string{
-		"SELECT 1; INSERT INTO q_test VALUES (9)",
-		"SET transaction_read_only = off; INSERT INTO q_test VALUES (9)",
-	} {
-		if _, err := svc.Query(ctx, "live-db", esc); err == nil {
-			t.Errorf("multi-statement %q was not rejected", esc)
-		}
 	}
 
 	// Statement timeout fires (short limit via the helper so the test stays fast).
@@ -728,8 +723,9 @@ func TestQueryIntegration(t *testing.T) {
 // TestQueryRefusesParameterPlaceholders is the w34-routine/554 regression: a
 // statement copied out of application code with its $n placeholders is the
 // caller's to fix, so every surface refuses it as a bad request that counts
-// them, instead of answering "internal error". A $1 that is not a parameter
-// still runs.
+// them, instead of answering "internal error": REST and GraphQL in bex's words,
+// MCP in Render's, which quote pgx (w3-routine/297). A $1 that is not a
+// parameter still runs.
 func TestQueryRefusesParameterPlaceholders(t *testing.T) {
 	uri := testDBURI(t)
 	ctx := context.Background()
@@ -739,14 +735,14 @@ func TestQueryRefusesParameterPlaceholders(t *testing.T) {
 	svc, _ := newService()
 	seedDatabaseAt(t, svc, "placeholder-db", uri)
 
-	const (
-		one = "bad request: the SQL has 1 parameter placeholder ($1) and this call sends no values; write the value into the SQL"
-		two = "bad request: the SQL has 2 parameter placeholders ($1 to $2) and this call sends no values; write the values into the SQL"
-	)
+	one := consoleAndMCP("bad request: the SQL has 1 parameter placeholder ($1) and this call sends no values; write the value into the SQL",
+		"Error executing query: expected 1 arguments, got 0")
+	two := consoleAndMCP("bad request: the SQL has 2 parameter placeholders ($1 to $2) and this call sends no values; write the values into the SQL",
+		"Error executing query: expected 2 arguments, got 0")
 	for _, tc := range []struct {
 		name, sql string
 		writes    bool
-		want      string
+		want      queryRefusals
 	}{
 		{name: "one", sql: "select $1::int", want: one},
 		{name: "one untyped", sql: "select $1", want: one},
@@ -756,8 +752,8 @@ func TestQueryRefusesParameterPlaceholders(t *testing.T) {
 		{name: "confirmed write with two", sql: "insert into q_placeholder values ($1, $2)", writes: true, want: two},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := refuseQuery(t, svc, "placeholder-db", tc.sql, tc.writes); got != (queryRefusals{tc.want, tc.want, tc.want}) {
-				t.Errorf("refusals = %+v, want %q on each", got, tc.want)
+			if got := refuseQuery(t, svc, "placeholder-db", tc.sql, tc.writes); got != tc.want {
+				t.Errorf("refusals\n got %+v\nwant %+v", got, tc.want)
 			}
 		})
 	}
@@ -815,21 +811,22 @@ func TestQueryMistakesAnswerInPostgresWords(t *testing.T) {
 
 	const (
 		executing = "Error executing query: ERROR: "
-		reading   = "Error reading query results: ERROR: "
+		reading   = "Error reading query results: iterate rows: ERROR: "
 	)
 	for _, tc := range []struct {
 		code, sql string
 		writes    bool
 		message   string // PostgreSQL's sentence
 		position  int
-		stage     string // Render's words for where it failed; "" is refused as a write
+		stage     string // Render's words for where it failed
+		command   string // the write MCP, which has no write mode, refuses instead
 	}{
 		{code: "42601", sql: "selec 1", message: `syntax error at or near "selec"`, position: 1, stage: executing},
 		{code: "42803", sql: "select customer, count(*) from orders", stage: executing, position: 8,
 			message: `column "orders.customer" must appear in the GROUP BY clause or be used in an aggregate function`},
 		{code: "42702", sql: "select id from orders join customers on customers.id = customer", stage: executing, position: 8,
 			message: `column reference "id" is ambiguous`},
-		{code: "42P07", sql: "create table orders(a int)", writes: true, message: `relation "orders" already exists`},
+		{code: "42P07", sql: "create table orders(a int)", writes: true, message: `relation "orders" already exists`, command: "CREATE TABLE"},
 		{code: "42501", sql: "select * from pg_authid", message: "permission denied for table pg_authid", stage: reading},
 		{code: "22012", sql: "select 1/0", message: "division by zero", stage: reading},
 		{code: "22P02", sql: "select 'abc'::int", message: `invalid input syntax for type integer: "abc"`, position: 8, stage: executing},
@@ -838,15 +835,15 @@ func TestQueryMistakesAnswerInPostgresWords(t *testing.T) {
 		{code: "25001", sql: "vacuum orders", message: "VACUUM cannot run inside a transaction block", stage: reading},
 		{code: "P0001", sql: "do $$ begin raise exception 'no seat' using detail = (select min(id) from customers), hint = (select min(id) from customers); end $$",
 			message: "no seat", stage: reading},
-		{code: "23505", sql: "insert into customers select id, name from customers", writes: true,
+		{code: "23505", sql: "insert into customers select id, name from customers", writes: true, command: "INSERT",
 			message: `duplicate key value violates unique constraint "customers_pkey"`},
-		{code: "23505", sql: "insert into customers select 'new', name, age, seat from customers", writes: true, // at COMMIT
+		{code: "23505", sql: "insert into customers select 'new', name, age, seat from customers", writes: true, command: "INSERT", // at COMMIT
 			message: `duplicate key value violates unique constraint "customers_seat_key"`},
-		{code: "23503", sql: "delete from customers", writes: true,
+		{code: "23503", sql: "delete from customers", writes: true, command: "DELETE",
 			message: `update or delete on table "customers" violates foreign key constraint "orders_customer_fkey" on table "orders"`},
-		{code: "23502", sql: "update customers set name = null", writes: true,
+		{code: "23502", sql: "update customers set name = null", writes: true, command: "UPDATE",
 			message: `null value in column "name" of relation "customers" violates not-null constraint`},
-		{code: "23514", sql: "update customers set age = 0", writes: true,
+		{code: "23514", sql: "update customers set age = 0", writes: true, command: "UPDATE",
 			message: `new row for relation "customers" violates check constraint "customers_age_check"`},
 	} {
 		t.Run(tc.code+" "+tc.sql, func(t *testing.T) {
@@ -854,9 +851,9 @@ func TestQueryMistakesAnswerInPostgresWords(t *testing.T) {
 			if tc.position > 0 {
 				console += fmt.Sprintf(" (at character %d)", tc.position)
 			}
-			want := queryRefusals{rest: console, graphQL: console, mcp: tc.stage + tc.message + " (SQLSTATE " + tc.code + ")"}
-			if tc.stage == "" {
-				want.mcp = errQueryReadOnly.Error()
+			want := consoleAndMCP(console, tc.stage+tc.message+" (SQLSTATE "+tc.code+")")
+			if tc.command != "" {
+				want.mcp = reading + "cannot execute " + tc.command + " in a read-only transaction (SQLSTATE 25006)"
 			}
 			got := refuseQuery(t, svc, "mistake-db", tc.sql, tc.writes)
 			if got != want {
@@ -874,6 +871,84 @@ func TestQueryMistakesAnswerInPostgresWords(t *testing.T) {
 	// The Insights run bex's own SQL through the same path, and keep the code.
 	if _, err := svc.runInsightAt(t.Context(), uri, "SELECT 1/0", false); err == nil || err.Error() != "bad request (SQLSTATE 22012)" {
 		t.Errorf("an Insights statement => %v, want the SQLSTATE alone", err)
+	}
+}
+
+// TestRefusedStatementsChangeNothing holds the read path's two rails on a real
+// PostgreSQL, whatever words refuse a statement: a write and a second statement
+// never run. REST and GraphQL answer bex's sentence and MCP Render's words
+// (w3-routine/297), which are what Render's own tool (render-mcp-server at
+// 45c981a) answered to the same SQL. After each refusal the database holds
+// exactly what it held before.
+func TestRefusedStatementsChangeNothing(t *testing.T) {
+	uri := testDBURI(t)
+	drop := []string{"DROP TABLE IF EXISTS q_refused, q_refused_new", "DROP SEQUENCE IF EXISTS q_refused_seq"}
+	execAs(t, uri, append(drop,
+		"CREATE TABLE q_refused(id int, customer text)",
+		"INSERT INTO q_refused VALUES (1, 'Ada'), (2, 'Grace')",
+		"CREATE SEQUENCE q_refused_seq")...)
+	t.Cleanup(func() { execAs(t, uri, drop...) })
+	conn, err := pgx.Connect(t.Context(), uri)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	contents := func() (state string) {
+		t.Helper()
+		if err := conn.QueryRow(t.Context(), `SELECT concat_ws(' ',
+			(SELECT string_agg(q::text, '' ORDER BY id) FROM q_refused q),
+			(SELECT string_agg(relname, ',' ORDER BY relname) FROM pg_class WHERE relname LIKE 'q\_refused%'),
+			(SELECT is_called FROM q_refused_seq))`).Scan(&state); err != nil {
+			t.Fatalf("read the database: %v", err)
+		}
+		return state
+	}
+	before := contents()
+	if want := "(1,Ada)(2,Grace) q_refused,q_refused_seq f"; before != want {
+		t.Fatalf("the database starts as %q, want %q", before, want)
+	}
+
+	svc, _ := newService()
+	seedDatabaseAt(t, svc, "refused-db", uri)
+	write := func(command string) queryRefusals {
+		return consoleAndMCP("bad request: read-only transaction; write and DDL statements are not permitted",
+			"Error reading query results: iterate rows: ERROR: cannot execute "+command+" in a read-only transaction (SQLSTATE 25006)")
+	}
+	several := consoleAndMCP("bad request: only one statement per query",
+		"Error executing query: ERROR: cannot insert multiple commands into a prepared statement (SQLSTATE 42601)")
+	for _, tc := range []struct {
+		sql    string
+		writes bool // the console's confirmed write mode, which MCP lacks
+		want   queryRefusals
+	}{
+		{sql: "INSERT INTO q_refused VALUES (9)", want: write("INSERT")},
+		{sql: "UPDATE q_refused SET id = 9", want: write("UPDATE")},
+		{sql: "DELETE FROM q_refused", want: write("DELETE")},
+		{sql: "WITH gone AS (DELETE FROM q_refused RETURNING id) SELECT * FROM gone", want: write("SELECT")},
+		{sql: "EXPLAIN ANALYZE DELETE FROM q_refused", want: write("DELETE")},
+		{sql: "TRUNCATE q_refused", want: write("TRUNCATE TABLE")},
+		{sql: "CREATE TABLE q_refused_new(id int)", want: write("CREATE TABLE")},
+		{sql: "DROP TABLE q_refused", want: write("DROP TABLE")},
+		// A sequence keeps its step when the transaction rolls back.
+		{sql: "SELECT nextval('q_refused_seq')", want: write("nextval()")},
+		{sql: "SELECT 1; SELECT 2", want: several},
+		{sql: "SELECT 1; INSERT INTO q_refused VALUES (9)", want: several},
+		{sql: "SET transaction_read_only = off; INSERT INTO q_refused VALUES (9)", want: several},
+		{sql: "COMMIT; DELETE FROM q_refused", want: several},
+		{sql: "DELETE FROM q_refused; COMMIT", writes: true, want: several},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			// Deferred, so it also reads the database when a statement was
+			// not refused and refuseQuery ends the test.
+			defer func() {
+				if after := contents(); after != before {
+					t.Errorf("the statement left the database as %q, want %q", after, before)
+				}
+			}()
+			if got := refuseQuery(t, svc, "refused-db", tc.sql, tc.writes); got != tc.want {
+				t.Errorf("refusals\n got %+v\nwant %+v", got, tc.want)
+			}
+		})
 	}
 }
 

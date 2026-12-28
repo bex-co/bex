@@ -42,10 +42,11 @@ const renderQueryResultBytes = 5 << 20
 
 // The two stages at which Render's tool reports a failed statement: preparing
 // it, where a syntax error or an unknown name fails, and reading its rows,
-// where one that fails while it runs does, such as a division by zero.
+// where one that fails while it runs does, such as a write or a division by
+// zero. The second carries the words of Render's row loop (collectRows).
 const (
 	renderExecutingQuery = "Error executing query"
-	renderReadingQuery   = "Error reading query results"
+	renderReadingQuery   = "Error reading query results: iterate rows"
 )
 
 // renderStatementError is Render's answer to a statement PostgreSQL refused at
@@ -54,6 +55,13 @@ const (
 // pgx release that words more of the error cannot widen the answer.
 func renderStatementError(stage string, pgErr *pgconn.PgError) error {
 	return core.BadRequestSentence(fmt.Sprintf("%s: %s: %s (SQLSTATE %s)", stage, pgErr.Severity, pgErr.Message, pgErr.Code))
+}
+
+// renderPlaceholderError is Render's answer to a statement with n parameters,
+// which its call sends no values for either: pgx's wording, before any of the
+// statement runs.
+func renderPlaceholderError(n int) error {
+	return core.BadRequestSentence(fmt.Sprintf("%s: expected %d arguments, got 0", renderExecutingQuery, n))
 }
 
 // renderRowJSON encodes one row as Render does: a map keyed by column name, so
