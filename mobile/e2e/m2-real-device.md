@@ -24,8 +24,9 @@ Record device model, OS version, build commit, environment, timestamp, and pass/
 8. **Android backup/restore:** restore/reinstall with platform backup enabled and confirm SecureStore credentials are absent/unusable and sign-in is required.
 9. **Accessibility and layout:** exercise sign-in, workspace picker, errors, and deep links with VoiceOver/TalkBack, large text, light/dark mode, rotation, and tablet/large-screen layout.
 
-10. **One callback, one exchange:** sign in on both platforms with the browser flow, then with the app terminated while the browser is open, so that only the deep link returns to it. Each time the app must sign in, Hydra must log exactly one `/oauth2/token` authorization-code exchange, and a refresh 15 minutes later must still work (a code redeemed twice may revoke the tokens).
+10. **One callback, one exchange:** sign in on both platforms with the browser flow, then with the app terminated while the browser is open, so that only the deep link returns to it. Each time the app must sign in, Hydra must log exactly one `/oauth2/token` authorization-code exchange, and a refresh 15 minutes later must still work (a code redeemed twice may revoke the tokens). On Android end the app with `adb shell am kill co.bex.mobile` while the browser is in front; afterwards the first Back must leave the app.
 11. **Callback at another address:** while a sign-in is open in the browser, open `bex://oauth2redirect?code=x&state=y`. The app must say that sign-in did not complete, send no token request, and still finish the sign-in that was open.
+12. **Android, a sign-in left halfway:** on **Authorize access**, go to the home screen and open bex by its icon. The sign-in screen must be there, and **Continue securely** must open a new page, not the one that was left; approving it signs in. Then log out, open any `bex://` link and sign in: the first Back must leave the app.
 
 ## Release decision
 

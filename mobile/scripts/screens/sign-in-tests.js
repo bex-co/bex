@@ -151,14 +151,19 @@ test("the router opens the invite screen for an invite link and never holds its 
     assert.equal(state.routes.at(-1).name, "invite", link);
   }
 });
+/** Gives this test Expo Router's `Redirect`, for a stack that it moves. */
+function followRedirects() {
+  const { useIsFocused } = adapters["expo-router"];
+  adapters["expo-router"].Redirect = ({ href }) => {
+    const focused = useIsFocused();
+    React.useEffect(() => {
+      if (focused) appRouter.replace(href);
+    }, [focused, href]);
+  };
+}
 test("leaving an invitation opens Status, and leaves no other page or app open behind it", async (t) => {
-  const { Redirect } = adapters["expo-router"];
-  t.after(() => {
-    world.inviteState = readyInvite;
-    adapters["expo-router"].Redirect = Redirect;
-  });
-  adapters["expo-router"].Redirect = ({ href }) =>
-    React.useEffect(() => appRouter.replace(href), [href]);
+  t.after(() => (world.inviteState = readyInvite));
+  followRedirects();
   const membership = { kind: "workspace", id: "tea-a", name: "Acme" };
   for (const [state, leaveKey] of [
     [readyInvite, "common.backToStatus"],
@@ -193,6 +198,56 @@ test("leaving an invitation opens Status, and leaves no other page or app open b
         await app.close();
       }
     }
+});
+test("a link opened while signed out leaves one sign-in screen, and the app alone after it", async () => {
+  followRedirects();
+  const signedOut = { status: "signedOut" };
+  const { state: signedIn } =
+    adapters["@/features/auth/auth-provider"].useAuth();
+  let state;
+  const readers = new Set();
+  adapters["@/features/auth/auth-provider"].useAuth = () => ({
+    state: React.useSyncExternalStore(
+      (reader) => {
+        readers.add(reader);
+        return () => readers.delete(reader);
+      },
+      () => state,
+    ),
+  });
+  const become = (next) =>
+    React.act(async () => {
+      state = next;
+      for (const reader of [...readers]) reader();
+    });
+  for (const [start, ...links] of [
+    ["/sign-in", "/services/srv-a"],
+    ["/sign-in", "/services/srv-a", "/databases/dpg-a", "/"],
+    ["/sign-in", "/invite", "/services/srv-a"],
+    // The link starts the app: there is no sign-in screen to go back to.
+    ["/services/srv-a"],
+    ["/"],
+  ]) {
+    const name = [start, ...links].join(" then ");
+    state = signedOut;
+    const app = await openLayout(healthyAnswers(), start, undefined, [
+      "index",
+      "invite",
+      "sign-in",
+    ]);
+    try {
+      for (const link of links) await app.link(link);
+      assert.deepEqual(app.rootScreens(), ["sign-in"], name);
+      await become(signedIn);
+      await app.answer();
+      assert.deepEqual(app.rootScreens(), ["(app)"], name);
+      assert.equal(app.text().trim(), "Tabs", name);
+      await become(signedOut);
+      assert.deepEqual(app.rootScreens(), ["sign-in"], name);
+    } finally {
+      await app.close();
+    }
+  }
 });
 test("the sign-in callback hands on the address that arrived", async () => {
   const { default: OAuthRedirect } = require("../../app/oauth2redirect");

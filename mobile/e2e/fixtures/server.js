@@ -468,6 +468,9 @@ function createServer({ origin, onProblem = () => undefined }) {
           onProblem(`${operation.operationName}: ${message}`);
         return json(200, result);
       }
+      case "POST /v1/oauth/revoke":
+        response.writeHead(204);
+        return response.end();
       case "GET /v1/logs":
         return json(200, logHistory());
       case "GET /v1/logs/subscribe": {

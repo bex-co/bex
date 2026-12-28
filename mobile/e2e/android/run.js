@@ -110,6 +110,23 @@ const journeys = {
     }
     await back();
   },
+  // The person leaves the browser by the app's icon and asks again, and then
+  // Android ends the app behind the browser: each once lost the sign-in. Last,
+  // because a failure leaves nobody signed in.
+  "sign-in again": async () => {
+    await tap("Open menu");
+    await tap(/^Signed in as Fixture Owner /);
+    await tapAt(await reach("Log out"));
+    await tap("LOG OUT");
+    await tap("Continue securely");
+    await see("Allow fixture sign-in", 60);
+    await device.openFromIcon();
+    await tap("Continue securely");
+    await see("Allow fixture sign-in", 60);
+    await device.endApp();
+    await tap("Allow fixture sign-in");
+    await see(SERVICE_ROW, 90);
+  },
 };
 
 const problems = [];

@@ -1,8 +1,9 @@
 import { useRef } from "react";
-import { Redirect, Stack } from "expo-router";
+import { Stack } from "expo-router";
 import { useTheme } from "@/common/theme";
 import { AuthStateScreen, OpeningScreen } from "@/features/auth/auth-screen";
 import { useAuth } from "@/features/auth/auth-provider";
+import { SignInRedirect } from "@/features/auth/sign-in-redirect";
 import { useRetainedRepoFrequency } from "@/features/agent-sessions/composer/use-retained-repo-frequency";
 import {
   useWorkspace,
@@ -120,7 +121,7 @@ export default function AppLayout() {
   if (state.status === "loading") {
     return <OpeningScreen />;
   }
-  if (state.status !== "signedIn") return <Redirect href="/sign-in" />;
+  if (state.status !== "signedIn") return <SignInRedirect />;
   return (
     <WorkspaceProvider key={state.session.sessionId}>
       <CapabilitiesProvider>

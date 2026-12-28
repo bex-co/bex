@@ -166,6 +166,23 @@ async function restartApp() {
   await shell("am", "start", "-n", `${PACKAGE}/.MainActivity`);
 }
 
+/** The app comes to the front as it is, unless Android has ended it. */
+async function openFromIcon() {
+  const main = "-a android.intent.action.MAIN";
+  const launcher = "-c android.intent.category.LAUNCHER";
+  await shell(`am start ${main} ${launcher} -n ${PACKAGE}/.MainActivity`);
+}
+
+/** As Android does to an app behind another one when memory is short. */
+async function endApp() {
+  for (let second = 0; second < 30; second++) {
+    await shell("am", "kill", PACKAGE);
+    if (!(await shell(`pidof ${PACKAGE} || true`)).trim()) return;
+    await sleep(1000);
+  }
+  throw new Error("Android did not end the app");
+}
+
 async function prepare(apk) {
   for (const scale of ["window", "transition"])
     await shell("settings", "put", "global", `${scale}_animation_scale`, "0");
@@ -241,7 +258,9 @@ const setRotation = (quarter) =>
 module.exports = {
   adb,
   back,
+  endApp,
   keepEvidence,
+  openFromIcon,
   prepare,
   reach,
   rebuildWith,

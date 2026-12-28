@@ -308,7 +308,13 @@ export class ExpoOAuthTransport implements OAuthTransport {
 
     let result: Awaited<ReturnType<AuthRequest["promptAsync"]>>;
     try {
-      result = await request.promptAsync(discovery, { url: authorizationUrl });
+      result = await request.promptAsync(discovery, {
+        url: authorizationUrl,
+        // Android: the page lies over the app and goes when the app comes back.
+        // In a task of its own it stays, and the next sign-in shows that old
+        // page again, whose answer is refused.
+        createTask: false,
+      });
     } catch (error) {
       await this.clearPendingIfStateMatches(request.state);
       throw error;

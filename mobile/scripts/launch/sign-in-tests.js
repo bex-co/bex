@@ -59,6 +59,8 @@ test("a sign-in asks Hydra for what authorize-request.json lists and nothing els
         usePKCE: true,
         codeChallengeMethod: "S256",
       });
+      // Android would show an earlier page again: e2e/android/run.js.
+      assert.equal(world.server.browserTask, false);
       await signOut();
       await a.finish();
     }
@@ -308,6 +310,27 @@ test("on Android, a sign-in ends on the screen that asked, and on Status when it
     assert.deepEqual(pages.names(), ["/sign-in"]);
     assert.equal(a.screen(), "redirect /(app)");
   });
+});
+test("an app that Android ended starts at the link that brought it back, once", (t) => {
+  t.after(resetRoute);
+  const { redirectSystemPath } = require("../../app/+native-intent");
+  const home = "bex:///";
+  const opens = (told, last, initial = true) => {
+    world.linkingURL = last;
+    return redirectSystemPath({ path: told, initial });
+  };
+  const callback = "co.bex.mobile:/oauth2redirect?code=c&state=ended";
+  const service = "bex://services/srv-a";
+  assert.equal(opens(home, null), home);
+  // The router is told of the app's first start: from the icon, or by a link.
+  assert.equal(opens(home, callback), callback);
+  assert.equal(opens(service, `${callback}-2`), `${callback}-2`);
+  assert.equal(opens(home, inviteLink("7")), "/invite");
+  // Android builds the screen again in the running app.
+  assert.equal(opens(home, inviteLink("7")), home);
+  assert.equal(opens(service, service, false), service);
+  assert.equal(opens(home, service), home);
+  assert.equal(opens(home, service), home);
 });
 test("a callback at another address is refused unredeemed, and one that failed can be tried again", async () => {
   seed({ workspace: null });

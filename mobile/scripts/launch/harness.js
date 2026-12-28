@@ -137,7 +137,8 @@ class AuthRequest {
     world.server.authorizedAt = discovery.authorizationEndpoint;
     return discovery.authorizationEndpoint;
   };
-  promptAsync = async () => {
+  promptAsync = async (_, { createTask }) => {
+    world.server.browserTask = createTask;
     const answer = world.server.refusal ?? "code=c";
     world.server.callback = `co.bex.mobile:/oauth2redirect?${answer}&state=${this.state}`;
     await world.server.prompt?.();
@@ -296,6 +297,10 @@ const adapters = {
         },
         () => world.connectivity,
       ),
+  },
+  // It moves the real router, over which screens/sign-in-tests.js tests it.
+  "@/features/auth/sign-in-redirect": {
+    SignInRedirect: () => h("Text", null, "redirect /sign-in"),
   },
   // Beside the way to the first screen, with requests of their own.
   "@/components/app-drawer": { AppDrawerProvider: passThrough },

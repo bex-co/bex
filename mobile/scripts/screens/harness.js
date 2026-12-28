@@ -173,6 +173,7 @@ const adapters = {
     setItemAsync: async () => undefined,
   },
   "expo-linking": {
+    getLinkingURL: () => null,
     useLinkingURL: () => null,
     clearInitialURL: () => undefined,
   },
@@ -1098,15 +1099,20 @@ async function openLayout(
     linking: { config, getStateFromPath },
   };
   const noRouter = { ...appRouter };
+  // As the router's queue does, once the effects that ask for a move are done:
+  // before that, a stack that has just opened a page does not show it yet.
   const go =
     (type) =>
     (href, { dangerouslySingular } = {}) =>
-      ref.dispatch(
-        getNavigateAction(href, {}, type, false, dangerouslySingular),
+      queueMicrotask(() =>
+        ref.dispatch(
+          getNavigateAction(href, {}, type, false, dangerouslySingular),
+        ),
       );
   Object.assign(appRouter, {
     navigate: go("NAVIGATE"),
     replace: go("REPLACE"),
+    dismissTo: go("POP_TO"),
     canDismiss: () => {
       let state = ref.getRootState();
       while (state?.routes.length === 1) state = state.routes[0].state;

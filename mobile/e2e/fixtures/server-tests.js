@@ -146,6 +146,8 @@ test("data needs a token of this issuer, and a missing answer is told", () =>
     const headers = { authorization: `Bearer ${access_token}` };
     const { logs } = await (await fetch(`${base}/v1/logs`, { headers })).json();
     assert.equal(logs[0].message, NEWEST_LOG);
+    const revoke = { method: "POST", headers };
+    assert.equal((await fetch(`${base}/v1/oauth/revoke`, revoke)).status, 204);
     assert.equal((await fetch(`${base}/v1/new`, { headers })).status, 404);
     assert.match(problems[1], /GET \/v1\/new is not in the fixture/);
   }));
