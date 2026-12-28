@@ -160,19 +160,41 @@ test("a missing asset answers 404 no-store, never the HTML shell", async () => {
   }
 });
 
-test("a missing asset keeps the security headers whatever Host the request names", async () => {
+// `fetch` would send the Host of its URL and encode the target.
+async function getAs(host, path) {
+  const { hostname, port } = new URL(origin);
   const res = await new Promise((resolve, reject) => {
-    // `fetch` would send the Host of its URL.
     get(
-      `${origin}/${ASSETS}/qa-missing.js`,
-      { headers: { Host: "x:99999" } },
+      {
+        hostname,
+        port,
+        path,
+        headers: { Host: host },
+        signal: AbortSignal.timeout(10_000),
+      },
       (answer) => resolve(answer.resume()),
     ).on("error", reject);
   });
+  for (const name of SECURITY_HEADERS) {
+    assert.ok(res.headers[name], `${host} ${path} lacks ${name}`);
+  }
+  return res;
+}
+
+test("a missing asset keeps the security headers whatever Host the request names", async () => {
+  const res = await getAs("x:99999", `/${ASSETS}/qa-missing.js`);
   assert.equal(res.statusCode, 404);
   assert.equal(res.headers["cache-control"], "no-store");
-  for (const name of SECURITY_HEADERS) {
-    assert.ok(res.headers[name], `the answer lacks ${name}`);
+});
+
+// srvx (1.0.9 and later) reads a Host that is none as an unknown one, so the
+// pages answer whatever the request names.
+test("every request is answered, whatever its Host and its target hold", async () => {
+  for (const host of ["x", "x:99999", "x:port", "999.999.999.999"]) {
+    for (const path of ["/auth/error?a='", "/auth/error?a=1"]) {
+      const res = await getAs(host, path);
+      assert.equal(res.statusCode, 200, `${host} ${path}`);
+    }
   }
 });
 
