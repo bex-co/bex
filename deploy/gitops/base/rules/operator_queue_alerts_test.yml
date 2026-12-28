@@ -186,8 +186,35 @@ tests:
               controller: database
             exp_annotations:
               summary: "The operator's database controller fails 100% of its passes"
-              description: "Over half of this controller's reconcile passes in the last hour returned an error, and it has gone on for 30 minutes, so what it manages is not converging. The error and the object are in the operator's log: kubectl -n bex-system logs deploy/bex-controller-manager, the lines with \"Reconciler error\" and this controller's name. The same error on many objects is a platform fault (a permission, a missing credential, an API that is down); on one object it may be that object's own spec. Context: w4/879."
+              description: "Over half of this controller's reconcile passes in the last hour returned an error or lost a write race, and it has gone on for 30 minutes, so what it manages is not converging. The error and the object are in the operator's log: kubectl -n bex-system logs deploy/bex-controller-manager, the lines with \"Reconciler error\" or \"lost a write race; trying again\" and this controller's name. The same error on many objects is a platform fault (a permission, a missing credential, an API that is down); on one object it may be that object's own spec. Context: w4/879, w6/466."
       - eval_time: 120m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: *failing
+      - eval_time: 170m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: *failing
+  # w6/466: a lost write race counts as "requeue", with no error at all, and an
+  # object that loses every one is as stuck. A poll counts as "requeue_after".
+  - name: a controller losing most of its write races fires, one that polls stays quiet
+    interval: 1m
+    input_series:
+      # One object, retried with the backoff an error gets.
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="database",result="requeue"}
+        values: 0x10 12 14 15 15 16 16x5 17x10 18x16 19x16 20x16 21x16 22x16 23x16 24x16 25x16 26x16
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="database",result="error"}
+        values: 0x180
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="database",result="success"}
+        values: 5x180
+      # Every pass asks to run again in a minute, and none lost a race.
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="keyvalue",result="requeue_after"}
+        values: 0+1x180
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="keyvalue",result="requeue"}
+        values: 0x180
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: []
+      - eval_time: 50m
         alertname: BexOperatorControllerFailing
         exp_alerts: *failing
       - eval_time: 170m

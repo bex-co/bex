@@ -1223,21 +1223,25 @@ groups:
       # while the object is still stuck. The last clause ends it 20 minutes
       # after the last error, so a short burst on a quiet controller never
       # lasts the 30 minutes. A busy controller (App) hides one failing object.
+      # A pass that lost a write race counts as "requeue", not "error" (w6/440),
+      # and an object that loses every race never converges either, so both
+      # count (w6/466). The match is anchored: "requeue_after", the ordinary
+      # poll, stays out.
       - alert: BexOperatorControllerFailing
         expr: |
           (
-            sum by (controller) (increase(controller_runtime_reconcile_total{job="bex-operator",result="error"}[1h]))
+            sum by (controller) (increase(controller_runtime_reconcile_total{job="bex-operator",result=~"error|requeue"}[1h]))
             / sum by (controller) (increase(controller_runtime_reconcile_total{job="bex-operator"}[1h]))
             > 0.5
           )
-          and sum by (controller) (increase(controller_runtime_reconcile_total{job="bex-operator",result="error"}[1h])) >= 3
-          and sum by (controller) (increase(controller_runtime_reconcile_total{job="bex-operator",result="error"}[20m])) > 0
+          and sum by (controller) (increase(controller_runtime_reconcile_total{job="bex-operator",result=~"error|requeue"}[1h])) >= 3
+          and sum by (controller) (increase(controller_runtime_reconcile_total{job="bex-operator",result=~"error|requeue"}[20m])) > 0
         for: 30m
         labels:
           severity: warning
         annotations:
           summary: "The operator's {{ $labels.controller }} controller fails {{ $value | humanizePercentage }} of its passes"
-          description: "Over half of this controller's reconcile passes in the last hour returned an error, and it has gone on for 30 minutes, so what it manages is not converging. The error and the object are in the operator's log: kubectl -n bex-system logs deploy/bex-controller-manager, the lines with \"Reconciler error\" and this controller's name. The same error on many objects is a platform fault (a permission, a missing credential, an API that is down); on one object it may be that object's own spec. Context: w4/879."
+          description: "Over half of this controller's reconcile passes in the last hour returned an error or lost a write race, and it has gone on for 30 minutes, so what it manages is not converging. The error and the object are in the operator's log: kubectl -n bex-system logs deploy/bex-controller-manager, the lines with \"Reconciler error\" or \"lost a write race; trying again\" and this controller's name. The same error on many objects is a platform fault (a permission, a missing credential, an API that is down); on one object it may be that object's own spec. Context: w4/879, w6/466."
 
       # A queue that stays long with fast passes (w21/m421 t001): a platform
       # container whose CPU limit is below its bursts. The operator ran at
