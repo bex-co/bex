@@ -14,8 +14,9 @@
 # Requires: kubectl (built-in kustomize), helm, yq v4, ssh-keygen. fga, promtool,
 # amtool and PyYAML may be missing outside CI: their steps are skipped with a WARN.
 # A dev host's ~/.local/toolchains/bin copies are used when PATH lacks them (w37/040).
-# Exit 0 clean, 1 a check failed, 75 the network failed: outside CI a chart that
-# cannot be downloaded stops the run with a WARN, when nothing failed before it.
+# Exit 0 clean, 1 a check failed, 75 the network failed: outside CI a chart or
+# Argo CD's manifest that cannot be downloaded stops the run with a WARN, when
+# nothing failed before it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=lib/toolchains-path.sh
@@ -68,11 +69,16 @@ pull_chart() {
   local rc=0 checker="${BASH_SOURCE[1]:-$0}"
   chart_archive=$(bash scripts/ops/helm-artifact.sh pull "$1" "$2") || rc=$?
   if [ "$rc" = 75 ] && ! in_ci; then
-    echo "WARN: the network failed for the $1 chart, so not checked: ${checker##*/} and every check after it" >&2
-    [ "$fail" = 0 ] || { echo "FAIL: see errors above" >&2; exit 1; }
-    exit 75
+    network_failed "the $1 chart" "${checker##*/} and every check after it"
   fi
   return "$rc"
+}
+
+# network_failed WHAT UNCHECKED: end a run outside CI whose download of WHAT failed.
+network_failed() {
+  echo "WARN: the network failed for $1, so not checked: $2" >&2
+  [ "$fail" = 0 ] || { echo "FAIL: see errors above" >&2; exit 1; }
+  exit 75
 }
 
 # One file per check. Those sourced here share this shell and run in this order:
@@ -167,6 +173,9 @@ pull_chart() {
 # order. Add a check as a new file and a line here, and a manifest it must
 # refuse to scripts/gitops-checks.test.sh.
 bash scripts/lib/gitops-argo-sources.sh "$tmp/prod-apps.yaml" >"$tmp/argo-sources.yaml"
+argocd_rc=0
+bash scripts/ops/argocd-manifest.sh >"$tmp/argocd-install.yaml" || argocd_rc=$?
+[ "$argocd_rc" != 75 ] || in_ci || network_failed "Argo CD's manifest" "the independent checks"
 independent_pids=()
 independent() {
   GITOPS_RENDERS="$tmp" "$@" >"$tmp/independent-${#independent_pids[@]}" 2>&1 &
@@ -184,6 +193,7 @@ independent bash scripts/gitops-checks/edge-cache-tier-boundary.sh
 independent bash scripts/gitops-checks/client-side-applied-objects-fit-annotation.sh
 independent bash scripts/gitops-checks/control-plane-ports-refuse-edge-monitoring.sh
 independent bash scripts/gitops-checks/sandbox-snapshot-jobs-admission-knows-its-nodes.sh
+independent bash scripts/gitops-checks/argocd-install-needs-no-patch.sh
 for i in "${!independent_pids[@]}"; do
   rc=0
   wait "${independent_pids[$i]}" || rc=$?

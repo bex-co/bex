@@ -27,13 +27,14 @@ trap gitops_check_exit EXIT
 # gitops_render NAME: print the path of a rendered manifest. gitops-validate.sh
 # renders each once and names their directory in GITOPS_RENDERS; a check run
 # alone renders what it needs. argo-sources is what production's Argo CD
-# Applications deploy besides the other two (scripts/lib/gitops-argo-sources.sh).
+# Applications deploy besides the other two (scripts/lib/gitops-argo-sources.sh);
+# argocd-install is Argo CD itself (scripts/ops/argocd-manifest.sh).
 gitops_render() {
   local source out
   case "$1" in
     bex-operator-prod) source=lego/operator/config/prod ;;
     prod-apps) source=deploy/gitops/overlays/prod ;;
-    argo-sources) ;;
+    argo-sources | argocd-install) ;;
     *) echo "FAIL: gitops_render knows no render named $1" >&2; return 1 ;;
   esac
   if [ -n "${GITOPS_RENDERS:-}" ]; then
@@ -42,6 +43,9 @@ gitops_render() {
   elif [ "$1" = argo-sources ]; then
     out="$check_tmp/$1.yaml"
     bash scripts/lib/gitops-argo-sources.sh "$(gitops_render prod-apps)" >"$out" || return 1
+  elif [ "$1" = argocd-install ]; then
+    out="$check_tmp/$1.yaml"
+    bash scripts/ops/argocd-manifest.sh >"$out" || return 1
   else
     out="$check_tmp/$1.yaml"
     kubectl kustomize "$source" >"$out" || return 1

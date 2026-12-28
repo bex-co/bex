@@ -1,0 +1,28 @@
+# The Argo CD install production runs: scripts/ops/argocd-manifest.sh puts the
+# pinned upstream install.yaml beside this file and renders it, and deploy.yml
+# applies the result. Argo CD runs on the platform pool (w1/m19/t003).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - install.yaml
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment|StatefulSet
+    # A strategic merge patch must name an object; the target above picks them.
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: any
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              bex.co/pool: platform
+            tolerations:
+              - key: bex.co/platform
+                operator: Equal
+                value: "true"
+                effect: NoSchedule

@@ -1149,27 +1149,16 @@ jobs:
       # --- 3. install Argo CD on the app cluster (idempotent) ---
       # --server-side: the argo install bundles CRDs (applicationsets) whose schema
       # exceeds kubectl's 256KB last-applied-config annotation limit; SSA avoids it.
+      # The manifest already carries bex's scheduling on the platform pool, so
+      # applying it unchanged rolls nothing. Patching that in after the apply
+      # rolled all seven workloads twice in every deploy (w33/042).
       - name: install Argo CD
-        env:
-          ARGO_INSTALL_COMMIT: e1becb74c728a992804d39c3ceb2e9e6ae58f0ae
-          ARGO_INSTALL_SHA256: 752b5a2681f2522fc78ea12ba2d23be44a4523cfa5d9a55cf1907909cc23fc5d
         run: |
           argo_manifest="$RUNNER_TEMP/argocd-install.yaml"
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$argo_manifest" \
-            "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGO_INSTALL_COMMIT}/manifests/install.yaml"
-          printf '%s  %s\n' "$ARGO_INSTALL_SHA256" "$argo_manifest" | sha256sum -c -
+          bash scripts/ops/argocd-manifest.sh >"$argo_manifest"
           kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
           kubectl apply --server-side --force-conflicts -n argocd \
             -f "$argo_manifest"
-          # w1/m19 t003: Argo CD itself rides the platform pool (upstream install
-          # carries no scheduling; patching here keeps us on the stock manifest).
-          # Idempotent: re-patching the same values causes no rollout.
-          SCHED='{"spec":{"template":{"spec":{"nodeSelector":{"bex.co/pool":"platform"},"tolerations":[{"key":"bex.co/platform","operator":"Equal","value":"true","effect":"NoSchedule"}]}}}}'
-          for d in argocd-server argocd-repo-server argocd-applicationset-controller \
-                   argocd-notifications-controller argocd-dex-server argocd-redis; do
-            kubectl -n argocd patch deployment "$d" --type strategic -p "$SCHED"
-          done
-          kubectl -n argocd patch statefulset argocd-application-controller --type strategic -p "$SCHED"
           # w6/m518: an old SNI proxy pod keeps relaying its clients after the
           # node's new pod is Ready, and Argo's built-in DaemonSet check reads
           # that as a roll in progress, so bex-operator would stay Progressing.
@@ -1227,6 +1216,21 @@ jobs:
       # --- 4. point Argo at the repo; it reconciles the whole platform ---
       - name: apply prod app-of-apps
         run: kubectl apply -f deploy/gitops/bootstrap/prod.yaml
+
+      # Argo reads git only every two to three minutes, which was most of the
+      # wait below (w33/042). Ask it to read now the parent, which passes its
+      # children their pins, and the two OpenSandbox applications, whose pins are
+      # in their own sources. Not bex-operator: its image pin comes through the
+      # parent, so reading its own source first would roll bex-api twice. Not
+      # every application either: that is the burst of w6/100. On a new cluster
+      # the children do not exist yet; one not refreshed waits for the next poll.
+      - name: refresh the applications this deploy waits for
+        if: ${{ env.SUPERSEDED != 'true' }}
+        run: |
+          for app in bex-platform-prod opensandbox-server opensandbox-controller; do
+            kubectl -n argocd annotate application "$app" argocd.argoproj.io/refresh=normal --overwrite \
+              || echo "$app not refreshed; Argo reads it at its next poll"
+          done
 
       - name: install internal control-plane credential
         run: |

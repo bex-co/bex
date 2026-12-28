@@ -32,8 +32,8 @@ fail() {
   fails=$((fails + 1))
 }
 
-if ! grep -qF "ARGO_INSTALL_COMMIT: ${argo_install_commit}" "$root/.github/workflows/deploy.yml"; then
-  fail "deploy.yml no longer installs Argo CD ${argo_install_commit}: compare its DaemonSet health check with $lua and move the image in $0"
+if ! grep -qxF "ARGO_INSTALL_COMMIT=${argo_install_commit}" "$root/scripts/ops/argocd-manifest.sh"; then
+  fail "scripts/ops/argocd-manifest.sh no longer installs Argo CD ${argo_install_commit}: compare its DaemonSet health check with $lua and move the image in $0"
 fi
 
 # The key the operator writes is the key the script reads.

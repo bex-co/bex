@@ -11,6 +11,7 @@ mkdir "$tmp/good" "$tmp/bad" "$tmp/empty"
 kubectl kustomize lego/operator/config/prod >"$tmp/good/bex-operator-prod.yaml"
 kubectl kustomize deploy/gitops/overlays/prod >"$tmp/good/prod-apps.yaml"
 bash scripts/lib/gitops-argo-sources.sh "$tmp/good/prod-apps.yaml" >"$tmp/good/argo-sources.yaml"
+bash scripts/ops/argocd-manifest.sh >"$tmp/good/argocd-install.yaml"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -182,6 +183,30 @@ refuses $snapshots "MachineDeployment bex-tenant-0 (nodes like bex-tenant-0-abcd
 refuses $snapshots "must bind bex-sandbox-snapshot-jobs with Deny,Audit, not 'bex-sandbox-snapshot-jobs Audit'" \
   '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-sandbox-snapshot-jobs") | .spec.validationActions) = ["Audit"]' prod-apps
 refuses $snapshots "the policy has no rule on the node's name" "del($snapshot_jobs | .spec.validations[0])" prod-apps
+argocd=argocd-install-needs-no-patch
+controller='select(.kind == "StatefulSet" and .metadata.name == "argocd-application-controller")'
+refuses $argocd "StatefulSet/argocd-application-controller renders without the platform pool's" \
+  "del($controller | .spec.template.spec.nodeSelector.\"bex.co/pool\")" argocd-install
+refuses $argocd "StatefulSet/argocd-application-controller renders without the platform pool's" \
+  "del($controller | .spec.template.spec.tolerations)" argocd-install
+# A kind the kustomization does not target yet, as a new Argo CD could add.
+refuses $argocd "DaemonSet/argocd-server renders without the platform pool's" \
+  '(select(.kind == "Deployment" and .metadata.name == "argocd-server") | .kind) = "DaemonSet" | del(select(.kind == "DaemonSet") | .spec.template.spec.nodeSelector)' argocd-install
+refuses $argocd "renders no workload" 'select(.kind != "Deployment" and .kind != "StatefulSet")' argocd-install
+# refuses_workflow MESSAGE SED_EDIT: the same check with deploy.yml changed by SED_EDIT.
+refuses_workflow() {
+  sed "$2" .github/workflows/deploy.yml >"$tmp/deploy.yml"
+  ! cmp -s .github/workflows/deploy.yml "$tmp/deploy.yml" || fail "the edit for $argocd changed nothing: $2"
+  if DEPLOY_WORKFLOW="$tmp/deploy.yml" GITOPS_RENDERS="$tmp/good" bash "scripts/gitops-checks/$argocd.sh" >"$tmp/out" 2>&1; then
+    fail "$argocd passes a deploy.yml with: $2"
+  fi
+  grep -qF "$1" "$tmp/out" || fail "$argocd did not say '$1': $(cat "$tmp/out")"
+}
+refuses_workflow "patches a workload's scheduling after the apply" \
+  '/-f "$argo_manifest"/a\          kubectl -n argocd patch deployment "$d" --type strategic -p "$SCHED"'
+refuses_workflow "patches a workload's scheduling after the apply" \
+  '/-f "$argo_manifest"/a\          kubectl -n argocd patch statefulset argocd-application-controller --type strategic -p "$SCHED"'
+refuses_workflow "no longer applies the render" 's|bash scripts/ops/argocd-manifest.sh >|curl -o |'
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"

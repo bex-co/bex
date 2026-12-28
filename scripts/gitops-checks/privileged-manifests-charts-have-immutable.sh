@@ -8,16 +8,19 @@ if grep -En 'repoURL: https://|chart:' deploy/gitops/base/*.yaml; then
   fail=1
 fi
 if grep -En 'raw\.githubusercontent\.com/.+/v[0-9].+/(manifests/)?install\.yaml|helm repo add' \
-  .github/workflows/deploy.yml .github/workflows/app-cluster.yml; then
+  .github/workflows/deploy.yml .github/workflows/app-cluster.yml scripts/ops/argocd-manifest.sh; then
   echo "FAIL: production workflows retain a mutable privileged artifact resolver" >&2
   fail=1
 fi
+grep -qF 'bash scripts/ops/helm-artifact.sh mirror' .github/workflows/deploy.yml || {
+  echo "FAIL: deploy workflow lost immutable artifact gate: bash scripts/ops/helm-artifact.sh mirror" >&2
+  fail=1
+}
 for required in \
-  'ARGO_INSTALL_COMMIT: e1becb74c728a992804d39c3ceb2e9e6ae58f0ae' \
-  'ARGO_INSTALL_SHA256: 752b5a2681f2522fc78ea12ba2d23be44a4523cfa5d9a55cf1907909cc23fc5d' \
-  'bash scripts/ops/helm-artifact.sh mirror'; do
-  grep -qF "$required" .github/workflows/deploy.yml || {
-    echo "FAIL: deploy workflow lost immutable artifact gate: $required" >&2
+  'ARGO_INSTALL_COMMIT=e1becb74c728a992804d39c3ceb2e9e6ae58f0ae' \
+  'ARGO_INSTALL_SHA256=752b5a2681f2522fc78ea12ba2d23be44a4523cfa5d9a55cf1907909cc23fc5d'; do
+  grep -qxF "$required" scripts/ops/argocd-manifest.sh || {
+    echo "FAIL: scripts/ops/argocd-manifest.sh lost immutable artifact gate: $required" >&2
     fail=1
   }
 done

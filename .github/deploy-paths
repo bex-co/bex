@@ -12,6 +12,9 @@ dashboard/**
 deploy/opensandbox/**
 deploy/gitops/**
 .github/workflows/deploy.yml
+# Argo CD's own manifest and health check, which deploy.yml applies.
+deploy/argocd/**
+scripts/ops/argocd-manifest.sh
 # The build installs Syft from it for the SBOMs.
 scripts/ops/install-syft.py
 # The test suites run on every push touching their own paths, so a change only
