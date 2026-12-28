@@ -1,6 +1,6 @@
 # w22 · m1228 — Six bex-only aliases are retired: each operation keeps one name on REST, GraphQL and MCP
 
-**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** blocked (pin must carry `bef457ad54`; t001 to t005 done in `b268eaec69`, t006 to t009 in `bef457ad54`, t010 next)
+**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** done (t001 to t005 in `b268eaec69`, t006 to t009 in `bef457ad54`, t010 read the definition of done on production on 2026-12-28)
 
 ## Tasks (in order)
 
@@ -15,7 +15,7 @@
 | [t007](done/t007.md) | Render parity — **DONE** | 20m | t002, t003, t004, t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 10m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 20m | t007 |
-| [t010](t010.md) | Closeout | 15m | t008, t009 |
+| [t010](done/t010.md) | Closeout — **DONE** | 15m | t008, t009 |
 
 Total: **10 tasks, ~4h**.
 
@@ -84,6 +84,12 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 - t006 to t009 shipped in `bef457ad54`: GraphQL `ServiceEventDetails` no longer serves `instanceCountFrom` and `instanceCountTo`, and `retired_aliases_test.go` holds the nine retired names and the kept ones. The ship also filed w22/151, the released mobile app's metrics query, which predates this milestone.
 - **Gate:** pin must carry `bef457ad54`. Point 2 of the definition of done names the two fields, so t010 reads production only once it runs that commit. No open-tab wait applies: no dashboard bundle since pin `0b50592a0e70` asks for them.
 - **On resume:** t010 as written, signed in as the QA user (`bash scripts/qa-login.sh`; an unsigned request to `/v1/git/connection`, `/v1/git/connections` or `/mcp` answers 401): `tools/list`, the schema's `ServiceEventDetails`, `Query`, `Mutation` and `Service`, `GET` and `DELETE /v1/git/connection` against an unknown route's 404, `get_datastore_metrics`, and `update_service` with `idleTTLSeconds` 0 (dry run) and 600.
+
+## Unblock (2026-12-28, at `986c3b0afb`)
+
+- **Source:** verified finding; the gate cleared by itself. Production's pin `84d77a001cb5` (rolled by `c1b6ae666d`, 2026-12-28T23:33Z) carries `bef457ad54` (`git merge-base --is-ancestor bef457ad54 84d77a001cb5`). `bex-api` runs that pin's controller digest `e96b1548b1cc` (both pods up since 23:37Z), and `dashboard` its digest `60175979bb59`.
+- **No decision changes.** It affects w22/m1228/t010 alone, the one open task.
+- **Next:** t010 as written. It read every point of the definition of done on production the same day and closed the milestone ([its result](done/t010.md#result-2026-12-28-on-pin-84d77a001cb5)).
 
 ## Not in this milestone
 
