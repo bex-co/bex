@@ -75,13 +75,11 @@ function SignUpMessageContent(props: OryMessageContentProps) {
 
 /**
  * The sign-up page's overrides: the auth flows' own, plus the terms line and
- * the way in for an email that has an account. Kept
- * out of `auth-form-overrides.tsx`, which the other auth pages' tests load
- * under a mocked `@ory/elements-react/theme`.
+ * the way in for an email that has an account.
  */
 // eslint-disable-next-line react-refresh/only-export-components -- Ory override map, not a component
 export const oryRegistrationFormOverrides: OryFlowComponentOverrides = {
   ...oryAuthFormOverrides,
   Node: { ...oryAuthFormOverrides.Node, Button: SignUpNodeButton },
-  Message: { Content: SignUpMessageContent },
+  Message: { ...oryAuthFormOverrides.Message, Content: SignUpMessageContent },
 };

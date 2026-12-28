@@ -1,11 +1,16 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type {
   OryFlowComponentOverrides,
-  OryFormRootProps,
   OryNodeInputProps,
 } from "@ory/elements-react";
 import { Eye, EyeOff } from "lucide-react";
 import { oryHideCardLogo } from "@/common/lib/ory/config";
+import {
+  AuthFormRoot,
+  FieldLabel,
+  FormMessages,
+  useFieldRefusal,
+} from "@/common/lib/ory/form-refusal";
 import { OryMessageContent } from "@/common/lib/ory/ory-message-content";
 import { OryToast } from "@/common/lib/ory/ory-toast";
 import {
@@ -49,6 +54,7 @@ const textInputClassName = cn(
  */
 export function UniqueIdPasswordInput({ inputProps }: OryNodeInputProps) {
   const { t } = useTranslations();
+  const refusal = useFieldRefusal();
   const [visible, setVisible] = useState(false);
   const { id, ...rest } = inputProps;
   const toggleId = id ? `${id}-visibility` : undefined;
@@ -65,6 +71,7 @@ export function UniqueIdPasswordInput({ inputProps }: OryNodeInputProps) {
     >
       <input
         {...rest}
+        {...refusal}
         id={id}
         required
         type={visible ? "text" : "password"}
@@ -156,6 +163,7 @@ function isOtherEditable(target: EventTarget | null, otp: HTMLInputElement) {
 export function OtpCodeInput({ inputProps }: OryNodeInputProps) {
   const lastAutoSubmitted = useRef<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const refusal = useFieldRefusal();
 
   // Page-wide paste capture: the code entry is this page's single job, so a
   // paste ANYWHERE (input focused or not) that contains a six-digit code
@@ -183,6 +191,7 @@ export function OtpCodeInput({ inputProps }: OryNodeInputProps) {
     <input
       data-testid={`ory/form/node/input/${inputProps.name}`}
       {...inputProps}
+      {...refusal}
       ref={(element: HTMLInputElement | null) => {
         inputRef.current = element;
         inputProps.ref?.(element);
@@ -228,6 +237,7 @@ export function OtpCodeInput({ inputProps }: OryNodeInputProps) {
 
 function AuthNodeInput(props: OryNodeInputProps) {
   const { inputProps } = props;
+  const refusal = useFieldRefusal();
 
   if (inputProps.type === "password") {
     return <UniqueIdPasswordInput {...props} />;
@@ -247,6 +257,7 @@ function AuthNodeInput(props: OryNodeInputProps) {
     <input
       data-testid={`ory/form/node/input/${inputProps.name}`}
       {...inputProps}
+      {...refusal}
       type={isEmail ? "email" : inputProps.type}
       required={isEmail ? true : undefined}
       autoComplete={
@@ -254,29 +265,6 @@ function AuthNodeInput(props: OryNodeInputProps) {
       }
       className={textInputClassName}
     />
-  );
-}
-
-/**
- * Ory's DefaultFormContainer sets `noValidate`, so empty password login
- * submits silently. Drop that flag so `required` / `type="email"` from
- * AuthNodeInput can surface native validation feedback.
- */
-function AuthFormRoot({
-  children,
-  onSubmit,
-  action,
-  method,
-}: OryFormRootProps) {
-  return (
-    <form
-      onSubmit={onSubmit}
-      action={action}
-      method={method}
-      className="grid gap-8"
-    >
-      {children}
-    </form>
   );
 }
 
@@ -291,6 +279,7 @@ const settingsInputClassName = cn(textInputClassName, "max-w-[488px]");
  */
 function SettingsNodeInput(props: OryNodeInputProps) {
   const { inputProps } = props;
+  const refusal = useFieldRefusal();
   if (inputProps.type === "password") {
     return <UniqueIdPasswordInput {...props} />;
   }
@@ -301,6 +290,7 @@ function SettingsNodeInput(props: OryNodeInputProps) {
     <input
       data-testid={`ory/form/node/input/${inputProps.name}`}
       {...inputProps}
+      {...refusal}
       className={
         inputProps.type === "hidden" ? undefined : settingsInputClassName
       }
@@ -316,13 +306,17 @@ function SettingsNodeInput(props: OryNodeInputProps) {
 function SettingsEmailInput({ inputProps }: OryNodeInputProps) {
   const { t } = useTranslations();
   const hintId = useId();
+  const refusal = useFieldRefusal();
   return (
     <>
       <input
         data-testid={`ory/form/node/input/${inputProps.name}`}
         {...inputProps}
+        {...refusal}
         readOnly
-        aria-describedby={hintId}
+        aria-describedby={[refusal["aria-describedby"], hintId]
+          .filter(Boolean)
+          .join(" ")}
         className={settingsInputClassName}
       />
       <p
@@ -337,7 +331,8 @@ function SettingsEmailInput({ inputProps }: OryNodeInputProps) {
 
 /**
  * The Settings flow's overrides: its inputs (above), its connected accounts
- * (`sso-buttons.tsx`), and its messages.
+ * (`sso-buttons.tsx`), and its messages, which a refused field names
+ * (`form-refusal.tsx`).
  * Ory renders a field's own messages through `Message.Content` (its default
  * label lists `node.messages` under the field: the settings guard's refusal of
  * an email change sits on `traits.email`) and the flow-level ones through
@@ -347,7 +342,11 @@ function SettingsEmailInput({ inputProps }: OryNodeInputProps) {
  */
 // eslint-disable-next-line react-refresh/only-export-components -- Ory override map, not a component
 export const orySettingsFormOverrides: OryFlowComponentOverrides = {
-  Node: { Input: SettingsNodeInput, SsoButton: SsoLinkButton },
+  Node: {
+    Input: SettingsNodeInput,
+    Label: FieldLabel,
+    SsoButton: SsoLinkButton,
+  },
   Form: { SsoSettings: SettingsSsoAccounts },
   Message: { Content: OryMessageContent, Toast: OryToast },
 };
@@ -357,11 +356,9 @@ export const orySettingsFormOverrides: OryFlowComponentOverrides = {
  * duplicate password id, restore empty-submit browser validation, and lay the
  * social sign-in buttons out as Render does, each with its logo and name
  * (w7/m468), below the e-mail form under "Or continue with" (w7/091,
- * `sso-buttons.tsx`), and word bex's own flow messages (the edge's "Too many
- * attempts", w7/m1091) in the dashboard's language.
- *
- * Intentionally avoids importing `@ory/elements-react/theme` (Vitest cannot
- * resolve its extensionless session-provider import; the app Vite config can).
+ * `sso-buttons.tsx`), word bex's own flow messages (the edge's "Too many
+ * attempts", w7/m1091) in the dashboard's language, and after a refused submit
+ * announce the message and focus the field to correct (`form-refusal.tsx`).
  */
 // eslint-disable-next-line react-refresh/only-export-components -- Ory override map, not a component
 export const oryAuthFormOverrides: OryFlowComponentOverrides = {
@@ -376,24 +373,31 @@ export const oryAuthFormOverrides: OryFlowComponentOverrides = {
   },
   Node: {
     Input: AuthNodeInput,
+    Label: FieldLabel,
     SsoButton: SsoSignInButton,
     // Elements routes `code`/`totp_code` nodes through Node.CodeInput, NOT
     // Node.Input (input-renderer's isPinCodeInput branch) — overriding Input
     // alone never sees the OTP field.
     CodeInput: OtpCodeInput,
   },
-  Message: { Content: OryMessageContent },
+  Message: { Root: FormMessages, Content: OryMessageContent },
 };
 
 /**
  * The forgot-password page's overrides: Ory's own recovery form without the
  * card logo, with sign-in's email field, the code field that submits itself,
- * as sign-up's and verification's do (w28-routine/001), and bex's flow
- * messages in the dashboard's language (w7/m1091).
+ * as sign-up's and verification's do (w28-routine/001), bex's flow messages in
+ * the dashboard's language (w7/m1091), and sign-in's answer to a refused submit
+ * (`form-refusal.tsx`).
  */
 // eslint-disable-next-line react-refresh/only-export-components -- Ory override map, not a component
 export const oryRecoveryFormOverrides: OryFlowComponentOverrides = {
   ...oryHideCardLogo,
-  Node: { Input: AuthNodeInput, CodeInput: OtpCodeInput },
-  Message: { Content: OryMessageContent },
+  Form: { Root: AuthFormRoot },
+  Node: {
+    Input: AuthNodeInput,
+    Label: FieldLabel,
+    CodeInput: OtpCodeInput,
+  },
+  Message: { Root: FormMessages, Content: OryMessageContent },
 };

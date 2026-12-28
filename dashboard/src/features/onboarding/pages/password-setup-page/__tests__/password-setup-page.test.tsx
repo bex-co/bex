@@ -11,6 +11,7 @@ import type { Session } from "@ory/client-fetch";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RouterContext } from "@/common/types/router-context";
+import { blurDisabledFields } from "@/test/kratos-flow";
 import PasswordSetupPage from "..";
 
 const calls = vi.hoisted(() => ({
@@ -92,6 +93,33 @@ describe("the password step (ADR075 D8)", () => {
     expect(screen.getByLabelText("Password")).toBeInvalid();
     expect(assign).not.toHaveBeenCalled();
   });
+
+  // w28-routine/010
+  it.each<[string, () => Promise<unknown>]>([
+    ["Enter", () => userEvent.keyboard("{Enter}")],
+    [
+      "a click",
+      () => userEvent.click(screen.getByRole("button", { name: "Continue" })),
+    ],
+  ])(
+    "takes the next password in place of the one refused by %s",
+    async (_, submit) => {
+      blurDisabledFields();
+      calls.setPassword.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { status: "refused", message: null };
+      });
+      renderStep();
+      const field = await screen.findByLabelText("Password");
+      await userEvent.type(field, "refused");
+      await submit();
+      const alert = await screen.findByRole("alert");
+      expect(field).toHaveAccessibleDescription(alert.textContent!);
+      expect(field).toHaveFocus();
+      await userEvent.keyboard("another");
+      expect(field).toHaveValue("another");
+    },
+  );
 
   it("says so when the save failed for no reason Kratos gave", async () => {
     calls.setPassword.mockResolvedValue({ status: "refused", message: null });

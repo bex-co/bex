@@ -1,6 +1,12 @@
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+import {
+  kratosFlow,
+  kratosNode as node,
+  oryField as field,
+  signInNodes,
+} from "@/test/kratos-flow";
 import { withholdAnswers } from "@/test/withhold-answers";
 
 // An app's sign-in and sign-up, with the real pages, forms and Ory client; only
@@ -22,44 +28,13 @@ vi.mock("@/features/invites/use-signed-out-invite", () => ({
 import LoginPage from "@/features/auth/pages/login-page";
 import RegisterPage from "@/features/auth/pages/register-page";
 
-const node = (group: string, name: string, type: string, value = "") => ({
-  type: "input",
-  group,
-  attributes: { node_type: "input", name, type, value, disabled: false },
-  messages: [],
-  meta: { label: { id: 1070004, type: "info", text: name } },
+const flow = (...args: Parameters<typeof kratosFlow>) => ({
+  ...kratosFlow(...args),
+  oauth2_login_challenge: "challenge-1",
 });
-const CSRF = node("default", "csrf_token", "hidden", "csrf-1");
 
-function flow(
-  kind: string,
-  state: string,
-  nodes: unknown[],
-  messages: unknown[] = [],
-) {
-  return {
-    id: "flow-1",
-    type: "browser",
-    state,
-    active: state === "choose_method" ? undefined : "code",
-    oauth2_login_challenge: "challenge-1",
-    ui: {
-      action: `https://auth.bex.co/self-service/${kind}?flow=flow-1`,
-      method: "POST",
-      nodes,
-      messages,
-    },
-  };
-}
-
-const SIGN_IN = [
-  CSRF,
-  node("default", "identifier", "text"),
-  node("password", "password", "password"),
-  node("password", "method", "submit", "password"),
-];
 const CODE_STEP = [
-  CSRF,
+  node("default", "csrf_token", "hidden", "csrf-1"),
   node("default", "traits.email", "hidden", "dev@example.com"),
   node("code", "code", "text"),
   node("code", "method", "submit", "code"),
@@ -78,8 +53,6 @@ function kratos(form: unknown, refusal: unknown) {
   });
 }
 
-const field = (name: string) =>
-  screen.getByTestId<HTMLInputElement>(`ory/form/node/input/${name}`);
 const type = (name: string, value: string) =>
   fireEvent.change(field(name), { target: { value } });
 const submit = () =>
@@ -91,8 +64,8 @@ beforeEach(() => submitted.mockReset());
 
 it("the login form says that no answer came, and takes the next submit", async () => {
   kratos(
-    flow("login", "choose_method", SIGN_IN),
-    flow("login", "choose_method", SIGN_IN, [
+    flow("login", "choose_method", signInNodes()),
+    flow("login", "choose_method", signInNodes(), [
       { id: 4000006, type: "error", text: "Kratos's own answer" },
     ]),
   );

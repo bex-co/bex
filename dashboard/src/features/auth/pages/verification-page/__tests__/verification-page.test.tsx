@@ -24,7 +24,8 @@ const elements = vi.hoisted(() => ({
   onSuccess: null as null | ((event: unknown) => void),
   flow: null as VerificationFlow | null,
 }));
-vi.mock("@ory/elements-react/theme", () => ({
+vi.mock("@ory/elements-react/theme", async (orig) => ({
+  ...(await orig<typeof import("@ory/elements-react/theme")>()),
   Verification: ({
     onSuccess,
     flow,

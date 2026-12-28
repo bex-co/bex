@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearch } from "@tanstack/react-router";
 import type { UiText } from "@ory/client-fetch";
 import { Eye, EyeOff } from "lucide-react";
@@ -24,6 +24,7 @@ import { Label } from "@/common/components/ui/label";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useRootContext } from "@/common/hooks/use-root-context";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { focusRefusedField } from "@/common/lib/focus-refused-field";
 import { OryIntl } from "@/common/lib/ory/ory-intl";
 import { OryMessageContent } from "@/common/lib/ory/ory-message-content";
 import { sessionTimeMs } from "@/common/server-fn/session";
@@ -110,14 +111,20 @@ function PasswordForm({
   // Read at the submit, so what was typed or filled in before the page was
   // hydrated counts.
   const field = useRef<HTMLInputElement>(null);
+  const focusedAtSubmit = useRef<Element | null>(null);
   const [visible, setVisible] = useState(false);
   const [saving, setSaving] = useState(false);
   // undefined: no refusal; null: one Kratos gave no reason for.
   const [refusal, setRefusal] = useState<UiText | null>();
+  useEffect(() => {
+    if (refusal !== undefined)
+      focusRefusedField(field.current, focusedAtSubmit.current);
+  }, [refusal]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (saving) return;
+    focusedAtSubmit.current = document.activeElement;
     setSaving(true);
     setRefusal(undefined);
     const result = await setPassword(email, field.current?.value ?? "");

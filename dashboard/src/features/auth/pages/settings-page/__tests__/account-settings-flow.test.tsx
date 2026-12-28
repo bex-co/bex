@@ -19,12 +19,13 @@ function input(
   type: string,
   value: string,
   label?: string,
+  messages: unknown[] = [],
 ) {
   return {
     type: "input",
     group,
     attributes: { name, type, value, node_type: "input", disabled: false },
-    messages: [],
+    messages,
     meta: label
       ? {
           label: {
@@ -148,6 +149,29 @@ describe("the account email in the settings flow", () => {
       traits: { email: "person@acme.example", name: "Sam" },
     });
   });
+});
+
+// w28-routine/010: Ory draws the message under the field and links it to nothing.
+it("a refused password is announced and named by its field", async () => {
+  const flow = settingsFlow();
+  const words = "The password is too short.";
+  flow.ui.nodes.push(
+    ...([
+      input("password", "password", "password", "", undefined, [
+        { id: 4100099, type: "error", text: words },
+      ]),
+      input("password", "method", "submit", "password"),
+    ] as unknown as SettingsFlow["ui"]["nodes"]),
+  );
+  render(<AccountSettingsFlow flow={flow} />);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(words);
+  const password = screen.getByTestId("ory/form/node/input/password");
+  expect(password).toHaveAttribute("aria-invalid", "true");
+  expect(password).toHaveAccessibleDescription(words);
+  expect(
+    screen.getByTestId("ory/form/node/input/traits.name"),
+  ).not.toHaveAttribute("aria-invalid");
 });
 
 describe("settingsTransientPayload", () => {
