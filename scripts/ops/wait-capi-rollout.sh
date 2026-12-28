@@ -110,7 +110,7 @@ replace_failed_server_creates() {
   done <<<"$stalled"
 }
 
-# machine_group_ready SELECTOR VERSION REPLICAS GROUP [READY AVAILABLE]
+# machine_group_ready SELECTOR VERSION REPLICAS GROUP [READY AVAILABLE COLD]
 # Every one of REPLICAS Machines runs VERSION on a Node whose kubelet reports
 # it. Given a MachineDeployment's READY and AVAILABLE counts, Machines with no
 # server yet (no providerID, no Node, not deleting) may make up the count once
@@ -118,9 +118,14 @@ replace_failed_server_creates() {
 # is a scale-up, not a rollout. During a stock-out they are servers Hetzner
 # refused for a pool the autoscaler raised (bex-tenant-0's floor of eight,
 # w22/m1230), which the pool retries itself; waiting on them spent
-# TIMEOUT_SECONDS and turned the run red.
+# TIMEOUT_SECONDS and turned the run red. COLD (true for a pool whose
+# autoscaler min is 0) lets them make up the whole count: such a pool proves
+# no template at a deploy, since it sits at zero, and its Machines come from
+# the autoscaler alone, which removes a refused one itself
+# (bex-tenant-0-overflow, w22/m1231). A pool with a floor still needs one
+# Machine running.
 machine_group_ready() {
-  local selector="$1" desired="$2" expected="$3" group="$4" ready="${5:-}" available="${6:-}"
+  local selector="$1" desired="$2" expected="$3" group="$4" ready="${5:-}" available="${6:-}" cold="${7:-false}"
   local machines count waiting bad serving node got
   machines=$(kubectl_get machines -n "$CAPI_NAMESPACE" -l "$selector" -o json)
   read -r count waiting bad < <(jq -r --arg desired "$desired" --argjson shortfall "$([ -n "$ready" ] && echo true || echo false)" '
@@ -135,7 +140,7 @@ machine_group_ready() {
     return 1
   fi
   if [ -n "$ready" ] && { [ "$ready" -ne "$serving" ] || [ "$available" -ne "$serving" ] \
-    || { [ "$waiting" -gt 0 ] && [ "$serving" -eq 0 ]; }; }; then
+    || { [ "$waiting" -gt 0 ] && [ "$serving" -eq 0 ] && [ "$cold" != true ]; }; }; then
     return 1
   fi
 
@@ -179,8 +184,9 @@ while [ "$SECONDS" -lt "$deadline" ]; do
     md_replicas=$(jq -r '.spec.replicas // 0' <<<"$md_json")
     md_ready=$(jq -r '.status.readyReplicas // 0' <<<"$md_json")
     md_available=$(jq -r '.status.availableReplicas // 0' <<<"$md_json")
+    md_cold=$(jq -r '.metadata.annotations["cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size"] == "0"' <<<"$md_json")
     if ! md_summary=$(machine_group_ready "cluster.x-k8s.io/deployment-name=$md" \
-      "$md_desired" "$md_replicas" "$md" "$md_ready" "$md_available"); then
+      "$md_desired" "$md_replicas" "$md" "$md_ready" "$md_available" "$md_cold"); then
       converged=false
     else
       summary="${summary}${summary:+$'\n'}${md_summary}"

@@ -554,10 +554,15 @@ fi
 # per GB, -216488Ki), which predicts ~31988808Ki (cx53, 32 GB) and ~64194104Ki
 # (ccx43, 64 GB); both are taken ~2% lower. Replace them with the measured
 # allocatable at w2/m250 t003.
+# cpx42 (bex-tenant-0-overflow, w22/m1231) is the sandbox node's measured
+# capacity, 15982820Ki on hetzner-prod 2026-12-27, less the 102400Ki the
+# tenant kubelet holds back (a cx43 has 15988532Ki and allocates 15886132Ki),
+# rounded down until the first overflow node is measured.
 alloc_ki() {
   case "$1" in
     cx33) echo 7834836 ;;
     cx43) echo 15886160 ;;
+    cpx42) echo 15880000 ;; # derived, see above
     cx53) echo 31300000 ;;  # estimate, see above
     ccx43) echo 62900000 ;; # estimate, see above
     *) return 1 ;;
@@ -769,7 +774,7 @@ serving_pool_max() {
 server_vcpus() {
   case "$1" in
     cx33 | cpx32) echo 4 ;;
-    cx43) echo 8 ;;
+    cx43 | cpx42) echo 8 ;;
     cx53 | ccx43) echo 16 ;;
     *) return 1 ;;
   esac
@@ -1004,6 +1009,86 @@ done < <(yq -N '.valkey.tiers[] | select((.servingPool // "") == "") | .id + " "
 if [ -z "$tenant_core" ] || [ "$(kct_core bex-tenant-build)" != "$tenant_core" ]; then
   echo "FAIL: KubeadmConfigTemplate bex-tenant-build differs from bex-tenant-0 in more than its taint and node-labels — keep files/preKubeadmCommands/kubeletExtraArgs in sync (docs/ADR060)" >&2
   fail=1
+fi
+
+# ── Overflow pool (w22/m1231, docs/ADR053 § Overflow onto cpx) ──────────────
+# Eligible services grow onto bex-tenant-0-overflow once the eight cx43 are
+# full. Each way it breaks is silent or costly: without its taints every tenant
+# pod lands on it and pins it; without the hints the autoscaler never picks it
+# or starts nodes nothing can use; without the utilization option it is never
+# handed back; under another nodepool label no health check, drain-guard or
+# fence covers it. So every fact the record names is pinned here.
+echo "==> the overflow pool is tainted, cold at zero, handed back, and in sync with bex-tenant-0"
+OVERFLOW_MD=bex-tenant-0-overflow
+OVERFLOW_KEY="$(go_const OverflowTaintKey "$EXECUTION_SOURCE")"
+OVERFLOW_VALUE="$(go_const OverflowTaintValue "$EXECUTION_SOURCE")"
+if [ -z "$OVERFLOW_KEY" ] || [ -z "$OVERFLOW_VALUE" ]; then
+  echo "FAIL: could not read OverflowTaintKey/Value from $EXECUTION_SOURCE" >&2
+  fail=1
+fi
+overflow_taints="$OVERFLOW_KEY=$OVERFLOW_VALUE:NoSchedule,$OVERFLOW_KEY=$OVERFLOW_VALUE:PreferNoSchedule"
+if [ -z "$(overlay_one MachineDeployment "$OVERFLOW_MD" .metadata.name)" ]; then
+  echo "FAIL: MachineDeployment $OVERFLOW_MD is gone: eligible services have nowhere to grow once bex-tenant-0's eight nodes are full (docs/ADR053 § Overflow onto cpx)" >&2
+  fail=1
+else
+  # <field> <want> <why>, read from the MachineDeployment.
+  while IFS='|' read -r field want why; do
+    got="$(md_field "$OVERFLOW_MD" "$field")"
+    if [ "$got" != "$want" ]; then
+      echo "FAIL: $OVERFLOW_MD $field is '$got' (want '$want': $why, docs/ADR053 § Overflow onto cpx)" >&2
+      fail=1
+    fi
+  done <<EOF
+.metadata.labels.nodepool|bex-tenant-0|the label bex-tenant-0's health checks, drain-guard and the node fence select
+.spec.template.metadata.labels.nodepool|bex-tenant-0|the Machine label bex-tenant-0's health checks, drain-guard and the node fence select
+.metadata.annotations."cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size"|0|nothing is billed while it is empty
+.metadata.annotations."cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size"|3|the user-approved ceiling, w22/m1231
+.metadata.annotations."cluster.x-k8s.io/autoscaling-options-scaledownutilizationthreshold"|1.0|every overflow node counts as removable, so one is handed back once its pods fit the eight
+.metadata.annotations."cluster.x-k8s.io/autoscaling-options-maxnodeprovisiontime"|5m|a refused server is removed before bex-tenant-0-joining-ready-10m recreates it
+.metadata.annotations."capacity.cluster-autoscaler.kubernetes.io/cpu"|8|a cpx42's vCPUs
+.metadata.annotations."capacity.cluster-autoscaler.kubernetes.io/memory"|16G|a cpx42's memory, below its allocatable
+.metadata.annotations."capacity.cluster-autoscaler.kubernetes.io/ephemeral-disk"|200G|every tier pod requests ephemeral-storage, so a template node without it fits none
+.metadata.annotations."capacity.cluster-autoscaler.kubernetes.io/labels"|bex.co/pool=tenant|the label tenant pods select
+.metadata.annotations."capacity.cluster-autoscaler.kubernetes.io/taints"|$overflow_taints|without them the autoscaler matches every pending tenant pod to the pool
+.spec.template.spec.bootstrap.configRef.name|$OVERFLOW_MD|bex-tenant-0's bootstrap plus the two taints
+EOF
+  t0_provision="$(md_hint bex-tenant-0 cluster.x-k8s.io/autoscaling-options-maxnodeprovisiontime)"
+  if [ "$t0_provision" != "5m" ]; then
+    echo "FAIL: bex-tenant-0 autoscaling-options-maxnodeprovisiontime is '$t0_provision' (want 5m: a Machine being replaced holds back the overflow pool's scale-up for at most that long, docs/ADR053 § Overflow onto cpx)" >&2
+    fail=1
+  fi
+  cfg="$(md_field "$OVERFLOW_MD" .spec.template.spec.bootstrap.configRef.name)"
+  kct_taints="$(yq -o=json -I=0 -N ea "[select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$cfg\") | .spec.template.spec.joinConfiguration.nodeRegistration.taints] | .[0] // []" "$OVERLAY")"
+  want_taints="[{\"key\":\"$OVERFLOW_KEY\",\"value\":\"$OVERFLOW_VALUE\",\"effect\":\"NoSchedule\"},{\"key\":\"$OVERFLOW_KEY\",\"value\":\"$OVERFLOW_VALUE\",\"effect\":\"PreferNoSchedule\"}]"
+  if [ "$kct_taints" != "$want_taints" ]; then
+    echo "FAIL: $OVERFLOW_MD bootstraps from KubeadmConfigTemplate '$cfg' whose registered taints are $kct_taints (want exactly $overflow_taints): without NoSchedule every tenant pod lands on, and pins, the pool" >&2
+    fail=1
+  fi
+  kct_labels="$(overlay_one KubeadmConfigTemplate "$cfg" '.spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs."node-labels"')"
+  if [ "$kct_labels" != "bex.co/pool=tenant" ]; then
+    echo "FAIL: KubeadmConfigTemplate '$cfg' node-labels are '$kct_labels' (want bex.co/pool=tenant, bex-tenant-0's)" >&2
+    fail=1
+  fi
+  if [ -z "$tenant_core" ] || [ "$(kct_core "$cfg")" != "$tenant_core" ]; then
+    echo "FAIL: KubeadmConfigTemplate '$cfg' ($OVERFLOW_MD) differs from bex-tenant-0 in more than its taints — keep files/preKubeadmCommands/kubeletExtraArgs in sync" >&2
+    fail=1
+  fi
+  overflow_infra="$(md_field "$OVERFLOW_MD" .spec.template.spec.infrastructureRef.name)"
+  overflow_spec="$(overlay_one HCloudMachineTemplate "$overflow_infra" '.spec.template.spec.type + " " + .spec.template.spec.placementGroupName + " " + .spec.template.spec.imageName')"
+  tenant0_image="$(overlay_one HCloudMachineTemplate "$tenant0_infra" .spec.template.spec.imageName)"
+  if [ "$overflow_spec" != "cpx42 tenant-overflow $tenant0_image" ]; then
+    echo "FAIL: $OVERFLOW_MD's HCloudMachineTemplate '$overflow_infra' is '$overflow_spec' (want type cpx42 in spread group tenant-overflow on bex-tenant-0's snapshot $tenant0_image, docs/ADR053 § Overflow onto cpx)" >&2
+    fail=1
+  fi
+  # The pool takes the standard tiers bex-tenant-0 does, so each must fit a
+  # cpx42 beside the DaemonSets that tolerate the overflow taint.
+  overflow_type="${overflow_spec%% *}"
+  daemonset_floor "$OVERFLOW_KEY" "$OVERFLOW_VALUE"
+  echo "    $OVERFLOW_MD ($overflow_type): DaemonSet floor $(mib "$ds_mem")Mi / ${ds_cpu}m [${ds_names[*]:-none}]"
+  while read -r id cpu mem disk; do
+    [ -n "$id" ] || continue
+    tier_fits "$id" "$cpu" "$mem" "$disk" "the overflow pool" "$OVERFLOW_MD" "$overflow_type"
+  done < <(yq -N '.compute.tiers[] | select((.servingPool // "") == "") | .id + " " + .cpu + " " + .memory + " " + .ephemeralStorage' "$TIERS_FILE")
 fi
 
 
@@ -1322,6 +1407,7 @@ while read -r md; do
   image_volume_sites+=("KubeadmConfigTemplate ${cfg:-<none>} .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs")
 done < <(
   echo bex-tenant-0
+  echo "$OVERFLOW_MD"
   yq -N "select(.kind==\"MachineDeployment\") | select((.metadata.annotations.\"capacity.cluster-autoscaler.kubernetes.io/taints\" // \"\") | test(\"$SERVING_KEY\")) | .metadata.name" "$OVERLAY"
 )
 for site in "${image_volume_sites[@]}"; do
@@ -1339,7 +1425,8 @@ done
 # untouched so the proxy itself has no circular dependency.
 echo "==> $OVERLAY routes tenant-node containerd external pulls via NodePort 30501 without touching platform/CP"
 first_proxy_script=""
-for tenant_kct in bex-tenant-0 bex-tenant-build bex-tenant-xl bex-tenant-xxl; do
+tenant_kcts=(bex-tenant-0 bex-tenant-0-overflow bex-tenant-build bex-tenant-xl bex-tenant-xxl)
+for tenant_kct in "${tenant_kcts[@]}"; do
   proxy_script="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$tenant_kct\") | .spec.template.spec.files[] | select(.path == \"/usr/local/sbin/bex-image-proxy-activate.sh\") | .content" "$OVERLAY")"
   # w41/m15: once containerd runs with the proxy, containerd's daemon pulls
   # through it (ctr's transfer service), from its own cgroup and so through
@@ -1359,7 +1446,7 @@ for tenant_kct in bex-tenant-0 bex-tenant-build bex-tenant-xl bex-tenant-xxl; do
   if [ -z "$first_proxy_script" ]; then
     first_proxy_script="$proxy_script"
   elif [ "$proxy_script" != "$first_proxy_script" ]; then
-    echo "FAIL: KubeadmConfigTemplate/$tenant_kct's bex-image-proxy-activate.sh differs from bex-tenant-0's; keep the four tenant activators identical (w41/m15)" >&2
+    echo "FAIL: KubeadmConfigTemplate/$tenant_kct's bex-image-proxy-activate.sh differs from bex-tenant-0's; keep the tenant activators identical (w41/m15)" >&2
     fail=1
   fi
   proxy_unit="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$tenant_kct\") | .spec.template.spec.files[] | select(.path == \"/etc/systemd/system/bex-image-proxy-activate.service\") | .content" "$OVERLAY")"
@@ -1387,7 +1474,7 @@ done
 # w9/159: tenant nodes collect unused image layers well before the kubelet's
 # 15%-free imagefs eviction point (the default 85% GC trigger is that same point).
 echo "==> $OVERLAY tenant pools collect unused images at 70% disk use"
-for tenant_kct in bex-tenant-0 bex-tenant-build bex-tenant-xl bex-tenant-xxl; do
+for tenant_kct in "${tenant_kcts[@]}"; do
   gc_args="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$tenant_kct\") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs | .image-gc-high-threshold + \"/\" + .image-gc-low-threshold" "$OVERLAY")"
   if [ "$gc_args" != "70/55" ]; then
     echo "FAIL: KubeadmConfigTemplate/$tenant_kct image-gc-high/low-threshold is '$gc_args', want 70/55 (w9/159)" >&2

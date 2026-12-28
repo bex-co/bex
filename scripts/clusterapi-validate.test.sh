@@ -429,6 +429,40 @@ d="$(fixture tenant-0-refusal-never-retried)"
 yq -i '(select(.kind == "MachineHealthCheck" and .metadata.name == "bex-tenant-0-joining-ready-10m") | .spec.remediationTemplate) = {"apiVersion": "infrastructure.cluster.x-k8s.io/v1beta1", "kind": "HCloudRemediationTemplate", "name": "worker-remediation-request"}' "$d/cluster.yaml"
 assert "bex-tenant-0's joining check back on CAPH's remediation" 1 "$d" "bex-tenant-0-joining-ready-10m remediates through 'HCloudRemediationTemplate'"
 
+# ── RED (w22/m1231): the overflow pool grows past the eight and hands back ───
+# Each slip is silent: without its taint every tenant pod lands on the pool and
+# pins it, without its taint hint the autoscaler starts nodes nothing can use,
+# without the utilization option no node is handed back while in use, under
+# another nodepool no health check, drain-guard or fence covers it.
+OVERFLOW_MD='select(.kind == "MachineDeployment" and .metadata.name == "bex-tenant-0-overflow")'
+d="$(fixture overflow-gone)"
+yq -i "del($OVERFLOW_MD)" "$d/cluster.yaml"
+assert "no overflow pool" 1 "$d" "MachineDeployment bex-tenant-0-overflow is gone"
+d="$(fixture overflow-untainted)"
+yq -i '(select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-tenant-0-overflow") | .spec.template.spec.joinConfiguration.nodeRegistration.taints) |= map(select(.effect != "NoSchedule"))' "$d/cluster.yaml"
+assert "overflow nodes that register no NoSchedule taint" 1 "$d" "bootstraps from KubeadmConfigTemplate 'bex-tenant-0-overflow' whose registered taints are"
+d="$(fixture overflow-no-taint-hint)"
+yq -i "($OVERFLOW_MD | .metadata.annotations) |= with_entries(select(.key != \"capacity.cluster-autoscaler.kubernetes.io/taints\"))" "$d/cluster.yaml"
+assert "overflow pool without its taint hint" 1 "$d" "capacity.cluster-autoscaler.kubernetes.io/taints\" is ''"
+d="$(fixture overflow-warm)"
+yq -i "($OVERFLOW_MD | .metadata.annotations.\"cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size\") = \"1\"" "$d/cluster.yaml"
+assert "overflow pool kept warm at min 1" 1 "$d" "node-group-min-size\" is '1' (want '0'"
+d="$(fixture overflow-never-handed-back)"
+yq -i "($OVERFLOW_MD | .metadata.annotations) |= with_entries(select(.key != \"cluster.x-k8s.io/autoscaling-options-scaledownutilizationthreshold\"))" "$d/cluster.yaml"
+assert "overflow pool at the default utilization threshold" 1 "$d" "scaledownutilizationthreshold\" is '' (want '1.0'"
+d="$(fixture overflow-own-nodepool)"
+yq -i "($OVERFLOW_MD | .spec.template.metadata.labels.nodepool) = \"bex-tenant-0-overflow\"" "$d/cluster.yaml"
+assert "overflow Machines outside bex-tenant-0's nodepool" 1 "$d" ".spec.template.metadata.labels.nodepool is 'bex-tenant-0-overflow' (want 'bex-tenant-0'"
+d="$(fixture overflow-on-cx)"
+yq -i '(select(.kind == "HCloudMachineTemplate" and .metadata.name == "bex-tenant-0-overflow-k135-cpx42-ipv4") | .spec.template.spec.placementGroupName) = "tenant-0"' "$d/cluster.yaml"
+assert "overflow pool in tenant-0" 1 "$d" "want type cpx42 in spread group tenant-overflow"
+d="$(fixture overflow-bootstrap-drift)"
+yq -i '(select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-tenant-0-overflow") | .spec.template.spec.preKubeadmCommands) += ["echo drift"]' "$d/cluster.yaml"
+assert "overflow pool bootstrap drifted from bex-tenant-0" 1 "$d" "KubeadmConfigTemplate 'bex-tenant-0-overflow' (bex-tenant-0-overflow) differs from bex-tenant-0"
+d="$(fixture tenant-0-slow-provision)"
+yq -i '(select(.kind == "MachineDeployment" and .metadata.name == "bex-tenant-0") | .metadata.annotations) |= with_entries(select(.key != "cluster.x-k8s.io/autoscaling-options-maxnodeprovisiontime"))' "$d/cluster.yaml"
+assert "bex-tenant-0 at the default 15m provision time" 1 "$d" "bex-tenant-0 autoscaling-options-maxnodeprovisiontime is ''"
+
 # ── RED (codex-security round 18, CWE-494): the gVisor trust anchor ──────────
 # runsc is the kernel boundary for hostile tenant sandboxes. These cases prove
 # the guard turns red on every path back to trusting the release origin.

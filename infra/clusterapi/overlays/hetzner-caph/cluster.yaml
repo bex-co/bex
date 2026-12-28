@@ -1175,6 +1175,304 @@ spec:
         - echo 'source <(kubectl completion bash)' >>/root/.bashrc
         - echo 'export KUBECONFIG=/etc/kubernetes/admin.conf' >>/root/.bashrc
 ---
+# Bootstrap for the OVERFLOW pool bex-tenant-0-overflow (w22/m1231):
+# byte-identical to bex-tenant-0 above except for the two registered taints
+# below. scripts/clusterapi-validate.sh fails if it drifts from bex-tenant-0
+# in anything else.
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
+kind: KubeadmConfigTemplate
+metadata:
+  name: bex-tenant-0-overflow
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      files:
+        - content: |
+            net.ipv4.conf.lxc*.rp_filter = 0
+          owner: root:root
+          path: /etc/sysctl.d/99-cilium.conf
+          permissions: "0744"
+        - content: |
+            overlay
+            br_netfilter
+          owner: root:root
+          path: /etc/modules-load.d/crio.conf
+          permissions: "0744"
+        - content: |
+            net.bridge.bridge-nf-call-iptables  = 1
+            net.bridge.bridge-nf-call-ip6tables = 1
+            net.ipv4.ip_forward                 = 1
+          owner: root:root
+          path: /etc/sysctl.d/99-kubernetes-cri.conf
+          permissions: "0744"
+        - content: |
+            vm.overcommit_memory=1
+            kernel.panic=10
+            kernel.panic_on_oops=1
+          owner: root:root
+          path: /etc/sysctl.d/99-kubelet.conf
+          permissions: "0744"
+        - content: |
+            nameserver 1.1.1.1
+            nameserver 1.0.0.1
+            nameserver 2606:4700:4700::1111
+          owner: root:root
+          path: /etc/kubernetes/resolv.conf
+          permissions: "0744"
+        - content: |
+            # Copyright The containerd Authors.
+            #
+            # Licensed under the Apache License, Version 2.0 (the "License");
+            # you may not use this file except in compliance with the License.
+            # You may obtain a copy of the License at
+            #
+            #     http://www.apache.org/licenses/LICENSE-2.0
+            #
+            # Unless required by applicable law or agreed to in writing, software
+            # distributed under the License is distributed on an "AS IS" BASIS,
+            # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+            # See the License for the specific language governing permissions and
+            # limitations under the License.
+            #
+            # https://raw.githubusercontent.com/containerd/containerd/main/containerd.service
+
+            [Unit]
+            Description=containerd container runtime
+            Documentation=https://containerd.io
+            After=network.target local-fs.target dbus.service
+
+            [Service]
+            ExecStartPre=-/sbin/modprobe overlay
+            ExecStart=/usr/local/bin/containerd
+
+            Type=notify
+            Delegate=yes
+            KillMode=process
+            Restart=always
+            RestartSec=5
+
+            # Having non-zero Limit*s causes performance problems due to accounting overhead
+            # in the kernel. We recommend using cgroups to do container-local accounting.
+            LimitNPROC=infinity
+            LimitCORE=infinity
+
+            # Comment TasksMax if your systemd version does not supports it.
+            # Only systemd 226 and above support this version.
+            TasksMax=infinity
+            OOMScoreAdjust=-999
+
+            [Install]
+            WantedBy=multi-user.target
+          owner: root:root
+          path: /etc/systemd/system/containerd.service
+          permissions: "0744"
+        # w4/m717 (ADR125 D12): route tenant-node containerd external HTTPS
+        # image pulls through bex-image-pull-proxy (NodePort 30501 on 127.0.0.1)
+        # once Cilium's eBPF NodePort reaches a Ready proxy pod. Writing the
+        # drop-in under /run keeps every fresh boot and reboot deadlock-free
+        # while Cilium pulls its own images before kube-proxy replacement is up.
+        - content: |
+            #!/usr/bin/env bash
+            set -euo pipefail
+            PROXY_URL="http://127.0.0.1:30501"
+            NO_PROXY_LIST="127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,zot.bex-registry.svc,zot.local,.svc,.cluster.local"
+            DROPIN="/run/systemd/system/containerd.service.d/30-bex-image-proxy.conf"
+
+            until curl -fsS --connect-timeout 2 --max-time 3 "${PROXY_URL}/readyz" >/dev/null 2>&1; do
+              sleep 0.5
+            done
+
+            mkdir -p /run/systemd/system/containerd.service.d
+            cat >"${DROPIN}" <<EOF
+            [Service]
+            Environment="HTTPS_PROXY=${PROXY_URL}"
+            Environment="NO_PROXY=${NO_PROXY_LIST}"
+            EOF
+            systemctl daemon-reload
+            systemctl restart containerd
+            systemctl show -p Environment containerd | grep -q "HTTPS_PROXY=${PROXY_URL}"
+
+            # w41/m15: the curl above runs outside containerd's cgroup, so it never meets
+            # bex_containerd_egress, which refused containerd's pulls on a node that
+            # stayed Ready for 12 hours (w41/030). Here containerd itself pulls an
+            # external image through the proxy (ctr's pull runs in the daemon, through
+            # its transfer service; the snapshot has no crictl), and the answer becomes
+            # the Node condition BexImagePullReady, written with the kubelet's own
+            # credentials (they reach this Node's status only). The tenant pools' joined
+            # MachineHealthChecks replace a node False for 300s. A False written again
+            # keeps the time it first went False, which that timeout counts from, also
+            # across the remediation's reboot, which runs this script again.
+            PROBE_IMAGE="registry.k8s.io/pause:3.10.2"
+            CONDITION="BexImagePullReady"
+            KUBELET_CONF="/etc/kubernetes/kubelet.conf"
+            CTR=(ctr --address /run/containerd/containerd.sock --namespace k8s.io)
+            kube() { kubectl --kubeconfig "${KUBELET_CONF}" --request-timeout=10s "$@"; }
+            # kubectl patch --subresource=status reads nodes/status first, which the Node
+            # authorizer refuses a kubelet; the PATCH itself is allowed, so curl sends it.
+            set_condition() { # status reason message
+              local now current since=""
+              now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              current="$(kube get node "${NODE}" -o jsonpath="{.status.conditions[?(@.type==\"${CONDITION}\")].status}")" || return 1
+              [ "${current}" = "$1" ] || since=",\"lastTransitionTime\":\"${now}\""
+              curl -fsS --max-time 10 --cacert /etc/kubernetes/pki/ca.crt --cert "${CERT}" --key "${KEY}" \
+                -X PATCH -H 'Content-Type: application/strategic-merge-patch+json' \
+                --data "{\"status\":{\"conditions\":[{\"type\":\"${CONDITION}\",\"status\":\"$1\",\"reason\":\"$2\",\"message\":\"$3\",\"lastHeartbeatTime\":\"${now}\"${since}}]}}" \
+                "${SERVER}/api/v1/nodes/${NODE}/status" >/dev/null
+            }
+
+            until user="$(kube auth whoami -o jsonpath='{.status.userInfo.username}')" && [[ "${user}" == system:node:?* ]]; do
+              sleep 5
+            done
+            NODE="${user#system:node:}"
+            SERVER="$(kube config view --raw -o jsonpath='{.clusters[0].cluster.server}')"
+            CERT="$(kube config view --raw -o jsonpath='{.users[0].user.client-certificate}')"
+            KEY="$(kube config view --raw -o jsonpath='{.users[0].user.client-key}')"
+            until "${CTR[@]}" version >/dev/null 2>&1; do
+              sleep 1
+            done
+            while ! out="$(timeout 90 "${CTR[@]}" images pull "${PROBE_IMAGE}" 2>&1)"; do
+              out="$(printf '%s' "${out}" | tr '\n\t' '  ' | LC_ALL=C tr -cd '[:print:]' | tr -d '"\\' | tail -c 200)"
+              set_condition False ProxyPullFailed "containerd could not pull ${PROBE_IMAGE} through ${PROXY_URL}: ${out}" || true
+              sleep 10
+            done
+            until set_condition True PulledThroughProxy "containerd pulled ${PROBE_IMAGE} through ${PROXY_URL}"; do
+              sleep 5
+            done
+          owner: root:root
+          path: /usr/local/sbin/bex-image-proxy-activate.sh
+          permissions: "0755"
+        - content: |
+            [Unit]
+            Description=Activate bex egress-routed image-pull proxy for containerd once NodePort 30501 is ready
+            After=containerd.service kubelet.service
+            Wants=containerd.service
+
+            [Service]
+            Type=simple
+            ExecStart=/usr/local/sbin/bex-image-proxy-activate.sh
+
+            [Install]
+            WantedBy=multi-user.target
+          owner: root:root
+          path: /etc/systemd/system/bex-image-proxy-activate.service
+          permissions: "0644"
+      joinConfiguration:
+        nodeRegistration:
+          # The overflow pool's divergence from bex-tenant-0 (w22/m1231,
+          # docs/ADR053 § Overflow onto cpx). NoSchedule keeps every pod off but
+          # the services the operator gives bex.co/overflow=true:NoSchedule
+          # (execution.TolerateOverflow): ones the autoscaler can move back to
+          # the eight. PreferNoSchedule has such a pod still prefer a cx node
+          # with room. The node-labels stay bex-tenant-0's.
+          # ⚠️ Ordering: the operator toleration and the node agents' must be
+          # DEPLOYED before any machine boots from this template.
+          taints:
+            - key: bex.co/overflow
+              value: "true"
+              effect: NoSchedule
+            - key: bex.co/overflow
+              value: "true"
+              effect: PreferNoSchedule
+          kubeletExtraArgs:
+            anonymous-auth: "false"
+            authentication-token-webhook: "true"
+            authorization-mode: Webhook
+            cloud-provider: external
+            event-qps: "5"
+            feature-gates: UserNamespacesSupport=true,ImageVolume=true
+            # w9/159: collect unused image layers at 70% disk use, down to 55%.
+            # The kubelet default (85%/80%) starts collecting at the same 15%-free
+            # point where imagefs.available eviction starts, so old per-deploy App
+            # images piled up until a node sat 3.6 GiB above eviction (headroom
+            # w9/m851/t001 sized: 5.9 GiB).
+            image-gc-high-threshold: "70"
+            image-gc-low-threshold: "55"
+            kubeconfig: /etc/kubernetes/kubelet.conf
+            max-pods: "220"
+            # Tenant Apps and every tenant-controlled execution Job are pinned
+            # here; the separately tainted bex.co/pool=platform pool is never
+            # eligible for them.
+            node-labels: bex.co/pool=tenant
+            # Sync node status every 2s, not the default 10s: the kubelet mounts an
+            # attachable volume only once a sync has reported it in use, and the
+            # attach/detach controller detaches one only after a sync reports it
+            # free, so a disk-bearing service's Recreate waited up to 10s twice
+            # (w6/m547/t001). Status is computed every 2s but patched only on change.
+            node-status-update-frequency: "2s"
+            read-only-port: "0"
+            resolv-conf: /etc/kubernetes/resolv.conf
+            rotate-server-certificates: "true"
+            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256
+      # runc, containerd, and kubelet/kubeadm/kubectl are baked into the worker
+      # snapshot this pool boots (HCloudMachineTemplate
+      # bex-tenant-0-k135-cx43-ipv4); imageName is selected by
+      # infra/packer/release.conf and baked by infra/packer/bex-worker.pkr.hcl
+      # (w1/m36/t001).
+      # That took the ~350MB of github.com/pkgs.k8s.io downloads (runc+containerd
+      # +kubelet, ~150MB) AND the CP image pre-pull (`kubeadm config images pull`,
+      # ~200MB — w1/m36/t002) off the autoscaler scale-up hot path. What remains only
+      # wires the runtime up from the baked binaries + the cloud-init files: above;
+      # none of it touches the network. apt list trimmed to nothing here (socat/
+      # logrotate are baked; at/jq/unzip/mtr/apt-transport-https were unused — w1/m36/t003).
+      # ⚠️ These commands assume the baked image — a change that points imageName
+      # back at ubuntu-24.04 boots a node with no container runtime (guarded by
+      # scripts/clusterapi-validate.sh).
+      preKubeadmCommands:
+        - set -x
+        - grep VERSION= /etc/os-release; uname -a
+        # Fail closed if the labelled snapshot is stale: hostUsers=false build
+        # Pods require containerd 2.x user-namespace support.
+        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 '
+        - sed -i '/swap/d' /etc/fstab
+        - swapoff -a
+        - modprobe overlay && modprobe br_netfilter && sysctl --system
+        - mkdir -p /etc/containerd
+        - containerd config default > /etc/containerd/config.toml
+        - sed -i  "s/SystemdCgroup = false/SystemdCgroup = true/" /etc/containerd/config.toml
+        # w1/m26/t001: kubelet resolves "zot.bex-registry.svc" via host DNS
+        # (not kube-dns), so the ClusterIP is unreachable. NodePort 30500 on
+        # 127.0.0.1 is always reachable from any node; skip_verify permits the
+        # plain-HTTP internal registry. Written here (not files:) because the
+        # parent dir doesn't exist yet when cloud-init write_files runs.
+        - mkdir -p /etc/containerd/certs.d/zot.bex-registry.svc:5000 /etc/containerd/certs.d/zot.local:5000
+        - printf 'server = "http://127.0.0.1:30500"\n[host."http://127.0.0.1:30500"]\n  skip_verify = true\n  capabilities = ["pull", "resolve"]\n' > /etc/containerd/certs.d/zot.bex-registry.svc:5000/hosts.toml
+        - cp /etc/containerd/certs.d/zot.bex-registry.svc:5000/hosts.toml /etc/containerd/certs.d/zot.local:5000/hosts.toml
+        # Enable per-registry config so the hosts.toml above takes effect.
+        # containerd 1.x and 2.x use different CRI plugin section names and
+        # quote styles. Both also have an unrelated transfer config_path, so
+        # update and verify only the CRI registry section.
+        - sed -i -E '/^[[:space:]]*\[plugins\..*cri.*\.registry\]$/,/^[[:space:]]*\[/ s#^([[:space:]]*)config_path =.*#\1config_path = "/etc/containerd/certs.d"#' /etc/containerd/config.toml
+        - test "$(sed -n '/^[[:space:]]*\[plugins\..*cri.*\.registry\]$/,/^[[:space:]]*\[/ { /^[[:space:]]*config_path = "/p; }' /etc/containerd/config.toml | wc -l)" -eq 1
+        - sed -n '/^[[:space:]]*\[plugins\..*cri.*\.registry\]$/,/^[[:space:]]*\[/ { /^[[:space:]]*config_path = "/p; }' /etc/containerd/config.toml | grep -q 'config_path = "/etc/containerd/certs.d"'
+        # containerd.io's package post-install may already have started the
+        # service against its old config. Restart so the generated CRI config
+        # above is loaded before kubeadm checks RuntimeService.
+        # w5/171: images come from any public registry, as on Render, and containerd
+        # pulls them on the node network, outside every pod egress policy, so its own
+        # cgroup is limited here (ADR022 § Image pulls from the node network). The
+        # hook is at -101 because kube-proxy rewrites 30500 (Zot) and 30501 (the
+        # image-pull proxy) to a pod address at -100; the established rule carries
+        # exec, Shell and SSH. Cilium wraps a packet to a pod on another node in
+        # VXLAN (8472), then WireGuard (51871); both wrappers keep containerd's
+        # socket and are untracked, so each meets this chain. The drop-in re-applies
+        # the table on every containerd start, since it binds that start's cgroup; a
+        # load failure fails the start.
+        - command -v nft
+        - printf 'table inet bex_containerd_egress\ndelete table inet bex_containerd_egress\ntable inet bex_containerd_egress {\n  chain output {\n    type filter hook output priority -101; policy accept;\n    socket cgroupv2 level 2 "system.slice/containerd.service" jump containerd\n  }\n  chain containerd {\n    ct state established,related accept\n    ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept\n    ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept\n    fib daddr type local counter reject\n    ip daddr 10.10.0.0/16 udp dport { 8472, 51871 } accept\n    ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject\n    ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject\n  }\n}\n' > /etc/bex-containerd-egress.nft
+        - mkdir -p /etc/systemd/system/containerd.service.d
+        - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
+        - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
+        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
+        - systemctl enable kubelet
+        # w4/m717 (ADR125 D12): arm the non-blocking proxy activator before
+        # kubeadm join so containerd switches to HTTPS_PROXY=http://127.0.0.1:30501
+        # as soon as Cilium brings up NodePort 30501.
+        - systemctl daemon-reload && systemctl enable bex-image-proxy-activate.service
+        - systemctl start --no-block bex-image-proxy-activate.service
+        - echo 'source <(kubectl completion bash)' >>/root/.bashrc
+        - echo 'export KUBECONFIG=/etc/kubernetes/admin.conf' >>/root/.bashrc
+---
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: Cluster
 metadata:
@@ -1226,6 +1524,11 @@ metadata:
     # fixed size: docs/ADR053 § General tenant pool on cx43.
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "8"
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "8"
+    # While a Machine here is being replaced, the autoscaler counts it as an
+    # upcoming node and holds back a scale-up of bex-tenant-0-overflow for pods
+    # that would fit it. 5m bounds that wait (the 15m default held w22/145's
+    # scale-up for 15m20s); docs/ADR053 § Overflow onto cpx.
+    cluster.x-k8s.io/autoscaling-options-maxnodeprovisiontime: "5m"
     # Capacity hints (kept for DR bring-up / if min ever returns to 0):
     # cx43 = 8 shared vCPU / 16 GB (Hetzner API, 2026-12-27).
     capacity.cluster-autoscaler.kubernetes.io/cpu: "8"
@@ -1256,6 +1559,68 @@ spec:
         name: bex-tenant-0-k135-cx43-ipv4
       version: v1.35.12
   rolloutAfter: "2026-11-26T14:25:51Z" # w6/m624 t003: roll onto the ImageVolume kubelet gate (the API server carries it since 30588c6353)
+---
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachineDeployment
+metadata:
+  labels:
+    # bex-tenant-0 to its MachineHealthChecks, drain-guard and the node fence,
+    # which select Machines by this label; the autoscaler sizes the two apart.
+    nodepool: bex-tenant-0
+  name: bex-tenant-0-overflow
+  namespace: bex-capi
+  annotations:
+    # Where eligible services grow once the eight cx43 are full (user decision
+    # 2026-12-27, w22/m1231; docs/ADR053 § Overflow onto cpx): web services,
+    # private services, background workers and cron jobs the autoscaler can
+    # move back, with no disk, no serving pool and no persistentVolumeClaim or
+    # emptyDir. The taints below keep everything else off, so nothing pins a
+    # node here. min 0: nothing is billed while it is empty; max 3: at most
+    # about €248 a month with the IPv4s.
+    cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "0"
+    cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "3"
+    # Every node here counts as removable whatever its use: one goes once its
+    # pods fit on the eight, about ten minutes later (scale-down-unneeded-time
+    # and node-delete-delay-after-taint), through drain-guard.
+    cluster.x-k8s.io/autoscaling-options-scaledownutilizationthreshold: "1.0"
+    # A server Hetzner refused is removed and the pool backs off before
+    # bex-tenant-0-joining-ready-10m would recreate it.
+    cluster.x-k8s.io/autoscaling-options-maxnodeprovisiontime: "5m"
+    # Scale-from-zero hints (cpx42 = 8 shared vCPU / 16 GB, Hetzner API
+    # 2026-12-27). Without the label and ephemeral-disk hints the autoscaler
+    # matches no pod to the empty pool; without the taints it matches every
+    # pending tenant pod, tenant-headroom's placeholders included, and starts
+    # nodes nothing can use.
+    capacity.cluster-autoscaler.kubernetes.io/cpu: "8"
+    capacity.cluster-autoscaler.kubernetes.io/memory: "16G"
+    capacity.cluster-autoscaler.kubernetes.io/ephemeral-disk: "200G"
+    capacity.cluster-autoscaler.kubernetes.io/labels: "bex.co/pool=tenant"
+    capacity.cluster-autoscaler.kubernetes.io/taints: "bex.co/overflow=true:NoSchedule,bex.co/overflow=true:PreferNoSchedule"
+spec:
+  clusterName: bex
+  # replicas deliberately unset, as in the sibling tenant pools: the autoscaler
+  # owns it and CAPI's defaulting webhook seeds a fresh create at min-size (0).
+  selector:
+    matchLabels: null
+  template:
+    metadata:
+      labels:
+        nodepool: bex-tenant-0
+    spec:
+      bootstrap:
+        configRef:
+          apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
+          kind: KubeadmConfigTemplate
+          # bex-tenant-0-overflow = bex-tenant-0's bootstrap + the two
+          # bex.co/overflow taints.
+          name: bex-tenant-0-overflow
+      clusterName: bex
+      failureDomain: fsn1
+      infrastructureRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+        kind: HCloudMachineTemplate
+        name: bex-tenant-0-overflow-k135-cpx42-ipv4
+      version: v1.35.12
 ---
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineDeployment
@@ -2263,6 +2628,24 @@ spec:
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:
+  # bex-tenant-0-overflow's shape (w22/m1231, docs/ADR053 § Overflow onto
+  # cpx): the cx43's vCPU and memory on bex-tenant-0's snapshot, in a spread
+  # group of its own because tenant-0 is full.
+  name: bex-tenant-0-overflow-k135-cpx42-ipv4
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35-r20261218
+      placementGroupName: tenant-overflow
+      publicNetwork:
+        enableIPv4: true
+        enableIPv6: false
+      type: cpx42
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
   # The bex-tenant-lg pool's shape: cx43, 8 vCPU / 16 GB (docs/ADR053 § Large
   # tenant pool). Same x86 baked snapshot and placement group as every other
   # tenant template — only the type differs, so nothing about bring-up changes.
@@ -2465,6 +2848,9 @@ spec:
       type: spread
     # bex-tenant-0 (max 8) + bex-tenant-lg (1).
     - name: tenant-0
+      type: spread
+    # bex-tenant-0-overflow (max 3), w22/m1231: tenant-0 has no room left.
+    - name: tenant-overflow
       type: spread
     - name: platform
       type: spread

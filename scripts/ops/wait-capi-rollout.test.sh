@@ -206,8 +206,10 @@ if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a contr
 # at eight while Hetzner sells no cx43) is not a rollout: its Machines with no
 # server are left to the pool's own retry, and the run converges at once instead
 # of spending TIMEOUT_SECONDS and going red.
-raised() { # $1 = replicas, $2 = the MachineDeployment's ready and available count, $3 = its Machines
-  echo "{\"spec\":{\"replicas\":$1,\"template\":{\"spec\":{\"version\":\"v1.34.9\"}}},\"status\":{\"readyReplicas\":$2,\"availableReplicas\":$2}}" \
+raised() { # $1 = replicas, $2 = the MachineDeployment's ready and available count, $3 = its Machines, $4 = its autoscaler min
+  local meta=""
+  [ -z "${4:-}" ] || meta="\"metadata\":{\"annotations\":{\"cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size\":\"$4\"}},"
+  echo "{$meta\"spec\":{\"replicas\":$1,\"template\":{\"spec\":{\"version\":\"v1.34.9\"}}},\"status\":{\"readyReplicas\":$2,\"availableReplicas\":$2}}" \
     > "$state/md.json"
   printf '{"items":[%s]}' "$3" > "$state/md-machines.json"
   cp "$state/kcp.healed.json" "$state/kcp.json"
@@ -237,9 +239,23 @@ grep -q "timed out after 3s" "$work/stderr" || fail "no timeout for a joining Ma
 stall plat-d "$(iso_ago 5)" ""; machine_obj plat-d MachineSet; raised 4 2 "$md_healed,$(machine plat-d Provisioning)"
 if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a pool whose ready count trails its Running Machines must not converge"; fi
 
-# A pool with no Machine Running yet has never proved its template boots.
+# A pool with a floor and no Machine Running yet has never proved its template boots.
 stall plat-d "$(iso_ago 5)" ""; machine_obj plat-d MachineSet; raised 1 0 "$(machine plat-d Provisioning)"
 if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a pool with no Running Machine must not converge"; fi
+raised 1 0 "$(machine plat-d Provisioning)" 1
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a pool at its min of 1 with no Running Machine must not converge"; fi
+
+# A pool the autoscaler takes to zero proves no template at a deploy, and its
+# Machines are the autoscaler's alone: one it raised whose every Machine has no
+# server yet (bex-tenant-0-overflow during a stock-out, w22/m1231) does not
+# hold the run. One whose Machine has a server is still a node coming up.
+stall plat-d "$(iso_ago 5)" ""; machine_obj plat-d MachineSet; raised 1 0 "$(machine plat-d Provisioning)" 0
+run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300 || fail "a cold pool whose Machines all lack a server should converge"
+grep -q "bex-platform: 0/1 Running+Ready at v1.34.9, 1 waiting for a Hetzner server" "$work/stdout" \
+  || fail "the cold pool's shortfall is not reported"
+stall plat-d "$(iso_ago 5)" "hcloud://13"; machine_obj plat-d MachineSet
+raised 1 0 '{"metadata":{"name":"plat-d"},"spec":{"version":"v1.34.9","providerID":"hcloud://13"},"status":{"phase":"Provisioned"}}' 0
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a cold pool's Machine with a server and no Node must be waited for"; fi
 
 # A bad interval is refused before any kubectl call.
 if run env SERVER_CREATE_RETRY_SECONDS=0; then fail "a zero retry interval must be refused"; fi

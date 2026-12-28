@@ -1,6 +1,6 @@
 # ADR053 — Node instance-type policy (cx by default; cpx overflow and fallback)
 
-**Status:** Accepted (2026-08-08). Amended 2026-12-27 by the user: `bex-tenant-0` is cx43 (w22/m1229) and held at eight (w22/m1230), and it overflows onto cpx42 (w22/m1231: the operator, admission and node agents shipped; the pool not yet).
+**Status:** Accepted (2026-08-08). Amended 2026-12-27 by the user: `bex-tenant-0` is cx43 (w22/m1229) and held at eight (w22/m1230), and it overflows onto cpx42 (w22/m1231: the operator, admission, node agents and pool shipped; the alerts and the production check not yet).
 
 ## Context
 
@@ -70,7 +70,7 @@ The target once w22/m1231 ships. Since 23:40Z on 2026-12-27 `bex-tenant-0` has r
 - **Cost.** About €153 a month (eight cx43 and eight Primary IPv4), about €57 more than the five nodes the pool held that evening. Three idle cx43 cost less than one cpx42.
 - **Reaching eight.** A MachineDeployment's replicas follow its min only when it is created, so the autoscaler runs with `--enforce-node-group-min-size` (`infra/clusterapi/autoscaler-values.yaml`), which raises a pool's replicas to its min.
 - **Retrying a refused server.** CAPH never retries a Machine Hetzner refused, its `HCloudRemediation` skips one, and the autoscaler removes an unregistered node only above a pool's min. So `bex-tenant-0-joining-ready-10m` has no remediation template: CAPI's own remediation deletes a Machine with no Ready node after 10 minutes and its MachineSet creates it again, about one server create every ten minutes while Hetzner has no stock. `HetznerServerCreateRefused` names the refusals in the warning digest.
-- **The rollout wait.** `scripts/ops/wait-capi-rollout.sh` does not wait for a MachineDeployment's Machines that have no server while its other Machines run the desired version: they are a scale-up, not a rollout. w22/m1231 extends this to a pool whose Machines all lack a server.
+- **The rollout wait.** `scripts/ops/wait-capi-rollout.sh` does not wait for a MachineDeployment's Machines that have no server while its other Machines run the desired version: they are a scale-up, not a rollout. w22/m1231 extends this to a pool whose Machines all lack a server when the autoscaler may take it to zero (`bex-tenant-0-overflow`): such a pool proves no template at a deploy anyway. A pool with a floor still needs one Machine running, which proves its template boots.
 - **Held by** `scripts/clusterapi-validate.sh`: min 8 and max 8, the autoscaler flag, and the joining check without a remediation template.
 
 ## Overflow onto cpx (2026-12-27, w22/m1231)
