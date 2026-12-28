@@ -11,7 +11,42 @@
    curl -s localhost:18091/metrics | grep '^bex_usage_object_storage_access_log_on'
    ```
 
-2. With Wasabi's root credential in `TF_STATE_ACCESS_KEY` and `TF_STATE_SECRET_KEY` (or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`), from the root of this repository on a machine with Docker:
+2. The first time, read what Wasabi really writes, on a throwaway bucket. Wasabi does not document how it logs a quote, a space or a newline. With its root credential in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and the AWS CLI:
+
+   ```bash
+   export AWS_DEFAULT_REGION=us-west-1 AWS_ENDPOINT_URL=https://s3.us-west-1.wasabisys.com AWS_REQUEST_CHECKSUM_CALCULATION=when_required
+   b=bex-log-check-$(date +%s) key='a"b c'
+   for n in "$b" "$b-logs"; do aws s3api create-bucket --bucket "$n" --create-bucket-configuration LocationConstraint=us-west-1; done
+   aws s3api put-bucket-logging --bucket "$b" --bucket-logging-status '{"LoggingEnabled":{"TargetBucket":"'"$b"'-logs","TargetPrefix":"access/"}}'
+   head -c 20000000 /dev/zero | aws s3 cp - "s3://$b/$key"
+   url=$(aws s3 presign "s3://$b/$key")
+   curl -so /dev/null "$url"                                                # a quote and a space in the key
+   curl -so /dev/null -A 'a"b' "$url"                                       # a quote in the user agent
+   curl -so /dev/null --request-target "/$b/$key?${url#*\?}" "$url"         # a space in the request itself
+   curl -so /dev/null "$url&x-a=1"                                          # a parameter that is not signed
+   curl -so /dev/null --limit-rate 1M --max-time 5 "$url"                   # a download cut off
+   curl -so /dev/null "$AWS_ENDPOINT_URL/$b/x%0Ay"                          # a newline in the key
+   aws s3api delete-objects --bucket "$b" --delete '{"Objects":[{"Key":"a\"b c"}]}'
+   ```
+
+   A few hours later, print the lines, and delete both buckets when you have read them:
+
+   ```bash
+   logs=$(mktemp -d) && aws s3 cp --recursive "s3://$b-logs/access/" "$logs" && cat "$logs"/*
+   for n in "$b" "$b-logs"; do aws s3 rb --force "s3://$n"; done
+   ```
+
+   | What to look for | If it is not so |
+   | --- | --- |
+   | Every line begins with the bucket's owner: the request for `x%0Ay` is one line, not two. | **Leave the log off.** A line is then not one request, and bex cannot bill from it. |
+   | The downloads' operation is `REST.GET.OBJECT`, and their request holds the whole query, `X-Amz-Signature` included. | Leave the log off: no download would be billed. |
+   | The download cut off says about 5 MB sent, not 20. | Leave the log off: it would bill bytes that were not sent. |
+   | The download cut off has a status of 200 or 206. | bex reports such a download as `unverified` and does not bill it. |
+   | The one with `x-a=1` was refused (403). | bex reports such a download as `unverified` and does not bill it. |
+
+   A quote or a space may be written in any way. Note in [ADR112 § Not verified](../ADR112-object-storage.md#not-verified) what you saw.
+
+3. With Wasabi's root credential in `TF_STATE_ACCESS_KEY` and `TF_STATE_SECRET_KEY` (or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`), from the root of this repository on a machine with Docker:
 
    ```bash
    bash scripts/object-storage-s3-credentials.sh access-logs
@@ -19,7 +54,7 @@
 
    It creates `bex-objects-oregon-logs` and `bex-objects-frankfurt-logs`, lets `bex-object-storage` list, read and delete what is in them, and turns the log on. It prints `request log on:` for each region. It is safe to run again.
 
-3. Download an object of a workspace of your own twice on one URL and once with `Range: bytes=0-9`, then wait. Wasabi says nothing about how late a log file arrives; allow a few hours. `GET /v1/usage` for that workspace must then show `egress_bytes` on the "Object storage" resource, more by twice the object's size and 10 bytes, and the two "Object downloads" panels on the Billing and metering dashboard must show the bytes and `records: download`.
+4. Download an object of a workspace of your own twice on one URL and once with `Range: bytes=0-9`, then wait. Wasabi says nothing about how late a log file arrives; allow a few hours. `GET /v1/usage` for that workspace must then show `egress_bytes` on the "Object storage" resource, more by twice the object's size and 10 bytes, and the two "Object downloads" panels on the Billing and metering dashboard must show the bytes and `records: download`.
 
 Turn it off with `bash scripts/object-storage-s3-credentials.sh access-logs off`. Files already written are still read and billed.
 
@@ -29,7 +64,7 @@ Some of what the log says could not be counted, so it is not billed. Nothing is 
 
 | What rises | It means |
 | --- | --- |
-| `records: unverified` | Wasabi answered a request that names bex's credential, and bex cannot confirm that it signed the URL, that the request came within the URL's 15 minutes, or that the bytes fit the object. The log does not hold the request as it was sent. Or the line of a URL bex signed can be read more than one way, or is longer than 64 KiB. |
+| `records: unverified` | Wasabi answered a request that names bex's credential, and bex cannot confirm that it signed the URL, that the request came within the URL's 15 minutes, or that the bytes fit the object. The log does not hold the request as it was sent, or gives no status. Or the line of a URL bex signed can be read more than one way, or is longer than 64 KiB. |
 | `records: malformed`, more than all others | The log's format is not the one `parseAccessRecord` reads. A few are normal. |
 | `files: failed` | A file cannot be read, its downloads cannot be written, or the log bucket cannot be listed. bex-api logs `object storage download meter: <file> in <region>: <error>` and tries again every five minutes. |
 | `files: expired` | A file was more than five days old when it was found and was deleted unread, after bex-api or the log was away that long. |

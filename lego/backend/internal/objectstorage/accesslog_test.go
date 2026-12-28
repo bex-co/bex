@@ -33,32 +33,36 @@ func TestAnAccessRecordIsTheServersWords(t *testing.T) {
 	words := []string{
 		"", `"`, " ", "\u00a0", `" "`, ` HTTP/1.1`, ` HTTP/1.1"`, `" 200 `, `"GET `, `"GET /x`, `x "GET /x HTTP/1.1`,
 		` HTTP/1.1" 200 - 9 9 1 1 "" "`, `x "GET /x HTTP/1.1" 200 - 9 9 1 1 "" "" -`, "\"\u00a0200\u00a0-\u00a09\u00a09\u00a0",
+		` HTTP/1.1" - - - 9 - - "" "`, `" - x`,
 	}
+	statuses := map[string]int64{"206": 206, "-": 0}
 	one := 0
 	for _, key := range words {
 		for _, target := range words {
 			for _, referrer := range words {
 				for _, agent := range words {
-					want := accessRecord{requestID: "id", at: when, target: "/t" + target, oneStart: true, oneEnd: true, status: 206, sent: 5, size: 7}
-					line := fmt.Sprintf(`o b [%s] ip r id REST.GET.OBJECT k%s "GET %s HTTP/1.1" 206 - 5 7 1 1 "%s" "%s" -`, at, key, want.target, referrer, agent)
-					got, ok := parseAccessRecord(line, false)
-					if !ok {
-						t.Fatalf("not read: %s", line)
-					}
-					if !got.oneStart || !got.oneEnd {
-						continue
-					}
-					one++
-					if got != want {
-						t.Fatalf("read %+v, want %+v: %s", got, want, line)
+					for status, said := range statuses {
+						want := accessRecord{requestID: "id", operation: "REST.GET.OBJECT", at: when, target: "/t" + target, oneStart: true, oneEnd: true, status: said, sent: 5, size: 7}
+						line := fmt.Sprintf(`o b [%s] ip r id REST.GET.OBJECT k%s "GET %s HTTP/1.1" %s - 5 7 1 1 "%s" "%s" -`, at, key, want.target, status, referrer, agent)
+						got, ok := parseAccessRecord(line, false)
+						if !ok {
+							t.Fatalf("not read: %s", line)
+						}
+						if !got.oneStart || !got.oneEnd {
+							continue
+						}
+						one++
+						if got != want {
+							t.Fatalf("read %+v, want %+v: %s", got, want, line)
+						}
 					}
 				}
 			}
 		}
 	}
-	// 8 of the words hold neither a method nor a status after a quote, and 3 more a
+	// 9 of the words hold neither a method nor a status after a quote, and 3 more a
 	// method, which can start nothing after the request has ended.
-	if want := 8 * 8 * 11 * 11; one != want {
+	if want := len(statuses) * 9 * 9 * 12 * 12; one != want {
 		t.Errorf("%d lines read one way, want %d", one, want)
 	}
 }

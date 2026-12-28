@@ -103,19 +103,34 @@ func (e *downloadEnv) targetOf(name string) string {
 // logLine is one request in Wasabi's log format.
 type logLine struct {
 	method, target       string
+	operation            string // REST.<method>.OBJECT when empty
+	noProtocol           bool   // as in Wasabi's own example
 	key, referrer, agent string
-	status               int
+	status               int // 200 when 0, a dash when noStatus
 	sent, size           int64
 	at                   time.Time
 	requestID            string
 }
 
+const noStatus = -1
+
 func (l logLine) String() string {
 	if l.method == "" {
 		l.method = "GET"
 	}
-	if l.status == 0 {
-		l.status = 200
+	if l.operation == "" {
+		l.operation = "REST." + l.method + ".OBJECT"
+	}
+	protocol := " HTTP/1.1"
+	if l.noProtocol {
+		protocol = ""
+	}
+	status := fmt.Sprint(l.status)
+	switch l.status {
+	case 0:
+		status = "200"
+	case noStatus:
+		status = "-"
 	}
 	if l.at.IsZero() {
 		// A log's times are whole seconds; a second on, none is before the
@@ -135,8 +150,8 @@ func (l logLine) String() string {
 	if l.sent > 0 {
 		sent = fmt.Sprint(l.sent)
 	}
-	return fmt.Sprintf(`FB7994 bex-objects-oregon [%s] 130.117.252.80 5EAF73 %s REST.%s.OBJECT %s "%s %s HTTP/1.1" %d - %s %d 19 5 "%s" "%s" -`,
-		l.at.UTC().Format("02/Jan/2006:15:04:05 -0700"), l.requestID, l.method, l.key, l.method, l.target, l.status, sent, l.size, l.referrer, l.agent)
+	return fmt.Sprintf(`FB7994 bex-objects-oregon [%s] 130.117.252.80 5EAF73 %s %s %s "%s %s%s" %s - %s %d 19 5 "%s" "%s" -`,
+		l.at.UTC().Format("02/Jan/2006:15:04:05 -0700"), l.requestID, l.operation, l.key, l.method, l.target, protocol, status, sent, l.size, l.referrer, l.agent)
 }
 
 // writeLog puts one log file in the log bucket and returns its name.
@@ -287,6 +302,7 @@ func TestADownloadIsBilledWhateverItsClientSends(t *testing.T) {
 		"a request in the user agent":        {target: target, agent: `"GET /x HTTP/1.1"`},
 		"a path that is not escaped":         {target: oddPath + "?" + oddQuery},
 		"a key that is not escaped":          {target: target, key: oddPath},
+		"a request without its protocol":     {target: target, noProtocol: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			line.sent, line.size = 1000, 1000
@@ -311,6 +327,25 @@ func TestALineThatDoesNotHoldIsNotBilled(t *testing.T) {
 	e.object("100%")
 	const answer = ` HTTP/1.1" 200 - 999999 999999 1 1 "" "`
 	long := strings.Repeat("a", 100<<10)
+	// A record of its own in a field that a client chooses.
+	record := `x "GET ` + target + answer + "x"
+	// Downloads of objects whose names, logged as they are, read as parts of a line.
+	downloadOf := func(name string) logLine {
+		path := e.object(name)
+		return logLine{target: e.targetOf(name), key: strings.TrimPrefix(path, "/"+objectstorage.Oregon.Bucket()+"/"), sent: 1000, size: 1000}
+	}
+	const both = `a"GET b" 200 c`
+	unescaped := downloadOf(both)
+	_, query, _ := strings.Cut(unescaped.target, "?")
+	unescaped.target = e.object(both) + "?" + query
+	withAgent := downloadOf(`a"GET b`)
+	withAgent.agent = `x" 200 y`
+	noProtocol := downloadOf(both)
+	noProtocol.noProtocol = true
+	otherEscape := downloadOf(both)
+	otherEscape.target = strings.Replace(otherEscape.target, "/bex-", "/%62ex-", 1)
+	// As many requests as a name has room for, and an answer.
+	full := strings.Repeat(`"A /bex-objects-oregon/a`, 42) + `" 200 c`
 	for name, line := range map[string]struct {
 		line   fmt.Stringer
 		result string
@@ -325,18 +360,36 @@ func TestALineThatDoesNotHoldIsNotBilled(t *testing.T) {
 		"more bytes than the object": {logLine{target: target, sent: 5000, size: 1000}, "unverified", true},
 		"a path that does not parse": {logLine{target: strings.Replace(e.targetOf("100%"), "100%25", "100%", 1), sent: 1000, size: 1000}, "unverified", false},
 
+		"a parameter that is not signed":  {logLine{target: target + "&X-Amz-Algorithm=x", sent: 1000, size: 1000}, "unverified", true},
+		"a parameter that does not parse": {logLine{target: target + "&%zz", sent: 1000, size: 1000}, "unverified", true},
+		"bytes sent and no status":        {logLine{target: target, status: noStatus, sent: 1000, size: 1000}, "unverified", true},
+		"an operation that reads nothing": {logLine{target: target, operation: "S3.EXPIRE.OBJECT", sent: 1000, size: 1000}, "unverified", true},
+
+		"a request and an answer in the object's name":      {downloadOf(both), "unverified", true},
+		"the same in a path that is not escaped":            {unescaped, "unverified", true},
+		"the same in a path escaped another way":            {otherEscape, "unverified", true},
+		"a name that is full of requests":                   {downloadOf(full), "unverified", true},
+		"the same without the request's protocol":           {noProtocol, "unverified", true},
+		"a request in the name, an answer in the agent":     {withAgent, "unverified", true},
+		"a request with a query in the object's name":       {downloadOf(`a"GET f?X-Amz-Credential=z&c`), "unverified", true},
+		"no status, and an answer in the user agent":        {logLine{target: target, status: noStatus, agent: "x" + answer}, "unverified", true},
+		"no status, and an answer in the target":            {logLine{target: target + "&X-Amz-Algorithm=" + answer, status: noStatus}, "unverified", true},
+		"no status, and a record in the key":                {logLine{target: e.path, status: noStatus, key: record}, "unverified", true},
+		"an operation with no request, a record in the key": {rawLine(strings.Split(logLine{operation: "BATCH.DELETE.OBJECT", key: record}.String(), ` "GET  HTTP`)[0] + ` - 204 - - 3 - - - - -`), "unverified", true},
+
 		"a second answer in the target":     {logLine{target: target + answer, sent: 1, size: 1000}, "unverified", true},
 		"a second answer in a refused one":  {logLine{target: target + answer, status: 400, sent: 300}, "unverified", true},
 		"a second answer of another shape":  {logLine{target: target + `&X-Amz-Signature=" 403 x`, sent: 1000, size: 1000}, "unverified", true},
 		"a second answer in the user agent": {logLine{target: target, sent: 1000, size: 1000, agent: "x" + answer}, "unverified", true},
 		"a second answer in the key":        {logLine{target: target, sent: 1000, size: 1000, key: `x" 200 y`}, "unverified", true},
+		"a signed URL in the user agent":    {logLine{target: e.path, status: 403, sent: 250, agent: `" "GET ` + target + answer}, "unverified", true},
 		"a second request in the key":       {logLine{target: e.path, sent: 1000, size: 1000, key: `x "GET ` + target + `&X-Amz-Signature=`}, "unverified", true},
 		"a line without end":                {rawLine(logLine{target: target, sent: 1000, size: 1000, agent: long}.String()), "unverified", true},
 		"a request without end":             {logLine{target: target + "&X-Amz-Signature=" + long, sent: 1000, size: 1000}, "unverified", true},
 
 		"a second answer to an unsigned request": {logLine{target: e.path, status: 403, sent: 250, agent: "x" + answer}, "other", false},
 		"a second answer to a made-up URL":       {logLine{target: other, status: 403, sent: 250, agent: "x" + answer}, "other", false},
-		"a signed URL in the user agent":         {logLine{target: e.path, status: 403, sent: 250, agent: `" "GET ` + target + answer}, "other", false},
+		"a signed URL in a refused one's key":    {logLine{target: e.path, status: 403, sent: 250, key: `x "GET ` + target}, "other", false},
 		"an unsigned request without end":        {logLine{target: e.path, status: 403, sent: 250, agent: long}, "other", false},
 
 		"a line that is not the format":          {rawLine("hello"), "malformed", false},

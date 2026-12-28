@@ -19,9 +19,12 @@ package objectstorage
 import (
 	"context"
 	"crypto/subtle"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,11 +43,18 @@ const accessLogTime = "02/Jan/2006:15:04:05 -0700"
 // a URL before the request falls outside the URL's life.
 const signedURLClockSkew = 5 * time.Minute
 
+// objectRead is the operation of a request that reads an object.
+const objectRead = "REST.GET.OBJECT"
+
+// maxSignedPath is longer than the path of any URL bex signs: a key of
+// MaxKeyBytes under its prefix, each byte escaped to three.
+const maxSignedPath = 4 << 10
+
 // accessRecord is what one line of an access log says that a download is
 // counted by.
 type accessRecord struct {
-	requestID string
-	at        time.Time
+	requestID, operation string
+	at                   time.Time
 	// target is the request's path and query as the client sent them. On a line
 	// with more than one reading it is the leftmost one's.
 	target string
@@ -53,16 +63,24 @@ type accessRecord struct {
 	// may be a client's words, and are not read.
 	oneStart, oneEnd bool
 
-	status int
-	// sent is the bytes of the answer; size the object's, -1 when not said.
-	sent, size int64
+	// status is 0 when not said. sent is the bytes of the answer; size the
+	// object's, -1 when not said.
+	status, sent, size int64
 }
 
-// A request starts at a quote and a method, and ends at a quote and the status
-// of its answer. Either can also stand in what a client chose.
+// sentObject reports whether the answer can have been an object: bytes were sent,
+// and not with the status of another answer.
+func (r accessRecord) sentObject() bool {
+	return r.sent > 0 && (r.status == 0 || r.status == http.StatusOK || r.status == http.StatusPartialContent)
+}
+
+// A request starts at a quote and a method, and ends at a quote and the status of
+// its answer. Any field can be a dash, which stands for no value, so a dash is a
+// status when an error and two counts follow it: one also follows the user agent.
+// Either place can also stand in what a client chose.
 var (
 	requestStart = regexp.MustCompile(`"[A-Z]+ `)
-	requestEnd   = regexp.MustCompile(`" [0-9]{3} `)
+	requestEnd   = regexp.MustCompile(`" (?:[0-9]{3}|- [^ "]+ (?:[0-9]+|-) (?:[0-9]+|-)) `)
 )
 
 // parseAccessRecord reads one line in the S3 server access log format, which is
@@ -73,8 +91,9 @@ var (
 // The key, the request, the referrer and the user agent are a client's words, and
 // the format does not say that a quote or a space in them is escaped. So the line
 // is read from the left, and every place where the request can start or end is
-// counted: with one of each, the fields read around it are the server's. cut says
-// that the line's end is missing, which can hide another.
+// counted: with one of each, the fields read around it are the server's, if the
+// operation is one that has a request. cut says that the line's end is missing,
+// which can hide another.
 func parseAccessRecord(line string, cut bool) (accessRecord, bool) {
 	start := requestStart.FindStringIndex(line)
 	if start == nil {
@@ -97,7 +116,7 @@ func parseAccessRecord(line string, cut bool) (accessRecord, bool) {
 		return accessRecord{}, false
 	}
 	rec := accessRecord{
-		requestID: head[6], at: at, target: request,
+		requestID: head[6], operation: head[7], at: at, target: request,
 		oneStart: !requestStart.MatchString(request),
 		oneEnd:   !cut && len(requestEnd.FindAllStringIndex(line, 2)) == 1,
 	}
@@ -112,11 +131,11 @@ func parseAccessRecord(line string, cut bool) (accessRecord, bool) {
 	if len(answer) < 4 {
 		return accessRecord{}, false
 	}
-	var sentOK, sizeOK bool
-	rec.status, err = strconv.Atoi(answer[0])
+	var statusOK, sentOK, sizeOK bool
+	rec.status, statusOK = logCount(answer[0], 0)
 	rec.sent, sentOK = logCount(answer[2], 0)
 	rec.size, sizeOK = logCount(answer[3], -1)
-	return rec, err == nil && sentOK && sizeOK
+	return rec, statusOK && sentOK && sizeOK
 }
 
 // logCount reads a count, or none for the dash that stands for no value.
@@ -134,6 +153,9 @@ type downloadSigner struct {
 	region       string
 	endpoint     *url.URL
 	bucketPrefix string // "/<bucket>/"
+	// objectStart is requestStart with a path in the bucket, its first group,
+	// however the client escaped it.
+	objectStart *regexp.Regexp
 }
 
 func newDownloadSigner(cfg Config) (*downloadSigner, error) {
@@ -141,10 +163,16 @@ func newDownloadSigner(cfg Config) (*downloadSigner, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &downloadSigner{
+	s := &downloadSigner{
 		creds:  aws.Credentials{AccessKeyID: cfg.AccessKey, SecretAccessKey: cfg.SecretKey},
 		region: cfg.Region, endpoint: endpoint, bucketPrefix: "/" + cfg.Bucket + "/",
-	}, nil
+	}
+	start := requestStart.String() + `((?:https?://[^/ "]*)?`
+	for _, c := range []byte(s.bucketPrefix) {
+		start += fmt.Sprintf(`(?:%s|%%(?i:%02x))`, regexp.QuoteMeta(string(c)), c)
+	}
+	s.objectStart, err = regexp.Compile(start + ")")
+	return s, err
 }
 
 // The query parameters SigV4 adds when it signs, so signing again adds them.
@@ -157,10 +185,23 @@ func (s *downloadSigner) names(query url.Values) bool {
 }
 
 // signed returns the workspace whose object a GET URL downloads, if this
-// credential signed the URL and it was valid at at. It signs the logged request
-// again and compares, so neither a request someone made up nor a line someone
-// forged is taken for a download.
-func (s *downloadSigner) signed(ctx context.Context, u *url.URL, query url.Values, at time.Time) (workspaceID string, ok bool) {
+// credential signed the URL and it was valid at at. It signs the URL again and
+// compares, so one that someone made up is nobody's. whole says that the query is
+// the one that was signed and holds nothing else. Without it a line bills nobody:
+// a signature does not cover what stands in its own parameters.
+func (s *downloadSigner) signed(ctx context.Context, path string, query url.Values, at time.Time) (workspaceID string, whole bool) {
+	u, err := url.ParseRequestURI(path)
+	if err != nil {
+		return "", false
+	}
+	key, ok := strings.CutPrefix(u.Path, s.bucketPrefix)
+	if !ok {
+		return "", false
+	}
+	workspaceID, _, _, ok = ParseObjectKey(key)
+	if !ok {
+		return "", false
+	}
 	signedAt, err := time.Parse("20060102T150405Z", query.Get("X-Amz-Date"))
 	if err != nil {
 		return "", false
@@ -172,11 +213,7 @@ func (s *downloadSigner) signed(ctx context.Context, u *url.URL, query url.Value
 	if at.Before(signedAt.Add(-signedURLClockSkew)) || at.After(signedAt.Add(time.Duration(seconds)*time.Second+signedURLClockSkew)) {
 		return "", false
 	}
-	signature := query.Get("X-Amz-Signature")
-	unsigned := url.Values{}
-	for name, values := range query {
-		unsigned[name] = values
-	}
+	unsigned := maps.Clone(query)
 	for _, name := range signatureParams {
 		unsigned.Del(name)
 	}
@@ -198,15 +235,44 @@ func (s *downloadSigner) signed(ctx context.Context, u *url.URL, query url.Value
 	if err != nil {
 		return "", false
 	}
-	if subtle.ConstantTimeCompare([]byte(resigned.Query().Get("X-Amz-Signature")), []byte(signature)) != 1 {
+	want := resigned.Query()
+	if subtle.ConstantTimeCompare([]byte(want.Get("X-Amz-Signature")), []byte(query.Get("X-Amz-Signature"))) != 1 {
 		return "", false
 	}
-	key, ok := strings.CutPrefix(u.Path, s.bucketPrefix)
-	if !ok {
-		return "", false
+	return workspaceID, maps.EqualFunc(want, query, slices.Equal[[]string])
+}
+
+// anySigned looks at every place in a line where a download's request can start.
+// It returns the workspace of a URL this credential signed that stands at one, and
+// whether a URL at one names the credential.
+func (s *downloadSigner) anySigned(ctx context.Context, line string, at time.Time) (workspaceID string, named bool) {
+	// Of what a client chose, only the key stands before the request, and it has
+	// room for fewer such places than this. The bound keeps a long line cheap.
+	left := MaxKeyBytes/len(s.bucketPrefix) + 1
+	for left > 0 {
+		before, after, ok := strings.Cut(line, "?")
+		if !ok {
+			break
+		}
+		// A path can be logged with a space in it. The query of a URL bex signs has
+		// none, and ends at the first space, or at the quote when no protocol is
+		// logged.
+		rawQuery, rest, _ := strings.Cut(after, " ")
+		line = rest
+		query, _ := url.ParseQuery(strings.TrimSuffix(rawQuery, `"`))
+		if !s.names(query) {
+			continue
+		}
+		before = before[max(0, len(before)-maxSignedPath):]
+		for _, start := range s.objectStart.FindAllStringSubmatchIndex(before, left) {
+			left--
+			named = true
+			if workspaceID, _ = s.signed(ctx, before[start[2]:], query, at); workspaceID != "" {
+				return workspaceID, true
+			}
+		}
 	}
-	workspaceID, _, _, ok = ParseObjectKey(key)
-	return workspaceID, ok
+	return "", named
 }
 
 // What a line of an access log came to, the result label of the records counter.
@@ -228,30 +294,31 @@ var recordResults = []string{recordDownload, recordOther, recordMalformed, recor
 // it: bex-s3 signs in headers, and objectgw with another credential.
 func (s *downloadSigner) download(ctx context.Context, line string, cut bool) (store.ObjectStorageDownload, string) {
 	rec, ok := parseAccessRecord(line, cut)
-	if !ok {
+	switch {
+	case !ok:
 		return store.ObjectStorageDownload{}, recordMalformed
+	case rec.oneEnd && !rec.sentObject():
+		// A presigned PUT names the credential too, and is answered with nothing.
+		return store.ObjectStorageDownload{}, recordOther
+	case !rec.oneStart, !rec.oneEnd:
+		workspaceID, named := s.anySigned(ctx, line, rec.at)
+		// Without one end nothing says that the request was answered, and anyone can
+		// send one that names the credential.
+		if workspaceID == "" && !(named && rec.oneEnd) {
+			return store.ObjectStorageDownload{}, recordOther
+		}
+		return store.ObjectStorageDownload{WorkspaceID: workspaceID}, recordUnverified
+	}
+	path, rawQuery, _ := strings.Cut(rec.target, "?")
+	query, err := url.ParseQuery(rawQuery)
+	if !s.names(query) {
+		return store.ObjectStorageDownload{}, recordOther
 	}
 	// The query is read on its own, so a path that does not parse still says whose
 	// signature the request claims.
-	_, rawQuery, _ := strings.Cut(rec.target, "?")
-	query, _ := url.ParseQuery(rawQuery)
-	// A presigned PUT names the credential too, and is not a download: it is
-	// answered with nothing.
-	if !s.names(query) || rec.oneEnd && (rec.sent == 0 || rec.status != http.StatusOK && rec.status != http.StatusPartialContent) {
-		return store.ObjectStorageDownload{}, recordOther
-	}
-	var workspaceID string
-	var signed bool
-	if u, err := url.ParseRequestURI(rec.target); err == nil {
-		workspaceID, signed = s.signed(ctx, u, query, rec.at)
-	}
-	switch {
-	case !rec.oneEnd && !signed:
-		// Nothing says that the request was answered, and anyone can send one that
-		// names the credential.
-		return store.ObjectStorageDownload{}, recordOther
-	case !signed, !rec.oneStart, !rec.oneEnd,
-		rec.sent > MaxObjectBytesPresigned, rec.size >= 0 && rec.sent > rec.size:
+	workspaceID, whole := s.signed(ctx, path, query, rec.at)
+	if !whole || err != nil || rec.operation != objectRead || rec.status == 0 ||
+		rec.sent > MaxObjectBytesPresigned || rec.size >= 0 && rec.sent > rec.size {
 		return store.ObjectStorageDownload{WorkspaceID: workspaceID}, recordUnverified
 	}
 	return store.ObjectStorageDownload{WorkspaceID: workspaceID, RequestID: rec.requestID, At: rec.at, Bytes: rec.sent}, recordDownload
