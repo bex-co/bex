@@ -31,6 +31,7 @@ c = pod["spec"]["containers"][0]
 assert c.get("command") == ["/node-fence"], "fence container command must be [/node-fence]"
 env = {e["name"]: e.get("value") for e in c.get("env") or []}
 assert env.get("BEX_NODE_FENCE_PROVIDER") == "hcloud", "production fence must use the hcloud provider"
+assert env.get("BEX_NODE_FENCE_EDGE_POOL") == "bex-platform", "production fence must label the bex-platform servers bex.co/edge=true, the edge load balancer's targets (w37/m1150)"
 endpoint = env.get("BEX_NODE_FENCE_HCLOUD_ENDPOINT") or "https://api.hetzner.cloud/v1"
 hetzner = urlparse(endpoint).hostname
 assert "kubectl -n bex-capi rollout status deploy/bex-node-fence" in deploy_yml, "deploy.yml must wait for the node fence's rollout"

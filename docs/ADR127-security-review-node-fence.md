@@ -24,6 +24,8 @@ Now one identity can do both, under these conditions:
 
 The credential is CAPH's own Hetzner token. The same token is already held by CAPH and the CCM on the control plane, and by the CSI controller in `kube-system`. The fence reads it from a kubelet-mounted file, and its identity has no right to read any Secret.
 
+**Amended 2026-12-28 (w37/m1150/t001).** The fence also writes one Hetzner label. It adds `bex.co/edge=true` to the server behind each `bex-platform` Machine, because the edge load balancer `bex-traefik` targets only the servers with that label ([runbooks/node-fence.md § The edge label](runbooks/node-fence.md#the-edge-label)). Before, the fence's only write to Hetzner was a power-off. The token, the egress policy and the Kubernetes rights are unchanged. Verdicts 8 to 10 cover the write.
+
 ## Verdicts
 
 | # | Attack or failure | Verdict | Evidence |
@@ -35,6 +37,9 @@ The credential is CAPH's own Hetzner token. The same token is already held by CA
 | 5 | A control-plane or network fault makes many nodes look dead, and the fence powers them all off | Bounded | it acts only while at most two covered nodes, and at most half of them, are Ready `Unknown` (`TestTooManyUnreachableHoldsTheFence`); `BexNodeFenceRefusing` pages |
 | 6 | The token leaks through logs, errors or metrics | Not a gap | errors carry the method, the path and Hetzner's error code and message, never a header; the token is read from the file for each call and never logged; Go drops `Authorization` on a cross-host redirect |
 | 7 | The fence is down or crash-loops | Fails safe | nothing is tainted and no Machine is stamped. Stateful services wait for CAPI as before m779, and a new Machine stays on the 10-minute check |
+| 8 | A tenant node makes its own server an edge target, to take a share of the edge's traffic | Blocked | the fence labels only the server that a `bex-platform` Machine names in `spec.providerID`, and reads the pool from the Machine's `nodepool`, which CAPI copies from its MachineDeployment. A kubelet can write neither, and the fence never reads a Node's `bex.co/pool` for this (`TestEdgeLabelOnlyOnThePlatformPoolsServers`). A wrongly labelled server would still fail every listener's health check, since `externalTrafficPolicy: Local` admits only a node that runs an edge pod |
+| 9 | The label write drops CAPH's labels, so CAPH loses its server or the `caph-cluster-bex` firewall stops covering it | Blocked | Hetzner's update replaces the whole set, so the fence writes back every label it read with the one added, removes none, and writes nothing when the label is there (`TestHCloudLabelServerKeepsEveryLabel`). CAPH writes a server's labels only when it creates it, so no other writer races the read and the write |
+| 10 | The label reads and writes use up the project's API budget | Bounded | one read per `bex-platform` Machine, a write only when the label is missing, and after a failure one try a minute or once a 429 has reset (`TestEdgeLabelRetriesAFailedWrite`). `BexNodeFenceEdgeLabelFailing` pages on a write that keeps failing |
 
 ## Findings of the independent review
 

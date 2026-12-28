@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-// HCloud powers off Hetzner Cloud servers, the nodes CAPH creates
+// HCloud powers off and labels Hetzner Cloud servers, the nodes CAPH creates
 // (providerID hcloud://<server id>). It reads the token from a file on every
 // call, so a rotated Secret takes effect without a restart.
 type HCloud struct {
@@ -55,12 +55,12 @@ func (h *HCloud) ServerID(providerID string) (string, bool) {
 // PowerOff cuts the server's power (Hetzner's poweroff action, not an ACPI
 // shutdown a hung kernel would ignore).
 func (h *HCloud) PowerOff(ctx context.Context, server string) error {
-	return h.call(ctx, http.MethodPost, "/servers/"+server+"/actions/poweroff", nil)
+	return h.call(ctx, http.MethodPost, "/servers/"+server+"/actions/poweroff", nil, nil)
 }
 
 // Check lists one server: a token Hetzner refuses fails it.
 func (h *HCloud) Check(ctx context.Context) error {
-	return h.call(ctx, http.MethodGet, "/servers?per_page=1", nil)
+	return h.call(ctx, http.MethodGet, "/servers?per_page=1", nil, nil)
 }
 
 // PoweredOff is true when Hetzner reports the server's status as off. Every
@@ -72,22 +72,62 @@ func (h *HCloud) PoweredOff(ctx context.Context, server string) (bool, error) {
 			Status string `json:"status"`
 		} `json:"server"`
 	}
-	if err := h.call(ctx, http.MethodGet, "/servers/"+server, &out); err != nil {
+	if err := h.call(ctx, http.MethodGet, "/servers/"+server, nil, &out); err != nil {
 		return false, err
 	}
 	return out.Server.Status == "off", nil
 }
 
-func (h *HCloud) call(ctx context.Context, method, path string, out any) error {
+// LabelServer adds key=value to the server's labels and keeps every other
+// one. Hetzner's update replaces the whole set, so it reads them first, and it
+// writes nothing when the server already carries the label. It reports whether
+// it wrote.
+func (h *HCloud) LabelServer(ctx context.Context, server, key, value string) (bool, error) {
+	var out struct {
+		Server struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"server"`
+	}
+	if err := h.call(ctx, http.MethodGet, "/servers/"+server, nil, &out); err != nil {
+		return false, err
+	}
+	labels := out.Server.Labels
+	if v, ok := labels[key]; ok && v == value {
+		return false, nil
+	}
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels[key] = value
+	if err := h.call(ctx, http.MethodPut, "/servers/"+server, map[string]any{"labels": labels}, nil); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// call sends in, when not nil, as the JSON body and decodes the answer into
+// out, when not nil.
+func (h *HCloud) call(ctx context.Context, method, path string, in, out any) error {
 	token, err := os.ReadFile(h.TokenFile)
 	if err != nil {
 		return fmt.Errorf("read the hcloud token: %w", err)
 	}
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return fmt.Errorf("%s %s: encode: %w", method, path, err)
+		}
+		body = bytes.NewReader(b)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(h.Endpoint, "/")+path, nil)
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(h.Endpoint, "/")+path, body)
 	if err != nil {
 		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	client := h.Client
@@ -99,7 +139,7 @@ func (h *HCloud) call(ctx context.Context, method, path string, out any) error {
 		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
@@ -113,13 +153,13 @@ func (h *HCloud) call(ctx context.Context, method, path string, out any) error {
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		_ = json.Unmarshal(body, &e)
+		_ = json.Unmarshal(answer, &e)
 		return fmt.Errorf("%s %s: HTTP %d %s: %s", method, path, resp.StatusCode, e.Error.Code, e.Error.Message)
 	}
 	if out == nil {
 		return nil
 	}
-	if err := json.Unmarshal(body, out); err != nil {
+	if err := json.Unmarshal(answer, out); err != nil {
 		return fmt.Errorf("%s %s: decode: %w", method, path, err)
 	}
 	return nil
@@ -174,6 +214,11 @@ func (d *Docker) PowerOff(ctx context.Context, server string) error {
 func (d *Docker) Check(ctx context.Context) error {
 	_, err := d.run(ctx, "version", "--format", "{{.Server.Version}}")
 	return err
+}
+
+// LabelServer fails: a container has no labels a load balancer reads.
+func (d *Docker) LabelServer(context.Context, string, string, string) (bool, error) {
+	return false, errors.New("a docker container carries no server labels")
 }
 
 // PoweredOff is true when the container exists and is not running.

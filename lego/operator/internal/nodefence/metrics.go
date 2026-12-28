@@ -65,9 +65,17 @@ var (
 		Name: "bex_node_fence_machines_joined_total",
 		Help: "Machines stamped " + JoinedLabel + " once their node was Ready.",
 	})
+	edgeLabels = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "bex_node_fence_edge_labels_total",
+		Help: "Writes of " + EdgeLabel + "=true to the edge pool's servers, by result (labelled, failed).",
+	}, []string{"result"})
+	edgeUnlabelled = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "bex_node_fence_edge_unlabelled_servers",
+		Help: "Servers of the edge pool's Machines that the fence failed to label " + EdgeLabel + "=true at its last try.",
+	})
 )
 
 func init() {
 	ctrlmetrics.Registry.MustRegister(watchedNodes, unreachableNodes, awaitingPowerOff, powerOffs, powerOffCheckFailures,
-		fenced, lifted, refusals, providerReachable, machinesJoined)
+		fenced, lifted, refusals, providerReachable, machinesJoined, edgeLabels, edgeUnlabelled)
 }

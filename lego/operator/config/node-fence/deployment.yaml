@@ -57,6 +57,11 @@ spec:
             # purpose (deploy/opensandbox/batchsandbox-template.yaml).
             - name: BEX_NODE_FENCE_MACHINE_SELECTOR
               value: nodepool in (bex-tenant-0,bex-tenant-burst,bex-tenant-lg,bex-tenant-xl,bex-tenant-xxl,bex-platform)
+            # The platform pool runs the edge pods, so its servers carry
+            # bex.co/edge=true, the label the edge load balancer bex-traefik
+            # targets (infra/terraform/main.tf, w37/m1150).
+            - name: BEX_NODE_FENCE_EDGE_POOL
+              value: bex-platform
             - name: BEX_NODE_FENCE_LEADER_ELECT
               value: "true"
           ports:

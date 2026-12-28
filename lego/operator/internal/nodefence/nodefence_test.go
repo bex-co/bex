@@ -19,7 +19,10 @@ package nodefence
 import (
 	"context"
 	"errors"
+	"maps"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,6 +134,10 @@ func (p *fakeProvider) PoweredOff(_ context.Context, s string) (bool, error) {
 }
 
 func (p *fakeProvider) Check(context.Context) error { return p.offErr }
+
+func (p *fakeProvider) LabelServer(context.Context, string, string, string) (bool, error) {
+	return false, errors.New("fakeProvider labels no server")
+}
 
 type fixture struct {
 	r   *Reconciler
@@ -649,5 +656,176 @@ func TestUnjoinedMachinesOf(t *testing.T) {
 	reqs := f.r.unjoinedMachinesOf(context.Background(), reachable(dead, server))
 	if len(reqs) != 1 || reqs[0].Name != "m-a" {
 		t.Fatalf("requests = %v, want only the unstamped m-a", reqs)
+	}
+}
+
+// edgeFixture is a fence whose edge pool is bex-platform, over a fake Hetzner
+// API holding servers 42 (a platform Machine's) and 43 (a tenant Machine's,
+// whose Node claims the platform pool), each with CAPH's labels.
+func edgeFixture(t *testing.T, machines ...client.Object) (*fixture, *fakeHetzner) {
+	t.Helper()
+	claims := reachable("tenant-x", "43")
+	claims.Labels = map[string]string{"bex.co/pool": "platform"}
+	f := newFixture(t, machines, reachable("platform-a", "42"), claims)
+	api, h := newFakeHetzner(t, map[string]map[string]string{
+		"42": caphLabels("m-platform"),
+		"43": caphLabels("m-tenant"),
+	})
+	f.r.Provider = h
+	f.r.EdgePool = "bex-platform"
+	return f, api
+}
+
+// platformMachine is the bex-platform Machine m-platform, running node on
+// hcloud server id.
+func platformMachine(node, id string) *unstructured.Unstructured {
+	return machine("m-platform", node, id, func(m *unstructured.Unstructured) {
+		m.SetLabels(map[string]string{"nodepool": "bex-platform"})
+	})
+}
+
+func (f *fixture) reconcileMachine(t *testing.T, name string) ctrl.Result {
+	t.Helper()
+	res, err := f.r.ReconcileMachine(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: capiNS, Name: name}})
+	if err != nil {
+		t.Fatalf("reconcile %s: %v", name, err)
+	}
+	return res
+}
+
+// The edge load balancer targets the servers labelled bex.co/edge=true, so
+// only a platform Machine's server gets it, with CAPH's labels kept. The pool
+// is the Machine's: a tenant node that labels its own Node bex.co/pool=platform
+// does not make its server a target.
+func TestEdgeLabelOnlyOnThePlatformPoolsServers(t *testing.T) {
+	f, api := edgeFixture(t, platformMachine("platform-a", "42"), machine("m-tenant", "tenant-x", "43"))
+	before := testutil.ToFloat64(edgeLabels.WithLabelValues("labelled"))
+	for _, name := range []string{"m-platform", "m-tenant"} {
+		if res := f.reconcileMachine(t, name); res.RequeueAfter != 0 {
+			t.Fatalf("%s requeues after %v", name, res.RequeueAfter)
+		}
+	}
+	want := caphLabels("m-platform")
+	want[EdgeLabel] = "true"
+	if !maps.Equal(api.labels["42"], want) {
+		t.Fatalf("platform server labels = %v, want %v", api.labels["42"], want)
+	}
+	if !maps.Equal(api.labels["43"], caphLabels("m-tenant")) {
+		t.Fatalf("tenant server labels = %v, want CAPH's alone", api.labels["43"])
+	}
+	if slices.ContainsFunc(api.calls, func(c string) bool { return strings.HasSuffix(c, " 43") }) {
+		t.Fatalf("calls = %v: the fence asked about the tenant server", api.calls)
+	}
+	if got := testutil.ToFloat64(edgeLabels.WithLabelValues("labelled")) - before; got != 1 {
+		t.Fatalf("labelled counter rose by %v, want 1", got)
+	}
+	// Every later pass, a resync included, leaves Hetzner alone.
+	calls := len(api.calls)
+	for range 3 {
+		f.reconcileMachine(t, "m-platform")
+	}
+	if len(api.calls) != calls {
+		t.Fatalf("calls = %v: the fence asked again about a server it labelled", api.calls[calls:])
+	}
+}
+
+// CAPI sets a Machine's providerID once CAPH has created its server. Until
+// then there is no server to label, and the Machine's update brings it back.
+func TestEdgeLabelWaitsForTheProviderID(t *testing.T) {
+	early := platformMachine("", "")
+	unstructured.RemoveNestedField(early.Object, "spec", "providerID")
+	f, api := edgeFixture(t, early)
+	failed := testutil.ToFloat64(edgeLabels.WithLabelValues("failed"))
+	if res := f.reconcileMachine(t, "m-platform"); res.RequeueAfter != 0 || len(api.calls) != 0 {
+		t.Fatalf("requeue %v and calls %v for a Machine without a server", res.RequeueAfter, api.calls)
+	}
+	if testutil.ToFloat64(edgeLabels.WithLabelValues("failed")) != failed || testutil.ToFloat64(edgeUnlabelled) != 0 {
+		t.Fatal("a Machine without a server yet counted as a failed label")
+	}
+	m := capi.NewMachine()
+	if err := f.r.Machines.Get(context.Background(), client.ObjectKey{Namespace: capiNS, Name: "m-platform"}, m); err != nil {
+		t.Fatal(err)
+	}
+	_ = unstructured.SetNestedField(m.Object, "hcloud://42", "spec", "providerID")
+	if err := f.r.Machines.Update(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	f.reconcileMachine(t, "m-platform")
+	if api.labels["42"][EdgeLabel] != "true" {
+		t.Fatalf("server labels = %v once the Machine named it", api.labels["42"])
+	}
+}
+
+// A failed write is retried until it lands, waiting out a 429 as the
+// power-off does, and counted while it fails: the edge load balancer does not
+// target a platform server without the label.
+func TestEdgeLabelRetriesAFailedWrite(t *testing.T) {
+	for name, tc := range map[string]struct {
+		id     string
+		refuse string
+		status int
+		retry  time.Duration
+	}{
+		"the write refused with 403":   {id: "42", refuse: "PUT 42", status: http.StatusForbidden, retry: labelRetry},
+		"the write refused with 429":   {id: "42", refuse: "PUT 42", status: http.StatusTooManyRequests, retry: 3 * time.Minute},
+		"the read refused with 429":    {id: "42", refuse: "GET 42", status: http.StatusTooManyRequests, retry: 3 * time.Minute},
+		"a server Hetzner cannot find": {id: "99", retry: labelRetry},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, api := edgeFixture(t, platformMachine("platform-a", tc.id))
+			api.reset = f.now.Add(3 * time.Minute)
+			if tc.refuse != "" {
+				api.refuse[tc.refuse] = tc.status
+			}
+			failed := testutil.ToFloat64(edgeLabels.WithLabelValues("failed"))
+			for range 2 {
+				if res := f.reconcileMachine(t, "m-platform"); res.RequeueAfter != tc.retry {
+					t.Fatalf("requeue = %v, want %v", res.RequeueAfter, tc.retry)
+				}
+			}
+			if got := testutil.ToFloat64(edgeLabels.WithLabelValues("failed")) - failed; got != 2 {
+				t.Fatalf("failed counter rose by %v, want 2: each try asks again", got)
+			}
+			if got := testutil.ToFloat64(edgeUnlabelled); got != 1 {
+				t.Fatalf("unlabelled gauge = %v, want 1", got)
+			}
+			if api.labels["42"][EdgeLabel] != "" {
+				t.Fatalf("server labels = %v after a refused write", api.labels["42"])
+			}
+			// The refusal ends, or the Machine's server turns up.
+			delete(api.refuse, tc.refuse)
+			api.labels[tc.id] = caphLabels("m-platform")
+			if res := f.reconcileMachine(t, "m-platform"); res.RequeueAfter != 0 {
+				t.Fatalf("requeue = %v once the write landed", res.RequeueAfter)
+			}
+			if api.labels[tc.id][EdgeLabel] != "true" {
+				t.Fatalf("server labels = %v once the write landed", api.labels[tc.id])
+			}
+			if got := testutil.ToFloat64(edgeUnlabelled); got != 0 {
+				t.Fatalf("unlabelled gauge = %v once the write landed, want 0", got)
+			}
+		})
+	}
+}
+
+// A Machine that is gone or going is no longer counted, and its server is
+// left alone.
+func TestEdgeLabelForgetsADeletedMachine(t *testing.T) {
+	f, api := edgeFixture(t, platformMachine("platform-a", "99"))
+	f.reconcileMachine(t, "m-platform")
+	if got := testutil.ToFloat64(edgeUnlabelled); got != 1 {
+		t.Fatalf("unlabelled gauge = %v, want 1", got)
+	}
+	m := capi.NewMachine()
+	if err := f.r.Machines.Get(context.Background(), client.ObjectKey{Namespace: capiNS, Name: "m-platform"}, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.Machines.Delete(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(api.calls)
+	f.reconcileMachine(t, "m-platform")
+	if got := testutil.ToFloat64(edgeUnlabelled); got != 0 || len(api.calls) != calls {
+		t.Fatalf("unlabelled gauge = %v and calls %v after the Machine went", got, api.calls[calls:])
 	}
 }

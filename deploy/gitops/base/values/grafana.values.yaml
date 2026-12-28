@@ -4363,7 +4363,7 @@ dashboards:
              "id": 35,
              "type": "timeseries",
              "title": "Node fence: unreachable nodes, awaiting power-off, refusals",
-             "description": "The node fence (w10/m779, docs/runbooks/node-fence.md) powers off the server of a node unreachable for 30 s, waits for Hetzner to report it off, then marks the node out of service so its pods and volumes move. Unreachable: covered nodes the node lifecycle controller marks unreachable now. Awaiting power-off: nodes past the 30 s whose power-off is not confirmed yet; their Key Value, Postgres, Zot and disk-backed services stay down meanwhile, and BexNodeFenceAwaitingPowerOff fires after 2m. Refusals: checks the fence declined to act on, by reason; BexNodeFenceRefusing fires on any increase. Fenced and lifted count each fence and each lift. Watched: covered nodes by pool, zero for every pool when the fence is not running. Token works: 1 when Hetzner took the fence's credential at its last 10-minute check; BexNodeFenceProviderUnreachable fires after 20m at 0.",
+             "description": "The node fence (w10/m779, docs/runbooks/node-fence.md) powers off the server of a node unreachable for 30 s, waits for Hetzner to report it off, then marks the node out of service so its pods and volumes move. Unreachable: covered nodes the node lifecycle controller marks unreachable now. Awaiting power-off: nodes past the 30 s whose power-off is not confirmed yet; their Key Value, Postgres, Zot and disk-backed services stay down meanwhile, and BexNodeFenceAwaitingPowerOff fires after 2m. Refusals: checks the fence declined to act on, by reason; BexNodeFenceRefusing fires on any increase. Fenced and lifted count each fence and each lift. Watched: covered nodes by pool, zero for every pool when the fence is not running. Token works: 1 when Hetzner took the fence's credential at its last 10-minute check; BexNodeFenceProviderUnreachable fires after 20m at 0. Edge servers unlabelled: bex-platform servers the fence failed to label bex.co/edge=true at its last try, the label the edge load balancer bex-traefik targets (w37/m1150); BexNodeFenceEdgeLabelFailing fires after 10m above 0.",
              "gridPos": { "h": 8, "w": 24, "x": 0, "y": 164 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -4405,6 +4405,11 @@ dashboards:
                  "refId": "G",
                  "expr": "max(bex_node_fence_provider_reachable)",
                  "legendFormat": "Hetzner token works (1)"
+                },
+                {
+                 "refId": "H",
+                 "expr": "max(bex_node_fence_edge_unlabelled_servers)",
+                 "legendFormat": "edge servers unlabelled"
                 }
               ]
             },

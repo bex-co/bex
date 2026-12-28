@@ -227,6 +227,19 @@ groups:
           summary: "The node fence cannot use its Hetzner token"
           description: "Hetzner refused the node fence's credential (bex-capi/hetzner, key hcloud) at its last two checks, or the API was unreachable. Until it works, a node that fails outright keeps its Key Value, Postgres, Zot and disk-backed services down until CAPI replaces it. The log names the error: kubectl -n bex-capi logs deploy/bex-node-fence. Runbook: docs/runbooks/node-fence.md"
 
+      # The edge load balancer targets the servers the fence labels
+      # bex.co/edge=true (w37/m1150). A platform server it cannot label gets
+      # no edge traffic, and a platform roll it cannot label leaves the edge
+      # with none. Only the leader labels; a standby reports 0, hence max.
+      - alert: BexNodeFenceEdgeLabelFailing
+        expr: max(bex_node_fence_edge_unlabelled_servers) > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The node fence cannot label a platform server an edge target"
+          description: "For 10 minutes the node fence has failed to label {{ $value }} bex-platform server(s) bex.co/edge=true, the label the edge load balancer bex-traefik selects its targets by. Such a server receives no edge traffic, and if every platform server is replaced while this lasts, the edge has no target at all. The log names the server and the Hetzner API error: kubectl -n bex-capi logs deploy/bex-node-fence. Runbook: docs/runbooks/node-fence.md#the-edge-label"
+
       # drain-guard (w9/m1194, docs/runbooks/drain-guard.md) holds a node's
       # drain until its services run elsewhere. A hold that reached its bound
       # let the drain take down whatever had not moved.

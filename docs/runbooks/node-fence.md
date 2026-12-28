@@ -1,6 +1,6 @@
 # Runbook: node fence (a node that fails outright)
 
-**What it is:** `bex-capi/bex-node-fence` watches every node of the serving, build and platform pools. When one is unreachable (Ready `Unknown` under the node lifecycle controller's `node.kubernetes.io/unreachable` taint) and its kubelet has not renewed its Lease in `kube-node-lease` for 30 s, it powers the server off through the Hetzner Cloud API, waits for Hetzner to report the server `off`, and only then taints the node `node.kubernetes.io/out-of-service=nodeshutdown:NoExecute`. Kubernetes then deletes the node's pods and detaches its volumes at once, so Key Value, Postgres, Zot and disk-backed services start on another node within a few minutes instead of waiting for CAPI to delete the Machine. It lifts the taint when the node is Ready again. It also labels each Machine `bex.co/node-joined=true` once its node has been Ready, which moves the Machine from its pool's `*-joining-ready-10m` MachineHealthCheck to the `*-joined-ready-2m` one. Design: [ADR004 § A node that fails outright](../ADR004-app-deployment.md#a-node-that-fails-outright-w10m779). Security review: [ADR127](../ADR127-security-review-node-fence.md). Board: `w10/m779`.
+**What it is:** `bex-capi/bex-node-fence` watches every node of the serving, build and platform pools. When one is unreachable (Ready `Unknown` under the node lifecycle controller's `node.kubernetes.io/unreachable` taint) and its kubelet has not renewed its Lease in `kube-node-lease` for 30 s, it powers the server off through the Hetzner Cloud API, waits for Hetzner to report the server `off`, and only then taints the node `node.kubernetes.io/out-of-service=nodeshutdown:NoExecute`. Kubernetes then deletes the node's pods and detaches its volumes at once, so Key Value, Postgres, Zot and disk-backed services start on another node within a few minutes instead of waiting for CAPI to delete the Machine. It lifts the taint when the node is Ready again. It also labels each Machine `bex.co/node-joined=true` once its node has been Ready, which moves the Machine from its pool's `*-joining-ready-10m` MachineHealthCheck to the `*-joined-ready-2m` one. And it labels the server behind each `bex-platform` Machine `bex.co/edge=true`, the label the edge load balancer selects its targets by ([The edge label](#the-edge-label)). Design: [ADR004 § A node that fails outright](../ADR004-app-deployment.md#a-node-that-fails-outright-w10m779). Security review: [ADR127](../ADR127-security-review-node-fence.md). Board: `w10/m779`.
 
 ## The one rule
 
@@ -36,6 +36,21 @@ kubectl -n bex-capi get machines -L nodepool,bex.co/node-joined
 A kubelet that renews its Lease is alive, whatever the node's status says, so the fence starts its 30 s wait again at each renewal. Hetzner's API allows 3,600 requests an hour for the whole project, shared with CAPH, the CCM and the CSI driver, so the fence checks an unconfirmed power-off less and less often (every minute after two minutes) and waits out a 429.
 
 The fence never covers the control plane (etcd quorum recovers on its own path) or `bex-sandbox`, whose sandboxes ride out a 300 s node stall on purpose.
+
+## The edge label
+
+The edge load balancer `bex-traefik` targets only the servers labelled `bex.co/edge=true` (`infra/terraform/main.tf`, from w37/m1150/t002 on). A tenant, build or sandbox server that joins or leaves then leaves its targets alone; before, each one reloaded the load balancer, which closed every older connection 300 s later. The fence writes the label on the server behind each Machine of `bex-platform` (`BEX_NODE_FENCE_EDGE_POOL`), the pool that runs the edge pods, as soon as CAPI names the Machine's server:
+
+- The pool and the server are the Machine's (`nodepool` and `spec.providerID`), never the Node's. A kubelet may label its own Node `bex.co/pool=platform`, but nothing it writes makes its server a target.
+- Hetzner's update replaces a server's whole label set, so the fence reads the labels and writes them all back with the one label added. It writes to no other server and removes no label.
+- It reads a server once per Machine. It reads again only after a failure: a minute later, or once a 429's `RateLimit-Reset` has passed.
+
+Each write logs `labelled the server an edge target`, and each failure `labelling the edge server` with Hetzner's error. `bex_node_fence_edge_unlabelled_servers` counts the servers whose last write failed, and **`BexNodeFenceEdgeLabelFailing`** pages after 10 minutes of it. Such a server gets no edge traffic, and a platform roll the fence cannot label leaves the edge with no target at all. Check the token as for `BexNodeFenceProviderUnreachable`. To label a server by hand, keeping its other labels:
+
+```bash
+hcloud server add-label <server-id> bex.co/edge=true
+hcloud server list -l 'caph-cluster-bex=owned,machine_type=worker,bex.co/edge=true'   # the bex-platform servers, and only those
+```
 
 ## A Ready node that cannot pull images
 
@@ -104,6 +119,8 @@ kubectl -n bex-capi scale deploy/bex-node-fence --replicas=0
 - a Role in `kube-node-lease`: Leases get;
 - a ClusterRole: nodes get/list/watch/patch;
 - no Secrets. The kubelet mounts the `hcloud` key of `bex-capi/hetzner`, CAPH's own credential, at `/var/run/secrets/hcloud/token`.
+
+With that token it asks Hetzner for four things only: power off a covered node's server, read a server's status and labels, write a `bex-platform` server's labels with `bex.co/edge=true` added, and list one server for the token check.
 
 Its pods reach only `api.hetzner.cloud:443`, the API server, and cluster DNS for `api.hetzner.cloud` (CiliumNetworkPolicy `bex-capi/node-fence-egress`, `deploy/gitops/base/node-fence-egress.yaml`, [ADR127](../ADR127-security-review-node-fence.md) F8). Every other destination, and every other name, is dropped. To see what it drops, ask the Cilium agent on a fence pod's node:
 

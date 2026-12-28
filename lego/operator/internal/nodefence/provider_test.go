@@ -18,7 +18,9 @@ package nodefence
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -220,5 +222,109 @@ func TestHCloudRateLimit(t *testing.T) {
 				t.Fatalf("reset = %v, want about %v", limited.Reset, want)
 			}
 		})
+	}
+}
+
+// fakeHetzner is a Hetzner Cloud API that holds its servers' labels. A PUT
+// replaces a server's whole label set, as Hetzner's does.
+type fakeHetzner struct {
+	labels map[string]map[string]string
+	// refuse answers "METHOD id" with this status until it is cleared.
+	refuse map[string]int
+	// reset is the RateLimit-Reset a 429 carries.
+	reset time.Time
+	calls []string
+}
+
+// caphLabels are the labels CAPH gives a worker server at its creation.
+func caphLabels(machine string) map[string]string {
+	return map[string]string{"caph-cluster-bex": "owned", "machine.caph-name": machine, "machine_type": "worker"}
+}
+
+func newFakeHetzner(t *testing.T, servers map[string]map[string]string) (*fakeHetzner, *HCloud) {
+	t.Helper()
+	f := &fakeHetzner{labels: servers, refuse: map[string]int{}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strings.CutPrefix(r.URL.Path, "/v1/servers/")
+		f.calls = append(f.calls, r.Method+" "+id)
+		fail := func(status int, code string) {
+			if status == http.StatusTooManyRequests {
+				w.Header().Set("RateLimit-Reset", strconv.FormatInt(f.reset.Unix(), 10))
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":{"code":"` + code + `","message":"refused"}}`))
+		}
+		if r.Header.Get("Authorization") != "Bearer s3cret" {
+			fail(http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if status := f.refuse[r.Method+" "+id]; status != 0 {
+			fail(status, "refused")
+			return
+		}
+		labels, ok := f.labels[id]
+		if !ok {
+			fail(http.StatusNotFound, "not_found")
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+		case http.MethodPut:
+			var in struct {
+				Labels map[string]string `json:"labels"`
+			}
+			if r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(r.Body).Decode(&in) != nil || in.Labels == nil {
+				fail(http.StatusBadRequest, "invalid_input")
+				return
+			}
+			labels = in.Labels
+			f.labels[id] = labels
+		default:
+			fail(http.StatusMethodNotAllowed, "method_not_allowed")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"server": map[string]any{"id": id, "labels": labels}})
+	}))
+	t.Cleanup(srv.Close)
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return f, &HCloud{Endpoint: srv.URL + "/v1", TokenFile: token, Client: srv.Client()}
+}
+
+// Hetzner's update replaces the whole label set: the label is added to the
+// labels the server has, and a server that has it is not written to.
+func TestHCloudLabelServerKeepsEveryLabel(t *testing.T) {
+	f, h := newFakeHetzner(t, map[string]map[string]string{
+		"42": caphLabels("bex-platform-a"),
+		"43": {"bex.co/edge": "true", "other": "kept"},
+		"44": {"bex.co/edge": "false"},
+	})
+	ctx := context.Background()
+	for id, want := range map[string]bool{"42": true, "43": false, "44": true} {
+		if wrote, err := h.LabelServer(ctx, id, "bex.co/edge", "true"); err != nil || wrote != want {
+			t.Errorf("LabelServer(%s) = %v, %v; want %v", id, wrote, err, want)
+		}
+	}
+	want42 := caphLabels("bex-platform-a")
+	want42["bex.co/edge"] = "true"
+	if !maps.Equal(f.labels["42"], want42) {
+		t.Errorf("server 42 labels = %v, want %v", f.labels["42"], want42)
+	}
+	if want := map[string]string{"bex.co/edge": "true", "other": "kept"}; !maps.Equal(f.labels["43"], want) {
+		t.Errorf("server 43 labels = %v, want %v", f.labels["43"], want)
+	}
+	if f.labels["44"]["bex.co/edge"] != "true" {
+		t.Errorf("server 44 labels = %v, want bex.co/edge=true", f.labels["44"])
+	}
+	if slices.Contains(f.calls, "PUT 43") {
+		t.Errorf("calls = %v: wrote to a server that already had the label", f.calls)
+	}
+	if _, err := h.LabelServer(ctx, "99", "bex.co/edge", "true"); err == nil || !strings.Contains(err.Error(), "not_found") {
+		t.Fatalf("an unknown server: %v, want not_found", err)
+	}
+	if _, err := (&Docker{}).LabelServer(ctx, "n", "bex.co/edge", "true"); err == nil {
+		t.Fatal("a docker container took a server label")
 	}
 }

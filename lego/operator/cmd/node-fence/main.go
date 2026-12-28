@@ -17,7 +17,8 @@ limitations under the License.
 // bex-node-fence powers off the server of a node that stopped answering,
 // confirms it is off, and only then marks the node out of service so its pods
 // and volumes move at once (w10/m779, internal/nodefence). It also stamps the
-// Machines whose nodes joined, for the split MachineHealthChecks. It is its own
+// Machines whose nodes joined, for the split MachineHealthChecks, and labels
+// the edge pool's servers for the edge load balancer. It is its own
 // identity in the CAPI namespace: the kubelet mounts the provider credential,
 // and an admission policy confines its writes to the taint and the label.
 package main
@@ -54,6 +55,7 @@ func init() {
 type options struct {
 	provider, hcloudEndpoint, hcloudTokenFile string
 	namespace, machineSelector, nodeSelector  string
+	edgePool                                  string
 	capiKubeconfig, metricsAddr, probeAddr    string
 	unreachableFor                            time.Duration
 	maxUnreachable                            int
@@ -71,6 +73,8 @@ func main() {
 	flag.StringVar(&o.machineSelector, "machine-selector", "",
 		"label selector of the Machines whose nodes the fence covers (required)")
 	flag.StringVar(&o.nodeSelector, "node-selector", "", "label selector narrowing the covered nodes")
+	flag.StringVar(&o.edgePool, "edge-pool", "",
+		"nodepool whose servers are labelled "+nodefence.EdgeLabel+"=true for the edge load balancer; empty labels none")
 	flag.StringVar(&o.capiKubeconfig, "capi-kubeconfig", "",
 		"kubeconfig of the cluster that holds the Machines; empty means the cluster the fence runs in")
 	flag.DurationVar(&o.unreachableFor, "unreachable-for", nodefence.DefaultUnreachableFor,
@@ -182,13 +186,13 @@ func run(o options) error {
 	r := &nodefence.Reconciler{
 		Machines: mgr.GetClient(), MachineNamespace: o.namespace, MachineSelector: machineSel,
 		Nodes: workload.GetClient(), Live: workload.GetAPIReader(), NodeSelector: nodeSel,
-		Provider: provider, UnreachableFor: o.unreachableFor, MaxUnreachable: o.maxUnreachable,
+		Provider: provider, UnreachableFor: o.unreachableFor, MaxUnreachable: o.maxUnreachable, EdgePool: o.edgePool,
 	}
 	if err := r.SetupWithManager(mgr, workload.GetCache()); err != nil {
 		return err
 	}
 	ctrl.Log.WithName("node-fence").Info("fencing nodes", "provider", o.provider, "namespace", o.namespace,
-		"machineSelector", o.machineSelector, "nodeSelector", o.nodeSelector,
+		"machineSelector", o.machineSelector, "nodeSelector", o.nodeSelector, "edgePool", o.edgePool,
 		"unreachableFor", o.unreachableFor.String(), "maxUnreachable", o.maxUnreachable)
 	return mgr.Start(ctrl.SetupSignalHandler())
 }

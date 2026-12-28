@@ -4,7 +4,8 @@
 # the fence uses:
 #
 #   - Hetzner Cloud's API, api.hetzner.cloud on TCP 443 (power off, read a
-#     server's status, the 10-minute token check);
+#     server's status, label a platform server bex.co/edge=true, the
+#     10-minute token check);
 #   - the Kubernetes API server (Nodes, Machines, node Leases, its leader Lease);
 #   - cluster DNS, and only for api.hetzner.cloud. The client's in-cluster
 #     config dials the API server by IP, so that is the one name it resolves.

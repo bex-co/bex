@@ -37,6 +37,8 @@ limitations under the License.
 // It also stamps a Machine whose node has been Ready with JoinedLabel, so the
 // MachineHealthChecks can give a joining node its 600 s and a joined node
 // that lost Ready about two minutes (infra/clusterapi/overlays/hetzner-caph).
+// And it labels the servers of the edge pool's Machines EdgeLabel=true, the
+// servers the edge load balancer targets (infra/terraform/main.tf, w37/m1150).
 //
 // It runs as its own identity in the CAPI namespace, so the kubelet mounts the
 // provider credential and the identity needs no Secret rights. An admission
@@ -83,6 +85,9 @@ const (
 	JoinedLabel = "bex.co/node-joined"
 	// poolLabel is the Machine label naming its pool, CAPI's nodepool.
 	poolLabel = "nodepool"
+	// EdgeLabel is the Hetzner server label the edge load balancer's target
+	// selects, with the value true.
+	EdgeLabel = "bex.co/edge"
 
 	// DefaultUnreachableFor is how long a node stays unreachable before the
 	// fence powers it off. The node lifecycle controller marks a node
@@ -101,9 +106,13 @@ const (
 	refusedRecheck = 15 * time.Second
 	// maxRateLimitWait bounds the wait a provider's rate limit asks for.
 	maxRateLimitWait = 5 * time.Minute
+	// labelRetry paces a server label write that failed other than on the
+	// rate limit.
+	labelRetry = time.Minute
 )
 
-// Provider powers off the servers behind nodes and says whether they are off.
+// Provider powers off the servers behind nodes, says whether they are off,
+// and labels them.
 type Provider interface {
 	// ServerID is the provider's name for the server behind a node's
 	// providerID, false when the providerID is not this provider's.
@@ -114,11 +123,14 @@ type Provider interface {
 	PoweredOff(ctx context.Context, server string) (bool, error)
 	// Check proves the credential works before a node needs it.
 	Check(ctx context.Context) error
+	// LabelServer adds key=value to the server's labels, keeping the others,
+	// and reports whether it wrote.
+	LabelServer(ctx context.Context, server, key, value string) (bool, error)
 }
 
-// Reconciler fences unreachable nodes and stamps joined Machines. Machines
-// and Nodes are one cluster in production (CAPI manages its own cluster) and
-// two in the local mock.
+// Reconciler fences unreachable nodes, stamps joined Machines and labels the
+// edge pool's servers. Machines and Nodes are one cluster in production (CAPI
+// manages its own cluster) and two in the local mock.
 type Reconciler struct {
 	// Machines reads and stamps the CAPI Machines in MachineNamespace.
 	Machines         client.Client
@@ -139,10 +151,22 @@ type Reconciler struct {
 	Provider       Provider
 	UnreachableFor time.Duration
 	MaxUnreachable int
-	Now            func() time.Time
+	// EdgePool is the pool whose servers the fence labels EdgeLabel=true:
+	// the pool that runs the edge pods. Empty labels none.
+	EdgePool string
+	Now      func() time.Time
 
 	mu      sync.Mutex
 	watches map[string]*watch
+	// edge is the fence's record of each EdgePool Machine's server label.
+	edge map[string]edgeServer
+}
+
+// edgeServer is the providerID of an EdgePool Machine's server, and whether
+// the fence's last label write to it succeeded.
+type edgeServer struct {
+	providerID string
+	labelled   bool
 }
 
 // watch is the fence's own record of one unreachable node.
@@ -335,34 +359,135 @@ func (r *Reconciler) refuse(ctx context.Context, reason, msg string, keysAndValu
 	return ctrl.Result{RequeueAfter: refusedRecheck}, nil
 }
 
-// ReconcileMachine stamps JoinedLabel on a covered Machine once its node is
-// Ready. The label is never removed: a Machine's node joins once.
+// ReconcileMachine labels an EdgePool Machine's server and stamps JoinedLabel
+// on a covered Machine once its node is Ready.
 func (r *Reconciler) ReconcileMachine(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	m := capi.NewMachine()
 	if err := r.Machines.Get(ctx, req.NamespacedName, m); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.forgetEdge(req.Name)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if joined(m) || m.GetDeletionTimestamp() != nil || !r.MachineSelector.Matches(labels.Set(m.GetLabels())) {
+	if m.GetDeletionTimestamp() != nil {
+		r.forgetEdge(m.GetName())
 		return ctrl.Result{}, nil
+	}
+	retry := r.labelEdge(ctx, m)
+	if err := r.stampJoined(ctx, m); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: retry}, nil
+}
+
+// stampJoined stamps JoinedLabel on a covered Machine whose node is Ready. The
+// label is never removed: a Machine's node joins once.
+func (r *Reconciler) stampJoined(ctx context.Context, m *unstructured.Unstructured) error {
+	if joined(m) || !r.MachineSelector.Matches(labels.Set(m.GetLabels())) {
+		return nil
 	}
 	name := capi.NodeOf(m)
 	if name == "" {
-		return ctrl.Result{}, nil
+		return nil
 	}
 	var node corev1.Node
 	if err := r.Nodes.Get(ctx, client.ObjectKey{Name: name}, &node); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		return client.IgnoreNotFound(err)
 	}
 	if !ready(&node) || !r.NodeSelector.Matches(labels.Set(node.Labels)) {
-		return ctrl.Result{}, nil
+		return nil
 	}
 	patch := []byte(`{"metadata":{"labels":{"` + JoinedLabel + `":"true"}}}`)
 	if err := r.Machines.Patch(ctx, m, client.RawPatch(types.MergePatchType, patch)); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		return client.IgnoreNotFound(err)
 	}
 	machinesJoined.Inc()
 	logf.FromContext(ctx).Info("the Machine's node joined", "machine", m.GetName(), "node", name)
-	return ctrl.Result{}, nil
+	return nil
+}
+
+// labelEdge labels the server of an EdgePool Machine EdgeLabel=true and
+// returns when to try again after a failed write, zero when none is due.
+//
+// The pool and the server are the Machine's, which CAPI and CAPH set. A
+// kubelet may label its own Node bex.co/pool=platform, but nothing it writes
+// makes its server an edge target. The fence asks Hetzner once per Machine
+// and providerID, and again only after a failure: the API budget is the
+// project's, shared with CAPH, the CCM and the CSI driver.
+func (r *Reconciler) labelEdge(ctx context.Context, m *unstructured.Unstructured) time.Duration {
+	if r.EdgePool == "" || m.GetLabels()[poolLabel] != r.EdgePool {
+		return 0
+	}
+	// CAPI sets the providerID once CAPH has created the server, and that
+	// update brings the Machine back here.
+	pid, _, _ := unstructured.NestedString(m.Object, "spec", "providerID")
+	if pid == "" || r.edgeLabelled(m.GetName(), pid) {
+		return 0
+	}
+	log := logf.FromContext(ctx).WithValues("machine", m.GetName())
+	server, ok := r.Provider.ServerID(pid)
+	if !ok {
+		// No call can mend it, so no retry: the gauge shows it.
+		r.recordEdge(m.GetName(), pid, false)
+		edgeLabels.WithLabelValues("failed").Inc()
+		log.Info("not labelling the edge server: it is not this provider's", "providerID", pid)
+		return 0
+	}
+	wrote, err := r.Provider.LabelServer(ctx, server, EdgeLabel, "true")
+	r.recordEdge(m.GetName(), pid, err == nil)
+	if err != nil {
+		edgeLabels.WithLabelValues("failed").Inc()
+		log.Error(err, "labelling the edge server", "server", server)
+		if wait, limited := r.rateLimitWait(err); limited {
+			return wait
+		}
+		return labelRetry
+	}
+	if wrote {
+		edgeLabels.WithLabelValues("labelled").Inc()
+		log.Info("labelled the server an edge target", "server", server, "label", EdgeLabel+"=true")
+	}
+	return 0
+}
+
+// edgeLabelled is true when the fence labelled machine's server, providerID.
+func (r *Reconciler) edgeLabelled(machine, providerID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.edge[machine]
+	return ok && e.labelled && e.providerID == providerID
+}
+
+func (r *Reconciler) recordEdge(machine, providerID string, labelled bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.edge == nil {
+		r.edge = map[string]edgeServer{}
+	}
+	r.edge[machine] = edgeServer{providerID: providerID, labelled: labelled}
+	r.edgeGauge()
+}
+
+// forgetEdge forgets a Machine that is gone or going.
+func (r *Reconciler) forgetEdge(machine string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.edge[machine]; ok {
+		delete(r.edge, machine)
+		r.edgeGauge()
+	}
+}
+
+// edgeGauge counts the EdgePool servers whose last label write failed; r.mu
+// is held.
+func (r *Reconciler) edgeGauge() {
+	n := 0
+	for _, e := range r.edge {
+		if !e.labelled {
+			n++
+		}
+	}
+	edgeUnlabelled.Set(float64(n))
 }
 
 // unjoinedMachinesOf maps a node event to the covered Machines that name it
@@ -519,16 +644,26 @@ func (r *Reconciler) dueForPowerOff(node string) bool {
 // retryAfter paces a pass that failed on node: as long as the provider's rate
 // limit asks (up to five minutes), else as an unconfirmed power-off.
 func (r *Reconciler) retryAfter(node string, err error) time.Duration {
-	now := r.now()
-	if limited, ok := errors.AsType[*RateLimitedError](err); ok {
-		return min(max(limited.Reset.Sub(now), recheck), maxRateLimitWait)
+	if wait, limited := r.rateLimitWait(err); limited {
+		return wait
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if w := r.watches[node]; w != nil && !w.awaiting.IsZero() {
-		return pace(now.Sub(w.awaiting))
+		return pace(r.now().Sub(w.awaiting))
 	}
 	return recheck
+}
+
+// rateLimitWait is how long a call the provider refused on its rate limit
+// waits: until the limit resets, within recheck and maxRateLimitWait. It is
+// false for any other error.
+func (r *Reconciler) rateLimitWait(err error) (time.Duration, bool) {
+	limited, ok := errors.AsType[*RateLimitedError](err)
+	if !ok {
+		return 0, false
+	}
+	return min(max(limited.Reset.Sub(r.now()), recheck), maxRateLimitWait), true
 }
 
 // settle forgets a node: it is fenced, reachable or gone.

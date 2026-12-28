@@ -842,7 +842,9 @@ A node is covered only when a Machine of those pools names it and carries the sa
 
 The security review is [ADR127](ADR127-security-review-node-fence.md). Operations are in [runbooks/node-fence.md](runbooks/node-fence.md).
 
-**Metrics and alerts.** The fence exports `bex_node_fence_watched_nodes{pool}`, `_unreachable_nodes`, `_awaiting_power_off_nodes`, `_power_offs_total{result}`, `_fenced_total`, `_lifted_total`, `_refusals_total{reason}`, `_provider_reachable` and `_machines_joined_total`. They are on the Platform availability dashboard. `BexNodeFenceAwaitingPowerOff` pages when a power-off is still unconfirmed after 2 minutes. `BexNodeFenceRefusing` pages on any refusal. The fence checks its Hetzner token every 10 minutes, and `BexNodeFenceProviderUnreachable` pages when it has not worked for 20, before a node needs it.
+**The edge label.** The fence also labels the server behind each `bex-platform` Machine `bex.co/edge=true`, the label the edge load balancer `bex-traefik` selects its targets by, so tenant, build and sandbox servers stay out of its target set (w37/m1150, [runbooks/node-fence.md § The edge label](runbooks/node-fence.md#the-edge-label)). It reads the pool and the server from the Machine, never the Node, and keeps every label CAPH wrote.
+
+**Metrics and alerts.** The fence exports `bex_node_fence_watched_nodes{pool}`, `_unreachable_nodes`, `_awaiting_power_off_nodes`, `_power_offs_total{result}`, `_fenced_total`, `_lifted_total`, `_refusals_total{reason}`, `_provider_reachable`, `_machines_joined_total`, `_edge_labels_total{result}` and `_edge_unlabelled_servers`. All but `_edge_labels_total` are on the Platform availability dashboard. `BexNodeFenceEdgeLabelFailing` pages when a platform server has stayed unlabelled for 10 minutes. `BexNodeFenceAwaitingPowerOff` pages when a power-off is still unconfirmed after 2 minutes. `BexNodeFenceRefusing` pages on any refusal. The fence checks its Hetzner token every 10 minutes, and `BexNodeFenceProviderUnreachable` pages when it has not worked for 20, before a node needs it.
 
 ### Health checks: two minutes once a node has joined
 
