@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sun, 27 Dec 2026 23:10:00 -0800
+Subject: [PATCH 28/28] net/http: read a body to its end before the refusals
+ that wait for it, as Render's edge does
+
+Render's edge, Cloudflare, gives error 1000, the empty 400 to too many
+header fields and the 520 of a cut-short escape once the whole of a
+request's body has arrived, as it gives port 80's redirect and the 405
+to a method it does not pass: 0.02 s, 0.03 s and 0.70 s after the last
+byte of 16 MiB sent over 4 s, and the redirect 0.99 s after the last
+byte of 128 MiB over 11 s (read on go-httpbin.onrender.com, 2026-12-27
+and 2026-12-28, bex w8-routine/545). edgeReadBody read at most 8 MiB of
+the body before such an answer (patch 0019), so a body past that got
+the answer partway, and the connection then ended with the rest unsent.
+
+edgeReadBody now reads and discards up to a byte past 5000 MiB, the
+largest body Render's edge passes on and bex's edge plugin holds for an
+app, as the plugin's discardBody reads before its own such answers. A
+body past that is answered once that much has come, and the connection
+then ends. Over HTTP/2 nothing changes.
+---
+ src/net/http/edgeheld_export_test.go | 15 +++++++
+ src/net/http/edgeheld_test.go        | 65 ++++++++++++++++++++++++++++
+ src/net/http/edgerefusal.go          | 19 ++++----
+ 3 files changed, 91 insertions(+), 8 deletions(-)
+ create mode 100644 src/net/http/edgeheld_export_test.go
+ create mode 100644 src/net/http/edgeheld_test.go
+
+diff --git a/src/net/http/edgeheld_export_test.go b/src/net/http/edgeheld_export_test.go
+new file mode 100644
+index 00000000..83b1603f
+--- /dev/null
++++ b/src/net/http/edgeheld_export_test.go
+@@ -0,0 +1,15 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http
++
++import "testing"
++
++// SetEdgeHeldBody sets the most of a body edgeReadBody reads to n until t
++// ends, so a test can send a body past it.
++func SetEdgeHeldBody(t testing.TB, n int64) {
++	saved := edgeHeldBody
++	edgeHeldBody = n
++	t.Cleanup(func() { edgeHeldBody = saved })
++}
+diff --git a/src/net/http/edgeheld_test.go b/src/net/http/edgeheld_test.go
+new file mode 100644
+index 00000000..14785f8a
+--- /dev/null
++++ b/src/net/http/edgeheld_test.go
+@@ -0,0 +1,65 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"io"
++	. "net/http"
++	"strconv"
++	"strings"
++	"testing"
++)
++
++// Render's edge, Cloudflare, gives the answers that wait for a request's
++// body only once all of it has arrived, after the last byte of 16 MiB as of
++// 3 bytes (bex w8-routine/545). Error 1000, too many header fields and the
++// 520 of a cut-short escape read the body to its end, past 8 MiB too, and
++// keep the connection. A body past the most the server reads is answered
++// once that much has come, and the connection then ends.
++func TestEdgeRefusalsReadTheWholeBody(t *testing.T) {
++	h := HandlerFunc(func(w ResponseWriter, r *Request) {
++		io.WriteString(w, "app")
++	})
++	many := ""
++	for i := range 256 {
++		many += "X-F" + strconv.Itoa(i) + ": v\r\n"
++	}
++	const head = " /%e HTTP/1.1\r\nHost: probe.onbex.co\r\n"
++	for _, l := range []edgeReadListener{edgeReadListeners[0], edgeReadListeners[2]} {
++		addr := edgeReadServer(t, l, h)
++		rows := []struct{ what, request, status string }{
++			{"a CDN-Loop past 16", "POST" + head + "CDN-Loop: cloudflare; loops=16\r\n", "403"},
++			{"257 header fields", "POST" + head + many, "400"},
++		}
++		if l.tls {
++			rows = append(rows, struct{ what, request, status string }{"a cut-short escape", "POST" + head, "520"})
++		}
++		for _, row := range rows {
++			what := l.name + ": " + row.what
++			// 9 MiB, its last byte sent after a pause.
++			const size = 9 << 20
++			conn := edgeReadDial(t, l, addr)
++			want := edgeBodyAnswer{row.status, "keep-alive", false, false, true}
++			request := row.request + "Content-Length: " + strconv.Itoa(size) + "\r\n\r\n" + strings.Repeat("a", size-1)
++			if got := edgeBodyExchange(t, conn, request, "a"); got != want {
++				t.Errorf("%s, 9 MiB: %+v, want %+v", what, got, want)
++			}
++		}
++		// Past the most the server reads, lowered to 1 MiB: the answer
++		// comes a byte past it, with the rest of the body still to come.
++		t.Run(l.name+", past the bound", func(t *testing.T) {
++			const bound, size = 1 << 20, 2 << 20
++			SetEdgeHeldBody(t, bound+1)
++			for _, row := range rows {
++				conn := edgeReadDial(t, l, addr)
++				want := edgeBodyAnswer{row.status, "keep-alive", true, false, false}
++				request := row.request + "Content-Length: " + strconv.Itoa(size) + "\r\n\r\n" + strings.Repeat("a", bound+2)
++				if got := edgeBodyExchange(t, conn, request, strings.Repeat("a", size-bound-2)); got != want {
++					t.Errorf("%s: %+v, want %+v", row.what, got, want)
++				}
++			}
++		})
++	}
++}
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index 568d5a59..ad3005cc 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -188,15 +188,18 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	io.WriteString(w, body)
+ }
+ 
+-// edgeHeldBody is the most of a request's body edgeReadBody reads, as much
+-// as bex's edge plugin reads before such an answer of its own (its
+-// maxHeldBody).
+-const edgeHeldBody = 8 << 20
++// edgeHeldBody is the most of a request's body edgeReadBody reads: a byte
++// past the largest body bex's edge plugin holds for an app, 5000 MiB as
++// Render's edge passes on, as the plugin reads one before such an answer of
++// its own (its discardBody). A body past it is answered once that much has
++// come, and the connection then ends.
++var edgeHeldBody int64 = 5000<<20 + 1
+ 
+-// edgeReadBody reads and discards r's body, up to edgeHeldBody, before an
+-// HTTP/1 answer Cloudflare gives only once the body has arrived. A client
+-// that waits for "100 Continue" reads it first, as Cloudflare writes it
+-// (bex w8-routine/533).
++// edgeReadBody reads and discards r's body to its end, up to edgeHeldBody,
++// before an HTTP/1 answer Cloudflare gives only once the whole body has
++// arrived, after the last byte of 16 MiB as of 3 bytes (bex w8-routine/533,
++// w8-routine/545). A client that waits for "100 Continue" reads it first,
++// as Cloudflare writes it.
+ func edgeReadBody(r *Request) {
+ 	if r.ProtoMajor == 1 {
+ 		io.Copy(io.Discard, io.LimitReader(r.Body, edgeHeldBody))
+-- 
+2.43.0
+

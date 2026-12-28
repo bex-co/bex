@@ -50,10 +50,7 @@ import (
 // net/http) and one that goes away fails the read; either way the request
 // reaches no app and gets no answer.
 const (
-	// maxHeldBody is the most of one body held in memory, and the most of a
-	// body a redirect reads before it answers: Render's edge reads a body to
-	// its end first, its redirect coming after the last byte of a 1 MB body
-	// sent over 4 s (captured 2026-12-25, w8-routine/m997).
+	// maxHeldBody is the most of one body held in memory.
 	maxHeldBody = 8 << 20
 	// maxHeldBodies is the most of all bodies an edge pod holds in memory at
 	// once.
@@ -183,6 +180,18 @@ func (b *heldBody) release() {
 	}
 	holdMemory.give(b.workspace, b.memory)
 	holdDisk.give(b.workspace, b.disk)
+}
+
+// discardBody reads body to its end and discards it, holding none of it,
+// before an answer of the edge's own that Render's edge gives only once the
+// body has arrived: port 80's redirect and the 405 to a method Cloudflare
+// does not pass came 0.31 s and 0.28 s after the last byte of 16 MiB sent
+// over 4 s, and the redirect 0.99 s after the last byte of 128 MiB over
+// 11 s (captured 2026-12-27, w8-routine/545). It stops a byte past
+// holdLimit.maxBody, the largest body the hold passes on, and Go's server
+// then ends the connection after the answer.
+func discardBody(body io.Reader) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, holdLimit.maxBody+1))
 }
 
 // holdBody reads r's body before r passes on, in workspace's share of the

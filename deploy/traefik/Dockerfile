@@ -221,6 +221,13 @@
 # repeated content-length whose values agree and reset the stream for
 # others (w8-routine/544).
 #
+# patches/0028-net-http-read-a-body-to-its-end-before-the-refusals-that-wait-for-it-as-render-s-edge-does.patch
+# reads a request's body to its end, discarding it, before error 1000, too
+# many header fields and the 520 of a cut-short escape, up to a byte past
+# the 5000 MiB the edge plugin's hold passes on, as Render's edge answers
+# each after the last byte of 16 MiB, where patch 0019 read 8 MiB, answered
+# and ended the connection with the rest unsent (w8-routine/545).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

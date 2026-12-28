@@ -451,8 +451,8 @@ func keepAlive(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// readBody reads and discards an HTTP/1 request's body, up to maxHeldBody,
-// before an answer Render's edge gives only once the body has arrived:
+// readBody reads and discards an HTTP/1 request's body (discardBody) before
+// an answer Render's edge gives only once the body has arrived:
 // error 1000, too many header fields and the 405 to a method Cloudflare
 // does not pass each came once the body had, and kept the connection,
 // where PURGE's 400 came at once and the connection then closed, unless
@@ -463,7 +463,7 @@ func keepAlive(w http.ResponseWriter, r *http.Request) {
 // Render (w8-routine/534).
 func readBody(r *http.Request) {
 	if r.ProtoMajor == 1 && r.Body != nil {
-		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxHeldBody))
+		discardBody(r.Body)
 	}
 }
 
@@ -838,14 +838,14 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // redirect answers r with Render's redirect to the same path and raw query
 // on https://host.
 //
-// Render's edge reads the request's body before it redirects, a "100
-// Continue" first to a client that waits for it to send the body (Expect:
-// 100-continue), which bex's Traefik build writes as soon as the request
-// has been read (w8-routine/534) and Go's server on this first read
-// (captured 2026-12-25, w8-routine/m997).
+// Render's edge reads the request's body to its end before it redirects
+// (discardBody), a "100 Continue" first to a client that waits for it to
+// send the body (Expect: 100-continue), which bex's Traefik build writes as
+// soon as the request has been read (w8-routine/534) and Go's server on
+// this first read (captured 2026-12-25, w8-routine/m997).
 func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host string) {
 	if r.Body != nil {
-		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxHeldBody))
+		discardBody(r.Body)
 	}
 	uri := r.RequestURI
 	if !strings.HasPrefix(uri, "/") { // absolute-form: keep its path and query

@@ -95,8 +95,9 @@ jobs:
       # release version, answering a target Go cannot parse and OPTIONS *
       # with Cloudflare's 400 page, plain HTTP sent to the HTTPS port with
       # Cloudflare's page for it, a version past 1 with its 505 page, PURGE
-      # with its body on its way with its 400 at once, Expect as Render's
-      # edge reads it, a repeated If-Modified-Since with the 400 page, and a
+      # with its body on its way with its 400 at once, error 1000 once a
+      # 9 MiB body has arrived, Expect as Render's edge reads it, a repeated
+      # If-Modified-Since with the 400 page, and a
       # backend that refuses the connection with Render's proxy's empty 502,
       # whose Vary has no Accept-Encoding of the compress middleware's and
       # whose header reads in the order Render's hosts write it, over
@@ -181,6 +182,18 @@ jobs:
           echo "$out"
           [ "$ended" = 1 ] && grep -q $'^HTTP/1.1 400 Bad Request\r$' <<<"$out" && grep -q $'^Connection: keep-alive\r$' <<<"$out" \
             || { echo "PURGE with its body on its way is not answered at once, its connection then ended" >&2; exit 1; }
+          # Error 1000 comes once the whole body has arrived, past 8 MiB
+          # too, and keeps the connection, so the request sent behind it is
+          # served (w8-routine/545).
+          exec 3<>/dev/tcp/127.0.0.1/8000
+          { printf 'POST /%%e HTTP/1.1\r\nHost: probe\r\nCDN-Loop: cloudflare; loops=16\r\nContent-Length: 9437184\r\n\r\n'
+            head -c 9437184 /dev/zero
+            printf 'GET /ping HTTP/1.1\r\nHost: probe\r\nConnection: close\r\n\r\n'; } >&3
+          out=$(timeout 10 cat <&3)
+          exec 3<&-
+          echo "$out"
+          grep -q $'^HTTP/1.1 403 Forbidden\r$' <<<"$out" && grep -q 'HTTP/1.1 200 OK' <<<"$out" \
+            || { echo "error 1000 with a 9 MiB body does not keep its connection once the body has arrived" >&2; exit 1; }
           # A request that asks for 100 Continue reads it at once, one with
           # no body too, and any other Expect is served, where Go's server
           # answered its own 417 (w8-routine/534). Each 200's body ends with

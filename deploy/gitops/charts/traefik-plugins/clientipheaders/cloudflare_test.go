@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -770,4 +771,107 @@ func TestRefusalsThatWaitForTheBodyReadItFirst(t *testing.T) {
 			t.Errorf("%s: %d after %q, want %d after %q", label, w.Code, got, tc.code, want)
 		}
 	}
+}
+
+// w8-routine/545: Render's edge reads the whole body before port 80's
+// redirect and the 405 to a method Cloudflare does not pass, 16 MiB and
+// 128 MiB alike (captured 2026-12-27), where bex's edge read 8 MiB,
+// answered and ended the connection. Each answer that waits for the body
+// reads it to its end, and stops a byte past the largest body the hold
+// passes on.
+func TestAnswersThatWaitForTheBodyReadItToItsEnd(t *testing.T) {
+	loop := http.Header{"Cdn-Loop": {"cloudflare; loops=16"}}
+	staticSite := []*Config{{HTTPSRedirect: true, StaticSite: true}, {StaticSite: true}}
+	rows := []struct {
+		name, method, target string
+		header               http.Header
+		route                []*Config
+		code                 int
+	}{
+		{"port 80's redirect", http.MethodPost, "http://web.onbex.co/x", http.Header{}, []*Config{{HTTPSRedirect: true}}, http.StatusTemporaryRedirect},
+		{"FOO", "FOO", "https://web.onbex.co/", http.Header{}, nil, http.StatusMethodNotAllowed},
+		{"error 1000", http.MethodPost, "https://web.onbex.co/", loop, nil, http.StatusForbidden},
+		{"257 fields", http.MethodPost, "https://web.onbex.co/", headerFields(256), nil, http.StatusBadRequest},
+		{"256 fields to a static site", http.MethodPost, "https://site.onbex.co/", headerFields(255), staticSite, http.StatusBadRequest},
+	}
+	for _, c := range []struct{ size, bound int64 }{
+		{maxHeldBody + 1<<20, holdMaxBody}, // past what the hold keeps in memory
+		{1 << 20, 1 << 20},                 // the most the hold passes on
+		{1<<20 + 2, 1 << 20},               // past it
+	} {
+		size := c.size
+		saved := holdLimit
+		holdLimit.maxBody = c.bound
+		for _, tc := range rows {
+			label := tc.name + ", " + strconv.FormatInt(size, 10) + " bytes"
+			u, _ := url.Parse(tc.target)
+			r := edgeRequest(tc.method, tc.target, u.Host, 1, tc.header)
+			body := &countedBody{left: size}
+			// Two assignments: Yaegi v0.16.1 misreads them as one.
+			r.Body = body
+			r.ContentLength = size
+			var next http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Errorf("%s reached the app", label)
+			})
+			for i := len(tc.route) - 1; i >= 0; i-- {
+				h, err := New(context.Background(), next, tc.route[i], "route")
+				if err != nil {
+					t.Fatal(err)
+				}
+				next = h
+			}
+			h, err := New(context.Background(), next, CreateConfig(), "client-ip-headers")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := &countedWriter{ResponseRecorder: httptest.NewRecorder(), body: body}
+			h.ServeHTTP(w, r)
+			// The whole body and its end, or a byte past the bound.
+			read, ended := size, true
+			if size > holdLimit.maxBody+1 {
+				read, ended = holdLimit.maxBody+1, false
+			}
+			if w.Code != tc.code || w.read != read || w.ended != ended {
+				t.Errorf("%s: %d after %d bytes, its end read %v; want %d after %d, %v", label, w.Code, w.read, w.ended, tc.code, read, ended)
+			}
+		}
+		holdLimit = saved
+	}
+}
+
+// countedBody is a request body of left bytes that counts what was read of
+// it, and whether its end was.
+type countedBody struct {
+	left, read int64
+	ended      bool
+}
+
+func (b *countedBody) Read(p []byte) (int, error) {
+	if b.left == 0 {
+		b.ended = true
+		return 0, io.EOF
+	}
+	n := int64(len(p))
+	if n > b.left {
+		n = b.left
+	}
+	b.left -= n
+	b.read += n
+	return int(n), nil
+}
+
+func (b *countedBody) Close() error { return nil }
+
+// countedWriter records how much of body had been read when the answer
+// was written.
+type countedWriter struct {
+	*httptest.ResponseRecorder
+	body  *countedBody
+	read  int64
+	ended bool
+}
+
+func (w *countedWriter) WriteHeader(code int) {
+	w.read, w.ended = w.body.read, w.body.ended
+	w.ResponseRecorder.WriteHeader(code)
 }
