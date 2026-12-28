@@ -10,6 +10,7 @@ A restore still changes these things, and this runbook covers each:
 
 - **Services and workspaces created after the restore point** have no row in the recovered database. Their objects keep running, unbilled and unmanaged (no deploys, no settings), as kept orphans (`reason="no_tombstone"`). Someone decides each one (step 4).
 - **Services and workspaces deleted after the restore point** have their rows again. The projector creates their App CRs and namespaces again, and their owners are billed for them. Delete those rows before the cutover (step 2).
+- **The Managed OIDC signing keys are the backup's again.** Whoever could read that backup can sign with them. Rotate them right after the cutover (step 3).
 - **Everything else written after the restore point** is lost: deploys, settings, members, keys. That is ADR031's recovery point, not this runbook's. It includes which usage was already sent to Stripe, so billing stays off until step 6 has chosen where it resumes.
 
 ## When to use it
@@ -79,6 +80,19 @@ sum by (kind, reason) (increase(bex_controlplane_prune_refused_total[10m]))
 ```
 
 Each log line names one kept object once per replica process: `keeping app <namespace>/<name> (<reason>)` or `keeping namespace /<name> (<reason>)`.
+
+### Rotate the Managed OIDC signing key
+
+The recovered database brings back the key set of the restore point, and bex-api signs with it and publishes it again. Replace it as soon as bex-api runs on the recovered database. The dry run writes nothing and shows which keys came back, each with its `createdAt`:
+
+```bash
+kubectl -n bex-system exec deploy/bex-api -c api -- /api oidc-rotate-key
+```
+
+- **The backup may have been read by anyone who should not hold the key**, or you cannot rule it out: the [emergency rotation](oidc-key-rotation.md#3b-emergency-rotation), with its restart of bex-api. Services that use Managed OIDC fail to authenticate until their next token refresh.
+- **Otherwise:** the [normal rotation](oidc-key-rotation.md#3a-normal-rotation), which interrupts nobody.
+
+Then [confirm it](oidc-key-rotation.md#4-confirm). There is nothing to rotate when every key's `createdAt` is later than the cutover: the backup held no key and bex-api made one.
 
 ### Sandboxes, and a rotation of their tenant keys
 

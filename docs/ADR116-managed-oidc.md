@@ -90,6 +90,7 @@ The signer refuses a subject whose workspace, environment or service id is not w
 - **Why not OpenBao transit.** OpenBao is unsealed by hand after a restart; token refresh would stop with it.
 - **Losing the key set is recoverable without tenants.** Providers trust an issuer URL and fetch its JWKS; none pins a key. bex-api bootstraps a fresh key when the table is empty, and services get tokens signed with it at their next refresh.
 - **Residual.** A copy of the control-plane database (a backup in Wasabi, a dump) holds the private key, and with it a holder can mint tokens for any workspace until the key is rotated out. That is the exposure class of `webhooks.secret`. The stricter variants, envelope encryption under a key the database never holds, or a KMS/HSM signer, are follow-ups in `.pm/FUTURE-MAYBE.md`, not part of parity.
+- **Reviewed 2026-12-28 and kept (user decision).** The key set stays in the database as it is. A restore brings a backup's keys back into service, so the [restore runbook](runbooks/control-plane-restore.md#rotate-the-managed-oidc-signing-key) rotates them after the cutover.
 
 ### D6 — Bootstrap and rotation
 

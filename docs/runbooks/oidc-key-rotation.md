@@ -8,6 +8,7 @@
 
 - **Routinely**, when you want a fresh key (for example yearly, or after a person with database access leaves). Use the normal rotation: nothing a tenant holds stops verifying.
 - **At once**, when the private key may have leaked (a database dump or backup in the wrong hands). Use the emergency rotation: tokens signed with the old key stop verifying immediately, and services get working tokens again at their next refresh.
+- **After a control-plane database restore**, which brings the backup's keys back: [the restore runbook](control-plane-restore.md#rotate-the-managed-oidc-signing-key) says which rotation.
 
 There is nothing to do when the table is empty or lost: bex-api creates a key on its own, and providers pick it up from the JWKS. Providers trust the issuer URL, never a pinned key.
 
@@ -26,7 +27,7 @@ On a dev-N stack the same commands run against the local binary instead: `cd leg
 kubectl -n bex-system exec deploy/bex-api -c api -- /api oidc-rotate-key
 ```
 
-It writes nothing and prints the key set (`kid`, `state`, `activatesAt`), the key it would add (`newKey`) and when the key signing now would stop being published (`supersededRemovedAt`). `state` is one of:
+It writes nothing and prints the key set (`kid`, `state`, `createdAt`, `activatesAt`), the key it would add (`newKey`) and when the key signing now would stop being published (`supersededRemovedAt`). `state` is one of:
 
 | State | Meaning |
 | --- | --- |
