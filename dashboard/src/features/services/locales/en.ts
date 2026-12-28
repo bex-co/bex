@@ -41,6 +41,18 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Connect → Internal note for a free public web service: Render's Free plan does not support receiving private network traffic, so a sibling's internal call never reaches it (w8/m130)",
   },
+  "services.connectInternalPendingPaidPlan": {
+    message:
+      "Free web services can't receive private network traffic. Deploy the saved compute plan to use the internal address.",
+    description:
+      "Connect → Internal note for a web service that still runs Free while a saved paid plan waits for its deploy (w3-routine/277)",
+  },
+  "services.connectInternalApplyingPaidPlan": {
+    message:
+      "Free web services can't receive private network traffic. You can use the internal address when the current deploy finishes.",
+    description:
+      "Connect → Internal note for a web service that still runs Free while an in-flight deploy already carries its paid upgrade (w3-routine/277)",
+  },
   "services.headerServiceAddress": {
     message: "Service Address",
     description:

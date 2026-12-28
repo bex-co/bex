@@ -11,6 +11,10 @@ const jaServices: Record<string, string> = {
     "このワークスペースのすべての bex サービスは、プライベートネットワーク経由で内部通信できます。ただし、境界を越えるトラフィックをブロックしている環境は除きます。",
   "services.connectInternalFreeNote":
     "無料の Web サービスはプライベートネットワークのトラフィックを受信できません。内部アドレスを使うにはアップグレードしてください。",
+  "services.connectInternalPendingPaidPlan":
+    "無料の Web サービスはプライベートネットワークのトラフィックを受信できません。内部アドレスを使うには、保存済みのコンピュートプランをデプロイしてください。",
+  "services.connectInternalApplyingPaidPlan":
+    "無料の Web サービスはプライベートネットワークのトラフィックを受信できません。現在のデプロイが完了すると、内部アドレスを使えます。",
   "services.headerServiceAddress": "サービスアドレス",
   "services.openPorts": "公開ポート",
   "services.openPortsPrimary": "プライマリ",

@@ -11,6 +11,10 @@ const esServices: Record<string, string> = {
     "Todos tus servicios de bex en este espacio de trabajo pueden comunicarse internamente a través de su red privada, salvo que un entorno bloquee el tráfico que cruza su límite.",
   "services.connectInternalFreeNote":
     "Los Web Services gratuitos no pueden recibir tráfico de red privada. Mejora tu plan para usar la dirección interna.",
+  "services.connectInternalPendingPaidPlan":
+    "Los Web Services gratuitos no pueden recibir tráfico de red privada. Despliega el plan de cómputo guardado para usar la dirección interna.",
+  "services.connectInternalApplyingPaidPlan":
+    "Los Web Services gratuitos no pueden recibir tráfico de red privada. Podrás usar la dirección interna cuando termine el despliegue en curso.",
   "services.headerServiceAddress": "Dirección del servicio",
   "services.openPorts": "Puertos abiertos",
   "services.openPortsPrimary": "principal",

@@ -10,6 +10,10 @@ const zhServices: Record<string, string> = {
     "此工作区内你所有的 bex 服务都可以通过私有网络在内部通信，阻止跨边界流量的环境除外。",
   "services.connectInternalFreeNote":
     "免费 Web 服务无法接收私有网络流量。升级后即可使用内部地址。",
+  "services.connectInternalPendingPaidPlan":
+    "免费 Web 服务无法接收私有网络流量。部署已保存的计算套餐后即可使用内部地址。",
+  "services.connectInternalApplyingPaidPlan":
+    "免费 Web 服务无法接收私有网络流量。当前部署完成后即可使用内部地址。",
   "services.headerServiceAddress": "服务地址",
   "services.openPorts": "开放端口",
   "services.openPortsPrimary": "主端口",

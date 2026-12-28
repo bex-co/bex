@@ -671,20 +671,46 @@ describe("ServiceDetailHeader", () => {
     });
 
     // w5/m928: the platform drops private traffic to the pod the instances
-    // run, on their running plan, whatever plan waits for the next deploy.
-    it("keeps the note while the instances run Free with a paid plan saved", async () => {
-      const user = userEvent.setup();
-      renderHeader(
-        svc({
-          ...free,
-          plan: "starter",
-          runningPlan: "free",
-          phase: "Running",
-        }),
-      );
-      await user.click(await screen.findByRole("button", { name: "Connect" }));
-      expect(screen.getByText(note)).toBeInTheDocument();
-    });
+    // run, on their running plan, whatever plan is saved. What is left to do
+    // is that plan's deploy, not another upgrade (w3-routine/277). Just after
+    // the save the operator has not flagged it yet (w3-routine/276).
+    it.each([
+      [
+        "a deploy applying it",
+        { undeployedChanges: true, undeployedChangesApplying: true },
+        "Free web services can't receive private network traffic. You can use the internal address when the current deploy finishes.",
+      ],
+      [
+        "the save not flagged yet",
+        { undeployedChanges: false, undeployedChangesApplying: false },
+        "Free web services can't receive private network traffic. You can use the internal address when the current deploy finishes.",
+      ],
+      [
+        "no deploy",
+        { undeployedChanges: true, undeployedChangesApplying: false },
+        "Free web services can't receive private network traffic. Deploy the saved compute plan to use the internal address.",
+      ],
+    ])(
+      "asks for no upgrade while the instances run Free with a paid plan saved and %s",
+      async (_name, flags, pendingNote) => {
+        const user = userEvent.setup();
+        renderHeader(
+          svc({
+            ...free,
+            plan: "starter",
+            runningPlan: "free",
+            phase: "Running",
+            ...flags,
+          }),
+        );
+        await user.click(
+          await screen.findByRole("button", { name: "Connect" }),
+        );
+        const menu = screen.getByRole("dialog", { name: "Connect" });
+        expect(within(menu).getByText(pendingNote)).toBeInTheDocument();
+        expect(within(menu).queryByText(/upgrade/i)).not.toBeInTheDocument();
+      },
+    );
 
     it.each([
       ["a paid web service", { plan: "starter", phase: "Running" }],

@@ -11,6 +11,10 @@ const deServices: Record<string, string> = {
     "Alle deine bex-Services in diesem Workspace können über ihr privates Netzwerk intern kommunizieren, außer eine Umgebung blockiert den Datenverkehr über ihre Grenze.",
   "services.connectInternalFreeNote":
     "Kostenlose Web Services können keinen privaten Netzwerkverkehr empfangen. Upgrade deinen Tarif, um die interne Adresse zu nutzen.",
+  "services.connectInternalPendingPaidPlan":
+    "Kostenlose Web Services können keinen privaten Netzwerkverkehr empfangen. Deploye den gespeicherten Compute-Plan, um die interne Adresse zu nutzen.",
+  "services.connectInternalApplyingPaidPlan":
+    "Kostenlose Web Services können keinen privaten Netzwerkverkehr empfangen. Du kannst die interne Adresse nutzen, sobald das aktuelle Deployment abgeschlossen ist.",
   "services.headerServiceAddress": "Service-Adresse",
   "services.openPorts": "Offene Ports",
   "services.openPortsPrimary": "primär",

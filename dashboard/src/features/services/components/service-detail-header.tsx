@@ -64,7 +64,11 @@ import type { ProtectedActionResult } from "@/features/services/lib/protected-co
 import { ManualDeployButton } from "@/features/services/components/manual-deploy-button";
 import { ServiceStatusBadge } from "@/features/services/components/service-status-badge";
 import { useInstanceTypes } from "@/features/services/hooks/use-instance-types";
-import { computePlanNameFromId } from "@/features/services/lib/instance-type";
+import {
+  computePlanNameFromId,
+  isPaidComputePlan,
+  runningPlanOf,
+} from "@/features/services/lib/instance-type";
 import { formatRepoLabel, repoBrowseUrl } from "@/features/services/lib/repo";
 import {
   deriveServiceType,
@@ -96,7 +100,6 @@ import {
 } from "@/features/deploys/lib/auto-deploy-off";
 import { computePlanLink } from "@/features/services/lib/compute-page";
 import { autoSleepEligible } from "@/features/services/lib/auto-sleep";
-import { runningPlanOf } from "@/features/services/lib/instance-type";
 import {
   internalAddressPorts,
   openPortsDisplay,
@@ -104,6 +107,7 @@ import {
   type OpenPortsDisplay,
 } from "@/features/services/lib/port";
 import {
+  deployAppliesSavedPlan,
   hasServed,
   isSleeping,
   runsInstances,
@@ -858,17 +862,7 @@ function ServiceConnectButton({
               errorText={t("services.internalCopyError")}
             />
             <OpenPortsFact className="mb-2" openPorts={openPorts} />
-            {/* Render's Free plan does not support receiving private network
-                traffic, and the platform drops tenant traffic to a free
-                web service's pod regardless of whether it has a public URL
-                (w8/m130, w35/001): the pod the instances run, on their
-                running plan (w5/m928). The address stays readable, as Render
-                derives it from the slug. */}
-            {autoSleepEligible(service.type, runningPlanOf(service)) ? (
-              <p className="text-muted-foreground mb-2 text-xs">
-                {t("services.connectInternalFreeNote")}
-              </p>
-            ) : null}
+            <FreePrivateNetworkNote service={service} />
           </>
         ) : null}
         <ConnectSectionTitle icon={Terminal}>
@@ -889,6 +883,26 @@ function ServiceConnectButton({
       </PopoverContent>
     </Popover>
   );
+}
+
+/**
+ * Render's Free plan does not support receiving private network traffic, and
+ * the platform drops tenant traffic to a free web service's pod regardless of
+ * whether it has a public URL (w8/m130, w35/001): the pod the instances run,
+ * on their running plan (w5/m928). The address above it stays readable, as
+ * Render derives it from the slug. With a paid plan already saved, what is
+ * left is its deploy, not another upgrade, as `sshRemedy` says for SSH
+ * (w3-routine/277).
+ */
+function FreePrivateNetworkNote({ service }: { service: ServiceView }) {
+  const { t } = useTranslations();
+  if (!autoSleepEligible(service.type, runningPlanOf(service))) return null;
+  const note = !isPaidComputePlan(service.plan)
+    ? "services.connectInternalFreeNote"
+    : deployAppliesSavedPlan(service)
+      ? "services.connectInternalApplyingPaidPlan"
+      : "services.connectInternalPendingPaidPlan";
+  return <p className="text-muted-foreground mb-2 text-xs">{t(note)}</p>;
 }
 
 /** One section's title in the Connect menu: its icon and its name. */

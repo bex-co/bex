@@ -11,6 +11,10 @@ const koServices: Record<string, string> = {
     "이 워크스페이스의 모든 bex 서비스는 사설 네트워크로 내부 통신할 수 있습니다. 단, 경계를 넘는 트래픽을 차단한 환경은 예외입니다.",
   "services.connectInternalFreeNote":
     "무료 Web Service는 프라이빗 네트워크 트래픽을 받을 수 없습니다. 내부 주소를 사용하려면 업그레이드하세요.",
+  "services.connectInternalPendingPaidPlan":
+    "무료 Web Service는 프라이빗 네트워크 트래픽을 받을 수 없습니다. 내부 주소를 사용하려면 저장된 컴퓨팅 플랜을 배포하세요.",
+  "services.connectInternalApplyingPaidPlan":
+    "무료 Web Service는 프라이빗 네트워크 트래픽을 받을 수 없습니다. 현재 배포가 끝나면 내부 주소를 사용할 수 있습니다.",
   "services.headerServiceAddress": "서비스 주소",
   "services.openPorts": "열린 포트",
   "services.openPortsPrimary": "기본",
