@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Provision, install, verify, and retire the static-site S3 credentials (w7/m54).
 #
-# Two Wasabi IAM users replace the legacy Terraform-state root credential:
+# Two Wasabi IAM users replace the legacy copy of the Terraform-state key:
 #   bex-static-reader     -> bex-system/bex-static-read-s3
 #   bex-static-publisher  -> bex-build/bex-static-publish-s3
 #
@@ -19,6 +19,9 @@
 # `verify` proves the positive and negative access matrix with a random probe.
 # `revoke-legacy` refuses to proceed until verification passes and no live or
 # declarative workload references the old `static-s3` Secret.
+#
+# All three run as Wasabi's root key (scripts/ops/lib/wasabi-root.sh), never
+# the TF_STATE_* key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -54,13 +57,8 @@ READ_SECRET="${BEX_STATIC_READ_S3_SECRET:-bex-static-read-s3}"
 PUBLISH_SECRET="${BEX_STATIC_PUBLISH_S3_SECRET:-bex-static-publish-s3}"
 LEGACY_SECRET="${BEX_STATIC_LEGACY_S3_SECRET:-static-s3}"
 
-if [ -n "${AWS_ACCESS_KEY_ID:-}" ] || [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-  ROOT_ACCESS="${AWS_ACCESS_KEY_ID:-}"
-  ROOT_SECRET="${AWS_SECRET_ACCESS_KEY:-}"
-else
-  ROOT_ACCESS="${TF_STATE_ACCESS_KEY:-}"
-  ROOT_SECRET="${TF_STATE_SECRET_KEY:-}"
-fi
+. scripts/ops/lib/wasabi-root.sh
+bex_wasabi_root
 
 require_nonempty() {
   local name="$1" value="$2"
@@ -347,19 +345,16 @@ legacy_references() {
 
 case "$COMMAND" in
   provision)
-    require_nonempty TF_STATE_ACCESS_KEY/AWS_ACCESS_KEY_ID "$ROOT_ACCESS"
-    require_nonempty TF_STATE_SECRET_KEY/AWS_SECRET_ACCESS_KEY "$ROOT_SECRET"
+    bex_require_wasabi_root
     ensure_user_and_secret "$READ_USER" BexStaticRead static-s3-read-policy.json "$READ_NAMESPACE" "$READ_SECRET"
     ensure_user_and_secret "$PUBLISH_USER" BexStaticPublish static-s3-publish-policy.json "$PUBLISH_NAMESPACE" "$PUBLISH_SECRET"
     ;;
   verify)
-    require_nonempty TF_STATE_ACCESS_KEY/AWS_ACCESS_KEY_ID "$ROOT_ACCESS"
-    require_nonempty TF_STATE_SECRET_KEY/AWS_SECRET_ACCESS_KEY "$ROOT_SECRET"
+    bex_require_wasabi_root
     verify_matrix
     ;;
   revoke-legacy)
-    require_nonempty TF_STATE_ACCESS_KEY/AWS_ACCESS_KEY_ID "$ROOT_ACCESS"
-    require_nonempty TF_STATE_SECRET_KEY/AWS_SECRET_ACCESS_KEY "$ROOT_SECRET"
+    bex_require_wasabi_root
     verify_matrix
     refs="$(legacy_references)"
     if [ -n "$refs" ]; then
@@ -379,6 +374,6 @@ case "$COMMAND" in
       echo "error: a legacy $LEGACY_SECRET Secret remains after revocation" >&2
       exit 1
     fi
-    echo "legacy static-plane access is revoked; Terraform-state root credentials remain in out-of-band custody"
+    echo "legacy static-plane access is revoked; the Terraform-state key remains in out-of-band custody"
     ;;
 esac

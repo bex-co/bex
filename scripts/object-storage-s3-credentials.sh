@@ -26,10 +26,11 @@
 #
 #   2. A SHARED account. Tenant objects sit beside bex-tfstate and the platform's
 #      backups, so every check below proves the two identities are denied there
-#      (ADR112 D1, D9). The root credential is the one the other Wasabi scripts
-#      already use (TF_STATE_ACCESS_KEY and TF_STATE_SECRET_KEY, or AWS_ACCESS_KEY_ID
-#      and AWS_SECRET_ACCESS_KEY when set, which is also how a later separate
-#      account would be reached). There is no new root variable.
+#      (ADR112 D1, D9). The root credential is the account's root key, as in
+#      the other Wasabi scripts (scripts/ops/lib/wasabi-root.sh:
+#      WASABI_ROOT_ACCESS_KEY and WASABI_ROOT_SECRET_KEY, or an exported
+#      AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, which is also how a later
+#      separate account would be reached), never the TF_STATE_* key.
 #
 # The bucket names, regions and endpoints are constants in
 # lego/backend/internal/objectstorage (regions.go) and in the committed policies
@@ -91,13 +92,8 @@ PLATFORM_REGION="${TF_STATE_REGION:-eu-central-2}"
 IAM_ENDPOINT="${WASABI_IAM_ENDPOINT:-https://iam.wasabisys.com}"
 AWS_CLI_IMAGE="${AWS_CLI_IMAGE:-amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2}"
 
-if [ -n "${AWS_ACCESS_KEY_ID:-}" ] || [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-  ROOT_ACCESS="${AWS_ACCESS_KEY_ID:-}"
-  ROOT_SECRET="${AWS_SECRET_ACCESS_KEY:-}"
-else
-  ROOT_ACCESS="${TF_STATE_ACCESS_KEY:-}"
-  ROOT_SECRET="${TF_STATE_SECRET_KEY:-}"
-fi
+. scripts/ops/lib/wasabi-root.sh
+bex_wasabi_root
 
 require_nonempty() {
   local name="$1" value="$2"
@@ -218,13 +214,8 @@ ensure_user_and_keys() {
   fi
 }
 
-require_root() {
-  require_nonempty "root Wasabi access key (TF_STATE_ACCESS_KEY)" "$ROOT_ACCESS"
-  require_nonempty "root Wasabi secret key (TF_STATE_SECRET_KEY)" "$ROOT_SECRET"
-}
-
 provision() {
-  require_root
+  bex_require_wasabi_root
   local r
   for r in "${REGIONS[@]}"; do ensure_bucket "$r" "$(bucket_of "$r")"; done
   ensure_user_and_keys "$RW_USER" "$RW_POLICY" object-storage-s3-policy.json \
@@ -239,7 +230,7 @@ provision() {
 # read and delete the log files (and nothing write them but Wasabi), and the
 # request log itself, last, so no file is written that bex-api cannot read.
 access_logs() {
-  require_root
+  bex_require_wasabi_root
   local r bucket logs status
   if [ "${1:-}" != off ]; then
     for r in "${REGIONS[@]}"; do ensure_bucket "$r" "$(log_bucket_of "$r")"; done

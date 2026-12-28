@@ -161,7 +161,7 @@ age_latest="$(restore_latest_s3_uri s3://fixture/agefix/ .rdb.gz)"
   fail "age snapshot selection: $age_latest"
 ok "latest selection picks the newest object across plain and .age suffixes"
 
-# ADR050 §3: a per-store reader credential overrides the shared root key.
+# ADR050 §3: a per-store reader credential overrides the shared TF_STATE_* key.
 export BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID=reader-access
 export BEX_BACKUP_READER_KEYVALUE_SECRET_ACCESS_KEY=reader-secret
 restore_prefer_reader_credential keyvalue
@@ -170,7 +170,7 @@ if [ "$AWS_ACCESS_KEY_ID" != reader-access ] || [ "$AWS_SECRET_ACCESS_KEY" != re
 fi
 restore_prefer_reader_credential bex-db  # no env for bex-db ⇒ leaves reader creds untouched
 [ "$AWS_ACCESS_KEY_ID" = reader-access ] || fail "absent reader credential must be a no-op"
-ok "per-store reader credential overrides the root key; absent one is a no-op"
+ok "per-store reader credential overrides the state key; absent one is a no-op"
 unset BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID BEX_BACKUP_READER_KEYVALUE_SECRET_ACCESS_KEY
 export AWS_ACCESS_KEY_ID=fake-access AWS_SECRET_ACCESS_KEY=fake-secret
 

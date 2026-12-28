@@ -17,7 +17,7 @@ pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1" >&2; failures=$((failures + 1)); }
 
 # BEX_ENV_FILE=/dev/null: the script sources the repo's .env, which carries the
-# root credential these refusal tests assert is absent.
+# credentials these refusal tests assert are absent.
 run() { env -i PATH="$PATH" HOME="$HOME" BEX_ENV_FILE=/dev/null "$@" 2>&1 || true; }
 
 out="$(run bash "$SCRIPT")"
@@ -38,14 +38,8 @@ for other in TF_STATE_BUCKET BEX_STATIC_S3_BUCKET; do
     && pass "refuses sharing the cache bucket with $other" || fail "must refuse $other=bex-build-cache"
 done
 
-out="$(run env TF_STATE_ENDPOINT=https://s3.example TF_STATE_REGION=eu-central-2 bash "$SCRIPT" provision)"
-grep -q 'TF_STATE_ACCESS_KEY) is missing or empty' <<<"$out" \
-  && pass "provision names the existing root key variable" || fail "provision should ask for TF_STATE_ACCESS_KEY"
-if grep -q 'BEX_BUILD_CACHE_ROOT' "$SCRIPT"; then
-  fail "the script invents a root variable; it reuses TF_STATE_* and AWS_*"
-else
-  pass "no build-cache root variable"
-fi
+# Which key each command runs as, and its refusal without Wasabi's root key:
+# scripts/ops/lib/wasabi-root.test.sh.
 
 resources="$(jq -r '[.Statement[].Resource] | flatten | sort | join(",")' "$POLICY")"
 [ "$resources" = "arn:aws:s3:::bex-build-cache,arn:aws:s3:::bex-build-cache/*" ] \
@@ -93,7 +87,7 @@ grep -q 'usage:' <<<"$out" && pass "only provision minter has a dry run" || fail
 # The dry run needs no credential, makes no request, and prints no secret even
 # when one is in its environment.
 out="$(env -i PATH="$PATH" HOME="$HOME" BEX_ENV_FILE=/dev/null \
-  TF_STATE_ACCESS_KEY=FIXTUREROOTACCESS TF_STATE_SECRET_KEY=FIXTUREROOTSECRET \
+  WASABI_ROOT_ACCESS_KEY=FIXTUREROOTACCESS WASABI_ROOT_SECRET_KEY=FIXTUREROOTSECRET \
   AWS_ACCESS_KEY_ID=FIXTUREAWSACCESS AWS_SECRET_ACCESS_KEY=FIXTUREAWSSECRET \
   bash "$SCRIPT" provision minter --dry-run 2>&1)" && status=0 || status=$?
 [ "$status" = 0 ] && pass "the dry run needs no credential" || fail "the dry run exited $status"

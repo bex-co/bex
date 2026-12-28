@@ -82,13 +82,8 @@ S3_REGION="${BEX_DISK_SNAPSHOT_REGION:-${TF_STATE_REGION:-${BEX_STATIC_S3_REGION
 AWS_CLI_IMAGE="${AWS_CLI_IMAGE:-amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2}"
 AGE_IMAGE="${AGE_IMAGE:-}"
 
-if [ -n "${AWS_ACCESS_KEY_ID:-}" ] || [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-  ROOT_ACCESS="${AWS_ACCESS_KEY_ID:-}"
-  ROOT_SECRET="${AWS_SECRET_ACCESS_KEY:-}"
-else
-  ROOT_ACCESS="${TF_STATE_ACCESS_KEY:-}"
-  ROOT_SECRET="${TF_STATE_SECRET_KEY:-}"
-fi
+. scripts/ops/lib/wasabi-root.sh
+bex_wasabi_root
 
 require_nonempty() {
   local name="$1" value="$2"
@@ -687,8 +682,7 @@ PY
 
 case "$COMMAND" in
   provision)
-    require_nonempty "root S3 access key" "$ROOT_ACCESS"
-    require_nonempty "root S3 secret key" "$ROOT_SECRET"
+    bex_require_wasabi_root
     require_nonempty BEX_DISK_SNAPSHOT_ENDPOINT "$S3_ENDPOINT"
     require_nonempty BEX_DISK_SNAPSHOT_REGION "$S3_REGION"
 
@@ -745,8 +739,7 @@ case "$COMMAND" in
     ;;
 
   rotate-s3)
-    require_nonempty "root S3 access key" "$ROOT_ACCESS"
-    require_nonempty "root S3 secret key" "$ROOT_SECRET"
+    bex_require_wasabi_root
     require_nonempty BEX_DISK_SNAPSHOT_ENDPOINT "$S3_ENDPOINT"
     require_nonempty BEX_DISK_SNAPSHOT_REGION "$S3_REGION"
     require_nonempty BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "${BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY:-}"

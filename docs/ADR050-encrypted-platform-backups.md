@@ -4,7 +4,7 @@
 
 ## Context
 
-None of bex's five off-cluster backup destinations (etcd, OpenBao, paid KeyValue, and the two Barman Cloud plugin ObjectStore groups — `bex-db` and `auth/auth-dbs` — plus `default/bex-tenant-postgres`) are encrypted by anything bex controls, and all of them are written with **the same root credential**: `TF_STATE_ACCESS_KEY`/`TF_STATE_SECRET_KEY` from `.env`, reused verbatim as `etcd-backup-s3`, `openbao-backup-s3`, `bex-db-backup-s3`, `auth-dbs-backup-s3`, and `bex-kv-backup-s3` (ADR031's one-time-setup sections; the etcd/OpenBao CronJob manifests source it via `envFrom: secretRef`). That credential can read, write, and delete every backup for every store in `bex-tfstate`.
+None of bex's five off-cluster backup destinations (etcd, OpenBao, paid KeyValue, and the two Barman Cloud plugin ObjectStore groups — `bex-db` and `auth/auth-dbs` — plus `default/bex-tenant-postgres`) are encrypted by anything bex controls, and all of them are written with **the same credential**: `TF_STATE_ACCESS_KEY`/`TF_STATE_SECRET_KEY` from `.env` (an IAM user's key, not Wasabi's root key; [ADR019](ADR019-infra-credentials.md)), reused verbatim as `etcd-backup-s3`, `openbao-backup-s3`, `bex-db-backup-s3`, `auth-dbs-backup-s3`, and `bex-kv-backup-s3` (ADR031's one-time-setup sections; the etcd/OpenBao CronJob manifests source it via `envFrom: secretRef`). That credential can read, write, and delete every backup for every store in `bex-tfstate`.
 
 This matters more than "is there SSE on the bucket." Wasabi's server-side encryption (or any provider SSE) decrypts transparently on an authenticated `GetObject` — it protects the platform against someone stealing a disk out of a Wasabi data center, not against the credential that already has full read/write/delete on the bucket leaking (a compromised CI runner, a mishandled `.env` copy, a Terraform-state credential rotated for an unrelated reason and forgotten here). Given `.env` is explicitly the same trust tier as `HCLOUD_TOKEN` and the `bex` SSH key (ADR019's credential inventory), a leak of that scope is already the platform's worst-case bootstrap-credential event — backup confidentiality shouldn't ride on it staying secret on top of everything else it already gates.
 
@@ -35,7 +35,7 @@ bex controls the upload step for etcd, OpenBao, and KeyValue directly (a `busybo
 
 The two STATIC CronJobs (etcd, OpenBao) keep the checksum-verified download: they are Helm-templated manifests with no operator in the loop to resolve a first-party image for them, and their mitigation — a reviewed SHA-256 committed in git, mismatch ⇒ no upload — is unchanged and still enforced by `scripts/gitops-validate.sh`. Moving them onto the same entrypoint is the remaining piece of this thread.
 
-### 3. Write-only, per-store credentials replace the shared root credential
+### 3. Write-only, per-store credentials replace the shared TF-state credential
 
 **Tenant datastores (2026-12-08).** The tenant Postgres template uses a `postgres/` read/write credential for WAL restore, PITR, retention and logical export downloads. Barman's empty-archive check calls `HeadBucket`, so this credential also has bucket-level `ListBucket`. Paid Key Value uses a `keyvalue/` writer. Install or verify both with `bash scripts/backup-s3-credentials.sh provision tenant-postgres keyvalue` or the same command with `verify`. Both restores use the existing operator credential. Platform stores retain the deferred rotation plan below. Before enabling the plan for the platform Barman stores, test retention and recovery with the chosen permissions and verify that the initial archive check can call `HeadBucket`.
 
@@ -53,7 +53,7 @@ Same shape as the static-site reader/publisher split ([ADR029-static-sites.md](A
 
 | identity | permissions | installed as | used by |
 | --- | --- | --- | --- |
-| `<store>-backup-writer` | `PutObject`, `DeleteObject`, `ListBucket` (needed for each job's own retention pruning) — **no `GetObject`** | in-cluster Secret (`etcd-backup-s3`, `openbao-backup-s3`, `bex-db-backup-s3`, `auth-dbs-backup-s3`, `bex-kv-backup-s3`), replacing today's copy of the TF-state root credential | the backup CronJobs/plugin themselves |
+| `<store>-backup-writer` | `PutObject`, `DeleteObject`, `ListBucket` (needed for each job's own retention pruning) — **no `GetObject`** | in-cluster Secret (`etcd-backup-s3`, `openbao-backup-s3`, `bex-db-backup-s3`, `auth-dbs-backup-s3`, `bex-kv-backup-s3`), replacing today's copy of the TF-state credential | the backup CronJobs/plugin themselves |
 | `<store>-backup-reader` | `GetObject`, `ListBucket` | **not installed in-cluster** — sourced from `.env` by the operator, mirroring how `restore-openbao.sh` already sources `BAO_ROOT_TOKEN` | `scripts/ops/restore-*.sh` only |
 
 New `infra/wasabi/backup-writer-policy.json` / `backup-reader-policy.json` templates (parameterized by prefix, same shape as `static-s3-publish-policy.json`) plus a `scripts/backup-s3-credentials.sh` provisioning script following `static-s3-credentials.sh`'s `provision` / `verify` / `revoke-legacy` shape — `verify` proves the positive/negative access matrix (writer denied `GetObject`, reader denied `PutObject`) with a random probe object, same as the static-site script does today.
@@ -80,7 +80,7 @@ Restores gain exactly two new inputs, both already living in the same `.env`/Git
 
 ### Tier B (bex-db, tenant Postgres, auth DBs)
 
-SSE-S3 decrypts transparently inside CNPG/Barman on any authenticated `GetObject` — there is no explicit decrypt step to add to `restore-postgres.sh`. But §3's credential split changes what "authenticated" means: the script currently **clones the source ObjectStore's own Secret into the recovery namespace** verbatim (ADR031 §Restore runbooks). Once that Secret is writer-only (no `GetObject`), cloning it as-is makes every Postgres restore fail closed with 403. `restore-postgres.sh` must instead build the recovery Cluster's `externalClusters[].plugin` Secret from the **`<store>-backup-reader`** credential. This is a required script change, not optional, and needs its own live drill before the writer-only Secret replaces today's shared root credential in production — a restore that "worked" under the old shared credential could otherwise silently break the day §3 ships.
+SSE-S3 decrypts transparently inside CNPG/Barman on any authenticated `GetObject` — there is no explicit decrypt step to add to `restore-postgres.sh`. But §3's credential split changes what "authenticated" means: the script currently **clones the source ObjectStore's own Secret into the recovery namespace** verbatim (ADR031 §Restore runbooks). Once that Secret is writer-only (no `GetObject`), cloning it as-is makes every Postgres restore fail closed with 403. `restore-postgres.sh` must instead build the recovery Cluster's `externalClusters[].plugin` Secret from the **`<store>-backup-reader`** credential. This is a required script change, not optional, and needs its own live drill before the writer-only Secret replaces today's shared TF-state credential in production — a restore that "worked" under the old shared credential could otherwise silently break the day §3 ships.
 
 ### What doesn't change
 
@@ -93,7 +93,7 @@ SSE-S3 decrypts transparently inside CNPG/Barman on any authenticated `GetObject
 - `scripts/ops/restore-etcd.sh`, `restore-openbao.sh`, and `restore-keyvalue.sh` gain the age-decrypt step above; `restore-postgres.sh` gains the reader-credential swap above — both are required changes, not follow-ups.
 - Tier B (Postgres) confidentiality remains weaker than Tier A until a Follow-up lands — this is accepted for this ADR, not silently deferred.
 - The re-drill cadence in ADR031 (§Re-drill cadence) must be extended: every drill's restore path now needs to prove decrypt-then-restore, not just restore, for Tier A stores.
-- New provisioning script and IAM policies need the same drill treatment `static-s3-credentials.sh verify` already gets: a live positive/negative access-matrix check before `revoke-legacy` retires the shared root credential's use in backups.
+- New provisioning script and IAM policies need the same drill treatment `static-s3-credentials.sh verify` already gets: a live positive/negative access-matrix check before `revoke-legacy` retires the shared TF-state credential's use in backups.
 
 ## Alternatives considered
 

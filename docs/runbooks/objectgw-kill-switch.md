@@ -103,7 +103,7 @@ Restore only when the egress source is understood (a runaway bucket made private
 
 ## Measuring the account's allowance again
 
-Wasabi's rule is monthly egress at or below the account's active storage (its pricing FAQ; it does not say the 1 TB minimum charge counts). To read the active storage, list every bucket of the account with the root credential (`TF_STATE_ACCESS_KEY` and `TF_STATE_SECRET_KEY` in `.env`, never printed) and add up the sizes, for example with the pinned aws-cli image of `scripts/object-storage-s3-credentials.sh`:
+Wasabi's rule is monthly egress at or below the account's active storage (its pricing FAQ; it does not say the 1 TB minimum charge counts). To read the active storage, list every bucket of the account with Wasabi's root key (`WASABI_ROOT_ACCESS_KEY` and `WASABI_ROOT_SECRET_KEY` in `.env`, never printed; not the `TF_STATE_*` key, an IAM user's, [ADR019](../ADR019-infra-credentials.md)) and add up the sizes, for example with the pinned aws-cli image of `scripts/object-storage-s3-credentials.sh`:
 
 ```bash
 aws --endpoint-url https://s3.wasabisys.com s3api list-buckets --query 'Buckets[].Name' --output text

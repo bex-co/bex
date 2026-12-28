@@ -274,7 +274,7 @@ The committed provider policies are auditable inputs, never credentials:
 Neither includes `ListAllMyBuckets`, wildcard resources, or a statement for `bex-tfstate`.
 
 ```sh
-# Uses TF_STATE_* only as the out-of-band Wasabi IAM administrator. It creates
+# Uses Wasabi's root key (WASABI_ROOT_*), never TF_STATE_*, as the IAM administrator. It creates
 # bex-static-reader / bex-static-publisher and installs values without printing
 # them or placing them in process arguments.
 KUBECONFIG=/secure/path/app.kubeconfig scripts/static-s3-credentials.sh provision

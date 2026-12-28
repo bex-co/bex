@@ -14,7 +14,7 @@ STUBS="$(mktemp -d)"
 trap 'rm -rf "$STUBS"' EXIT
 mkdir -p "$STUBS/bin" "$STUBS/repo/scripts/ops/lib" "$STUBS/repo/infra"
 cp scripts/backup-s3-credentials.sh "$STUBS/repo/scripts/"
-cp scripts/ops/lib/require-bash.sh "$STUBS/repo/scripts/ops/lib/"
+cp scripts/ops/lib/require-bash.sh scripts/ops/lib/wasabi-root.sh "$STUBS/repo/scripts/ops/lib/"
 cp -R infra/wasabi "$STUBS/repo/infra/"
 
 # Every writer Secret exists and holds the key STUB_INSTALLED names; unset, none
@@ -84,7 +84,8 @@ run() {
   mkdir "$STUBS/state"
   rc=0
   out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" STUB_CALLS="$STUBS/calls" STUB_WRITTEN="$STUBS/written" STUB_STATE="$STUBS/state" BEX_RETRY_SECONDS=0 \
-    TF_STATE_ACCESS_KEY=root TF_STATE_SECRET_KEY=root-value TF_STATE_ENDPOINT=https://s3.example.test \
+    WASABI_ROOT_ACCESS_KEY=root WASABI_ROOT_SECRET_KEY=root-value TF_STATE_ACCESS_KEY=state TF_STATE_SECRET_KEY=state-value \
+    TF_STATE_ENDPOINT=https://s3.example.test \
     TF_STATE_REGION=r BACKUP_READER_CREDS_FILE="$STUBS/readers" "$@" \
     bash "$STUBS/repo/scripts/backup-s3-credentials.sh" "${args[@]}" 2>&1)" || rc=$?
   calls="$(cat "$STUBS/calls")"
@@ -130,26 +131,19 @@ else
   fail "provision prometheus (exit $rc) wrote '$(jq -c '.metadata' <<<"$written")': $out"
 fi
 
-# .env's TF_STATE_* key may be scoped to the bucket; an exported AWS_* pair is
-# the one that administers IAM.
-run provision prometheus TF_STATE_ACCESS_KEY=scoped AWS_ACCESS_KEY_ID=root AWS_SECRET_ACCESS_KEY=root-value
-if [ "$rc" = 0 ] && grep -qx minted <<<"$calls"; then
-  pass "an exported AWS_* key administers IAM in place of .env's TF_STATE_* key"
-else
-  fail "provision prometheus with an exported AWS_* key (exit $rc): $out"
-fi
-
 run revoke-legacy STUB_INSTALLED=active
 if [ "$rc" = 0 ] && grep -qx -- "get secrets -A -o json -l $LABEL=true,app.kubernetes.io/managed-by!=backup-s3-credentials" <<<"$calls"; then
   pass "revoke-legacy counts the operator's copies apart from the stores' own Secrets"
 else
   fail "revoke-legacy (exit $rc) called: $calls; $out"
 fi
-run revoke-legacy STUB_INSTALLED=root
+# The backup Secrets held the TF_STATE_* key before per-store writers, not
+# Wasabi's root key, so that is the key revoke-legacy looks for.
+run revoke-legacy STUB_INSTALLED=state
 if [ "$rc" != 0 ] && grep -q 'keyvalue (default/bex-kv-backup-s3)' <<<"$out"; then
-  pass "revoke-legacy still refuses a store on the shared root key"
+  pass "revoke-legacy still refuses a store on the shared TF_STATE_* key"
 else
-  fail "revoke-legacy (exit $rc) should name the stores on the root key: $out"
+  fail "revoke-legacy (exit $rc) should name the stores on the TF_STATE_* key: $out"
 fi
 
 # The managed policy of every workspace's own key.

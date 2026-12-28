@@ -11,7 +11,7 @@
    curl -s localhost:18091/metrics | grep '^bex_usage_object_storage_access_log_on'
    ```
 
-2. The first time, read what Wasabi really writes, on a throwaway bucket. Wasabi does not document how it logs a quote, a space or a newline. With its root credential in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and the AWS CLI:
+2. The first time, read what Wasabi really writes, on a throwaway bucket. Wasabi does not document how it logs a quote, a space or a newline. With its root key (`WASABI_ROOT_ACCESS_KEY` and `WASABI_ROOT_SECRET_KEY` in `.env`) exported as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and the AWS CLI:
 
    ```bash
    export AWS_DEFAULT_REGION=us-west-1 AWS_ENDPOINT_URL=https://s3.us-west-1.wasabisys.com AWS_REQUEST_CHECKSUM_CALCULATION=when_required
@@ -46,7 +46,7 @@
 
    A quote or a space may be written in any way. Note in [ADR112 § Not verified](../ADR112-object-storage.md#not-verified) what you saw.
 
-3. With Wasabi's root credential in `TF_STATE_ACCESS_KEY` and `TF_STATE_SECRET_KEY` (or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`), from the root of this repository on a machine with Docker:
+3. With Wasabi's root key in `.env` as `WASABI_ROOT_ACCESS_KEY` and `WASABI_ROOT_SECRET_KEY` (or exported as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`), from the root of this repository on a machine with Docker. Not `TF_STATE_ACCESS_KEY`: that is an IAM user's key, which Wasabi refused `iam:ListPolicies` and `iam:CreatePolicy`, and the script never reads it ([ADR019](../ADR019-infra-credentials.md)).
 
    ```bash
    bash scripts/object-storage-s3-credentials.sh access-logs
@@ -75,6 +75,6 @@ If none of these rises, no replica can list the log bucket any more, though one 
 
 Replacing the credential leaves a few hours of downloads uncounted: the logs that arrive afterwards name the old key, and their records read as `other`.
 
-To see a record, copy one log file with the root credential. Its lines hold presigned URLs, which work for 15 minutes from when they were made, so do not paste one anywhere.
+To see a record, copy one log file with the root key. Its lines hold presigned URLs, which work for 15 minutes from when they were made, so do not paste one anywhere.
 
 If `records: other` rises and `records: download` stays at zero while downloads are made, the log leaves the query string out of the request, and bex cannot tell a presigned download from its own reads. Turn the log off: presigned downloads then need another way to be counted (ADR112 § Not verified).

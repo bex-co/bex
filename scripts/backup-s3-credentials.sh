@@ -3,8 +3,8 @@
 # docs/ADR050-encrypted-platform-backups.md §3).
 #
 # Today every off-cluster backup destination writes with the SAME shared
-# Terraform-state root credential (TF_STATE_ACCESS_KEY/SECRET_KEY), which can
-# read, write, and delete every backup in bex-tfstate. This script replaces that
+# Terraform-state key (TF_STATE_ACCESS_KEY/SECRET_KEY), which can read, write,
+# and delete every backup in bex-tfstate. This script replaces that
 # with two Wasabi IAM identities PER STORE, each scoped to that store's own
 # bucket prefix:
 #
@@ -18,7 +18,7 @@
 # A leaked writer Secret can then overwrite/delete backups (an integrity concern
 # tracked separately) but can no longer READ their contents. Combined with Tier A
 # age encryption (etcd/OpenBao/KeyValue) and Tier B SSE (Barman Postgres), backup
-# confidentiality no longer rides on the shared root credential staying secret.
+# confidentiality no longer rides on the shared state key staying secret.
 #
 # Store registry (prefix under bex-tfstate | writer Secret ns/name | secret shape):
 #   etcd            etcd-snapshots     kube-system/etcd-backup-s3     endpoint+aws
@@ -54,7 +54,10 @@
 # IAM user it makes and deletes: its datastores' backups and its disks'
 # snapshots, and nothing of another workspace's. `revoke-legacy` refuses until
 # every backup Secret carries a per-store writer credential rather than the
-# shared TF_STATE_* root key.
+# shared TF_STATE_* key.
+#
+# provision and verify tenant-policy make IAM users, policies and keys with
+# Wasabi's root key (scripts/ops/lib/wasabi-root.sh), never the TF_STATE_* key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/ops/lib/require-bash.sh
@@ -87,17 +90,11 @@ BUCKET="${TF_STATE_BUCKET:-bex-tfstate}"
 APPS_NAMESPACE="${BEX_APPS_NAMESPACE:-default}"
 READER_FILE="${BACKUP_READER_CREDS_FILE:-.backup-reader-creds.env}"
 
-# An exported AWS_* pair wins over .env's TF_STATE_* pair, as in the other
-# Wasabi credential scripts: .env's key may be scoped to the bucket, and the
-# key that may create IAM users then comes from out-of-band custody without
-# being written into .env.
-if [ -n "${AWS_ACCESS_KEY_ID:-}" ] || [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-  ROOT_ACCESS="${AWS_ACCESS_KEY_ID:-}"
-  ROOT_SECRET="${AWS_SECRET_ACCESS_KEY:-}"
-else
-  ROOT_ACCESS="${TF_STATE_ACCESS_KEY:-}"
-  ROOT_SECRET="${TF_STATE_SECRET_KEY:-}"
-fi
+. scripts/ops/lib/wasabi-root.sh
+bex_wasabi_root
+# The shared key the backup Secrets held before this script, which
+# revoke-legacy looks for.
+STATE_ACCESS="${TF_STATE_ACCESS_KEY:-}"
 
 # Store registry. Each entry: prefix | writer-secret-namespace | writer-secret-name | shape
 # shape=endpoint => the writer Secret also carries S3_ENDPOINT/S3_BUCKET/AWS_DEFAULT_REGION
@@ -278,12 +275,12 @@ install_writer_secret() {
   fi
 }
 
-writer_secret_uses_root() {
-  # True when the in-cluster writer Secret still carries the shared root key.
+writer_secret_uses_state_key() {
+  # True when the in-cluster writer Secret still carries the shared state key.
   local namespace="$1" name="$2" access
   access="$(kubectl -n "$namespace" get secret "$name" -o json 2>/dev/null \
     | jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d')"
-  [ -n "$access" ] && [ "$access" = "$ROOT_ACCESS" ]
+  [ -n "$access" ] && [ "$access" = "$STATE_ACCESS" ]
 }
 
 record_reader() {
@@ -655,8 +652,7 @@ verify_store() {
 
 case "$COMMAND" in
   provision)
-    require_nonempty TF_STATE_ACCESS_KEY "$ROOT_ACCESS"
-    require_nonempty TF_STATE_SECRET_KEY "$ROOT_SECRET"
+    bex_require_wasabi_root
     require_nonempty TF_STATE_ENDPOINT "$S3_ENDPOINT"
     require_nonempty TF_STATE_REGION "$S3_REGION"
     umask 077
@@ -686,8 +682,7 @@ case "$COMMAND" in
     require_nonempty TF_STATE_ENDPOINT "$S3_ENDPOINT"
     require_nonempty TF_STATE_REGION "$S3_REGION"
     if [ "$#" = 1 ] && [ "$1" = tenant-policy ]; then
-      require_nonempty TF_STATE_ACCESS_KEY "$ROOT_ACCESS"
-      require_nonempty TF_STATE_SECRET_KEY "$ROOT_SECRET"
+      bex_require_wasabi_root
       verify_tenant_policy
       exit
     fi
@@ -695,30 +690,30 @@ case "$COMMAND" in
     while IFS= read -r store; do verify_store "$store" </dev/null; done <<<"$stores"
     ;;
   revoke-legacy)
-    require_nonempty TF_STATE_ACCESS_KEY "$ROOT_ACCESS"
+    require_nonempty TF_STATE_ACCESS_KEY "$STATE_ACCESS"
     remaining=()
     for store in "${ALL_STORES[@]}"; do
-      if writer_secret_uses_root "${STORE_SECRET_NS[$store]}" "${STORE_SECRET_NAME[$store]}"; then
+      if writer_secret_uses_state_key "${STORE_SECRET_NS[$store]}" "${STORE_SECRET_NAME[$store]}"; then
         remaining+=("$store (${STORE_SECRET_NS[$store]}/${STORE_SECRET_NAME[$store]})")
       fi
     done
     # The stores' own Secrets, checked above, carry the label too.
     projected="$(kubectl get secrets -A -o json \
       -l "$PROTECTED_LABEL=true,app.kubernetes.io/managed-by!=backup-s3-credentials")"
-    projected_count="$(BEX_BACKUP_ROOT_ACCESS="$ROOT_ACCESS" jq '
+    projected_count="$(BEX_BACKUP_STATE_ACCESS="$STATE_ACCESS" jq '
       [.items[]
        | select(.metadata.name == "bex-db-backup-s3" or .metadata.name == "bex-kv-backup-s3")
-       | select((.data.AWS_ACCESS_KEY_ID // "" | @base64d) == env.BEX_BACKUP_ROOT_ACCESS)]
+       | select((.data.AWS_ACCESS_KEY_ID // "" | @base64d) == env.BEX_BACKUP_STATE_ACCESS)]
       | length' <<<"$projected")"
     if [ "$projected_count" -gt 0 ]; then
       remaining+=("$projected_count projected datastore Secrets")
     fi
     if [ "${#remaining[@]}" -gt 0 ]; then
-      echo "error: refusing to declare migration complete; these Secrets still carry the shared root key:" >&2
+      echo "error: refusing to declare migration complete; these Secrets still carry the shared TF_STATE_* key:" >&2
       printf '  %s\n' "${remaining[@]}" >&2
       exit 1
     fi
-    echo "all backup Secrets carry per-store writer credentials; the shared TF_STATE_* root key no longer writes backups"
-    echo "(the root key remains in out-of-band custody for Terraform/IAM administration)"
+    echo "all backup Secrets carry per-store writer credentials; the shared TF_STATE_* key no longer writes backups"
+    echo "(it remains in out-of-band custody for Terraform state)"
     ;;
 esac

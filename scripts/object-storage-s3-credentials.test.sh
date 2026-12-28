@@ -39,16 +39,8 @@ grep -q 'must not be bex-objects-oregon' <<<"$out" \
   && pass "refuses an object bucket as the state bucket" \
   || fail "must refuse a state bucket in the object namespace"
 
-# --- provision needs the root credential, and there is no new root variable ---
-out="$(run bash "$SCRIPT" provision)"
-grep -q 'TF_STATE_ACCESS_KEY) is missing or empty' <<<"$out" \
-  && pass "provision names the existing root key variable" \
-  || fail "provision should ask for TF_STATE_ACCESS_KEY, not a new variable"
-if grep -q 'BEX_OBJECT_STORAGE_ROOT' "$SCRIPT"; then
-  fail "the script invents a root variable; ADR112 D9 reuses TF_STATE_* and AWS_*"
-else
-  pass "no object-storage root variable"
-fi
+# --- provision and access-logs refuse to run without Wasabi's root key, and
+# never as the TF_STATE_* key: scripts/ops/lib/wasabi-root.test.sh ---
 
 # --- verify and install need every one of the four credentials ---
 for sub in verify install; do
@@ -152,11 +144,8 @@ case "$2" in
 esac
 STUB
 chmod +x "$stub/docker"
-logs() { run env PATH="$stub:$PATH" STUB_DIR="$stub" TF_STATE_ACCESS_KEY=root TF_STATE_SECRET_KEY=set "$@"; }
+logs() { run env PATH="$stub:$PATH" STUB_DIR="$stub" WASABI_ROOT_ACCESS_KEY=root WASABI_ROOT_SECRET_KEY=set "$@"; }
 
-out="$(run bash "$SCRIPT" access-logs)"
-grep -q 'TF_STATE_ACCESS_KEY) is missing or empty' <<<"$out" \
-  && pass "access-logs needs the root credential" || fail "access-logs should ask for TF_STATE_ACCESS_KEY"
 out="$(run bash "$SCRIPT" access-logs on)"
 grep -q 'usage:' <<<"$out" && pass "access-logs refuses an unknown argument" || fail "access-logs should refuse an unknown argument"
 

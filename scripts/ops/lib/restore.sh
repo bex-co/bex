@@ -178,7 +178,7 @@ restore_gunzip_checked() {
 # restore_prefer_reader_credential <store> — when a per-store reader credential
 # is present (BEX_BACKUP_READER_<STORE>_ACCESS_KEY_ID/_SECRET_ACCESS_KEY, recorded
 # in .env by scripts/backup-s3-credentials.sh, ADR050 §3), use it for object-store
-# reads instead of the shared TF_STATE_* root key. Unset ⇒ no-op (TF_STATE
+# reads instead of the shared TF_STATE_* key. Unset ⇒ no-op (TF_STATE
 # fallback, byte-identical to pre-ADR050). The writer credential is never used
 # for restore.
 restore_prefer_reader_credential() {

@@ -106,13 +106,8 @@ NAMESPACE="${BEX_BUILD_NAMESPACE:-bex-build}"
 SECRET_NAME="${BEX_BUILD_CACHE_S3_SECRET:-bex-build-cache-s3}"
 EXPIRY_DAYS=30
 
-if [ -n "${AWS_ACCESS_KEY_ID:-}" ] || [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-  ROOT_ACCESS="${AWS_ACCESS_KEY_ID:-}"
-  ROOT_SECRET="${AWS_SECRET_ACCESS_KEY:-}"
-else
-  ROOT_ACCESS="${TF_STATE_ACCESS_KEY:-}"
-  ROOT_SECRET="${TF_STATE_SECRET_KEY:-}"
-fi
+. scripts/ops/lib/wasabi-root.sh
+bex_wasabi_root
 
 require_nonempty() {
   local name="$1" value="$2"
@@ -133,8 +128,7 @@ done
   echo "error: infra/wasabi/build-cache-lifecycle.json no longer expires objects after $EXPIRY_DAYS days" >&2
   exit 1
 }
-require_nonempty "root Wasabi access key (TF_STATE_ACCESS_KEY)" "$ROOT_ACCESS"
-require_nonempty "root Wasabi secret key (TF_STATE_SECRET_KEY)" "$ROOT_SECRET"
+bex_require_wasabi_root
 require_nonempty "S3 endpoint (BEX_BUILD_CACHE_S3_ENDPOINT or TF_STATE_ENDPOINT)" "$S3_ENDPOINT"
 require_nonempty "S3 region (BEX_BUILD_CACHE_S3_REGION or TF_STATE_REGION)" "$S3_REGION"
 for tool in docker jq kubectl openssl; do

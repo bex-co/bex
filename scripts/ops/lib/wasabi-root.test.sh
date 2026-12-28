@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Self-test for scripts/ops/lib/wasabi-root.sh (w22/147): which pair is
+# Wasabi's root key, and that every script that makes buckets, IAM users,
+# policies or keys asks for that pair by name and never runs as the TF_STATE_*
+# key. Offline: docker and kubectl are stubs that log and fail, and the scripts
+# run from a copy, so none reads this checkout's .env.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+
+failures=0
+pass() { echo "PASS  $1"; }
+fail() { echo "FAIL  $1" >&2; failures=$((failures + 1)); }
+
+# root <ENV=VALUE ...>: what bex_wasabi_root picks, as "access/secret".
+root() {
+  env -i PATH="$PATH" "$@" bash -c '. scripts/ops/lib/wasabi-root.sh; bex_wasabi_root; printf "%s/%s" "$ROOT_ACCESS" "$ROOT_SECRET"'
+}
+state=(TF_STATE_ACCESS_KEY=state-id TF_STATE_SECRET_KEY=state-value)
+
+[ "$(root "${state[@]}" WASABI_ROOT_ACCESS_KEY=root-id WASABI_ROOT_SECRET_KEY=root-value \
+  AWS_ACCESS_KEY_ID=aws-id AWS_SECRET_ACCESS_KEY=aws-value)" = root-id/root-value ] \
+  && pass "the WASABI_ROOT_* pair wins over AWS_* and TF_STATE_*" || fail "the WASABI_ROOT_* pair should be the root key"
+[ "$(root "${state[@]}" AWS_ACCESS_KEY_ID=aws-id AWS_SECRET_ACCESS_KEY=aws-value)" = aws-id/aws-value ] \
+  && pass "an exported AWS_* pair stands in when WASABI_ROOT_* is unset" || fail "AWS_* should be the root key without WASABI_ROOT_*"
+[ "$(root "${state[@]}")" = / ] \
+  && pass "the TF_STATE_* key is never taken for the root key" || fail "TF_STATE_* must not be the root key"
+[ "$(root WASABI_ROOT_ACCESS_KEY=root-id AWS_ACCESS_KEY_ID=aws-id AWS_SECRET_ACCESS_KEY=aws-value)" = root-id/ ] \
+  && pass "half a WASABI_ROOT_* pair is not completed from AWS_*" || fail "the two pairs must not be mixed"
+
+out="$(env -i PATH="$PATH" "${state[@]}" bash -c \
+  '. scripts/ops/lib/wasabi-root.sh; bex_wasabi_root; bex_require_wasabi_root; echo went-on' 2>&1)" && rc=0 || rc=$?
+[ "$rc" = 1 ] && ! grep -q went-on <<<"$out" \
+  && grep -q 'WASABI_ROOT_ACCESS_KEY and WASABI_ROOT_SECRET_KEY) is missing or empty' <<<"$out" \
+  && pass "a missing root key stops the script, naming the pair" || fail "bex_require_wasabi_root (exit $rc): $out"
+grep -q 'state-' <<<"$out" && fail "the refusal printed a credential" || pass "the refusal prints no credential"
+
+# Every script that needs the root key, from a copy with no .env.
+REPO="$(mktemp -d)"
+trap 'rm -rf "$REPO"' EXIT
+mkdir -p "$REPO/scripts/ops" "$REPO/infra" "$REPO/bin"
+scripts=(agent-attachments-s3-credentials backup-s3-credentials build-cache-s3-credentials
+  disk-snapshot-secret object-storage-s3-credentials static-s3-credentials)
+for s in "${scripts[@]}"; do cp "scripts/$s.sh" "$REPO/scripts/"; done
+cp -R scripts/ops/lib "$REPO/scripts/ops/"
+cp -R infra/wasabi "$REPO/infra/"
+for tool in docker kubectl; do
+  printf '#!/usr/bin/env bash\necho "%s as ${AWS_ACCESS_KEY_ID:-}: $*" >>"$STUB_CALLS"\nexit 1\n' "$tool" >"$REPO/bin/$tool"
+done
+chmod +x "$REPO"/bin/*
+
+# run <script> <args...>: sets $rc, $out and $calls, with only the TF_STATE_*
+# key (and its endpoint and region) in the environment.
+run() {
+  local script="$1"
+  shift
+  : >"$REPO/calls"
+  rc=0
+  out="$(cd "$REPO" && env -i PATH="$REPO/bin:$PATH" HOME="$HOME" STUB_CALLS="$REPO/calls" "${state[@]}" \
+    TF_STATE_ENDPOINT=https://s3.example.test TF_STATE_REGION=eu-central-2 BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1test \
+    bash "scripts/$script.sh" "$@" 2>&1)" || rc=$?
+  calls="$(cat "$REPO/calls")"
+}
+for command in \
+  "agent-attachments-s3-credentials provision" \
+  "backup-s3-credentials provision" "backup-s3-credentials provision keyvalue" \
+  "backup-s3-credentials provision tenant-policy" "backup-s3-credentials provision tenant-minter" \
+  "backup-s3-credentials verify tenant-policy" \
+  "build-cache-s3-credentials provision" "build-cache-s3-credentials verify" \
+  "build-cache-s3-credentials provision minter" "build-cache-s3-credentials verify minter" \
+  "disk-snapshot-secret provision" "disk-snapshot-secret rotate-s3" \
+  "object-storage-s3-credentials provision" "object-storage-s3-credentials access-logs" \
+  "object-storage-s3-credentials access-logs off" \
+  "static-s3-credentials provision" "static-s3-credentials verify" "static-s3-credentials revoke-legacy"; do
+  # shellcheck disable=SC2086 # the script, then its arguments
+  run $command
+  if [ "$rc" = 1 ] && grep -q 'WASABI_ROOT_ACCESS_KEY and WASABI_ROOT_SECRET_KEY) is missing or empty' <<<"$out" &&
+     [ -z "$calls" ]; then
+    pass "$command asks for the WASABI_ROOT_* pair and calls nothing with TF_STATE_* alone"
+  else
+    fail "$command with TF_STATE_* alone (exit $rc) called '$calls': $out"
+  fi
+done
+
+# The root key reaches Wasabi; the TF_STATE_* key beside it does not.
+state+=(WASABI_ROOT_ACCESS_KEY=root-id WASABI_ROOT_SECRET_KEY=root-value)
+run agent-attachments-s3-credentials provision
+if grep -q '^docker as root-id: ' <<<"$calls" && ! grep -q 'as state-id' <<<"$calls"; then
+  pass "provision calls Wasabi as the root key, not the TF_STATE_* key"
+else
+  fail "provision with both keys (exit $rc) called '$calls': $out"
+fi
+
+if [ "$failures" -ne 0 ]; then
+  echo "error: $failures check(s) failed" >&2
+  exit 1
+fi
+echo "wasabi-root: all checks passed"

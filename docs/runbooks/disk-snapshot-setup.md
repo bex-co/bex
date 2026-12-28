@@ -30,7 +30,7 @@ bex-api's ServiceAccount is bound to the ClusterRole `bex-tenant-api` (`deploy/g
 
 ## Prerequisites
 
-- Wasabi root (or equivalently privileged) S3 credentials in `.env` as `TF_STATE_ACCESS_KEY`/`TF_STATE_SECRET_KEY`, or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` in the environment.
+- For `provision` and `rotate-s3`, which make the bucket, the IAM users and their keys: Wasabi's root key in `.env` as `WASABI_ROOT_ACCESS_KEY`/`WASABI_ROOT_SECRET_KEY`, or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` exported in the environment. Not `TF_STATE_ACCESS_KEY`/`TF_STATE_SECRET_KEY`: that is an IAM user's key for Terraform state and `bex-tfstate`, which Wasabi refused `iam:ListPolicies` and `iam:CreatePolicy` (w22/m1174), and the script never reads it ([ADR019](../ADR019-infra-credentials.md)). `install`, `rotate`, `rotate-finish` and `retire-copies` need no Wasabi key of their own.
 - `docker`, `jq`, `kubectl` on PATH, with `kubectl` pointing at the target cluster (or set `BEX_KUBE_CONTEXT`).
 - `BEX_DISK_SNAPSHOT_ENDPOINT` and `BEX_DISK_SNAPSHOT_REGION` set, or inheritable from `TF_STATE_*` / `BEX_STATIC_S3_*`.
 
