@@ -1,6 +1,6 @@
 # w41 · m15 — A tenant node that cannot pull through the image pull proxy at boot is replaced without a person
 
-**Worker:** worker41 **Goal:** a new tenant node whose containerd cannot pull through `bex-image-pull-proxy` reports it on its own Node, and Cluster API replaces it within minutes, while a fault that hits many nodes at once replaces at most two. **Status:** blocked (t001 to t007 done; t008 waits for a tenant node created after the template changed, `date gate: 2026-12-28`)
+**Worker:** worker41 **Goal:** a new tenant node whose containerd cannot pull through `bex-image-pull-proxy` reports it on its own Node, and Cluster API replaces it within minutes, while a fault that hits many nodes at once replaces at most two. **Status:** done (t001 to t007 in `d291dab52a`; t008 read `BexImagePullReady=True` on every new production tenant node, 2026-12-28)
 
 ## Tasks (in order)
 
@@ -13,8 +13,8 @@
 | [t005](done/t005.md) | ADR125, ADR022 and the node-fence runbook say the node is replaced — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
-| [t008](t008.md) | Production: the next new tenant node reports `BexImagePullReady=True`, and no Machine is remediated by it | 30m | t006, t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t008](done/t008.md) | Production: the next new tenant node reports `BexImagePullReady=True`, and no Machine is remediated by it — **DONE** | 30m | t006, t007 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 6h**.
 
