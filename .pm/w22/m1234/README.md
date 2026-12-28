@@ -1,18 +1,18 @@
 # w22 · m1234 — The mobile app's tests run on Node's own runner, split by feature, and a test that never ends fails
 
-**Worker:** worker22 **Goal:** the home-made test runner is gone, a failing mobile test names its feature, and no test can hang the suite. **Status:** todo (t001 done)
+**Worker:** worker22 **Goal:** the home-made test runner is gone, a failing mobile test names its feature, and no test can hang the suite. **Status:** todo (t001 to t004, t006 and t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | `node --test` runs the 86 unit test files, and the home-made runner is deleted — **DONE** | 30m | — |
-| [t002](t002.md) | One harness for rendered tests: each test starts clean, ends clean and has a time limit | 50m | t001 |
-| [t003](t003.md) | `access-recovery-tests.js` is split by feature | 1h | t002 |
-| [t004](t004.md) | `startup-requests-tests.js` is split by feature | 40m | t002 |
+| [t002](done/t002.md) | One harness for rendered tests: each test starts clean, ends clean and has a time limit — **DONE** | 50m | t001 |
+| [t003](done/t003.md) | `access-recovery-tests.js` is split by feature — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | `startup-requests-tests.js` is split by feature — **DONE** | 40m | t002 |
 | [t005](t005.md) | One `test:unit` command runs every file, in CI too | 20m | t003, t004 |
-| [t006](t006.md) | Simplify | 10m | t005 |
-| [t007](t007.md) | Test coverage | 15m | t005 |
+| [t006](done/t006.md) | Simplify — **DONE** | 10m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 15m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 Total: **8 tasks, ~3h55m** of agent time.

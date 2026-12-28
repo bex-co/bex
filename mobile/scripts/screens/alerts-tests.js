@@ -1,0 +1,432 @@
+// Alerts: the inbox, a tap on an alert, and the push subscriptions of the open workspace.
+const {
+  world,
+  accessData,
+  adapters,
+  appState,
+  capabilityData,
+  fixture,
+  inboxData,
+  notificationBadges,
+  notificationReceived,
+  notificationTapped,
+  pushResponse,
+  replyNotification,
+  routes,
+  sessionClearHooks,
+  storage,
+  translations,
+  treeText,
+  workspaceData,
+} = require("./harness");
+const { test } = require("../harness");
+const assert = require("node:assert/strict");
+const React = require("react");
+
+test("notification cold tap waits for the non-default workspace and access, then opens exactly once", async () => {
+  world.initialNotification = pushResponse();
+  const f = await fixture(undefined, true, [
+    ["bex.mobile.workspace.test-session", "tea-b"],
+  ]);
+  try {
+    assert.deepEqual(routes, []);
+    assert.ok(world.initialNotification);
+    const asked = await f.reply(
+      "MobileWorkspaceAccess",
+      accessData(undefined, ["tea-a", "tea-b"]),
+    );
+    assert.equal(asked.operation.variables.ownerId, "tea-b");
+    assert.equal(f.observed.workspace.selected.id, "tea-b");
+    assert.deepEqual(routes, ["/services/srv-one"]);
+    assert.equal(world.initialNotification, null);
+    assert.equal(f.observed.notifications.items.length, 1);
+    const inbox = await replyNotification(
+      f,
+      "MobileNotificationInbox",
+      inboxData(),
+    );
+    assert.equal(inbox.operation.variables.ownerId, "tea-b");
+    const mark = await replyNotification(f, "MobileMarkPushNotificationRead", {
+      markPushNotificationRead: true,
+    });
+    assert.equal(mark.operation.variables.ownerId, "tea-b");
+    await React.act(async () => {
+      for (const listener of notificationTapped) listener(pushResponse());
+    });
+    assert.deepEqual(routes, ["/services/srv-one"]);
+    assert.equal(f.observed.notifications.unread, 0);
+  } finally {
+    await f.close();
+    world.initialNotification = null;
+  }
+});
+test("notification revocation prunes persisted session content and blocks a retained item callback", async () => {
+  world.initialNotification = null;
+  const f = await fixture(undefined, true);
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileNotificationInbox", inboxData());
+    await React.act(async () => {
+      for (const listener of notificationReceived)
+        listener(
+          pushResponse("tea-a", "agent_pr_ready", "/sessions/ags-one")
+            .notification,
+        );
+    });
+    assert.equal(f.observed.notifications.unread, 1);
+    const oldItem = f.observed.notifications.items[0];
+    const oldOpen = f.observed.notifications.open;
+    await appState("background");
+    await appState("active");
+    assert.equal(f.observed.notifications.items.length, 0);
+    const denied = accessData();
+    for (const grant of denied.viewerCapabilities.grants)
+      if (grant.action === "can_operate" || grant.action === "can_create")
+        grant.outcome = "denied";
+    await f.reply("MobileWorkspaceAccess", denied);
+    await replyNotification(f, "MobileNotificationInbox", inboxData());
+    assert.equal(f.observed.notifications.items.length, 0);
+    assert.equal(notificationBadges.at(-1), 0);
+    assert.deepEqual(
+      JSON.parse(
+        storage.get("bex.notifications.inbox.v1:test-session:tea-a") ?? "[]",
+      ),
+      [],
+    );
+    routes.length = 0;
+    await React.act(async () => {
+      await oldOpen(oldItem);
+    });
+    assert.deepEqual(routes, []);
+  } finally {
+    await f.close();
+  }
+});
+test("a delayed receipt and inbox response cannot publish into a switched workspace", async () => {
+  world.initialNotification = null;
+  const f = await fixture(undefined, true);
+  const adapter = adapters["@react-native-async-storage/async-storage"];
+  const originalGet = adapter.getItem;
+  let release;
+  try {
+    await f.reply("MobileWorkspaces", workspaceData(["tea-a", "tea-b"]));
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    const lateInbox = f.requests.shift();
+    assert.equal(lateInbox.operation.operationName, "MobileNotificationInbox");
+    let started;
+    const reading = new Promise((resolve) => {
+      started = resolve;
+    });
+    const delayed = new Promise((resolve) => {
+      release = resolve;
+    });
+    let once = true;
+    adapter.getItem = async (key) => {
+      if (once && key === "bex.notifications.inbox.v1:test-session:tea-a") {
+        once = false;
+        started();
+        await delayed;
+      }
+      return originalGet(key);
+    };
+    await React.act(async () => {
+      for (const listener of notificationReceived)
+        listener(pushResponse("tea-a").notification);
+    });
+    await reading;
+    await React.act(async () => {
+      await f.observed.workspace.switchWorkspace("tea-b");
+    });
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileNotificationInbox", inboxData());
+    await React.act(async () => {
+      release();
+      lateInbox.observer.next({
+        data: inboxData([
+          {
+            id: "late-a",
+            event: "SERVER_FAILED",
+            deepLink: "/services/srv-a",
+            title: "Old A",
+            body: "Old A",
+            occurredAt: "2026-09-07T00:00:00Z",
+            readAt: null,
+          },
+        ]),
+      });
+      lateInbox.observer.complete();
+    });
+    assert.deepEqual(f.observed.notifications.items, []);
+    assert.equal(notificationBadges.at(-1), 0);
+    assert.deepEqual(routes, []);
+    assert.deepEqual(
+      JSON.parse(
+        storage.get("bex.notifications.inbox.v1:test-session:tea-a") ?? "[]",
+      ),
+      [],
+    );
+  } finally {
+    release?.();
+    adapter.getItem = originalGet;
+    await f.close();
+  }
+});
+test("a workspace's cached inbox is cleared when it is left, and kept while it is open", async () => {
+  world.initialNotification = null;
+  const old = "bex.notifications.inbox.v1:test-session:tea-old";
+  const a = "bex.notifications.inbox.v1:test-session:tea-a";
+  const f = await fixture(undefined, true, [
+    [old, "[]"],
+    [a, "[]"],
+  ]);
+  try {
+    assert.ok(storage.has(old), "nothing is left before the first selection");
+    await f.reply("MobileWorkspaces", workspaceData(["tea-a", "tea-b"]));
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileNotificationInbox", inboxData());
+    assert.ok(storage.has(a));
+    assert.ok(!storage.has(old), "left by an earlier version of the app");
+    await React.act(async () => f.observed.workspace.switchWorkspace("tea-b"));
+    assert.ok(!storage.has(a));
+  } finally {
+    await f.close();
+  }
+});
+test("foreign-workspace and denied initial taps are terminal without routing details", async () => {
+  for (const denied of [false, true]) {
+    world.initialNotification = pushResponse(
+      denied ? "tea-a" : "tea-b",
+      "agent_pr_ready",
+      "/sessions/ags-one",
+    );
+    const f = await fixture(undefined, true);
+    try {
+      await f.reply("MobileWorkspaces", workspaceData());
+      const capabilities = capabilityData();
+      if (denied)
+        for (const grant of capabilities.viewerCapabilities.grants)
+          if (grant.action === "can_operate") grant.outcome = "denied";
+      await f.reply("MobileViewerCapabilities", capabilities);
+      await replyNotification(f, "MobileNotificationInbox", inboxData());
+      assert.deepEqual(routes, []);
+      assert.deepEqual(f.observed.notifications.items, []);
+      assert.equal(world.initialNotification, null);
+    } finally {
+      await f.close();
+      world.initialNotification = null;
+    }
+  }
+});
+test("the native subscription transport sends explicit workspace on list, register, and opt-out", async () => {
+  const f = await fixture();
+  try {
+    await f.reply("MobileWorkspaces", workspaceData(["tea-a", "tea-b"]));
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    const {
+      ApolloNotificationSubscriptionClient,
+    } = require("../../src/features/notifications/graphql-client");
+    const api = new ApolloNotificationSubscriptionClient(f.client, "tea-b");
+    const listing = api.list();
+    const listed = await replyNotification(
+      f,
+      "MobileNotificationDeviceSubscriptions",
+      { pushNotificationsAvailable: true, notificationDeviceSubscriptions: [] },
+    );
+    assert.deepEqual(listed.operation.variables, { ownerId: "tea-b" });
+    assert.deepEqual(await listing, { available: true });
+    const input = {
+      deviceId: "phone-one",
+      sessionId: "test-session",
+      provider: "expo",
+      platform: "ios",
+      token: "ExponentPushToken[synthetic]",
+    };
+    const registering = api.register(input);
+    const registered = await replyNotification(
+      f,
+      "MobileRegisterNotificationDeviceSubscription",
+      {
+        registerNotificationDeviceSubscription: {
+          deviceId: input.deviceId,
+          provider: "expo",
+          platform: "ios",
+          preferenceRef: "pref",
+          createdAt: "2026-09-07T00:00:00Z",
+          updatedAt: "2026-09-07T00:00:00Z",
+          lastRegisteredAt: "2026-09-07T00:00:00Z",
+        },
+      },
+    );
+    assert.deepEqual(registered.operation.variables, {
+      ...input,
+      ownerId: "tea-b",
+    });
+    await registering;
+    const unregistering = api.unregister(input.deviceId);
+    const unregistered = await replyNotification(
+      f,
+      "MobileUnregisterNotificationDeviceSubscription",
+      { unregisterNotificationDeviceSubscription: true },
+    );
+    // bex-api finds the workspace this phone is registered in.
+    assert.deepEqual(unregistered.operation.variables, {
+      deviceId: input.deviceId,
+    });
+    await unregistering;
+  } finally {
+    await f.close();
+  }
+});
+test("refresh failure preserves authorized local history and reports recovery instead of empty success", async () => {
+  world.initialNotification = null;
+  const f = await fixture(undefined, true);
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileNotificationInbox", inboxData());
+    await React.act(async () => {
+      for (const listener of notificationReceived)
+        listener(pushResponse("tea-a").notification);
+    });
+    await appState("background");
+    await appState("active");
+    await f.reply("MobileWorkspaceAccess", accessData());
+    const request = f.requests.shift();
+    assert.equal(request.operation.operationName, "MobileNotificationInbox");
+    await React.act(async () => request.observer.error(new Error("offline")));
+    assert.equal(f.observed.notifications.inboxState, "error");
+    assert.equal(f.observed.notifications.items.length, 1);
+    assert.equal(f.observed.notifications.unread, 1);
+    assert.equal(notificationBadges.at(-1), 1);
+  } finally {
+    await f.close();
+  }
+});
+// bex-api lists alerts for every member, with or without push (ADR052 D3c).
+test("an empty Alerts list does not say that alerts need push notifications", async () => {
+  const {
+    NotificationInboxScreen,
+  } = require("../../src/features/notifications/notifications-screen");
+  const { mobileConfig } = adapters["@/features/auth/config"];
+  const words = translations.en.notifications;
+  assert.doesNotMatch(words.empty, /push/i);
+  world.initialNotification = null;
+  for (const [projectId, state, available] of [
+    [null, "unconfigured", false],
+    ["project", "unavailable", false],
+    ["project", "disabled", true],
+  ]) {
+    mobileConfig.easProjectId = projectId;
+    const f = await fixture(
+      () => React.createElement(NotificationInboxScreen),
+      true,
+    );
+    try {
+      await f.reply("MobileWorkspaces", workspaceData());
+      await f.reply("MobileViewerCapabilities", capabilityData());
+      await replyNotification(f, "MobileNotificationInbox", inboxData());
+      if (projectId)
+        await replyNotification(f, "MobileNotificationDeviceSubscriptions", {
+          pushNotificationsAvailable: available,
+        });
+      const text = treeText(f.root);
+      assert.ok(text.includes(words.states[state]), `${state}: ${text}`);
+      assert.ok(text.includes(words.empty), `${state}: ${text}`);
+    } finally {
+      await f.close();
+      mobileConfig.easProjectId = null;
+    }
+  }
+});
+test("logout hides items immediately and a delayed mark-read cannot navigate or resurrect persistence", async () => {
+  world.initialNotification = null;
+  const f = await fixture(undefined, true);
+  const adapter = adapters["@react-native-async-storage/async-storage"];
+  const originalSet = adapter.setItem;
+  let release;
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileNotificationInbox", inboxData());
+    await React.act(async () => {
+      for (const listener of notificationReceived)
+        listener(pushResponse("tea-a").notification);
+    });
+    let started;
+    const writing = new Promise((resolve) => {
+      started = resolve;
+    });
+    const delayed = new Promise((resolve) => {
+      release = resolve;
+    });
+    adapter.setItem = async (key, value) => {
+      if (value.includes('"read":true')) {
+        started();
+        await delayed;
+      }
+      await originalSet(key, value);
+    };
+    let opening;
+    await React.act(async () => {
+      opening = f.observed.notifications.open(
+        f.observed.notifications.items[0],
+      );
+    });
+    await writing;
+    let clearing;
+    await React.act(async () => {
+      clearing = Promise.all(
+        [...sessionClearHooks].map((hook) =>
+          hook({ accessToken: "synthetic-logout-bearer" }),
+        ),
+      );
+    });
+    assert.deepEqual(f.observed.notifications.items, []);
+    assert.equal(notificationBadges.at(-1), 0);
+    await React.act(async () => {
+      release();
+      await opening;
+    });
+    await React.act(async () => {
+      await clearing;
+    });
+    assert.deepEqual(routes, []);
+    assert.equal(
+      storage.has("bex.notifications.inbox.v1:test-session:tea-a"),
+      false,
+    );
+    assert.equal(notificationBadges.at(-1), 0);
+  } finally {
+    release?.();
+    adapter.setItem = originalSet;
+    await f.close();
+  }
+});
+test("a removed tap listener cannot replace the new workspace's pending valid tap", async () => {
+  world.initialNotification = null;
+  const f = await fixture(undefined, true);
+  try {
+    await f.reply("MobileWorkspaces", workspaceData(["tea-a", "tea-b"]));
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileNotificationInbox", inboxData());
+    const oldListener = [...notificationTapped][0];
+    await React.act(async () => {
+      await f.observed.workspace.switchWorkspace("tea-b");
+    });
+    const next = pushResponse("tea-b");
+    next.notification.request.identifier = "new-workspace-response";
+    await React.act(async () => {
+      for (const listener of notificationTapped) listener(next);
+      oldListener(pushResponse("tea-a"));
+    });
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    assert.deepEqual(routes, ["/services/srv-one"]);
+    await replyNotification(f, "MobileNotificationInbox", inboxData());
+    await replyNotification(f, "MobileMarkPushNotificationRead", {
+      markPushNotificationRead: true,
+    });
+  } finally {
+    await f.close();
+  }
+});

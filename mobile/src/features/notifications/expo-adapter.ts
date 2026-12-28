@@ -37,7 +37,7 @@ export async function dropPushToken(): Promise<void> {
  *
  * The package turns it off with a null, and iOS takes the setting only as text.
  * The module's name is internal to Expo: check it on an upgrade
- * (scripts/startup-requests-tests.js runs the installed package).
+ * (scripts/launch/push-registration-tests.js runs the installed package).
  */
 function turnOffAutoRegistration(): Promise<void> {
   return Notifications.setAutoServerRegistrationEnabledAsync(false).catch(() =>

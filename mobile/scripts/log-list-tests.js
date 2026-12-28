@@ -1,7 +1,7 @@
 // Mounts the log viewer on React Native's own FlatList, compiled from its
 // source, over a scroll view that lays the rows out as the phone would. Counts
-// the rows drawn and reads which are in view. access-recovery-tests.js replaces
-// the list with a mock that draws every row each time.
+// the rows drawn and reads which are in view. scripts/screens/harness.js
+// replaces the list with a mock that draws every row each time.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const Module = require("node:module");

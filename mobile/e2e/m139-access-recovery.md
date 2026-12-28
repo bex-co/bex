@@ -38,7 +38,7 @@ An Android development static-flag warning occurred during initial fixture setup
 - Android development APK: built, installed, and exercised.
 - `git diff --check` and repository Markdown formatting: passed.
 
-The mounted suite is `scripts/access-recovery-tests.js`; policy, boundary, and REST-log regressions live beside their implementation. Native fixture scripts stayed outside the repository and never persisted OAuth credentials. Backend code is unchanged, so no backend test gate is newly affected.
+The mounted suite is `scripts/screens/`, access recovery in `access-tests.js`; policy, boundary, and REST-log regressions live beside their implementation. Native fixture scripts stayed outside the repository and never persisted OAuth credentials. Backend code is unchanged, so no backend test gate is newly affected.
 
 ## Contract parity review
 

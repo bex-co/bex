@@ -170,7 +170,7 @@ func TestLiveSubscribableRejectsProducerlessTypes(t *testing.T) {
 
 // TestLiveTailTypes holds testdata/live-tail-types.json, one row per log type,
 // to what a service's live tail takes. The mobile app's test reads the same
-// rows (mobile/scripts/access-recovery-tests.js): it opened a stream for
+// rows (mobile/scripts/screens/logs-tests.js): it opened a stream for
 // predeploy, and its Pre-deploy filter always failed (w42-routine/016).
 func TestLiveTailTypes(t *testing.T) {
 	raw, err := os.ReadFile("testdata/live-tail-types.json")

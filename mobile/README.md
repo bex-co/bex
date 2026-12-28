@@ -55,6 +55,14 @@ validation, and public-config validation. Never add credentials to `.env` or
 AsyncStorage. Native authentication must follow the reviewed ADR012/ADR048
 contract.
 
+`yarn test:unit` runs every test file on Node's own runner (`node --test`),
+several at a time: the `*.test.ts(x)` files beside the code, and the rendered
+tests under `scripts/`. `scripts/screens/` mounts the app's screens and
+`scripts/launch/` launches the whole app over a fake network, a file for each
+feature, both on `scripts/harness.js`, which starts and ends each test clean. A
+test fails after a minute. Run one file with
+`node --test --require ./scripts/node-test-setup.js <file>`.
+
 ## Release
 
 The app version lives in `app.json` and `package.json`; `yarn bump

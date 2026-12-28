@@ -1,0 +1,643 @@
+// A database's and a Key Value store's page: insights, capacity, and one that is missing or suspended.
+const {
+  world,
+  LISTS,
+  adapters,
+  capabilityData,
+  datastoreAnswers,
+  fixture,
+  lost,
+  mockPollClock,
+  oneSample,
+  openApp,
+  openList,
+  pageText,
+  pendingReads,
+  press,
+  refusal,
+  refuse,
+  replyNotification,
+  routes,
+  scansAnswer,
+  sizesAnswer,
+  translate,
+  translations,
+  treeText,
+  untilRead,
+  workspaceData,
+} = require("./harness");
+const { test } = require("../harness");
+const assert = require("node:assert/strict");
+const React = require("react");
+const {
+  PostgresDetailScreen,
+} = require("../../src/features/postgres/postgres-detail-screen");
+const {
+  KeyValueDetailScreen,
+} = require("../../src/features/keyvalue/keyvalue-detail-screen");
+const { formatTimestamp } = require("../../src/common/format-util");
+
+test("a missing database opens one not-found screen in every language; an outage keeps the page and its refresh", async () => {
+  for (const [id, screen, idProp, readName, field, typename] of [
+    [
+      "dpg-a",
+      PostgresDetailScreen,
+      "databaseId",
+      "MobilePostgresLifecycle",
+      "database",
+      "Database",
+    ],
+    [
+      "red-a",
+      KeyValueDetailScreen,
+      "keyValueId",
+      "MobileKeyValueLifecycle",
+      "keyValue",
+      "KeyValue",
+    ],
+  ]) {
+    const open = async () => {
+      const f = await fixture();
+      await f.reply("MobileWorkspaces", workspaceData());
+      await f.reply("MobileViewerCapabilities", capabilityData());
+      await f.update(() => React.createElement(screen, { [idProp]: id }));
+      return f;
+    };
+    const row = {
+      __typename: typename,
+      id,
+      ownerId: "tea-a",
+      name: "orders",
+      status: "available",
+      suspended: "not_suspended",
+      version: "17",
+      plan: "starter",
+      region: "fsn1",
+      updatedAt: "2026-12-21T00:00:00Z",
+    };
+    const gone = {
+      message: "not found",
+      extensions: { code: 404, errorCode: "NOT_FOUND" },
+    };
+    const page = ["datastores.overview", "safeActions.cardTitle"];
+    const assertMissing = (f) => {
+      const text = treeText(f.root);
+      for (const key of ["datastores.notFoundTitle", "datastores.notFoundBody"])
+        assert.ok(text.includes(translate(key)), text);
+      for (const key of [...page, "datastores.loadError"])
+        assert.ok(!text.includes(translate(key)), key);
+    };
+
+    for (const language of Object.keys(translations)) {
+      const missing = await open();
+      try {
+        world.locale = language;
+        await refuse(missing, readName, gone);
+        assertMissing(missing);
+        await press(missing, translate("common.backToStatus"));
+        assert.deepEqual(routes, ["/"]);
+      } finally {
+        await missing.close();
+      }
+    }
+
+    const outage = await open();
+    try {
+      await refuse(outage, readName, new Error("connection lost"));
+      const text = treeText(outage.root);
+      for (const key of [...page, "datastores.loadError"])
+        assert.ok(text.includes(translate(key)), text);
+      assert.ok(!text.includes(translate("datastores.notFoundTitle")), text);
+      const pull = async () => {
+        const [scroll] = outage.root.container.queryAll(
+          (node) => node.props.refreshControl,
+        );
+        await React.act(async () => {
+          scroll.props.refreshControl.props.onRefresh();
+        });
+      };
+      await pull();
+      await replyNotification(outage, readName, { [field]: row });
+      assert.ok(treeText(outage.root).includes("orders"));
+      // Deleted while its page is open.
+      await pull();
+      await refuse(outage, readName, gone);
+      assertMissing(outage);
+    } finally {
+      await outage.close();
+    }
+  }
+});
+test("a suspended database's insights say so, and recover once it answers", async (t) => {
+  mockPollClock(t);
+  const row = (status, suspended = "not_suspended") => ({
+    __typename: "Database",
+    id: "dpg-a",
+    ownerId: "tea-a",
+    name: "orders",
+    status,
+    suspended,
+    version: "17",
+    plan: "free",
+    region: "fsn1",
+    updatedAt: "2026-12-21T00:00:00Z",
+  });
+  const reads = [
+    ["MobilePostgresSizes", "databaseSizes"],
+    ["MobilePostgresTableScans", "databaseTableScans"],
+  ];
+  const f = await fixture();
+  // What production answers while the database runs no queries.
+  const refuseReads = async (sentence) => {
+    for (const [name, field] of reads) {
+      const [request] = pendingReads(f, name);
+      assert.ok(request, `Missing ${name}`);
+      f.requests.splice(f.requests.indexOf(request), 1);
+      await React.act(async () => {
+        request.observer.next({
+          data: { [field]: null },
+          errors: [
+            { message: `service unavailable: ${sentence}`, path: [field] },
+          ],
+        });
+        request.observer.complete();
+      });
+    }
+  };
+  const answerReads = async () => {
+    await replyNotification(f, "MobilePostgresSizes", {
+      databaseSizes: {
+        __typename: "DatabaseSizes",
+        database: { __typename: "DatabaseSize", sizePretty: "7798 kB" },
+        tables: [],
+      },
+    });
+    await replyNotification(f, "MobilePostgresTableScans", {
+      databaseTableScans: [],
+    });
+  };
+  // Access is confirmed again within its 30 s, so the page keeps polling.
+  const nextPoll = async () => {
+    await React.act(async () => t.mock.timers.tick(25_000));
+    await replyNotification(f, "MobileViewerCapabilities", capabilityData());
+    await React.act(async () => t.mock.timers.tick(5_000));
+  };
+  const shows = (present, absent) => {
+    const text = treeText(f.root);
+    for (const key of present)
+      assert.ok(text.includes(translate(`postgresInsights.${key}`)), text);
+    for (const key of absent)
+      assert.ok(!text.includes(translate(`postgresInsights.${key}`)), text);
+  };
+  const alerts = () =>
+    f.root.container.queryAll(
+      (node) => node.props.accessibilityRole === "alert",
+    ).length;
+  const failed = ["state.transport-error", "transportError"];
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.update(() =>
+      React.createElement(PostgresDetailScreen, { databaseId: "dpg-a" }),
+    );
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("available"),
+    });
+    await answerReads();
+    shows(["connectionState.current"], failed);
+    await React.act(async () => t.mock.timers.tick(1));
+
+    // Suspended elsewhere: these reads learn it before the page's own read.
+    await nextPoll();
+    await refuseReads("database is suspended; resume it to run SQL");
+    shows(
+      ["state.suspended", "connectionState.suspended", "blocked.suspended"],
+      [...failed, "noTableData"],
+    );
+    assert.equal(alerts(), 0);
+
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("suspended", "suspended"),
+    });
+    shows(["connectionState.suspended", "blocked.suspended"], failed);
+
+    // Resumed: it restarts first, and refuses until it serves.
+    await nextPoll();
+    await refuseReads("database is restarting; run SQL once it is available");
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("config_restart"),
+    });
+    shows(["connectionState.starting", "blocked.starting"], failed);
+
+    // The page's next read finds it back before the insights are read again:
+    // no failure, and a new read without waiting for the poll after.
+    await nextPoll();
+    await refuseReads("database is restarting; run SQL once it is available");
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("available"),
+    });
+    shows([], failed);
+    await React.act(async () => t.mock.timers.tick(1));
+    shows([], failed);
+    await answerReads();
+    shows(["connectionState.current"], [...failed, "blocked.starting"]);
+    assert.ok(treeText(f.root).includes("7798 kB"));
+  } finally {
+    await f.close();
+    t.mock.timers.reset();
+  }
+});
+test("a resumed Key Value store reads as restarting until it is available", async () => {
+  const { StyleSheet } = adapters["react-native"];
+  const { colorTheme } = require("../../src/common/theme").themes.light;
+  const {
+    KeyValueInsightsCard,
+  } = require("../../src/features/keyvalue/keyvalue-insights-card");
+  const f = await fixture();
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    for (const [status, suspended, health, color] of [
+      ["suspended", "suspended", "suspended", colorTheme.mutedForeground],
+      ["config_restart", "not_suspended", "restarting", colorTheme.warning],
+      ["available", "not_suspended", "available", colorTheme.success],
+      ["not_a_status", "not_suspended", "unknown", colorTheme.mutedForeground],
+    ]) {
+      await f.update(() =>
+        React.createElement(KeyValueInsightsCard, {
+          resourceId: "red-a",
+          status,
+          suspended,
+        }),
+      );
+      const label = translate(`keyValueInsights.health.${health}`);
+      const [shown] = f.root.container.queryAll(
+        (node) => node.type === "Text" && node.children.join("") === label,
+      );
+      assert.ok(shown, `${status}: ${treeText(f.root)}`);
+      assert.equal(StyleSheet.flatten(shown.props.style).color, color, status);
+    }
+  } finally {
+    await f.close();
+  }
+});
+test("an unreachable server is still a connection error, also for a suspended database", async () => {
+  for (const suspended of ["not_suspended", "suspended"]) {
+    const f = await fixture();
+    try {
+      await f.reply("MobileWorkspaces", workspaceData());
+      await f.reply("MobileViewerCapabilities", capabilityData());
+      await f.update(() =>
+        React.createElement(PostgresDetailScreen, { databaseId: "dpg-a" }),
+      );
+      await replyNotification(f, "MobilePostgresLifecycle", {
+        database: {
+          __typename: "Database",
+          id: "dpg-a",
+          ownerId: "tea-a",
+          name: "orders",
+          status: suspended === "suspended" ? "suspended" : "available",
+          suspended,
+          version: "17",
+          plan: "free",
+          region: "fsn1",
+          updatedAt: "2026-12-21T00:00:00Z",
+        },
+      });
+      for (const name of ["MobilePostgresSizes", "MobilePostgresTableScans"])
+        await refuse(f, name, new Error("Network request failed"));
+      const text = treeText(f.root);
+      assert.ok(
+        text.includes(translate("postgresInsights.state.transport-error")),
+        text,
+      );
+    } finally {
+      await f.close();
+    }
+  }
+});
+test("a suspended database keeps its disk figures, and its connections only while they are current", async (t) => {
+  // The API's samples are two minutes apart and end at the time of the read.
+  const step = 120_000;
+  let stoppedAt = null;
+  const newest = () => {
+    const missed = stoppedAt ? Math.ceil((Date.now() - stoppedAt) / step) : 0;
+    return new Date(Date.now() - missed * step).toISOString();
+  };
+  const measured = () => ({
+    disk: oneSample(5432, newest()),
+    capacity: oneSample(6543, newest()),
+    connections: oneSample(4321, newest()),
+  });
+  const app = await openInsights(t, { MobilePostgresCapacity: measured });
+  const { answers } = app;
+  const [lastSample] = translate("metrics.lastSample", { time: "|" }).split(
+    "|",
+  );
+  const age = () =>
+    lastSample + formatTimestamp(newest(), "en").replace(/(\d),(\d)/g, "$1$2");
+  const shown = () => app.shown("5432", "6543", "4321", lastSample);
+  const current = ["5432", "6543", "4321"];
+  const old = ["5432", "6543", lastSample];
+  const page = answers.MobilePostgresLifecycle;
+  try {
+    await app.run(600);
+    assert.deepEqual(shown(), current, "running");
+
+    stoppedAt = Date.now();
+    answers.MobilePostgresLifecycle = () => ({
+      database: {
+        ...page().database,
+        status: "suspended",
+        suspended: "suspended",
+      },
+    });
+    await app.run(239);
+    assert.deepEqual(shown(), current, "two samples are missing");
+    let seconds = 239;
+    while (shown().includes("4321")) {
+      await app.run(1);
+      seconds += 1;
+      assert.ok(seconds <= 300, "five minutes");
+    }
+    for (const end = seconds + 300; seconds < end; seconds += 1) {
+      assert.deepEqual(shown(), old, `${seconds} s`);
+      await app.run(1);
+    }
+    assert.deepEqual(app.shown(age()), [age()]);
+
+    stoppedAt = null;
+    answers.MobilePostgresLifecycle = page;
+    await app.run(31);
+    assert.deepEqual(shown(), current, "it runs again");
+
+    // Reads that fail keep the values, under the notice that they may be old.
+    answers.MobilePostgresCapacity = lost;
+    await app.run(600);
+    assert.deepEqual(shown(), current);
+    assert.equal(app.notices(), 1);
+  } finally {
+    await app.close();
+  }
+});
+test("a store in memory says that it has no disk, and any other keeps its storage row", async (t) => {
+  const noDisk = translate("keyValueInsights.noDisk");
+  const noData = translate("metrics.noData");
+  const stored = "4321 / 4321 (100.0%)";
+  for (const [inMemory, series, expected] of [
+    [true, [], { noDisk: true, noData: false, stored: false }],
+    [false, oneSample(4321), { noDisk: false, noData: false, stored: true }],
+    [false, [], { noDisk: false, noData: true, stored: false }],
+    // The server did not say.
+    [null, oneSample(4321), { noDisk: false, noData: false, stored: true }],
+  ]) {
+    const answers = datastoreAnswers();
+    const app = await openApp(t, {
+      changes: {
+        ...answers,
+        MobileKeyValueLifecycle: () => ({
+          keyValue: { ...answers.MobileKeyValueLifecycle().keyValue, inMemory },
+        }),
+        MobileKeyValueInsights: () => ({
+          disk: series,
+          diskCapacity: series,
+          memory: oneSample(8765),
+          connections: oneSample(9876),
+        }),
+      },
+    });
+    const shown = () => {
+      const text = pageText(app).replace(/(\d),(\d)/g, "$1$2");
+      assert.ok(text.includes(translate("keyValueInsights.storage")), text);
+      assert.ok(text.includes("8765") && text.includes("9876"), text);
+      return {
+        noDisk: text.includes(noDisk),
+        noData: text.includes(noData),
+        stored: text.includes(stored),
+      };
+    };
+    try {
+      await app.push("keyValue");
+      await app.run(1);
+      const about = `inMemory ${inMemory}, ${series.length} series`;
+      assert.deepEqual(shown(), expected, about);
+      // The page keeps what it knew when it cannot be read again.
+      app.answers.MobileKeyValueLifecycle = lost;
+      await app.run(31);
+      assert.deepEqual(shown(), expected, `${about}, page lost`);
+    } finally {
+      await app.close();
+    }
+  }
+});
+/** The page of a database whose three insight reads answer, and its texts. */
+async function openInsights(t, changes = {}) {
+  const app = await openApp(t, {
+    changes: {
+      ...datastoreAnswers(oneSample(4321)),
+      MobilePostgresSizes: () => sizesAnswer("7798 kB"),
+      MobilePostgresTableScans: () => scansAnswer("orders"),
+      ...changes,
+    },
+  });
+  await app.push("database");
+  await app.run(1);
+  const reads = [
+    "MobilePostgresCapacity",
+    "MobilePostgresSizes",
+    "MobilePostgresTableScans",
+  ];
+  return {
+    ...app,
+    reads,
+    lose: () => reads.forEach((name) => (app.answers[name] = lost)),
+    /** Each of these keys or values, and whether the card shows it. */
+    shown: (...wanted) => {
+      const page = treeText(app.f.root).replace(/(\d),(\d)/g, "$1$2");
+      // Not the Status screen below it, whose words are the same.
+      const text = page.slice(
+        page.indexOf(translate("postgresInsights.title")),
+      );
+      return wanted.filter((key) => {
+        const copy = translate(`postgresInsights.${key}`);
+        return text.includes(copy === `postgresInsights.${key}` ? key : copy);
+      });
+    },
+    notices: () =>
+      treeText(app.f.root).split(translate("metrics.refreshError")).length - 1,
+  };
+}
+const INSIGHT_VALUES = ["4321", "7798 kB", "public.orders"];
+test("a database is not called reachable on an answer that could not be had again", async (t) => {
+  const app = await openInsights(t);
+  const { f, answers, reads, lose, shown, notices } = app;
+  const states = [
+    ...["current", "stale", "degraded", "transport-error"].map(
+      (state) => `connectionState.${state}`,
+    ),
+    "transportError",
+  ];
+  const partial = "state.degraded";
+  const healthy = Object.fromEntries(
+    reads.map((name) => [name, answers[name]]),
+  );
+  try {
+    assert.deepEqual(shown(...states), ["connectionState.current"]);
+    lose();
+    await app.run(31);
+    const kept = [...INSIGHT_VALUES, "connectionState.stale"];
+    assert.deepEqual(shown(...INSIGHT_VALUES, ...states, partial), kept);
+    await untilRead(t, f, "MobilePostgresSizes");
+    assert.deepEqual(shown(...INSIGHT_VALUES, ...states, partial), kept);
+    Object.assign(answers, healthy);
+    await app.answer();
+    assert.deepEqual(shown(...states, partial), ["connectionState.current"]);
+
+    // The logical size is under Capacity, a table's size under the tables.
+    answers.MobilePostgresSizes = lost;
+    await app.run(31);
+    assert.equal(notices(), 2);
+    answers.MobilePostgresSizes = healthy.MobilePostgresSizes;
+
+    // Opened again, the page begins with what the cache holds.
+    await app.back();
+    lose();
+    await app.push("database");
+    await app.run(1);
+    assert.deepEqual(shown(...INSIGHT_VALUES, ...states, partial), kept);
+  } finally {
+    await app.close();
+  }
+});
+test("a database that is suspended or starting keeps no earlier insights, also when it cannot be asked again", async (t) => {
+  const refused = (field, sentence) => () => ({
+    data: { [field]: null },
+    errors: [{ message: `service unavailable: ${sentence}`, path: [field] }],
+  });
+  const ofDatabase = ["7798 kB", "public.orders"];
+  for (const [state, sentence] of [
+    ["suspended", "database is suspended; resume it to run SQL"],
+    ["starting", "database is restarting; run SQL once it is available"],
+  ]) {
+    const app = await openInsights(t);
+    const { f, answers, lose, shown } = app;
+    const blocked = [`connectionState.${state}`, `blocked.${state}`];
+    try {
+      assert.deepEqual(shown(...ofDatabase), ofDatabase);
+      answers.MobilePostgresSizes = refused("databaseSizes", sentence);
+      answers.MobilePostgresTableScans = refused(
+        "databaseTableScans",
+        sentence,
+      );
+      await app.run(31);
+      assert.deepEqual(shown(...ofDatabase, ...blocked), blocked);
+      await untilRead(t, f, "MobilePostgresSizes");
+      assert.deepEqual(shown(...ofDatabase, ...blocked), blocked, "reading");
+
+      // Its metrics are not read from the database: they stay.
+      lose();
+      await app.run(31);
+      assert.deepEqual(shown(...INSIGHT_VALUES, "transportError"), [
+        "4321",
+        "transportError",
+      ]);
+    } finally {
+      await app.close();
+    }
+  }
+});
+test("a suspended database's insights do not come back with a lost poll", async (t) => {
+  const app = await openInsights(t);
+  const { answers, lose, shown, notices } = app;
+  const page = answers.MobilePostgresLifecycle;
+  const blocked = ["connectionState.suspended", "blocked.suspended"];
+  try {
+    // The page learns it, and no insight can be read after that.
+    answers.MobilePostgresLifecycle = () => ({
+      database: {
+        ...page().database,
+        status: "suspended",
+        suspended: "suspended",
+      },
+    });
+    lose();
+    await app.run(31);
+    assert.deepEqual(shown("public.orders", ...blocked), blocked);
+    // One notice, for the capacity that is still shown.
+    assert.equal(notices(), 1);
+  } finally {
+    await app.close();
+  }
+});
+test("a part of the capacity that was never read is missing, not old", async (t) => {
+  const answer = {
+    disk: oneSample(4321),
+    capacity: oneSample(5432),
+    connections: null,
+  };
+  const app = await openInsights(t, {
+    MobilePostgresCapacity: () => ({
+      data: answer,
+      errors: [refusal("connections", "INTERNAL")],
+    }),
+  });
+  const { answers, shown, notices } = app;
+  try {
+    assert.deepEqual(shown("4321", "state.degraded", "state.stale"), [
+      "4321",
+      "state.degraded",
+    ]);
+    assert.equal(notices(), 0);
+    await app.run(31);
+    assert.equal(notices(), 0, "the rest is new");
+
+    // Nothing was measured: there is no value to call old.
+    answers.MobilePostgresCapacity = () => ({
+      disk: [],
+      capacity: [],
+      connections: [],
+    });
+    await app.run(31);
+    answers.MobilePostgresCapacity = lost;
+    await app.run(31);
+    assert.equal(notices(), 0);
+    assert.deepEqual(shown("state.degraded", "state.stale"), [
+      "state.degraded",
+    ]);
+  } finally {
+    await app.close();
+  }
+});
+test("the Key Value card is not current on values that could not be read again", async (t) => {
+  const list = LISTS.find(({ read }) => read === "MobileKeyValueInsights");
+  const measured = () => {
+    const now = new Date().toISOString();
+    return {
+      disk: oneSample(1, now),
+      diskCapacity: oneSample(2, now),
+      memory: oneSample(3, now),
+      connections: oneSample(4, now),
+    };
+  };
+  const app = await openList(t, { ...list, answer: measured });
+  const { f, answers } = app;
+  const says = (state) =>
+    treeText(f.root)
+      .replace(/\s+/g, " ")
+      .includes(
+        `${translate("keyValueInsights.window")} · ${translate(`freshness.${state}`)}`,
+      );
+  try {
+    assert.equal(says("current"), true, treeText(f.root));
+    answers[list.read] = lost;
+    await app.run(31);
+    assert.equal(says("stale"), true, treeText(f.root));
+    await untilRead(t, f, list.read);
+    assert.equal(says("stale"), true, "reading");
+    answers[list.read] = measured;
+    await app.answer();
+    assert.equal(says("current"), true);
+  } finally {
+    await app.close();
+  }
+});

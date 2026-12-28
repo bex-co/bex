@@ -117,7 +117,8 @@ SUITES = {
     ".github/workflows/dashboard-test.yml": Suite(("dashboard",), (".test.ts", ".test.tsx", ".test.mjs", ".test.js"), {
         "lego/types/tiers/tiers.go": "a tool-call input inside an agent transcript fixture",
     }),
-    ".github/workflows/mobile-test.yml": Suite(("mobile",), (".test.ts", ".test.tsx", "-tests.js")),
+    # The rendered tests read files through their harnesses as well.
+    ".github/workflows/mobile-test.yml": Suite(("mobile",), (".test.ts", ".test.tsx", "-tests.js", "harness.js")),
     # Tests the pinned upstream controller with the carried patches.
     ".github/workflows/opensandbox-controller-test.yml": Suite(
         ("deploy/opensandbox/patches", "deploy/opensandbox/controller"), ("_test.go",)),

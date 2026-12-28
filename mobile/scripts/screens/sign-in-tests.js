@@ -1,0 +1,249 @@
+// The sign-in and invitation screens.
+const {
+  world,
+  adapters,
+  appRouter,
+  disabled,
+  fixture,
+  healthyAnswers,
+  linking,
+  openLayout,
+  press,
+  readyInvite,
+  routes,
+  translate,
+  treeText,
+} = require("./harness");
+const { test } = require("../harness");
+const assert = require("node:assert/strict");
+const React = require("react");
+const { getStateFromPath } = require("expo-router/build/fork/getStateFromPath");
+
+test("canceling sign-in returns to the plain screen; a failure still says so", async () => {
+  const { default: SignInScreen } = require("../../app/sign-in");
+  const { InviteScreen } = require("../../src/features/invites/invite-screen");
+  const { AuthFailure } = require("../../src/features/auth/errors");
+  let outcome;
+  world.auth = {
+    state: { status: "signedOut" },
+    signIn: () => Promise.reject(outcome),
+  };
+  for (const [Screen, area, actionKey] of [
+    [SignInScreen, "auth", "auth.signInAction"],
+    [InviteScreen, "invite", "invite.signIn"],
+  ]) {
+    const f = await fixture(() => React.createElement(Screen));
+    const attempt = async (error) => {
+      outcome = error;
+      await press(f, translate(actionKey));
+      assert.equal(disabled(f, translate(actionKey)), false);
+      return treeText(f.root);
+    };
+    try {
+      for (const [error, shown, hidden] of [
+        [new AuthFailure("cancelled"), "signInBody", "signInError"],
+        [new AuthFailure("offline"), "signInError", "signInBody"],
+        [new Error("unexpected"), "signInError", "signInBody"],
+        // A cancel after a failure clears the failure.
+        [new AuthFailure("cancelled"), "signInBody", "signInError"],
+      ]) {
+        const text = await attempt(error);
+        assert.ok(text.includes(translate(`${area}.${shown}`)), text);
+        assert.ok(!text.includes(translate(`${area}.${hidden}`)), text);
+      }
+    } finally {
+      await f.close();
+    }
+  }
+  world.auth = {};
+});
+test("a full-screen message scrolls between margins, and every invitation has a way out", async () => {
+  const { default: SignInScreen } = require("../../app/sign-in");
+  const { default: NotFound } = require("../../app/+not-found");
+  const { InviteScreen } = require("../../src/features/invites/invite-screen");
+  const { StyleSheet } = adapters["react-native"];
+  const retryable = {
+    status: "retryable",
+    kind: "workspace",
+    failure: "transport",
+  };
+  const back = "common.backToStatus";
+  const later = ["invite.signIn", "invite.notNow"];
+  // The last button of a case that has a target leads there, and does no more.
+  const cases = [
+    [SignInScreen, "signedOut", readyInvite, ["auth.signInAction"]],
+    [NotFound, "signedOut", readyInvite, [back], "/"],
+    [NotFound, "signedIn", readyInvite, [back], "/"],
+    [InviteScreen, "signedOut", readyInvite, later, "/"],
+    [InviteScreen, "expired", readyInvite, later, "/"],
+    [InviteScreen, "signedIn", readyInvite, ["invite.accept", back], "/"],
+    [InviteScreen, "signedIn", retryable, ["invite.retry", back], "/"],
+  ];
+  for (const state of [
+    { status: "terminal", failure: "invalid" },
+    { status: "empty" },
+  ]) {
+    cases.push(
+      [InviteScreen, "signedOut", state, ["auth.signInAction"], "/"],
+      [InviteScreen, "expired", state, ["auth.signInAction"], "/"],
+      [InviteScreen, "signedIn", state, [back], "/"],
+    );
+  }
+  try {
+    for (const [Screen, status, state, buttonKeys, target] of cases) {
+      world.auth = status === "signedIn" ? {} : { state: { status } };
+      world.inviteState = state;
+      const f = await fixture(() => React.createElement(Screen));
+      const name = `${Screen.name} ${status} ${state.status}`;
+      try {
+        const scrolls = f.root.container.queryAll(
+          (node) => node.type === "ScrollView",
+        );
+        assert.equal(scrolls.length, 1, name);
+        const [scroll] = scrolls;
+        // Short content is centered; long content grows past the screen.
+        const container = StyleSheet.flatten([
+          scroll.props.contentContainerStyle,
+        ]);
+        assert.equal(container.flexGrow, 1, name);
+        assert.equal(container.flex, undefined, name);
+        assert.equal(container.justifyContent, "center", name);
+        const [content] = scroll.children;
+        const { paddingHorizontal } = StyleSheet.flatten([content.props.style]);
+        assert.equal(paddingHorizontal, 16, name);
+        const within = (type) =>
+          scroll.queryAll((node) => node.type === type).length;
+        const all = (type) =>
+          f.root.container.queryAll((node) => node.type === type).length;
+        assert.equal(within("Text"), all("Text"), name);
+        assert.equal(within("Pressable"), buttonKeys.length, name);
+        for (const key of buttonKeys)
+          assert.equal(disabled(f, translate(key)), false, `${name} ${key}`);
+        if (target) {
+          await press(f, translate(buttonKeys.at(-1)));
+          assert.deepEqual(routes, [target], name);
+        }
+      } finally {
+        await f.close();
+      }
+    }
+  } finally {
+    world.auth = {};
+    world.inviteState = readyInvite;
+  }
+});
+test("the router opens the invite screen for an invite link and never holds its token", () => {
+  const { redirectSystemPath } = require("../../app/+native-intent");
+  const token = "a".repeat(32);
+  const config = linking();
+  for (const link of [
+    `https://dashboard.bex.co/invite?invite=${token}`,
+    `https://dashboard.bex.co/invite#invite=${token}`,
+    `https://dashboard.bex.co/invite?a=b#org-invite=${token}`,
+    `https://dashboard.bex.co/team-invite/${token}`,
+    `https://dashboard.bex.co/org-invite/${token}`,
+    `bex://invite?invite=${token}`,
+  ]) {
+    const path = redirectSystemPath({ path: link, initial: true });
+    let state = getStateFromPath(path, config, []);
+    assert.ok(!JSON.stringify(state).includes(token), link);
+    while (state.routes.at(-1).state) state = state.routes.at(-1).state;
+    assert.equal(state.routes.at(-1).name, "invite", link);
+  }
+});
+test("leaving an invitation opens Status, and leaves no other page or app open behind it", async (t) => {
+  const { Redirect } = adapters["expo-router"];
+  t.after(() => {
+    world.inviteState = readyInvite;
+    adapters["expo-router"].Redirect = Redirect;
+  });
+  adapters["expo-router"].Redirect = ({ href }) =>
+    React.useEffect(() => appRouter.replace(href), [href]);
+  const membership = { kind: "workspace", id: "tea-a", name: "Acme" };
+  for (const [state, leaveKey] of [
+    [readyInvite, "common.backToStatus"],
+    [{ status: "terminal", failure: "invalid" }, "common.backToStatus"],
+    [
+      { status: "accepted", membership, refreshFailed: false },
+      "invite.openWorkspace",
+    ],
+  ])
+    for (const before of ["a cold start", "Status", "a service"]) {
+      const name = `${state.status} over ${before}`;
+      world.inviteState = state;
+      const cold = before === "a cold start";
+      const app = await openLayout(
+        healthyAnswers(),
+        cold ? "/invite" : undefined,
+        undefined,
+        ["index", "invite"],
+      );
+      try {
+        if (before === "a service") await app.link("/services/srv-a");
+        if (!cold) await app.link("/invite");
+        await app.answer();
+        assert.equal(app.rootScreens().at(-1), "invite", name);
+        await press(app, translate(leaveKey));
+        await app.answer();
+        // A second app would poll beside the first, and the swipe that opens
+        // the drawer would go back to it.
+        assert.deepEqual(app.rootScreens(), ["(app)"], name);
+        assert.equal(app.text().trim(), "Tabs", name);
+      } finally {
+        await app.close();
+      }
+    }
+});
+test("the sign-in callback hands on the address that arrived", async () => {
+  const { default: OAuthRedirect } = require("../../app/oauth2redirect");
+  const linking = adapters["expo-linking"];
+  const router = adapters["expo-router"];
+  const { useLocalSearchParams } = router;
+  const params = { code: "c", state: "s" };
+  const right = "co.bex.mobile:/oauth2redirect";
+  let url;
+  let cleared = 0;
+  const completed = [];
+  const { useLinkingURL, clearInitialURL } = linking;
+  router.useLocalSearchParams = () => params;
+  linking.useLinkingURL = () => url;
+  linking.clearInitialURL = () => (cleared += 1);
+  world.auth = {
+    state: { status: "signedOut" },
+    completeSignIn: async (address) => {
+      completed.push(address);
+      if (!address.startsWith(right)) throw new Error("refused");
+    },
+  };
+  try {
+    url = "bex://oauth2redirect?code=c&state=s";
+    const f = await fixture(() => React.createElement(OAuthRedirect));
+    try {
+      assert.deepEqual(completed, [url]);
+      assert.ok(treeText(f.root).includes(translate("auth.signInError")));
+      // The real callback after it is still taken, once.
+      url = `${right}?code=c&state=s&scope=openid&iss=x`;
+      await f.update(() => React.createElement(OAuthRedirect));
+      await f.update(() => React.createElement(OAuthRedirect));
+      assert.deepEqual(completed.slice(1), [url]);
+      assert.ok(treeText(f.root).includes(translate("auth.callbackTitle")));
+      assert.equal(cleared, 0, "the open screen still checks it");
+    } finally {
+      await f.close();
+    }
+    assert.equal(cleared, 1);
+    // A platform that gives no address does not break sign-in.
+    completed.length = 0;
+    url = null;
+    const g = await fixture(() => React.createElement(OAuthRedirect));
+    try {
+      assert.deepEqual(completed, [`${right}?code=c&state=s`]);
+    } finally {
+      await g.close();
+    }
+  } finally {
+    world.auth = {};
+    router.useLocalSearchParams = useLocalSearchParams;
+    Object.assign(linking, { useLinkingURL, clearInitialURL });
+  }
+});
