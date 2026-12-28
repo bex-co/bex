@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { IPAllowListEditor } from "@/common/components/ip-allow-list-editor";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
@@ -198,6 +198,44 @@ describe("IPAllowListEditor", () => {
       screen.getByRole("button", { name: "Save allowlist" }),
     ).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  // At 1440 px Move up ended one line and Move down and Remove began the next.
+  it("wraps a rule's three buttons as one group, after its fields have shrunk, loading or ready (w3-routine/290)", () => {
+    const entry = { cidrBlock: "10.0.0.0/8", description: "corp" };
+    const props = { labels, saving: false, onSave: vi.fn(async () => true) };
+    render(<IPAllowListEditor {...props} entries={[entry]} />);
+    const { container: loading } = render(
+      <IPAllowListEditor {...props} entries={[]} pendingRows={1} />,
+    );
+
+    const group = screen.getByRole("button", {
+      name: "Move up 10.0.0.0/8",
+    }).parentElement!;
+    expect(
+      within(group)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual([
+      "Move up 10.0.0.0/8",
+      "Move down 10.0.0.0/8",
+      "Remove 10.0.0.0/8",
+    ]);
+
+    const row = group.parentElement!;
+    const loadingRow = loading.querySelector(
+      '[data-preview="ip-rule-rows"]',
+    )!.firstElementChild!;
+    for (const { children } of [row, loadingRow]) {
+      expect(children).toHaveLength(3);
+      const [cidr, description, actions] = children;
+      for (const field of [cidr, description]) {
+        expect(field).toHaveClass("min-w-48", "flex-1", "max-w-xs");
+      }
+      expect(actions).toHaveClass("flex", "shrink-0");
+      expect(actions).not.toHaveClass("flex-wrap");
+      expect(actions.children).toHaveLength(3);
+    }
   });
 
   it("names add-row and existing-row inputs (not by placeholder example) (m101/t010)", () => {

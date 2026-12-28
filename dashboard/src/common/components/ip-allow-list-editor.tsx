@@ -62,21 +62,31 @@ interface IPAllowListRow {
 }
 
 /**
+ * A rule row's layout, shared with its loading frame: the fields shrink to
+ * 12rem before anything wraps, and the three buttons wrap as one group.
+ */
+const RULE_ROW = "flex flex-wrap items-center gap-2 rounded-md border p-2";
+const RULE_FIELD = "min-w-48 max-w-xs flex-1";
+const RULE_ACTIONS = "flex shrink-0 gap-2";
+
+/**
  * One editable rule row of the editor (two inputs, three icon buttons) at the
  * ready row's geometry, for a list that has not loaded yet. `touch` is for a
  * row inside a `data-touch-region`, where the ready inputs and buttons take
  * the 44px target below the desktop layout (style.css).
  */
 export function RuleRowSkeleton({ touch = false }: { touch?: boolean }) {
-  const input = cn("h-9 w-full max-w-xs min-w-0", touch && TOUCH_TARGET_HEIGHT);
+  const input = cn("h-9", RULE_FIELD, touch && TOUCH_TARGET_HEIGHT);
   const icon = cn("size-8", touch && TOUCH_TARGET_SIZE);
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-md border p-2">
+    <div className={RULE_ROW}>
       <Skeleton className={input} />
       <Skeleton className={input} />
-      <Skeleton className={icon} />
-      <Skeleton className={icon} />
-      <Skeleton className={icon} />
+      <div className={RULE_ACTIONS}>
+        <Skeleton className={icon} />
+        <Skeleton className={icon} />
+        <Skeleton className={icon} />
+      </div>
     </div>
   );
 }
@@ -335,10 +345,7 @@ export function IPAllowListEditor({
       ) : (
         <div className="space-y-2">
           {draft.map(({ id, entry }, index) => (
-            <div
-              key={id}
-              className="flex flex-wrap items-center gap-2 rounded-md border p-2"
-            >
+            <div key={id} className={RULE_ROW}>
               <Input
                 value={entry.cidrBlock}
                 onChange={(event) =>
@@ -347,7 +354,7 @@ export function IPAllowListEditor({
                 aria-invalid={!isValidCIDR(entry.cidrBlock)}
                 aria-label={labels.cidrRule(index + 1)}
                 disabled={fieldsOff}
-                className="max-w-xs font-mono"
+                className={cn(RULE_FIELD, "font-mono")}
               />
               <Input
                 value={entry.description}
@@ -357,42 +364,44 @@ export function IPAllowListEditor({
                 aria-label={labels.descriptionRule(index + 1)}
                 placeholder={labels.descriptionPlaceholder}
                 disabled={fieldsOff}
-                className="max-w-xs"
+                className={RULE_FIELD}
               />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={labels.moveUp(entry.cidrBlock)}
-                disabled={off || index === 0}
-                onClick={() => move(index, -1)}
-              >
-                <ArrowUp />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={labels.moveDown(entry.cidrBlock)}
-                disabled={off || index === draft.length - 1}
-                onClick={() => move(index, 1)}
-              >
-                <ArrowDown />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={labels.remove(entry.cidrBlock)}
-                disabled={off}
-                onClick={() =>
-                  setDraft(
-                    draft.filter((_, entryIndex) => entryIndex !== index),
-                  )
-                }
-              >
-                <Trash2 />
-              </Button>
+              <div className={RULE_ACTIONS}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={labels.moveUp(entry.cidrBlock)}
+                  disabled={off || index === 0}
+                  onClick={() => move(index, -1)}
+                >
+                  <ArrowUp />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={labels.moveDown(entry.cidrBlock)}
+                  disabled={off || index === draft.length - 1}
+                  onClick={() => move(index, 1)}
+                >
+                  <ArrowDown />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={labels.remove(entry.cidrBlock)}
+                  disabled={off}
+                  onClick={() =>
+                    setDraft(
+                      draft.filter((_, entryIndex) => entryIndex !== index),
+                    )
+                  }
+                >
+                  <Trash2 />
+                </Button>
+              </div>
             </div>
           ))}
         </div>
