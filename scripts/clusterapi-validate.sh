@@ -236,6 +236,15 @@ fi
 # `select(...) | .x // ""` prints one line PER DOCUMENT on 4.44 (see
 # scripts/gitops-validate.sh).
 overlay_one() { yq -N ea "[select(.kind==\"$1\" and .metadata.name==\"$2\") | $3] | .[0] // ${4:-\"\"}" "$OVERLAY"; }
+# template_row <HCloudMachineTemplate> <file>...: "<type> <placement group>
+# <enableIPv4> <enableIPv6>", "none" for a missing type or group. jq formats
+# the row: yq's `//` takes enableIPv6 false for missing.
+template_row() {
+  local name="$1"
+  shift
+  yq ea -o=json -I=0 -N "[select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$name\") | .spec.template.spec] | .[0] // {}" "$@" \
+    | jq -r '"\(.type // "none") \(.placementGroupName // "none") \(.publicNetwork.enableIPv4) \(.publicNetwork.enableIPv6)"'
+}
 
 # Images come from any public registry, and containerd pulls them on the node
 # network, so each bootstrap limits containerd's own cgroup with an nftables
@@ -354,10 +363,8 @@ fi
 # IP like every worker, in spread group tenant-large.
 echo "==> $SANDBOX_OVERLAY sandbox pool type"
 sandbox_infra="$(yq -N 'select(.kind=="MachineDeployment" and .metadata.name=="bex-sandbox") | .spec.template.spec.infrastructureRef.name' "$SANDBOX_OVERLAY")"
-sandbox_spec="$(yq ea -o=json -I=0 -N "[select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$sandbox_infra\") | .spec.template.spec] | .[0] // {}" "$SANDBOX_OVERLAY" \
-  | jq -r '"\(.type // "none") \(.placementGroupName // "none") \(.publicNetwork.enableIPv4) \(.publicNetwork.enableIPv6)"')"
-if [ "$sandbox_spec" != "cx53 tenant-large true false" ]; then
-  read -r sb_type sb_pg sb_v4 sb_v6 <<<"$sandbox_spec"
+read -r sb_type sb_pg sb_v4 sb_v6 <<<"$(template_row "$sandbox_infra" "$SANDBOX_OVERLAY")"
+if [ "$sb_type $sb_pg $sb_v4 $sb_v6" != "cx53 tenant-large true false" ]; then
   echo "FAIL: bex-sandbox's HCloudMachineTemplate '$sandbox_infra' is type '$sb_type' in placement group '$sb_pg' with publicNetwork enableIPv4 '$sb_v4', enableIPv6 '$sb_v6' (want cx53 in spread group tenant-large, IPv4 only: a cx43's disk cannot hold the node's images; during a cx53 stock-out flip to bex-sandbox-k135-cpx42-ipv4 here and in the overlay — docs/ADR053 § Fallback)" >&2
   fail=1
 fi
@@ -414,12 +421,9 @@ fi
 # The group keeps its nodes on separate hosts, so one host failure takes one
 # node; a template without it, or a dual-stack one (dual_stack_legacy below
 # still lists some in tenant-0), would pass every other check.
-# jq formats the row: yq's `//` takes enableIPv6 false for missing.
 tenant0_infra="$(overlay_one MachineDeployment bex-tenant-0 .spec.template.spec.infrastructureRef.name)"
-tenant0_net="$(yq ea -o=json -I=0 -N "[select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$tenant0_infra\") | .spec.template.spec] | .[0] // {}" "$OVERLAY" \
-  | jq -r '"\(.placementGroupName // "none") \(.publicNetwork.enableIPv4) \(.publicNetwork.enableIPv6)"')"
-if [ "$tenant0_net" != "tenant-0 true false" ]; then
-  read -r t0_pg t0_v4 t0_v6 <<<"$tenant0_net"
+read -r _ t0_pg t0_v4 t0_v6 <<<"$(template_row "$tenant0_infra" "$OVERLAY")"
+if [ "$t0_pg $t0_v4 $t0_v6" != "tenant-0 true false" ]; then
   echo "FAIL: bex-tenant-0's HCloudMachineTemplate '$tenant0_infra' is in placement group '$t0_pg' with publicNetwork enableIPv4 '$t0_v4', enableIPv6 '$t0_v6' (want spread group tenant-0 and IPv4 only, docs/ADR053 § General tenant pool on cx43)" >&2
   fail=1
 fi
