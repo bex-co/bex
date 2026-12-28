@@ -1,20 +1,20 @@
 # w33 · m1199 — A platform deploy rolls bex-api, the SSH gateway and the dashboard once each, in the order the release needs
 
-**Worker:** worker33 **Goal:** a deploy replaces each control-plane component once, and no new gateway pod serves before its release's migrations and grants. **Status:** in progress (t001, t003, t004 done; the first half of t002 shipped)
+**Worker:** worker33 **Goal:** a deploy replaces each control-plane component once, and no new gateway pod serves before its release's migrations and grants. **Status:** in progress (t001 to t005, t007 and t008 done; t006 reads production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | A deploy with an unchanged control-plane token leaves bex-api running — **DONE** | 10m | — |
-| [t002](t002.md) | The agent image is pinned beside the platform images, so one Argo CD sync carries both | 35m | — |
+| [t002](done/t002.md) | The agent image is pinned beside the platform images, so one Argo CD sync carries both — **DONE** | 35m | — |
 | [t003](done/t003.md) | `operator-pins.sh` waits for bex-api, the gateway and the dashboard as it waits for the operator — **DONE** | 35m | — |
 | [t004](done/t004.md) | A new gateway pod takes no session before its release's migrations and grants — **DONE** | 45m | — |
-| [t005](t005.md) | `deploy.yml` stops restarting the three, and a check refuses the restarts' return | 20m | t001, t002, t003, t004 |
+| [t005](done/t005.md) | `deploy.yml` stops restarting the three, and a check refuses the restarts' return — **DONE** | 20m | t001, t002, t003, t004 |
 | [t006](t006.md) | Read 24 hours of production deploys | 15m | t005 |
-| [t007](t007.md) | Simplify | 10m | t006 |
-| [t008](t008.md) | Test coverage | 25m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t007](done/t007.md) | Simplify — **DONE** | 10m | t005 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 25m | t005 |
+| [t009](t009.md) | Closeout | 10m | t006, t007, t008 |
 
 Total: **9 tasks, ~3h25m** of a worker's time, waits for a deploy left out. The estimates are not measured.
 
@@ -25,6 +25,16 @@ Total: **9 tasks, ~3h25m** of a worker's time, waits for a deploy left out. The 
 - A test shows a gateway of a release that adds a table and its grant waiting, not Ready, until bex-api has made both, and then serving.
 - A test shows a rotated control-plane token reaching bex-api through one restart, and an unchanged one restarting nothing.
 - `scripts/gitops-validate.sh` refuses a `deploy.yml` that restarts any of the four Deployments again.
+
+## Shipped (2026-12-28)
+
+Points 3, 4 and 5 of the definition of done hold in the code. Points 1 and 2 are t006's.
+
+- **bex-api makes one roll (t001, t002, t005).** `cp-token-secret.sh` restarts it only for a new token. The agent image is pinned in `bex.yaml` with the others, so one sync carries both. `deploy.yml` waits where it restarted.
+- **The wait (t003).** `operator-pins.sh operator | api | ssh-gateway | dashboard` is one function. It waits for the pinned digest and Argo CD's rollout. It restarts a Deployment once when that stalls, or when a Secret or ConfigMap its pods read at start changed. The operator still counts only what `env` and `envFrom` name, because it reloads the certificates it mounts.
+- **The order (t004).** The gateway and `bex-log-forwarder` roll in bex-api's sync wave. bex-api grants after it migrates. The gateway answers `/healthz` 200 and `/readyz` 503 until both are there. The forwarder needs no such gate: it uses bex-api's own role and reads its settings again every 30 s.
+- **t007 and t008 came before t006.** Neither needs production's read, so their `depends_on` now names t005. Three reviews read the whole diff for t007. For t008, each test was seen to fail with its fix undone in a copy: the gateway's wait and its readiness gate, bex-api's call, the older release's pod taking a grant back, two pods granting at once, the token's restart and its record, and a mounted Secret.
+- **Still more than one roll, on purpose:** a release that adds a Secret or ConfigMap reference restarts that Deployment once after Argo CD rolled it, because a later step of the deploy may have written the Secret after the pods started. A manual rotation with a script that restarts a Deployment itself (`scripts/push-secret.sh` and others) is followed by one restart at the next deploy.
 
 ## Evidence (production, 2026-12-21 to 2026-12-28)
 
