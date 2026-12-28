@@ -7,7 +7,7 @@
 - a warning that fires with no board item owning it becomes one;
 - the evidence decides whether `snapshots/` needs a volume of its own.
 
-The next leak, or the next plan upgrade that keeps 30 builds of a large image, is then caught weeks before any push can fail. **Status:** blocked (pin must carry `a757c5f7d9`; date gate: 2026-12-29, the end of t001's seven clean days of report mode; t002 and t003 done)
+The next leak, or the next plan upgrade that keeps 30 builds of a large image, is then caught weeks before any push can fail. **Status:** blocked (pin must carry `5e8394a4a4`; date gate: 2027-01-06, the end of t001's seven clean days of report mode, restarted by the false positive of 2026-12-28; t002 and t003 done)
 
 ## Tasks (in order)
 

@@ -1,6 +1,6 @@
 # ADR134 — bex cleans up its platform's garbage automatically
 
-**Status:** Accepted, 2026-12-28 (w33/041, w33/045). The user asked for every node to be changed and every source to be fixed. D1, D2 and D4 are on production or ship with this record. D3 ships in two steps (below).
+**Status:** Accepted, 2026-12-28 (w33/041, w33/045). The user asked for every node to be changed and every source to be fixed. D2's settings are on every worker node. D3 and D4 ship with this record.
 
 **Related decisions:** [ADR130](ADR130-registry-storage-ownership-and-capacity.md) owns the registry: which path deletes each repository, and the volume's forecast. [ADR060](ADR060-build-worker-reliability-and-performance.md) D4 owns build retention. [ADR010](ADR010-observability.md#tenant-node-filesystem-headroom) owns the disk alerts. This record covers what the platform leaves behind by running and deploying itself, and the rule every new source follows.
 
@@ -45,7 +45,7 @@ A change that makes the platform leave something new behind on each deploy, buil
 The best cleanup is of what never arrives. The control-plane nodes pulled a new 478 MiB `bex-operator` image on every deploy for one small program, `/apiserver-handoff`. That program was byte-identical in all 13 production images from 2026-12-22 to 2026-12-28.
 
 - **It takes its own pin**, `apiserver-handoff=` in `deploy/gitops/base/bex.yaml`, as the SNI proxies (w6/m470) and the static server (w37/m1136) do. `scripts/ops/operator-pins.sh` moves the pin only when the program changes. A deploy then adds no image to a control-plane node.
-- **Two steps, so no pod is asked to pull a name nothing rewrites.** The pin ships first. Once Argo CD has synced it, the DaemonSet's image changes from `controller:latest` to `apiserver-handoff:latest`.
+- **Two steps, so no pod is asked to pull a name nothing rewrites.** The pin shipped first. Once Argo CD had synced it, the DaemonSet's image changed from `controller:latest` to `apiserver-handoff:latest`.
 - **Why not the early threshold there as well.** An edit to the `KubeadmControlPlane` replaces all three control-plane machines. It waits for a change that replaces them anyway (w33/045).
 
 The other workloads keep the shared pin. They change with most releases, and D2 clears what they leave.
