@@ -750,6 +750,45 @@ else
   fails=$((fails + 1))
 fi
 
+# deploy.yml itself, changed one way at a time (check 15). The mutation is
+# Python over `t`, the file's text, and must change it.
+assert_deploy() { # <label> <want-rc> <mutation> [expected-stderr-substring]
+  local label="$1" want="$2" mutation="$3" needle="${4:-}" dir err got=0
+  dir="$tmp/wf-$RANDOM-$RANDOM"
+  mkdir -p "$dir"
+  python3 - "$root/.github/workflows/deploy.yml" "$dir/deploy.yml" "$mutation" <<'PY' || { echo "FAIL: $label: the mutation did not apply" >&2; fails=$((fails + 1)); return; }
+import re, sys
+before = open(sys.argv[1]).read()
+scope = {"t": before, "re": re}
+exec(sys.argv[3], scope)
+if sys.argv[3] and scope["t"] == before:
+    sys.exit(1)
+open(sys.argv[2], "w").write(scope["t"])
+PY
+  err="$(WORKFLOWS_DIR="$dir" "$SCRIPT" 2>&1 >/dev/null)" || got=$?
+  if [ "$got" -ne "$want" ] || { [ -n "$needle" ] && ! grep -qF "$needle" <<<"$err"; }; then
+    echo "FAIL: $label — exit $got, want $want naming '$needle': $err" >&2
+    fails=$((fails + 1))
+    return
+  fi
+  echo "ok: $label (exit $got)"
+}
+guard="        if: \${{ env.SUPERSEDED != 'true' }}\\n"
+model="      - name: apply authorization model\\n"
+assert_deploy "deploy.yml as it is passes" 0 ""
+assert_deploy "a step after the write-back without the superseded guard fails" 1 \
+  "t = t.replace(\"$model$guard\", \"$model\")" "deploy step 'apply authorization model'"
+assert_deploy "a superseded guard that another condition can bypass fails" 1 \
+  "t = t.replace(\"$model$guard\", \"$model\" + \"$guard\".replace(' }}', ' || always() }}'))" "deploy step 'apply authorization model'"
+assert_deploy "always() on a step skipped only through another step fails" 1 \
+  "t = t.replace(\"steps.roll_bex.outcome == 'success' && env.SUPERSEDED != 'true'\", \"steps.roll_bex.outcome == 'success'\")" \
+  "deploy step 'write the OpenSandbox tenant-lookup credential'"
+assert_deploy "a new unnamed step after the write-back fails" 1 \
+  "t = t.replace('      - name: apply prod app-of-apps\\n', '      - run: kubectl apply -f x.yaml\\n      - name: apply prod app-of-apps\\n')" \
+  "run: kubectl apply -f x.yaml"
+assert_deploy "a renamed write-back fails instead of checking nothing" 1 \
+  "t = t.replace('name: pin image digests in GitOps (write-back)', 'name: pin')" "has no step named"
+
 if [ "$fails" -eq 0 ]; then
   echo "PASS: github-actions-validate.sh"
 else

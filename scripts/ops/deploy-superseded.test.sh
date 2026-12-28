@@ -192,6 +192,23 @@ pin_this_producer() {
 }
 run_case "newer manifests after this commit's own pin" 4 pin_this_producer
 
+# A reshaped field supersedes the runs before it, never the commit that
+# reshaped it: that one's run pins and does every step the others skipped.
+git push -qf origin "$BASE":main
+pin "$BASE"
+advance deploy/gitops/base/bex.yaml "$(bex_yaml a a a a | sed 's#pg-sni-proxy=ghcr.io/x#pg-sni-proxy=ghcr.io/y#')"
+reshaped="$(git rev-parse HEAD)"
+advance lego/app/main.go "package app // after the reshape"
+for case in "$BASE 0" "$reshaped 3"; do
+  got=0
+  "$SCRIPT" "${case% *}" >/dev/null 2>&1 || got=$?
+  if [ "$got" -ne "${case#* }" ]; then
+    echo "FAIL: a run at ${case% *} around the reshape $reshaped — exit $got, want ${case#* }" >&2
+    fails=$((fails + 1))
+  fi
+done
+echo "ok: a reshape supersedes the run before it and not its own"
+
 # w4/439: under steady manifest pushes, each finished run still pins. Every
 # run's build overlaps a manifest commit and a source commit; each must pin, so
 # production trails main by at most one run.
@@ -293,6 +310,8 @@ write_back_case() (
   git clone -q "$tmp/origin.git" "$tmp/runner-$mode"
   cd "$tmp/runner-$mode"
   git switch -q --detach "$BASE"
+  # A newer run pins while this one, already checked out, waits for its turn.
+  if [ "$mode" = newer ]; then (cd "$tmp/wt" && pin_newer_producer); fi
   mkdir -p scripts/ops
   cp -R "$SCRIPT" "$(dirname "$SCRIPT")/operator-pins.sh" "$(dirname "$SCRIPT")/lib" scripts/ops/
   : >attempts
@@ -325,7 +344,7 @@ write_back_case() (
       grep -qxF "DASHBOARD_PINNED_IMAGE=$DASHBOARD_IMAGE@$digest" env
       ;;
     manifest) grep -q 'changed beyond its generated digest' output ;;
-    reshape) grep -qx 'SUPERSEDED=true' env ;;
+    reshape | newer) grep -qx 'SUPERSEDED=true' env ;;
   esac
   if [ "$rc" -ne 0 ]; then [ ! -s env ]; fi
   echo "ok: write-back $mode (push attempts: $count)"
@@ -335,6 +354,7 @@ write_back_case known 0 2
 write_back_case locked 0 2
 write_back_case manifest 1 1
 write_back_case reshape 0 1
+write_back_case newer 0 0
 write_back_case refused 1 1
 write_back_case declined 1 1
 write_back_case always 1 5

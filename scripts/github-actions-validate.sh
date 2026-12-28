@@ -44,6 +44,8 @@
 #     `helper-buildkit` pin from the toolchain-freshness inventory.
 # 14. No capped push queue: a workflow that runs on push never queues its runs
 #     with a workflow-level `queue: max`.
+# 15. A superseded deploy changes nothing: in deploy.yml's `deploy` job, every
+#     step after the digest write-back requires `env.SUPERSEDED != 'true'`.
 #
 # Setting WORKFLOWS_DIR overrides the scanned tree; the self-test
 # (github-actions-validate.test.sh) points it at fixtures to exercise the
@@ -911,6 +913,50 @@ if [ -n "$capped_push_queues" ]; then
   exit 1
 fi
 
+# 15. A superseded deploy changes nothing. The write-back sets SUPERSEDED when
+# the live pin is newer than the run's commit, or a generated digest field was
+# reshaped. The checkout is then still that commit, so a later step would apply
+# an older tree to production. Each one carries `env.SUPERSEDED != 'true'`, one
+# that is skipped through another step's outcome included, so that an `always()`
+# cannot bring it back. The named exceptions change nothing on the cluster.
+deploy_violations() {
+  python3 - "$1" <<'PY'
+import re, sys
+
+path = sys.argv[1]
+WRITE_BACK = "pin image digests in GitOps (write-back)"
+EXCEPT = {"get app cluster kubeconfig", "scrub SSH credentials", "final credential scrub"}
+GUARD = "env.SUPERSEDED != 'true'"
+
+lines = [line for line in open(path, encoding="utf-8").read().splitlines() if not line.lstrip().startswith("#")]
+job = re.search(r"^  deploy:\n(.*?)(?=^  \S|\Z)", "\n".join(lines) + "\n", re.M | re.S)
+if not job:
+    sys.exit(f"{path}: has no deploy job")
+steps = re.split(r"^      - ", job.group(1), flags=re.M)[1:]
+
+def key(step, name):
+    found = re.search(rf"^(?:        )?{name}:[ \t]*(.*?)[ \t]*$", step, re.M)
+    return found.group(1) if found else ""
+
+names = [key(step, "name") for step in steps]
+if WRITE_BACK not in names:
+    sys.exit(f"{path}: the deploy job has no step named {WRITE_BACK!r}")
+for step, name in list(zip(steps, names))[names.index(WRITE_BACK) + 1:]:
+    condition = re.sub(r"^\$\{\{(.*)\}\}$", r"\1", key(step, "if"))
+    if name not in EXCEPT and ("||" in condition or GUARD not in [term.strip() for term in condition.split("&&")]):
+        print(f"{path}: deploy step {name or step.splitlines()[0]!r} must be skipped in a superseded run: AND {GUARD} into its if:")
+PY
+}
+deploy_problems=""
+if [ "$canonical_tree" -eq 1 ] || [ -f "$WORKFLOWS_DIR/deploy.yml" ]; then
+  deploy_problems="$(deploy_violations "$WORKFLOWS_DIR/deploy.yml" 2>&1)" || deploy_problems="${deploy_problems:-deploy.yml could not be read}"
+fi
+if [ -n "$deploy_problems" ]; then
+  echo "FAIL: deploy.yml could apply an older commit over a newer deploy (check 15):" >&2
+  printf '%s\n' "$deploy_problems" >&2
+  exit 1
+fi
+
 # The remaining checks pin the canonical tree's reviewed inventory + deploy.yml
 # wiring; they don't apply to a fixture dir, so stop here under an override.
 if [ "$canonical_tree" -eq 0 ]; then
@@ -997,10 +1043,6 @@ fi
 # read main's live tip, or a run queued behind a deploy deploys a second time.
 if ! grep -Fq 'run: git fetch --no-tags --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main' .github/workflows/deploy.yml; then
   echo "FAIL: deploy.yml's changes gate must fetch main's live tip before deploy_latency.py reads the pin" >&2
-  exit 1
-fi
-if [ "$(grep -cF "env.SUPERSEDED != 'true'" .github/workflows/deploy.yml)" -lt 4 ]; then
-  echo "FAIL: deploy.yml rollout steps must gate on env.SUPERSEDED so a mid-build supersession concludes neutral (w1/m59)" >&2
   exit 1
 fi
 if [ "$(grep -cF "steps.app_kubeconfig.outcome == 'success'" .github/workflows/deploy.yml)" -lt 4 ]; then

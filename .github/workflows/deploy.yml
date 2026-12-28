@@ -1044,6 +1044,19 @@ jobs:
           # Rollout waits must use only the pins that made it to main.
           cat "$pin_env" >>"$GITHUB_ENV"
 
+      # A superseded run changes nothing on the cluster. Its checkout is still its
+      # own commit, so applying it would put an older Argo CD, OAuth client or
+      # authorization model over what a newer run installed. Every step from here
+      # on therefore requires `env.SUPERSEDED != 'true'`, except the kubeconfig
+      # fetch and the credential scrubs (check 15 of
+      # scripts/github-actions-validate.sh). No work is lost. When the pin is
+      # newer, the run that pinned it does these steps, or ends red. When a
+      # generated digest field was reshaped on main, the reshaping commit is
+      # deployable and newer than the pin, so the `changes` gate lets a later run
+      # through (a push or the hourly cron once the pin is 6 hours old, or a
+      # dispatch). That run contains the reshape, is not superseded by it, and
+      # does every step, the OpenBao unseal included.
+
       # --- 2. fetch the app cluster kubeconfig via a CP node (self-managed, w1/m19.1) ---
       # codex-security 2026-08 F6: every credential stages under $RUNNER_TEMP
       # (auto-deleted at job end) — never ~/.ssh, $PWD, or a fixed /tmp path.
@@ -1152,6 +1165,7 @@ jobs:
       # applying it unchanged rolls nothing. Patching that in after the apply
       # rolled all seven workloads twice in every deploy (w33/042).
       - name: install Argo CD
+        if: ${{ env.SUPERSEDED != 'true' }}
         run: |
           argo_manifest="$RUNNER_TEMP/argocd-install.yaml"
           bash scripts/ops/argocd-manifest.sh >"$argo_manifest"
@@ -1192,6 +1206,7 @@ jobs:
       # keys ship in argocd-ssh-known-hosts-cm (part of the install), so no extra
       # known_hosts config is needed.
       - name: configure Argo repo credentials
+        if: ${{ env.SUPERSEDED != 'true' }}
         env:
           ARGOCD_REPO_SSH_KEY: ${{ secrets.ARGOCD_REPO_SSH_KEY }}
         run: |
@@ -1214,6 +1229,7 @@ jobs:
 
       # --- 4. point Argo at the repo; it reconciles the whole platform ---
       - name: apply prod app-of-apps
+        if: ${{ env.SUPERSEDED != 'true' }}
         run: kubectl apply -f deploy/gitops/bootstrap/prod.yaml
 
       # Argo reads git only every two to three minutes, which was most of the
@@ -1232,6 +1248,7 @@ jobs:
           done
 
       - name: install internal control-plane credential
+        if: ${{ env.SUPERSEDED != 'true' }}
         run: |
           timeout 300 bash -c 'until kubectl get namespace bex-system >/dev/null 2>&1; do sleep 5; done'
           bash scripts/ops/cp-token-secret.sh
@@ -1240,6 +1257,7 @@ jobs:
       # before the store's volume is first formatted, and never rotated (a new
       # one would lock the volume). Creates bex-sfs if Argo has not yet.
       - name: install shared-filesystems store volume key
+        if: ${{ env.SUPERSEDED != 'true' }}
         run: bash scripts/ops/sfs-store-secret.sh
 
       # The lifecycle server presents a tenant-lookup bearer derived from the
@@ -1250,6 +1268,7 @@ jobs:
       # "roll bex onto the freshly-pushed image", once bex-api runs a release
       # that accepts what it holds (scripts/gitops-checks pins the order).
       - name: mirror OpenSandbox control-plane credential
+        if: ${{ env.SUPERSEDED != 'true' }}
         run: |
           timeout 300 bash -c 'until kubectl get namespace opensandbox-system >/dev/null 2>&1; do sleep 5; done'
           bash scripts/ops/opensandbox-server-secret.sh --if-absent
@@ -1336,6 +1355,7 @@ jobs:
       # writes the auth/kratos + auth/hydra Secrets that the kratos/hydra
       # Applications (wave 3) consume. Idempotent — safe on every deploy.
       - name: apply auth secrets
+        if: ${{ env.SUPERSEDED != 'true' }}
         env:
           KRATOS_SECRETS_DEFAULT: ${{ secrets.KRATOS_SECRETS_DEFAULT }}
           KRATOS_SECRETS_COOKIE: ${{ secrets.KRATOS_SECRETS_COOKIE }}
@@ -1379,6 +1399,7 @@ jobs:
       # A kubelet TLS failure must be repaired rather than silently shipping a
       # production API whose interactive login route cannot exchange tokens.
       - name: seed bootstrap client
+        if: ${{ env.SUPERSEDED != 'true' }}
         timeout-minutes: 5
         env:
           BEX_BOOTSTRAP_CLIENT_SECRET: ${{ secrets.BEX_BOOTSTRAP_CLIENT_SECRET }}
@@ -1398,6 +1419,7 @@ jobs:
       # continue-on-error: same kubelet-TLS caveat as 4c above; model changes
       # are rare and the last applied model stays in OpenFGA until next success.
       - name: apply authorization model
+        if: ${{ env.SUPERSEDED != 'true' }}
         continue-on-error: true
         timeout-minutes: 12
         env:
@@ -1448,6 +1470,7 @@ jobs:
       # across bex operator/api restarts (only seals on its own pod restart).
       # If the pod restarted and this step fails, unseal manually via bao-init.sh.
       - name: unseal OpenBao + configure Kubernetes auth
+        if: ${{ env.SUPERSEDED != 'true' }}
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -1514,7 +1537,7 @@ jobs:
       # refuses. The Secret changes only when its value does; then the stamp on
       # the pod template rolls the server once, and this waits for it.
       - name: write the OpenSandbox tenant-lookup credential
-        if: ${{ always() && steps.roll_bex.outcome == 'success' }}
+        if: ${{ always() && steps.roll_bex.outcome == 'success' && env.SUPERSEDED != 'true' }}
         timeout-minutes: 8
         run: |
           bash scripts/ops/opensandbox-server-secret.sh
