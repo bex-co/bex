@@ -1,0 +1,88 @@
+# promtool unit tests for the cx-return CronJob's staleness (w22/m1235,
+# docs/ADR053-node-instance-types.md § Fallback): a run that has not succeeded
+# for over 26h fires, counted from the CronJob's creation if it never did; a
+# recent success, 25h, or a suspended CronJob stays quiet.
+# Run: promtool test rules cx_return_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # promtool's clock starts at t=0, so at eval_time 30m time()=1800s and the
+  # age is 1800 - <series value>.
+  - name: cx-return fires after 26h without a success
+    interval: 1m
+    input_series:
+      # age = 1800 - (-95400) = 97200s = 27h -> fire.
+      - series: 'kube_cronjob_status_last_successful_time{cronjob="cx-return", namespace="bex-capi"}'
+        values: "-95400x60"
+      - series: 'kube_cronjob_spec_suspend{cronjob="cx-return", namespace="bex-capi"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CxReturnNeedsYou
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              cronjob: cx-return
+              namespace: bex-capi
+            exp_annotations:
+              summary: "cx-return has not succeeded in >26h: a pool on its cpx fallback may wait for you"
+              description: "The cx-return CronJob, which moves a pool off its cpx fallback once Hetzner creates its cx type again, has not succeeded in over 26h. Either Hetzner refused a pool's cx type on seven daily probes in a row and the move back is yours (the newest job's log lists the dates; once decided, cx_return.py clear <pool> starts the probes again), or its runs fail. Read: kubectl -n bex-capi get jobs -l batch.kubernetes.io/cronjob-name=cx-return, the newest job's log, and kubectl -n bex-capi get configmap cx-return-history -o yaml. Runbook: docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out"
+
+  - name: cx-return that never succeeded fires 26h after its creation
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{cronjob="cx-return", namespace="bex-capi"}'
+        values: "-95400x60"
+      - series: 'kube_cronjob_spec_suspend{cronjob="cx-return", namespace="bex-capi"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CxReturnNeedsYou
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              cronjob: cx-return
+              namespace: bex-capi
+            exp_annotations:
+              summary: "cx-return has not succeeded in >26h: a pool on its cpx fallback may wait for you"
+              description: "The cx-return CronJob, which moves a pool off its cpx fallback once Hetzner creates its cx type again, has not succeeded in over 26h. Either Hetzner refused a pool's cx type on seven daily probes in a row and the move back is yours (the newest job's log lists the dates; once decided, cx_return.py clear <pool> starts the probes again), or its runs fail. Read: kubectl -n bex-capi get jobs -l batch.kubernetes.io/cronjob-name=cx-return, the newest job's log, and kubectl -n bex-capi get configmap cx-return-history -o yaml. Runbook: docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out"
+
+  - name: cx-return stays quiet at 25h, when new, and while suspended
+    interval: 1m
+    input_series:
+      # age = 1800 - (-88200) = 90000s = 25h -> quiet.
+      - series: 'kube_cronjob_status_last_successful_time{cronjob="cx-return", namespace="bex-capi"}'
+        values: "-88200x60"
+      - series: 'kube_cronjob_spec_suspend{cronjob="cx-return", namespace="bex-capi"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CxReturnNeedsYou
+        exp_alerts: []
+
+  - name: cx-return created an hour ago with no success yet stays quiet
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{cronjob="cx-return", namespace="bex-capi"}'
+        values: "-1800x60"
+      - series: 'kube_cronjob_spec_suspend{cronjob="cx-return", namespace="bex-capi"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CxReturnNeedsYou
+        exp_alerts: []
+
+  - name: a suspended cx-return stays quiet however stale
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{cronjob="cx-return", namespace="bex-capi"}'
+        values: "-950400x60"
+      - series: 'kube_cronjob_spec_suspend{cronjob="cx-return", namespace="bex-capi"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CxReturnNeedsYou
+        exp_alerts: []

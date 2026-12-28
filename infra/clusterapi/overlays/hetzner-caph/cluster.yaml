@@ -2556,8 +2556,10 @@ spec:
       # cx33 for the 1.35 hop on 2026-12-11 (w5/m988), so the control plane ran
       # on cpx32 until w22/m1232 moved it back, after a probe server of the
       # type was created in fsn1 (docs/ADR053 § Fallback). cpx32 stays the
-      # fallback for the next stock-out: repoint to bex-control-plane-cpx32-k135
-      # here and flip scripts/clusterapi-validate.sh in the same commit.
+      # fallback for the next stock-out, chosen in the cluster while git keeps
+      # naming cx33 here: bex-control-plane-cpx32-k135 names this template in
+      # bex.co/returns-to, and the cx-return CronJob moves the control plane
+      # back once a probe create of cx33 succeeds.
       name: bex-control-plane-k135
   # 3 = etcd quorum (rearchitecture decision 2) — CP is HA and tainted; the KCP
   # webhook forbids even counts with stacked etcd.
@@ -2593,6 +2595,12 @@ kind: HCloudMachineTemplate
 metadata:
   name: bex-control-plane-cpx32-k135
   namespace: bex-capi
+  annotations:
+    # The control plane's fallback during a cx33 stock-out, and the cx
+    # template it stands in for, which the cx-return CronJob moves the control
+    # plane back to (docs/ADR053 § Fallback). Metadata, not spec: an apply adds
+    # it to the live template without a roll.
+    bex.co/returns-to: bex-control-plane-k135
 spec:
   template:
     spec:

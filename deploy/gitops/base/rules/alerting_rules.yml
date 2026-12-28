@@ -2052,6 +2052,32 @@ groups:
           summary: "Hetzner refused a {{ $labels.server_type }} server for {{ $labels.pool }}: {{ or $labels.error $labels.reason }}"
           description: "CAPH could not create a {{ $labels.server_type }} server for {{ $labels.pool }}: Hetzner answered {{ or $labels.error \"no error code\" }} (CAPH reason {{ $labels.reason }}). resource_unavailable is a stock-out of that type in the pool's location: the pool cannot grow until Hetzner restocks it or the pool moves to another type (docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out). resource_limit_exceeded is a project limit, shared vCPUs or primary IPs, raised in the Hetzner Console. Pods that need this pool stay Pending meanwhile. Read: kubectl -n bex-capi get hcloudmachines -o wide, and CAPH's log in Loki: {namespace=\"caph-system\", service=\"caph\"} |= \"failed to create HCloud server\". Runbook: docs/ADR010-observability.md#tenant-capacity"
 
+      # The cx-return CronJob moves a pool off its cpx fallback once Hetzner
+      # creates its cx type again (deploy/gitops/charts/cx-return, ADR053 §
+      # Fallback, w22/m1235). A run exits 3 while a pool waits for the user,
+      # after seven refusals in a row, and 1 on an error, so a day and two
+      # hours without a success means it needs a person. A CronJob that never
+      # succeeded counts from its creation, as BackupCronJobStale does.
+      - alert: CxReturnNeedsYou
+        expr: |
+          (
+            (time() - kube_cronjob_status_last_successful_time{namespace="bex-capi", cronjob="cx-return"}) > (26 * 3600)
+            or
+            (
+              (time() - kube_cronjob_created{namespace="bex-capi", cronjob="cx-return"}) > (26 * 3600)
+              unless on(namespace, cronjob)
+                kube_cronjob_status_last_successful_time{namespace="bex-capi", cronjob="cx-return"}
+            )
+          )
+          and on(namespace, cronjob)
+            (kube_cronjob_spec_suspend{namespace="bex-capi", cronjob="cx-return"} == 0)
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cx-return has not succeeded in >26h: a pool on its cpx fallback may wait for you"
+          description: "The cx-return CronJob, which moves a pool off its cpx fallback once Hetzner creates its cx type again, has not succeeded in over 26h. Either Hetzner refused a pool's cx type on seven daily probes in a row and the move back is yours (the newest job's log lists the dates; once decided, cx_return.py clear <pool> starts the probes again), or its runs fail. Read: kubectl -n bex-capi get jobs -l batch.kubernetes.io/cronjob-name=cx-return, the newest job's log, and kubectl -n bex-capi get configmap cx-return-history -o yaml. Runbook: docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out"
+
       # The autoscaler backed a pool off after a failed scale-up. `reason` is
       # its error code: timeout (the new nodes did not register within 15
       # minutes, as when Hetzner refuses their servers), ProvisioningFailed

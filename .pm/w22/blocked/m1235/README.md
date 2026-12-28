@@ -1,37 +1,37 @@
 # w22 · m1235 — A fixed pool that fell back to cpx returns to cx by itself once Hetzner creates the cx type
 
-**Worker:** worker22 **Goal:** after a stock-out moves a fixed pool or the control plane onto its [ADR053 § Fallback](../../../docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out) cpx template, a watcher probes for the cx type every day and moves the pool back right after a probe create succeeds, one pool at a time, workers before the control plane, with git as the pools' source of truth; after seven refusals in a row it hands the move to the user with the history. **Status:** todo
+**Worker:** worker22 **Goal:** after a stock-out moves a fixed pool or the control plane onto its [ADR053 § Fallback](../../../../docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out) cpx template, a watcher probes for the cx type every day and moves the pool back right after a probe create succeeds, one pool at a time, workers before the control plane, with git as the pools' source of truth; after seven refusals in a row it hands the move to the user with the history. **Status:** blocked (t001, t002, t003, t004, t006, t007, t008 done; t005 built and shipped, waiting for its first scheduled run)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Each fallback template names the cx template its pool returns to, and the validator's expected types can be flipped mechanically | 45m | — |
-| [t002](t002.md) | The watcher's decision: from the overlay, the cluster and the probe history, one next step, with the user's ordering | 1h30m | t001 |
-| [t003](t003.md) | The probe, the cluster read and the repoint as code, with a dry run that makes none of them | 1h15m | t001, t002 |
-| [t004](t004.md) | ADR053 § Fallback says what watches and moves pools back | 30m | t002, t003 |
-| [t005](t005.md) | The watcher runs daily on `main`: a scheduled job commits the repoint and starts the roll (needs the user's grant) | 1h | t003, t004 |
-| [t006](t006.md) | Exercise: a dry run against production prints the probe and the repoint and makes neither | 45m | t003 |
-| [t007](t007.md) | Simplify | 20m | t005, t006 |
-| [t008](t008.md) | Test coverage | 30m | t005, t006 |
+| [t001](done/t001.md) | Each fallback template names the cx template its pool returns to, and the validator's expected types can be flipped mechanically — **DONE** | 45m | — |
+| [t002](done/t002.md) | The watcher's decision: from the overlay, the cluster and the probe history, one next step, with the user's ordering — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | The probe, the cluster read and the repoint as code, with a dry run that makes none of them — **DONE** | 1h15m | t001, t002 |
+| [t004](done/t004.md) | ADR053 § Fallback says what watches and moves pools back — **DONE** | 30m | t002, t003 |
+| [t005](t005.md) | The watcher runs daily in the cluster: a CronJob in `bex-capi` probes, moves the pool back and starts the roll (the user's answer of 2026-12-28: "尽量少用 github actions") | 1h | t003, t004 |
+| [t006](done/t006.md) | Exercise: a dry run against production prints the probe and the repoint and makes neither — **DONE** | 45m | t003 |
+| [t007](done/t007.md) | Simplify — **DONE** | 20m | t005, t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t005, t006 |
 | [t009](t009.md) | Closeout | 15m | t007, t008 |
 
 Total: **9 tasks, ~6h50m**.
 
 ## Definition of done
 
-1. [ADR053 § Fallback](../../../docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out) says what watches and moves pools back: where it runs, how its change reaches `main` and the cluster, the order it moves pools in, where the probe history lives and how the seventh refusal reaches the user. The sentence "Whether something should watch for cx stock and start such moves is the user's decision … the user has not asked for one" is replaced by the user's decision of 2026-12-28 (t004).
+1. [ADR053 § Fallback](../../../../docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out) says what watches and moves pools back: where it runs, how its change reaches the cluster, the order it moves pools in, where the probe history lives and how the seventh refusal reaches the user. The sentence "Whether something should watch for cx stock and start such moves is the user's decision … the user has not asked for one" is replaced by the user's decision of 2026-12-28 (t004).
 2. The watcher's decision logic has tests for a refused probe, a successful probe, a mid-roll stock-out and the seventh refusal, and for its order: one pool at a time, workers before the control plane (t002).
 3. One exercise shows it end to end without touching a production pool: a dry run against production prints the probe and the repoint it would make and makes neither, or a dev-N or mock-cluster pool pointed at a cpx template moves to its cx template (t006).
-4. It runs by itself: a scheduled run on `main` reads production and, with every fixed pool on cx, ends with nothing to probe (t005).
-5. Git stays the pools' source of truth: the watcher never leaves the cluster running a template that `cluster.yaml` or `sandbox-pool.yaml` on `main` does not name. A repoint is a commit on `main` before anything is applied.
+4. It runs by itself: a scheduled run of the cx-return CronJob in production reads the cluster and, with every fixed pool on cx, ends with nothing to probe (t005). Amended 2026-12-28 from "a scheduled run on `main`" by the user's answer on t005: not GitHub Actions.
+5. Git stays the pools' source of truth: the watcher never leaves the cluster running a template that `cluster.yaml` or `sandbox-pool.yaml` on `main` does not name. Git names each pool's cx template and declares its fallback (`bex.co/returns-to`); which of the two a pool runs is chosen in the cluster, and an apply of the overlay keeps that choice (`scripts/ops/capi-apply.sh`). Amended 2026-12-28 from "a repoint is a commit on `main` before anything is applied" by the user's answer on t005.
 
 ## Constraints (the user's, 2026-12-28)
 
 - One pool at a time. Workers before the control plane. The control plane one member at a time, so etcd keeps quorum.
 - Git stays the pools' source of truth (definition of done point 5).
 - No production pool is touched to prove it (definition of done point 3).
-- A new credential, GitHub secret, or CI job that can write to the repository or the cluster is the user's grant. A worker does not create it: ship what the repository can carry (logic, tests, a dry run) and park with the exact grant (t005).
+- A new credential, GitHub secret, or CI job that can write to the repository or the cluster is the user's grant. A worker does not create it: ship what the repository can carry (logic, tests, a dry run) and park with the exact grant (t005). On 2026-12-28 the user granted the watcher's writes to the cluster, outside GitHub Actions ("尽量少用 github actions"); a new secret or external credential is still theirs (t005).
 - A worker on this milestone creates no Hetzner server except, if its exercise needs one, a single probe exactly as ADR053 § Fallback "Moving back to cx" step 1 says: IPv6 only, no placement group, `start_after_create: false`, deleted by id at once and the 404 confirmed. Production is read-only for this milestone's workers.
 
 ## Triage findings (2026-12-28, `/loopx w22`, `main` at `ff31e56ad8`)
@@ -45,8 +45,8 @@ Total: **9 tasks, ~6h50m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w22/153](../done/153.md), filed by the `/loopx w22` orchestrator on 2026-12-28 from the user's provisioning review (item 2): the user decided to build the watcher ("做和 land"), which answers ADR053 § Fallback's open question.
-- **Goal linkage:** cost per customer on the cluster bex runs itself. [ADR053](../../../docs/ADR053-node-instance-types.md) decision 2, the user's principle of 2026-12-27: autoscaling opens whatever type is in stock, planned growth opens cx, and cx replaces the rest once it can. `bex-tenant-0`'s overflow already hands its cpx42 back by itself (w22/m1231); this milestone does the same for the fixed pools and the control plane.
+- **Source:** promoted from [w22/153](../../done/153.md), filed by the `/loopx w22` orchestrator on 2026-12-28 from the user's provisioning review (item 2): the user decided to build the watcher ("做和 land"), which answers ADR053 § Fallback's open question.
+- **Goal linkage:** cost per customer on the cluster bex runs itself. [ADR053](../../../../docs/ADR053-node-instance-types.md) decision 2, the user's principle of 2026-12-27: autoscaling opens whatever type is in stock, planned growth opens cx, and cx replaces the rest once it can. `bex-tenant-0`'s overflow already hands its cpx42 back by itself (w22/m1231); this milestone does the same for the fixed pools and the control plane.
 - **Expected outcome:** a pool that a stock-out moved to cpx returns to cx within a day of Hetzner creating the type, with nobody probing by hand. The fallback costs 2.3 to 4.4 times its cx type (ADR053 § Context): the control plane on cpx32 cost about $96 a month more than on cx33, and the sandbox node on cpx42 about $47 more than on cx53.
 - **Why now:** stock-outs recur (ADR053 § Context lists seven since 2026-07-09), and each move back so far cost an hour or more of probes by hand. The user decided to build it on 2026-12-28.
 - **Render parity omitted:** pure infrastructure, with no REST, GraphQL, MCP or dashboard surface.

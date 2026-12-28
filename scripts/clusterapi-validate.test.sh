@@ -719,6 +719,8 @@ set_stage() {
     N="$name" V="v$v" yq -i '(select(.kind=="MachineDeployment" and .metadata.name==strenv(N)) | .spec.template.spec.version) = strenv(V)' "$file"
   fi
   N="$infra" S="$(selector "$v")" yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name==strenv(N)) | .spec.template.spec.imageName) = strenv(S)' "$file"
+  # A fallback boots its cx template's snapshot (w22/m1235), so the pair moves together.
+  N="$infra" S="$(selector "$v")" yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.annotations."bex.co/returns-to"==strenv(N)) | .spec.template.spec.imageName) = strenv(S)' "$file"
 }
 # set_fleet <dir> <version>: the control plane and every pool of both overlays.
 set_fleet() {
@@ -818,8 +820,8 @@ yq -i 'del(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-sandbo
 assert "a new sandbox template without publicNetwork" 1 "$d" "HCloudMachineTemplate/bex-sandbox-k135-cpx42-ipv4 has publicNetwork"
 
 # The sandbox pool runs one IPv4-only cx53 in tenant-large (w22/m1232). Its
-# cpx42 templates stay as the stock-out fallback, but pointing the pool at
-# either is a flip the validator must be told about.
+# cpx42 templates stay as the stock-out fallback, chosen in the cluster: git
+# never points the pool at either (w22/m1235).
 sandbox_md='select(.kind=="MachineDeployment" and .metadata.name=="bex-sandbox") | .spec.template.spec.infrastructureRef.name'
 sandbox_cx53='select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-sandbox-k135-cx53-ipv4") | .spec.template.spec'
 d="$(fixture sandbox-back-on-cpx42)"
@@ -827,7 +829,8 @@ yq -i "($sandbox_md) = \"bex-sandbox-k135-cpx42\"" "$d/sandbox-pool.yaml"
 assert "the sandbox pool back on its dual-stack cpx42" 1 "$d" "bex-sandbox's HCloudMachineTemplate 'bex-sandbox-k135-cpx42' is type 'cpx42' in placement group 'tenant-large' with publicNetwork enableIPv4 'null', enableIPv6 'null' (want cx53"
 d="$(fixture sandbox-on-cpx42-ipv4)"
 yq -i "($sandbox_md) = \"bex-sandbox-k135-cpx42-ipv4\"" "$d/sandbox-pool.yaml"
-assert "the sandbox pool on its cpx42 fallback" 1 "$d" "'bex-sandbox-k135-cpx42-ipv4' is type 'cpx42' in placement group 'tenant-large' with publicNetwork enableIPv4 'true', enableIPv6 'false'"
+assert "git naming the sandbox pool's cpx42 fallback" 1 "$d" "'bex-sandbox-k135-cpx42-ipv4' is type 'cpx42' in placement group 'tenant-large' with publicNetwork enableIPv4 'true', enableIPv6 'false'" \
+  "bex-sandbox names its fallback HCloudMachineTemplate 'bex-sandbox-k135-cpx42-ipv4' (cpx42) in git: name bex-sandbox-k135-cx53-ipv4"
 d="$(fixture sandbox-on-cx43)"
 yq -i "($sandbox_cx53 | .type) = \"cx43\"" "$d/sandbox-pool.yaml"
 assert "the sandbox pool on a cx43, whose disk its images outgrew" 1 "$d" "is type 'cx43' in placement group 'tenant-large'"
@@ -853,18 +856,72 @@ assert "an exemption left behind by a removed template" 1 "$d" "names HCloudMach
 d="$(fixture public-network-control-plane)"
 yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-control-plane-k135") | .metadata.name) = "bex-control-plane-k136"' "$d/cluster.yaml"
 yq -i '(select(.kind=="KubeadmControlPlane") | .spec.machineTemplate.infrastructureRef.name) = "bex-control-plane-k136"' "$d/cluster.yaml"
+yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-control-plane-cpx32-k135") | .metadata.annotations."bex.co/returns-to") = "bex-control-plane-k136"' "$d/cluster.yaml"
 assert "a new dual-stack control-plane template" 0 "$d"
 
 # The control plane runs cx33 (w22/m1232). cpx32 is its stock-out fallback,
-# reached only by flipping the check with the overlay, and the 4 GB cx23 is
-# below a member's working set.
+# chosen in the cluster while git keeps naming cx33 (w22/m1235), and the 4 GB
+# cx23 is below a member's working set.
 kcp_ref='select(.kind=="KubeadmControlPlane") | .spec.machineTemplate.infrastructureRef.name'
 d="$(fixture control-plane-back-on-cpx32)"
 yq -i "($kcp_ref) = \"bex-control-plane-cpx32-k135\"" "$d/cluster.yaml"
-assert "the control plane back on cpx32 without the check's flip" 1 "$d" "control-plane template 'bex-control-plane-cpx32-k135' uses 'cpx32' (want cx33"
+assert "git naming the control plane's cpx32 fallback" 1 "$d" "control-plane template 'bex-control-plane-cpx32-k135' uses 'cpx32' (want cx33" \
+  "bex-control-plane names its fallback HCloudMachineTemplate 'bex-control-plane-cpx32-k135' (cpx32) in git: name bex-control-plane-k135"
 d="$(fixture control-plane-on-cx23)"
 yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-control-plane-k135") | .spec.template.spec.type) = "cx23"' "$d/cluster.yaml"
-assert "the control plane on the 4 GB cx23" 1 "$d" "control-plane template 'bex-control-plane-k135' uses 'cx23' (want cx33: never the 4 GB cx23"
+assert "the control plane on the 4 GB cx23" 1 "$d" "control-plane template 'bex-control-plane-k135' uses 'cx23' (want cx33"
+
+# ── w22/m1235: git names each pool's cx template; a fallback names it ───────
+# During a stock-out a pool runs its cpx fallback, chosen in the cluster, and
+# the cx-return CronJob moves it back to the template the fallback's
+# bex.co/returns-to names. Git never names the fallback for the pool.
+cp_fallback='select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-control-plane-cpx32-k135")'
+sb_fallback='select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-sandbox-k135-cpx42-ipv4")'
+returns_to='.metadata.annotations."bex.co/returns-to"'
+d="$(fixture pair-target-missing)"
+yq -i "($cp_fallback | $returns_to) = \"bex-control-plane-k136\"" "$d/cluster.yaml"
+assert "a fallback that returns to a template its file does not declare" 1 "$d" "bex-control-plane-cpx32-k135 names bex-control-plane-k136 in bex.co/returns-to, which"
+d="$(fixture pair-target-in-other-file)"
+yq -i "($sb_fallback | $returns_to) = \"bex-tenant-xl-k135-cx53-ipv4\"" "$d/sandbox-pool.yaml"
+assert "a fallback that returns to a template in another file" 1 "$d" "bex-sandbox-k135-cpx42-ipv4 names bex-tenant-xl-k135-cx53-ipv4 in bex.co/returns-to, which"
+d="$(fixture pair-target-not-cx)"
+yq -i "($sb_fallback | $returns_to) = \"bex-sandbox-k135-cpx42\"" "$d/sandbox-pool.yaml"
+assert "a fallback that returns to another cpx" 1 "$d" "names bex-sandbox-k135-cpx42 in bex.co/returns-to, whose type cpx42 is not cx"
+d="$(fixture pair-source-is-cx)"
+yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-tenant-0-k135-cx33-ipv4") | .metadata.annotations."bex.co/returns-to") = "bex-tenant-0-k135-cx43-ipv4"' "$d/cluster.yaml"
+assert "a cx template that names a return" 1 "$d" "bex-tenant-0-k135-cx33-ipv4 is a cx33 and names bex-tenant-0-k135-cx43-ipv4"
+d="$(fixture pair-other-image)"
+yq -i "($sb_fallback | .spec.template.spec.imageName) = \"bex-worker-k8s-1-35-r20990101\"" "$d/sandbox-pool.yaml"
+assert "a fallback on another snapshot than its cx template" 1 "$d" "bex-sandbox-k135-cpx42-ipv4 boots bex-worker-k8s-1-35-r20990101 but bex-sandbox-k135-cx53-ipv4"
+d="$(fixture pair-other-group)"
+yq -i "($cp_fallback | .spec.template.spec.placementGroupName) = \"platform\"" "$d/cluster.yaml"
+assert "a fallback in another spread group than its cx template" 1 "$d" "bex-control-plane-cpx32-k135 is in spread group platform but bex-control-plane-k135"
+d="$(fixture pair-other-network)"
+yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-sandbox-k135-cpx42") | .metadata.annotations."bex.co/returns-to") = "bex-sandbox-k135-cx53-ipv4"' "$d/sandbox-pool.yaml"
+assert "a dual-stack fallback that returns to an IPv4-only template" 1 "$d" "bex-sandbox-k135-cpx42 has publicNetwork null but bex-sandbox-k135-cx53-ipv4"
+d="$(fixture pair-target-shared)"
+yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-control-plane-cpx32-k135") | .metadata.name) = "bex-control-plane-cpx32-k135-b"' "$d/cluster.yaml"
+cat >>"$d/cluster.yaml" <<'YAML'
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  name: bex-control-plane-cpx32-k135
+  namespace: bex-capi
+  annotations:
+    bex.co/returns-to: bex-control-plane-k135
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35-r20261218
+      placementGroupName: control-plane
+      type: cpx32
+YAML
+assert "two fallbacks that return to one cx template" 1 "$d" "bex-control-plane-cpx32-k135-b and bex-control-plane-cpx32-k135 in"
+d="$(fixture lg-on-unpaired-cpx)"
+yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-tenant-lg-k135-cx43-ipv4") | .spec.template.spec.type) = "cpx42"' "$d/cluster.yaml"
+yq -i '(select(.kind=="MachineDeployment" and .metadata.name=="bex-tenant-lg") | .spec.template.spec.infrastructureRef.name) = "bex-tenant-lg-k135-cx43-ipv4"' "$d/cluster.yaml"
+assert "a worker pool on a cpx template in git" 1 "$d" "bex-tenant-lg names HCloudMachineTemplate 'bex-tenant-lg-k135-cx43-ipv4' (cpx42), which is not cx"
 
 # ── No check pipes its text into `grep -q` ───────────────────────────────────
 # The race clusterapi-validate.sh's header describes lost about one match in 600

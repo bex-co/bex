@@ -74,6 +74,7 @@ ELSEWHERE = {
     "scripts/private-ingress-deny-check.test.sh": ".github/workflows/gitops.yml",
     "scripts/test_alert_digest.py": ".github/workflows/gitops.yml",
     "scripts/test_prometheus_backup.py": ".github/workflows/gitops.yml",
+    "scripts/test_cx_return.py": ".github/workflows/gitops.yml",
     "scripts/argocd-daemonset-health.test.sh": ".github/workflows/gitops.yml",
     "scripts/etcd-backup-cert-guard.test.sh": ".github/workflows/gitops.yml",
     "scripts/gitops-checks.test.sh": ".github/workflows/gitops.yml",

@@ -263,8 +263,10 @@ jobs:
             bex-platform-unhealthy-5m
 
       # --- apply the overlay -> the cluster reconciles its own machines ---
+      # A pool the cluster moved onto its cpx fallback during a cx stock-out
+      # stays on it; the cx-return CronJob moves it back (docs/ADR053 § Fallback).
       - name: apply CAPH overlay
-        run: kubectl apply -f infra/clusterapi/overlays/hetzner-caph/cluster.yaml
+        run: bash scripts/ops/capi-apply.sh infra/clusterapi/overlays/hetzner-caph/cluster.yaml
       # A version bump is not complete when the desired object merely applies.
       # Wait for KCP and every MachineDeployment to finish their own staged
       # rollout and for every replacement Node's kubelet to report that version.

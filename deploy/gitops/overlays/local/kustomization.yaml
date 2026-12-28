@@ -272,6 +272,14 @@ patches:
         name: prometheus-backup
         namespace: argocd
       $patch: delete
+  # Nor the cx-return CronJob: the CAPD mock cluster has no Hetzner (w22/m1235).
+  - patch: |-
+      apiVersion: argoproj.io/v1alpha1
+      kind: Application
+      metadata:
+        name: cx-return
+        namespace: argocd
+      $patch: delete
   # The plugin itself remains installed for local migration tests, but the
   # disposable cluster has no object-store credential Secrets.
   - patch: |-

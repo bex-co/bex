@@ -28,7 +28,7 @@ Not applied here (no Hetzner account); the manifest is structurally complete.
 
 CAPI reads a worker pool's machine template only when it creates a machine, so an applied edit changes no running node.
 
-- **`cluster.yaml` is applied by the push.** `.github/workflows/app-cluster.yml` runs `kubectl apply -f cluster.yaml` on production for every push to `main` that touches this directory. Merge an edit to one of its templates only when production may have it. Skip step 2 below for it.
+- **`cluster.yaml` is applied by the push.** `.github/workflows/app-cluster.yml` runs `scripts/ops/capi-apply.sh cluster.yaml` on production for every push to `main` that touches this directory: a `kubectl apply -f` that keeps a pool the cluster moved onto its cpx fallback during a cx stock-out on that fallback ([ADR053 § Fallback](../../../../docs/ADR053-node-instance-types.md#fallback-fsn1-cx-stock-out)). Merge an edit to one of its templates only when production may have it. Skip step 2 below for it.
 - **`sandbox-pool.yaml` and `sandbox-metal.yaml` are applied by hand.** An edit merged there changes nothing until someone applies it (step 2).
 
 The sandbox pool kept downloading gVisor from a dead `latest` URL for months after the pinned, digest-checked install was committed, and on 2026-11-04 a replacement node joined without the runtime (w9-routine/074).

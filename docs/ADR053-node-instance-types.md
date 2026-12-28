@@ -1,6 +1,6 @@
 # ADR053 — Node instance-type policy (cx by default; cpx overflow and fallback)
 
-**Status:** Accepted (2026-08-08). Amended 2026-12-27 by the user: `bex-tenant-0` is cx43 (w22/m1229) and held at eight (w22/m1230), and it overflows onto cpx42 (w22/m1231, checked on production on 2026-12-28). Amended 2026-12-28 by the user: the control plane is back on cx33 and `bex-sandbox` is on cx53, each moved only after a probe create of its type succeeded (w22/m1232, § Fallback).
+**Status:** Accepted (2026-08-08). Amended 2026-12-27 by the user: `bex-tenant-0` is cx43 (w22/m1229) and held at eight (w22/m1230), and it overflows onto cpx42 (w22/m1231, checked on production on 2026-12-28). Amended 2026-12-28 by the user: the control plane is back on cx33 and `bex-sandbox` is on cx53, each moved only after a probe create of its type succeeded (w22/m1232, § Fallback). Amended 2026-12-28 by the user: a pool on its cpx fallback returns to cx by itself, moved by the cx-return CronJob in the cluster, not by GitHub Actions (w22/m1235, § Fallback).
 
 ## Context
 
@@ -34,7 +34,7 @@ A Primary IPv4 adds $0.60. `ccx43` (16 dedicated vCPU / 64 GB / 360 GB) is $325.
 3. **`bex-tenant-0` is held at eight cx43** (§ Fixed at eight), because a node handed back during a stock-out may not come back.
 4. **`bex-tenant-0` overflows onto up to three cpx42, which the autoscaler adds and removes** (§ Overflow onto cpx). Only pods the autoscaler can move back go there.
 5. **`bex-tenant-xl` stays on cx53 and has no overflow** (the user, 2026-11-02, kept on 2026-12-27). It has run two cx53 since 2026-12-20 (w4/761). While cx53 has no stock, `pro-plus` and `pro-max` services wait for a node.
-6. **The control plane, `bex-platform`, `bex-tenant-lg` and `bex-tenant-burst` fall back to cpx of the same size by hand** (§ Fallback). They are fixed in size, so a stock-out matters only when a node must be replaced or a Kubernetes hop rolls the pool.
+6. **The control plane, `bex-platform`, `bex-tenant-lg` and `bex-tenant-burst` fall back to cpx of the same size by hand, and return to cx by themselves** (§ Fallback). They are fixed in size, so a stock-out matters only when a node must be replaced or a Kubernetes hop rolls the pool. Git names each pool's cx template throughout; the fallback is chosen in the cluster, and the cx-return CronJob moves the pool back once a probe create of its cx type succeeds (the user, 2026-12-28, w22/m1235).
 7. **The control plane never runs on the 4 GB cx23.** Its live memory is about 3.8 GiB.
 
 ## Pools
@@ -58,6 +58,7 @@ Since 23:40Z on 2026-12-27 `bex-tenant-0` has run eight Ready cx43 (w22/m1230). 
 - It pins the types of the control plane (cx33, since w22/m1232), `bex-tenant-burst` (cx33), `bex-sandbox` (cx53, IPv4 only, since w22/m1232) and the overflow pool (cpx42).
 - It pins the ranges of `bex-platform`, `bex-tenant-0`, `bex-tenant-burst`, the serving pools and the overflow pool.
 - It pins the spread group of `bex-tenant-0`, the serving pools and the overflow pool, and checks every group's total (§ Spread placement groups).
+- It fails when git names a cpx or ccx template for a pool other than the overflow pool and `bex-tenant-xxl`, and it checks each fallback's `bex.co/returns-to` (§ Fallback).
 
 ## General tenant pool on cx43 (2026-12-27, w22/m1229)
 
@@ -131,20 +132,34 @@ Hetzner holds at most 10 servers in a spread group and refuses the 11th with `pl
 
 ## Fallback (fsn1 cx stock-out)
 
+Git names each pool's cx template, during a stock-out too. A pool's fallback is a cpx template beside it whose `bex.co/returns-to` annotation names that cx template, and which of the two the pool runs is chosen in the cluster (the user, 2026-12-28, w22/m1235). So the cluster only ever runs a template git declares for the pool, and nothing is committed to move a pool either way. `scripts/clusterapi-validate.sh` holds the pairs: git must name a cx template for every fixed pool and the control plane, and a fallback must name a cx template in its own file, on the same snapshot, placement group and network, one fallback per cx template.
+
 For a fixed pool or the control plane that must replace nodes while Hetzner has no cx:
 
-1. Add a cpx template of the same size for the pool, on the snapshot its cx template boots, named for the current minor (`bex-platform-k135-cpx32-ipv4`, for example) and IPv4 only, as `scripts/clusterapi-validate.sh` requires of a new worker template. The control plane keeps its pair, `bex-control-plane-k135` and `bex-control-plane-cpx32-k135`.
-2. Repoint the pool and, for the control plane or `bex-tenant-burst`, the validator's expected type, in the same commit.
-3. Apply as § Changing a pool's type says.
+1. Add a cpx template of the same size for the pool, on the snapshot its cx template boots, named for the current minor (`bex-platform-k135-cpx32-ipv4`, for example), IPv4 only as `scripts/clusterapi-validate.sh` requires of a new worker template, and with `bex.co/returns-to` naming the cx template. Two pairs are in the overlay: `bex-control-plane-cpx32-k135` returns to `bex-control-plane-k135`, and `bex-sandbox-k135-cpx42-ipv4` (a cpx42, because the node's images outgrew a cx43's disk) to `bex-sandbox-k135-cx53-ipv4`. A push applies `cluster.yaml`; a template in `sandbox-pool.yaml` is applied by hand ([the overlay's README](../infra/clusterapi/overlays/hetzner-caph/README.md#changing-a-machine-template-production), step 2).
+2. Move the pool in the cluster: `python3 deploy/gitops/charts/cx-return/cx_return.py fallback <pool>` with the production kubeconfig points its `infrastructureRef` (the KubeadmControlPlane's `machineTemplate` for the control plane) at the fallback, only if it still names the cx template. `app-cluster.yml` applies `cluster.yaml` with `scripts/ops/capi-apply.sh`, which keeps a pool on the fallback the cluster chose, so a later push neither moves it back while Hetzner refuses cx nor undoes the CronJob's move.
+3. The pool rolls as § Changing a pool's type says.
 
-**Moving back to cx (the user, 2026-12-28, w22/m1232).** A pool returns to cx the same way, behind a create:
+**Moving back to cx (the user, 2026-12-28, w22/m1232 and w22/m1235).** The cx-return CronJob (`deploy/gitops/charts/cx-return/`, daily at 06:17 UTC in `bex-capi`) moves a pool on its fallback back, behind a create:
 
-1. **Probe with a real create**, because `available` is unreliable (§ Context): one server of the type in fsn1, IPv6 only, with no placement group and `start_after_create: false`, so it takes no Primary IPv4 and costs a few cents. Delete it by id as soon as it exists and confirm the delete with a 404. A refused create (`resource_unavailable`) costs nothing.
-2. **Repoint only after the probe succeeds**, right after it, with the validator's expected type in the same commit. `app-cluster.yml` applies `cluster.yaml` alone, so `sandbox-pool.yaml` is applied by hand (`kubectl apply -f`), also right after a successful probe.
-3. **A stock-out mid-roll leaves the old nodes serving.** The roll surges first, and `scripts/ops/wait-capi-rollout.sh` retries a Machine Hetzner refused. If the `app-cluster.yml` run ends short, the new template stays, the healthy nodes keep serving, and the rollout wait runs again on a 24-hour date gate. Repoint back to the fallback only if the pool has no Ready node, or the control plane fewer than three healthy etcd members.
-4. **While Hetzner refuses the probe, retry it on a 24-hour date gate.** After seven refusals in a row, a week of daily probes, the move goes to the user with that history.
+1. **Probe with a real create**, because `available` is unreliable (§ Context): one server of the type in fsn1, IPv6 only, with no placement group and `start_after_create: false`, so it takes no Primary IPv4 and costs a few cents. It is deleted by id as soon as it exists, and a 404 confirms the delete. A refused create (`412 resource_unavailable`) costs nothing. Any other answer is an error: the run fails and counts no refusal. A run first deletes any probe server (label `bex.co/stock-probe=true`) an earlier run left.
+2. **Move only after the probe succeeds**, right after it: the CronJob points the pool back at the cx template git names, with a replace that fails if the pool changed since it was read.
+3. **A stock-out mid-roll leaves the old nodes serving.** The roll surges first. The CronJob waits up to 50 minutes for it, deleting each Machine Hetzner refused a server for so that its MachineSet or KubeadmControlPlane asks again, as `scripts/ops/wait-capi-rollout.sh` does; the next day's run waits again. It moves the pool back to the fallback only if the pool has no Ready node, or the control plane fewer than three healthy etcd members.
+4. **While Hetzner refuses the probe, the next is 24 hours later**; a run that starts up to two hours early on the next day still probes. After seven refusals in a row, a week of daily probes, the move goes to the user: the run lists the seven dates, the pool is not probed again, and every run exits 3, so `CxReturnNeedsYou` fires once the CronJob has not succeeded for 26 hours. `cx_return.py clear <pool>` starts the probes again.
 
-The control plane moved back to cx33 this way on 2026-12-28: five probes were refused between 03:16 and 03:26Z, the sixth was created at 03:27Z, and the repoint pushed 93 seconds later rolled all three members onto cx33 by 03:41Z, each surge created at the first ask (w22/m1232/t002). `bex-sandbox` followed from cpx42 to cx53 (w22/m1232/t001). Eleven probes were refused between 03:14 and 03:54Z and the twelfth created at 03:57Z. The pool's overlay is applied by hand, not by `app-cluster.yml`, so the apply waited for another successful probe, the ninth after it, at 04:13Z; Hetzner refused the surge cx53 itself 16 times in a row, each retried after a minute by `scripts/ops/wait-capi-rollout.sh` run by hand, and created it at 04:40Z. A pre-drain hook on the old Machine held its drain until it ran no sandbox, so the roll ended no session. Whether something should watch for cx stock and start such moves is the user's decision, open since 2026-12-27; the user has not asked for one.
+**Order.** One pool at a time: nothing starts while any pool's Machines run a template other than the one the pool names. Worker pools go first, by name, then the control plane, which replaces one member at a time so etcd keeps quorum. A worker whose probe was refused, or that went to the user, does not hold the control plane back: its cx type is not the control plane's.
+
+**History.** Each pool's refusals are in ConfigMap `bex-capi/cx-return-history`, one JSON value per pool. A pool back on cx, by the CronJob or by hand, drops its entry.
+
+**Where it runs (the user, 2026-12-28).** In the cluster, because the user asked to use GitHub Actions as little as possible ("尽量少用 github actions"). A scheduled workflow would have needed a `GITHUB_TOKEN` that pushes to `main` and dispatches `app-cluster.yml`, and the production credentials on a runner. A `/loopx w22` routine on the user's machine was not chosen either: it runs only while that machine and a session are up, so a daily probe could be missed for days, and it would have needed the same commit-and-dispatch path. The CronJob runs beside the pools with what the node fence already holds:
+
+- CAPH's own Hetzner token (`bex-capi/hetzner`, its `hcloud` key alone), so no new secret.
+- A Role in `bex-capi` and nothing cluster-wide: read the pools, their Machines and templates; update a MachineDeployment or the KubeadmControlPlane; delete a Machine; its own ConfigMap.
+- Egress to `api.hetzner.cloud` and the API server only.
+
+`cx_return.py plan [--pretend-fallback POOL]` prints what a run would do and sends only reads; `scripts/test_cx_return.py` tests the decision, the probe and the moves.
+
+The control plane moved back to cx33 by hand on 2026-12-28, as steps 1 to 3 describe: five probes were refused between 03:16 and 03:26Z, the sixth was created at 03:27Z, and the repoint pushed 93 seconds later rolled all three members onto cx33 by 03:41Z, each surge created at the first ask (w22/m1232/t002). `bex-sandbox` followed from cpx42 to cx53 (w22/m1232/t001). Eleven probes were refused between 03:14 and 03:54Z and the twelfth created at 03:57Z. Its overlay was applied by hand, so the apply waited for another successful probe, the ninth after it, at 04:13Z; Hetzner refused the surge cx53 itself 16 times in a row, each retried after a minute by `scripts/ops/wait-capi-rollout.sh` run by hand, and created it at 04:40Z. A pre-drain hook on the old Machine held its drain until it ran no sandbox, so the roll ended no session. The user decided on 2026-12-28 that something watches for cx stock and makes such moves ("做和 land"), and that it runs in the cluster rather than in GitHub Actions ("尽量少用 github actions", w22/m1235).
 
 Until the user decides whether a Kubernetes hop of `bex-tenant-0` may use cpx42 (open since w22/m1230), a hop rolls it one surge cx43 at a time and, while Hetzner has none, waits with the old nodes still serving.
 

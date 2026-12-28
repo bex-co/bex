@@ -10320,6 +10320,54 @@ dashboards:
                "legendFormat": "{{node_group}} max"
               }
              ]
+            },
+            {
+             "id": 35,
+             "type": "timeseries",
+             "title": "cx-return: time since its last successful run",
+             "description": "The cx-return CronJob moves a fixed pool or the control plane off its cpx fallback once a probe create of its cx type succeeds (docs/ADR053-node-instance-types.md, Fallback; w22/m1235). It runs daily, so the line saws up to about a day. It climbs past that while a pool waits for the user after seven refusals in a row (every run then exits 3) or while its runs fail; a CronJob that never succeeded counts from its creation, as CxReturnNeedsYou does, which fires at the 26-hour red line. Its runs are the bex-capi Jobs labelled batch.kubernetes.io/cronjob-name=cx-return, and each pool's refusals are in ConfigMap bex-capi/cx-return-history.",
+             "gridPos": {
+              "h": 8,
+              "w": 24,
+              "x": 0,
+              "y": 156
+             },
+             "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+             },
+             "fieldConfig": {
+              "defaults": {
+               "unit": "s",
+               "min": 0,
+               "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                 {
+                  "color": "green",
+                  "value": null
+                 },
+                 {
+                  "color": "red",
+                  "value": 93600
+                 }
+                ]
+               },
+               "custom": {
+                "thresholdsStyle": {
+                 "mode": "line"
+                }
+               }
+              },
+              "overrides": []
+             },
+             "targets": [
+              {
+               "refId": "A",
+               "expr": "((time() - kube_cronjob_status_last_successful_time{namespace=\"bex-capi\", cronjob=\"cx-return\"}) or ((time() - kube_cronjob_created{namespace=\"bex-capi\", cronjob=\"cx-return\"}) unless on (namespace, cronjob) kube_cronjob_status_last_successful_time{namespace=\"bex-capi\", cronjob=\"cx-return\"})) and on (namespace, cronjob) (kube_cronjob_spec_suspend{namespace=\"bex-capi\", cronjob=\"cx-return\"} == 0)",
+               "legendFormat": "since the last successful cx-return run"
+              }
+             ]
             }
           ]
         }

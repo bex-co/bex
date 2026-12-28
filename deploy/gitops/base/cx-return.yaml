@@ -1,0 +1,21 @@
+# cx-return: moves a pool off its cpx fallback once Hetzner creates its cx type
+# again (deploy/gitops/charts/cx-return, docs/ADR053 § Fallback, w22/m1235).
+# The local overlay excludes it: the CAPD mock cluster has no Hetzner.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cx-return
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: bex-platform
+  source:
+    repoURL: git@github.com:bex-co/bex.git
+    targetRevision: main
+    path: deploy/gitops/charts/cx-return
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: bex-capi
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }

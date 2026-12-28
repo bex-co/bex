@@ -33,6 +33,8 @@
 #      Primary IP (IPv4 only), and the dual-stack ones it lists stay unedited.
 #  10. .github/workflows/app-cluster.yml runs one at a time in a concurrency
 #      group no other workflow joins, so an older commit never applies last.
+#  11. git names each pool's cx template, and every cpx fallback names the cx
+#      template whose pool may run it during a stock-out (w22/m1235).
 # Run locally before pushing overlay/packer changes; CI runs it via
 # .github/workflows/clusterapi-validate.yml.
 # Requires: yq v4.
@@ -351,11 +353,12 @@ fi
 
 # 2. Every replacement path must use server capacity fsn1 can still create.
 # The control plane runs cx33 (w22/m1232): never the 4 GB cx23, since a
-# member's working set is about 3.8 GiB, and cpx32 only through a flip here.
+# member's working set is about 3.8 GiB. Git names cx33 during a stock-out too:
+# the cpx32 fallback is chosen in the cluster (docs/ADR053 § Fallback).
 echo "==> $OVERLAY control-plane replacement capacity"
 control_plane_type="$(yq -N "select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$control_plane_infra\") | .spec.template.spec.type" "$OVERLAY")"
 if [ "$control_plane_type" != "cx33" ]; then
-  echo "FAIL: control-plane template '$control_plane_infra' uses '$control_plane_type' (want cx33: never the 4 GB cx23, and cpx32 only while fsn1 cannot create cx33 — then repoint to bex-control-plane-cpx32-k135 and flip this check in the same commit, docs/ADR053 § Fallback)" >&2
+  echo "FAIL: control-plane template '$control_plane_infra' uses '$control_plane_type' (want cx33: never the 4 GB cx23, and git names cx33 during a stock-out too — the cpx32 fallback, bex-control-plane-cpx32-k135, is chosen in the cluster, docs/ADR053 § Fallback)" >&2
   fail=1
 fi
 
@@ -366,7 +369,7 @@ echo "==> $SANDBOX_OVERLAY sandbox pool type"
 sandbox_infra="$(yq -N 'select(.kind=="MachineDeployment" and .metadata.name=="bex-sandbox") | .spec.template.spec.infrastructureRef.name' "$SANDBOX_OVERLAY")"
 read -r sb_type sb_pg sb_v4 sb_v6 <<<"$(template_row "$sandbox_infra" "$SANDBOX_OVERLAY")"
 if [ "$sb_type $sb_pg $sb_v4 $sb_v6" != "cx53 tenant-large true false" ]; then
-  echo "FAIL: bex-sandbox's HCloudMachineTemplate '$sandbox_infra' is type '$sb_type' in placement group '$sb_pg' with publicNetwork enableIPv4 '$sb_v4', enableIPv6 '$sb_v6' (want cx53 in spread group tenant-large, IPv4 only: a cx43's disk cannot hold the node's images; during a cx53 stock-out flip to bex-sandbox-k135-cpx42-ipv4 here and in the overlay — docs/ADR053 § Fallback)" >&2
+  echo "FAIL: bex-sandbox's HCloudMachineTemplate '$sandbox_infra' is type '$sb_type' in placement group '$sb_pg' with publicNetwork enableIPv4 '$sb_v4', enableIPv6 '$sb_v6' (want cx53 in spread group tenant-large, IPv4 only: a cx43's disk cannot hold the node's images, and git names cx53 during a stock-out too — the bex-sandbox-k135-cpx42-ipv4 fallback is chosen in the cluster, docs/ADR053 § Fallback)" >&2
   fail=1
 fi
 
@@ -435,7 +438,7 @@ if [ "$burst_min" != "2" ] || [ "$burst_max" != "2" ]; then
   fail=1
 fi
 if [ "$burst_type" != "cx33" ]; then
-  echo "FAIL: bex-tenant-burst uses '$burst_type' (want cx33, the cheaper default now that fsn1 stock returned; during an fsn1 cx stock-out flip to cpx32 here and in the overlay — docs/ADR053)" >&2
+  echo "FAIL: bex-tenant-burst uses '$burst_type' (want cx33, the cheaper default now that fsn1 stock returned; git names cx33 during a stock-out too, and a cpx32 fallback is chosen in the cluster — docs/ADR053 § Fallback)" >&2
   fail=1
 fi
 # The dedicated build pools must boot from the tainted bootstrap template
@@ -531,6 +534,61 @@ for name in "${dual_stack_legacy[@]}"; do
     fail=1
   fi
 done
+
+# ── Git names each pool's cx template; a fallback names it (w22/m1235) ─────
+# During a cx stock-out a pool may run a cpx fallback, chosen in the cluster,
+# and the cx-return CronJob moves it back once a probe create succeeds
+# (docs/ADR053 § Fallback). Git declares both: the pool names its cx template,
+# and the fallback's bex.co/returns-to annotation names that cx template. The
+# pair is not always the same size (bex-sandbox's cpx42 returns to a cx53), so
+# it cannot follow from the type. The target sits in the fallback's file and
+# is a cx of the same snapshot, spread group and publicNetwork shape, so moving
+# back changes only the type, and no two fallbacks share a target, so a pool
+# has one template to fall back to. bex-tenant-0-overflow (cpx42 by design,
+# docs/ADR053 § Overflow onto cpx) and bex-tenant-xxl (ccx43: no cx of its
+# size) are the pools git names off cx.
+echo "==> git names each pool's cx template, and each cpx fallback names the cx template it stands in for"
+RETURNS_TO=bex.co/returns-to
+for file in "$OVERLAY" "$SANDBOX_OVERLAY"; do
+  pair_problems="$(yq -o=json -I=0 -N 'select(.kind=="HCloudMachineTemplate")
+    | {"name": .metadata.name, "to": .metadata.annotations."'"$RETURNS_TO"'", "spec": .spec.template.spec}' "$file" \
+    | jq -rs --arg file "$file" --arg key "$RETURNS_TO" '
+      (map({key: .name, value: .}) | from_entries) as $all
+      | (map(select(.to != null)) | group_by(.to)[] | select(length > 1)
+        | "\(map(.name) | join(" and ")) in \($file) all name \(.[0].to) in \($key): one fallback per cx template, so its pool has one to fall back to"),
+      (.[] | select(.to != null) | . as $f | $all[$f.to] as $cx
+        | if $cx == null then "\($f.name) names \($f.to) in \($key), which \($file) does not declare: point it at the cx template its pool returns to, in the same file"
+          elif ($cx.spec.type // "" | test("^cx[0-9]+$") | not) then "\($f.name) names \($f.to) in \($key), whose type \($cx.spec.type) is not cx: a fallback returns to a cx template"
+          elif ($f.spec.type // "" | test("^cx[0-9]+$")) then "\($f.name) is a \($f.spec.type) and names \($f.to) in \($key): only a fallback off cx returns to one"
+          elif $cx.spec.imageName != $f.spec.imageName then "\($f.name) boots \($f.spec.imageName) but \($f.to), which \($key) names, boots \($cx.spec.imageName): a pool moving back changes only its type, so pair templates of the same snapshot"
+          elif $cx.spec.placementGroupName != $f.spec.placementGroupName then "\($f.name) is in spread group \($f.spec.placementGroupName // "none") but \($f.to), which \($key) names, in \($cx.spec.placementGroupName // "none"): pair templates of the same spread group"
+          elif $cx.spec.publicNetwork != $f.spec.publicNetwork then "\($f.name) has publicNetwork \($f.spec.publicNetwork | tojson) but \($f.to), which \($key) names, \($cx.spec.publicNetwork | tojson): pair templates that take the same Primary IPs"
+          else empty end)')"
+  if [ -n "$pair_problems" ]; then
+    while IFS= read -r problem; do echo "FAIL: $problem (docs/ADR053 § Fallback)" >&2; done <<<"$pair_problems"
+    fail=1
+  fi
+done
+pool_rows="$(
+  for file in "$OVERLAY" "$SANDBOX_OVERLAY"; do
+    yq -N 'select(.kind=="MachineDeployment") | .metadata.name + " " + .spec.template.spec.infrastructureRef.name + " " + filename' "$file"
+    yq -N 'select(.kind=="KubeadmControlPlane") | .metadata.name + " " + .spec.machineTemplate.infrastructureRef.name + " " + filename' "$file"
+  done
+)"
+while read -r pool infra file; do
+  [ -n "$pool" ] || continue
+  case "$pool" in bex-tenant-0-overflow | bex-tenant-xxl) continue ;; esac
+  read -r infra_type infra_to < <(yq ea -o=json -I=0 -N "[select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$infra\")] | .[0] // {}" "$file" \
+    | jq -r --arg key "$RETURNS_TO" '"\(.spec.template.spec.type // "none") \(.metadata.annotations[$key] // "none")"')
+  if ! [[ "$infra_type" =~ ^cx[0-9]+$ ]]; then
+    if [ "$infra_to" != none ]; then
+      echo "FAIL: $pool names its fallback HCloudMachineTemplate '$infra' ($infra_type) in git: name $infra_to, the cx template, and choose the fallback in the cluster (docs/ADR053 § Fallback)" >&2
+    else
+      echo "FAIL: $pool names HCloudMachineTemplate '$infra' ($infra_type), which is not cx: git names each pool's cx template, and a cpx fallback is a template whose $RETURNS_TO names it (docs/ADR053 § Fallback)" >&2
+    fi
+    fail=1
+  fi
+done <<<"$pool_rows"
 
 # ── Build-pool scheduling floor (w7/m83, docs/ADR060 D5/D8) ──────────────────
 # Two invariants that both fail SILENTLY in production, which is why they are

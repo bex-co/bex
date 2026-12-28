@@ -16,8 +16,11 @@
 # cpx42, 8 vCPU / 16 GB (ADR105 § Until the AX42-1 arrives, user decision
 # 2026-11-12): the pool ran here from 2026-11-12, while the cx line was out of
 # stock in eu-central, until w22/m1232 moved it to cx53 below. The two cpx42
-# templates stay as the fallback for the next cx53 stock-out: repoint the
-# MachineDeployment to the IPv4-only one (docs/ADR053 § Fallback).
+# templates stay as the fallback for the next cx53 stock-out, chosen in the
+# cluster while git keeps naming the cx53 below (docs/ADR053 § Fallback). The
+# IPv4-only one's bex.co/returns-to names the cx53 template, which the
+# cx-return CronJob moves the pool back to: a cx53, not the same-size cx43,
+# whose disk the node's images outgrew.
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:
@@ -37,6 +40,8 @@ metadata:
   # cluster.yaml's bex-tenant-0-k135-cx33-ipv4 explains.
   name: bex-sandbox-k135-cpx42-ipv4
   namespace: bex-capi
+  annotations:
+    bex.co/returns-to: bex-sandbox-k135-cx53-ipv4
 spec:
   template:
     spec:
