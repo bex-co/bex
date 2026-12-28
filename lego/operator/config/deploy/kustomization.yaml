@@ -11,7 +11,16 @@ kind: Kustomization
 resources:
   - ../default
 
+# Copies the agent image below to bex-api (../agent-image/kustomization.yaml).
+transformers:
+  - ../agent-image
+
 images:
+  # The agent image is not built from IMG: a local cluster takes the one the last
+  # production deploy built.
+  - name: agent-image
+    newName: ghcr.io/bex-co/bex-agent-sandbox
+    newTag: latest
   - name: controller
     newName: bex-operator
     newTag: dev

@@ -5,10 +5,11 @@
 #
 # The init container is that image running /bin/true, so the kubelet pulls it
 # when the pod is created: on a node joining the pool, and on every node when
-# a deploy moves bex-api's pin. Its image is not written here: the
-# kustomization beside this file copies it from bex-api's
-# BEX_AGENT_SESSION_IMAGE, so the deploy's write-back, which rewrites that one
-# value, moves both, and scripts/gitops-validate.sh fails when they differ.
+# a deploy moves the pin. The image below is a placeholder: the deploy pins
+# agent-image= in deploy/gitops/base/bex.yaml beside the platform's own images,
+# so one Argo sync carries them all (w33/m1199), and ../agent-image copies the
+# pin to bex-api's BEX_AGENT_SESSION_IMAGE. scripts/gitops-validate.sh fails when
+# the two differ.
 # The pause container keeps the pod, and with it the exited init container
 # and its image, in place, which keeps the kubelet's image garbage collection
 # off the image until the next deploy replaces it.
@@ -65,8 +66,7 @@ spec:
       terminationGracePeriodSeconds: 5
       initContainers:
         - name: agent-image
-          # Replaced with bex-api's BEX_AGENT_SESSION_IMAGE (kustomization.yaml).
-          image: bex-agent-sandbox:from-bex-api
+          image: agent-image:latest # overridden by kustomize (agent-image=)
           imagePullPolicy: IfNotPresent
           command: ["/bin/true"]
           resources:

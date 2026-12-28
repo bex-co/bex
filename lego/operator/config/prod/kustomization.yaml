@@ -37,6 +37,10 @@ resources:
   # namespace, CSI driver and classes come from deploy/gitops/base, and
   # deploy.yml mints its LUKS passphrase (scripts/ops/sfs-store-secret.sh).
   - ../sfs-store
+# Copies the agent image's pin to bex-api, after Argo CD set it in this file
+# (../agent-image/kustomization.yaml).
+transformers:
+  - ../agent-image
 patches:
   # Tenant Postgres physical backups resolve through the namespaced Barman
   # Cloud ObjectStore, while logical exports and finalizer purge Jobs consume

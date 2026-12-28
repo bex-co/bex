@@ -8,7 +8,7 @@
 # codes below that mention "the pre-build check" describe that history.
 #
 # "Deploy-triggering" = any change under the production-input path filter,
-# EXCLUDING the nine generated image-digest fields (in five files; bex.yaml
+# EXCLUDING the eight generated image-digest fields (in four files; bex.yaml
 # carries the operator's, both SNI proxies', the static server's and the agent
 # image's pins, w6/m470, w37/m1136, w33/m1199) — a preceding
 # run's [skip ci] digest write-back is NOT a supersession. Match .github/deploy-paths,
@@ -80,7 +80,7 @@ superseders() {
   printf '%s' "${commits:-unknown, history too shallow; origin/main is $(git rev-parse --short origin/main)}"
 }
 
-# First compare every production input except the five files that contain
+# First compare every production input except the four files that contain
 # generated digests. The second pass below compares those files after
 # replacing only their generated fields, so a real manifest change is never
 # hidden by a whole-file exclusion.
@@ -89,8 +89,7 @@ git diff --quiet "$SHA" origin/main -- \
   ':(exclude)deploy/gitops/base/bex.yaml' \
   ':(exclude)deploy/gitops/base/dashboard.yaml' \
   ':(exclude)deploy/opensandbox/kustomization.yaml' \
-  ':(exclude)deploy/gitops/base/values/opensandbox-controller.values.yaml' \
-  ':(exclude)lego/operator/config/api/deployment.yaml'
+  ':(exclude)deploy/gitops/base/values/opensandbox-controller.values.yaml'
 diff_rc=$?
 manifests_moved=false
 case "$diff_rc" in
@@ -131,9 +130,6 @@ generated = {
     "deploy/gitops/base/values/opensandbox-controller.values.yaml": (
         r"(?m)^(\s+tag: [^@\s]+@sha256:)[0-9a-f]{64}$",
         r'(?m)^(\s+imageCommitterImage: "[^"@\s]+@sha256:)[0-9a-f]{64}"$',
-    ),
-    "lego/operator/config/api/deployment.yaml": (
-        r"(?m)^(\s+value: ghcr.io/bex-co/bex-agent-sandbox)(?::[^@\s]+|@sha256:[0-9a-f]{64})$",
     ),
 }
 

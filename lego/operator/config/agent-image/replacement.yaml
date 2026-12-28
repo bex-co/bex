@@ -1,0 +1,15 @@
+apiVersion: builtin
+kind: ReplacementTransformer
+metadata:
+  name: agent-image
+replacements:
+  - source:
+      kind: DaemonSet
+      name: agent-image-prewarm
+      fieldPath: spec.template.spec.initContainers.[name=agent-image].image
+    targets:
+      - select:
+          kind: Deployment
+          name: api
+        fieldPaths:
+          - spec.template.spec.containers.[name=api].env.[name=BEX_AGENT_SESSION_IMAGE].value

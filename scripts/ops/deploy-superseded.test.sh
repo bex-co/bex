@@ -46,9 +46,6 @@ controller_values() {
 seed deploy/gitops/base/values/opensandbox-controller.values.yaml \
   "$(controller_values v0.2.0-bex-snapjobns-terminalpod a ghcr.io/x/controller:image-committer-v0.1.0-bex-freezefirst a)" \
   "base OpenSandbox controller values"
-seed lego/operator/config/api/deployment.yaml \
-  "  value: ghcr.io/bex-co/bex-agent-sandbox@sha256:$(printf 'c%.0s' {1..64})" \
-  "base agent image"
 git push -q origin main
 BASE="$(git rev-parse HEAD)"
 
@@ -165,17 +162,10 @@ run_case "controller tag change is substantive" 0 advance \
 run_case "committer tag change is substantive" 0 advance \
   deploy/gitops/base/values/opensandbox-controller.values.yaml \
   "$(controller_values v0.2.0-bex-snapjobns-terminalpod a ghcr.io/x/controller:image-committer-next b)"
-run_case "generated agent digest only (excluded)" 1 advance lego/operator/config/api/deployment.yaml \
+# The agent image was pinned in config/api until w33/m1199: that file is an
+# ordinary manifest now.
+run_case "config/api is no generated field" 4 advance lego/operator/config/api/deployment.yaml \
   "  value: ghcr.io/bex-co/bex-agent-sandbox@sha256:$(printf 'd%.0s' {1..64})"
-run_case "CLI plus generated agent digest only (excluded)" 1 advance_with_cli lego/operator/config/api/deployment.yaml \
-  "  value: ghcr.io/bex-co/bex-agent-sandbox@sha256:$(printf 'd%.0s' {1..64})"
-run_case "agent manifest drift beyond digest (w4/465)" 4 advance lego/operator/config/api/deployment.yaml \
-  $'replicas: 2\n  value: ghcr.io/bex-co/bex-agent-sandbox@sha256:'"$(printf 'd%.0s' {1..64})"
-run_case "CLI plus substantive agent manifest drift (w4/465)" 4 advance_with_cli lego/operator/config/api/deployment.yaml \
-  $'replicas: 2\n  value: ghcr.io/bex-co/bex-agent-sandbox@sha256:'"$(printf 'd%.0s' {1..64})"
-# the generated field itself reshaped (a different image name) stays exit 0
-run_case "agent image field reshaped" 0 advance lego/operator/config/api/deployment.yaml \
-  "  value: ghcr.io/bex-co/other-image@sha256:$(printf 'd%.0s' {1..64})"
 # a non-deploy-triggering change (docs) → exit 1
 run_case "non-triggering (docs)" 1 advance docs/notes.md "hello"
 
@@ -324,6 +314,7 @@ write_back_case() (
       [ "$(git rev-list --count "$BASE..origin/main")" = 2 ]
       git show origin/main:deploy/gitops/base/bex.yaml | grep -qF "controller=$IMAGE@$digest"
       git show origin/main:deploy/gitops/base/bex.yaml | grep -qF "agent-image=$AGENT_SANDBOX_IMAGE@$digest"
+      [ -z "$(git log --format= --name-only "$BASE..origin/main" -- lego/operator/config)" ]
       [ "$(grep -c '^OPERATOR_IMAGE=' env)" = 1 ]
       # A repeat with all digests pinned still publishes rollout values.
       # shellcheck disable=SC2238 # a file named env

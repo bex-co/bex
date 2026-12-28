@@ -132,7 +132,7 @@ A sandbox node pulls every layer a deploy changed before its next session starts
 
 `TestADriverChangeRebuildsOnlyTheDriversLayers` (`lego/backend/cmd/agent-toolchain/layers_test.go`) reads this Dockerfile as BuildKit's cache does and fails when a build with no change, a driver change, a profile change or a Debian update would rebuild a heavy layer it should leave alone.
 
-bex-api's `bex-agent-image-prewarm` DaemonSet (`lego/operator/config/api/agent-image-prewarm.yaml`) runs this image, by the digest bex-api starts sessions from, on every sandbox node, so a node pulls a new image when the deploy pins it or when the node joins, not when a session asks for it. A kustomize replacement copies its image from bex-api's `BEX_AGENT_SESSION_IMAGE`, the one value the deploy's write-back rewrites, and `scripts/gitops-validate.sh` fails when the two differ.
+bex-api's `bex-agent-image-prewarm` DaemonSet (`lego/operator/config/api/agent-image-prewarm.yaml`) runs this image, by the digest bex-api starts sessions from, on every sandbox node, so a node pulls a new image when the deploy pins it or when the node joins, not when a session asks for it. The deploy's write-back pins the image as `agent-image=` in `deploy/gitops/base/bex.yaml`, beside the platform's own images, `lego/operator/config/agent-image` copies it from the DaemonSet to bex-api's `BEX_AGENT_SESSION_IMAGE`, and `scripts/gitops-validate.sh` fails when the two differ (w33/m1199).
 
 ## Warm Go dependency cache
 

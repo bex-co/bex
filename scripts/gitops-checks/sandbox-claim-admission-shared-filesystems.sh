@@ -150,7 +150,7 @@ for required in \
   'file: lego/agent-image/Dockerfile' \
   '${{ env.AGENT_SANDBOX_IMAGE }}@${{ steps.build_agent_sandbox.outputs.digest }}' \
   'AGENT_DIGEST: ${{ needs.build.outputs.agent_sandbox_digest }}' \
-  'grep -qF "value: ${AGENT_SANDBOX_IMAGE}@${AGENT_DIGEST}"' \
+  'grep -qF "agent-image=${AGENT_SANDBOX_IMAGE}@${AGENT_DIGEST}"' \
   'group: bex-production-deploy' \
   'bash scripts/ops/deploy-superseded.sh "$GITHUB_SHA"' \
   'refusing stale digest write-back' \

@@ -1,0 +1,16 @@
+# bex-api starts agent sessions from the image bex-agent-image-prewarm pulls
+# onto the sandbox nodes (w22/m1173), so the two must never differ. The image is
+# pinned once, on the DaemonSet, as the placeholder `agent-image`
+# (deploy/gitops/base/bex.yaml), and replacement.yaml copies it to bex-api's
+# BEX_AGENT_SESSION_IMAGE.
+#
+# This is a transformer and not a `replacements:` entry in config/api, because
+# the copy has to run after the pin. Argo CD sets its images on the
+# kustomization it builds, config/prod or config/default. A layer under that one
+# has finished by then and would copy the placeholder. So every kustomization
+# that is built with images lists `../agent-image` under `transformers:`, which
+# run last.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - replacement.yaml

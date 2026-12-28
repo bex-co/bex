@@ -28,10 +28,9 @@
 #
 # AGENT IMAGE PIN (w33/m1199): the image bex-api starts agent sessions from, and
 # bex-agent-image-prewarm pulls onto the sandbox nodes first. It is another image
-# than the operator's, pinned here so one Argo sync carries both digests. Nothing
-# in lego/operator/config is named agent-image yet, so this pin changes nothing:
-# the image still comes from BEX_AGENT_SESSION_IMAGE in config/api/deployment.yaml,
-# which the write-back moves with it, until config takes this one.
+# than the operator's, pinned here so one Argo sync carries both digests: pinned in
+# config/api, it often synced minutes ahead of controller= and rolled bex-api twice.
+# lego/operator/config/agent-image copies the pin to bex-api.
 #
 # Keep each pin on one line in this exact `name=image@sha256:` shape: deploy.yml
 # and scripts/ops/deploy-superseded.sh match all five generated fields here.

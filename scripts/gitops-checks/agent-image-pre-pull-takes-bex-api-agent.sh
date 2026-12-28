@@ -3,47 +3,54 @@
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
 # w22/m1173: bex-agent-image-prewarm pulls bex-api's agent image onto every
-# sandbox node before a session needs it. A kustomize replacement copies the
-# image from bex-api's BEX_AGENT_SESSION_IMAGE, the one value deploy.yml's
-# write-back pins; a pre-pull of any other image warms nothing and leaves the
-# first session after a deploy pulling for about 85 s.
-echo "==> the agent image pre-pull takes bex-api's agent image (w22/m1173)"
-# agent_prewarm_drift <render>: why the render's pre-pull is not bex-api's
-# digest-pinned agent image on the sandbox pool, or nothing.
-agent_prewarm_drift() {
-  local api prewarm pool
-  api="$(yq -N 'select(.kind == "Deployment" and .metadata.name == "bex-api") | .spec.template.spec.containers[] | select(.name == "api") | .env[] | select(.name == "BEX_AGENT_SESSION_IMAGE") | .value' <<<"$1")"
-  prewarm="$(yq -N 'select(.kind == "DaemonSet" and .metadata.name == "bex-agent-image-prewarm") | .spec.template.spec.initContainers[] | select(.name == "agent-image") | .image' <<<"$1")"
-  pool="$(yq -N 'select(.kind == "DaemonSet" and .metadata.name == "bex-agent-image-prewarm") | .spec.template.spec.nodeSelector."bex.co/pool"' <<<"$1")"
-  if ! [[ "$api" =~ ^ghcr\.io/bex-co/bex-agent-sandbox@sha256:[0-9a-f]{64}$ ]]; then
-    echo "bex-api's BEX_AGENT_SESSION_IMAGE is '$api', not the agent image by digest"
-  elif [ "$prewarm" != "$api" ]; then
-    echo "bex-agent-image-prewarm pulls '$prewarm' but bex-api starts sessions from '$api'"
-  elif [ "$pool" != sandbox ]; then
-    echo "bex-agent-image-prewarm runs on pool '$pool', not the sandbox pool"
-  fi
+# sandbox node before a session needs it. A pre-pull of any other image warms
+# nothing and leaves the first session after a deploy pulling for about 85 s.
+# deploy.yml pins the image once, as agent-image= in bex.yaml beside the
+# platform's own, so that one Argo sync carries them all (w33/m1199), and
+# config/agent-image copies the pin from the DaemonSet to bex-api.
+echo "==> the agent image pre-pull and bex-api take the one agent image pin (w22/m1173, w33/m1199)"
+agent_pin="$(yq -N 'select(.kind == "Application" and .metadata.name == "bex-operator") | .spec.source.kustomize.images[] | select(test("^agent-image=")) | sub("^agent-image=", "")' deploy/gitops/base/bex.yaml)"
+if ! [[ "$agent_pin" =~ ^ghcr\.io/bex-co/bex-agent-sandbox@sha256:[0-9a-f]{64}$ ]]; then
+  echo "FAIL: deploy/gitops/base/bex.yaml pins agent-image='$agent_pin', not the agent image by digest" >&2
+  fail=1
+fi
+# agent_image_drift <operator config dir> <prod|default>: renders the
+# kustomization with the pin set in its own file, as Argo CD sets it, and
+# prints what does not take it, or nothing.
+agent_image_drift() {
+  local file="$1/$2/kustomization.yaml" render api prewarm pool
+  cp "$file" "$tmp/agent-image-kustomization.yaml"
+  image="${agent_pin%@*}" digest="${agent_pin#*@}" \
+    yq -i '.images += [{"name": "agent-image", "newName": strenv(image), "digest": strenv(digest)}]' "$file"
+  render="$(kubectl kustomize "$1/$2")" || echo "config/$2 does not render"
+  mv "$tmp/agent-image-kustomization.yaml" "$file"
+  api="$(yq -N 'select(.kind == "Deployment" and .metadata.name == "bex-api") | .spec.template.spec.containers[] | select(.name == "api") | .env[] | select(.name == "BEX_AGENT_SESSION_IMAGE") | .value' <<<"$render")"
+  prewarm="$(yq -N 'select(.kind == "DaemonSet" and .metadata.name == "bex-agent-image-prewarm") | .spec.template.spec.initContainers[] | select(.name == "agent-image") | .image' <<<"$render")"
+  pool="$(yq -N 'select(.kind == "DaemonSet" and .metadata.name == "bex-agent-image-prewarm") | .spec.template.spec.nodeSelector."bex.co/pool"' <<<"$render")"
+  [ "$prewarm" = "$agent_pin" ] || echo "config/$2: bex-agent-image-prewarm pulls '$prewarm', not the pinned $agent_pin"
+  [ "$api" = "$agent_pin" ] || echo "config/$2: bex-api starts sessions from '$api', not the pinned $agent_pin"
+  [ "$pool" = sandbox ] || echo "config/$2: bex-agent-image-prewarm runs on pool '$pool', not the sandbox pool"
 }
-for render in prod_operator_render default_operator_render; do
-  drift="$(agent_prewarm_drift "${!render}")"
+cp -R lego/operator/config "$tmp/agent-image"
+for root in prod default; do
+  drift="$(agent_image_drift "$tmp/agent-image" "$root")"
   if [ -n "$drift" ]; then
-    echo "FAIL: ${render%_render}: $drift" >&2
+    echo "FAIL: $drift" >&2
+    fail=1
+  fi
+  # The guard bites: without the copy, bex-api keeps the placeholder.
+  yq -i 'del(.transformers)' "$tmp/agent-image/$root/kustomization.yaml"
+  if ! grep -qF "bex-api starts sessions from 'agent-image:latest'" <<<"$(agent_image_drift "$tmp/agent-image" "$root")"; then
+    echo "FAIL: the agent image guard passes config/$root without its transformer ../agent-image" >&2
     fail=1
   fi
 done
-# The guard bites, and a pin moves both: rewrite bex-api's digest as the
-# write-back does, then pin the pre-pull's own image instead of taking it.
-cp -R lego/operator/config "$tmp/agent-prewarm"
-moved="sha256:$(printf 'd%.0s' {1..64})"
-sed -E "s#(value: ghcr.io/bex-co/bex-agent-sandbox)@sha256:[a-f0-9]+#\1@${moved}#" lego/operator/config/api/deployment.yaml >"$tmp/agent-prewarm/api/deployment.yaml"
-moved_render="$(kubectl kustomize "$tmp/agent-prewarm/prod")"
-if [ -n "$(agent_prewarm_drift "$moved_render")" ] || ! grep -qF "image: ghcr.io/bex-co/bex-agent-sandbox@${moved}" <<<"$moved_render"; then
-  echo "FAIL: rewriting bex-api's agent image pin does not move bex-agent-image-prewarm with it: $(agent_prewarm_drift "$moved_render")" >&2
-  fail=1
-fi
-yq -i 'del(.replacements)' "$tmp/agent-prewarm/api/kustomization.yaml"
-yq -i '.spec.template.spec.initContainers[0].image = "ghcr.io/bex-co/bex-agent-sandbox@sha256:'"$(printf 'e%.0s' {1..64})"'"' "$tmp/agent-prewarm/api/agent-image-prewarm.yaml"
-if [ -z "$(agent_prewarm_drift "$(kubectl kustomize "$tmp/agent-prewarm/prod")")" ]; then
-  echo "FAIL: the agent image pre-pull guard passes a pre-pull pinned to another digest" >&2
+# Nor may the pre-pull be pinned by hand, where no deploy moves it.
+rm -rf "$tmp/agent-image"
+cp -R lego/operator/config "$tmp/agent-image"
+yq -i '.spec.template.spec.initContainers[0].image = "ghcr.io/bex-co/bex-agent-sandbox@sha256:'"$(printf 'e%.0s' {1..64})"'"' "$tmp/agent-image/api/agent-image-prewarm.yaml"
+if [ -z "$(agent_image_drift "$tmp/agent-image" prod)" ]; then
+  echo "FAIL: the agent image guard passes a pre-pull pinned to another digest" >&2
   fail=1
 fi
 

@@ -947,9 +947,6 @@ jobs:
                   r"(?m)^(\s+tag: [^@\s]+@sha256:)[0-9a-f]{64}$",
                   r'(?m)^(\s+imageCommitterImage: "[^"@\s]+@sha256:)[0-9a-f]{64}"$',
               ),
-              "lego/operator/config/api/deployment.yaml": (
-                  r"(?m)^(\s+value: ghcr.io/bex-co/bex-agent-sandbox)(?::[^@\s]+|@sha256:[0-9a-f]{64})$",
-              ),
           }
 
           def normalized(revision, path, patterns):
@@ -985,8 +982,6 @@ jobs:
               deploy/gitops/base/dashboard.yaml
             sed -Ei "s#(agent-image=${AGENT_SANDBOX_IMAGE})(:[^@[:space:]]+|@sha256:[a-f0-9]+)#\1@${AGENT_DIGEST}#" \
               deploy/gitops/base/bex.yaml
-            sed -Ei "s#(value: ${AGENT_SANDBOX_IMAGE})(:[^@[:space:]]+|@sha256:[a-f0-9]+)#\1@${AGENT_DIGEST}#" \
-              lego/operator/config/api/deployment.yaml
             python3 - "${OPENSANDBOX_DIGEST}" <<'PY'
           import re
           import sys
@@ -1023,12 +1018,11 @@ jobs:
             grep -qF "tag: ${OPENSANDBOX_CONTROLLER_TAG}@${CONTROLLER_DIGEST}" deploy/gitops/base/values/opensandbox-controller.values.yaml
             grep -qF "imageCommitterImage: \"${OPENSANDBOX_CONTROLLER_IMAGE}:${OPENSANDBOX_IMAGE_COMMITTER_TAG}@${COMMITTER_DIGEST}\"" deploy/gitops/base/values/opensandbox-controller.values.yaml
             grep -qF "agent-image=${AGENT_SANDBOX_IMAGE}@${AGENT_DIGEST}" deploy/gitops/base/bex.yaml
-            grep -qF "value: ${AGENT_SANDBOX_IMAGE}@${AGENT_DIGEST}" lego/operator/config/api/deployment.yaml
-            if git diff --quiet -- deploy/gitops/base/bex.yaml deploy/gitops/base/dashboard.yaml deploy/opensandbox/kustomization.yaml deploy/gitops/base/values/opensandbox-controller.values.yaml lego/operator/config/api/deployment.yaml; then
+            if git diff --quiet -- deploy/gitops/base/bex.yaml deploy/gitops/base/dashboard.yaml deploy/opensandbox/kustomization.yaml deploy/gitops/base/values/opensandbox-controller.values.yaml; then
               echo "digests already pinned — nothing to write back"
               break
             fi
-            git add deploy/gitops/base/bex.yaml deploy/gitops/base/dashboard.yaml deploy/opensandbox/kustomization.yaml deploy/gitops/base/values/opensandbox-controller.values.yaml lego/operator/config/api/deployment.yaml
+            git add deploy/gitops/base/bex.yaml deploy/gitops/base/dashboard.yaml deploy/opensandbox/kustomization.yaml deploy/gitops/base/values/opensandbox-controller.values.yaml
             git commit -m "chore(deploy): pin platform images to ${GITHUB_SHA::12} [skip ci]"
             if result=$(LC_ALL=C git push origin HEAD:main --porcelain); then
               printf '%s\n' "$result"
