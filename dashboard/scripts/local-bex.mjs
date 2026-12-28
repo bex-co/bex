@@ -415,6 +415,7 @@ const SERVICE_DEFAULTS = {
   billingSuspension: null,
   sshAddress: null,
   runningInstances: null,
+  undeployedChangesApplying: false,
   schedule: null,
   command: null,
   runs: [],

@@ -77,7 +77,8 @@ export interface ServiceView {
    * so a list row reads undefined.
    */
   undeployedChanges?: boolean;
-  /** A rolling deploy already carries those saved changes (w4/m184). */
+  /** A rolling deploy already carries those saved changes (w4/m184). A list row
+   *  reads it too: its status is then not Sleeping (w3-routine/283). */
   undeployedChangesApplying?: boolean;
   /** Why undeployedChanges is set: saved | image_override | historical_release (w4/414). */
   undeployedChangesReason?: string;

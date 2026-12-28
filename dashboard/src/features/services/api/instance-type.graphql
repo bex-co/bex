@@ -12,7 +12,10 @@
 # Free loses its pre-deploy command in the same write, so preDeployCommand
 # comes back too and Settings reads it gone (w4/762). The undeployedChanges
 # fields say that the deploy applies the saved plan, so the pages ask for no
-# other one before their next poll (w3-routine/280).
+# other one before their next poll (w3-routine/280). A paid plan also lifts the
+# suspension for spent Free instance hours or high egress, so the save answers
+# who still suspends the service, and the header stops offering the upgrade
+# just made (w3-routine/283).
 
 query InstanceTypes {
   instanceTypes {
@@ -35,6 +38,9 @@ mutation UpdateServicePlan($id: String!, $plan: String!) {
     plan
     preDeployCommand
     latestDeployId
+    suspended
+    suspenders
+    billingSuspension
     undeployedChanges
     undeployedChangesApplying
     undeployedChangesReason

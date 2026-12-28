@@ -148,6 +148,7 @@ func TestAPlanSaveAnswersThatItsDeployAppliesIt(t *testing.T) {
 		tweak func(a *appv1alpha1.App)
 		want  answer
 		opens int
+		held  string // the suspension answered; none by default
 	}{
 		{name: "nothing saved before", want: applying, opens: 1},
 		{name: "a saved change waited", tweak: func(a *appv1alpha1.App) { records(a, waits) }, want: applying, opens: 1},
@@ -164,10 +165,14 @@ func TestAPlanSaveAnswersThatItsDeployAppliesIt(t *testing.T) {
 			a.Spec.Tier, a.Status.ServedTier, a.Spec.Suspended = "free", "free", true
 			a.Annotations = map[string]string{core.AnnotFreeHoursSuspended: FreeHoursMonth(time.Now())}
 		}, want: applying, opens: 1},
+		{name: "suspended for its high egress", tweak: func(a *appv1alpha1.App) {
+			a.Spec.Tier, a.Status.ServedTier, a.Spec.Suspended = "free", "free", true
+			a.Annotations = map[string]string{core.AnnotHighEgressSuspended: "2026-12-27T00:00:00Z"}
+		}, want: applying, opens: 1},
 		{name: "suspended by its owner", tweak: func(a *appv1alpha1.App) {
 			a.Spec.Suspended = true
 			a.Annotations = map[string]string{core.AnnotUserSuspended: "2026-12-27T00:00:00Z"}
-		}, want: waits},
+		}, want: waits, held: "suspended [user] <nil>"},
 		{name: "the plan already saved", plan: "starter", want: answer{}},
 		{name: "back to the plan it runs, with another change waiting", plan: "starter", tweak: func(a *appv1alpha1.App) {
 			a.Spec.Tier = "standard"
@@ -183,7 +188,7 @@ func TestAPlanSaveAnswersThatItsDeployAppliesIt(t *testing.T) {
 			st := &recordingStore{}
 			svc, _ := newService(st, a)
 			res := execGQL(t, sourceSwapSchema(t, svc), fmt.Sprintf(`mutation {
-				updateServicePlan(id: "web", plan: %q) { undeployedChanges undeployedChangesApplying undeployedChangesReason }
+				updateServicePlan(id: "web", plan: %q) { undeployedChanges undeployedChangesApplying undeployedChangesReason suspended suspenders billingSuspension }
 			}`, cmp.Or(tc.plan, "standard")), nil)
 			if len(res.Errors) > 0 {
 				t.Fatalf("updateServicePlan errors: %v", res.Errors)
@@ -192,6 +197,12 @@ func TestAPlanSaveAnswersThatItsDeployAppliesIt(t *testing.T) {
 			got := answer{v["undeployedChanges"] == true, v["undeployedChangesApplying"] == true, fmt.Sprint(v["undeployedChangesReason"])}
 			if got != tc.want || len(st.deployCalls) != tc.opens {
 				t.Errorf("answers %+v and opens %d deploys, want %+v and %d", got, len(st.deployCalls), tc.want, tc.opens)
+			}
+			// A paid plan lifts the Free plan's holds in the same save, and the
+			// header drops its notice from this answer (w3-routine/283).
+			held := fmt.Sprint(v["suspended"], " ", v["suspenders"], " ", v["billingSuspension"])
+			if want := cmp.Or(tc.held, "not_suspended [] <nil>"); held != want {
+				t.Errorf("answers suspension %q, want %q", held, want)
 			}
 		})
 	}

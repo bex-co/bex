@@ -45,6 +45,7 @@ function node(overrides: Partial<ServiceNode> = {}): ServiceNode {
     revision: "abc123",
     plan: "starter",
     runningPlan: null,
+    undeployedChangesApplying: false,
     repo: null,
     branch: null,
     imagePath: null,
@@ -344,6 +345,7 @@ describe("toServiceView", () => {
       revision: "abc123",
       plan: "starter",
       runningPlan: null,
+      undeployedChangesApplying: false,
       schedule: null,
       command: null,
       lastSuccessfulRunAt: null,
@@ -798,6 +800,23 @@ describe("deriveStatus", () => {
         svc({ phase: "Hibernated", plan: "free", runningPlan: "starter" }),
       ).key,
     ).not.toBe("sleeping");
+  });
+
+  // w3-routine/283: the phase still reads Hibernated for a moment after a save
+  // whose deploy starts the instances, so no request has to wake them.
+  it("reads a Hibernated App whose saved changes a deploy carries as pending", () => {
+    const saved = svc({
+      phase: "Hibernated",
+      plan: "starter",
+      runningPlan: "free",
+      undeployedChanges: true,
+    });
+    expect(deriveStatus({ ...saved, undeployedChangesApplying: true })).toEqual(
+      { key: "pending", variant: "outline" },
+    );
+    expect(isSleeping({ ...saved, undeployedChangesApplying: false })).toBe(
+      true,
+    );
   });
 
   it("does not treat a suspended or running App as sleeping", () => {

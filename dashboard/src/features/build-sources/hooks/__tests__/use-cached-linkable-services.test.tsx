@@ -58,6 +58,7 @@ function service(
     revision: null,
     plan: "starter",
     runningPlan: null,
+    undeployedChangesApplying: false,
     repo: null,
     branch: null,
     imagePath: null,

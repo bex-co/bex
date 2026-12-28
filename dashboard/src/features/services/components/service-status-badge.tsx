@@ -1,8 +1,10 @@
 import { Badge } from "@/common/components/ui/badge.tsx";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { deriveStatus } from "@/features/services/lib/status";
+import {
+  deriveStatus,
+  type ServiceStatusSource,
+} from "@/features/services/lib/status";
 import { STATUS_LABEL } from "@/features/services/lib/labels";
-import type { ServiceView } from "@/features/services/types";
 
 /**
  * The service's status as a labeled badge: derive the status key (suspension
@@ -15,7 +17,7 @@ import type { ServiceView } from "@/features/services/types";
 export function ServiceStatusBadge({
   service,
 }: {
-  service: Pick<ServiceView, "suspended" | "phase" | "type" | "plan">;
+  service: ServiceStatusSource;
 }) {
   const { t } = useTranslations();
   const status = deriveStatus(service);

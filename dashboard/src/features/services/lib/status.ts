@@ -21,8 +21,8 @@ export const SUSPENDED = "suspended";
 /**
  * A single service item as it comes off the `services` query (fields
  * nullable). The database admin apps' service read leaves out auto-deploy
- * settings, build source attribution, the last deploy time, and the count of
- * ready instances.
+ * settings, build source attribution, the last deploy time, the count of
+ * ready instances, and whether a deploy applies the saved changes.
  */
 type ServiceNode = Omit<
   NonNullable<NonNullable<ServicesQuery["services"]>[number]>,
@@ -32,6 +32,7 @@ type ServiceNode = Omit<
   | "lastDeployedAt"
   | "runningInstances"
   | "runningPlan"
+  | "undeployedChangesApplying"
 > & {
   autoDeploy?: boolean | null;
   buildSourceId?: string | null;
@@ -39,6 +40,7 @@ type ServiceNode = Omit<
   lastDeployedAt?: string | null;
   runningInstances?: number | null;
   runningPlan?: string | null;
+  undeployedChangesApplying?: boolean | null;
 };
 /** The single-service node from the detail `server` query — carries schedule/runs. */
 type ServerNode = NonNullable<ServerQuery["server"]>;
@@ -414,8 +416,9 @@ const PHASE_STATUS: Record<string, ServiceStatus> = {
   deploying: { key: "deploying", variant: "outline" },
   building: { key: "building", variant: "outline" },
   pending: PENDING,
-  // deriveStatus admits Hibernated here only for an eligible free web service;
-  // it handles explicit suspension and ineligible service types first.
+  // deriveStatus admits Hibernated here only for an eligible free web service
+  // that no deploy is waking; it handles explicit suspension and ineligible
+  // service types first.
   hibernated: { key: "sleeping", variant: "secondary" },
   // Phase Canceled means the user stopped the release that was rolling before
   // any release had ever succeeded — so there is nothing running, but nothing
@@ -431,21 +434,36 @@ const PHASE_STATUS: Record<string, ServiceStatus> = {
   failed: { key: "failed", variant: "destructive" },
 };
 
+/** What deriveStatus reads of a service. */
+export type ServiceStatusSource = Pick<
+  ServiceView,
+  | "suspended"
+  | "phase"
+  | "type"
+  | "plan"
+  | "runningPlan"
+  | "undeployedChangesApplying"
+>;
+
 /**
  * Resolve a service's display status. Suspension wins over phase — a suspended
  * App scales to 0 and reports phase Hibernated, but "suspended" is the state the
  * operator asked for and the one the user acts on, so it's what the badge shows.
  */
-export function deriveStatus(
-  s: Pick<ServiceView, "suspended" | "phase" | "type" | "plan" | "runningPlan">,
-): ServiceStatus {
+export function deriveStatus(s: ServiceStatusSource): ServiceStatus {
   if (s.suspended) return { key: "suspended", variant: "secondary" };
   const phase = s.phase.toLowerCase();
   // Only a free public web service can be an activator-backed sleeper: one
   // whose instances run Free (w5/m928). For all other services Hibernated is a
   // manual-resume transition or stale state, so promising "wakes on the next
-  // request" would be false.
-  if (phase === "hibernated" && !autoSleepEligible(s.type, runningPlanOf(s)))
+  // request" would be false. So would it be while a deploy carries saved
+  // changes: that deploy starts the instances itself, and the phase only waits
+  // for the operator to begin it (w3-routine/283).
+  if (
+    phase === "hibernated" &&
+    (s.undeployedChangesApplying ||
+      !autoSleepEligible(s.type, runningPlanOf(s)))
+  )
     return PENDING;
   const status = PHASE_STATUS[phase];
   if (status) return status;
@@ -487,9 +505,7 @@ const CONVERGING_PHASES = new Set([
  * True when an eligible free public web App is auto-sleeping rather than
  * manually suspended — the state that gets the "wakes on the next request" hint.
  */
-export function isSleeping(
-  s: Pick<ServiceView, "suspended" | "phase" | "type" | "plan">,
-): boolean {
+export function isSleeping(s: ServiceStatusSource): boolean {
   return deriveStatus(s).key === "sleeping";
 }
 

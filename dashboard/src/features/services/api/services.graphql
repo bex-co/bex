@@ -49,6 +49,9 @@ query Services($ownerId: String) {
     # Metrics and Free notices the page will, during a saved plan change too
     # (w5/m928).
     runningPlan
+    # A deploy already applies the saved changes, so a row whose phase still
+    # reads Hibernated is starting, not asleep (w3-routine/283).
+    undeployedChangesApplying
     # The header's source facts, so a service page's loading frame draws the
     # repository and registry-credential items its header will (w3/094), the
     # repository and branch in their own words so its row wraps where the
