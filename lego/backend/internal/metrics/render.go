@@ -61,7 +61,17 @@ func toRenderMetricSeries(s MetricSeries) renderMetricSeries {
 	for _, p := range s.Points {
 		values = append(values, renderMetricValue(p))
 	}
-	return renderMetricSeries{Labels: labels, Unit: s.Unit, Values: values}
+	return renderMetricSeries{Labels: labels, Unit: restUnit(s.Unit), Values: values}
+}
+
+// restUnit is unit as REST, and MCP get_metrics with it, names it: Render's
+// word for a count is unitless (read live 2026-12-27, w6/456). GraphQL keeps
+// count, by which the dashboard and the mobile app format a value.
+func restUnit(unit string) string {
+	if unit == unitCount {
+		return unitUnitless
+	}
+	return unit
 }
 
 // A per-status breakdown's label. The sources label it code, and REST and MCP

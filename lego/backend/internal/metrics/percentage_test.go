@@ -489,7 +489,7 @@ func TestPercentageOnlyReadsCPUAndMemory(t *testing.T) {
 	}
 	want := map[string][]string{
 		"cpu_usage":          {unitPercentage, unitPercentage},
-		"http_request_count": {unitCount},
+		"http_request_count": {unitUnitless},
 		"cpu_limit":          {unitCores, unitCores},
 	}
 	if fmt.Sprint(units) != fmt.Sprint(want) {

@@ -1175,7 +1175,7 @@ func TestMCPActiveConnectionsHonorsSharedFilters(t *testing.T) {
 	if err != nil || counts.IsError {
 		t.Fatalf("MCP active_connections percentage:true = err:%v result:%+v, want the counts", err, counts)
 	}
-	if got := decodeGetMetrics(t, counts).series(); len(got) != 2 || got[0].Unit != unitCount {
+	if got := decodeGetMetrics(t, counts).series(); len(got) != 2 || got[0].Unit != unitUnitless {
 		t.Errorf("MCP active_connections percentage:true = %+v, want the 2 count series", got)
 	}
 
@@ -1186,7 +1186,7 @@ func TestMCPActiveConnectionsHonorsSharedFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := decodeGetMetrics(t, avg).series(); len(got) != 1 || got[0].Unit != unitCount || got[0].Values[0].Value != 20 {
+	if got := decodeGetMetrics(t, avg).series(); len(got) != 1 || got[0].Unit != unitUnitless || got[0].Values[0].Value != 20 {
 		t.Errorf("MCP active_connections AVG = %+v, want 1 count series at 20", got)
 	}
 

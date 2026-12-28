@@ -893,7 +893,7 @@ func TestRESTMetricsShapeAndErrors(t *testing.T) {
 		t.Errorf("labels should be sorted: %+v", series[0].Labels)
 	}
 	_ = json.Unmarshal(serveREST(svc, "/v1/metrics/instance-count?resource=web").Body.Bytes(), &series)
-	if series[0].Unit != unitCount || series[0].Values[0].Value != 1 {
+	if series[0].Unit != unitUnitless || series[0].Values[0].Value != 1 {
 		t.Errorf("instance-count should be 1: %+v", series)
 	}
 
