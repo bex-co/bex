@@ -258,7 +258,7 @@ func TestMonthlyEstimateLinesPriceFromExactBasis(t *testing.T) {
 // half up), computed with integer arithmetic only, so the check below does
 // not share the implementation's rounding path.
 func monthlyDisplayWant(micro int64) string {
-	decimals := 2
+	decimals := 6
 	switch {
 	case micro >= 1_000_000:
 		decimals = 2
@@ -268,8 +268,6 @@ func monthlyDisplayWant(micro int64) string {
 		decimals = 4
 	case micro >= 1_000:
 		decimals = 5
-	default:
-		decimals = 6
 	}
 	step := int64(1)
 	for i := 0; i < 6-decimals; i++ {
