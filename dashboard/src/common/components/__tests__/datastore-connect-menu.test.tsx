@@ -187,16 +187,17 @@ describe("a datastore's Connect menu (w3/m675)", () => {
     expect(screen.queryByText(/Failed body/)).toBeNull();
   });
 
-  // w3-routine/274: neither URL of a suspended datastore connects, so its note
-  // stands above both tabs and replaces the certificate's.
-  it("shows a suspended datastore's note above both tabs, and no certificate note", async () => {
+  // w3-routine/274: neither URL of a suspended or restarting datastore
+  // connects, so its note stands above both tabs and replaces the
+  // certificate's.
+  it("shows a closed datastore's note above both tabs, and no certificate note", async () => {
     const user = userEvent.setup();
     renderMenu({
-      suspendedNote: "Suspended body.",
+      closedNote: "Closed body.",
       readValues: async () => ({ ...VALUES, externalCertificate: "pending" }),
     });
     await user.click(screen.getByRole("button", { name: "Connect" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Suspended body.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Closed body.");
     await user.click(screen.getByRole("tab", { name: "External" }));
     await waitFor(() =>
       expect(row("External Database URL")).toHaveTextContent(
@@ -205,7 +206,7 @@ describe("a datastore's Connect menu (w3/m675)", () => {
     );
 
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(screen.getByRole("alert")).toHaveTextContent("Suspended body.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Closed body.");
     expect(screen.queryByText(/Pending body/)).toBeNull();
   });
 

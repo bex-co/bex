@@ -402,6 +402,12 @@ const enKeyValue: Record<string, TranslationEntry> = {
     description:
       "Shown under the revealed connection strings, and at the top of the header's Connect menu, while the store is suspended (w3-routine/274)",
   },
+  "keyvalue.connRestarting": {
+    message:
+      "This instance is restarting and accepts connections again once it is available.",
+    description:
+      "Shown where keyvalue.connSuspended stands, while the store restarts: after a resume, or a plan or persistence mode change (w3-routine/284)",
+  },
   "keyvalue.connExternalUnavailable": {
     message:
       "Not public. Add an inbound IP rule under Networking to enable external access.",

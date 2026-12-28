@@ -40,7 +40,8 @@ export function ConnectionInfoPanel({
   name,
   internalAuth,
   isPublic,
-  suspended,
+  externalCertificate,
+  closedNote,
 }: {
   id: string;
   name: string;
@@ -50,8 +51,12 @@ export function ConnectionInfoPanel({
    *  externalCertificate says whether its TLS listener accepts connections
    *  yet. */
   isPublic: boolean;
-  /** Suspended: no process runs, so neither URL connects. */
-  suspended: boolean;
+  /** The store's polled certificate state, newer than the one revealed with
+   *  the strings. */
+  externalCertificate?: string | null;
+  /** Set while neither URL connects (a suspended or restarting store): shown under the
+   *  strings, in place of any certificate note. */
+  closedNote?: string;
 }) {
   const { t } = useTranslations();
   const { info, loading, error, reveal, hide } = useConnectionInfo(id);
@@ -84,12 +89,11 @@ export function ConnectionInfoPanel({
             <RevealedInfo
               info={info}
               isPublic={isPublic}
-              suspended={suspended}
+              externalCertificate={externalCertificate}
+              closed={closedNote !== undefined}
             />
-            {suspended ? (
-              <p className="text-sm text-muted-foreground">
-                {t("keyvalue.connSuspended")}
-              </p>
+            {closedNote ? (
+              <p className="text-sm text-muted-foreground">{closedNote}</p>
             ) : null}
             <Button variant="outline" size="sm" onClick={hide}>
               {t("keyvalue.connHide")}
@@ -173,11 +177,13 @@ function InternalAuthSection({
 function RevealedInfo({
   info,
   isPublic,
-  suspended,
+  externalCertificate,
+  closed,
 }: {
   info: KeyValueConnectionInfoView;
   isPublic: boolean;
-  suspended: boolean;
+  externalCertificate?: string | null;
+  closed: boolean;
 }) {
   const { t } = useTranslations();
   const copiedText = t("keyvalue.copied");
@@ -210,17 +216,22 @@ function RevealedInfo({
   // A public store's endpoint that is not open yet: its URL is shown with a
   // note saying whether the certificate is still issuing or failed. An older
   // bex-api withheld the URL until then (w8/237): the note stands alone.
-  // Not while suspended: nothing listens then, whatever the certificate reads,
-  // and the note under the strings says so (w3-routine/274).
+  // Not while the store is closed, whose own note stands under the strings.
+  // Strings revealed then still read "pending" once it is back, so the polled
+  // state settles an open endpoint (w3-routine/284).
+  const certificate =
+    externalCertificate === "publiclyTrusted"
+      ? externalCertificate
+      : info.externalCertificate;
   const notOpen =
-    !suspended &&
-    (info.externalCertificate === "pending" ||
-      info.externalCertificate === "failed" ||
+    !closed &&
+    (certificate === "pending" ||
+      certificate === "failed" ||
       !info.externalConnectionString);
   const notOpenNote = notOpen ? (
     <p className="text-sm text-muted-foreground">
       {t(
-        info.externalCertificate === "failed"
+        certificate === "failed"
           ? "keyvalue.connExternalFailed"
           : "keyvalue.connExternalPending",
       )}

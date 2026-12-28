@@ -88,12 +88,14 @@ export interface DatastoreConnectMenuProps {
    * still issuing or failed (w3-routine/247): the Info card's note for that
    * state, so the URL copied here says why it does not connect yet.
    */
-  certificateNotes: Record<"pending" | "failed", DatastoreCertificateNote>;
+  certificateNotes: Partial<
+    Record<"pending" | "failed", DatastoreCertificateNote>
+  >;
   /**
-   * Set while the datastore is suspended, when neither URL connects: shown
-   * above both tabs, in place of any certificate note (w3-routine/274).
+   * Set while neither URL connects (a suspended or restarting datastore):
+   * shown above both tabs, in place of any certificate note (w3-routine/274).
    */
-  suspendedNote?: string;
+  closedNote?: string;
   /** `bex psql <id>` or `bex kv-cli <id>`, Render's `render psql <id>`. */
   cliCommand: string;
   /**
@@ -232,7 +234,7 @@ function ConnectPanel({
   copy,
   externalOpen,
   certificateNotes,
-  suspendedNote,
+  closedNote,
   cliCommand,
   networkingLink,
 }: ConnectPanelProps) {
@@ -257,15 +259,15 @@ function ConnectPanel({
   );
   const certificate = info?.externalCertificate;
   const certificateNote =
-    !suspendedNote && (certificate === "pending" || certificate === "failed")
+    !closedNote && (certificate === "pending" || certificate === "failed")
       ? certificateNotes[certificate]
       : undefined;
 
   return (
     <Tabs defaultValue="internal" className="gap-3">
-      {suspendedNote ? (
+      {closedNote ? (
         <Alert>
-          <AlertDescription>{suspendedNote}</AlertDescription>
+          <AlertDescription>{closedNote}</AlertDescription>
         </Alert>
       ) : null}
       <TabsList className="w-full">

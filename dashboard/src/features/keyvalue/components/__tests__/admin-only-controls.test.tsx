@@ -42,13 +42,7 @@ vi.mock("@/features/keyvalue/hooks/use-key-value-networking", () => ({
 
 function connections() {
   return (
-    <ConnectionInfoPanel
-      id="red-cache"
-      name="cache"
-      internalAuth
-      isPublic
-      suspended={false}
-    />
+    <ConnectionInfoPanel id="red-cache" name="cache" internalAuth isPublic />
   );
 }
 
@@ -134,7 +128,6 @@ describe("a protected Key Value's admin-only controls", () => {
         name="cache"
         internalAuth={false}
         isPublic
-        suspended={false}
       />,
     );
     const button = screen.getByRole("button", {
@@ -152,7 +145,6 @@ describe("a protected Key Value's admin-only controls", () => {
         name="cache"
         internalAuth={false}
         isPublic
-        suspended={false}
       />,
     );
     expect(

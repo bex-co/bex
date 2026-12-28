@@ -14,6 +14,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useConnectionRevealGate } from "@/features/capabilities/hooks/use-connection-reveal-gate";
 import { fetchConnectionInfo } from "@/features/keyvalue/hooks/use-connection-info";
 import { useKeyValueInstanceTypes } from "@/features/keyvalue/hooks/use-key-value-instance-types";
+import { closedNoteLabel } from "@/features/keyvalue/lib/labels";
 import type { KeyValueView } from "@/features/keyvalue/types";
 
 /** bex's Key Value docs, where Render's View docs opens its own. */
@@ -76,10 +77,14 @@ export function KeyValuePlanBadge({
 export function KeyValueHeaderActions({
   keyValue,
 }: {
-  keyValue: Pick<KeyValueView, "id" | "public" | "suspended">;
+  keyValue: Pick<
+    KeyValueView,
+    "id" | "public" | "status" | "suspended" | "externalCertificate"
+  >;
 }) {
   const { t } = useTranslations();
   const gate = useConnectionRevealGate("keyValue", keyValue.id);
+  const closedKey = closedNoteLabel(keyValue);
   return (
     <DatastoreHeaderActions docsHref={DOCS_HREF}>
       <DatastoreConnectMenu
@@ -96,13 +101,17 @@ export function KeyValueHeaderActions({
           copyError: t("keyvalue.copyError"),
         }}
         externalOpen={keyValue.public}
-        certificateNotes={{
-          pending: { body: t("keyvalue.connectExternalPending") },
-          failed: { body: t("keyvalue.connExternalFailed") },
-        }}
-        suspendedNote={
-          keyValue.suspended ? t("keyvalue.connSuspended") : undefined
+        // None once the polled state says the endpoint is open: a menu opened
+        // while the store restarted still holds "pending" (w3-routine/284).
+        certificateNotes={
+          keyValue.externalCertificate === "publiclyTrusted"
+            ? {}
+            : {
+                pending: { body: t("keyvalue.connectExternalPending") },
+                failed: { body: t("keyvalue.connExternalFailed") },
+              }
         }
+        closedNote={closedKey && t(closedKey)}
         cliCommand={`bex kv-cli ${keyValue.id}`}
         networkingLink={
           <Link

@@ -2,9 +2,27 @@ import { describe, expect, it } from "vitest";
 import {
   MAXMEMORY_POLICIES,
   PERSISTENCE_MODES,
+  closedNoteLabel,
   maxmemoryPolicyToUi,
   persistenceModeToUi,
 } from "@/features/keyvalue/lib/labels";
+
+// w3-routine/284: only a store that runs no process hides its certificate's
+// state. An unavailable or unknown one keeps it: nothing says it will be back.
+describe("closedNoteLabel", () => {
+  it.each([
+    ["suspended", false, "keyvalue.connSuspended"],
+    ["available", true, "keyvalue.connSuspended"],
+    ["config_restart", true, "keyvalue.connSuspended"],
+    ["config_restart", false, "keyvalue.connRestarting"],
+    ["creating", false, undefined],
+    ["available", false, undefined],
+    ["unavailable", false, undefined],
+    ["something_else", false, undefined],
+  ])("%s, suspended %s: %s", (status, suspended, note) => {
+    expect(closedNoteLabel({ status, suspended })).toBe(note);
+  });
+});
 
 // w4/046: bex-api reads the eviction policy back with underscores while the UI
 // options (and the CRD/save path) use hyphens; without this mapping the detail

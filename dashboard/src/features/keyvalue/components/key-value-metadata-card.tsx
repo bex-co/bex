@@ -4,7 +4,11 @@ import { dataCenterLabel } from "@/common/lib/data-center";
 import { StatusWithReason } from "@/common/components/status-with-reason";
 import { RelativeAge } from "@/common/components/relative-time";
 import { KeyValueNameRow } from "@/features/keyvalue/components/key-value-name-row";
-import { statusLabel, statusReasonLabel } from "@/features/keyvalue/lib/labels";
+import {
+  closedNoteLabel,
+  statusLabel,
+  statusReasonLabel,
+} from "@/features/keyvalue/lib/labels";
 import { useKeyValueInstanceTypes } from "@/features/keyvalue/hooks/use-key-value-instance-types";
 import { deriveStatus } from "@/features/keyvalue/lib/status";
 import type { KeyValueView } from "@/features/keyvalue/types";
@@ -114,12 +118,12 @@ export function KeyValueMetadataCard({
  * Public access is "Yes" only once the external endpoint is open: a public
  * store has no external TLS listener until its publicly trusted certificate
  * is issued (ADR021), so a pending or failed one is qualified (w4/m357).
- * A suspended store runs no listener, so its certificate reads pending even
- * once issued: the Status row above says why nothing connects (w3-routine/274).
+ * A suspended or restarting store runs no listener, so its certificate reads
+ * pending even once issued: the Status row above says why nothing connects.
  */
 function publicAccessLabel(keyValue: KeyValueView) {
   if (!keyValue.public) return "keyvalue.no";
-  if (keyValue.suspended) return "keyvalue.yes";
+  if (closedNoteLabel(keyValue)) return "keyvalue.yes";
   if (keyValue.externalCertificate === "pending")
     return "keyvalue.publicPending";
   if (keyValue.externalCertificate === "failed") return "keyvalue.publicFailed";

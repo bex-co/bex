@@ -14,7 +14,10 @@ import { Route as IndexRoute } from "../keyvalue.$keyValueId.index";
 import { Route as InfoRoute } from "../keyvalue.$keyValueId.info";
 import { Route as LogsRoute } from "../keyvalue.$keyValueId.logs";
 import { Route as MetricsRoute } from "../keyvalue.$keyValueId.metrics";
-import type { KeyValueView } from "@/features/keyvalue/types";
+import type {
+  KeyValueConnectionInfoView,
+  KeyValueView,
+} from "@/features/keyvalue/types";
 
 const keyValueState: {
   keyValue: KeyValueView | null;
@@ -28,6 +31,8 @@ const kvStore = vi.hoisted(() => ({
   version: 0,
   listeners: new Set<() => void>(),
   connectionMounts: 0,
+  /** What the Connections card has revealed. */
+  revealed: null as KeyValueConnectionInfoView | null,
 }));
 function publishKeyValue() {
   kvStore.version += 1;
@@ -48,9 +53,8 @@ vi.mock("@/features/observability/hooks/use-log-streams", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-lifecycle-gate", async () => {
-  const { mockAllowedLifecycleGate } = await import(
-    "@/test/mocks/lifecycle-gate"
-  );
+  const { mockAllowedLifecycleGate } =
+    await import("@/test/mocks/lifecycle-gate");
   return mockAllowedLifecycleGate();
 });
 
@@ -98,7 +102,7 @@ vi.mock("@/features/keyvalue/hooks/use-connection-info", async () => {
         kvStore.connectionMounts += 1;
       }, []);
       return {
-        info: null,
+        info: kvStore.revealed,
         loading: false,
         error: undefined,
         reveal,
@@ -299,6 +303,7 @@ function renderPage(initialPath = "/keyvalue/sessions-cache") {
 
 beforeEach(() => {
   keyValueState.keyValue = null;
+  kvStore.revealed = null;
   keyValueState.loading = false;
   keyValueState.error = undefined;
   lifecycleRun.mockReset();
@@ -398,6 +403,52 @@ describe("a Key Value instance's Info page", () => {
       publishKeyValue();
     });
     expect(kvStore.connectionMounts).toBe(initial + 1);
+  });
+
+  // w3-routine/284: the strings are revealed once, while the store is
+  // suspended, so they read "pending" for a certificate issued long ago.
+  // Neither the restart that a resume starts nor its end may bring that up.
+  it("says nothing of an issued certificate from a suspension to the store's return", async () => {
+    const store = kv({
+      public: true,
+      suspended: true,
+      status: "suspended",
+      externalCertificate: "pending",
+    });
+    keyValueState.keyValue = store;
+    kvStore.revealed = {
+      internalConnectionString: "redis://kv:6379",
+      externalConnectionString: "rediss://kv:s3cr3t@kv.kv.bex.co:6379",
+      cliCommand: " REDISCLI_AUTH=s3cr3t valkey-cli --user kv --tls",
+      externalCertificate: "pending",
+    };
+    renderPage();
+    const poll = (now: Partial<KeyValueView>) =>
+      act(() => {
+        keyValueState.keyValue = { ...store, suspended: false, ...now };
+        publishKeyValue();
+      });
+
+    expect(
+      await screen.findByText(/^This instance is suspended/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/certificate/i)).not.toBeInTheDocument();
+
+    poll({ status: "config_restart" });
+    expect(screen.queryByText(/^This instance is suspended/)).toBeNull();
+    expect(
+      screen.getByText(
+        "This instance is restarting and accepts connections again once it is available.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/certificate/i)).not.toBeInTheDocument();
+
+    poll({ status: "available", externalCertificate: "publiclyTrusted" });
+    expect(screen.queryByText(/^This instance is restarting/)).toBeNull();
+    expect(screen.queryByText(/certificate/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText("rediss://kv:s3cr3t@kv.kv.bex.co:6379"),
+    ).toBeInTheDocument();
   });
 
   // w3/m706: Render's Key Value draws Page not found in place.

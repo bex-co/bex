@@ -124,6 +124,8 @@ const esKeyValue: Record<string, string> = {
     "La URL externa y el comando de la CLI aún no conectan: falló la emisión del certificado de confianza pública de este almacén, y bex lo reintenta automáticamente. Hasta que se logre, el almacén solo es accesible desde tus servicios, con la URL interna.",
   "keyvalue.connSuspended":
     "Esta instancia está suspendida y no acepta conexiones, ni internas ni externas, hasta que se reanude.",
+  "keyvalue.connRestarting":
+    "Esta instancia se está reiniciando y volverá a aceptar conexiones cuando esté disponible.",
   "keyvalue.connExternalUnavailable":
     "No es público. Añade una regla de IP de entrada en Redes para habilitar el acceso externo.",
   "keyvalue.connCli": "Comando de Valkey CLI",

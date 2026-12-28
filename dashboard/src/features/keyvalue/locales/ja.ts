@@ -123,6 +123,8 @@ const jaKeyValue: Record<string, string> = {
     "外部 URL と CLI コマンドではまだ接続できません。このストアの公的に信頼される証明書の発行に失敗しており、bex は自動的に再試行します。成功するまでは、内部 URL を使って、お使いのサービスからのみ到達できます。",
   "keyvalue.connSuspended":
     "このインスタンスは一時停止中です。再開するまで、内部・外部を問わず接続を受け付けません。",
+  "keyvalue.connRestarting":
+    "このインスタンスは再起動中です。利用可能になると、再び接続を受け付けます。",
   "keyvalue.connExternalUnavailable":
     "パブリックではありません。外部アクセスを有効にするには、ネットワークで受信 IP ルールを追加してください。",
   "keyvalue.connCli": "Valkey CLI コマンド",

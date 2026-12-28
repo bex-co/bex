@@ -110,6 +110,7 @@ const zhKeyValue: Record<string, string> = {
   "keyvalue.connExternalFailed":
     "外部 URL 和 CLI 命令暂时无法连接：此存储的公共受信任证书签发失败，bex 会自动重试。成功之前只能从你的服务通过内部 URL 访问。",
   "keyvalue.connSuspended": "此实例已暂停，恢复之前不接受任何内部或外部连接。",
+  "keyvalue.connRestarting": "此实例正在重启，恢复可用后会重新接受连接。",
   "keyvalue.connExternalUnavailable":
     "未公开。在「网络」中添加入站 IP 规则即可启用外部访问。",
   "keyvalue.connCli": "Valkey CLI 命令",

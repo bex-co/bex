@@ -195,7 +195,6 @@ describe("datastore Details and Connections previews (w4/298)", () => {
         name={keyValue.name}
         internalAuth={false}
         isPublic={false}
-        suspended={false}
       />,
     ],
   ] as const) {

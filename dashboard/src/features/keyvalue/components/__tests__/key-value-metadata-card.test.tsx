@@ -178,6 +178,35 @@ describe("KeyValueMetadataCard", () => {
     },
   );
 
+  // w3-routine/284: so has a restarting one, after a resume or a plan change.
+  it.each(["pending", "failed"])(
+    "reads a plain Yes for a restarting store whose certificate is %s",
+    (externalCertificate) => {
+      renderCard(
+        kv({ public: true, status: "config_restart", externalCertificate }),
+      );
+      expect(screen.getByText("Public access").parentElement).toHaveTextContent(
+        /^Public accessYes$/,
+      );
+      expect(screen.getByText("Restarting")).toBeInTheDocument();
+      expect(screen.queryByText(/certificate/i)).not.toBeInTheDocument();
+    },
+  );
+
+  // There the certificate really is being issued: a store created public, and
+  // the first IP rule on a running one.
+  it.each(["creating", "available"])(
+    "keeps the pending certificate's words while the store is %s",
+    (status) => {
+      renderCard(kv({ public: true, status, externalCertificate: "pending" }));
+      expect(
+        screen.getByText(
+          "Yes (external endpoint opening: certificate pending)",
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
   // w10/m1021: where Render's card has Region, the card names the data center
   // the API answers (ADR128), in the dashboard language for an id it knows
   // and as the API names it otherwise; no row when the API answers none.

@@ -1,4 +1,5 @@
 import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useTranslations } from "@/common/hooks/use-translations";
 import { KeyValueMetadataCard } from "@/features/keyvalue/components/key-value-metadata-card";
 import { KeyValueMaxmemoryPolicySection } from "@/features/keyvalue/components/key-value-maxmemory-policy-section";
 import { KeyValuePersistenceModeSection } from "@/features/keyvalue/components/key-value-persistence-mode-section";
@@ -8,6 +9,7 @@ import { KeyValueNetworkingPanel } from "@/features/keyvalue/components/key-valu
 import { KeyValueDangerActions } from "@/features/keyvalue/components/key-value-danger-actions";
 import { DatastoreLogStreamSections } from "@/features/observability/components/datastore-log-stream-sections";
 import { useKeyValueDetail } from "@/features/keyvalue/lib/key-value-detail";
+import { closedNoteLabel } from "@/features/keyvalue/lib/labels";
 
 /**
  * A Key Value instance's Info page, at its bare URL and at `/info`, as on
@@ -19,7 +21,9 @@ import { useKeyValueDetail } from "@/features/keyvalue/lib/key-value-detail";
  * the id the old Overview gave it, so its anchor still lands on it.
  */
 export function KeyValueInfoPage() {
+  const { t } = useTranslations();
   const { keyValue, refetch } = useKeyValueDetail();
+  const closedKey = closedNoteLabel(keyValue);
   const navigate = useNavigate();
   const router = useRouter();
 
@@ -65,7 +69,8 @@ export function KeyValueInfoPage() {
           name={keyValue.name}
           internalAuth={keyValue.internalAuth ?? false}
           isPublic={keyValue.public}
-          suspended={keyValue.suspended}
+          externalCertificate={keyValue.externalCertificate}
+          closedNote={closedKey && t(closedKey)}
         />
       </section>
       <section id="networking" className="scroll-mt-6">

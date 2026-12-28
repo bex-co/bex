@@ -66,6 +66,28 @@ export function statusLabel(d: {
   return STATUS_LABEL[deriveStatus(d).key];
 }
 
+/**
+ * The note saying why none of a store's URLs connect, whatever its certificate
+ * reads: no process runs while it is suspended (w3-routine/274) or restarting
+ * (w3-routine/284). bex-api takes the open TLS listener as the proof of a
+ * certificate, so it answers "pending" then for one issued long ago. Undefined
+ * for a store being created or running, whose pending certificate really is
+ * being issued.
+ */
+export function closedNoteLabel(d: {
+  status: string;
+  suspended: boolean;
+}): keyof typeof en | undefined {
+  switch (deriveStatus(d).key) {
+    case "suspended":
+      return "keyvalue.connSuspended";
+    case "restarting":
+      return "keyvalue.connRestarting";
+    default:
+      return undefined;
+  }
+}
+
 // Maxmemory (eviction) policies bex offers, matching the KeyValue CRD's enum
 // (lego/types/v1alpha1/keyvalue_types.go) and Render's Key Value form
 // (docs/render-artifacts/key-value.md). `allkeys-lru` leads — Render's
