@@ -36,7 +36,7 @@ export const es = {
     recent: "Recientes (%{count})",
     markAllRead: "Marcar todo como leído",
     empty: "Las actualizaciones de servicios y despliegues aparecen aquí.",
-    open: "Abrir notificación: %{title}",
+    unread: "no leída",
     states: {
       checking: "Comprobando permiso…",
       unconfigured:

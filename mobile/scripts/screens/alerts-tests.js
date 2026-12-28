@@ -2,18 +2,22 @@
 const {
   world,
   accessData,
+  action,
   adapters,
   appState,
   capabilityData,
+  connection,
   fixture,
   inboxData,
   notificationBadges,
   notificationReceived,
   notificationTapped,
+  operations,
   pushResponse,
   replyNotification,
   routes,
   sessionClearHooks,
+  stops,
   storage,
   translate,
   translations,
@@ -393,6 +397,103 @@ test("an alert's left edge has a width before and after it is read, here or on a
     assert.deepEqual(edges(), [1, 1, 3]);
     await press(translate("notifications.markAllRead"));
     assert.deepEqual(edges(), [1, 1, 1]);
+  } finally {
+    await f.close();
+  }
+});
+/** The Alerts tab with the inbox read, and alerts of two services in it. */
+async function openAlerts() {
+  const {
+    NotificationInboxScreen,
+  } = require("../../src/features/notifications/notifications-screen");
+  world.initialNotification = null;
+  const f = await fixture(
+    () => React.createElement(NotificationInboxScreen),
+    true,
+  );
+  await f.reply("MobileWorkspaces", workspaceData());
+  await f.reply("MobileViewerCapabilities", capabilityData());
+  await replyNotification(f, "MobileNotificationInbox", deployFailures());
+  return f;
+}
+const deployFailures = (...services) =>
+  inboxData(
+    ["web", "api", ...services].map((name, index) => ({
+      id: name,
+      event: "DEPLOY_FAILED",
+      title: "Deploy failed",
+      body: `${name} deploy failed.`,
+      deepLink: "/services/srv-one",
+      occurredAt: `2026-12-28T0${index}:00:00Z`,
+      readAt: name === "web" ? "2026-12-28T09:00:00Z" : null,
+    })),
+  );
+test("a screen reader names an alert by its title, text and time, and says that it is unread", async () => {
+  const { formatTimestamp } = require("../../src/common/format-util");
+  const f = await openAlerts();
+  const alerts = () =>
+    stops(f.root.container).filter((name) => name.startsWith("Deploy failed"));
+  const web = `Deploy failed, web deploy failed., ${formatTimestamp("2026-12-28T00:00:00Z", "en")}`;
+  const api = `Deploy failed, api deploy failed., ${formatTimestamp("2026-12-28T01:00:00Z", "en")}`;
+  try {
+    assert.deepEqual(alerts(), [`${api}, unread`, web]);
+    await React.act(async () => action(f, `${api}, unread`).props.onPress());
+    assert.deepEqual(alerts(), [api, web]);
+  } finally {
+    await f.close();
+  }
+});
+test("a pull on Alerts reads the inbox at once, and first the access only while that is not confirmed", async () => {
+  const f = await openAlerts();
+  const control = () =>
+    f.root.container.queryAll((node) => node.props.refreshControl)[0].props
+      .refreshControl.props;
+  const pull = () => React.act(async () => control().onRefresh());
+  const shows = (text) => treeText(f.root).includes(text);
+  const failed = translate("notifications.inboxError");
+  try {
+    assert.deepEqual(operations(f), []);
+    await pull();
+    assert.deepEqual(operations(f), ["MobileNotificationInbox"]);
+    assert.equal(control().refreshing, true);
+    await replyNotification(
+      f,
+      "MobileNotificationInbox",
+      deployFailures("worker"),
+    );
+    assert.equal(control().refreshing, false);
+    assert.ok(shows("worker deploy failed."));
+
+    await pull();
+    const lost = f.requests.shift();
+    await React.act(async () => lost.observer.error(new Error("offline")));
+    assert.equal(control().refreshing, false);
+    assert.ok(shows(failed) && shows("worker deploy failed."));
+    const [again] = f.root.container.queryAll(
+      (node) =>
+        node.type === "Pressable" &&
+        treeText({ container: node }).trim() === translate("auth.retry"),
+    );
+    await React.act(async () => again.props.onPress());
+    assert.deepEqual(operations(f), ["MobileNotificationInbox"]);
+    assert.ok(shows(failed) && shows("worker deploy failed."), "reading");
+    await replyNotification(f, "MobileNotificationInbox", deployFailures());
+    assert.ok(!shows(failed));
+
+    await connection("offline");
+    await pull();
+    assert.deepEqual(operations(f), []);
+    assert.equal(control().refreshing, false);
+    await connection("online");
+    const access = f.requests.shift();
+    assert.equal(access.operation.operationName, "MobileWorkspaceAccess");
+    await React.act(async () => access.observer.error(new Error("offline")));
+    await pull();
+    assert.deepEqual(operations(f), ["MobileWorkspaceAccess"]);
+    assert.equal(control().refreshing, true);
+    await f.reply("MobileWorkspaceAccess", accessData());
+    assert.equal(control().refreshing, false);
+    assert.deepEqual(operations(f), ["MobileNotificationInbox"]);
   } finally {
     await f.close();
   }

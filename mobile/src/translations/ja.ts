@@ -35,7 +35,7 @@ export const ja = {
     recent: "最近（%{count}）",
     markAllRead: "すべて既読にする",
     empty: "サービスやデプロイの更新がここに表示されます。",
-    open: "通知を開く: %{title}",
+    unread: "未読",
     states: {
       checking: "許可を確認中…",
       unconfigured: "このビルドではプッシュが設定されていません。",

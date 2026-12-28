@@ -11,7 +11,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Modal } from "@/components/modal";
 import { Text } from "@/components/text";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { useShortWindow } from "@/common/hooks/window-fit";
 import { useTheme } from "@/common/theme";
 import { ColorTheme } from "@/types/theme-props";
@@ -101,13 +101,13 @@ export function SearchableListModal({
                 accessibilityRole="button"
                 accessibilityLabel={cancelLabel}
               >
-                <Ionicons name="close" size={24} color={theme.foreground} />
+                <Icon name="close" size={24} color={theme.foreground} />
               </Pressable>
             }
           />
 
           <View style={styles.searchBox}>
-            <Ionicons name="search" size={16} color={theme.mutedForeground} />
+            <Icon name="search" size={16} color={theme.mutedForeground} />
             <TextInput
               value={query}
               onChangeText={setQuery}
@@ -126,7 +126,7 @@ export function SearchableListModal({
                 accessibilityRole="button"
                 accessibilityLabel={cancelLabel}
               >
-                <Ionicons
+                <Icon
                   name="close-circle"
                   size={16}
                   color={theme.mutedForeground}
@@ -167,11 +167,7 @@ export function SearchableListModal({
                     {item.label}
                   </Text>
                   {selected ? (
-                    <Ionicons
-                      name="checkmark"
-                      size={18}
-                      color={theme.primary}
-                    />
+                    <Icon name="checkmark" size={18} color={theme.primary} />
                   ) : null}
                 </Pressable>
               );

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { HEADER_SCALE, INITIALS_SCALE, Label } from "@/components/label";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { useTheme } from "@/common/theme";
 import { fontSizes, fontWeights, gutter, space } from "@/common/theme";
 import { useLargeText } from "@/common/hooks/window-fit";
@@ -131,7 +131,7 @@ export function PersonalFooter({ onPress }: { onPress: () => void }) {
               {display.initials}
             </Label>
           ) : (
-            <Ionicons name="person" size={20} color={theme.primary} />
+            <Icon name="person" size={20} color={theme.primary} />
           )}
         </View>
         <View style={styles.identityCopy}>
@@ -144,7 +144,7 @@ export function PersonalFooter({ onPress }: { onPress: () => void }) {
             </Label>
           ) : null}
         </View>
-        <Ionicons
+        <Icon
           name="chevron-forward"
           size={CHEVRON}
           color={theme.mutedForeground}

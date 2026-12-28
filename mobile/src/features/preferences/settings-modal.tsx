@@ -15,7 +15,7 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon, type IconName } from "@/components/icon";
 import Constants from "expo-constants";
 import {
   fontSizes,
@@ -42,7 +42,7 @@ import type { ColorTheme } from "@/types/theme-props";
 const THEME_OPTIONS: {
   value: ThemeMode;
   labelKey: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  icon: IconName;
 }[] = [
   { value: "system", labelKey: "settings.themeSystem", icon: "contrast" },
   { value: "light", labelKey: "settings.themeLight", icon: "sunny" },
@@ -264,7 +264,7 @@ export function SettingsModal({
               onPress={onClose}
               style={styles.close}
             >
-              <Ionicons name="close" size={24} color={theme.foreground} />
+              <Icon name="close" size={24} color={theme.foreground} />
             </Pressable>
           }
         />
@@ -277,7 +277,7 @@ export function SettingsModal({
                   {display.initials}
                 </Label>
               ) : (
-                <Ionicons name="person" size={26} color={theme.primary} />
+                <Icon name="person" size={26} color={theme.primary} />
               )}
             </View>
             <View style={styles.accountCopy}>
@@ -308,18 +308,14 @@ export function SettingsModal({
                     pressed && styles.optionPressed,
                   ]}
                 >
-                  <Ionicons
+                  <Icon
                     name={option.icon}
                     size={22}
                     color={theme.mutedForeground}
                   />
                   <Text style={styles.optionLabel}>{t(option.labelKey)}</Text>
                   {selected ? (
-                    <Ionicons
-                      name="checkmark"
-                      size={22}
-                      color={theme.primary}
-                    />
+                    <Icon name="checkmark" size={22} color={theme.primary} />
                   ) : null}
                 </Pressable>
               );
@@ -344,11 +340,7 @@ export function SettingsModal({
                 >
                   <Text style={styles.optionLabel}>{option.label}</Text>
                   {selected ? (
-                    <Ionicons
-                      name="checkmark"
-                      size={22}
-                      color={theme.primary}
-                    />
+                    <Icon name="checkmark" size={22} color={theme.primary} />
                   ) : null}
                 </Pressable>
               );
@@ -366,7 +358,7 @@ export function SettingsModal({
               pressed && styles.logoutPressed,
             ]}
           >
-            <Ionicons name="log-out-outline" size={22} color={theme.error} />
+            <Icon name="log-out-outline" size={22} color={theme.error} />
             <Text style={styles.logoutText}>{t("drawer.logout")}</Text>
             {pending ? <ActivityIndicator color={theme.error} /> : null}
           </Pressable>

@@ -1,10 +1,13 @@
 // The Status tab: its lists and the usage card.
 const {
+  world,
   LISTS,
   answerAll,
   appState,
   connection,
   datastoreAnswers,
+  deployRow,
+  eventRow,
   fixture,
   h,
   healthyAnswers,
@@ -13,6 +16,8 @@ const {
   mockPollClock,
   openApp,
   openList,
+  serviceRow,
+  stops,
   translate,
   treeText,
   unread,
@@ -125,6 +130,38 @@ test("the usage card says that it could not refresh until it does", async (t) =>
     assert.deepEqual(shown(), old, "reading");
   } finally {
     await app.close();
+  }
+});
+test("a screen reader hears each count of Status with its word, and stops at no icon there or on a service", async (t) => {
+  t.after(() => (world.fontScale = 1));
+  for (const scale of [1, 3.571]) {
+    world.fontScale = scale;
+    const app = await openApp(t, {
+      changes: {
+        MobileServiceSupervision: () => serviceRow(),
+        MobileDeployHistory: () => ({ deploys: [deployRow(20)] }),
+        MobileServiceEvents: () => ({ serviceEvents: [eventRow(10)] }),
+      },
+    });
+    const heard = () => stops(app.f.root.container);
+    try {
+      const status = heard();
+      const first = status.indexOf("1 Healthy");
+      assert.deepEqual(status.slice(first, first + 3), [
+        "1 Healthy",
+        "0 Review",
+        "0 Unknown",
+      ]);
+      assert.ok(status.includes("web, Web service, status Running"));
+      assert.ok(!status.includes("an icon"), status.join("\n"));
+      await app.push("service");
+      await app.run(1);
+      const service = heard().slice(status.length);
+      assert.ok(service.includes(translate("activity.deploy")));
+      assert.ok(!service.includes("an icon"), service.join("\n"));
+    } finally {
+      await app.close();
+    }
   }
 });
 const nothing = { first: false, second: false, notice: false, failed: false };

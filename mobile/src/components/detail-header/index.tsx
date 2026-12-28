@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet } from "react-native";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { ScreenToolbar } from "@/components/screen-toolbar";
 import { router } from "expo-router";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -26,7 +26,7 @@ export function DetailHeader({
           onPress={() => router.back()}
           style={styles.back}
         >
-          <Ionicons name="chevron-back" size={24} color={theme.foreground} />
+          <Icon name="chevron-back" size={24} color={theme.foreground} />
         </Pressable>
       }
     />

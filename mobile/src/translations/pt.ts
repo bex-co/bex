@@ -36,7 +36,7 @@ export const pt = {
     recent: "Recentes (%{count})",
     markAllRead: "Marcar tudo como lido",
     empty: "As atualizações de serviços e deploys aparecem aqui.",
-    open: "Abrir notificação: %{title}",
+    unread: "não lido",
     states: {
       checking: "Verificando permissão…",
       unconfigured: "O push não está configurado para este build.",

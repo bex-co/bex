@@ -58,7 +58,8 @@ type NotificationsContextValue = {
   items: NotificationInboxItem[];
   unread: number;
   inboxState: "checking" | "ready" | "error";
-  retry: () => Promise<void>;
+  /** Reads the inbox now; while access is not confirmed, that comes first. */
+  refresh: () => Promise<unknown>;
   enable: () => Promise<void>;
   disable: () => Promise<void>;
   markAllRead: () => Promise<void>;
@@ -346,6 +347,26 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     void drain();
   }, [drain, ready, access.state]);
 
+  const latestRead = useRef(0);
+  const readInbox = useCallback(async () => {
+    const turn = ++latestRead.current;
+    const current = () => turn === latestRead.current && scope.ready();
+    try {
+      const cached = await scope.store.reconcile((item) => !scope.denied(item));
+      if (!current()) return;
+      setLocal({ scope, items: cached });
+      const remote = await scope.subscriptions.inbox();
+      if (!current()) return;
+      const next = await scope.store.mergeRemote(remote.filter(scope.allowed));
+      if (!current()) return;
+      setLocal({ scope, items: next });
+      setInboxResult({ scope, state: "ready" });
+    } catch {
+      // A failed read is not an authoritative empty inbox.
+      if (current()) setInboxResult({ scope, state: "error" });
+    }
+  }, [scope]);
+
   useEffect(() => {
     if (!ready) {
       void writeBadge(0);
@@ -356,41 +377,14 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       }
       return;
     }
-    let latestRead = 0;
-    const read = () => {
-      const turn = ++latestRead;
-      const current = () => turn === latestRead && scope.ready();
-      const report = (state: "ready" | "error") => {
-        if (current()) setInboxResult({ scope, state });
-      };
-      void scope.store
-        .reconcile((item) => !scope.denied(item))
-        .then(async (cached) => {
-          if (!current()) return;
-          setLocal({ scope, items: cached });
-          try {
-            const remote = await scope.subscriptions.inbox();
-            if (!current()) return;
-            const next = await scope.store.mergeRemote(
-              remote.filter(scope.allowed),
-            );
-            if (current()) setLocal({ scope, items: next });
-            report("ready");
-          } catch {
-            report("error");
-            // A failed read is not an authoritative empty inbox.
-          }
-        })
-        .catch(() => report("error"));
-    };
     setInboxResult({ scope, state: "checking" });
-    read();
-    const interval = setInterval(read, INBOX_REFRESH_MS);
+    void readInbox();
+    const interval = setInterval(() => void readInbox(), INBOX_REFRESH_MS);
     return () => {
-      latestRead = 0;
+      latestRead.current += 1;
       clearInterval(interval);
     };
-  }, [scope, ready, access.state]);
+  }, [scope, ready, access.state, readInbox]);
 
   useEffect(() => {
     const controller = new NotificationRegistrationController(
@@ -490,9 +484,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
           : inboxResult?.scope === scope
             ? inboxResult.state
             : "checking",
-        retry: async () => {
-          await access.retry();
-        },
+        refresh: () => (scope.ready() ? readInbox() : access.retry()),
         items,
         unread,
         enable,

@@ -8,7 +8,7 @@ import {
 } from "react-native";
 import { Label } from "@/components/label";
 import { Text } from "@/components/text";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { ColorTheme } from "@/types/theme-props";
 import { useThemeStyle } from "@/common/hooks/use-theme-style";
 import {
@@ -121,11 +121,7 @@ export function DashboardCard({
               accessibilityLabel={t("common.seeAll")}
             >
               <Text style={styles.seeAllText}>{t("common.seeAll")}</Text>
-              <Ionicons
-                name="chevron-forward"
-                size={16}
-                color={theme.primary}
-              />
+              <Icon name="chevron-forward" size={16} color={theme.primary} />
             </TouchableOpacity>
           )}
         </View>

@@ -1,7 +1,5 @@
-import type { ComponentProps } from "react";
-import type Ionicons from "@expo/vector-icons/Ionicons";
+import type { IconName } from "@/components/icon";
 
-type IoniconName = ComponentProps<typeof Ionicons>["name"];
 export type TabRouteName = "index" | "activity" | "sessions" | "notifications";
 
 export const tabIcons = {
@@ -11,7 +9,7 @@ export const tabIcons = {
   notifications: { active: "notifications", inactive: "notifications-outline" },
 } as const satisfies Record<
   TabRouteName,
-  { active: IoniconName; inactive: IoniconName }
+  { active: IconName; inactive: IconName }
 >;
 
 // Distinct outline/filled symbols keep focus visible without relying on tint.

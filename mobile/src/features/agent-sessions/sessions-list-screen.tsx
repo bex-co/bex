@@ -9,7 +9,7 @@ import {
 import { CARD_INSET, HEADER_SCALE, Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
@@ -123,7 +123,7 @@ function SessionsList() {
                     { backgroundColor: theme.primaryMuted },
                   ]}
                 >
-                  <Ionicons name="add" size={20} color={theme.primary} />
+                  <Icon name="add" size={20} color={theme.primary} />
                   <Label
                     maxScale={HEADER_SCALE}
                     style={[styles.newLabel, { color: theme.primary }]}
@@ -197,11 +197,7 @@ function SessionsList() {
                 { backgroundColor: theme.primaryMuted },
               ]}
             >
-              <Ionicons
-                name="sparkles-outline"
-                size={28}
-                color={theme.primary}
-              />
+              <Icon name="sparkles-outline" size={28} color={theme.primary} />
             </View>
             <Text style={[styles.emptyTitle, { color: theme.foreground }]}>
               {t("agentSessions.emptyTitle")}
@@ -255,7 +251,7 @@ function SessionsList() {
                       { backgroundColor: theme.primaryMuted },
                     ]}
                   >
-                    <Ionicons
+                    <Icon
                       name="git-branch-outline"
                       size={20}
                       color={theme.primary}
@@ -299,7 +295,7 @@ function SessionsList() {
                   </View>
                   <View style={styles.rowRight}>
                     {largeText ? null : state}
-                    <Ionicons
+                    <Icon
                       name="chevron-forward"
                       size={CHEVRON}
                       color={theme.mutedForeground}

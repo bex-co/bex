@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Text } from "@/components/text";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
@@ -26,12 +27,17 @@ export function NotificationInboxScreen() {
     items,
     unread,
     inboxState,
-    retry,
+    refresh,
     enable,
     disable,
     markAllRead,
     open,
   } = useNotifications();
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = () => {
+    setRefreshing(true);
+    void refresh().finally(() => setRefreshing(false));
+  };
   const stateColor =
     state === "enabled"
       ? theme.success
@@ -55,6 +61,8 @@ export function NotificationInboxScreen() {
     >
       <DashboardScrollView
         header={<TopBar />}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
         contentContainerStyle={styles.content}
       >
         <Text style={[styles.body, { color: theme.mutedForeground }]}>
@@ -97,10 +105,7 @@ export function NotificationInboxScreen() {
               )}
             </Text>
             {inboxState === "error" ? (
-              <Button
-                type="outline"
-                onPress={() => void retry().catch(() => undefined)}
-              >
+              <Button type="outline" loading={refreshing} onPress={onRefresh}>
                 {t("auth.retry")}
               </Button>
             ) : null}
@@ -115,7 +120,7 @@ export function NotificationInboxScreen() {
                   { backgroundColor: theme.primaryMuted },
                 ]}
               >
-                <Ionicons
+                <Icon
                   name="notifications-outline"
                   size={28}
                   color={theme.primary}
@@ -132,32 +137,44 @@ export function NotificationInboxScreen() {
             </View>
           </DashboardCard>
         ) : null}
-        {items.map((item) => (
-          <Pressable
-            key={item.id}
-            accessibilityRole="button"
-            accessibilityLabel={t("notifications.open", { title: item.title })}
-            onPress={() => void open(item)}
-            style={({ pressed }) => [
-              styles.item,
-              cardStyle,
-              !item.read && unreadStyle,
-              { opacity: pressed ? 0.65 : 1 },
-            ]}
-          >
-            <Text style={[styles.itemTitle, { color: theme.foreground }]}>
-              {item.title}
-            </Text>
-            {item.body ? (
-              <Text style={[styles.body, { color: theme.mutedForeground }]}>
-                {item.body}
+        {items.map((item) => {
+          const time = formatTimestamp(item.receivedAt, language);
+          return (
+            <Pressable
+              key={item.id}
+              accessibilityRole="button"
+              accessibilityLabel={[
+                item.title,
+                item.body,
+                time,
+                !item.read && t("notifications.unread"),
+              ]
+                .filter(Boolean)
+                .join(", ")}
+              onPress={() => void open(item)}
+              style={({ pressed }) => [
+                styles.item,
+                cardStyle,
+                !item.read && unreadStyle,
+                { opacity: pressed ? 0.65 : 1 },
+              ]}
+            >
+              <Text style={[styles.itemTitle, { color: theme.foreground }]}>
+                {item.title}
               </Text>
-            ) : null}
-            <Text style={[styles.timestamp, { color: theme.mutedForeground }]}>
-              {formatTimestamp(item.receivedAt, language)}
-            </Text>
-          </Pressable>
-        ))}
+              {item.body ? (
+                <Text style={[styles.body, { color: theme.mutedForeground }]}>
+                  {item.body}
+                </Text>
+              ) : null}
+              <Text
+                style={[styles.timestamp, { color: theme.mutedForeground }]}
+              >
+                {time}
+              </Text>
+            </Pressable>
+          );
+        })}
         <DashboardCard
           title={t("notifications.settings")}
           right={

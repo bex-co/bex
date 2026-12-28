@@ -26,6 +26,7 @@ const journeys = {
   },
   status: async () => {
     await see("Resource health");
+    await see("3 Healthy");
     await reach(SERVICE_ROW);
     await reach(/^fixture-postgres, .*Available$/);
     await reach(/^fixture-cache, .*Available$/);
@@ -79,7 +80,8 @@ const journeys = {
   },
   alerts: async () => {
     await tapTab("Alerts");
-    await see("Deploy failed for fixture-web");
+    // Its name for a screen reader.
+    await see(/^Deploy failed for fixture-web, The build .*, unread$/);
     await tapTab("Status");
   },
   settings: async () => {

@@ -5,7 +5,7 @@ import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
 import { CARD_INSET, Label, NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { DetailHeader } from "@/components/detail-header";
@@ -350,7 +350,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
       <View
         style={[styles.timelineIcon, { backgroundColor: theme.primaryMuted }]}
       >
-        <Ionicons
+        <Icon
           name={isDeploy ? "rocket-outline" : "pulse-outline"}
           size={18}
           color={theme.primary}

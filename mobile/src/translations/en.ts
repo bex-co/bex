@@ -35,7 +35,7 @@ export const en = {
     recent: "Recent (%{count})",
     markAllRead: "Mark all read",
     empty: "Service and deployment updates appear here.",
-    open: "Open notification: %{title}",
+    unread: "unread",
     states: {
       checking: "Checking permission…",
       unconfigured: "Push is not configured for this build.",

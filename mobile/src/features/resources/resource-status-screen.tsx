@@ -12,7 +12,7 @@ import {
 import { CARD_INSET, Label, NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
@@ -304,42 +304,48 @@ export function ResourceStatusScreen({
         {!activityOnly ? (
           <DashboardCard>
             <View style={largeText ? styles.summaryList : styles.summary}>
-              {(["healthy", "review", "unknown"] as const).map((key) => (
-                <View
-                  key={key}
-                  style={largeText ? styles.summaryLine : styles.summaryItem}
-                >
-                  <Label
-                    maxScale={COUNT_SCALE}
-                    style={[
-                      styles.summaryValue,
-                      {
-                        color:
-                          key === "healthy"
-                            ? theme.success
-                            : key === "review" && summary[key] > 0
-                              ? theme.warning
-                              : theme.foreground,
-                      },
-                    ]}
+              {(["healthy", "review", "unknown"] as const).map((key) => {
+                const count = data ? String(summary[key]) : "—";
+                const word = t(`status.${key}`);
+                return (
+                  <View
+                    key={key}
+                    accessible
+                    accessibilityLabel={`${count} ${word}`}
+                    style={largeText ? styles.summaryLine : styles.summaryItem}
                   >
-                    {data ? String(summary[key]) : "—"}
-                  </Label>
-                  <Label
-                    style={[
-                      styles.summaryLabel,
-                      { color: theme.mutedForeground },
-                    ]}
-                  >
-                    {t(`status.${key}`)}
-                  </Label>
-                </View>
-              ))}
+                    <Label
+                      maxScale={COUNT_SCALE}
+                      style={[
+                        styles.summaryValue,
+                        {
+                          color:
+                            key === "healthy"
+                              ? theme.success
+                              : key === "review" && summary[key] > 0
+                                ? theme.warning
+                                : theme.foreground,
+                        },
+                      ]}
+                    >
+                      {count}
+                    </Label>
+                    <Label
+                      style={[
+                        styles.summaryLabel,
+                        { color: theme.mutedForeground },
+                      ]}
+                    >
+                      {word}
+                    </Label>
+                  </View>
+                );
+              })}
             </View>
             <View
               style={[styles.summaryFooter, { borderTopColor: theme.border }]}
             >
-              <Ionicons
+              <Icon
                 name={
                   error || freshness.status !== "fresh"
                     ? "time-outline"
@@ -370,11 +376,7 @@ export function ResourceStatusScreen({
             { backgroundColor: theme.card, borderColor: theme.border },
           ]}
         >
-          <Ionicons
-            name="search-outline"
-            size={20}
-            color={theme.mutedForeground}
-          />
+          <Icon name="search-outline" size={20} color={theme.mutedForeground} />
           <TextInput
             testID="resource-search"
             value={search}
@@ -394,7 +396,7 @@ export function ResourceStatusScreen({
               onPress={() => setSearch("")}
               style={styles.clearSearch}
             >
-              <Ionicons
+              <Icon
                 name="close-circle"
                 size={20}
                 color={theme.mutedForeground}
@@ -591,7 +593,7 @@ function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
       ]}
     >
       <View style={[styles.kindIcon, { backgroundColor: theme.primaryMuted }]}>
-        <Ionicons
+        <Icon
           name={
             resource.kind === "service"
               ? "cube-outline"
@@ -621,7 +623,7 @@ function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
       </View>
       <View style={styles.statusColumn}>
         {largeText ? null : badge}
-        <Ionicons
+        <Icon
           name="chevron-forward"
           size={CHEVRON}
           color={theme.mutedForeground}

@@ -16,7 +16,7 @@ import {
 } from "react-native";
 import { Label, NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { useTheme } from "@/common/theme";
 import { fontSizes, fontWeights, gutter, space } from "@/common/theme";
 import { useLargeText } from "@/common/hooks/window-fit";
@@ -213,7 +213,7 @@ export function WorkspaceList({
             ) : null}
           </View>
           {isSelected ? (
-            <Ionicons
+            <Icon
               name="checkmark-circle"
               size={CHECK_ICON}
               color={theme.primary}

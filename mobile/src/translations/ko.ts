@@ -35,7 +35,7 @@ export const ko = {
     recent: "최근 (%{count})",
     markAllRead: "모두 읽음으로 표시",
     empty: "서비스 및 배포 소식이 여기에 표시됩니다.",
-    open: "알림 열기: %{title}",
+    unread: "읽지 않음",
     states: {
       checking: "권한 확인 중…",
       unconfigured: "이 빌드에는 푸시가 구성되어 있지 않습니다.",

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Animated, Platform, type ColorValue } from "react-native";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { useReducedMotion } from "@/common/hooks/use-reduced-motion";
 import { tabIcons, type TabRouteName } from "./tab-icons";
 
@@ -36,7 +36,7 @@ export function TabBarIcon({
 
   return (
     <Animated.View style={{ transform: [{ scale }] }}>
-      <Ionicons
+      <Icon
         name={tabIcons[route][focused ? "active" : "inactive"]}
         size={28}
         color={color}

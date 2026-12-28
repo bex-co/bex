@@ -48,16 +48,17 @@ module.exports = defineConfig([
             'Put the header beside the scroll view, as the `header` of "@/components/dashboard-scroll-view" does: once the page is scrolled, a sticky header ignores a finger that moves.',
         },
       ],
-      // The package root pulls in every icon set, and each one ships its font.
       "no-restricted-imports": [
         "error",
         {
-          paths: [
+          patterns: [
             {
-              name: "@expo/vector-icons",
+              group: ["@expo/vector-icons"],
               message:
-                'Import the one icon set you use, as in `import Ionicons from "@expo/vector-icons/Ionicons"`: the package root ships every icon font in the app.',
+                'Draw it with `Icon` from "@/components/icon": a screen reader stops at a bare icon, or adds it to a button\'s name, and has nothing to say.',
             },
+          ],
+          paths: [
             {
               name: "react-native",
               importNames: ["Text"],

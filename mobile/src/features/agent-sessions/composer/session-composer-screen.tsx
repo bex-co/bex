@@ -16,7 +16,7 @@ import {
 } from "react-native";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
 import { Label } from "@/components/label";
@@ -320,7 +320,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
               hitSlop={8}
               style={styles.headerSide}
             >
-              <Ionicons name="close" size={24} color={theme.foreground} />
+              <Icon name="close" size={24} color={theme.foreground} />
             </Pressable>
           }
           right={
@@ -339,7 +339,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
                   },
                 ]}
               >
-                <Ionicons
+                <Icon
                   name="arrow-up"
                   size={22}
                   color={canGo ? theme.onPrimary : theme.mutedForeground}
@@ -430,7 +430,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
                       { backgroundColor: theme.primary },
                     ]}
                   >
-                    <Ionicons name="cube" size={12} color={theme.white} />
+                    <Icon name="cube" size={12} color={theme.white} />
                   </View>
                 }
                 label={
@@ -452,7 +452,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
                 <Pill
                   theme={theme}
                   icon={
-                    <Ionicons
+                    <Icon
                       name="hardware-chip-outline"
                       size={14}
                       color={theme.mutedForeground}
@@ -473,7 +473,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
                 <Pill
                   theme={theme}
                   icon={
-                    <Ionicons
+                    <Icon
                       name="server-outline"
                       size={14}
                       color={theme.mutedForeground}
@@ -762,7 +762,7 @@ function Pill({
         {label}
       </Label>
       {onPress ? (
-        <Ionicons name="chevron-down" size={14} color={theme.mutedForeground} />
+        <Icon name="chevron-down" size={14} color={theme.mutedForeground} />
       ) : null}
     </>
   );

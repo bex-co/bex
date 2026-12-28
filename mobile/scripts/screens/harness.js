@@ -432,6 +432,19 @@ const treeText = (root) => {
       : (node.children ?? []).map(visit).join(" ");
   return visit(root.container);
 };
+const CONTROLS = ["Pressable", "TouchableOpacity", "TextInput"];
+/** What a screen reader stops at under `node`, in order, by what it says. */
+const stops = (node) => {
+  if (typeof node === "string" || node.props["aria-hidden"]) return [];
+  const inside = () => node.children.flatMap(stops);
+  const { accessible, accessibilityLabel } = node.props;
+  if (node.type === "Text")
+    return [accessibilityLabel ?? node.children.join("")];
+  if (node.type === "Ionicons") return ["an icon"];
+  return accessible || CONTROLS.includes(node.type)
+    ? [accessibilityLabel ?? inside().join(", ")]
+    : inside();
+};
 const button = (root, label) =>
   root.container.queryAll(
     (node) =>
@@ -1813,6 +1826,7 @@ module.exports = {
   sessionRow,
   sizesAnswer,
   statusAnswer,
+  stops,
   storage,
   styleOf,
   swipe,

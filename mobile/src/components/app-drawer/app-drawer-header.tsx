@@ -1,5 +1,5 @@
 import { StyleSheet, TouchableOpacity } from "react-native";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Icon } from "@/components/icon";
 import { useTheme } from "@/common/theme";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useAppDrawer } from "./app-drawer-context";
@@ -24,7 +24,7 @@ export function AppDrawerButton() {
       onPress={openDrawer}
       style={styles.trigger}
     >
-      <Ionicons name="menu" size={26} color={theme.foreground} />
+      <Icon name="menu" size={26} color={theme.foreground} />
     </TouchableOpacity>
   );
 }
