@@ -1,6 +1,6 @@
 # w22 · m1222 — A service's CPU and memory charts draw within 0.5 s of their Metrics sections, on a hard load and on an in-app navigation
 
-**Worker:** worker22 **Goal:** the CPU and memory charts on a service's Metrics page draw within 0.5 s of their sections appearing, from a host about 0.26 s from bex-api, where they draw 0.55 to 1.06 s after them. **Status:** blocked (t001, t003, t004 and t005 done in `df10545dc0` and `4dd61dfe6e`; t002 half built and waiting on the user's decision about CPU and memory values; t006 timed pin `c021b2d71208` on 2026-12-23: points 2 and 3's percentages hold, point 1 does not, and [w22/m1223](../m1223/README.md) (promoted from [w22/128](../../done/128.md)) carries what is left)
+**Worker:** worker22 **Goal:** the CPU and memory charts on a service's Metrics page draw within 0.5 s of their sections appearing, from a host about 0.26 s from bex-api, where they draw 0.55 to 1.06 s after them. **Status:** blocked (t001, t003, t004 and t005 done in `df10545dc0` and `4dd61dfe6e`; t002 half built and waiting on the user's decision about CPU and memory values; t006 timed pin `c021b2d71208` on 2026-12-23: points 2 and 3's percentages hold, point 1 does not, and [w22/m1223](../../done/m1223/README.md) (promoted from [w22/128](../../done/128.md)) carries what is left)
 
 ## Tasks (in order)
 
@@ -137,11 +137,11 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
   - Point 1: **not met.** CPU drew 0.64 to 0.82 s after its section on every hard load and 0.33 to 0.77 s in-app; Memory 0.42 to 0.79 s.
   - Point 2: **met.**
   - Point 3: **met for both percentages and, at one instance, for memory; not for CPU** (18.0 KB). That waits on the user's decision in t002. REST, GraphQL and MCP were not compared here: t007 repeats that comparison.
-  - What is left for point 1 is bex-api's time in the burst, mostly the per-read whoami and the List of Apps. It is filed as [w22/128](../../done/128.md), promoted to [w22/m1223](../m1223/README.md), and t006 times again once production carries it.
+  - What is left for point 1 is bex-api's time in the burst, mostly the per-read whoami and the List of Apps. It is filed as [w22/128](../../done/128.md), promoted to [w22/m1223](../../done/m1223/README.md), and t006 times again once production carries it.
 
 ## w22/m1223's reading (2026-12-24, `/loopx w22`, pin `21240698efad`): point 1 is still not met
 
-- **For t006.** w22/m1223/t003 timed this page with w22/118's method on the pin that carries w22/m1223's changes ([its reading](../m1223/README.md#reading-on-production-2026-12-24-loopx-w22-pin-21240698efad-whoami-and-the-list-are-cheap-now-but-the-burst-queues-on-its-rate-limit-rows-and-cpu-still-draws-063-to-080-s-after-its-section-on-a-hard-load)). t006 may cite it for points 1 and 2.
+- **For t006.** w22/m1223/t003 timed this page with w22/118's method on the pin that carries w22/m1223's changes ([its reading](../../done/m1223/README.md#reading-on-production-2026-12-24-loopx-w22-pin-21240698efad-whoami-and-the-list-are-cheap-now-but-the-burst-queues-on-its-rate-limit-rows-and-cpu-still-draws-063-to-080-s-after-its-section-on-a-hard-load)). t006 may cite it for points 1 and 2.
   - Point 1: **not met.** On 5 hard loads CPU drew 0.63 to 0.80 s after its section and Memory 0.48 to 0.79 s. On 5 in-app navigations from Events CPU drew 0.31 to 0.58 s and Memory 0.46 to 0.65 s. Each chart drew when its percentage read answered.
   - Point 2: **met.** `bex_api_auth_admission_sheds_total` stayed 0 for every cause on both pods, and every answer was 200.
 - **What changed in bex-api.** A request of the burst now waits 7 to 25 ms for its Kratos whoami and 2 to 6 ms for its List of Apps. The rate-limit transaction's two row locks now queue the burst instead, 10 to 162 ms a request. [w22/129](../../done/129.md) carries that, and w22/m1223 is parked behind it. On 2026-12-24 w22/129 removed that queue on production, but CPU still drew 0.47 to 0.77 s after its section on a hard load, [w22/130](../../done/130.md) then cut the large reads' completion to a few milliseconds, but CPU still drew 0.50 to 0.74 s after its section, and [w22/132](../../done/132.md) carries what is left.
@@ -165,3 +165,10 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
 - **Not taken:** 4 significant digits on the absolute reads (9.4 and 9.2 KB), a divergence that would have needed a signed-off ADR018 row.
 - **Remaining gate:** w22/m1223 closes.
 - **Next (worker):** t002 records point 3 against the narrowed text, which the shipped 3-significant-digit percentages meet, and is marked done. t006 then times again or cites w22/m1223's reading against the amended point 1. Then come t007 onward.
+
+## w22/m1223 closed (2026-12-28, `/loopx w22`): point 1's amended bars hold on pin `af22c9386f59`
+
+- **For t006.** w22/m1223 closed on 2026-12-28 ([its closing](../../done/m1223/README.md#closing-2026-12-28-loopx-w22-every-point-of-the-definition-of-done-holds)). Its t003 cites [w22/132's reading](../../done/132.md#reading-on-production-2026-12-28-loopx-w22-pin-af22c9386f59-both-bars-hold-on-all-10-runs), which timed this page with w22/118's method on pin `af22c9386f59` from 08:26Z to 08:30Z. t006 may cite it for points 1 and 2.
+  - Point 1, as amended on 2026-12-28: **met.** On 5 hard loads CPU drew 0.389 to 0.471 s after the chart reads left and Memory 0.415 to 0.438 s. On 5 in-app navigations from Events CPU drew 0.372 to 0.484 s after its section and Memory 0.375 to 0.450 s.
+  - Point 2: **met.** No series of `bex_api_auth_admission_sheds_total` moved on either bex-api pod, and every answer was 200, none carrying `RATE_LIMITED` or `AUTH_OVERLOADED`.
+- **Remaining gate:** none outside this milestone. Next, t002 records point 3 under the user's 2026-12-28 decision, then t006, then t007 onward.

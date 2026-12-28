@@ -1,6 +1,6 @@
 # w22 · m1223 — A Metrics page's burst of chart reads costs bex-api one List of Apps and one Kratos whoami per pod, and CPU and Memory draw within 0.5 s of their sections
 
-**Worker:** worker22 **Goal:** the CPU and Memory charts on the busiest request-log service's Metrics page draw within 0.5 s of their sections, on a hard load and on an in-app navigation, because the page's burst of reads no longer waits in bex-api for a List of Apps and a Kratos whoami per read. **Status:** blocked (t001, t002, t004, t005 done; t003 timed pin `21240698efad` on 2026-12-24: points 1, 2 and 4 hold and point 3 does not. [w22/129](../../done/129.md) removed the rate-limit queue on production on 2026-12-24 and point 3 still did not hold, [w22/130](../../done/130.md) made the large reads' completion cheap on production on 2026-12-24 and point 3 still did not hold, and [w22/132](../../done/132.md) carries what is left)
+**Worker:** worker22 **Goal:** the CPU and Memory charts on the busiest request-log service's Metrics page draw within 0.5 s of their sections, on a hard load and on an in-app navigation, because the page's burst of reads no longer waits in bex-api for a List of Apps and a Kratos whoami per read. **Status:** done 2026-12-28 (t001, t002, t004 and t005 done in `6738b0f15b`; t003 cites [w22/132](../../done/132.md)'s closing reading on pin `af22c9386f59` for points 3 and 4, and its own trace of 2026-12-24 for points 1 and 2)
 
 ## Tasks (in order)
 
@@ -8,10 +8,10 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | bex-api: a service metrics read finds its service with one List, shared with the page's other reads, on REST, GraphQL and MCP — **DONE** | 45m | — |
 | [t002](done/t002.md) | bex-api: a page's burst of requests on one session waits for one Kratos whoami in flight per pod, not one each — **DONE** | 1h | — |
-| [t003](t003.md) | Production: 5 hard loads and 5 in-app navigations with w22/118's method, traced, and no shed (timed once on 2026-12-24; times again after w22/129) | 45m | t001, t002 |
+| [t003](done/t003.md) | Production: 5 hard loads and 5 in-app navigations with w22/118's method, traced, and no shed (timed once on 2026-12-24; times again after w22/129) — **DONE** | 45m | t001, t002 |
 | [t004](done/t004.md) | Simplify — **DONE** | 15m | t001, t002 |
 | [t005](done/t005.md) | Test coverage — **DONE** | 30m | t001, t002 |
-| [t006](t006.md) | Closeout | 10m | t003, t004, t005 |
+| [t006](done/t006.md) | Closeout — **DONE** | 10m | t003, t004, t005 |
 
 Total: **6 tasks, ~3h25m**.
 
@@ -22,7 +22,7 @@ Total: **6 tasks, ~3h25m**.
 3. On production, the busiest request-log service's Metrics page at the default 12-hour range: the CPU and Memory charts draw within 0.5 s of their chart reads leaving on 5 hard loads, and within 0.5 s of their sections appearing on 5 in-app navigations from Events (hard-load bar amended 2026-12-28 by the user's decision; see the last section), with [w22/118's method](../../done/118.md#reading-on-production-2026-12-23-loopx-w22-every-chart-read-goes-alone-and-nothing-is-shed-but-cpu-and-memory-draw-055-to-106-s-after-their-sections).
 4. The page's session is not shed: `bex_api_auth_admission_sheds_total` is unchanged for every cause on every bex-api pod, and no answer during the runs is a 429 or carries `RATE_LIMITED` or `AUTH_OVERLOADED`.
 5. A test pins each mechanism and fails without it.
-6. Then w22/m1222/t006 times again, or cites t003's reading, for [w22/m1222](../m1222/README.md)'s definition of done point 1.
+6. Then w22/m1222/t006 times again, or cites t003's reading, for [w22/m1222](../../blocked/m1222/README.md)'s definition of done point 1.
 
 ## Progress (2026-12-23, `/loopx w22`)
 
@@ -82,7 +82,7 @@ Total: **6 tasks, ~3h25m**.
 
 ## Where the time goes (2026-12-23, pin `c021b2d71208`)
 
-From [w22/128](../../done/128.md) and [w22/m1222's reading](../m1222/README.md#reading-on-production-2026-12-23-loopx-w22-pin-c021b2d71208-nothing-is-shed-and-the-percentages-fit-but-cpu-and-memory-still-draw-033-to-082-s-after-their-sections):
+From [w22/128](../../done/128.md) and [w22/m1222's reading](../../blocked/m1222/README.md#reading-on-production-2026-12-23-loopx-w22-pin-c021b2d71208-nothing-is-shed-and-the-percentages-fit-but-cpu-and-memory-still-draw-033-to-082-s-after-their-sections):
 
 - **The page.** CPU drew 0.64 to 0.82 s after its section on 5 hard loads and 0.33 to 0.77 s on 5 in-app navigations. Memory drew 0.42 to 0.79 s after its section. Each chart draws when its percentage read answers. Every read of the page's burst took 0.28 to 0.87 s, the 64-byte `CPU_TARGET` included. One read alone takes about 0.25 to 0.3 s from the measuring host. Nothing was shed.
 - **bex-api's time per request in the burst:** 43 to 661 ms. Most requests outside the burst took 6 to 90 ms. The page's 15 requests split 7 or 8 to each pod.
@@ -107,7 +107,7 @@ From [w22/128](../../done/128.md) and [w22/m1222's reading](../m1222/README.md#r
 - **Source:** promoted from [w22/128](../../done/128.md) on 2026-12-23. That note was filed by w22/m1222/t006, which timed pin `c021b2d71208` and found point 1 unmet.
 - **Goal linkage:** pillar 1, [ADR008](../../../../docs/ADR008-vision.md), and [ADR010](../../../../docs/ADR010-observability.md). The Metrics page is where a customer sees an instance's CPU and memory, and these two charts draw last.
 - **Expected outcome:** each chart read of the page's burst costs bex-api about what a read alone costs, so CPU and Memory draw within 0.5 s of their sections. Every surface's metrics read, REST and MCP included, sends one List of Apps fewer.
-- **Why now:** [w22/m1222](../m1222/README.md)'s definition of done point 1 waits on it, and through it [w22/m1176](../m1176/README.md)'s point 3.
+- **Why now:** [w22/m1222](../../blocked/m1222/README.md)'s definition of done point 1 waits on it, and through it [w22/m1176](../../blocked/m1176/README.md)'s point 3.
 - **Render parity omitted:** no field, value, error or shape changes on REST, GraphQL, MCP or the dashboard. Only bex-api's time in a burst changes. Render's own charts cannot be timed without a Render account ([w10/002](../../../w10/blocked/002.md)).
 
 ## Unblock record (2026-12-28, `/unblock w22`): the hard-load bar is measured from the chart reads leaving, not from the sections appearing
@@ -117,3 +117,20 @@ From [w22/128](../../done/128.md) and [w22/m1222's reading](../m1222/README.md#r
 - **Decision:** definition of done point 3's hard-load bar is measured from the chart reads leaving. The in-app bar does not change.
 - **Remaining gate:** w22/132 closes against the amended bar.
 - **Next (worker):** t003 cites w22/132's closing reading, or times the page again, against the amended point 3; then t006 closes the milestone.
+
+## Unblock record (2026-12-28, `/loopx w22`): w22/132 closed against the amended bar
+
+- **Affected:** w22/m1223 (t003, t006). **Source:** verified finding, not a user decision.
+- **The gate holds.** w22/132 closed in `0450811e20` with both restated bars met on all 10 runs ([its reading](../132.md#reading-on-production-2026-12-28-loopx-w22-pin-af22c9386f59-both-bars-hold-on-all-10-runs)). At 08:34Z its pin `af22c9386f59` (commit `75072d4762`, 2026-12-28T01:55Z) was still the newest on `origin/main`, and it carries `6738b0f15b` (t001, t002) and `112162b399` (`git merge-base --is-ancestor`).
+- **What remains:** nothing. t003 cites that reading, and t006 closes the milestone.
+
+## Closing (2026-12-28, `/loopx w22`): every point of the definition of done holds
+
+- **Point 1: holds.** On t003's trace of 2026-12-24 (above) each of the 12 chart reads sent one List of Apps and none sent two, each answered in 2 to 6 ms. `TestGraphQLChartReadsOfOneServiceShareOneLookup`, `TestRESTAndMCPReadsOfAServiceListItOnce` and the refusal and deletion tests beside them (`lego/backend/internal/metrics/shared_lookup_test.go`) pass on `main` at `0450811e20`.
+- **Point 2: holds.** On the same trace each pod sent the session's whoamis one at a time, 7 to 25 ms a request. `TestOneSessionsBurstSendsKratosOneWhoamiAtATime`, `TestASessionRevokedDuringAWhoamiIsRefusedOnTheNextRequest` and `TestASharedWhoamiCountsEachRequest` (`lego/backend/internal/api/auth_session_flight_test.go`) pass on `main`, and no commit since `6738b0f15b` changed the shared whoami or the shared List. [ADR012 §8d](../../../../docs/ADR012-auth.md#8d-revocation-latency-w21085) records the revocation semantics.
+- **Point 3: holds**, against the amended hard-load bar. w22/132's reading timed the busiest request-log service's Metrics page at the default 12-hour range with w22/118's method, as the QA user, on pin `af22c9386f59` from 08:26Z to 08:30Z:
+  - 5 hard loads: CPU drew 0.389 to 0.471 s after the chart reads left and Memory 0.415 to 0.438 s. Measured from the sections they drew 0.533 to 0.671 s after them; the amended bar does not count the 0.13 to 0.22 s before the reads leave.
+  - 5 in-app navigations from Events: CPU drew 0.372 to 0.484 s after its section and Memory 0.375 to 0.450 s.
+- **Point 4: holds.** None of the 18 series of `bex_api_auth_admission_sheds_total` moved on either bex-api pod between 08:26:11Z and 08:29:28Z. Every answer of the runs was 200, and none carried `RATE_LIMITED` or `AUTH_OVERLOADED`.
+- **Point 5: holds** ([t005](done/t005.md)): each mechanism, reverted in turn, failed its test.
+- **Point 6:** [w22/m1222](../../blocked/m1222/README.md)'s README records this closing, and its t006 may cite this reading for its point 1, which has the same bars.
