@@ -36,6 +36,7 @@ describe("toDatabaseViews", () => {
         dataCenter: FSN1,
         public: true,
         blueprintId: null,
+        projectId: "prj-shop",
       },
       null,
     ]);
@@ -55,6 +56,7 @@ describe("toDatabaseViews", () => {
       public: true,
       suspended: "not_suspended",
       blueprintId: null,
+      projectId: "prj-shop",
     });
   });
 
@@ -80,6 +82,7 @@ describe("toDatabaseViews", () => {
       dataCenter: null as never,
       public: null,
       blueprintId: null,
+      projectId: null,
     });
     expect(v.name).toBe("db1");
     expect(v.status).toBe("");

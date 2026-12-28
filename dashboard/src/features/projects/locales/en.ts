@@ -84,11 +84,23 @@ const enProjects: Record<string, TranslationEntry> = {
   },
   "projects.errorTitle": {
     message: "Couldn't load resources",
-    description: "Error state heading on the unified Projects page",
+    description:
+      "A project's Settings page heading when the project could not be read",
   },
-  "projects.errorBody": {
-    message: "Something went wrong loading your resources. Try again shortly.",
-    description: "Error state body on the unified Projects page",
+  "projects.allUnreadTitle": {
+    message: "We couldn't load your projects and services",
+    description:
+      "Title in place of the Overview when neither its projects nor its resources could be read; Render's words (w6/478)",
+  },
+  "projects.projectsUnreadTitle": {
+    message: "We couldn't load your projects",
+    description:
+      "Title in place of the Overview's project cards when they could not be read; Render's words (w6/478)",
+  },
+  "projects.ungroupedUnreadTitle": {
+    message: "We couldn't load your ungrouped services",
+    description:
+      "Title in place of the Overview's ungrouped resources when they could not be read; Render's words (w6/478)",
   },
   "projects.emptyTitle": {
     message: "No resources yet",

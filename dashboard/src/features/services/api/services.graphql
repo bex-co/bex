@@ -68,6 +68,9 @@ query Services($ownerId: String) {
     # a build source has no repo, but its Auto-Deploy off still counts.
     autoDeploy
     buildSourceId
+    # Which project it is in: with the projects list unread, the Overview still
+    # tells an ungrouped resource by it (w6/478).
+    projectId
   }
 }
 

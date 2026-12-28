@@ -187,21 +187,10 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     message: "The secret store isn't configured for this deployment.",
     description: "Secret store unavailable state body",
   },
-  "envGroups.forbiddenTitle": {
-    message: "Not authorized",
-    description: "Env-group forbidden state title",
-  },
-  "envGroups.forbiddenBody": {
-    message: "You don't have permission to view or manage environment groups.",
-    description: "Env-group forbidden state body",
-  },
   "envGroups.genericTitle": {
-    message: "Couldn't load environment groups",
-    description: "Env-group generic query error title",
-  },
-  "envGroups.genericBody": {
-    message: "Something went wrong. Please try again.",
-    description: "Env-group generic query error body",
+    message: "We couldn't load your environment groups",
+    description:
+      "Title in place of the Environment Groups list when it could not be read; Render's words (w6/478)",
   },
   "envGroups.backToList": {
     message: "Back to environment groups",

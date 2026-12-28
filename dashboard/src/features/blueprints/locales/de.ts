@@ -191,7 +191,7 @@ const deBlueprints: Record<string, string> = {
   "blueprints.emptyTitle": "Du hast noch keine Blueprint-Instanzen erstellt.",
   "blueprints.emptyBody":
     "Blueprints werden automatisch registriert, sobald du eine repository-basierte render.yaml deployst. Nach dem Deployment erscheint dein Stack hier, und du kannst ihn synchronisieren oder validieren.",
-  "blueprints.errorTitle": "Blueprints konnten nicht geladen werden",
+  "blueprints.errorTitle": "Deine Blueprints konnten nicht geladen werden",
   "blueprints.statusActive": "Aktiv",
   "blueprints.statusInSync": "Synchron",
   "blueprints.statusSyncing": "Wird synchronisiert",

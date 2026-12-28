@@ -51,11 +51,7 @@ const jaEnvGroups: Record<string, string> = {
   "envGroups.unavailableTitle": "環境グループは利用できません",
   "envGroups.unavailableBody":
     "このデプロイメントでは、シークレットストアが設定されていません。",
-  "envGroups.forbiddenTitle": "権限がありません",
-  "envGroups.forbiddenBody":
-    "環境グループを表示または管理する権限がありません。",
   "envGroups.genericTitle": "環境グループを読み込めませんでした",
-  "envGroups.genericBody": "問題が発生しました。もう一度お試しください。",
   "envGroups.backToList": "環境グループに戻る",
   "envGroups.renameButton": "名前を変更",
   "envGroups.manageButton": "管理",

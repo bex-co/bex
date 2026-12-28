@@ -17,8 +17,9 @@ const jaProjects: Record<string, string> = {
   "projects.cardUnhealthy_other": "{count} 件のリソースに対応が必要です",
   "projects.newProjectCard": "新しいプロジェクトを作成",
   "projects.errorTitle": "リソースを読み込めませんでした",
-  "projects.errorBody":
-    "リソースの読み込み中に問題が発生しました。しばらくしてからもう一度お試しください。",
+  "projects.allUnreadTitle": "プロジェクトとサービスを読み込めませんでした",
+  "projects.projectsUnreadTitle": "プロジェクトを読み込めませんでした",
+  "projects.ungroupedUnreadTitle": "未グループのサービスを読み込めませんでした",
   "projects.emptyTitle": "リソースはまだありません",
   "projects.emptyBody":
     "サービス、データベース、Key Value ストアを作成して始めましょう。",

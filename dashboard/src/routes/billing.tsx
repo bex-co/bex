@@ -24,7 +24,7 @@ export const Route = createFileRoute("/billing")({
           query: UsageDocument,
           variables: { ownerId },
           fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
+          errorPolicy: "none",
         }),
     ]);
   },

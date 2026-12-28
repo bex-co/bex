@@ -173,6 +173,14 @@ const deCommon: Record<string, string> = {
   "common.unavailableTitle": "Diese Seite konnte nicht geladen werden",
   "common.unavailableMessage":
     "bex hat gerade Probleme, diese Seite zu laden. Versuche es in ein paar Minuten noch einmal.",
+  "common.listForbiddenBody":
+    "Du hast keine Berechtigung, die Ressourcen dieses Workspace anzuzeigen.",
+  "common.listRateLimitedBody":
+    "Zu viele Anfragen. Warte einen Moment und versuche es dann erneut.",
+  "common.listOfflineBody":
+    "Überprüfe deine Internetverbindung und versuche es dann erneut.",
+  "common.listFailedBody":
+    "Bei uns ist etwas schiefgelaufen. Versuche es erneut und {support}, wenn das Problem weiterhin besteht.",
   "common.outcomeUnknownTitle": "Änderung nicht bestätigt",
   "common.outcomeUnknown":
     "Es kam nicht rechtzeitig eine Antwort. Es kann trotzdem geklappt haben. Lade die Seite neu, um das zu prüfen, bevor du es erneut versuchst.",

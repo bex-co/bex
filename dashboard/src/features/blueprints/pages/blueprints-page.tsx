@@ -7,7 +7,9 @@ import {
 } from "@tanstack/react-router";
 import { BlueprintsTableSkeleton } from "@/common/components/route-skeletons";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
+import { ListLoadError } from "@/common/components/list-load-error";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   Card,
@@ -42,7 +44,7 @@ export function BlueprintsPage() {
 function BlueprintsListPage() {
   const { t } = useTranslations();
   const navigate = useNavigate();
-  const { blueprints, loading, error } = useBlueprints();
+  const { blueprints, loading, error, stale, refetch } = useBlueprints();
 
   const showSkeleton = loading && blueprints.length === 0;
 
@@ -66,12 +68,15 @@ function BlueprintsListPage() {
           />
         }
       >
-        {error && blueprints.length === 0 ? (
-          <div className="py-8 text-center">
-            <p className="font-medium">{t("blueprints.errorTitle")}</p>
-          </div>
-        ) : showSkeleton ? (
+        {stale ? <RefreshErrorNotice onRetry={refetch} /> : null}
+        {showSkeleton ? (
           <BlueprintsTableSkeleton />
+        ) : error && !stale ? (
+          <ListLoadError
+            title={t("blueprints.errorTitle")}
+            error={error}
+            onRetry={refetch}
+          />
         ) : blueprints.length === 0 ? (
           <div className="py-8 text-center">
             <p className="font-medium">{t("blueprints.emptyTitle")}</p>

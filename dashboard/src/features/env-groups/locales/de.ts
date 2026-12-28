@@ -51,12 +51,8 @@ const deEnvGroups: Record<string, string> = {
   "envGroups.unavailableTitle": "Umgebungsgruppen nicht verfügbar",
   "envGroups.unavailableBody":
     "Der Secret-Speicher ist für dieses Deployment nicht konfiguriert.",
-  "envGroups.forbiddenTitle": "Nicht autorisiert",
-  "envGroups.forbiddenBody":
-    "Du hast keine Berechtigung, Umgebungsgruppen anzuzeigen oder zu verwalten.",
-  "envGroups.genericTitle": "Umgebungsgruppen konnten nicht geladen werden",
-  "envGroups.genericBody":
-    "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
+  "envGroups.genericTitle":
+    "Deine Umgebungsgruppen konnten nicht geladen werden",
   "envGroups.backToList": "Zurück zu den Umgebungsgruppen",
   "envGroups.renameButton": "Umbenennen",
   "envGroups.manageButton": "Verwalten",

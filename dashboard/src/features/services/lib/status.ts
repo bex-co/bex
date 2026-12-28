@@ -21,8 +21,8 @@ export const SUSPENDED = "suspended";
 /**
  * A single service item as it comes off the `services` query (fields
  * nullable). The database admin apps' service read leaves out auto-deploy
- * settings, build source attribution, the last deploy time, the count of
- * ready instances, and whether a deploy applies the saved changes.
+ * settings, build source attribution, the last deploy time, the project, the
+ * count of ready instances, and whether a deploy applies the saved changes.
  */
 type ServiceNode = Omit<
   NonNullable<NonNullable<ServicesQuery["services"]>[number]>,
@@ -30,6 +30,7 @@ type ServiceNode = Omit<
   | "buildSourceId"
   | "imagePath"
   | "lastDeployedAt"
+  | "projectId"
   | "runningInstances"
   | "runningPlan"
   | "undeployedChangesApplying"

@@ -9,7 +9,9 @@ import type { EnvGroupView } from "@/features/env-groups/types";
 import type { SandboxGroupItem } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 
 export interface UseGroupedResourcesArgs {
-  projects: ProjectView[];
+  /** Null while the list is unread: a resource's own project then says whether
+   *  it is ungrouped, and there are no groups. */
+  projects: ProjectView[] | null;
   services: ServiceView[];
   databases: DatabaseView[];
   keyValues: KeyValueView[];
@@ -154,7 +156,7 @@ export function useGroupedResources({
     const assignedDatabaseIds = new Set<string>();
     const assignedKeyValueIds = new Set<string>();
 
-    const groups: ResourceGroup[] = projects.map((p) => {
+    const groups: ResourceGroup[] = (projects ?? []).map((p) => {
       const rows: ResourceRow[] = [];
       for (const id of p.serviceIds) {
         const s = serviceById.get(id);
@@ -180,15 +182,19 @@ export function useGroupedResources({
       return { id: p.id, name: p.name, rows };
     });
 
+    const isUngrouped = (
+      resource: { id: string; projectId?: string | null },
+      assigned: Set<string>,
+    ) => (projects ? !assigned.has(resource.id) : !resource.projectId);
     const ungrouped: ResourceRow[] = [
       ...services
-        .filter((s) => !assignedServiceIds.has(s.id))
+        .filter((s) => isUngrouped(s, assignedServiceIds))
         .map(toServiceRow),
       ...databases
-        .filter((d) => !assignedDatabaseIds.has(d.id))
+        .filter((d) => isUngrouped(d, assignedDatabaseIds))
         .map(toDatabaseRow),
       ...keyValues
-        .filter((k) => !assignedKeyValueIds.has(k.id))
+        .filter((k) => isUngrouped(k, assignedKeyValueIds))
         .map(toKeyValueRow),
       ...sandboxGroups
         .filter((group) => !group.environmentId)

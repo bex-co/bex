@@ -201,7 +201,7 @@ const esBlueprints: Record<string, string> = {
   "blueprints.emptyTitle": "Aún no has creado ninguna instancia de Blueprint.",
   "blueprints.emptyBody":
     "Los Blueprints se registran automáticamente cada vez que despliegas un render.yaml respaldado por un repositorio. Una vez desplegado, tu conjunto de servicios aparece aquí y puedes sincronizarlo o validarlo.",
-  "blueprints.errorTitle": "No se pudieron cargar los Blueprints",
+  "blueprints.errorTitle": "No pudimos cargar tus Blueprints",
   "blueprints.statusActive": "Activo",
   "blueprints.statusInSync": "Sincronizado",
   "blueprints.statusSyncing": "Sincronizando",

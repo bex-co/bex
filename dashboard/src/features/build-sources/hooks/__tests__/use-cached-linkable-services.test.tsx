@@ -64,6 +64,7 @@ function service(
     imagePath: null,
     registryCredentialId: null,
     blueprintId: null,
+    projectId: null,
     autoDeploy: null,
     buildSourceId: null,
     ...extra,

@@ -173,6 +173,14 @@ const esCommon: Record<string, string> = {
   "common.unavailableTitle": "No pudimos cargar esta página",
   "common.unavailableMessage":
     "bex tiene problemas para cargar esta página. Inténtalo de nuevo en unos minutos.",
+  "common.listForbiddenBody":
+    "No tienes permiso para ver los recursos de este espacio de trabajo.",
+  "common.listRateLimitedBody":
+    "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo.",
+  "common.listOfflineBody":
+    "Comprueba tu conexión a internet y vuelve a intentarlo.",
+  "common.listFailedBody":
+    "Algo salió mal por nuestra parte. Inténtalo de nuevo y {support} si sigue ocurriendo.",
   "common.outcomeUnknownTitle": "No pudimos confirmar el cambio",
   "common.outcomeUnknown":
     "No llegó ninguna respuesta a tiempo. Es posible que se haya completado de todos modos: actualiza la página para comprobarlo antes de volver a intentarlo.",

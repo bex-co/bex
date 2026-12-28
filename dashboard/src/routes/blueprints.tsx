@@ -27,7 +27,7 @@ export const Route = createFileRoute("/blueprints")({
           query: BlueprintsDocument,
           variables: { ownerId },
           fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
+          errorPolicy: "none",
         }),
     ]);
   },

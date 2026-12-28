@@ -39,6 +39,11 @@ export interface DatabaseView {
   billingSuspended?: boolean;
   /** The Blueprint managing this database (w3/m721), or null when unmanaged. */
   blueprintId?: string | null;
+  /**
+   * The database's project (w3-routine/234). Three readings, never collapsed:
+   * `undefined` = not selected, `null` = in no project, a string = that id.
+   */
+  projectId?: string | null;
 }
 
 /** Host-only connection info for one named read replica (no password). */
@@ -65,13 +70,7 @@ export interface DatabaseDetailView extends DatabaseView {
    * legacy fixtures.
    */
   primaryPostgresId?: string | null;
-  /**
-   * The project and environment the database sits in (w3-routine/234). Three
-   * readings, never collapsed: `undefined` = not selected (list rows),
-   * `null` = in no project or environment, a string = that id. Detail query
-   * only.
-   */
-  projectId?: string | null;
+  /** The database's environment, read the same three ways as `projectId`. */
   environmentId?: string | null;
   /** Why an unavailable database is unavailable (bex-api statusReason), else null. */
   statusReason?: string | null;

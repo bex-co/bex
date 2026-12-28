@@ -34,14 +34,14 @@ export const Route = createFileRoute("/env-groups")({
           query: EnvGroupsDocument,
           variables: { ownerId },
           fetchPolicy,
-          errorPolicy: "all",
+          errorPolicy: "none",
         }),
       () =>
         context.client.query({
           query: EnvGroupScopeIndexDocument,
           variables: { ownerId },
           fetchPolicy,
-          errorPolicy: "all",
+          errorPolicy: "none",
         }),
     ]);
   },

@@ -33,7 +33,7 @@ export const Route = createFileRoute("/webhooks")({
               query: WebhookEndpointsDocument,
               variables: { ownerId },
               fetchPolicy: titleLoaderFetchPolicy(cause),
-              errorPolicy: "all",
+              errorPolicy: "none",
             }),
         ),
     ]);

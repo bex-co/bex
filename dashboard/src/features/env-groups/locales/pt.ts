@@ -53,11 +53,7 @@ const ptEnvGroups: Record<string, string> = {
   "envGroups.unavailableTitle": "Grupos de ambiente indisponíveis",
   "envGroups.unavailableBody":
     "O armazenamento de segredos não está configurado para esta instalação.",
-  "envGroups.forbiddenTitle": "Sem autorização",
-  "envGroups.forbiddenBody":
-    "Você não tem permissão para ver ou gerenciar grupos de ambiente.",
-  "envGroups.genericTitle": "Não foi possível carregar os grupos de ambiente",
-  "envGroups.genericBody": "Algo deu errado. Tente novamente.",
+  "envGroups.genericTitle": "Não foi possível carregar seus grupos de ambiente",
   "envGroups.backToList": "Voltar para os grupos de ambiente",
   "envGroups.renameButton": "Renomear",
   "envGroups.manageButton": "Gerenciar",

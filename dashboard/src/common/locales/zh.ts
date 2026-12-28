@@ -151,6 +151,11 @@ const zhCommon: Record<string, string> = {
   "common.errorDefaultMessage": "出错了。",
   "common.unavailableTitle": "无法加载此页面",
   "common.unavailableMessage": "bex 加载此页面时遇到问题。请过几分钟再试。",
+  "common.listForbiddenBody": "你没有查看此工作区资源的权限。",
+  "common.listRateLimitedBody": "请求过多。请稍等片刻再试。",
+  "common.listOfflineBody": "请检查网络连接，然后重试。",
+  "common.listFailedBody":
+    "我们这边出了问题。请重试；如果问题持续出现，请{support}。",
   "common.outcomeUnknownTitle": "无法确认更改是否成功",
   "common.outcomeUnknown":
     "没有及时收到响应。操作可能已经完成，请先刷新页面确认，再决定是否重试。",

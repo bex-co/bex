@@ -172,6 +172,14 @@ const ptCommon: Record<string, string> = {
   "common.unavailableTitle": "Não foi possível carregar esta página",
   "common.unavailableMessage":
     "O bex está com problemas para carregar esta página. Tente novamente em alguns minutos.",
+  "common.listForbiddenBody":
+    "Você não tem permissão para ver os recursos deste workspace.",
+  "common.listRateLimitedBody":
+    "Muitas solicitações. Aguarde um momento e tente novamente.",
+  "common.listOfflineBody":
+    "Verifique sua conexão com a internet e tente novamente.",
+  "common.listFailedBody":
+    "Algo deu errado do nosso lado. Tente novamente e {support} se o problema continuar.",
   "common.outcomeUnknownTitle": "Não foi possível confirmar a alteração",
   "common.outcomeUnknown":
     "Nenhuma resposta chegou a tempo. Isso pode ter sido concluído mesmo assim: atualize a página para verificar antes de tentar novamente.",

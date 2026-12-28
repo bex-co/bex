@@ -91,7 +91,8 @@ export interface ServiceView {
    * = that Environment's id. Only the detail `server` query selects it.
    */
   environmentId?: string | null;
-  /** The service's project, read the same three ways (w3-routine/234). */
+  /** The service's project, read the same three ways (w3-routine/234); a list
+   *  row selects it too (w6/478). */
   projectId?: string | null;
   /**
    * Private-network address sibling services connect to — "<slug>:<port>",

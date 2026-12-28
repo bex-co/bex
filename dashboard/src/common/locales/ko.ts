@@ -162,6 +162,12 @@ const koCommon: Record<string, string> = {
   "common.unavailableTitle": "이 페이지를 불러오지 못했습니다",
   "common.unavailableMessage":
     "bex에서 이 페이지를 불러오는 데 문제가 있습니다. 몇 분 후 다시 시도하세요.",
+  "common.listForbiddenBody": "이 워크스페이스의 리소스를 볼 권한이 없습니다.",
+  "common.listRateLimitedBody":
+    "요청이 너무 많습니다. 잠시 후 다시 시도하세요.",
+  "common.listOfflineBody": "인터넷 연결을 확인한 후 다시 시도하세요.",
+  "common.listFailedBody":
+    "bex 쪽에서 문제가 발생했습니다. 다시 시도하고, 문제가 계속되면 {support}하세요.",
   "common.outcomeUnknownTitle": "변경 사항을 확인하지 못했습니다",
   "common.outcomeUnknown":
     "제시간에 응답이 오지 않았습니다. 이미 완료되었을 수 있으니, 다시 시도하기 전에 페이지를 새로 고쳐 확인하세요.",

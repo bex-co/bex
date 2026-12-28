@@ -31,6 +31,7 @@ describe("toKeyValueViews", () => {
         externalHost: "sessions-cache.kv.bex.co",
         public: true,
         blueprintId: null,
+        projectId: "prj-shop",
       },
       null,
     ]);
@@ -51,6 +52,7 @@ describe("toKeyValueViews", () => {
       statusReason: null,
       statusReasonCode: null,
       blueprintId: null,
+      projectId: "prj-shop",
     });
   });
 
@@ -73,6 +75,7 @@ describe("toKeyValueViews", () => {
       externalHost: null,
       public: null,
       blueprintId: null,
+      projectId: null,
     });
     expect(v.name).toBe("kv1");
     expect(v.status).toBe("");
@@ -98,6 +101,7 @@ describe("toKeyValueViews", () => {
       externalHost: "",
       public: false,
       blueprintId: null,
+      projectId: null,
     });
     expect(v.externalHost).toBeNull();
   });

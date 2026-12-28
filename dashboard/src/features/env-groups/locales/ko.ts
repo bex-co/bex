@@ -50,10 +50,7 @@ const koEnvGroups: Record<string, string> = {
   "envGroups.unavailableTitle": "환경 그룹을 사용할 수 없습니다",
   "envGroups.unavailableBody":
     "이 배포에는 시크릿 저장소가 구성되어 있지 않습니다.",
-  "envGroups.forbiddenTitle": "권한이 없습니다",
-  "envGroups.forbiddenBody": "환경 그룹을 보거나 관리할 권한이 없습니다.",
   "envGroups.genericTitle": "환경 그룹을 불러오지 못했습니다",
-  "envGroups.genericBody": "문제가 발생했습니다. 다시 시도하세요.",
   "envGroups.backToList": "환경 그룹으로 돌아가기",
   "envGroups.renameButton": "이름 변경",
   "envGroups.manageButton": "관리",

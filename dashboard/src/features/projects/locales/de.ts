@@ -20,8 +20,11 @@ const deProjects: Record<string, string> = {
   "projects.cardUnhealthy_other": "{count} Ressourcen brauchen Aufmerksamkeit",
   "projects.newProjectCard": "Neues Projekt erstellen",
   "projects.errorTitle": "Ressourcen konnten nicht geladen werden",
-  "projects.errorBody":
-    "Beim Laden deiner Ressourcen ist etwas schiefgelaufen. Versuche es in Kürze erneut.",
+  "projects.allUnreadTitle":
+    "Deine Projekte und Services konnten nicht geladen werden",
+  "projects.projectsUnreadTitle": "Deine Projekte konnten nicht geladen werden",
+  "projects.ungroupedUnreadTitle":
+    "Deine nicht gruppierten Services konnten nicht geladen werden",
   "projects.emptyTitle": "Noch keine Ressourcen",
   "projects.emptyBody":
     "Erstelle einen Service, eine Datenbank oder einen Key-Value-Store, um loszulegen.",

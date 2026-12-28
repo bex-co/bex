@@ -53,11 +53,7 @@ const ruEnvGroups: Record<string, string> = {
   "envGroups.unavailableTitle": "Группы окружения недоступны",
   "envGroups.unavailableBody":
     "Хранилище секретов не настроено для этой установки.",
-  "envGroups.forbiddenTitle": "Нет доступа",
-  "envGroups.forbiddenBody":
-    "У вас нет прав на просмотр или управление группами окружения.",
   "envGroups.genericTitle": "Не удалось загрузить группы окружения",
-  "envGroups.genericBody": "Что-то пошло не так. Попробуйте ещё раз.",
   "envGroups.backToList": "Назад к группам окружения",
   "envGroups.renameButton": "Переименовать",
   "envGroups.manageButton": "Управление",

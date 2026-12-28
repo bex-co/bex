@@ -597,7 +597,7 @@ describe("BlueprintsPage (list)", () => {
     renderBlueprintsPage();
 
     expect(
-      await screen.findByText("Couldn't load blueprints"),
+      await screen.findByText("We couldn't load your Blueprints"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });

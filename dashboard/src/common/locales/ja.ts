@@ -165,6 +165,14 @@ const jaCommon: Record<string, string> = {
   "common.unavailableTitle": "このページを読み込めませんでした",
   "common.unavailableMessage":
     "bex でこのページの読み込みに問題が発生しています。数分後にもう一度お試しください。",
+  "common.listForbiddenBody":
+    "このワークスペースのリソースを表示する権限がありません。",
+  "common.listRateLimitedBody":
+    "リクエストが多すぎます。しばらく待ってから、もう一度お試しください。",
+  "common.listOfflineBody":
+    "インターネット接続を確認してから、もう一度お試しください。",
+  "common.listFailedBody":
+    "bex 側で問題が発生しました。もう一度お試しのうえ、解決しない場合は{support}ください。",
   "common.outcomeUnknownTitle": "変更を確認できませんでした",
   "common.outcomeUnknown":
     "時間内に応答がありませんでした。すでに完了している可能性があるため、もう一度試す前にページを更新して確認してください。",

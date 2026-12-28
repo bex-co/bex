@@ -29,6 +29,9 @@ query KeyValues($ownerId: String) {
     }
     public
     blueprintId
+    # Which project it is in: with the projects list unread, the Overview still
+    # tells an ungrouped resource by it (w6/478).
+    projectId
   }
 }
 

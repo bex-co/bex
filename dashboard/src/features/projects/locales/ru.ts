@@ -23,8 +23,9 @@ const ruProjects: Record<string, string> = {
   "projects.cardUnhealthy_other": "{count} ресурса требуют внимания",
   "projects.newProjectCard": "Создать новый проект",
   "projects.errorTitle": "Не удалось загрузить ресурсы",
-  "projects.errorBody":
-    "Не удалось загрузить ваши ресурсы. Попробуйте ещё раз чуть позже.",
+  "projects.allUnreadTitle": "Не удалось загрузить проекты и сервисы",
+  "projects.projectsUnreadTitle": "Не удалось загрузить проекты",
+  "projects.ungroupedUnreadTitle": "Не удалось загрузить сервисы без проекта",
   "projects.emptyTitle": "Ресурсов пока нет",
   "projects.emptyBody":
     "Создайте сервис, базу данных или хранилище Key Value, чтобы начать.",

@@ -1,4 +1,5 @@
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { act } from "@testing-library/react";
 import {
   Kind,
@@ -70,10 +71,11 @@ export interface Read {
  * records every operation it is sent. An operation answers with `respond` from
  * its entry in `answers` (`{}` for all-null fields); one without an entry, or
  * marked "fail", fails in transport. One marked "refuse" answers as bex-api
- * refuses a read: its fields null beside a FORBIDDEN error.
+ * refuses a read: its fields null beside a FORBIDDEN error. An error stands for
+ * itself: GraphQL errors arrive that same way, any other fails the transport.
  */
 export function fakeBexApi(
-  answers: Record<string, Answers | "fail" | "refuse">,
+  answers: Record<string, Answers | "fail" | "refuse" | Error>,
 ) {
   const asked: Read[] = [];
   const link = new ApolloLink(
@@ -86,15 +88,21 @@ export function fakeBexApi(
           sub.error(new Error(`no answer for ${name}`));
           return;
         }
-        if (given === "refuse") {
+        const answer =
+          given === "refuse" ? codedGraphQLError("FORBIDDEN") : given;
+        if (CombinedGraphQLErrors.is(answer)) {
           sub.next({
             data: respond(op.query, {}) as Answers,
-            errors: codedGraphQLError("FORBIDDEN").errors,
+            errors: answer.errors,
           });
           sub.complete();
           return;
         }
-        sub.next({ data: respond(op.query, given) as Answers });
+        if (answer instanceof Error) {
+          sub.error(answer);
+          return;
+        }
+        sub.next({ data: respond(op.query, answer) as Answers });
         sub.complete();
       }),
   );

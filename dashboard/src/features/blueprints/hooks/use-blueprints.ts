@@ -30,6 +30,8 @@ export interface UseBlueprintsResult {
   blueprints: BlueprintView[];
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   refetch: () => Promise<unknown>;
 }
 
@@ -40,7 +42,7 @@ export function useBlueprints({
 }: UseBlueprintsOptions = {}): UseBlueprintsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error, refetch } = useKeptAnswer(
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
     useQuery(BlueprintsDocument, {
       variables: { ownerId: currentWorkspaceId },
       skip: !resolved || !enabled,
@@ -63,6 +65,7 @@ export function useBlueprints({
     // A refresh keeps the rows it has: only the first read is loading.
     loading: !resolved || (loading && data === undefined),
     error,
+    stale,
     refetch,
   };
 }

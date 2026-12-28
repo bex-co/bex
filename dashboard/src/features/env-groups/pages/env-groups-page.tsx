@@ -5,35 +5,22 @@ import { Link } from "@tanstack/react-router";
 import { EnvGroupsContentSkeleton } from "@/common/components/route-skeletons";
 import { AlertTriangle, Layers3, Plus, Search, X } from "lucide-react";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
+import { ListLoadError } from "@/common/components/list-load-error";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
-import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import type { RefusalKind } from "@/common/lib/graphql-error";
-
-// Spelled out rather than assembled from the kind, so every key is greppable
-// and a new RefusalKind fails to compile instead of rendering its own key.
-const REFUSAL_COPY: Record<RefusalKind, { title: string; body: string }> = {
-  unavailable: {
-    title: "envGroups.unavailableTitle",
-    body: "envGroups.unavailableBody",
-  },
-  forbidden: {
-    title: "envGroups.forbiddenTitle",
-    body: "envGroups.forbiddenBody",
-  },
-  generic: { title: "envGroups.genericTitle", body: "envGroups.genericBody" },
-};
+import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
 
 export function EnvGroupsPage() {
   const hydrated = useIsHydrated();
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
-  const { groups, loading, error } = useEnvGroups();
+  const { groups, loading, error, stale, refetch } = useEnvGroups();
   const scope = useEnvGroupScopeIndex();
   const [searchState, setSearchState] = useState({
     workspaceId: currentWorkspaceId,
@@ -43,7 +30,6 @@ export function EnvGroupsPage() {
     searchState.workspaceId === currentWorkspaceId ? searchState.value : "";
   const setSearch = (value: string) =>
     setSearchState({ workspaceId: currentWorkspaceId, value });
-  const errorKind = classifySecretStoreError(error);
   const initialLoading = loading && groups.length === 0;
   const normalizedSearch = search.trim().toLocaleLowerCase();
   // Match Render's EnvGroupsForUser search keys: name always, plus id when the
@@ -121,16 +107,25 @@ export function EnvGroupsPage() {
           />
         }
       >
-        {errorKind && groups.length === 0 ? (
+        {stale ? <RefreshErrorNotice onRetry={refetch} /> : null}
+        {initialLoading ? (
+          <EnvGroupsContentSkeleton />
+        ) : hasGraphQLErrorCode(error, "SECRETS_UNAVAILABLE") && !stale ? (
+          // A deployment without a secret store has no groups to read, which
+          // Render has no counterpart for, and trying again changes nothing.
           <div className="flex flex-col items-center gap-2 py-12 text-center">
             <AlertTriangle className="size-8 text-destructive" />
-            <p className="font-medium">{t(REFUSAL_COPY[errorKind].title)}</p>
+            <p className="font-medium">{t("envGroups.unavailableTitle")}</p>
             <p className="text-sm text-muted-foreground">
-              {t(REFUSAL_COPY[errorKind].body)}
+              {t("envGroups.unavailableBody")}
             </p>
           </div>
-        ) : initialLoading ? (
-          <EnvGroupsContentSkeleton />
+        ) : error && !stale ? (
+          <ListLoadError
+            title={t("envGroups.genericTitle")}
+            error={error}
+            onRetry={refetch}
+          />
         ) : groups.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-12 text-center">
             <Layers3 className="size-8 text-muted-foreground" />

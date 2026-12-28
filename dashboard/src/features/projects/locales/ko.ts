@@ -17,8 +17,10 @@ const koProjects: Record<string, string> = {
   "projects.cardUnhealthy_other": "리소스 {count}개 확인 필요",
   "projects.newProjectCard": "새 프로젝트 만들기",
   "projects.errorTitle": "리소스를 불러오지 못했습니다",
-  "projects.errorBody":
-    "리소스를 불러오는 중 문제가 발생했습니다. 잠시 후 다시 시도하세요.",
+  "projects.allUnreadTitle": "프로젝트와 서비스를 불러오지 못했습니다",
+  "projects.projectsUnreadTitle": "프로젝트를 불러오지 못했습니다",
+  "projects.ungroupedUnreadTitle":
+    "그룹에 속하지 않은 서비스를 불러오지 못했습니다",
   "projects.emptyTitle": "아직 리소스 없음",
   "projects.emptyBody":
     "서비스, 데이터베이스 또는 Key Value 저장소를 만들어 시작하세요.",

@@ -26,6 +26,9 @@ query Databases($ownerId: String) {
     expiresAt
     public
     blueprintId
+    # Which project it is in: with the projects list unread, the Overview still
+    # tells an ungrouped resource by it (w6/478).
+    projectId
     # Where it runs (ADR128); the dashboard shows it in place of the region (w10/m1021).
     dataCenter {
       id

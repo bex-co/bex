@@ -1583,6 +1583,13 @@ const PROJECTS = [
   },
 ];
 
+/** A list's rows with the project each is in, as bex-api's lists name it. */
+const withProject = (rows, members) =>
+  rows.map((row) => ({
+    ...row,
+    projectId: PROJECTS.find((p) => p[members].includes(row.id))?.id ?? null,
+  }));
+
 // A project's Render default views (w3/m505): Application Logs, Request Logs
 // and Service Metrics, each with Render's empty filter document. An unknown
 // project has none.
@@ -2514,7 +2521,10 @@ function resolveGraphQL({ operationName, variables = {} }) {
       // Every field the dashboard's list selects, or Apollo keeps a partial
       // row and a cache-only read (a loading frame's) finds nothing (w1/247).
       return {
-        services: byOwner(SERVICES, variables.ownerId).map((svc) => ({
+        services: withProject(
+          byOwner(SERVICES, variables.ownerId),
+          "serviceIds",
+        ).map((svc) => ({
           immutableName: svc.name,
           buildSourceId: null,
           ...svc,
@@ -3559,7 +3569,12 @@ function resolveGraphQL({ operationName, variables = {} }) {
 
     // Managed Postgres (w5/m8) — an interactive in-memory store.
     case "Databases":
-      return { databases: byOwner(DATABASES, variables.ownerId) };
+      return {
+        databases: withProject(
+          byOwner(DATABASES, variables.ownerId),
+          "databaseIds",
+        ),
+      };
     case "Database":
       return { database: DATABASES.find((d) => d.id === variables.id) ?? null };
     case "DatabaseInstanceTypes":
@@ -3693,7 +3708,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
     // Managed Key Value (w5/m12) — an interactive in-memory store, mirroring
     // the Databases stub above (per-id lookup, unknown -> null).
     case "KeyValues":
-      return { keyValues: KEY_VALUES };
+      return { keyValues: withProject(KEY_VALUES, "keyValueIds") };
     case "KeyValue":
       return {
         keyValue: KEY_VALUES.find((k) => k.id === variables.id) ?? null,

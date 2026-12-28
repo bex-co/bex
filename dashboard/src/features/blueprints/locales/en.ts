@@ -696,8 +696,9 @@ const enBlueprints: Record<string, TranslationEntry> = {
   },
   // --- Loading / error ---
   "blueprints.errorTitle": {
-    message: "Couldn't load blueprints",
-    description: "Blueprints list error state heading",
+    message: "We couldn't load your Blueprints",
+    description:
+      "Title in place of the Blueprints list when it could not be read; Render's words (w6/478)",
   },
   // --- Status badges ---
   "blueprints.statusActive": {

@@ -52,11 +52,7 @@ const esEnvGroups: Record<string, string> = {
   "envGroups.unavailableTitle": "Grupos de entorno no disponibles",
   "envGroups.unavailableBody":
     "El almacén de secretos no está configurado para este despliegue.",
-  "envGroups.forbiddenTitle": "No autorizado",
-  "envGroups.forbiddenBody":
-    "No tienes permiso para ver ni administrar grupos de entorno.",
-  "envGroups.genericTitle": "No se pudieron cargar los grupos de entorno",
-  "envGroups.genericBody": "Algo salió mal. Inténtalo de nuevo.",
+  "envGroups.genericTitle": "No pudimos cargar tus grupos de entorno",
   "envGroups.backToList": "Volver a los grupos de entorno",
   "envGroups.renameButton": "Renombrar",
   "envGroups.manageButton": "Administrar",

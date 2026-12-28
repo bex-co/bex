@@ -125,17 +125,17 @@ describe("Overview through a failed poll (w39/m1)", () => {
     },
   );
 
-  it("says some resources are missing when a list's first read fails", async () => {
-    await openOverview({ Services: "fail" });
-    expect(screen.getByText(UNREAD)).toBeInTheDocument();
-    expect(screen.getAllByText("db-one").length).toBeGreaterThan(0);
-  });
-
+  // A refused list keeps nothing, so its section says so in place of its rows,
+  // as on Render (unread-lists.test.tsx, w6/478).
   it("drops the rows of a list that is refused", async () => {
     const answers = await openOverview();
     answers.Services = "refuse";
     await nextPoll();
     expect(screen.queryByText("web-one")).toBeNull();
-    expect(screen.getAllByText("db-one").length).toBeGreaterThan(0);
+    expect(
+      screen.getByText("We couldn't load your ungrouped services"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(UNREAD)).toBeInTheDocument();
+    expect(screen.getByText("project-one")).toBeInTheDocument();
   });
 });

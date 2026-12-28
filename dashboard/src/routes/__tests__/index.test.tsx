@@ -774,16 +774,16 @@ describe("HomePage", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("No resources yet")).not.toBeInTheDocument();
     expect(
-      screen.queryByText("Couldn't load resources"),
+      screen.queryByText("We couldn't load your ungrouped services"),
     ).not.toBeInTheDocument();
   });
 
-  it("shows an error card when a query fails with no data", async () => {
+  it("draws the ungrouped resources' failure when a query fails with no data", async () => {
     servicesState.error = new Error("network down");
     renderHomePage();
 
     expect(
-      await screen.findByText("Couldn't load resources"),
+      await screen.findByText("We couldn't load your ungrouped services"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });

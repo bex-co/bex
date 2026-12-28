@@ -201,7 +201,7 @@ const ptBlueprints: Record<string, string> = {
     "Você ainda não criou nenhuma instância de Blueprint.",
   "blueprints.emptyBody":
     "Os Blueprints são registrados automaticamente sempre que você faz deploy de um render.yaml hospedado em repositório. Depois do deploy, sua stack aparece aqui e você pode sincronizá-la ou validá-la.",
-  "blueprints.errorTitle": "Não foi possível carregar os Blueprints",
+  "blueprints.errorTitle": "Não foi possível carregar seus Blueprints",
   "blueprints.statusActive": "Ativo",
   "blueprints.statusInSync": "Sincronizado",
   "blueprints.statusSyncing": "Sincronizando",

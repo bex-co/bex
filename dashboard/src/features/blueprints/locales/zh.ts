@@ -178,7 +178,7 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.emptyBody":
     "每次部署含仓库来源的 render.yaml 时，蓝图将自动注册。部署完成后，你的堆栈将显示在此处，你可以对其进行同步或验证。",
   // --- Loading / error ---
-  "blueprints.errorTitle": "无法加载蓝图",
+  "blueprints.errorTitle": "无法加载你的蓝图",
   // --- Status badges ---
   "blueprints.statusActive": "活跃",
   "blueprints.statusInSync": "已同步",

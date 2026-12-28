@@ -5,6 +5,7 @@ import {
   isNotFoundError,
   isThrottledError,
 } from "@/common/lib/graphql-error";
+import { isGatewayError } from "@/common/lib/list-read-failure";
 import { isLogStoreUnavailable } from "./log-store";
 
 /**
@@ -16,9 +17,6 @@ import { isLogStoreUnavailable } from "./log-store";
 export type LogReadFailure =
   "timeout" | "unavailable" | "not-found" | "forbidden" | "rate-limited";
 
-/** The gateway statuses Render reads as logs being unavailable. */
-const UNAVAILABLE_STATUSES = new Set([502, 503, 504]);
-
 /**
  * The kind of a failed log read, or null for a failure Render names by its
  * message. Render checks the timeout first, then a gateway status on the
@@ -28,10 +26,8 @@ const UNAVAILABLE_STATUSES = new Set([502, 503, 504]);
  */
 export function logReadFailure(error: unknown): LogReadFailure | null {
   if (hasGraphQLErrorCode(error, "QUERY_TIMEOUT")) return "timeout";
-  if (ServerError.is(error)) {
-    if (UNAVAILABLE_STATUSES.has(error.statusCode)) return "unavailable";
-    if (error.statusCode === 429) return "rate-limited";
-  }
+  if (isGatewayError(error)) return "unavailable";
+  if (ServerError.is(error) && error.statusCode === 429) return "rate-limited";
   if (isForbiddenError(error)) return "forbidden";
   if (isNotFoundError(error)) return "not-found";
   if (isThrottledError(error)) return "rate-limited";

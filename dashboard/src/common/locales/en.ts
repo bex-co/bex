@@ -689,6 +689,27 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Error page text when the sign-in check or bex-api failed or did not answer in time (w39/m3)",
   },
+  "common.listForbiddenBody": {
+    message: "You don't have permission to view this workspace's resources.",
+    description:
+      "Under a list's We couldn't load your … title when the read was refused; Render's words (w6/478)",
+  },
+  "common.listRateLimitedBody": {
+    message: "Too many requests. Wait a moment, then try again.",
+    description:
+      "Under a list's We couldn't load your … title when the read was throttled; Render's words (w6/478)",
+  },
+  "common.listOfflineBody": {
+    message: "Check your internet connection, then try again.",
+    description:
+      "Under a list's We couldn't load your … title when the request got no answer; Render's words (w6/478)",
+  },
+  "common.listFailedBody": {
+    message:
+      "Something went wrong on our end. Try again, and {support} if it keeps happening.",
+    description:
+      "Under a list's We couldn't load your … title for any other failure; Render's words. {support} is a link reading common.contactSupport (w6/478)",
+  },
   "common.outcomeUnknownTitle": {
     message: "Couldn't confirm this change",
     description:

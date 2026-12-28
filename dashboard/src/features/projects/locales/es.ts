@@ -21,8 +21,10 @@ const esProjects: Record<string, string> = {
   "projects.cardUnhealthy_other": "{count} recursos requieren atención",
   "projects.newProjectCard": "Crear nuevo proyecto",
   "projects.errorTitle": "No se pudieron cargar los recursos",
-  "projects.errorBody":
-    "Algo salió mal al cargar tus recursos. Inténtalo de nuevo en un momento.",
+  "projects.allUnreadTitle": "No pudimos cargar tus proyectos y servicios",
+  "projects.projectsUnreadTitle": "No pudimos cargar tus proyectos",
+  "projects.ungroupedUnreadTitle":
+    "No pudimos cargar tus servicios sin agrupar",
   "projects.emptyTitle": "Aún no hay recursos",
   "projects.emptyBody":
     "Crea un servicio, una base de datos o un almacén Key Value para empezar.",

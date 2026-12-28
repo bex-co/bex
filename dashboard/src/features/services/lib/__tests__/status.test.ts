@@ -51,6 +51,7 @@ function node(overrides: Partial<ServiceNode> = {}): ServiceNode {
     imagePath: null,
     registryCredentialId: null,
     blueprintId: null,
+    projectId: null,
     autoDeploy: null,
     buildSourceId: null,
     ...overrides,
@@ -316,7 +317,13 @@ describe("isSuspended", () => {
 describe("toServiceView", () => {
   it("normalizes the wire Service, decoding the suspended enum to a bool", () => {
     expect(
-      toServiceView(node({ suspended: "suspended", phase: "Hibernated" })),
+      toServiceView(
+        node({
+          suspended: "suspended",
+          phase: "Hibernated",
+          projectId: "prj-shop",
+        }),
+      ),
     ).toEqual({
       id: "app",
       name: "app",
@@ -364,6 +371,7 @@ describe("toServiceView", () => {
       dockerContext: null,
       registryCredentialId: null,
       blueprintId: null,
+      projectId: "prj-shop",
       buildFilter: null,
       autoDeploy: null,
       autoDeployTrigger: null,

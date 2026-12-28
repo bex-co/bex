@@ -52,6 +52,7 @@ export function toDatabaseView(
     public: d.public ?? false,
     suspended: d.suspended ?? "",
     blueprintId: "blueprintId" in d ? d.blueprintId || null : null,
+    projectId: "projectId" in d ? d.projectId || null : undefined,
   };
 }
 
@@ -84,7 +85,6 @@ export function toDatabaseDetailView(
     ownerId: d.ownerId || null,
     primaryPostgresId:
       ("primaryPostgresID" in d ? d.primaryPostgresID : null) || null,
-    projectId: "projectId" in d ? d.projectId || null : undefined,
     environmentId: "environmentId" in d ? d.environmentId || null : undefined,
     statusReason: d.statusReason || null,
     statusReasonCode: d.statusReasonCode || null,
