@@ -42,7 +42,9 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >>"$GITHUB_PATH"
           # React Native's CMake step fails on JDK 24 and later.
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >>"$GITHUB_ENV"
-          java -version
+          # avdmanager and the emulator otherwise look in different directories.
+          mkdir -p "$RUNNER_TEMP/avd"
+          echo "ANDROID_AVD_HOME=$RUNNER_TEMP/avd" >>"$GITHUB_ENV"
           nproc; free -g; df -h /; ls -l /dev/kvm
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -64,6 +66,7 @@ jobs:
           "$sdk/sdkmanager" --install emulator platform-tools "$IMAGE" >"$OUT/sdkmanager.log"
           "$ANDROID_HOME/emulator/emulator" -accel-check
           echo no | "$sdk/avdmanager" create avd --force --name bex --package "$IMAGE" --device pixel_6
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x bex
           df -h /
       - name: build the debug APK
         working-directory: mobile/android
@@ -77,8 +80,16 @@ jobs:
         run: |
           nohup "$ANDROID_HOME/emulator/emulator" -avd bex -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -memory 4096 -cores 4 >"$OUT/emulator.log" 2>&1 &
-          # shellcheck disable=SC2016 # expands on the device
-          timeout 420 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+          emulator=$!
+          until [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            if ! kill -0 "$emulator" || [ "$SECONDS" -gt 420 ]; then
+              tail -n 40 "$OUT/emulator.log"
+              echo "::error::the emulator did not boot in ${SECONDS}s"
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "booted in ${SECONDS}s"
           adb shell settings put global hide_error_dialogs 1
           for s in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$s" 0
