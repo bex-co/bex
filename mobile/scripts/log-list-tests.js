@@ -44,18 +44,26 @@ class ScrollView extends React.Component {
     this.rows = [];
     const moved = [];
     let y = 0;
+    const put = (node, top, height) => {
+      const place = `${top} ${height}`;
+      if (!node.props.onLayout || this.laidOut.get(node) === place) return;
+      this.laidOut.set(node, place);
+      moved.push([node, layoutEvent(top, height)]);
+    };
+    const numberOf = (node) => Number(/request (\d+)/.exec(text(node))?.[1]);
     for (const node of this.content.children) {
-      const number = Number(/request (\d+)/.exec(text(node))?.[1]);
-      const height = Math.max(
-        0, // The list asks for a spacer below zero at times.
-        StyleSheet.flatten(node.props.style).height ?? rowHeight(number),
-      );
-      if (!Number.isNaN(number)) this.rows.push({ number, y, height });
-      const place = `${y} ${height}`;
-      if (node.props.onLayout && this.laidOut.get(node) !== place) {
-        this.laidOut.set(node, place);
-        moved.push([node, layoutEvent(y, height)]);
-      }
+      const number = numberOf(node);
+      const { height: given } = StyleSheet.flatten(node.props.style);
+      const height = given ?? rowHeight(number);
+      if (given !== undefined)
+        // Rows drawn out of sight. In the flow, a box limits what it holds.
+        for (const row of node.queryAll(({ props }) => props.onLayout)) {
+          const { position } = StyleSheet.flatten(row.parent.props.style);
+          const tall = rowHeight(numberOf(row));
+          put(row, 0, position === "absolute" ? tall : Math.min(given, tall));
+        }
+      else if (!Number.isNaN(number)) this.rows.push({ number, y, height });
+      put(node, y, height);
       y += height;
     }
     if (y !== this.said) {
@@ -243,10 +251,10 @@ const line = (number) => ({
 const text = (node) =>
   typeof node === "string" ? node : (node.children ?? []).map(text).join("");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function until(condition, what) {
-  for (let waited = 0; !condition(); waited += 10) {
+async function until(condition, what, every = 10) {
+  for (let waited = 0; !condition(); waited += every) {
     assert.ok(waited < 20_000, `timed out: ${what}`);
-    await sleep(10);
+    await sleep(every);
   }
 }
 
@@ -445,6 +453,97 @@ for (const [capacity, height] of [
       assertFollows(viewer, next - 1);
       assert.equal(logs.offset, logs.end());
     }
+    viewer.root.unmount();
+  });
+
+/** The row at the top of the view, and how far it lies from there. */
+function atTop() {
+  const { number, y } = logs.rows.find(
+    ({ y: top, height }) => top + height > logs.offset,
+  );
+  return { number, from: y - logs.offset };
+}
+/** Where on the screen a row is now. */
+const placeOf = (number) =>
+  logs.rows.find((row) => row.number === number).y - logs.offset;
+/** A slow scroll up, which draws rows on its way. They move no other row. */
+async function scrollUp(distance) {
+  logs.props.onScrollBeginDrag(logs.event());
+  for (let moved = 0; moved < distance; moved += 50) {
+    const { number, from } = atTop();
+    logs.move(logs.offset - 50);
+    await sleep(10);
+    assert.ok(Math.abs(placeOf(number) - from - 50) < 1, `line ${number}`);
+  }
+  logs.props.onScrollEndDrag(logs.event());
+}
+
+const oneToTwentyRows = (number) =>
+  16 + 20 * (1 + (((number * 7919) % 97) % 20));
+const longStretches = (number) => (Math.floor(number / 40) % 2 ? 36 : 220);
+for (const [name, height] of [
+  ["two heights", uneven],
+  ["1 to 20 rows of text", oneToTwentyRows],
+  ["long stretches of one height", longStretches],
+])
+  test(`in a full log of ${name}, a reader who scrolls up keeps the place`, async (t) => {
+    rowHeight = height;
+    t.after(() => (rowHeight = () => 20));
+    const viewer = await openViewer(500);
+    // More than the list draws at once: the rest is drawn once for its height.
+    const drawnOnce = async () => {
+      let before;
+      await until(
+        () => {
+          const same = rowsDrawn === before;
+          before = rowsDrawn;
+          return same;
+        },
+        "every height",
+        500,
+      );
+      assert.ok(viewer.shown().length < 100, "and is not kept");
+    };
+    viewer.send(...range(100, 640));
+    await drawnOnce();
+    assert.ok(rowsDrawn < 600, `${rowsDrawn} rows drawn for 540 lines`);
+    // One by one, so that every line has another index than when it was drawn.
+    let next = 640;
+    for (; next < 660; next += 1) {
+      viewer.send(next);
+      await until(() => viewer.shown().includes(next), "the new line");
+    }
+    await viewer.settle();
+    assertFollows(viewer, 659);
+    for (const scrolls of [1, 2]) {
+      await scrollUp(1500);
+      const { number, from } = atTop();
+      viewer.send(...range(next, (next += 30)));
+      await until(
+        () => viewer.screen().includes(`${PAUSED} (${30 * scrolls})`),
+        "count",
+      );
+      await viewer.settle();
+      assert.ok(Math.abs(placeOf(number) - from) < 1, `line ${number}`);
+    }
+
+    // Turned, the phone wraps every line elsewhere.
+    const turn = (turned) => {
+      rowHeight = turned;
+      logs.scheduleLayout();
+    };
+    const { number } = atTop();
+    turn((line) => height(line + 1));
+    await viewer.settle();
+    turn(height);
+    await viewer.settle();
+    assert.ok(Math.abs(atTop().number - number) <= 5, "turned and back");
+    viewer.press(PAUSED);
+    await viewer.settle();
+    turn((line) => height(line + 1));
+    await drawnOnce();
+    assertFollows(viewer, next - 1);
+    await scrollUp(1500);
     viewer.root.unmount();
   });
 

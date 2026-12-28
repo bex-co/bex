@@ -8,12 +8,16 @@ import {
 import {
   FlatList,
   Keyboard,
+  StyleSheet,
+  View,
+  type CellRendererProps,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   type ScrollView,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { LineHeights } from "./line-heights";
 import type { LogSession } from "./log-session";
 import type { LogLine } from "./types";
 
@@ -24,6 +28,13 @@ const NEAR_END = 24;
 
 /** Two or three frames, in ms, for the native view to do what it was asked. */
 const SCROLL_CHECK = 50;
+
+/** How many rows one draw adds. */
+const DRAWN_AT_ONCE = 30;
+/** In ms: FlatList draws new lines, or the last ones measured are laid out. */
+const MEASURE_NEXT = 30;
+/** In ms, longer than between two updates: a log that races is not measured. */
+const BURST_OVER = 300;
 
 /**
  * One set of results, open at its newest line. It stays there while lines
@@ -47,12 +58,17 @@ export function LogList({
 }) {
   const hasLines = lines.length > 0;
   /**
-   * The first rows are drawn, and from then on FlatList keeps none for good.
-   * It sizes the gap below the rows it keeps as if each had the average height.
-   * Where they have not, every change of the rows drawn moved the end, and the
-   * scroll to it changed them again, without end.
+   * The gaps above and below the rows drawn are as high as the rows they stand
+   * for, so that drawing those moves nothing the reader sees.
    */
+  const [heights] = useState(() => new LineHeights());
+  /** Of a burst, the list draws the newest lines. These are of the rest. */
+  const [skipped, setSkipped] = useState<readonly LogLine[]>([]);
+  // A row of another height than it had: all are measured again.
+  const [Row] = useState(() => rowOf(heights, () => setSkipped([])));
+  /** The first draw is of every line, for its height. FlatList would keep them. */
   const [drawn, setDrawn] = useState(false);
+  const newest = useRef<string>(undefined);
   const list = useRef<FlatList<LogLine>>(null);
   /** Whether the reader is at the end, or wants to be. */
   const atEnd = useRef(true);
@@ -86,6 +102,19 @@ export function LogList({
   }, [hasLines]);
 
   useEffect(() => () => clearTimeout(check.current), []);
+
+  // Not while paused: new heights would move what the reader looks at.
+  useEffect(() => {
+    if (paused || !drawn) return;
+    const shown = lines.findLastIndex(({ id }) => id === newest.current);
+    const burst = lines.length - 1 - shown > DRAWN_AT_ONCE;
+    newest.current = lines.at(-1)?.id;
+    const timer = setTimeout(
+      () => setSkipped(heights.toMeasure(lines, DRAWN_AT_ONCE)),
+      burst ? BURST_OVER : MEASURE_NEXT,
+    );
+    return () => clearTimeout(timer);
+  }, [drawn, heights, lines, paused, skipped]);
 
   useEffect(() => {
     if (paused) return;
@@ -142,9 +171,28 @@ export function LogList({
       data={lines}
       keyExtractor={(item) => item.id}
       renderItem={({ item }) => renderLine(item)}
+      CellRendererComponent={Row}
+      getItemLayout={heights.layout}
+      ListHeaderComponent={
+        skipped.length > 0 ? (
+          <View aria-hidden style={styles.measured}>
+            {skipped.map((line) => (
+              <View
+                key={line.id}
+                onLayout={({ nativeEvent }) =>
+                  heights.measured(line.id, nativeEvent.layout.height)
+                }
+              >
+                {renderLine(line)}
+              </View>
+            ))}
+          </View>
+        ) : null
+      }
+      ListHeaderComponentStyle={styles.outOfSight}
       style={style}
-      initialNumToRender={drawn ? 0 : 30}
-      maxToRenderPerBatch={30}
+      initialNumToRender={drawn ? 0 : lines.length}
+      maxToRenderPerBatch={DRAWN_AT_ONCE}
       windowSize={9}
       removeClippedSubviews
       keyboardDismissMode="on-drag"
@@ -180,6 +228,26 @@ export function LogList({
   );
 }
 
+/** The list's row, which tells its height. */
+function rowOf(heights: LineHeights, onResize: () => void) {
+  return function Row({ item, ...row }: CellRendererProps<LogLine>) {
+    return (
+      <View
+        {...row}
+        onLayout={({ nativeEvent }) => {
+          if (heights.drawn(item.id, nativeEvent.layout.height)) onResize();
+        }}
+      />
+    );
+  };
+}
+
 function endOf({ contentSize, layoutMeasurement }: NativeScrollEvent): number {
   return Math.max(0, contentSize.height - layoutMeasurement.height);
 }
+
+const styles = StyleSheet.create({
+  outOfSight: { height: 0, overflow: "hidden" },
+  // Out of the flow, or its rows would be no taller than what they lie in.
+  measured: { position: "absolute", left: 0, right: 0 },
+});
