@@ -6089,14 +6089,11 @@ func (r *AppReconciler) holdFailedPublish(ctx context.Context, app *appv1alpha1.
 		res, _ := r.fail(ctx, app, failure.Reason, errors.New(failure.Message))
 		return res, nil
 	}
-	if _, _, err := r.holdPendingStaticArtifact(ctx, app, ctrl.Result{}); err != nil {
+	if held, _, err := r.holdPendingStaticArtifact(ctx, app, ctrl.Result{}); held {
 		return ctrl.Result{}, err
 	}
-	failed := latestPublishFailed
-	if failure.Type == appv1alpha1.ConditionBuild {
-		failed = latestBuildFailed
-	}
-	r.settlePriorRelease(ctx, app, failed, app.Spec.Suspended)
+	// With no host to route (staticHostMissing), only the phase is left to settle.
+	r.settlePriorRelease(ctx, app, heldReleaseFailure(app), app.Spec.Suspended)
 	return ctrl.Result{}, nil
 }
 
@@ -9574,20 +9571,15 @@ func (r *AppReconciler) holdServingRelease(ctx context.Context, app *appv1alpha1
 		}
 		return true, buildHalt, nil
 	}
-	failed := ""
-	switch {
-	case terminalBuildFailureRecorded(app):
-		failed = latestBuildFailed
-	case imageReadFailureRecorded(app):
-		failed = imageReadFailed
-	}
-	return held(r.settleHeldRuntime(ctx, app, plan, failed, buildHalt.RequeueAfter))
+	return held(r.settleHeldRuntime(ctx, app, plan, heldReleaseFailure(app), buildHalt.RequeueAfter))
 }
 
 // holdPendingStaticArtifact keeps a served static site's routing (hosts, IP
-// allow-list, suspended responder) following the App while its newer build is
-// pending or failed (w32/003). The active revision keeps serving unpublished-
-// over; status is the build's to write, so it is left as the halt left it.
+// allow-list, suspended responder), and the address status gives for it,
+// following the App while its newer release is pending or failed (w32/003,
+// w3-routine/281). The active revision keeps serving unpublished-over. The
+// phase is the release's own while it is on its way; once it failed, the phase
+// is the served release's, Running or suspended.
 func (r *AppReconciler) holdPendingStaticArtifact(ctx context.Context, app *appv1alpha1.App, buildHalt ctrl.Result) (bool, ctrl.Result, error) {
 	hosts := app.Spec.EffectiveHosts(app.Name, r.BaseDomain)
 	if !releaseHasServed(app) || staticHostMissing(app, hosts) {
@@ -9596,7 +9588,29 @@ func (r *AppReconciler) holdPendingStaticArtifact(ctx context.Context, app *appv
 	if _, err := r.convergeStaticRouting(ctx, app, hosts); err != nil {
 		return true, ctrl.Result{}, err
 	}
+	r.setPublicRoutingCondition(app, hosts)
+	setServingURLs(app, hosts)
+	if failed := heldReleaseFailure(app); failed != "" {
+		r.settlePriorRelease(ctx, app, failed, app.Spec.Suspended)
+	} else {
+		r.updateStatusRetrying(ctx, app, "releaseHeld")
+	}
 	return true, buildHalt, nil
+}
+
+// heldReleaseFailure names the failed step that ended the release a hold keeps
+// off the served one: its build, its image's metadata read or, on a static
+// site, its publish. It is empty while none of them has failed.
+func heldReleaseFailure(app *appv1alpha1.App) string {
+	switch {
+	case terminalBuildFailureRecorded(app):
+		return latestBuildFailed
+	case imageReadFailureRecorded(app):
+		return imageReadFailed
+	case failedPublish(app) != nil:
+		return latestPublishFailed
+	}
+	return ""
 }
 
 // staticReleaseFinishing reports a static site's current release that serves,
@@ -9761,6 +9775,9 @@ func (r *AppReconciler) convergeServingRoute(ctx context.Context, app *appv1alph
 	if _, err := r.convergePublicRoute(ctx, app, hosts, plan.prior.port, plan, serving, plan.poll && !scaled); err != nil {
 		return nil, false, err
 	}
+	// The address moves with the route, not with the next release to go live
+	// (w3-routine/281). The caller's status write records it.
+	setServingURLs(app, hosts)
 	return hosts, serving, nil
 }
 
