@@ -29,9 +29,9 @@
       "id": "cnb-stack-run",
       "kind": "stack",
       "upstream": "docker.io/paketobuildpacks/run-jammy-base:latest",
-      "committed": "paketobuildpacks/run-jammy-base@sha256:031b3fa694e75ebded974f391989dd45e9dd512424eb795df99e45ea859c3284",
-      "resolved_at": "2026-11-26T13:37:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): Paketo run-jammy-base latest, linux/amd64+arm64 index, stack released 2026-11-26T12:43:57Z (the day's second release), stack io.buildpacks.stacks.jammy and CNB user 1002:1000 unchanged; the bex run image is rebuilt from it by cnb-run-image.yml (libatomic1 ldconfig gate, Node 26 start on both architectures, signed) before cnb-run-image moves",
+      "committed": "paketobuildpacks/run-jammy-base@sha256:4e83f5cbcc676d5fd9c45644e117fdf6e1922f70db527be1e578d6aaf7b55189",
+      "resolved_at": "2026-12-28T11:00:00Z",
+      "source": "Docker Hub reviewed 2026-12-28 (w9-routine/185): Paketo run-jammy-base latest, linux/amd64+arm64 index, stack released 2026-12-25T00:50:40Z, stack io.buildpacks.stacks.jammy and CNB user 1002:1000 unchanged, Ubuntu package updates only (none removed; the base now ships libatomic1 itself); the bex run image is rebuilt from it by cnb-run-image.yml (libatomic1 ldconfig gate, Node 26 start on both architectures, signed) before cnb-run-image moves",
       "files": [
         "deploy/cnb-run/Dockerfile"
       ]
