@@ -420,16 +420,14 @@ func TestAPanicWritingAnMCPAnswerIsSettled(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		writer  crashingWriter
-		version string
 		body    string
 		answers bool // the client reads the JSON 500; otherwise its connection is cut
 	}{
-		{"a JSON answer", crashingWriter{at: "write"}, "2025-06-18", tick + `}}`, true},
-		{"the status of a refusal", crashingWriter{at: "status"}, mcpSessionlessProtocol,
-			`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` + mcpSessionlessProtocol + `","io.modelcontextprotocol/clientCapabilities":{}}}}`, true},
-		{"the first event of a stream", crashingWriter{at: "write"}, "2025-06-18", tick + `,"_meta":{"progressToken":"p"}}}`, true},
-		{"its flush", crashingWriter{at: "flush"}, "2025-06-18", tick + `,"_meta":{"progressToken":"p"}}}`, false},
-		{"a later event", crashingWriter{at: "write", healthy: 1}, "2025-06-18", tick + `,"_meta":{"progressToken":"p"}}}`, false},
+		{"a JSON answer", crashingWriter{at: "write"}, tick + `}}`, true},
+		{"the status of an acknowledgement", crashingWriter{at: "status"}, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, true},
+		{"the first event of a stream", crashingWriter{at: "write"}, tick + `,"_meta":{"progressToken":"p"}}}`, true},
+		{"its flush", crashingWriter{at: "flush"}, tick + `,"_meta":{"progressToken":"p"}}}`, false},
+		{"a later event", crashingWriter{at: "write", healthy: 1}, tick + `,"_meta":{"progressToken":"p"}}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logged := captureLog(t)
@@ -445,7 +443,7 @@ func TestAPanicWritingAnMCPAnswerIsSettled(t *testing.T) {
 				mcpHandler.ServeHTTP(w, r)
 			})))
 			defer server.Close()
-			post := func(crashes, version, body string) (int, string, error) {
+			post := func(crashes, body string) (int, string, error) {
 				req, err := http.NewRequest(http.MethodPost, server.URL+"/mcp", strings.NewReader(body))
 				if err != nil {
 					t.Fatal(err)
@@ -453,8 +451,7 @@ func TestAPanicWritingAnMCPAnswerIsSettled(t *testing.T) {
 				req.Header.Set(crash, crashes)
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Accept", "application/json, text/event-stream")
-				req.Header.Set("Mcp-Protocol-Version", version)
-				req.Header.Set("Mcp-Method", "tools/list") // the sessionless protocol's
+				req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
 				req.Header.Set(mcpSessionHeader, newMCPSessionID())
 				resp, err := server.Client().Do(req)
 				if err != nil {
@@ -466,7 +463,7 @@ func TestAPanicWritingAnMCPAnswerIsSettled(t *testing.T) {
 			}
 
 			before := panicsBySurface(t, reg)
-			code, answer, err := post("yes", tc.version, tc.body)
+			code, answer, err := post("yes", tc.body)
 			switch {
 			case strings.Contains(answer, panicValue):
 				t.Errorf("the client read the panic value: %q", answer)
@@ -480,7 +477,7 @@ func TestAPanicWritingAnMCPAnswerIsSettled(t *testing.T) {
 				t.Errorf("want the panic logged once, with the stack that names crashingWriter; logged:\n%s", text)
 			}
 
-			if code, answer, err := post("", "2025-06-18", tick+`}}`); err != nil || code != http.StatusOK || !strings.Contains(answer, "done") {
+			if code, answer, err := post("", tick+`}}`); err != nil || code != http.StatusOK || !strings.Contains(answer, "done") {
 				t.Errorf("the next request answered %d %q %v", code, answer, err)
 			}
 		})

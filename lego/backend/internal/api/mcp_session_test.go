@@ -375,7 +375,7 @@ func runSelectionAcrossReplicas(t *testing.T, sessions MCPSessionStore) (first, 
 // The session id is mcp-go's: issued on initialize only, in its format, and an
 // id in any other format answers its 404 "Invalid session ID", which tells
 // the client to initialize again. A request in the sessionless 2026-07-28
-// protocol is left alone.
+// protocol answers mcp-go's 400 whatever its session id, never that 404.
 func TestMCPSessionIDOverHTTP(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	h := srv.mcpHTTPHandler()
@@ -398,8 +398,8 @@ func TestMCPSessionIDOverHTTP(t *testing.T) {
 			t.Errorf("tools/list with session %q = %d %q, want mcp-go's 404", bad, rec.Code, rec.Body.String())
 		}
 	}
-	if rec := postMCP(t, h, list, map[string]string{mcpSessionHeader: "abc", "Mcp-Protocol-Version": "2026-07-28"}); rec.Code == http.StatusNotFound {
-		t.Fatalf("a 2026-07-28 request with a stray session id = 404, want it served sessionless")
+	if rec := postMCP(t, h, list, map[string]string{mcpSessionHeader: "abc", "Mcp-Protocol-Version": "2026-07-28"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("a 2026-07-28 request with a stray session id = %d %q, want mcp-go's 400 and not the 404", rec.Code, rec.Body.String())
 	}
 }
 
@@ -409,8 +409,9 @@ func TestMCPSessionIDOverHTTP(t *testing.T) {
 // after a content type, a body mcp-go cannot parse (a batch among them), a
 // protocol version neither SDK knows and a client's empty response, each
 // answered in mcp-go's words (TestMCPPostRefusalsAreMCPGosInEverySession). A
-// request in the 2026-07-28 protocol is left to the SDK, and initialize still
-// opens a session.
+// request in the 2026-07-28 protocol answers mcp-go's 400 instead
+// (TestMCPSessionlessProtocolAnswersMCPGos), and initialize still opens a
+// session.
 func TestMCPSessionlessPostAnswersMCPGos404(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}`
@@ -459,8 +460,8 @@ func TestMCPSessionlessPostAnswersMCPGos404(t *testing.T) {
 			post(call, "Mcp-Protocol-Version", "2026-07-28"),
 			post(`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"_meta":{"`+mcpMetaProtocolVersion+`":"2026-07-28"}}}`, "Mcp-Protocol-Version", ""),
 		} {
-			if modern.Code == http.StatusNotFound {
-				t.Errorf("%s 2026-07-28 request with no session = 404 %q, want the SDK's refusal", path, modern.Body.String())
+			if modern.Code != http.StatusBadRequest || !strings.HasPrefix(modern.Body.String(), `{"jsonrpc":"2.0","id":3,"error":{"code":-32`) {
+				t.Errorf("%s 2026-07-28 request with no session = %d %q, want mcp-go's 400 (TestMCPSessionlessProtocolAnswersMCPGos)", path, modern.Code, modern.Body.String())
 			}
 		}
 		initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
@@ -538,6 +539,159 @@ func TestMCPPostRefusalsAreMCPGosInEverySession(t *testing.T) {
 				if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"list_workspaces"`) {
 					t.Errorf("%s tools/list with %s %q in a session = %d %q, want it served", path, header[0], header[1], rec.Code, rec.Body.String())
 				}
+			}
+		}
+	}
+}
+
+// A POST in the 2026-07-28 protocol, by its header or its params' _meta,
+// answers what mcp-go v1.4.0's handlePost and validateModernRequest answer for
+// Render's server, which serves no version from 2026-07-28 on, whatever the
+// session (w37/065, replayed on mcp-go with render-mcp-server 7466ded's
+// transport options): 400 application/json with mcp-go's code, sentence, data,
+// id and newline, and 202 for a client's empty response. An initialize in it
+// opens no session.
+func TestMCPSessionlessProtocolAnswersMCPGos(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	const v = mcpSessionlessProtocol
+	meta := func(version string) string { return `"_meta":{"` + mcpMetaProtocolVersion + `":"` + version + `"}` }
+	list := func(id, version string) string {
+		return `{"jsonrpc":"2.0","id":` + id + `,"method":"tools/list","params":{` + meta(version) + `}}`
+	}
+	answer := func(id, code, message string) string {
+		return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":` + code + `,"message":"` + message + `"}}` + "\n"
+	}
+	unsupported := func(id, version string) string {
+		return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32022,"message":"unsupported protocol version: \"` + version +
+			`\" (supported: [2025-11-25 2025-06-18 2025-03-26 2024-11-05])","data":{"supported":["2025-11-25","2025-06-18","2025-03-26","2024-11-05"],"requested":"` + version + `"}}}` + "\n"
+	}
+	noMeta := "missing or invalid _meta field io.modelcontextprotocol/protocolVersion"
+	responses := "client-to-server responses are not supported in protocol version 2026-07-28: server-initiated requests were replaced by multi round-trip requests"
+	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+	for path, h := range map[string]http.Handler{
+		"/mcp":               srv.mcpHTTPHandler(),
+		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
+	} {
+		for _, session := range []string{"", newMCPSessionID(), "abc"} {
+			for _, c := range []struct {
+				name, body string
+				header     []string
+				code       int
+				want       string
+			}{
+				{"both versions", list("1", v), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("1", v)},
+				{"a notification in both", `{"jsonrpc":"2.0","method":"notifications/initialized","params":{` + meta(v) + `}}`, []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("null", v)},
+				{"server/discover", `{"jsonrpc":"2.0","id":"d","method":"server/discover","params":{` + meta(v) + `}}`, []string{"Mcp-Protocol-Version", v, "Mcp-Method", "server/discover"}, http.StatusBadRequest, unsupported(`"d"`, v)},
+				{"a later version", list("1", "2027-01-01"), []string{"Mcp-Protocol-Version", "2027-01-01"}, http.StatusBadRequest, unsupported("1", "2027-01-01")},
+				{"the header alone", mcpToolsListBody, []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, answer("1", "-32602", noMeta)},
+				{"a header that sorts after it", mcpToolsListBody, []string{"Mcp-Protocol-Version", "bogus"}, http.StatusBadRequest, answer("1", "-32602", noMeta)},
+				{"a notification with the header alone", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, answer("null", "-32602", noMeta)},
+				{"an initialize", initialize, []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, answer("1", "-32602", noMeta)},
+				{"_meta alone", list("1", v), []string{"Mcp-Protocol-Version", ""}, http.StatusBadRequest,
+					answer("1", "-32020", "Mcp-Protocol-Version header is required for requests carrying io.modelcontextprotocol/protocolVersion")},
+				{"the header and an earlier _meta", list("1", "2025-06-18"), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest,
+					answer("1", "-32020", "Mcp-Protocol-Version header 2026-07-28 does not match request io.modelcontextprotocol/protocolVersion 2025-06-18")},
+				{"_meta and an earlier header", list("1", v), nil, http.StatusBadRequest,
+					answer("1", "-32020", "Mcp-Protocol-Version header 2025-06-18 does not match request io.modelcontextprotocol/protocolVersion 2026-07-28")},
+				{"a Last-Event-ID", list("1", v), []string{"Mcp-Protocol-Version", v, "Last-Event-ID", "1"}, http.StatusBadRequest,
+					answer("1", "-32020", "Last-Event-ID is not supported in protocol version 2026-07-28: streams are not resumable, re-issue the request with a new ID")},
+				{"a client's response", `{"jsonrpc":"2.0","id":5,"result":{"a":1}}`, []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, answer("5", "-32600", responses)},
+				{"a client's error", `{"jsonrpc":"2.0","id":"x","error":{"code":1,"message":"m"}}`, []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, answer(`"x"`, "-32600", responses)},
+				{"a client's empty response", `{"jsonrpc":"2.0","id":5,"result":{}}`, []string{"Mcp-Protocol-Version", v}, http.StatusAccepted, ""},
+				{"an id that is an object", list("{}", v), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("null", v)},
+				{"an id that is a boolean", list("true", v), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("null", v)},
+				{"a fractional id", list("1.50", v), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("1.5", v)},
+				{"an exponent id", list("1e3", v), []string{"Mcp-Protocol-Version", v}, http.StatusBadRequest, unsupported("1000", v)},
+				{"a version in markup", list("1", "<x>"), []string{"Mcp-Protocol-Version", "<x>"}, http.StatusBadRequest, unsupported("1", `\u003cx\u003e`)},
+			} {
+				m := map[string]string{mcpSessionHeader: session}
+				for i := 0; i+1 < len(c.header); i += 2 {
+					m[c.header[i]] = c.header[i+1]
+				}
+				rec := postMCP(t, h, c.body, m)
+				contentType := "application/json"
+				if c.code == http.StatusAccepted {
+					contentType = ""
+				}
+				if rec.Code != c.code || rec.Header().Get("Content-Type") != contentType || rec.Body.String() != c.want || rec.Header().Get(mcpSessionHeader) != "" {
+					t.Errorf("%s %s in session %q = %d %s %q (session %q), want mcp-go's %d %s %q and no session", path, c.name, session,
+						rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), rec.Header().Get(mcpSessionHeader), c.code, contentType, c.want)
+				}
+			}
+		}
+	}
+}
+
+// A message the go-sdk cannot read, in a session or as an initialize, answers
+// what mcp-go v1.4.0's dispatcher (HandleMessage) answers for Render's server
+// before it dispatches the method, and a method bex does not serve answers its
+// refusal with the id as mcp-go writes it back (w37/065, replayed on mcp-go
+// with render-mcp-server 7466ded's transport options). Each error is HTTP 200
+// application/json with mcp-go's newline. Without a session the 404 comes
+// first.
+func TestMCPUnreadableMessagesAnswerMCPGos(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	answer := func(id, code, message string) string {
+		return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":` + code + `,"message":"` + message + `"}}` + "\n"
+	}
+	version, parse, invalidID := "Invalid JSON-RPC version", "Failed to parse message", "Invalid request id"
+	notification := "Failed to parse notification"
+	initializeParams := `,"params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+	for path, h := range map[string]http.Handler{
+		"/mcp":               srv.mcpHTTPHandler(),
+		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
+	} {
+		for _, c := range []struct {
+			name, body, want string
+			initialize       bool // the answer carries a new session, as an initialize's does
+		}{
+			{"another jsonrpc", `{"jsonrpc":"1.0","id":1,"method":"no/such"}`, answer("1", "-32600", version), false},
+			{"another jsonrpc on a method bex serves", `{"jsonrpc":"1.0","id":1,"method":"tools/list"}`, answer("1", "-32600", version), false},
+			{"no jsonrpc", `{"id":1,"method":"tools/call","params":{"name":"list_workspaces"}}`, answer("1", "-32600", version), false},
+			{"a null jsonrpc", `{"jsonrpc":null,"id":"a","method":"ping"}`, answer(`"a"`, "-32600", version), false},
+			{"another jsonrpc on a notification", `{"jsonrpc":"1.0","method":"notifications/initialized"}`, answer("null", "-32600", version), false},
+			{"another jsonrpc and an object id", `{"jsonrpc":"1.0","id":{},"method":"no/such"}`, answer("{}", "-32600", version), false},
+			{"a jsonrpc that is a number", `{"jsonrpc":2,"id":1,"method":"no/such"}`, answer("null", "-32700", parse), false},
+			{"a jsonrpc that is an object", `{"jsonrpc":{},"id":1,"method":"tools/list"}`, answer("null", "-32700", parse), false},
+			{"an id no float64 holds", `{"jsonrpc":"1.0","id":1` + strings.Repeat("1", 400) + `1e-1,"method":"no/such"}`, answer("null", "-32600", invalidID), false},
+			{"an object id", `{"jsonrpc":"2.0","id":{},"method":"no/such"}`, answer("{}", "-32601", "Method no/such not found"), false},
+			{"an object id, written back sorted", `{"jsonrpc":"2.0","id":{"b":1,"a":2.50},"method":"no/such"}`, answer(`{"a":2.50,"b":1}`, "-32601", "Method no/such not found"), false},
+			{"a boolean id", `{"jsonrpc":"2.0","id":true,"method":"resources/list"}`, answer("true", "-32601", "resources not supported"), false},
+			{"an array id", `{"jsonrpc":"2.0","id":[1],"method":"tasks/get","params":"x"}`, answer("[1]", "-32601", "tasks not supported"), false},
+			{"an object id on a notification method", `{"jsonrpc":"2.0","id":{},"method":"notifications/initialized"}`, answer("{}", "-32601", "Method notifications/initialized not found"), false},
+			{"a fractional id", `{"jsonrpc":"2.0","id":1.50,"method":"no/such"}`, answer("1.5", "-32601", "Method no/such not found"), false},
+			{"an exponent id", `{"jsonrpc":"2.0","id":1E3,"method":"no/such"}`, answer("1000", "-32601", "Method no/such not found"), false},
+			{"a negative zero id", `{"jsonrpc":"2.0","id":-0.0,"method":"no/such"}`, answer("0", "-32601", "Method no/such not found"), false},
+			{"an id past int64", `{"jsonrpc":"2.0","id":1e400,"method":"no/such"}`, answer("1e400", "-32601", "Method no/such not found"), false},
+			{"an escaped string id", `{"jsonrpc":"2.0","id":"\u0061<","method":"no/such"}`, answer(`"a\u003c"`, "-32601", "Method no/such not found"), false},
+			{"a notification whose params are no object", `{"jsonrpc":"2.0","method":"no/such","params":"x"}`, answer("null", "-32700", notification), false},
+			{"a notification bex serves whose params are no object", `{"jsonrpc":"2.0","method":"notifications/cancelled","params":1}`, answer("null", "-32700", notification), false},
+			{"a notification with null params", `{"jsonrpc":"2.0","method":"no/such","params":null}`, "", false},
+			{"a request with a result", `{"jsonrpc":"2.0","id":1,"method":"no/such","result":1}`, "", false},
+			{"a request bex serves with a result", `{"jsonrpc":"2.0","id":{},"method":"tools/list","result":{}}`, "", false},
+			{"a request with a null result", `{"jsonrpc":"2.0","id":1,"method":"no/such","result":null}`, answer("1", "-32601", "Method no/such not found"), false},
+			{"an initialize in another jsonrpc", `{"jsonrpc":"1.0","id":1.50,"method":"initialize"` + initializeParams, answer("1.5", "-32600", version), true},
+			{"an initialize whose jsonrpc is a number", `{"jsonrpc":2,"id":1,"method":"initialize"` + initializeParams, answer("null", "-32700", parse), true},
+			{"an initialize without an id", `{"jsonrpc":"2.0","method":"initialize"` + initializeParams, "", false},
+			{"an initialize without an id whose params are no object", `{"jsonrpc":"2.0","method":"initialize","params":"x"}`, answer("null", "-32700", notification), true},
+			{"an initialize with a result", `{"jsonrpc":"2.0","id":1,"method":"initialize","result":1` + initializeParams, "", false},
+		} {
+			code, contentType := http.StatusOK, "application/json"
+			if c.want == "" {
+				code, contentType = http.StatusAccepted, ""
+			}
+			rec := postMCP(t, h, c.body, nil)
+			if rec.Code != code || rec.Header().Get("Content-Type") != contentType || rec.Body.String() != c.want {
+				t.Errorf("%s %s = %d %s %q, want mcp-go's %d %s %q", path, c.name, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), code, contentType, c.want)
+			}
+			if issued := rec.Header().Get(mcpSessionHeader); validMCPSessionID(issued) != c.initialize {
+				t.Errorf("%s %s issued session %q, want one only with an initialize's JSON answer", path, c.name, issued)
+			}
+			if strings.Contains(c.body, `"initialize"`) {
+				continue
+			}
+			if rec := postMCP(t, h, c.body, map[string]string{mcpSessionHeader: ""}); rec.Code != http.StatusNotFound || rec.Body.String() != "Invalid session ID\n" {
+				t.Errorf("%s %s with no session = %d %q, want mcp-go's 404 first", path, c.name, rec.Code, rec.Body.String())
 			}
 		}
 	}

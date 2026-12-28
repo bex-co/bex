@@ -23,10 +23,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -227,7 +229,7 @@ func mcpUnknownProtocolVersion(version string) bool {
 
 // mcpRequestMethods and mcpNotificationMethods are the methods bex serves: the
 // ones it hands to the go-sdk, with an id and without one. A request for any
-// other is answered by answerUnservedMethod.
+// other is answered by answerUnserved.
 var (
 	mcpRequestMethods      = []string{"initialize", "ping", "tools/list", "tools/call"}
 	mcpNotificationMethods = []string{
@@ -261,24 +263,44 @@ var mcpRefusedMethods = map[string]string{
 // mcpMessage is what bex reads of a POSTed JSON-RPC message before the go-sdk
 // does: the fields mark3labs/mcp-go v1.4.0's handlePost reads, with their
 // types, so a body parses here exactly when it parses there, and the jsonrpc
-// version, kept raw for the same reason.
+// version and params, kept raw for the same reason.
 type mcpMessage struct {
 	JSONRPC json.RawMessage `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
 	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
 	Result  json.RawMessage `json:"result"`
 	Error   json.RawMessage `json:"error"`
 }
 
+// protocolVersion is the protocol version the message's params._meta names,
+// "" when it names none, as mcp-go's detectRequestEra reads it.
+func (m mcpMessage) protocolVersion() string {
+	var params struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	if json.Unmarshal(m.Params, &params) != nil {
+		return ""
+	}
+	version, _ := params.Meta[mcpMetaProtocolVersion].(string)
+	return version
+}
+
 // isResponse reports a client's JSON-RPC response: an id and no method.
 func (m mcpMessage) isResponse() bool { return m.Method == "" && m.ID != nil }
+
+// isEmptyResponse reports a client's response whose result and error are both
+// empty, which mcp-go acknowledges with 202 in any protocol and session.
+func (m mcpMessage) isEmptyResponse() bool {
+	return m.isResponse() && mcpJSONEmpty(m.Result) && mcpJSONEmpty(m.Error)
+}
 
 // mcpJSONEmpty is mcp-go's isJSONEmpty (server/streamable_http.go) for a
 // value encoding/json has checked: missing, null, {} or [].
 func mcpJSONEmpty(raw json.RawMessage) bool {
 	value := bytes.TrimSpace(raw)
 	switch {
-	case len(value) == 0 || string(value) == "null":
+	case mcpJSONNull(value):
 		return true
 	case value[0] == '{' || value[0] == '[':
 		return len(bytes.TrimSpace(value[1:len(value)-1])) == 0
@@ -286,44 +308,164 @@ func mcpJSONEmpty(raw json.RawMessage) bool {
 	return false
 }
 
-// answerUnservedMethod answers a message whose method bex does not serve as
-// mcp-go's dispatcher does for Render's server (server/request_handler.go
-// HandleMessage), and reports whether it did (w34-routine/559). The go-sdk
-// refuses a method it does not know, or one without the params it needs, 400
-// in plain text before any middleware sees it, which a client reads as a
-// broken transport.
+// answerUnserved answers a message the go-sdk is not to see as mcp-go
+// v1.4.0's dispatcher answers it for Render's server (server/request_handler.go
+// HandleMessage), in its order, and reports whether it did (w34-routine/559,
+// w37/065). The go-sdk refuses each of these 400 in plain text before any
+// middleware sees it, which a client reads as a broken transport.
 //
-// A request gets the JSON-RPC error -32601 with its own id, under HTTP 200:
-// mcp-go maps error codes onto HTTP statuses only in the 2026-07-28 protocol.
-// A message without an id is a notification whatever its method, and is
-// acknowledged with 202. A message the go-sdk cannot read (another JSON-RPC
-// version, an id that is no string or number) keeps the go-sdk's refusal.
-func (m mcpMessage) answerUnservedMethod(w http.ResponseWriter) bool {
-	var version string
-	if json.Unmarshal(m.JSONRPC, &version) != nil || version != "2.0" {
-		return false
-	}
-	if len(m.ID) == 0 || string(m.ID) == "null" {
-		if slices.Contains(mcpNotificationMethods, m.Method) {
-			return false
+//   - a jsonrpc that is no string: -32700 "Failed to parse message";
+//   - a numeric id no float64 holds: -32600 "Invalid request id";
+//   - a jsonrpc other than "2.0", or none: -32600 "Invalid JSON-RPC version";
+//   - a notification, a message with no id or a null one, whatever its
+//     method: -32700 "Failed to parse notification" when its params are no
+//     object, and otherwise 202, unless bex serves the method;
+//   - a request that carries a result, which mcp-go takes for an answer to a
+//     request of its own: 202;
+//   - a request for a method bex does not serve: -32601 "Method <m> not found",
+//     or the sentence mcp-go refuses that method with (mcpRefusedMethods).
+//
+// Each error is a JSON-RPC error under HTTP 200, since mcp-go maps error
+// codes onto HTTP statuses only in the 2026-07-28 protocol, with the request's
+// id as mcp-go writes it back (dispatchedID). session, when set, is the id an
+// initialize opens, which mcp-go sends with any JSON answer to one.
+func (m mcpMessage) answerUnserved(w http.ResponseWriter, session string) bool {
+	refuse := func(id any, code int64, words string) bool {
+		if session != "" {
+			w.Header().Set(mcpSessionHeader, session)
 		}
+		writeMCPGoError(w, http.StatusOK, id, code, words, nil)
+		return true
+	}
+	accept := func() bool {
 		w.WriteHeader(http.StatusAccepted)
 		return true
 	}
-	if strings.ContainsRune("{[tf", rune(m.ID[0])) || slices.Contains(mcpRequestMethods, m.Method) {
+	var version string
+	if len(m.JSONRPC) > 0 && json.Unmarshal(m.JSONRPC, &version) != nil {
+		return refuse(nil, jsonrpc.CodeParseError, "Failed to parse message")
+	}
+	id, ok := m.dispatchedID()
+	switch {
+	case !ok:
+		return refuse(nil, jsonrpc.CodeInvalidRequest, "Invalid request id")
+	case version != "2.0":
+		return refuse(id, jsonrpc.CodeInvalidRequest, "Invalid JSON-RPC version")
+	case id == nil:
+		if params := bytes.TrimSpace(m.Params); !mcpJSONNull(params) && params[0] != '{' {
+			return refuse(nil, jsonrpc.CodeParseError, "Failed to parse notification")
+		}
+		if slices.Contains(mcpNotificationMethods, m.Method) {
+			return false
+		}
+		return accept()
+	case !mcpJSONNull(m.Result):
+		return accept()
+	case slices.Contains(mcpRequestMethods, m.Method):
 		return false
 	}
 	refusal, known := mcpRefusedMethods[m.Method]
 	if !known {
 		refusal = "Method " + m.Method + " not found"
 	}
+	return refuse(id, jsonrpc.CodeMethodNotFound, refusal)
+}
+
+// dispatchedID is the message's id as mcp-go's dispatcher reads it and writes
+// it back: a number as mcpGoNumberID reads it, and any other value as it
+// decodes, nil for none. ok is false for a number mcp-go reads no id from.
+func (m mcpMessage) dispatchedID() (id any, ok bool) {
+	if len(m.ID) == 0 {
+		return nil, true
+	}
+	decoder := json.NewDecoder(bytes.NewReader(m.ID))
+	decoder.UseNumber()
+	if decoder.Decode(&id) != nil {
+		return nil, false
+	}
+	if number, isNumber := id.(json.Number); isNumber {
+		return mcpGoNumberID(number)
+	}
+	return id, true
+}
+
+// requestID is the message's id as mcp-go's handlePost reads it into an
+// mcp.RequestId: a string or a number as the dispatcher reads it, and nil for
+// any other value, which RequestId does not hold.
+func (m mcpMessage) requestID() any {
+	id, _ := m.dispatchedID()
+	switch id.(type) {
+	case string, int64, float64, json.Number:
+		return id
+	}
+	return nil
+}
+
+// mcpGoNumberID is the id mcp-go v1.4.0 reads from a JSON number (mcp/types.go
+// RequestId.UnmarshalJSON, mcp/request_id_number.go): an integer that fits
+// int64 as that int64, any other integer as written, and a fraction as the
+// nearest float64, or as an int64 when that float64 is whole. ok is false for
+// a fraction past float64's range. The exponent is read without expanding
+// it, so 1e999999999 costs no more than its text.
+func mcpGoNumberID(number json.Number) (any, bool) {
+	text := number.String()
+	mantissa, exponent := text, int64(0)
+	if i := strings.IndexAny(text, "eE"); i >= 0 {
+		mantissa = text[:i]
+		// Past int64 the exponent saturates, and no digit count a body holds
+		// can bring it back across zero.
+		exponent, _ = strconv.ParseInt(text[i+1:], 10, 64)
+		exponent = min(max(exponent, -1<<40), 1<<40)
+	}
+	sign, digits := "", mantissa
+	if rest, negative := strings.CutPrefix(mantissa, "-"); negative {
+		sign, digits = "-", rest
+	}
+	if whole, fraction, found := strings.Cut(digits, "."); found {
+		digits = whole + fraction
+		exponent -= int64(len(fraction))
+	}
+	digits = strings.TrimLeft(digits, "0")
+	significant := strings.TrimRight(digits, "0")
+	exponent += int64(len(digits) - len(significant))
+	switch {
+	case significant == "":
+		return int64(0), true
+	case exponent < 0:
+		f, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			return nil, false
+		}
+		if f == math.Trunc(f) && f >= -(1<<63) && f < 1<<63 {
+			return int64(f), true
+		}
+		return f, true
+	case int64(len(significant))+exponent <= 19:
+		if i, err := strconv.ParseInt(sign+significant+strings.Repeat("0", int(exponent)), 10, 64); err == nil {
+			return i, true
+		}
+	}
+	return number, true
+}
+
+// mcpJSONNull reports a value encoding/json has checked that is missing or
+// null, which mcp-go reads into an any as nil.
+func mcpJSONNull(raw json.RawMessage) bool {
+	value := bytes.TrimSpace(raw)
+	return len(value) == 0 || string(value) == "null"
+}
+
+// writeMCPGoError writes a JSON-RPC error as mcp-go v1.4.0 writes one: as
+// application/json under status, encoded by a json.Encoder, so with its
+// newline, and with data only when there is some.
+func writeMCPGoError(w http.ResponseWriter, status int, id any, code int64, message string, data json.RawMessage) {
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(struct {
-		JSONRPC string          `json:"jsonrpc"`
-		ID      json.RawMessage `json:"id"`
-		Error   jsonrpc.Error   `json:"error"`
-	}{"2.0", m.ID, jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: refusal}})
-	return true
+		JSONRPC string        `json:"jsonrpc"`
+		ID      any           `json:"id"`
+		Error   jsonrpc.Error `json:"error"`
+	}{"2.0", id, jsonrpc.Error{Code: code, Message: message, Data: data}})
 }
 
 type errReader struct{ err error }

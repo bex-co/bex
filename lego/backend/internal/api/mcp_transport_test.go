@@ -392,17 +392,8 @@ func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
 				t.Errorf("%s %s with no session = %d %q, want mcp-go's 404", path, body, rec.Code, rec.Body.String())
 			}
 		}
-		// What the go-sdk cannot read keeps its refusal.
-		for _, body := range []string{
-			`{"jsonrpc":"1.0","id":1,"method":"no/such"}`,
-			`{"id":1,"method":"no/such"}`,
-			`{"jsonrpc":"2.0","id":{},"method":"no/such"}`,
-			`{"jsonrpc":"2.0","id":true,"method":"no/such"}`,
-		} {
-			if rec := postMCP(t, h, body, nil); rec.Code != http.StatusBadRequest || !strings.HasPrefix(rec.Body.String(), "malformed payload: ") {
-				t.Errorf("%s %s = %d %q, want the go-sdk's 400", path, body, rec.Code, rec.Body.String())
-			}
-		}
+		// What the go-sdk cannot read answers mcp-go's words too
+		// (TestMCPUnreadableMessagesAnswerMCPGos).
 	}
 }
 
