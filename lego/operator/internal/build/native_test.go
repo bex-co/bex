@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -1071,6 +1072,7 @@ func TestNativeImageRunsAnOptedInBun(t *testing.T) {
 			o.Runtime = runtime
 			o.BuildCommand = `bun -e 'require("node:fs").writeFileSync("built.txt", Bun.version + " requested=" + process.env.BUN_VERSION)' && bunx --version`
 			o.StartCommand = `bun -e 'console.log("bun runtime=" + Bun.version + " built=" + require("node:fs").readFileSync("built.txt", "utf8"))'`
+			useCommonBasePlatform(t)
 			bundle, dockerfile, src := writeResolveFixture(t, o, map[string]string{"BUN_VERSION": c.bun}, nil)
 			if _, err := resolveNativeBuild(runtime, bundle, dockerfile, src); err != nil {
 				t.Fatal(err)
@@ -1116,6 +1118,7 @@ func TestNativeImageRunsPoetry(t *testing.T) {
 			if tc.request != "" {
 				env["POETRY_VERSION"] = tc.request
 			}
+			useCommonBasePlatform(t)
 			bundle, dockerfile, src := writeResolveFixture(t, o, env, nil)
 			if _, err := resolveNativeBuild("python", bundle, dockerfile, src); err != nil {
 				t.Fatal(err)
@@ -1264,6 +1267,7 @@ func TestNativeImageRunsJSToolsBesidePrimaries(t *testing.T) {
 			o.StartCommand = `echo "runtime ` + c.primary + ` ` + js + `"; echo "built $(cat built.txt)"`
 			files := map[string]string{"package.json": pkg}
 			maps.Copy(files, c.files)
+			useCommonBasePlatform(t)
 			bundle, dockerfile, src := writeResolveFixture(t, o, c.env, files)
 			if _, err := resolveNativeBuild(c.runtime, bundle, dockerfile, src); err != nil {
 				t.Fatal(err)
@@ -1329,10 +1333,72 @@ func buildResolvedImage(t *testing.T, o Options, env, src map[string]string, tag
 	return tag
 }
 
+// commonBasePlatform is the platform docker must be told to build and run an
+// image on nativeCommonBase with, or "" when this daemon's own will do. The
+// base is published for linux/amd64 alone, which production runs, so an arm64
+// daemon (a Mac's, or an arm64 Linux host's) has to emulate it.
+var commonBasePlatform = sync.OnceValues(func() (string, error) {
+	arch, err := exec.Command("docker", "version", "-f", "{{.Server.Arch}}").Output()
+	if err != nil {
+		return "", fmt.Errorf("docker version: %w", err)
+	}
+	builder, err := exec.Command("docker", "buildx", "inspect").Output()
+	if err != nil {
+		return "", fmt.Errorf("docker buildx inspect: %w", err)
+	}
+	return platformForCommonBase(strings.TrimSpace(string(arch)), string(builder))
+})
+
+// platformForCommonBase is commonBasePlatform for a daemon of architecture
+// arch whose builder `docker buildx inspect` describes.
+func platformForCommonBase(arch, builder string) (string, error) {
+	const platform = "linux/amd64"
+	if "linux/"+arch == platform {
+		return "", nil
+	}
+	if !strings.Contains(builder, platform) {
+		return "", fmt.Errorf("the native base image is published for %s only, which this %s Docker cannot emulate yet; "+
+			"add it with: docker run --privileged --rm tonistiigi/binfmt --install amd64", platform, arch)
+	}
+	return platform, nil
+}
+
+// useCommonBasePlatform has the rest of t build and run images on
+// nativeCommonBase, on any host. A DOCKER_DEFAULT_PLATFORM already set wins.
+func useCommonBasePlatform(t *testing.T) {
+	t.Helper()
+	const variable = "DOCKER_DEFAULT_PLATFORM"
+	if os.Getenv(variable) != "" {
+		return
+	}
+	platform, err := commonBasePlatform()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if platform != "" {
+		t.Setenv(variable, platform)
+	}
+}
+
+func TestPlatformForCommonBase(t *testing.T) {
+	const mac = "Platforms:        linux/arm64, linux/amd64, linux/amd64/v2, linux/386"
+	for name, c := range map[string]struct{ arch, builder, want, fails string }{
+		"an amd64 host needs none":            {arch: "amd64", builder: "Platforms: linux/amd64, linux/386"},
+		"an arm64 host emulates":              {arch: "arm64", builder: mac, want: "linux/amd64"},
+		"an arm64 host without the emulation": {arch: "arm64", builder: "Platforms: linux/arm64, linux/arm/v7", fails: "binfmt --install amd64"},
+	} {
+		got, err := platformForCommonBase(c.arch, c.builder)
+		if got != c.want || (err != nil) != (c.fails != "") || err != nil && !strings.Contains(err.Error(), c.fails) {
+			t.Errorf("%s: %q, %v; want %q, an error with %q", name, got, err, c.want, c.fails)
+		}
+	}
+}
+
 // dockerBuildResolved is buildResolvedImage for a build that may fail: it
 // returns BuildKit's plain step log and the build's error.
 func dockerBuildResolved(t *testing.T, o Options, env, src map[string]string, tag string) ([]byte, error) {
 	t.Helper()
+	useCommonBasePlatform(t)
 	bundle, dockerfile, dir := writeResolveFixture(t, o, env, src)
 	if _, err := resolveNativeBuildOf(o, bundle, dockerfile, dir); err != nil {
 		t.Fatal(err)

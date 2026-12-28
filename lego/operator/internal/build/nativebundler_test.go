@@ -263,6 +263,7 @@ func TestNativeRubyImageStartsOnTheLockedBundler(t *testing.T) {
 // Dockerfile passed through edit before the build.
 func dockerBuildResolvedWith(t *testing.T, o Options, env, src map[string]string, tag string, edit func(string) string) ([]byte, error) {
 	t.Helper()
+	useCommonBasePlatform(t)
 	bundle, dockerfile, dir := writeResolveFixture(t, o, env, src)
 	if _, err := resolveNativeBuildOf(o, bundle, dockerfile, dir); err != nil {
 		t.Fatal(err)

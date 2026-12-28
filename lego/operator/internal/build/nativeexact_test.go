@@ -749,6 +749,7 @@ func TestOlderNodeReleaseRunsOnTheLineImage(t *testing.T) {
 		}
 		t.Skipf("resolved build context written to %s; build and run it with the host's docker", out)
 	}
+	useCommonBasePlatform(t)
 	tag := fmt.Sprintf("bex-native-node-donor-it:%d", os.Getpid())
 	t.Cleanup(func() { _ = exec.Command("docker", "image", "rm", "-f", tag).Run() })
 	build := exec.Command("docker", "build", "-q", "-t", tag, "--secret", "id=render-env,src="+bundle, "-f", dockerfile, src)
