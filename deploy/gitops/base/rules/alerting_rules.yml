@@ -989,6 +989,32 @@ groups:
           summary: "The dashboard's content security policy refuses something the dashboard asks for"
           description: "Visitors' browsers reported at least 3 refusals of the dashboard's own requests or scripts in 25h, so a feature is broken for whoever uses it. The csp_refused lines in Loki that end in 'in <source>' name what was refused, the code that asked and the page. Runbook: docs/ADR010-observability.md#dashboard-policy-refusals"
 
+      # Pages of the dashboard or of the mobile app crash for the people using
+      # them, and only their device knows: it reports to the dashboard's log,
+      # which the log shipper counts (dashboard_client_error_metrics). Warning,
+      # and three a day: anyone can post a report, so it must never wake a
+      # person. A chunk that would not load reloads its page by itself, and
+      # DashboardAssetsMissing covers files that stay missing.
+      # The counts and the window work as in DashboardPolicyRefusals. A
+      # platform's first series has no sample 25h ago, so each series subtracts
+      # its own, or zero.
+      - alert: ClientErrorsReported
+        expr: |
+          sum by (platform) (
+            max_over_time(bex_dashboard_client_errors_total{job="alloy",kind!="chunk"}[25h])
+              - (
+                bex_dashboard_client_errors_total{job="alloy",kind!="chunk"} offset 25h
+                  or max_over_time(bex_dashboard_client_errors_total{job="alloy",kind!="chunk"}[25h]) * 0
+              )
+          ) >= 3
+        labels:
+          severity: warning
+          namespace: dashboard
+          service: dashboard
+        annotations:
+          summary: "Pages crash for people using bex ({{ $labels.platform }})"
+          description: "Browsers or phones reported at least 3 crashes in 25h from {{ $labels.platform }} (dashboard is the web dashboard; ios and android are the mobile app). The client_error lines in Loki name each error, its place in the code and the page. Runbook: docs/ADR010-observability.md#client-errors"
+
       # Credential activation (w4/m347, ADR022 § Credential activation).
       # A new per-App registry credential activates by hot reload: the
       # operator nudges the zot pod, the kubelet re-projects its Secrets

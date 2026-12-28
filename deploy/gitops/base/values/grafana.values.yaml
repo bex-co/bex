@@ -4569,6 +4569,37 @@ dashboards:
               ]
             },
             {
+             "id": 43,
+             "type": "timeseries",
+             "title": "Crashes reported by browsers and the mobile app",
+             "description": "Crashes of the dashboard (dashboard) and of the mobile app (ios, android) over 25h, by kind. route: the page was lost to the error screen. script: anything else uncaught. chunk: a file of the build would not load, and the page reloaded itself. ClientErrorsReported warns when one platform's route and script crashes reach 3 (red line). No line means no crash since the log collectors started. Find the lines in Loki: ADR010, Client errors.",
+             "gridPos": { "h": 8, "w": 24, "x": 0, "y": 212 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "short",
+                 "min": 0,
+                 "decimals": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "green", "value": null },
+                      { "color": "red", "value": 3 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (platform, kind) (max_over_time(bex_dashboard_client_errors_total{job=\"alloy\"}[25h]) - (bex_dashboard_client_errors_total{job=\"alloy\"} offset 25h or max_over_time(bex_dashboard_client_errors_total{job=\"alloy\"}[25h]) * 0))",
+                 "legendFormat": "{{platform}} {{kind}} (25h)"
+                }
+              ]
+            },
+            {
              "id": 38,
              "type": "timeseries",
              "title": "drain-guard: node holds, releases by reason, left to the drain",

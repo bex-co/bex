@@ -704,6 +704,7 @@ The groups carry actionable descriptions and links to diagnosis procedures:
 | `bex` | `ZotGarbageCollectionTelemetryMissing` | fresh Zot log evidence from a successfully scraped Alloy instance has been unavailable for 10m | warning |
 | `bex` | `DashboardAssetsMissing` | dashboard.bex.co answered 404 for its own `.js` or `.css` files at least 5 times in 15m ([dashboard asset misses](#dashboard-asset-misses)) | critical |
 | `bex` | `DashboardPolicyRefusals` | dashboard.bex.co's content security policy refused what the dashboard itself asked for at least 3 times in 25h ([dashboard policy refusals](#dashboard-policy-refusals)) | warning |
+| `bex` | `ClientErrorsReported` | browsers or phones reported at least 3 crashes of the dashboard or of the mobile app in 25h, by platform ([client errors](#client-errors)) | warning |
 | `log-delivery` | `LogDeliveryEntriesDropped` | final Alloy writer drops were observed within 15m | warning |
 | `log-delivery` | `LogDeliveryLokiRejected` | Loki rejected ingestion attempts in every 15m window for 20m | warning |
 | `log-delivery` | `LogDeliveryRetriesPersistent` | retry activity appears in every rolling 5m window for 10m | warning |
@@ -859,6 +860,18 @@ A line that ends in `in <source>` is the dashboard's own code or a script it loa
 ```
 
 If a feature needs the refused origin, allow it in `dashboard/server/security-headers.ts`, in the narrowest directive. If nothing should ask for it, remove what does. The line cannot be trusted alone, since anyone can post one: open the page in `path` with the browser's console first. `yarn test:rollout` opens the public pages in a real Chrome in CI and fails when the policy refuses any part of them.
+
+#### Client errors
+
+A crash in a visitor's browser or in the mobile app leaves nothing on a server. The device posts the error's class, its place in the build and the page's route template to `/api/client-errors`, and the dashboard's pod logs one `client_error` line ([dashboard README](../dashboard/README.md#errors-in-production)). The log shipper's `dashboard_client_error_metrics` branch counts them in `bex_dashboard_client_errors_total` by `kind` (`route`, `chunk`, `script`) and `platform` (`dashboard`, `ios`, `android`).
+
+`ClientErrorsReported` puts three crashes from one platform in 25h in the morning digest. Three is a judgement, not a fitted number: from 2026-12-24 to 2026-12-28 seven lines arrived, six of them a test of the app and one a hydration mismatch. A `chunk` error is counted and does not alert, since its page reloads itself. Read the lines, most frequent first:
+
+```bash
+curl -sG localhost:3100/loki/api/v1/query_range -d since=48h -d limit=5000 --data-urlencode 'query={namespace="dashboard"} |= "client_error"' | jq -r '.data.result[].values[][1]' | sort | uniq -c | sort -rn
+```
+
+Anyone can post a line, so reproduce the crash before fixing it: open the page in `path`, with that browser's console or that version of the app. `/rt-fix-prod-crashes logs` does the whole round.
 
 #### Durable log ingestion
 

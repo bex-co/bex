@@ -50,22 +50,43 @@ it("reports an uncaught error by class, place and route, never its message", () 
   ]);
 });
 
-it("names React's code, and a chunk that would not load", () => {
-  listeners.error({
-    error: Object.assign(
-      thrown("/_assets/vendor-react-1a2b3c4d.js", "Minified React error #418;"),
-      { name: "Error" },
-    ),
-  });
+/** React's production error, in react-dom's own format. */
+function reactError(code: number, ...args: string[]) {
+  const list = args.map((arg) => `args[]=${encodeURIComponent(arg)}`).join("&");
+  const error = thrown(
+    "/_assets/vendor-react-1a2b3c4d.js",
+    `Minified React error #${code}; visit https://react.dev/errors/${code}${list && `?${list}`} for the full message or use the non-minified dev environment for full errors and additional helpful warnings.`,
+  );
+  error.name = "Error";
+  return error;
+}
+
+it("names React's code, a mismatch's kind and nothing else of its arguments", () => {
+  for (const error of [
+    reactError(418, "text", ""),
+    reactError(418, "HTML", ""),
+    reactError(418, "eden", ""),
+    reactError(31, "object with keys {text}", ""),
+    reactError(520),
+  ]) {
+    listeners.error({ error });
+  }
+  expect(reports().map((r) => [r.kind, r.name])).toEqual([
+    ["script", "React418text"],
+    ["script", "React418HTML"],
+    ["script", "React418"],
+    ["script", "React31"],
+    ["script", "React520"],
+  ]);
+});
+
+it("tells a chunk that would not load apart", () => {
   listeners.unhandledrejection({
     reason: new TypeError(
       "Failed to fetch dynamically imported module: https://d.test/_assets/a.js",
     ),
   });
-  expect(reports().map((r) => [r.kind, r.name])).toEqual([
-    ["script", "React418"],
-    ["chunk", "TypeError"],
-  ]);
+  expect(reports()).toMatchObject([{ kind: "chunk", name: "TypeError" }]);
 });
 
 it("says nothing about code that is not the dashboard's", () => {

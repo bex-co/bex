@@ -1543,38 +1543,69 @@ class DashboardAssetMetricsTest(unittest.TestCase):
                 self.assertIn(replayed, shipped, "the metrics branch must not take a line from Loki")
 
 
-class DashboardPolicyMetricsTest(unittest.TestCase):
-    def test_counts_only_the_dashboards_own_fresh_refusals(self):
-        def line(msg, age=0, **fields):
-            stamp = datetime.fromtimestamp(time.time() - age, timezone.utc).isoformat()
-            # As the pod writes it: no space after a separator.
-            return json.dumps(dict({"level": "warn", "msg": msg, "fixture_time": stamp}, **fields), separators=(",", ":"))
+def pod_line(msg, age=0, **fields):
+    """A line of the dashboard's pod: no space after a separator."""
+    stamp = datetime.fromtimestamp(time.time() - age, timezone.utc).isoformat()
+    return json.dumps(dict({"level": "warn", "msg": msg, "fixture_time": stamp}, **fields), separators=(",", ":"))
 
-        ours = [
-            line("csp_refused connect-src https://api.test in index-1a2b3c4d.js:1:234", path="/services/$serviceId"),
-            line("csp_refused connect-src https://api.test in https://js.stripe.com"),
-            line("csp_refused script-src-elem https://dashboard.bex.co in document", age=120),
-        ]
-        ignored = [
-            line("csp_refused script-src-elem inline"),
-            line("csp_refused connect-src https://px.wpk.quark.cn", path="/"),
-            line("csp_refused reports over the limit dropped: 4"),
-            line("client_error route TypeError in openDeploy at main.jsbundle:1:2 on ios 0.3.1"),
-            line("apollo_ssr Services: csp_refused connect-src https://api.test in document"),
-        ]
-        replayed = line("csp_refused connect-src https://api.test in replayed.js:1:1", age=3600)
-        # The last line is the dashboard's too, or this branch would drop it.
-        barrier = line(f"csp_refused connect-src https://{uuid.uuid4().hex}.test in document")
-        mine = [*ignored, replayed, *ours, barrier]
+
+class DashboardReportMetricsTest(unittest.TestCase):
+    def counted(self, branch, metric, ours, ignored, barrier):
+        """What the branch counts, by its own labels, of the dashboard's lines;
+        the barrier is a line it counts, or the branch would drop it."""
+        mine = [*ignored, *ours, barrier]
         metrics, shipped = replay_branch(
-            self, "platform_pods", "platform_logs", "dashboard_policy_metrics",
+            self, "platform_pods", "platform_logs", branch,
             [('service = "dashboard", namespace = "dashboard"', mine),
              ('service = "bex-api", namespace = "bex-system"', ours)], barrier, ships=len(mine) + len(ours))
-        samples = re.findall(r'^bex_dashboard_policy_refusals_total\{([^}]*)\} (\S+)$', metrics, re.M)
-        self.assertEqual([(dict(re.findall(r'(\w+)="([^"\\]*)"', series)), float(value)) for series, value in samples],
-                         [({"service": "dashboard", "component_path": "/",
-                            "component_id": "loki.process.dashboard_policy_metrics"}, len(ours) + 1)])
         self.assertEqual(Counter(shipped), Counter([*mine, *ours]), "the branch must not take a line from Loki")
+        counts = {}
+        for series, value in re.findall(r'^%s\{([^}]*)\} (\S+)$' % metric, metrics, re.M):
+            labels = dict(re.findall(r'(\w+)="([^"\\]*)"', series))
+            fixed = {name: labels.pop(name, None) for name in ("service", "component_path", "component_id")}
+            self.assertEqual(fixed, {"service": "dashboard", "component_path": "/", "component_id": f"loki.process.{branch}"})
+            counts[tuple(sorted(labels.items()))] = float(value)
+        return counts
+
+    def test_policy_refusals_of_the_dashboards_own(self):
+        ours = [
+            pod_line("csp_refused connect-src https://api.test in index-1a2b3c4d.js:1:234", path="/services/$serviceId"),
+            pod_line("csp_refused connect-src https://api.test in https://js.stripe.com"),
+            pod_line("csp_refused script-src-elem https://dashboard.bex.co in document", age=120),
+        ]
+        ignored = [
+            pod_line("csp_refused script-src-elem inline"),
+            pod_line("csp_refused connect-src https://px.wpk.quark.cn", path="/"),
+            pod_line("csp_refused reports over the limit dropped: 4"),
+            pod_line("client_error route TypeError in openDeploy at main.jsbundle:1:2 on ios 0.3.1"),
+            pod_line("apollo_ssr Services: csp_refused connect-src https://api.test in document"),
+            pod_line("csp_refused connect-src https://api.test in replayed.js:1:1", age=3600),
+        ]
+        barrier = pod_line(f"csp_refused connect-src https://{uuid.uuid4().hex}.test in document")
+        self.assertEqual(self.counted("dashboard_policy_metrics", "bex_dashboard_policy_refusals_total",
+                                      ours, ignored, barrier), {(): 4})
+
+    def test_client_errors_by_kind_and_platform(self):
+        ours = [
+            pod_line("client_error route TypeError at logs-1a2b3c4d.js:1:234", path="/services/$serviceId/logs"),
+            pod_line("client_error script React418text at vendor-react-1a2b3c4d.js:8:1", path="/"),
+            pod_line("client_error script NonError", path="/", age=120),
+            pod_line("client_error chunk TypeError", path="/auth/login"),
+            pod_line("client_error route TypeError in openDeploy at main.jsbundle:1:2 on ios 0.3.1", path="/activity"),
+            pod_line("client_error script RangeError in on at index.android.bundle:1:2 on android", path="/activity"),
+        ]
+        ignored = [
+            pod_line("client_error reports over the limit dropped: 4"),
+            pod_line("csp_refused script-src-elem inline"),
+            pod_line("apollo_ssr Services: client_error route TypeError"),
+            pod_line("client_error route TypeError at replayed.js:1:1", age=3600),
+        ]
+        barrier = pod_line(f"client_error script E{uuid.uuid4().hex}", path="/")
+        self.assertEqual(self.counted("dashboard_client_error_metrics", "bex_dashboard_client_errors_total",
+                                      ours, ignored, barrier),
+                         {(("kind", kind), ("platform", platform)): count for kind, platform, count in [
+                             ("route", "dashboard", 1), ("script", "dashboard", 3), ("chunk", "dashboard", 1),
+                             ("route", "ios", 1), ("script", "android", 1)]})
 
 
 DEV_VALUES = "scripts/dev-env/values/log-shipper.values.yaml"

@@ -43,8 +43,13 @@ function place(error: unknown): string {
 
 function className(error: unknown): string {
   if (!(error instanceof Error)) return "NonError";
-  const react = /^Minified React error #(\d{1,4})/.exec(error.message)?.[1];
-  return react ? `React${react}` : error.name;
+  // React's code, and for a hydration mismatch (#418) which kind it was. The
+  // arguments of its other errors may quote the page, so they stay here.
+  const react =
+    /^Minified React error #(\d{1,4})(?:; visit \S+?\?args\[\]=(text|HTML)&)?/.exec(
+      error.message,
+    );
+  return react ? `React${react[1]}${react[2] ?? ""}` : error.name;
 }
 
 function send(report: ClientErrorReport): void {

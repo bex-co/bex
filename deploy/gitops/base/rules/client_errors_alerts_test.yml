@@ -1,0 +1,62 @@
+# Crashes that browsers and the mobile app report. A series first appears at its
+# first crash, so `_x12 1` is a first crash an hour in.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 5m
+tests:
+  - name: the third crash of one platform warns until it is 25 hours old, and another platform's two do not
+    interval: 5m
+    input_series:
+      - series: bex_dashboard_client_errors_total{job="alloy",instance="a:12345",node="a",pod="alloy-a",service="dashboard",kind="route",platform="dashboard"}
+        values: _x12 1x11 2x600
+      - series: bex_dashboard_client_errors_total{job="alloy",instance="b:12345",node="b",pod="alloy-b",service="dashboard",kind="script",platform="dashboard"}
+        values: _x36 1x588
+      - series: bex_dashboard_client_errors_total{job="alloy",instance="a:12345",node="a",pod="alloy-a",service="dashboard",kind="route",platform="ios"}
+        values: _x12 2x612
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: ClientErrorsReported
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: ClientErrorsReported
+        exp_alerts: &dashboard
+          - exp_labels:
+              severity: warning
+              namespace: dashboard
+              service: dashboard
+              platform: dashboard
+            exp_annotations:
+              summary: Pages crash for people using bex (dashboard)
+              description: "Browsers or phones reported at least 3 crashes in 25h from dashboard (dashboard is the web dashboard; ios and android are the mobile app). The client_error lines in Loki name each error, its place in the code and the page. Runbook: docs/ADR010-observability.md#client-errors"
+      - eval_time: 25h
+        alertname: ClientErrorsReported
+        exp_alerts: *dashboard
+      - eval_time: 29h
+        alertname: ClientErrorsReported
+        exp_alerts: []
+  - name: chunks that would not load never warn
+    interval: 5m
+    input_series:
+      - series: bex_dashboard_client_errors_total{job="alloy",instance="a:12345",node="a",pod="alloy-a",service="dashboard",kind="chunk",platform="dashboard"}
+        values: _x12 9x60
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ClientErrorsReported
+        exp_alerts: []
+  - name: a collector replaced within the day keeps its count and is not counted twice
+    interval: 5m
+    input_series:
+      - series: bex_dashboard_client_errors_total{job="alloy",instance="a:12345",node="a",pod="alloy-a",service="dashboard",kind="route",platform="dashboard"}
+        values: 2x24 stale
+      - series: bex_dashboard_client_errors_total{job="alloy",instance="a:12345",node="a",pod="alloy-c",service="dashboard",kind="route",platform="dashboard"}
+        values: _x48 1x552
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ClientErrorsReported
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: ClientErrorsReported
+        exp_alerts: *dashboard
+      - eval_time: 28h
+        alertname: ClientErrorsReported
+        exp_alerts: []
