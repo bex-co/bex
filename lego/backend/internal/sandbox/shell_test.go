@@ -20,7 +20,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/shellticket"
@@ -75,6 +77,21 @@ func TestCreateShellSessionRefusesBeforeItReads(t *testing.T) {
 	}
 	if calls := f.os.lifecycleCalls(); len(calls) != 0 {
 		t.Fatalf("a refused mint drove the lifecycle: %v", calls)
+	}
+}
+
+// An agent session's sandbox has no public id for a ticket to name, so its
+// mint answers a conflict that points to the session's Terminal, and no ticket.
+func TestCreateShellSessionPointsToAnAgentSessionsTerminal(t *testing.T) {
+	f := withShell(newIdleFixture(t))
+	f.os.add("os-agent", "Running", f.now.Add(-time.Hour), "", map[string]string{metadataAgentSession: "ags-one"})
+	view, err := f.svc.CreateShellSession(callerCtx(), "os-agent")
+	wantCode(t, err, core.CodeAgentSessionNotAttachable)
+	if !errors.Is(err, core.ErrConflict) || !strings.Contains(err.Error(), "agent session ags-one; open the session's Terminal") {
+		t.Fatalf("refusal = %v, want a conflict that points to the session's Terminal", err)
+	}
+	if view != (ShellSessionView{}) {
+		t.Fatalf("a refused mint answered %+v", view)
 	}
 }
 

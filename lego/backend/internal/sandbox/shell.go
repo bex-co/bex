@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -58,9 +59,11 @@ type ShellSessionView struct {
 // its workspace. A bex API key needs Sandbox execution, the action its shell
 // is held to. A sandbox still resuming answers SANDBOX_RESUMING, which
 // Render's drawer reads as "The sandbox is still resuming. Try again
-// shortly.". bex-api only authorizes and signs: the gateway resolves the
-// sandbox again as the ticket's subject, holds it active and re-runs the
-// gate on every revalidation tick.
+// shortly.". An agent session's sandbox has no public id for a ticket to name,
+// so it is refused with a conflict that points to the session's own Terminal.
+// bex-api only authorizes and signs: the gateway resolves the sandbox again as
+// the ticket's subject, holds it active and re-runs the gate on every
+// revalidation tick.
 func (s *Service) CreateShellSession(ctx context.Context, sandboxID string) (ShellSessionView, error) {
 	// Judged after authorization and before the sandbox is read, so a
 	// refused mint never resumes it.
@@ -71,6 +74,11 @@ func (s *Service) CreateShellSession(ctx context.Context, sandboxID string) (She
 	ws, raw, err := s.authorizeExecTarget(ctx, "", sandboxID, refusal)
 	if err != nil {
 		return ShellSessionView{}, err
+	}
+	if session := raw.Metadata[metadataAgentSession]; session != "" {
+		return ShellSessionView{}, core.NewConflictError(core.CodeAgentSessionNotAttachable,
+			fmt.Sprintf("sandbox %s belongs to agent session %s; open the session's Terminal instead", canonicalID(raw), session),
+			map[string]any{"id": canonicalID(raw), "agentSessionId": session})
 	}
 	identity, _ := core.IdentityFrom(ctx)
 	if identity.Subject == "" {

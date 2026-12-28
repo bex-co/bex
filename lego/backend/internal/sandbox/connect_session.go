@@ -117,11 +117,15 @@ func (s *Service) ConnectSessionHandler() http.Handler {
 			return
 		}
 		ctx := core.WithAuditVerb(claims.redeemContext(r.Context()), "sandbox.SessionExec")
-		// The exec gate again under the minter, as the stream's redeem runs
-		// it, and whether the sandbox can hold a session. A suspended
-		// sandbox's resume starts here, and the wait for it comes after the
-		// upgrade: the Python SDK gives the upgrade ten seconds.
-		_, raw, err := s.authorizeExecTarget(withoutResumeWait(ctx), claims.Workspace, claims.SandboxID, nil)
+		// The minting key's grant and the exec gate again under the minter,
+		// as the stream's redeem runs them, and whether the sandbox can hold
+		// a session. A suspended sandbox's resume starts here, and the wait
+		// for it comes after the upgrade: the Python SDK gives the upgrade
+		// ten seconds.
+		var raw osSandbox
+		if err = s.requireMinterGrant(ctx, claims.Subject, claims.KeyAction); err == nil {
+			_, raw, err = s.authorizeExecTarget(withoutResumeWait(ctx), claims.Workspace, claims.SandboxID, nil)
+		}
 		if err == nil && !s.registersCommands(raw) {
 			err = errSessionUnsupported
 		}

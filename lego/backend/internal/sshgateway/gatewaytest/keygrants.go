@@ -103,6 +103,13 @@ func (k *KeyGrants) BoundAPIKeyGrant(_ context.Context, clientID string) (core.K
 	return g, true, nil
 }
 
+// APIKeyGrant implements core.KeyGrantResolver: bex-api's own reads of the
+// same rows.
+func (k *KeyGrants) APIKeyGrant(ctx context.Context, clientID string) (core.KeyGrant, error) {
+	g, _, err := k.BoundAPIKeyGrant(ctx, clientID)
+	return g, err
+}
+
 // Client serves the verb over these grants for the test's lifetime and
 // returns the gateway's client for it.
 func (k *KeyGrants) Client(t *testing.T) *agentsession.KeyGrantClient {

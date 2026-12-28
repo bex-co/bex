@@ -229,30 +229,34 @@ func (h *SandboxSSHHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // native SSH login authenticates (keyOwner), or the subject of a web shell
 // ticket bex-api signed for this sandbox, bound to the workspace the ticket
 // names (ws; "" for a key, whose sandbox the caller's memberships route).
+// mayBeKey is whether the subject may be a bex API key, whose grant a resolve
+// reads: an SSH key's owner may, and a ticket's subject is one only when the
+// ticket names the actions its mint needed (core.KeyStreamActions).
 // A proof that does not hold is errCallerRefused.
-func (h *SandboxSSHHandler) as(ctx context.Context, c SandboxSSHCaller, sandboxID string) (_ context.Context, ws string, _ error) {
+func (h *SandboxSSHHandler) as(ctx context.Context, c SandboxSSHCaller, sandboxID string) (_ context.Context, ws string, mayBeKey bool, _ error) {
 	if c.Subject == "" || (c.Fingerprint == "") == (c.Ticket == "") {
-		return nil, "", ErrInvalidRequest
+		return nil, "", false, ErrInvalidRequest
 	}
 	if c.Fingerprint != "" {
 		ctx, err := keyOwner(ctx, h.Keys, c.Subject, c.Fingerprint, c.SourceIP)
-		return ctx, "", err
+		return ctx, "", true, err
 	}
 	origin, err := requestOrigin(c.SourceIP)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	if len(h.TicketSecret) == 0 {
-		return nil, "", errCallerRefused
+		return nil, "", false, errCallerRefused
 	}
 	// The ticket's time bounds held at the gateway's connect; a shell
 	// outlives them, and its revalidation still acts as whoever bex-api
 	// signed it for, for this sandbox only.
 	claims, err := shellticket.Open(h.TicketSecret, c.Ticket)
 	if err != nil || claims.Subject != c.Subject || claims.SandboxID != sandboxID {
-		return nil, "", errCallerRefused
+		return nil, "", false, errCallerRefused
 	}
-	return core.WithIdentity(core.WithRequestOrigin(ctx, origin), core.Identity{Subject: claims.Subject, Method: core.MethodShell}), claims.WorkspaceID, nil
+	ctx = core.WithIdentity(core.WithRequestOrigin(ctx, origin), core.Identity{Subject: claims.Subject, Method: core.MethodShell})
+	return ctx, claims.WorkspaceID, len(claims.KeyActions) > 0, nil
 }
 
 // isSandboxID reports whether s is exactly a public sandbox id, sbx-<xid>,
@@ -264,7 +268,7 @@ func (h *SandboxSSHHandler) resolve(ctx context.Context, req SandboxSSHRequest) 
 		return SandboxSSHResponse{}, ErrInvalidRequest
 	}
 	out := SandboxSSHResponse{SandboxID: req.SandboxID}
-	ctx, ws, err := h.as(ctx, req.SandboxSSHCaller, req.SandboxID)
+	ctx, ws, mayBeKey, err := h.as(ctx, req.SandboxSSHCaller, req.SandboxID)
 	if errors.Is(err, errCallerRefused) || (ws != "" && req.WorkspaceID != "" && ws != req.WorkspaceID) {
 		out.Refusal = SandboxSSHForbidden
 		return out, nil
@@ -272,12 +276,13 @@ func (h *SandboxSSHHandler) resolve(ctx context.Context, req SandboxSSHRequest) 
 	if err != nil {
 		return SandboxSSHResponse{}, err
 	}
-	// A key a bex API key registered is held to its grant, read once: Sandbox
-	// execution for every sandbox shell, as `sandboxes exec` (ExecKeyAction),
-	// and agents.manage too for an agent session's sandbox (w31/168). A
-	// ticket's key is held to the ticket's actions by the gateway instead.
+	// A bex API key, which registered the SSH key or minted the ticket, is
+	// held to its grant, read once: Sandbox execution for every sandbox shell,
+	// as `sandboxes exec` (ExecKeyAction), before the sandbox is resolved, so
+	// a refused key wakes nothing, and agents.manage too for an agent
+	// session's sandbox (w31/168).
 	covers := func(...core.KeyAction) bool { return true }
-	if req.Fingerprint != "" {
+	if mayBeKey {
 		grant, bound, err := h.Grants.BoundAPIKeyGrant(ctx, req.Subject)
 		if err != nil {
 			return SandboxSSHResponse{}, fmt.Errorf("read the API key grant: %w", err)
@@ -340,7 +345,7 @@ func (h *SandboxSSHHandler) hold(ctx context.Context, req SandboxSSHHoldRequest)
 		return SandboxSSHHoldResponse{}, ErrInvalidRequest
 	}
 	out := SandboxSSHHoldResponse{SandboxID: req.SandboxID}
-	ctx, ws, err := h.as(ctx, req.SandboxSSHCaller, req.SandboxID)
+	ctx, ws, _, err := h.as(ctx, req.SandboxSSHCaller, req.SandboxID)
 	if errors.Is(err, errCallerRefused) || (ws != "" && ws != req.WorkspaceID) {
 		out.Refusal = SandboxSSHForbidden
 		return out, nil

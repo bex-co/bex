@@ -152,13 +152,14 @@ func TestSandboxSSHResolvesAsTheKeysOwner(t *testing.T) {
 // agent session's sandbox, agents.manage) are refused as forbidden.
 func TestSandboxSSHRefusesACallerWhoseProofDoesNotHold(t *testing.T) {
 	sbx := ids.New(ids.Sandbox)
-	ticket := func(secret []byte, subject, sandbox string) string {
-		tok, err := shellticket.Mint(secret, shellticket.Claims{Subject: subject, SandboxID: sandbox, WorkspaceID: "tea-a", IssuedAt: 1, ExpiresAt: 2})
+	ticket := func(secret []byte, subject, sandbox string, keyActions ...string) string {
+		tok, err := shellticket.Mint(secret, shellticket.Claims{Subject: subject, SandboxID: sandbox, WorkspaceID: "tea-a", KeyActions: keyActions, IssuedAt: 1, ExpiresAt: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return tok
 	}
+	keyTicket := SandboxSSHCaller{Subject: "key-1", Ticket: ticket(ticketSecret, "key-1", sbx, string(core.KeySandboxesExec))}
 	for name, tc := range map[string]struct {
 		caller       SandboxSSHCaller
 		grant        []string
@@ -169,6 +170,8 @@ func TestSandboxSSHRefusesACallerWhoseProofDoesNotHold(t *testing.T) {
 		"the key is someone else's":     {keyCaller("user-2", "SHA256:person"), nil, false, 0},
 		"a key without sandbox exec":    {keyCaller("key-1", "SHA256:key"), []string{"agents:read_write"}, false, 0},
 		"a session's, no agents grant":  {keyCaller("key-1", "SHA256:key"), []string{"sandbox_execution:execute"}, true, 1},
+		"a key's ticket, no exec grant": {keyTicket, []string{"agents:read_write"}, false, 0},
+		"its ticket to a session's":     {keyTicket, []string{"sandbox_execution:execute"}, true, 1},
 		"a ticket bex-api did not sign": {SandboxSSHCaller{Subject: "user-1", Ticket: ticket([]byte("forged"), "user-1", sbx)}, nil, false, 0},
 		"another sandbox's ticket":      {SandboxSSHCaller{Subject: "user-1", Ticket: ticket(ticketSecret, "user-1", ids.New(ids.Sandbox))}, nil, false, 0},
 		"another subject's ticket":      {SandboxSSHCaller{Subject: "user-2", Ticket: ticket(ticketSecret, "user-1", sbx)}, nil, false, 0},
@@ -200,6 +203,15 @@ func TestSandboxSSHRefusesACallerWhoseProofDoesNotHold(t *testing.T) {
 	v.sandboxes.target.AgentSession = true
 	if out, err := v.client.Resolve(context.Background(), resolveRequest(sbx, keyCaller("key-1", "SHA256:key"), true)); err != nil || out.Refusal != "" || !out.AgentSession {
 		t.Fatalf("a key whose grant covers a session's sandbox: %+v, %v", out, err)
+	}
+	if out, err := v.client.Resolve(context.Background(), resolveRequest(sbx, keyTicket, true)); err != nil || out.Refusal != "" || !out.AgentSession {
+		t.Fatalf("the ticket of a key whose grant covers a session's sandbox: %+v, %v", out, err)
+	}
+	// A key's ticket gets no answer while its grant cannot be read; a
+	// person's names no action and never asks.
+	v.grants.err = errors.New("postgres down")
+	if out, err := v.client.Resolve(context.Background(), resolveRequest(sbx, keyTicket, true)); err == nil {
+		t.Fatalf("a key's ticket with its grant unreadable: %+v, want no answer", out)
 	}
 	if out, err := v.client.Resolve(context.Background(), resolveRequest(sbx, SandboxSSHCaller{Subject: "user-1", Ticket: ticket(ticketSecret, "user-1", sbx)}, false)); err != nil || out.Refusal != "" {
 		t.Fatalf("this sandbox's ticket: %+v, %v", out, err)

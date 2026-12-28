@@ -301,8 +301,9 @@ func (s *Service) spendConnectToken(ctx context.Context, claims connectClaims) e
 // so it takes no identity from the request — the identity is the token's
 // minter, and the exec gate (dialGateway) is applied again under that identity
 // at redeem time: the sandbox must still exist in the bound workspace and the
-// caller must still hold can_create. An OAuth access token presented here is
-// just an unsigned string and is refused.
+// caller must still hold can_create. A bex API key's token is held to the
+// key's grant first (requireMinterGrant). An OAuth access token presented here
+// is just an unsigned string and is refused.
 func (s *Service) ConnectStreamHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.execEnabled() || !s.enabled() {
@@ -322,6 +323,12 @@ func (s *Service) ConnectStreamHandler() http.Handler {
 			return
 		}
 		ctx := claims.redeemContext(r.Context())
+		if err := s.requireMinterGrant(ctx, claims.Subject, claims.KeyAction); err != nil {
+			// The token is spent: its record ends here, its command never ran.
+			s.stopExecution(ctx, claims.Workspace, claims.ExecutionID, nil)
+			core.WriteErr(w, err)
+			return
+		}
 		s.recordRedeemedCommand(ctx, claims)
 		flush := func() {
 			if f, ok := w.(http.Flusher); ok {
@@ -355,6 +362,20 @@ func (c connectClaims) redeemContext(ctx context.Context) context.Context {
 // execRequest is the exec the token was minted for.
 func (c connectClaims) execRequest() ExecRequest {
 	return ExecRequest{OwnerID: c.Workspace, SandboxID: c.SandboxID, Command: c.Command, ExecutionID: c.ExecutionID, KeyAction: c.KeyAction}
+}
+
+// requireMinterGrant holds a redeem to the current grant of the bex API key
+// that minted its token. action is the token's KeyAction, "" for a person's,
+// which has no grant to ask. The redeem runs under the token's identity, whose
+// own KeyGrant is All, so the grant is asked as the key. Every redeem asks it
+// once its token is spent, before it records a command or reads the sandbox,
+// so a refused one resumes nothing.
+func (s *Service) requireMinterGrant(ctx context.Context, subject, action string) error {
+	if action == "" {
+		return nil
+	}
+	key := core.Identity{Subject: subject, ClientID: subject, Method: core.MethodOAuth2}
+	return s.RequireKeyGrant(core.WithIdentity(ctx, key), core.KeyAction(action))
 }
 
 // recordRedeemedCommand writes an unbound token's command, known only at

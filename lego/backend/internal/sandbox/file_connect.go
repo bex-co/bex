@@ -248,6 +248,10 @@ func (s *Service) ConnectFileHandler() http.Handler {
 		// the request, whether the transfer or a reauthorization ended it.
 		endRecord := s.transferRecord(ctx, claims.Workspace, claims.ExecutionID)
 		defer endRecord()
+		if err := s.requireMinterGrant(ctx, claims.Subject, claims.KeyAction); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		ctx, cancel := context.WithTimeout(ctx, sandboxfiles.DefaultTransferTimeout)
 		defer cancel()
 		// A canceled proxy context stops the gateway request, but alone cannot
