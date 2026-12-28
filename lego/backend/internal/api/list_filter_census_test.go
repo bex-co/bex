@@ -187,6 +187,7 @@ func newCensusEnv(t *testing.T, extra ...client.Object) *censusEnv {
 	// A second sync of another workspace's blueprint is the foreign sync cursor.
 	foreignBP, foreignBPID := newConformBlueprintStore("tea-b")
 	bps.bps[foreignBPID], bps.syncs[foreignBPID] = foreignBP.bps[foreignBPID], foreignBP.syncs[foreignBPID]
+	fixture["blp-foreign"] = foreignBPID
 	pes := newConformProjectEnvStore()
 	prj := ids.New(ids.Project)
 	pes.projects[prj] = store.Project{ID: prj, TenantID: "tea-a", Name: "alpha", CreatedAt: at, UpdatedAt: at}

@@ -24,6 +24,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -109,10 +110,19 @@ func TestRenderListsReadTheirQueryWithRendersFilterParser(t *testing.T) {
 		t.Run(op, func(t *testing.T) {
 			q := newQueryReader(t, env, op)
 			for _, query := range []string{
-				"foo=%zz", "foo=%25zz", "%zz=1", "foo=%", "limit=%zz", "limit=%25zz", "cursor=%25zz", "foo=1&bar=a,%25",
-				"foo=1;bar=%zz", "limit=abc&foo=%zz", "type=bogus&foo=%zz", "createdBefore=bogus&startTime=bogus&foo=%25zz",
+				"foo=%zz", "foo=%25zz", "%zz=1", "foo=%", "limit=%zz", "foo=1&bar=a,%25",
+				"foo=1;bar=%zz", "type=bogus&foo=%zz", "createdBefore=bogus&startTime=bogus&foo=%25zz",
 			} {
 				q.refuses(query, badEscape)
+			}
+			// Before the limit and the cursor, but on the lists that read both
+			// before they look their parent up.
+			beforePage := map[string]string{"limit=%25zz": badEscape, "cursor=%25zz": badEscape, "limit=abc&foo=%zz": badEscape}
+			if renderParentFirstLists[op] != "" {
+				beforePage = map[string]string{"limit=%25zz": "invalid limit", "cursor=%25zz": "invalid cursor", "limit=abc&foo=%zz": `invalid limit: "abc"`}
+			}
+			for query, want := range beforePage {
+				q.refuses(query, want)
 			}
 			for _, query := range []string{"limit=1;foo=1", "foo=1;limit=1", "foo;limit=1", ";foo=1", "limit=1&;foo"} {
 				q.refuses(query, badField)
@@ -263,5 +273,81 @@ func TestRenderReadsOutsideTheFilterParserDropAMalformedPair(t *testing.T) {
 				t.Errorf("GET /v1/%s?%s = %d %s, want what it answers with no query", path, query, got.status, got.body)
 			}
 		}
+	}
+}
+
+// w6/457: a blueprint's syncs and a build source's builds answer through the
+// composed server in Render's order (read live 2026-12-28 on ids of nothing,
+// read-only): the cursor, the limit, the parent's 404, and only then what the
+// filter parser refuses. With a refused query a parent of another workspace
+// answers as one that exists nowhere does, and with none it keeps its 403
+// (ADR072).
+func TestParentFirstListsFindTheirParentBeforeTheyRefuseTheQuery(t *testing.T) {
+	const (
+		badEscape = "invalid query string: invalid URL escape"
+		badField  = "invalid filter parameter: foo is not a valid field"
+	)
+	env := newCensusEnv(t, tenantBuildSource("tea-b", "bds-dddddddddddddddddddd", "other"))
+	parents := map[string]struct {
+		path, held, foreign string
+		nowhere             []string
+		missing             string // the 404, <id> the id
+	}{
+		"list-blueprint-syncs": {path: "blueprints/<id>/syncs", held: env.fixture["blp-1"], foreign: env.fixture["blp-foreign"],
+			nowhere: []string{"exs-c0000000000000000000", "nonexistent"}, missing: "not found: <id>"},
+		"list-builds-in-build-source": {path: "build-sources/<id>/builds", held: env.fixture["bds-1"], foreign: "bds-dddddddddddddddddddd",
+			nowhere: []string{"bds-c0000000000000000000", "nonexistent"}, missing: "not found"},
+	}
+	for _, op := range slices.Sorted(maps.Keys(renderParentFirstLists)) {
+		list, ok := parents[op]
+		if !ok {
+			t.Errorf("%s has no parent here, so nothing pins its order", op)
+			continue
+		}
+		t.Run(op, func(t *testing.T) {
+			env.t = t
+			of := func(id string) queryReader {
+				return queryReader{t: t, env: env, path: strings.ReplaceAll(list.path, "<id>", id)}
+			}
+			notFound := func(id, query string) {
+				t.Helper()
+				want := strings.ReplaceAll(list.missing, "<id>", id)
+				if got := of(id).read(query); got.status != http.StatusNotFound || got.message != want || got.code != "" {
+					t.Errorf("GET /v1/%s?%s = %d %s, want 404 %q without a code", of(id).path, query, got.status, got.body, want)
+				}
+			}
+
+			// The cursor and then the limit, whatever the parent and the rest.
+			for _, id := range append([]string{list.held, list.foreign}, list.nowhere...) {
+				for _, query := range []string{"cursor=zzz", "cursor=zzz&foo=bar", "foo=%zz&cursor=zzz", "limit=abc&cursor=zzz"} {
+					of(id).refuses(query, `invalid cursor: "zzz"`)
+				}
+				for _, query := range []string{"limit=abc", "limit=abc&foo=bar", "foo=bar&limit=abc", "foo=%zz&limit=abc", "createdBefore=bogus&limit=abc"} {
+					of(id).refuses(query, `invalid limit: "abc"`)
+				}
+				of(id).refuses("limit=101&foo=bar", "invalid limit: too large")
+			}
+
+			// Then the parent, and then the query.
+			otherLists := core.IssueListCursor(renderCursors["list-owners"].family, "tea-a")
+			for query, want := range map[string]string{
+				"foo=bar": badField, "limit=0&foo=bar": badField, "limit=1;foo=1": badField, "limit=abc;foo=1": badField,
+				"foo=1&cursor=" + otherLists: badField, "createdBefore=bogus": "invalid filter parameter: createdBefore is not a valid field",
+				"foo=%zz": badEscape, "foo=%25zz&bar=1": badEscape, "%zz=1": badEscape, "limit=%zz": badEscape, "cursor=%zz": badEscape,
+			} {
+				of(list.held).refuses(query, want)
+				for _, id := range append([]string{list.foreign}, list.nowhere...) {
+					notFound(id, query)
+				}
+			}
+			for _, query := range []string{"", "limit=0", "cursor=" + otherLists} {
+				for _, id := range list.nowhere {
+					notFound(id, query)
+				}
+				if got := of(list.foreign).read(query); got.status != http.StatusForbidden {
+					t.Errorf("GET /v1/%s?%s = %d %s, want 403", of(list.foreign).path, query, got.status, got.body)
+				}
+			}
+		})
 	}
 }

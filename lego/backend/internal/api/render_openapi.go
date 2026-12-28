@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -252,8 +253,9 @@ const (
 // retrieve-deploy, retrieve-event, the Postgres reads, retrieve-project, ...).
 // Two entries are their family's sentence: list-blueprint-syncs and
 // list-builds-in-build-source answer 404 for an id that exists nowhere before
-// they read their query, and the reference account has neither. The sandbox
-// reads ignore one on every route swept, so the family's others are taken to.
+// it (renderParentFirstLists), and the reference account has neither. The
+// sandbox reads ignore one on every route swept, so the family's others are
+// taken to.
 var renderUndeclaredQueryAnswers = map[string]undeclaredQueryAnswer{
 	"list-services":                      undeclaredQueryFilterField,
 	"list-deploys":                       undeclaredQueryFilterField,
@@ -300,6 +302,29 @@ var renderUndeclaredQueryAnswers = map[string]undeclaredQueryAnswer{
 	"list-sandbox-builds":        undeclaredQueryIgnored,
 	"list-sandbox-snapshots":     undeclaredQueryIgnored,
 	"retrieve-sandbox-snapshot":  undeclaredQueryIgnored,
+}
+
+// renderParentFirstLists are the lists that look their parent up between their
+// two readings of the query, with the kind of parent (read live 2026-12-28 on
+// ids of nothing, w6/457): the cursor and the limit answer first, then the
+// parent's 404, then what the filter parser refuses, an undeclared parameter or
+// an escape that does not unescape. The gate runs the handler without what it
+// refuses and answers the refusal in place of the page (answerRefusedQuery).
+// Every other list of the filter parser refuses its query before it looks a
+// parent up.
+var renderParentFirstLists = map[string]string{
+	"list-blueprint-syncs":        "blueprint",
+	"list-builds-in-build-source": "build source",
+}
+
+// parentFirst is the kind of parent the list route serves looks up first
+// (renderParentFirstLists), "" for every other route and for one outside the
+// contract, nil.
+func parentFirst(route *routers.Route) string {
+	if route == nil {
+		return ""
+	}
+	return renderParentFirstLists[compatOperationID(route.Operation.OperationID)]
 }
 
 // undeclaredQueryAnswerFor is the answer an operation gives a query parameter
@@ -1842,9 +1867,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	route, pathParams, validationRequest, ok := v.contract.renderOperation(pattern, r)
-	r, err := v.contract.withFilterQueryDecoded(route, r, validationRequest)
-	if err != nil {
-		core.WriteErr(w, err)
+	parent := parentFirst(route)
+	r, queryRefusal := v.contract.withFilterQueryDecoded(route, r, validationRequest)
+	if queryRefusal != nil && parent == "" {
+		core.WriteErr(w, queryRefusal)
 		return
 	}
 	if !ok {
@@ -1856,33 +1882,21 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	operationID := compatOperationID(route.Operation.OperationID)
-	if err := judgeStatusCodeFirst(operationID, r); err != nil {
+	if err := cmp.Or(judgeStatusCodeFirst(operationID, r), judgeEventTypes(operationID, r), judgeSandboxPathIDs(pathParams)); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	if err := judgeEventTypes(operationID, r); err != nil {
-		core.WriteErr(w, err)
+	r, undeclared := v.contract.judgeUndeclaredQuery(operationID, route, r, validationRequest)
+	queryRefusal = cmp.Or(queryRefusal, undeclared)
+	if queryRefusal != nil && parent == "" {
+		core.WriteErr(w, queryRefusal)
 		return
-	}
-	if err := judgeSandboxPathIDs(pathParams); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	if unknown := v.contract.unknownRenderQuery(route, r); len(unknown) > 0 {
-		answer := v.contract.undeclaredQuery[route.Operation]
-		if answer != undeclaredQueryIgnored {
-			others := v.contract.renderSchemaDecodeRefusals(operationID, route, r.URL.RawQuery)
-			core.WriteErrStatus(w, http.StatusBadRequest, undeclaredQueryMessage(answer, unknown, route, others))
-			return
-		}
-		// The handler reads the request as though they were absent, as Render's does.
-		r = withoutQuery(r, validationRequest, unknown)
 	}
 	if err := judgeIncludeReplicas(operationID, route, r); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	r, err = v.contract.judgeListTimeFilters(operationID, route, r, validationRequest)
+	r, err := v.contract.judgeListTimeFilters(operationID, route, r, validationRequest)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
@@ -2017,6 +2031,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	}
 
 	r = r.WithContext(core.WithStrictJSONDecoding(r.Context()))
+	if queryRefusal != nil {
+		answerRefusedQuery(v.next, w, r, parent, queryRefusal)
+		return
+	}
 	if cursor.listed() {
 		cursor.serveListCursors(v.next, w, r)
 		return
@@ -2078,28 +2096,32 @@ var renderCLIOperationsOutsideSpec = map[string]bool{
 	"POST /v1/services/{id}/ephemeral-shell":               true,
 }
 
+// renderPattern is the pattern rest routes r to, and whether it serves one of
+// Render's operations: one the pinned OpenAPI spec matches (renderOperation) or
+// one the pinned CLI calls outside it (renderCLIOperationsOutsideSpec).
+func (c *renderOpenAPIContract) renderPattern(rest *http.ServeMux, r *http.Request) (pattern string, ok bool) {
+	if _, pattern = rest.Handler(r); pattern == "" {
+		return "", false
+	}
+	_, _, _, ok = c.renderOperation(pattern, r)
+	return pattern, ok || renderCLIOperationsOutsideSpec[pattern]
+}
+
 // withRenderErrorCodes drops from an error on one of Render's operations any
 // code outside the errorCode vocabulary (w8/411, w32/100). Render's 404 carries
 // none, and the pinned CLI prints whatever code it gets: `received response
 // code 404 (NOT_FOUND): …` where Render's reads `received response code 404: …`.
-// Both operations matched by the pinned OpenAPI spec (renderOperation) and
-// Render CLI operations served outside that spec (renderCLIOperationsOutsideSpec)
-// are filtered. bex-native routes keep bex's codes, which the bex CLI's own
-// commands read. It wraps the whole REST mount, so the gate's and the
-// middlewares' refusals answer alike, and routes the request only when an error
-// is written.
+// Every operation renderPattern reports is filtered. bex-native routes keep
+// bex's codes, which the bex CLI's own commands read. It wraps the whole REST
+// mount, so the gate's and the middlewares' refusals answer alike, and routes
+// the request only when an error is written.
 func withRenderErrorCodes(rest *http.ServeMux, contract *renderOpenAPIContract, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resolved, onRender := false, false
 		keep := func(code string) bool {
 			if !resolved {
 				resolved = true
-				if _, pattern := rest.Handler(r); pattern != "" {
-					_, _, _, onRender = contract.renderOperation(pattern, r)
-					if !onRender {
-						onRender = renderCLIOperationsOutsideSpec[pattern]
-					}
-				}
+				_, onRender = contract.renderPattern(rest, r)
 			}
 			return !onRender || contract.errorCodes[code]
 		}
@@ -2170,6 +2192,23 @@ func (c *renderOpenAPIContract) unknownRenderQuery(route *routers.Route, r *http
 	}
 	slices.Sort(unknown)
 	return unknown
+}
+
+// judgeUndeclaredQuery is r without the query parameters its operation does not
+// declare, as the handler of a read that ignores them reads it, and the refusal
+// of them, nil when there are none or the read ignores them.
+func (c *renderOpenAPIContract) judgeUndeclaredQuery(operationID string, route *routers.Route, r, validationRequest *http.Request) (*http.Request, error) {
+	unknown := c.unknownRenderQuery(route, r)
+	if len(unknown) == 0 {
+		return r, nil
+	}
+	declared := withoutQuery(r, validationRequest, unknown)
+	answer := c.undeclaredQuery[route.Operation]
+	if answer == undeclaredQueryIgnored {
+		return declared, nil
+	}
+	others := c.renderSchemaDecodeRefusals(operationID, route, r.URL.RawQuery)
+	return declared, core.BadRequestSentence(undeclaredQueryMessage(answer, unknown, route, others))
 }
 
 const (

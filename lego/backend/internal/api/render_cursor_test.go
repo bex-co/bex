@@ -234,9 +234,10 @@ func TestRESTListsRefuseACursorNoListIssued(t *testing.T) {
 }
 
 // TestRESTListsJudgeTheCursorInRendersOrder is the read's order through the
-// composed server: an undeclared parameter and a time filter that does not
-// parse answer before a cursor no list issued; an enum filter, ownerId, limit
-// and the parent's lookup answer after it. The sandbox lists judge their
+// composed server: an undeclared parameter (but on renderParentFirstLists,
+// w6/457) and a time filter that does not parse answer before a cursor no list
+// issued; an enum filter, ownerId, limit and the parent's lookup answer after
+// it. The sandbox lists judge their
 // status, list-sandboxes its sandboxGroupId and the group lists a malformed
 // group id in their path before it too (w6/378), and list-services its
 // region (w6/385), env and suspended (w6/401).
@@ -265,7 +266,9 @@ func TestRESTListsJudgeTheCursorInRendersOrder(t *testing.T) {
 					t.Errorf("GET %s?%s answers the cursor's refusal without one", tw.rest, without.Encode())
 				}
 			}
-			if answer := env.restRaw(tw.rest, restQuery(tw, "bogus", "1").Encode()); answer.status == http.StatusBadRequest {
+			if renderParentFirstLists[op] != "" {
+				refusesCursor(tw.rest, restQuery(tw, "cursor", "zzz", "bogus", "1"))
+			} else if answer := env.restRaw(tw.rest, restQuery(tw, "bogus", "1").Encode()); answer.status == http.StatusBadRequest {
 				answersFirst(restQuery(tw, "cursor", "zzz", "bogus", "1"), restQuery(tw, "bogus", "1"))
 			}
 			ownerFirst := renderSandboxListOwners[op]

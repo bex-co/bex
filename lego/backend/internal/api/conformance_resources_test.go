@@ -29,6 +29,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -288,7 +289,7 @@ func (s *conformBlueprintStore) GetBlueprint(_ context.Context, id, tenantID str
 	defer s.mu.Unlock()
 	b, ok := s.bps[id]
 	if !ok || b.TenantID != tenantID {
-		return store.Blueprint{}, store.ErrNotFound
+		return store.Blueprint{}, fmt.Errorf("blueprint: %w", store.ErrNotFound)
 	}
 	return b, nil
 }

@@ -74,11 +74,11 @@ type renderCursor struct {
 // envelope core.IssueListCursor writes, and opens it on the way back in, so
 // a handler still pages on its own cursor (an id, a key, a domain name or a
 // keyset). A cursor that does not open is refused after an undeclared
-// parameter and a time filter that does not parse, and before an enum,
-// ownerId, limit and the parent's lookup, as Render orders them. One that
-// opens to another family is answered here: a refusal at once, and a 404 or
-// `[]` once the handler has answered the first page, so a missing parent or
-// a refused filter still answers first.
+// parameter and a time filter that does not parse (before them on
+// renderParentFirstLists), and before an enum, ownerId, limit and the parent's
+// lookup, as Render orders them. One that opens to another family is answered
+// here: a refusal at once, and a 404 or `[]` once the handler has answered the
+// first page, so a missing parent or a refused filter still answers first.
 //
 // Render's 500 for an owner's audit logs and workflow versions is not copied:
 // they answer `[]`, the answer of the histories beside them. A list the read
@@ -258,7 +258,7 @@ func renderUnparsedTimes(route *routers.Route, rawQuery string) []string {
 }
 
 // cursorResponse holds a list's answer so the gate can wrap the cursors it
-// carries, or answer another family's cursor in its place.
+// carries, or answer another family's cursor or a refused query in its place.
 type cursorResponse struct {
 	w      http.ResponseWriter
 	status int
@@ -284,15 +284,21 @@ func (c *cursorResponse) Write(b []byte) (int, error) {
 	return c.body.Write(b)
 }
 
-// serveListCursors runs the list's handler and answers what it answered, with
-// every row's cursor issued in the family's envelope; a first page answered
-// for another family's cursor is replaced by the list's answer to it.
-func (j judgedCursor) serveListCursors(next http.Handler, w http.ResponseWriter, r *http.Request) {
+// holdResponse is what next answers r, held before it reaches w.
+func holdResponse(next http.Handler, w http.ResponseWriter, r *http.Request) *cursorResponse {
 	held := &cursorResponse{w: w}
 	next.ServeHTTP(held, r)
 	if held.status == 0 {
 		held.status = http.StatusOK
 	}
+	return held
+}
+
+// serveListCursors runs the list's handler and answers what it answered, with
+// every row's cursor issued in the family's envelope; a first page answered
+// for another family's cursor is replaced by the list's answer to it.
+func (j judgedCursor) serveListCursors(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	held := holdResponse(next, w, r)
 	body := held.body.Bytes()
 	if held.status == http.StatusOK {
 		w.Header().Del("Content-Length")
@@ -306,6 +312,26 @@ func (j judgedCursor) serveListCursors(next http.Handler, w http.ResponseWriter,
 	}
 	w.WriteHeader(held.status)
 	_, _ = w.Write(body)
+}
+
+// answerRefusedQuery is a renderParentFirstLists list's answer to a query it
+// refuses, once its handler has looked up the parent, of that kind: the refusal
+// in place of the page, and otherwise what the handler answered. A parent the
+// caller may not see answers the 404 of one that exists nowhere, so that a
+// refused query does not tell them apart (ADR072 § Named exemptions).
+func answerRefusedQuery(next http.Handler, w http.ResponseWriter, r *http.Request, parent string, refusal error) {
+	held := holdResponse(next, w, r)
+	switch held.status {
+	case http.StatusForbidden, http.StatusNotFound:
+		refusal = core.NotFound(parent)
+	case http.StatusOK:
+	default:
+		w.WriteHeader(held.status)
+		_, _ = w.Write(held.body.Bytes())
+		return
+	}
+	w.Header().Del("Content-Length")
+	core.WriteErr(w, refusal)
 }
 
 // issueRowCursors rewrites the top-level `cursor` string of every object in a
