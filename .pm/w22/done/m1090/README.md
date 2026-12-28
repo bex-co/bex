@@ -104,7 +104,7 @@ Total: **7 tasks, ~4h25m**.
 
 ### What moved, and what moved it
 
-The window is cut where the other changes production took in these 48 hours went live. A: 2026-12-14T00:36Z to 2026-12-15T03:19Z, 4,308 calls in 26.7 hours, a quiet stretch. B: to 10:08Z, after the roll to `8332ebf9be91` that carried [m1129](../m1129/README.md)'s namespace pass, 21,903 calls. C: to 2026-12-16T00:36Z, after the roll to `e65ee82b85b8` that carried [m1131](../../m1131/README.md), [m1176](../../blocked/m1176/README.md) and [m1130](../m1130/README.md)'s queries (bex-db ran `jit=off` from about 10:07Z), 16,697 calls. [m1199](../m1199/README.md)'s CloudNativePG build went live during C.
+The window is cut where the other changes production took in these 48 hours went live. A: 2026-12-14T00:36Z to 2026-12-15T03:19Z, 4,308 calls in 26.7 hours, a quiet stretch. B: to 10:08Z, after the roll to `8332ebf9be91` that carried [m1129](../m1129/README.md)'s namespace pass, 21,903 calls. C: to 2026-12-16T00:36Z, after the roll to `e65ee82b85b8` that carried [m1131](../m1131/README.md), [m1176](../../blocked/m1176/README.md) and [m1130](../m1130/README.md)'s queries (bex-db ran `jit=off` from about 10:07Z), 16,697 calls. [m1199](../m1199/README.md)'s CloudNativePG build went live during C.
 
 | Operation | A: calls, mean, share | B: calls, mean, share | C: calls, mean, share |
 | --- | --- | --- | --- |
@@ -115,14 +115,14 @@ The window is cut where the other changes production took in these 48 hours went
 | `serverActions` | 272, 0.030 s, 2.0% | 1,880, 0.029 s, 7.7% | 2,021, 0.029 s, 10.2% |
 | `user` | 103, 0.008 s, 0.2% | 779, 0.008 s, 0.9% | 565, 0.017 s, 1.6% |
 
-- **`logLabelValues` moved with m1131, not m1090:** first in A (27%, p95 1.54 s), 1.3% of C with a mean of 0.039 s, once the Logs tab stopped reading `host` on every poll. The 48-hour table confirms [m1131](../../m1131/README.md)'s premise, so it is linked and not filed again.
+- **`logLabelValues` moved with m1131, not m1090:** first in A (27%, p95 1.54 s), 1.3% of C with a mean of 0.039 s, once the Logs tab stopped reading `host` on every poll. The 48-hour table confirms [m1131](../m1131/README.md)'s premise, so it is linked and not filed again.
 - **`server` fell at the roll that carried m1129:** a mean of 0.383 s (p50 0.110 s) in A, 0.036 s in B and 0.034 s in C. m1090 changed nothing `server` does. A carried little traffic, so this table cannot say how much of that fall is m1129's and how much is A's different mix. `metrics`, `logs` and `serviceInstances` also read lower from B on, for the same mixed reasons.
 - **Nothing here moved with m1130, m1176 or m1199:** no other operation fell at the 10:08Z cut. m1176's effect is on its busiest services' reads, which a fleet-wide mean does not isolate, and m1199 changed CloudNativePG's reconcile, which no GraphQL operation runs.
 
 ### The slowest operation left (t004 step 3)
 
-- **`workspaceBillingReadiness`** is first in the 48 hours and in B and C. Its cost per read is the 0.19 s this milestone brought it to, and it stays first because the dashboard polls it: every 2 s on the payment setup page and in the payment-required dialog, every 15 s on the billing pages, and every read is a Stripe round trip. [w36/m1148](../../../w36/m1148/README.md) t002 and t004 already cut part of that. The rest, the 2 s polls and the Stripe read behind every poll, is filed as [w22/101](../101.md).
-- **`logLabelValues`**, second: [m1131](../../m1131/README.md), confirmed above.
+- **`workspaceBillingReadiness`** is first in the 48 hours and in B and C. Its cost per read is the 0.19 s this milestone brought it to, and it stays first because the dashboard polls it: every 2 s on the payment setup page and in the payment-required dialog, every 15 s on the billing pages, and every read is a Stripe round trip. [w36/m1148](../../../w36/done/m1148/README.md) t002 and t004 already cut part of that. The rest, the 2 s polls and the Stripe read behind every poll, is filed as [w22/101](../101.md).
+- **`logLabelValues`**, second: [m1131](../m1131/README.md), confirmed above.
 - **Next after those, not filed here:** `viewerCapabilities` (10.2%, p50 0.066 s). Every open tab polls it every 25 s, and `members.Service.Capabilities` (`lego/backend/internal/members/service.go`) makes up to 11 OpenFGA checks one after another. Only positive answers are cached, for 30 s on each replica, and its focus, workspace and reconnect refreshes skip that cache. m1148 t001 coalesces its focus refreshes, not its cost per call. Then `server` and `serverActions`. `repos` (8th, 40 calls) has the worst p99 of the top ten, 13 s.
 
 ### Closeout (t007)
