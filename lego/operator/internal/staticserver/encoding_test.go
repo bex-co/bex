@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -446,7 +447,8 @@ func TestBrotliIneligibleResponsesStayExact(t *testing.T) {
 }
 
 // TestBrotliKeepsAuthoredVary merges Accept-Encoding into an authored Vary and
-// leaves "Vary: *" alone.
+// leaves "Vary: *" alone, and gives a stylesheet the compression's own line
+// after it either way (w8-routine/546).
 func TestBrotliKeepsAuthoredVary(t *testing.T) {
 	h, _ := newTestHandler(t, Site{Headers: []StaticHeader{
 		{Path: "/a.css", Name: "Vary", Value: "Origin"},
@@ -458,13 +460,72 @@ func TestBrotliKeepsAuthoredVary(t *testing.T) {
 		key("c.css"): {Body: repeated("c{}\n"), ContentType: "text/css"},
 	})
 	for path, want := range map[string]string{
-		"/a.css": "Origin,Accept-Encoding",
-		"/b.css": "*",
-		"/c.css": "origin, accept-encoding",
+		"/a.css": "Origin,Accept-Encoding,Accept-Encoding",
+		"/b.css": "*,Accept-Encoding",
+		"/c.css": "origin, accept-encoding,Accept-Encoding",
 	} {
 		rec := doWith(h, http.MethodGet, path, brHeader("br"))
 		if got := strings.Join(rec.Header().Values("Vary"), ","); got != want || rec.Header().Get("Content-Encoding") != "br" {
 			t.Fatalf("GET %s Vary = %q Content-Encoding %q, want %q br", path, got, rec.Header().Get("Content-Encoding"), want)
+		}
+	}
+}
+
+// TestCompressedTypesVaryTwice: Render's stylesheets, scripts, pages and
+// 404.html page read vary: Accept-Encoding twice, side by side, decoded or
+// passed on as br, their HEAD and 304 too, and its icons, images and bare 404
+// once (captured 2026-12-27 and 2026-12-28 on vue, hugo and create-react-app
+// .onrender.com, w8-routine/546). A file this server does not compress, its
+// Content-Encoding authored or its Cache-Control no-transform, reads one.
+func TestCompressedTypesVaryTwice(t *testing.T) {
+	twice, once := []string{"Accept-Encoding", "Accept-Encoding"}, []string{"Accept-Encoding"}
+	files := map[string]Object{
+		key("app.css"):     {Body: repeated("a{}\n"), ContentType: "text/css; charset=utf-8"},
+		key("app.js"):      {Body: repeated("f();\n"), ContentType: "application/javascript"},
+		key("index.html"):  {Body: repeated("<p>home</p>\n"), ContentType: "text/html"},
+		key("404.html"):    {Body: repeated("<p>missing</p>\n"), ContentType: "text/html"},
+		key("favicon.ico"): {Body: repeated("\x00\x00\x01\x00"), ContentType: "image/vnd.microsoft.icon"},
+		key("logo.png"):    {Body: repeated("\x89PNG"), ContentType: "image/png"},
+		key("pre.js"):      {Body: repeated("g();\n"), ContentType: "application/javascript"},
+		key("fixed.css"):   {Body: repeated("b{}\n"), ContentType: "text/css"},
+	}
+	rules := []StaticHeader{
+		{Path: "/pre.js", Name: "Content-Encoding", Value: "gzip"},
+		{Path: "/fixed.css", Name: "Cache-Control", Value: "public, max-age=60, no-transform"},
+	}
+	withPage, _ := newTestHandler(t, Site{NoSPAFallback: true, Headers: rules}, files)
+	bare, _ := newTestHandler(t, Site{NoSPAFallback: true}, nil)
+	for _, tc := range []struct {
+		name, path string
+		h          *Handler
+		code       int
+		want       []string
+	}{
+		{"a stylesheet", "/app.css", withPage, http.StatusOK, twice},
+		{"a script", "/app.js", withPage, http.StatusOK, twice},
+		{"the page", "/", withPage, http.StatusOK, twice},
+		{"the 404.html page", "/nope-546", withPage, http.StatusNotFound, twice},
+		{"an icon", "/favicon.ico", withPage, http.StatusOK, once},
+		{"an image", "/logo.png", withPage, http.StatusOK, once},
+		{"a script published encoded", "/pre.js", withPage, http.StatusOK, once},
+		{"a stylesheet with no-transform", "/fixed.css", withPage, http.StatusOK, once},
+		{"a bare 404", "/nope-546", bare, http.StatusNotFound, once},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			for _, offer := range []string{"", "gzip", "gzip, deflate, br, zstd"} {
+				rec := doWith(tc.h, method, tc.path, brHeader(offer))
+				if got := rec.Header().Values("Vary"); rec.Code != tc.code || !slices.Equal(got, tc.want) {
+					t.Errorf("%s %s (%s) offered %q => %d Vary %q, want %d %q", method, tc.path, tc.name, offer, rec.Code, got, tc.code, tc.want)
+				}
+			}
+		}
+		if tc.code != http.StatusOK {
+			continue
+		}
+		tag := doWith(tc.h, http.MethodGet, tc.path, nil).Header().Get("Etag")
+		rec := doWith(tc.h, http.MethodGet, tc.path, http.Header{"If-None-Match": {tag}, "Accept-Encoding": {"gzip"}})
+		if got := rec.Header().Values("Vary"); rec.Code != http.StatusNotModified || !slices.Equal(got, tc.want) {
+			t.Errorf("GET %s (%s) If-None-Match %s => %d Vary %q, want 304 %q", tc.path, tc.name, tag, rec.Code, got, tc.want)
 		}
 	}
 }

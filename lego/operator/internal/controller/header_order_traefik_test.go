@@ -452,6 +452,9 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		return line + "\r\nHost: probe.onbex.co\r\n" + header + "Connection: close\r\n\r\n"
 	}
 	file := []string{"etag", "last-modified", "rndr-id", "Server", "strict-transport-security", "vary", "x-content-type-options"}
+	// A type Render's origin compresses reads its vary twice, side by side
+	// (w8-routine/546).
+	compressed := []string{"etag", "last-modified", "rndr-id", "Server", "strict-transport-security", "vary", "vary", "x-content-type-options"}
 	sized := []string{"Date", "Content-Type", "Content-Length", "Connection"}
 	chunked := []string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}
 	for _, row := range []struct {
@@ -467,9 +470,9 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		// client: cf-cache-status among the fields and Cloudflare's gzip
 		// last; then stored, decoded for a client that names no coding.
 		{"a stylesheet, fetched, gzipped", request("GET /app.css HTTP/1.1", "Accept-Encoding: gzip\r\n"),
-			slices.Concat(chunked, []string{"cache-control", "cf-cache-status"}, file, []string{"Content-Encoding", "CF-RAY"})},
+			slices.Concat(chunked, []string{"cache-control", "cf-cache-status"}, compressed, []string{"Content-Encoding", "CF-RAY"})},
 		{"a stylesheet, stored, decoded", request("GET /app.css HTTP/1.1", ""),
-			slices.Concat(chunked, []string{"cache-control"}, file, []string{"cf-cache-status", "CF-RAY"})},
+			slices.Concat(chunked, []string{"cache-control"}, compressed, []string{"cf-cache-status", "CF-RAY"})},
 		// The site's own answers, with no Server of its origin's.
 		{"a route redirect", request("GET /old/page HTTP/1.1", ""),
 			slices.Concat(sized, []string{"location", "rndr-id", "vary", "cf-cache-status", "Server", "CF-RAY"})},
@@ -488,7 +491,7 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		}
 	}
 
-	h2file := []string{"etag", "last-modified", "rndr-id", "server", "strict-transport-security", "vary", "x-content-type-options"}
+	h2file := []string{"etag", "last-modified", "rndr-id", "server", "strict-transport-security", "vary", "vary", "x-content-type-options"}
 	for _, row := range []struct {
 		what, method, path string
 		header             []string

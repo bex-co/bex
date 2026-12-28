@@ -734,7 +734,8 @@ const lastModifiedLayout = "Mon, 02 Jan 2006 15:04:05 UTC"
 // rule replaces the generated one (w4/272). The platform host then gets
 // Render's HSTS default over any HSTS rule, and a custom domain keeps only the
 // site's rule (w6/206). Vary: Accept-Encoding is merged in last: Render sends
-// it on every file it serves, images included (captured 2026-11-20, w8/359).
+// it on every file it serves, images included (captured 2026-11-20, w8/359),
+// and a second line on a type its origin compresses (w8-routine/546).
 func setFileHeaders(hdr http.Header, site Site, requestPath, servedType string, obj Object) {
 	hdr.Set("Content-Type", servedType)
 	hdr.Set("Cache-Control", defaultCacheControl)

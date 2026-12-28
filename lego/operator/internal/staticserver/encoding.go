@@ -218,14 +218,23 @@ func qvalue(params string) float64 {
 	return 1
 }
 
-// varyAcceptEncoding records that the response depends on Accept-Encoding,
-// keeping any authored Vary (a "*" already covers it).
+// varyAcceptEncoding records that the file response being prepared in hdr
+// depends on Accept-Encoding: merged into any authored Vary (a "*" already
+// covers it), as Render sends it on every file it serves (w8/359), then, on a
+// file of a type Render's origin compresses, a second line of the
+// compression's own after the file's, never folded into it. Render's
+// stylesheets, scripts, pages and 404.html page read vary: Accept-Encoding
+// twice, side by side, in every coding and on their 304s, and its icons and
+// images once (captured 2026-12-27 and 2026-12-28 on vue, hugo and
+// create-react-app .onrender.com, w8-routine/546).
 func varyAcceptEncoding(hdr http.Header) {
 	vary := hdr.Values("Vary")
-	if httpguts.HeaderValuesContainsToken(vary, "Accept-Encoding") || httpguts.HeaderValuesContainsToken(vary, "*") {
-		return
+	if !httpguts.HeaderValuesContainsToken(vary, "Accept-Encoding") && !httpguts.HeaderValuesContainsToken(vary, "*") {
+		hdr.Add("Vary", "Accept-Encoding")
 	}
-	hdr.Add("Vary", "Accept-Encoding")
+	if encodingCandidate(hdr) == originCompressed {
+		hdr.Add("Vary", "Accept-Encoding")
+	}
 }
 
 // weakenETag marks a strong ETag, generated or authored, weak.
