@@ -211,6 +211,32 @@ describe("HAPanel high availability switch (w2/m171)", () => {
     });
   });
 
+  // At 390px Trigger failover and the switch leave the status too little room,
+  // and the body's `overflow-wrap: anywhere` broke its label to "Stat / us".
+  // The controls wrap under the status instead (w6/450).
+  it("wraps failover and the switch under the status on a phone", () => {
+    render(
+      <HAPanel
+        database={{
+          ...DATABASE,
+          plan: "pro",
+          highAvailabilityRequested: true,
+          highAvailabilityEnabled: true,
+        }}
+        refetch={vi.fn()}
+      />,
+    );
+    const status = screen.getByText("Status").parentElement!;
+    const row = status.parentElement!;
+    expect(row).toHaveClass("flex-wrap");
+    expect(status).toHaveTextContent("StatusEnabled");
+    expect(status).not.toContainElement(haSwitch());
+    expect(row).toContainElement(haSwitch());
+    expect(row).toContainElement(
+      screen.getByRole("button", { name: "Trigger failover" }),
+    );
+  });
+
   it("lets HA left on a plan below 1 CPU be turned off", () => {
     render(
       <HAPanel

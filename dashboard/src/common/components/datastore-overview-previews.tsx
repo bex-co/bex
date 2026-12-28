@@ -385,7 +385,7 @@ export function DatabaseHighAvailabilityPreview() {
         <CardDescription>{t("databases.haDescription")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-muted-foreground" />
             <span className="text-sm font-medium">
