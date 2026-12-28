@@ -18,6 +18,12 @@ proves the deadline is in force. The edge must also not offer HTTP/2
 WebSockets, which would bypass the hijack (ADR022 § Bounded request reading at
 the tenant edge).
 
+A draining edge pod's WebSocket egress is read whole (w37/064): the build
+writes the file BEX_EDGE_DRAINED_FILE names once its entrypoints but the
+metrics one have drained, the meter reports it with the final counters, and the
+process exits only once both its own metrics and the meter have been scraped
+since (traefik-patches/0012).
+
 Run: python3 -m unittest scripts/test_edge_websocket.py -v
 Requires Docker and yq v4; no cluster or credentials. BEX_TRAEFIK_IMAGE tries a
 candidate image before its pin.
@@ -221,12 +227,14 @@ class Reader:
 
     def __init__(self, sock, buf=b""):
         self.sock, self.buf = sock, buf
+        self.received = len(buf)  # every byte after the head
 
     def read(self, n):
         while len(self.buf) < n:
             chunk = self.sock.recv(65536)
             if not chunk:
                 raise EOFError("the edge closed the connection")
+            self.received += len(chunk)
             self.buf += chunk
         data, self.buf = self.buf[:n], self.buf[n:]
         return data
@@ -310,7 +318,15 @@ def slow_body(port, tls):
     return time.monotonic() - start, answer
 
 
-class EdgeWebSocketTest(unittest.TestCase):
+class EdgeContainer:
+    """The pinned edge in Docker with the meter loaded, in front of Backend."""
+
+    # What a test class adds to the edge's flags and environment, and the
+    # container ports it reads.
+    ARGS = ()
+    ENV = {}
+    PORTS = ("8000", "8443", "9101")
+
     @classmethod
     def setUpClass(cls):
         cls.backend = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Backend)
@@ -346,7 +362,8 @@ class EdgeWebSocketTest(unittest.TestCase):
         subprocess.check_call([
             "docker", "run", "-d", "--rm", "--name", cls.container,
             "--add-host", "host.docker.internal:host-gateway",
-            "-p", "127.0.0.1::8000", "-p", "127.0.0.1::8443", "-p", "127.0.0.1::9101",
+            *(flag for port in cls.PORTS for flag in ("-p", f"127.0.0.1::{port}")),
+            *(flag for name, value in cls.ENV.items() for flag in ("-e", f"{name}={value}")),
             "-v", f"{plugin}:/plugins-local/src/github.com/bex-co/bex-websocket-egress:ro",
             "-v", f"{dynamic}:/etc/traefik/dynamic.yml:ro",
             image,
@@ -360,9 +377,10 @@ class EdgeWebSocketTest(unittest.TestCase):
             "--experimental.abortOnPluginFailure=true",
             "--experimental.localPlugins.bexWebsocketEgress.moduleName=github.com/bex-co/bex-websocket-egress",
             "--providers.file.filename=/etc/traefik/dynamic.yml",
+            *cls.ARGS,
         ], stdout=subprocess.DEVNULL)
         cls.ports = {}
-        for port in ("8000", "8443", "9101"):
+        for port in cls.PORTS:
             mapped = subprocess.check_output(["docker", "port", cls.container, port + "/tcp"], text=True)
             cls.ports[port] = int(mapped.splitlines()[0].rsplit(":", 1)[1])
         deadline = time.monotonic() + 90
@@ -387,6 +405,8 @@ class EdgeWebSocketTest(unittest.TestCase):
         cls.backend.server_close()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
+
+class EdgeWebSocketTest(EdgeContainer, unittest.TestCase):
     def entrypoints(self):
         return {"web": (self.ports["8000"], False), "websecure": (self.ports["8443"], True)}
 
@@ -465,6 +485,64 @@ class EdgeWebSocketTest(unittest.TestCase):
         self.assertTrue(self.backend.bodies, "the backend saw no upload")
         for want, got in self.backend.bodies:
             self.assertLess(got, want)
+
+
+class EdgeWebSocketDrainTest(EdgeContainer, unittest.TestCase):
+    """An edge pod's drain, as an edge roll's SIGTERM starts it (w37/064)."""
+
+    DRAIN = 3  # web's graceTimeOut, which ends the WebSocket
+    ENV = {"BEX_EDGE_DRAINED_FILE": "/tmp/bex-edge-drained"}
+    ARGS = (
+        f"--entryPoints.web.transport.lifeCycle.graceTimeOut={DRAIN}s",
+        f"--entryPoints.websecure.transport.lifeCycle.graceTimeOut={DRAIN}s",
+        "--entryPoints.metrics.address=:9100/tcp",
+        "--metrics.prometheus.entryPoint=metrics",
+    )
+    PORTS = ("8000", "8443", "9100", "9101")
+
+    def scrape(self, port):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.ports[port]}/metrics", timeout=5) as response:
+            lines = response.read().decode().splitlines()
+        return {line.rsplit(" ", 1)[0]: float(line.rsplit(" ", 1)[1]) for line in lines if line and not line.startswith("#")}
+
+    def running(self):
+        state = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", self.container],
+                               capture_output=True, text=True)
+        return state.stdout.strip() == "true"
+
+    def test_the_meter_reads_the_drain_and_the_edge_waits_for_it(self):
+        counter = f'bex_websocket_egress_bytes_total{{app_id="{APP_ID}"}}'
+        ws = WebSocket(self.ports["8000"], tls=False)
+        self.assertIn(" 101 ", ws.status)
+        for i in range(5):
+            self.assertEqual(ws.call(1, b"frame %d" % i), (1, b"frame %d" % i))
+        self.assertEqual(self.scrape("9101")["bex_websocket_meter_drained"], 0)
+
+        subprocess.check_call(["docker", "kill", "-s", "TERM", self.container], stdout=subprocess.DEVNULL)
+        start = time.monotonic()
+        ws.sock.settimeout(self.DRAIN + 5)
+        try:
+            while chunk := ws.sock.recv(65536):
+                ws.reader.received += len(chunk)
+        except OSError:
+            pass
+        ws.sock.close()
+        self.assertGreaterEqual(time.monotonic() - start, self.DRAIN - 0.5, "the WebSocket ends with the drain")
+
+        # Traefik's own drained scrape comes first; the edge then waits for
+        # the meter's, which is all that keeps it up.
+        while self.scrape("9100").get("bex_edge_drained") != 1:
+            self.assertLess(time.monotonic() - start, self.DRAIN + 10, "bex_edge_drained never read 1")
+            time.sleep(0.2)
+        time.sleep(2)
+        self.assertTrue(self.running(), "the edge exited before its meter was scraped")
+        meter = self.scrape("9101")
+        self.assertEqual(meter["bex_websocket_meter_drained"], 1)
+        self.assertEqual(meter[counter], ws.reader.received, "the meter counted every byte the client got")
+        scraped = time.monotonic()
+        while self.running():
+            self.assertLess(time.monotonic() - scraped, 5, "the edge kept running after both scrapes")
+            time.sleep(0.2)
 
 
 if __name__ == "__main__":
