@@ -115,7 +115,7 @@ Do the actual engineering, task by task, in `depends_on` order:
 
 ## 3. Land the outcome
 
-Every item ends in exactly one of these on-disk states, applied as soon as the verdict is reached, with no confirmation. Leave **no tombstone, stub, or redirect** at an item's old path, and rewrite the links that pointed at it (the `/pm` skill's **Moves rewrite inbound links**; `bash scripts/docs-links-validate.sh` must pass).
+Every item ends in exactly one of these on-disk states, applied as soon as the verdict is reached, with no confirmation. Leave **no tombstone, stub, or redirect** at an item's old path, rewrite the links that pointed at it, and rewrite the moved files' own relative links for their new folder (the `/pm` skill's **Moves rewrite inbound links**; `bash scripts/docs-links-validate.sh` must pass, and `outcome --check` lists what is left under `broken_links`).
 
 **done**: the work is real and verified.
 

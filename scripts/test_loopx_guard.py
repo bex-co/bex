@@ -1481,7 +1481,7 @@ class SharedTreeTest(RemoteFixture):
         self.assertEqual((result["ok"], result["mark_cleared"], result["decisions"]), (True, True, []))
         self.assertLessEqual(
             {"item", "ok", "where", "open_here", "open_paths", "fetched", "pushed", "clean", "leftover",
-             "leftover_count", "missing_commits", "head", "mark_cleared"},
+             "leftover_count", "missing_commits", "broken_links", "head", "mark_cleared"},
             set(result),
         )
 
@@ -3134,6 +3134,30 @@ class PrivateBoardTest(RemoteFixture):
         (self.repo / self.WS / "blocked" / "m9").mkdir(parents=True)
         (self.repo / self.WS / "m9" / "t001.md").rename(self.repo / self.WS / "blocked" / "m9" / "t001.md")
         self.assertEqual(self.facts("outcome", self.WS, "m9")["where"], "blocked")  # an empty m9/ is left behind
+
+    def test_outcome_lists_the_links_a_move_broke_in_the_items_own_files(self) -> None:
+        self.write("docs/a.md", "a\n")
+        self.push("a doc")
+        self.pull()
+        note = "[a](../../docs/a.md) and [gone](../../docs/gone.md)\n"  # gone.md never existed
+        self.private("150.md", "Why: x\n\n" + note)
+        self.private("m9/README.md", "[a](../../../docs/a.md)\n")
+        sha = self.local_commit("lego/fix.go", "package fix\n")
+        (self.repo / self.WS / "done").mkdir()
+        (self.repo / self.WS / "150.md").rename(self.repo / self.WS / "done" / "150.md")
+        facts = self.facts("outcome", self.WS, "150", sha[:12])
+        self.assertEqual(facts["broken_links"], [".internal/w2/done/150.md:3: ../../docs/a.md -> ../../../docs/a.md"])
+        self.assertEqual((facts["where"], facts["clean"], facts["pushed"], facts["ok"]), ("done", True, True, False))
+        self.private("done/150.md", "Why: x\n\n" + note.replace("../../docs/a.md", "../../../docs/a.md"))
+        facts = self.facts("outcome", self.WS, "150", sha[:12])
+        self.assertEqual((facts["broken_links"], facts["ok"]), ([], True))  # gone.md was broken before the move
+        # A milestone's files, under blocked/ as well as done/.
+        (self.repo / self.WS / "blocked").mkdir()
+        (self.repo / self.WS / "m9").rename(self.repo / self.WS / "blocked" / "m9")
+        self.assertEqual(
+            self.facts("outcome", self.WS, "m9")["broken_links"],
+            [".internal/w2/blocked/m9/README.md:1: ../../../docs/a.md -> ../../../../docs/a.md"],
+        )
 
     def test_parked_items_are_reviewed_from_disk(self) -> None:
         self.private("blocked/m3/README.md", "parked\n")

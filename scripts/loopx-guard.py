@@ -161,9 +161,12 @@ Modes:
                                 sits on origin/main, whether the listed
                                 commits are there, nothing unpushed, nothing
                                 left in the tree that was not there at
-                                dispatch, and the `Decision:` lines of the
-                                worker's commits, listed or made here since
-                                dispatch; clears the in-flight mark when it holds.
+                                dispatch, no relative link the item's move
+                                into done/ or blocked/ broke in its own files
+                                (`broken_links`, each with its rewrite), and
+                                the `Decision:` lines of the worker's commits,
+                                listed or made here since dispatch; clears the
+                                in-flight mark when it holds.
                                 With --check, which is how a worker asks, it
                                 only reports: the mark and the commits
                                 remembered for the CI check stay as they are.
@@ -222,15 +225,19 @@ track pre-dispatch dirty baselines, hand-overs and multi-session collisions in
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
+import posixpath
 import random
 import re
 import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
+from types import ModuleType
 from typing import NamedTuple
 
 import pm_gates
@@ -1032,16 +1039,72 @@ def item_open_locally(workstream: str, item: str) -> bool:
     return bool(open_paths_locally(workstream, item))
 
 
+def belongs_to(name: str, item: str) -> bool:
+    """Whether the board entry NAME is ITEM's: `m53/`, `089.md`, or a scratch `m53-notes.md`."""
+    stem = item.removesuffix(".md")
+    return name == stem or name.removesuffix(".md") == stem or name.startswith(f"{stem}-")
+
+
+def sibling_script(name: str) -> ModuleType:
+    """The script NAME beside this one, loaded as a module: a hyphenated name cannot be imported."""
+    path = pathlib.Path(__file__).resolve().with_name(name)
+    spec = importlib.util.spec_from_file_location(name.removesuffix(".py").replace("-", "_"), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def broken_links(workstream: str, item: str) -> list[str]:
+    """`<path>:<line>: <link> -> <fix>` for each relative link in ITEM's Markdown files under
+    done/ or blocked/ that resolves from the folder the item came from and not from where it sits.
+
+    Those folders are one level deeper than the open tree, so a move breaks
+    every such link unless the mover rewrites it, and no gate reads them
+    (scripts/docs-links-validate.sh skips done/ and blocked/, and a private
+    board reaches no gate). A link that resolves from neither folder was
+    broken before the move, so it is not listed. The files are read from the
+    working tree: a private board's move lives only there, and a public one's
+    matches origin/main once `pushed` and `clean` hold. The fix is the link
+    rebased for its new folder, as scripts/pm-roll-closed.py rebases a rolled line.
+    """
+    base = project_dir()
+    root = board_root(workstream)
+    moved: list[tuple[str, str]] = []  # (path, the folder it sat in before the move)
+    for place in ("done", "blocked"):
+        folder = base / root / place
+        for entry in sorted(folder.iterdir()) if folder.is_dir() else ():
+            if belongs_to(entry.name, item):
+                for path in [entry] if entry.is_file() else sorted(entry.rglob("*")):
+                    inner = path.relative_to(folder).as_posix()
+                    if path.suffix == ".md" and path.is_file():
+                        moved.append((f"{root}/{place}/{inner}", posixpath.dirname(f"{root}/{inner}")))
+    if not moved:
+        return []
+    links, rebase = sibling_script("pm-board-validate.py"), sibling_script("pm-roll-closed.py")
+
+    def resolves(folder: str, link: str) -> bool:
+        path = urllib.parse.unquote(link.split("#", 1)[0].split("?", 1)[0]).rstrip("/")
+        target = posixpath.normpath(posixpath.join(folder, path))
+        return target != ".." and not target.startswith("../") and (base / target).exists()
+
+    found = []
+    for path, before in moved:
+        try:
+            text = (base / path).read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        here = posixpath.dirname(path)
+        for line, link in links.iter_relative_links(text):
+            if not resolves(here, link) and resolves(before, link):
+                found.append(f"{path}:{line}: {link} -> {rebase.rebase_target(link, before, here)}")
+    return found
+
+
 def place_of(workstream: str, item: str) -> str:
     """Where ITEM sits on origin/main as last fetched: `open`, `done`, `blocked` or `absent`.
 
     A private board's item is read from the working tree: its moves are never pushed.
     """
-    stem = item.removesuffix(".md")
-
-    def matches(name: str) -> bool:
-        return name == stem or name.removesuffix(".md") == stem or name.startswith(f"{stem}-")
-
     if is_private(workstream):
 
         def children(directory: str) -> list[tuple[str, bool]]:
@@ -1051,7 +1114,7 @@ def place_of(workstream: str, item: str) -> str:
         children = Tree(REMOTE_REF).children
     root = board_root(workstream)
     for place, directory in (("open", root), ("done", f"{root}/done"), ("blocked", f"{root}/blocked")):
-        if any(matches(name) for name, _ in children(directory)):
+        if any(belongs_to(name, item) for name, _ in children(directory)):
             return place
     return "absent"
 
@@ -2288,7 +2351,8 @@ def cmd_outcome(workstream: str, item: str, shas: list[str], settle: bool = True
     # origin/main while still open in this checkout: that is not an outcome.
     open_paths = [] if pseudo else open_paths_locally(workstream, item)
     open_here = bool(open_paths)
-    ok = fetched and pushed and clean and not missing and where != "open" and not open_here
+    broken = [] if pseudo else broken_links(workstream, item)
+    ok = fetched and pushed and clean and not missing and where != "open" and not open_here and not broken
     if settle and shas and not missing:
         record_pushes(workstream, shas)
     print(
@@ -2305,6 +2369,7 @@ def cmd_outcome(workstream: str, item: str, shas: list[str], settle: bool = True
                 "leftover": (left or [])[:LEFTOVER_SHOWN],
                 "leftover_count": len(left or []),
                 "missing_commits": missing,
+                "broken_links": broken,
                 "head": head[:12],
                 "mark_cleared": settle_label(label) if settle and ok else False,
                 "decisions": item_decisions(state, label, shas),

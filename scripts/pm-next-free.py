@@ -27,9 +27,12 @@ Prints "milestone: mN" (the next `.pm/wN/mN/`) and "note: NNN" (the next inbox
 note `.pm/wN/NNN.md`). Exit 0, or 2 when the base cannot be read.
 
 A private board (`--worker .internal/wN` or `.internal/<dir>/wN`, see
-`.claude/skills/loopx/SKILL.md` § Private boards) is numbered from its own
-working tree, done/ and blocked/ included, and nothing is fetched: it never
-reaches git.
+`.claude/skills/loopx/SKILL.md` § Private boards) never reaches git, so its own
+items are read from its working tree, done/ and blocked/ included. Its numbers
+continue above those of the public workstream of the same name (`.pm/wN`,
+counted as above): the two boards layer, and `pushcheck` in
+scripts/loopx-guard.py tells a private item from a public one only by an id
+the public board lacks.
 """
 
 from __future__ import annotations
@@ -50,14 +53,15 @@ def main() -> int:
     parser.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     args = parser.parse_args()
     root = os.path.abspath(args.root)
+    milestones: set[int] = set()
+    notes: set[int] = set()
+    workstream = args.worker
     if args.worker.startswith(".internal/"):
         if not pm_numbers.PRIVATE_BOARD.fullmatch(args.worker):
             print(f"{args.worker!r} is not a private board like .internal/w2 or .internal/<dir>/w2", file=sys.stderr)
             return 2
         milestones, notes = pm_numbers.private_board_numbers(root, args.worker)
-        print(f"milestone: m{pm_numbers.next_free(milestones)}")
-        print(f"note: {pm_numbers.next_free(notes):03d}")
-        return 0
+        workstream = args.worker.rsplit("/", 1)[1]
     remote, _, branch = args.base.partition("/")
     if not args.no_fetch and branch:
         fetched = subprocess.run(["git", "-C", root, "fetch", "-q", remote, branch], capture_output=True, text=True)
@@ -69,8 +73,10 @@ def main() -> int:
         print(err, file=sys.stderr)
         return 2
     paths = remote_paths + pm_numbers.local_paths(root)
-    print(f"milestone: m{pm_numbers.next_free(pm_numbers.milestone_numbers(paths, args.worker))}")
-    print(f"note: {pm_numbers.next_free(pm_numbers.note_numbers(paths, args.worker)):03d}")
+    milestones |= pm_numbers.milestone_numbers(paths, workstream)
+    notes |= pm_numbers.note_numbers(paths, workstream)
+    print(f"milestone: m{pm_numbers.next_free(milestones)}")
+    print(f"note: {pm_numbers.next_free(notes):03d}")
     return 0
 
 

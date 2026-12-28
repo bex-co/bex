@@ -104,21 +104,39 @@ class NextFreeTest(unittest.TestCase):
         self.assertEqual(self.run_cmd("--no-fetch", "--worker", "w1"), "milestone: m11\nnote: 003\n")
         self.assertEqual(self.run_cmd("--worker", "w1"), "milestone: m31\nnote: 003\n")
 
-    def test_a_private_board_is_numbered_from_its_own_working_tree(self) -> None:
-        # Private boards never reach git: their numbers come from their own
-        # files, done/ and blocked/ included, and the public board's are not theirs.
+    def test_a_private_board_continues_above_the_public_workstream_of_its_name(self) -> None:
+        # Private boards never reach git: their own files count, done/ and
+        # blocked/ included, and so does the public workstream they layer over,
+        # on origin/main and here, so that pushcheck can tell their ids apart.
         touch(self.mine, ".internal/w1/m3/README.md")
         touch(self.mine, ".internal/w1/done/m4/README.md")
         touch(self.mine, ".internal/w1/blocked/005.md")
         touch(self.mine, ".internal/w1/done/006.md")
         touch(self.mine, ".internal/w1/m3/t009.md")  # a task file is not a note
         touch(self.mine, ".internal/w2/m40/README.md")
-        self.assertEqual(self.run_cmd("--worker", ".internal/w1"), "milestone: m5\nnote: 007\n")
-        self.assertEqual(self.run_cmd("--worker", ".internal/w9"), "milestone: m1\nnote: 001\n")
-        touch(self.mine, ".internal/team/w1/m7/README.md")
-        self.assertEqual(self.run_cmd("--worker", ".internal/team/w1"), "milestone: m8\nnote: 001\n")
-        # The public w1 keeps its own numbers.
-        self.assertEqual(self.run_cmd("--worker", "w1"), "milestone: m11\nnote: 003\n")
+        # Public w1 is at w1/m10 and w1/002 (seed); a teammate's w1/m12 is on origin only.
+        git(self.other, "pull", "-q", "origin", "main")
+        touch(self.other, ".pm/w1/done/m12/README.md")
+        git(self.other, "add", ".")
+        git(self.other, "commit", "-q", "-m", "teammate")
+        git(self.other, "push", "-q", "origin", "main")
+        self.assertEqual(self.run_cmd("--worker", ".internal/w1"), "milestone: m13\nnote: 007\n")
+        touch(self.mine, ".pm/w1/blocked/011.md")  # an uncommitted public note counts too
+        self.assertEqual(self.run_cmd("--worker", ".internal/w1"), "milestone: m13\nnote: 012\n")
+        self.assertEqual(self.run_cmd("--worker", ".internal/team/w1"), "milestone: m13\nnote: 012\n")
+        touch(self.mine, ".internal/w1/m20/README.md")  # above the public board, its own number leads
+        self.assertEqual(self.run_cmd("--worker", ".internal/w1"), "milestone: m21\nnote: 012\n")
+        # The public w1 never counts a private board's numbers.
+        self.assertEqual(self.run_cmd("--worker", "w1"), "milestone: m13\nnote: 012\n")
+        self.assertEqual(self.run_cmd("--worker", ".internal/w2"), "milestone: m41\nnote: 001\n")
+
+    def test_a_private_board_with_no_public_workstream_of_its_name_counts_only_its_own(self) -> None:
+        touch(self.mine, ".internal/w9/done/m2/README.md")
+        touch(self.mine, ".internal/w9/150.md")
+        touch(self.mine, ".pm/w9-routine/m30/README.md")  # a named workstream is not w9
+        self.assertEqual(self.run_cmd("--worker", ".internal/w9"), "milestone: m3\nnote: 151\n")
+        self.assertEqual(self.run_cmd("--worker", ".internal/team/w9"), "milestone: m1\nnote: 001\n")
+        self.assertEqual(self.run_cmd("--worker", "w9"), "milestone: m1\nnote: 001\n")
 
     def test_a_private_board_name_must_be_a_board(self) -> None:
         for bad in (".internal/a/b/w1", ".internal/w1/m3", ".internal/../w1"):
