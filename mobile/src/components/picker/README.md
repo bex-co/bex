@@ -7,7 +7,7 @@ A customizable picker component built with React Native Animated and ScrollView 
 - ✅ Modal slides up from bottom with smooth animation
 - ✅ Shows maximum 5 items at a time (wheel effect)
 - ✅ Uses native ScrollView for smooth scrolling
-- ✅ Snap-to-item functionality
+- ✅ Snap-to-item functionality, by a drag or a tap on a row
 - ✅ Visual selection indicator
 - ✅ Fade gradients for better UX
 - ✅ Theme-aware styling

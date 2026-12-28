@@ -596,12 +596,19 @@ export const en = {
       submit: "Assign task",
       submitted: "Session assigned.",
       openSession: "Open session",
-      noRepos: "No connected repositories.",
+      reposError: "Repositories could not be loaded.",
+      noRepos:
+        "No repositories yet. Give the bex GitHub App access to a repository on desktop.",
+      refreshError: "Could not refresh. Showing previously loaded choices.",
+      setupError:
+        "The setup could not be loaded. Check your connection and try again.",
       setupTitle: "Finish setup on desktop",
       needGithub: "Connect GitHub on desktop to open pull requests.",
       needModelKey:
         "A workspace admin needs to add a model provider key in workspace Settings → Agents on the web dashboard to run sessions.",
-      needDesktop: "Sessions could not be loaded. Try again.",
+      notEnabledTitle: "Agent sessions aren't configured",
+      notEnabled:
+        "This platform hasn't enabled cloud agent sessions. Ask your operator to configure the agent-session gateway.",
       connectGithub: "Connect GitHub",
     },
     detail: {

@@ -1,5 +1,11 @@
 import { ScreenToolbar, TEXT_SIDE } from "@/components/screen-toolbar";
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Animated,
   View,
@@ -134,7 +140,11 @@ export const Picker: React.FC<PickerProps> = ({
   const insets = useSafeAreaInsets();
 
   const translateY = useRef(new Animated.Value(screenHeight)).current;
-  const scrollY = useRef(0);
+  const wheel = useRef<ScrollView>(null);
+  /** The row in the middle, while the wheel turns too. */
+  const [middle, setMiddle] = useState(0);
+  /** The row a tap turns the wheel to, until a finger turns it on. */
+  const tapped = useRef<number | null>(null);
   const overlayOpacity = useRef(new Animated.Value(0)).current;
 
   const selectedIndex = useMemo(() => {
@@ -183,35 +193,38 @@ export const Picker: React.FC<PickerProps> = ({
 
   useEffect(() => {
     if (visible) {
-      scrollY.current = initialScrollY;
+      setMiddle(selectedIndex);
+      tapped.current = null;
       showModal();
     }
-  }, [initialScrollY, showModal, visible]);
+  }, [selectedIndex, showModal, visible]);
 
   const handleDone = useCallback(() => {
     if (items.length === 0) return;
-    const currentIndex = Math.round(scrollY.current / ITEM_HEIGHT);
-    const clampedIndex = Math.max(0, Math.min(currentIndex, items.length - 1));
-    onSelect(items[clampedIndex]);
+    const index = tapped.current ?? middle;
+    onSelect(items[Math.min(index, items.length - 1)]);
     hideModal();
-  }, [items, onSelect, hideModal]);
+  }, [items, middle, onSelect, hideModal]);
 
   const handleCancel = useCallback(() => {
     hideModal();
   }, [hideModal]);
 
   const renderItem = useCallback(
-    (item: PickerItem) => {
-      const isSelected = item.value === selectedValue;
+    (item: PickerItem, index: number) => {
+      const isSelected = index === middle;
       return (
-        <View
+        <Pressable
           key={item.value}
           testID={`picker-item-${item.value || "empty"}`}
           style={styles.wheelItem}
-          accessible
           accessibilityRole="radio"
           accessibilityLabel={item.label}
           accessibilityState={{ selected: isSelected }}
+          onPress={() => {
+            tapped.current = index;
+            wheel.current?.scrollTo({ y: index * ITEM_HEIGHT });
+          }}
           onAccessibilityTap={() => {
             onSelect(item);
             hideModal();
@@ -229,16 +242,16 @@ export const Picker: React.FC<PickerProps> = ({
           >
             {item.label}
           </Text>
-        </View>
+        </Pressable>
       );
     },
     [
       hideModal,
+      middle,
       onSelect,
       styles.wheelItemText,
       styles.selectedItemText,
       styles.wheelItem,
-      selectedValue,
     ],
   );
 
@@ -315,12 +328,20 @@ export const Picker: React.FC<PickerProps> = ({
             <View style={styles.selectionIndicator} />
 
             <ScrollView
+              ref={wheel}
               style={styles.wheel}
+              // The first tap would only close the keyboard under the picker.
+              keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               snapToInterval={ITEM_HEIGHT}
               decelerationRate="fast"
+              onScrollBeginDrag={() => {
+                tapped.current = null;
+              }}
               onScroll={(event) => {
-                scrollY.current = event.nativeEvent.contentOffset.y;
+                const { y } = event.nativeEvent.contentOffset;
+                const index = Math.round(y / ITEM_HEIGHT);
+                setMiddle(Math.max(0, Math.min(index, items.length - 1)));
               }}
               scrollEventThrottle={16}
               contentOffset={{ x: 0, y: initialScrollY }}

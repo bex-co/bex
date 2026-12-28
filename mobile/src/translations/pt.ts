@@ -607,12 +607,20 @@ export const pt = {
       submit: "Atribuir tarefa",
       submitted: "Sessão atribuída.",
       openSession: "Abrir sessão",
-      noRepos: "Nenhum repositório conectado.",
+      reposError: "Não foi possível carregar os repositórios.",
+      noRepos:
+        "Ainda não há repositórios. Dê ao GitHub App do bex acesso a um repositório no desktop.",
+      refreshError:
+        "Não foi possível atualizar. Exibindo as opções carregadas anteriormente.",
+      setupError:
+        "Não foi possível carregar a configuração. Verifique sua conexão e tente novamente.",
       setupTitle: "Conclua a configuração no desktop",
       needGithub: "Conecte o GitHub no desktop para abrir pull requests.",
       needModelKey:
         "Um administrador do workspace precisa adicionar uma chave de provedor de modelo em Configurações → Agentes do workspace, no painel web, para executar sessões.",
-      needDesktop: "Não foi possível carregar as sessões. Tente novamente.",
+      notEnabledTitle: "As sessões de agente não estão configuradas",
+      notEnabled:
+        "Esta plataforma não ativou as sessões de agente na nuvem. Peça ao seu operador para configurar o gateway de sessões de agente.",
       connectGithub: "Conectar GitHub",
     },
     detail: {

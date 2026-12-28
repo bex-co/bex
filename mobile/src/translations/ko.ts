@@ -589,12 +589,20 @@ export const ko = {
       submit: "작업 할당",
       submitted: "세션을 할당했습니다.",
       openSession: "세션 열기",
-      noRepos: "연결된 저장소가 없습니다.",
+      reposError: "저장소를 불러오지 못했습니다.",
+      noRepos:
+        "아직 저장소가 없습니다. 데스크톱에서 bex GitHub App에 저장소 접근 권한을 부여하세요.",
+      refreshError:
+        "새로 고치지 못했습니다. 이전에 불러온 선택 항목을 표시합니다.",
+      setupError:
+        "설정을 불러오지 못했습니다. 연결 상태를 확인하고 다시 시도하세요.",
       setupTitle: "데스크톱에서 설정을 마무리하세요",
       needGithub: "풀 리퀘스트를 열려면 데스크톱에서 GitHub를 연결하세요.",
       needModelKey:
         "세션을 실행하려면 워크스페이스 관리자가 웹 대시보드의 워크스페이스 설정 → 에이전트에서 모델 제공업체 키를 추가해야 합니다.",
-      needDesktop: "세션을 불러오지 못했습니다. 다시 시도하세요.",
+      notEnabledTitle: "에이전트 세션이 구성되지 않았습니다",
+      notEnabled:
+        "이 플랫폼에서는 클라우드 에이전트 세션이 활성화되지 않았습니다. 운영자에게 에이전트 세션 게이트웨이 구성을 요청하세요.",
       connectGithub: "GitHub 연결",
     },
     detail: {

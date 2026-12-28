@@ -1,5 +1,5 @@
 import { ScreenToolbar } from "@/components/screen-toolbar";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -27,7 +27,10 @@ type Props = {
   selectedValue?: string;
   searchPlaceholder: string;
   cancelLabel: string;
+  /** Said when no item matches the search. */
   emptyLabel: string;
+  /** Drawn when there is no item to search. */
+  empty: ReactElement;
   onSelect: (value: string) => void;
   onCancel: () => void;
 };
@@ -45,6 +48,7 @@ export function SearchableListModal({
   searchPlaceholder,
   cancelLabel,
   emptyLabel,
+  empty,
   onSelect,
   onCancel,
 }: Props) {
@@ -131,7 +135,13 @@ export function SearchableListModal({
             keyExtractor={(item) => item.value}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
-            ListEmptyComponent={<Text style={styles.empty}>{emptyLabel}</Text>}
+            ListEmptyComponent={
+              items.length === 0 ? (
+                empty
+              ) : (
+                <Text style={styles.empty}>{emptyLabel}</Text>
+              )
+            }
             renderItem={({ item }) => {
               const selected = item.value === selectedValue;
               return (

@@ -12,6 +12,8 @@ import {
   StyleSheet,
   TextInput,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -32,13 +34,15 @@ import {
 import { useAuth } from "@/features/auth/auth-provider";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import {
   useForegroundPollInterval,
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { usePageOpened } from "@/common/hooks/use-page-opened";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useShortWindow } from "@/common/hooks/window-fit";
+import { FILLS_ROW, useShortWindow } from "@/common/hooks/window-fit";
+import { useCapabilities } from "@/features/capabilities/capabilities-provider";
 import { useAccessReturn } from "@/features/capabilities/use-access-return";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { openPage } from "@/features/navigation/open-page";
@@ -96,6 +100,8 @@ function shortRepo(full: string): string {
 
 // The most that fits the fixed height of a pill.
 const PILL_MAX_SCALE = 1.6;
+// The most that leaves the task a line above the keyboard.
+const NOTE_MAX_SCALE = 1.3;
 
 type OpenPicker = "repo" | "agent" | "model" | "sandbox" | null;
 
@@ -130,18 +136,27 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
     refetchUnlessSkipped(!operate.active, () => capabilities.refetch());
   const refreshRepos = () =>
     refetchUnlessSkipped(!create.active, () => repos.refetch());
-  useScreenRecovery({
+  const recovery = useScreenRecovery({
     query: capabilities,
     attempt: async () =>
       void (await Promise.all([refreshSetup(), refreshRepos()])),
   });
   useAccessReturn(operate, inView, refreshSetup);
   useAccessReturn(create, inView, refreshRepos);
+  const access = useCapabilities();
+  const readAgain = () => {
+    // Nothing is read until access is confirmed, and the page that says so is
+    // behind this one.
+    if (!operate.active || !create.active) void access.retry();
+    void recovery.manualRetry();
+  };
+  const readingAgain = recovery.pulling || access.rechecking;
   const [createSession] = useMutation(MobileCreateAgentSessionDocument);
 
   // A failed re-read must not take the form away.
-  const setup = capabilities.data ?? capabilities.previousData;
-  const caps = setup?.agentSessionCapabilities;
+  const setup = useLastAnswer(capabilities);
+  const repoRead = useLastAnswer(repos);
+  const caps = setup.data?.agentSessionCapabilities;
   const agents = caps?.agents ?? [];
   const ready = caps?.ready ?? false;
   const enabled = caps?.enabled ?? false;
@@ -156,7 +171,8 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
   const [agentTouched, setAgentTouched] = useState(false);
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [openPicker, setOpenPicker] = useState<OpenPicker>(null);
-  const [repoFreq, setRepoFreq] = useState<RepoFrequency>({});
+  // Null until the stored uses are read.
+  const [repoFreq, setRepoFreq] = useState<RepoFrequency | null>(null);
   const set = (patch: Partial<ComposerFields>) =>
     setFields((prev) => ({ ...prev, ...patch }));
   // iOS cannot take down a modal together with the list that is open on it.
@@ -164,12 +180,10 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
     if (!fields.prompt && openPicker === null) onClose();
   });
 
-  const repoList = useMemo(
-    () =>
-      ((repos.data ?? repos.previousData)?.repos ?? []).filter(
-        (r) => r?.fullName,
-      ),
-    [repos.data, repos.previousData],
+  const readRepos = repoRead.data?.repos;
+  const repoNames = useMemo(
+    () => (readRepos ?? []).flatMap((repo) => repo?.fullName ?? []),
+    [readRepos],
   );
 
   // Select a repo by name (shared by the quick pills and the full picker).
@@ -192,31 +206,26 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
   // Up to four most-used repos (recency breaks ties), filled from the list so
   // the row is useful before any history exists.
   const quickRepos = useMemo(
-    () =>
-      rankRepos(
-        repoFreq,
-        repoList.map((r) => r!.fullName!),
-        4,
-      ),
-    [repoFreq, repoList],
+    () => (repoFreq ? rankRepos(repoFreq, repoNames, 4) : []),
+    [repoFreq, repoNames],
   );
 
-  // Prefill the repo and agent so the composer is a
-  // single "ask + send" flow; both remain one tap away from a different pick.
+  // Prefill the most used repo and the first agent so the composer is a
+  // single "ask + send" flow; both remain one tap away from a different pick,
+  // which is never replaced.
   useEffect(() => {
     if (!ready) return;
     setFields((prev) => {
       let next = prev;
-      if (!prev.repo && repoList.length) {
-        const first = repoList[0]!;
-        next = { ...next, repo: first.fullName! };
+      if (!prev.repo && quickRepos.length) {
+        next = { ...next, repo: quickRepos[0] };
       }
       if (!prev.agent && agents.length) {
         next = { ...next, agent: agents[0].id };
       }
       return next;
     });
-  }, [ready, repoList, agents]);
+  }, [ready, quickRepos, agents]);
 
   const modelChoice = modelControl(
     agents.find((a) => a.id === fields.agent),
@@ -247,7 +256,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
       if (!id) throw new Error("no session id");
       setCreatedId(id);
       void recordRepoUse(repoUses, fields.repo).then(setRepoFreq);
-      return { data: { id }, feedback: "accepted-unverified" };
+      return { data: { id } };
     },
   });
 
@@ -276,8 +285,21 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
     canceled: t("safeActions.feedback.canceled"),
   };
 
-  const loadingCaps = (capabilities.loading || !operate.open) && !setup;
+  const loadingCaps =
+    !caps && !setup.error && (capabilities.loading || !operate.open);
   const composing = enabled && ready && !createdId;
+  // Why there is no repository to choose; null while they are read, too.
+  const noRepoNote =
+    repoRead.error && !readRepos
+      ? t("agentSessions.composer.reposError")
+      : repoRead.data && repoNames.length === 0
+        ? t("agentSessions.composer.noRepos")
+        : null;
+  const note =
+    noRepoNote ??
+    (setup.error || repoRead.error
+      ? t("agentSessions.composer.refreshError")
+      : null);
 
   const agentLabel = !agentTouched
     ? t("agentSessions.composer.agentAuto")
@@ -333,16 +355,32 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
             style={styles.flex}
             behavior={Platform.OS === "ios" ? "padding" : undefined}
           >
-            <TextInput
-              value={fields.prompt}
-              onChangeText={(prompt) => set({ prompt })}
-              placeholder={t("agentSessions.composer.promptPlaceholder")}
-              placeholderTextColor={theme.mutedForeground}
-              multiline
-              autoFocus
-              style={[styles.prompt, { color: theme.foreground }]}
-              textAlignVertical="top"
-            />
+            {/* Under the keyboard of a turned phone there is room beside the
+                task only. */}
+            <View style={[styles.flex, shortWindow && styles.beside]}>
+              <TextInput
+                value={fields.prompt}
+                onChangeText={(prompt) => set({ prompt })}
+                placeholder={t("agentSessions.composer.promptPlaceholder")}
+                placeholderTextColor={theme.mutedForeground}
+                multiline
+                autoFocus
+                style={[
+                  styles.prompt,
+                  shortWindow ? FILLS_ROW : styles.flex,
+                  { color: theme.foreground },
+                ]}
+                textAlignVertical="top"
+              />
+              {note ? (
+                <ReadNote
+                  text={note}
+                  reading={readingAgain}
+                  onReadAgain={readAgain}
+                  style={shortWindow && styles.noteBeside}
+                />
+              ) : null}
+            </View>
             {/* The repository control below offers these too. */}
             {quickRepos.length > 1 && !shortWindow ? (
               <ScrollView
@@ -469,6 +507,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
                   {t("agentSessions.composer.submitted")}
                 </Text>
                 <Button
+                  style={styles.cardAction}
                   onPress={() => {
                     onClose();
                     openPage(`/sessions/${createdId}`);
@@ -478,22 +517,42 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
                   {t("agentSessions.composer.openSession")}
                 </Button>
               </DashboardCard>
+            ) : !caps ? (
+              <DashboardCard>
+                <Text
+                  accessibilityRole="alert"
+                  style={[styles.body, { color: theme.mutedForeground }]}
+                >
+                  {t("agentSessions.composer.setupError")}
+                </Text>
+                <Button
+                  type="outline"
+                  style={styles.cardAction}
+                  onPress={readAgain}
+                  loading={readingAgain}
+                >
+                  {t("auth.retry")}
+                </Button>
+              </DashboardCard>
             ) : (
               <DashboardCard>
                 <Text style={[styles.title, { color: theme.foreground }]}>
-                  {t("agentSessions.composer.setupTitle")}
+                  {enabled
+                    ? t("agentSessions.composer.setupTitle")
+                    : t("agentSessions.composer.notEnabledTitle")}
                 </Text>
                 <Text style={[styles.body, { color: theme.mutedForeground }]}>
-                  {!caps?.github.connected
-                    ? t("agentSessions.composer.needGithub")
-                    : !caps?.modelKeyReady
-                      ? t("agentSessions.composer.needModelKey")
-                      : t("agentSessions.composer.needDesktop")}
+                  {!enabled
+                    ? t("agentSessions.composer.notEnabled")
+                    : !caps.github.connected
+                      ? t("agentSessions.composer.needGithub")
+                      : t("agentSessions.composer.needModelKey")}
                 </Text>
-                {!caps?.github.connected && caps?.github.installUrl ? (
+                {!caps.github.connected && caps.github.installUrl ? (
                   <Button
                     type="outline"
-                    onPress={() => openGitHub(caps?.github.installUrl)}
+                    style={styles.cardAction}
+                    onPress={() => openGitHub(caps.github.installUrl)}
                     accessibilityLabel={t(
                       "agentSessions.composer.connectGithub",
                     )}
@@ -513,10 +572,21 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
         searchPlaceholder={t("agentSessions.composer.searchRepo")}
         cancelLabel={t("agentSessions.composer.close")}
         emptyLabel={t("agentSessions.composer.searchEmpty")}
-        items={repoList.map((r) => ({
-          label: r!.fullName!,
-          value: r!.fullName!,
-        }))}
+        items={repoNames.map((name) => ({ label: name, value: name }))}
+        empty={
+          noRepoNote ? (
+            <ReadNote
+              text={noRepoNote}
+              reading={readingAgain}
+              onReadAgain={readAgain}
+            />
+          ) : (
+            <ActivityIndicator
+              color={theme.primary}
+              style={styles.readingRepos}
+            />
+          )
+        }
         selectedValue={fields.repo}
         onSelect={(value) => {
           selectRepo(value);
@@ -598,7 +668,8 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
         onCancel={submit.dismissConfirmation}
       />
       <SafeActionFeedbackView
-        outcome={submit.outcome}
+        // The card above says that the session was assigned.
+        outcome={createdId ? null : submit.outcome}
         messages={feedbackMessages}
         retryLabel={t("safeActions.refreshFirst")}
         dismissLabel={t("safeActions.dismiss")}
@@ -606,6 +677,48 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
         onDismiss={submit.dismissOutcome}
       />
     </Modal>
+  );
+}
+
+// What a read left to say, with the way to read again.
+function ReadNote({
+  text,
+  reading,
+  onReadAgain,
+  style,
+}: {
+  text: string;
+  reading: boolean;
+  onReadAgain: () => void;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const { t } = useTranslations();
+  const theme = useTheme().colorTheme;
+  return (
+    <View style={[styles.note, style]}>
+      <Label
+        accessibilityRole="alert"
+        maxScale={NOTE_MAX_SCALE}
+        style={[styles.noteText, { color: theme.warning }]}
+      >
+        {text}
+      </Label>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("auth.retry")}
+        accessibilityState={{ disabled: reading, busy: reading }}
+        disabled={reading}
+        onPress={onReadAgain}
+        style={[styles.noteAction, reading && styles.noteBusy]}
+      >
+        <Label
+          maxScale={NOTE_MAX_SCALE}
+          style={[styles.noteActionText, { color: theme.primary }]}
+        >
+          {t("auth.retry")}
+        </Label>
+      </Pressable>
+    </View>
   );
 }
 
@@ -689,11 +802,27 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  beside: { flexDirection: "row" },
   prompt: {
-    flex: 1,
     padding: gutter,
     fontSize: fontSizes.lg,
   },
+  note: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.md,
+    paddingHorizontal: gutter,
+  },
+  noteBeside: { width: "55%" },
+  noteText: {
+    flex: 1,
+    fontSize: fontSizes.sm,
+    lineHeight: fontSizes.sm * 1.5,
+  },
+  noteAction: { minHeight: 44, justifyContent: "center" },
+  noteBusy: { opacity: 0.45 },
+  noteActionText: { fontSize: fontSizes.md, fontWeight: fontWeights.medium },
+  readingRepos: { paddingVertical: space.xl },
   quickRow: { flexGrow: 0, height: 48 },
   quickRowContent: {
     flexDirection: "row",
@@ -745,4 +874,5 @@ const styles = StyleSheet.create({
     lineHeight: fontSizes.sm * 1.5,
     marginVertical: space.xs,
   },
+  cardAction: { marginTop: space.md },
 });

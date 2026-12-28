@@ -610,13 +610,20 @@ export const de = {
       submit: "Aufgabe zuweisen",
       submitted: "Sitzung zugewiesen.",
       openSession: "Sitzung öffnen",
-      noRepos: "Keine verbundenen Repositories.",
+      reposError: "Repositories konnten nicht geladen werden.",
+      noRepos:
+        "Noch keine Repositories. Gib der bex GitHub App am Desktop Zugriff auf ein Repository.",
+      refreshError:
+        "Aktualisieren nicht möglich. Zuvor geladene Auswahl wird angezeigt.",
+      setupError:
+        "Die Einrichtung konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.",
       setupTitle: "Einrichtung am Desktop abschließen",
       needGithub: "Verbinde GitHub am Desktop, um Pull Requests zu öffnen.",
       needModelKey:
         "Ein Workspace-Admin muss im Web-Dashboard unter Workspace-Einstellungen → Agents einen Modellanbieter-Schlüssel hinzufügen, damit Sitzungen laufen können.",
-      needDesktop:
-        "Sitzungen konnten nicht geladen werden. Versuche es erneut.",
+      notEnabledTitle: "Agent-Sitzungen sind nicht konfiguriert",
+      notEnabled:
+        "Diese Plattform hat Cloud-Agent-Sitzungen nicht aktiviert. Bitte deinen Betreiber, das Agent-Session-Gateway zu konfigurieren.",
       connectGithub: "GitHub verbinden",
     },
     detail: {

@@ -616,12 +616,20 @@ export const es = {
       submit: "Asignar tarea",
       submitted: "Sesión asignada.",
       openSession: "Abrir sesión",
-      noRepos: "No hay repositorios conectados.",
+      reposError: "No se pudieron cargar los repositorios.",
+      noRepos:
+        "Aún no hay repositorios. Da a la GitHub App de bex acceso a un repositorio en el escritorio.",
+      refreshError:
+        "No se pudo actualizar. Se muestran las opciones cargadas anteriormente.",
+      setupError:
+        "No se pudo cargar la configuración. Comprueba tu conexión e inténtalo de nuevo.",
       setupTitle: "Termina la configuración en el escritorio",
       needGithub: "Conecta GitHub en el escritorio para abrir pull requests.",
       needModelKey:
         "Un administrador del espacio de trabajo debe añadir una clave de proveedor de modelos en Configuración → Agentes del espacio de trabajo en el panel web para ejecutar sesiones.",
-      needDesktop: "No se pudieron cargar las sesiones. Inténtalo de nuevo.",
+      notEnabledTitle: "Las sesiones de agente no están configuradas",
+      notEnabled:
+        "Esta plataforma no ha habilitado las sesiones de agente en la nube. Pide a tu operador que configure el gateway de sesiones de agente.",
       connectGithub: "Conectar GitHub",
     },
     detail: {

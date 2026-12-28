@@ -569,12 +569,17 @@ export const zh = {
       submit: "分派任务",
       submitted: "会话已分派。",
       openSession: "打开会话",
-      noRepos: "没有已连接的代码仓库。",
+      reposError: "无法加载代码仓库。",
+      noRepos: "还没有代码仓库。请在桌面端授权 bex GitHub App 访问某个仓库。",
+      refreshError: "刷新失败。显示上次加载的选项。",
+      setupError: "无法加载设置。请检查网络连接后重试。",
       setupTitle: "请在桌面端完成设置",
       needGithub: "请在桌面端连接 GitHub 以便创建拉取请求。",
       needModelKey:
         "需要工作区管理员在网页版控制台的工作区“设置 → 智能体”中添加模型提供方密钥，才能运行会话。",
-      needDesktop: "智能体会话需要在桌面端配置。",
+      notEnabledTitle: "智能体会话尚未配置",
+      notEnabled:
+        "该平台尚未启用云端智能体会话。请联系运维配置智能体会话网关。",
       connectGithub: "连接 GitHub",
     },
     detail: {
