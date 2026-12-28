@@ -28,6 +28,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,8 +45,9 @@ import (
 // records every minute but one, and each read through the recorded source is
 // compared with the same read from Loki alone: counts equal bucket for bucket
 // (grouped, filtered, the missed minute's bucket included) and every
-// percentile is within the bucket ratio of quantile_over_time's. A read the
-// recorded minutes cover sends Loki only its two clipped edge reads.
+// percentile is within the bucket ratio of quantile_over_time's. A read
+// sends Loki only the minute each window bound cuts, clipped to the window,
+// and the missed minute (w22/150).
 func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 	lokiBase := strings.TrimRight(os.Getenv("BEX_TEST_LOKI_URL"), "/")
 	if lokiBase == "" {
@@ -160,14 +162,17 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 		}
 	}
 
-	// Loki behind a proxy that keeps the queries the recorded source sends.
+	// Loki behind a proxy that keeps the calls the recorded source sends.
 	target, _ := url.Parse(lokiBase)
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	var mu sync.Mutex
-	var lokiQueries []string
+	var lokiQueries []lokiCall
 	lokiProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
+		end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
 		mu.Lock()
-		lokiQueries = append(lokiQueries, r.URL.Query().Get("query"))
+		lokiQueries = append(lokiQueries, lokiCall{query: q.Get("query"), start: start, end: end, step: q.Get("step")})
 		mu.Unlock()
 		proxy.ServeHTTP(w, r)
 	}))
@@ -194,11 +199,13 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 		{Metric: MetricHTTPRequests, Resolution: 5 * time.Minute, GroupBy: "status"},
 		{Metric: MetricHTTPRequests, Resolution: 5 * time.Minute, GroupBy: "method"},
 		{Metric: MetricHTTPRequests, Resolution: 5 * time.Minute, StatusCodes: []string{"4xx", "500"}},
+		{Metric: MetricHTTPRequests, Resolution: 10 * time.Minute, GroupBy: "status"},
 		{Metric: MetricHTTPLatency, Resolution: 5 * time.Minute, Quantile: 0.5},
 		{Metric: MetricHTTPLatency, Resolution: 5 * time.Minute, Quantile: 0.9},
 		{Metric: MetricHTTPLatency, Resolution: 5 * time.Minute, Quantile: 0.99},
 		{Metric: MetricHTTPLatency, Resolution: time.Minute, Quantile: 0},
 		{Metric: MetricHTTPLatency, Resolution: 5 * time.Minute, Quantile: 0.9, GroupBy: "status"},
+		{Metric: MetricHTTPLatency, Resolution: 10 * time.Minute, Quantile: 0.9},
 	}
 	for _, req := range reads {
 		name := fmt.Sprintf("%s/%s/q%g/%s/%v", req.Metric, req.Resolution, req.Quantile, req.GroupBy, req.StatusCodes)
@@ -237,19 +244,17 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 				}
 			}
 			mu.Lock()
-			sent := append([]string(nil), lokiQueries...)
+			sent := slices.Clone(lokiQueries)
 			mu.Unlock()
-			// The whole buckets are covered except the missed minute's, which
-			// is the one whole-bucket query Loki gets; every other Loki read
-			// is an edge's, clipped to the window.
-			whole := 0
-			for _, q := range sent {
-				if !strings.Contains(q, lokiTSSec) {
-					whole++
-				}
+			// Every minute but the missed one was recorded, so Loki reads
+			// that minute, unclipped, and the minute each window bound cuts,
+			// clipped: at a 10-minute step too, where the missed minute lies
+			// in a bucket the recorded minutes cover in part.
+			if whole := wholeLokiCalls(sent); len(whole) != 1 || lokiSeconds(whole) != 60 || whole[0].end != missed.UnixNano() {
+				t.Errorf("Loki got the unclipped reads %+v, want one of the missed minute", whole)
 			}
-			if wantWhole := 1; whole != wantWhole {
-				t.Errorf("Loki got %d whole-bucket queries, want %d (the missed minute's bucket): %q", whole, wantWhole, sent)
+			if n := lokiSeconds(sent); n != 180 {
+				t.Errorf("Loki read %d s of lines, want 180: the missed minute and one at each end: %+v", n, sent)
 			}
 		})
 	}
@@ -318,13 +323,8 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if len(lokiQueries) != 2 {
-			t.Fatalf("Loki got %d queries, want the 2 clipped edges: %q", len(lokiQueries), lokiQueries)
-		}
-		for _, q := range lokiQueries {
-			if !strings.Contains(q, lokiTSSec) {
-				t.Errorf("Loki got a whole-bucket query for a covered window: %q", q)
-			}
+		if len(lokiQueries) != 2 || len(wholeLokiCalls(lokiQueries)) != 0 || lokiSeconds(lokiQueries) != 120 {
+			t.Fatalf("Loki got %+v, want the minute each window bound cuts, clipped", lokiQueries)
 		}
 	})
 }

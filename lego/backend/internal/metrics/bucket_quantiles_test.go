@@ -24,6 +24,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -287,17 +288,15 @@ func TestManyQuantilesNeedTheRequestLog(t *testing.T) {
 	}
 }
 
-// The source reads the lines per bucket as it reads a count: covered minutes
-// from Prometheus, the edges and the rest from Loki, and joins them by bucket.
+// The source reads the lines per bucket as it reads a count: recorded
+// minutes from Prometheus, the rest from Loki, and joins them by bucket.
 func TestLatencyBucketsReadFromBothStores(t *testing.T) {
 	req := recordedWindow(MetricHTTPLatency)
 	req.LatencyBuckets = true
 	whole := lokiRequestReads(req)[1]
 	firstCovered := whole.from/int64(time.Second) + 6*300
-	prom := &fakeRecordedProm{buckets: map[string]float64{"0.25": 3, recordedOverflowBucket: 9}, covered: func(ts int64) bool { return ts >= firstCovered }}
-	loki, calls := recordingLoki(t, func(c lokiCall) string {
-		return fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"bucket":"0.25"},"values":[[%d,"5"]]}]}}`, c.start/int64(time.Second))
-	})
+	prom := &fakeRecordedProm{buckets: map[string]float64{"0.25": 3, recordedOverflowBucket: 9}, unrecorded: func(m int64) bool { return m <= firstCovered-300 }}
+	loki, calls := lineLoki(t, lineLatency)
 	series, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
@@ -306,12 +305,13 @@ func TestLatencyBucketsReadFromBothStores(t *testing.T) {
 	if err != nil || len(groups) != 1 {
 		t.Fatalf("groups %v, %v; want one", groups, err)
 	}
-	covered := int(whole.to/int64(time.Second)-firstCovered)/300 + 1
-	if got := len(groups[0].times); got != covered+3 { // the edges, and the first uncovered point
-		t.Errorf("%d points, want the %d covered ones and Loki's 3", got, covered)
+	if got, want := len(groups[0].times), int((whole.to-whole.from)/int64(req.Resolution))+3; got != want {
+		t.Errorf("%d points, want %d: the edges and every whole bucket", got, want)
 	}
-	// The lines past the last bucket are not read again, unlike one
-	// percentile's: p99 is the last bound.
+	// The first edge and the uncovered buckets, which no recorded minute
+	// holds, and the minute the window's end cuts. The lines past the last
+	// bucket are not read again, unlike one percentile's: p99 is the last
+	// bound.
 	if got := len(calls()); got != 3 {
 		t.Errorf("Loki got %d calls, want 3: %+v", got, calls())
 	}
@@ -319,8 +319,9 @@ func TestLatencyBucketsReadFromBothStores(t *testing.T) {
 	if got := points[len(points)-2].Value; got != 131072 {
 		t.Errorf("p99 past the last bucket = %g, want its bound, 131072 s", got)
 	}
+	perBucket := regexp.MustCompile(`^sum by \(bucket\) \(count_over_time\(\{.*` + regexp.QuoteMeta("`"+recordedLatencyTemplate+"`") + ` \[\d+s\]\)\)$`)
 	for _, c := range calls() {
-		if !strings.HasPrefix(c.query, "sum by (bucket) (count_over_time({") || !strings.HasSuffix(c.query, "`"+recordedLatencyTemplate+"` [300s]))") {
+		if !perBucket.MatchString(c.query) {
 			t.Errorf("Loki was asked %q, want the lines per bucket", c.query)
 		}
 	}
@@ -350,7 +351,7 @@ func TestTooManyLatencyBucketsAreRefused(t *testing.T) {
 	for _, ns := range recordedLatencyBounds[40:64] {
 		buckets[recordedBucketName(ns)] = 1
 	}
-	prom := &fakeRecordedProm{buckets: buckets, covered: func(int64) bool { return true }}
+	prom := &fakeRecordedProm{buckets: buckets}
 	loki, calls := recordingLoki(t, func(lokiCall) string { return emptyMatrix })
 	if _, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), req); !errors.Is(err, errTooManyLatencyBuckets) || !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("a matrix past its budget = %v, want errTooManyLatencyBuckets", err)

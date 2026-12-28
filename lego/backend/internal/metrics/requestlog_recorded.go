@@ -31,12 +31,17 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// requestlog_recorded.go reads a request or latency chart's whole step buckets
-// from the series RequestLogRecorder writes, wherever they cover the bucket,
-// and from Loki for the rest (w22/m1206). A bucket is covered when every one
-// of its minutes was recorded, which the minute marker says. The edge buckets
-// keep their per-line clip in Loki (w4/m175, w22/m1176): a recorded minute
-// cannot be split.
+// requestlog_recorded.go reads a request or latency chart from the series
+// RequestLogRecorder writes wherever they hold its lines, and from Loki for
+// the rest (w22/m1206). A recorded minute m holds the lines in (m-60s, m],
+// and the minute marker says which minutes were recorded. A whole step bucket
+// all of whose minutes were recorded is read from the recorded series, one
+// with none from Loki. The two edge buckets, which the window clips, and a
+// whole bucket only some of whose minutes were recorded are read in parts
+// (w22/150): their minutes inside the window from the recorded series, and
+// from Loki only the minutes not recorded and the minute a window bound
+// cuts, which keeps its per-line clip (w4/m175). An edge at a day's step then
+// costs Loki a minute of lines instead of up to a day.
 
 // recordedQualifies reports whether a request read can read recorded series:
 // no host or path filter and no host breakdown (those fields are only in the
@@ -63,6 +68,19 @@ func recordedQualifies(req RequestMetricsRequest) bool {
 // uncovered buckets: past it, the closest runs are read as one, covered
 // buckets between them included (their Loki values are then dropped).
 const maxUncoveredRuns = 4
+
+// maxSplitBuckets bounds the whole buckets a recorded read splits into its
+// recorded minutes and Loki's gaps: past it, the oldest are read from Loki
+// whole. The recorder's delay leaves at most one such bucket at the end of a
+// window; skipped minutes leave one more.
+const maxSplitBuckets = 2
+
+// maxSplitGaps bounds the Loki calls of a split point: a whole bucket with
+// more gaps is read from Loki whole, and an edge from Loki alone.
+const maxSplitGaps = 3
+
+// minuteNs is a recorded minute in nanoseconds, as lokiRead bounds are.
+const minuteNs = int64(time.Minute)
 
 // recordedReader reads the series RequestLogRecorder writes, from
 // Prometheus at prom, and from Loki at loki what they do not cover.
@@ -92,10 +110,37 @@ func (r recordedReader) selector(name string, req RequestMetricsRequest) string 
 	return sel + r.scope + "}"
 }
 
-// coverageQuery is, at each point, how many of its bucket's minutes were
-// recorded: the bucket is covered when that is step/60.
-func (r recordedReader) coverageQuery(step int64) string {
-	return fmt.Sprintf("max(sum_over_time(%s{%s}[%ds]))", recordedMinuteSeries, strings.TrimPrefix(r.scope, ", "), step)
+// unrecordedQuery, evaluated at the end of a span of whole minutes, is 1 at
+// each minute of the span that was not recorded: a subquery on the minute
+// grid, which Prometheus 3 evaluates at the minutes in (end-span, end]. It
+// names the minutes the marker misses, usually the last 15 of a window
+// ending now, so its answer stays small however long the window.
+func (r recordedReader) unrecordedQuery(span int64) string {
+	return fmt.Sprintf("absent_over_time(%s{%s}[60s])[%ds:60s]", recordedMinuteSeries, strings.TrimPrefix(r.scope, ", "), span/int64(time.Second))
+}
+
+// unrecordedMinutes reads which minutes ending in (from, to] were not
+// recorded, by their ends (nanoseconds on the minute grid).
+func (r recordedReader) unrecordedMinutes(ctx context.Context, from, to int64) (map[int64]bool, error) {
+	u := fmt.Sprintf("%s/api/v1/query?%s", strings.TrimRight(r.prom, "/"), url.Values{
+		"query": {r.unrecordedQuery(to - from)},
+		"time":  {strconv.FormatInt(to/int64(time.Second), 10)},
+	}.Encode())
+	series, err := queryRangeMatrix(ctx, r.hc, u, "prometheus")
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]bool{}
+	for _, s := range series {
+		for _, p := range s.Points {
+			at, err := time.Parse(time.RFC3339, p.Timestamp)
+			if err != nil {
+				return nil, err
+			}
+			out[at.UnixNano()] = true
+		}
+	}
+	return out, nil
 }
 
 // countQuery is a request read's counts from recorded minutes. Like Loki's
@@ -137,61 +182,179 @@ func pointKey(ns int64) string {
 	return time.Unix(0, ns).UTC().Format(time.RFC3339)
 }
 
-// read answers a request read planned as reads (lokiRequestReads: the first
-// edge, the whole buckets, then the last edge when there is one) with the
-// whole buckets the recorded series cover read from Prometheus, and
-// everything else from Loki, as lokiReadAll would have read it.
+// recordedPlan is how a recorded read reads each of its points.
+type recordedPlan struct {
+	// covered are the whole buckets all of whose minutes were recorded, read
+	// from the recorded series; uncovered those none of whose were, read
+	// from Loki whole (uncoveredReads).
+	covered, uncovered []int64
+	// split are the points read in parts: the edges, and the whole buckets
+	// only some of whose minutes were recorded.
+	split []splitPoint
+}
+
+// splitPoint is a point whose lines lie in the minutes (from, to]. Those of
+// its minutes in (u, v] that were recorded are read from the recorded series
+// in one call, since a minute not recorded holds no sample there (u == v:
+// none), and each of its gaps from Loki: a run of minutes not recorded or
+// reaching past the window, where the window clips its lines.
+type splitPoint struct {
+	at, from, to, u, v int64
+	gaps               [][2]int64
+}
+
+// windowMinutes are the whole minutes of a window, as (a, b]: the minutes
+// ending after a and at or before b hold only lines inside it.
+func windowMinutes(start, end time.Time) (a, b int64) {
+	b = end.UnixNano()
+	return ceilMinute(start.UnixNano()), b - b%minuteNs
+}
+
+// ceilMinute rounds ns up to the minute.
+func ceilMinute(ns int64) int64 {
+	if r := ns % minuteNs; r != 0 {
+		ns += minuteNs - r
+	}
+	return ns
+}
+
+// planRecorded plans a read planned as reads (lokiRequestReads: the first
+// edge, the whole buckets, then the last edge when there is one) given the
+// minutes not recorded. The first edge's lines lie in the minutes (a-60s,
+// first], the first of which reaches back before the window, and the last
+// edge's in (last-step, end rounded up to the minute].
+func planRecorded(req RequestMetricsRequest, reads []lokiRead, unrecorded map[int64]bool) recordedPlan {
+	stepNs := stepSeconds(req.Resolution) * int64(time.Second)
+	a, b := windowMinutes(req.Start, req.End)
+	// split is the point at whose lines lie in (from, to]; ok when some of
+	// those minutes were recorded and Loki reads at most maxSplitGaps runs.
+	split := func(at, from, to int64) (sp splitPoint, ok bool) {
+		sp = splitPoint{at: at, from: from, to: to, u: from, v: from}
+		gap := int64(-1)
+		for m := from + minuteNs; m <= to; m += minuteNs {
+			if m > a && m <= b && !unrecorded[m] {
+				ok = true
+				if gap >= 0 {
+					sp.gaps = append(sp.gaps, [2]int64{gap, m - minuteNs})
+					gap = -1
+				}
+				continue
+			}
+			if gap < 0 {
+				gap = m - minuteNs
+			}
+		}
+		if gap >= 0 {
+			sp.gaps = append(sp.gaps, [2]int64{gap, to})
+		}
+		if ok {
+			sp.u, sp.v = max(from, a), min(to, b)
+		}
+		return sp, ok && len(sp.gaps) <= maxSplitGaps
+	}
+	// edge is an edge split, or read from Loki alone.
+	edge := func(at, from, to int64) splitPoint {
+		if sp, ok := split(at, from, to); ok {
+			return sp
+		}
+		return splitPoint{at: at, from: from, to: to, u: from, v: from, gaps: [][2]int64{{from, to}}}
+	}
+	var p recordedPlan
+	first := reads[0].from
+	p.split = append(p.split, edge(first, a-minuteNs, first))
+	var partial []splitPoint
+	for t := reads[1].from; t <= reads[1].to; t += stepNs {
+		switch sp, ok := split(t, t-stepNs, t); {
+		case ok && len(sp.gaps) == 0:
+			p.covered = append(p.covered, t)
+		case ok:
+			partial = append(partial, sp)
+		default:
+			p.uncovered = append(p.uncovered, t)
+		}
+	}
+	if n := len(partial) - maxSplitBuckets; n > 0 {
+		for _, sp := range partial[:n] {
+			p.uncovered = append(p.uncovered, sp.at)
+		}
+		slices.Sort(p.uncovered)
+		partial = partial[n:]
+	}
+	p.split = append(p.split, partial...)
+	if len(reads) > 2 {
+		last := reads[2].to
+		p.split = append(p.split, edge(last, last-stepNs, ceilMinute(req.End.UnixNano())))
+	}
+	return p
+}
+
+// recordsNothing reports whether the plan reads no recorded minute.
+func (p recordedPlan) recordsNothing() bool {
+	if len(p.covered) > 0 {
+		return false
+	}
+	for _, sp := range p.split {
+		if sp.u < sp.v {
+			return false
+		}
+	}
+	return true
+}
+
+// read answers a request read planned as reads (lokiRequestReads) from the
+// recorded series wherever they hold its lines and from Loki for the rest
+// (planRecorded). With no recorded minute in its window it is read from
+// Loki as lokiReadAll reads it.
 func (r recordedReader) read(ctx context.Context, req RequestMetricsRequest, reads []lokiRead) ([]MetricSeries, error) {
 	step := stepSeconds(req.Resolution)
 	stepNs := step * int64(time.Second)
 	whole := reads[1]
-	coverage, err := r.promRange(ctx, r.coverageQuery(step), whole.from, whole.to, step)
+	a, b := windowMinutes(req.Start, req.End)
+	unrecorded, err := r.unrecordedMinutes(ctx, a, b)
 	if err != nil {
 		return nil, fmt.Errorf("coverage: %w", err)
 	}
-	minutes := float64(step / 60)
-	marked := map[string]bool{}
-	for _, s := range coverage {
-		for _, p := range s.Points {
-			if p.Value == minutes {
-				marked[p.Timestamp] = true
-			}
-		}
-	}
-	var covered, uncovered []int64
-	for t := whole.from; t <= whole.to; t += stepNs {
-		if marked[pointKey(t)] {
-			covered = append(covered, t)
-		} else {
-			uncovered = append(uncovered, t)
-		}
-	}
-	if len(covered) == 0 {
+	plan := planRecorded(req, reads, unrecorded)
+	if plan.recordsNothing() {
 		return lokiReadAll(ctx, r.hc, r.loki, reads, step)
 	}
 
-	edges := []lokiRead{reads[0]}
-	if len(reads) > 2 {
-		edges = append(edges, reads[2])
-	}
 	var recorded []MetricSeries
 	var overflow []int64
-	var fromLoki []MetricSeries
+	var uncovered []MetricSeries
+	split := make([][]MetricSeries, len(plan.split))
 	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() (err error) {
-		recorded, overflow, err = r.readSeries(gctx, req, covered[0], covered[len(covered)-1], step)
-		return err
-	})
-	g.Go(func() (err error) {
-		fromLoki, err = lokiReadAll(gctx, r.hc, r.loki, append(edges, uncoveredReads(whole.query, uncovered, stepNs)...), step)
-		return err
-	})
+	if c := plan.covered; len(c) > 0 {
+		g.Go(func() (err error) {
+			recorded, overflow, err = r.readSeries(gctx, req, c[0], c[len(c)-1], step)
+			return err
+		})
+	}
+	if len(plan.uncovered) > 0 {
+		g.Go(func() (err error) {
+			uncovered, err = lokiReadAll(gctx, r.hc, r.loki, uncoveredReads(whole.query, plan.uncovered, stepNs), step)
+			return err
+		})
+	}
+	for i, sp := range plan.split {
+		g.Go(func() (err error) {
+			split[i], err = r.readSplit(gctx, req, sp)
+			return err
+		})
+	}
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}
 	keep := map[string]bool{}
-	for _, t := range covered {
+	for _, t := range plan.covered {
 		keep[pointKey(t)] = true
+	}
+	// The covered points' range also reads the points between them, whose
+	// values are dropped: only a covered point's overflow counts.
+	overflow = slices.DeleteFunc(overflow, func(t int64) bool { return !keep[pointKey(t)] })
+	fromLoki := uncovered
+	for _, s := range split {
+		fromLoki = append(fromLoki, s...)
 	}
 	if len(overflow) > 0 {
 		// A percentile that lies above the last latency bucket is not in the
@@ -206,6 +369,103 @@ func (r recordedReader) read(ctx context.Context, req RequestMetricsRequest, rea
 		fromLoki = append(fromLoki, more...)
 	}
 	return joinRecorded(fromLoki, recorded, keep), nil
+}
+
+// readSplit reads a split point: its recorded minutes from the recorded
+// series and each of its gaps from Loki, added up at the point. A percentile
+// is read from the lines per latency bucket of both, or, when it lies above
+// the last bucket, from Loki's lines alone.
+func (r recordedReader) readSplit(ctx context.Context, req RequestMetricsRequest, sp splitPoint) ([]MetricSeries, error) {
+	percentile := req.Metric == MetricHTTPLatency && !req.LatencyBuckets
+	lokiReq := req
+	lokiReq.LatencyBuckets = req.LatencyBuckets || (percentile && sp.u < sp.v)
+	parts := make([][]MetricSeries, 1+len(sp.gaps))
+	g, gctx := errgroup.WithContext(ctx)
+	if sp.u < sp.v {
+		g.Go(func() (err error) {
+			run := spanning(req, sp.v-sp.u)
+			query := r.countQuery(run)
+			if req.Metric == MetricHTTPLatency {
+				query = r.bucketQuery(run)
+			}
+			parts[0], err = r.promRange(gctx, query, sp.v, sp.v, 60)
+			return err
+		})
+	}
+	for i, gap := range sp.gaps {
+		g.Go(func() (err error) {
+			parts[i+1], err = r.lokiSpan(gctx, lokiReq, gap[0], gap[1])
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	at := pointKey(sp.at)
+	all := stampAt(slices.Concat(parts...), at)
+	if !percentile || sp.u == sp.v {
+		return addByLabels(all), nil
+	}
+	groups, err := latencyGroups(all)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MetricSeries, 0, len(groups))
+	for _, group := range groups {
+		v, ok := recordedQuantile(req.Quantile, group.counts[0])
+		if !ok {
+			exact, err := r.lokiSpan(ctx, req, sp.from, sp.to)
+			return stampAt(exact, at), err
+		}
+		out = append(out, MetricSeries{Labels: group.labels, Points: []MetricPoint{{Timestamp: at, Value: v}}})
+	}
+	return out, nil
+}
+
+// lokiSpan reads the lines in the minutes (from, to] from Loki, at to,
+// clipped to the window where those minutes reach past it.
+func (r recordedReader) lokiSpan(ctx context.Context, req RequestMetricsRequest, from, to int64) ([]MetricSeries, error) {
+	a, b := windowMinutes(req.Start, req.End)
+	var clip string
+	if from < a || to > b {
+		clip = lokiEntryWindow(req.Start, req.End)
+	}
+	return lokiQueryRange(ctx, r.hc, r.loki, lokiRead{lokiRequestQueryFor(spanning(req, to-from), clip), to, to}, 60)
+}
+
+// stampAt moves every point of series, each read at the end of a split
+// point's minutes, to the point at.
+func stampAt(series []MetricSeries, at string) []MetricSeries {
+	for _, s := range series {
+		for i := range s.Points {
+			s.Points[i].Timestamp = at
+		}
+	}
+	return series
+}
+
+// spanning is req with its queries' range span nanoseconds instead of its
+// step: the lines in the span that ends at the point a query is read at.
+func spanning(req RequestMetricsRequest, span int64) RequestMetricsRequest {
+	req.Resolution = time.Duration(span)
+	return req
+}
+
+// addByLabels adds up the series of each label set point by point
+// (sumSeries), in label order.
+func addByLabels(series []MetricSeries) []MetricSeries {
+	groups := map[string][]MetricSeries{}
+	for _, s := range series {
+		key := labelSetKey(s.Labels)
+		groups[key] = append(groups[key], s)
+	}
+	out := make([]MetricSeries, 0, len(groups))
+	for _, key := range slices.Sorted(maps.Keys(groups)) {
+		if sum, ok := sumSeries(groups[key][0].Labels, groups[key]); ok {
+			out = append(out, sum)
+		}
+	}
+	return out
 }
 
 // uncoveredReads reads the points from Loki with the whole-bucket query, a

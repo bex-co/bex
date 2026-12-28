@@ -57,9 +57,9 @@ const lokiLatencyNanoDivisor = "1000000000"
 // host/path filter or a per-host breakdown, and the unfiltered count and
 // latency too (w4/m119, w4/605). Any other metric yields no series rather than
 // an error. A read the recorded series can answer (recordedQualifies) reads
-// the whole buckets they cover from Prometheus at prom (BEX_PROM_URL), and only
-// the rest from Loki (w22/m1206). A failed recorded read is read from Loki
-// alone. An empty prom reads Loki alone.
+// the minutes they hold from Prometheus at prom (BEX_PROM_URL), and only the
+// rest from Loki (w22/m1206, w22/150). A failed recorded read is read from
+// Loki alone. An empty prom reads Loki alone.
 func NewRecordedRequestMetricsSource(loki, prom string, hc *http.Client) RequestMetricsSource {
 	return newRecordedRequestMetricsSource(loki, prom, hc, nil)
 }

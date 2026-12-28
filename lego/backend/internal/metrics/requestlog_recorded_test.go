@@ -19,10 +19,12 @@ package metrics
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,66 +33,139 @@ import (
 	"time"
 )
 
-// w22/m1206: a request or latency read takes the whole buckets the recorded
-// minutes cover from Prometheus and everything else from Loki. The values
-// themselves are compared with Loki's on the pinned stores
-// (requestlog_recorded_stores_test.go); these pin the routing.
+// w22/m1206, w22/150: a request or latency read takes what the recorded
+// minutes hold from Prometheus and everything else from Loki. The fakes
+// below serve one world of request lines, so every read here is compared
+// with the same read of Loki alone; the pinned stores do the same with real
+// lines (requestlog_recorded_stores_test.go).
 
-// fakeRecordedProm answers the recorded source's query_range calls: the
-// coverage query with covered (the points whose minutes were all recorded),
-// a count query with count at every point it asks for, and a bucket query
-// with buckets (bucket label -> lines) at every point. fail makes every call
-// a 500.
+// lineOffsets are where the fakes' lines lie in every minute: one line each,
+// lineLatency seconds long. A window that starts 30 s past a minute starts
+// on a line.
+var lineOffsets = []time.Duration{10 * time.Second, 30 * time.Second, 50 * time.Second}
+
+const lineLatency = 0.2
+
+// linesIn counts the fakes' lines in (from, to] that lie in [lo, hi], in
+// nanoseconds.
+func linesIn(from, to, lo, hi int64) float64 {
+	n := 0.0
+	for m := from - from%minuteNs; m <= to; m += minuteNs {
+		for _, off := range lineOffsets {
+			if l := m + int64(off); l > from && l <= to && l >= lo && l <= hi {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// latencyBucket is the recorder's bucket of a latency in seconds.
+func latencyBucket(seconds float64) string {
+	i, _ := slices.BinarySearch(recordedLatencyBounds, int64(seconds*1e9))
+	if i == len(recordedLatencyBounds) {
+		return recordedOverflowBucket
+	}
+	return recordedBucketName(recordedLatencyBounds[i])
+}
+
+var (
+	rangeRE    = regexp.MustCompile(`\[(\d+)s\]`)
+	subqueryRE = regexp.MustCompile(`\[(\d+)s:60s\]`)
+	clipFromRE = regexp.MustCompile(lokiTSSec + ` > (\d+) or \(` + lokiTSSec + ` == \d+ and ` + lokiTSNano + ` >= (\d+)\)`)
+	clipToRE   = regexp.MustCompile(lokiTSSec + ` < (\d+) or \(` + lokiTSSec + ` == \d+ and ` + lokiTSNano + ` <= (\d+)\)`)
+)
+
+// rangeSeconds is the range a query counts lines in.
+func rangeSeconds(query string) int64 {
+	m := rangeRE.FindStringSubmatch(query)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.ParseInt(m[1], 10, 64)
+	return n
+}
+
+// matrix is a query_range answer of one series per label set.
+func matrix(series map[string][]string) string {
+	var result []string
+	for _, labels := range slices.Sorted(maps.Keys(series)) {
+		result = append(result, fmt.Sprintf(`{"metric":{%s},"values":[%s]}`, labels, strings.Join(series[labels], ",")))
+	}
+	return fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[%s]}}`, strings.Join(result, ","))
+}
+
+// fakeRecordedProm answers the recorded source's Prometheus calls over the
+// fakes' lines: every minute was recorded but those unrecorded names (by
+// their end, Unix seconds), each with its lines, or, given buckets, those
+// lines per latency bucket. fail makes every call a 500.
 type fakeRecordedProm struct {
-	covered func(ts int64) bool
-	count   float64
-	buckets map[string]float64
-	fail    bool
+	unrecorded func(minute int64) bool
+	buckets    map[string]float64
+	fail       bool
 
 	mu      sync.Mutex
 	queries []string
 }
 
+func (f *fakeRecordedProm) recorded(minute int64) bool {
+	return f.unrecorded == nil || !f.unrecorded(minute)
+}
+
 func (f *fakeRecordedProm) start(t *testing.T) string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		query := q.Get("query")
 		f.mu.Lock()
-		f.queries = append(f.queries, q.Get("query"))
+		f.queries = append(f.queries, query)
 		f.mu.Unlock()
 		if f.fail {
 			http.Error(w, "boom", http.StatusInternalServerError)
 			return
 		}
+		series := map[string][]string{}
+		if r.URL.Path == "/api/v1/query" {
+			// The minutes the marker misses.
+			at, _ := strconv.ParseInt(q.Get("time"), 10, 64)
+			span, _ := strconv.ParseInt(subqueryRE.FindStringSubmatch(query)[1], 10, 64)
+			for m := at - span + 60; m <= at; m += 60 {
+				if !f.recorded(m) {
+					series[""] = append(series[""], fmt.Sprintf(`[%d,"1"]`, m))
+				}
+			}
+			_, _ = fmt.Fprint(w, matrix(series))
+			return
+		}
 		start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
 		end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
 		step, _ := strconv.ParseInt(q.Get("step"), 10, 64)
-		series := func(labels string, value func(ts int64) (float64, bool)) string {
-			var values []string
-			for ts := start; ts <= end; ts += step {
-				if v, ok := value(ts); ok {
-					values = append(values, fmt.Sprintf(`[%d,"%g"]`, ts, v))
-				}
-			}
-			return fmt.Sprintf(`{"metric":{%s},"values":[%s]}`, labels, strings.Join(values, ","))
-		}
-		var result []string
-		query := q.Get("query")
-		switch {
-		case strings.Contains(query, recordedMinuteSeries):
-			result = append(result, series("", func(ts int64) (float64, bool) {
-				if f.covered(ts) {
-					return float64(step / 60), true
-				}
-				return float64(step/60) - 1, true
-			}))
-		case strings.Contains(query, recordedLinesSeries):
-			result = append(result, series("", func(int64) (float64, bool) { return f.count, true }))
-		case strings.Contains(query, recordedLatencySeries):
-			for b, n := range f.buckets {
-				result = append(result, series(fmt.Sprintf(`"bucket":%q`, b), func(int64) (float64, bool) { return n, true }))
+		span := rangeSeconds(query)
+		perMinute := map[string]float64{"": float64(len(lineOffsets))}
+		if strings.Contains(query, recordedLatencySeries) {
+			perMinute = f.buckets
+			if perMinute == nil {
+				perMinute = map[string]float64{latencyBucket(lineLatency): float64(len(lineOffsets))}
 			}
 		}
-		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[%s]}}`, strings.Join(result, ","))
+		for ts := start; ts <= end; ts += step {
+			minutes := 0.0
+			for m := ts - span + 60; m <= ts; m += 60 {
+				if f.recorded(m) {
+					minutes++
+				}
+			}
+			if minutes == 0 {
+				continue
+			}
+			for b, n := range perMinute {
+				labels := ""
+				if b != "" {
+					labels = fmt.Sprintf(`"bucket":%q`, b)
+				}
+				series[labels] = append(series[labels], fmt.Sprintf(`[%d,"%g"]`, ts, minutes*n))
+			}
+		}
+		_, _ = fmt.Fprint(w, matrix(series))
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -102,28 +177,53 @@ func (f *fakeRecordedProm) calls() []string {
 	return slices.Clone(f.queries)
 }
 
-// lokiAnswering is a fake Loki whose every query_range answers value at each
-// point it asks for.
-func lokiAnswering(t *testing.T, value float64) (*httptest.Server, func() []lokiCall) {
+// lineLoki is a fake Loki over the fakes' lines: a count query counts the
+// lines its range and window clip hold at each point, a bucket query the
+// same lines in the bucket of latency, and a percentile query answers
+// latency wherever there is a line.
+func lineLoki(t *testing.T, latency float64) (*httptest.Server, func() []lokiCall) {
 	return recordingLoki(t, func(c lokiCall) string {
 		step, _ := strconv.ParseInt(c.step, 10, 64)
-		var values []string
-		for ts := c.start / int64(time.Second); ts <= c.end/int64(time.Second); ts += step {
-			values = append(values, fmt.Sprintf(`[%d,"%g"]`, ts, value))
+		span := rangeSeconds(c.query) * int64(time.Second)
+		lo, hi := int64(math.MinInt64), int64(math.MaxInt64)
+		if m := clipFromRE.FindStringSubmatch(c.query); m != nil {
+			s, _ := strconv.ParseInt(m[1], 10, 64)
+			ns, _ := strconv.ParseInt(m[2], 10, 64)
+			lo = s*int64(time.Second) + ns
 		}
-		return fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[%s]}]}}`, strings.Join(values, ","))
+		if m := clipToRE.FindStringSubmatch(c.query); m != nil {
+			s, _ := strconv.ParseInt(m[1], 10, 64)
+			ns, _ := strconv.ParseInt(m[2], 10, 64)
+			hi = s*int64(time.Second) + ns
+		}
+		series := map[string][]string{}
+		for ts := c.start; ts <= c.end; ts += step * int64(time.Second) {
+			n := linesIn(ts-span, ts, lo, hi)
+			if n == 0 {
+				continue
+			}
+			labels, value := "", n
+			switch {
+			case strings.Contains(c.query, "quantile_over_time"):
+				value = latency
+			case strings.Contains(c.query, recordedLatencyStage):
+				labels = fmt.Sprintf(`"bucket":%q`, latencyBucket(latency))
+			}
+			series[labels] = append(series[labels], fmt.Sprintf(`[%d,"%g"]`, ts/int64(time.Second), value))
+		}
+		return matrix(series)
 	})
 }
 
 // recordedWindow is a 2-hour read at a 5-minute step that starts and ends
-// mid-bucket, so it has both edge reads.
+// mid-bucket, on a line, so it has both edge reads.
 func recordedWindow(metric string) RequestMetricsRequest {
 	start := time.Unix(1797830400, 0).Add(90 * time.Second)
 	return RequestMetricsRequest{Namespace: "tea-a", App: "web", Metric: metric, Quantile: 0.9,
 		Start: start, End: start.Add(2 * time.Hour), Resolution: 5 * time.Minute}
 }
 
-// wholeLokiCalls are the calls that are not an edge's clipped read.
+// wholeLokiCalls are the calls that are not clipped to the window.
 func wholeLokiCalls(calls []lokiCall) []lokiCall {
 	var out []lokiCall
 	for _, c := range calls {
@@ -134,70 +234,78 @@ func wholeLokiCalls(calls []lokiCall) []lokiCall {
 	return out
 }
 
-func TestRecordedReadTakesCoveredBucketsFromPrometheusAndTheRestFromLoki(t *testing.T) {
-	req := recordedWindow(MetricHTTPRequests)
-	whole := lokiRequestReads(req)[1]
-	firstCovered := whole.from/int64(time.Second) + 6*300
-	prom := &fakeRecordedProm{count: 7, covered: func(ts int64) bool { return ts >= firstCovered }}
-	loki, calls := lokiAnswering(t, 3)
-	series, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), req)
+// lokiSeconds is how many seconds of lines Loki was asked to read.
+func lokiSeconds(calls []lokiCall) int64 {
+	var n int64
+	for _, c := range calls {
+		step, _ := strconv.ParseInt(c.step, 10, 64)
+		points := (c.end-c.start)/(step*int64(time.Second)) + 1
+		n += points * rangeSeconds(c.query)
+	}
+	return n
+}
+
+// readBoth reads req from the recorded source and from Loki alone, over
+// the same lines, and fails unless they agree: counts and lines per bucket
+// equal, percentiles within recordedQuantile's bound. It returns the calls
+// the recorded read sent Loki.
+func readBoth(t *testing.T, prom *fakeRecordedProm, req RequestMetricsRequest) []lokiCall {
+	t.Helper()
+	loki, calls := lineLoki(t, lineLatency)
+	want, err := NewRecordedRequestMetricsSource(loki.URL, "", nil)(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(series) != 1 {
-		t.Fatalf("%d series, want 1: %v", len(series), series)
+	before := len(calls())
+	got, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The buckets before the series begin are Loki's (3), never zero; the
-	// covered ones Prometheus's (7); the two edges Loki's.
-	var got []string
-	for _, p := range series[0].Points {
-		got = append(got, strconv.FormatFloat(p.Value, 'g', -1, 64))
+	if len(want) == 0 {
+		t.Fatal("Loki alone read nothing")
 	}
-	var want []string
-	want = append(want, "3") // first edge
-	for ts := whole.from / int64(time.Second); ts <= whole.to/int64(time.Second); ts += 300 {
-		if ts >= firstCovered {
-			want = append(want, "7")
-		} else {
-			want = append(want, "3")
+	if len(got) != len(want) {
+		t.Fatalf("%d series, Loki alone %d: %v, %v", len(got), len(want), got, want)
+	}
+	for i := range want {
+		if labelSetKey(got[i].Labels) != labelSetKey(want[i].Labels) || len(got[i].Points) != len(want[i].Points) {
+			t.Fatalf("series %d: %v, Loki alone %v", i, got[i], want[i])
+		}
+		for j, w := range want[i].Points {
+			g := got[i].Points[j]
+			percentile := req.Metric == MetricHTTPLatency && !req.LatencyBuckets
+			if g.Timestamp != w.Timestamp || (!percentile && g.Value != w.Value) || (percentile && !withinRecordedBound(g.Value, w.Value)) {
+				t.Errorf("series %v at %s: %g, Loki alone %g at %s", want[i].Labels, g.Timestamp, g.Value, w.Value, w.Timestamp)
+			}
 		}
 	}
-	want = append(want, "3") // last edge
-	if !slices.Equal(got, want) {
-		t.Errorf("points %v, want %v", got, want)
-	}
-	if !slices.IsSortedFunc(series[0].Points, func(a, b MetricPoint) int { return strings.Compare(a.Timestamp, b.Timestamp) }) {
-		t.Errorf("points out of time order: %v", series[0].Points)
-	}
-	w := wholeLokiCalls(calls())
-	if len(w) != 1 || w[0].start != whole.from || w[0].end != firstCovered*int64(time.Second)-300*int64(time.Second) {
+	return calls()[before:]
+}
+
+func TestRecordedReadTakesCoveredBucketsFromPrometheusAndTheRestFromLoki(t *testing.T) {
+	req := recordedWindow(MetricHTTPRequests)
+	whole := lokiRequestReads(req)[1]
+	// The series begin 6 buckets into the whole ones.
+	firstCovered := whole.from/int64(time.Second) + 6*300
+	prom := &fakeRecordedProm{unrecorded: func(m int64) bool { return m <= firstCovered-300 }}
+	calls := readBoth(t, prom, req)
+	w := wholeLokiCalls(calls)
+	if len(w) != 1 || w[0].start != whole.from || w[0].end != (firstCovered-300)*int64(time.Second) || rangeSeconds(w[0].query) != 300 {
 		t.Errorf("Loki's whole-bucket reads %+v, want one over the uncovered points only", w)
 	}
 }
 
-func TestRecordedReadOfACoveredWindowSendsLokiOnlyItsEdges(t *testing.T) {
-	for _, metric := range []string{MetricHTTPRequests, MetricHTTPLatency} {
-		t.Run(metric, func(t *testing.T) {
-			prom := &fakeRecordedProm{count: 7, buckets: map[string]float64{"0.25": 10}, covered: func(int64) bool { return true }}
-			loki, calls := lokiAnswering(t, 3)
-			if _, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), recordedWindow(metric)); err != nil {
-				t.Fatal(err)
-			}
-			if got := calls(); len(got) != 2 || len(wholeLokiCalls(got)) != 0 {
-				t.Errorf("Loki got %+v, want only the 2 clipped edge reads", got)
-			}
-		})
-	}
-}
-
-// w22/108: a service's Metrics page reads Total Requests and Response Times
-// at Render's request steps, 4 minutes up to 12 hours, 30 minutes up to 2 days
-// and a day beyond. Each is whole minutes, so a covered window at each reads
-// its whole buckets from the recorded series and only its two edges from Loki.
-func TestRecordedReadServesTheMetricsPageRequestSteps(t *testing.T) {
+// w22/150: a read the recorded minutes cover sends Loki a minute of lines at
+// each end of its window, the minute the bound cuts, clipped to the window,
+// whatever its step: the dashboard's request steps (w22/108) and a 5,040 s
+// one. Before, each edge read a whole step of lines: up to a day each at 7
+// days.
+func TestACoveredReadSendsLokiAMinuteAtEachEnd(t *testing.T) {
 	for _, c := range []struct{ span, step time.Duration }{
+		{2 * time.Hour, 5 * time.Minute},
 		{12 * time.Hour, 4 * time.Minute},
 		{48 * time.Hour, 30 * time.Minute},
+		{7 * 24 * time.Hour, 5040 * time.Second},
 		{7 * 24 * time.Hour, 24 * time.Hour},
 		{30 * 24 * time.Hour, 24 * time.Hour},
 	} {
@@ -205,24 +313,136 @@ func TestRecordedReadServesTheMetricsPageRequestSteps(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%s/%s", c.span, c.step, metric), func(t *testing.T) {
 				req := recordedWindow(metric)
 				req.End, req.Resolution = req.Start.Add(c.span), c.step
-				prom := &fakeRecordedProm{count: 7, buckets: map[string]float64{"0.25": 10}, covered: func(int64) bool { return true }}
-				loki, calls := lokiAnswering(t, 3)
-				series, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), req)
-				if err != nil {
-					t.Fatal(err)
-				}
+				prom := &fakeRecordedProm{}
+				calls := readBoth(t, prom, req)
 				if len(prom.calls()) == 0 {
 					t.Error("Prometheus got no call, want the recorded series read")
 				}
-				if got := calls(); len(got) != 2 || len(wholeLokiCalls(got)) != 0 {
-					t.Errorf("Loki got %+v, want only the 2 clipped edge reads", got)
+				first := req.Start.Truncate(time.Minute).Add(time.Minute).UnixNano()
+				last := req.End.Truncate(time.Minute).Add(time.Minute).UnixNano()
+				if len(calls) != 2 || len(wholeLokiCalls(calls)) != 0 || lokiSeconds(calls) != 120 {
+					t.Fatalf("Loki got %+v, want a clipped minute at each end", calls)
 				}
-				whole := lokiRequestReads(req)[1]
-				if want := int((whole.to-whole.from)/int64(c.step)) + 3; len(series) != 1 || len(series[0].Points) != want {
-					t.Errorf("series %v, want one of %d points: an edge, the whole buckets, an edge", series, want)
+				for _, c := range calls {
+					if c.start != c.end || (c.end != first && c.end != last) {
+						t.Errorf("Loki read the minute ending %s, want the ones ending %s and %s",
+							time.Unix(0, c.end).UTC(), time.Unix(0, first).UTC(), time.Unix(0, last).UTC())
+					}
 				}
 			})
 		}
+	}
+}
+
+// w22/150: in the first minutes after midnight the recorder has not yet
+// recorded the last 15 minutes of the day before, so a day-step read's last
+// whole bucket is recorded only in part. Its recorded minutes come from
+// Prometheus and the rest from Loki, never as zero and never by reading the
+// whole day from Loki again; so does a bucket a skipped minute splits.
+func TestAPartlyRecordedBucketReadsTheRestFromLoki(t *testing.T) {
+	midnight := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	for _, metric := range []string{MetricHTTPRequests, MetricHTTPLatency} {
+		t.Run(metric, func(t *testing.T) {
+			now := midnight.Add(5*time.Minute + 30*time.Second)
+			req := RequestMetricsRequest{Namespace: "tea-a", App: "web", Metric: metric, Quantile: 0.9,
+				Start: now.Add(-7 * 24 * time.Hour), End: now, Resolution: 24 * time.Hour}
+			delayed := now.Add(-20 * time.Minute).Truncate(time.Minute).Unix()
+			skipped := midnight.Add(-3*24*time.Hour - 7*time.Hour).Unix()
+			prom := &fakeRecordedProm{unrecorded: func(m int64) bool { return m > delayed || m == skipped }}
+			calls := readBoth(t, prom, req)
+			for _, c := range calls {
+				if span := rangeSeconds(c.query); span > 16*60 {
+					t.Errorf("Loki read %d s of lines ending %s, want at most the 16 minutes the recorder has not recorded", span, time.Unix(0, c.end).UTC())
+				}
+			}
+			var spans []int64
+			for _, c := range wholeLokiCalls(calls) {
+				spans = append(spans, rangeSeconds(c.query))
+			}
+			slices.Sort(spans)
+			// The skipped minute, and the day before midnight's last 15
+			// minutes; the rest of both days is Prometheus's.
+			if want := []int64{60, 15 * 60}; !slices.Equal(spans, want) {
+				t.Errorf("Loki read whole minutes for %v s, want %v", spans, want)
+			}
+		})
+	}
+}
+
+// w22/150: whatever its window, step and recorded minutes, a recorded read
+// answers what Loki alone answers over the same lines: a window starting or
+// ending on the step grid, on a minute or between lines, minutes not yet
+// recorded at its end, before the series begin, or skipped here and there.
+// A read every minute of which was recorded sends Loki at most a minute at
+// each end.
+func TestRecordedReadAnswersWhatLokiDoes(t *testing.T) {
+	rng := rand.New(rand.NewPCG(150, 22))
+	base := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	steps := []int64{60, 120, 300, 900, 3600, 5040, 86400}
+	// offset is somewhere in [0, step): on the grid, on a minute, on a line,
+	// or anywhere to the nanosecond.
+	offset := func(step int64) time.Duration {
+		switch rng.IntN(4) {
+		case 0:
+			return 0
+		case 1:
+			return time.Duration(rng.Int64N(step/60)) * time.Minute
+		case 2:
+			return time.Duration(rng.Int64N(step/60))*time.Minute + lineOffsets[rng.IntN(len(lineOffsets))]
+		default:
+			return time.Duration(rng.Int64N(step * int64(time.Second)))
+		}
+	}
+	for trial := range 300 {
+		step := steps[rng.IntN(len(steps))]
+		stepD := time.Duration(step) * time.Second
+		start := base.Add(time.Duration(rng.IntN(3))*stepD + offset(step))
+		end := start.Add(time.Duration(1+rng.IntN(12))*stepD + offset(step))
+		req := RequestMetricsRequest{Namespace: "tea-a", App: "web", Quantile: []float64{0, 0.5, 0.9, 1}[rng.IntN(4)],
+			Start: start, End: end, Resolution: stepD}
+		switch rng.IntN(3) {
+		case 0:
+			req.Metric = MetricHTTPRequests
+		case 1:
+			req.Metric = MetricHTTPLatency
+		default:
+			req.Metric, req.LatencyBuckets = MetricHTTPLatency, true
+		}
+		var pattern string
+		var unrecorded func(int64) bool
+		span := end.Unix() - start.Unix()
+		switch rng.IntN(5) {
+		case 0:
+			pattern = "every minute recorded"
+		case 1:
+			pattern = "the last minutes not yet recorded"
+			after := end.Add(-time.Duration(rng.IntN(30)) * time.Minute).Unix()
+			unrecorded = func(m int64) bool { return m > after }
+		case 2:
+			pattern = "the series begin inside the window"
+			before := start.Unix() + rng.Int64N(span)
+			unrecorded = func(m int64) bool { return m <= before }
+		case 3:
+			pattern = "minutes skipped here and there"
+			skipped := map[int64]bool{}
+			for range 1 + rng.IntN(6) {
+				at := start.Truncate(time.Minute).Unix() + 60*rng.Int64N(span/60+2)
+				for i := range 1 + rng.Int64N(20) {
+					skipped[at+60*i] = true
+				}
+			}
+			unrecorded = func(m int64) bool { return skipped[m] }
+		default:
+			pattern = "every other minute skipped"
+			unrecorded = func(m int64) bool { return m/60%2 == 0 }
+		}
+		t.Run(fmt.Sprintf("%d/%s/%ds/%s", trial, req.Metric, step, pattern), func(t *testing.T) {
+			t.Logf("window %s to %s, latency buckets %v, p%g", start.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano), req.LatencyBuckets, req.Quantile*100)
+			calls := readBoth(t, &fakeRecordedProm{unrecorded: unrecorded}, req)
+			if unrecorded == nil && len(lokiRequestReads(req)) > 1 && lokiSeconds(calls) > 120 {
+				t.Errorf("Loki read %d s of lines for a recorded window, want at most a minute at each end: %+v", lokiSeconds(calls), calls)
+			}
+		})
 	}
 }
 
@@ -240,8 +460,8 @@ func TestRecordedReadsThatStayOnLoki(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			req := recordedWindow(MetricHTTPRequests)
 			change(&req)
-			prom := &fakeRecordedProm{count: 7, covered: func(int64) bool { return true }}
-			loki, calls := lokiAnswering(t, 3)
+			prom := &fakeRecordedProm{}
+			loki, calls := lineLoki(t, lineLatency)
 			if _, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), req); err != nil {
 				t.Fatal(err)
 			}
@@ -258,29 +478,58 @@ func TestRecordedReadsThatStayOnLoki(t *testing.T) {
 func TestRecordedReadFallsBackToLokiWhenPrometheusFails(t *testing.T) {
 	req := recordedWindow(MetricHTTPRequests)
 	prom := &fakeRecordedProm{fail: true}
-	loki, calls := lokiAnswering(t, 3)
-	series, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), req)
-	if err != nil {
+	loki, calls := lineLoki(t, lineLatency)
+	if _, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), req); err != nil {
 		t.Fatalf("a failed Prometheus read must fall back to Loki, got %v", err)
 	}
 	if len(prom.calls()) == 0 {
 		t.Fatal("Prometheus got no call")
 	}
-	if len(calls()) != len(lokiRequestReads(req)) || len(wholeLokiCalls(calls())) != 1 {
-		t.Errorf("Loki got %+v, want a whole Loki read", calls())
+	if !sameCalls(calls(), lokiCallsOf(lokiRequestReads(req), req)) {
+		t.Errorf("Loki got %+v, want a read of Loki alone", calls())
 	}
-	for _, p := range series[0].Points {
-		if p.Value != 3 {
-			t.Fatalf("point %v is not Loki's", p)
+}
+
+// lokiCallsOf are the calls reads make, as recordingLoki keeps them.
+func lokiCallsOf(reads []lokiRead, req RequestMetricsRequest) []lokiCall {
+	var out []lokiCall
+	for _, r := range reads {
+		out = append(out, lokiCall{query: r.query, start: r.from, end: r.to, step: strconv.FormatInt(stepSeconds(req.Resolution), 10)})
+	}
+	return out
+}
+
+// With no recorded minute in its window, as before the recorder's series
+// begin, a read is Loki's alone.
+func TestAReadWithNoRecordedMinuteIsLokis(t *testing.T) {
+	req := recordedWindow(MetricHTTPLatency)
+	prom := &fakeRecordedProm{unrecorded: func(int64) bool { return true }}
+	loki, calls := lineLoki(t, lineLatency)
+	if _, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if !sameCalls(calls(), lokiCallsOf(lokiRequestReads(req), req)) {
+		t.Errorf("Loki got %+v, want a read of Loki alone", calls())
+	}
+}
+
+// sameCalls reports whether two sets of calls are the same, in any order.
+func sameCalls(a, b []lokiCall) bool {
+	key := func(calls []lokiCall) []string {
+		var out []string
+		for _, c := range calls {
+			out = append(out, fmt.Sprint(c))
 		}
+		return slices.Sorted(slices.Values(out))
 	}
+	return slices.Equal(key(a), key(b))
 }
 
 func TestRecordedLatencyPastTheLastBucketIsReadFromLoki(t *testing.T) {
 	req := recordedWindow(MetricHTTPLatency)
 	// 90% of the lines in the +Inf bucket: p90 is past the last bound.
-	prom := &fakeRecordedProm{buckets: map[string]float64{"0.25": 1, recordedOverflowBucket: 9}, covered: func(int64) bool { return true }}
-	loki, calls := lokiAnswering(t, 1e6)
+	prom := &fakeRecordedProm{buckets: map[string]float64{"0.25": 1, recordedOverflowBucket: 9}}
+	loki, calls := lineLoki(t, 1e6)
 	series, err := NewRecordedRequestMetricsSource(loki.URL, prom.start(t), nil)(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
