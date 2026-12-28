@@ -501,14 +501,17 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
 - **What stays as it is:** an image with a `dockerd` at `/usr/local/sbin` already, and one that does not run as root.
 - **An image without Docker** gets the small file too, because Docker can be installed in the sandbox later and nothing of bex's sees that ([w9-routine/179](../.pm/w9-routine/done/179.md)). In a sandbox created before 2026-12-28 02:24Z such an image has no `/usr/local/sbin/dockerd`, and plain `dockerd` fails there after the installation: `/opt/opensandbox/bex-dockerd`, run in its place, starts the daemon the same way. Until Docker is installed, `dockerd` there says that it is not, and how to install it, as it does on the default image. So `command -v dockerd` finds a file in every such sandbox, and a script that asks whether Docker is there has to ask for `docker`, as Docker's own does. Writing the file adds about 10 ms to a sandbox's first start (measured under gVisor on arm64).
 - **An image with an `/etc/docker/daemon.json` of its own** keeps the file, and the wrapper adds only the settings it leaves out ([w9-routine/177](../.pm/w9-routine/done/177.md)). In a sandbox created before 2026-12-28 00:13Z such an image has no `/usr/local/sbin/dockerd`, and plain `dockerd` starts there only when the file has every setting. `features` counts as one setting, so a file that names it needs `"containerd-snapshotter": false` in it too: without that, Docker 29 keeps the image store whose mounts fail now and then.
-- **An address range of the customer's own** (`bip` or `default-address-pools`, in the file or on the command line) needs nothing more, on every image ([w9-routine/182](../.pm/w9-routine/182.md)): the wrapper's NAT rule holds for every source address but the sandbox's own. That one is left out because gVisor drops the sandbox's own pings under the rule. In a sandbox created before the images with this rule were pinned, only `172.16.0.0/12` and `192.168.0.0/16` have a way out. There, add the range by hand once `dockerd` runs: `iptables-legacy -t nat -A POSTROUTING -s 10.211.0.0/24 -o eth0 -j MASQUERADE`.
+- **An address range of the customer's own** (`bip` or `default-address-pools`, in the file or on the command line) needs nothing more ([w9-routine/182](../.pm/w9-routine/blocked/182.md)): the wrapper's NAT rule holds for every source address but the sandbox's own. That one is left out because gVisor drops the sandbox's own pings under the rule.
+  - **Since when:** in a customer's own image, for every sandbox created since 2026-12-28 07:21Z. The default image and an agent session's get it with the first deploy that carries `fda4fb7bb6`.
+  - **In an older sandbox** only `172.16.0.0/12` and `192.168.0.0/16` have a way out. Add another range by hand, as root, once `dockerd` runs: `iptables-legacy -t nat -A POSTROUTING -s 10.211.0.0/24 -o eth0 -j MASQUERADE`.
+  - **A new `bip` after the first start** stops `dockerd`, because gVisor cannot take the old address off the bridge. Delete the bridge first: `ip link del docker0` ([w9-routine/183](../.pm/w9-routine/183.md)).
 - **In a snapshot** the small file is saved with the rest of the disk. It holds no setting: the wrapper that each new sandbox brings reads Docker's version and the network whenever the daemon starts. Where there is no wrapper it starts the image's own daemon.
 - **What the image needs:** `iptables-legacy`, which Debian's and Ubuntu's `iptables` package and `docker:dind` have, and which Alpine has as a package of its own. Without it `dockerd` starts and says what is missing: containers on a bridge have no way out. In an image with no `ip` command the wrapper takes 1,450 for the MTU.
 - **A daemon started by its full path,** such as `/usr/bin/dockerd`, gets none of the settings.
 
 `scripts/sandbox-own-image-docker-check.sh` checks the wrapper in CI for Docker 27, 28 and 29, under the pool's own gVisor.
 
-**Walked on production, 2026-12-27** (pin `3d61c8dcb608`), and on 2026-12-28 the two images with a `daemon.json` (execd image `7a0163ba81`) and the one without Docker (`cf0a99fe67`), with Docker 29.10.2 in `bex-canary`:
+**Walked on production, 2026-12-27** (pin `3d61c8dcb608`), and on 2026-12-28 the two images with a `daemon.json` (execd image `7a0163ba81`), the one without Docker (`cf0a99fe67`) and the two address ranges (`6ff369c7e4`), with Docker 29.10.2 in `bex-canary`:
 
 | Imported image | Result |
 | --- | --- |
@@ -517,6 +520,8 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
 | `docker:29-dind` whose `daemon.json` sets only a label | plain `dockerd` with the label and MTU 1450, `hello-world`, the same Compose service, a way out from the bridge, and the file unchanged. After a suspension it starts again with its images |
 | `docker:29-dind` with every setting in its `daemon.json`, MTU 1400 | the same, with a bridge of 1400 |
 | `debian:12-slim`, Docker installed in the sandbox with Docker's own script | plain `dockerd`, `hello-world`, the same Compose service, MTU 1450 and a way out from the bridge. After a suspension it starts again with its images. The same in a sandbox restored from a filesystem snapshot that was taken before the installation |
+| `docker:29-dind`, with `dockerd --bip 10.211.0.1/24` | a container on the bridge fetches a page from the internet |
+| `debian:12-slim`, Docker installed in the sandbox, with a `default-address-pools` of `10.210.0.0/16` in its `daemon.json` | containers on the bridge and on a Compose network fetch a page from the internet, after a suspension too |
 
 **What differs from a machine with Docker on it:**
 
