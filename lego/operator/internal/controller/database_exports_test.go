@@ -98,6 +98,9 @@ func TestLogicalExportJobShape(t *testing.T) {
 			t.Fatal("database password must be a Secret ref, never a literal")
 		}
 	}
+	if mode := envValue(dump.Env, "PGSSLMODE"); mode != "require" {
+		t.Fatalf("PGSSLMODE = %q, want require: an export connects with TLS only", mode)
+	}
 	upload := job.Spec.Template.Spec.Containers[0]
 	if upload.Image != publishDefaultAWSCLIImageForTest() || !strings.Contains(upload.Args[0], "aws s3 cp") {
 		t.Fatalf("upload container = %+v", upload)

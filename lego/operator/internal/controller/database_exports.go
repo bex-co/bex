@@ -414,6 +414,9 @@ func exportJob(db *appv1alpha1.Database, request appv1alpha1.DatabaseExportReque
 	}
 }
 
+// databaseSecretEnv is the libpq environment for a database's own Secret. It
+// connects with TLS only, which CloudNativePG always serves, and like bex-api's
+// own dials does not verify the certificate (ADR009 § SQL connections require TLS).
 func databaseSecretEnv(secretName string) []corev1.EnvVar {
 	fromSecret := func(key string) *corev1.EnvVarSource {
 		return &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
@@ -427,6 +430,7 @@ func databaseSecretEnv(secretName string) []corev1.EnvVar {
 		{Name: "PGUSER", ValueFrom: fromSecret("username")},
 		{Name: "PGPASSWORD", ValueFrom: fromSecret("password")},
 		{Name: "PGDATABASE", ValueFrom: fromSecret("dbname")},
+		{Name: "PGSSLMODE", Value: "require"},
 	}
 }
 
