@@ -7199,7 +7199,11 @@ func checkCronJobSchedule(schedule string) error {
 // (", * * * *") — is refused too (w4/197): the CronJob would
 // accept it and silently never run, while the header promised "Next run:
 // now". robfig/cron's Next reports that as the zero time after searching
-// five years, so a leap-day schedule (Feb 29) still passes.
+// five years, so a leap-day schedule (Feb 29) still passes — except across
+// a non-leap century year, where the previous leap day is eight years out
+// (2096 to 2104) and one Next call from 2099 finds nothing. cronScheduleFires
+// steps the search forward a year at a time, as the dashboard's analytic
+// neverFires check has always read Feb 29 as firing.
 func checkCronSchedule(s string) error {
 	if len(strings.Fields(s)) != 5 {
 		return errCronScheduleFormat
@@ -7208,12 +7212,26 @@ func checkCronSchedule(s string) error {
 	if err != nil {
 		return errCronScheduleFormat
 	}
-	if sched.Next(time.Now().UTC()).IsZero() {
+	if !cronScheduleFires(sched, time.Now().UTC()) {
 		return core.NewBadRequestError(cronScheduleNeverFires,
 			fmt.Sprintf("schedule %q never fires: no date and time matches all of its fields (e.g. February 31)", s),
 			map[string]any{"field": "schedule"})
 	}
 	return nil
+}
+
+// cronScheduleFires reports whether sched fires at or after now. robfig's
+// Next searches only five years ahead, so a match further out reports zero;
+// step a year at a time instead. Twelve years covers the sparsest firing
+// pattern (29 February, longest gap eight years across a non-leap century
+// year) with margin, and a schedule that never fires still terminates.
+func cronScheduleFires(sched cron.Schedule, now time.Time) bool {
+	for t := now; !t.After(now.AddDate(12, 0, 0)); t = t.AddDate(1, 0, 0) {
+		if !sched.Next(t).IsZero() {
+			return true
+		}
+	}
+	return false
 }
 
 // The codes a schedule's refusal carries: one that is missing or not a 5-field

@@ -21,6 +21,9 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
+
+	"github.com/robfig/cron/v3"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -84,5 +87,40 @@ func TestValidCronScheduleVectors(t *testing.T) {
 	// Keeps the loop from passing vacuously if the file is emptied or reshaped.
 	if counts[""] < 10 || counts[cronScheduleInvalid] < 10 || counts[cronScheduleNeverFires] < 5 {
 		t.Fatalf("vector table too small: %v", counts)
+	}
+}
+
+// TestCronScheduleFiresAcrossNonLeapCentury pins the never-fires check
+// against robfig's five-year Next horizon: from 2099 the next 29 February
+// is 2104's, five years and two months out, so one Next call reports zero
+// and read as SCHEDULE_NEVER_FIRES — while the dashboard's analytic check
+// accepts the same schedule. The stepped search fires at 2099, and a date
+// that never exists (31 February) still terminates as never-firing.
+func TestCronScheduleFiresAcrossNonLeapCentury(t *testing.T) {
+	now2099 := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		schedule string
+		want     bool
+	}{
+		{"0 0 29 2 *", true},
+		{"0 0 31 2 *", false},
+		{"0 0 30 2 *", false},
+		{"* * * * *", true},
+	} {
+		sched, err := cron.ParseStandard(tc.schedule)
+		if err != nil {
+			t.Fatalf("ParseStandard(%q): %v", tc.schedule, err)
+		}
+		if got := cronScheduleFires(sched, now2099); got != tc.want {
+			t.Errorf("cronScheduleFires(%q, 2099) = %v, want %v", tc.schedule, got, tc.want)
+		}
+	}
+	// From just after the 2096 leap day the next match is eight years out.
+	sched, err := cron.ParseStandard("0 0 29 2 *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cronScheduleFires(sched, time.Date(2096, 3, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Error("cronScheduleFires(29 Feb, 2096-03-01) = false, want true (next fires 2104)")
 	}
 }

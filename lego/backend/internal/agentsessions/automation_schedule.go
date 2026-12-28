@@ -400,7 +400,7 @@ func (c *compiledSchedule) tooCloseAcrossMidnights(now time.Time) bool {
 	day := wallDate(wallOf(now, c.loc))
 	var prevDay time.Time // wall midnight of the previous active day
 	for range 200_000 {
-		w := c.spec.Next(day.Add(-time.Minute))
+		w := c.specNextWall(day.Add(-time.Minute), endDay.AddDate(1, 0, 0))
 		if w.IsZero() {
 			return false
 		}
@@ -468,8 +468,17 @@ func (c *compiledSchedule) next(after time.Time) (time.Time, bool) {
 		out = c.s.RunAt.UTC()
 	} else {
 		w := wallOf(after, c.loc).Add(-maxDSTShift)
+		bound := w.AddDate(12, 0, 0)
+		if c.s.EndsAt != nil {
+			// A fire must land before EndsAt; its wall can precede that
+			// instant's wall by at most a DST gap, so two days of slack
+			// past EndsAt's wall bound the search.
+			if eb := wallOf(*c.s.EndsAt, c.loc).Add(48 * time.Hour); eb.Before(bound) {
+				bound = eb
+			}
+		}
 		for range 400 { // up to maxDSTShift of per-minute walls, then the answer
-			w = c.spec.Next(w)
+			w = c.specNextWall(w, bound)
 			if w.IsZero() {
 				return time.Time{}, false
 			}
@@ -486,6 +495,26 @@ func (c *compiledSchedule) next(after time.Time) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return out, true
+}
+
+// specNextWall is spec.Next with robfig's five-year search horizon stepped
+// forward a year at a time until bound. One call reports zero for a match
+// more than five years out — 29 February across a non-leap century year is
+// eight years from the previous leap day (2096 to 2104) — which read as
+// "never fires" and quietly ended such a schedule at its 2096 fire.
+// Twelve years covers the sparsest firing pattern (29 February, longest
+// gap eight years) with margin, and a spec that never fires (31 February)
+// still terminates at bound.
+func (c *compiledSchedule) specNextWall(w, bound time.Time) time.Time {
+	for {
+		if n := c.spec.Next(w); !n.IsZero() {
+			return n
+		}
+		w = w.AddDate(1, 0, 0)
+		if w.After(bound) {
+			return time.Time{}
+		}
+	}
 }
 
 // wallOf renders t's wall clock in loc as a UTC time (seconds precision).

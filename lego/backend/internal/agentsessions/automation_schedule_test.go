@@ -458,6 +458,49 @@ func TestAutomationScheduleValidateOnlyFutureFires(t *testing.T) {
 	}
 }
 
+// robfig's Next searches only five years ahead, so one call from just after
+// the 2096 leap day finds no 29 February — the next is 2104's, eight years
+// on, 2100 not being a leap year. That zero read as "never fires": Next
+// ended the schedule at its 2096 fire, and Validate at 2099 refused a
+// schedule that does fire in 2104. The search steps forward year by year.
+func TestAutomationScheduleFeb29AcrossNonLeapCentury(t *testing.T) {
+	utc := time.UTC
+	s := AutomationSchedule{Frequency: "custom", Cron: "0 0 29 2 *", Timezone: "UTC"}
+	leap2096 := time.Date(2096, 2, 29, 0, 0, 0, 0, utc)
+	leap2104 := time.Date(2104, 2, 29, 0, 0, 0, 0, utc)
+
+	if n, ok := s.Next(leap2096); !ok || !n.Equal(leap2104) {
+		t.Fatalf("Next(2096 leap day) = %v, %v; want %v, true", n, ok, leap2104)
+	}
+	if n, ok := s.Next(time.Date(2096, 3, 1, 0, 0, 0, 0, utc)); !ok || !n.Equal(leap2104) {
+		t.Fatalf("Next(2096-03-01) = %v, %v; want %v, true", n, ok, leap2104)
+	}
+	// The execute path agrees: firing the 2096 tick schedules 2104 next.
+	fire, next, missed := s.Advance(leap2096, time.Date(2096, 3, 1, 0, 0, 0, 0, utc))
+	if !fire.Equal(leap2096) || missed != 0 || next == nil || !next.Equal(leap2104) {
+		t.Fatalf("Advance = %v, %v, %d; want %v, %v, 0", fire, next, missed, leap2096, leap2104)
+	}
+	// Admission agrees: at 2099 the schedule still fires (in 2104).
+	if err := s.Validate(time.Date(2099, 1, 1, 0, 0, 0, 0, utc)); err != nil {
+		t.Fatalf("Validate(2099) = %v, want valid", err)
+	}
+	// Bounded by an EndsAt before 2104, the stepped search stops there.
+	bounded := s
+	bounded.EndsAt = tp(time.Date(2100, 1, 1, 0, 0, 0, 0, utc))
+	if n, ok := bounded.Next(time.Date(2096, 3, 1, 0, 0, 0, 0, utc)); ok {
+		t.Fatalf("Next with EndsAt 2100 = %v, true; want finished", n)
+	}
+	// A date that never exists still terminates as never-fires.
+	never := AutomationSchedule{Frequency: "custom", Cron: "0 0 31 2 *", Timezone: "UTC"}
+	if n, ok := never.Next(time.Date(2099, 1, 1, 0, 0, 0, 0, utc)); ok {
+		t.Fatalf("Next(31 Feb) = %v, true; want finished", n)
+	}
+	err := never.Validate(time.Date(2099, 1, 1, 0, 0, 0, 0, utc))
+	if err == nil || schedCode(t, err) != CodeAutomationScheduleInvalid {
+		t.Fatalf("Validate(31 Feb) = %v; want %s", err, CodeAutomationScheduleInvalid)
+	}
+}
+
 func TestAutomationScheduleAdvance(t *testing.T) {
 	utc := time.UTC
 	every5 := AutomationSchedule{Frequency: "custom", Cron: "*/5 * * * *", Timezone: "UTC"}
