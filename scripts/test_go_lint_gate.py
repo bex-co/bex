@@ -119,6 +119,54 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.run_gate(("docs/a.md", "more\n")), "")
 
 
+class RelintTests(unittest.TestCase):
+    CONFIG, MAKEFILE = "lego/%s/.golangci.yml", "lego/operator/Makefile"
+    PLUGINS = "lego/operator/.custom-gcl.yml"
+    PLAN = "lint backend ./internal/api\nlint cli ./...\ndeadcode backend cli\n"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        git(self.repo, "init", "-q", "-b", "main")
+        self.commit({self.CONFIG % "backend": "min-complexity: 60\n", self.CONFIG % "cli": "min-complexity: 60\n",
+                     self.MAKEFILE: "GOLANGCI_LINT_VERSION ?= v2.0.0\nDEADCODE_VERSION ?= v0.1.0\n",
+                     self.PLUGINS: "version: v2.0.0\nplugins:\n  - module: a\n    version: v0.1.0\n"})
+
+    def commit(self, files):
+        for path, text in files.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "x")
+
+    def relint(self, passed="HEAD~1", plan=PLAN):
+        done = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/go_lint_gate.py"), "--relint", passed, "HEAD"],
+                              cwd=self.repo, input=plan, check=True, capture_output=True, text=True)
+        return done.stdout.strip().splitlines()
+
+    def test_only_the_module_whose_config_changed_is_linted_again(self):
+        self.commit({self.CONFIG % "backend": "min-complexity: 50\n", "lego/backend/a.go": "package a\n"})
+        self.assertEqual(self.relint(), ["lint backend ./internal/api"])
+        self.commit({self.CONFIG % "types": "a config the module did not have\n"})
+        self.assertEqual(self.relint(plan="lint types ./tiers\n" + self.PLAN), ["lint types ./tiers"])
+
+    def test_a_new_golangci_lint_version_lints_every_planned_module_again(self):
+        self.commit({self.MAKEFILE: "GOLANGCI_LINT_VERSION ?= v2.1.0\nDEADCODE_VERSION ?= v0.1.0\n"})
+        self.assertEqual(self.relint(), ["lint backend ./internal/api", "lint cli ./..."])
+        self.commit({self.PLUGINS: "version: v2.1.0\nplugins:\n  - module: a\n    version: v0.1.0\n"})
+        self.assertEqual(self.relint(), ["lint backend ./internal/api", "lint cli ./..."])
+
+    def test_any_other_change_lints_nothing_again(self):
+        self.commit({"lego/backend/a.go": "package a\n", "lego/cli/go.mod": "module cli\n",
+                     self.CONFIG % "operator": "min-complexity: 50\n",
+                     self.MAKEFILE: "GOLANGCI_LINT_VERSION ?= v2.0.0\nDEADCODE_VERSION ?= v0.2.0\n"})
+        self.assertEqual(self.relint(), [])
+
+    def test_a_passing_commit_git_no_longer_has_lints_again(self):
+        self.assertEqual(self.relint(passed="0" * 40), ["lint backend ./internal/api", "lint cli ./..."])
+
+
 # Stands in for golangci-lint: a function with more than three `if`s is an issue
 # on its `func` line, as gocyclo reports one. --new-from-merge-base would hide
 # it, so the stub refuses the flag.

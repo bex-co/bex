@@ -151,7 +151,10 @@
 #      one heavy analysis at a time on the machine (scripts/heavy_lock.py).
 #      Blocks: workers ran the full `make lint` by hand instead, and four
 #      deadcode runs at once ran the machine out of memory (w22/m1221).
-#      go-lint.yml runs all of it after the push.
+#      go-lint.yml runs all of it after the push. A clean rebase skips it with
+#      the suites, but golangci-lint runs again for a module whose
+#      .golangci.yml, or the pinned golangci-lint version, the rebase changed
+#      (w6/458): a limit main had just lowered was not applied to the push.
 #  27. The push changes a path mobile-test.yml runs on (read from the workflow;
 #      markdown excluded) and the app's checks fail: the generated GraphQL
 #      types match the backend's checked-in schema, then `yarn test` (format,
@@ -1120,16 +1123,20 @@ suite_cache_write() { # <suite> <key> [original full pass time]
 
 # Own-change reuse (see the header) skips only the suites: every fast gate
 # still runs against the current <base>.
-own_change_passed() {
+own_change_passed() { # sets own_passed_head, the commit it passed at
   local cached_head cached_ts age
   suite_cache_read own "$own_change" || return 1
+  own_passed_head=$cached_head
   echo "ship-gates: this push's own change passed every suite at ${cached_head:0:10} (${age}s ago); no suite re-runs for $base's newer commits, which CI tests (set BEX_SHIP_GATES_NO_CACHE=1 to force)" >&2
 }
-own_reused=0
+own_reused=0 own_passed_head=""
 if own_change_passed; then
   own_reused=1
   analytics_changed="" cli_changed="" native_changed="" backend_changed="" dashboard_changed="" mobile_changed="" operator_changed=""
-  go_lint_plan="" gitops_changed=""
+  gitops_changed=""
+  # Gate 26 skips with the suites, except golangci-lint on a module whose rules
+  # <base>'s newer commits changed.
+  [ -z "$go_lint_plan" ] || go_lint_plan=$(python3 -B scripts/go_lint_gate.py --relint "$own_passed_head" HEAD <<<"$go_lint_plan")
 fi
 
 # The Go files this push changes must be gofmt-clean: only the operator's

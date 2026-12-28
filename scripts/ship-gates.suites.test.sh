@@ -202,7 +202,8 @@ cli_gate HEAD~1 || fail "current courier templates failed the gate: $(cat "$tmp/
 # does not have, from that module's directory, and deadcode on the modules it
 # touches; a finding of either blocks, a dead function in a file the push did
 # not change included. The tools are built once and reused, a push with no Go
-# change runs neither, and a clean rebase of a passing push reruns neither.
+# change runs neither, and a clean rebase of a passing push reruns neither, but
+# for golangci-lint on a module whose rules the rebase changed (w6/458).
 mkdir -p "$repo/lego/cli/internal/s3" "$repo/lego/cli/internal/kept"
 for f in s3/s3.go kept/kept.go; do
   printf '// Licensed under the Apache License, Version 2.0.\n\npackage %s\n' "${f%%/*}" >"$repo/lego/cli/internal/$f"
@@ -243,14 +244,29 @@ grep -q "already has the issues above" "$tmp/err" || fail "the merge base's issu
 rm "$tmp/lint-finds" "$tmp/base-lint-finds"
 cli_gate HEAD~1 || fail "the cli push failed after its findings were gone: $(cat "$tmp/err")"
 git -C "$repo" branch -f golint-base HEAD~1
-git -C "$repo" checkout -q golint-base
-echo "a base note" >>"$repo/docs/golint.md"
-commit "a base note"
-git -C "$repo" checkout -q main
-git -C "$repo" rebase -q golint-base
-rm -f "$tmp/golint.log"
-cli_gate golint-base || fail "a rebased cli push failed the gate: $(cat "$tmp/err")"
-[ ! -e "$tmp/golint.log" ] || fail "a clean rebase re-ran the Go lint: $(cat "$tmp/golint.log")"
+golint_rebase() { # <path> <line> — the push rebased over a base commit that appends the line
+  git -C "$repo" checkout -q golint-base
+  echo "$2" >>"$repo/$1"
+  commit "$1: $2"
+  git -C "$repo" checkout -q main
+  git -C "$repo" rebase -q golint-base
+  rm -f "$tmp/golint.log"
+}
+# From here golangci-lint finds an issue wherever it runs on the push.
+touch "$tmp/lint-finds"
+for unrelated in docs/golint.md lego/cli/internal/kept/kept.go lego/backend/.golangci.yml; do
+  golint_rebase "$unrelated" "// a base line"
+  cli_gate golint-base || fail "a cli push rebased over $unrelated failed the gate: $(cat "$tmp/err")"
+  [ ! -e "$tmp/golint.log" ] || fail "a clean rebase over $unrelated re-ran the Go lint: $(cat "$tmp/golint.log")"
+done
+golint_rebase lego/cli/.golangci.yml "# a tighter limit"
+if cli_gate golint-base; then fail "a push that breaks the lint rules its rebase brought passed the gate"; fi
+grep -q "own change passed every suite" "$tmp/err" || fail "the rebased push did not reuse its pass: $(cat "$tmp/err")"
+grep -q "golangci-lint runs again on lego/cli: its .golangci.yml changed" "$tmp/err" || fail "the second lint was not explained: $(cat "$tmp/err")"
+grep -q "golangci-lint found issues this push adds to lego/cli" "$tmp/err" || fail "the refusal was not explained: $(cat "$tmp/err")"
+rm "$tmp/lint-finds" "$tmp/golint.log"
+cli_gate golint-base || fail "a push that keeps the new rules failed the gate: $(cat "$tmp/err")"
+[ "$(cat "$tmp/golint.log")" = "lint lego/cli run ./internal/s3" ] || fail "more than the push's own package was linted again: $(cat "$tmp/golint.log")"
 echo "another note" >>"$repo/docs/golint.md"
 commit "a docs push"
 rm -f "$tmp/golint.log"

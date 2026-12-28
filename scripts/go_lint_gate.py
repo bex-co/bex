@@ -45,6 +45,13 @@
 # costs nothing, as golangci-lint finds them all either way. Only when there
 # are some are the packages they are in linted at the merge base too, with the
 # linters that reported them, and an issue already there is a warning.
+#
+#     python3 -B scripts/go_lint_gate.py --relint PASSED HEAD <PLAN
+#
+# prints, of the plan on stdin (the lines of the first form), the lint lines of
+# each module whose .golangci.yml, or the pinned golangci-lint version, is not
+# at HEAD what it was at PASSED. PASSED is the commit where the push's own change
+# passed before a clean rebase, so what differs came with the rebase (w6/458).
 
 import collections
 import json
@@ -111,6 +118,32 @@ def main(base, head):
         modules = [m for m in ("backend", "operator", "cli") if m in dead]
         print("ship-gates: go lint — deadcode on", *modules, file=sys.stderr)
         print("deadcode", *modules)
+
+
+# Where the golangci-lint version is pinned: `make golangci-lint` installs the
+# Makefile's, which builds the .custom-gcl.yml one that lints.
+VERSION_PINS = {"lego/operator/Makefile": r"^GOLANGCI_LINT_VERSION\b.*", "lego/operator/.custom-gcl.yml": r"^version:.*"}
+
+
+def relint(plan, passed, head):
+    """The plan's lint lines for the modules judged by other rules at head than at passed."""
+    def show(commit, path):  # "" for a missing file or commit, so a commit git no longer has lints again
+        return subprocess.run(["git", "show", f"{commit}:{path}"], capture_output=True, text=True).stdout
+
+    def version(commit):
+        return [re.findall(pin, show(commit, path), re.MULTILINE) for path, pin in VERSION_PINS.items()]
+
+    every = version(passed) != version(head)
+    kept = []
+    for line in plan:
+        if line.startswith("lint "):
+            module = line.split()[1]
+            config = f"lego/{module}/.golangci.yml"
+            if every or show(passed, config) != show(head, config):
+                kept.append(line)
+                print(f"ship-gates: go lint — golangci-lint runs again on lego/{module}: its",
+                      "pinned version" if every else ".golangci.yml", f"changed since {passed[:10]}", file=sys.stderr)
+    return kept
 
 
 # Reported beside the linters, but --enable-only refuses their names.
@@ -205,6 +238,9 @@ if __name__ == "__main__":
     if len(sys.argv) > 5 and sys.argv[1] == "--lint":
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         sys.exit(lint(*sys.argv[2:]))
+    if len(sys.argv) == 4 and sys.argv[1] == "--relint":
+        print(*relint(sys.stdin.read().splitlines(), *sys.argv[2:]), sep="\n")
+        sys.exit()
     if len(sys.argv) != 3 or sys.argv[1].startswith("-"):
-        sys.exit("usage: go_lint_gate.py BASE HEAD | --lint GOLANGCI_LINT BASE MODULE PATTERN ...")
+        sys.exit("usage: go_lint_gate.py BASE HEAD | --lint GOLANGCI_LINT BASE MODULE PATTERN ... | --relint PASSED HEAD <PLAN")
     main(*sys.argv[1:])
