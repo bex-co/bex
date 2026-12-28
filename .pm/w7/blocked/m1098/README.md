@@ -32,7 +32,7 @@ Total: **9 tasks, ~5h40m**, estimated.
 - **Exempt, already reports:** `SetRepo`, `SetImage`, `LinkBuildSource`, `ResumeService`, `CreateService`, `PatchServiceEnvironment`. **Held, no deploy:** `SetBranch`, `SetRegistryCredential`. **No deploy:** scale, autoscaling, maintenance, routes, headers, IP rules, cache, domains, build filter, auto-deploy, disk restore.
 - **Goal linkage:** Render parity first (ADR008).
 - **Expected outcome:** an owner who saves a setting sees its deploy at once. Until now the page could lag by up to one 25 s poll; that figure comes from reading the code, not from a reproduction.
-- **Why now:** [w3-routine/280](../../../w3-routine/blocked/280.md) and [w3-routine/283](../../../w3-routine/done/283.md) fixed this one save at a time.
+- **Why now:** [w3-routine/280](../../../w3-routine/done/280.md) and [w3-routine/283](../../../w3-routine/done/283.md) fixed this one save at a time.
 - **Open sign-off:** keeping the undeployed-changes notice. The proposal recommends keeping it; the user has not answered.
 - **Render parity:** included: GraphQL and the dashboard change.
 
