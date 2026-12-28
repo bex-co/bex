@@ -12,7 +12,7 @@
 # It starts that daemon with what gVisor needs:
 #
 #   - iptables off. Published ports still work (docker-proxy serves them), and
-#     one NAT rule per range below gives bridge containers their way out;
+#     one NAT rule gives bridge containers their way out;
 #   - the legacy iptables, which Docker also runs inside a container's network
 #     on a user-defined or Compose network, to give it name resolution;
 #   - every bridge at the sandbox's own MTU;
@@ -107,6 +107,10 @@ done
 
 dev="$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route)"
 dev="${dev:-eth0}"
+link="$({ ip addr show dev "$dev" || busybox ip addr show dev "$dev"; } 2>/dev/null || true)"
+address="$(printf '%s\n' "$link" | sed -n 's/.* inet \([0-9.]*\).*/\1/p' | head -1)"
+# An image with no ip command, as Debian's own: the sandbox's line in /etc/hosts.
+address="${address:-$(awk -v "name=$(cat /proc/sys/kernel/hostname)" '$2 == name { print $1; exit }' /etc/hosts || true)}"
 { echo 1 >/proc/sys/net/ipv4/ip_forward; } 2>/dev/null || true
 legacy=/opt/opensandbox/iptables-legacy
 if command -v iptables-legacy >/dev/null 2>&1; then
@@ -117,11 +121,10 @@ if command -v iptables-legacy >/dev/null 2>&1; then
     mkdir -p "$legacy" && ln -sf "$(command -v "$t-legacy")" "$legacy/$t" || true
   done
   [ ! -d "$legacy" ] || export PATH="$legacy:$PATH"
-  for net in 172.16.0.0/12 192.168.0.0/16; do
-    iptables-legacy -t nat -C POSTROUTING -s "$net" -o "$dev" -j MASQUERADE 2>/dev/null \
-      || iptables-legacy -t nat -A POSTROUTING -s "$net" -o "$dev" -j MASQUERADE \
-      || echo "dockerd: could not add the NAT rule for $net; containers on a bridge network will have no way out" >&2
-  done
+  # For every container, whatever range its network has (w9-routine/182), and not
+  # for the sandbox's own packets: under this rule gVisor drops its pings.
+  nat() { iptables-legacy -t nat "$1" POSTROUTING ${address:+! -s "$address"} -o "$dev" -j MASQUERADE; }
+  nat -C 2>/dev/null || nat -A || echo "dockerd: could not add the NAT rule; containers on a bridge network will have no way out" >&2
 else
   echo "dockerd: containers on a bridge network will have no way out and find no name, because this image has no iptables-legacy. Install it: apk add iptables-legacy, or apt-get install iptables" >&2
 fi
@@ -129,8 +132,8 @@ fi
 flags="$("$real" --help 2>&1 || true)"
 has_flag() { case "$flags" in *" $1 "*) ;; *) return 1 ;; esac; }
 if has_flag --feature && unset_in_config features; then set -- --feature containerd-snapshotter=false "$@"; fi
-mtu="$({ ip link show dev "$dev" || busybox ip link show dev "$dev"; } 2>/dev/null | sed -n 's/.* mtu \([0-9]*\).*/\1/p' | head -1)"
-# An image with no ip command, as Debian's own: the sandbox network's.
+mtu="$(printf '%s\n' "$link" | sed -n 's/.* mtu \([0-9]*\).*/\1/p' | head -1)"
+# With no ip command: the sandbox network's.
 mtu="${mtu:-1450}"
 if unset_in_config mtu; then set -- --mtu "$mtu" "$@"; fi
 # --mtu reaches the default bridge only; Docker 24 and later have this flag.

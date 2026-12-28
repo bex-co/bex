@@ -96,6 +96,21 @@ check "the caller's search domain, in either form, is not added to" sh -c 'test 
 check "dockerd drops a saved pid file that names its own process" sh -c \
   'sh -c "echo \$\$ >/run/docker.pid; exec dockerd" >/dev/null 2>&1; test ! -e /run/docker.pid'
 check "dockerd --version asks the daemon alone" test "$(started "$flags" '' --version)" = --version
+# A container's way out (w9-routine/182): one rule for every range but the
+# sandbox's own address, which comes from ip, and from /etc/hosts in an image
+# without it. A stand-in for iptables writes down the rule it is to add.
+nat_rule() {
+  : >/tmp/nat
+  started '' '' >/dev/null
+  cat /tmp/nat
+}
+printf '#!/bin/sh\n[ "$3" = -A ] && echo "$*" >>/tmp/nat\n' >/usr/local/sbin/iptables-legacy
+chmod 0755 /usr/local/sbin/iptables-legacy
+rule="-t nat -A POSTROUTING ! -s $(hostname -i) -o eth0 -j MASQUERADE"
+check "dockerd gives every container network a way out" test "$(nat_rule)" = "$rule"
+for tool in ip busybox; do printf '#!/bin/sh\nexit 1\n' >"/usr/local/sbin/$tool" && chmod 0755 "/usr/local/sbin/$tool"; done
+check "dockerd does so with no ip command too" test "$(nat_rule)" = "$rule"
+rm /usr/local/sbin/iptables-legacy /usr/local/sbin/ip /usr/local/sbin/busybox /tmp/nat
 # After a resume the wrapper puts Docker's data back first (w9-routine/m1196),
 # with bex-docker-restore, which every sandbox's pod brings: a stand-in here.
 restoring() {

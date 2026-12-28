@@ -8,7 +8,8 @@
 # without Docker, where Docker's own script installs it in the sandbox
 # (w9-routine/179). It also checks what must stay as it is: an image's own
 # daemon.json and what it sets, a flag the customer passes to dockerd, and a
-# sandbox restored from a snapshot.
+# sandbox restored from a snapshot. A container gets a way out from an address
+# range of the customer's own too, given either way (w9-routine/182).
 #
 # Each sandbox has a Pod's search domains and a resolver that refuses every name
 # under them, as the DNS filter of an allow-list and of an agent session's
@@ -53,6 +54,7 @@ box() {
     "$2" /bin/sh -c 'touch /tmp/started; exec sleep 2147483647' >/dev/null
   in_box "$1" 'i=0; until [ -e /tmp/started ]; do i=$((i + 1)); [ $i -lt 100 ] || exit 1; sleep 0.1; done' || fail "$1: the entrypoint did not start"
 }
+address() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
 in_box() { docker exec "$name-$1" /bin/sh -c "$2"; }
 # dockerd NAME [FLAGS]: what the customer types
 dockerd() {
@@ -68,6 +70,11 @@ own_file() {
   [ "$(in_box "$1" 'docker info -f "{{.Labels}}"')" = "[own=1]" ] || fail "$1: dockerd did not read the image's daemon.json"
 }
 hello() { in_box "$1" 'docker run --rm hello-world' | grep -q 'Hello from Docker!' || fail "$1: hello-world"; }
+# way_out NAME NETWORK RANGE: a container on NETWORK has an address that starts with RANGE and fetches a page
+way_out() {
+  out="$(in_box "$1" "docker run --rm --network $2 alpine:3.22 sh -c 'hostname -i && wget -q -T 20 -O /dev/null https://example.com && echo fetched' 2>&1")" || :
+  case "$out" in *"$3"*fetched) ;; *) fail "$1: a container on the network $2, which should be in $3, has no way out: $out" ;; esac
+}
 
 image execd -f deploy/opensandbox/execd.Dockerfile lego
 image resolver - <<'DOCKERFILE'
@@ -85,7 +92,7 @@ COREFILE
 DOCKERFILE
 boxes+=("$name-resolver")
 docker run -d --name "$name-resolver" "$name:resolver" >/dev/null
-resolver="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name-resolver")"
+resolver="$(address "$name-resolver")"
 i=0
 refuses() { case "$(docker run --rm busybox:1.36 nslookup web.check-sandbox.svc.cluster.local "$resolver" 2>&1)" in *REFUSED*) ;; *) return 1 ;; esac; }
 until refuses; do
@@ -104,7 +111,7 @@ DOCKERFILE
   # The settings a customer had to find before w9-routine/169, and one more.
   image "configured-$v" - <<DOCKERFILE
 FROM docker:$v-dind
-RUN mkdir -p /etc/docker && echo '{"iptables": false, "ip6tables": false, "mtu": 1400, "features": {"containerd-snapshotter": false}, "labels": ["own=1"]}' >/etc/docker/daemon.json
+RUN mkdir -p /etc/docker && echo '{"iptables": false, "ip6tables": false, "mtu": 1400, "features": {"containerd-snapshotter": false}, "default-address-pools": [{"base": "10.210.0.0/16", "size": 24}], "labels": ["own=1"]}' >/etc/docker/daemon.json
 DOCKERFILE
   image "labelled-$v" - <<DOCKERFILE
 FROM docker:$v-dind
@@ -126,6 +133,10 @@ DOCKERFILE
     # Debian has no ip command, and then it is the MTU of a sandbox's network.
     want="$(in_box "$own" 'ip link show eth0 2>/dev/null || :' | sed -n 's/.* mtu \([0-9]*\).*/\1/p')"
     [ "$(mtu "$own")" = "${want:-1450}" ] || fail "$own: Docker's bridge has MTU $(mtu "$own"), not ${want:-1450}"
+    # For every range, and not for the sandbox's own packets.
+    rules="$(in_box "$own" 'iptables-legacy -t nat -S POSTROUTING' | grep '^-A')" || :
+    address="$(address "$name-$own")"
+    [ "$rules" = "-A POSTROUTING ! -s $address/32 -o eth0 -j MASQUERADE" ] || fail "$own: the sandbox at $address has the NAT rules '$rules'"
     [ "$own" != "labelled-$v" ] || own_file "$own"
     bash scripts/sandbox-docker-spike.sh --no-kubectl --container "$name-$own"
   done
@@ -135,12 +146,13 @@ DOCKERFILE
   images+=("$name:snapshot-$v")
   docker rm -f -v "$name-dind-$v" "$name-debian-$v" "$name-labelled-$v" "$name-installed-$v" >/dev/null
   box "restored-$v" "$name:snapshot-$v"
-  dockerd "restored-$v" "--mtu 1400 --iptables=false --dns-search corp.example"
+  dockerd "restored-$v" "--mtu 1400 --iptables=false --dns-search corp.example --bip 10.211.0.1/24"
   [ "$(mtu "restored-$v")" = 1400 ] || fail "Docker's bridge has MTU $(mtu "restored-$v"), not the 1400 on the command line"
   search="$(in_box "restored-$v" 'docker run --rm alpine:3.22 grep "^search" /etc/resolv.conf')" || :
   [ "$search" = "search corp.example" ] || fail "a container has '$search', not the search domain on the command line alone"
   hello "restored-$v"
-  ok "it starts, and --mtu 1400 and --dns-search win"
+  way_out "restored-$v" bridge 10.211.0.
+  ok "it starts, --mtu 1400 and --dns-search win, and a container on --bip 10.211.0.1/24 has a way out"
 
   say "docker:$v-dind with every setting in a daemon.json of its own"
   box "configured-$v" "$name:configured-$v"
@@ -148,7 +160,9 @@ DOCKERFILE
   own_file "configured-$v"
   [ "$(mtu "configured-$v")" = 1400 ] || fail "Docker's bridge has MTU $(mtu "configured-$v"), not the 1400 in the image's daemon.json"
   hello "configured-$v"
-  ok "the file is as it was, and what it sets wins"
+  in_box "configured-$v" 'docker network create own >/dev/null'
+  for network in bridge own; do way_out "configured-$v" "$network" 10.210.; done
+  ok "the file is as it was, what it sets wins, and containers in its address pool have a way out"
 done
 echo
 echo "all checks passed"
