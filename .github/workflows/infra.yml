@@ -195,7 +195,7 @@ jobs:
               "${lb_id}-${APP_NETWORK_ID}"
           fi
 
-          selector='caph-cluster-bex=owned,machine_type=worker'
+          selector='caph-cluster-bex=owned,machine_type=worker,bex.co/edge=true'
           if jq -e --arg selector "${selector}" \
             '.load_balancer.targets[]? | select(.type == "label_selector" and .label_selector.selector == $selector)' \
             <<<"${edge}" >/dev/null && \
@@ -219,6 +219,29 @@ jobs:
           postgres 5432
           valkey 6379
           SERVICES
+
+      # w37/m1150: the edge's target selects the servers the node fence labels
+      # bex.co/edge=true, the bex-platform pool's. Fail closed before any plan
+      # when no server carries the label, so a fence that stopped labelling
+      # cannot narrow the edge to nothing; the daily schedule reports it too.
+      - name: the edge selector names a server
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          if [ "${APP_NETWORK_ID}" = 0 ]; then
+            exit 0
+          fi
+          selector='caph-cluster-bex=owned,machine_type=worker,bex.co/edge=true'
+          response="$(curl --fail --silent --show-error -G \
+            -H "Authorization: Bearer ${HCLOUD_TOKEN}" \
+            --data-urlencode "label_selector=${selector}" \
+            'https://api.hetzner.cloud/v1/servers')"
+          count="$(jq -r '.servers | length' <<<"${response}")"
+          if [ "${count}" -lt 1 ]; then
+            echo "no server matches the edge selector ${selector}: the node fence labels the bex-platform servers (docs/runbooks/node-fence.md#the-edge-label)" >&2
+            exit 1
+          fi
+          echo "the edge selector ${selector} names ${count} servers"
 
       # Save one reviewed plan for every event. Push applies this exact plan
       # after the compatibility gate below; schedules and manual runs remain
@@ -283,8 +306,9 @@ jobs:
         run: terraform apply -auto-approve -no-color tfplan
 
       # The one-time CCM target migration is complete. Keep the cloud boundary
-      # fail-closed: Terraform owns one private worker selector, no explicit
-      # server targets, and every declared listener has a healthy backend.
+      # fail-closed: Terraform owns one private edge selector, no other target
+      # (no explicit server, and no selector a cutover left behind), and every
+      # declared listener has a healthy backend.
       - name: verify canonical edge target shape
         if: github.event_name == 'push'
         env:
@@ -302,16 +326,17 @@ jobs:
             exit 1
           fi
           lb_id="$(jq -r '.load_balancers[0].id' <<<"${response}")"
-          selector='caph-cluster-bex=owned,machine_type=worker'
+          selector='caph-cluster-bex=owned,machine_type=worker,bex.co/edge=true'
 
           for _ in $(seq 1 30); do
             edge="$(curl --fail --silent --show-error \
               -H "Authorization: Bearer ${HCLOUD_TOKEN}" \
               "https://api.hetzner.cloud/v1/load_balancers/${lb_id}")"
-            read -r explicit selector_count resolved ports missing_healthy <<<"$(
+            read -r others selector_count resolved ports missing_healthy <<<"$(
               jq -r --arg selector "${selector}" '
                 (.load_balancer.targets // []) as $targets
-                | ([ $targets[] | select(.type == "server") ] | length) as $explicit
+                | ([ $targets[] | select(.type != "label_selector"
+                    or .label_selector.selector != $selector) ] | length) as $others
                 | ([ $targets[]
                     | select(.type == "label_selector"
                         and .label_selector.selector == $selector
@@ -322,14 +347,14 @@ jobs:
                     | .health_status[]?
                     | select(.status == "healthy")
                     | .listen_port ] | unique) as $healthy_ports
-                | [ $explicit, ($canonical | length),
+                | [ $others, ($canonical | length),
                     ([ $canonical[] | (.targets // [])[] ] | length),
                     ($ports | join(",")), (($ports - $healthy_ports) | length) ]
                 | @tsv
               ' <<<"${edge}"
             )"
-            if [ "${explicit}" -ne 0 ] || [ "${selector_count}" -ne 1 ] || [ "${resolved}" -eq 0 ] || [ "${ports}" != '22,80,443,5432,6379' ]; then
-              echo "invalid bex-traefik target/listener shape: explicit=${explicit} selectors=${selector_count} resolved=${resolved} ports=${ports}" >&2
+            if [ "${others}" -ne 0 ] || [ "${selector_count}" -ne 1 ] || [ "${resolved}" -eq 0 ] || [ "${ports}" != '22,80,443,5432,6379' ]; then
+              echo "invalid bex-traefik target/listener shape: other_targets=${others} selectors=${selector_count} resolved=${resolved} ports=${ports}" >&2
               exit 1
             fi
             if [ "${missing_healthy}" -eq 0 ]; then

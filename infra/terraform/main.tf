@@ -166,18 +166,49 @@ resource "hcloud_load_balancer_network" "traefik" {
   ip               = var.traefik_private_ip
 }
 
-# CAPH labels every app-cluster worker, including future autoscaled machines.
+# The edge targets the servers that run the edge pods, the bex-platform pool's,
+# which the node fence labels bex.co/edge=true (w37/m1150; CAPH gives every
+# worker the same labels, so none of its own tells the pools apart). Each change
+# to the servers a target selects reloads the load balancer, and 300 s later it
+# closes every connection older than the change. Under the broad
+# caph-cluster-bex=owned,machine_type=worker selector every tenant, build or
+# sandbox server's creation or deletion did that, about seven times a day.
 # Per-listener TCP health checks plus externalTrafficPolicy=Local on the fixed
-# NodePort Services ensure traffic reaches only workers with a local endpoint.
+# NodePort Services still send traffic only to a server with a local endpoint.
+#
+# A new label_selector replaces the target. create_before_destroy adds the new
+# one first, and terraform_data.traefik_workers_ready waits until it carries
+# every listener before Terraform removes the old one, so the edge is never
+# without a healthy target. If Hetzner refuses the add, or the wait runs out,
+# the apply stops and the old target stays.
 resource "hcloud_load_balancer_target" "traefik_workers" {
   count = var.app_network_id == 0 ? 0 : 1
 
   type             = "label_selector"
   load_balancer_id = hcloud_load_balancer.traefik.id
-  label_selector   = "caph-cluster-bex=owned,machine_type=worker"
+  label_selector   = "caph-cluster-bex=owned,machine_type=worker,bex.co/edge=true"
   use_private_ip   = true
 
   depends_on = [hcloud_load_balancer_network.traefik]
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# Created after a new target and before its predecessor goes: Terraform removes
+# a create_before_destroy object once the resources that depend on it are in
+# place. scripts/ops/edge-target-wait.sh reads the load balancer until the new
+# target serves each listener with every server another target has healthy, and
+# fails after 300 s. It reads TF_VAR_hcloud_token from the job's environment.
+resource "terraform_data" "traefik_workers_ready" {
+  count = var.app_network_id == 0 ? 0 : 1
+
+  triggers_replace = [hcloud_load_balancer_target.traefik_workers[0].id]
+
+  provisioner "local-exec" {
+    command = "bash ${path.module}/../../scripts/ops/edge-target-wait.sh ${hcloud_load_balancer.traefik.id} '${hcloud_load_balancer_target.traefik_workers[0].label_selector}'"
+  }
 }
 
 # The :22 listener sends PROXY protocol so Traefik's ssh entrypoint, which

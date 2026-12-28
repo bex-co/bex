@@ -2,6 +2,8 @@
 # Sourced by scripts/gitops-validate.sh, in its shell: its helpers, $tmp and the
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
+# After the apply the edge has one target, the edge selector: no explicit
+# server and no selector a cutover left behind (w37/m1150).
 echo "==> production edge workflow is validation-only after target migration"
 if grep -qF '/actions/remove_target' .github/workflows/infra.yml ||
   grep -qF 'remove legacy per-server edge targets' .github/workflows/infra.yml; then
@@ -10,7 +12,9 @@ if grep -qF '/actions/remove_target' .github/workflows/infra.yml ||
 fi
 for required in \
   'name: verify canonical edge target shape' \
-  'select(.type == "server")' \
+  'select(.type != "label_selector"' \
+  'or .label_selector.selector != $selector) ] | length) as $others' \
+  '[ "${others}" -ne 0 ]' \
   '.label_selector.selector == $selector' \
   '.use_private_ip == true' \
   "'22,80,443,5432,6379'" \
