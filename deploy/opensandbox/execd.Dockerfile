@@ -24,11 +24,12 @@
 # (lego/agent-image/docker/dockerd). gVisor needs settings that dockerd does not
 # have by default, and dockerd refuses one given both as a flag and in
 # /etc/docker/daemon.json, so a daemon.json of bex's would break the flags a
-# customer passes. In a customer's image with Docker in it bootstrap.sh puts a
-# small dockerd ahead of the image's own on the PATH instead, and that one runs
-# the wrapper, which adds only what the customer has not set. It is there from
-# the first boot, so it is in the sandbox's snapshots, and it holds no setting:
-# the wrapper reads the version and the network each time Docker starts.
+# customer passes. In a customer's image bootstrap.sh puts a small dockerd ahead
+# of the image's own on the PATH instead, and that one runs the wrapper, which
+# adds only what the customer has not set. It is there from the first boot, also
+# where Docker is still to be installed (w9-routine/179), so it is in the
+# sandbox's snapshots, and it holds no setting: the wrapper reads the version and
+# the network each time Docker starts.
 #
 # execd itself is replaced by a script that exits at once. OpenSandbox's
 # bootstrap.sh starts `$EXECD &` before the user's command, and execd listens
@@ -94,17 +95,18 @@ COPY --chmod=0755 <<'EOF' /bootstrap.sh
 # process in a sandbox that never saved Docker's data.
 #
 # Docker in a customer's own image (w9-routine/169): its dockerd gets one ahead of
-# it on the PATH that starts it with what gVisor needs. A daemon.json of the
-# image's stays as it is, and what it sets is not set again (w9-routine/177). An
-# image with a dockerd in that place is left as it is, and so is one without
-# Docker, where this starts no process. When it fails, Docker starts as the image
-# has it.
+# it on the PATH that starts it with what gVisor needs. An image without Docker
+# gets it too, because Docker can be installed later (w9-routine/179) and nothing
+# of bex's sees that; until then it says that Docker is not installed. A
+# daemon.json of the image's stays as it is, and what it sets is not set again
+# (w9-routine/177). An image with a dockerd in that place is left as it is. When
+# this fails, Docker starts as the image has it.
 if [ "$#" -eq 0 ]; then
 	echo "bootstrap.sh: no entrypoint to run" >&2
 	exit 64
 fi
 trap 'kill -TERM "$1" 2>/dev/null; wait "$1" 2>/dev/null; exit 0' TERM
-if [ -O / ] && [ -d /var/lib/docker ] && command -v dockerd >/dev/null 2>&1 &&
+if [ -O / ] && [ -d /var/lib/docker ] &&
 	[ -x /opt/opensandbox/bex-dockerd ] && [ ! -e /usr/local/libexec/bex-dockerd ] &&
 	[ ! -e /usr/local/sbin/dockerd ] && [ ! -L /usr/local/sbin/dockerd ]; then
 	(
@@ -120,7 +122,6 @@ echo "dockerd: Docker is not installed" >&2
 exit 127
 DOCKERD
 	) 2>/dev/null
-	hash -r
 fi
 if [ ! -O / ] || [ ! -d /var/lib/docker ] || [ -e /var/lib/docker/.bex-restored ]; then
 	"$@" &

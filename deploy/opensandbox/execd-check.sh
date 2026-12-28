@@ -5,7 +5,8 @@
 # without listening on any port (w22/m957), bootstrap.sh starts the
 # entrypoint whatever the caller's env holds and forwards TERM (w22/m1088), and
 # bex-docker-restore puts Docker's data back before it (w9-routine/m1196). An
-# image with Docker in it gets a dockerd that needs no option (w9-routine/169).
+# image with Docker in it, or installed in it later, gets a dockerd that needs no
+# option (w9-routine/169, w9-routine/179).
 # sandbox-execd-image.yml runs it in the pushed digest on each platform:
 #
 #   docker run --rm -i --entrypoint /bin/sh <ref> -s < deploy/opensandbox/execd-check.sh
@@ -155,15 +156,26 @@ own() {
   chmod 0755 "$1"
 }
 boot() { ./bootstrap.sh "$@" 2>/dev/null; }
-rm -f "$front"
-[ "$(boot echo up)" = up ] && [ ! -e "$front" ] || fail "bootstrap.sh wrote $front in an image without Docker"
-own /usr/bin/dockerd
-adds_all() { # KIND of image: `dockerd` starts its own daemon with everything the wrapper adds
-  case "$(boot dockerd --debug)" in
+adds_all() { # KIND of image: `dockerd --debug`, or the entrypoint given, starts its own daemon with everything the wrapper adds
+  kind="$1"
+  shift
+  [ "$#" -gt 0 ] || set -- dockerd --debug
+  out="$(boot "$@")" || :
+  case "$out" in
   "/usr/bin/dockerd --dns-search . --iptables=false --ip6tables=false --default-network-opt bridge=com.docker.network.driver.mtu="[0-9]*" --mtu "[0-9]*" --feature containerd-snapshotter=false --debug") ;;
-  *) fail "dockerd in $1 starts as '$(boot dockerd --debug)'" ;;
+  *) fail "dockerd in $kind starts as '$out'" ;;
   esac
 }
+# An image without Docker (w9-routine/179): dockerd says so, and once Docker is
+# installed, here by the same shell, it starts it.
+rm -f "$front"
+rc=0
+out="$(./bootstrap.sh dockerd --debug 2>&1)" || rc=$?
+case "$rc $out" in "127 dockerd: Docker is not installed."*) ;; *) fail "dockerd in an image without Docker exits $rc with '$out'" ;; esac
+rm "$front"
+own "$work/dockerd"
+adds_all "a sandbox where Docker was installed" /bin/sh -c 'dockerd 2>/dev/null; mv "$1" /usr/bin/dockerd && dockerd --debug' entrypoint "$work/dockerd"
+rm "$front"
 adds_all "a customer's image"
 [ "$(boot dockerd --version)" = "/usr/bin/dockerd --version" ] || fail "dockerd --version is not the image's own"
 for option in "--dns-search corp.example" --dns-search=corp.example; do

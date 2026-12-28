@@ -4,10 +4,11 @@
 # functional matrix passes, in a sandbox started as the OpenSandbox server
 # starts one, through the bootstrap.sh of the execd image this checkout builds.
 # The images are docker:<version>-dind, the same with a daemon.json that sets only
-# a label (w9-routine/177), and a Debian with Docker's own packages. It also
-# checks what must stay as it is: an image's own daemon.json and what it sets, an
-# image without Docker, a flag the customer passes to dockerd, and a sandbox
-# restored from a snapshot.
+# a label (w9-routine/177), a Debian with Docker's own packages, and a Debian
+# without Docker, where Docker's own script installs it in the sandbox
+# (w9-routine/179). It also checks what must stay as it is: an image's own
+# daemon.json and what it sets, a flag the customer passes to dockerd, and a
+# sandbox restored from a snapshot.
 #
 # Each sandbox has a Pod's search domains and a resolver that refuses every name
 # under them, as the DNS filter of an allow-list and of an agent session's
@@ -93,16 +94,12 @@ until refuses; do
   sleep 1
 done
 
-say "an image without Docker"
-box none debian:12-slim
-[ -z "$(changed none)" ] || fail "the image was changed: $(changed none)"
-ok "nothing in it changed"
-
 for v in $versions; do
+  install="apt-get update -qq && apt-get install -qq -y --no-install-recommends ca-certificates curl wget >/dev/null \
+  && curl -fsSL https://get.docker.com | VERSION=$v sh >/dev/null 2>&1 && docker --version"
   image "debian-$v" - <<DOCKERFILE
 FROM debian:12-slim
-RUN apt-get update -qq && apt-get install -qq -y --no-install-recommends ca-certificates curl wget >/dev/null \
-  && curl -fsSL https://get.docker.com | VERSION=$v sh >/dev/null 2>&1 && dockerd --version
+RUN $install
 DOCKERFILE
   # The settings a customer had to find before w9-routine/169, and one more.
   image "configured-$v" - <<DOCKERFILE
@@ -114,11 +111,16 @@ FROM docker:$v-dind
 RUN mkdir -p /etc/docker && echo '{"labels": ["own=1"]}' >/etc/docker/daemon.json
 DOCKERFILE
 
-  for kind in "dind-$v docker:$v-dind" "debian-$v $name:debian-$v" "labelled-$v $name:labelled-$v"; do
+  for kind in "dind-$v docker:$v-dind" "debian-$v $name:debian-$v" "labelled-$v $name:labelled-$v" "installed-$v debian:12-slim"; do
     own="${kind% *}"
     say "$own: plain dockerd"
     box "$own" "${kind#* }"
     [ "$(changed "$own")" = "A /usr/local/sbin/dockerd" ] || fail "$own: the start changed $(changed "$own")"
+    if [ "$own" = "installed-$v" ]; then
+      out="$(in_box "$own" 'dockerd 2>&1')" || :
+      case "$out" in "dockerd: Docker is not installed."*) ;; *) fail "$own: before the installation dockerd says '$out'" ;; esac
+      in_box "$own" "$install" || fail "$own: Docker's own script did not install it"
+    fi
     dockerd "$own"
     ! in_box "$own" 'grep "^dockerd: " /var/log/dockerd.log' || fail "$own: the start warns"
     # Debian has no ip command, and then it is the MTU of a sandbox's network.
@@ -131,7 +133,7 @@ DOCKERFILE
   say "dind-$v, restored from a snapshot, with the customer's own flags"
   docker commit "$name-dind-$v" "$name:snapshot-$v" >/dev/null
   images+=("$name:snapshot-$v")
-  docker rm -f -v "$name-dind-$v" "$name-debian-$v" "$name-labelled-$v" >/dev/null
+  docker rm -f -v "$name-dind-$v" "$name-debian-$v" "$name-labelled-$v" "$name-installed-$v" >/dev/null
   box "restored-$v" "$name:snapshot-$v"
   dockerd "restored-$v" "--mtu 1400 --iptables=false --dns-search corp.example"
   [ "$(mtu "restored-$v")" = 1400 ] || fail "Docker's bridge has MTU $(mtu "restored-$v"), not the 1400 on the command line"
