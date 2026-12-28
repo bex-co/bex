@@ -499,22 +499,23 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
 
 - **Why not an `/etc/docker/daemon.json`.** `dockerd` refuses a setting given both as a flag and in that file (measured on 29.10.2), so a file of bex's would stop every customer who passes `--mtu`, or the command line above. The wrapper leaves out what the daemon's configuration file sets, `--config-file` included, and what the customer passes comes last and wins.
 - **What stays as it is:** an image with a `dockerd` at `/usr/local/sbin` already, one that does not run as root, and one without Docker, where the start runs no extra process.
-- **An image with an `/etc/docker/daemon.json` of its own** keeps the file, and the wrapper adds only the settings it leaves out ([w9-routine/177](../.pm/w9-routine/177.md), built 2026-12-27: it holds in sandboxes created once the execd image built from it is pinned; until then such an image gets no `/usr/local/sbin/dockerd`). `features` counts as one setting, so a file that names it needs `"containerd-snapshotter": false` in it too: without that, Docker 29 keeps the image store whose mounts fail now and then.
-- **Where plain `dockerd` still fails,** at its first `iptables` command: in an image whose `daemon.json` leaves the settings out, and after an installation of Docker in a sandbox whose image had none ([w9-routine/179](../.pm/w9-routine/179.md)). `/opt/opensandbox/bex-dockerd`, run in its place, starts the daemon the same way in both, and leaves the file as it is.
+- **An image with an `/etc/docker/daemon.json` of its own** keeps the file, and the wrapper adds only the settings it leaves out ([w9-routine/177](../.pm/w9-routine/done/177.md)). In a sandbox created before 2026-12-28 00:13Z such an image has no `/usr/local/sbin/dockerd`, and plain `dockerd` starts there only when the file has every setting. `features` counts as one setting, so a file that names it needs `"containerd-snapshotter": false` in it too: without that, Docker 29 keeps the image store whose mounts fail now and then.
+- **Where plain `dockerd` still fails,** at its first `iptables` command: after an installation of Docker in a sandbox whose image had none ([w9-routine/179](../.pm/w9-routine/179.md)). `/opt/opensandbox/bex-dockerd`, run in its place, starts the daemon the same way.
+- **An address range of the customer's own** (`bip` or `default-address-pools`, in the file or on the command line) outside `172.16.0.0/12` and `192.168.0.0/16` leaves the containers on it with no way out, on every image ([w9-routine/182](../.pm/w9-routine/182.md)).
 - **In a snapshot** the small file is saved with the rest of the disk. It holds no setting: the wrapper that each new sandbox brings reads Docker's version and the network whenever the daemon starts. Where there is no wrapper it starts the image's own daemon.
 - **What the image needs:** `iptables-legacy`, which Debian's and Ubuntu's `iptables` package and `docker:dind` have, and which Alpine has as a package of its own. Without it `dockerd` starts and says what is missing: containers on a bridge have no way out. In an image with no `ip` command the wrapper takes 1,450 for the MTU.
 - **A daemon started by its full path,** such as `/usr/bin/dockerd`, gets none of the settings.
 
 `scripts/sandbox-own-image-docker-check.sh` checks the wrapper in CI for Docker 27, 28 and 29, under the pool's own gVisor.
 
-**Walked on production, 2026-12-27** (pin `3d61c8dcb608`, Docker 29.10.2, in `bex-canary`):
+**Walked on production, 2026-12-27** (pin `3d61c8dcb608`), and the two images with a `daemon.json` on 2026-12-28 (execd image `7a0163ba81`), with Docker 29.10.2 in `bex-canary`:
 
 | Imported image | Result |
 | --- | --- |
 | `docker:29-dind` | plain `dockerd`, `hello-world`, a Compose service that fetches a page from another by its name, MTU 1450 and 10 MB over the bridge in about a second. After a suspension it starts again with its images, and `dockerd --mtu 1400` gives a bridge of 1400 |
 | `debian:12-slim` with Docker's own packages | the same, and again in a sandbox restored from a filesystem snapshot, with its images |
-| `docker:29-dind` with every setting in its `daemon.json`, MTU 1400 | no `/usr/local/sbin/dockerd`, the file unchanged, and plain `dockerd` with a bridge of 1400 |
-| the same sandbox, the file replaced by one with only a label | plain `dockerd` fails; `/opt/opensandbox/bex-dockerd` starts, with the label and MTU 1450 |
+| `docker:29-dind` whose `daemon.json` sets only a label | plain `dockerd` with the label and MTU 1450, `hello-world`, the same Compose service, a way out from the bridge, and the file unchanged. After a suspension it starts again with its images |
+| `docker:29-dind` with every setting in its `daemon.json`, MTU 1400 | the same, with a bridge of 1400 |
 | `debian:12-slim`, Docker installed in the sandbox | plain `dockerd` fails; `/opt/opensandbox/bex-dockerd` passes what the first row lists before the suspension |
 
 **What differs from a machine with Docker on it:**
@@ -522,7 +523,7 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
 - After a resume or a restore the images, containers and volumes are there ([below](#dockers-data-through-a-suspension-and-a-snapshot-w9-routinem1196)), and `dockerd` and the containers have to be started again, because no process survives a suspension ([D5](#d5--the-main-substrate-divergence-memory-and-processes)).
 - Under an allow-list, a pull needs the registry's hostnames on the list. For Docker Hub they are `registry-1.docker.io`, `auth.docker.io` and `production.cloudfront.docker.com` (the host of the layers, read again on 2026-12-25).
 - Under an allow-list, and in an agent session with the default network setting, a container from an Alpine image finds another Compose service by its bare name only where the sandbox's wrapper sets `--dns-search .` ([above](#d6-the-route-gvisors-docker-class-on-the-sandbox-pool-w9-routinem1116-2026-12-24)). That holds in agent sessions and on the default image since 2026-12-26 22:36Z, and in a customer's own image since 21:25Z that day, each walked on production ([w9-routine/173](../.pm/w9-routine/done/173.md)). It does not hold in:
-  - a sandbox created earlier, or one from an image with a `daemon.json` of its own ([w9-routine/177](../.pm/w9-routine/177.md)): set `dns_search: .` on the service, or `"dns-search": ["."]` in that file;
+  - a sandbox created earlier, or before 2026-12-28 00:13Z from an image with a `daemon.json` of its own: set `dns_search: .` on the service, or `"dns-search": ["."]` in that file;
   - a sandbox where Docker was installed and the imported image had none ([w9-routine/179](../.pm/w9-routine/179.md)): run `/opt/opensandbox/bex-dockerd` in place of `dockerd`, which does not start there.
 - The default network setting of an agent session admits Docker Hub, `quay.io`, `ghcr.io` and Alpine's package mirror, but not Debian's or Ubuntu's, which their images reach over plain HTTP. `RUN apt-get update` needs the full setting ([ADR047 D5](ADR047-cloud-coding-agent-sessions.md#d5--egress-default-deny-with-per-session-opt-in), [w9-routine/170](../.pm/w9-routine/blocked/170.md)).
 - Docker's bridge is no slower than the host network: 10 MB took 0.5 to 1.0 s, against 0.9 to 1.5 s (measured on the test cluster [above](#d6-the-route-gvisors-docker-class-on-the-sandbox-pool-w9-routinem1116-2026-12-24)).
