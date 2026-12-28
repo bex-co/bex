@@ -314,6 +314,9 @@ type Handler struct {
 	// manifests, when set (UseManifests), has each revision's manifest read
 	// before its objects are asked of the store (manifest.go).
 	manifests bool
+	// missMarks are the missing paths whose next HEAD reads Render's
+	// origin's own answer (missmark.go).
+	missMarks *missMarks
 }
 
 // New builds a Handler over a Resolver and Origin. cacheBytes caps the in-memory
@@ -333,6 +336,7 @@ func New(resolver Resolver, origin Origin, cacheBytes int64) *Handler {
 		external:      newExternalProxy(netutil.UnsafeOriginIP),
 		streams:       newFetchGate(defaultMaxStreams, 0, defaultMaxSiteStreams),
 		clientStreams: newKeyedLimiter(defaultMaxClientStreams),
+		missMarks:     newMissMarks(maxMissMarks),
 	}
 }
 
@@ -629,9 +633,15 @@ func isExternalRewrite(act routeAction, target *url.URL) bool {
 // nosniff, no ETag and none of the site's rules. The page is a 404 whatever
 // the request's preconditions or Range say, never a 304, 412 or 206: Render
 // sends the page's tag and still answers a matching If-None-Match with the
-// full 404 (captured 2026-11-20 on four sites, w8/360).
+// full 404 (captured 2026-11-20 on four sites, w8/360). A HEAD of a path
+// answered since its last such HEAD reads Render's origin's own answer to a
+// HEAD instead (takeMissMark).
 func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Site, requestPath string) {
 	noteOutcome(r, outcomeNotFound)
+	if h.takeMissMark(r, site, requestPath) {
+		serveMarkedHead(w, r)
+		return
+	}
 	if !site.NoSPAFallback {
 		serveBareNotFound(w, r)
 		return
@@ -688,11 +698,14 @@ func abortOnReadError(rd io.Reader) {
 // w8/359).
 var (
 	bareNotFoundBody   = []byte("Not Found\n")
-	bareNotFoundBrotli = sync.OnceValue(func() []byte {
-		enc, _ := encode(codingBrotli, bareNotFoundBody)
-		return enc
-	})
+	bareNotFoundBrotli = sync.OnceValue(func() []byte { return brotliOf(bareNotFoundBody) })
 )
+
+// brotliOf is body's Brotli form, nil when it does not encode.
+func brotliOf(body []byte) []byte {
+	enc, _ := encode(codingBrotli, body)
+	return enc
+}
 
 // serveBareNotFound is Render's answer to a miss on a site with no 404.html
 // (w8/322): text/plain "Not Found" with nosniff and none of the site's rules,
@@ -700,15 +713,19 @@ var (
 // Content-Length on its br form only (captured 2026-12-02, w6/214).
 func serveBareNotFound(w http.ResponseWriter, r *http.Request) {
 	noteOutcome(r, outcomeNotFound)
+	writeBareNotFound(w, r, bareNotFoundBody, bareNotFoundBrotli())
+}
+
+// writeBareNotFound writes the bare 404 with body, and its Brotli form brotli,
+// framed, to a client that takes br.
+func writeBareNotFound(w http.ResponseWriter, r *http.Request, body, brotli []byte) {
 	hdr := w.Header()
 	hdr.Set("Content-Type", "text/plain; charset=utf-8")
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Vary", "Accept-Encoding")
-	enc := bareNotFoundBrotli()
-	framed := enc != nil && negotiateCoding(r.Header) == codingBrotli
-	body := bareNotFoundBody
+	framed := brotli != nil && negotiateCoding(r.Header) == codingBrotli
 	if framed {
-		body = enc
+		body = brotli
 		hdr.Set("Content-Encoding", codingBrotli)
 		hdr.Set("Content-Length", strconv.Itoa(len(body)))
 	}

@@ -30,7 +30,8 @@ import (
 // the origin and HIT when it came from the pod's cache; the empty 200 for a
 // path that is not UTF-8 or too long reads MISS (serveEmptyMiss); any other
 // answer to a GET or HEAD, a missing file's 404 (its 404.html page too), a
-// route redirect, an error and the suspended site's 503, reads BYPASS; and an
+// route redirect, an error and the suspended site's 503, reads BYPASS, but a
+// HEAD of a missing path an answer has marked MISS (takeMissMark); and an
 // answer to any other method, or one an external rewrite fetched elsewhere,
 // DYNAMIC.
 // A header rule cannot change it, as Cloudflare overwrites an origin's.

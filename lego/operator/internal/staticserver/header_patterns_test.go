@@ -35,15 +35,21 @@ func TestHeaderPatternsServedResponses(t *testing.T) {
 		{Path: "/**/*", Name: "X-Nested-All", Value: "yes"},
 	}
 	// Misses are served with the site's 404.html, which carries the rules
-	// matching the request path, as on Render (w8/322).
-	h, _ := newTestHandler(t, Site{Headers: rules, NoSPAFallback: true}, map[string]Object{
-		key("404.html"):           {Body: []byte("missing"), ContentType: "text/html"},
-		key("render.yaml"):        {Body: []byte("yaml")},
-		key("style.css"):          {Body: []byte("css")},
-		key("nested/config.yaml"): {Body: []byte("nested yaml")},
-		key("nested/style.css"):   {Body: []byte("nested css")},
-		key("nested/index.html"):  {Body: []byte("directory")},
-	})
+	// matching the request path, as on Render (w8/322). Each method asks a
+	// site of its own: a HEAD of a path answered before reads the origin's own
+	// answer (w8-routine/547).
+	site := func() *Handler {
+		h, _ := newTestHandler(t, Site{Headers: rules, NoSPAFallback: true}, map[string]Object{
+			key("404.html"):           {Body: []byte("missing"), ContentType: "text/html"},
+			key("render.yaml"):        {Body: []byte("yaml")},
+			key("style.css"):          {Body: []byte("css")},
+			key("nested/config.yaml"): {Body: []byte("nested yaml")},
+			key("nested/style.css"):   {Body: []byte("nested css")},
+			key("nested/index.html"):  {Body: []byte("directory")},
+		})
+		return h
+	}
+	sites := map[string]*Handler{http.MethodGet: site(), http.MethodHead: site()}
 	for _, tc := range []struct {
 		path, body, headers string
 		status              int
@@ -64,7 +70,7 @@ func TestHeaderPatternsServedResponses(t *testing.T) {
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			t.Run(method+tc.path, func(t *testing.T) {
-				response := do(h, method, tc.path)
+				response := do(sites[method], method, tc.path)
 				if response.Code != tc.status {
 					t.Fatalf("status=%d, want %d", response.Code, tc.status)
 				}

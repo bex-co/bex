@@ -491,6 +491,34 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		}
 	}
 
+	// A HEAD of a missing path reads the bare 404, BYPASS, and the next HEAD
+	// of it Render's origin's own answer, MISS, which frames to a client that
+	// takes br the one byte of an empty body's Brotli (hugo and
+	// create-react-app .onrender.com, captured 2026-12-28, w8-routine/547).
+	own := []string{"rndr-id", "vary", "x-content-type-options", "cf-cache-status", "Server", "CF-RAY"}
+	unsized := []string{"Date", "Content-Type", "Connection"}
+	brSized := []string{"Date", "Content-Type", "Content-Length", "Connection", "Content-Encoding"}
+	for _, row := range []struct {
+		what, request, status, length string
+		want                          []string
+	}{
+		{"HEAD of a missing path", request("HEAD /missing-547.js HTTP/1.1", ""), "BYPASS", "", slices.Concat(unsized, own)},
+		{"HEAD of it again", request("HEAD /missing-547.js HTTP/1.1", ""), "MISS", "", slices.Concat(unsized, own)},
+		{"HEAD of it to a client that takes br", request("HEAD /missing-547.js HTTP/1.1", "Accept-Encoding: br\r\n"), "BYPASS", "14", slices.Concat(brSized, own)},
+		{"HEAD of it again to a client that takes br", request("HEAD /missing-547.js HTTP/1.1", "Accept-Encoding: br\r\n"), "MISS", "1", slices.Concat(brSized, own)},
+	} {
+		answers, _ := keepAliveExchange(t, tlsBase, row.request)
+		if len(answers) != 1 {
+			t.Errorf("%s: %d answers, want one", row.what, len(answers))
+			continue
+		}
+		got := answers[0]
+		if !slices.Equal(got.names, row.want) || got.header.Get("Cf-Cache-Status") != row.status || got.header.Get("Content-Length") != row.length {
+			t.Errorf("%s: %s, cf-cache-status %q, Content-Length %q:\n got %q\nwant %s, %q, %q", row.what, got.status,
+				got.header.Get("Cf-Cache-Status"), got.header.Get("Content-Length"), got.names, row.status, row.length, row.want)
+		}
+	}
+
 	h2file := []string{"etag", "last-modified", "rndr-id", "server", "strict-transport-security", "vary", "vary", "x-content-type-options"}
 	for _, row := range []struct {
 		what, method, path string

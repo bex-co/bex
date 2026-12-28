@@ -31,8 +31,10 @@ import (
 // w4/m703: every answer reads the CF-Cache-Status Render's static sites
 // report (captured 2026-11-27): a file MISS when this request fetched it and
 // HIT from the cache, HEAD, 304 and 206 as the file, and BYPASS for a missing
-// file, the 404.html page, a route redirect and an error; DYNAMIC for any
-// other method. A header rule naming the header changes nothing.
+// file, the 404.html page, a route redirect and an error, but MISS for a HEAD
+// of a missing path answered since its last such HEAD (w8-routine/547);
+// DYNAMIC for any other method. A header rule naming the header changes
+// nothing.
 func TestEveryAnswerReadsRendersCacheStatus(t *testing.T) {
 	rule := StaticHeader{Path: "/*", Name: "cf-cache-status", Value: "FORGED"}
 	h, origin := newTestHandler(t, Site{
@@ -62,7 +64,9 @@ func TestEveryAnswerReadsRendersCacheStatus(t *testing.T) {
 		{http.MethodHead, "/favicon.ico", nil, 200, "MISS"},
 		{http.MethodGet, "/favicon.ico", http.Header{"Range": {"bytes=0-3"}}, 206, "HIT"},
 		{http.MethodGet, "/app/deep/link", nil, 200, "HIT"},
+		{http.MethodHead, "/missing.png", nil, 404, "BYPASS"},
 		{http.MethodGet, "/missing.png", nil, 404, "BYPASS"},
+		{http.MethodHead, "/missing.png", nil, 404, "MISS"},
 		{http.MethodHead, "/missing.png", nil, 404, "BYPASS"},
 		{http.MethodGet, "/old", nil, 301, "BYPASS"},
 		{http.MethodGet, "/ext/a.png", nil, 301, "BYPASS"},

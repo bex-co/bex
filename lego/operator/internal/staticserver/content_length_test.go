@@ -63,21 +63,23 @@ func TestContentLengthGoesWhereRendersEdgeSendsIt(t *testing.T) {
 		{site.URL, "/favicon.ico", "br", codingBrotli, false},
 		{site.URL, "/favicon.ico", "gzip", codingGzip, false},
 		{site.URL, "/favicon.ico", "identity", "", true},
-		{site.URL, "/missing", "br", codingBrotli, true},
-		{site.URL, "/missing", "gzip", "", false},
-		{site.URL, "/missing", "identity", "", false},
-		{bareSite.URL, "/missing", "br", codingBrotli, true},
-		{bareSite.URL, "/missing", "identity", "", false},
+		// A miss of a path of its own each, HEAD first: a HEAD of a path
+		// answered before reads the origin's own answer (w8-routine/547).
+		{site.URL, "/missing-br", "br", codingBrotli, true},
+		{site.URL, "/missing-gzip", "gzip", "", false},
+		{site.URL, "/missing-identity", "identity", "", false},
+		{bareSite.URL, "/missing-br", "br", codingBrotli, true},
+		{bareSite.URL, "/missing-identity", "identity", "", false},
 	} {
 		label := fmt.Sprintf("%s offered %q", tc.path, tc.offer)
 		if tc.base == bareSite.URL {
 			label = "bare " + label
 		}
+		head, _ := roundTripTo(t, tc.base, http.MethodHead, tc.path, brHeader(tc.offer))
 		get, body := roundTripTo(t, tc.base, http.MethodGet, tc.path, brHeader(tc.offer))
 		if got := get.Header.Get("Content-Encoding"); got != tc.coding {
 			t.Fatalf("%s Content-Encoding = %q, want %q", label, got, tc.coding)
 		}
-		head, _ := roundTripTo(t, tc.base, http.MethodHead, tc.path, brHeader(tc.offer))
 		if head.StatusCode != get.StatusCode || head.Header.Get("Content-Encoding") != tc.coding {
 			t.Fatalf("HEAD %s => %d CE %q, want GET's %d and %q", label, head.StatusCode, head.Header.Get("Content-Encoding"), get.StatusCode, tc.coding)
 		}

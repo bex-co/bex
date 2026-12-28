@@ -359,11 +359,12 @@ func testHTTP10ChunkedBodyLinger(t *testing.T, tlsBase string) {
 }
 
 // keepAliveAnswer is one answer read off the wire: its status line, its
-// header field names in order, its Connection values as sent, which
-// http.ReadResponse drops for "close", and its body.
+// header field names in order, its header, its Connection values as sent,
+// which http.ReadResponse drops for "close", and its body.
 type keepAliveAnswer struct {
 	status     string
 	names      []string
+	header     http.Header
 	connection []string
 	body       []byte
 }
@@ -413,7 +414,7 @@ func keepAliveExchange(t *testing.T, base string, reqs ...string) (answers []kee
 		}
 		head, _, _ := strings.Cut(raw.String(), "\r\n\r\n")
 		lines := strings.Split(head, "\r\n")
-		answer := keepAliveAnswer{status: lines[0], body: body}
+		answer := keepAliveAnswer{status: lines[0], header: resp.Header, body: body}
 		for _, line := range lines[1:] {
 			name, value, _ := strings.Cut(line, ":")
 			answer.names = append(answer.names, name)

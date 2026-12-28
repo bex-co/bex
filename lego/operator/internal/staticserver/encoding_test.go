@@ -512,8 +512,14 @@ func TestCompressedTypesVaryTwice(t *testing.T) {
 		{"a bare 404", "/nope-546", bare, http.StatusNotFound, once},
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
-			for _, offer := range []string{"", "gzip", "gzip, deflate, br, zstd"} {
-				rec := doWith(tc.h, method, tc.path, brHeader(offer))
+			for i, offer := range []string{"", "gzip", "gzip, deflate, br, zstd"} {
+				// Each miss is of a path of its own: a HEAD of a path answered
+				// before reads the origin's own answer (w8-routine/547).
+				target := tc.path
+				if tc.code == http.StatusNotFound {
+					target += "-" + method + strconv.Itoa(i)
+				}
+				rec := doWith(tc.h, method, target, brHeader(offer))
 				if got := rec.Header().Values("Vary"); rec.Code != tc.code || !slices.Equal(got, tc.want) {
 					t.Errorf("%s %s (%s) offered %q => %d Vary %q, want %d %q", method, tc.path, tc.name, offer, rec.Code, got, tc.code, tc.want)
 				}

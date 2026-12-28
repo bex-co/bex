@@ -90,8 +90,14 @@ func TestFilesCarryTheirUploadTimeInRendersForm(t *testing.T) {
 	for _, tc := range cases {
 		for _, offer := range []string{"", "gzip", "br"} {
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
-				rec := doWith(h, method, tc.path, brHeader(offer))
-				label := fmt.Sprintf("%s %s offered %q", method, tc.path, offer)
+				// Each miss is of a path of its own: a HEAD of a path answered
+				// before reads the origin's own answer (w8-routine/547).
+				target := tc.path
+				if tc.status == http.StatusNotFound {
+					target += "-" + method + "-" + offer
+				}
+				rec := doWith(h, method, target, brHeader(offer))
+				label := fmt.Sprintf("%s %s offered %q", method, target, offer)
 				if rec.Code != tc.status {
 					t.Errorf("%s => %d, want %d", label, rec.Code, tc.status)
 				}

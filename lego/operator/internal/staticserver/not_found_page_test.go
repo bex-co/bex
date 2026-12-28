@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -108,6 +109,9 @@ func TestThe404PageTakesTheSitesRulesAsAFileDoes(t *testing.T) {
 func TestThe404PageSendsItsOwnETagAndStaysA404(t *testing.T) {
 	page := repeated("<p>custom 404</p>\n")
 	h, _ := newTestHandler(t, Site{NoSPAFallback: true}, map[string]Object{key("404.html"): {Body: page, ContentType: "text/html"}})
+	// Each request misses a path of its own: a HEAD of a path answered
+	// before reads the origin's own answer (TestAHeadOfAMissedPathAlternates).
+	paths := 0
 	for offer, fileOffer := range map[string]string{"": "", "gzip": "", "gzip, br": "gzip, br"} {
 		file := doWith(h, http.MethodGet, "/404.html", brHeader(fileOffer))
 		tag, coding := file.Header().Get("Etag"), file.Header().Get("Content-Encoding")
@@ -128,7 +132,8 @@ func TestThe404PageSendsItsOwnETagAndStaysA404(t *testing.T) {
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
 				req := cond.Clone()
 				req.Set("Accept-Encoding", offer)
-				rec := doWith(h, method, "/qa-nope-z", req)
+				paths++
+				rec := doWith(h, method, "/qa-nope-z"+strconv.Itoa(paths), req)
 				got := rec.Header()
 				if rec.Code != http.StatusNotFound || got.Get("Etag") != tag || got.Get("Content-Encoding") != coding ||
 					got.Get("Content-Range") != "" || got.Get("Accept-Ranges") != "" {
@@ -163,6 +168,99 @@ func TestMissWithoutA404PageIsAPlain404(t *testing.T) {
 	})
 	for _, p := range []string{"/no-such-page", "/missing.css"} {
 		assertBareNotFound(t, do(h, http.MethodGet, p))
+	}
+}
+
+// TestAHeadOfAMissedPathAlternates is w8-routine/547, as Render's static
+// sites answered (hugo, gatsby, jekyll and create-react-app .onrender.com,
+// captured 2026-12-28): a HEAD of a missing path answered since its last such
+// HEAD reads the bare 404's header with no body framed, MISS, whether or not
+// the site publishes a 404.html; any other answer to the path, a GET's always,
+// reads the page or the bare 404, BYPASS. The query plays no part.
+func TestAHeadOfAMissedPathAlternates(t *testing.T) {
+	page := []byte(strings.Repeat("<p>not here</p>\n", 40))
+	rules := []StaticHeader{{Path: "/*", Name: "X-Qa-Marker", Value: "m101"}}
+	withPage, _ := newTestHandler(t, Site{NoSPAFallback: true, Headers: rules}, map[string]Object{
+		key("404.html"): {Body: page, ContentType: "text/html"},
+	})
+	withoutPage, _ := newTestHandler(t, Site{NoSPAFallback: true, Headers: rules}, nil)
+	const (
+		thePage  = "the page, BYPASS"
+		bare     = "the bare 404, BYPASS"
+		itsOwn   = "the origin's HEAD, MISS"
+		whatElse = "something else"
+	)
+	answer := func(rec *httptest.ResponseRecorder) string {
+		hdr := rec.Header()
+		switch {
+		case rec.Code != http.StatusNotFound:
+		case hdr.Get("Content-Type") == "text/html" && hdr.Get("Cf-Cache-Status") == "BYPASS":
+			return thePage
+		case hdr.Get("Content-Type") == "text/plain; charset=utf-8" && hdr.Get("Cf-Cache-Status") == "BYPASS":
+			return bare
+		case hdr.Get("Content-Type") == "text/plain; charset=utf-8" && hdr.Get("Cf-Cache-Status") == "MISS":
+			return itsOwn
+		}
+		return whatElse
+	}
+	for _, row := range []struct {
+		what     string
+		h        *Handler
+		requests []string
+		want     []string
+	}{
+		{"HEADs of one path", withPage, []string{"HEAD /a", "HEAD /a", "HEAD /a", "HEAD /a"},
+			[]string{thePage, itsOwn, thePage, itsOwn}},
+		{"GETs between HEADs", withPage, []string{"HEAD /b", "GET /b", "HEAD /b", "GET /b", "HEAD /b", "HEAD /b"},
+			[]string{thePage, thePage, itsOwn, thePage, itsOwn, thePage}},
+		{"GETs alone", withPage, []string{"GET /c", "GET /c", "GET /c"}, []string{thePage, thePage, thePage}},
+		{"HEADs of paths of their own", withPage, []string{"HEAD /d1", "HEAD /d2", "HEAD /d3"}, []string{thePage, thePage, thePage}},
+		{"a query", withPage, []string{"HEAD /e?a=1", "HEAD /e?a=2", "HEAD /e"}, []string{thePage, itsOwn, thePage}},
+		{"no 404.html", withoutPage, []string{"HEAD /f", "HEAD /f", "HEAD /f", "HEAD /f", "GET /f", "HEAD /f", "GET /f", "GET /f"},
+			[]string{bare, itsOwn, bare, itsOwn, bare, itsOwn, bare, bare}},
+	} {
+		for i, request := range row.requests {
+			method, target, _ := strings.Cut(request, " ")
+			rec := do(row.h, method, target)
+			if got := answer(rec); got != row.want[i] {
+				t.Errorf("%s: request %d, %s => %s (%d %v), want %s", row.what, i+1, request, got, rec.Code, rec.Header(), row.want[i])
+			}
+		}
+	}
+
+	// The origin's answer: nosniff and Vary, none of the page's fields or the
+	// site's rules, no body and no length, in the bare 404's order.
+	do(withPage, http.MethodGet, "/g")
+	rec := do(withPage, http.MethodHead, "/g")
+	hdr := rec.Header()
+	if _, framed := hdr["Content-Length"]; answer(rec) != itsOwn || rec.Body.Len() != 0 || framed || hdr.Get("X-Content-Type-Options") != "nosniff" ||
+		len(hdr.Values("Vary")) != 1 || hdr.Get("Vary") != "Accept-Encoding" || hdr.Get("Content-Encoding") != "" {
+		t.Fatalf("HEAD of a marked path => %d %v body %q, want the bare 404's header, MISS, with no length", rec.Code, hdr, rec.Body)
+	}
+	for _, name := range []string{"Cache-Control", "Etag", "Last-Modified", "Strict-Transport-Security", "X-Qa-Marker"} {
+		if got := hdr.Get(name); got != "" {
+			t.Errorf("HEAD of a marked path %s = %q, want none", name, got)
+		}
+	}
+	if got, want := hdr.Get(edgeOrderHeader), "Rndr-Id, Vary, X-Content-Type-Options, Cf-Cache-Status, Server"; got != want {
+		t.Errorf("HEAD of a marked path lists\n got %s\nwant %s", got, want)
+	}
+
+	// To a client that takes br it frames the one byte of an empty body's
+	// Brotli, where the page's HEAD frames the page's.
+	if decoded := decodeBrotli(t, emptyBrotli()); len(decoded) != 0 {
+		t.Errorf("the empty body's Brotli decodes to %q", decoded)
+	}
+	for _, offer := range []string{"br", "gzip, deflate, br, zstd"} {
+		full := doWith(withPage, http.MethodGet, "/h", brHeader(offer))
+		marked := doWith(withPage, http.MethodHead, "/h", brHeader(offer))
+		if mh := marked.Header(); answer(marked) != itsOwn || mh.Get("Content-Encoding") != codingBrotli || mh.Get("Content-Length") != "1" || marked.Body.Len() != 0 {
+			t.Errorf("HEAD of a marked path offered %q => %v, want MISS, br and Content-Length: 1", offer, mh)
+		}
+		unmarked := doWith(withPage, http.MethodHead, "/h", brHeader(offer))
+		if uh := unmarked.Header(); answer(unmarked) != thePage || uh.Get("Content-Encoding") != codingBrotli || uh.Get("Content-Length") != strconv.Itoa(full.Body.Len()) {
+			t.Errorf("HEAD of the unmarked path offered %q => %v, want the page's br, its length %d", offer, uh, full.Body.Len())
+		}
 	}
 }
 

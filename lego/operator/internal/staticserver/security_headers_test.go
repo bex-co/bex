@@ -120,8 +120,14 @@ func TestOnlyThePlatformHostCarriesRendersHSTSDefault(t *testing.T) {
 		{"a.wild.example.com", "/custom/app.js", 200, "max-age=60"},
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			// Each method misses a path of its own: a HEAD of a path answered
+			// before reads the origin's own answer (w8-routine/547).
+			target := tc.path
+			if tc.code == http.StatusNotFound {
+				target += "-" + method
+			}
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, httptest.NewRequest(method, "https://"+tc.host+tc.path, nil))
+			h.ServeHTTP(rec, httptest.NewRequest(method, "https://"+tc.host+target, nil))
 			hdr := rec.Header()
 			if rec.Code != tc.code || hdr.Get("Strict-Transport-Security") != tc.wantHSTS || hdr.Get("X-Content-Type-Options") != "nosniff" {
 				t.Errorf("%s %s%s = %d HSTS %q nosniff %q, want %d HSTS %q and nosniff",
