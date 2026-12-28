@@ -57,7 +57,9 @@ func TestPGWebhookCreatePlanRace(t *testing.T) {
 	}{{"hobby", 0}, {"pro", 1}, {"scale", 100}, {"enterprise", 100}} {
 		t.Run(tc.plan, func(t *testing.T) {
 			svc, st, id := webhookPGService(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			// Only for a hang: a busy machine takes over 15 seconds to seed 99
+			// endpoints one by one.
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
 			ctx = core.WithIdentity(ctx, core.Identity{Subject: "admin", Method: "session"})
 			if _, err := st.UpdateTenantPlan(ctx, id, tc.plan); err != nil {
