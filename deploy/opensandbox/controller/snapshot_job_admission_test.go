@@ -98,10 +98,6 @@ func TestSnapshotJobsPassProductionAdmission(t *testing.T) {
 		} else {
 			require.NoError(t, err)
 		}
-		// The stricter policy only records on production so far; here it refuses.
-		if object.GetKind() == "ValidatingAdmissionPolicyBinding" {
-			require.NoError(t, unstructured.SetNestedStringSlice(object.Object, []string{"Deny"}, "spec", "validationActions"))
-		}
 		require.NoError(t, admin.Create(ctx, object))
 	}
 	require.NoError(t, admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: r.SnapshotJobNamespace}}))

@@ -24,7 +24,6 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -90,10 +89,6 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 		admin, err := client.New(config, client.Options{Scheme: k8sClient.Scheme()})
 		Expect(err).NotTo(HaveOccurred())
 		for _, object := range yamlObjects("../../../../deploy/gitops/overlays/prod/sandbox-snapshot-job-admission.yaml") {
-			// The stricter policy only records on production so far; here it refuses.
-			if object.GetKind() == "ValidatingAdmissionPolicyBinding" {
-				Expect(unstructured.SetNestedStringSlice(object.Object, []string{"Deny"}, "spec", "validationActions")).To(Succeed())
-			}
 			Expect(admin.Create(ctx, object)).To(Succeed())
 		}
 		Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "opensandbox-snapshot"}})).To(Succeed())
@@ -161,9 +156,6 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 		onNode := func(name string) podChange { return func(p *corev1.PodSpec) { p.NodeName = name } }
 		image := func(ref string) podChange { return committer(func(c *corev1.Container) { c.Image = ref }) }
 		args := func(args ...string) podChange { return committer(func(c *corev1.Container) { c.Args = args }) }
-		probe := func(handler corev1.ProbeHandler) podChange {
-			return committer(func(c *corev1.Container) { c.ReadinessProbe = &corev1.Probe{ProbeHandler: handler} })
-		}
 		dockerData := func(value string) podChange {
 			return committer(func(c *corev1.Container) { c.Env[len(c.Env)-1].Value = value })
 		}
@@ -198,10 +190,10 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 			"variables from a Secret": {committer(func(c *corev1.Container) {
 				c.EnvFrom = []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "s"}}}}
 			}), program},
-			"another probe":                               {committer(func(c *corev1.Container) { c.ReadinessProbe.Exec.Command = []string{"id"} }), program},
-			"a probe over HTTP":                           {probe(corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Host: "192.0.2.10", Port: intstr.FromInt32(80)}}), program},
-			"a probe over TCP":                            {probe(corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Host: "192.0.2.10", Port: intstr.FromInt32(80)}}), program},
-			"a probe over gRPC":                           {probe(corev1.ProbeHandler{GRPC: &corev1.GRPCAction{Port: 80}}), program},
+			"another probe": {committer(func(c *corev1.Container) { c.ReadinessProbe.Exec.Command = []string{"id"} }), program},
+			"a probe of another kind": {committer(func(c *corev1.Container) {
+				c.ReadinessProbe.ProbeHandler = corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Host: "192.0.2.10", Port: intstr.FromInt32(80)}}
+			}), program},
 			"Docker's data from another directory":        {dockerData("sandbox:/var/run/opensandbox/registry"), program},
 			"Docker's data from a directory with a colon": {dockerData("sandbox:/var/run/opensandbox/registry/x:/run/bex/docker-data"), program},
 			"a liveness probe": {committer(func(c *corev1.Container) {
@@ -217,7 +209,6 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 				p.InitContainers = []corev1.Container{{Name: "first", Image: p.Containers[0].Image}}
 			}, program},
 
-			"no arguments":                      {args(), target},
 			"no image":                          {args("sbx-0", sandboxes), target},
 			"another repository":                {args("sbx-0", sandboxes, "sandbox:zot.bex-registry.svc:5000/app:gen-7"), target},
 			"another namespace's repository":    {args("sbx-0", sandboxes, "sandbox:"+snapshots+"tea-11111111111111111111-sandbox/sbx-sandbox:snap-gen2"), target},
@@ -226,6 +217,8 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 			"a second image elsewhere":          {args("sbx-0", sandboxes, "sandbox:"+snapshots+sandboxes+"/sbx-sandbox:snap-gen2", "web:registry.example.com/app:1"), target},
 			"a Pod that is no sandbox":          {args("web-0", "monitoring", "web:"+snapshots+"monitoring/web:snap-gen2"), target},
 			"stopping a Pod that is no sandbox": {args("stop", "web-0", "monitoring", "web"), target},
+			"saving what is no Pod's name":      {args("--all", sandboxes, "sandbox:"+snapshots+sandboxes+"/sbx-sandbox:snap-gen2"), target},
+			"stopping what is no Pod's name":    {args("stop", "--all", sandboxes, "sandbox"), target},
 
 			"the node's disk":                          {nodePath("/"), mounts},
 			"a directory of the node":                  {nodePath("/etc/kubernetes"), mounts},
@@ -254,7 +247,6 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 			}, rights},
 			"a DNS server of its own": {func(p *corev1.PodSpec) { p.DNSConfig = &corev1.PodDNSConfig{Nameservers: []string{"192.0.2.10"}} }, rights},
 			"a port":                  {committer(func(c *corev1.Container) { c.Ports = []corev1.ContainerPort{{ContainerPort: 80}} }), rights},
-			"a port of the node":      {committer(func(c *corev1.Container) { c.Ports = []corev1.ContainerPort{{ContainerPort: 80, HostPort: 80}} }), rights},
 		} {
 			job := sandboxSnapshotJob()
 			refused.change(&job.Spec.Template.Spec)

@@ -175,7 +175,7 @@ snapshot_jobs='select(.kind == "ValidatingAdmissionPolicy" and .metadata.name ==
 refuses $snapshots "the controller runs as system:serviceaccount:opensandbox-system:opensandbox-controller-manager" \
   "($snapshot_jobs | .spec.matchConditions[0].expression) |= sub(\"-manager\"; \"\")" prod-apps
 refuses $snapshots "the controller saves to 'zot.bex-registry.svc:5000/snapshots', which is not the registry the policy lets a Job save to" \
-  '(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-sandbox-snapshot-jobs-next") | .spec.validations[2].expression) |= sub("zot"; "registry")' prod-apps
+  "($snapshot_jobs | .spec.validations[2].expression) |= sub(\"zot\"; \"registry\")" prod-apps
 refuses $snapshots "MachineDeployment bex-sandbox-metal (nodes like bm-bex-1234567): sandbox pool yes, but a sandbox node to the policy no" \
   "($snapshot_jobs | .spec.validations[0].expression) |= sub(\"[|]bm-bex\"; \"\")" prod-apps
 refuses $snapshots "MachineDeployment bex-tenant-0 (nodes like bex-tenant-0-abcde-fghij): sandbox pool no, but a sandbox node to the policy yes" \

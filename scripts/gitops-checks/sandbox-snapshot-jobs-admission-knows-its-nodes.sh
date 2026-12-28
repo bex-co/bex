@@ -23,9 +23,8 @@ if [ "$matched" != "request.userInfo.username == 'system:serviceaccount:$account
   fail=1
 fi
 
-# The stricter policy, recorded only so far, is the one that names the registry.
 registry="$(yq '.spec.template.spec.containers[].args[] | select(test("^--snapshot-registry=")) | sub("^[^=]*="; "")' <<<"$controller")"
-if [ -z "$registry" ] || ! yq -N 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-sandbox-snapshot-jobs-next") | .spec.validations[].expression' "$apps" \
+if [ -z "$registry" ] || ! yq -N "$policy | .spec.validations[].expression" "$apps" \
   | grep -F -- ":${registry//./[.]}/' + c.args[1] + '/" >/dev/null; then
   echo "FAIL: the controller saves to '$registry', which is not the registry the policy lets a Job save to" >&2
   fail=1
