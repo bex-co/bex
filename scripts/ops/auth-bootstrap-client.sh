@@ -128,7 +128,7 @@ read_client() {
 
 assert_stored() {
   local stored="$1" needle="$2" msg="$3"
-  printf '%s' "$stored" | grep -Fq "$needle" || { echo "error: $msg" >&2; exit 1; }
+  grep -Fq "$needle" <<<"$stored" || { echo "error: $msg" >&2; exit 1; }
 }
 
 # ---- bex-bootstrap: the confidential platform operator + CI client ----------

@@ -55,7 +55,7 @@ gql="$(printf '%s' "$gql_response" | jq -c .data.workspaceBillingReadiness.lifec
 mcp_session="$(bex_mcp_session api_curl "$api_url/mcp")" || fail "MCP initialize opened no session"
 mcp_body="$(jq -cn --arg workspace "$workspace_id" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"get_billing_readiness",arguments:{workspaceId:$workspace}}}')"
 mcp_response="$(api_curl -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18' -H "Mcp-Session-Id: $mcp_session" -X POST -d "$mcp_body" "$api_url/mcp")" || fail "MCP readiness failed"
-if printf '%s' "$mcp_response" | grep -q '^data: '; then
+if grep -q '^data: ' <<<"$mcp_response"; then
   mcp_response="$(printf '%s\n' "$mcp_response" | sed -n 's/^data: //p' | tail -1)"
 fi
 [ "$(printf '%s' "$mcp_response" | jq -r '.result.structuredContent.mode')" = test ] || fail "MCP provider mode is not test"

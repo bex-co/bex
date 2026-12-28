@@ -447,7 +447,7 @@ assert {'bex.read', 'bex.write', 'bex.sensitive'} <= set(m.get('scopes_supported
 print('  ✓ metadata advertises the issuer and granular scopes')
 "
 www="$(curl -s -o /dev/null -D - "http://localhost:$API_PORT/mcp" | grep -i '^www-authenticate' | tr -d '\r')"
-echo "$www" | grep -q 'resource_metadata=' || { echo "error: 401 lacks resource_metadata: $www" >&2; exit 1; }
+grep -q 'resource_metadata=' <<<"$www" || { echo "error: 401 lacks resource_metadata: $www" >&2; exit 1; }
 echo "  ✓ 401 WWW-Authenticate carries resource_metadata"
 
 # --- the browser, in shell -----------------------------------------------------
@@ -1440,7 +1440,7 @@ print(owners[0]["owner"]["id"] if isinstance(owners, list) and owners else "")' 
       { echo "error: BEX_API_KEY=<key> bex services -o json failed ($cli_status): $cli_out" >&2; exit 1; }
     echo "  ✓ BEX_API_KEY=<key> bex services -o json lists workspace $workspace with no login and no exchange"
   else
-    echo "$cli_out" | grep -q 'store not configured' ||
+    grep -q 'store not configured' <<<"$cli_out" ||
       { echo "error: the bex CLI did not authenticate with BEX_API_KEY ($cli_status): $cli_out" >&2; exit 1; }
     echo "  ✓ the bex CLI authenticates with BEX_API_KEY alone (this stack has no control-plane store to list from)"
   fi

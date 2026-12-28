@@ -66,14 +66,14 @@ echo
 echo "--- 2. zot-htpasswd entries ---"
 HTPASSWD=$(kubectl get secret zot-htpasswd -n "$REGISTRY_NS" -o jsonpath='{.data.htpasswd}' | base64 -d 2>/dev/null)
 for app in "$APP_A" "$APP_B"; do
-  if echo "$HTPASSWD" | grep -q "^app-${app}:"; then
+  if grep -q "^app-${app}:" <<<"$HTPASSWD"; then
     pass "app-${app} present in zot-htpasswd"
   else
     fail "app-${app} missing from zot-htpasswd"
   fi
 done
 # Verify bex-puller is NOT in htpasswd (shared credential removed in w7/m36).
-if echo "$HTPASSWD" | grep -q "^bex-puller:"; then
+if grep -q "^bex-puller:" <<<"$HTPASSWD"; then
   fail "bex-puller shared credential still present in zot-htpasswd — should be absent (w7/m36)"
 else
   pass "bex-puller shared credential absent from zot-htpasswd (w7/m36)"

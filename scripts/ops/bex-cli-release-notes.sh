@@ -65,7 +65,7 @@ released() {
   fi
   if command -v gh >/dev/null 2>&1 &&
     listed="$(gh release list --limit 1000 --exclude-drafts --json tagName --jq '.[].tagName' 2>/dev/null)" &&
-    printf '%s\n' "$listed" | grep -q '^bex-cli/v'; then
+    grep -q '^bex-cli/v' <<<"$listed"; then
     printf '%s\n' "$listed" | sed -n 's|^bex-cli/v||p'
     return
   fi
@@ -131,7 +131,7 @@ while IFS="$(printf '\t')" read -r hash subject; do
   type="${lower%%:*}"
   type="${type%%(*}"
   entry="${subject} ($(git rev-parse --short "$hash"))"
-  if printf '%s' "$pin_hashes" | grep -qxF "$hash"; then
+  if grep -qxF "$hash" <<<"$pin_hashes"; then
     whats_new+=("$entry")
   elif [ "$type" = "feat" ] || [ "$type" = "perf" ]; then
     whats_new+=("$entry")

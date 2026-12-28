@@ -42,11 +42,12 @@ put scripts/reads.sh '#!/usr/bin/env bash' 'set -eu' '. "$(dirname "$0")/lib/nam
 # A shared check reads what an earlier one set, and one run alone does not.
 put scripts/gitops-checks/one.sh '# shellcheck shell=bash' 'rendered=1'
 put scripts/gitops-checks/two.sh '# shellcheck shell=bash' '[ "$rendered" = 1 ] || fail=1'
-put scripts/gitops-validate.sh '#!/usr/bin/env bash' 'fail=0' '. scripts/gitops-checks/one.sh' \
+put scripts/gitops-validate.sh '#!/usr/bin/env bash' 'set -euo pipefail' 'fail=0' '. scripts/gitops-checks/one.sh' \
   '. scripts/gitops-checks/two.sh' 'exit "$fail"'
 put .pm/evidence.sh '#!/usr/bin/env bash' 'unused=1'
 passes "a clean tree"
-grep -qx "shellcheck-validate: 6 shell scripts pass ShellCheck $pin" "$work/out" || fail "the scripts were not counted: $(cat "$work/out")"
+grep -qx "shellcheck-validate: 6 shell scripts pass ShellCheck $pin and quiet_grep_guard.py" "$work/out" \
+  || fail "the scripts were not counted: $(cat "$work/out")"
 
 put scripts/new.sh '#!/usr/bin/env bash' 'unused=1'
 refuses "a new script no list names" "scripts/new.sh:2:1: warning: unused appears unused"
@@ -55,7 +56,16 @@ passes "a finding with its reason"
 put scripts/gitops-checks/two.sh '# shellcheck shell=bash' '[ "$renderd" = 1 ] || fail=1'
 refuses "a misspelt variable in a shared check" "renderd is referenced but not assigned"
 put scripts/gitops-checks/two.sh '# shellcheck shell=bash' '[ "$rendered" = 1 ] || fail=1'
+# A check sourced by a script that sets pipefail runs under it: yq's next write
+# can die of SIGPIPE once grep -q has matched, and the match reads as a miss.
+put scripts/gitops-checks/two.sh '# shellcheck shell=bash' '[ "$rendered" = 1 ] || fail=1' \
+  "if yq -N '.rules[].resources[]' rbac.yaml | grep -qx 'pods/exec'; then fail=1; fi"
+refuses "a yq piped into grep -q in a shared check" \
+  "scripts/gitops-checks/two.sh:3: yq piped into grep -q, under pipefail (scripts/gitops-validate.sh sources it under pipefail)"
+put scripts/gitops-checks/two.sh '# shellcheck shell=bash' '[ "$rendered" = 1 ] || fail=1' \
+  "resources=\"\$(yq -N '.rules[].resources[]' rbac.yaml)\"" "if grep -qx 'pods/exec' <<<\"\$resources\"; then fail=1; fi"
+passes "a yq capture read from a here-string"
 put scripts/githooks/pre-push '#!/bin/sh' 'unused=1'
 refuses "a finding in the pre-push hook" "scripts/githooks/pre-push:2:1: warning:"
 
-echo "PASS: shellcheck-validate refuses a finding in any tracked script, wherever it is sourced from"
+echo "PASS: shellcheck-validate refuses a finding in any tracked script, wherever it is sourced from, and a pipe into grep -q under pipefail"

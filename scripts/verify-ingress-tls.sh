@@ -25,7 +25,7 @@ cleanup() {
 }
 trap cleanup EXIT
 for cmd in kind kubectl helm go; do command -v "$cmd" >/dev/null; done
-if kind get clusters | grep -Fxq "$CLUSTER"; then
+if grep -Fxq "$CLUSTER" <<<"$(kind get clusters)"; then
   echo "Refusing to reuse existing cluster $CLUSTER" >&2
   exit 1
 fi

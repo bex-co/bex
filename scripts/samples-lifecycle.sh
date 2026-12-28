@@ -307,8 +307,8 @@ poll() {
     sleep "$POLL_INTERVAL"
   done
 }
-_body_has_token() { app_body "$1" | grep -qF "$EXPECTED_BODY"; }
-_body_lacks_token() { ! app_body "$1" | grep -qF "$EXPECTED_BODY"; }
+_body_has_token() { grep -qF "$EXPECTED_BODY" <<<"$(app_body "$1")"; }
+_body_lacks_token() { ! grep -qF "$EXPECTED_BODY" <<<"$(app_body "$1")"; }
 
 # --------------------------------------------------------------------------- #
 # lifecycle legs (a plain web/static service; cron + stack override where noted)

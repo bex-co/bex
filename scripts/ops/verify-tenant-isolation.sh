@@ -584,7 +584,7 @@ spec:
         privileged: true
 HOSTILEEOF
 )
-if echo "$PSS_OUT" | grep -qiE "violates PodSecurity|forbidden|admission"; then
+if grep -qiE "violates PodSecurity|forbidden|admission" <<<"$PSS_OUT"; then
   ok "pss-baseline-rejects-privileged"
 else
   fail "pss-baseline-rejects-privileged (expected rejection, got: $PSS_OUT)"
@@ -626,7 +626,7 @@ if [ -n "$POD_NAME" ]; then
   # capabilities.drop includes ALL.
   CAPS=$(kubectl get pod "$POD_NAME" -n "$WS_A" \
     -o jsonpath='{.spec.containers[0].securityContext.capabilities.drop}' 2>/dev/null || echo "")
-  if echo "$CAPS" | grep -q "ALL"; then
+  if grep -q "ALL" <<<"$CAPS"; then
     ok "tenant-pod-drop-all-caps"
   else
     fail "tenant-pod-drop-all-caps (got: $CAPS)"

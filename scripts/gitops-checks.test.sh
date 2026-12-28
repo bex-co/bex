@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Every independent GitOps check (scripts/lib/gitops-check.sh) passes on
 # production's render and refuses a render broken the way it guards against,
-# so none can be green without looking. Needs kubectl, helm, yq v4 and jq.
+# so none can be green without looking; so do the sourced checks that grep
+# yq's output for a violation, every time (w22/148). Needs kubectl, helm, yq
+# v4 and jq.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -250,4 +252,71 @@ done < <(grep -lxF '. scripts/lib/gitops-check.sh' scripts/gitops-checks/*.sh)
 
 # Alone, a check renders for itself.
 env -u GITOPS_RENDERS bash "scripts/gitops-checks/$tls.sh" >/dev/null || fail "$tls does not run on its own"
-echo "PASS: every independent GitOps check refuses what it guards against"
+
+# The sourced checks that ask grep -q whether yq printed a violation (w22/148)
+# see one placed first in its manifest, in 50 runs of 50. Piped straight into
+# grep -q under pipefail, yq's next write died of SIGPIPE once grep had
+# matched, and the check passed the violation in up to 184 runs of 200.
+planted="$tmp/planted"
+# plant PATH DOCUMENT: a copy of PATH under $planted with DOCUMENT first.
+plant() {
+  mkdir -p "$planted/${1%/*}"
+  { printf '%s\n---\n' "$2"; cat "$1"; } >"$planted/$1"
+}
+# planted.sh PLANTED CHECK DIR: CHECK, sourced in a shell set up as
+# gitops-validate.sh's, with $tmp DIR (beside good/) and yq reading PLANTED's
+# copy of each manifest in place of this tree's. Its output and exit status
+# land in DIR.
+cat >"$tmp/planted.sh" <<'EOF'
+__planted=$1
+mkdir "$3" && ln -s "${3%/*}/good/prod-apps.yaml" "$3/"
+yq() {
+  local arg args=()
+  for arg; do
+    if [ -f "$__planted/$arg" ]; then args+=("$__planted/$arg"); else args+=("$arg"); fi
+  done
+  command yq "${args[@]}"
+}
+(set -euo pipefail; export LC_ALL=C; fail=0 tmp=$3; . "$2"; exit "$fail") >"$3/out" 2>&1
+echo "$?" >"$3/status"
+EOF
+# sourced_refuses CHECK MESSAGE...: CHECK passes this tree, and says every
+# MESSAGE in each of 50 runs, four at once, with the manifests planted.
+sourced_refuses() {
+  local check="scripts/gitops-checks/$1.sh" runs="$tmp/$1" n message
+  shift
+  bash "$tmp/planted.sh" "$tmp/nothing" "$check" "$runs-clean"
+  [ "$(cat "$runs-clean/status")" = 0 ] || fail "$check refuses this tree: $(cat "$runs-clean/out")"
+  seq -f "$runs-%g" 50 | xargs -P4 -n1 bash "$tmp/planted.sh" "$planted" "$check"
+  for n in $(seq 50); do
+    [ "$(cat "$runs-$n/status")" != 0 ] || fail "$check passed the planted manifests in run $n of 50: $(cat "$runs-$n/out")"
+    for message; do
+      grep -qF -- "$message" "$runs-$n/out" || fail "$check did not say '$message' in run $n of 50: $(cat "$runs-$n/out")"
+    done
+  done
+}
+plant deploy/gitops/base/bex-api-apps-rbac.yaml 'apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: planted-exec, namespace: default}
+rules: [{apiGroups: [""], resources: [pods/exec], verbs: [get]}]'
+plant deploy/gitops/base/bex-ssh-apps-rbac.yaml 'apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: planted-secrets, namespace: bex-system}
+rules: [{apiGroups: [""], resources: [secrets], verbs: [get]}]'
+plant lego/operator/config/rbac/role.yaml 'apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: planted-secrets}
+rules: [{apiGroups: [""], resources: [secrets], verbs: [get, list, watch]}]'
+plant deploy/gitops/base/tenant-node-egress.yaml 'apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: planted-transparent-entry, namespace: default}
+spec:
+  endpointSelector: {}
+  egress: [{toEntities: [cluster], toPorts: [{ports: [{port: "8087", protocol: TCP}]}]}]'
+sourced_refuses ssh-gateway-pods-exec-isolation \
+  "FAIL: bex-api RBAC gained pods/exec" \
+  "FAIL: SSH gateway RBAC must never grant Secret access" \
+  "FAIL: lego/operator/config/rbac/role.yaml ClusterRole grants cluster-wide secrets read"
+sourced_refuses production-prometheus-receives-recorded \
+  "FAIL: an egress rule in deploy/gitops/base/tenant-node-egress.yaml admits the broker's transparent entry 8087"
+echo "PASS: every independent GitOps check refuses what it guards against, and the sourced ones that grep yq's output see a violation every time"

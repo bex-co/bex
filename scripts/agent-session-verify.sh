@@ -401,11 +401,11 @@ if [ -n "$kube_context" ]; then
     >"$gateway_log_file" 2>&1 || fail "could not read gateway logs for verification"
   ! grep -Fq 'SQLSTATE 42501' "$gateway_log_file" \
     || fail "gateway emitted SQLSTATE 42501 during authenticated replay"
-  if grep -F "$crash_sid" "$api_log_file" | grep -Fq 'read status failed'; then
+  if grep -Fq 'read status failed' <<<"$(grep -F "$crash_sid" "$api_log_file")"; then
     fail "Completer retried the forced-crash status read after terminal signaling"
   fi
   if [ -n "${crash_sandbox:-}" ]; then
-    if grep -F "$crash_sandbox" "$gateway_log_file" | grep -Fq 'container not found'; then
+    if grep -Fq 'container not found' <<<"$(grep -F "$crash_sandbox" "$gateway_log_file")"; then
       fail "gateway polled a nonexistent crash sandbox container"
     fi
   fi

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Every tracked shell script passes ShellCheck at warning severity, with the
-# settings in .shellcheckrc. scripts.yml runs it, and ship-gates.sh's gate 32.
+# settings in .shellcheckrc, and scripts/quiet_grep_guard.py: none under
+# pipefail pipes a variable or yq into grep -q. scripts.yml runs it, and
+# ship-gates.sh's gate 32.
 #
 #   bash scripts/shellcheck-validate.sh
 #
@@ -58,8 +60,10 @@ shared=$(sed -n 's/^\. \(scripts\/gitops-checks\/.*\)$/\1/p' scripts/gitops-vali
 rc=0
 grep -vxF "$shared" <<<"$scripts" | xargs -P4 -n8 "$bin" --severity=warning --format=gcc || rc=1
 "$bin" --severity=warning --format=gcc --check-sourced scripts/gitops-validate.sh </dev/null || rc=1
-[ "$rc" = 0 ] || {
+[ "$rc" = 0 ] ||
   echo "shellcheck-validate: ShellCheck $version found the above; fix each, or say why it is wrong in a disable directive" >&2
-  exit 1
-}
-echo "shellcheck-validate: $(wc -l <<<"$scripts" | tr -d ' ') shell scripts pass ShellCheck $version"
+# What ShellCheck does not see: a pipe into grep -q under pipefail, which can
+# read a match as a miss (w22/148).
+python3 -B "$here/quiet_grep_guard.py" <<<"$scripts" || rc=1
+[ "$rc" = 0 ] || exit 1
+echo "shellcheck-validate: $(wc -l <<<"$scripts" | tr -d ' ') shell scripts pass ShellCheck $version and quiet_grep_guard.py"

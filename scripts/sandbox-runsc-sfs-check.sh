@@ -266,8 +266,8 @@ else
 # filesystem were full (user and group quotas answer EDQUOT).
 echo "==> 3. a write past the ${quota_mib} MiB quota fails with ENOSPC"
 out="$(run_in a "dd if=/dev/zero of=/data/big bs=1M count=$((quota_mib * 2)) conv=fsync 2>&1; echo status=\$?")"
-echo "$out" | grep -q 'status=0' && fail "a wrote $((quota_mib * 2)) MiB past a ${quota_mib} MiB quota"
-echo "$out" | grep -qi 'no space left on device' || fail "the write past the quota failed without ENOSPC: $out"
+grep -q 'status=0' <<<"$out" && fail "a wrote $((quota_mib * 2)) MiB past a ${quota_mib} MiB quota"
+grep -qi 'no space left on device' <<<"$out" || fail "the write past the quota failed without ENOSPC: $out"
 run_in a 'rm /data/big'
 fi
 

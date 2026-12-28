@@ -19,9 +19,9 @@ if [ "$tenant_exec_verbs" != "create,get" ]; then
   echo "FAIL: bex-tenant-ssh-gateway pods/exec verbs are '$tenant_exec_verbs', want exactly create,get (get is a WebSocket exec, w22/036)" >&2
   fail=1
 fi
-if yq -N '. | select(.kind == "Role" or .kind == "ClusterRole") | .rules[]? | .resources[]?' \
-    deploy/gitops/base/bex-api-apps-rbac.yaml lego/operator/config/api/rbac.yaml \
-    | grep -qx 'pods/exec'; then
+api_rbac_resources="$(yq -N '. | select(.kind == "Role" or .kind == "ClusterRole") | .rules[]? | .resources[]?' \
+  deploy/gitops/base/bex-api-apps-rbac.yaml lego/operator/config/api/rbac.yaml)"
+if grep -qx 'pods/exec' <<<"$api_rbac_resources"; then
   echo "FAIL: bex-api RBAC gained pods/exec — keep exec isolated to the SSH gateway" >&2
   fail=1
 fi
@@ -40,8 +40,8 @@ if [ "$ssh_metrics_port" != "9090" ] || [ "$ssh_scrape" != "$want_ssh_scrape" ];
   echo "FAIL: SSH gateway metrics must remain internal on :9090 and be scraped from each pod, got port '$ssh_metrics_port' and job '$ssh_scrape'" >&2
   fail=1
 fi
-if yq -N '. | select(.kind == "Role" or .kind == "ClusterRole") | .rules[]? | .resources[]?' \
-    "$SSH_RBAC" | grep -qx 'secrets'; then
+ssh_rbac_resources="$(yq -N '. | select(.kind == "Role" or .kind == "ClusterRole") | .rules[]? | .resources[]?' "$SSH_RBAC")"
+if grep -qx 'secrets' <<<"$ssh_rbac_resources"; then
   echo "FAIL: SSH gateway RBAC must never grant Secret access" >&2
   fail=1
 fi
@@ -145,7 +145,7 @@ if [ -f "$POL" ]; then
   # (a different query shape) as a second pass.
   rows="$(yq -N '. | select(.kind=="NetworkPolicy" and .metadata.name=="deny-tenant-ingress") | .metadata.namespace + ":" + ((.spec.podSelector | length) | tostring) + ":" + (.spec.policyTypes | join(","))' "$POL")"
   for ns in bex-system bex-registry secrets monitoring; do
-    echo "$rows" | grep -q "^${ns}:" || { echo "FAIL: $ns has no deny-tenant-ingress NetworkPolicy" >&2; fail=1; }
+    grep -q "^${ns}:" <<<"$rows" || { echo "FAIL: $ns has no deny-tenant-ingress NetworkPolicy" >&2; fail=1; }
   done
   # Two exclusions, in bex-system only:
   # 1. listener-reader (w6/m530) answers the operator alone under its own Ingress
@@ -193,8 +193,8 @@ fi
 # Checks the source ClusterRole files directly (no kustomize needed — the prefixed
 # names in the rendered output cannot add rules not present in the source).
 for rbac_file in lego/operator/config/rbac/role.yaml lego/operator/config/api/rbac.yaml; do
-  if yq -N '. | select(.kind=="ClusterRole") | .rules[]? | select(.resources[]? == "secrets") | .verbs[]?' "$rbac_file" 2>/dev/null \
-      | grep -qE '^(get|list|watch|\*)$'; then
+  secret_verbs="$(yq -N '. | select(.kind=="ClusterRole") | .rules[]? | select(.resources[]? == "secrets") | .verbs[]?' "$rbac_file")"
+  if grep -qE '^(get|list|watch|\*)$' <<<"$secret_verbs"; then
     echo "FAIL: $rbac_file ClusterRole grants cluster-wide secrets read — scope to a namespace Role in deploy/gitops/base/*-apps-rbac.yaml" >&2
     fail=1
   fi

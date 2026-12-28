@@ -77,7 +77,7 @@ mcp_session="$(bex_mcp_session api_curl "$api_url/mcp")" || fail "MCP initialize
 mcp_request="$(jq -cn --arg workspace "$workspace_id" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"get_billing_readiness",arguments:{workspaceId:$workspace}}}')"
 mcp="$(api_curl -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18' -H "Mcp-Session-Id: $mcp_session" -X POST -d "$mcp_request" "$api_url/mcp")" \
   || fail "MCP readiness request failed"
-if printf '%s' "$mcp" | grep -q '^data: '; then
+if grep -q '^data: ' <<<"$mcp"; then
   mcp="$(printf '%s\n' "$mcp" | sed -n 's/^data: //p' | tail -1)"
 fi
 [ "$(printf '%s' "$mcp" | jq -r '.error.message // empty')" = "" ] \
@@ -107,7 +107,7 @@ portal_url="$(printf '%s' "$portal" | jq -er '.data.createBillingPortalSession.u
 mcp_portal_request="$(jq -cn --arg workspace "$workspace_id" --arg returnUrl "$dashboard_url/usage" '{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"create_billing_portal_session",arguments:{workspaceId:$workspace,returnUrl:$returnUrl}}}')"
 mcp_portal="$(api_curl -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18' -H "Mcp-Session-Id: $mcp_session" -X POST -d "$mcp_portal_request" "$api_url/mcp")" \
   || fail "MCP Portal Session creation failed"
-if printf '%s' "$mcp_portal" | grep -q '^data: '; then
+if grep -q '^data: ' <<<"$mcp_portal"; then
   mcp_portal="$(printf '%s\n' "$mcp_portal" | sed -n 's/^data: //p' | tail -1)"
 fi
 mcp_portal_url="$(printf '%s' "$mcp_portal" | jq -er '.result.structuredContent.url')" \

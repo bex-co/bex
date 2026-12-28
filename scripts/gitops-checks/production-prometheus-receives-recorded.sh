@@ -438,7 +438,8 @@ if [ -f "$EGRESS" ]; then
   # The transparent entry (8087, w4/m1208) is reached only by Cilium's Envoy on
   # a group sandbox's behalf. No egress rule admits it, so a sandbox cannot
   # open it from its own address (the broker refuses that peer too, ADR122 D6).
-  if yq -N '.spec.egress[]?.toPorts[]?.ports[]?.port' "$EGRESS" | grep -qx '8087'; then
+  egress_ports="$(yq -N '.spec.egress[]?.toPorts[]?.ports[]?.port' "$EGRESS")"
+  if grep -qx '8087' <<<"$egress_ports"; then
     echo "FAIL: an egress rule in $EGRESS admits the broker's transparent entry 8087; only Cilium's Envoy may reach it" >&2
     fail=1
   fi

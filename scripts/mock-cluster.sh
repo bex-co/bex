@@ -198,7 +198,7 @@ nodes_ready() {
   local out
   out=$(wl_kubectl --request-timeout=20s get nodes --no-headers 2>/dev/null) || return 1
   [ -n "$out" ] || return 1
-  ! printf '%s\n' "$out" | grep -qv ' Ready'
+  ! grep -qv ' Ready' <<<"$out"
 }
 
 # wait_nodes_ready SECONDS polls nodes_ready rather than `kubectl wait node
@@ -1588,7 +1588,7 @@ wl_ready_from() {
   local out
   wl_api_from "$1" || return 1
   out=$(docker exec "$1" kubectl --kubeconfig /etc/kubernetes/admin.conf --request-timeout=10s get nodes --no-headers 2>/dev/null) || return 1
-  [ -n "$out" ] && ! printf '%s\n' "$out" | grep -qv ' Ready'
+  [ -n "$out" ] && ! grep -qv ' Ready' <<<"$out"
 }
 
 # cluster_paused true|false — CAPI's own pause: while the repair runs, no

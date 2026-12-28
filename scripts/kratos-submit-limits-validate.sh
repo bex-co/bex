@@ -103,7 +103,8 @@ for flow in "${FLOWS[@]}"; do
 done
 
 for entrypoint in web websecure; do
-  yq -N ".ports.$entrypoint.http.middlewares[]" "$TRAEFIK_VALUES" | grep -qx 'traefik-bex-client-ip-headers@kubernetescrd' \
+  middlewares="$(yq -N ".ports.$entrypoint.http.middlewares[]" "$TRAEFIK_VALUES")"
+  grep -qx 'traefik-bex-client-ip-headers@kubernetescrd' <<<"$middlewares" \
     || bad "the $entrypoint entrypoint no longer runs traefik-bex-client-ip-headers, so True-Client-IP would be whatever the caller sent"
 done
 
@@ -115,7 +116,8 @@ want_cors="$(yq -N '.kratos.config.serve.public.cors.allowed_origins | join(",")
   || bad "kratos-submit-cors is '$cors' (want Kratos's own CORS, '$want_cors', at sync wave -1)"
 
 # --- 4. delivery ------------------------------------------------------------
-yq -N '.spec.sources[].path // ""' "$KRATOS_APP" | grep -qx "$CHART_DIR" \
+kratos_paths="$(yq -N '.spec.sources[].path // ""' "$KRATOS_APP")"
+grep -qx "$CHART_DIR" <<<"$kratos_paths" \
   || bad "the kratos Application ($KRATOS_APP) does not deliver $CHART_DIR"
 
 if [ "$fail" -eq 0 ]; then

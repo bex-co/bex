@@ -377,11 +377,11 @@ deployed_re="${deployed_re%\"*}"
 ere="$(printf '%s' "$deployed_re" | sed -e 's/(?P<[a-z]*>/(/g' -e 's/\\\\d/[0-9]/g' -e 's/\\d/[0-9]/g')"
 info "deployed ServiceName regex: $deployed_re"
 XID=abcdefghijklmnopqrst # 20 chars, the [a-z0-9]{20} xid shape
-echo "tea-$XID-tea-$XID-web-80@kubernetes" | grep -Eq "$ere" \
+grep -Eq "$ere" <<<"tea-$XID-tea-$XID-web-80@kubernetes" \
   || fail "the DEPLOYED ServiceName regex does not match a tenant (tea-<xid>) namespace — every tenant access line is being dropped as not_a_tenant_app (w6/m131). Deployed: $deployed_re"
-echo "default-$SVC-80@kubernetes" | grep -Eq "$ere" \
+grep -Eq "$ere" <<<"default-$SVC-80@kubernetes" \
   || fail "the deployed ServiceName regex no longer matches the shared \`default\` namespace — its Apps would stop being attributed. Deployed: $deployed_re"
-if echo "kube-system-traefik-80@kubernetes" | grep -Eq "$ere"; then
+if grep -Eq "$ere" <<<"kube-system-traefik-80@kubernetes"; then
   fail "the deployed ServiceName regex matches a NON-tenant namespace (kube-system) — platform access lines would be attributed to a tenant App. Deployed: $deployed_re"
 fi
 pass "TENANT ATTRIBUTION: the live shipper regex attributes tea-<xid> AND default, and rejects kube-system"

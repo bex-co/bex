@@ -58,7 +58,7 @@ fetch() {
     if out="$(gh api "$path" 2>&1)"; then
       printf '%s' "$out"
       return 0
-    elif printf '%s' "$out" | grep -q 'HTTP 404'; then
+    elif grep -q 'HTTP 404' <<<"$out"; then
       return 0
     fi
     [ "$attempt" = 3 ] || sleep $((attempt * ${GH_RETRY_DELAY:-10}))

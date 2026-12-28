@@ -1231,7 +1231,7 @@ cmd_status() {
     local openfga_body openbao_body opensandbox_body gateway_ready
     openfga_body="$(curl -fsS -H "Authorization: Bearer $(cat "$AGENTDIR/openfga.key" 2>/dev/null || true)" \
       "http://localhost:$OPENFGA_PORT/stores?page_size=100" 2>/dev/null || true)"
-    if printf '%s' "$openfga_body" | grep -Eq '"name"[[:space:]]*:[[:space:]]*"bex"'; then
+    if grep -Eq '"name"[[:space:]]*:[[:space:]]*"bex"' <<<"$openfga_body"; then
       ok "OpenFGA reachable with store 'bex'"
     else
       no "OpenFGA unavailable or store 'bex' missing (:$OPENFGA_PORT; re-run agent-up)"
@@ -1569,7 +1569,7 @@ agent_image_ref() {
 # agent_image_absent_err <stderr> — true when inspect failed because the image
 # is missing (vs a real inspection failure).
 agent_image_absent_err() {
-  printf '%s' "$1" | grep -qiE 'No such image|No such object|not found|does not exist|NotFound'
+  grep -qiE 'No such image|No such object|not found|does not exist|NotFound' <<<"$1"
 }
 
 # agent_local_image_identity <img> — comparable Docker config Id on stdout.

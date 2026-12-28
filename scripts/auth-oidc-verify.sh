@@ -31,7 +31,7 @@ frag="$(kubectl -n "$NS" get secret kratos -o go-template='{{index .data "oidc.y
 if [ -z "$frag" ]; then
   echo "  ✗ no oidc.yaml key in the kratos Secret — run scripts/ops/auth-secrets.sh (deploy.yml does this)"
   fail=1
-elif printf '%s' "$frag" | grep -q 'enabled: true'; then
+elif grep -q 'enabled: true' <<<"$frag"; then
   prov="$(printf '%s' "$frag" | grep -oE '^ *- id: [a-z]+' | awk '{print $3}' | tr '\n' ' ')"
   echo "  ✓ oidc.yaml present and ENABLED (providers: ${prov:-?})"
 else
@@ -39,7 +39,7 @@ else
 fi
 # The Google-login settings guard (w7/m465) rides the same fragment whether or
 # not a provider is on.
-if printf '%s' "$frag" | grep -q '/internal/kratos/settings-guard?method=profile'; then
+if grep -q '/internal/kratos/settings-guard?method=profile' <<<"$frag"; then
   echo "  ✓ oidc.yaml wires the Google-login settings guard"
 elif [ -n "$frag" ]; then
   echo "  ✗ oidc.yaml has no settings guard — re-run scripts/ops/auth-secrets.sh"
@@ -47,7 +47,7 @@ elif [ -n "$frag" ]; then
 fi
 # Its after-save profile hook (w7/105) moves the Stripe Customers that copy an
 # account email to the new one.
-if printf '%s' "$frag" | grep -q '/internal/kratos/settings-changed'; then
+if grep -q '/internal/kratos/settings-changed' <<<"$frag"; then
   echo "  ✓ oidc.yaml wires the after-save profile hook"
 elif [ -n "$frag" ]; then
   echo "  ✗ oidc.yaml has no after-save profile hook — re-run scripts/ops/auth-secrets.sh"
@@ -56,7 +56,7 @@ fi
 
 echo "-> 2/5 kratos Deployment loads it as a second --config..."
 args="$(kubectl -n "$NS" get deploy kratos -o jsonpath='{.spec.template.spec.containers[0].args}' 2>/dev/null || true)"
-if printf '%s' "$args" | grep -q '/etc/config-oidc/oidc.yaml'; then
+if grep -q '/etc/config-oidc/oidc.yaml' <<<"$args"; then
   echo "  ✓ args include --config /etc/config-oidc/oidc.yaml"
 else
   echo "  ✗ second --config not mounted yet — the base kratos values haven't synced (Argo/main)"
