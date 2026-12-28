@@ -78,6 +78,10 @@ go-line-bump.yml 12
 # w3/m638. Every 3h, as go-line-bump; no history yet, so its window: a stop of
 # about half a day holds a new Rust release back past the day.
 rust-line-bump.yml 12
+# w33/m984. Every 6h, as ssh-edge-liveness, whose measured window it takes; no
+# history yet. Pushes run it too, and a late one only leaves native builds on
+# the toolchains the copy still holds.
+native-ready-image.yml 18
 # block-eden-mono w1/m25. Hourly backup for push-triggered deploys; this repo's
 # hourly crons fired every 6-10 h on 2026-11-10, so 20 h of silence must trip.
 deploy.yml 20

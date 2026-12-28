@@ -1,0 +1,186 @@
+name: native ready image (make + pin)
+
+# Keeps the native builds' ready copy (docs/ADR060 D3 amendment (w33/m984))
+# equal to what builds need. What it holds follows from the operator's own
+# source: the common base, the runtime pins, Render's defaults, bex's toolchain
+# steps and the BuildKit pin. `native-ready-image.sh files` hashes all of that
+# into a key. When the key differs from the one the native-ready DaemonSet
+# records, this makes the image, publishes it by digest and commits the digest
+# and key to that manifest, which Argo CD then rolls onto the build nodes. So a
+# moved pin needs no second change by hand. Until the nodes have the new copy,
+# and if this fails, builds pull what they need as they did before the copy.
+#
+# The schedule catches what no push does: an official image rebuilt under the
+# tag of an exact version, a default that starts on its date, and the pins that
+# the Go and Rust bump workflows push with github.token.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "lego/operator/internal/build/build.go"
+      - "lego/operator/internal/build/native*.go"
+      - "lego/operator/cmd/native-ready/**"
+      - "lego/types/toolchains/**"
+      - "scripts/native-ready-image.sh"
+      - "scripts/lib/native-ready-inside.sh"
+      - "scripts/lib/native_ready.py"
+      - ".github/workflows/native-ready-image.yml"
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Make the copy again even when its key is unchanged
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ready-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/bex-co/bex-cnb-run
+  MANIFEST: deploy/gitops/base/native-ready.yaml
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    outputs:
+      key: ${{ steps.plan.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/operator/go.mod
+          cache-dependency-path: |
+            lego/operator/go.sum
+            lego/types/go.sum
+      - name: Compare what the copy has to hold with the copy the nodes have
+        id: plan
+        env:
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          for attempt in 1 2 3; do
+            bash scripts/native-ready-image.sh files "$RUNNER_TEMP/ready" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "::warning::attempt $attempt failed; retrying in $((attempt * 30)) s"
+            sleep $((attempt * 30))
+          done
+          key="$(cat "$RUNNER_TEMP/ready/key")"
+          if [ "$FORCE" != true ] && grep -qF "bex.co/native-ready-key: \"$key\"" "$MANIFEST"; then
+            echo "::notice::the build nodes' copy is current ($key)"
+          else
+            echo "key=$key" >> "$GITHUB_OUTPUT"
+          fi
+
+  make:
+    needs: plan
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.key != ''
+    permissions:
+      contents: read
+      packages: write
+    # Production's build nodes are linux/amd64, and the copy runs every
+    # toolchain step it holds.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.publish.outputs.key }}
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - name: free preinstalled toolchains
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/operator/go.mod
+          cache-dependency-path: |
+            lego/operator/go.sum
+            lego/types/go.sum
+      - name: Make the copy and start a build's state from it
+        run: bash scripts/native-ready-image.sh make "$RUNNER_TEMP/ready"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish it by digest
+        id: publish
+        run: |
+          key="$(cat "$RUNNER_TEMP/ready/key")"
+          made="$(jq -r '.manifests[0].digest' "$RUNNER_TEMP/ready/image/index.json")"
+          skopeo copy --retry-times 3 --preserve-digests --digestfile "$RUNNER_TEMP/digest" \
+            --authfile "$HOME/.docker/config.json" \
+            "oci:$RUNNER_TEMP/ready/image" "docker://$IMAGE:native-ready-${key::16}"
+          digest="$(cat "$RUNNER_TEMP/digest")"
+          if [ "$digest" != "$made" ]; then
+            echo "::error::published $digest, made $made"
+            exit 1
+          fi
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  pin:
+    needs: make
+    if: github.ref == 'refs/heads/main' && needs.make.outputs.digest != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - name: Pin it for the build nodes
+        env:
+          KEY: ${{ needs.make.outputs.key }}
+          DIGEST: ${{ needs.make.outputs.digest }}
+        run: |
+          python3 scripts/lib/native_ready.py pin "$MANIFEST" "$IMAGE" "$DIGEST" "$KEY"
+          if git diff --quiet; then
+            echo "::notice::already pinned"
+            exit 0
+          fi
+          bash scripts/image-pin-validate.sh
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "chore(build): the build nodes hold a new native ready copy" \
+            -m "native-ready-image.yml made $IMAGE@$DIGEST for key ${KEY::16} and started a build's state from it (w33/m984)." \
+            -- "$MANIFEST"
+          for attempt in 1 2 3; do
+            git push origin HEAD:main && exit 0
+            [ "$attempt" -lt 3 ] || break
+            echo "::warning::push attempt $attempt was refused; rebasing onto main"
+            git fetch --no-tags origin main
+            git rebase origin/main
+          done
+          echo "::error::could not push the pin; the next run makes it again"
+          exit 1

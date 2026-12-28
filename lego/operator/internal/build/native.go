@@ -894,9 +894,9 @@ func nativeSourceCopy(o Options) string {
 	dir := nativeSourceDir(o)
 	repo, whole := nativeRepoDir(o)
 	if !whole || repo == dir {
-		return "WORKDIR " + dir + "\n" + nativeSourceLink(dir) + "COPY . .\n"
+		return "WORKDIR " + dir + "\n" + nativeSourceLink(dir) + nativeSourceCopyLine + "\n"
 	}
-	return "WORKDIR " + repo + "\nCOPY . .\nWORKDIR " + dir + "\n" + nativeSourceLink(dir)
+	return "WORKDIR " + repo + "\n" + nativeSourceCopyLine + "\nWORKDIR " + dir + "\n" + nativeSourceLink(dir)
 }
 
 // nativeContextDir is the checkout directory a native build reads as its

@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/prometheus/client_golang/prometheus"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -222,15 +223,16 @@ var (
 	// the phase's seconds to the command's step, the silence after the
 	// version lines, and, in the image's solve, the layers' downloads, their
 	// unpacking and the toolchain steps besides, by the snapshotter BuildKit
-	// chose. They say where the minute Render's log does not have goes. The
-	// parts are build.PrepareParts and the snapshotters a closed set.
+	// chose and whether it started from the ready copy (w33/m984). They say
+	// where the minute Render's log does not have goes. The parts are
+	// build.PrepareParts and the snapshotters a closed set.
 	buildPrepareSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name: "bex_build_prepare_seconds",
-		Help: "Seconds a native build's buildkit phase spent before its build command, by part: total (from the phase's start to the command's step), silent (from the version lines to it), pull (the layers' downloads, side by side), unpack (their unpacking) and steps (the toolchain steps besides), and by the snapshotter BuildKit chose (overlayfs, native, fuse-overlayfs, stargz, other, unknown).",
+		Help: "Seconds a native build's buildkit phase spent before its build command, by part: total (from the phase's start to the command's step), silent (from the version lines to it), pull (the layers' downloads, side by side), unpack (their unpacking) and steps (the toolchain steps besides), and by the snapshotter BuildKit chose (overlayfs, native, fuse-overlayfs, stargz, other, unknown) and whether the build started from the ready copy the build nodes hold (ready true or false).",
 		// Render reaches the command within seconds; bex took about a minute
 		// on 2026-12-21 (w8-routine/477).
 		Buckets: []float64{1, 2, 5, 10, 20, 30, 60, 120, 300},
-	}, []string{"part", "snapshotter"})
+	}, []string{"part", "snapshotter", "ready"})
 )
 
 // The closed reason set for buildCacheWithdrawalsTotal, and for the log line
@@ -324,7 +326,7 @@ func recordBuildSignals(sig build.Signals) {
 	}
 	for _, report := range sig.Prepare {
 		for _, part := range report.Parts {
-			buildPrepareSeconds.WithLabelValues(part.Part, report.Snapshotter).Observe(part.Seconds)
+			buildPrepareSeconds.WithLabelValues(part.Part, report.Snapshotter, strconv.FormatBool(report.Ready)).Observe(part.Seconds)
 		}
 	}
 }
@@ -333,8 +335,8 @@ func recordBuildSignals(sig build.Signals) {
 // build command (w8-routine/m984), one line per build Job.
 func logBuildPrepare(ctx context.Context, reports []build.PrepareReport) {
 	for _, report := range reports {
-		kv := make([]any, 0, 4+2*len(report.Parts))
-		kv = append(kv, "job", report.Job, "snapshotter", report.Snapshotter)
+		kv := make([]any, 0, 6+2*len(report.Parts))
+		kv = append(kv, "job", report.Job, "snapshotter", report.Snapshotter, "ready", report.Ready)
 		for _, part := range report.Parts {
 			kv = append(kv, part.Part+"Seconds", part.Seconds)
 		}

@@ -537,11 +537,19 @@ func TestXDGCachePurgeDeletesTheArchiveBesideTheLayout(t *testing.T) {
 // worker names.
 const fakeBuildctl = `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_BUILDCTL_LOG"
+# A solve on the platform's images first loads them, once a daemon: FAKE_CLOCK
+# gets the seconds that takes (fakeLoadSeconds), unless BuildKit's state
+# already holds their snapshot.
+load() {
+  [ -z "$FAKE_CLOCK" ] || [ -e "$FAKE_CLOCK" ] || [ -e "$FAKE_STATE/runc-overlayfs/snapshots/snapshots/1/fs/base" ] ||
+    echo ` + fakeLoadSeconds + ` > "$FAKE_CLOCK"
+}
 case " $* " in
 *" debug workers -v "*)
   printf 'ID:\t\tw1\nLabels:\n\torg.mobyproject.buildkit.worker.executor:\t\toci\n\torg.mobyproject.buildkit.worker.snapshotter:\t\t%s\n' "$FAKE_SNAPSHOTTER"
   ;;
 *" target=bex-xdg-seed "*)
+  load
   [ -z "$FAKE_SEED_SLEEP" ] || sleep "$FAKE_SEED_SLEEP"
   echo "#5 [bex-xdg-seed 2/2] RUN --mount=type=bind,target=/run/bex-xdg-in"
   if [ "$FAKE_SEED" = unusable ]; then echo "#5 0.120 bex-xdg-seed: unusable"; else echo "#5 0.120 bex-xdg-seed: restored in 4s"; fi
@@ -570,6 +578,7 @@ case " $* " in
   [ -z "$FAKE_CACHE_FAIL" ] || { echo 'error: failed to solve: no space left on device'; exit 1; }
   ;;
 *" build "*)
+  load
   if [ -n "$FAKE_TRANSCRIPT" ]; then cat "$FAKE_TRANSCRIPT"; else echo "#9 the image's solve"; fi
   exit "${FAKE_BUILD_RC:-0}"
   ;;

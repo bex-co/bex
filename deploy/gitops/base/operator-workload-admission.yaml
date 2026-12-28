@@ -807,8 +807,8 @@ spec:
 # template shape (ADR061 #6) for EVERY author of Jobs in bex-build: a pod user
 # namespace, no token/host/node pinning, only emptyDir, non-crown Secret, or
 # projected volumes whose every source is a non-crown Secret (how a build reads
-# its packed secret files, w4/m363; no token or downward-API projection), and a
-# container split where only the `buildkit` container may be powerful — and only
+# its packed secret files, w4/m363; no token or downward-API projection) and the
+# native builds' read-only ready copy (w33/m984), and a container split where only the `buildkit` container may be powerful — and only
 # with the exact capability set lego/operator/internal/build/build.go mints —
 # while every other container (clone, cache-restore, native-preparer, push,
 # sign) is restricted: no escalation, ALL capabilities dropped, effective
@@ -870,11 +870,24 @@ spec:
         (!has(variables.pod.tolerations) || variables.pod.tolerations.all(t,
           t.?key.orValue('') in ['bex.co/serving-pool', 'bex.co/build-only', 'bex.co/overflow'])) &&
         has(variables.pod.volumes) && variables.pod.volumes.all(v,
-          (has(v.emptyDir) || has(v.secret) || has(v.projected)) &&
+          (has(v.emptyDir) || has(v.secret) || has(v.projected) || has(v.image)) &&
           (!has(v.secret) || !(v.secret.secretName in variables.crownSecrets)) &&
           (!has(v.projected) || v.projected.?sources.orValue([]).all(s, has(s.secret) && !(s.secret.name in variables.crownSecrets))))
       reason: Forbidden
-      message: bex-build Jobs may not join host namespaces, pin a node, tolerate any taint but the serving, build-only and overflow pools', or use any volume but emptyDir, a non-crown Secret, or a projected volume whose every source is a non-crown Secret
+      message: bex-build Jobs may not join host namespaces, pin a node, tolerate any taint but the serving, build-only and overflow pools', or use any volume but emptyDir, a non-crown Secret, a projected volume whose every source is a non-crown Secret, or the native builds' ready copy
+    # The ready copy (w33/m984, build.nativeReadyImage): one read-only image
+    # volume, bex's own public package by digest, in the buildkit container
+    # alone. Any wider rule would let a build Job mount any image a node can
+    # pull, private ones included.
+    - expression: >-
+        variables.pod.?volumes.orValue([]).filter(v, has(v.image)).all(v,
+          v.name == 'native-ready' &&
+          v.image.?reference.orValue('').matches('^ghcr[.]io/bex-co/bex-cnb-run@sha256:[0-9a-f]{64}$')) &&
+        (variables.pod.containers + variables.pod.?initContainers.orValue([])).all(c,
+          c.?volumeMounts.orValue([]).all(m, m.name != 'native-ready' ||
+            (c.name == 'buildkit' && m.?readOnly.orValue(false))))
+      reason: Forbidden
+      message: the only image a bex-build Job may mount as a volume is the native builds' ready copy, ghcr.io/bex-co/bex-cnb-run by digest, read-only and in the buildkit container alone
     # A host port publishes a container on its node's address, past every
     # Service and NetworkPolicy; no operator-authored workload needs one.
     - expression: >-

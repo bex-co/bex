@@ -152,23 +152,24 @@ func TestRecordBuildSignalsMetersEachExportPart(t *testing.T) {
 // lands on its own series, under the snapshotter that build named, and a
 // build that reported none observes nothing.
 func TestRecordBuildSignalsMetersEachPreparePart(t *testing.T) {
-	type series struct{ part, snapshotter string }
-	watched := []series{{build.PrepareTotal, "native"}, {build.PrepareUnpack, "native"}, {build.PrepareTotal, "overlayfs"}, {build.PreparePull, "native"}}
+	type series struct{ part, snapshotter, ready string }
+	watched := []series{{build.PrepareTotal, "native", "false"}, {build.PrepareUnpack, "native", "false"},
+		{build.PrepareTotal, "overlayfs", "true"}, {build.PreparePull, "native", "false"}, {build.PrepareTotal, "overlayfs", "false"}}
 	before := map[series]uint64{}
 	for _, s := range watched {
-		before[s] = histogramCount(t, buildPrepareSeconds.WithLabelValues(s.part, s.snapshotter))
+		before[s] = histogramCount(t, buildPrepareSeconds.WithLabelValues(s.part, s.snapshotter, s.ready))
 	}
 	recordBuildSignals(build.Signals{})
 	recordBuildSignals(build.Signals{Prepare: []build.PrepareReport{
 		{Job: "a", Snapshotter: "native", Parts: []build.ExportPart{{Part: build.PrepareTotal, Seconds: 61.2}, {Part: build.PrepareUnpack, Seconds: 40}}},
-		{Job: "b", Snapshotter: "overlayfs", Parts: []build.ExportPart{{Part: build.PrepareTotal, Seconds: 14}}},
+		{Job: "b", Snapshotter: "overlayfs", Ready: true, Parts: []build.ExportPart{{Part: build.PrepareTotal, Seconds: 14}}},
 	}})
 	for _, s := range watched {
 		want := before[s] + 1
-		if s.part == build.PreparePull {
+		if s.part == build.PreparePull || (s.snapshotter == "overlayfs" && s.ready == "false") {
 			want = before[s]
 		}
-		if got := histogramCount(t, buildPrepareSeconds.WithLabelValues(s.part, s.snapshotter)); got != want {
+		if got := histogramCount(t, buildPrepareSeconds.WithLabelValues(s.part, s.snapshotter, s.ready)); got != want {
 			t.Errorf("%v count = %d, want %d", s, got, want)
 		}
 	}

@@ -780,6 +780,11 @@ var _ = Describe("Application container policy admission", func() {
 			expectShapeDenied(err, fmt.Sprintf("secret files projecting %v", source))
 			Expect(err.Error()).To(ContainSubstring("a projected volume whose every source is a non-crown Secret"), "%v", source)
 		}
+		// One image may be a build's volume, bex's own by digest, and only its
+		// BuildKit reads it (w33/m984).
+		expectReadyCopyAlone(buildOpts, func(job client.Object) error {
+			return shapeAuthor.Create(ctx, job, client.DryRunAll)
+		}, expectShapeDenied)
 		for _, path := range admissionPrivilegePaths() {
 			// The operator's own write is refused by its workload policy ...
 			bad := admissionFreshWorkload(buildJob)
@@ -1178,6 +1183,8 @@ func admissionBuildJobShapes(base build.Options) []admissionBuildJobShape {
 	bucketKey.SignKeySecret, bucketKey.SharedCacheCredential = "", true
 	workspaceKey := bucketKey
 	workspaceKey.SharedCacheCredential = false
+	readyCopy := workspaceKey
+	readyCopy.NativeReadyImage = "ghcr.io/bex-co/bex-cnb-run@sha256:" + strings.Repeat("a", 64)
 	dockerfileBucketKey := dockerfile
 	dockerfileBucketKey.PushSecret, dockerfileBucketKey.BuildCache = "hello-push", true
 	dockerfileBucketKey.CacheStore, dockerfileBucketKey.CacheSaveImage = stored.CacheStore, stored.CacheSaveImage
@@ -1195,8 +1202,67 @@ func admissionBuildJobShapes(base build.Options) []admissionBuildJobShape {
 		{"native build with every credential and the cache in object storage", stored},
 		{"native build saving its cache with the bucket-wide key", bucketKey},
 		{"native build saving its cache with its workspace's key", workspaceKey},
+		{"native build starting from the ready copy", readyCopy},
 		{"Dockerfile build saving its cache with the bucket-wide key", dockerfileBucketKey},
 		{"buildpack build's source", buildpack},
+	}
+}
+
+// expectReadyCopyAlone holds a build Job's image volumes to the native builds'
+// ready copy, as create admits them.
+func expectReadyCopyAlone(base build.Options, create func(client.Object) error, expectDenied func(error, string)) {
+	GinkgoHelper()
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	opts := base
+	opts.Builder, opts.Runtime, opts.BuildCommand, opts.StartCommand = build.BuilderNative, "node", "npm ci", "npm start"
+	opts.NativeReadyImage = "ghcr.io/bex-co/bex-cnb-run" + digest
+	job := admissionBuildJob(opts)
+	Expect(create(admissionFreshWorkload(job))).To(Succeed(), "the ready copy")
+	volume := func(pod *corev1.PodSpec) *corev1.Volume {
+		return &pod.Volumes[slices.IndexFunc(pod.Volumes, func(v corev1.Volume) bool { return v.Image != nil })]
+	}
+	image := func(reference string) func(*corev1.PodSpec) {
+		return func(pod *corev1.PodSpec) { volume(pod).Image.Reference = reference }
+	}
+	mount := func(pod *corev1.PodSpec, name string) *[]corev1.VolumeMount {
+		for _, containers := range [][]corev1.Container{pod.InitContainers, pod.Containers} {
+			for i := range containers {
+				if containers[i].Name == name {
+					return &containers[i].VolumeMounts
+				}
+			}
+		}
+		Fail("no container " + name)
+		return nil
+	}
+	for scenario, change := range map[string]func(*corev1.PodSpec){
+		"a tag":             image("ghcr.io/bex-co/bex-cnb-run:native-ready"),
+		"another image":     image("ghcr.io/bex-co/bex-operator" + digest),
+		"another tenant's":  image("zot.bex-registry.svc:5000/tea-another/app" + digest),
+		"another registry":  image("evil.example/ghcr.io/bex-co/bex-cnb-run" + digest),
+		"a look-alike host": image("ghcrxio/bex-co/bex-cnb-run" + digest),
+		"another name":      func(pod *corev1.PodSpec) { volume(pod).Name = "copy"; *mount(pod, "buildkit") = nil },
+		"a second image": func(pod *corev1.PodSpec) {
+			second := *volume(pod).DeepCopy()
+			second.Name = "second"
+			pod.Volumes = append(pod.Volumes, second)
+		},
+		"writable in the build": func(pod *corev1.PodSpec) {
+			mounts := *mount(pod, "buildkit")
+			mounts[slices.IndexFunc(mounts, func(m corev1.VolumeMount) bool { return m.Name == build.NativeReadyVolume })].ReadOnly = false
+		},
+		"mounted beside BuildKit": func(pod *corev1.PodSpec) {
+			mounts := mount(pod, "push")
+			*mounts = append(*mounts, corev1.VolumeMount{Name: build.NativeReadyVolume, MountPath: "/copy", ReadOnly: true})
+		},
+		"mounted in the clone": func(pod *corev1.PodSpec) {
+			mounts := mount(pod, "clone")
+			*mounts = append(*mounts, corev1.VolumeMount{Name: build.NativeReadyVolume, MountPath: "/copy", ReadOnly: true})
+		},
+	} {
+		bad := admissionFreshWorkload(job)
+		change(&admissionPodTemplate(bad).Spec)
+		expectDenied(create(bad), "build Job with "+scenario)
 	}
 }
 

@@ -637,7 +637,7 @@ bex_now=$(` + monotonicNowCommand + `)
       printf "export ` + ExportTotal + ` %d\n", int(d)
     }
   }'
-  cat ` + prepareSecondsFile + ` ` + snapshotterFile + ` 2>/dev/null || :
+  cat ` + prepareSecondsFile + ` ` + snapshotterFile + ` ` + nativeReadyFile + ` 2>/dev/null || :
 } > "$bex_message" 2>/dev/null || :
 `
 
@@ -1069,6 +1069,10 @@ type Options struct {
 	// toolchain line a native build asked for (w8/m51). Empty skips the phase:
 	// the build runs on its runtime's default line, as before the resolver.
 	NativeResolverImage string
+	// NativeReadyImage is the ready copy the build nodes hold (nativeready.go),
+	// which a native build's BuildKit starts from. Empty, or not an image a
+	// build may mount, starts it empty.
+	NativeReadyImage string
 	// ServiceCreatedAt is the App's creation time; the resolve phase derives
 	// Render's creation-date defaults from it (w8/174). Zero = unknown.
 	ServiceCreatedAt time.Time
@@ -2271,7 +2275,7 @@ fi
 	}
 	// buildctl-daemonless.sh runs every solve through the wrapper, which says
 	// when the image is whole (solves.go).
-	buildkitScript = credentialHelperSetup(o.PullRegistry) + buildctlWrapperSetup(o) + buildkitScript
+	buildkitScript = nativeReadyStart(o) + credentialHelperSetup(o.PullRegistry) + buildctlWrapperSetup(o) + buildkitScript
 
 	// A Dockerfile build's env vars and secret files are assembled in the
 	// container itself so no Secret-backed value enters the Job spec (w1/m178).
@@ -2420,6 +2424,7 @@ fi
 	mountRegistryCred(&buildkit, "pull-registry-cred", o.PullSecret)
 	withBuildctlWrapper(&buildkit)
 	volumes = withXDGBuildkit(o, &buildkit, volumes)
+	volumes = withNativeReady(o, &buildkit, volumes)
 
 	pusher := corev1.Container{
 		Name:    pushContainer,

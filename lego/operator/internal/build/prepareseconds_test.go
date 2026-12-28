@@ -246,6 +246,11 @@ func TestPrepareSignalsReadOnlyTheClosedSet(t *testing.T) {
 			t.Errorf("%q: report %+v, want snapshotter %s", snapshotter, report, label)
 		}
 	}
+	for line, ready := range map[string]bool{"ready yes": true, "ready no": false, "ready": false, "": false} {
+		if report := prepareSignals(new(buildkitPod(0, "prepare total 1.00\nsnapshotter overlayfs\n"+line)), "j"); report == nil || report.Ready != ready || report.Snapshotter != "overlayfs" {
+			t.Errorf("%q: report %+v, want ready %t on overlayfs", line, report, ready)
+		}
+	}
 	if report := prepareSignals(new(buildkitPod(1, "prepare total 1.00\n")), "j"); report != nil {
 		t.Errorf("a failed phase's report: %+v", report)
 	}

@@ -194,10 +194,12 @@ var knownSnapshotters = []string{"overlayfs", "native", "fuse-overlayfs", "starg
 
 // PrepareReport is what one native build's buildkit phase reported of the
 // stretch before its build command (w8-routine/m984): the parts, in
-// PrepareParts order, and the snapshotter BuildKit chose for them.
+// PrepareParts order, the snapshotter BuildKit chose for them, and whether it
+// started from the ready copy (nativeReadySeed, w33/m984).
 type PrepareReport struct {
 	Job         string
 	Snapshotter string
+	Ready       bool
 	Parts       []ExportPart
 }
 
@@ -425,9 +427,10 @@ func exportSignals(pod *corev1.Pod) []ExportPart {
 }
 
 // prepareSignals reads the stretch before the command off pod's buildkit
-// phase once it has succeeded: "prepare <part> <seconds>" lines and a
-// "snapshotter <name>" line (nativeLogDisplay), read as exportSignals reads
-// the export's. A phase that reported no part gives nil.
+// phase once it has succeeded: "prepare <part> <seconds>" lines, a
+// "snapshotter <name>" line (nativeLogDisplay) and, on a build given the ready
+// copy, "ready yes" or "ready no" (nativeReadySeed), read as exportSignals
+// reads the export's. A phase that reported no part gives nil.
 func prepareSignals(pod *corev1.Pod, job string) *PrepareReport {
 	message, ok := buildkitReport(pod)
 	if !ok {
@@ -438,13 +441,21 @@ func prepareSignals(pod *corev1.Pod, job string) *PrepareReport {
 		return nil
 	}
 	report := &PrepareReport{Job: job, Snapshotter: SnapshotterUnknown, Parts: parts}
+	named := false
 	for line := range strings.SplitSeq(message, "\n") {
-		if f := strings.Fields(line); len(f) == 2 && f[0] == "snapshotter" {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			continue
+		}
+		switch {
+		case f[0] == "snapshotter" && !named:
+			named = true
 			report.Snapshotter = SnapshotterOther
 			if slices.Contains(knownSnapshotters, f[1]) {
 				report.Snapshotter = f[1]
 			}
-			break
+		case f[0] == "ready":
+			report.Ready = f[1] == "yes"
 		}
 	}
 	return report

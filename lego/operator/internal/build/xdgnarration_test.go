@@ -40,29 +40,42 @@ import (
 // printing transcript. It also returns the buildkit phase's exit status.
 func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, pip, transcript string, env ...string) (string, int) {
 	t.Helper()
+	return nativePodLogIn(t, t.TempDir(), o, cache, narration, pip, transcript, env...)
+}
+
+// nativePodLogIn is nativePodLog with the buildkit phase's volumes and state
+// in dir, where a test can put a ready copy (dir/native-ready) first.
+func nativePodLogIn(t *testing.T, dir string, o Options, cache *cacheScriptRig, narration, pip, transcript string, env ...string) (string, int) {
+	t.Helper()
 	spec := s3Spec(o)
 	order := phaseNames(&spec)
-	phases := []string{cacheCheckPhase, clonePhase, cacheRestorePhase, nativeResolveContainer, buildkitPhase}
+	before, after := cacheCheckPhase, cacheRestorePhase
+	if o.SkipCacheImport {
+		before, after = "", cachePurgePhase
+	}
+	phases := slices.DeleteFunc([]string{before, clonePhase, after, nativeResolveContainer, buildkitPhase}, func(p string) bool { return p == "" })
 	for i := 1; i < len(phases); i++ {
 		if slices.Index(order, phases[i-1]) < 0 || slices.Index(order, phases[i-1]) > slices.Index(order, phases[i]) {
 			t.Fatalf("the pod no longer runs %v in that order: %v", phases, order)
 		}
 	}
 
-	checked, err := cache.run(cachePhaseIn(&spec, cacheCheckPhase))
-	if err != nil {
-		t.Fatalf("cache-check: %v\n%s", err, checked)
+	var checked string
+	var err error
+	if before != "" {
+		if checked, err = cache.run(cachePhaseIn(&spec, before)); err != nil {
+			t.Fatalf("%s: %v\n%s", before, err, checked)
+		}
 	}
 	cloned, code := runClone(t, o, t.TempDir())
 	if code != 0 {
 		t.Fatalf("clone exited %d:\n%s", code, cloned)
 	}
-	restored, err := cache.run(cachePhaseIn(&spec, cacheRestorePhase))
+	restored, err := cache.run(cachePhaseIn(&spec, after))
 	if err != nil {
-		t.Fatalf("cache-restore: %v\n%s", err, restored)
+		t.Fatalf("%s: %v\n%s", after, err, restored)
 	}
 
-	dir := t.TempDir()
 	native, output, bin := filepath.Join(dir, "native"), filepath.Join(dir, "output"), filepath.Join(dir, "bin")
 	writeFile(t, filepath.Join(native, "Dockerfile"), "# syntax=docker/dockerfile:1.7\nFROM "+wrapperBase+"\nCOPY . .\n")
 	writeFile(t, filepath.Join(output, ".keep"), "")
@@ -76,7 +89,8 @@ func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, pip
 	}
 	retarget := strings.NewReplacer("/native/", native+"/", xdgInMount, cache.xin, xdgOutMount, cache.xout,
 		cacheInMount, cache.in, cacheOutMount, cache.out, "/tmp/bex-", dir+"/bex-",
-		"/dev/termination-log", filepath.Join(dir, "termination-log"), outputMount+"/", output+"/", pushStateMount+"/", pushState+"/")
+		"/dev/termination-log", filepath.Join(dir, "termination-log"), outputMount+"/", output+"/", pushStateMount+"/", pushState+"/",
+		nativeReadyMount, filepath.Join(dir, "native-ready"), buildkitState, filepath.Join(dir, "buildkit"))
 
 	resolver := containerByName(spec.InitContainers, nativeResolveContainer)
 	var resolved bytes.Buffer
@@ -102,7 +116,7 @@ func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, pip
 	}
 	cmd := exec.Command("sh", append([]string{"-eu", "-c", script, bk.Name}, bk.Args...)...)
 	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "FAKE_BUILDCTL_LOG=" + filepath.Join(dir, "calls"),
-		"FAKE_XDG_OUT=" + cache.xout, "FAKE_TRANSCRIPT=" + filepath.Join(dir, "transcript")}, env...)
+		"FAKE_XDG_OUT=" + cache.xout, "FAKE_TRANSCRIPT=" + filepath.Join(dir, "transcript"), "FAKE_STATE=" + filepath.Join(dir, "buildkit")}, env...)
 	values := expandedBuildValues(bk.Env)
 	for _, e := range bk.Env {
 		if e.ValueFrom == nil {
