@@ -107,6 +107,17 @@ describe("DeleteWorkspaceCard — sudo-phrase confirm guard (w6/m3/t004, w6/m5/t
     expect(remove).not.toHaveBeenCalled();
   });
 
+  it("deletes on Enter once the phrase matches, and not before", async () => {
+    const user = userEvent.setup();
+    render(<DeleteWorkspaceCard workspace={WORKSPACE} />);
+    const input = screen.getByLabelText("Sudo Command");
+
+    await user.type(input, `${PHRASE}x{Enter}`);
+    expect(remove).not.toHaveBeenCalled();
+    await user.type(input, "{Backspace}{Enter}");
+    expect(remove).toHaveBeenCalledExactlyOnceWith("tea-1", "acme-hq", PHRASE);
+  });
+
   it("on success, switches to a remaining workspace and navigates home", async () => {
     const user = userEvent.setup();
     render(<DeleteWorkspaceCard workspace={WORKSPACE} />);

@@ -55,4 +55,44 @@ describe("ProtectedConfirmationDialog", () => {
       "sudo delete service api",
     );
   });
+
+  it("retries on Enter once the phrase matches and nothing holds the retry", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn(async () => {});
+    const props = { ...base, onConfirm };
+    const { rerender } = render(
+      <ProtectedConfirmationDialog {...props} busy />,
+    );
+    const field = screen.getByLabelText("Sudo Command");
+    await user.type(field, "sudo delete service api{Enter}");
+    rerender(<ProtectedConfirmationDialog {...props} confirmDisabled />);
+    await user.type(field, "{Enter}");
+    rerender(<ProtectedConfirmationDialog {...props} />);
+    await user.type(field, "x{Enter}");
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    await user.type(field, "{Backspace}{Enter}");
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith(
+      "sudo delete service api",
+    );
+  });
+
+  // The field is focused on open, so a phrase left from the last refusal
+  // would let Enter alone retry the next one.
+  it("opens empty for the next refusal of the same phrase", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn(async () => {});
+    const props = { ...base, onConfirm };
+    const { rerender } = render(<ProtectedConfirmationDialog {...props} />);
+    await user.type(
+      screen.getByLabelText("Sudo Command"),
+      "sudo delete service api",
+    );
+    rerender(<ProtectedConfirmationDialog {...props} open={false} />);
+    rerender(<ProtectedConfirmationDialog {...props} />);
+
+    expect(screen.getByLabelText("Sudo Command")).toHaveValue("");
+    await user.keyboard("{Enter}");
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
 });

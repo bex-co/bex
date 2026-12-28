@@ -125,6 +125,32 @@ describe("AccountDeletionCard", () => {
     ).toBeDisabled();
   });
 
+  it("deletes on Enter once the phrase matches, and only once", async () => {
+    preview();
+    mutate.mockReturnValue(new Promise(() => {}));
+    render(<AccountDeletionCard />);
+    const input = screen.getByLabelText("Sudo Command");
+
+    await userEvent.type(input, "sudo delete my accoun{Enter}");
+    expect(mutate).not.toHaveBeenCalled();
+    await userEvent.type(input, "t{Enter}{Enter}");
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
+      variables: { confirmation: accountDeletionConfirmation },
+    });
+  });
+
+  it("deletes nothing on Enter while a workspace blocks it", async () => {
+    preview({
+      blocked: [{ id: "tea-blocked", name: "orphan-risk", action: "blocked" }],
+    });
+    render(<AccountDeletionCard />);
+    await userEvent.type(
+      screen.getByLabelText("Sudo Command"),
+      `${accountDeletionConfirmation}{Enter}`,
+    );
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
   it("groups blocked workspaces by reason and links where each is resolved", async () => {
     const blocked = (
       name: string,

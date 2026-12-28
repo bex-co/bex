@@ -107,6 +107,7 @@ export function DeleteWorkspaceCard({ workspace }: DeleteWorkspaceCardProps) {
           onValueChange={setConfirmation}
           inputClassName="max-w-sm"
           disabled={Boolean(blockedReason)}
+          onEnter={() => void handleDelete()}
         />
 
         {settling ? <BillingSettlingAlert /> : null}

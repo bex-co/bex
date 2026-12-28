@@ -152,6 +152,8 @@ export function useSuspendServiceDialog({
     busy,
     openDialog: () => {
       if (busy || permissionReason) return;
+      // An access change closes the dialog without closeConfirm.
+      setTyped("");
       openConfirm("suspend");
     },
     dialog: (

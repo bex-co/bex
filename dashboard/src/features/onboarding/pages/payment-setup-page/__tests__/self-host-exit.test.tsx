@@ -134,6 +134,23 @@ describe("SelfHostExit", () => {
     expect(endBrowserSession).toHaveBeenCalledOnce();
   });
 
+  it("deletes on Enter once the phrase matches, and only once", async () => {
+    remove.mockReturnValue(new Promise(() => {}));
+    const user = openDialog();
+    render(<SelfHostExit />);
+    await user.click(
+      screen.getByRole("button", { name: "Delete this account and self-host" }),
+    );
+
+    await user.type(
+      screen.getByRole("textbox"),
+      "sudo delete my accoun{Enter}",
+    );
+    expect(remove).not.toHaveBeenCalled();
+    await user.type(screen.getByRole("textbox"), "t{Enter}{Enter}");
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
   it("stays put and reports the failure when deletion fails — never forwards as if it worked", async () => {
     remove.mockRejectedValue(new Error("nope"));
     const user = openDialog();

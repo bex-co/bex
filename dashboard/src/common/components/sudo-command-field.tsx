@@ -1,8 +1,12 @@
-import type { Ref } from "react";
+import { type Ref, useContext } from "react";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { en } from "@/i18n";
+import {
+  confirmOnEnter,
+  PressConfirmContext,
+} from "@/common/lib/confirm-on-enter";
 import {
   aroundPlaceholder,
   PLACEHOLDER_SENTINEL,
@@ -27,6 +31,11 @@ export interface SudoCommandFieldProps {
   hideLabel?: boolean;
   /** The action it confirms cannot run, so there is nothing to type. */
   disabled?: boolean;
+  /**
+   * What Enter runs, under the confirm button's own conditions. Inside a
+   * ConfirmDialog leave it out: Enter presses the dialog's confirm button.
+   */
+  onEnter?: () => void;
 }
 
 /**
@@ -48,8 +57,10 @@ export function SudoCommandField({
   autoFocus,
   hideLabel,
   disabled,
+  onEnter,
 }: SudoCommandFieldProps) {
   const { t } = useTranslations();
+  const pressConfirm = useContext(PressConfirmContext);
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
@@ -63,6 +74,7 @@ export function SudoCommandField({
         id={id}
         value={value}
         onChange={(e) => onValueChange(e.target.value)}
+        onKeyDown={(e) => confirmOnEnter(e, onEnter ?? pressConfirm)}
         autoComplete="off"
         autoFocus={autoFocus}
         placeholder={phrase}

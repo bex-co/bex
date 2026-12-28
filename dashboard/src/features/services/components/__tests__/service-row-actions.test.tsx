@@ -154,8 +154,8 @@ describe.each([
 ] as const)("%s protected confirmation freshness", (surface, Component) => {
   const suspendLabel = "Suspend Web Service";
 
-  /** Open Suspend's confirmation and type Render's phrase. */
-  async function openSuspend(user: ReturnType<typeof userEvent.setup>) {
+  /** Open Suspend's confirmation. */
+  async function openSuspendDialog(user: ReturnType<typeof userEvent.setup>) {
     if (surface === "resource list") {
       await user.click(
         screen.getByRole("button", { name: `Actions for ${service.name}` }),
@@ -164,7 +164,12 @@ describe.each([
     } else {
       await user.click(screen.getByRole("button", { name: suspendLabel }));
     }
-    const confirm = await screen.findByRole("alertdialog");
+    return screen.findByRole("alertdialog");
+  }
+
+  /** Open Suspend's confirmation, type Render's phrase and confirm. */
+  async function openSuspend(user: ReturnType<typeof userEvent.setup>) {
+    const confirm = await openSuspendDialog(user);
     await user.type(
       within(confirm).getByLabelText("Sudo Command"),
       "sudo suspend web service app",
@@ -215,6 +220,29 @@ describe.each([
       );
     },
   );
+
+  // The field is focused on open, so a phrase left in it would let Enter
+  // alone suspend.
+  it("asks for the phrase again after a refused check closed the dialog", async () => {
+    apolloQuery.mockResolvedValue({
+      data: { serverActions: Object.values(deniedOperate.decisions) },
+    });
+    const onRun = vi.fn();
+    const user = userEvent.setup();
+    render(<Component service={service} pending={null} onRun={onRun} />);
+    await openSuspend(user);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(apolloQuery).toHaveBeenCalledTimes(1);
+
+    const field = within(await openSuspendDialog(user)).getByLabelText(
+      "Sudo Command",
+    );
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue("");
+    await user.keyboard("{Enter}");
+    expect(apolloQuery).toHaveBeenCalledTimes(1);
+    expect(onRun).not.toHaveBeenCalled();
+  });
 
   it.each(["workspace", "resource", "generation"])(
     "discards the server-issued phrase after the %s changes",

@@ -401,6 +401,42 @@ describe("OrganizationSecurityCard: Enforce Login Method (w1/m792)", () => {
     ]);
   });
 
+  it("asks for the phrase again when the same method is required a second time", async () => {
+    const written = [["google"], [], ["google"]];
+    const { user, sent } = await renderCard(
+      "OWNER",
+      {},
+      {
+        SessionHasGoogleLogin: () => ({
+          session: { __typename: "Session", hasGoogleLogin: true },
+        }),
+        UpdateOrgAllowedLoginMethods: () =>
+          accepted("updateOrgAllowedLoginMethods", {
+            allowedLoginMethods: written.shift(),
+          })(),
+      },
+    );
+    const openDialog = async (name: string) => {
+      await editLoginMethods(user);
+      await user.click(checkbox("Sign in with Google"));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      const dialog = await screen.findByRole("alertdialog", { name });
+      return within(dialog).getByLabelText("Sudo Command");
+    };
+    for (const [name, phrase] of [
+      ["Require Google", "sudo require google"],
+      ["Allow any login method", "sudo allow any login method"],
+    ]) {
+      await user.type(await openDialog(name), `${phrase}{Enter}`);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    }
+
+    const field = await openDialog("Require Google");
+    expect(field).toHaveValue("");
+    await user.type(field, "{Enter}");
+    expect(sentVariables(sent, "UpdateOrgAllowedLoginMethods")).toHaveLength(2);
+  });
+
   it("keeps the dialog open with Render's failure line in it and under the section", async () => {
     const { user } = await renderCard(
       "OWNER",

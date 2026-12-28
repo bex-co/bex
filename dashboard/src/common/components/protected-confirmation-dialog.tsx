@@ -48,15 +48,20 @@ export function ProtectedConfirmationDialog({
 }: ProtectedConfirmationDialogProps) {
   const { t } = useTranslations();
   const [confirmation, setConfirmation] = useState("");
-  const matches = sudoCommandMatches(confirmation, requiredConfirmation);
+  const canConfirm =
+    sudoCommandMatches(confirmation, requiredConfirmation) &&
+    !busy &&
+    !confirmDisabled;
+  // However it closes, the caller included: the next refusal must not open on
+  // the last one's phrase.
+  if (!open && confirmation) setConfirmation("");
 
-  function handleOpenChange(next: boolean) {
-    onOpenChange(next);
-    if (!next) setConfirmation("");
+  function confirm() {
+    if (canConfirm) void onConfirm(requiredConfirmation);
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
@@ -73,20 +78,21 @@ export function ProtectedConfirmationDialog({
           phrase={requiredConfirmation}
           value={confirmation}
           onValueChange={setConfirmation}
+          onEnter={confirm}
         />
         {children}
         <DialogFooter>
           <Button
             variant="outline"
-            onClick={() => handleOpenChange(false)}
+            onClick={() => onOpenChange(false)}
             disabled={busy}
           >
             {t("common.protectedConfirmationCancel")}
           </Button>
           <Button
             variant="destructive"
-            onClick={() => void onConfirm(requiredConfirmation)}
-            disabled={!matches || busy || confirmDisabled}
+            onClick={confirm}
+            disabled={!canConfirm}
           >
             {busy ? <Loader2 className="animate-spin" /> : null}
             {actionLabel}

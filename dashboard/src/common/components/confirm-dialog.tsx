@@ -21,6 +21,10 @@ import {
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
+import {
+  confirmOnEnter,
+  PressConfirmContext,
+} from "@/common/lib/confirm-on-enter";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { cn } from "@/common/lib/utils/utils.ts";
 
@@ -44,7 +48,8 @@ import { cn } from "@/common/lib/utils/utils.ts";
  *      resolves.
  *   3. **Phrase-gated** — additionally pass `phrase`; confirm stays disabled
  *      until the user types it exactly. For actions that destroy data and leave
- *      no second signal that they happened.
+ *      no second signal that they happened. Enter in the field, or in a
+ *      SudoCommandField passed as children, presses confirm.
  *
  * `ProtectedConfirmationDialog` stays separate: its phrase is issued by the
  * server and it is part of an API handshake, not a local are-you-sure.
@@ -162,6 +167,10 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const { t } = useTranslations();
   const [typed, setTyped] = useState("");
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  // The button's own path, so a disabled confirm stays one: a click on a
+  // disabled button does nothing.
+  const pressConfirm = () => confirmRef.current?.click();
 
   // Focus return for the controlled-without-trigger shape (w4/408): Radix
   // restores focus only to its own Trigger, so a dialog opened from the
@@ -203,7 +212,9 @@ export function ConfirmDialog({
   const gateOpen = phrase === undefined || sudoCommandMatches(typed, phrase);
 
   // Clearing on close means reopening never starts pre-armed with a phrase
-  // typed for a previous — possibly different — target.
+  // typed for a previous — possibly different — target. A caller that closes
+  // the dialog itself never reaches handleOpenChange.
+  if (open === false && typed) setTyped("");
   const handleOpenChange = (next: boolean) => {
     if (!next) setTyped("");
     onOpenChange?.(next);
@@ -236,7 +247,7 @@ export function ConfirmDialog({
         {notice}
         <AlertDialogDescription>{description}</AlertDialogDescription>
       </AlertDialogHeader>
-      {children}
+      <PressConfirmContext value={pressConfirm}>{children}</PressConfirmContext>
       {phrase !== undefined ? (
         <div className="space-y-2">
           <Label htmlFor="confirm-dialog-phrase">
@@ -249,6 +260,7 @@ export function ConfirmDialog({
             placeholder={phrase}
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => confirmOnEnter(e, pressConfirm)}
             autoComplete="off"
             spellCheck={false}
             className="font-mono"
@@ -264,6 +276,7 @@ export function ConfirmDialog({
           {cancelLabel ?? t("common.cancel")}
         </AlertDialogCancel>
         <AlertDialogAction
+          ref={confirmRef}
           disabled={pending || confirmDisabled || !gateOpen}
           className={cn(
             FOOTER_BUTTON_WRAPS,
@@ -271,6 +284,9 @@ export function ConfirmDialog({
               "bg-destructive text-white hover:bg-destructive/90 focus-visible:outline-destructive",
           )}
           onClick={(event) => {
+            // A closed dialog fades out on screen, where a second click or
+            // Enter must not confirm again.
+            if (event.currentTarget.closest("[data-state=closed]")) return;
             // preventDefault stops Radix's close-on-action so a re-prompting
             // caller keeps its dialog; the default path is unchanged.
             if (!closeOnConfirm) event.preventDefault();

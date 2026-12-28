@@ -264,6 +264,7 @@ export function AccountDeletionCard() {
           value={confirmation}
           onValueChange={setConfirmation}
           inputClassName="max-w-sm"
+          onEnter={() => void handleDelete()}
         />
 
         {settling ? <BillingSettlingAlert /> : null}

@@ -616,6 +616,19 @@ describe("/billing/update-plan-confirm", () => {
     });
   });
 
+  it("confirms a downgrade on Enter once the phrase matches, as Render's form does", async () => {
+    const user = userEvent.setup();
+    await renderAt("/billing/update-plan-confirm?plan=hobby&next=/webhooks");
+    const input = await screen.findByLabelText("Sudo Command");
+
+    await user.type(input, "sudo downgrade workspace Tian Pan{Enter}");
+    expect(mutate).not.toHaveBeenCalled();
+    await user.type(input, "'s Workspace{Enter}");
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
+      variables: { id: "tea-1", plan: "hobby" },
+    });
+  });
+
   it("confirms a plan above the current one without the phrase, as Render's does", async () => {
     await renderAt("/billing/update-plan-confirm?plan=organization");
 

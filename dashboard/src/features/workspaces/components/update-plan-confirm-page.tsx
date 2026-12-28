@@ -172,6 +172,7 @@ export function UpdatePlanConfirmPage({
               onValueChange={setTyped}
               inputClassName="max-w-md"
               autoFocus
+              onEnter={() => void handleConfirm()}
             />
           </UpdatePlanSection>
         ) : null}

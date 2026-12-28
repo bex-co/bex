@@ -142,6 +142,7 @@ export function SelfHostExit() {
             phrase={accountDeletionConfirmation}
             value={confirmation}
             onValueChange={setConfirmation}
+            onEnter={() => void handleDelete()}
           />
 
           {error ? (

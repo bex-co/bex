@@ -1,15 +1,18 @@
-import { describe, it, expect, vi } from "vitest";
-import { useState } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { type ComponentProps, useState } from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { SudoCommandField } from "@/common/components/sudo-command-field";
+import { Button } from "@/common/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 
 // Each behavior is asserted once, here at the primitive. The migrated call
 // sites keep their own tests for their own logic; re-asserting the dialog's
@@ -29,10 +32,14 @@ describe("ConfirmDialog", () => {
     );
 
     // The dialog's contents must not exist before it is opened.
-    expect(screen.queryByText("This cannot be undone.")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("This cannot be undone."),
+    ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Delete thing" }));
-    expect(await screen.findByText("This cannot be undone.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("This cannot be undone."),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
@@ -52,7 +59,9 @@ describe("ConfirmDialog", () => {
       />,
     );
 
-    expect(screen.getByText("Everything after the snapshot is lost.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Everything after the snapshot is lost."),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /cancel/i }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
@@ -75,7 +84,10 @@ describe("ConfirmDialog", () => {
     expect(confirm).toBeDisabled();
 
     // A near-miss must not arm it — one character short of the phrase.
-    await user.type(screen.getByLabelText(/type/i), "sudo delete disk /var/dat");
+    await user.type(
+      screen.getByLabelText(/type/i),
+      "sudo delete disk /var/dat",
+    );
     expect(confirm).toBeDisabled();
     expect(onConfirm).not.toHaveBeenCalled();
 
@@ -113,7 +125,9 @@ describe("ConfirmDialog", () => {
       </ConfirmDialog>,
     );
 
-    expect(screen.getByText("Currently running 3 instances.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Currently running 3 instances."),
+    ).toBeInTheDocument();
   });
 });
 
@@ -196,5 +210,213 @@ describe("ConfirmDialog focus return", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(button).toHaveFocus();
+  });
+});
+
+// w6/471: Render's typed confirmations are forms, so Enter in the field runs
+// the command once it matches. What must hold is that Enter never confirms
+// anything the button would not.
+describe("ConfirmDialog Enter in the phrase field", () => {
+  const PHRASE = "sudo delete disk";
+  const onConfirm = vi.fn();
+  afterEach(() => onConfirm.mockReset());
+
+  type DialogProps = Partial<ComponentProps<typeof ConfirmDialog>>;
+
+  function OwnField(props: DialogProps) {
+    return (
+      <ConfirmDialog
+        open
+        title="Delete disk?"
+        description="All data is lost."
+        confirmLabel="Delete"
+        phrase={PHRASE}
+        onConfirm={onConfirm}
+        {...props}
+      />
+    );
+  }
+
+  function CallersField(props: DialogProps) {
+    const [typed, setTyped] = useState("");
+    return (
+      <OwnField
+        {...props}
+        phrase={undefined}
+        confirmDisabled={!sudoCommandMatches(typed, PHRASE)}
+      >
+        <SudoCommandField
+          id="sudo"
+          promptKey="services.deleteConfirmPrompt"
+          phrase={PHRASE}
+          value={typed}
+          onValueChange={setTyped}
+        />
+      </OwnField>
+    );
+  }
+
+  describe.each([
+    ["the dialog's own field", OwnField],
+    ["a SudoCommandField in its children", CallersField],
+  ])("%s", (_, Dialog) => {
+    it("does nothing before the phrase matches, then confirms once", async () => {
+      const user = userEvent.setup();
+      render(<Dialog closeOnConfirm={false} />);
+      const field = screen.getByRole("textbox");
+
+      await user.type(field, "{Enter}sudo delete dis{Enter}");
+      expect(onConfirm).not.toHaveBeenCalled();
+
+      await user.type(field, "k{Enter}");
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+
+    it("does nothing while an action is in flight", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<Dialog closeOnConfirm={false} />);
+      await user.type(screen.getByRole("textbox"), PHRASE);
+      rerender(<Dialog closeOnConfirm={false} pending />);
+
+      await user.keyboard("{Enter}");
+      expect(onConfirm).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an input method is composing", { isComposing: true }],
+      ["Safari ends a composition", { keyCode: 229 }],
+      ["the key is held", { repeat: true }],
+    ])("does nothing when %s", async (_when, init) => {
+      const user = userEvent.setup();
+      render(<Dialog closeOnConfirm={false} />);
+      const field = screen.getByRole("textbox");
+      await user.type(field, PHRASE);
+
+      fireEvent.keyDown(field, { key: "Enter", ...init });
+      expect(onConfirm).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(field, { key: "Enter", keyCode: 13 });
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("does nothing while the caller's own condition holds confirm", async () => {
+    const user = userEvent.setup();
+    render(<OwnField confirmDisabled />);
+    await user.type(screen.getByRole("textbox"), `${PHRASE}{Enter}`);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("closes the dialog and hands focus back to its opener", async () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Delete disk</button>
+          <OwnField open={open} onOpenChange={setOpen} />
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    render(<Harness />);
+    const opener = screen.getByRole("button", { name: "Delete disk" });
+    await user.click(opener);
+    await user.type(screen.getByRole("textbox"), `${PHRASE}{Enter}`);
+
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  // The closed dialog stays on screen until its fade-out ends, still focused.
+  it("confirms once when pressed again while the dialog fades out", async () => {
+    // Radix keeps a closed dialog while its live animation name differs from
+    // the open one's; jsdom runs no animation and its styles are not live.
+    const read = window.getComputedStyle;
+    const styles = vi
+      .spyOn(window, "getComputedStyle")
+      .mockImplementation((element, pseudo) =>
+        Object.defineProperty(read(element, pseudo), "animationName", {
+          configurable: true,
+          get: () => element.getAttribute("data-state") ?? "none",
+        }),
+      );
+    try {
+      const user = userEvent.setup();
+      const { rerender } = render(<CallersField closeOnConfirm={false} />);
+      const field = screen.getByRole("textbox");
+      await user.type(field, `${PHRASE}{Enter}`);
+      rerender(<CallersField closeOnConfirm={false} open={false} />);
+      expect(field).toBeInTheDocument();
+      expect(screen.getByText("Delete")).toBeEnabled();
+
+      fireEvent.keyDown(field, { key: "Enter", keyCode: 13 });
+      fireEvent.click(screen.getByText("Delete"));
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    } finally {
+      styles.mockRestore();
+    }
+  });
+
+  it("asks for the phrase again after its caller closes it", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<OwnField closeOnConfirm={false} />);
+    await user.type(screen.getByRole("textbox"), PHRASE);
+    rerender(<OwnField closeOnConfirm={false} open={false} />);
+    rerender(<OwnField closeOnConfirm={false} />);
+
+    expect(screen.getByRole("textbox")).toHaveValue("");
+    await user.type(screen.getByRole("textbox"), "{Enter}");
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("runs what a SudoCommandField outside a dialog says, not the form around it", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <form onSubmit={onSubmit}>
+        <SudoCommandField
+          id="sudo"
+          promptKey="services.deleteConfirmPrompt"
+          phrase={PHRASE}
+          value={PHRASE}
+          onValueChange={vi.fn()}
+          onEnter={onConfirm}
+        />
+      </form>,
+    );
+    await user.type(screen.getByRole("textbox"), "{Enter}");
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("still cancels from Cancel, with the phrase typed", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    render(<OwnField onOpenChange={onOpenChange} />);
+    await user.type(screen.getByRole("textbox"), PHRASE);
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("confirms from no other field or button of the dialog", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    render(
+      <OwnField phrase={undefined}>
+        <input aria-label="Name" />
+        <Button onClick={onRetry}>Retry</Button>
+      </OwnField>,
+    );
+    await user.type(screen.getByLabelText("Name"), "api{Enter}");
+    screen.getByRole("button", { name: "Retry" }).focus();
+    await user.keyboard("{Enter}");
+
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 });

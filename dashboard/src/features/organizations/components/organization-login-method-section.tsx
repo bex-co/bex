@@ -136,15 +136,13 @@ function SudoConfirmDialog({
 }) {
   const { t } = useTranslations();
   const [typed, setTyped] = useState("");
-  const close = () => {
-    setTyped("");
-    onClose();
-  };
+  // However it closes: a written change closes it without onClose.
+  if (!open && typed) setTyped("");
   return (
     <ConfirmDialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) close();
+        if (!next) onClose();
       }}
       title={title}
       description={description}
@@ -158,7 +156,7 @@ function SudoConfirmDialog({
       closeButtonLabel={t("organizations.securityCloseModal")}
       confirmDisabled={submitting || !sudoCommandMatchesAnyCase(typed, phrase)}
       closeOnConfirm={false}
-      onCancel={close}
+      onCancel={onClose}
       onConfirm={onConfirm}
       contentClassName="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
     >
