@@ -1294,17 +1294,27 @@ func withForwardedEnums(tool *mcp.Tool) any {
 	return &listed
 }
 
-// encodedSchema encodes a schema the way the SDK's JSON-RPC layer encodes a
-// result (no HTML escaping), so the listed bytes are the ones it would have
-// written. A schema that does not encode is left for the SDK to report.
+// encodedSchema is schema as encodeAsMCPResult encodes it, so the listed bytes
+// are the ones the SDK would have written. A schema that does not encode is
+// left for the SDK to report.
 func encodedSchema(schema any) any {
+	encoded, err := encodeAsMCPResult(schema)
+	if err != nil {
+		return schema
+	}
+	return json.RawMessage(encoded)
+}
+
+// encodeAsMCPResult encodes v the way the SDK's JSON-RPC layer encodes a
+// result: with no HTML escaping.
+func encodeAsMCPResult(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(schema); err != nil {
-		return schema
+	if err := enc.Encode(v); err != nil {
+		return nil, err
 	}
-	return json.RawMessage(bytes.TrimRight(buf.Bytes(), "\n"))
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
 func workspaceInputSchema(schema any) any {

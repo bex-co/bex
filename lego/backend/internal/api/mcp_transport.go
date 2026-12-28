@@ -105,7 +105,9 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 		if mcpAsksForProgress(body) {
 			handler = stream
 		}
-		handler.ServeHTTP(mcpCacheControlWriter{answer}, r)
+		ctx, page := withMCPListingPage(r.Context())
+		listing := &mcpListingWriter{ResponseWriter: answer, page: page, gzip: clientAcceptsGzip(r)}
+		handler.ServeHTTP(mcpCacheControlWriter{listing}, r.WithContext(ctx))
 		answer.rethrow()
 	})
 }

@@ -1,0 +1,188 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// An MCP server's tools/list answers differ in their JSON-RPC id and in little
+// else, so they share one encoding of the tools, and one compressed encoding.
+// The go-sdk only takes a result it encodes itself, for each request anew. So
+// mcpShareListing hands it a result with no tools, and mcpListingWriter writes
+// the shared bytes where the SDK's answer has the empty array: the id, the
+// event framing and every error stay the SDK's.
+
+// mcpEncodedListing is every tool a server lists, encoded as the SDK encodes a
+// result.
+type mcpEncodedListing struct {
+	tools  []*mcp.Tool
+	json   []byte // the array's elements, without its brackets
+	starts []int  // where each tool starts in json
+
+	mu       sync.Mutex
+	deflated map[int][]byte // json from a tool on, by that tool's index: one entry a tool at most
+}
+
+func encodeMCPListing(tools []*mcp.Tool) (*mcpEncodedListing, error) {
+	l := &mcpEncodedListing{tools: tools, deflated: map[int][]byte{}}
+	for i, tool := range tools {
+		if i > 0 {
+			l.json = append(l.json, ',')
+		}
+		l.starts = append(l.starts, len(l.json))
+		encoded, err := encodeAsMCPResult(tool)
+		if err != nil {
+			return nil, err
+		}
+		l.json = append(l.json, encoded...)
+	}
+	return l, nil
+}
+
+// page is the listing from the tool that tools starts with, which is what a
+// cursor asks for; false when tools is not how the listing ends.
+func (l *mcpEncodedListing) page(tools []*mcp.Tool) (*mcpListingPage, bool) {
+	first := len(l.tools) - len(tools)
+	if len(tools) == 0 || first < 0 || !slices.Equal(l.tools[first:], tools) {
+		return nil, false
+	}
+	return &mcpListingPage{listing: l, first: first}, true
+}
+
+// mcpListingPage is the listing from its first tool on.
+type mcpListingPage struct {
+	listing *mcpEncodedListing
+	first   int
+}
+
+func (p *mcpListingPage) json() []byte { return p.listing.json[p.listing.starts[p.first]:] }
+
+// deflate is json as deflate blocks, for gzipAround.
+func (p *mcpListingPage) deflate() []byte {
+	l := p.listing
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	blocks, ok := l.deflated[p.first]
+	if !ok {
+		blocks = deflateBlocks(p.json())
+		l.deflated[p.first] = blocks
+	}
+	return blocks
+}
+
+type mcpListingKey struct{}
+
+// withMCPListingPage has mcpShareListing leave a tools/list answer's tools in
+// the page it returns, for mcpListingWriter to write.
+func withMCPListingPage(ctx context.Context) (context.Context, *atomic.Pointer[mcpListingPage]) {
+	page := new(atomic.Pointer[mcpListingPage])
+	return context.WithValue(ctx, mcpListingKey{}, page), page
+}
+
+// mcpShareListing takes the tools out of a tools/list result whose request
+// carries a page to leave them in (withMCPListingPage). A session in memory, as
+// the tests open, carries none and gets the SDK's own encoding.
+func mcpShareListing(next mcp.MethodHandler) mcp.MethodHandler {
+	var (
+		mu      sync.Mutex
+		listing = new(mcpEncodedListing)
+	)
+	// share finds tools' page, encoding the listing on the first request and
+	// again if a tool was registered since.
+	share := func(ctx context.Context, req mcp.Request, tools []*mcp.Tool) (*mcpListingPage, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if page, ok := listing.page(tools); ok {
+			return page, true
+		}
+		session, _ := req.GetSession().(*mcp.ServerSession)
+		result, err := next(ctx, "tools/list", &mcp.ListToolsRequest{Session: session, Params: &mcp.ListToolsParams{}})
+		all, ok := result.(*mcp.ListToolsResult)
+		if err != nil || !ok {
+			return nil, false
+		}
+		encoded, err := encodeMCPListing(all.Tools)
+		if err != nil {
+			return nil, false
+		}
+		listing = encoded
+		return listing.page(tools)
+	}
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		result, err := next(ctx, method, req)
+		answer, _ := ctx.Value(mcpListingKey{}).(*atomic.Pointer[mcpListingPage])
+		listed, ok := result.(*mcp.ListToolsResult)
+		if err != nil || !ok || answer == nil {
+			return result, err
+		}
+		page, ok := share(ctx, req, listed.Tools)
+		if !ok {
+			return result, nil
+		}
+		answer.Store(page)
+		out := *listed
+		out.Tools = []*mcp.Tool{}
+		return &out, nil
+	}
+}
+
+// mcpListingWriter puts page's tools in the tools/list answer the SDK writes
+// without them.
+type mcpListingWriter struct {
+	http.ResponseWriter
+	page *atomic.Pointer[mcpListingPage]
+	gzip bool // the client takes gzip
+}
+
+func (w *mcpListingWriter) Write(b []byte) (int, error) {
+	const array = `"tools":[`
+	page := w.page.Load()
+	if page == nil {
+		return w.ResponseWriter.Write(b)
+	}
+	at := bytes.Index(b, []byte(array+"]"))
+	if at < 0 {
+		return w.ResponseWriter.Write(b)
+	}
+	w.page.Store(nil)
+	head, tail := b[:at+len(array)], b[at+len(array):]
+	parts := [][]byte{head, page.json(), tail}
+	// As withGzip does, which leaves an encoded answer alone: JSON is
+	// compressed and an event stream is not.
+	if w.gzip && strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+		w.Header().Set("Content-Encoding", "gzip")
+		parts = gzipAround(head, page.json(), page.deflate(), tail)
+	}
+	for _, part := range parts {
+		if _, err := w.ResponseWriter.Write(part); err != nil {
+			return 0, err
+		}
+	}
+	return len(b), nil
+}
+
+// Unwrap lets http.ResponseController reach the writer underneath.
+func (w *mcpListingWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

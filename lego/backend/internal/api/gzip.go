@@ -18,7 +18,11 @@ package api
 
 import (
 	"bufio"
+	"bytes"
+	"compress/flate"
 	"compress/gzip"
+	"encoding/binary"
+	"hash/crc32"
 	"io"
 	"net"
 	"net/http"
@@ -216,4 +220,47 @@ func (g *gzipResponseWriter) close() {
 		g.wroteHeader = true
 		g.ResponseWriter.WriteHeader(g.status)
 	}
+}
+
+// deflateBlocks compresses body into whole deflate blocks, none of them the
+// last, so that gzipAround can put the same ones in many answers.
+func deflateBlocks(body []byte) []byte {
+	var blocks bytes.Buffer
+	w, _ := flate.NewWriter(&blocks, flate.DefaultCompression) // errs on an unknown level only
+	_, _ = w.Write(body)
+	_ = w.Flush()
+	return bytes.Clone(blocks.Bytes())
+}
+
+// gzipAround is the gzip encoding, in parts, of head, body and tail together,
+// where deflated is deflateBlocks(body). head and tail are stored as they are.
+func gzipAround(head, body, deflated, tail []byte) [][]byte {
+	header := []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff} // RFC 1952: deflate, no time, unknown OS
+	sum := crc32.ChecksumIEEE(head)
+	sum = crc32.Update(sum, crc32.IEEETable, body)
+	sum = crc32.Update(sum, crc32.IEEETable, tail)
+	end := appendStoredBlocks(nil, tail, true)
+	end = binary.LittleEndian.AppendUint32(end, sum)
+	end = binary.LittleEndian.AppendUint32(end, uint32(len(head)+len(body)+len(tail)))
+	return [][]byte{appendStoredBlocks(header, head, false), deflated, end}
+}
+
+// appendStoredBlocks appends p as deflate's uncompressed blocks (RFC 1951
+// section 3.2.4), of at most 65,535 bytes each; last ends the deflate stream.
+func appendStoredBlocks(dst, p []byte, last bool) []byte {
+	for more := true; more; {
+		n := min(len(p), 1<<16-1)
+		block := p[:n]
+		p = p[n:]
+		more = len(p) > 0
+		var final byte
+		if last && !more {
+			final = 1
+		}
+		dst = append(dst, final)
+		dst = binary.LittleEndian.AppendUint16(dst, uint16(n))
+		dst = binary.LittleEndian.AppendUint16(dst, ^uint16(n))
+		dst = append(dst, block...)
+	}
+	return dst
 }

@@ -44,6 +44,13 @@ import (
 // sends none.
 func postMCP(t *testing.T, h http.Handler, body string, header map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, mcpPost(body, header))
+	return rec
+}
+
+// mcpPost is the request postMCP sends.
+func mcpPost(body string, header map[string]string) *http.Request {
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
@@ -55,9 +62,7 @@ func postMCP(t *testing.T, h http.Handler, body string, header map[string]string
 			req.Header.Del(k)
 		}
 	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	return rec
+	return req
 }
 
 const mcpToolsListBody = `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`

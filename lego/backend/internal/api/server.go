@@ -3065,6 +3065,8 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 		// reachable, and never counts as a call.
 		srv.AddReceivingMiddleware(mcpToolsetMiddleware(toolset))
 	}
+	// Outside the toolset: what is shared is what this server lists.
+	srv.AddReceivingMiddleware(mcpShareListing)
 	// Outside every gate, whose store and authorization calls it bounds too.
 	srv.AddReceivingMiddleware(mcpCallBudget)
 	// Outermost: a middleware added after it is not covered.
