@@ -4,7 +4,7 @@
 
 ## Milestones
 
-- [ ] **m984** — [A native build reaches its build command within seconds of its checkout, as on Render: the build nodes keep the platform's base and runtime images ready](m984/README.md) (8 tasks, ~9h20m; w33/m984/t001 done, parity) ← re-homed from w8-routine 2026-12-28 with production's split read, from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 1, reshaped by an independent verifier; checkout to command takes 48 to 63 s at p50 against 0.7 to 16.7 s in nine public Render logs, and w33/m984/t002 is a go or no-go on the mechanism
+- [ ] **m984** — [A native build reaches its build command within seconds of its checkout, as on Render: the build nodes keep the platform's base and runtime images ready](m984/README.md) (8 tasks, ~9h20m; w33/m984/t001 and w33/m984/t002 done, parity) ← re-homed from w8-routine 2026-12-28 with production's split read, from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 1, reshaped by an independent verifier; checkout to command takes 48 to 63 s at p50 against 0.7 to 16.7 s in nine public Render logs. w33/m984/t002 is a go: BuildKit starts from a read-only image volume, and the same Jobs took 7 to 15 s in a cluster with production's versions
 
 - [ ] **m1199** — [A platform deploy rolls bex-api, the SSH gateway and the dashboard once each, in the order the release needs](m1199/README.md) (9 tasks, ~3h25m) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-27, item 1, reshaped by an independent verifier and filed by `/pm` the same day; 27 deploys made 97, 53 and 55 ReplicaSets in a week
 

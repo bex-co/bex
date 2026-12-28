@@ -1,13 +1,13 @@
 # w33 · m984 — A native build reaches its build command within seconds of its checkout, as on Render: the build nodes keep the platform's base and runtime images ready
 
-**Worker:** worker33 **Goal:** a native build stops spending most of a minute between `Checking out commit` and `==> Running build command`. BuildKit starts empty in every build pod and unpacks the 3.2 GB common base and the runtime before the command's step can run. Nine public Render logs show 0.7 to 16.7 s for the same stretch. **Status:** todo (t001 done; t002 decides whether the rest goes ahead)
+**Worker:** worker33 **Goal:** a native build stops spending most of a minute between `Checking out commit` and `==> Running build command`. BuildKit starts empty in every build pod and unpacks the 3.2 GB common base and the runtime before the command's step can run. Nine public Render logs show 0.7 to 16.7 s for the same stretch. **Status:** todo (t001 and t002 done: a go; t003 next)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Where the minute goes: pulling, importing and unpacking the common base and the runtime, measured on a build-shaped pod and reported by every production build — **DONE** | 1h30m | — |
-| [t002](t002.md) | Go or no-go: BuildKit starts from unpacked snapshots on a read-only volume in a build-shaped pod; then amend ADR034 § 6 and ADR060 D3 | 1h30m | t001 |
+| [t002](done/t002.md) | Go or no-go: BuildKit starts from unpacked snapshots on a read-only volume in a build-shaped pod; then amend ADR034 § 6 and ADR060 D3 — **DONE** | 1h30m | t001 |
 | [t003](t003.md) | Build nodes keep the platform images ready, and the buildkit phase starts from them, falling back to today's pull | 3h | t002 |
 | [t004](t004.md) | Build test: the phases in pod order against a fake BuildKit, held to the new budget | 1h | t003 |
 | [t005](t005.md) | Render parity | 30m | t004 |
@@ -15,7 +15,7 @@
 | [t007](t007.md) | Test coverage | 45m | t005, t006 |
 | [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t007 |
 
-Total: **8 tasks, about 9h20m**, of which t001 is done. Estimates are not measured.
+Total: **8 tasks, about 9h20m**, of which t001 and t002 are done. Estimates are not measured.
 
 ## Definition of done
 
@@ -26,6 +26,51 @@ The stretch is measured from `Checking out commit` to `==> Running build command
 3. A build whose node has no ready copy, or whose runtime version the copy does not hold, still builds and goes live. The copy only saves time ([ADR034 § 6](../../../docs/ADR034-scalable-build-pipeline.md#6-prefer-remote-tenant-scoped-cache-over-node-local-cache): "cache loss may make a build slower, never change its result"). A test covers this.
 4. On production, in `bex-canary` with the bex CLI and the QA user, a disposable free native Node service from `examples/hello-node` (`https://github.com/bex-co/bex` `main`, build `npm install`, start `node main.js`) on its first, a cached and a `--clear-cache` deploy, and a disposable free native Python service from `render-examples/flask-hello-world` `master` on its first deploy, each meet t002's budget for their shape, which is at most 20 s. The services are then deleted, and `GET /v1/services/<id>` answers `404`.
 5. The ADRs say what the node keeps and why it does not break tenant isolation: ADR034 § 6 and an ADR060 D3 amendment, with ADR060's rejected `hostPath` cache kept rejected for tenant data. [`docs/render-artifacts/live-deploy-following.md`](../../../docs/render-artifacts/live-deploy-following.md) § The clone lines records the new timing.
+
+## t002: a go (2026-12-28)
+
+**The answer.** BuildKit v0.30.0 starts from snapshots already unpacked on a read-only image volume, in a pod with a user namespace, and keeps the `overlayfs` snapshotter. Every step before the source copy comes back `CACHED`, with 0 s of pulling and 0 s of unpacking.
+
+**Where it was measured.** The operator's own `BuildJob`, all its phases (clone from GitHub, the S3 cache phases against MinIO, the resolver, BuildKit, the push to Zot), in two disposable clusters on this host:
+
+- A one-node kind cluster (kernel 7.0, containerd 2.3.1). It starts here with `fs.inotify.max_user_instances` at 128. A user-namespace pod needs one fully visible sysfs in the node: `mount -t sysfs sysfs <dir>`.
+- **A KVM virtual machine with production's versions:** Ubuntu 24.04 with kernel `6.8.0-155-generic`, containerd 2.3.3, runc 1.5.1, Kubernetes 1.35.12. The numbers below are from it.
+
+The host is arm64 and the images are amd64, so `RUN` steps ran under QEMU. That inflates the Python baseline (its toolchain steps took 189 s, against 31 to 34 s on production), and nothing in a build that starts from the copy, which runs none of them. Nothing ran on production.
+
+| build | `Checking out commit` to `Running build command`, before | with the copy | buildkit phase to the command, before | with the copy |
+| --- | --- | --- | --- | --- |
+| Node, first | 57.5 s | 13.5 s | 52.9 s | 9.1 s |
+| Node, cached, source changed | 37.0 s | 14.7 s | 31.0 s | 9.3 s |
+| Node, `--clear-cache` | 56.0 s | 13.8 s | 51.5 s | 9.3 s |
+| Python, first | 239.8 s (QEMU) | 6.7 s | 232.4 s (QEMU) | 2.3 s |
+| Python, cached, source changed | 51.7 s | 10.0 s | 43.5 s | 4.5 s |
+| Python, `--clear-cache` | not run, a first build's shape | 10.9 s (slow cores, below) | not run | 3.3 s (slow cores) |
+
+- **On slower cores.** With every phase's CPU limit at 0.6 of its own, close to production's cores (t001 found them about 1.6 times slower): Node 19.5 s (`--clear-cache`) and 18.1 s (cached), Python 10.9 s and 14.3 s.
+- **What is left of the Node build** is its source: `examples/hello-node` builds from the whole bex checkout, 345 MB in 39,029 files, which BuildKit reads (3 to 6 s) and copies (3 to 5 s). Python's repository is a few files.
+- **Same result.** A build command that listed the image's whole file tree and hashed every file gave the same paths, types, modes, owners and sizes with and without the copy (57,570 files for Node, 64,018 for Python). The contents differ only where each run writes its own times: Python's `.pyc` files and `/var/cache/ldconfig/aux-cache`. The one other difference, setgid directories, came from the scratch volume the prototype made the copy in, and the publisher now refuses such a volume.
+- **The pod's disk.** BuildKit's state took 6.2 GB for a first Node build, 5.6 GB cached, 6.9 GB for Python and 5.0 GB cached. With the copy: 1.1 GB for Node, 40 to 53 MB for Python.
+- **A node without the copy yet.** The pod waits while the kubelet pulls and unpacks it: 14.8 s for a 2.1 GB image, from a registry on the same machine.
+- **A cache saved without the copy** holds the same steps with a later date, and BuildKit takes the newest result for a step. A Node build that restored one took 19.2 s, unpacking for 2.5 s, and would have gone on doing so. So the copy's steps are dated a hundred years ahead.
+
+**What made it work,** none of it documented by BuildKit:
+
+1. The writable state gets copies of BuildKit's databases (a few MB) and one symlink for each snapshot and each blob into the read-only volume. That took 0.01 s.
+2. containerd mounts an image volume as an overlay, which would act on the whiteouts inside the snapshots and hide them. They are stored as the `user.overlay.whiteout` files and `user.overlay.opaque=x` directories that Linux 6.7 and later passes through to a nested overlay.
+3. The state must hold no mutable record. BuildKit reuses the last `local` source's snapshot and writes to it, and the first try failed on that with `read-only file system`.
+
+**Budgets,** from `Checking out commit` to `Running build command` on production:
+
+| build | budget |
+| --- | --- |
+| Node, first, cached and `--clear-cache` | 20 s each |
+| Python, first and `--clear-cache` | 15 s each |
+| Python, cached | 20 s |
+
+The Node budget is tight, because of the 345 MB source. If t008 misses it, the source's two copies are the next thing to cut.
+
+**The copy's contents and size.** One image of seven toolchains: Node's default, its previous default, `>=20`, 24 and 22, Python's default and a static site's. 471 of the 480 Node.js and Python version lines that production's builds printed in the week to 2026-12-28 are on one of them. It is 2.48 GB compressed and 5.38 GB unpacked, so about 7.9 GB of a build node's disk, more than the 5 to 6 GB estimated here before.
 
 ## Re-homed to w33 and reshaped (2026-12-28)
 

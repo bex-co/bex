@@ -120,6 +120,14 @@ If build latency or registry traffic becomes the limiting factor, cache will be 
 
 Cache objects need an independent retention and garbage-collection policy from immutable deploy images. A deploy must remain reproducible when the cache is empty or corrupt; cache loss may make a build slower, never change its result.
 
+**Exception for platform images (2026-12-28, w33/m984).** A build node may hold a read-only copy of platform-owned toolchain images, already unpacked, for native builds to start from ([ADR060 D3 amendment](ADR060-build-worker-reliability-and-performance.md#d3-amendment-w33m984--a-native-build-starts-from-a-ready-copy)). Neither reason above applies to it, within these bounds:
+
+- It holds public images that bex publishes and pins by digest, and nothing a tenant's build read or wrote.
+- No build has a write path to it. It reaches a pod as a read-only image volume, never as a `hostPath`, and never through a daemon that builds share.
+- A build that finds it missing, incomplete or of another version pulls what it needs and gives the same result.
+
+Node-local caches of what a tenant's build makes stay rejected, on a `hostPath` or in a shared daemon.
+
 ## Capacity model and diagnosis
 
 The build pipeline should be diagnosed from the narrowest blocked layer outward:
