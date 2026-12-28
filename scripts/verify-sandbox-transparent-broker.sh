@@ -958,16 +958,22 @@ k -n system set image daemonset/egress-meter "egress-meter=${METER_IMAGE}" >/dev
 k -n system patch daemonset egress-meter --type=strategic -p \
   "{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"kubernetes.io/hostname\":\"${SANDBOX_NODE}\"}}}}}" >/dev/null
 k -n system rollout status daemonset/egress-meter --timeout=3m >/dev/null
+# groups4 is read whole, then grepped as a here-string: piped, grep -q exits at
+# its match while docker exec still writes nft's closing braces, docker dies of
+# SIGPIPE, and pipefail reads the listed sandbox as missing.
+ALL_IP=$(k -n "$NS" get pod sbx-all -o jsonpath='{.status.podIP}')
+groups=""
 for _ in $(seq 1 60); do
-  docker exec "$SANDBOX_NODE" nft list set inet bex_egress_conn_cap groups4 2>/dev/null | grep -q "$(k -n "$NS" get pod sbx-all -o jsonpath='{.status.podIP}')" && break
+  groups=$(docker exec "$SANDBOX_NODE" nft list set inet bex_egress_conn_cap groups4 2>/dev/null || true)
+  grep -qwF "$ALL_IP" <<<"$groups" && break
   sleep 1
 done
-docker exec "$SANDBOX_NODE" nft list set inet bex_egress_conn_cap groups4 | grep -q elements \
-  || fail "step 7: the egress meter never listed the group sandboxes"
+grep -qwF "$ALL_IP" <<<"$groups" \
+  || fail "step 7: the egress meter never listed the group sandboxes: ${groups:-no groups4 set}"
 # A sandbox stamped direct is not redirected, so Envoy holds none of its
 # connections and its own cap counts them all (w8-routine/m989).
 DIRECT_IP=$(k -n "$NS" get pod sbx-direct -o jsonpath='{.status.podIP}')
-if docker exec "$SANDBOX_NODE" nft list set inet bex_egress_conn_cap groups4 | grep -qw "$DIRECT_IP"; then
+if grep -qwF "$DIRECT_IP" <<<"$groups"; then
   fail "step 7: the egress meter put the sandbox stamped direct (${DIRECT_IP}) in the joint budget"
 fi
 printf 'ok: step 7: the egress meter leaves the sandbox stamped direct out of the joint budget\n'
