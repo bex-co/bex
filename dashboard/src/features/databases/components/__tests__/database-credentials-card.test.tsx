@@ -5,8 +5,10 @@ import {
   DatabaseCredentialsCard,
   type DatabaseCredentialsCardProps,
 } from "@/features/databases/components/database-credentials-card";
+import { useDatabaseAdminOnlyGate } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { mockCapabilities } from "@/test/mocks/capabilities";
+import { adminOnlyAs, ADMIN_ONLY_REASON } from "@/test/mocks/admin-only";
+import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 
 const useDatabaseCredentialsArgs = vi.fn();
 const useDatabaseAllowList = vi.fn();
@@ -14,6 +16,7 @@ const createCredential = vi.fn();
 const deleteCredential = vi.fn();
 let credentials: { username: string; default: boolean }[] = [];
 let credentialsPending = false;
+let credentialsUnread = false;
 let creatingCredential = false;
 let deletingCredential = false;
 
@@ -23,6 +26,7 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
     return {
       credentials,
       credentialsPending,
+      credentialsUnread,
       creatingCredential,
       deletingCredential,
       createCredential,
@@ -33,11 +37,14 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
 }));
 
 beforeEach(() => {
+  adminOnlyAs("admin");
+  useDatabaseCredentialsArgs.mockReset();
   createCredential.mockReset();
   deleteCredential.mockReset().mockResolvedValue(undefined);
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   credentials = [];
   credentialsPending = false;
+  credentialsUnread = false;
   creatingCredential = false;
   deletingCredential = false;
 });
@@ -50,6 +57,7 @@ function card({ onChanged = vi.fn(), ...overrides }: PanelProps = {}) {
   const database = {
     id: "dpg-source",
     name: "My Shop",
+    status: "available",
     suspended: "not_suspended",
     ...overrides,
   };
@@ -109,18 +117,6 @@ describe("DatabaseCredentialsCard credentials", () => {
     expect(
       screen.getByRole("button", { name: "Delete dpg_x_user" }),
     ).toBeEnabled();
-  });
-
-  // w34-routine/598: whether a create toasts depends on it.
-  it.each([
-    ["suspended", true],
-    ["not_suspended", false],
-  ])("tells the hook a %s database is suspended: %s", (suspended, expected) => {
-    renderPanel({ suspended });
-    expect(useDatabaseCredentialsArgs).toHaveBeenLastCalledWith(
-      "dpg-source",
-      expected,
-    );
   });
 
   // w4/551, w6/447: retiring a login breaks every client on it at once, so
@@ -421,41 +417,6 @@ describe("DatabaseCredentialsCard credentials", () => {
     expect(createCredential).not.toHaveBeenCalled();
   });
 
-  // w5/m1056: a Viewer (canCreate: false) sees Add and non-default Delete
-  // controls disabled with a localized permission tooltip and sends nothing.
-  it("disables Add and non-default Delete credential controls for a Viewer with a tooltip", async () => {
-    vi.mocked(useCapabilities).mockReturnValue(
-      mockCapabilities({ role: "VIEWER", canCreate: false }),
-    );
-    credentials = [
-      { username: "dpg_x_user", default: false },
-      { username: "rotated", default: true },
-    ];
-    const user = userEvent.setup();
-    renderPanel();
-
-    const add = addButton();
-    const delOld = screen.getByRole("button", { name: "Delete dpg_x_user" });
-    expect(add).toBeDisabled();
-    expect(delOld).toBeDisabled();
-
-    await user.hover(add.parentElement!);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Your role can’t make this change. Ask a workspace admin.",
-    );
-    await user.unhover(add.parentElement!);
-    await user.hover(delOld.parentElement!);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Your role can’t make this change. Ask a workspace admin.",
-    );
-    await user.click(add);
-    await user.click(delOld);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(createCredential).not.toHaveBeenCalled();
-    expect(deleteCredential).not.toHaveBeenCalled();
-  });
-
   // w4/m170: adding "postgres" wedged the database; say so before the click.
   // w6/290: Render's add-user form refuses datadog, primaryuser and render,
   // and a username over 50 characters; the dialog says who reserves a name.
@@ -505,6 +466,132 @@ describe("DatabaseCredentialsCard credentials", () => {
       expect(screen.queryByRole("alert")).toBeNull();
     },
   );
+});
+
+// w6/448: the two states in which Render titles the card Credentials, with no
+// list and no New default credential.
+describe("DatabaseCredentialsCard while it cannot be used", () => {
+  const OLD_AND_DEFAULT = [
+    { username: "dpg_x_user", default: false },
+    { username: "rotated", default: true },
+  ];
+
+  function expectNoCredentials() {
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Credentials" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(useDatabaseCredentialsArgs).not.toHaveBeenCalled();
+  }
+
+  it.each([
+    ["suspended", "suspended"],
+    ["available", "suspended"],
+    ["creating", "not_suspended"],
+    ["config_restart", "not_suspended"],
+    ["upgrading", "not_suspended"],
+    ["recovery_in_progress", "not_suspended"],
+    ["recovery_failed", "not_suspended"],
+    ["unavailable", "not_suspended"],
+    ["deleting", "not_suspended"],
+  ])("is a notice alone while the database is %s (%s)", (status, suspended) => {
+    credentials = OLD_AND_DEFAULT;
+    renderPanel({ status, suspended });
+
+    expectNoCredentials();
+    expect(screen.getByRole("note")).toHaveTextContent(
+      /^Unavailable until database is ready$/,
+    );
+  });
+
+  // Render asks for the database first, then the permission.
+  it("gives a Viewer the notice, not the lock, while the database is suspended", () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "VIEWER", canCreate: false }),
+    );
+    renderPanel({ suspended: "suspended" });
+
+    expectNoCredentials();
+    expect(screen.getByRole("note")).toBeInTheDocument();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it.each([
+    ["a Viewer", CREATE_REASON],
+    ["a Developer in a protected environment", ADMIN_ONLY_REASON],
+  ])("is a title and a lock for %s, with the reason", async (who, reason) => {
+    credentials = OLD_AND_DEFAULT;
+    if (who === "a Viewer") {
+      vi.mocked(useCapabilities).mockReturnValue(
+        mockCapabilities({ role: "VIEWER", canCreate: false }),
+      );
+    } else {
+      adminOnlyAs("developer");
+    }
+    const user = userEvent.setup();
+    renderPanel();
+
+    expectNoCredentials();
+    expect(screen.queryByRole("note")).toBeNull();
+    const lock = screen.getByRole("img", { name: reason });
+    await user.hover(lock.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
+  });
+
+  // A refusal not settled yet must not turn the title over on load.
+  it("keeps its title and list, held, while the permission is checked", async () => {
+    const checking = "Checking whether you can perform this action…";
+    vi.mocked(useDatabaseAdminOnlyGate).mockReturnValue({
+      reason: checking,
+      refused: false,
+    });
+    credentials = OLD_AND_DEFAULT;
+    const user = userEvent.setup();
+    renderPanel();
+
+    expect(
+      screen.getByRole("heading", { name: "Credential Rotation" }),
+    ).toBeInTheDocument();
+    const add = addButton();
+    const remove = screen.getByRole("button", { name: "Delete dpg_x_user" });
+    for (const control of [add, remove]) {
+      expect(control).toBeDisabled();
+      await user.hover(control.parentElement!);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(checking);
+      await user.unhover(control.parentElement!);
+    }
+    await user.click(add);
+    await user.click(remove);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(createCredential).not.toHaveBeenCalled();
+    expect(deleteCredential).not.toHaveBeenCalled();
+  });
+
+  it("asks for the decision on this database's credentials", () => {
+    renderPanel();
+    expect(useDatabaseAdminOnlyGate).toHaveBeenLastCalledWith(
+      "dpg-source",
+      "manage_credentials",
+    );
+  });
+
+  // A list nobody could read is unknown, not empty. Render keeps the button.
+  it("says the credentials could not be read, and still offers a new one", () => {
+    credentialsUnread = true;
+    renderPanel();
+
+    expect(
+      screen.getByRole("heading", { name: "Credential Rotation" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "We're sorry, we weren't able to load these credentials. Please refresh to try again.",
+    );
+    expect(screen.queryByRole("list")).toBeNull();
+    expect(addButton()).toBeEnabled();
+  });
 });
 
 // w4/681: every Postgres has its default credential, so the pending list

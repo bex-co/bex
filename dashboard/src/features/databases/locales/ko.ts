@@ -354,6 +354,11 @@ const koDatabases: Record<string, string> = {
   "databases.credentialsTitle": "자격 증명 교체",
   "databases.credentialsDescription":
     "새 기본 자격 증명을 만들고, 준비되면 이전 자격 증명을 삭제하세요.",
+  "databases.credentialsUnusableTitle": "자격 증명",
+  "databases.credentialsUntilReady":
+    "데이터베이스가 준비될 때까지 사용할 수 없습니다",
+  "databases.credentialsUnread":
+    "이 자격 증명을 불러오지 못했습니다. 새로고침 후 다시 시도해 보세요.",
   "databases.networkingTitle": "네트워킹",
   "databases.accessAllowListHint":
     "CIDR 규칙을 저장하면 일치하는 소스 IP의 외부 액세스가 활성화됩니다. 빈 목록을 저장하면 외부 연결이 차단됩니다. 내부 액세스는 변경되지 않습니다.",
@@ -399,8 +404,6 @@ const koDatabases: Record<string, string> = {
     "이 자격 증명을 사용하는 서비스가 데이터베이스에 연결하지 못하고 중단될 수 있습니다.",
   "databases.accessCredentialDefaultLocked":
     "기본 자격 증명은 삭제할 수 없습니다. 먼저 새 기본 자격 증명을 추가하세요.",
-  "databases.accessCredentialCreatedSuspended":
-    "{name}이(가) 기본 자격 증명이 되었습니다. 데이터베이스를 재개하면 연결 정보가 이 자격 증명으로 전환됩니다.",
   "databases.accessCredentialError":
     "이 자격 증명을 생성하지 못했습니다. 새로고침 후 다시 시도해 보세요.",
   "databases.accessCredentialDeleted": "{name} 폐기를 요청했습니다.",

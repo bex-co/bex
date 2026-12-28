@@ -11,6 +11,7 @@ import {
 import type { ComponentProps, ComponentType } from "react";
 import { describe, expect, it, vi } from "vitest";
 import en from "@/i18n/resources-en";
+import { viewerCapabilities } from "@/test/mocks/capabilities";
 import { memoryStorage } from "@/test/mocks/storage";
 import {
   AccountSettingsPageSkeleton,
@@ -56,6 +57,7 @@ import { ServiceMetricsSkeleton } from "@/features/services/components/service-m
 import { ServiceShellSkeleton } from "@/features/services/components/service-shell-skeleton";
 import { WorkspaceSettingsPageSkeleton } from "@/features/workspaces/components/workspace-settings-skeleton";
 import { AuthWidgetSkeleton } from "@/common/components/auth-route-skeletons";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
 import { CreateSwitch, SwitchSkeleton } from "@/common/components/create-form";
@@ -1986,6 +1988,30 @@ describe("service shell frame (w3/124)", () => {
 // w3/121: a held Database read drew the Recovery card 76 px short at 390,
 // because its header and scope line were bars of fixed height where the ready
 // copy wraps. The frame now lays out the ready copy invisibly under its bars.
+describe("database Info pending frame for a role that changes nothing (w6/448)", () => {
+  const cardTexts = () => {
+    const { container, unmount } = render(<DatabaseInfoSkeleton />);
+    const texts = ["credential-rotation", "networking"].map((name) => {
+      const region = container.querySelector(
+        `[data-skeleton-region="${name}"]`,
+      )!;
+      return region.querySelector('[data-slot="no-permission-card"]')
+        ?.textContent;
+    });
+    unmount();
+    return texts;
+  };
+
+  it("draws the page's two locked cards, and the full cards' space otherwise", () => {
+    expect(cardTexts()).toEqual([undefined, undefined]);
+    vi.mocked(useCapabilities).mockReturnValue(viewerCapabilities());
+    expect(cardTexts()).toEqual([
+      en["databases.credentialsUnusableTitle"],
+      en["databases.networkingTitle"],
+    ]);
+  });
+});
+
 describe("database recovery pending frame (w3/121)", () => {
   function reservedText(element: Element | null | undefined) {
     const copy = element?.querySelector(":scope > span.invisible");

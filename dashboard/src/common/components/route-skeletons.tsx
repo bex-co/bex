@@ -230,7 +230,7 @@ import {
   SettingsSectionSkeleton,
   type SettingsSkeletonService,
 } from "@/features/services/components/service-settings-skeleton";
-import { SettingsNoPermissionCard } from "@/features/services/components/settings-no-permission-card";
+import { NoPermissionCard } from "@/features/capabilities/components/no-permission-card";
 import { useNoPermissionCard } from "@/features/services/hooks/use-no-permission-card";
 import { useServiceBase } from "@/features/services/lib/service-base";
 import { useServer } from "@/features/services/hooks/use-server";
@@ -2795,7 +2795,7 @@ export function ServiceSettingsSkeleton({
           return (
             <Region key={section} name={section}>
               {noPermission ? (
-                <SettingsNoPermissionCard title={noPermission.title} />
+                <NoPermissionCard title={noPermission.title} />
               ) : (
                 <SettingsSectionSkeleton section={section} service={shape} />
               )}

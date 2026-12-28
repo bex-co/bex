@@ -572,8 +572,8 @@ func errDefaultCredential(role string) error {
 // previous default credential. The operator moves them to the new one once CNPG
 // has its login in PostgreSQL: seconds on a running database, never on one that
 // is not running, so there the refusal names the way out instead of a retry
-// (w34-routine/598). A Ready database that reads config_restart is running: the
-// rotation's own write reads so until the operator observes it.
+// (w34-routine/598). A Ready database that reads config_restart is running: it
+// has a write the operator has not observed.
 func errRotationInProgress(d *appv1alpha1.Database) error {
 	status := dbStatus(d)
 	state := map[string]string{

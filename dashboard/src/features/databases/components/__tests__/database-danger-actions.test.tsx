@@ -240,7 +240,7 @@ describe("DatabaseDangerActions — detail-page bottom action row", () => {
     await waitFor(() => expect(apolloQuery).toHaveBeenCalledTimes(1));
     expect(apolloQuery.mock.calls[0][0]).toMatchObject({
       variables: { id: DB.id, ownerId: "tea-test" },
-      fetchPolicy: "no-cache",
+      fetchPolicy: "network-only",
     });
     expect(lifecycle.run).not.toHaveBeenCalled();
   });

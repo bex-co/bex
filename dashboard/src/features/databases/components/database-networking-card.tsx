@@ -15,7 +15,8 @@ import {
 } from "@/common/lib/ip-allow-list";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useDatabaseAllowList } from "@/features/databases/hooks/use-access-control";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { useDatabaseCardGate } from "@/features/databases/hooks/use-database-card-gate";
+import { NoPermissionCard } from "@/features/capabilities/components/no-permission-card";
 
 /**
  * Render's Networking card on a Postgres's Info page (w6/m1096,
@@ -24,16 +25,32 @@ import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-onl
  * environment and the database itself (w4/m710), and the editable allow list
  * of the external endpoint. The list is the database's effective access, so a
  * public database with no saved rules lists 0.0.0.0/0 and ::/0 (w4/m315).
- * Render's Connect note and Connections card link here as `#networking`.
+ * Render's Connect note and Connections card link here as `#networking`. A
+ * member who may not change the rules gets Render's no-permission card in its
+ * place, which reads no list (w6/448).
  */
 export function DatabaseNetworkingCard({ databaseId }: { databaseId: string }) {
   const { t } = useTranslations();
+  const gate = useDatabaseCardGate(databaseId, "update_ip_allow_list");
+  return gate.refused ? (
+    <NoPermissionCard
+      title={t("databases.networkingTitle")}
+      reason={gate.reason}
+    />
+  ) : (
+    <InboundIPCard databaseId={databaseId} disabledReason={gate.reason} />
+  );
+}
+
+function InboundIPCard({
+  databaseId,
+  disabledReason,
+}: {
+  databaseId: string;
+  disabledReason: string | undefined;
+}) {
+  const { t } = useTranslations();
   const access = useDatabaseAllowList(databaseId);
-  // In a protected environment only an Admin changes the IP rules (w4/m594).
-  const disabledReason = useAdminOnlyActions(
-    "database",
-    databaseId,
-  )("update_ip_allow_list");
   return (
     <Card>
       <CardHeader>

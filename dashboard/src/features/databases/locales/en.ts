@@ -1188,6 +1188,22 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "Description of the Info page's Credential Rotation card, Render's own (w6/m1096)",
   },
+  "databases.credentialsUnusableTitle": {
+    message: "Credentials",
+    description:
+      "Title of the Info page's credentials card while the database is not available or the member may not manage credentials, Render's own (w6/448)",
+  },
+  "databases.credentialsUntilReady": {
+    message: "Unavailable until database is ready",
+    description:
+      "All the Info page's Credentials card says while the database is not available, a suspended one included (Render's words, w6/448)",
+  },
+  "databases.credentialsUnread": {
+    message:
+      "We're sorry, we weren't able to load these credentials. Please refresh to try again.",
+    description:
+      "Warning in the Credential Rotation card, in place of the list, when the credentials could not be read (Render's words, w6/448)",
+  },
   "databases.networkingTitle": {
     message: "Networking",
     description:
@@ -1342,12 +1358,6 @@ const enDatabases: Record<string, TranslationEntry> = {
     message:
       "The default credential can't be deleted. Add a new default credential first.",
     description: "Why the delete button is disabled on the default credential",
-  },
-  "databases.accessCredentialCreatedSuspended": {
-    message:
-      "{name} is now the default credential. Connection info switches to it once you resume the database.",
-    description:
-      "Toast after creating a credential on a suspended database: connection info keeps the previous default until a resume applies the new one",
   },
   "databases.accessCredentialError": {
     message:

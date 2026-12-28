@@ -92,9 +92,9 @@ func TestDeletingACredentialDuringARotationSaysWhatAppliesTheNewDefault(t *testi
 	}{
 		"running": {func(*appv1alpha1.Database) {},
 			"the new default credential is still being applied; retry in a few seconds"},
-		// The write that made the new default is a generation the operator has
-		// not observed yet, which the status calls config_restart. The disk is
-		// full, but the database still runs.
+		// The newest write is a generation the operator has not observed yet,
+		// which the status calls config_restart. The disk is full, but the
+		// database still runs.
 		"just rotated, on a full disk": {func(d *appv1alpha1.Database) {
 			d.Generation = 2
 			d.Status.Conditions = []metav1.Condition{{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: "Ready", ObservedGeneration: 1}}

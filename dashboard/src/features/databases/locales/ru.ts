@@ -358,6 +358,10 @@ const ruDatabases: Record<string, string> = {
   "databases.credentialsTitle": "Ротация учётных данных",
   "databases.credentialsDescription":
     "Создайте новые учётные данные по умолчанию и удалите старые, когда будете готовы.",
+  "databases.credentialsUnusableTitle": "Учётные данные",
+  "databases.credentialsUntilReady": "Недоступно, пока база данных не готова",
+  "databases.credentialsUnread":
+    "Не удалось загрузить эти учётные данные. Обновите страницу, чтобы попробовать ещё раз.",
   "databases.networkingTitle": "Сеть",
   "databases.accessAllowListHint":
     "Сохранение правил CIDR включает внешний доступ для подходящих исходных IP. Сохранение пустого списка блокирует внешние подключения. Внутренний доступ не меняется.",
@@ -405,8 +409,6 @@ const ruDatabases: Record<string, string> = {
     "Сервисы, использующие эти учётные данные, могут потерять возможность подключаться к вашей базе данных, и в их работе возможны перебои.",
   "databases.accessCredentialDefaultLocked":
     "Учётные данные по умолчанию удалить нельзя. Сначала добавьте новые учётные данные по умолчанию.",
-  "databases.accessCredentialCreatedSuspended":
-    "{name} теперь используется по умолчанию. Данные подключения переключатся на эти учётные данные, когда вы возобновите базу данных.",
   "databases.accessCredentialError":
     "Не удалось создать эти учётные данные. Обновите страницу и попробуйте ещё раз.",
   "databases.accessCredentialDeleted": "Отзыв {name} запрошен.",

@@ -16,10 +16,13 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { GraphQLError } from "graphql";
+import { GraphQLError, type DocumentNode } from "graphql";
 import { Observable } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ServerActionsDocument } from "@/graphql/definitions";
+import {
+  DatabaseActionsDocument,
+  ServerActionsDocument,
+} from "@/graphql/definitions";
 import { apolloCacheConfig } from "@/common/apollo/cache";
 import {
   useAdminOnlyProjection,
@@ -232,23 +235,35 @@ describe("resource action projection freshness", () => {
       },
     ]);
   });
-  // The Settings frame draws its no-permission cards from it (w1/302).
-  it("asks the server each time and leaves a service's answer in the cache", async () => {
-    const read = () =>
-      client.cache.readQuery({
-        query: ServerActionsDocument,
-        variables: { id: "srv-first", ownerId: "tea-first" },
-      });
-    for (const asked of [1, 2]) {
-      const hook = renderHook(() => useServerActions("srv-first"), {
-        wrapper: Wrapper,
-      });
-      await waitFor(() => expect(hook.result.current.status).toBe("ready"));
-      expect(requests).toHaveLength(asked);
-      expect(read()).toEqual(response("serverActions").data);
-      hook.unmount();
-    }
-  });
+  // The Settings frame (w1/302) and a Postgres's Info (w6/448) draw their
+  // no-permission cards from it.
+  it.each([
+    ["a service", "serverActions", ServerActionsDocument, useServerActions],
+    [
+      "a Postgres",
+      "databaseActions",
+      DatabaseActionsDocument,
+      (id: string) => useAdminOnlyProjection("database", id),
+    ],
+  ] as const)(
+    "asks the server each time and leaves %s's answer in the cache",
+    async (_, field, query, useActions) => {
+      const read = () =>
+        client.cache.readQuery({
+          query: query as DocumentNode,
+          variables: { id: "res-first", ownerId: "tea-first" },
+        });
+      for (const asked of [1, 2]) {
+        const hook = renderHook(() => useActions("res-first"), {
+          wrapper: Wrapper,
+        });
+        await waitFor(() => expect(hook.result.current.status).toBe("ready"));
+        expect(requests).toHaveLength(asked);
+        expect(read()).toEqual(response(field).data);
+        hook.unmount();
+      }
+    },
+  );
   it("preserves receipt time on rerender and refreshes after a shared capability receipt", async () => {
     const { result, rerender } = renderHook(
       () => useServerActions("srv-first"),

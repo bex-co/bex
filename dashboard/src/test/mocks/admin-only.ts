@@ -3,7 +3,10 @@
 // Developer in a protected environment (Render's admin-only reason), or a
 // Viewer (the role reason). The hook itself is mocked in test/setup.ts.
 import { vi } from "vitest";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import {
+  useAdminOnlyActions,
+  useDatabaseAdminOnlyGate,
+} from "@/features/capabilities/hooks/use-admin-only-actions";
 
 export type AdminOnlyCaller = "admin" | "developer" | "viewer";
 
@@ -17,7 +20,12 @@ const REASONS: Record<AdminOnlyCaller, string | undefined> = {
   viewer: ROLE_REASON,
 };
 
-/** Makes every useAdminOnlyActions call answer `caller`'s reason. */
+/** Makes every admin-only check answer `caller`'s settled reason. */
 export function adminOnlyAs(caller: AdminOnlyCaller) {
-  vi.mocked(useAdminOnlyActions).mockReturnValue(() => REASONS[caller]);
+  const reason = REASONS[caller];
+  vi.mocked(useAdminOnlyActions).mockReturnValue(() => reason);
+  vi.mocked(useDatabaseAdminOnlyGate).mockReturnValue({
+    reason,
+    refused: reason !== undefined,
+  });
 }

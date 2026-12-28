@@ -793,10 +793,12 @@ func restartFreePending(d *appv1alpha1.Database) bool {
 
 // MarkRestartFree records, on the write itself, whether the generation it
 // lands at restarts nothing: only the display name, the three allow-list
-// layers (own, environment, workspace) or external access change. Anything
-// else — plan, version, storage, parameters, HA, pooler, users, suspend, a
-// restart stamp — keeps config_restart until served (w4/m137). A write that
-// leaves the spec alone bumps no generation, so it marks nothing.
+// layers (own, environment, workspace), external access or the credentials
+// change. CNPG creates, alters and retires a login with SQL on the running
+// instance, so a rotation is no restart (w6/448). Anything else — plan,
+// version, storage, parameters, HA, pooler, suspend, a restart stamp — keeps
+// config_restart until served (w4/m137). A write that leaves the spec alone
+// bumps no generation, so it marks nothing.
 func MarkRestartFree(before, after *appv1alpha1.Database) {
 	if apiequality.Semantic.DeepEqual(after.Spec, before.Spec) {
 		return
@@ -807,6 +809,9 @@ func MarkRestartFree(before, after *appv1alpha1.Database) {
 	spec.EnvironmentIPAllowList, prior.EnvironmentIPAllowList = nil, nil
 	spec.WorkspaceIPAllowList, prior.WorkspaceIPAllowList = nil, nil
 	spec.Public, prior.Public = false, false
+	spec.Users, prior.Users = nil, nil
+	spec.DeletedUsers, prior.DeletedUsers = nil, nil
+	spec.DefaultUser, prior.DefaultUser = "", ""
 	spec.ReadReplicas = readReplicaIdentities(spec.ReadReplicas)
 	prior.ReadReplicas = readReplicaIdentities(prior.ReadReplicas)
 	if !apiequality.Semantic.DeepEqual(spec, prior) {

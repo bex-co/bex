@@ -8,9 +8,11 @@ import { DatabaseDangerActions } from "@/features/databases/components/database-
 import { DatastoreLogStreamSections } from "@/features/observability/components/datastore-log-stream-sections";
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
 import { useMovedAnchorRedirect } from "@/features/databases/lib/database-pages";
+import { useSettingsDenied } from "@/features/capabilities/hooks/use-settings-denied";
 import {
   deriveStatus,
   databaseQueryBlock,
+  isAvailable,
 } from "@/features/databases/lib/status";
 import { ReadReplicaInfoPage } from "@/features/databases/pages/read-replica-info-page";
 
@@ -71,6 +73,7 @@ function PrimaryInfoPage() {
   const { database, refetch, lifecycle } = useDatabaseDetail();
   const navigate = useNavigate();
   const router = useRouter();
+  const { denied } = useSettingsDenied();
 
   return (
     <>
@@ -96,12 +99,20 @@ function PrimaryInfoPage() {
       </section>
       {/* Each card's height for a typical database (its default credential;
           the allow-all pair of rules), measured at a 390 px phone and at
-          1440 px, as DatabaseInfoSkeleton reserves them. */}
+          1440 px, as DatabaseInfoSkeleton reserves them. A database not
+          available, or a role that may change neither, gets a card of one
+          line or none instead (w6/448). */}
       <section id="credential-rotation" className="scroll-mt-6">
         <DeferredMount
           hashId={CREDENTIALS_HASHES}
           minHeight="var(--credentials-reserve)"
-          className="[--credentials-reserve:208px] sm:[--credentials-reserve:188px]"
+          className={
+            !isAvailable(database)
+              ? "[--credentials-reserve:124px]"
+              : denied
+                ? "[--credentials-reserve:62px]"
+                : "[--credentials-reserve:208px] sm:[--credentials-reserve:188px]"
+          }
         >
           <Suspense fallback={<CardSkeleton rows={2} />}>
             <DatabaseCredentialsCard
@@ -115,7 +126,11 @@ function PrimaryInfoPage() {
         <DeferredMount
           hashId="networking"
           minHeight="var(--networking-reserve)"
-          className="[--networking-reserve:890px] sm:[--networking-reserve:588px]"
+          className={
+            denied
+              ? "[--networking-reserve:62px]"
+              : "[--networking-reserve:890px] sm:[--networking-reserve:588px]"
+          }
         >
           <Suspense fallback={<CardSkeleton rows={3} />}>
             <DatabaseNetworkingCard databaseId={database.id} />

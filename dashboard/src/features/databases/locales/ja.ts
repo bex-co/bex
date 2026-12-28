@@ -359,6 +359,11 @@ const jaDatabases: Record<string, string> = {
   "databases.credentialsTitle": "認証情報のローテーション",
   "databases.credentialsDescription":
     "新しいデフォルトの認証情報を作成し、準備ができたら古いものを削除します。",
+  "databases.credentialsUnusableTitle": "認証情報",
+  "databases.credentialsUntilReady":
+    "データベースの準備ができるまで利用できません",
+  "databases.credentialsUnread":
+    "申し訳ありませんが、これらの認証情報を読み込めませんでした。ページを更新してもう一度お試しください。",
   "databases.networkingTitle": "ネットワーク",
   "databases.accessAllowListHint":
     "CIDR ルールを保存すると、一致する送信元 IP からの外部アクセスが有効になります。空のリストを保存すると外部接続がブロックされます。内部アクセスは変更されません。",
@@ -404,8 +409,6 @@ const jaDatabases: Record<string, string> = {
     "この認証情報を使用しているサービスは、データベースに接続できなくなり、中断が発生する可能性があります。",
   "databases.accessCredentialDefaultLocked":
     "デフォルトの認証情報は削除できません。先に新しいデフォルトの認証情報を追加してください。",
-  "databases.accessCredentialCreatedSuspended":
-    "{name} が新しいデフォルトの認証情報になりました。データベースを再開すると、接続情報がこの認証情報に切り替わります。",
   "databases.accessCredentialError":
     "この認証情報を作成できませんでした。ページを更新してもう一度お試しください。",
   "databases.accessCredentialDeleted": "{name} の失効をリクエストしました。",

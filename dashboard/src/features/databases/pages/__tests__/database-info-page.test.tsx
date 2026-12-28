@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseInfoPage } from "@/features/databases/pages/database-info-page";
 import type { DatabaseDetailView } from "@/features/databases/types";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { mockCapabilities } from "@/test/mocks/capabilities";
 
 const detailState = vi.hoisted(() => ({
   database: null as unknown as DatabaseDetailView,
@@ -15,8 +17,16 @@ vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({ invalidate: vi.fn() }),
 }));
 vi.mock("@/common/components/deferred-mount", () => ({
-  DeferredMount: ({ children }: { children: React.ReactNode }) => (
-    <>{children}</>
+  DeferredMount: ({
+    children,
+    className,
+  }: {
+    children: React.ReactNode;
+    className?: string;
+  }) => (
+    <div data-testid="deferred" className={className}>
+      {children}
+    </div>
   ),
 }));
 vi.mock("@/features/databases/lib/database-detail", () => ({
@@ -102,6 +112,7 @@ function makeDB(
 }
 
 beforeEach(() => {
+  vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   detailState.refetch.mockReset();
   detailState.database = makeDB();
 });
@@ -139,5 +150,41 @@ describe("DatabaseInfoPage credential rotation remount", () => {
     );
     expect(screen.queryByText("revealed-secret")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reveal" })).toBeInTheDocument();
+  });
+});
+
+// w6/448: a card that cannot be used is a title, or a title and one line, so a
+// slot kept at the full card's height would leave a gap until it mounts.
+describe("DatabaseInfoPage reserves for the credentials and Networking cards", () => {
+  const FULL = [
+    "[--credentials-reserve:208px] sm:[--credentials-reserve:188px]",
+    "[--networking-reserve:890px] sm:[--networking-reserve:588px]",
+  ];
+  const reserves = () =>
+    screen
+      .getAllByTestId("deferred")
+      .slice(0, 2)
+      .map((slot) => slot.className);
+
+  it("reserves the full cards for a member who may use them", () => {
+    render(<DatabaseInfoPage />);
+    expect(reserves()).toEqual(FULL);
+  });
+
+  it("reserves the notice while the database is suspended, and the rules in full", () => {
+    detailState.database = makeDB({ suspended: "suspended" });
+    render(<DatabaseInfoPage />);
+    expect(reserves()).toEqual(["[--credentials-reserve:124px]", FULL[1]]);
+  });
+
+  it("reserves two locked cards for a Viewer", () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "VIEWER", canCreate: false }),
+    );
+    render(<DatabaseInfoPage />);
+    expect(reserves()).toEqual([
+      "[--credentials-reserve:62px]",
+      "[--networking-reserve:62px]",
+    ]);
   });
 });

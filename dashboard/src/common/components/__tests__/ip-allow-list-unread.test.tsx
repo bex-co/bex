@@ -42,6 +42,7 @@ const datastores = [
           database={{
             id: "ds-1",
             name: "shop",
+            status: "available",
             suspended: "not_suspended",
           }}
           onChanged={() => {}}

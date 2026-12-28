@@ -1,14 +1,9 @@
 import { useApolloClient } from "@apollo/client/react";
-import { ServerActionsDocument } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { ResourceActionsState } from "@/features/capabilities/hooks/use-resource-actions";
-import {
-  gateAction,
-  gateReason,
-  resourceDecision,
-  toResourceSnapshot,
-} from "@/features/capabilities/lib/resource-actions";
-import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
+import { cachedProjection } from "@/features/capabilities/api/query-projection";
+import { refusalReason } from "@/features/capabilities/lib/resource-actions";
+import { useSettingsDenied } from "@/features/capabilities/hooks/use-settings-denied";
 import {
   NO_PERMISSION_CARD_ACTIONS,
   noPermissionCardTitleKey,
@@ -46,14 +41,6 @@ export function useNoPermissionCard(
   const serviceId = service?.id;
   const workspaceId = ownerId ?? currentWorkspaceId;
 
-  function cachedSnapshot(id: string, workspace: string) {
-    const rows = client.cache.readQuery({
-      query: ServerActionsDocument,
-      variables: { id, ownerId: workspace },
-    })?.serverActions;
-    return rows ? toResourceSnapshot(workspace, id, rows) : null;
-  }
-
   function serviceRefusal(
     section: ServiceSettingsSectionId,
   ): string | undefined {
@@ -63,12 +50,8 @@ export function useNoPermissionCard(
     const snapshot =
       actions?.status === "ready"
         ? actions.snapshot
-        : cachedSnapshot(serviceId, workspaceId);
-    const gate = gateAction(
-      resourceDecision(snapshot, workspaceId, serviceId, action),
-      "ready",
-    );
-    return gate.kind === "denied" ? gateReason(gate, t) : undefined;
+        : cachedProjection(client, "serverActions", serviceId, workspaceId);
+    return refusalReason(snapshot, workspaceId, serviceId, action, t);
   }
 
   return (section) => {

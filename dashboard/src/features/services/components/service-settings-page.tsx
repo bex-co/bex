@@ -33,7 +33,7 @@ import { CronDeploySection } from "@/features/services/components/cron-deploy-se
 import { DeleteOrSuspendSection } from "@/features/services/components/delete-or-suspend-section";
 import { useServiceLifecycle } from "@/features/services/hooks/use-service-lifecycle";
 import { PublishDirectoryRow } from "@/features/services/components/static-site-section";
-import { SettingsNoPermissionCard } from "@/features/services/components/settings-no-permission-card";
+import { NoPermissionCard } from "@/features/capabilities/components/no-permission-card";
 import { useNoPermissionCard } from "@/features/services/hooks/use-no-permission-card";
 import { useServerActions } from "@/features/capabilities/hooks/use-resource-actions";
 import { HealthCheckPathRow } from "@/features/services/components/health-check-path-row";
@@ -156,7 +156,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
   // eslint-disable-next-line complexity -- one switch over the settings sections, each case narrowing the loaded service for its own card
   function renderSection(id: ServiceSettingsSectionId): ReactNode {
     const noPermission = noPermissionCard(id);
-    if (noPermission) return <SettingsNoPermissionCard {...noPermission} />;
+    if (noPermission) return <NoPermissionCard {...noPermission} />;
     switch (id) {
       case "general":
         return (

@@ -1,5 +1,5 @@
-import { useState, useId, type FormEvent } from "react";
-import { Loader2, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { useState, useId, type FormEvent, type ReactNode } from "react";
+import { Info, Loader2, Plus, Trash2, TriangleAlert } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -27,6 +27,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { useDatabaseCredentials } from "@/features/databases/hooks/use-access-control";
+import { useDatabaseCardGate } from "@/features/databases/hooks/use-database-card-gate";
 import {
   MAX_TYPED_CREDENTIAL_USERNAME,
   generatedCredentialUsername,
@@ -34,14 +35,13 @@ import {
   reservedRoleMessageKey,
   reservedRoleOwner,
 } from "@/features/databases/lib/identifiers";
-import { isSuspended } from "@/features/databases/lib/status";
+import { isAvailable } from "@/features/databases/lib/status";
+import { NoPermissionCard } from "@/features/capabilities/components/no-permission-card";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
-import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
 export interface DatabaseCredentialsCardProps {
-  database: Pick<DatabaseDetailView, "id" | "name" | "suspended">;
+  database: Pick<DatabaseDetailView, "id" | "name" | "status" | "suspended">;
   /** Called after a credential rotation, to re-read the page (w5/m1056). */
   onChanged: () => void;
 }
@@ -49,28 +49,64 @@ export interface DatabaseCredentialsCardProps {
 type Credentials = ReturnType<typeof useDatabaseCredentials>;
 
 /**
- * Render's Credential Rotation card on a Postgres's Info page (w6/m1096,
- * docs/render-artifacts/postgres-dashboard.md § Info cards): Render's title
- * and description over the credentials. A new one becomes the default and
- * the default can't be deleted (w5/m265); passwords are read through the
- * Connections card, never shown here. The IP allow list is the Networking
- * card's.
+ * Render's credentials card on a Postgres's Info page (w6/m1096,
+ * docs/render-artifacts/postgres-dashboard.md § Info cards), titled Credential
+ * Rotation while it can be used. In the two states Render titles it
+ * Credentials (w6/448), it reads no list: a notice until the database is
+ * available, a suspended one included, then the no-permission card for a
+ * member who may not manage credentials.
  */
 export function DatabaseCredentialsCard({
   database,
   onChanged,
 }: DatabaseCredentialsCardProps) {
   const { t } = useTranslations();
-  const access = useDatabaseCredentials(database.id, isSuspended(database));
-  const { denied: createDenied, reason: createReason } =
-    useCapabilityGate("canCreate");
-  // In a protected environment only an Admin manages credentials (w5/m1056).
-  const adminOnlyReason = useAdminOnlyActions(
-    "database",
-    database.id,
-  )("manage_credentials");
-  const manageReason = createReason ?? adminOnlyReason;
-  const manageDisabled = createDenied || adminOnlyReason != null;
+  const gate = useDatabaseCardGate(database.id, "manage_credentials");
+  const title = t("databases.credentialsUnusableTitle");
+
+  if (!isAvailable(database)) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>{title}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Alert role="note">
+            <Info aria-hidden="true" />
+            <AlertDescription className="text-foreground">
+              {t("databases.credentialsUntilReady")}
+            </AlertDescription>
+          </Alert>
+        </CardContent>
+      </Card>
+    );
+  }
+  if (gate.refused) {
+    return <NoPermissionCard title={title} reason={gate.reason} />;
+  }
+  return (
+    <CredentialRotationCard
+      database={database}
+      onChanged={onChanged}
+      disabledReason={gate.reason}
+    />
+  );
+}
+
+/**
+ * Render's Credential Rotation: its title and description over the
+ * credentials. A new one becomes the default and the default can't be deleted
+ * (w5/m265); passwords are read through the Connections card, never shown
+ * here. The IP allow list is the Networking card's.
+ */
+function CredentialRotationCard({
+  database,
+  onChanged,
+  disabledReason,
+}: DatabaseCredentialsCardProps & { disabledReason: string | undefined }) {
+  const { t } = useTranslations();
+  const access = useDatabaseCredentials(database.id);
+  const disabled = disabledReason !== undefined;
   // The credential Delete asks about. The name outlives the open flag so the
   // dialog keeps it while it fades out.
   const [doomed, setDoomed] = useState("");
@@ -85,48 +121,55 @@ export function DatabaseCredentialsCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2">
-        <ul className="space-y-1">
-          {access.credentialsPending ? <CredentialRowSkeleton /> : null}
-          {access.credentials.map((c) => (
-            <li key={c.username} className={credentialRowClass}>
-              <span className="flex min-w-0 items-center gap-2">
-                <code className="truncate font-mono text-sm">{c.username}</code>
-                {c.default ? (
-                  <Badge variant="secondary">
-                    {t("databases.accessCredentialDefault")}
-                  </Badge>
-                ) : null}
-              </span>
-              <PermissionTooltip reason={c.default ? undefined : manageReason}>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("databases.accessCredentialDelete", {
-                    name: c.username,
-                  })}
-                  title={
-                    c.default
-                      ? t("databases.accessCredentialDefaultLocked")
-                      : undefined
-                  }
-                  disabled={c.default || manageDisabled}
-                  onClick={() => {
-                    setDoomed(c.username);
-                    setConfirming(true);
-                  }}
+        {access.credentialsUnread ? (
+          <Warning role="alert">{t("databases.credentialsUnread")}</Warning>
+        ) : (
+          <ul className="space-y-1">
+            {access.credentialsPending ? <CredentialRowSkeleton /> : null}
+            {access.credentials.map((c) => (
+              <li key={c.username} className={credentialRowClass}>
+                <span className="flex min-w-0 items-center gap-2">
+                  <code className="truncate font-mono text-sm">
+                    {c.username}
+                  </code>
+                  {c.default ? (
+                    <Badge variant="secondary">
+                      {t("databases.accessCredentialDefault")}
+                    </Badge>
+                  ) : null}
+                </span>
+                <PermissionTooltip
+                  reason={c.default ? undefined : disabledReason}
                 >
-                  <Trash2 />
-                </Button>
-              </PermissionTooltip>
-            </li>
-          ))}
-        </ul>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("databases.accessCredentialDelete", {
+                      name: c.username,
+                    })}
+                    title={
+                      c.default
+                        ? t("databases.accessCredentialDefaultLocked")
+                        : undefined
+                    }
+                    disabled={c.default || disabled}
+                    onClick={() => {
+                      setDoomed(c.username);
+                      setConfirming(true);
+                    }}
+                  >
+                    <Trash2 />
+                  </Button>
+                </PermissionTooltip>
+              </li>
+            ))}
+          </ul>
+        )}
         <NewDefaultCredential
           access={access}
           databaseName={database.name}
           onCreated={onChanged}
-          disabled={manageDisabled}
-          disabledReason={manageReason}
+          disabledReason={disabledReason}
         />
         <DeleteCredentialDialog
           access={access}
@@ -230,13 +273,11 @@ function NewDefaultCredential({
   access,
   databaseName,
   onCreated,
-  disabled,
   disabledReason,
 }: {
   access: Credentials;
   databaseName: string;
   onCreated: () => void;
-  disabled: boolean;
   disabledReason: string | undefined;
 }) {
   const { t } = useTranslations();
@@ -310,7 +351,11 @@ function NewDefaultCredential({
       <div>
         <PermissionTooltip reason={disabledReason}>
           <DialogTrigger asChild>
-            <Button variant="outline" size="sm" disabled={disabled}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={disabledReason !== undefined}
+            >
               <Plus />
               {t("databases.accessCredentialAdd")}
             </Button>
@@ -325,13 +370,7 @@ function NewDefaultCredential({
             </DialogTitle>
           </DialogHeader>
           <div className="mt-4 space-y-4">
-            <div className="flex items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
-              <TriangleAlert
-                aria-hidden="true"
-                className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
-              />
-              <p>{t("databases.accessCredentialCreateWarning")}</p>
-            </div>
+            <Warning>{t("databases.accessCredentialCreateWarning")}</Warning>
             <DialogDescription>
               {withNodes(
                 {
@@ -387,6 +426,22 @@ function NewDefaultCredential({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Render's inline warning, in the card and in its dialog. */
+function Warning({ role, children }: { role?: "alert"; children: ReactNode }) {
+  return (
+    <div
+      role={role}
+      className="flex items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm"
+    >
+      <TriangleAlert
+        aria-hidden="true"
+        className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
+      />
+      <p>{children}</p>
+    </div>
   );
 }
 

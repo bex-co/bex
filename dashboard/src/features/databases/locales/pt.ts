@@ -366,6 +366,11 @@ const ptDatabases: Record<string, string> = {
   "databases.credentialsTitle": "Rotação de credenciais",
   "databases.credentialsDescription":
     "Crie novas credenciais padrão e exclua as antigas quando estiver pronto.",
+  "databases.credentialsUnusableTitle": "Credenciais",
+  "databases.credentialsUntilReady":
+    "Indisponível até que o banco de dados esteja pronto",
+  "databases.credentialsUnread":
+    "Não foi possível carregar estas credenciais. Atualize a página para tentar novamente.",
   "databases.networkingTitle": "Rede",
   "databases.accessAllowListHint":
     "Salvar regras CIDR ativa o acesso externo para os IPs de origem correspondentes. Salvar uma lista vazia bloqueia as conexões externas. O acesso interno não muda.",
@@ -411,8 +416,6 @@ const ptDatabases: Record<string, string> = {
     "Os serviços que usam esta credencial podem não conseguir se conectar ao seu banco de dados e sofrer interrupções.",
   "databases.accessCredentialDefaultLocked":
     "A credencial padrão não pode ser excluída. Adicione primeiro uma nova credencial padrão.",
-  "databases.accessCredentialCreatedSuspended":
-    "{name} agora é a credencial padrão. As informações de conexão passarão a usá-la quando você retomar o banco de dados.",
   "databases.accessCredentialError":
     "Não foi possível criar esta credencial. Atualize e tente novamente.",
   "databases.accessCredentialDeleted": "Revogação solicitada para {name}.",

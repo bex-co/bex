@@ -74,7 +74,7 @@ import {
   deployAppliesSavedPlan,
   platformLocked,
 } from "@/features/services/lib/status";
-import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
+import { useSettingsDenied } from "@/features/capabilities/hooks/use-settings-denied";
 import {
   hasRegistryCredentialRow,
   maintenanceModeEligible,

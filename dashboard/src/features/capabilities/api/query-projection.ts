@@ -11,7 +11,11 @@ import {
   KeyValueActionsDocument,
   ServerActionsDocument,
 } from "@/graphql/definitions";
-import type { ResourceActionInput } from "@/features/capabilities/lib/resource-actions";
+import {
+  toResourceSnapshot,
+  type ResourceActionInput,
+  type ResourceActionSnapshot,
+} from "@/features/capabilities/lib/resource-actions";
 
 export type ProjectionField =
   | "serverActions"
@@ -28,13 +32,18 @@ const DOCUMENTS: Record<ProjectionField, DocumentNode> = {
   envGroupActions: EnvGroupActionsDocument,
 };
 
+/** The projections whose last answer `cachedProjection` reads. */
+const CACHED_FIELDS = ["serverActions", "databaseActions"] as const;
+
+export type CachedProjectionField = (typeof CACHED_FIELDS)[number];
+
 /**
  * A read of `field`'s decisions for `resourceId` in the selected workspace,
  * always from the server, or undefined when the response carries no decision
  * list. Every failure rejects: callers read both as "couldn't check". A
- * service's answer is also left in the Apollo cache, where its Settings page
- * and loading frame learn which sections to draw as Render's no-permission
- * card before their own read answers (w1/302); nothing is enabled from there.
+ * service's and a Postgres's answer is also left in the Apollo cache, where a
+ * page learns what to draw as Render's no-permission card before its own read
+ * answers (w1/302, w6/448); nothing is enabled from there.
  */
 export async function queryProjection(
   client: Pick<ApolloClient, "query">,
@@ -49,7 +58,9 @@ export async function queryProjection(
       field === "deployActions"
         ? { serviceId: resourceId, ownerId: workspaceId }
         : { id: resourceId, ownerId: workspaceId },
-    fetchPolicy: field === "serverActions" ? "network-only" : "no-cache",
+    fetchPolicy: (CACHED_FIELDS as readonly string[]).includes(field)
+      ? "network-only"
+      : "no-cache",
     errorPolicy: "none",
     context: { fetchOptions: { signal }, queryDeduplication: false },
   });
@@ -57,4 +68,18 @@ export async function queryProjection(
     response.data as Record<string, ResourceActionInput[]> | undefined
   )?.[field];
   return Array.isArray(rows) ? rows : undefined;
+}
+
+/** The last answer `queryProjection` left in the cache, or null without one. */
+export function cachedProjection(
+  client: Pick<ApolloClient, "cache">,
+  field: CachedProjectionField,
+  resourceId: string,
+  workspaceId: string,
+): ResourceActionSnapshot | null {
+  const rows = client.cache.readQuery<Record<string, ResourceActionInput[]>>({
+    query: DOCUMENTS[field],
+    variables: { id: resourceId, ownerId: workspaceId },
+  })?.[field];
+  return rows ? toResourceSnapshot(workspaceId, resourceId, rows) : null;
 }

@@ -362,6 +362,11 @@ const deDatabases: Record<string, string> = {
   "databases.credentialsTitle": "Zugangsdaten-Rotation",
   "databases.credentialsDescription":
     "Erstelle neue Standard-Zugangsdaten und lösche die alten, sobald du so weit bist.",
+  "databases.credentialsUnusableTitle": "Zugangsdaten",
+  "databases.credentialsUntilReady":
+    "Erst verfügbar, wenn die Datenbank bereit ist",
+  "databases.credentialsUnread":
+    "Diese Zugangsdaten konnten leider nicht geladen werden. Lade die Seite neu, um es noch einmal zu versuchen.",
   "databases.networkingTitle": "Netzwerk",
   "databases.accessAllowListHint":
     "Das Speichern von CIDR-Regeln aktiviert den externen Zugriff für passende Quell-IPs. Das Speichern einer leeren Liste blockiert externe Verbindungen. Der interne Zugriff bleibt unverändert.",
@@ -409,8 +414,6 @@ const deDatabases: Record<string, string> = {
     "Services, die diese Zugangsdaten verwenden, können sich möglicherweise nicht mehr mit deiner Datenbank verbinden, und es kann zu Unterbrechungen kommen.",
   "databases.accessCredentialDefaultLocked":
     "Die Standard-Zugangsdaten können nicht gelöscht werden. Füge zuerst neue Standard-Zugangsdaten hinzu.",
-  "databases.accessCredentialCreatedSuspended":
-    "{name} ist jetzt der Standardzugang. Die Verbindungsinfos wechseln dazu, sobald du die Datenbank fortsetzt.",
   "databases.accessCredentialError":
     "Die Zugangsdaten konnten nicht erstellt werden. Lade die Seite neu und versuch es noch einmal.",
   "databases.accessCredentialDeleted": "Widerruf für {name} angefordert.",

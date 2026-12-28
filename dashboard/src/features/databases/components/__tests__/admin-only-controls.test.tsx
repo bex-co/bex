@@ -45,6 +45,7 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
       { username: "app", default: true },
     ],
     credentialsPending: false,
+    credentialsUnread: false,
     creatingCredential: false,
     deletingCredential: false,
     createCredential,
@@ -55,6 +56,7 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
 const DATABASE = {
   id: "dpg-orders",
   name: "orders",
+  status: "available",
   suspended: "not_suspended",
 };
 
@@ -131,38 +133,19 @@ describe("a protected Postgres's admin-only controls", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(ADMIN_ONLY_REASON);
   });
 
-  it("disables the IP rules and credentials for a Developer, keeping the rules listed", async () => {
+  // w6/448: Render's no-permission cards, as in database-credentials-card and
+  // database-networking-card's own tests.
+  it("draws the IP rules and credentials as locked cards for a Developer", () => {
     adminOnlyAs("developer");
-    const user = userEvent.setup();
     renderAccessCards();
-    expect(screen.getByDisplayValue("203.0.113.0/24")).toBeDisabled();
     expect(
-      screen.getByRole("textbox", { name: "New CIDR block" }),
-    ).toBeDisabled();
-    const save = screen.getByRole("button", { name: "Save allowlist" });
-    expect(save).toBeDisabled();
-    expect(await tooltipOf(user, save)).toBe(ADMIN_ONLY_REASON);
-    const remove = screen.getByRole("button", { name: /remove 203.0.113.0/i });
-    expect(remove).toBeDisabled();
-    await user.click(remove);
-    // w5/m1056: credentials add/delete are also Admin-only in a protected env.
-    const addCred = screen.getByRole("button", {
-      name: "New default credential",
-    });
-    const deleteOldCred = screen.getByRole("button", {
-      name: "Delete orders_user",
-    });
-    expect(addCred).toBeDisabled();
-    expect(await tooltipOf(user, addCred)).toBe(ADMIN_ONLY_REASON);
-    expect(deleteOldCred).toBeDisabled();
-    expect(await tooltipOf(user, deleteOldCred)).toBe(ADMIN_ONLY_REASON);
-    await user.click(addCred);
-    await user.click(deleteOldCred);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(saveAllowList).not.toHaveBeenCalled();
-    expect(createCredential).not.toHaveBeenCalled();
-    expect(deleteCredential).not.toHaveBeenCalled();
-    expect(screen.getByDisplayValue("203.0.113.0/24")).toBeInTheDocument();
+      screen.getAllByRole("heading").map((heading) => heading.textContent),
+    ).toEqual(["Credentials", "Networking"]);
+    expect(
+      screen.getAllByRole("img", { name: ADMIN_ONLY_REASON }),
+    ).toHaveLength(2);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("keeps the IP rules and credentials management for an Admin", async () => {

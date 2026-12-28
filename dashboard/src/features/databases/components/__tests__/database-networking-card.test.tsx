@@ -2,6 +2,10 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseNetworkingCard } from "@/features/databases/components/database-networking-card";
+import { useDatabaseAdminOnlyGate } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { ADMIN_ONLY_REASON, adminOnlyAs } from "@/test/mocks/admin-only";
+import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 
 const useDatabaseAllowListArgs = vi.fn();
 const useDatabaseCredentials = vi.fn();
@@ -29,6 +33,8 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
 }));
 
 beforeEach(() => {
+  adminOnlyAs("admin");
+  vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   useDatabaseAllowListArgs.mockReset();
   saveAllowList.mockReset().mockResolvedValue(true);
   retryAllowList.mockReset();
@@ -114,6 +120,56 @@ describe("DatabaseNetworkingCard", () => {
     ).toBeNull();
     await user.click(screen.getByRole("button", { name: /retry|try again/i }));
     expect(retryAllowList).toHaveBeenCalledOnce();
+  });
+});
+
+// w6/448: Render's Networking card for a member without
+// `updateDatabaseIPAllowList` holds only its title and the reason.
+describe("DatabaseNetworkingCard permission", () => {
+  it.each([
+    ["a Viewer", CREATE_REASON],
+    ["a Developer in a protected environment", ADMIN_ONLY_REASON],
+  ])("is a title and a lock for %s, reading no rules", async (who, reason) => {
+    allowList = [{ cidrBlock: "203.0.113.0/24", description: "office" }];
+    if (who === "a Viewer") {
+      vi.mocked(useCapabilities).mockReturnValue(
+        mockCapabilities({ role: "VIEWER", canCreate: false }),
+      );
+    } else {
+      adminOnlyAs("developer");
+    }
+    const user = userEvent.setup();
+    renderCard();
+
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Networking" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(useDatabaseAllowListArgs).not.toHaveBeenCalled();
+    const lock = screen.getByRole("img", { name: reason });
+    await user.hover(lock.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
+  });
+
+  it("holds the rules, listed, while the permission is checked", () => {
+    vi.mocked(useDatabaseAdminOnlyGate).mockReturnValue({
+      reason: "Checking whether you can perform this action…",
+      refused: false,
+    });
+    allowList = [{ cidrBlock: "203.0.113.0/24", description: "office" }];
+    renderCard();
+
+    expect(useDatabaseAdminOnlyGate).toHaveBeenLastCalledWith(
+      "dpg-source",
+      "update_ip_allow_list",
+    );
+    expect(screen.getByDisplayValue("203.0.113.0/24")).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Save allowlist" }),
+    ).toBeDisabled();
+    expect(screen.queryByRole("img")).toBeNull();
   });
 });
 

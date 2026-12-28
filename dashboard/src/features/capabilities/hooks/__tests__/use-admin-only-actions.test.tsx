@@ -1,5 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { renderHook } from "@testing-library/react";
+import { DatabaseActionsDocument } from "@/graphql/definitions";
 import { toResourceSnapshot } from "@/features/capabilities/lib/resource-actions";
 import type { ResourceActionsState } from "@/features/capabilities/hooks/use-resource-actions";
 
@@ -8,6 +10,11 @@ vi.unmock("@/features/capabilities/hooks/use-admin-only-actions");
 const projection = vi.hoisted(() => ({
   state: null as unknown,
   asked: [] as unknown[][],
+  client: null as unknown,
+}));
+vi.mock("@apollo/client/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@apollo/client/react")>()),
+  useApolloClient: () => projection.client,
 }));
 vi.mock("@/features/capabilities/hooks/use-resource-actions", () => ({
   useAdminOnlyProjection: (...args: unknown[]) => {
@@ -19,7 +26,7 @@ vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "tea-test" }),
 }));
 
-const { useAdminOnlyActions } =
+const { useAdminOnlyActions, useDatabaseAdminOnlyGate } =
   await import("@/features/capabilities/hooks/use-admin-only-actions");
 
 function ready(
@@ -37,8 +44,15 @@ function ready(
   };
 }
 
+let client: ApolloClient;
+
 beforeEach(() => {
   projection.asked = [];
+  client = new ApolloClient({
+    cache: new InMemoryCache(),
+    link: ApolloLink.empty(),
+  });
+  projection.client = client;
 });
 
 // w4/m594: each control a protected environment keeps to Admins reads the
@@ -148,5 +162,74 @@ describe("useAdminOnlyActions", () => {
     expect(result.current("restore_disk_snapshot")).toBe(
       "This action is limited to admins.",
     );
+  });
+});
+
+// w6/448: Render's no-permission card stands on a settled refusal alone.
+describe("useDatabaseAdminOnlyGate", () => {
+  const ADMIN_ONLY = "This action is limited to admins.";
+  const CHECKING = "Checking whether you can perform this action…";
+  const row = (outcome: string, reason: string | null = null) => ({
+    __typename: "ActionDecision" as const,
+    action: "manage_credentials",
+    outcome,
+    reason,
+    precondition: null,
+  });
+  const DENIED = row("denied", "protected_environment_admin_required");
+  /** What the page's earlier check of the same database left in the cache. */
+  const remember = (id: string, decision: typeof DENIED) =>
+    client.writeQuery({
+      query: DatabaseActionsDocument,
+      variables: { id, ownerId: "tea-test" },
+      data: { databaseActions: [decision] },
+    });
+  const gate = () =>
+    renderHook(() => useDatabaseAdminOnlyGate("dpg-1", "manage_credentials"))
+      .result.current;
+  const unsettled = (status: "checking" | "unavailable") => ({
+    status,
+    refresh: async () => undefined,
+  });
+
+  it("is refused by a denied decision, and allowed by an allowed one", () => {
+    projection.state = ready("dpg-1", [DENIED]);
+    expect(gate()).toEqual({ reason: ADMIN_ONLY, refused: true });
+    expect(projection.asked).toContainEqual(["database", "dpg-1"]);
+
+    projection.state = ready("dpg-1", [row("allowed")]);
+    expect(gate()).toEqual({ reason: undefined, refused: false });
+  });
+
+  it("holds without refusing while the first check runs, or could not decide", () => {
+    projection.state = unsettled("checking");
+    expect(gate()).toEqual({ reason: CHECKING, refused: false });
+
+    projection.state = ready("dpg-1", [row("unavailable")]);
+    const undecided = gate();
+    expect(undecided.refused).toBe(false);
+    expect(undecided.reason).toBeDefined();
+  });
+
+  it("keeps the last answer's refusal through a re-check, and only a refusal", () => {
+    projection.state = unsettled("checking");
+    remember("dpg-1", DENIED);
+    expect(gate()).toEqual({ reason: ADMIN_ONLY, refused: true });
+
+    // Nothing is enabled from the cache.
+    remember("dpg-1", row("allowed"));
+    expect(gate()).toEqual({ reason: CHECKING, refused: false });
+  });
+
+  it("takes no other database's answer, nor the last one once a check failed", () => {
+    projection.state = unsettled("checking");
+    remember("dpg-2", DENIED);
+    expect(gate().refused).toBe(false);
+
+    remember("dpg-1", DENIED);
+    projection.state = unsettled("unavailable");
+    const failed = gate();
+    expect(failed.refused).toBe(false);
+    expect(failed.reason).toBeDefined();
   });
 });

@@ -319,6 +319,9 @@ const zhDatabases: Record<string, string> = {
   // --- Access control panel ---
   "databases.credentialsTitle": "凭据轮换",
   "databases.credentialsDescription": "新建默认凭据，准备就绪后再删除旧凭据。",
+  "databases.credentialsUnusableTitle": "凭据",
+  "databases.credentialsUntilReady": "数据库就绪后才可使用",
+  "databases.credentialsUnread": "抱歉，无法加载这些凭据。请刷新页面后重试。",
   "databases.networkingTitle": "网络",
   "databases.accessAllowListHint":
     "保存 CIDR 规则后，匹配的来源 IP 可从外部连接。保存空列表将禁止外部连接。内部访问不受影响。",
@@ -359,8 +362,6 @@ const zhDatabases: Record<string, string> = {
     "使用此凭据的服务可能无法连接到你的数据库，并可能出现中断。",
   "databases.accessCredentialDefaultLocked":
     "默认凭据不能删除，请先新建一个默认凭据。",
-  "databases.accessCredentialCreatedSuspended":
-    "{name} 已成为默认凭据。恢复数据库后，连接信息会切换到该凭据。",
   "databases.accessCredentialError": "无法创建此凭据。要刷新后重试吗？",
   "databases.accessCredentialDeleted": "已请求撤销 {name} 的访问权限。",
   "databases.accessCredentialDeleteError":

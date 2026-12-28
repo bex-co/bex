@@ -5,14 +5,20 @@ import {
 import { ReservedCardSkeleton } from "@/common/components/detail-skeletons";
 import { PendingFrame, Region } from "@/common/components/skeleton-frame";
 import { Skeleton } from "@/common/components/ui/skeleton";
+import { useTranslations } from "@/common/hooks/use-translations";
+import { NoPermissionCard } from "@/features/capabilities/components/no-permission-card";
+import { useSettingsDenied } from "@/features/capabilities/hooks/use-settings-denied";
 
 /**
  * A Postgres database's Info page before the database resolves (w3/m641):
  * its cards in its order (General, Connections, Credential Rotation,
  * Networking, the SQL console, then the danger zone's actions), each at the
- * ready card's bounds.
+ * ready card's bounds. For a role known to change neither, the credentials and
+ * Networking are the no-permission cards the page draws (w6/448).
  */
 export function DatabaseInfoSkeleton() {
+  const { t } = useTranslations();
+  const { denied } = useSettingsDenied();
   return (
     <PendingFrame route="database-info" className="space-y-6">
       <Region name="metadata">
@@ -25,10 +31,18 @@ export function DatabaseInfoSkeleton() {
           default credential; the allow-all pair of rules), measured at a
           390 px phone and at 1440 px. Their deferred slots reserve the same. */}
       <Region name="credential-rotation">
-        <ReservedCardSkeleton className="h-[208px] sm:h-[188px]" />
+        {denied ? (
+          <NoPermissionCard title={t("databases.credentialsUnusableTitle")} />
+        ) : (
+          <ReservedCardSkeleton className="h-[208px] sm:h-[188px]" />
+        )}
       </Region>
       <Region name="networking">
-        <ReservedCardSkeleton className="h-[890px] sm:h-[588px]" />
+        {denied ? (
+          <NoPermissionCard title={t("databases.networkingTitle")} />
+        ) : (
+          <ReservedCardSkeleton className="h-[890px] sm:h-[588px]" />
+        )}
       </Region>
       {/* The mounted SQL console's height, measured: 439 px stacked at a
           390 px phone, 375 px from sm. Its deferred slot reserves the same. */}

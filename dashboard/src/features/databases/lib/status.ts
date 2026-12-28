@@ -173,6 +173,11 @@ export function deriveStatus(d: {
   return fromStatus(d.status);
 }
 
+/** True while the database serves: neither suspended, converging nor down. */
+export function isAvailable(d: { status: string; suspended: string }): boolean {
+  return deriveStatus(d).key === "available";
+}
+
 /**
  * Why the database runs no queries right now, the SQL console's or Insights',
  * from a detail status key: a suspended database has no compute, one still
@@ -218,8 +223,7 @@ export function isConverging(d: { status: string }): boolean {
 export function computeStats(databases: DatabaseView[]): DatabaseStats {
   return {
     total: databases.length,
-    available: databases.filter((d) => deriveStatus(d).key === "available")
-      .length,
+    available: databases.filter(isAvailable).length,
     creating: databases.filter((d) => deriveStatus(d).key === "creating")
       .length,
   };

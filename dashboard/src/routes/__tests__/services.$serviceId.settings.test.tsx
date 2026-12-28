@@ -759,7 +759,7 @@ describe("a member without permission to change settings", () => {
   async function cardsIn(ids: string[]) {
     await waitFor(() =>
       expect(
-        document.querySelectorAll('[data-slot="settings-no-permission"]'),
+        document.querySelectorAll('[data-slot="no-permission-card"]'),
       ).toHaveLength(ids.length),
     );
     return ids.map((id) => document.getElementById(id)!);
@@ -831,9 +831,7 @@ describe("a member without permission to change settings", () => {
 
       const user = userEvent.setup();
       for (const section of await cardsIn(ids)) {
-        const card = section.querySelector(
-          '[data-slot="settings-no-permission"]',
-        )!;
+        const card = section.querySelector('[data-slot="no-permission-card"]')!;
         expect(within(section).getByRole("heading").textContent).toBe(
           titles[section.id],
         );
@@ -864,7 +862,7 @@ describe("a member without permission to change settings", () => {
     const page = renderSettings();
     expect(await screen.findByText("Root Directory")).toBeInTheDocument();
     expect(
-      document.querySelector('[data-slot="settings-no-permission"]'),
+      document.querySelector('[data-slot="no-permission-card"]'),
     ).toBeNull();
     page.unmount();
 
@@ -880,7 +878,7 @@ describe("a member without permission to change settings", () => {
       screen.getByRole("switch", { name: "Toggle maintenance mode" }),
     ).toBeInTheDocument();
     expect(
-      document.querySelector('[data-slot="settings-no-permission"]'),
+      document.querySelector('[data-slot="no-permission-card"]'),
     ).toBeNull();
   });
 
@@ -904,7 +902,7 @@ describe("a member without permission to change settings", () => {
     );
     const cards = [
       ...container.querySelectorAll<HTMLElement>(
-        '[data-skeleton-region] > [data-slot="settings-no-permission"]',
+        '[data-skeleton-region] > [data-slot="no-permission-card"]',
       ),
     ];
     expect(
@@ -982,8 +980,8 @@ describe("a Developer in a protected environment", () => {
       data: { serverActions: rows(outcome) },
     });
   const cardIds = (root: ParentNode, attribute: string) =>
-    [...root.querySelectorAll('[data-slot="settings-no-permission"]')].map(
-      (card) => card.closest(`[${attribute}]`)!.getAttribute(attribute),
+    [...root.querySelectorAll('[data-slot="no-permission-card"]')].map((card) =>
+      card.closest(`[${attribute}]`)!.getAttribute(attribute),
     );
   async function pageCards() {
     await sectionHrefs();

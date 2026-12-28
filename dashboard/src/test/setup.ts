@@ -134,6 +134,10 @@ afterEach(() => {
 // vi.mocked(useAdminOnlyActions).mockReturnValue; the hook's own test unmocks it.
 vi.mock("@/features/capabilities/hooks/use-admin-only-actions", () => ({
   useAdminOnlyActions: vi.fn(() => () => undefined),
+  useDatabaseAdminOnlyGate: vi.fn(() => ({
+    reason: undefined,
+    refused: false,
+  })),
 }));
 
 // The signed-in account, which a tab's drafts and SQL console history belong

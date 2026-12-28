@@ -101,7 +101,7 @@ export function useDatabaseAllowList(id: string) {
  * credential becomes the default and its password is read through the
  * connection info, never echoed.
  */
-export function useDatabaseCredentials(id: string, suspended: boolean) {
+export function useDatabaseCredentials(id: string) {
   const { t } = useTranslations();
   const client = useApolloClient();
   const credentialsQuery = useKeptAnswer(
@@ -117,6 +117,7 @@ export function useDatabaseCredentials(id: string, suspended: boolean) {
     DeleteDatabaseCredentialDocument,
   );
 
+  const credentialsRead = credentialsQuery.data?.databaseCredentials != null;
   const credentials = (credentialsQuery.data?.databaseCredentials ?? []).filter(
     (
       c,
@@ -144,8 +145,7 @@ export function useDatabaseCredentials(id: string, suspended: boolean) {
   /**
    * Resolves null once created, else the refusal the dialog shows: Render's
    * sentence, unless bex-api says why (w6/446). As on Render the new row is
-   * the confirmation, with no toast, except on a suspended database, where
-   * connection info keeps the old default until a resume (w34-routine/598).
+   * the confirmation, with no toast.
    */
   const createCredential = useCallback(
     async (name: string): Promise<string | null> => {
@@ -154,11 +154,6 @@ export function useDatabaseCredentials(id: string, suspended: boolean) {
           variables: { id, username: name },
         });
         storeCredentials(res.data?.createDatabaseCredential);
-        if (suspended) {
-          toast.success(
-            t("databases.accessCredentialCreatedSuspended", { name }),
-          );
-        }
         return null;
       } catch (e) {
         return hasGraphQLErrorCode(e, "POSTGRES_IDENTIFIER_RESERVED")
@@ -171,7 +166,7 @@ export function useDatabaseCredentials(id: string, suspended: boolean) {
           : adminOnlyErrorMessage(e, t("databases.accessCredentialError"), t);
       }
     },
-    [createCredentialMut, storeCredentials, id, suspended, t],
+    [createCredentialMut, storeCredentials, id, t],
   );
 
   /**
@@ -204,9 +199,9 @@ export function useDatabaseCredentials(id: string, suspended: boolean) {
     credentials,
     // Every Postgres has its default credential, so an unread list is one
     // row the card can preview, not an empty list (w4/681).
-    credentialsPending:
-      credentialsQuery.loading &&
-      credentialsQuery.data?.databaseCredentials == null,
+    credentialsPending: credentialsQuery.loading && !credentialsRead,
+    /** No read has answered: the list is unknown, not empty. */
+    credentialsUnread: !credentialsQuery.loading && !credentialsRead,
     creatingCredential,
     deletingCredential,
     createCredential,

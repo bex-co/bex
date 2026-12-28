@@ -364,6 +364,11 @@ const esDatabases: Record<string, string> = {
   "databases.credentialsTitle": "Rotación de credenciales",
   "databases.credentialsDescription":
     "Crea nuevas credenciales predeterminadas y elimina las antiguas cuando estés listo.",
+  "databases.credentialsUnusableTitle": "Credenciales",
+  "databases.credentialsUntilReady":
+    "No disponible hasta que la base de datos esté lista",
+  "databases.credentialsUnread":
+    "Lo sentimos, no pudimos cargar estas credenciales. Recarga la página para intentarlo de nuevo.",
   "databases.networkingTitle": "Redes",
   "databases.accessAllowListHint":
     "Guardar reglas CIDR habilita el acceso externo para las IP de origen que coincidan. Guardar una lista vacía bloquea las conexiones externas. El acceso interno no cambia.",
@@ -411,8 +416,6 @@ const esDatabases: Record<string, string> = {
     "Es posible que los servicios que usan esta credencial no puedan conectarse a tu base de datos y sufran interrupciones.",
   "databases.accessCredentialDefaultLocked":
     "La credencial predeterminada no se puede eliminar. Añade primero una nueva credencial predeterminada.",
-  "databases.accessCredentialCreatedSuspended":
-    "{name} es ahora la credencial predeterminada. La información de conexión cambiará a ella cuando reanudes la base de datos.",
   "databases.accessCredentialError":
     "No pudimos crear esta credencial. ¿Recargas e intentas de nuevo?",
   "databases.accessCredentialDeleted": "Se solicitó la revocación de {name}.",

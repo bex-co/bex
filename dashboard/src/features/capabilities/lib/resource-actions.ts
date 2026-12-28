@@ -364,6 +364,25 @@ export function projectionReason(
 }
 
 /**
+ * Why `snapshot` refuses `action`, or undefined unless the refusal is settled:
+ * no answer, or one the server could not give, is not a refusal. Render's
+ * no-permission card stands on this, where a control is only held.
+ */
+export function refusalReason(
+  snapshot: ResourceActionSnapshot | null,
+  workspaceId: string | null,
+  resourceId: string,
+  action: ResourceActionId,
+  t: (key: string) => string,
+): string | undefined {
+  const gate = gateAction(
+    resourceDecision(snapshot, workspaceId, resourceId, action),
+    "ready",
+  );
+  return gate.kind === "denied" ? t(gate.reasonKey) : undefined;
+}
+
+/**
  * Service-wide `no_eligible_rollback_target` must not disable a selected
  * deploy that itself passes the execute-path eligibility predicate. Drop that
  * precondition when composing a selected-target rollback gate (m143 t003).

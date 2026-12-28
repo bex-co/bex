@@ -61,11 +61,36 @@ describe("useDatabaseAllowList allowListPending", () => {
   });
 });
 
+// w6/448: a credentials list nobody could read is unknown, not empty.
+describe("useDatabaseCredentials credentialsUnread", () => {
+  it.each([
+    ["a first read in flight", { loading: true }, true, false],
+    ["a first read that failed", { loading: false }, false, true],
+    [
+      "a list that was read",
+      { loading: false, data: { databaseCredentials: [] } },
+      false,
+      false,
+    ],
+    [
+      "a poll over a list that was read",
+      { loading: true, data: { databaseCredentials: [] } },
+      false,
+      false,
+    ],
+  ])("tells %s", (_, state, pending, unread) => {
+    queryState = state;
+    const { result } = renderHook(() => useDatabaseCredentials("dpg-1"));
+    expect(result.current.credentialsPending).toBe(pending);
+    expect(result.current.credentialsUnread).toBe(unread);
+  });
+});
+
 describe("useDatabaseCredentials createCredential", () => {
   // w6/446: a failed create is the dialog's to say, so it answers the refusal
   // and toasts nothing.
   async function refusalOf(name: string): Promise<string | null | undefined> {
-    const { result } = renderHook(() => useDatabaseCredentials("dpg-1", false));
+    const { result } = renderHook(() => useDatabaseCredentials("dpg-1"));
     let refusal: string | null | undefined;
     await act(async () => {
       refusal = await result.current.createCredential(name);
@@ -132,7 +157,7 @@ describe("useDatabaseCredentials createCredential", () => {
     createCredentialMut.mockResolvedValue({
       data: { createDatabaseCredential: list },
     });
-    const { result } = renderHook(() => useDatabaseCredentials("dpg-1", false));
+    const { result } = renderHook(() => useDatabaseCredentials("dpg-1"));
     let refusal: string | null | undefined;
     await act(async () => {
       refusal = await result.current.createCredential("rotated");
@@ -150,22 +175,9 @@ describe("useDatabaseCredentials createCredential", () => {
   });
 
   // w6/446: as on Render, the new row is the confirmation.
-  it("toasts nothing for a create on a running database", async () => {
+  it("toasts nothing for a create", async () => {
     createCredentialMut.mockResolvedValue({ data: {} });
     expect(await refusalOf("rotated")).toBeNull();
-  });
-
-  // w34-routine/598: a suspended database applies the new default only after a
-  // resume, and its connection info reads the previous one until then.
-  it("says when a suspended database's new default applies", async () => {
-    createCredentialMut.mockResolvedValue({ data: {} });
-    const { result } = renderHook(() => useDatabaseCredentials("dpg-1", true));
-    await act(async () => {
-      await result.current.createCredential("rotated");
-    });
-    expect(toastSuccess).toHaveBeenCalledExactlyOnceWith(
-      "rotated is now the default credential. Connection info switches to it once you resume the database.",
-    );
   });
 
   it("keeps the server's reason for any other refusal", async () => {
@@ -227,7 +239,7 @@ describe("useDatabaseCredentials createCredential", () => {
 });
 
 async function deleteOldCredential(): Promise<void> {
-  const { result } = renderHook(() => useDatabaseCredentials("dpg-1", false));
+  const { result } = renderHook(() => useDatabaseCredentials("dpg-1"));
   await act(() => result.current.deleteCredential("old_cred"));
 }
 

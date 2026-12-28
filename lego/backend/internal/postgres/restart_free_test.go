@@ -65,8 +65,8 @@ func TestARestartFreePostgresChangeReadsAvailable(t *testing.T) {
 		}
 	}
 
-	// The write decides: only the display name, the allow-list layers and
-	// external access are restart-free. The PostgresPatch IPAllowList field
+	// The write decides: of a patch's fields, only the display name, the
+	// allow-list layers and external access are restart-free. The IPAllowList field
 	// also flips Public (non-empty = on), which is the same restart-free
 	// external-access change.
 	rules := []core.IPAllowListEntry{{CIDRBlock: "203.0.113.7/32"}}
@@ -89,6 +89,31 @@ func TestARestartFreePostgresChangeReadsAvailable(t *testing.T) {
 		before.Spec.IPAllowList = core.AllowListToSpec(rules)
 		after := before.DeepCopy()
 		tc.patch.apply(after)
+		MarkRestartFree(before, after)
+		if got := after.Annotations[annotationRestartFreeGeneration] == "8"; got != tc.marked {
+			t.Errorf("%s: marked %v, want %v (%v)", name, got, tc.marked, after.Annotations)
+		}
+	}
+
+	// w6/448: a credential change is SQL on the running instance, so the
+	// database keeps reading available through a rotation and a deletion.
+	for name, tc := range map[string]struct {
+		change func(*appv1alpha1.DatabaseSpec)
+		marked bool
+	}{
+		"new default credential": {func(s *appv1alpha1.DatabaseSpec) {
+			s.Users = []appv1alpha1.DatabaseUser{{Name: "rotated", SecretName: "dpg-orders-user-1", OwnerPrivileges: true}}
+			s.DefaultUser = "rotated"
+		}, true},
+		"credential deleted": {func(s *appv1alpha1.DatabaseSpec) { s.DeletedUsers = []string{"orders_user"} }, true},
+		"credential plus plan": {func(s *appv1alpha1.DatabaseSpec) {
+			s.DefaultUser = "rotated"
+			s.Plan = "basic-256mb"
+		}, false},
+	} {
+		before := db(7, 7, "")
+		after := before.DeepCopy()
+		tc.change(&after.Spec)
 		MarkRestartFree(before, after)
 		if got := after.Annotations[annotationRestartFreeGeneration] == "8"; got != tc.marked {
 			t.Errorf("%s: marked %v, want %v (%v)", name, got, tc.marked, after.Annotations)
