@@ -830,7 +830,7 @@ The claim that a 7 Gi build fits a cx33 was, until this measurement, an assumpti
 | --- | --- |
 | cx33 capacity / **allocatable** memory | 7,937,236Ki / **7,834,836Ki (7.47 GiB)** |
 | cx43 capacity / **allocatable** memory | 15,988,560Ki / **15,886,160Ki (15.15 GiB)** |
-| cpx42 capacity / **allocatable** memory (w22/m1231) | 15,982,820Ki (the sandbox node, 2026-12-27) / **15,880,000Ki**, derived: less the 102,400Ki a tenant kubelet holds back, rounded down until an overflow node is measured |
+| cpx42 capacity / **allocatable** memory (w22/m1231) | 15,982,812Ki / **15,880,412Ki**, measured on the first overflow node, 2026-12-28; the 15,880,000Ki derived earlier from the sandbox node was 412Ki low |
 | build pod **effective** memory request | **7Gi**: the `buildkit` phase's request. As an initContainer, `max(initContainers)`; beside the push since w22/m1174, the sum of the regular containers, with `push`'s and `cache-save`'s requests taken out of BuildKit's (`shareBuildRequests`) |
 | DaemonSet memory requests on a tainted build node | log-shipper **128Mi + 50Mi** (the chart's config-reloader sidecar) |
 | cilium · cilium-envoy · hcloud-csi-node · kube-proxy | **0Mi requested each** |

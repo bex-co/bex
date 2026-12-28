@@ -10227,7 +10227,7 @@ dashboards:
              "id": 34,
              "type": "timeseries",
              "title": "Overflow pool: nodes against its max",
-             "description": "bex-tenant-0-overflow's size as the cluster autoscaler sets it, and its max-size (3) from infra/clusterapi/overlays/hetzner-caph/cluster.yaml (docs/ADR053-node-instance-types.md, Overflow onto cpx). It holds a node only while bex-tenant-0's eight cx43 have no room for a service the autoscaler can move back, and hands it back about ten minutes after its pods fit there. TenantOverflowInUse warns when the line has stayed above zero for 24 hours, TenantOverflowPersistent for 72 hours. Runbook: docs/ADR010-observability.md#tenant-capacity",
+             "description": "bex-tenant-0-overflow's size as the cluster autoscaler sets it, and its max-size (3) from infra/clusterapi/overlays/hetzner-caph/cluster.yaml (docs/ADR053-node-instance-types.md, Overflow onto cpx). It holds a node only while bex-tenant-0's eight cx43 have no room for a service the autoscaler can move back, and hands it back about fifteen minutes after its pods fit there. TenantOverflowInUse warns when the line has stayed above zero for 24 hours, TenantOverflowPersistent for 72 hours. Runbook: docs/ADR010-observability.md#tenant-capacity",
              "gridPos": {
               "h": 8,
               "w": 24,

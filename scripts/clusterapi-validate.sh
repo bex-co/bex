@@ -574,15 +574,14 @@ fi
 # per GB, -216488Ki), which predicts ~31988808Ki (cx53, 32 GB) and ~64194104Ki
 # (ccx43, 64 GB); both are taken ~2% lower. Replace them with the measured
 # allocatable at w2/m250 t003.
-# cpx42 (bex-tenant-0-overflow, w22/m1231) is the cpx42 sandbox node's measured
-# capacity, 15982820Ki on hetzner-prod 2026-12-27, less the 102400Ki the
-# tenant kubelet holds back (a cx43 has 15988532Ki and allocates 15886132Ki),
-# rounded down until the first overflow node is measured.
+# cpx42 (bex-tenant-0-overflow, w22/m1231) is the first overflow node's
+# measured allocatable on hetzner-prod 2026-12-28 (capacity 15982812Ki, less
+# the 102400Ki the tenant kubelet holds back).
 alloc_ki() {
   case "$1" in
     cx33) echo 7834836 ;;
     cx43) echo 15886160 ;;
-    cpx42) echo 15880000 ;; # derived, see above
+    cpx42) echo 15880412 ;;
     cx53) echo 31300000 ;;  # estimate, see above
     ccx43) echo 62900000 ;; # estimate, see above
     *) return 1 ;;

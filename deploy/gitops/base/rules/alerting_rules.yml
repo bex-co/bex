@@ -1949,8 +1949,8 @@ groups:
 
       # The overflow pool (bex-tenant-0-overflow, docs/ADR053 § Overflow onto
       # cpx, w22/m1231) takes only pods the autoscaler can move back to
-      # bex-tenant-0's eight cx43, and hands a node back about ten minutes
-      # after its pods fit there, so a node held there for a day means the
+      # bex-tenant-0's eight cx43, and hands a node back about fifteen
+      # minutes after its pods fit there, so a node held there for a day means the
       # eight are full, and for three days that general capacity needs a
       # decision. As BillingPermanentRejectUnhandled does, the subquery reads
       # stored history, so a Prometheus restart does not start the hours over
