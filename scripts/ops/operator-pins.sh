@@ -27,10 +27,10 @@
 #       (w5/196, w33/m1199): that re-pulled the same digest, for the operator
 #       a second leader handover and a second sweep of every App. It restarts
 #       one once only when its rollout has not converged within
-#       OPERATOR_SETTLE_SECONDS (default 180 for the operator, 300 for the
+#       ROLL_SETTLE_SECONDS (default 180 for the operator, 300 for the
 #       others), which resets crash backoff, or when a Secret or ConfigMap its
 #       pods read only at start changed since the last deploy
-#       (lib/start-inputs.sh). OPERATOR_WAIT_SECONDS (default 600) bounds the
+#       (lib/start-inputs.sh). ROLL_WAIT_SECONDS (default 600) bounds the
 #       image wait.
 #
 #   operator-pins.sh wait
@@ -284,10 +284,10 @@ roll_pinned() { # <namespace> <deployment> <container> <variable> <settle second
   local namespace="$1" name="$2" expected="${!4:-}"
   [ -n "$expected" ] || die "no image was pinned for ${name} (\$$4 is empty): did the write-back run?"
   await_template_image deployment "$name" "{.spec.template.spec.containers[?(@.name==\"$3\")].image}" \
-    "$expected" "${OPERATOR_WAIT_SECONDS:-600}" "${OPERATOR_POLL_SECONDS:-5}" "$namespace" || exit 1
+    "$expected" "${ROLL_WAIT_SECONDS:-600}" "${ROLL_POLL_SECONDS:-5}" "$namespace" || exit 1
 
-  local reason="" inputs="" recorded="" inputs_read=1
-  if ! kubectl -n "$namespace" rollout status "deployment/${name}" --timeout="${OPERATOR_SETTLE_SECONDS:-$5}s"; then
+  local reason="" inputs="" recorded="" changed="" inputs_read=1
+  if ! kubectl -n "$namespace" rollout status "deployment/${name}" --timeout="${ROLL_SETTLE_SECONDS:-$5}s"; then
     reason="its rollout has not converged"
   fi
   read_start_inputs "$namespace" "$name" || inputs_read=0
@@ -296,8 +296,9 @@ roll_pinned() { # <namespace> <deployment> <container> <variable> <settle second
       reason="its start inputs could not be read"
     elif [ -z "$recorded" ] && [ -n "$inputs" ]; then
       reason="no deploy has recorded its start inputs yet"
-    elif [ "$inputs" != "$recorded" ]; then
-      reason="a Secret or ConfigMap it reads at start changed: $(changed_start_inputs)"
+    else
+      changed="$(changed_start_inputs)"
+      [ -z "$changed" ] || reason="a Secret or ConfigMap it reads at start changed: ${changed}"
     fi
   fi
 
@@ -311,36 +312,14 @@ roll_pinned() { # <namespace> <deployment> <container> <variable> <settle second
   fi
 }
 
-case "${1:-}" in
-  write)
-    [ "$#" -eq 4 ] || die "usage: operator-pins.sh write <bex.yaml> <image> <digest>"
-    write "$2" "$3" "$4"
-    ;;
-  wait)
-    [ "$#" -eq 1 ] || die "usage: operator-pins.sh wait"
-    wait_for_proxies
-    ;;
-  operator)
-    [ "$#" -eq 1 ] || die "usage: operator-pins.sh operator"
-    roll_pinned bex-system bex-controller-manager manager OPERATOR_IMAGE 180
-    ;;
-  api)
-    [ "$#" -eq 1 ] || die "usage: operator-pins.sh api"
-    roll_pinned bex-system bex-api api OPERATOR_IMAGE 300
-    ;;
-  ssh-gateway)
-    [ "$#" -eq 1 ] || die "usage: operator-pins.sh ssh-gateway"
-    roll_pinned bex-system bex-ssh-gateway ssh-gateway OPERATOR_IMAGE 300
-    ;;
-  dashboard)
-    [ "$#" -eq 1 ] || die "usage: operator-pins.sh dashboard"
-    roll_pinned dashboard dashboard dashboard DASHBOARD_PINNED_IMAGE 300
-    ;;
-  static-server)
-    [ "$#" -eq 1 ] || die "usage: operator-pins.sh static-server"
-    wait_for_static_server
-    ;;
-  *)
-    die "usage: operator-pins.sh write <bex.yaml> <image> <digest> | wait | operator | api | ssh-gateway | dashboard | static-server"
-    ;;
+usage="usage: operator-pins.sh write <bex.yaml> <image> <digest> | wait | operator | api | ssh-gateway | dashboard | static-server"
+case "${1:-} $#" in
+  "write 4") write "$2" "$3" "$4" ;;
+  "wait 1") wait_for_proxies ;;
+  "operator 1") roll_pinned bex-system bex-controller-manager manager OPERATOR_IMAGE 180 ;;
+  "api 1") roll_pinned bex-system bex-api api OPERATOR_IMAGE 300 ;;
+  "ssh-gateway 1") roll_pinned bex-system bex-ssh-gateway ssh-gateway OPERATOR_IMAGE 300 ;;
+  "dashboard 1") roll_pinned dashboard dashboard dashboard DASHBOARD_PINNED_IMAGE 300 ;;
+  "static-server 1") wait_for_static_server ;;
+  *) die "$usage" ;;
 esac

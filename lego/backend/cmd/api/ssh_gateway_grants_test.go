@@ -31,38 +31,24 @@ import (
 // role does not exist yet, and bex-api starts all the same.
 func TestOpenControlPlaneDBGrantsTheSSHGateway(t *testing.T) {
 	ctx := context.Background()
+	sshGatewayRole = "bex_ssh_gw_api_test"
+	t.Cleanup(func() { sshGatewayRole = dbrole.Role })
+	testenv.FreshRole(t, sshGatewayRole)
 	uri := testenv.EmptyDatabase(t)
+
+	openControlPlaneDB(ctx, uri).Close() // log.Fatal, and with it the test binary, on a failure
+
 	db, err := pgxpool.New(ctx, uri)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var exists bool
-	if err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)", dbrole.Role).Scan(&exists); err != nil {
+	if _, err := db.Exec(ctx, "CREATE ROLE "+sshGatewayRole+" NOLOGIN"); err != nil {
 		t.Fatal(err)
 	}
-	if exists {
-		t.Fatalf("role %s exists on the test Postgres: this test needs a server without it", dbrole.Role)
-	}
-
-	openControlPlaneDB(ctx, uri).Close() // log.Fatal, and with it the test binary, on a failure
-
-	if _, err := db.Exec(ctx, "CREATE ROLE "+dbrole.Role+" NOLOGIN"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		admin, err := pgxpool.New(context.Background(), uri)
-		if err == nil {
-			_, err = admin.Exec(context.Background(), "DROP OWNED BY "+dbrole.Role+"; DROP ROLE "+dbrole.Role)
-			admin.Close()
-		}
-		if err != nil {
-			t.Errorf("drop role %s: %v", dbrole.Role, err)
-		}
-	})
 	openControlPlaneDB(ctx, uri).Close()
 	var granted bool
-	if err := db.QueryRow(ctx, "SELECT has_table_privilege($1::name, 'agent_session_turns', 'SELECT')", dbrole.Role).Scan(&granted); err != nil || !granted {
+	if err := db.QueryRow(ctx, "SELECT has_table_privilege($1::name, 'agent_session_turns', 'SELECT')", sshGatewayRole).Scan(&granted); err != nil || !granted {
 		t.Errorf("after bex-api started, the gateway's role reads agent_session_turns: %v, %v", granted, err)
 	}
 }

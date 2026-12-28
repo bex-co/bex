@@ -797,9 +797,9 @@ func (p *parser) hostedSandboxes(cfg *Config) {
 	cfg.OpenSandboxURL = getenv("BEX_OPENSANDBOX_URL")
 	if cfg.OpenSandboxURL != "" {
 		// Both defaults are digest-pinned (w7/m85): a sandbox template names an
-		// image bex RUNS. BEX_AGENT_SESSION_IMAGE is normally supplied by
-		// lego/operator/config/api/deployment.yaml — this default is the floor
-		// for a deployment that omits it, not the production value. The base
+		// image bex RUNS. BEX_AGENT_SESSION_IMAGE normally comes from the
+		// agent-image= pin in deploy/gitops/base/bex.yaml — this default is the
+		// floor for a deployment that omits it, not the production value. The base
 		// image is bex's own (deploy/sandbox-base, w22/m447): Node 24 on
 		// Debian 12 with curl, wget, git and busybox, what Render's agent
 		// templates install their executors with. sandbox-base-image.yml

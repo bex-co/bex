@@ -676,7 +676,7 @@ op_setup() {
 op_run() {
   local got=0
   env PATH="$tmp/opbin:$PATH" FAKE_OP="$tmp/op" "${OP_IMAGE_VAR:-OPERATOR_IMAGE}=${OP_PINNED-$pinned}" \
-    OPERATOR_WAIT_SECONDS=2 OPERATOR_POLL_SECONDS=0.1 "$SCRIPT" "${OP_MODE:-operator}" >"$tmp/out" 2>&1 || got=$?
+    ROLL_WAIT_SECONDS="${OP_WAIT:-2}" ROLL_POLL_SECONDS=0.1 "$SCRIPT" "${OP_MODE:-operator}" >"$tmp/out" 2>&1 || got=$?
   if [ "$got" -ne "$2" ]; then
     fail "$1: exit $got, want $2: $(cat "$tmp/out")"
     return 1
@@ -721,7 +721,7 @@ printf '%s' "$pinned" >"$tmp/op/image.next" && echo 3 >"$tmp/op/image.after"
 op_case "the template reaches the pin after Argo syncs: no restart" 0 0 -
 
 op_setup "$previous" "$current"
-op_case "a template that never gets the pin fails without a restart" 1 0 -
+OP_WAIT=0 op_case "a template that never gets the pin fails without a restart" 1 0 -
 grep -qxF "bex-controller-manager image is ${previous}, want ${pinned}" "$tmp/out" &&
   echo "ok: a timed-out wait names the Deployment, its image and the pin" ||
   fail "a timed-out wait does not name the Deployment: $(cat "$tmp/out")"
@@ -785,6 +785,17 @@ op_setup "$pinned" - '{"initContainers":[{"name":"init","env":[{"name":"T","valu
 printf 'u1:1' >"$tmp/op/configmap_cfg" && printf 'u2:2' >"$tmp/op/secret_alpha" && printf 'u3:3' >"$tmp/op/secret_zeta"
 op_case "env, envFrom and init containers all count as start inputs" 0 1 "configmap/cfg=u1:1,secret/alpha=u2:2,secret/zeta=u3:3"
 
+# A release that adds or drops a reference: Argo's new pods read the new set.
+# The added Secret may have been written after they started; the dropped one
+# matters to none of them.
+op_setup "$pinned" "$current,secret/dropped=${uid}:7" && printf '%s' "${uid}:41" >"$tmp/op/secret_bex-disk-snapshot"
+op_case "a release dropped a Secret it read at start: no restart, and a record without it" 0 0 "$current"
+op_setup "$pinned" "secret/other=${uid}:7" "$(jq -c '.containers[0].env += [{name: "O", valueFrom: {secretKeyRef: {name: "other", key: "o"}}}]' <<<"$manager_spec")"
+printf '%s' "${uid}:7" >"$tmp/op/secret_other" && printf '%s' "${uid}:41" >"$tmp/op/secret_bex-disk-snapshot"
+op_case "a release added a Secret it reads at start: one restart" 0 1 "$current,secret/other=${uid}:7"
+grep -q 'changed: secret/bex-disk-snapshot$' "$tmp/out" &&
+  echo "ok: the restart names the added Secret alone" || fail "the restart does not name the added Secret alone: $(cat "$tmp/out")"
+
 # The operator reloads the certificates it mounts, so a renewed one is not a
 # reason to restart it.
 op_setup "$pinned" "$current" '{"volumes":[{"name":"webhook-certs","secret":{"secretName":"webhook-server-cert"}}],
@@ -827,7 +838,7 @@ for target in "api bex-system bex-api api OPERATOR_IMAGE" \
   op_case "$OP_MODE: the template reaches the pin after Argo syncs: no restart" 0 0 -
 
   three_setup "$previous" "$before"
-  op_case "$OP_MODE: a template that never gets the pin fails without a restart" 1 0 -
+  OP_WAIT=0 op_case "$OP_MODE: a template that never gets the pin fails without a restart" 1 0 -
 
   three_setup "$pinned" "$before" && printf 'u5:2' >"$tmp/op/secret_token"
   op_case "$OP_MODE: a Secret in env was rewritten: one restart, then the new record" 0 1 "${before%u5:1}u5:2"

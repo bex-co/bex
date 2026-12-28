@@ -8,7 +8,7 @@
 # codes below that mention "the pre-build check" describe that history.
 #
 # "Deploy-triggering" = any change under the production-input path filter,
-# EXCLUDING the eight generated image-digest fields (in four files; bex.yaml
+# EXCLUDING the nine generated image-digest fields (in four files; bex.yaml
 # carries the operator's, both SNI proxies', the static server's and the agent
 # image's pins, w6/m470, w37/m1136, w33/m1199) — a preceding
 # run's [skip ci] digest write-back is NOT a supersession. Match .github/deploy-paths,

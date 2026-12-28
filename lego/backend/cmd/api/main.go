@@ -1037,16 +1037,24 @@ func openControlPlaneDB(ctx context.Context, cpDBURI string) *pgxpool.Pool {
 	return pool
 }
 
+// sshGatewayRole is a variable for its test: roles belong to the whole Postgres
+// server, and other tests start bex-api on the same one.
+var sshGatewayRole = dbrole.Role
+
 // grantSSHGateway gives the SSH gateway's role what this release's tables add,
 // as soon as they exist: the gateway rolls beside bex-api and is not Ready
 // before it has them (w33/m1199). The API serves without it, so a failure is
 // logged and not fatal: the gateway then says what it misses, and the deploy's
 // own step (scripts/ops/ssh-gateway-db-role.sh) grants it.
 func grantSSHGateway(ctx context.Context, pool *pgxpool.Pool) {
-	granted, err := dbrole.GrantMissing(ctx, pool, dbrole.Role)
+	// GrantMissing waits for any other pod's, and a node that died in one would
+	// hold this start up for as long as Postgres keeps its connection.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	granted, err := dbrole.GrantMissing(ctx, pool, sshGatewayRole)
 	switch {
 	case errors.Is(err, dbrole.ErrNoRole):
-		log.Printf("bex-api: no database role %s to grant to: scripts/ops/ssh-gateway-db-role.sh creates it", dbrole.Role)
+		log.Printf("bex-api: no database role %s to grant to: scripts/ops/ssh-gateway-db-role.sh creates it", sshGatewayRole)
 	case err != nil:
 		log.Printf("bex-api: ERROR: %v", err)
 	case len(granted) > 0:
@@ -1953,10 +1961,10 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 		// image bex RUNS, so a floating tag let two creates months apart start
 		// different code with no record of the change. The tag is retained ahead
 		// of the digest for legibility; the digest is what resolves.
-		// BEX_AGENT_SESSION_IMAGE is normally supplied by
-		// lego/operator/config/api/deployment.yaml, which deploy.yml rewrites to
-		// the digest it just pushed — this default is the floor for a deployment
-		// that omits it, not the production value.
+		// BEX_AGENT_SESSION_IMAGE normally comes from the agent-image= pin in
+		// deploy/gitops/base/bex.yaml, which deploy.yml rewrites to the digest it
+		// just pushed (lego/operator/config/agent-image copies it) — this default
+		// is the floor for a deployment that omits it, not the production value.
 		deps.SandboxTemplates = sandboxTemplateRegistry(cfg.SandboxImage, cfg.AgentSessionImage)
 		deps.SandboxDefaultPlan = sandbox.DefaultPlan
 		// The ports verbs print URLs only where the edge can resolve them: with

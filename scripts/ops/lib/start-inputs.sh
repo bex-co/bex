@@ -4,9 +4,11 @@
 # operator-pins.sh and cp-token-secret.sh, so the two agree on what is recorded
 # and a rotated token restarts bex-api once, not once in each.
 #
-# Every restart records what the pods it made have read, by uid and
+# A restart made here records what the pods it made have read, by uid and
 # resourceVersion, in the Deployment's bex.co/start-inputs annotation. A later
-# deploy restarts it again only when something in that record changed.
+# deploy restarts it again only when that changed. A script that restarts one
+# itself after a manual rotation (scripts/push-secret.sh and others) records
+# nothing, so the next deploy restarts it once more.
 
 start_inputs_annotation=bex.co/start-inputs
 
@@ -50,11 +52,13 @@ read_start_inputs() {
     inputs="$(start_inputs "$1" "$2" "$deployment")"
 }
 
-# changed_start_inputs: the names that differ between $recorded and $inputs.
-# Names only: the uid and resourceVersion stay out of the public log.
+# changed_start_inputs: the names in $inputs that $recorded lacks or has at
+# another version, or nothing. Names only: the uid and resourceVersion stay out
+# of the public log. A name a release added counts, since a later step of the
+# deploy may have written it after Argo's pods started; one it dropped does not.
 changed_start_inputs() {
-  comm -3 <(tr , '\n' <<<"$recorded" | sort) <(tr , '\n' <<<"$inputs" | sort) |
-    tr -d '\t' | cut -d= -f1 | sort -u | paste -sd' ' -
+  comm -13 <(tr , '\n' <<<"$recorded" | sort) <(tr , '\n' <<<"$inputs" | sort) |
+    cut -d= -f1 | paste -sd' ' -
 }
 
 # restart_once NAMESPACE NAME REASON: restarts the Deployment and waits for it.

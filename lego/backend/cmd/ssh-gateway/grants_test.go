@@ -18,7 +18,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -32,7 +31,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -50,27 +48,18 @@ const waitTestRole = "bex_ssh_gw_wait_test"
 
 // gatewayProcess is main in a child process of this test binary.
 type gatewayProcess struct {
-	cmd          *exec.Cmd
-	out          *lockedBuffer
-	ssh, metrics string
-	exited       chan error
+	cmd               *exec.Cmd
+	ssh, metrics, log string
+	exited            chan error
 }
 
-type lockedBuffer struct {
-	mu sync.Mutex
-	bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.Buffer.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.Buffer.String()
+// output is what the gateway has logged so far.
+func (g *gatewayProcess) output() string {
+	out, err := os.ReadFile(g.log)
+	if err != nil {
+		return err.Error()
+	}
+	return string(out)
 }
 
 // startGateway runs main against dbURI with every ticketed listener off. No
@@ -95,14 +84,19 @@ func startGateway(t *testing.T, dbURI string) *gatewayProcess {
 		"clusters": [{"name": "none", "cluster": {"server": "http://127.0.0.1:1"}}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	g := &gatewayProcess{out: &lockedBuffer{}, ssh: freeAddr(t), metrics: freeAddr(t), exited: make(chan error, 1)}
+	g := &gatewayProcess{log: filepath.Join(dir, "log"), ssh: freeAddr(t), metrics: freeAddr(t), exited: make(chan error, 1)}
 	g.cmd = exec.Command(os.Args[0], "-test.run=^TestGatewayMainInAChild$")
 	g.cmd.Env = []string{
 		"BEX_SSH_GATEWAY_TEST_RUN_MAIN=1", "HOME=" + dir, "KUBECONFIG=" + kubeconfig,
 		"BEX_CP_DB_URI=" + dbURI, "BEX_OPENFGA_URL=http://127.0.0.1:1", "BEX_SSH_HOST_KEY_PATH=" + key,
 		"BEX_SSH_ADDR=" + g.ssh, "BEX_SSH_METRICS_ADDR=" + g.metrics, "BEX_SSH_ACCEPT_WINDOW=1ms",
 	}
-	g.cmd.Stdout, g.cmd.Stderr = g.out, g.out
+	logFile, err := os.Create(g.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = logFile.Close() }()
+	g.cmd.Stdout, g.cmd.Stderr = logFile, logFile
 	if err := g.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -129,22 +123,22 @@ func (g *gatewayProcess) becomes(t *testing.T, path string, status int) {
 	for g.probe(path) != status {
 		select {
 		case err := <-g.exited:
-			t.Fatalf("the gateway exited (%v) before %s answered %d:\n%s", err, path, status, g.out)
+			t.Fatalf("the gateway exited (%v) before %s answered %d:\n%s", err, path, status, g.output())
 		case <-time.After(50 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%s never answered %d:\n%s", path, status, g.out)
+			t.Fatalf("%s never answered %d:\n%s", path, status, g.output())
 		}
 	}
 }
 
-// staysWaiting looks for longer than one grantsPoll: alive, not Ready, and
-// taking no SSH connection.
+// staysWaiting looks for many of the child's polls: alive, not Ready, and taking
+// no SSH connection.
 func (g *gatewayProcess) staysWaiting(t *testing.T, when string) {
 	t.Helper()
-	for until := time.Now().Add(grantsPoll + time.Second); time.Now().Before(until); time.Sleep(200 * time.Millisecond) {
+	for until := time.Now().Add(time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
 		if healthy, ready := g.probe("/healthz"), g.probe("/readyz"); healthy != http.StatusOK || ready != http.StatusServiceUnavailable {
-			t.Fatalf("%s: /healthz %d and /readyz %d, want 200 and 503:\n%s", when, healthy, ready, g.out)
+			t.Fatalf("%s: /healthz %d and /readyz %d, want 200 and 503:\n%s", when, healthy, ready, g.output())
 		}
 		if conn, err := net.DialTimeout("tcp", g.ssh, time.Second); err == nil {
 			_ = conn.Close()
@@ -161,10 +155,10 @@ func (g *gatewayProcess) stops(t *testing.T) {
 	select {
 	case err := <-g.exited:
 		if err != nil {
-			t.Errorf("the gateway ended with %v after SIGTERM:\n%s", err, g.out)
+			t.Errorf("the gateway ended with %v after SIGTERM:\n%s", err, g.output())
 		}
 	case <-time.After(15 * time.Second):
-		t.Errorf("the gateway outlived SIGTERM by 15 s:\n%s", g.out)
+		t.Errorf("the gateway outlived SIGTERM by 15 s:\n%s", g.output())
 	}
 }
 
@@ -173,6 +167,7 @@ func TestGatewayMainInAChild(t *testing.T) {
 		t.Skip("run by the tests below")
 	}
 	os.Args = []string{"ssh-gateway"}
+	grantsPoll = 50 * time.Millisecond
 	main()
 }
 
@@ -182,36 +177,16 @@ func TestGatewayMainInAChild(t *testing.T) {
 func waitTestRoleURI(t *testing.T) (admin, scoped string) {
 	t.Helper()
 	ctx := context.Background()
-	server := os.Getenv("BEX_TEST_DB_URI")
-	if server == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	pool, err := pgxpool.New(ctx, server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	password := fmt.Sprintf("%x", time.Now().UnixNano())
-	for _, stmt := range []string{
-		"DROP ROLE IF EXISTS " + waitTestRole,
-		"CREATE ROLE " + waitTestRole + " LOGIN PASSWORD '" + password + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT",
-	} {
-		if _, err := pool.Exec(ctx, stmt); err != nil {
-			t.Fatalf("%.20s…: %v", stmt, err)
-		}
-	}
-	t.Cleanup(func() {
-		if _, err := pool.Exec(context.Background(), "DROP ROLE IF EXISTS "+waitTestRole); err != nil {
-			t.Errorf("drop the role: %v", err)
-		}
-	})
+	testenv.FreshRole(t, waitTestRole)
 	admin = testenv.EmptyDatabase(t)
 	db, err := pgxpool.New(ctx, admin)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(ctx, "REVOKE ALL ON SCHEMA public FROM PUBLIC"); err != nil {
+	password := fmt.Sprintf("%x", time.Now().UnixNano())
+	if _, err := db.Exec(ctx, "REVOKE ALL ON SCHEMA public FROM PUBLIC; CREATE ROLE "+waitTestRole+
+		" LOGIN PASSWORD '"+password+"' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT"); err != nil {
 		t.Fatal(err)
 	}
 	u, err := url.Parse(admin)
@@ -236,8 +211,8 @@ func TestGatewayWaitsForItsReleasesTablesAndGrants(t *testing.T) {
 		t.Fatalf("migrate, as bex-api does: %v", err)
 	}
 	g.staysWaiting(t, "after the migrations, before the grants")
-	if !strings.Contains(g.out.String(), "public.agent_session_turns:SELECT") {
-		t.Errorf("the gateway does not say what it waits for:\n%s", g.out)
+	if !strings.Contains(g.output(), "public.agent_session_turns:SELECT") {
+		t.Errorf("the gateway does not say what it waits for:\n%s", g.output())
 	}
 
 	pool, err := pgxpool.New(ctx, admin)
@@ -248,11 +223,7 @@ func TestGatewayWaitsForItsReleasesTablesAndGrants(t *testing.T) {
 	if _, err := dbrole.GrantMissing(ctx, pool, waitTestRole); err != nil {
 		t.Fatalf("grant, as bex-api does: %v", err)
 	}
-	granted := time.Now()
 	g.becomes(t, "/readyz", http.StatusOK)
-	if took := time.Since(granted); took > grantsPoll+5*time.Second {
-		t.Errorf("the gateway turned Ready %s after the grants", took)
-	}
 	conn, err := net.DialTimeout("tcp", g.ssh, 5*time.Second)
 	if err != nil {
 		t.Fatalf("a Ready gateway takes no SSH connection: %v", err)

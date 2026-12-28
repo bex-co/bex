@@ -1219,8 +1219,8 @@ jobs:
       # Argo reads git only every two to three minutes, which was most of the
       # wait below (w33/042). Ask it to read now the parent, which passes its
       # children their pins, and the two OpenSandbox applications, whose pins are
-      # in their own sources. Not bex-operator: its image pin comes through the
-      # parent, so reading its own source first would roll bex-api twice. Not
+      # in their own sources. Not bex-operator or bex-dashboard: their pins come
+      # through the parent, and a pin commit changes nothing in their sources. Not
       # every application either: that is the burst of w6/100. On a new cluster
       # the children do not exist yet; one not refreshed waits for the next poll.
       - name: refresh the applications this deploy waits for
@@ -1465,24 +1465,11 @@ jobs:
           bash scripts/ops/bao-init.sh
           bash scripts/ops/bao-k8s-auth.sh
 
-      - name: wait for the bex operator
-        if: ${{ always() && steps.app_kubeconfig.outcome == 'success' && env.SUPERSEDED != 'true' }}
-        run: |
-          kubectl -n bex-system rollout status deploy/bex-controller-manager --timeout=600s \
-            || { echo "operator not ready — Argo status:"; kubectl -n argocd get applications; exit 1; }
-          echo "bex operator running. Deploy an App: kubectl apply -f examples/whoami-app.yaml"
-
       # --- 5. wait for bex on the freshly-pushed image ---
-      # The write-back above pins controller= to the digest just pushed
-      # (deploy/gitops/base/bex.yaml), so Argo rolls the operator, bex-api and
-      # the SSH gateway onto it from the pin commit. Nothing is restarted on top
-      # of that: it re-pulled the same digest, cost the operator a second leader
-      # handover and a second sweep of every App (w5/196), and rolled bex-api
-      # three or four times a deploy (w33/m1199). operator-pins.sh waits until
-      # Argo has put the pinned digest in the Deployment's template and its
-      # rollout is done, and restarts it once only when that rollout does not
-      # converge or a Secret or ConfigMap its pods read at start changed since
-      # the last deploy, as steps above can change bex-smtp.
+      # Argo rolls the operator, bex-api and the SSH gateway from the pin commit,
+      # so this waits for each and restarts none on top of it but for a reason:
+      # a rollout that does not converge, or a Secret or ConfigMap read at start
+      # that changed, as steps above can change bex-smtp (operator-pins.sh).
       # The order is the release's: bex-api migrates the schema and grants the
       # gateway's role what the release adds, and a new gateway pod is not Ready
       # before that (scripts/gitops-validate.sh pins it).
@@ -1492,7 +1479,14 @@ jobs:
         id: roll_bex
         if: ${{ always() && steps.app_kubeconfig.outcome == 'success' && env.SUPERSEDED != 'true' }}
         run: |
-          not_on_pin() { echo "$1 not on its pin — Argo status:"; kubectl -n argocd get applications; exit 1; }
+          not_on_pin() {
+            echo "$1 not on its pin — Argo status:"
+            kubectl -n argocd get applications
+            # Argo applies bex-api's sync wave only once the one before it is
+            # healthy: its message names what it still waits for there.
+            kubectl -n argocd get application bex-operator -o jsonpath='{.status.operationState.message}{"\n"}' | python3 scripts/ops/lib/public_log.py
+            exit 1
+          }
           bash scripts/ops/operator-pins.sh operator || not_on_pin bex-controller-manager
           bash scripts/ops/operator-pins.sh api || not_on_pin bex-api
           # Reconcile the gateway's role to THIS release's exact dbrole.sql, which

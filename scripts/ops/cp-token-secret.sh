@@ -53,11 +53,9 @@ apply_secret "$namespace" "$secret_name" Opaque token "$secret_value"
 unset secret_value existing
 echo "installed $secret_name in namespace $namespace; control-plane API now requires a bearer"
 
-# bex-api reads BEX_CP_TOKEN once at startup, so a new token needs new pods. An
-# unchanged one does not: a deploy runs this before Argo CD has synced its pin,
-# and a restart here only rolled bex-api onto the image it already ran
-# (w33/m1199). What the restarted pods read is recorded, so the deploy's own
-# wait (operator-pins.sh api) does not restart them again for this change.
+# bex-api reads BEX_CP_TOKEN once at startup, so a new token, and only that,
+# needs new pods. What they read is recorded, so the deploy's own wait
+# (operator-pins.sh api) does not restart them again for it (w33/m1199).
 if [[ "$new_token" = 0 ]]; then
   echo "the token is unchanged: bex-api not restarted"
 elif [[ -z "$(kubectl -n "$namespace" get deployment bex-api --ignore-not-found -o name)" ]]; then

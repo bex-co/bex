@@ -17,7 +17,8 @@
 # Local and dev-N stacks render no bex-ssh, so they advertise no address.
 #
 # bex-api reads the value only at start. The deploy workflow restarts bex-api
-# after Argo applies the pin, so a change here reaches bex-api on the next deploy.
+# when this ConfigMap changed (scripts/ops/operator-pins.sh api), so a change here
+# reaches bex-api on the next deploy.
 # SSHAddressNotAdvertised pages when bex-api runs without it.
 apiVersion: v1
 kind: ConfigMap

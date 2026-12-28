@@ -34,7 +34,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/crypto/ssh"
@@ -256,12 +255,9 @@ func main() {
 		log.Fatalf("ssh gateway: database config: %v", err)
 	}
 	defer pool.Close()
-	if err := waitForDB(ctx, pool); err != nil {
-		log.Fatalf("ssh gateway: database unreachable: %v", err)
-	}
 	if err := waitForGrants(readyCtx, func(ctx context.Context) error { return dbrole.CheckRequiredPrivileges(ctx, pool) }, grantsPoll); err != nil {
 		if readyCtx.Err() != nil {
-			log.Printf("ssh gateway: stopped while it waited for its database privileges")
+			log.Printf("ssh gateway: stopped while it waited for its database")
 			return
 		}
 		log.Fatalf("ssh gateway: database privilege preflight: %v", err)
@@ -1216,26 +1212,9 @@ func intEnvAllowNegative(name string, fallback int) int {
 	return n
 }
 
-func waitForDB(ctx context.Context, pool *pgxpool.Pool) error {
-	var last error
-	for attempt := 0; attempt < 30; attempt++ {
-		if err := pool.Ping(ctx); err == nil {
-			return nil
-		} else {
-			last = err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second):
-		}
-	}
-	return fmt.Errorf("after 30 attempts: %w", last)
-}
-
 // grantsPoll is how often a waiting gateway looks again. The readiness probe
-// adds up to 5 s of its own.
-const grantsPoll = 2 * time.Second
+// adds up to 5 s of its own. A variable for the tests.
+var grantsPoll = 2 * time.Second
 
 // waitForGrants runs check until it passes, while waiting can still make it
 // pass, and logs each new thing it waits for. It returns what waiting cannot
@@ -1252,7 +1231,7 @@ func waitForGrants(ctx context.Context, check func(context.Context) error, poll 
 		}
 		if err.Error() != logged {
 			logged = err.Error()
-			log.Printf("ssh gateway: not Ready, waiting for bex-api to migrate and grant: %v", err)
+			log.Printf("ssh gateway: not Ready until its database has this release's tables and grants: %v", err)
 		}
 		select {
 		case <-ctx.Done():

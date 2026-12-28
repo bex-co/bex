@@ -334,33 +334,15 @@ func swapUserInfo(dbURI, user, password string) (string, error) {
 const grantTestRole = "bex_ssh_gw_grant_test"
 
 // grantRole returns a superuser pool on a migrated database of the test's own,
-// on whose server grantTestRole does not exist yet. The database is dropped
-// before the role, whose grants it holds: t's cleanups run in reverse.
+// on whose server grantTestRole does not exist yet.
 func grantRole(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	ctx := context.Background()
-	server := os.Getenv("BEX_TEST_DB_URI")
-	if server == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	conn, err := pgxpool.New(ctx, server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(conn.Close)
-	if _, err := conn.Exec(ctx, "DROP ROLE IF EXISTS "+grantTestRole); err != nil {
-		t.Fatalf("drop the role an earlier run left: %v", err)
-	}
-	t.Cleanup(func() {
-		if _, err := conn.Exec(context.Background(), "DROP ROLE IF EXISTS "+grantTestRole); err != nil {
-			t.Errorf("drop the role: %v", err)
-		}
-	})
+	testenv.FreshRole(t, grantTestRole)
 	dbURI := testenv.EmptyDatabase(t)
 	if err := store.Migrate(dbURI); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	db, err := pgxpool.New(ctx, dbURI)
+	db, err := pgxpool.New(context.Background(), dbURI)
 	if err != nil {
 		t.Fatal(err)
 	}
