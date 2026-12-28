@@ -21,6 +21,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -1714,6 +1715,19 @@ func TestPushTLSVerificationIsConditional(t *testing.T) {
 	}
 }
 
+// hostClassifyPrelude is the prelude for a shell on this machine, with its files
+// in a directory of the test's own. A phase has its container's /tmp to itself;
+// here two test processes shared it, and one read the other's exit status
+// (w6/442).
+func hostClassifyPrelude(t *testing.T) string {
+	t.Helper()
+	host := strings.ReplaceAll(classifyPrelude, "/tmp/bex-", filepath.Join(t.TempDir(), "bex-"))
+	if host == classifyPrelude {
+		t.Fatal("the prelude no longer keeps its files at /tmp/bex-*")
+	}
+	return host
+}
+
 // TestClassifyPreludeExecutes runs the prelude through a real shell under the
 // same `sh -eu` the build phases use. Every other test here string-matches the
 // script; this one is the only thing that would catch the script being subtly
@@ -1732,7 +1746,7 @@ func TestClassifyPreludeExecutes(t *testing.T) {
 		{"bad git ref stays tenant", `echo "fatal: couldn't find remote ref refs/heads/nope" >&2; exit 128`, ExitTenantError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			script := classifyPrelude + `bex_run sh -c "$1"`
+			script := hostClassifyPrelude(t) + `bex_run sh -c "$1"`
 			cmd := exec.Command("sh", "-eu", "-c", script, "bex-test", tc.phase)
 			cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
 			out, err := cmd.CombinedOutput()
@@ -1753,7 +1767,7 @@ func TestClassifyPreludeExecutes(t *testing.T) {
 // would have caused: a successful first call must not leave a stale 0 that makes
 // a later failing call report success.
 func TestClassifyPreludeSurvivesRepeatedUse(t *testing.T) {
-	script := classifyPrelude + `bex_run true
+	script := hostClassifyPrelude(t) + `bex_run true
 bex_run sh -c 'echo "Dockerfile parse error" >&2; exit 1'
 echo REACHED_END_WITHOUT_FAILING`
 	cmd := exec.Command("sh", "-eu", "-c", script, "bex-test")
@@ -1777,7 +1791,7 @@ echo REACHED_END_WITHOUT_FAILING`
 // marker, so classification excludes those lines.
 func TestTenantOutputCannotForgeAnInfraClassification(t *testing.T) {
 	run := func(phase string) int {
-		script := classifyPrelude + `bex_run sh -c "$1"`
+		script := hostClassifyPrelude(t) + `bex_run sh -c "$1"`
 		cmd := exec.Command("sh", "-eu", "-c", script, "bex-test", phase)
 		cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
 		out, err := cmd.CombinedOutput()
@@ -1817,7 +1831,7 @@ func TestClassifyBufferIsBounded(t *testing.T) {
 		t.Error("the prelude must bound what it retains for classification")
 	}
 
-	script := classifyPrelude + `bex_run sh -c "$1"`
+	script := hostClassifyPrelude(t) + `bex_run sh -c "$1"`
 	// Emit far more than the buffer, ending with a transient marker so we can
 	// prove the tail (not the head) is what survives.
 	phase := `i=0; while [ $i -lt 60000 ]; do echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; i=$((i+1)); done; echo "dial tcp: connection refused" >&2; exit 1`

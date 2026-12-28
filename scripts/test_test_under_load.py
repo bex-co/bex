@@ -58,42 +58,55 @@ def can_starve() -> bool:
 
 
 class GoCommandTest(unittest.TestCase):
-    PREFIX = ["python3", "/x/test-under-load.py", "exec", "--"]
+    CAPTURE = ["python3", "/x/test-under-load.py", "capture", "/kept", "--"]
 
-    def test_wraps_each_binary_and_runs_it_fresh(self):
-        full = tul.go_command(["go", "test", "-p", "4", "./..."], self.PREFIX, [])
+    def test_hands_each_binary_to_capture(self):
+        full = tul.go_command(["go", "test", "-p", "4", "./..."], self.CAPTURE, [])
         self.assertEqual(full[:2], ["go", "test"])
         self.assertIn("-json", full)
-        self.assertEqual(full[full.index("-exec") + 1], "python3 /x/test-under-load.py exec --")
+        self.assertEqual(full[full.index("-exec") + 1], "python3 /x/test-under-load.py capture /kept --")
         self.assertIn("-count=1", full)
         self.assertIn("-timeout=60m", full)
         self.assertEqual(full[-3:], ["-p", "4", "./..."])
 
-    def test_chains_an_exec_already_given(self):
+    def test_capture_takes_the_place_of_an_exec_given(self):
         for spelling in (["-exec", "/bin/testdb"], ["-exec=/bin/testdb"]):
-            full = tul.go_command(["go", "test", *spelling, "./..."], self.PREFIX, [])
-            self.assertEqual(full[full.index("-exec") + 1], "python3 /x/test-under-load.py exec -- /bin/testdb")
+            full = tul.go_command(["go", "test", *spelling, "./..."], self.CAPTURE, [])
             self.assertEqual(full.count("-exec"), 1)
-            self.assertNotIn("-exec=/bin/testdb", full)
-
-    def test_plain_wraps_nothing_but_keeps_an_exec_given(self):
-        self.assertNotIn("-exec", tul.go_command(["go", "test", "./..."], [], []))
-        full = tul.go_command(["go", "test", "-exec", "/bin/testdb", "./..."], [], [])
-        self.assertEqual(full[full.index("-exec") + 1], "/bin/testdb")
+            self.assertNotIn("testdb", " ".join(full))
 
     def test_keeps_a_count_and_timeout_given(self):
-        full = tul.go_command(["go", "test", "-count=3", "-timeout", "5m", "./..."], self.PREFIX, [])
+        full = tul.go_command(["go", "test", "-count=3", "-timeout", "5m", "./..."], self.CAPTURE, [])
         self.assertNotIn("-count=1", full)
         self.assertNotIn("-timeout=60m", full)
         self.assertIn("-count=3", full)
 
     def test_adds_the_skip_list_to_a_skip_given(self):
-        full = tul.go_command(["go", "test", "-skip", "^TestControllers$", "./..."], self.PREFIX, ["TestA", "TestB"])
+        full = tul.go_command(["go", "test", "-skip", "^TestControllers$", "./..."], self.CAPTURE, ["TestA", "TestB"])
         self.assertEqual(full[full.index("-skip") + 1], "^TestControllers$|^(TestA|TestB)$")
         self.assertEqual(full.count("-skip"), 1)
-        alone = tul.go_command(["go", "test", "./..."], self.PREFIX, ["TestA"])
+        alone = tul.go_command(["go", "test", "./..."], self.CAPTURE, ["TestA"])
         self.assertEqual(alone[alone.index("-skip") + 1], "^(TestA)$")
-        self.assertNotIn("-skip", tul.go_command(["go", "test", "./..."], self.PREFIX, []))
+        self.assertNotIn("-skip", tul.go_command(["go", "test", "./..."], self.CAPTURE, []))
+
+    def test_parts_name_a_package_and_a_count(self):
+        self.assertEqual(tul.package_parts("internal/api=12 store=4"), {"internal/api": 12, "store": 4})
+        for text in ("api", "api=0", "api=x", "=3"):
+            with self.assertRaises(tul.argparse.ArgumentTypeError, msg=text):
+                tul.package_parts(text)
+
+    def test_the_parts_of_a_binary_run_each_test_once(self):
+        lister = pathlib.Path(tempfile.mkdtemp()) / "api.test"
+        self.addCleanup(shutil.rmtree, lister.parent)
+        lister.write_text("#!/bin/sh\nprintf 'TestA\\nTestB\\nExampleC\\nFuzzD\\nTestE\\nok  \\tx\\n'\n")
+        lister.chmod(0o755)
+        binary = {"command": [str(lister), "-test.v=test2json"], "cwd": str(lister.parent), "env": dict(os.environ)}
+        self.assertEqual([part[2:] for part in tul.split(binary, 2)],
+                         [["-test.run=^(TestA|ExampleC|TestE)$"], ["-test.run=^(TestB|FuzzD)$"]])
+        self.assertEqual(len(tul.split(binary, 9)), 5)  # never an empty part, which would run nothing
+        self.assertEqual(tul.split(binary, 1), [binary["command"]])
+        chosen = dict(binary, command=[str(lister), "-test.run=^TestA$"])
+        self.assertEqual(tul.split(chosen, 2), [chosen["command"]])
 
 
 class SkipListTest(unittest.TestCase):
@@ -133,13 +146,14 @@ class ReadEventsTest(unittest.TestCase):
     def test_counts_each_top_level_test_and_keeps_a_failure_s_output(self):
         self.read([
             event("run", test="TestPass"), event("output", test="TestPass", output="=== RUN TestPass\n"),
-            event("pass", test="TestPass"),
+            json.dumps({"Action": "pass", "Package": "example/p", "Test": "TestPass", "Elapsed": 2.5}) + "\n",
             event("run", test="TestFail"), event("run", test="TestFail/sub"),
             event("output", test="TestFail/sub", output="x_test.go:9: no answer within 30ms\n"),
             event("fail", test="TestFail/sub"), event("fail", test="TestFail"),
             event("run", test="TestSkip"), event("skip", test="TestSkip"),
             event("fail"),  # the package fails because a test did: no second failure
         ])
+        self.assertEqual(self.tally.longest["example/p TestPass"], 2.5)
         self.assertEqual(self.tally.tests, {
             "example/p TestPass": {"runs": 1, "fails": 0, "skips": 0},
             "example/p TestFail": {"runs": 1, "fails": 1, "skips": 0},
@@ -177,31 +191,79 @@ class ReadEventsTest(unittest.TestCase):
         self.assertEqual(log.getvalue(), "go: downloading x\n")
 
 
-class PassesTest(unittest.TestCase):
-    def test_a_pass_starts_only_when_the_last_one_would_fit(self):
-        out = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, out)
-        tally = tul.Tally("unit", out, [], "90000 300000")
-        clock = [0.0]
-        started = []
+class RunUnitsTest(unittest.TestCase):
+    def setUp(self):
+        self.out = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.out)
+        self.tally = tul.Tally("unit", self.out, [], "90000 300000")
 
-        def one_pass(number, deadline):
-            started.append(number)
-            self.assertEqual(deadline, 600.0)
-            clock[0] += 250  # each pass takes 250 of the 600 seconds
+    def saved(self):
+        return json.loads((self.out / "unit.json").read_text())
+
+    def clocked(self, minutes, max_runs, **seconds):
+        """The units one slot starts, in order, when each takes the seconds given."""
+        clock, started = [0.0], []
+
+        def unit(name, takes):
+            def run(number, copy, slot, deadline):
+                self.assertEqual((copy, deadline), (0, minutes * 60))
+                started.append(f"{name}{number}")
+                clock[0] += takes
+                return clock[0] <= deadline
+            return tul.Unit(name, run)
 
         with mock.patch.object(tul.time, "monotonic", lambda: clock[0]):
-            tul.passes(tally, 10, 100, one_pass)
-        self.assertEqual(started, [1, 2])  # a third would end at 750
-        self.assertEqual(tally.meta["passes"], 2)
-        self.assertEqual(json.loads((out / "unit.json").read_text())["pass_seconds"], [250.0, 250.0])
+            tul.run_units(self.tally, [unit(*each) for each in seconds.items()], 1, minutes, max_runs)
+        return started
 
-    def test_max_passes_stops_early(self):
-        out = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, out)
-        tally = tul.Tally("unit", out, [], "90000 300000")
-        tul.passes(tally, 10, 3, lambda number, deadline: None)
-        self.assertEqual(tally.meta["passes"], 3)
+    def test_the_fewest_runs_go_first_and_of_those_the_longest(self):
+        self.assertEqual(self.clocked(60, 3, a=10, b=300, c=20),
+                         ["a1", "b1", "c1", "b2", "c2", "a2", "b3", "c3", "a3"])
+        self.assertEqual(self.saved()["passes"], 3)
+        self.assertEqual(self.saved()["units"], {"a": [10.0] * 3, "b": [300.0] * 3, "c": [20.0] * 3})
+
+    def test_what_would_not_fit_is_not_started_and_leaves_its_time_to_the_rest(self):
+        # b's third run would end at 760 of 600 seconds; a still gets its own.
+        self.assertEqual(self.clocked(10, 4, a=10, b=250), ["a1", "b1", "b2", "a2", "a3", "a4"])
+        self.assertEqual(self.saved()["passes"], 2)
+
+    def test_a_run_the_budget_cut_is_no_run(self):
+        self.assertEqual(self.clocked(1, 20, a=61), ["a1"])
+        self.assertEqual(self.saved()["units"], {"a": []})
+
+    def test_no_slot_waits_for_another_s_long_unit(self):
+        others = threading.Semaphore(0)
+
+        def long(number, copy, slot, deadline):
+            for _ in range(5 if number == 1 else 0):  # its first run ends once the short one has had all of its own
+                self.assertTrue(others.acquire(timeout=30), "the short unit waited for the long one")
+            return True
+
+        short = tul.Unit("short", lambda *_: others.release() or True)
+        tul.run_units(self.tally, [tul.Unit("long", long), short], 2, 1, 5)
+        self.assertEqual(len(short.seconds), 5)
+
+    def test_a_unit_runs_beside_itself_only_when_nothing_else_is_left(self):
+        started, meet = [], threading.Barrier(2)
+
+        def long(number, copy, slot, deadline):
+            started.append(("long", copy))
+            meet.wait(30)  # breaks unless both of its runs are at once
+            return True
+
+        def short(number, copy, slot, deadline):
+            started.append(("short", copy))
+            return True
+
+        tul.run_units(self.tally, [tul.Unit("long", long, 5), tul.Unit("short", short)], 2, 1, 2)
+        self.assertEqual(started, [("long", 0), ("short", 0), ("short", 0), ("long", 1)])
+
+    def test_a_failure_of_the_harness_itself_ends_the_run(self):
+        def broken(number, copy, slot, deadline):
+            raise OSError("no cp")
+
+        with self.assertRaisesRegex(OSError, "no cp"):
+            tul.run_units(self.tally, [tul.Unit("u", broken)], 2, 1, 2)
 
 
 @unittest.skipUnless(shutil.which("go"), "needs go")
@@ -215,28 +277,40 @@ class GoRunTest(unittest.TestCase):
         module.mkdir()
         (module / "go.mod").write_text("module m\n\ngo 1.21\n")
         (module / "m_test.go").write_text(
-            'package m\n\nimport "testing"\n\n'
+            'package m\n\nimport (\n\t"os"\n\t"testing"\n)\n\n'
             'func TestPass(t *testing.T) {}\n\n'
             'func TestFail(t *testing.T) { t.Fatal("the answer came late") }\n\n'
             'func TestSkip(t *testing.T) { t.Skip("needs a service") }\n\n'
+            'func TestExec(t *testing.T) {\n\tif os.Getenv("FROM_EXEC") != "1" {\n\t\tt.Fatal("not under -exec")\n\t}\n}\n\n'
             'func TestListed(t *testing.T) { t.Fatal("skipped by the list") }\n')
+        (module / "broken").mkdir()
+        (module / "broken" / "b_test.go").write_text("package broken\n\nvar x = undefined\n")
+        wrap = work / "wrap"
+        wrap.write_text('#!/bin/sh\nFROM_EXEC=1 exec "$@"\n')
+        wrap.chmod(0o755)
         skip = work / "skip"
         skip.write_text("demo TestListed measures nothing here\n")
         out = work / "out"
         env = dict(os.environ, TEST_UNDER_LOAD_CGROUP="off", GOFLAGS="", GOWORK="off")
         done = subprocess.run([sys.executable, "-B", str(HERE / "test-under-load.py"), "run", "--suite", "demo",
-                               "--out", str(out), "--max-passes", "2", "--skip-file", str(skip), "--",
-                               "go", "test", "./..."], cwd=module, env=env, capture_output=True, text=True)
+                               "--out", str(out), "--max-passes", "2", "--skip-file", str(skip), "--parts", "m=2", "--",
+                               "go", "test", "-exec", str(wrap), "./..."], cwd=module, env=env, capture_output=True,
+                              text=True)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         result = json.loads((out / "demo.json").read_text())
         self.assertEqual(result["passes"], 2)
+        self.assertEqual(sorted(result["units"]), ["m part 1 of 2", "m part 2 of 2"])
         self.assertEqual(result["tests"], {
+            "m TestExec": {"runs": 2, "fails": 0, "skips": 0},
             "m TestFail": {"runs": 2, "fails": 2, "skips": 0},
             "m TestPass": {"runs": 2, "fails": 0, "skips": 0},
             "m TestSkip": {"runs": 0, "fails": 0, "skips": 2},
+            "m/broken (package)": {"runs": 1, "fails": 1, "skips": 0},  # built once, so counted once
         })
-        self.assertEqual([f["pass"] for f in result["failures"]], [1, 2])
-        self.assertIn("the answer came late", (out / result["failures"][0]["output"]).read_text())
+        broken, *failures = result["failures"]
+        self.assertIn("undefined: undefined", (out / broken["output"]).read_text())
+        self.assertEqual(sorted(f["pass"] for f in failures), [1, 2])  # its two runs may be at once
+        self.assertIn("the answer came late", (out / failures[0]["output"]).read_text())
 
         summary, issue = work / "summary.md", work / "issue.md"
         with mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r",
@@ -251,6 +325,29 @@ class GoRunTest(unittest.TestCase):
         self.assertIn("| demo | `m TestFail` | 2 | 2 | 100% |", text)
         self.assertIn("the answer came late", text)
         self.assertIn("`m TestPass`: 2 runs", text)
+        self.assertIn("| demo | 1 to 2 |", text)
+        self.assertIn("demo: 2 tests ran fewer than 20 times", text)  # not TestSkip, which has no run to count
+
+
+class ScriptsTest(unittest.TestCase):
+    def test_the_jobs_share_the_script_tests(self):
+        out = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        shares = {}
+
+        def units(tally, units, *_):
+            shares[tally.suite] = [unit.name for unit in units]
+
+        # scripts/ on the path, as when test-under-load.py runs by itself: it imports run_tests.
+        with mock.patch.object(tul, "run_units", units), mock.patch.dict(os.environ, {tul.CGROUP_ENV: "off"}), \
+                mock.patch.object(sys, "path", [str(HERE), *sys.path]), contextlib.redirect_stdout(io.StringIO()):
+            for shard in ("1/1", "1/2", "2/2"):
+                self.assertEqual(tul.main(["scripts", "--out", str(out), "--shard", shard]), 0)
+        self.assertEqual(list(shares), ["scripts", *tul.LOAD_SUITES["scripts"]])
+        self.assertEqual(sorted(shares["scripts-1"] + shares["scripts-2"]), sorted(shares["scripts"]))
+        for shard in ("0/2", "3/2", "2"):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                tul.main(["scripts", "--out", str(out), "--shard", shard])
 
 
 class ReportTest(unittest.TestCase):
@@ -266,7 +363,7 @@ class ReportTest(unittest.TestCase):
             code = tul.main(["report", str(work / "cli.json")])
         self.assertEqual(code, 0)
         self.assertIn("No test failed.", stdout.getvalue())
-        self.assertIn("| cli | 25 | 45 | 1 | 0 | 0 | 800 of 900 |", stdout.getvalue())
+        self.assertIn("| cli | 25 | 45 | 1 | 0 | 0 | 0 | 800 of 900 |", stdout.getvalue())
         self.assertNotIn("fewer than 20 times", stdout.getvalue())
 
     def test_reads_a_directory_of_results_as_an_artifact_download_lays_them_out(self):
@@ -284,7 +381,7 @@ class ReportTest(unittest.TestCase):
         with contextlib.redirect_stdout(stdout):
             code = tul.main(["report", "--warn", "a test failed", str(work)])
         self.assertEqual(code, 0)
-        self.assertIn("| b | 1 |", stdout.getvalue())
+        self.assertIn("| b | 0 |", stdout.getvalue())
         self.assertIn("the answer came late", stdout.getvalue())
         self.assertIn("::warning title=test-under-load::a test failed", stdout.getvalue())
         self.assertIn("## Tests on a starved CPU or at a later date", stdout.getvalue())  # no cpu.max: a clock run
@@ -318,16 +415,18 @@ class PlanTest(unittest.TestCase):
         code, out = self.plan("--schedule")
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out["load"]), ["backend-unit", "backend-integration-1", "backend-integration-2",
-                                                   "backend-integration-3", "operator", "scripts"])
+                                                   "backend-integration-3", "operator", "scripts-1", "scripts-2"])
         self.assertEqual(json.loads(out["dates"]), tul.CLOCK_DATES)
         self.assertEqual(json.loads(out["clock_suites"]), tul.CLOCK_SUITES)
         self.assertEqual(out["focus"], "false")
 
     def test_a_dispatch_runs_what_it_names(self):
         _, out = self.plan("--suites", "scripts,clock", "--dates", '["+60d"]', "--clock-suites", '["cli"]')
-        self.assertEqual((out["load"], out["dates"], out["clock_suites"]), ('["scripts"]', '["+60d"]', '["cli"]'))
+        self.assertEqual((out["load"], out["dates"], out["clock_suites"]), ('["scripts-1", "scripts-2"]', '["+60d"]', '["cli"]'))
         _, out = self.plan("--suites", "backend-integration")
         self.assertEqual((json.loads(out["load"]), out["dates"]), (tul.LOAD_SUITES["backend-integration"], "[]"))
+        _, out = self.plan("--suites", "backend-integration-2,scripts-1")  # one of its jobs
+        self.assertEqual(json.loads(out["load"]), ["backend-integration-2", "scripts-1"])
         _, out = self.plan("--suites", "operator,scripts", "--packages", "./internal/api")
         self.assertEqual((out["load"], out["dates"], out["focus"]), ("[]", "[]", "true"))
 
@@ -397,7 +496,7 @@ class ExecTest(unittest.TestCase):
         limit, pid, *burners = seen.read_text().splitlines()
         self.assertEqual(limit, "90000 300000")
         self.assertTrue(seen.name.startswith(f"run-{pid}-"))
-        self.assertEqual(len(burners), 2)  # beside it in its cgroup, and gone once it ended
+        self.assertEqual(len(burners), 1)  # beside it in its cgroup, and gone once it ended
         for burner in burners:
             with self.assertRaises(ProcessLookupError):
                 os.kill(int(burner), 0)
@@ -406,6 +505,14 @@ class ExecTest(unittest.TestCase):
 
     def test_a_command_killed_by_a_signal_exits_128_plus_it(self):
         self.assertEqual(tul.execute(30, (300, 300), ["sh", "-c", "kill -TERM $$"]), 143)
+
+    def test_a_go_program_on_one_cpu_still_runs_goroutines_side_by_side(self):
+        look = 'test "$GOMAXPROCS" = "$1"'
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GOMAXPROCS", None)
+            self.assertEqual(tul.execute(30, (300, 300), ["sh", "-c", look, "sh", str(os.cpu_count())]), 0)
+            os.environ["GOMAXPROCS"] = "3"
+            self.assertEqual(tul.execute(30, (300, 300), ["sh", "-c", look, "sh", "3"]), 0)
 
     def test_a_cgroup_it_cannot_make_fails_the_run_and_kills_the_command(self):
         with mock.patch.object(tul, "SETUP", "exit 1"), contextlib.redirect_stderr(io.StringIO()) as err:
@@ -443,11 +550,23 @@ class ExecTest(unittest.TestCase):
                 "pids = [int(p) for p in open(glob.glob(sys.argv[1] + '/run-*/cgroup.procs')[0]).read().split()]\n"
                 "json.dump([[sorted(os.sched_getaffinity(p)), os.sched_getscheduler(p)] for p in pids],"
                 " open(sys.argv[2], 'w'))\n")
-        self.assertEqual(tul.execute(30, (300, 300), [sys.executable, "-c", look, str(self.base), str(out)]), 0)
+        self.assertEqual(tul.execute(30, (300, 300), [sys.executable, "-c", look, str(self.base), str(out)], 2), 0)
         (cpus, policy), *loops = json.loads(out.read_text())
         self.assertEqual((len(cpus), policy), (2, os.SCHED_OTHER))
         self.assertEqual(sorted(cpu for (cpu,), _ in loops), cpus)
         self.assertEqual([policy for _, policy in loops], [os.SCHED_IDLE] * 2)
+
+    def test_slots_share_the_cpus_evenly(self):
+        # Several on one CPU use no quota up there, so none of them stalls (w6/442).
+        pinned = {}
+        with mock.patch.multiple(tul.os, create=True, sched_getaffinity=lambda _: {4, 5, 6, 7}, SCHED_IDLE=5,
+                                 sched_setaffinity=lambda pid, cpus: pinned.__setitem__(pid, sorted(cpus)),
+                                 sched_param=lambda n: n, sched_setscheduler=lambda *_: None):
+            for loops in (1, 2):
+                for slot in range(8):
+                    tul.share_cpus(slot, list(range(100, 100 + loops)), slot)
+                held = [cpu for slot in range(8) for cpu in pinned[slot]]
+                self.assertEqual({cpu: held.count(cpu) for cpu in held}, dict.fromkeys((4, 5, 6, 7), 2 * loops))
 
 
 @unittest.skipUnless(sys.platform.startswith("linux") and can_starve(), "needs cgroup v2 and root or sudo -n")
@@ -462,7 +581,9 @@ class RealCgroupTest(unittest.TestCase):
         (line,) = [json.loads(text) for text in stats.read_text().splitlines()]
         share = line["usage_us"] / 1e6 / line["wall_s"]
         self.assertLess(share, 0.4, line)
-        self.assertGreater(line["throttled"], 0, line)
+        # The kernel counts periods only under a limit. How many of them stalled the process depends on what else
+        # its CPUs run: beside eleven others, a busy one never used its quota up (w6/442).
+        self.assertGreater(line["periods"], 0, line)
         # Its own cgroup is gone; other tests' may stand beside it (w6/m1172/t005).
         self.assertFalse(pathlib.Path(line["cgroup"]).exists(), line)
 

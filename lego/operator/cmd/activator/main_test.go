@@ -857,13 +857,17 @@ func suspendedApp() (*appv1alpha1.App, *appsv1.Deployment) {
 // exact count of zero.
 type countingClient struct {
 	client.Client
-	patches atomic.Int64
+	patches     atomic.Int64
+	beforePatch func() // when set, runs before each Patch
 }
 
 func (c *countingClient) Patch(
 	ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption,
 ) error {
 	c.patches.Add(1)
+	if c.beforePatch != nil {
+		c.beforePatch()
+	}
 	return c.Client.Patch(ctx, obj, patch, opts...)
 }
 

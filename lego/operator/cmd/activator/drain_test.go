@@ -276,7 +276,9 @@ func TestRequestHeldAtTheSignalGetsTheAppsAnswer(t *testing.T) {
 // The window keeps serving new connections, the listener closes after it, and
 // an idle activator ends its drain right then.
 func TestTheDrainWindowServesThenTheDrainEndsOnceIdle(t *testing.T) {
-	const window = 300 * time.Millisecond
+	// Two seconds: on a starved CPU the request below came after a window of
+	// 300 ms had ended (w6/442).
+	const window = 2 * time.Second
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	addr, signal, drained := drainServer(t, ok, window, 10*time.Second)
 	if code, _, err := get("http://" + addr + "/"); err != nil || code != http.StatusOK {

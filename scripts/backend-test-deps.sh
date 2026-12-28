@@ -182,7 +182,11 @@ up() {
   start "$prefix-openbao" "$bao_image" -e BAO_DEV_ROOT_TOKEN_ID=$bao_token -p 127.0.0.1::8200 \
     -- server -dev -dev-listen-address=0.0.0.0:8200
   start "$prefix-openfga" "$fga_image" -e OPENFGA_DATASTORE_ENGINE=memory -p 127.0.0.1::8080 -- run
-  start "$prefix-loki" "$loki_image" -p 127.0.0.1::3100 -- -config.file=/etc/loki/local-config.yaml
+  # One run of the suite leaves some 760 streams, which stay active for half an
+  # hour: at the default limit of 5,000 the seventh run's pushes got a 429
+  # (w6/442).
+  start "$prefix-loki" "$loki_image" -p 127.0.0.1::3100 -- -config.file=/etc/loki/local-config.yaml \
+    -ingester.max-global-streams-per-user=100000
   # The remote-write receiver takes the recorded request-log minutes
   # (w22/m1206), as production's does.
   start "$prefix-prometheus" "$promtool_image" -p 127.0.0.1::9090 -- --config.file=/etc/prometheus/prometheus.yml \

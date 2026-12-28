@@ -24,7 +24,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -112,6 +114,18 @@ func TestHeldRequestIsServedByTheWokenApp(t *testing.T) {
 func TestConcurrentHeldRequestsShareOneWake(t *testing.T) {
 	h, hits, cl := holdFixture(t, 150*time.Millisecond, 5*time.Second)
 	const n = 5
+	// The first request's patch waits until all have asked for the wake: run
+	// one after another, each starts a wake of its own (w6/442).
+	cl.beforePatch = sync.OnceFunc(func() {
+		deadline := time.Now().Add(30 * time.Second)
+		for goroutinesIn("singleflight.(*Group).Do(") < n {
+			if time.Now().After(deadline) {
+				t.Errorf("not all of %d requests asked for the wake within 30 s", n)
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	})
 	done := make(chan *httptest.ResponseRecorder, n)
 	for range n {
 		go func() {
@@ -129,10 +143,16 @@ func TestConcurrentHeldRequestsShareOneWake(t *testing.T) {
 	if hits.Load() != n {
 		t.Errorf("upstream saw %d requests, want %d", hits.Load(), n)
 	}
-	// The coalesced wake patched once per distinct object, not once per request.
-	if p := cl.patches.Load(); p > 4 {
-		t.Errorf("%d patches for %d concurrent requests; the wake must coalesce", p, n)
+	// The coalesced wake patches the App and its Deployment once each, not once per request.
+	if p := cl.patches.Load(); p != 2 {
+		t.Errorf("%d patches for %d concurrent requests, want 2; the wake must coalesce", p, n)
 	}
+}
+
+// goroutinesIn counts the goroutines with call on their stack.
+func goroutinesIn(call string) int {
+	stacks := make([]byte, 1<<20)
+	return strings.Count(string(stacks[:runtime.Stack(stacks, true)]), call)
 }
 
 func TestBrowsersKeepTheLoadingPage(t *testing.T) {

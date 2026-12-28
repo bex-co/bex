@@ -894,25 +894,39 @@ func countingUpstream(t *testing.T) (addr string, open func() int) {
 		defer mu.Unlock()
 		return count
 	}
+	// A test that fails says what this upstream saw: whether KeepReserve read
+	// one client too many, and whose (w6/467).
+	start := time.Now()
+	var seen []string
+	saw := func(conn net.Conn, change int, what string) {
+		mu.Lock()
+		defer mu.Unlock()
+		count += change
+		seen = append(seen, fmt.Sprintf("%v %s %s, %d open", time.Since(start), conn.RemoteAddr(), what, count))
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			mu.Lock()
+			defer mu.Unlock()
+			t.Logf("the upstream saw:\n%s", strings.Join(seen, "\n"))
+		}
+	})
 	go func() {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			mu.Lock()
-			count++
-			mu.Unlock()
+			saw(conn, 1, "connected")
 			go func() {
 				defer func() {
 					_ = conn.Close()
-					mu.Lock()
-					count--
-					mu.Unlock()
+					saw(conn, -1, "left")
 				}()
 				if readExact(conn, authFrame()) != nil {
 					return
 				}
+				saw(conn, 0, "authenticated")
 				if _, err := io.WriteString(conn, "+OK\r\n"); err != nil {
 					return
 				}
@@ -924,6 +938,7 @@ func countingUpstream(t *testing.T) (addr string, open func() int) {
 					}
 					reply := "+PONG\r\n"
 					if strings.Contains(string(buf[:n]), "INFO") {
+						saw(conn, 0, "asked for INFO")
 						info := fmt.Sprintf("# Clients\r\nconnected_clients:%d\r\nmaxclients:%d\r\n", open(), 1000)
 						reply = fmt.Sprintf("$%d\r\n%s\r\n", len(info), info)
 					}

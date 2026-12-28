@@ -2,11 +2,12 @@ name: test under load
 
 # w6/m1172: the backend, operator and script tests with each test process in a
 # cgroup of its own at 30% of one CPU, over a period it draws from 200 to 400 ms
-# (w6/441), beside two busy loops that keep it out of quota, as a ship gate's
-# host at load 80 runs them (scripts/test-under-load.py). Only the test processes
-# starve: compiling, linking and the services keep their speed. Passes repeat
-# until the time budget ends, and each job's summary names every test that
-# failed, how often, and its output. It gates no push or deploy.
+# (w6/441), beside a busy loop that keeps it out of quota, as a ship gate's host
+# at load 80 runs them (scripts/test-under-load.py). Only the test processes
+# starve: compiling, linking and the services keep their speed. Each job runs
+# until every test ran 20 times or its time budget ends (w6/442), and its
+# summary names every test that failed, how often, and its output, and every
+# test that ran fewer than 20 times. It gates no push or deploy.
 #
 # suites=clock runs the backend, the operator (TestControllers too) and the CLI
 # once at each of three dates instead, with the machine's clock moved after
@@ -24,14 +25,14 @@ on:
   workflow_dispatch:
     inputs:
       suites:
-        description: "Suites, comma-separated: backend-unit, backend-integration, operator, scripts, clock"
+        description: "Suites, comma-separated: backend-unit, backend-integration, operator, scripts, clock, or one job (scripts-1)"
         default: backend-unit,backend-integration,operator,scripts
       minutes:
-        description: Minutes of passes in each load job
-        default: "45"
+        description: Minutes of tests in each load job, at most
+        default: "160"
       passes:
-        description: Stop each load job after this many passes
-        default: "1000000"
+        description: Stop each load job once every test ran this often
+        default: "20"
       module:
         description: "With packages: the module, backend, operator or scripts"
         default: backend
@@ -70,8 +71,8 @@ permissions:
   contents: read
 
 env:
-  MINUTES: ${{ inputs.minutes || '45' }}
-  PASSES: ${{ inputs.passes || '1000000' }}
+  MINUTES: ${{ inputs.minutes || '160' }}
+  PASSES: ${{ inputs.passes || '20' }}
   REVERT: ${{ inputs.revert }}
 
 jobs:
@@ -108,7 +109,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.load != '[]'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 100
+    timeout-minutes: 185
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 2 || 6 }}
@@ -142,7 +143,7 @@ jobs:
             lego/types/go.sum
       # The tools scripts.yml gives the script tests, at its pins.
       - name: install ShellCheck
-        if: matrix.suite == 'scripts'
+        if: startsWith(matrix.suite, 'scripts')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -191,7 +192,7 @@ jobs:
           path: ~/.cache/bex-envtest
           key: bex-envtest-operator-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lego/operator/go.mod') }}
       - name: compile the tests at full speed
-        if: matrix.suite != 'scripts'
+        if: "!startsWith(matrix.suite, 'scripts')"
         working-directory: lego/${{ env.MODULE }}
         run: |
           case "$SUITE" in
@@ -206,26 +207,36 @@ jobs:
           go test -count=1 -run '^$' "${packages[@]}" >/dev/null
       # As each suite's own job runs it. TestControllers is left out: envtest's
       # API server and etcd are children of the test binary, and would starve in
-      # its cgroup with it.
-      - name: passes on a starved CPU
+      # its cgroup with it. Eight at once is two for each of the runner's CPUs:
+      # with three, each at 30% of a CPU, they waited for each other and stood
+      # still for only 17% of their time (w6/442). The longest packages run in
+      # parts, so that none is left alone at the end. internal/postgres stays
+      # whole: its tests read every logical slot and subscription on the server,
+      # another part's included.
+      - name: runs on a starved CPU
         run: |
           run=(python3 -B "$PWD/scripts/test-under-load.py" run --suite "$SUITE" --out "$RUNNER_TEMP/load"
             --minutes "$MINUTES" --max-passes "$PASSES")
-          if [ "$SUITE" = scripts ]; then
-            exec python3 -B scripts/test-under-load.py scripts --out "$RUNNER_TEMP/load" --minutes "$MINUTES" --max-passes "$PASSES"
+          if [[ "$SUITE" = scripts-[12] ]]; then
+            exec python3 -B scripts/test-under-load.py scripts --shard "${SUITE#scripts-}/2" --out "$RUNNER_TEMP/load" \
+              --minutes "$MINUTES" --max-passes "$PASSES"
           fi
           cd "lego/$MODULE" || exit 1
           mapfile -t packages <"$RUNNER_TEMP/packages"
           case "$SUITE" in
             backend-unit)
-              BEX_TEST_REQUIRE_DEPS=1 "${run[@]}" -- go test -p 8 "${packages[@]}" ;;
+              BEX_TEST_REQUIRE_DEPS=1 "${run[@]}" --jobs 8 --parts "internal/core=4" -- go test "${packages[@]}" ;;
             backend-integration-*)
               bash ../../scripts/backend-test-deps.sh up
               eval "$(bash ../../scripts/backend-test-deps.sh env)"
-              BEX_TEST_REQUIRE_DEPS=1 "${run[@]}" -- go test -p 4 -exec "$BEX_TEST_DB_EXEC" "${packages[@]}" ;;
+              parts="internal/api=16 internal/store=6 internal/apps=4 internal/agentsessions=4 internal/logs=2
+                internal/sandbox=3"
+              BEX_TEST_REQUIRE_DEPS=1 "${run[@]}" --jobs 8 --parts "$parts" -- \
+                go test -exec "$BEX_TEST_DB_EXEC" "${packages[@]}" ;;
             operator)
               BEX_TEST_VALKEY=1 BEX_TEST_ZOT=1 BEX_TEST_PUBLISH=1 KUBEBUILDER_ASSETS="$(cat "$RUNNER_TEMP/assets")" LC_ALL=C \
-                "${run[@]}" -- go test -skip '^TestControllers$' "${packages[@]}" ;;
+                "${run[@]}" --jobs 8 --parts "internal/controller=8 internal/build=3" -- \
+                go test -skip '^TestControllers$' "${packages[@]}" ;;
           esac
       # A failing test is a finding for the summary, not a failure of this run.
       - name: name what failed

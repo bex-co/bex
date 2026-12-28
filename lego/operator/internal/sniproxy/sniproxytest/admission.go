@@ -170,13 +170,16 @@ func RequireAdmission(t *testing.T, handle Handler) {
 					}
 					awaitHandlers(t)
 				}
+				// Before the dial: the proxy's timeout runs from its accept, and
+				// a test that stalled after dialing read the timeout as a
+				// connection closed at once (w6/442).
+				opened := time.Now()
 				conn, err := net.Dial("tcp", addr)
 				if err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = conn.Close() })
 				open = append(open, conn)
-				opened := time.Now()
 				if _, err := conn.Write([]byte(o.first)); err != nil {
 					t.Fatal(err)
 				}

@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/graphql-go/graphql"
@@ -199,18 +200,23 @@ func TestGraphQLBatchControls(t *testing.T) {
 		}
 	})
 
+	// On a fake clock: after a stall past 200 ms, the budget and the mutation
+	// had both ended, and either could answer (w6/442).
 	t.Run("single mutation keeps its own budget and outcome", func(t *testing.T) {
-		srv, _ := budgetServer(t, 50*time.Millisecond)
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(stepOp("solo", 200)))
-		srv.graphqlHandler().ServeHTTP(rec, req)
-		var result wireResult
-		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
-			t.Fatalf("result = %s (%v)", rec.Body, err)
-		}
-		if errCode(result) != core.CodeWriteOutcomeUnknown {
-			t.Errorf("single timed-out mutation = %+v, want %s", result, core.CodeWriteOutcomeUnknown)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			srv, _ := budgetServer(t, 50*time.Millisecond)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(stepOp("solo", 200)))
+			srv.graphqlHandler().ServeHTTP(rec, req)
+			var result wireResult
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+				t.Fatalf("result = %s (%v)", rec.Body, err)
+			}
+			if errCode(result) != core.CodeWriteOutcomeUnknown {
+				t.Errorf("single timed-out mutation = %+v, want %s", result, core.CodeWriteOutcomeUnknown)
+			}
+			time.Sleep(200 * time.Millisecond) // the mutation runs to its end, unheard
+		})
 	})
 }
 

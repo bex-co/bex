@@ -60,6 +60,6 @@ Total: **9 tasks, ~6h** of a worker's time, tests included, waits for a deploy l
 | operator | 2 | 3,665 | 2 | `build` `TestNativeBuildReportsTheSilenceFromItsVersionLines`, `controller` `TestADrainingProxyLeavesTheReserveToThePlatform`, `staticserver` `TestWaitersAreBoundedPerClientAndPerReplica`, each 1 of 2 |
 | scripts | 1 (cut at 45 min) | 140 files | 1 | `test_loopx_guard.py`, `test_qa_login.py`, `test_test_under_load.py`, each 1 of 1 |
 
-Each failure's output is in the run's job summaries and artifacts. Every test that ran fewer than 20 times is in [w6/442](../../442.md); `scripts/test-under-load.skip` lists none, since no failing test measured a bound a starved CPU cannot meet.
+Each failure's output is in the run's job summaries and artifacts. Every test that ran fewer than 20 times is in [w6/442](../442.md); `scripts/test-under-load.skip` lists none, since no failing test measured a bound a starved CPU cannot meet.
 
 **Clock** (w6/m1172/t003; run 51962190786 at `1d4dc7528c`, 18 jobs, 96 job-minutes): the backend's unit packages and three service shards, the operator with `TestControllers` and the CLI, each once at +60 days, 2027-01-31T23:50Z and 2028-02-29T12:00Z. No test failed. The operator's 104 Docker-backed tests stay off at a date (a registry pull meets a certificate the moved clock refuses).

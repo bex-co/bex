@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/graphql-go/graphql"
@@ -358,69 +359,74 @@ func tailResources(t *testing.T, body string) map[string][]string {
 
 // The live tail follows every resource in the view with its resource label,
 // and a resource that joins the project joins the tail at the next
-// re-resolution. The whole tail holds one subscription slot.
+// re-resolution. The whole tail holds one subscription slot. On the bubble's
+// clock, the changes always come inside the tail (w6/442).
 func TestProjectTailFollowsTheScopeAsItChanges(t *testing.T) {
-	svc, project := projectFixture()
-	svc.MaxSSEConnsPerSubject = 1
-	svc.ProjectRescopeInterval = 50 * time.Millisecond
-	web, cron, pg := project.resources[0], project.resources[1], project.resources[2]
-	project.set(web, pg) // the cron job joins later
-	go func() {
-		time.Sleep(120 * time.Millisecond)
-		project.set(web, pg, cron)
-	}()
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "session"})
-	mux := http.NewServeMux()
-	svc.RegisterREST(mux)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?project=prj-observed&type=app", nil).WithContext(ctx)
-	req.Header.Set("Accept", "text/event-stream")
-	reqCtx, cancel := context.WithTimeout(req.Context(), 600*time.Millisecond)
-	defer cancel()
-	mux.ServeHTTP(rec, req.WithContext(reqCtx))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("project tail => %d %s", rec.Code, rec.Body.String())
-	}
-	got := tailResources(t, rec.Body.String())
-	if len(got[projectWeb]) != 2 || len(got[postgresID]) != 1 {
-		t.Fatalf("tail = %v, want both web lines and the Postgres line", got)
-	}
-	if len(got[projectCron]) != 1 {
-		t.Fatalf("tail = %v: the cron job that joined the project never streamed", got)
-	}
-	if _, leaked := got["elsewhere"]; leaked {
-		t.Fatal("a service outside the project streamed")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		svc, project := projectFixture()
+		svc.MaxSSEConnsPerSubject = 1
+		svc.ProjectRescopeInterval = 50 * time.Millisecond
+		web, cron, pg := project.resources[0], project.resources[1], project.resources[2]
+		project.set(web, pg) // the cron job joins later
+		go func() {
+			time.Sleep(120 * time.Millisecond)
+			project.set(web, pg, cron)
+		}()
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "session"})
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?project=prj-observed&type=app", nil).WithContext(ctx)
+		req.Header.Set("Accept", "text/event-stream")
+		reqCtx, cancel := context.WithTimeout(req.Context(), 600*time.Millisecond)
+		defer cancel()
+		mux.ServeHTTP(rec, req.WithContext(reqCtx))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("project tail => %d %s", rec.Code, rec.Body.String())
+		}
+		got := tailResources(t, rec.Body.String())
+		if len(got[projectWeb]) != 2 || len(got[postgresID]) != 1 {
+			t.Fatalf("tail = %v, want both web lines and the Postgres line", got)
+		}
+		if len(got[projectCron]) != 1 {
+			t.Fatalf("tail = %v: the cron job that joined the project never streamed", got)
+		}
+		if _, leaked := got["elsewhere"]; leaked {
+			t.Fatal("a service outside the project streamed")
+		}
+	})
 }
 
 // A tail replays the request lines since its start once: a service that leaves
 // the project and comes back does not send them again (w4/868).
 func TestProjectTailDoesNotReplayAReturningServicesRequestLines(t *testing.T) {
-	svc, project := projectFixture()
-	svc.ProjectRescopeInterval = 50 * time.Millisecond
-	svc.RequestPollInterval = 5 * time.Millisecond
-	store := &outageStore{}
-	now := time.Now()
-	store.add("web-1", now.Add(-5*time.Minute), "GET /earlier")
-	svc.History = store.history
-	web := project.resources[0]
-	project.set(web)
-	go func() {
-		time.Sleep(120 * time.Millisecond)
-		project.set()
-		time.Sleep(120 * time.Millisecond)
-		store.add("web-1", time.Now(), "GET /back")
+	synctest.Test(t, func(t *testing.T) {
+		svc, project := projectFixture()
+		svc.ProjectRescopeInterval = 50 * time.Millisecond
+		svc.RequestPollInterval = 5 * time.Millisecond
+		store := &outageStore{}
+		now := time.Now()
+		store.add("web-1", now.Add(-5*time.Minute), "GET /earlier")
+		svc.History = store.history
+		web := project.resources[0]
 		project.set(web)
-	}()
-	rec := subscribeProject(t, svc, url.Values{
-		"project": {"prj-observed"}, "type": {"request"},
-		"startTime": {now.Add(-10 * time.Minute).Format(time.RFC3339Nano)},
-	}, 600*time.Millisecond)
-	for _, line := range []string{"GET /earlier", "GET /back"} {
-		if n := strings.Count(rec.Body.String(), line); n != 1 {
-			t.Errorf("%q was sent %d times, want once; tail => %d %s", line, n, rec.Code, rec.Body.String())
+		go func() {
+			time.Sleep(120 * time.Millisecond)
+			project.set()
+			time.Sleep(120 * time.Millisecond)
+			store.add("web-1", time.Now(), "GET /back")
+			project.set(web)
+		}()
+		rec := subscribeProject(t, svc, url.Values{
+			"project": {"prj-observed"}, "type": {"request"},
+			"startTime": {now.Add(-10 * time.Minute).Format(time.RFC3339Nano)},
+		}, 600*time.Millisecond)
+		for _, line := range []string{"GET /earlier", "GET /back"} {
+			if n := strings.Count(rec.Body.String(), line); n != 1 {
+				t.Errorf("%q was sent %d times, want once; tail => %d %s", line, n, rec.Code, rec.Body.String())
+			}
 		}
-	}
+	})
 }
 
 // A tail refuses before any streaming header what a read refuses: a scope

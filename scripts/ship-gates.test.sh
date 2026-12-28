@@ -2322,7 +2322,13 @@ chmod +x "$tmp/held/git"
 for how in stop term; do
   rm -f "$tmp/held.pid"
   PATH="$tmp/held:$PATH" sg --detach HEAD || fail "--detach failed: $(cat "$tmp/out" "$tmp/err")"
-  for _ in $(seq 1 300); do [ -s "$tmp/held.pid" ] && break; sleep 0.1; done
+  # As long as the gate runs: on a starved CPU it took over 30 s to get there (w6/442).
+  until [ -s "$tmp/held.pid" ]; do
+    rc=0
+    sg --status || rc=$?
+    [ "$rc" = 2 ] || break
+    sleep 0.1
+  done
   gate_process=$(cat "$tmp/held.pid") || fail "the detached gate never reached its worktree: $(cat "$tmp/detach/gates.log")"
   if [ "$how" = term ]; then kill -TERM "$(sed -n 's/^pid=//p' "$BEX_SHIP_GATES_STATUS_FILE")"; else
     sg --stop || fail "--stop exited $?: $(cat "$tmp/out" "$tmp/err")"

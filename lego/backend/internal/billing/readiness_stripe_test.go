@@ -178,34 +178,37 @@ func TestStripeReadinessKeepsLiveAndTestRegistrationsApart(t *testing.T) {
 }
 
 // Once the Customer is known, its Customer and its Subscription are fetched
-// together: each delayed 100 ms, a read waits about 100 ms, not 200.
+// together: neither is answered before both have been asked for. A read that
+// waited 100 ms on each and was timed took over 200 ms on a starved CPU
+// (w6/442).
 func TestStripeReadinessFetchesCustomerAndSubscriptionTogether(t *testing.T) {
-	const delay = 100 * time.Millisecond
-	var inFlight, most atomic.Int32
-	slow := func(next func() (int, string)) func() (int, string) {
+	var asked atomic.Int32
+	both := make(chan struct{})
+	meet := func(next func() (int, string)) func() (int, string) {
 		return func() (int, string) {
-			n := inFlight.Add(1)
-			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+			if asked.Add(1) == 2 {
+				close(both)
 			}
-			time.Sleep(delay)
-			inFlight.Add(-1)
+			select {
+			case <-both:
+			case <-time.After(30 * time.Second):
+				t.Error("a Stripe call waited 30 s for the other, want both at once")
+			}
 			return next()
 		}
 	}
 	f := newReadinessStripe()
-	f.customer, f.subscriptions = slow(f.customer), slow(f.subscriptions)
+	f.customer, f.subscriptions = meet(f.customer), meet(f.subscriptions)
 	c, _ := newReadinessClient(t, "sk_test_x", f)
-	start := time.Now()
 	got, err := c.Readiness(context.Background(), "tea-a")
-	took := time.Since(start)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !got.SubscriptionReady || got.PaymentMethodLast4 != "4242" {
 		t.Errorf("readiness = %+v", got)
 	}
-	if most.Load() != 2 || took >= 2*delay {
-		t.Errorf("read took %v with at most %d Stripe calls in flight, want both at once in about %v", took, most.Load(), delay)
+	if n := asked.Load(); n != 2 {
+		t.Errorf("the read asked Stripe %d times for its Customer and Subscription, want once each", n)
 	}
 }
 

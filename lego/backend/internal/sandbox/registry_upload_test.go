@@ -124,7 +124,7 @@ func TestAnImportWritesASlowLayerInChunksTheRegistryReadsInTime(t *testing.T) {
 	f.svc.Images.uploadChunk = chunk
 
 	// The source dribbles every blob, 4 KiB at a time, so a 64 KiB layer takes
-	// about a second to read.
+	// about two seconds to read.
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/blobs/") {
 			f.source.Config.Handler.ServeHTTP(w, r)
@@ -141,16 +141,17 @@ func TestAnImportWritesASlowLayerInChunksTheRegistryReadsInTime(t *testing.T) {
 			_, _ = w.Write(body[:n])
 			w.(http.Flusher).Flush()
 			body = body[n:]
-			time.Sleep(60 * time.Millisecond)
+			time.Sleep(120 * time.Millisecond)
 		}
 	}))
 	t.Cleanup(slow.Close)
 
-	// The sandbox registry reads each request for at most 300 ms, as Zot reads
-	// one for at most 60 s, and keeps idle connections as Zot does.
+	// The sandbox registry reads each request for at most a second, as Zot reads
+	// one for at most 60 s, and keeps idle connections as Zot does. In 300 ms a
+	// starved CPU did not always read a chunk that had arrived (w6/442).
 	handler, patches := recordPatches(f.sink.Config.Handler)
 	sink := httptest.NewUnstartedServer(handler)
-	sink.Config.ReadTimeout, sink.Config.IdleTimeout = 300*time.Millisecond, time.Minute
+	sink.Config.ReadTimeout, sink.Config.IdleTimeout = time.Second, time.Minute
 	sink.Start()
 	t.Cleanup(sink.Close)
 	f.svc.Images.Registry.BaseURL = sink.URL

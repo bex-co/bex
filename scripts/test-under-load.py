@@ -22,22 +22,29 @@ moment and then stalls for most of each period. Each process draws its own
 period, 200 to 400 ms. A test starts while its process runs, so with one period
 for all, whatever it times to a multiple of that period also ends while the
 process runs, and never meets a stall (w6/441). Only the test binary is starved:
-go test's -exec wraps it, so compiling, linking and the services the tests use
-keep their speed. One pass proves little (a test failing 13% of the time passes
-two runs three times in four), so passes repeat until a time budget ends; each
-test's runs and failures are counted, and each failure's output is kept.
+go test compiles, links and vets each package once, at full speed, and this runs
+the binaries as go test would; the services the tests use keep their speed too.
+
+One run proves little (a test failing 13% of the time passes two runs three
+times in four), so each package runs again and again, until each has its 20 runs
+or a time budget ends. No pass waits for its slowest package: a free slot takes
+the package with the fewest runs, --parts splits a long one, and a slot with
+nothing else left runs one beside itself (w6/442). Each test's runs and failures
+are counted, and each failure's output is kept.
 
   test-under-load.py exec [--quota PCT] [--period-ms MS|LOW-HIGH] [--] CMD...
       CMD in a cgroup of its own; exits as CMD did. As go test's -exec it
       chains another -exec program by naming it first (-exec "... -- testdb").
-  test-under-load.py run --suite NAME --out DIR [--minutes M] [--max-passes N] -- go test ARGS...
-      passes of go test with -json, each test binary under exec (an -exec in
-      ARGS, such as testdb, runs inside it), counted per top-level test
+  test-under-load.py run --suite NAME --out DIR [--minutes M] [--max-passes N] [--jobs N]
+                         [--parts "PKG=N ..."] -- go test ARGS...
+      the packages' test binaries, --jobs at once (go test's -p), each under exec
+      (an -exec in ARGS, such as testdb, runs inside it), counted per top-level test
   test-under-load.py run --suite NAME --out DIR [...] -- CMD...
-      passes of any other command, all of it under exec, counted as one test;
-      --plain runs either with no cgroup, counted the same (scripts/run-at-date.sh)
-  test-under-load.py scripts --out DIR [--minutes M] [--jobs N] [FILTER...]
-      passes of the tests scripts/run_tests.py runs, each file under exec
+      any other command, all of it under exec, counted as one test; --plain runs
+      either with no cgroup, counted the same (scripts/run-at-date.sh)
+  test-under-load.py scripts --out DIR [--minutes M] [--max-passes N] [--jobs N] [--shard K/N] [FILTER...]
+      the tests scripts/run_tests.py runs (its --shard), each file under exec. One
+      that runs beside itself has a copy of the checkout for each run
   test-under-load.py plan [--suites LIST] [--packages P] [--dates JSON] [--clock-suites JSON] [--schedule]
       the jobs test-under-load.yml runs, as GITHUB_OUTPUT lines: every suite at
       every date on the weekly schedule, else the ones dispatched
@@ -70,9 +77,11 @@ import pathlib
 import random
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -90,6 +99,7 @@ FORWARDED = (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT, signal.SIGHUP)
 OUTPUT_LINES = 2000  # a failure keeps its last lines
 SUMMARY_LINES = 60  # of which the report shows these
 SUMMARY_FAILURES = 40  # failures shown with their output; the rest are counted
+LONGEST = 100  # Go tests whose longest run the results name
 SUMMARY_FEW = 50  # tests below the runs wanted listed one by one; more, by package
 
 # Make the run's cgroup and move the stopped process into it. The parent gets the cpu
@@ -173,19 +183,24 @@ def burn() -> None:
         pass
 
 
-def share_cpus(pid: int, busy: list[int]) -> None:
-    """Give the stopped process pid one CPU per busy loop, and each loop a CPU of its own among them."""
+def share_cpus(pid: int, busy: list[int], slot: int | None = None) -> None:
+    """Give the stopped process pid one CPU per busy loop, and each loop a CPU of its own among them.
+
+    Slots take the CPUs by turns. Drawn at random, five of twelve met on one CPU, where none of them
+    could use its quota up: no process stalled in 6 of its periods in 10, it only ran slowly (w6/442)."""
     if not busy or not hasattr(os, "sched_setaffinity"):  # macOS, where the self-test runs this
         return
     allowed = sorted(os.sched_getaffinity(0))
-    cpus = random.sample(allowed, min(len(busy), len(allowed)))
+    first = random.randrange(len(allowed)) if slot is None else slot
+    cpus = [allowed[(first + i) % len(allowed)] for i in range(min(len(busy), len(allowed)))]
     os.sched_setaffinity(pid, cpus)
     for i, burner in enumerate(busy):
         os.sched_setaffinity(burner, {cpus[i % len(cpus)]})
         os.sched_setscheduler(burner, os.SCHED_IDLE, os.sched_param(0))
 
 
-def execute(quota: float, periods: tuple[int, int], command: list[str], burners: int = 2) -> int:
+def execute(quota: float, periods: tuple[int, int], command: list[str], burners: int = 1,
+            slot: int | None = None) -> int:
     """Run command in a cgroup of its own at quota percent of one CPU, beside burners busy loops,
     and return its exit status. Its period is drawn from periods, in milliseconds.
 
@@ -213,6 +228,10 @@ def execute(quota: float, periods: tuple[int, int], command: list[str], burners:
     # Each child stops itself first, so not one instruction of the command runs outside the cgroup.
     pid = stopped_fork()
     if pid == 0:
+        if burners:
+            # Go counts the CPUs the process may use, and on one runs goroutines one after another, as on no
+            # host: five requests sent at once never met (w6/442).
+            os.environ.setdefault("GOMAXPROCS", str(os.cpu_count() or 1))
         try:
             os.execvp(command[0], command)
         except OSError as exc:
@@ -228,7 +247,7 @@ def execute(quota: float, periods: tuple[int, int], command: list[str], burners:
     directory = CGROUP / f"run-{pid}-{time.time_ns()}"
     started = time.monotonic()
     try:
-        share_cpus(pid, busy)
+        share_cpus(pid, busy, slot)
         as_root(SETUP, CGROUP, directory, limit, pid, *busy)
     except (OSError, subprocess.CalledProcessError) as exc:
         for stray in (pid, *busy):
@@ -298,27 +317,78 @@ def without(args: list[str], name: str) -> list[str]:
     return args[:i] + args[i + width:]
 
 
-def go_command(command: list[str], exec_prefix: list[str], skipped: list[str]) -> list[str]:
-    """command (`go test ...`) with -json, a fresh run each pass, and each test binary under exec_prefix.
+def go_command(command: list[str], capture: list[str], skipped: list[str]) -> list[str]:
+    """command (`go test ...`) with -json, each test binary handed to capture instead of run.
 
-    An -exec already in command runs inside the cgroup, after exec_prefix."""
+    An -exec already in command is left out: it goes before the binary when it runs."""
     args = command[2:]
-    _, chained = flag(args, "exec")
     _, skip = flag(args, "skip")
     for name in ("exec", "skip", "json"):
         args = without(args, name)
-    xprog = exec_prefix + (shlex.split(chained) if chained else [])
     patterns = [skip] if skip else []
     if skipped:
         patterns.append("^(" + "|".join(re.escape(name) for name in skipped) + ")$")
-    extra = ["-json"] + (["-exec", " ".join(shlex.quote(part) for part in xprog)] if xprog else [])
+    extra = ["-json", "-exec", " ".join(shlex.quote(part) for part in capture)]
     if flag(args, "count")[0] < 0:
-        extra.append("-count=1")  # a cached result is no run
+        extra.append("-count=1")
     if flag(args, "timeout")[0] < 0:
         extra.append("-timeout=60m")  # a starved package runs three times as long
     if patterns:
         extra += ["-skip", "|".join(patterns)]
     return command[:2] + extra + args
+
+
+def capture(directory: str, command: list[str]) -> int:
+    """go test's -exec: keep the test binary, and how go test runs it, instead of running it."""
+    kept = pathlib.Path(tempfile.mkdtemp(dir=directory))
+    binary = kept / pathlib.Path(command[0]).name
+    try:
+        os.link(command[0], binary)
+    except OSError:  # go test's work directory is on another file system
+        shutil.copy2(command[0], binary)
+    package = subprocess.run(["go", "list", "."], capture_output=True, text=True, check=True).stdout.strip()
+    (kept / "run.json").write_text(json.dumps({"package": package, "command": [str(binary), *command[1:]],
+                                               "cwd": os.getcwd(), "env": dict(os.environ)}))
+    return 0
+
+
+def package_parts(text: str) -> dict[str, int]:
+    """--parts: "PKG=N ...", PKG the end of an import path."""
+    parts = {}
+    for field in text.split():
+        name, _, count = field.rpartition("=")
+        if not name or not count.isdigit() or int(count) < 1:
+            raise argparse.ArgumentTypeError(f"{field} is not PKG=N")
+        parts[name] = int(count)
+    return parts
+
+
+def split(binary: dict, count: int) -> list[list[str]]:
+    """The command line of each of count parts of a kept test binary, by turns over the tests it lists."""
+    command = binary["command"]
+    if count == 1 or flag(command, "test.run")[0] > 0:
+        return [command]
+    listed = subprocess.run([command[0], "-test.list=."], cwd=binary["cwd"], env=binary["env"], capture_output=True,
+                            text=True, check=True).stdout
+    tests = re.findall(r"(?m)^(?:Test|Example|Fuzz)\w*$", listed)
+    return [[*command, f"-test.run=^({'|'.join(tests[i::count])})$"] for i in range(min(count, len(tests)))] or [command]
+
+
+class Unit:
+    """What a slot runs: a package's test binary, a part of a long one, a script test, or a command."""
+
+    def __init__(self, name: str, run, expected: float = 0.0):
+        self.name = name
+        self.run = run  # run(number, copy, slot, deadline) says whether it ran to its end
+        self.expected = expected  # seconds, until a run has shown them
+        self.seconds: list[float] = []  # of each run that ended
+        self.copies: set[int] = set()  # the ones running now
+
+    def started(self) -> int:
+        return len(self.seconds) + len(self.copies)
+
+    def takes(self) -> float:
+        return max(self.seconds, default=self.expected)
 
 
 class Tally:
@@ -330,10 +400,11 @@ class Tally:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.tests: dict[str, dict[str, int]] = {}
         self.failures: list[dict] = []
+        self.longest: dict[str, float] = {}  # seconds of each Go test's longest run
         self.lock = threading.Lock()  # script tests finish on several threads
         self.meta = {"suite": suite, "command": command, "cpu_max": limit,
                      "started": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                     "passes": 0, "seconds": 0.0, "pass_seconds": []}
+                     "passes": 0, "seconds": 0.0, "units": {}}
 
     def count(self, test: str, outcome: str, output: list[str], pass_number: int) -> None:
         with self.lock:
@@ -356,7 +427,10 @@ class Tally:
 
     def save(self) -> pathlib.Path:
         path = self.out / f"{self.suite}.json"
-        data = dict(self.meta, tests=dict(sorted(self.tests.items())), failures=self.failures)
+        with self.lock:
+            # What a long part holds: a test alone longer than its share cannot be split.
+            longest = dict(sorted(self.longest.items(), key=lambda item: -item[1])[:LONGEST])
+            data = dict(self.meta, longest=longest, tests=dict(sorted(self.tests.items())), failures=list(self.failures))
         stats = self.dir / "throttle.jsonl"
         if stats.exists():
             lines = [json.loads(line) for line in stats.read_text().splitlines() if line.strip()]
@@ -414,7 +488,10 @@ def read_go_events(stream, tally: Tally, pass_number: int, log, cut: threading.E
                 failed_packages.add(package)
                 if cut.is_set():
                     continue
-            tally.count(f"{package} {top}", action, text, pass_number)
+            name = f"{package} {top}"
+            tally.count(name, action, text, pass_number)
+            with tally.lock:
+                tally.longest[name] = max(tally.longest.get(name, 0), event.get("Elapsed") or 0)
 
 
 @contextlib.contextmanager
@@ -448,55 +525,83 @@ def bounded(command: list[str], deadline: float, **popen):
         timer.cancel()
 
 
-def run_counted(command: list[str], name: str, tally: Tally, pass_number: int, deadline: float, **popen) -> list[str]:
-    """One run of command as one test, its exit status the verdict; returns its output."""
+def run_counted(command: list[str], name: str, tally: Tally, number: int, deadline: float, **popen) -> bool:
+    """One run of command as one test, its exit status the verdict; whether it ended before the deadline."""
     with bounded(command, deadline, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **popen) as (proc, cut):
         output = list(collections.deque(proc.stdout, maxlen=OUTPUT_LINES))
         code = proc.wait()
-    if not cut.is_set():
-        tally.count(name, "pass" if code == 0 else "fail", output, pass_number)
-    return output
+    if cut.is_set():
+        return False
+    tally.count(name, "pass" if code == 0 else "fail", output, number)
+    return True
 
 
-def run_pass(command: list[str], name: str, tally: Tally, pass_number: int, deadline: float, go: bool) -> None:
-    """One pass of command, ended at the deadline, its log kept beside the results."""
-    log_path = tally.dir / f"pass{pass_number}.log"
-    with open(log_path, "w", encoding="utf-8", errors="replace") as log:
-        if go:
-            with bounded(command, deadline, env=tally.env(), stdout=subprocess.PIPE, stderr=log) as (proc, cut):
-                read_go_events(proc.stdout, tally, pass_number, log, cut)
-                proc.wait()
-        else:
-            log.writelines(run_counted(command, name, tally, pass_number, deadline, env=tally.env()))
-    if log_path.stat().st_size == 0:
-        log_path.unlink()
+def run_go(command: list[str], tally: Tally, number: int, deadline: float, **popen) -> bool:
+    """One run of a command that prints go test -json events; whether it ended before the deadline."""
+    with open(tally.dir / "go.log", "a", encoding="utf-8", errors="replace") as log:
+        with bounded(command, deadline, stdout=subprocess.PIPE, stderr=log, **popen) as (proc, cut):
+            read_go_events(proc.stdout, tally, number, log, cut)
+            proc.wait()
+    return not cut.is_set()
 
 
-def passes(tally: Tally, minutes: float, max_passes: int, one_pass) -> None:
-    """Run one_pass(n, deadline) until the budget would run out: a pass starts only when the last one would fit."""
+def run_units(tally: Tally, units: list[Unit], jobs: int, minutes: float, max_runs: int) -> None:
+    """Keep jobs slots busy until every unit has max_runs runs or the budget ends.
+
+    A free slot takes the unit with the fewest runs, the longest of those first, and one running already
+    only when nothing else is left to start. One whose longest run would not fit in the time left is not
+    started again."""
     start = time.monotonic()
-    budget = minutes * 60
-    deadline = start + budget
-    while tally.meta["passes"] < max_passes:
-        spent = time.monotonic() - start
-        durations = tally.meta["pass_seconds"]
-        if durations and spent + durations[-1] > budget:
-            break
-        began = time.monotonic()
-        one_pass(tally.meta["passes"] + 1, deadline)
-        durations.append(round(time.monotonic() - began, 1))
-        tally.meta["passes"] += 1
-        tally.meta["seconds"] = round(time.monotonic() - start, 1)
-        tally.save()
-        if time.monotonic() >= deadline:
-            break
+    deadline = start + minutes * 60
+    changed = threading.Condition()
+    saved = [start]
+
+    def record(now: float) -> None:
+        tally.meta["passes"] = min(len(unit.seconds) for unit in units)
+        tally.meta["seconds"] = round(now - start, 1)
+        tally.meta["units"] = {unit.name: [round(s, 1) for s in unit.seconds] for unit in units}
+
+    def keep_busy(slot: int) -> None:
+        while True:
+            with changed:
+                while True:
+                    left = deadline - time.monotonic()
+                    ready = [unit for unit in units if unit.started() < max_runs and unit.takes() < left]
+                    if ready:
+                        break
+                    if not any(unit.copies for unit in units):
+                        return
+                    changed.wait()
+                unit = min(ready, key=lambda unit: (bool(unit.copies), unit.started(), -unit.takes()))
+                number = unit.started() + 1
+                copy = min(set(range(len(unit.copies) + 1)) - unit.copies)
+                unit.copies.add(copy)
+            began, whole = time.monotonic(), False
+            try:
+                whole = unit.run(number, copy, slot, deadline)
+            finally:
+                with changed:
+                    now = time.monotonic()
+                    unit.copies.remove(copy)
+                    if whole:
+                        unit.seconds.append(now - began)
+                    record(now)
+                    if now - saved[0] > 30:  # what a job that is ended early leaves
+                        saved[0] = now
+                        tally.save()
+                    changed.notify_all()
+
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        for future in [pool.submit(keep_busy, slot) for slot in range(jobs)]:
+            future.result()
+    tally.save()
 
 
-def exec_prefix(args) -> list[str]:
+def exec_prefix(args, slot: int) -> list[str]:
     if getattr(args, "plain", False):
         return []
     return [sys.executable, "-B", str(SELF), "exec", "--quota", str(args.quota),
-            "--period-ms", "%d-%d" % args.period_ms, "--burners", str(args.burners), "--"]
+            "--period-ms", "%d-%d" % args.period_ms, "--burners", str(args.burners), "--slot", str(slot), "--"]
 
 
 def cpu_max(quota: float, period_ms: int) -> str:
@@ -519,8 +624,42 @@ def period_range(text: str) -> tuple[int, int]:
     return low, high
 
 
+def share(text: str) -> tuple[int, int]:
+    """--shard K/N."""
+    match = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", text)
+    if not match or int(match[1]) > int(match[2]):
+        raise argparse.ArgumentTypeError(f"{text} is not K/N with 1 <= K <= N")
+    return int(match[1]), int(match[2])
+
+
 def after_dashes(command: list[str]) -> list[str]:
     return command[1:] if command[:1] == ["--"] else command
+
+
+def go_units(args, command: list[str], skipped: list[str], tally: Tally, scratch: pathlib.Path) -> list[Unit]:
+    """A unit for each package go test ARGS tests, or for each part of one."""
+    kept = scratch / "binaries"
+    kept.mkdir()
+    build = go_command(command, [sys.executable, "-B", str(SELF), "capture", str(kept), "--"], skipped)
+    print(f"test-under-load: {shlex.join(build)}", flush=True)
+    # A package that does not build is a failure like any other; its events say so.
+    run_go(build, tally, 1, time.monotonic() + 3600, env=tally.env())
+    subprocess.run(["go", "build", "-o", str(scratch / "test2json"), "cmd/test2json"], check=True)
+    test2json = [str(scratch / "test2json"), "-t", "-p"]
+    chained = shlex.split(flag(command, "exec")[1] or "")
+    units = []
+    binaries = [json.loads(path.read_text()) for path in kept.glob("*/run.json")]
+    for binary in sorted(binaries, key=lambda binary: binary["package"]):
+        package = binary["package"]
+        count = next((n for name, n in args.parts.items() if f"/{package}".endswith(f"/{name}")), 1)
+        parts = split(binary, count)
+        for i, part in enumerate(parts, 1):
+            def run(number, _copy, slot, deadline, part=part, binary=binary):
+                return run_go([*test2json, binary["package"], *exec_prefix(args, slot), *chained, *part],
+                              tally, number, deadline, cwd=binary["cwd"], env=binary["env"])
+
+            units.append(Unit(package + (f" part {i} of {len(parts)}" if len(parts) > 1 else ""), run))
+    return units
 
 
 def run_command(args) -> int:
@@ -528,22 +667,26 @@ def run_command(args) -> int:
     if not command:
         print("test-under-load: run needs a command after --", file=sys.stderr)
         return 2
-    out = pathlib.Path(args.out)
     go = command[:2] == ["go", "test"]
     # backend-integration-2's entries are backend-integration's: one list for every shard.
     skipped = skip_list(pathlib.Path(args.skip_file), re.sub(r"-[0-9]+$", "", args.suite))
-    if go:
-        full = go_command(command, exec_prefix(args), skipped)
-    elif skipped:
+    if skipped and not go:
         print(f"test-under-load: {args.skip_file} names tests of {args.suite}, which is not go test", file=sys.stderr)
         return 2
-    else:
-        full = exec_prefix(args) + command
-    tally = Tally(args.suite, out, full, None if args.plain else cpu_max_range(args.quota, args.period_ms))
-    print(f"test-under-load: {shlex.join(full)}", flush=True)
-    passes(tally, args.minutes, args.max_passes,
-           lambda n, deadline: run_pass(full, shlex.join(command), tally, n, deadline, go))
-    print(f"test-under-load: {tally.meta['passes']} passes in {tally.meta['seconds']}s; wrote {tally.save()}", flush=True)
+    tally = Tally(args.suite, pathlib.Path(args.out), command,
+                  None if args.plain else cpu_max_range(args.quota, args.period_ms))
+    with tempfile.TemporaryDirectory(prefix="test-under-load-") as scratch:
+        if go:
+            units = go_units(args, command, skipped, tally, pathlib.Path(scratch))
+        else:
+            name = shlex.join(command)
+            units = [Unit(name, lambda number, _copy, slot, deadline: run_counted(
+                exec_prefix(args, slot) + command, name, tally, number, deadline, env=tally.env()))]
+        jobs = args.jobs or (int(flag(command, "p")[1] or os.cpu_count() or 1) if go else 1)
+        if units:
+            run_units(tally, units, jobs, args.minutes, args.max_passes)
+    print(f"test-under-load: {tally.meta['passes']} to {max((len(u.seconds) for u in units), default=0)} runs of "
+          f"{len(units)} units in {tally.meta['seconds']}s; wrote {tally.save()}", flush=True)
     return 0
 
 
@@ -553,33 +696,44 @@ def run_scripts(args) -> int:
     tracked = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, text=True,
                              check=True).stdout.split("\0")
     skipped = set(skip_list(pathlib.Path(args.skip_file), "scripts"))
-    tests = [t for t in run_tests.selected(tracked)
+    index, count = args.shard
+    tests = [t for t in run_tests.shard(run_tests.selected(tracked), index, count)
              if t not in skipped and (not args.filters or any(f in t for f in args.filters))]
-    # The slowest first, as run_tests.py starts them, so none is left alone at a pass's end.
-    tests.sort(key=lambda t: -run_tests.SLOWEST.get(t, run_tests.SECONDS))
     if not tests:
         print("test-under-load: no script test to run", file=sys.stderr)
         return 2
-    tally = Tally("scripts", pathlib.Path(args.out), ["scripts/run_tests.py", *args.filters],
+    tally = Tally("scripts" if count == 1 else f"scripts-{index}", pathlib.Path(args.out),
+                  ["scripts/run_tests.py", *args.filters],
                   cpu_max_range(args.quota, args.period_ms))
     env = tally.env()
     env.pop("GITHUB_ACTIONS", None)  # each test's own output, not an Actions log group
+    copying = threading.Lock()
 
-    def one_pass(number: int, deadline: float) -> None:
-        with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            for future in [pool.submit(run_counted, exec_prefix(args) + run_tests.command(test), test, tally, number,
-                                       deadline, cwd=repo, env=env) for test in tests]:
-                future.result()
+    with tempfile.TemporaryDirectory(prefix="test-under-load-") as scratch:
+        def checkout(copy: int) -> pathlib.Path:
+            """Where a test's copy'th run at once runs: tests keep to files of their own, but not from themselves."""
+            if copy == 0:
+                return repo
+            path = pathlib.Path(scratch) / f"checkout-{copy}"
+            with copying:
+                if not path.exists():
+                    subprocess.run(["cp", "-a", str(repo), str(path)], check=True)
+            return path
 
-    passes(tally, args.minutes, args.max_passes, one_pass)
-    print(f"test-under-load: {len(tests)} script tests, {tally.meta['passes']} passes; wrote {tally.save()}",
-          flush=True)
+        # A script test is mostly one busy process, so its known seconds stretch by the quota.
+        units = [Unit(test, lambda number, copy, slot, deadline, test=test: run_counted(
+                          exec_prefix(args, slot) + run_tests.command(test), test, tally, number, deadline,
+                          cwd=checkout(copy), env=env),
+                      run_tests.SLOWEST.get(test, run_tests.SECONDS) * 100 / args.quota) for test in tests]
+        run_units(tally, units, args.jobs, args.minutes, args.max_passes)
+    print(f"test-under-load: {len(tests)} script tests, {tally.meta['passes']} to "
+          f"{max(len(unit.seconds) for unit in units)} runs each; wrote {tally.save()}", flush=True)
     return 0
 
 
 LOAD_SUITES = {"backend-unit": ["backend-unit"],
                "backend-integration": [f"backend-integration-{n}" for n in (1, 2, 3)],
-               "operator": ["operator"], "scripts": ["scripts"]}
+               "operator": ["operator"], "scripts": ["scripts-1", "scripts-2"]}
 CLOCK_DATES = ["+60d", "2027-01-31T23:50:00Z", "2028-02-29T12:00:00Z"]
 CLOCK_SUITES = ["backend-unit", "backend-integration-1", "backend-integration-2", "backend-integration-3",
                 "operator", "cli"]
@@ -590,7 +744,8 @@ def plan(args) -> int:
     names = [] if args.packages else [n.strip() for n in (args.suites or "").split(",") if n.strip()]
     if args.schedule:
         names = [*LOAD_SUITES, "clock"]
-    unknown = [n for n in names if n not in LOAD_SUITES and n != "clock"]
+    jobs = [job for suite in LOAD_SUITES.values() for job in suite]
+    unknown = [n for n in names if n not in [*LOAD_SUITES, *jobs, "clock"]]
     if unknown:
         print(f"test-under-load: no suite {', '.join(unknown)}: {', '.join([*LOAD_SUITES, 'clock'])}", file=sys.stderr)
         return 2
@@ -601,7 +756,7 @@ def plan(args) -> int:
         print(f"test-under-load: dates is a JSON list of +Nd or UTC times, clock suites one of {CLOCK_SUITES}",
               file=sys.stderr)
         return 2
-    load = [suite for name in names for suite in LOAD_SUITES.get(name, [])]
+    load = [job for name in names if name != "clock" for job in LOAD_SUITES.get(name, [name])]
     clock = "clock" in names and dates and clock_suites
     print(f"load={json.dumps(load)}")
     print(f"dates={json.dumps(dates if clock else [])}")
@@ -655,20 +810,24 @@ def report(args) -> int:
     lines = ["## Tests on a starved CPU or at a later date" if len(limits) < len(results) else "## Tests on a starved CPU", ""]
     if limits:
         lines += [f"A starved suite ran each test process in a cgroup of its own at cpu.max `{', '.join(limits)}` "
-                  "(microseconds of CPU per period) beside two busy loops, by `scripts/test-under-load.py`.", ""]
-    lines += ["| suite | passes | minutes | tests | failed | fewer than %d runs | throttled periods |" % args.min_runs,
-              "| --- | --- | --- | --- | --- | --- | --- |"]
+                  "(microseconds of CPU per period) beside a busy loop on each CPU it may use, by "
+                  "`scripts/test-under-load.py`.", ""]
+    lines += ["| suite | runs of each | minutes | tests | failed | fewer than %d runs | only skipped | throttled periods |"
+              % args.min_runs, "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     failed, few = [], []
     for path, result in loaded:
         tests = result["tests"]
         bad = sorted((t for t, n in tests.items() if n["fails"]), key=lambda t: (-tests[t]["fails"] / tests[t]["runs"], t))
-        low = sorted(t for t, n in tests.items() if n["runs"] < args.min_runs and not n["fails"])
+        # A test that always skips wants a service no suite has: it has no runs to count.
+        low = sorted(t for t, n in tests.items() if 0 < n["runs"] < args.min_runs and not n["fails"])
         failed += [(path, result, t) for t in bad]
         few.append((result["suite"], [(t, tests[t]["runs"], tests[t]["skips"]) for t in low]))
+        ran = [n["runs"] for n in tests.values() if n["runs"]]
+        runs = " to ".join(str(n) for n in sorted({min(ran, default=0), max(ran, default=0)}))
         throttle = result.get("throttle") or {}
         held = f"{throttle['throttled']} of {throttle['periods']}" if throttle.get("periods") else "none recorded"
-        lines.append(f"| {result['suite']} | {result['passes']} | {result['seconds'] / 60:.0f} | {len(tests)} | "
-                     f"{len(bad)} | {len(low)} | {held} |")
+        lines.append(f"| {result['suite']} | {runs} | {result['seconds'] / 60:.0f} | {len(tests)} | "
+                     f"{len(bad)} | {len(low)} | {len(tests) - len(ran)} | {held} |")
     lines.append("")
     table = ["| suite | test | failed | runs | rate |", "| --- | --- | --- | --- | --- |"]
     for _, result, test in failed:
@@ -730,29 +889,41 @@ def main(argv: list[str]) -> int:
         p.add_argument("--quota", type=float, default=30.0, help="percent of one CPU per period (30)")
         p.add_argument("--period-ms", type=period_range, default="200-400", metavar="MS|LOW-HIGH",
                        help="the cgroup's CPU period, or the range each process draws its own from (200-400)")
-        p.add_argument("--burners", type=int, default=2,
+        # A second loop, on a CPU of its own, takes half the quota from a test that keeps one CPU busy: every run
+        # took twice as long, and no more of the old flakes failed (w6/442).
+        p.add_argument("--burners", type=int, default=1,
                        help="busy loops beside each test process, in its cgroup, that keep it out of quota, and the CPUs"
-                            " it gets, one each (2; 0 leaves it every CPU)")
+                            " it gets, one each (1; 0 leaves it every CPU)")
 
     p_exec = sub.add_parser("exec", help="run a command in a starved cgroup of its own")
     starve(p_exec)
+    p_exec.add_argument("--slot", type=int, help="which of the commands run at once this is: they share the CPUs evenly")
     p_exec.add_argument("command", nargs=argparse.REMAINDER)
     for name in ("run", "scripts"):
         p = sub.add_parser(name)
         starve(p)
         p.add_argument("--out", required=True, help="directory for SUITE.json and the failures' output")
-        p.add_argument("--minutes", type=float, default=45.0, help="time budget for the passes (45)")
-        p.add_argument("--max-passes", type=int, default=1_000_000, help="stop after this many passes")
+        p.add_argument("--minutes", type=float, default=45.0, help="time budget (45)")
+        p.add_argument("--max-passes", type=int, default=20, help="stop once each package or file ran this often (20)")
         p.add_argument("--skip-file", default=str(SKIP_FILE))
         if name == "run":
             p.add_argument("--suite", required=True, help="the suite's name in reports and the skip list")
             p.add_argument("--plain", action="store_true",
                            help="count and report as usual, with no cgroup (a run at another date)")
+            p.add_argument("--jobs", type=int, default=0, help="test binaries at once (go test's -p, or one per CPU)")
+            p.add_argument("--parts", type=package_parts, default={}, metavar='"PKG=N ..."',
+                           help="run these packages in N parts, each some of the tests, side by side")
             p.add_argument("command", nargs=argparse.REMAINDER)
         else:
-            p.add_argument("--jobs", type=int, default=3 * (os.cpu_count() or 1),
-                           help="test files at once (3 per CPU: each gets 30%% of one)")
+            p.add_argument("--jobs", type=int, default=2 * (os.cpu_count() or 1),
+                           help="test files at once (2 per CPU: a third would leave them waiting for each other, not"
+                                " stalled)")
+            p.add_argument("--shard", type=share, default="1/1", metavar="K/N",
+                           help="only the Kth of the N shares scripts/run_tests.py makes of the tests")
             p.add_argument("filters", nargs="*", help="only the tests whose path contains one of these")
+    p_capture = sub.add_parser("capture", help="go test's -exec while run builds: keep the test binary in DIR")
+    p_capture.add_argument("directory")
+    p_capture.add_argument("command", nargs=argparse.REMAINDER)
     p_plan = sub.add_parser("plan", help="the jobs a run of test-under-load.yml runs")
     p_plan.add_argument("--suites", default="")
     p_plan.add_argument("--packages", default="")
@@ -774,6 +945,8 @@ def main(argv: list[str]) -> int:
         return report(args)
     if args.mode == "revert":
         return revert(args.commits)
+    if args.mode == "capture":
+        return capture(args.directory, after_dashes(args.command))
     if args.mode == "plan":
         try:
             return plan(args)
@@ -792,7 +965,7 @@ def main(argv: list[str]) -> int:
             if not command:
                 print("test-under-load: exec needs a command", file=sys.stderr)
                 return 2
-            return execute(args.quota, args.period_ms, command, args.burners)
+            return execute(args.quota, args.period_ms, command, args.burners, args.slot)
         if args.mode == "run":
             return run_command(args)
         return run_scripts(args)

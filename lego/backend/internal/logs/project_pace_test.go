@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -192,14 +193,13 @@ func measureTailTurns(t *testing.T, svc *Service, query url.Values, polls *talli
 
 // A project tail of 100 web services re-lists its pods and polls the store
 // at the rate a 20-service tail did, every service taking its turn, and
-// every service's request line still streams (w4/m886).
+// every service's request line still streams (w4/m886). On the bubble's clock:
+// on the machine's, a stalled process had 80 of the window's polls and missed
+// some services' turn (w6/442).
 func TestProjectTailOfAHundredResourcesPollsAsTwentyDid(t *testing.T) {
 	const interval = 10 * time.Millisecond
 	const window = 300 * time.Millisecond
-	// Once open, a 100-resource tail polls for 20 a tick, so 40 a tick is far
-	// above it and far below the 100 an unpaced tail polls. A slow machine
-	// only delivers fewer ticks.
-	const ceiling = 2 * tailPaceUnit * int(window/interval+1)
+	const ceiling = tailPaceUnit * int(window/interval+1)
 	check := func(t *testing.T, what string, steady map[string]int) {
 		t.Helper()
 		total := 0
@@ -217,27 +217,31 @@ func TestProjectTailOfAHundredResourcesPollsAsTwentyDid(t *testing.T) {
 	}
 
 	t.Run("pod lists", func(t *testing.T) {
-		svc, lists, ids := paceFixture(maxLogResources, interval)
-		steady, _ := measureTailTurns(t, svc, url.Values{"project": {"prj-observed"}, "type": {LogTypeApp}}, &lists.tallies, ids, window)
-		check(t, "pod lists", steady)
+		synctest.Test(t, func(t *testing.T) {
+			svc, lists, ids := paceFixture(maxLogResources, interval)
+			steady, _ := measureTailTurns(t, svc, url.Values{"project": {"prj-observed"}, "type": {LogTypeApp}}, &lists.tallies, ids, window)
+			check(t, "pod lists", steady)
+		})
 	})
 
 	t.Run("request polls", func(t *testing.T) {
-		svc, _, ids := paceFixture(maxLogResources, interval)
-		svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return "pro", nil })
-		at := time.Now().UTC().Format(time.RFC3339Nano)
-		polls := &tallies{by: map[string]int{}}
-		svc.History = func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
-			polls.add(q.App)
-			return []LogEntry{{Timestamp: at, Message: "request of " + q.App, Labels: map[string]string{LabelType: LogTypeRequest}}}, nil
-		}
-		steady, body := measureTailTurns(t, svc, url.Values{"project": {"prj-observed"}, "type": {LogTypeRequest}}, polls, ids, window)
-		check(t, "store polls", steady)
-		got := tailResources(t, body)
-		for _, id := range ids {
-			if len(got[id]) != 1 {
-				t.Errorf("%s streamed %v, want its one request line", id, got[id])
+		synctest.Test(t, func(t *testing.T) {
+			svc, _, ids := paceFixture(maxLogResources, interval)
+			svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return "pro", nil })
+			at := time.Now().UTC().Format(time.RFC3339Nano)
+			polls := &tallies{by: map[string]int{}}
+			svc.History = func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+				polls.add(q.App)
+				return []LogEntry{{Timestamp: at, Message: "request of " + q.App, Labels: map[string]string{LabelType: LogTypeRequest}}}, nil
 			}
-		}
+			steady, body := measureTailTurns(t, svc, url.Values{"project": {"prj-observed"}, "type": {LogTypeRequest}}, polls, ids, window)
+			check(t, "store polls", steady)
+			got := tailResources(t, body)
+			for _, id := range ids {
+				if len(got[id]) != 1 {
+					t.Errorf("%s streamed %v, want its one request line", id, got[id])
+				}
+			}
+		})
 	})
 }

@@ -657,10 +657,11 @@ func TestMergePullRequestAsyncLandsTheStackAndWaitsForItsResult(t *testing.T) {
 		t.Fatalf("merge after a failed read = %+v err=%v polled=%v", got, err, api.polled)
 	}
 
-	// Still landing at the bound: pending, which only the bound ends.
+	// Still landing at the bound: pending, which only the bound ends. A second,
+	// since a starved CPU left a bound of 50 ms no time for a read (w6/442).
 	api = asyncMergeAPI(http.StatusAccepted, asyncPending, asyncPending)
 	start := time.Now()
-	got, err = asyncMergeClient(t, api, 50*time.Millisecond).MergePullRequestAsync(context.Background(), 42, "octo", "repo", 7, MergeOptions{SHA: pullsTestHead, Base: "main"})
+	got, err = asyncMergeClient(t, api, time.Second).MergePullRequestAsync(context.Background(), 42, "octo", "repo", 7, MergeOptions{SHA: pullsTestHead, Base: "main"})
 	if err != nil || got != (AsyncMergeResult{Status: AsyncMergePending, Method: MergeMethodSquash}) || len(api.polled) < 2 || time.Since(start) > 5*time.Second {
 		t.Fatalf("pending merge = %+v err=%v polled=%d", got, err, len(api.polled))
 	}
