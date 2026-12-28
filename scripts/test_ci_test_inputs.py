@@ -108,12 +108,17 @@ class Shell(unittest.TestCase):
         runner="$repo_root/scripts/d.sh"
         bash "$runner" --check
         echo "see docs/e.md" >&2
+        VALUES="${VALUES_FILE:-deploy/values.yaml}"
+        bash "${PROBE:-scripts/f.sh}"
+        probe="${PROBE_SCRIPT:-scripts/g.sh}"
+        bash "$probe"
         """
         got = cti.shell_words(src)
         for word in ["scripts/a.sh", cti.HOLE + "/lib/b.sh", "scripts/t1.py", "scripts/t2.py",
-                     cti.HOLE + "/scripts/d.sh"]:
+                     cti.HOLE + "/scripts/d.sh", "scripts/f.sh", "scripts/g.sh"]:
             self.assertIn((word, True), got)
-        for word in ["scripts/c.sh", "scripts/needle.sh", "deploy/x.yaml", "docs/e.md"]:
+        # A `${name:-path}` default is what the script reads unless overridden.
+        for word in ["scripts/c.sh", "scripts/needle.sh", "deploy/x.yaml", "docs/e.md", "deploy/values.yaml"]:
             self.assertIn((word, False), got, "named, so read, but not run")
         self.assertFalse(any("commented" in word for word, _ in got))
 

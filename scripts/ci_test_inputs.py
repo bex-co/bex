@@ -180,6 +180,9 @@ _COMMENT = re.compile(r"^\s*(//|\*|/\*)")
 # Shell (and the YAML and Python a workflow runs): a path is any word, quoted
 # or not, and a `$var`, `${…}` or `$(…)` before a `/` is a hole.
 _SHELL_HOLE = re.compile(r"(?:\$\{[^}\n]*\}|\$\((?:[^()\n]|\([^()\n]*\))*\)|\$\w+)(?=/)")
+# `${name:-path}` (or `-`, `:=`, `=`) reads its default path when nothing
+# overrides it: the default stands for the whole expansion.
+_SHELL_DEFAULT = re.compile(r"\$\{\w+:?[-=]([^\s${}]*)\}")
 _SHELL_COMMENT = re.compile(r"(?:^|\s)#(?:\s.*)?$")
 _SHELL_WORD = re.compile(r"(?<![\w.@*/-])(?:\0/)?[\w.@*-]+(?:/[\w.@*-]+)*")
 # `name=path`, and a later `$name` or `${name}` that runs it.
@@ -377,7 +380,7 @@ def shell_words(text: str) -> list[tuple[str, bool]]:
         return run is not None and not {"-n", "-c"} & set((run.group("flags") or "").split())
 
     for line in text.replace("\\\n", " ").splitlines():
-        line = _SHELL_COMMENT.sub("", _SHELL_HOLE.sub(HOLE, line))
+        line = _SHELL_COMMENT.sub("", _SHELL_DEFAULT.sub(r"\1", _SHELL_HOLE.sub(HOLE, line)))
         quoted = _single_quoted(line)
         if assignment := _SHELL_ASSIGN.match(line):
             assigned[assignment[1]] = assignment[2]
