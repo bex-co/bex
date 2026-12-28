@@ -4,8 +4,9 @@ Two captures of the one running database on the reference Render account that be
 
 - **2026-12-01, about 12:55 UTC (w6/200):** the WAL settings, `max_connections` and `shared_buffers`, on PostgreSQL 17.9.
 - **2026-12-21, about 08:20 UTC (w6/296):** every setting that does not read PostgreSQL's default, the reserved connections, the data checksums, the worker counts and the locale, on PostgreSQL 17.12 (`Debian 17.12-1.pgdg12+1`). The locale answers are in [postgres-locale.md](postgres-locale.md#the-reference-database-2026-12-21).
+- **2026-12-28, 21:38 UTC (w6/200):** the WAL settings of a Free 1 GB database on 17.12, created for the read and deleted after it ([§ A Free database](#a-free-database-2026-12-28)).
 
-Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/{postgresId}/connection-info` (Render's audit log records a `ViewConnectionInfoEvent` for the second), then ran `psql` over the external connection with `PGOPTIONS='-c default_transaction_read_only=on'`, and read `pg_settings`, `SHOW` and `pg_database` only. On 2026-12-21 the session read `default_transaction_read_only` `on`. The account's other two databases are suspended: a 20 GB `basic_256mb` on PostgreSQL 16, and a legacy `starter` on 14. It has no Free database and no 5 GB one, and creating either is a write.
+Nothing was written to the reference database. Each capture of it used `GET /v1/postgres` and `GET /v1/postgres/{postgresId}/connection-info` (Render's audit log records a `ViewConnectionInfoEvent` for the second), then ran `psql` over the external connection with `PGOPTIONS='-c default_transaction_read_only=on'`, and read `pg_settings`, `SHOW` and `pg_database` only. On 2026-12-21 the session read `default_transaction_read_only` `on`. The account's other two databases are suspended: a 20 GB `basic_256mb` on PostgreSQL 16, and a legacy `starter` on 14. It has no 5 GB one.
 
 ## The settings
 
@@ -46,10 +47,10 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `max_parallel_workers_per_gather` | 1 | configuration file | — | 2; 1 since [w6/311](../../.pm/w6/done/311.md) | — |
 | `max_standby_archive_delay` | -1 | configuration file | — | 30 s; -1 since [w6/313](../../.pm/w6/done/313.md) | — |
 | `max_standby_streaming_delay` | -1 | configuration file | — | 30 s; -1 since [w6/313](../../.pm/w6/done/313.md) | — |
-| `max_wal_senders` | 6 | configuration file | 6 | 10 | [w6/295](../../.pm/w6/blocked/295.md) |
+| `max_wal_senders` | 6 | configuration file | 6 | 10 | [w6/295](../../.pm/w6/done/295.md) |
 | `max_wal_size` | 128 MB | configuration file | 128 MB | 128 MB at 1 GB | — |
 | `max_worker_processes` | 8 | configuration file | — | 32; 8 since [w6/311](../../.pm/w6/done/311.md), from a running database's next restart | — |
-| `password_encryption` | md5 | configuration file | — | scram-sha-256 | [w6/295](../../.pm/w6/blocked/295.md) |
+| `password_encryption` | md5 | configuration file | — | scram-sha-256 | [w6/295](../../.pm/w6/done/295.md) |
 | `port` | 5432 | configuration file | — | 5432 | — |
 | `random_page_cost` | 1.1 | configuration file | — | 4; 1.1 since [w6/310](../../.pm/w6/done/310.md) | — |
 | `shared_buffers` | 64 MB | configuration file | 64 MB | 64 MB | — |
@@ -61,7 +62,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `TimeZone` | UTC | database | — | `Etc/UTC`; `UTC` from the configuration file since [w6/313](../../.pm/w6/done/313.md) | — |
 | `unix_socket_permissions` | 0777 | configuration file | — | 0777 | — |
 | `wal_compression` | lz4 | configuration file | off (`default`) | off; lz4 on 15 and later since [w6/293](../../.pm/w6/done/293.md) | — |
-| `wal_level` | replica | configuration file | replica | logical | [w6/295](../../.pm/w6/blocked/295.md) |
+| `wal_level` | replica | configuration file | replica | logical | [w6/295](../../.pm/w6/done/295.md) |
 | `wal_receiver_status_interval` | 10 s | configuration file | — | 10 s | — |
 | `work_mem` | 1654 kB | configuration file | — | 4 MB; 1654 kB, the same per 256 MB of the plan's RAM, since [w6/310](../../.pm/w6/done/310.md) | — |
 | `wal_keep_size` | 0 | default | 0 | 0 at 1 GB | — |
@@ -70,12 +71,12 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `checkpoint_timeout` | 300 s | default | 300 s | 300 s | — |
 | `checkpoint_completion_target` | 0.9 | default | 0.9 | 0.9 | — |
 | `wal_segment_size` | 16 MB | default | 16 MB | 16 MB | — |
-| `wal_log_hints` | off | default | off | on | [w6/295](../../.pm/w6/blocked/295.md) |
+| `wal_log_hints` | off | default | off | on | [w6/295](../../.pm/w6/done/295.md) |
 | `full_page_writes` | on | default | on | on | — |
 | `max_replication_slots` | 10 | default | 10 | 32; 10 since [w6/315](../../.pm/w6/done/315.md), from a running database's next restart, and 32 on a publisher and on a subscriber below 18 | — |
 | `superuser_reserved_connections` | 3 | default | — | 3 | — |
 | `reserved_connections` | 0 | default | — | 0 | — |
-| `data_checksums` | on | (initdb) | on | off on 13–17; on for every new database since [w6/294](../../.pm/w6/done/294.md) | [w6/295](../../.pm/w6/blocked/295.md), for databases made before |
+| `data_checksums` | on | (initdb) | on | off on 13–17; on for every new database since [w6/294](../../.pm/w6/done/294.md) | [w6/295](../../.pm/w6/done/295.md), for databases made before |
 | `pg_stat_statements.track` | top | default | — | all; top since [w6/314](../../.pm/w6/done/314.md) | — |
 
 ## What the settings show
@@ -114,10 +115,27 @@ Render's Logs carry each of these lines whole as the message. Read on 2026-12-22
 - Every minute one address inside Render's network opened two connections that closed before naming a role, then a `postgres` session of about 3 s that logged no statement: 6 lines a minute, about 360 an hour. Its timing is a monitor's. Render's role settings keep its own sessions out of statement logging, not out of connection logging.
 - pgBackRest's `archive-push` lines appear in the same Logs, as `2026-12-22 12:02:57.206 P00   INFO: archive-push command begin …`.
 
+## A Free database (2026-12-28)
+
+`SHOW` over the external connection of a throwaway Free Postgres 17.12 in Oregon, created and deleted the same hour (w6/200):
+
+| setting                  | Render, Free 1 GB | Render, paid 1 GB |
+| ------------------------ | ----------------- | ----------------- |
+| `wal_keep_size`          | 0                 | 0                 |
+| `max_wal_size`           | 128 MB            | 128 MB            |
+| `min_wal_size`           | 80 MB             | 80 MB             |
+| `max_slot_wal_keep_size` | -1                | -1                |
+| `checkpoint_timeout`     | 300 s             | 300 s             |
+| `wal_segment_size`       | 16 MB             | 16 MB             |
+| `archive_mode`           | **off**           | on                |
+| `archive_timeout`        | 0                 | 300 s             |
+
+Only the archiving differs: Render keeps no recovery window for a Free database. bex keeps none either, since the plan has no backup ([ADR009](../ADR009-postgresql-management.md)), and runs the same three sizes. What `archive_mode` reads on a bex Free database was not compared; the table above is of a paid one.
+
 ## What bex does with the WAL settings
 
 - `walSizeParameters` (`lego/operator/internal/controller/database_wal.go`) runs Render's values on a 1 GB database: `wal_keep_size` 0, `max_wal_size` 128 MB and `min_wal_size` 80 MB, where bex ran 0 / 64 MB / 48 MB from 2026-12-01 (w6/m735).
-- A 5 GB database keeps bex's 0 / 320 MB / 80 MB until Render's 5 GB values are read. From 10 GB, bex keeps 512 MB / 1 GB / 80 MB.
+- A 5 GB database keeps bex's 0 / 320 MB / 80 MB by its own choice (signed off under the user's delegation of 2026-12-28): reading Render's takes a paid database. From 10 GB, bex keeps 512 MB / 1 GB / 80 MB.
 - See [ADR009 § WAL follows the storage size](../ADR009-postgresql-management.md#wal-follows-the-storage-size-w6m735).
 
 **On bex's 1 GB filesystem, Render's values hold about 50 MB less data.** The local reproduction ran `postgres:18.6` on a 1 GiB ext4 image formatted `mkfs.ext4 -m 0`, whose `df -kP` reads production's 996,780 KiB. It used `archive_mode` on, `wal_level` logical and `wal_log_hints` on, and wrote ten 1 MB rows of random bytes (`SET STORAGE EXTERNAL`) per transaction, every 0.5 s, until a write failed:
@@ -129,7 +147,7 @@ Render's Logs carry each of these lines whole as the message. Read on 2026-12-22
 
 ## Not captured: needs a write on Render
 
-- **A Free 1 GB database's settings.** Render allows one Free database per workspace, and creating one is a write.
+- **A Free 1 GB database's other settings.** Only the eight above were read.
 - **A 5 GB database's settings, and any other plan's.** This needs a paid create, which is billed until the database is deleted. It is also what would show whether the memory, parallel and connection settings follow the plan.
 - **How much incompressible data a Render 1 GB and a 5 GB database take before a write fails**, what Render reports then, and whether the server stays up. This takes filling a database, which the reference database, holding real data, must not take.
 

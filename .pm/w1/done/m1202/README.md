@@ -51,7 +51,7 @@ Total: **8 tasks, ~4h50m**.
 
 - **Keepalives in `primary_conninfo`, from bex's CloudNativePG build.** `primary_conninfo` is a fixed parameter a Cluster cannot set, and `STANDBY_TCP_USER_TIMEOUT` sets only the timeout that already fails to fire. A `net.ipv4.tcp_keepalive_time` pod sysctl through `spec.podSecurityContext` would also work, but it changes the Pod spec and so replaces every instance's Pod.
 - **Written where the file is written, not in `GetPrimaryConnInfo`.** That function also feeds the manager's Go connections (`PrimaryConnectionPool`, `WaitForPrimaryAvailable`, the WAL archive check). `keepalives_idle` is a libpq keyword and not a server setting: pgx sends keywords it does not know to the server as settings, which refuses the connection (`tcp_user_timeout` passes only because PostgreSQL has a setting of that name). `UpdateReplicaConfiguration` (`pkg/management/postgres/configuration.go:259`) is the one place standbys, designated primaries, joins, restores and demotions all go through.
-- **What this does not shorten.** A node whose processes are frozen while its kernel still answers acknowledges keepalives, so its receiver ends only once the node fence has powered the server off ([runbook](../../../../docs/runbooks/node-fence.md)). The time CloudNativePG takes to start a failover is [w6/m1094](../../../w6/blocked/m1094/README.md)'s question.
+- **What this does not shorten.** A node whose processes are frozen while its kernel still answers acknowledges keepalives, so its receiver ends only once the node fence has powered the server off ([runbook](../../../../docs/runbooks/node-fence.md)). The time CloudNativePG takes to start a failover is [w6/m1094](../../../w6/m1094/README.md)'s question.
 
 ## Source + Goal linkage
 

@@ -258,9 +258,9 @@ Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-C
 
 ### Still apart
 
-- bex's REST, GraphQL and MCP take a new default credential on a suspended database, and it applies after the resume. What Render's `POST /postgres/{postgresId}/credentials` answers there is in none of its docs, its OpenAPI spec or its bundle ([w6/472](../../.pm/w6/blocked/472.md)).
+- bex's REST, GraphQL and MCP take a new default credential on a suspended database, and it applies after the resume. Render's REST answers 404 `not found` there to creating, listing and deleting a credential, and `connection-info` still answers 200 (read 2026-12-28 on a throwaway Free database). [w6/472](../../.pm/w6/472.md) makes bex answer the same.
 - Render toasts "Deleted **`<username>`**." after a credential delete. bex toasts "Revocation requested for `<username>`.", because the login can still be waiting for its retirement when the delete answers (w6/447).
-- Render's description links "default credentials" to its credentials docs. bex's Postgres docs have no credentials section yet, so the words are plain. The section is drafted and waits for permission to publish it ([w6/449](../../.pm/w6/blocked/449.md)).
+- Render's description links "default credentials" to its credentials docs. bex's Postgres docs have no credentials section yet, so the words are plain. The section is drafted, and [w6/449](../../.pm/w6/449.md) publishes and links it.
 - Render's switch reads "Enabled" or "Disabled" beside it; bex's switch carries no state text, as its HA and Storage Autoscaling switches do not.
 - Render's confirmation asks the user to type a sudo command and warns of a restart or switchover; bex's asks for one click and says direct connections are unaffected ([bex ahead of Render](../ADR018/bex-ahead-of-render.md), w6/m1093).
 - A read replica's own Info has Render's read-only switch with Render's tooltip ([Read replica pages](#read-replica-pages-w6m1158)). The primary's Connections card still lists each replica's pooled URLs after its own, where Render's lists only the primary's; each replica's are on its own Connections card too.
