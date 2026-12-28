@@ -298,11 +298,11 @@ func TestEndedReadsAnswerADeadlineBeforeTheSweepPG(t *testing.T) {
 }
 
 // w22/m791: a record whose create is in flight. It is listed as creating and
-// routes a by-id verb; exactly one of the settle and the failure claims it;
-// the sweep of absent records leaves it alone; a failure reads errored, ended
-// at the failure, in the errored read; a terminate during the create keeps the
-// create until it is cleared; and a terminate of an errored record turns it
-// terminated.
+// routes a by-id verb; exactly one of the settle, the failure and a
+// terminate's end claims it; the sweep of absent records leaves it alone; a
+// failure reads errored, ended at the failure, in the errored read; a terminate
+// during the create keeps the create until it is cleared; and a terminate of
+// an errored record turns it terminated.
 func TestSandboxRecordCreatesInFlightPG(t *testing.T) {
 	ctx := context.Background()
 	st := openLifecyclePG(t)
@@ -353,6 +353,9 @@ func TestSandboxRecordCreatesInFlightPG(t *testing.T) {
 	if ok, _ := st.FailSandboxCreate(ctx, ws, settled, time.Now()); ok {
 		t.Fatal("a failure claimed a settled create")
 	}
+	if ok, err := st.EndSandboxCreate(ctx, ws, settled, time.Now()); err != nil || ok {
+		t.Fatalf("end of a settled create = %v (err %v), want it refused: its sandbox runs", ok, err)
+	}
 	if r, err := st.GetSandboxRecord(ctx, ws, settled); err != nil || r.CreatingUntil != nil || r.TerminatedAt != nil || r.Errored {
 		t.Fatalf("settled record = %+v (err %v), want live", r, err)
 	}
@@ -364,12 +367,21 @@ func TestSandboxRecordCreatesInFlightPG(t *testing.T) {
 	if ok, _ := st.SettleSandboxCreate(ctx, ws, failed); ok {
 		t.Fatal("a settle claimed a failed create")
 	}
+	if ok, _ := st.EndSandboxCreate(ctx, ws, failed, at.Add(time.Minute)); ok {
+		t.Fatal("a terminate's end claimed a failed create")
+	}
 	if r, err := st.EndedSandbox(ctx, ws, failed, time.Now()); err != nil || !r.Errored || r.TerminatedAt == nil || !r.TerminatedAt.Equal(at) {
 		t.Fatalf("failed record = %+v (err %v), want errored, ended at %s", r, err, at)
 	}
 
-	if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: ended, Owner: "usr-1", View: []byte(`{}`), TerminatedAt: &at}); err != nil {
-		t.Fatal(err)
+	if ok, _ := st.EndSandboxCreate(ctx, lifecycleTenant(t, st, "sandbox-creates-other").ID, ended, at); ok {
+		t.Fatal("another workspace's end claimed the create")
+	}
+	if ok, err := st.EndSandboxCreate(ctx, ws, ended, at); err != nil || !ok {
+		t.Fatalf("end = %v (err %v), want it claimed", ok, err)
+	}
+	if ok, _ := st.EndSandboxCreate(ctx, ws, ended, at.Add(time.Minute)); ok {
+		t.Fatal("a second end claimed the create again")
 	}
 	if ok, _ := st.SettleSandboxCreate(ctx, ws, ended); ok {
 		t.Fatal("a settle claimed a create a terminate ended")
@@ -386,8 +398,8 @@ func TestSandboxRecordCreatesInFlightPG(t *testing.T) {
 	if got := creating(); len(got) != 0 {
 		t.Fatalf("creates in flight after the clear = %v", got)
 	}
-	if r, err := st.EndedSandbox(ctx, ws, ended, time.Now()); err != nil || r.Errored {
-		t.Fatalf("terminated record = %+v (err %v), want terminated, not errored", r, err)
+	if r, err := st.EndedSandbox(ctx, ws, ended, time.Now()); err != nil || r.Errored || !r.TerminatedAt.Equal(at) {
+		t.Fatalf("terminated record = %+v (err %v), want terminated at %s, not errored", r, err, at)
 	}
 
 	errored, err := st.EndedSandboxes(ctx, ws, true, time.Now())

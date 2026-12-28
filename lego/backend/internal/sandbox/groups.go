@@ -804,12 +804,13 @@ func (s *Service) terminateGroupSandboxes(ctx context.Context, g store.SandboxGr
 			return err
 		}
 	}
+	// The group's sandboxes found creating, each with whether its record has
+	// ended.
 	creatingInGroup := make(map[string]bool)
 	var errs []error
-	// Mark in-flight creating sandboxes terminated BEFORE listing OpenSandbox,
-	// so any finishCreate racing this delete either sees terminated_at != NULL
-	// in settleCreate (and removes what it made via endCreate without billing)
-	// or has already settled and appears in the Client.List scan below.
+	// End the creates in flight BEFORE listing OpenSandbox. One this ends is
+	// removed by its own create (endCreate) without billing; one that settled
+	// first is in the Client.List scan below and ends there as any live one.
 	for _, r := range creating {
 		box, rerr := s.recordView(r)
 		if rerr != nil {
@@ -824,12 +825,16 @@ func (s *Service) terminateGroupSandboxes(ctx context.Context, g store.SandboxGr
 			creatingInGroup[r.SandboxID] = true
 			continue
 		}
-		if err := s.endCreating(ctx, g.WorkspaceID, box, systemCause); err != nil {
-			creatingInGroup[r.SandboxID] = false
-			errs = append(errs, fmt.Errorf("terminate creating %s: %w", box.ID, err))
-			continue
+		ended, err := s.endCreating(ctx, g.WorkspaceID, box, systemCause)
+		if err == nil && !ended {
+			var latest store.SandboxRecord
+			latest, err = s.Records.GetSandboxRecord(ctx, g.WorkspaceID, r.SandboxID)
+			ended = latest.TerminatedAt != nil
 		}
-		creatingInGroup[r.SandboxID] = true
+		if err != nil {
+			errs = append(errs, fmt.Errorf("terminate creating %s: %w", r.SandboxID, err))
+		}
+		creatingInGroup[r.SandboxID] = ended
 	}
 	if (!bound && len(creatingInGroup) == 0) || !s.enabled() {
 		return errors.Join(errs...)
@@ -854,12 +859,9 @@ func (s *Service) terminateGroupSandboxes(ctx context.Context, g store.SandboxGr
 			continue
 		}
 		if ended {
-			// endCreating already stamped terminated_at, released the slot,
-			// dropped holds, and recorded LifecycleTerminated; still observe
-			// terminated on the meter in case finishCreate settled Running
-			// just before our RecordSandbox write.
-			raw.Status.State = string(StatusTerminated)
-			s.Meter.Observe(ctx, raw)
+			// Its end is recorded, its slot and holds given back; a poll may
+			// have metered what its create made meanwhile.
+			s.meterTerminated(ctx, raw)
 			continue
 		}
 		s.endTerminated(ctx, g.WorkspaceID, raw)

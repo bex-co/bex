@@ -770,6 +770,9 @@ func (s *conformSandboxStore) FailSandboxCreate(_ context.Context, ws, sandboxID
 		r.CreatingUntil, r.TerminatedAt, r.Errored = nil, &at, true
 	}), nil
 }
+func (s *conformSandboxStore) EndSandboxCreate(_ context.Context, ws, sandboxID string, at time.Time) (bool, error) {
+	return s.settleCreate(ws, sandboxID, func(r *store.SandboxRecord) { r.TerminatedAt = &at }), nil
+}
 func (s *conformSandboxStore) ClearSandboxCreate(_ context.Context, _, sandboxID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

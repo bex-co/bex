@@ -308,11 +308,23 @@ func (r *creatingMemRecords) GetSandboxRecord(_ context.Context, ws, id string) 
 	return store.SandboxRecord{}, store.ErrNotFound
 }
 
+func (r *creatingMemRecords) EndSandboxCreate(_ context.Context, ws, id string, at time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, ok := r.creating[id]
+	if !ok || rec.WorkspaceID != ws || rec.TerminatedAt != nil {
+		return false, nil
+	}
+	rec.TerminatedAt = &at
+	r.creating[id] = rec
+	return true, nil
+}
+
 func (r *creatingMemRecords) SettleSandboxCreate(_ context.Context, ws, id string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec, ok := r.creating[id]
-	if !ok || rec.WorkspaceID != ws {
+	if !ok || rec.WorkspaceID != ws || rec.TerminatedAt != nil {
 		return false, nil
 	}
 	delete(r.creating, id)

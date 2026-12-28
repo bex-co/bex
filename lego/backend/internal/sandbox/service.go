@@ -2390,25 +2390,55 @@ func (s *Service) clientTerminate(ctx context.Context, key string, raw osSandbox
 func (s *Service) endTerminated(ctx context.Context, workspace string, raw osSandbox) {
 	s.releaseSlot(ctx, workspace, canonicalID(raw))
 	raw.Status.State = string(StatusTerminated)
+	s.recordEnded(ctx, workspace, raw) // before the meter's sample (settleCreated)
 	s.Meter.Observe(ctx, raw)
 	s.recordLifecycle(ctx, workspace, canonicalID(raw), LifecycleTerminated, systemCause)
-	s.recordEnded(ctx, workspace, raw)
 }
 
 // recordedLifecycle is a lifecycle verb on a sandbox only its record answers
-// for: one still being created, or an ended one.
-func (s *Service) recordedLifecycle(ctx context.Context, ws string, box Sandbox, phase Status) error {
+// for: one still being created, or an ended one. It reports whether that was
+// the whole verb (creatingLifecycle).
+func (s *Service) recordedLifecycle(ctx context.Context, ws string, box Sandbox, phase Status) (bool, error) {
 	switch {
 	case box.Status == StatusCreating:
 		return s.creatingLifecycle(ctx, ws, box, phase)
 	case phase != StatusTerminated:
-		return sandboxEndedError(box)
+		return true, sandboxEndedError(box)
 	case box.Status == StatusErrored:
 		// Render: terminate is idempotent, 204 from any state; an errored
 		// sandbox reads terminated from then on.
 		s.terminateErrored(ctx, ws, box)
 	}
-	return nil
+	return true, nil
+}
+
+// lifecycleTarget is the live sandbox a lifecycle verb acts on, or nil when its
+// record alone answered the verb (recordedLifecycle). A terminate that found
+// the create no longer in flight looks the sandbox up again. A create never
+// starts over, so that lookup finds it live or ended.
+func (s *Service) lifecycleTarget(ctx context.Context, key, ws, id string, phase Status) (*osSandbox, error) {
+	for {
+		live, recorded, err := s.liveOrRecorded(ctx, key, ws, id)
+		if err != nil {
+			return nil, err
+		}
+		session := recorded.agentSession
+		if live != nil {
+			session = live.Metadata[metadataAgentSession]
+		}
+		// An agent session's sandbox answers a lifecycle verb only to a caller
+		// that may manage the session (w33/m974), live or recorded, before
+		// anything about its state.
+		if err := s.agentSessionGate(ctx)(session, id, core.KeyAgentsManage); err != nil {
+			return nil, err
+		}
+		if live != nil {
+			return live, nil
+		}
+		if done, err := s.recordedLifecycle(ctx, ws, recorded, phase); done || err != nil {
+			return nil, err
+		}
+	}
 }
 
 func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Status, op func(context.Context, string, osSandbox) error) error {
@@ -2427,22 +2457,9 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 		return err
 	}
 	ws := s.WorkspaceOrDefault(ctx)
-	live, recorded, err := s.liveOrRecorded(ctx, key, ws, id)
-	if err != nil {
+	live, err := s.lifecycleTarget(ctx, key, ws, id, phase)
+	if err != nil || live == nil {
 		return err
-	}
-	session := recorded.agentSession
-	if live != nil {
-		session = live.Metadata[metadataAgentSession]
-	}
-	// An agent session's sandbox answers a lifecycle verb only to a caller
-	// that may manage the session (w33/m974), live or recorded, before
-	// anything about its state.
-	if err := s.agentSessionGate(ctx)(session, id, core.KeyAgentsManage); err != nil {
-		return err
-	}
-	if live == nil {
-		return s.recordedLifecycle(ctx, ws, recorded, phase)
 	}
 	raw := *live
 	s.observeLifecycle(ctx, ws, raw)
@@ -2519,15 +2536,15 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 		}
 	}
 	raw.Status.State = string(phase)
+	if phase == StatusTerminated {
+		s.recordEnded(ctx, ws, raw) // before the meter's sample (settleCreated)
+	}
 	s.Meter.Observe(ctx, raw)
 	if idleTracked(raw) {
 		if phase == StatusTerminated {
 			phaseAt = s.Now()
 		}
 		s.recordLifecycleAt(ctx, ws, canonicalID(raw), phaseLifecycle[phase], manualCause(ctx), phaseAt)
-	}
-	if phase == StatusTerminated {
-		s.recordEnded(ctx, ws, raw)
 	}
 	if phase == StatusTerminated && s.SessionEgress != nil {
 		if sessionID := raw.Metadata[metadataAgentSession]; sessionID != "" {

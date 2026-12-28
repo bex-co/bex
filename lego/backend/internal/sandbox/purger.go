@@ -85,12 +85,11 @@ type WorkspacePurger struct {
 	Now func() time.Time
 }
 
-// PurgeCreatingRecords lists and marks a workspace's in-flight creating
-// sandbox records terminated during workspace deletion. *store.PGStore
-// satisfies it structurally.
+// PurgeCreatingRecords lists and ends a workspace's sandbox creates in flight
+// during workspace deletion. *store.PGStore satisfies it structurally.
 type PurgeCreatingRecords interface {
 	CreatingSandboxes(ctx context.Context, workspaceID string) ([]store.SandboxRecord, error)
-	RecordSandbox(ctx context.Context, r store.SandboxRecord) error
+	EndSandboxCreate(ctx context.Context, workspaceID, sandboxID string, at time.Time) (bool, error)
 }
 
 // RetainedSandboxImages lists the registry refs of the rootfs images a
@@ -191,10 +190,10 @@ func (p *WorkspacePurger) purgeSnapshots(ctx context.Context, tenantID string) e
 }
 
 func (p *WorkspacePurger) terminateSandboxes(ctx context.Context, tenantID string) error {
-	// Mark in-flight creating sandboxes terminated BEFORE listing OpenSandbox
-	// so any racing finishCreate sees terminated_at != NULL (or a cascaded
-	// ErrNotFound) in settleCreate and removes its pod via endCreate instead
-	// of stranding an orphan (w33/m1059).
+	// End the creates in flight BEFORE listing OpenSandbox, so any racing
+	// finishCreate sees terminated_at != NULL (or a cascaded ErrNotFound) in
+	// settleCreate and removes its pod via endCreate instead of stranding an
+	// orphan (w33/m1059). One that settled first is in the list below.
 	if p.Records != nil {
 		creating, err := p.Records.CreatingSandboxes(ctx, tenantID)
 		if err != nil {
@@ -205,10 +204,7 @@ func (p *WorkspacePurger) terminateSandboxes(ctx context.Context, tenantID strin
 			if r.TerminatedAt != nil {
 				continue
 			}
-			r.TerminatedAt = &at
-			r.CreatingUntil = nil
-			r.ExpiresAt = nil
-			if err := p.Records.RecordSandbox(ctx, r); err != nil {
+			if _, err := p.Records.EndSandboxCreate(ctx, tenantID, r.SandboxID, at); err != nil {
 				return err
 			}
 		}

@@ -98,6 +98,9 @@ func (f *fakeRecords) SettleSandboxCreate(context.Context, string, string) (bool
 func (f *fakeRecords) FailSandboxCreate(context.Context, string, string, time.Time) (bool, error) {
 	return false, nil
 }
+func (f *fakeRecords) EndSandboxCreate(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
 func (f *fakeRecords) ClearSandboxCreate(context.Context, string, string) error { return nil }
 func (f *fakeRecords) EndErroredSandbox(context.Context, string, string, time.Time) (bool, error) {
 	return false, nil

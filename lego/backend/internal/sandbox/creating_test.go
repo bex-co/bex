@@ -1044,6 +1044,201 @@ func TestSandboxVerbsAcrossCreateSettlement(t *testing.T) {
 	}
 }
 
+// beforeEnd runs before, once, as a terminate or a group delete that read the
+// sandbox creating is about to end it: another replica gets there first.
+type beforeEnd struct {
+	RecordStore
+	ran    atomic.Bool
+	before func()
+}
+
+func (r *beforeEnd) EndSandboxCreate(ctx context.Context, ws, id string, at time.Time) (bool, error) {
+	if !r.ran.Swap(true) {
+		r.before()
+	}
+	return r.RecordStore.EndSandboxCreate(ctx, ws, id, at)
+}
+
+// A terminate, or a delete of the sandbox's group, that loses the race to end
+// the create still ends the sandbox (w6/484): one that settled first is
+// terminated in OpenSandbox, and one that failed or was ended first ends once.
+// Either way nothing is left running or metered, its end is recorded once, and
+// its slot and policy are given back.
+func TestAnEndThatLosesTheCreateEndsTheSandbox(t *testing.T) {
+	terminate := func(f *creatingFixture, t *testing.T, sb Sandbox) {
+		t.Helper()
+		if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/terminate?ownerId="+f.ws, ""); code != http.StatusNoContent {
+			t.Errorf("terminate = %d %s, want 204", code, body)
+		}
+	}
+	deleteGroup := func(f *creatingFixture, t *testing.T, sb Sandbox) {
+		t.Helper()
+		if code, body := f.do(t, http.MethodDelete, "/v1/sandbox-groups/"+sb.SandboxGroupID, ""); code != http.StatusNoContent {
+			t.Errorf("delete the group = %d %s, want 204", code, body)
+		}
+		if code, body := f.do(t, http.MethodGet, "/v1/sandbox-groups/"+sb.SandboxGroupID, ""); code != http.StatusNotFound {
+			t.Errorf("the group after its delete = %d %s, want 404", code, body)
+		}
+		if groups, err := f.st.ClaimStaleSandboxGroupDeletes(context.Background(), 0); err != nil || len(groups) != 0 {
+			t.Errorf("group deletes left to the sweeper = %+v, %v, want none", groups, err)
+		}
+	}
+	terminateListed := func(f *creatingFixture, t *testing.T, sb Sandbox) {
+		t.Helper()
+		terminate(f, t, sb)
+		f.list(t, sb.ID) // what its create makes is there for the delete to end
+	}
+	for _, tc := range []struct {
+		name       string
+		failStatus int
+		end        func(*creatingFixture, *testing.T, Sandbox)
+		first      func(*creatingFixture, *testing.T, Sandbox)
+		status     Status
+		events     []string
+	}{
+		{"terminate, settled first", 0, terminate, nil, StatusTerminated, []string{LifecycleCreated, LifecycleReady, LifecycleTerminated}},
+		{"terminate, failed first", http.StatusGatewayTimeout, terminate, nil, StatusTerminated, []string{LifecycleCreated, LifecycleErrored, LifecycleTerminated}},
+		{"terminate, terminated first", 0, terminate, terminate, StatusTerminated, []string{LifecycleCreated, LifecycleTerminated}},
+		{"group delete, settled first", 0, deleteGroup, nil, StatusTerminated, []string{LifecycleCreated, LifecycleReady, LifecycleTerminated}},
+		{"group delete, failed first", http.StatusGatewayTimeout, deleteGroup, nil, StatusErrored, []string{LifecycleCreated, LifecycleErrored}},
+		{"group delete, terminated first", 0, deleteGroup, terminateListed, StatusTerminated, []string{LifecycleCreated, LifecycleTerminated}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCreatingFixture(t)
+			// Two events of one instant are one: a second end must not hide.
+			var ticks atomic.Int64
+			f.svc.Clock = func() time.Time { return f.now.Add(time.Duration(ticks.Add(1)) * time.Millisecond) }
+			f.createGroup(t, "home") // the default group cannot be deleted
+			g := f.setLimit(t, f.createGroup(t, "raced"), 1)
+			f.hold(t, tc.failStatus, podReadyTimeoutCode)
+			window := &beforeEnd{RecordStore: f.st}
+			f.svc.Records = window
+			code, sb, body, _ := f.createBody(t, g.ID, allowList)
+			if code != http.StatusCreated {
+				t.Fatalf("create = %d %s", code, body)
+			}
+			window.before = f.run
+			if tc.first != nil {
+				window.before = func() { tc.first(f, t, sb) }
+			}
+
+			tc.end(f, t, sb)
+			if !window.ran.Load() {
+				t.Fatal("nothing got there first: the window never opened")
+			}
+			f.run()
+
+			(&IdleSuspender{Service: f.svc, Tenants: f.meter}).Sweep(context.Background())
+			if f.os.idOf(sb.ID) != "" {
+				t.Error("the sandbox is left in OpenSandbox")
+			}
+			if code, got, body := f.getSandbox(t, "id-a", sb.ID); code != http.StatusOK || got.Status != tc.status {
+				t.Errorf("GET = %d %s, want %s", code, body, tc.status)
+			}
+			if r := f.record(t, sb.ID); r.CreatingUntil != nil || r.TerminatedAt == nil {
+				t.Errorf("record = %+v, want it ended and its create forgotten", r)
+			}
+			if got := f.events(t, sb.ID); !slices.Equal(got, tc.events) {
+				t.Errorf("events = %v, want %v", got, tc.events)
+			}
+			if phases := f.phases(sb.ID); len(phases) > 0 && phases[len(phases)-1] != string(StatusTerminated) {
+				t.Errorf("meter phases = %v, want it closed", phases)
+			}
+			if m := f.member(t, sb.ID); m.GroupID != "" {
+				t.Errorf("binding = %+v, want its slot given back", m)
+			}
+			if ops := f.egress.recorded(); !strings.HasPrefix(ops[len(ops)-1], "delete ") {
+				t.Errorf("policy calls = %v, want the allow-list removed", ops)
+			}
+		})
+	}
+}
+
+// raceSettled runs settled once a create has claimed its settlement, before
+// what follows it, and ending as a terminate is about to record its end.
+type raceSettled struct {
+	RecordStore
+	settled, ending func()
+}
+
+func (r *raceSettled) SettleSandboxCreate(ctx context.Context, ws, id string) (bool, error) {
+	ok, err := r.RecordStore.SettleSandboxCreate(ctx, ws, id)
+	if ok {
+		r.settled()
+	}
+	return ok, err
+}
+
+func (r *raceSettled) RecordSandbox(ctx context.Context, rec store.SandboxRecord) error {
+	if rec.TerminatedAt != nil {
+		r.ending()
+	}
+	return r.RecordStore.RecordSandbox(ctx, rec)
+}
+
+// A sandbox terminated between its create's settlement and the running sample
+// that follows it is not metered after it: the meter ends closed, whichever of
+// the two samples comes last (w6/484).
+func TestATerminateAsTheCreateSettlesLeavesTheMeterClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		race func(*creatingFixture, *raceSettled, func())
+	}{
+		{"the terminate ends before the running sample", func(f *creatingFixture, r *raceSettled, terminate func()) {
+			r.settled, r.ending = terminate, func() {}
+			f.run()
+		}},
+		{"the running sample comes before the end is recorded", func(f *creatingFixture, r *raceSettled, terminate func()) {
+			settled, ending := make(chan struct{}), make(chan struct{})
+			r.settled = func() { close(settled); <-ending }
+			r.ending = func() { close(ending); f.settleCreates() }
+			unblock(f.listed)
+			unblock(f.ready)
+			<-settled
+			terminate()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCreatingFixture(t)
+			f.hold(t, 0, "")
+			race := &raceSettled{RecordStore: f.st}
+			f.svc.Records = race
+			_, sb, _, _ := f.createBody(t, "", "")
+			tc.race(f, race, func() {
+				if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/terminate?ownerId="+f.ws, ""); code != http.StatusNoContent {
+					t.Errorf("terminate = %d %s, want 204", code, body)
+				}
+			})
+			phases := f.phases(sb.ID)
+			if !slices.Contains(phases, string(StatusRunning)) || phases[len(phases)-1] != string(StatusTerminated) {
+				t.Errorf("meter phases = %v, want running and then terminated", phases)
+			}
+		})
+	}
+}
+
+// A poll or a read can find running what the create of a terminated sandbox
+// made, before that create removes it. Its removal closes the meter.
+func TestRemovingWhatATerminatedCreateMadeClosesItsMeter(t *testing.T) {
+	f := newCreatingFixture(t)
+	f.hold(t, 0, "")
+	_, sb, _, _ := f.createBody(t, "", "")
+	if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/terminate?ownerId="+f.ws, ""); code != http.StatusNoContent {
+		t.Fatalf("terminate during the create = %d %s, want 204", code, body)
+	}
+	f.list(t, sb.ID)
+	f.os.set(f.os.idOf(sb.ID), func(b *fakeBox) { b.state = "Running" })
+	f.svc.Meter.Client = f.svc.Client
+	f.svc.Meter.poll(context.Background())
+	if phases := f.phases(sb.ID); !slices.Equal(phases, []string{string(StatusRunning)}) {
+		t.Fatalf("meter phases after the poll = %v, want running", phases)
+	}
+	f.run()
+	if phases := f.phases(sb.ID); f.os.idOf(sb.ID) != "" || phases[len(phases)-1] != string(StatusTerminated) {
+		t.Errorf("OpenSandbox still holds %q, meter phases = %v, want it removed and its meter closed", f.os.idOf(sb.ID), phases)
+	}
+}
+
 // A command that waits for the create opens that window on each poll, not only
 // on its first lookup, and answers that the sandbox is still being created
 // when its wait runs out.

@@ -49,6 +49,7 @@ type RecordStore interface {
 	CreatingSandboxes(ctx context.Context, workspaceID string) ([]store.SandboxRecord, error)
 	SettleSandboxCreate(ctx context.Context, workspaceID, sandboxID string) (bool, error)
 	FailSandboxCreate(ctx context.Context, workspaceID, sandboxID string, at time.Time) (bool, error)
+	EndSandboxCreate(ctx context.Context, workspaceID, sandboxID string, at time.Time) (bool, error)
 	ClearSandboxCreate(ctx context.Context, workspaceID, sandboxID string) error
 	EndErroredSandbox(ctx context.Context, workspaceID, sandboxID string, at time.Time) (bool, error)
 	// The shared filesystems each sandbox mounts, written with its record at
@@ -146,30 +147,25 @@ func (s *Service) recordExpiry(ctx context.Context, raw osSandbox, expiresAt *ti
 func (s *Service) recordEnded(ctx context.Context, ws string, raw osSandbox) {
 	at := s.Now().UTC()
 	box := s.sandboxView(raw)
-	if box.ID != "" {
-		s.dropExposedPorts(ctx, ws, box.ID)
+	if box.ID == "" {
+		return
 	}
-	s.writeRecord(ctx, ws, box, &at, nil)
-}
-
-func (s *Service) writeRecord(ctx context.Context, ws string, box Sandbox, endedAt, expiresAt *time.Time) {
-	if err := s.writeRecordErr(ctx, ws, box, endedAt, expiresAt); err != nil {
-		log.Printf("sandbox: write record of %s: %v", box.ID, err)
-	}
-}
-
-func (s *Service) writeRecordErr(ctx context.Context, ws string, box Sandbox, endedAt, expiresAt *time.Time) error {
-	if s.Records == nil || box.ID == "" {
-		return nil
+	s.dropExposedPorts(ctx, ws, box.ID)
+	if s.Records == nil {
+		return
 	}
 	view, err := json.Marshal(box)
 	if err != nil {
-		return fmt.Errorf("encode record of %s: %w", box.ID, err)
+		log.Printf("sandbox: encode record of %s: %v", box.ID, err)
+		return
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordWriteTimeout)
 	defer cancel()
-	r := store.SandboxRecord{WorkspaceID: ws, SandboxID: box.ID, Owner: box.Owner, View: view, TerminatedAt: endedAt, ExpiresAt: expiresAt, AgentSessionID: box.agentSession}
-	return s.Records.RecordSandbox(writeCtx, r)
+	if err := s.Records.RecordSandbox(writeCtx, store.SandboxRecord{
+		WorkspaceID: ws, SandboxID: box.ID, Owner: box.Owner, View: view, TerminatedAt: &at, AgentSessionID: box.agentSession,
+	}); err != nil {
+		log.Printf("sandbox: write record of %s: %v", box.ID, err)
+	}
 }
 
 // endedSandbox is ws's ended sandbox id as Render reads it. A sandbox with no

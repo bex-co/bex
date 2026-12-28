@@ -39,8 +39,9 @@ import (
 // slot, name, allow-list policy and record are written; the OpenSandbox create
 // then goes on after the answer (finishCreate). The record answers reads until
 // OpenSandbox lists the sandbox, and exactly one of the replica that started
-// the create and every replica's sweep (settleCreates) settles or fails it:
-// SettleSandboxCreate and FailSandboxCreate claim the record. Agent-session
+// the create, every replica's sweep (settleCreates) and a terminate
+// (endCreating) settles, fails or ends it: SettleSandboxCreate,
+// FailSandboxCreate and EndSandboxCreate claim the record. Agent-session
 // sandboxes keep their synchronous create (createResolved).
 
 // pendingCreate is a Render create every check has passed: its group slot,
@@ -296,12 +297,30 @@ func (s *Service) settleCreate(ctx context.Context, ws, key string, raw osSandbo
 
 // settleCreated is what follows a create whose sandbox runs: its slot's lease
 // shortens to the list's lag, it is metered from now, and it records ready.
+//
+// A terminate can end the sandbox as soon as the create has settled, so the
+// running sample here can land after the terminate's own. A terminate records
+// the end before it samples the meter: an end read after the running sample
+// closes the meter again, and one recorded later is sampled later too.
 func (s *Service) settleCreated(ctx context.Context, ws string, raw osSandbox, cause lifecycleCause) {
 	id := canonicalID(raw)
 	s.settleSlot(ctx, ws, id)
 	s.Meter.Observe(ctx, raw)
 	s.Meter.Label(ctx, raw)
+	if s.Records != nil {
+		if r, err := s.Records.GetSandboxRecord(ctx, ws, id); err == nil && r.TerminatedAt != nil {
+			s.meterTerminated(ctx, raw)
+			return
+		}
+	}
 	s.recordLifecycle(ctx, ws, id, LifecycleReady, cause)
+}
+
+// meterTerminated closes the meter of a sandbox that has ended, so it is
+// charged for nothing after now.
+func (s *Service) meterTerminated(ctx context.Context, raw osSandbox) {
+	raw.Status.State = string(StatusTerminated)
+	s.Meter.Observe(ctx, raw)
 }
 
 // failCreate ends a create that failed after its answer: whatever OpenSandbox
@@ -347,7 +366,8 @@ func (s *Service) clearCreate(ctx context.Context, ws, id string) {
 }
 
 // terminateCreated terminates every object OpenSandbox holds for the sandbox
-// id. A terminate that finds it gone succeeds.
+// id, and closes its meter, which a poll or a read may have found it running
+// on. A terminate that finds it gone succeeds.
 func (s *Service) terminateCreated(ctx context.Context, key, id string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), egressCleanupTimeout)
 	defer cancel()
@@ -362,6 +382,7 @@ func (s *Service) terminateCreated(ctx context.Context, key, id string) error {
 		if err := s.Client.Terminate(ctx, key, row.ID); err != nil {
 			return err
 		}
+		s.meterTerminated(ctx, row)
 	}
 	return nil
 }
@@ -528,37 +549,40 @@ func (s *Service) withCreating(ctx context.Context, ws string, live []Sandbox) (
 	return live, nil
 }
 
-// endCreating marks an in-flight creating sandbox terminated on its record
-// (keeping creating_until so finishCreate or settleCreates removes whatever
-// OpenSandbox creates via endCreate), releases its slot, drops its holds, and
-// records LifecycleTerminated.
-func (s *Service) endCreating(ctx context.Context, ws string, box Sandbox, cause lifecycleCause) error {
-	at := s.Now().UTC()
-	if err := s.writeRecordErr(ctx, ws, box, &at, nil); err != nil {
-		return err
+// endCreating ends a sandbox whose create is in flight: its record reads
+// terminated, its slot and its holds are given back, and finishCreate or
+// settleCreates removes whatever OpenSandbox still makes (endCreate). It
+// reports whether it did. When the create settled, failed or was ended since
+// the caller read the record, on any replica, nothing changes, and the caller
+// must look at the sandbox again: it may run now (w6/484).
+func (s *Service) endCreating(ctx context.Context, ws string, box Sandbox, cause lifecycleCause) (bool, error) {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordWriteTimeout)
+	defer cancel()
+	ended, err := s.Records.EndSandboxCreate(writeCtx, ws, box.ID, s.Now().UTC())
+	if err != nil || !ended {
+		return false, err
 	}
 	s.releaseSlot(ctx, ws, box.ID)
 	s.dropHolds(ctx, ws, box)
 	s.recordLifecycle(ctx, ws, box.ID, LifecycleTerminated, cause)
-	return nil
+	return true, nil
 }
 
 // creatingLifecycle is a lifecycle verb on a sandbox whose create answered and
 // that OpenSandbox does not list yet, as on one it lists creating: a
-// terminate ends it, and a suspend or a resume is refused.
-func (s *Service) creatingLifecycle(ctx context.Context, ws string, box Sandbox, phase Status) error {
+// terminate ends it, and a suspend or a resume is refused. It reports false
+// when a terminate found the create no longer in flight (endCreating).
+func (s *Service) creatingLifecycle(ctx context.Context, ws string, box Sandbox, phase Status) (bool, error) {
 	switch phase {
 	case StatusTerminated:
-		if err := s.endCreating(ctx, ws, box, manualCause(ctx)); err != nil {
-			return store.MapError(err)
-		}
-		return nil
+		ended, err := s.endCreating(ctx, ws, box, manualCause(ctx))
+		return ended, store.MapError(err)
 	case StatusSuspended:
-		return core.NewConflictError(CodeSandboxNotRunning,
+		return true, core.NewConflictError(CodeSandboxNotRunning,
 			fmt.Sprintf("sandbox %s is %s, not running", box.ID, StatusCreating),
 			map[string]any{"id": box.ID, "status": string(StatusCreating)})
 	default:
-		return core.NewConflictError("SANDBOX_LIFECYCLE_CONFLICT",
+		return true, core.NewConflictError("SANDBOX_LIFECYCLE_CONFLICT",
 			fmt.Sprintf("sandbox %s is %s; wait for it to settle and retry", box.ID, StatusCreating),
 			map[string]any{"id": box.ID, "status": string(StatusCreating)})
 	}

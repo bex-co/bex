@@ -21,6 +21,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"sync"
 	"testing"
@@ -155,11 +156,11 @@ func TestPurgeWorkspacePropagatesLookupError(t *testing.T) {
 }
 
 type fakePurgeCreatingRecords struct {
-	creating  []store.SandboxRecord
-	listErr   error
-	recordErr error
-	recorded  []store.SandboxRecord
-	onRecord  func()
+	creating []store.SandboxRecord
+	listErr  error
+	endErr   error
+	ended    []string // "<workspace>/<sandbox> <at>"
+	onEnd    func()
 }
 
 func (f *fakePurgeCreatingRecords) CreatingSandboxes(context.Context, string) ([]store.SandboxRecord, error) {
@@ -169,15 +170,15 @@ func (f *fakePurgeCreatingRecords) CreatingSandboxes(context.Context, string) ([
 	return f.creating, nil
 }
 
-func (f *fakePurgeCreatingRecords) RecordSandbox(_ context.Context, r store.SandboxRecord) error {
-	if f.onRecord != nil {
-		f.onRecord()
+func (f *fakePurgeCreatingRecords) EndSandboxCreate(_ context.Context, ws, id string, at time.Time) (bool, error) {
+	if f.onEnd != nil {
+		f.onEnd()
 	}
-	if f.recordErr != nil {
-		return f.recordErr
+	if f.endErr != nil {
+		return false, f.endErr
 	}
-	f.recorded = append(f.recorded, r)
-	return nil
+	f.ended = append(f.ended, ws+"/"+id+" "+at.Format(time.RFC3339))
+	return true, nil
 }
 
 // TestPurgeWorkspaceMarksCreatingSandboxesTerminated proves WorkspacePurger
@@ -204,7 +205,7 @@ func TestPurgeWorkspaceMarksCreatingSandboxesTerminated(t *testing.T) {
 			{WorkspaceID: "tea-a", SandboxID: "sbx-creating-1", Owner: "id-a", View: []byte(`{"id":"sbx-creating-1"}`), CreatingUntil: &until},
 			{WorkspaceID: "tea-a", SandboxID: "sbx-already-ended", Owner: "id-a", View: []byte(`{"id":"sbx-already-ended"}`), CreatingUntil: &until, TerminatedAt: &alreadyEnded},
 		},
-		onRecord: func() { order = append(order, "record") },
+		onEnd: func() { order = append(order, "end") },
 	}
 	p := &WorkspacePurger{
 		Client:  NewClient(srv.URL),
@@ -215,19 +216,18 @@ func TestPurgeWorkspaceMarksCreatingSandboxesTerminated(t *testing.T) {
 	if err := p.PurgeWorkspace(context.Background(), "tea-a"); err != nil {
 		t.Fatalf("purge: %v", err)
 	}
-	if len(recs.recorded) != 1 || recs.recorded[0].SandboxID != "sbx-creating-1" ||
-		recs.recorded[0].TerminatedAt == nil || !recs.recorded[0].TerminatedAt.Equal(now) {
-		t.Fatalf("recorded = %+v, want only sbx-creating-1 marked terminated at %s", recs.recorded, now)
+	if want := []string{"tea-a/sbx-creating-1 " + now.Format(time.RFC3339)}; !slices.Equal(recs.ended, want) {
+		t.Fatalf("ended = %v, want %v", recs.ended, want)
 	}
-	if len(order) != 2 || order[0] != "record" || order[1] != "GET /sandboxes" {
+	if len(order) != 2 || order[0] != "end" || order[1] != "GET /sandboxes" {
 		t.Fatalf("call order = %v, want creating records marked terminated before OpenSandbox list", order)
 	}
 
-	// Propagates CreatingSandboxes and RecordSandbox errors.
+	// Propagates CreatingSandboxes and EndSandboxCreate errors.
 	if err := (&WorkspacePurger{Records: &fakePurgeCreatingRecords{listErr: errors.New("db list down")}}).PurgeWorkspace(context.Background(), "tea-a"); err == nil {
 		t.Fatal("want CreatingSandboxes error surfaced")
 	}
-	if err := (&WorkspacePurger{Records: &fakePurgeCreatingRecords{creating: recs.creating[:1], recordErr: errors.New("db write down")}}).PurgeWorkspace(context.Background(), "tea-a"); err == nil {
-		t.Fatal("want RecordSandbox error surfaced")
+	if err := (&WorkspacePurger{Records: &fakePurgeCreatingRecords{creating: recs.creating[:1], endErr: errors.New("db write down")}}).PurgeWorkspace(context.Background(), "tea-a"); err == nil {
+		t.Fatal("want EndSandboxCreate error surfaced")
 	}
 }

@@ -223,6 +223,21 @@ func (s *PGStore) FailSandboxCreate(ctx context.Context, workspaceID, sandboxID 
 	return tag.RowsAffected() == 1, nil
 }
 
+// EndSandboxCreate ends a creating record at at as terminated: a terminate of
+// a sandbox whose create is still in flight. The record keeps creating_until,
+// so whatever that create still makes is removed. It reports whether this call
+// ended it, as SettleSandboxCreate does: when it did not, the create had
+// settled, and its sandbox runs, or the record had already ended.
+func (s *PGStore) EndSandboxCreate(ctx context.Context, workspaceID, sandboxID string, at time.Time) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE sandbox_records SET terminated_at = $3
+		WHERE workspace_id = $1 AND sandbox_id = $2 AND creating_until IS NOT NULL AND terminated_at IS NULL`, workspaceID, sandboxID, at)
+	if err != nil {
+		return false, classify("sandbox record", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // ClearSandboxCreate forgets the create of a record a terminate ended during
 // it, once the object that create made is gone or can no longer appear.
 func (s *PGStore) ClearSandboxCreate(ctx context.Context, workspaceID, sandboxID string) error {
