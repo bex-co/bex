@@ -139,6 +139,17 @@ func TestCurrentUser_UnboundKeyFallsBackToEarliestAdminEmail(t *testing.T) {
 	if err != nil || u.ID != "" || u.Email != "a@example.com" || u.Name != "" {
 		t.Fatalf("CurrentUser = %+v, %v", u, err)
 	}
+
+	// That email is the workspace's, so it follows the workspace's login
+	// requirement; the caller's own does not.
+	svc.Base.TwoFactor = refusingGate{}
+	if u, err := svc.CurrentUser(ctxAsAPIKey("key-unbound")); err != nil || u != (UserView{}) {
+		t.Fatalf("CurrentUser where the login requirement is not met = %+v, %v; want no email", u, err)
+	}
+	svc.KeyOwners = fakeKeyOwners{"key-unbound": "user-a"}
+	if u, err := svc.CurrentUser(ctxAsAPIKey("key-unbound")); err != nil || u.Email != "a@example.com" {
+		t.Fatalf("CurrentUser of a key with a creator = %+v, %v; want the creator's own email", u, err)
+	}
 }
 
 func TestCurrentUser_NoIdentitySourcesIsHonestlyEmpty(t *testing.T) {

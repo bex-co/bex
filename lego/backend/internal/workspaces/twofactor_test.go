@@ -18,8 +18,12 @@ package workspaces
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"sync"
@@ -28,9 +32,11 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/graphql-go/graphql/gqlerrors"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/twofactor"
 )
@@ -692,14 +698,71 @@ func TestAWorkspacesIPRulesAreNotReadByABlockedMember(t *testing.T) {
 }
 
 // A workspace's email follows the same rule as its inbound IP rules: the owners
-// list and its email filter answer it, whether an Admin set it or it is the
-// owner's account email, only to a member who meets the login requirement.
+// list and its email filter answer it on REST, MCP and GraphQL, whether an Admin
+// set it or it is the owner's account email, only to a member who meets the
+// login requirement. The workspace itself stays in the list.
 func TestAWorkspacesEmailIsReadOnlyByAMemberWhoMeetsItsLoginRequirement(t *testing.T) {
 	svc, st, ws := workspaceEmailFixture(t, "pro")
 	ctx := ctxAs("owner")
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
 	if err != nil {
 		t.Fatal(err)
+	}
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	serverT, clientT := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+
+	// Each read answers the emails of the workspaces it lists.
+	rest := func(query string) []string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/owners"+query, nil).WithContext(ctx))
+		var rows []ownerWithCursor
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("GET /v1/owners%s = %d %s", query, rec.Code, rec.Body)
+		}
+		var emails []string
+		for _, row := range rows {
+			emails = append(emails, row.Owner.Email)
+		}
+		return emails
+	}
+	listWorkspaces := func() []string {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_workspaces", Arguments: map[string]any{}})
+		if err != nil || res.IsError {
+			t.Fatalf("list_workspaces = %+v, %v", res, err)
+		}
+		var owners []renderOwner
+		rendertest.DecodeMCPText(t, res, &owners)
+		var emails []string
+		for _, o := range owners {
+			emails = append(emails, o.Email)
+		}
+		return emails
+	}
+	query := func(filter ...any) []string {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `query($email: [String!]) { workspaces(email: $email) { email } }`,
+			VariableValues: map[string]any{"email": filter}})
+		if len(res.Errors) != 0 {
+			t.Fatalf("workspaces(email: %v) = %v", filter, res.Errors)
+		}
+		var emails []string
+		for _, row := range res.Data.(map[string]any)["workspaces"].([]any) {
+			emails = append(emails, row.(map[string]any)["email"].(string))
+		}
+		return emails
 	}
 	expect := func(name, email string, required, readable bool) {
 		t.Helper()
@@ -707,25 +770,23 @@ func TestAWorkspacesEmailIsReadOnlyByAMemberWhoMeetsItsLoginRequirement(t *testi
 		tenant.RequireTwoFactor = required
 		st.tenants[ws] = tenant
 
-		want, rows := "", 0
+		listed, matched := []string{""}, []string(nil)
 		if readable {
-			want, rows = email, 1
+			listed, matched = []string{email}, []string{email}
 		}
-		all, err := svc.ListOwners(ctx, OwnerFilter{})
-		if err != nil || len(all) != 1 || all[0].Email != want {
-			t.Errorf("%s: owners list = %+v, %v; want the workspace with email %q", name, all, err, want)
-		}
-		found, err := svc.ListOwners(ctx, OwnerFilter{Emails: []string{email}})
-		if err != nil || len(found) != rows {
-			t.Errorf("%s: owners by email = %+v, %v; want %d rows", name, found, err, rows)
-		}
-		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `query($email: [String!]) { workspaces(email: $email) { id } }`,
-			VariableValues: map[string]any{"email": []any{email}}})
-		if len(res.Errors) != 0 {
-			t.Fatalf("%s: workspaces(email:) = %v", name, res.Errors)
-		}
-		if got := res.Data.(map[string]any)["workspaces"].([]any); len(got) != rows {
-			t.Errorf("%s: workspaces(email:) = %v, want %d rows", name, got, rows)
+		for _, read := range []struct {
+			surface   string
+			got, want []string
+		}{
+			{"GET /v1/owners", rest(""), listed},
+			{"GET /v1/owners?email=", rest("?email=" + url.QueryEscape(email)), matched},
+			{"MCP list_workspaces", listWorkspaces(), listed},
+			{"GraphQL workspaces", query(), listed},
+			{"GraphQL workspaces(email:)", query(email), matched},
+		} {
+			if !slices.Equal(read.got, read.want) {
+				t.Errorf("%s: %s answers the emails %q, want %q", name, read.surface, read.got, read.want)
+			}
 		}
 	}
 	for _, email := range []string{"Owner@Example.com", "notices@example.com"} {

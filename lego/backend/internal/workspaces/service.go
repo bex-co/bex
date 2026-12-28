@@ -951,7 +951,8 @@ type UserView struct {
 // binding (KeyOwners, w4/m25) to the human who minted it. A key with no
 // resolvable owning human (minted before the created-by stamp, or a
 // service-account-style key) degrades to the bound workspace's contact email
-// (ownerEmails) with no name and no fabricated id — the documented honest subset. No
+// (ownerEmails; none where the workspace's login requirement refuses the caller)
+// with no name and no fabricated id — the documented honest subset. No
 // GraphQL/MCP equivalent: the dashboard authenticates with its Kratos session
 // directly rather than this REST-only endpoint, and no MCP tool needs "who am I".
 func (s *Service) CurrentUser(ctx context.Context) (UserView, error) {
@@ -985,7 +986,9 @@ func (s *Service) CurrentUser(ctx context.Context) (UserView, error) {
 		}
 	}
 	if u.Email == "" {
-		if tenantID, ok := s.Tenant(ctx); ok {
+		// This one is the workspace's, not the caller's own, so the workspace's
+		// login requirement holds for it.
+		if tenantID, ok := s.Tenant(ctx); ok && s.CheckTwoFactor(ctx, tenantID) == nil {
 			u.Email = s.ownerEmail(ctx, tenantID)
 		}
 	}
