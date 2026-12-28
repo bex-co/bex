@@ -31,11 +31,19 @@ const createSwipeTaker = () =>
  * that: iOS scrolls no list in a view that has the touch. React offers each move
  * to the parents of what has the touch, past the modal, and the drawer among
  * them would take it. The view outside stops the offer.
+ *
+ * That view is empty on the page and must take no touch there. iOS builds it
+ * from a used view, and React Native 0.86 leaves an empty one the size and place
+ * of that view: it covered the account row from the menu's second opening on.
  */
 export function Modal({ children, ...props }: ModalProps) {
   const [swipeTaker] = useState(createSwipeTaker);
   return (
-    <View style={styles.outside} onMoveShouldSetResponder={keepMove}>
+    <View
+      pointerEvents="box-none"
+      style={styles.outside}
+      onMoveShouldSetResponder={keepMove}
+    >
       <NativeModal
         supportedOrientations={[
           "portrait",

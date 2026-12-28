@@ -12,6 +12,7 @@ import {
   BackHandler,
   findNodeHandle,
   Image,
+  Keyboard,
   PanResponder,
   Pressable,
   StyleSheet,
@@ -159,6 +160,12 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
     if (open) show();
     else hide();
   }, [open, show, hide]);
+
+  // The keyboard would cover the account row, and an iPhone's has no key that
+  // closes it. `visible` turns true for the button and for a swipe.
+  useEffect(() => {
+    if (visible) Keyboard.dismiss();
+  }, [visible]);
 
   // Move screen-reader focus into the menu on open and announce it; the system
   // restores focus toward the trigger on close (best effort).

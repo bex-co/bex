@@ -61,6 +61,7 @@ export function DashboardScrollView({
       showsVerticalScrollIndicator={false}
       alwaysBounceVertical
       contentInsetAdjustmentBehavior="automatic"
+      automaticallyAdjustKeyboardInsets
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       contentContainerStyle={[

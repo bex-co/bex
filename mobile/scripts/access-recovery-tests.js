@@ -7044,6 +7044,28 @@ test("a tab's header is no part of the page that scrolls, and iOS still finds th
   }
 });
 
+test("the page moves its search field above the keyboard", async (t) => {
+  const app = await openApp(t);
+  const { container } = app.f.root;
+  try {
+    for (const tab of ["index", "activity"]) {
+      await app.tab(tab);
+      await app.run(1);
+      const page = container
+        .queryAll((node) => node.type === "ScrollView")
+        .filter(
+          (node) =>
+            node.queryAll(({ props }) => props.testID === "resource-search")
+              .length,
+        )
+        .at(-1);
+      assert.equal(page.props.automaticallyAdjustKeyboardInsets, true, tab);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
 test("at the normal text size the counts stay in a row, and the header on one line without room for a spinner", async (t) => {
   const app = await openApp(t);
   try {
@@ -7273,14 +7295,17 @@ test("a dialog turns with the phone, and its safe area is its own", async () => 
 /**
  * The real layout inside the real drawer. Its animations never end, so the menu
  * stays mounted and Settings has to close by itself. `moved` holds the places
- * the page was set to without one: 0 in its own, 1 beside the menu.
+ * the page was set to without one: 0 in its own, 1 beside the menu. `keyboard`
+ * counts how often the app closed it.
  */
 async function openDrawerLayout(changes = {}) {
   const native = adapters["react-native"];
   const listen = () => ({ remove: () => undefined });
   const moved = [];
+  const keyboard = { closed: 0 };
   Object.assign(native, {
     Image: "Image",
+    Keyboard: { dismiss: () => (keyboard.closed += 1) },
     BackHandler: { addEventListener: listen },
     Animated: {
       Value: class {
@@ -7327,6 +7352,7 @@ async function openDrawerLayout(changes = {}) {
     ...app,
     row,
     moved,
+    keyboard,
     drawer: () =>
       app.root.container.queryAll((node) => node.props.accessibilityViewIsModal)
         .length === 1,
@@ -7650,6 +7676,45 @@ test("at the largest text size the menu says in whole words that the account cou
     } finally {
       await app.close();
     }
+  }
+});
+
+test("the menu closes the keyboard, opened with its button or pulled out from the edge", async () => {
+  const page = (app) =>
+    app.root.container.queryAll(({ children }) => children[0] === "Tabs")[0];
+  for (const open of [
+    (app) => app.openDrawer(),
+    // Given up again: the keyboard closes when the swipe takes hold.
+    (app) => swipeFrom(4, page(app), [20, 0], [0, 0]),
+  ]) {
+    const app = await openDrawerLayout();
+    try {
+      await app.answer();
+      assert.equal(app.keyboard.closed, 0);
+      await open(app);
+      assert.equal(app.keyboard.closed, 1);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("what holds a dialog that is not open takes no touch from the row under it", async () => {
+  const app = await openDrawerLayout();
+  try {
+    await app.openDrawer();
+    const [menu] = app.root.container.queryAll(
+      (node) => node.props.accessibilityViewIsModal,
+    );
+    const outside = menu.children.filter(
+      ({ type, children }) => type === "View" && !children.length,
+    );
+    assert.deepEqual(
+      outside.map(({ props }) => props.pointerEvents),
+      ["box-none"],
+    );
+  } finally {
+    await app.close();
   }
 });
 
