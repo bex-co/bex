@@ -113,10 +113,31 @@ for f in /var/run/docker.pid /var/run/docker/containerd/containerd.pid /run/cont
 done
 
 # gVisor fails a daemon that has to change docker0's address, so docker0 gets the
-# one in `bip` before the daemon starts (w9-routine/183, bridge.go).
-bip="$(flag bip "$@")"
-bip="${bip:-$(cat "$config" 2>/dev/null | tr -d '[:space:]' | sed -n 's/.*"bip":"\([^"]*\)".*/\1/p')}"
-[ -z "$bip" ] || [ ! -x "$restore" ] || "$restore" --bridge "$bip" || true
+# one in `bip`, or else one in `fixed-cidr`, before the daemon starts
+# (w9-routine/183, w9-routine/187, bridge.go).
+settings="$(cat "$config" 2>/dev/null | tr -d '[:space:]')"
+# setting NAME ARGS...: what the command line or that file gives NAME, or nothing
+setting() {
+  value="$(flag "$@")"
+  printf '%s\n' "${value:-$(printf '%s\n' "$settings" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p")}"
+}
+# stops_containers ARGS...: the daemon stops containers that still run, as after
+# a kill -9 of the last one. One with live-restore keeps them, and one that
+# refuses its settings does not touch them: their docker0 must stay as it is.
+stops_containers() {
+  case "$(printf '%s\n' "$* $settings" | sed -e 's/--live-restore=false//g' -e 's/"live-restore":false//g')" in *live-restore*) return 1 ;; esac
+  "$real" --validate "$@" >/dev/null 2>&1
+}
+change=--bridge wanted="$(setting bip "$@")"
+[ -n "$wanted" ] || { change=--fixed-cidr; wanted="$(setting fixed-cidr "$@")"; }
+# With a bridge of the customer's own, Docker leaves docker0 alone.
+own="$(setting bridge "$@")"
+case " $*" in *" -b"*) own=yes ;; esac
+if [ -n "$wanted" ] && [ -z "$own" ] && [ -x "$restore" ]; then
+  stops=''
+  ! stops_containers "$@" || stops=--live-restore=false
+  "$restore" "$change" "$wanted" ${stops:+"$stops"} || true
+fi
 
 dev="$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route)"
 dev="${dev:-eth0}"

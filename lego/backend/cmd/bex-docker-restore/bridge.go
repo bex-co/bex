@@ -21,8 +21,10 @@ package main
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
 	"syscall"
 )
 
@@ -41,14 +43,16 @@ const (
 // record of its networks in its data, before it reads the new setting. With
 // another address in place that step fails, which Docker logs and passes over.
 //
-// While a container runs, its daemon stopped with live-restore, docker0 stays
-// as it is: Docker then keeps the old address, on any machine.
-func (p places) bridge(bip string) error {
+// While a container runs, docker0 stays as it is: a daemon started with
+// live-restore keeps that container, and the old address, on any machine. stops
+// says that this one does not, so it stops the container before it looks at
+// docker0 (w9-routine/187).
+func (p places) bridge(bip string, stops bool) error {
 	address, err := netip.ParsePrefix(bip)
 	if err != nil || !address.Addr().Is4() {
 		return nil // Docker says what is wrong with it
 	}
-	if p.runs("dockerd") || p.runs("containerd-shim") {
+	if p.runs("dockerd") || !stops && p.runs("containerd-shim") {
 		return nil
 	}
 	name := netlinkAttribute(syscall.IFLA_IFNAME, []byte(defaultBridge+"\x00"))
@@ -67,6 +71,82 @@ func (p places) bridge(bip string) error {
 	body := binary.NativeEndian.AppendUint32([]byte{syscall.AF_INET, byte(address.Bits()), 0, 0}, index)
 	return netlinkRequest(syscall.RTM_NEWADDR, syscall.NLM_F_CREATE|syscall.NLM_F_EXCL,
 		append(body, netlinkAttribute(syscall.IFA_LOCAL, address.Addr().AsSlice())...))
+}
+
+// fixedCIDR does the same for a `fixed-cidr` with no `bip`. Docker keeps an
+// address whose range holds the new one, and otherwise gives docker0 the first
+// address of the new one (w9-routine/187).
+func (p places) fixedCIDR(cidr string, stops bool) error {
+	pool, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return nil // Docker says what is wrong with it
+	}
+	pool = pool.Masked()
+	first := pool.Addr().Next()
+	if !pool.Contains(first) {
+		return nil
+	}
+	addresses, err := bridgeAddresses()
+	if err != nil {
+		return err
+	}
+	if len(addresses) == 0 {
+		addresses = p.recordedAddresses()
+	}
+	for _, address := range addresses {
+		if address.Bits() <= pool.Bits() && address.Contains(pool.Addr()) {
+			return nil
+		}
+	}
+	return p.bridge(netip.PrefixFrom(first, pool.Bits()).String(), stops)
+}
+
+// bridgeAddresses is what docker0 has: nothing when there is no docker0.
+func bridgeAddresses() ([]netip.Prefix, error) {
+	index, err := linkIndex(defaultBridge)
+	if err != nil || index == 0 {
+		return nil, err
+	}
+	table, err := syscall.NetlinkRIB(syscall.RTM_GETADDR, syscall.AF_INET)
+	if err != nil {
+		return nil, err
+	}
+	messages, err := syscall.ParseNetlinkMessage(table)
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Prefix
+	for _, message := range messages {
+		if message.Header.Type != syscall.RTM_NEWADDR || binary.NativeEndian.Uint32(message.Data[4:]) != index {
+			continue
+		}
+		attributes, err := syscall.ParseNetlinkRouteAttr(&message)
+		if err != nil {
+			return nil, err
+		}
+		for _, attribute := range attributes {
+			if address, ok := netip.AddrFromSlice(attribute.Value); ok && attribute.Attr.Type == syscall.IFA_LOCAL {
+				out = append(out, netip.PrefixFrom(address, int(message.Data[1])))
+			}
+		}
+	}
+	return out, nil
+}
+
+var bridgeRecord = regexp.MustCompile(`"AddressIPv4":"([^"]+)"[^{}]*"BridgeName":"` + defaultBridge + `"`)
+
+// recordedAddresses is what Docker makes docker0 with when it is gone, as after
+// a resume: the JSON in the record of its networks. The file can still hold a
+// record that Docker has replaced. At worst Docker then ends once, as it did.
+func (p places) recordedAddresses() []netip.Prefix {
+	data, _ := os.ReadFile(filepath.Join(p.volume, "network/files/local-kv.db"))
+	var out []netip.Prefix
+	for _, record := range bridgeRecord.FindAllSubmatch(data, -1) {
+		if address, err := netip.ParsePrefix(string(record[1])); err == nil {
+			out = append(out, address)
+		}
+	}
+	return out
 }
 
 // netlinkAttribute is a netlink attribute, padded for the next one.
@@ -113,6 +193,7 @@ func netlinkRequest(kind, flags uint16, body []byte) error {
 	return nil
 }
 
+// linkIndex is the number of the network device name, 0 when there is none.
 func linkIndex(name string) (uint32, error) {
 	table, err := syscall.NetlinkRIB(syscall.RTM_GETLINK, syscall.AF_UNSPEC)
 	if err != nil {
@@ -123,6 +204,9 @@ func linkIndex(name string) (uint32, error) {
 		return 0, err
 	}
 	for _, link := range links {
+		if link.Header.Type != syscall.RTM_NEWLINK {
+			continue
+		}
 		attributes, err := syscall.ParseNetlinkRouteAttr(&link)
 		if err != nil {
 			return 0, err
@@ -133,5 +217,5 @@ func linkIndex(name string) (uint32, error) {
 			}
 		}
 	}
-	return 0, fmt.Errorf("there is no %s", name)
+	return 0, nil
 }

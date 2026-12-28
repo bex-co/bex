@@ -31,10 +31,14 @@ limitations under the License.
 //	bex-docker-restore --command  a command in such an image: it waits for the
 //	                              restore, and hears of a failure once
 //	bex-docker-restore --empty    the customer gives the saved data up
-//	bex-docker-restore --bridge ADDRESS
+//	bex-docker-restore --bridge ADDRESS [--live-restore=false]
+//	bex-docker-restore --fixed-cidr RANGE [--live-restore=false]
 //	                              the dockerd wrapper of any image, before Docker
-//	                              starts with that address for docker0: it is
-//	                              here for images that have no ip command
+//	                              starts with that `bip` or `fixed-cidr` for
+//	                              docker0: it is here for images that have no ip
+//	                              command. The last argument says that Docker
+//	                              stops the containers that still run. An older
+//	                              wrapper, saved with a sandbox, never gives it
 //
 // It runs in the customer's own sandbox with the rights the customer has, and
 // takes the archive to be the customer's too: it never writes outside the
@@ -54,7 +58,8 @@ import (
 	"syscall"
 )
 
-const usage = "usage: bex-docker-restore [--start | --command | --empty | --bridge ADDRESS]"
+const usage = "usage: bex-docker-restore [--start | --command | --empty | " +
+	"{--bridge ADDRESS | --fixed-cidr RANGE} [--live-restore=false]]"
 
 // Names at the volume's root are bex's own when they start with reserved. The
 // archive has none of them (deploy/opensandbox/image-committer).
@@ -93,12 +98,16 @@ var sandbox = places{
 }
 
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "--bridge" {
-		if err := sandbox.bridge(os.Args[2]); err != nil {
-			fmt.Fprintf(os.Stderr, "dockerd: could not give %s the address %s: %v\n", defaultBridge, os.Args[2], err)
-			os.Exit(1)
+	stops := len(os.Args) == 4 && os.Args[3] == "--live-restore=false"
+	if len(os.Args) == 3 || stops {
+		change := map[string]func(string, bool) error{"--bridge": sandbox.bridge, "--fixed-cidr": sandbox.fixedCIDR}[os.Args[1]]
+		if change != nil {
+			if err := change(os.Args[2], stops); err != nil {
+				fmt.Fprintf(os.Stderr, "dockerd: could not prepare %s for %s: %v\n", defaultBridge, os.Args[2], err)
+				os.Exit(1)
+			}
+			return
 		}
-		return
 	}
 	mode := ""
 	if len(os.Args) == 2 {

@@ -70,11 +70,11 @@ for dir in /usr/bin /usr/sbin; do
   check "$dir/dockerd is diverted" test "$(dpkg-divert --truename "$dir/dockerd")" = "$dir/dockerd.distrib"
 done
 check "dockerd says how to install Docker" sh -c 'dockerd 2>&1 | grep -q "https://get.docker.com"'
-# How the wrapper starts a daemon, with a stand-in that prints its arguments.
-# $1 is what the daemon's --help lists, $2 its daemon.json ("" for none), the
-# rest the caller's own arguments.
+# How the wrapper starts a daemon, with a stand-in that prints its arguments and
+# refuses --refused. $1 is what the daemon's --help lists, $2 its daemon.json
+# ("" for none), the rest the caller's own arguments.
 started() {
-  printf '#!/bin/sh\ncase "$1" in --help) echo " %s " ;; *) echo "$*" ;; esac\n' "$1" >/usr/bin/dockerd.distrib
+  printf '#!/bin/sh\ncase "$*" in --help) echo " %s " ;; --validate*--refused*) exit 1 ;; *) echo "$*" ;; esac\n' "$1" >/usr/bin/dockerd.distrib
   chmod 0755 /usr/bin/dockerd.distrib
   rm -rf /etc/docker
   if [ -n "$2" ]; then mkdir /etc/docker && printf '%s\n' "$2" >/etc/docker/daemon.json; fi
@@ -125,10 +125,32 @@ restoring 0
 check "dockerd --version and --help restore nothing" test "$(started '' '' --version)$(started '' '' --help)$(cat /tmp/restored)" = "--version  "
 check "dockerd restores, then starts" test "$(started '' '' --debug | sed 's/.* //') $(cat /tmp/restored)" = "--debug restore "
 # docker0's new address (w9-routine/183), from the command line or the file.
-bridged() { : >/tmp/restored; started "$@" >/dev/null; tail -n +2 /tmp/restored; }
-check "dockerd gives docker0 the address in bip before it starts" test \
-  "$(bridged '' '' --bip 10.212.0.1/24) $(bridged '' '' --bip=10.212.0.1/24) $(bridged '' '{"mtu": 1400, "bip" : "10.212.0.1/24", "debug": true}')" = \
-  "restore --bridge 10.212.0.1/24 restore --bridge 10.212.0.1/24 restore --bridge 10.212.0.1/24"
+# bridges WANT DAEMON.JSON ARGS...: what the wrapper has done to docker0
+bridges() {
+  want="$1"
+  shift
+  : >/tmp/restored
+  started '' "$@" >/dev/null
+  test "$(tail -n +2 /tmp/restored)" = "${want:+restore $want}"
+}
+off=--live-restore=false
+check "dockerd gives docker0 the address in bip before it starts" bridges "--bridge 10.212.0.1/24 $off" '' --bip 10.212.0.1/24
+check "the same with --bip=" bridges "--bridge 10.212.0.1/24 $off" '' --bip=10.212.0.1/24
+check "the same with bip in daemon.json" bridges "--bridge 10.212.0.1/24 $off" '{"mtu": 1400, "bip" : "10.212.0.1/24", "fixed-cidr": "10.212.0.0/25"}'
+check "dockerd gives docker0 an address in fixed-cidr" bridges "--fixed-cidr 10.212.0.0/24 $off" '' --fixed-cidr 10.212.0.0/24
+check "the same with fixed-cidr in daemon.json" bridges "--fixed-cidr 10.212.0.0/24 $off" '{"fixed-cidr": "10.212.0.0/24", "fixed-cidr-v6": "fd00::/64"}'
+for own in '-b br0' --bridge=br0 '--bridge br0'; do
+  check "docker0 stays as it is with $own" bridges '' '' $own --fixed-cidr 10.212.0.0/24
+done
+check "docker0 stays as it is with a bridge in daemon.json" bridges '' '{"bridge": "br0", "fixed-cidr": "10.212.0.0/24"}'
+# Containers that still run keep docker0 (w9-routine/187), but for a daemon that
+# is sure to stop them.
+for live in --live-restore --live-restore=true --live-restore=1; do
+  check "containers keep their network with $live" bridges "--bridge 10.212.0.1/24" '' --bip 10.212.0.1/24 "$live"
+done
+check "containers keep their network with live-restore in daemon.json" bridges "--fixed-cidr 10.212.0.0/24" '{"live-restore" : true, "fixed-cidr": "10.212.0.0/24"}'
+check "live-restore can be off by name" bridges "--bridge 10.212.0.1/24 $off" '{"live-restore": false}' --bip 10.212.0.1/24
+check "containers keep their network when dockerd refuses its settings" bridges "--bridge 10.212.0.1/24" '' --bip 10.212.0.1/24 --refused
 restoring 1
 check "dockerd does not start when a restore fails" test "$(started '' '' --debug; echo "$?") $(cat /tmp/restored)" = "1 restore "
 restoring 0

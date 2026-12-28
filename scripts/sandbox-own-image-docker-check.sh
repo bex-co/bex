@@ -10,7 +10,8 @@
 # daemon.json and what it sets, a flag the customer passes to dockerd, and a
 # sandbox restored from a snapshot. A container gets a way out from an address
 # range of the customer's own too, given either way (w9-routine/182), and when it
-# is another one than at Docker's first start (w9-routine/183).
+# is another one than at Docker's first start (w9-routine/183), also as
+# `fixed-cidr` alone and after a kill -9 of the daemon (w9-routine/187).
 #
 # Each sandbox has a Pod's search domains and a resolver that refuses every name
 # under them, as the DNS filter of an allow-list and of an agent session's
@@ -65,6 +66,11 @@ dockerd() {
 }
 stop() {
   in_box "$1" 'pid=$(cat /var/run/docker.pid) && kill "$pid" && i=0; while [ -e "/proc/$pid" ]; do i=$((i + 1)); [ $i -lt 60 ] || exit 1; sleep 0.5; done' || fail "$1: dockerd does not stop"
+}
+# crash NAME: a kill -9 of the daemon, which leaves a container running
+crash() {
+  in_box "$1" 'docker run -d alpine:3.22 sleep 1000 >/dev/null; pid=$(cat /var/run/docker.pid) && kill -9 "$pid" && while [ -e "/proc/$pid" ]; do sleep 0.1; done; for exe in /proc/[0-9]*/exe; do case "$(readlink "$exe")" in */containerd-shim*) exit ;; esac; done; exit 1' \
+    || fail "$1: no container runs after the kill -9 of its daemon"
 }
 changed() { docker diff "$name-$1" | grep -v -e ' /opt' -e ' /tmp' -e ' /run' -e ' /var/lib/docker$' -e '^C ' || :; }
 mtu() { in_box "$1" 'docker network inspect -f "{{index .Options \"com.docker.network.driver.mtu\"}}" bridge'; }
@@ -145,11 +151,19 @@ DOCKERFILE
     bash scripts/sandbox-docker-spike.sh --no-kubectl --container "$name-$own"
   done
 
-  say "debian-$v, which has no ip command: another --bip than the first start's"
+  say "debian-$v, which has no ip command: another range than the first start's"
   stop "debian-$v"
   dockerd "debian-$v" "--bip 10.212.0.1/24"
   way_out "debian-$v" bridge 10.212.0.
-  ok "it starts, and a container has a way out"
+  ok "it starts with --bip, and a container has a way out"
+  stop "debian-$v"
+  dockerd "debian-$v" "--fixed-cidr 10.213.0.0/24"
+  way_out "debian-$v" bridge 10.213.0.
+  ok "the same with --fixed-cidr alone"
+  crash "debian-$v"
+  dockerd "debian-$v" "--bip 10.214.0.1/24"
+  way_out "debian-$v" bridge 10.214.0.
+  ok "the same with --bip after a kill -9 of a daemon with a container"
 
   say "dind-$v, restored from a snapshot, with the customer's own flags"
   docker commit "$name-dind-$v" "$name:snapshot-$v" >/dev/null
@@ -171,9 +185,18 @@ DOCKERFILE
   ok "it starts with another --bip after a resume"
   in_box "restored-$v" 'docker run -d --name stays alpine:3.22 sleep 1000 >/dev/null'
   stop "restored-$v"
-  dockerd "restored-$v" "--live-restore --bip 10.213.0.1/24"
-  in_box "restored-$v" 'docker exec stays wget -q -T 20 -O /dev/null https://example.com' || fail "a container that --live-restore kept has no way out after another --bip"
+  for range in "--bip 10.213.0.1/24" "--fixed-cidr 10.213.0.0/24"; do
+    dockerd "restored-$v" "--live-restore $range"
+    in_box "restored-$v" 'docker exec stays wget -q -T 20 -O /dev/null https://example.com' || fail "a container that --live-restore kept has no way out after another $range"
+    crash "restored-$v"
+  done
   ok "a container that --live-restore keeps has its way out"
+  dockerd "restored-$v"
+  stop "restored-$v"
+  in_box "restored-$v" 'ip link del docker0'
+  dockerd "restored-$v" "--fixed-cidr 10.213.0.0/24"
+  way_out "restored-$v" bridge 10.213.0.
+  ok "it starts with another --fixed-cidr after a resume"
 
   say "docker:$v-dind with every setting in a daemon.json of its own"
   box "configured-$v" "$name:configured-$v"
