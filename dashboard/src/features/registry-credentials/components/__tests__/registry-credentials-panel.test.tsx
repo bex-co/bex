@@ -698,9 +698,7 @@ describe("RegistryCredentialsPanel — row count (w4/857)", () => {
     ];
     render(<RegistryCredentialsPanel />);
     for (const list of [table(), stacked()]) {
-      expect(
-        within(list).getByTestId("registry-credentials-row-count"),
-      ).toHaveTextContent(/^3$/);
+      expect(within(list).getByTestId("row-count")).toHaveTextContent(/^3$/);
       expect(
         within(list).getByRole("button", { name: "Name 3 total rows" }),
       ).toBeInTheDocument();

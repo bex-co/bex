@@ -916,6 +916,16 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Screen-reader-only header for a table's trailing row-actions column",
   },
+  "common.rowCount_one": {
+    message: "{count} total row",
+    description:
+      "Screen-reader words for the row count beside a table's first header (Render's DataTable, w4/857); {count} is the number of rows",
+  },
+  "common.rowCount_other": {
+    message: "{count} total rows",
+    description:
+      "Screen-reader words for the row count beside a table's first header (Render's DataTable, w4/857); {count} is the number of rows",
+  },
   "common.justNow": {
     message: "just now",
     description:

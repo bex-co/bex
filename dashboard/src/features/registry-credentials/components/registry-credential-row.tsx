@@ -9,6 +9,7 @@ import {
 } from "@/common/components/ui/dropdown-menu";
 import { TableRow, TableCell } from "@/common/components/ui/table";
 import { RelativeAge } from "@/common/components/relative-time";
+import { StackedField } from "@/common/components/stacked-field";
 import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { UserAvatar } from "@/features/avatars/components/avatar";
@@ -119,23 +120,6 @@ export function RegistryCredentialItem({
         ))}
       </dl>
     </li>
-  );
-}
-
-function StackedField({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex min-h-10 items-center gap-x-4 border-b py-2 last:border-b-0">
-      <dt className="text-muted-foreground w-28 shrink-0 text-xs font-medium break-words">
-        {label}
-      </dt>
-      <dd className="min-w-0 flex-1 break-words">{children}</dd>
-    </div>
   );
 }
 

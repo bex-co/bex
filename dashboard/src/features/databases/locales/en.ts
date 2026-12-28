@@ -1312,7 +1312,7 @@ const enDatabases: Record<string, TranslationEntry> = {
   "databases.accessCredentialName": {
     message: "Username",
     description:
-      "Accessible label of the username field in the New Default Credential dialog (Render's hidden label, w6/m1093)",
+      "Accessible label of the username field in the New Default Credential dialog (Render's hidden label, w6/m1093), and the credentials table's first column (w6/470)",
   },
   "databases.accessCredentialNamePlaceholder": {
     message: "randomly generated unless specified",
@@ -1378,10 +1378,25 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "Second paragraph of the credential delete confirmation (Render's words, w6/447)",
   },
-  "databases.accessCredentialDefaultLocked": {
-    message:
-      "The default credential can't be deleted. Add a new default credential first.",
-    description: "Why the delete button is disabled on the default credential",
+  "databases.credentialOpenConnections": {
+    message: "Open Connections",
+    description:
+      "Credential Rotation table column: how many connections use the credential now, Render's own (w6/470)",
+  },
+  "databases.credentialCreated": {
+    message: "Created",
+    description:
+      "Credential Rotation table column: when the credential was created, Render's own (w6/470)",
+  },
+  "databases.credentialPasswordDefault": {
+    message: "You can find this password in the {section} section.",
+    description:
+      "Credential Rotation table: tooltip on the default credential's hidden password (Render's words, w6/470); {section} is databases.connTitle, in bold",
+  },
+  "databases.credentialPasswordOther": {
+    message: "This password can't be shown.",
+    description:
+      "Credential Rotation table: tooltip on the hidden password of a credential that is not the default; bex keeps it but shows it nowhere (w6/470)",
   },
   "databases.accessCredentialError": {
     message:

@@ -413,8 +413,11 @@ const jaDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteBodyDeleted": "完全に削除されます",
   "databases.accessCredentialDeleteImpact":
     "この認証情報を使用しているサービスは、データベースに接続できなくなり、中断が発生する可能性があります。",
-  "databases.accessCredentialDefaultLocked":
-    "デフォルトの認証情報は削除できません。先に新しいデフォルトの認証情報を追加してください。",
+  "databases.credentialOpenConnections": "接続数",
+  "databases.credentialCreated": "作成日時",
+  "databases.credentialPasswordDefault":
+    "このパスワードは「{section}」セクションで確認できます。",
+  "databases.credentialPasswordOther": "このパスワードは表示できません。",
   "databases.accessCredentialError":
     "この認証情報を作成できませんでした。ページを更新してもう一度お試しください。",
   "databases.accessCredentialDeleted": "{name} の失効をリクエストしました。",

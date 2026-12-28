@@ -1,5 +1,5 @@
 import { useState, useId, type FormEvent, type ReactNode } from "react";
-import { Info, Loader2, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Info, Loader2, Plus, TriangleAlert } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -19,13 +19,12 @@ import {
   DialogTrigger,
 } from "@/common/components/ui/dialog";
 import { Input } from "@/common/components/ui/input";
-import { Badge } from "@/common/components/ui/badge";
-import { Skeleton } from "@/common/components/ui/skeleton";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
+import { DatabaseCredentialsTable } from "@/features/databases/components/database-credentials-table";
 import { useDatabaseCredentials } from "@/features/databases/hooks/use-access-control";
 import { useDatabaseCardGate } from "@/features/databases/hooks/use-database-card-gate";
 import {
@@ -106,7 +105,6 @@ function CredentialRotationCard({
 }: DatabaseCredentialsCardProps & { disabledReason: string | undefined }) {
   const { t } = useTranslations();
   const access = useDatabaseCredentials(database.id);
-  const disabled = disabledReason !== undefined;
   // The credential Delete asks about. The name outlives the open flag so the
   // dialog keeps it while it fades out.
   const [doomed, setDoomed] = useState("");
@@ -124,46 +122,15 @@ function CredentialRotationCard({
         {access.credentialsUnread ? (
           <Warning role="alert">{t("databases.credentialsUnread")}</Warning>
         ) : (
-          <ul className="space-y-1">
-            {access.credentialsPending ? <CredentialRowSkeleton /> : null}
-            {access.credentials.map((c) => (
-              <li key={c.username} className={credentialRowClass}>
-                <span className="flex min-w-0 items-center gap-2">
-                  <code className="truncate font-mono text-sm">
-                    {c.username}
-                  </code>
-                  {c.default ? (
-                    <Badge variant="secondary">
-                      {t("databases.accessCredentialDefault")}
-                    </Badge>
-                  ) : null}
-                </span>
-                <PermissionTooltip
-                  reason={c.default ? undefined : disabledReason}
-                >
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("databases.accessCredentialDelete", {
-                      name: c.username,
-                    })}
-                    title={
-                      c.default
-                        ? t("databases.accessCredentialDefaultLocked")
-                        : undefined
-                    }
-                    disabled={c.default || disabled}
-                    onClick={() => {
-                      setDoomed(c.username);
-                      setConfirming(true);
-                    }}
-                  >
-                    <Trash2 />
-                  </Button>
-                </PermissionTooltip>
-              </li>
-            ))}
-          </ul>
+          <DatabaseCredentialsTable
+            credentials={access.credentials}
+            pending={access.credentialsPending}
+            disabledReason={disabledReason}
+            onDelete={(username) => {
+              setDoomed(username);
+              setConfirming(true);
+            }}
+          />
         )}
         <NewDefaultCredential
           access={access}
@@ -442,26 +409,5 @@ function Warning({ role, children }: { role?: "alert"; children: ReactNode }) {
       />
       <p>{children}</p>
     </div>
-  );
-}
-
-// Shared by the ready row and its placeholder so the two keep one height.
-const credentialRowClass =
-  "flex items-center justify-between gap-2 rounded-md border px-3 py-2";
-
-// The default credential's row while the list loads (w4/681).
-function CredentialRowSkeleton() {
-  return (
-    <li
-      aria-hidden
-      data-preview="credential-row"
-      className={credentialRowClass}
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <Skeleton className="h-5 w-40 max-w-full" />
-        <Skeleton className="h-[22px] w-14 shrink-0" />
-      </div>
-      <Skeleton className="size-8 shrink-0" />
-    </li>
   );
 }

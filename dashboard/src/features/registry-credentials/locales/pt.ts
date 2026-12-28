@@ -3,9 +3,6 @@ const ptRegistryCredentials: Record<string, string> = {
   "registryCredentials.description":
     "Credenciais para registros de imagens externos privados (Docker Hub, GHCR, GitLab Container Registry, ECR etc.), para que um serviço com imagem existente possa fazer pull deles.",
   "registryCredentials.colName": "Nome",
-  "registryCredentials.rowCount_one": "{count} linha no total",
-  "registryCredentials.rowCount_many": "{count} linhas no total",
-  "registryCredentials.rowCount_other": "{count} linhas no total",
   "registryCredentials.colCreatedBy": "Criada por",
   "registryCredentials.colCreated": "Criada",
   "registryCredentials.colRegistry": "Registro",

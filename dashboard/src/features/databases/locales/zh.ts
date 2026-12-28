@@ -365,8 +365,11 @@ const zhDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteBodyDeleted": "永久删除",
   "databases.accessCredentialDeleteImpact":
     "使用此凭据的服务可能无法连接到你的数据库，并可能出现中断。",
-  "databases.accessCredentialDefaultLocked":
-    "默认凭据不能删除，请先新建一个默认凭据。",
+  "databases.credentialOpenConnections": "打开的连接数",
+  "databases.credentialCreated": "创建时间",
+  "databases.credentialPasswordDefault":
+    "你可以在「{section}」部分找到此密码。",
+  "databases.credentialPasswordOther": "此密码无法显示。",
   "databases.accessCredentialError": "无法创建此凭据。要刷新后重试吗？",
   "databases.accessCredentialDeleted": "已请求撤销 {name} 的访问权限。",
   "databases.accessCredentialDeleteError":

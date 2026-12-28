@@ -28,13 +28,14 @@ export function DatabaseInfoSkeleton() {
         <DatastoreConnectionsPreview kind="postgres" />
       </Region>
       {/* Credential Rotation and Networking for a typical database (its
-          default credential; the allow-all pair of rules), measured at a
-          390 px phone and at 1440 px. Their deferred slots reserve the same. */}
+          default credential, a stacked list below 1046 px and a table from
+          there; the allow-all pair of rules), measured at a 390 px phone and at
+          1440 px. Their deferred slots reserve the same. */}
       <Region name="credential-rotation">
         {denied ? (
           <NoPermissionCard title={t("databases.credentialsUnusableTitle")} />
         ) : (
-          <ReservedCardSkeleton className="h-[208px] sm:h-[188px]" />
+          <ReservedCardSkeleton className="h-[379px] sm:h-[359px] min-[65.375rem]:h-[222px]" />
         )}
       </Region>
       <Region name="networking">

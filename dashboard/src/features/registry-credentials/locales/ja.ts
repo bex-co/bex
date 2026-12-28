@@ -3,7 +3,6 @@ const jaRegistryCredentials: Record<string, string> = {
   "registryCredentials.description":
     "プライベートな外部イメージレジストリ（Docker Hub、GHCR、GitLab Container Registry、ECR など）の認証情報です。既存イメージのサービスがイメージを取得できるようになります。",
   "registryCredentials.colName": "名前",
-  "registryCredentials.rowCount_other": "合計 {count} 行",
   "registryCredentials.colCreatedBy": "作成者",
   "registryCredentials.colCreated": "作成日時",
   "registryCredentials.colRegistry": "レジストリ",

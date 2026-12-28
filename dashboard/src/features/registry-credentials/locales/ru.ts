@@ -3,10 +3,6 @@ const ruRegistryCredentials: Record<string, string> = {
   "registryCredentials.description":
     "Учётные данные для приватных внешних реестров образов (Docker Hub, GHCR, GitLab Container Registry, ECR и др.), чтобы сервис с готовым образом мог загружать их из реестра.",
   "registryCredentials.colName": "Название",
-  "registryCredentials.rowCount_one": "Всего {count} строка",
-  "registryCredentials.rowCount_few": "Всего {count} строки",
-  "registryCredentials.rowCount_many": "Всего {count} строк",
-  "registryCredentials.rowCount_other": "Всего {count} строки",
   "registryCredentials.colCreatedBy": "Создал(а)",
   "registryCredentials.colCreated": "Создано",
   "registryCredentials.colRegistry": "Реестр",

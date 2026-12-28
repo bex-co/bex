@@ -216,6 +216,7 @@ const koCommon: Record<string, string> = {
     "계속하려면 다시 로그인하세요. 로그인하면 이 페이지로 바로 돌아옵니다.",
   "common.signIn": "로그인",
   "common.colActions": "작업",
+  "common.rowCount_other": "총 {count}개 행",
   "common.justNow": "방금 전",
   "common.timeLocal": "로컬",
   "common.timeUtc": "UTC",

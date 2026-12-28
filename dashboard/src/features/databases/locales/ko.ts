@@ -408,8 +408,11 @@ const koDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteBodyDeleted": "영구적으로 삭제됩니다",
   "databases.accessCredentialDeleteImpact":
     "이 자격 증명을 사용하는 서비스가 데이터베이스에 연결하지 못하고 중단될 수 있습니다.",
-  "databases.accessCredentialDefaultLocked":
-    "기본 자격 증명은 삭제할 수 없습니다. 먼저 새 기본 자격 증명을 추가하세요.",
+  "databases.credentialOpenConnections": "열린 연결",
+  "databases.credentialCreated": "생성일",
+  "databases.credentialPasswordDefault":
+    "이 비밀번호는 {section} 섹션에서 확인할 수 있습니다.",
+  "databases.credentialPasswordOther": "이 비밀번호는 표시할 수 없습니다.",
   "databases.accessCredentialError":
     "이 자격 증명을 생성하지 못했습니다. 새로고침 후 다시 시도해 보세요.",
   "databases.accessCredentialDeleted": "{name} 폐기를 요청했습니다.",

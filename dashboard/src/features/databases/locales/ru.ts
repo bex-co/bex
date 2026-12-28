@@ -413,8 +413,11 @@ const ruDatabases: Record<string, string> = {
     "удалены без возможности восстановления",
   "databases.accessCredentialDeleteImpact":
     "Сервисы, использующие эти учётные данные, могут потерять возможность подключаться к вашей базе данных, и в их работе возможны перебои.",
-  "databases.accessCredentialDefaultLocked":
-    "Учётные данные по умолчанию удалить нельзя. Сначала добавьте новые учётные данные по умолчанию.",
+  "databases.credentialOpenConnections": "Открытые подключения",
+  "databases.credentialCreated": "Создано",
+  "databases.credentialPasswordDefault":
+    "Этот пароль можно найти в разделе «{section}».",
+  "databases.credentialPasswordOther": "Этот пароль нельзя показать.",
   "databases.accessCredentialError":
     "Не удалось создать эти учётные данные. Обновите страницу и попробуйте ещё раз.",
   "databases.accessCredentialDeleted": "Отзыв {name} запрошен.",

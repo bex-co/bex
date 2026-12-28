@@ -199,6 +199,7 @@ const zhCommon: Record<string, string> = {
   "common.sessionExpiredBody": "重新登录即可继续 —— 登录后会自动返回此页面。",
   "common.signIn": "登录",
   "common.colActions": "操作",
+  "common.rowCount_other": "共 {count} 行",
   "common.justNow": "刚刚",
   "common.timeLocal": "本地时间",
   "common.timeUtc": "UTC",

@@ -3,7 +3,6 @@ const koRegistryCredentials: Record<string, string> = {
   "registryCredentials.description":
     "비공개 외부 이미지 레지스트리(Docker Hub, GHCR, GitLab Container Registry, ECR 등)의 자격 증명입니다. 기존 이미지 서비스가 해당 레지스트리에서 이미지를 가져올 수 있게 합니다.",
   "registryCredentials.colName": "이름",
-  "registryCredentials.rowCount_other": "총 {count}개 행",
   "registryCredentials.colCreatedBy": "만든 사람",
   "registryCredentials.colCreated": "생성일",
   "registryCredentials.colRegistry": "레지스트리",

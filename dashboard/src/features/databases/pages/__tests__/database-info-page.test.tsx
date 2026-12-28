@@ -183,7 +183,7 @@ describe("DatabaseInfoPage access changes", () => {
 // slot kept at the full card's height would leave a gap until it mounts.
 describe("DatabaseInfoPage reserves for the credentials and Networking cards", () => {
   const FULL = [
-    "[--credentials-reserve:208px] sm:[--credentials-reserve:188px]",
+    "[--credentials-reserve:379px] sm:[--credentials-reserve:359px] min-[65.375rem]:[--credentials-reserve:222px]",
     "[--networking-reserve:890px] sm:[--networking-reserve:588px]",
   ];
   const reserves = () =>

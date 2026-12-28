@@ -418,8 +418,12 @@ const deDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteBodyDeleted": "endgültig gelöscht",
   "databases.accessCredentialDeleteImpact":
     "Services, die diese Zugangsdaten verwenden, können sich möglicherweise nicht mehr mit deiner Datenbank verbinden, und es kann zu Unterbrechungen kommen.",
-  "databases.accessCredentialDefaultLocked":
-    "Die Standard-Zugangsdaten können nicht gelöscht werden. Füge zuerst neue Standard-Zugangsdaten hinzu.",
+  "databases.credentialOpenConnections": "Offene Verbindungen",
+  "databases.credentialCreated": "Erstellt",
+  "databases.credentialPasswordDefault":
+    "Du findest dieses Passwort im Abschnitt {section}.",
+  "databases.credentialPasswordOther":
+    "Dieses Passwort kann nicht angezeigt werden.",
   "databases.accessCredentialError":
     "Die Zugangsdaten konnten nicht erstellt werden. Lade die Seite neu und versuch es noch einmal.",
   "databases.accessCredentialDeleted": "Widerruf für {name} angefordert.",

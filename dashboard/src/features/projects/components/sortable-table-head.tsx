@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
+import { Badge } from "@/common/components/ui/badge";
 import { TableHead } from "@/common/components/ui/table";
+import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
 import type { SortDirection } from "@/features/projects/lib/resource-sort";
@@ -108,5 +110,37 @@ export function SortHeaderButton({
         )}
       />
     </button>
+  );
+}
+
+/**
+ * A list's first column title as Render's DataTable draws it: the title,
+ * then the row count in a small neutral badge, whose words ("3 total rows")
+ * a screen reader reads instead of the bare number. In a narrow column the
+ * title is cut short and the count stays.
+ */
+export function CountedColumnTitle({
+  title,
+  count,
+}: {
+  title: string;
+  count: number;
+}) {
+  const { t, i18n } = useTranslations();
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="truncate">{title}</span>
+      <Badge
+        variant="secondary"
+        aria-hidden="true"
+        data-testid="row-count"
+        className="h-4 rounded-sm px-1 py-0 text-[0.625rem] tabular-nums"
+      >
+        {count.toLocaleString(i18n.language)}
+      </Badge>
+      {/* Keeps the words apart from the title in its accessible name; a
+          flex container draws no whitespace-only text. */}{" "}
+      <span className="sr-only">{t("common.rowCount", { count })}</span>
+    </span>
   );
 }

@@ -222,6 +222,18 @@ query DatabaseCredentials($id: String!) {
   databaseCredentials(id: $id) {
     username
     default
+    createdAt
+  }
+}
+
+# How many connections each credential has open (w6/470). Selecting
+# openConnections makes bex-api connect to the database, so this is an
+# operation of its own, never polled: useDatabaseCredentials reads it once per
+# visit and after a create or delete.
+query DatabaseCredentialConnections($id: String!) {
+  databaseCredentials(id: $id) {
+    username
+    openConnections
   }
 }
 
@@ -356,6 +368,7 @@ mutation CreateDatabaseCredential($id: String!, $username: String!) {
   createDatabaseCredential(id: $id, username: $username) {
     username
     default
+    createdAt
   }
 }
 
@@ -363,6 +376,7 @@ mutation DeleteDatabaseCredential($id: String!, $username: String!) {
   deleteDatabaseCredential(id: $id, username: $username) {
     username
     default
+    createdAt
   }
 }
 

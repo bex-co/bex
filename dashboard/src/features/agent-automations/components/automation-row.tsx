@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Switch } from "@/common/components/ui/switch";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { InstantLabel } from "@/features/agent-automations/components/instant-label";
+import { InstantLabel } from "@/common/components/instant-label";
 import { AutomationStatusBadge } from "@/features/agent-automations/components/automation-status";
 import type { AutomationView } from "@/features/agent-automations/hooks/use-agent-automations";
 import { automationStatus } from "@/features/agent-automations/lib/display";

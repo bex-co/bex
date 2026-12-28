@@ -101,7 +101,8 @@ function PrimaryInfoPage() {
       </section>
       {/* Each card's height for a typical database (its default credential;
           the allow-all pair of rules), measured at a 390 px phone and at
-          1440 px, as DatabaseInfoSkeleton reserves them. A database not
+          1440 px, as DatabaseInfoSkeleton reserves them. The credentials turn
+          from a stacked list into a table in a 1046 px window. A database not
           available, or a role that may change neither, gets a card of one
           line or none instead (w6/448). */}
       <section id="credential-rotation" className="scroll-mt-6">
@@ -113,7 +114,7 @@ function PrimaryInfoPage() {
               ? "[--credentials-reserve:124px]"
               : denied
                 ? "[--credentials-reserve:62px]"
-                : "[--credentials-reserve:208px] sm:[--credentials-reserve:188px]"
+                : "[--credentials-reserve:379px] sm:[--credentials-reserve:359px] min-[65.375rem]:[--credentials-reserve:222px]"
           }
         >
           <Suspense fallback={<CardSkeleton rows={2} />}>

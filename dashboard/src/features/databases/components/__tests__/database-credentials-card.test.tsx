@@ -5,6 +5,7 @@ import {
   DatabaseCredentialsCard,
   type DatabaseCredentialsCardProps,
 } from "@/features/databases/components/database-credentials-card";
+import type { DatabaseCredentialView } from "@/features/databases/types";
 import { useAdminOnlyGates } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
@@ -19,7 +20,7 @@ const useDatabaseCredentialsArgs = vi.fn();
 const useDatabaseAllowList = vi.fn();
 const createCredential = vi.fn();
 const deleteCredential = vi.fn();
-let credentials: { username: string; default: boolean }[] = [];
+let credentials: DatabaseCredentialView[] = [];
 let credentialsPending = false;
 let credentialsUnread = false;
 let creatingCredential = false;
@@ -71,6 +72,29 @@ function card({ onChanged = vi.fn(), ...overrides }: PanelProps = {}) {
 
 const renderPanel = (props?: PanelProps) => render(card(props));
 
+function cred(
+  username: string,
+  isDefault: boolean,
+  overrides: Partial<DatabaseCredentialView> = {},
+): DatabaseCredentialView {
+  return {
+    username,
+    default: isDefault,
+    createdAt: "2026-12-01T00:00:00Z",
+    openConnections: 0,
+    ...overrides,
+  };
+}
+
+/** The table, which a card at least 700 px wide shows. */
+const table = () => screen.getByRole("table");
+
+/** Render's stacked list, which a phone shows instead. */
+const stacked = () => screen.getByTestId("credentials-stacked");
+
+const deleteButton = (username: string) =>
+  within(table()).getByRole("button", { name: `Delete ${username}` });
+
 const CHARACTER_RULE =
   "Use only lowercase letters, digits, and underscores; start with a letter or underscore.";
 
@@ -82,7 +106,7 @@ const addButton = () =>
 // Networking card's, and this card reads nothing of it.
 describe("DatabaseCredentialsCard", () => {
   it("is Render's Credential Rotation card, with no allow list", () => {
-    credentials = [{ username: "shop_user", default: true }];
+    credentials = [cred("shop_user", true)];
     renderPanel();
 
     expect(
@@ -105,37 +129,34 @@ describe("DatabaseCredentialsCard", () => {
 // w5/m265: Render's credentials — a new credential becomes the default, the
 // default cannot be deleted, and no password is shown here.
 describe("DatabaseCredentialsCard credentials", () => {
-  it("marks the default and refuses to delete it, with the reason", () => {
-    credentials = [
-      { username: "dpg_x_user", default: false },
-      { username: "rotated", default: true },
-    ];
+  // w6/470: Render's default has no delete button; it cannot be deleted.
+  it("marks the default, which alone has no delete button", () => {
+    credentials = [cred("dpg_x_user", false), cred("rotated", true)];
     renderPanel();
 
-    const locked = screen.getByRole("button", { name: "Delete rotated" });
-    expect(locked).toBeDisabled();
-    expect(locked).toHaveAttribute(
-      "title",
-      "The default credential can't be deleted. Add a new default credential first.",
-    );
-    expect(screen.getAllByText("Default")).toHaveLength(1);
-    expect(
-      screen.getByRole("button", { name: "Delete dpg_x_user" }),
-    ).toBeEnabled();
+    for (const list of [table(), stacked()]) {
+      expect(within(list).getAllByText("Default")).toHaveLength(1);
+      expect(
+        within(list)
+          .getAllByRole("button", { name: /^Delete / })
+          .map((button) => button.getAttribute("aria-label")),
+      ).toEqual(["Delete dpg_x_user"]);
+    }
+    expect(deleteButton("dpg_x_user")).toBeEnabled();
   });
 
   // w4/551, w6/447: retiring a login breaks every client on it at once, so
   // Delete opens Render's confirmation, which asks for a sudo command.
   it("deletes a credential only once its sudo command is typed", async () => {
     credentials = [
-      { username: "dpg_x_user", default: false },
-      { username: "analytics", default: false },
-      { username: "rotated", default: true },
+      cred("dpg_x_user", false),
+      cred("analytics", false),
+      cred("rotated", true),
     ];
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(screen.getByRole("button", { name: "Delete dpg_x_user" }));
+    await user.click(deleteButton("dpg_x_user"));
     const dialog = screen.getByRole("alertdialog", {
       name: "Delete dpg_x_user",
     });
@@ -171,14 +192,10 @@ describe("DatabaseCredentialsCard credentials", () => {
   });
 
   it("deletes nothing when the confirmation is cancelled, and reopens blank", async () => {
-    credentials = [
-      { username: "dpg_x_user", default: false },
-      { username: "rotated", default: true },
-    ];
+    credentials = [cred("dpg_x_user", false), cred("rotated", true)];
     const user = userEvent.setup();
     renderPanel();
-    const open = () =>
-      user.click(screen.getByRole("button", { name: "Delete dpg_x_user" }));
+    const open = () => user.click(deleteButton("dpg_x_user"));
     const command = () => screen.getByRole("textbox", { name: "Sudo Command" });
 
     await open();
@@ -200,10 +217,7 @@ describe("DatabaseCredentialsCard credentials", () => {
   // w6/447: as on Render, a refused delete closes the confirmation too; the
   // hook's toast says why and stays.
   it("closes the confirmation once the delete is answered, not before", async () => {
-    credentials = [
-      { username: "dpg_x_user", default: false },
-      { username: "rotated", default: true },
-    ];
+    credentials = [cred("dpg_x_user", false), cred("rotated", true)];
     let answer: () => void = () => {};
     deleteCredential.mockReturnValue(
       new Promise<void>((resolve) => {
@@ -213,7 +227,7 @@ describe("DatabaseCredentialsCard credentials", () => {
     const user = userEvent.setup();
     const { rerender } = renderPanel();
 
-    await user.click(screen.getByRole("button", { name: "Delete dpg_x_user" }));
+    await user.click(deleteButton("dpg_x_user"));
     await user.type(
       screen.getByRole("textbox", { name: "Sudo Command" }),
       "sudo delete dpg_x_user",
@@ -448,10 +462,7 @@ describe("DatabaseCredentialsCard credentials", () => {
   ])(
     "refuses %j before submit as Render's add-user form does",
     async (typed, message) => {
-      credentials = [
-        { username: "shop_user", default: false },
-        { username: "rotated", default: true },
-      ];
+      credentials = [cred("shop_user", false), cred("rotated", true)];
       const user = userEvent.setup();
       renderPanel();
       await user.click(addButton());
@@ -473,13 +484,142 @@ describe("DatabaseCredentialsCard credentials", () => {
   );
 });
 
+// w6/470: Render's credentials table says which old login is safe to delete.
+describe("DatabaseCredentialsCard table", () => {
+  const THREE = () => [
+    cred("dpg_x_user", false, {
+      createdAt: "2026-06-01T00:00:00Z",
+      openConnections: 3,
+    }),
+    cred("rotated", true, {
+      createdAt: "2026-12-20T00:00:00Z",
+      openConnections: 1200,
+    }),
+    cred("analytics", false, {
+      createdAt: "2026-11-01T00:00:00Z",
+      openConnections: 0,
+    }),
+  ];
+  const DOTS = "•".repeat(12);
+
+  const usernames = () =>
+    within(table())
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[0].firstChild!.firstChild)
+      .map((name) => name!.textContent);
+  const cellsOf = (username: string) =>
+    within(
+      within(table()).getByText(username, { selector: "span" }).closest("tr")!,
+    ).getAllByRole("cell");
+
+  it("has Render's columns, a new default first", () => {
+    credentials = THREE();
+    renderPanel();
+
+    expect(
+      within(table())
+        .getAllByRole("columnheader")
+        .map((head) => [head.textContent, head.getAttribute("aria-sort")]),
+    ).toEqual([
+      ["Username3 3 total rows", "none"],
+      ["Password", null],
+      ["Open Connections", "none"],
+      ["Created", "descending"],
+      ["Actions", null],
+    ]);
+    expect(usernames()).toEqual(["rotated", "analytics", "dpg_x_user"]);
+    expect(cellsOf("rotated")[1]).toHaveTextContent(DOTS);
+    expect(cellsOf("rotated")[2]).toHaveTextContent(/^1,200$/);
+    expect(cellsOf("analytics")[2]).toHaveTextContent(/^0$/);
+    expect(cellsOf("dpg_x_user")[3].querySelector("time")).toHaveAttribute(
+      "datetime",
+      "2026-06-01T00:00:00Z",
+    );
+  });
+
+  it("lists the same rows stacked, each column by its title", () => {
+    credentials = THREE();
+    renderPanel();
+
+    const items = within(stacked()).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    const first = items[0];
+    expect(within(first).getByText("rotated")).toBeInTheDocument();
+    expect(
+      within(first)
+        .getAllByRole("term")
+        .map((term) => term.textContent),
+    ).toEqual(["Password", "Open Connections", "Created"]);
+    expect(within(first).getAllByRole("definition")[1]).toHaveTextContent(
+      /^1,200$/,
+    );
+  });
+
+  it("sorts by the header that is clicked, in both layouts", async () => {
+    credentials = THREE();
+    const user = userEvent.setup();
+    renderPanel();
+
+    const byConnections = within(table()).getByRole("button", {
+      name: "Open Connections",
+    });
+    await user.click(byConnections);
+    expect(usernames()).toEqual(["analytics", "dpg_x_user", "rotated"]);
+    await user.click(byConnections);
+    expect(usernames()).toEqual(["rotated", "dpg_x_user", "analytics"]);
+
+    await user.click(
+      within(stacked()).getByRole("button", { name: /^Username/ }),
+    );
+    expect(usernames()).toEqual(["analytics", "dpg_x_user", "rotated"]);
+  });
+
+  // A count nobody has must not read as "nothing uses it".
+  it("shows a dash for an unknown count and a placeholder for one being read, never 0", () => {
+    credentials = [
+      cred("dpg_x_user", false, { openConnections: null, createdAt: null }),
+      cred("rotated", true, { openConnections: undefined }),
+    ];
+    renderPanel();
+
+    expect(cellsOf("dpg_x_user")[2]).toHaveTextContent(/^—$/);
+    expect(cellsOf("dpg_x_user")[3]).toHaveTextContent(/^—$/);
+    const counting = cellsOf("rotated")[2];
+    expect(counting).toHaveTextContent(/^$/);
+    expect(counting.querySelector('[data-slot="skeleton"]')).not.toBeNull();
+  });
+
+  // bex keeps an earlier credential's password, so it does not say, as Render
+  // does, that it is not stored.
+  it.each([
+    ["rotated", "You can find this password in the Connections section."],
+    ["dpg_x_user", "This password can't be shown."],
+  ])(
+    "says where %s's password is, on a hover and on a tap",
+    async (name, hint) => {
+      credentials = [cred("dpg_x_user", false), cred("rotated", true)];
+      const user = userEvent.setup();
+      renderPanel();
+
+      const dots = within(cellsOf(name)[1]).getByRole("button", { name: hint });
+      expect(dots).toHaveTextContent(DOTS);
+      await user.hover(dots);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(hint);
+      await user.unhover(dots);
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("tooltip")).toBeNull();
+
+      await user.pointer({ keys: "[TouchA]", target: dots });
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(hint);
+    },
+  );
+});
+
 // w6/448: the two states in which Render titles the card Credentials, with no
 // list and no New default credential.
 describe("DatabaseCredentialsCard while it cannot be used", () => {
-  const OLD_AND_DEFAULT = [
-    { username: "dpg_x_user", default: false },
-    { username: "rotated", default: true },
-  ];
+  const OLD_AND_DEFAULT = [cred("dpg_x_user", false), cred("rotated", true)];
 
   function expectNoCredentials() {
     expect(screen.getAllByRole("heading")).toHaveLength(1);
@@ -487,6 +627,7 @@ describe("DatabaseCredentialsCard while it cannot be used", () => {
       screen.getByRole("heading", { level: 2, name: "Credentials" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
     expect(useDatabaseCredentialsArgs).not.toHaveBeenCalled();
   }
@@ -556,7 +697,7 @@ describe("DatabaseCredentialsCard while it cannot be used", () => {
       screen.getByRole("heading", { name: "Credential Rotation" }),
     ).toBeInTheDocument();
     const add = addButton();
-    const remove = screen.getByRole("button", { name: "Delete dpg_x_user" });
+    const remove = deleteButton("dpg_x_user");
     for (const control of [add, remove]) {
       expect(control).toBeDisabled();
       await user.hover(control.parentElement!);
@@ -596,6 +737,7 @@ describe("DatabaseCredentialsCard while it cannot be used", () => {
       "We're sorry, we weren't able to load these credentials. Please refresh to try again.",
     );
     expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
     expect(addButton()).toBeEnabled();
   });
 });
@@ -606,25 +748,52 @@ describe("DatabaseCredentialsCard while it cannot be used", () => {
 describe("DatabaseCredentialsCard credentials pending", () => {
   it("previews the default credential's row while the list loads", () => {
     credentialsPending = true;
-    const { container } = renderPanel();
+    renderPanel();
 
-    const rows = container.querySelectorAll('[data-preview="credential-row"]');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].tagName).toBe("LI");
-    expect(rows[0]).toHaveClass("rounded-md", "border", "px-3", "py-2");
-    expect(rows[0]).toHaveAttribute("aria-hidden");
+    for (const list of [table(), stacked()]) {
+      const rows = list.querySelectorAll('[data-preview="credential-row"]');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toHaveAttribute("aria-hidden", "true");
+      // No count of a list nobody has read yet.
+      expect(within(list).queryByTestId("row-count")).toBeNull();
+    }
+    expect(within(table()).getAllByRole("columnheader")).toHaveLength(5);
     expect(screen.queryByRole("button", { name: /^Delete / })).toBeNull();
   });
 
+  it("gives the preview the ready row's height and columns", () => {
+    const shapeOf = () => {
+      const row = table().querySelector("tbody tr")!;
+      const item = stacked().querySelector("li")!;
+      return {
+        row: row.className,
+        cells: row.children.length,
+        head: [...item.firstElementChild!.classList].filter((name) =>
+          name.startsWith("min-h-"),
+        ),
+        fields: item.querySelectorAll("dt").length,
+      };
+    };
+    credentials = [cred("dpg_x_user", true)];
+    const ready = renderPanel();
+    const readyShape = shapeOf();
+    expect(readyShape).toMatchObject({ cells: 5, head: ["min-h-12"] });
+    expect(readyShape.fields).toBe(3);
+    ready.unmount();
+
+    credentials = [];
+    credentialsPending = true;
+    renderPanel();
+    expect(shapeOf()).toEqual(readyShape);
+  });
+
   it("replaces the preview with the loaded credentials", () => {
-    credentials = [{ username: "dpg_x_user", default: true }];
+    credentials = [cred("dpg_x_user", true)];
     const { container } = renderPanel();
 
     expect(
       container.querySelector('[data-preview="credential-row"]'),
     ).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Delete dpg_x_user" }),
-    ).toBeDisabled();
+    expect(within(table()).getByText("dpg_x_user")).toBeInTheDocument();
   });
 });

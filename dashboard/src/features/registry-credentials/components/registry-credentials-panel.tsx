@@ -19,11 +19,11 @@ import {
   PanelCenteredState,
   TableActionsHead,
 } from "@/common/components/panel-states";
-import { Badge } from "@/common/components/ui/badge";
 import { isForbiddenError } from "@/common/lib/graphql-error";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { usePersonalWorkspace } from "@/common/hooks/use-personal-workspace";
 import {
+  CountedColumnTitle,
   SortableTableHead,
   SortHeaderButton,
 } from "@/features/projects/components/sortable-table-head";
@@ -132,7 +132,12 @@ export function RegistryCredentialsPanel() {
     onEdit: openEdit,
     onRemove: openRemove,
   };
-  const nameHeader = <NameHeader count={rows.length} />;
+  const nameHeader = (
+    <CountedColumnTitle
+      title={t("registryCredentials.colName")}
+      count={rows.length}
+    />
+  );
 
   return (
     <Card>
@@ -268,31 +273,3 @@ const STACK_BREAKPOINT = {
     stacked: "@min-[460px]:hidden",
   },
 } as const;
-
-/**
- * The Name header as Render's DataTable draws its first header: the title,
- * then the row count in a small neutral badge, whose words ("3 total rows")
- * a screen reader reads instead of the bare number. In a narrow column the
- * title is cut short and the count stays.
- */
-function NameHeader({ count }: { count: number }) {
-  const { t, i18n } = useTranslations();
-  return (
-    <span className="flex min-w-0 items-center gap-2">
-      <span className="truncate">{t("registryCredentials.colName")}</span>
-      <Badge
-        variant="secondary"
-        aria-hidden="true"
-        data-testid="registry-credentials-row-count"
-        className="h-4 rounded-sm px-1 py-0 text-[0.625rem] tabular-nums"
-      >
-        {count.toLocaleString(i18n.language)}
-      </Badge>
-      {/* Keeps the words apart from the title in its accessible name; a
-          flex container draws no whitespace-only text. */}{" "}
-      <span className="sr-only">
-        {t("registryCredentials.rowCount", { count })}
-      </span>
-    </span>
-  );
-}

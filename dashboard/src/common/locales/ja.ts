@@ -220,6 +220,7 @@ const jaCommon: Record<string, string> = {
     "もう一度ログインすると、このページにそのまま戻ります。",
   "common.signIn": "ログイン",
   "common.colActions": "操作",
+  "common.rowCount_other": "合計 {count} 行",
   "common.justNow": "たった今",
   "common.timeLocal": "ローカル",
   "common.timeUtc": "UTC",

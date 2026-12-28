@@ -420,8 +420,11 @@ const ptDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteBodyDeleted": "excluída permanentemente",
   "databases.accessCredentialDeleteImpact":
     "Os serviços que usam esta credencial podem não conseguir se conectar ao seu banco de dados e sofrer interrupções.",
-  "databases.accessCredentialDefaultLocked":
-    "A credencial padrão não pode ser excluída. Adicione primeiro uma nova credencial padrão.",
+  "databases.credentialOpenConnections": "Conexões abertas",
+  "databases.credentialCreated": "Criada",
+  "databases.credentialPasswordDefault":
+    "Você encontra esta senha na seção {section}.",
+  "databases.credentialPasswordOther": "Esta senha não pode ser exibida.",
   "databases.accessCredentialError":
     "Não foi possível criar esta credencial. Atualize e tente novamente.",
   "databases.accessCredentialDeleted": "Revogação solicitada para {name}.",

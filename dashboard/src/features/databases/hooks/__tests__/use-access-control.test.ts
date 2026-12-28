@@ -7,7 +7,11 @@ const writeQuery = vi.fn();
 let queryState: { data?: unknown; loading?: boolean } = {};
 vi.mock("@apollo/client/react", () => ({
   useApolloClient: () => ({ cache: { writeQuery } }),
-  useQuery: () => ({ data: undefined, ...queryState, refetch: vi.fn() }),
+  useQuery: () => ({
+    data: undefined,
+    ...queryState,
+    refetch: vi.fn().mockResolvedValue({}),
+  }),
   useMutation: () => [createCredentialMut, { loading: false }],
 }));
 

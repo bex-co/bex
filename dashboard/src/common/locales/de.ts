@@ -228,6 +228,8 @@ const deCommon: Record<string, string> = {
     "Melde dich erneut an, um weiterzumachen — du kommst direkt zu dieser Seite zurück.",
   "common.signIn": "Anmelden",
   "common.colActions": "Aktionen",
+  "common.rowCount_one": "{count} Zeile insgesamt",
+  "common.rowCount_other": "{count} Zeilen insgesamt",
   "common.justNow": "gerade eben",
   "common.timeLocal": "Lokal",
   "common.timeUtc": "UTC",

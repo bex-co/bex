@@ -4,6 +4,7 @@ import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { toast } from "sonner";
 import {
   DatabaseIpAllowListDocument,
+  DatabaseCredentialConnectionsDocument,
   DatabaseCredentialsDocument,
   type DatabaseCredentialsQuery,
   SetDatabaseIpAllowListDocument,
@@ -24,6 +25,7 @@ import {
   reservedRoleMessageKey,
   reservedRoleOwner,
 } from "@/features/databases/lib/identifiers";
+import type { DatabaseCredentialView } from "@/features/databases/types";
 
 // A database's access controls, one hook per Info card (w6/m1096): the
 // external-endpoint IP allowlist is Networking's, the credentials are
@@ -99,7 +101,9 @@ export function useDatabaseAllowList(id: string) {
 /**
  * Reads + edits a database's credentials, Render's (w5/m265): a new
  * credential becomes the default and its password is read through the
- * connection info, never echoed.
+ * connection info, never echoed. The list is polled; its open connections are
+ * read once, and again after a create or a delete, because bex-api connects to
+ * the database to count them (w6/470).
  */
 export function useDatabaseCredentials(id: string) {
   const { t } = useTranslations();
@@ -110,6 +114,17 @@ export function useDatabaseCredentials(id: string) {
       ...LIST_POLLING,
     }),
   );
+  const connectionsQuery = useQuery(DatabaseCredentialConnectionsDocument, {
+    variables: { id },
+    // The cache holds one `databaseCredentials` for both queries, so each poll
+    // of the list would take the counts out of it.
+    fetchPolicy: "no-cache",
+    errorPolicy: "none",
+    // The database can take 5 s to answer: the list must not wait in its batch.
+    context: { unbatched: true },
+    // Tells a new credential's count still being read from an unknown one.
+    notifyOnNetworkStatusChange: true,
+  });
   const [createCredentialMut, { loading: creatingCredential }] = useMutation(
     CreateDatabaseCredentialDocument,
   );
@@ -118,15 +133,32 @@ export function useDatabaseCredentials(id: string) {
   );
 
   const credentialsRead = credentialsQuery.data?.databaseCredentials != null;
-  const credentials = (credentialsQuery.data?.databaseCredentials ?? []).filter(
-    (
-      c,
-    ): c is {
-      __typename: "DatabaseCredential";
-      username: string;
-      default: boolean;
-    } => !!c?.username,
+  const counted = connectionsQuery.error
+    ? undefined
+    : connectionsQuery.data?.databaseCredentials;
+  const credentials = (
+    credentialsQuery.data?.databaseCredentials ?? []
+  ).flatMap((c): DatabaseCredentialView[] =>
+    c?.username
+      ? [
+          {
+            username: c.username,
+            default: c.default,
+            createdAt: c.createdAt,
+            openConnections:
+              counted?.find((row) => row?.username === c.username)
+                ?.openConnections ??
+              (connectionsQuery.loading ? undefined : null),
+          },
+        ]
+      : [],
   );
+
+  const { refetch: refetchConnections } = connectionsQuery;
+  const recountConnections = useCallback(() => {
+    // A failed count is the query's error, which the table shows as a dash.
+    refetchConnections().catch(() => undefined);
+  }, [refetchConnections]);
 
   // Each credential write answers the resulting list; store it as the query's
   // result instead of refetching.
@@ -154,6 +186,7 @@ export function useDatabaseCredentials(id: string) {
           variables: { id, username: name },
         });
         storeCredentials(res.data?.createDatabaseCredential);
+        recountConnections();
         return null;
       } catch (e) {
         return hasGraphQLErrorCode(e, "POSTGRES_IDENTIFIER_RESERVED")
@@ -166,7 +199,7 @@ export function useDatabaseCredentials(id: string) {
           : adminOnlyErrorMessage(e, t("databases.accessCredentialError"), t);
       }
     },
-    [createCredentialMut, storeCredentials, id, t],
+    [createCredentialMut, storeCredentials, recountConnections, id, t],
   );
 
   /**
@@ -180,6 +213,7 @@ export function useDatabaseCredentials(id: string) {
           variables: { id, username: name },
         });
         storeCredentials(res.data?.deleteDatabaseCredential);
+        recountConnections();
         toast.success(t("databases.accessCredentialDeleted", { name }));
       } catch (err) {
         toast.error(
@@ -192,7 +226,7 @@ export function useDatabaseCredentials(id: string) {
         );
       }
     },
-    [deleteCredentialMut, storeCredentials, id, t],
+    [deleteCredentialMut, storeCredentials, recountConnections, id, t],
   );
 
   return {

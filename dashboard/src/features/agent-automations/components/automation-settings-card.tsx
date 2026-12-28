@@ -5,7 +5,7 @@ import { MetadataList } from "@/common/components/metadata-list";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatPreciseUsd } from "@/features/agent-sessions/lib/spend-limit";
 import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
-import { InstantLabel } from "@/features/agent-automations/components/instant-label";
+import { InstantLabel } from "@/common/components/instant-label";
 import { AutomationStatusBadge } from "@/features/agent-automations/components/automation-status";
 import type { AutomationView } from "@/features/agent-automations/hooks/use-agent-automations";
 import {

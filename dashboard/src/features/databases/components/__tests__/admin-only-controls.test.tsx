@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionInfoPanel } from "@/features/databases/components/connection-info-panel";
@@ -41,8 +41,18 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
   }),
   useDatabaseCredentials: () => ({
     credentials: [
-      { username: "orders_user", default: false },
-      { username: "app", default: true },
+      {
+        username: "orders_user",
+        default: false,
+        createdAt: null,
+        openConnections: null,
+      },
+      {
+        username: "app",
+        default: true,
+        createdAt: null,
+        openConnections: null,
+      },
     ],
     credentialsPending: false,
     credentialsUnread: false,
@@ -168,8 +178,9 @@ describe("a protected Postgres's admin-only controls", () => {
       name: "New default credential",
     });
     expect(addCred).toBeEnabled();
+    const credentials = screen.getByRole("table");
     expect(
-      screen.getByRole("button", { name: "Delete orders_user" }),
+      within(credentials).getByRole("button", { name: "Delete orders_user" }),
     ).toBeEnabled();
     await user.click(addCred);
     await user.type(

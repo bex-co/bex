@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
@@ -98,6 +98,8 @@ describe.each(datastores)("$name allowlist that cannot be read", (store) => {
               __typename: "DatabaseCredential",
               username: "shop_user",
               default: true,
+              createdAt: "2026-12-01T00:00:00Z",
+              openConnections: 2,
             },
           ],
         },
@@ -240,7 +242,9 @@ describe.each(datastores)("$name allowlist that cannot be read", (store) => {
       answer = "graphql";
       open();
       expect(await screen.findByText(LOAD_ERROR)).toBeVisible();
-      expect(await screen.findByText("shop_user")).toBeVisible();
+      expect(
+        await within(screen.getByRole("table")).findByText("shop_user"),
+      ).toBeVisible();
       expect(
         screen.getByRole("button", { name: "New default credential" }),
       ).toBeEnabled();

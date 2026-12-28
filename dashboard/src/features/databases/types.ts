@@ -296,6 +296,17 @@ export interface TableScanView {
   deadRows: number;
 }
 
+/** One login of a database, as Credential Rotation lists it (w6/470). */
+export interface DatabaseCredentialView {
+  username: string;
+  default: boolean;
+  /** When it was issued; null when bex-api does not know. */
+  createdAt: string | null;
+  /** Its sessions now: undefined while they are counted, null when the
+   *  database could not be asked, which is not 0. */
+  openConnections: number | null | undefined;
+}
+
 export interface ParameterOverrideView {
   name: string;
   setting: string;

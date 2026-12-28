@@ -420,8 +420,11 @@ const esDatabases: Record<string, string> = {
     "eliminará de forma permanente",
   "databases.accessCredentialDeleteImpact":
     "Es posible que los servicios que usan esta credencial no puedan conectarse a tu base de datos y sufran interrupciones.",
-  "databases.accessCredentialDefaultLocked":
-    "La credencial predeterminada no se puede eliminar. Añade primero una nueva credencial predeterminada.",
+  "databases.credentialOpenConnections": "Conexiones abiertas",
+  "databases.credentialCreated": "Creada",
+  "databases.credentialPasswordDefault":
+    "Puedes encontrar esta contraseña en la sección {section}.",
+  "databases.credentialPasswordOther": "Esta contraseña no se puede mostrar.",
   "databases.accessCredentialError":
     "No pudimos crear esta credencial. ¿Recargas e intentas de nuevo?",
   "databases.accessCredentialDeleted": "Se solicitó la revocación de {name}.",

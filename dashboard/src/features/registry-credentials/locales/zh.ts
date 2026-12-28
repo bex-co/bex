@@ -3,7 +3,6 @@ const zhRegistryCredentials: Record<string, string> = {
   "registryCredentials.description":
     "私有外部镜像仓库（Docker Hub、GHCR、GitLab Container Registry、ECR 等）的凭据，使已有镜像的服务可以从中拉取镜像。",
   "registryCredentials.colName": "名称",
-  "registryCredentials.rowCount_other": "共 {count} 行",
   "registryCredentials.colCreatedBy": "创建者",
   "registryCredentials.colCreated": "创建时间",
   "registryCredentials.colRegistry": "镜像仓库",

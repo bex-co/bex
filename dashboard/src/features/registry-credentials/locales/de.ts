@@ -3,8 +3,6 @@ const deRegistryCredentials: Record<string, string> = {
   "registryCredentials.description":
     "Zugangsdaten für private externe Image-Registries (Docker Hub, GHCR, GitLab Container Registry, ECR usw.), damit ein Service mit vorhandenem Image von dort pullen kann.",
   "registryCredentials.colName": "Name",
-  "registryCredentials.rowCount_one": "{count} Zeile insgesamt",
-  "registryCredentials.rowCount_other": "{count} Zeilen insgesamt",
   "registryCredentials.colCreatedBy": "Erstellt von",
   "registryCredentials.colCreated": "Erstellt",
   "registryCredentials.colRegistry": "Registry",
