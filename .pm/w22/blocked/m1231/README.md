@@ -32,7 +32,7 @@ Total: **12 tasks, ~10h40m**.
 
 - **Source:** the user's decisions of 2026-12-27 in the w22 orchestrator session. First the principle: "auto scale 的时候开总是有货的机器，扩容的时候总是开 cx 的机器，cx 有货的时候把非 cx 的机器换成 cx" (autoscaling opens whatever is in stock, planned growth opens cx, cx replaces the rest when it can). Then: "先改 ADR053，然后 compact 它，然后 use agent teams to refine it until in great shape，最后放上看板做". The design is [ADR053 § Overflow onto cpx](../../../../docs/ADR053-node-instance-types.md#overflow-onto-cpx-2026-12-27-w22m1231), amended and reviewed in three rounds before this milestone was filed.
 - **What it changes from w22/m1230:** It held `bex-tenant-0` at eight cx43 and considered, then did not choose, a cpx42 pool behind a priority expander that would stand in for the eight. This pool grows past the eight instead, and needs no expander, because `bex-tenant-0` is never a scale-up option.
-- **Assistant proposals accepted with the plan:** max 3 overflow nodes (at most about €248 a month with their IPv4); alerts at 24 and 72 hours; `maxnodeprovisiontime` 5m.
+- **Assistant proposals accepted with the plan:** max 3 overflow nodes (at most about $248 a month with their IPv4); alerts at 24 and 72 hours; `maxnodeprovisiontime` 5m.
 - **Goal linkage:** Render parity: a service that scales or deploys finds room, as on Render, whatever Hetzner's cx stock is that day.
 - **Expected outcome:** pending eligible pods get a node within minutes, the overflow pool is empty whenever the eight cx43 have room, and a pool in use for three days tells the user to plan more cx.
 - **Why now:** `bex-tenant-0` reached eight on 2026-12-27 at 23:40Z, and Hetzner had no cx line for sale that evening; until this pool exists, any load past the eight waits for a person.

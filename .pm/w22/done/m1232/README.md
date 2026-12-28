@@ -1,17 +1,17 @@
 # w22 · m1232 — The control plane runs on cx33 and the sandbox node on cx53, moved off cpx only once Hetzner creates them
 
-**Worker:** worker22 **Goal:** the two fixed cpx pools return to the cheaper cx line the moment Hetzner can create it, and a stock-out on the way never costs a node, a session's quorum or the control plane **Status:** todo
+**Worker:** worker22 **Goal:** the two fixed cpx pools return to the cheaper cx line the moment Hetzner can create it, and a stock-out on the way never costs a node, a session's quorum or the control plane **Status:** done
 
 ## Tasks (in order)
 
 | id   | title                                                                 | est    | depends_on |
 | ---- | --------------------------------------------------------------------- | ------ | ---------- |
-| t001 | Move `bex-sandbox` from cpx42 to cx53, behind a create probe          | 1h30m  | —          |
-| t002 | Move the control plane from cpx32 back to cx33, behind a create probe | 1h30m  | —          |
-| t003 | Record the moves and the move-back rule in ADR053 and ADR105          | 45m    | t001, t002 |
-| t004 | Simplify                                                              | 20m    | t003       |
-| t005 | Test coverage                                                         | 30m    | t004       |
-| t006 | Closeout                                                              | 15m    | t005       |
+| t001 | Move `bex-sandbox` from cpx42 to cx53, behind a create probe — **DONE** | 1h30m  | —          |
+| t002 | Move the control plane from cpx32 back to cx33, behind a create probe — **DONE** | 1h30m  | —          |
+| t003 | Record the moves and the move-back rule in ADR053 and ADR105 — **DONE** | 45m    | t001, t002 |
+| t004 | Simplify — **DONE** | 20m    | t003       |
+| t005 | Test coverage — **DONE** | 30m    | t004       |
+| t006 | Closeout — **DONE** | 15m    | t005       |
 
 ## Definition of done
 
@@ -25,8 +25,8 @@ If Hetzner refuses one of the two types for seven days of daily probes, that hal
 
 ## Source + Goal linkage
 
-- **Source:** the user, 2026-12-28: "放上看板做：控制面换 cx33，sandbox 换 cx53，但是要考虑到这些机器可能不存在", after the orchestrator's mapping that morning. The user's rule of 2026-12-27 applies: "cx 有货的时候把非 cx 的机器换成 cx" ([ADR053](../../../docs/ADR053-node-instance-types.md)).
-- **Goal linkage:** cost per customer on the cluster bex runs itself; [ADR053](../../../docs/ADR053-node-instance-types.md) makes cx the default and cpx a fallback.
+- **Source:** the user, 2026-12-28: "放上看板做：控制面换 cx33，sandbox 换 cx53，但是要考虑到这些机器可能不存在", after the orchestrator's mapping that morning. The user's rule of 2026-12-27 applies: "cx 有货的时候把非 cx 的机器换成 cx" ([ADR053](../../../../docs/ADR053-node-instance-types.md)).
+- **Goal linkage:** cost per customer on the cluster bex runs itself; [ADR053](../../../../docs/ADR053-node-instance-types.md) makes cx the default and cpx a fallback.
 - **Expected outcome:** about $143 a month less for the same capacity, with the control plane on the same 4 vCPU / 8 GB and the sandbox node on more memory (32 GB) and the same 320 GB disk.
 - **Why now:**
   - The control plane has run on its cpx32 fallback since 2026-12-11 (w5/m988), although fsn1 has created cx33 since 2026-12-14. ADR053 § Fallback says its move back is due and that no board item owns it.

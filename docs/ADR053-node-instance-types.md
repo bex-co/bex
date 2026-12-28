@@ -1,27 +1,28 @@
 # ADR053 — Node instance-type policy (cx by default; cpx overflow and fallback)
 
-**Status:** Accepted (2026-08-08). Amended 2026-12-27 by the user: `bex-tenant-0` is cx43 (w22/m1229) and held at eight (w22/m1230), and it overflows onto cpx42 (w22/m1231: the operator, admission, node agents and pool shipped; the alerts and the production check not yet).
+**Status:** Accepted (2026-08-08). Amended 2026-12-27 by the user: `bex-tenant-0` is cx43 (w22/m1229) and held at eight (w22/m1230), and it overflows onto cpx42 (w22/m1231: the operator, admission, node agents and pool shipped; the alerts and the production check not yet). Amended 2026-12-28 by the user: the control plane is back on cx33 and `bex-sandbox` is on cx53, each moved only after a probe create of its type succeeded (w22/m1232, § Fallback).
 
 ## Context
 
 Every production node but the AX42-1 bare-metal sandbox node ([ADR105](ADR105-agent-sandbox-hetzner-bare-metal.md)) is a Hetzner Cloud server in fsn1, created by Cluster API and CAPH from an immutable `HCloudMachineTemplate` in [`infra/clusterapi/overlays/hetzner-caph/cluster.yaml`](../infra/clusterapi/overlays/hetzner-caph/cluster.yaml) (the sandbox pool in `sandbox-pool.yaml`). The cluster autoscaler (v1.35.3, Cluster API provider) sizes the pools that have a range.
 
-Hetzner sells two shared-vCPU x86 lines in matching sizes. The `cx` line (`cost_optimized`) costs under a quarter of the `cpx` line (`regular_purpose`), which has twice the disk. Net monthly prices in fsn1 on 2026-12-27:
+Hetzner sells two shared-vCPU x86 lines in matching sizes. The `cx` line (`cost_optimized`) costs under a quarter of the `cpx` line (`regular_purpose`), which has twice the disk. Net monthly prices in fsn1 on 2026-12-27, in US dollars, the account's currency (`GET /v1/pricing` answers `currency: USD`, as [ADR082's pre-GA cost check](ADR082-persistent-disks.md) found):
 
 | vCPU / memory | cx                      | cpx                    |
 | ------------- | ----------------------- | ---------------------- |
-| 4 / 8 GB      | cx33, 80 GB disk, €9.99 | cpx32, 160 GB, €41.99  |
-| 8 / 16 GB     | cx43, 160 GB, €18.49    | cpx42, 320 GB, €81.99  |
-| 16 / 32 GB    | cx53, 320 GB, €34.99    | cpx62, 640 GB, €152.99 |
+| 4 / 8 GB      | cx33, 80 GB disk, $9.99 | cpx32, 160 GB, $41.99  |
+| 8 / 16 GB     | cx43, 160 GB, $18.49    | cpx42, 320 GB, $81.99  |
+| 16 / 32 GB    | cx53, 320 GB, $34.99    | cpx62, 640 GB, $152.99 |
 
-A Primary IPv4 adds €0.60. `ccx43` (16 dedicated vCPU / 64 GB / 360 GB) is €325.49.
+A Primary IPv4 adds $0.60. `ccx43` (16 dedicated vCPU / 64 GB / 360 GB) is $325.49.
 
 **The cx line is often out of stock.** Hetzner refuses the create with `resource_unavailable` (CAPH: `ServerCreateFailedIrrecoverableError`) while cpx and ccx can still be created:
 
 - 2026-07-09: no cx in fsn1; every pool ran on cpx32 until 2026-08-08.
 - 2026-08-11 and 2026-11-02: no cx53.
 - 2026-11-12: the `bex-tenant-lg` roll stalled on cx43.
-- 2026-12-11: no cx33 for the Kubernetes 1.35 hop; the control plane has run on cpx32 since (w5/m988).
+- 2026-12-11: no cx33 for the Kubernetes 1.35 hop; the control plane ran on cpx32 until 2026-12-28 (w5/m988, w22/m1232).
+- 2026-12-28: 19 of 21 cx53 probes between 03:14 and 04:13Z were refused, and so were 16 cx53 surges between 04:13 and 04:40Z before the 17th was created (w22/m1232).
 - 2026-12-27: about 30 cx43 creates refused during w22/m1229's roll. That evening the API listed no cx type in fsn1, nbg1 or hel1, and a cx43 the autoscaler asked for at 13:01Z was refused (w22/145); at 23:38Z all three cx43 for the fixed eight were created at once (w22/m1230).
 
 **Read stock from a create, not from a list.** `GET /v1/server_types` listed cx43 as unavailable in fsn1, nbg1 and hel1 at 23:16Z on 2026-12-27, and three cx43 were created in fsn1 at 23:38Z (w22/m1230); it was as wrong on 2026-12-14 (w5/m988), and the older datacenter list on 2026-08-11. The authority is the newest `HCloudMachine`'s `ServerCreateSucceeded` condition (`ServerCreateFailedIrrecoverableError` means refused), or a probe server created and deleted.
@@ -42,7 +43,7 @@ The target once w22/m1231 ships. Since 23:40Z on 2026-12-27 `bex-tenant-0` has r
 
 | pool | type | nodes | spread group | what it runs |
 | --- | --- | --- | --- | --- |
-| control plane | cpx32 | 3 | `control-plane` | etcd and the API server; on its cpx32 fallback since 2026-12-11 |
+| control plane | cx33 | 3 | `control-plane` | etcd and the API server; back from its cpx32 fallback (2026-12-11) on 2026-12-28 (w22/m1232) |
 | `bex-platform` | cx33 | 3 | `platform` | platform services, with the three OpenBao Raft members apart |
 | `bex-tenant-0` | cx43 | 8, fixed | `tenant-0` | every untainted tenant pod |
 | `bex-tenant-0-overflow` | cpx42 | 0–3 | `tenant-overflow` | the services that outgrow `bex-tenant-0` |
@@ -50,11 +51,11 @@ The target once w22/m1231 ships. Since 23:40Z on 2026-12-27 `bex-tenant-0` has r
 | `bex-tenant-burst` | cx33 | 2, fixed | `tenant-build` | builds 3 and 4 without a cold start ([ADR060](ADR060-build-worker-reliability-and-performance.md)) |
 | `bex-tenant-xl` | cx53 | 0–4 | `tenant-large` | `pro-plus`, `pro-max` and the Key Value tiers of that size |
 | `bex-tenant-xxl` | ccx43 | 0–2 | `tenant-large` | `pro-ultra` |
-| `bex-sandbox` | cpx42 | 1 | `tenant-large` | gVisor sandboxes; returns to cx43 when stock does ([ADR105](ADR105-agent-sandbox-hetzner-bare-metal.md#until-the-ax42-1-arrives-the-cloud-sandbox-node-2026-11-12)) |
+| `bex-sandbox` | cx53 | 1 | `tenant-large` | gVisor sandboxes; on cpx42 from 2026-11-12 to 2026-12-28 (w22/m1232), and not on cx43, whose 160 GB disk its images outgrew ([ADR105](ADR105-agent-sandbox-hetzner-bare-metal.md#until-the-ax42-1-arrives-the-cloud-sandbox-node-2026-11-12)) |
 
 `scripts/clusterapi-validate.sh` holds this table:
 
-- It pins the types of the control plane (cpx32 until it moves back) and `bex-tenant-burst` (cx33), and with w22/m1231 of the overflow pool (cpx42).
+- It pins the types of the control plane (cx33, since w22/m1232), `bex-tenant-burst` (cx33) and `bex-sandbox` (cx53, IPv4 only, since w22/m1232), and with w22/m1231 of the overflow pool (cpx42).
 - It pins the ranges of `bex-platform`, `bex-tenant-0`, `bex-tenant-burst`, the serving pools and the overflow pool.
 - It pins the spread group of `bex-tenant-0`, the serving pools and the overflow pool, and checks every group's total (§ Spread placement groups).
 
@@ -67,7 +68,7 @@ The target once w22/m1231 ships. Since 23:40Z on 2026-12-27 `bex-tenant-0` has r
 ### Fixed at eight (2026-12-27, w22/m1230)
 
 - **Why.** The stock-outs in § Context. After w22/144 the autoscaler removed the pool's sixth node at 12:13Z, and at 13:01Z w22/145's HA standby needed a second node and Hetzner refused the new cx43.
-- **Cost.** About €153 a month (eight cx43 and eight Primary IPv4), about €57 more than the five nodes the pool held that evening. Three idle cx43 cost less than one cpx42.
+- **Cost.** About $153 a month (eight cx43 and eight Primary IPv4), about $57 more than the five nodes the pool held that evening. Three idle cx43 cost less than one cpx42.
 - **Reaching eight.** A MachineDeployment's replicas follow its min only when it is created, so the autoscaler runs with `--enforce-node-group-min-size` (`infra/clusterapi/autoscaler-values.yaml`), which raises a pool's replicas to its min.
 - **Retrying a refused server.** CAPH never retries a Machine Hetzner refused, its `HCloudRemediation` skips one, and the autoscaler removes an unregistered node only above a pool's min. So `bex-tenant-0-joining-ready-10m` has no remediation template: CAPI's own remediation deletes a Machine with no Ready node after 10 minutes and its MachineSet creates it again, about one server create every ten minutes while Hetzner has no stock. `HetznerServerCreateRefused` names the refusals in the warning digest.
 - **The rollout wait.** `scripts/ops/wait-capi-rollout.sh` does not wait for a MachineDeployment's Machines that have no server while its other Machines run the desired version: they are a scale-up, not a rollout. w22/m1231 extends this to a pool whose Machines all lack a server when the autoscaler may take it to zero (`bex-tenant-0-overflow`): such a pool proves no template at a deploy anyway. A pool with a floor still needs one Machine running, which proves its template boots.
@@ -86,7 +87,7 @@ The target once w22/m1231 ships. Since 23:40Z on 2026-12-27 `bex-tenant-0` has r
 - **Scale-from-zero hints.** `cpu: "8"`, `memory: "16G"`, `ephemeral-disk: "200G"`, `labels: "bex.co/pool=tenant"`, `taints: "bex.co/overflow=true:NoSchedule,bex.co/overflow=true:PreferNoSchedule"`. Without the label and ephemeral-disk hints the autoscaler matches no pod to the empty pool. Without the taint hint it matches every pending tenant pod, the placeholders included, and starts nodes nothing can use.
 - **Same pool to the controllers.** Its MachineDeployment and Machines carry `nodepool: bex-tenant-0` (a Machine label), which `bex-tenant-0`'s MachineHealthChecks, drain-guard ([ADR004](ADR004-app-deployment.md)) and the node fence select. Its nodes register `bex.co/pool=tenant` through the kubelet.
 - **Spread group** `tenant-overflow`, because `tenant-0` is full.
-- **Range** min 0, max 3: at most about €248 a month with the IPv4, nothing while it is empty.
+- **Range** min 0, max 3: at most about $248 a month with the IPv4, nothing while it is empty.
 
 **Growing.** `bex-tenant-0`'s replicas stay at eight, so an eligible pod that finds no room on the eight makes the autoscaler add an overflow node. Any other pod waits for room on the eight, and `TenantGeneralCapacityLow` pages. While a `bex-tenant-0` Machine is being replaced, the autoscaler counts it as an upcoming node and pods that fit it wait. `cluster.x-k8s.io/autoscaling-options-maxnodeprovisiontime: "5m"` on `bex-tenant-0` bounds that wait (the default 15 minutes held w22/145's scale-up for 15m20s); w22/m1231 checks 5m against the pool's measured create-to-registered time. The overflow pool carries the same 5m, so the autoscaler removes an overflow server Hetzner refused and backs off before `bex-tenant-0-joining-ready-10m` would recreate it. While the autoscaler is adding a node for a pod (its newest scale-up event is a `TriggeredScaleUp`, under 15 minutes old), the operator reports that pod as waiting for a new node, which usually takes a few minutes, not as finding no room; a `NotTriggerScaleUp` after it, as when the pool backs off from a refused server, brings the no-room reason back.
 
@@ -107,7 +108,7 @@ One always-on cx43 in spread group `tenant-0`. A build Job requests 2 CPU and 7G
 - `bex-tenant-xl`: cx53, min 0, max 4, for `pro-plus`, `pro-max` and the Key Value tiers of that size.
 - `bex-tenant-xxl`: ccx43, min 0, max 2, for `pro-ultra`, because no 32 GB node holds 32Gi after reservations. On 2026-11-03 ccx43 was over the project's dedicated-vCPU limit, which must reach at least 32, so `pro-ultra` is paused at create ([ADR018](ADR018/services-lifecycle.md)). The limit read 96 on 2026-12-28 (§ Overflow onto cpx, Quota); lifting the pause is [w2/m250](../.pm/w2/blocked/m250/README.md)'s.
 - Each pool registers `bex.co/serving-pool=<xl|xxl>:NoSchedule` and the matching label. `tiers.yaml` names each tier's pool (`servingPool`), and the operator gives those tiers' pods the toleration and a required node affinity, so nothing else lands there.
-- **No overflow for xl.** When cx53 had no stock on 2026-11-02, cpx62 (€152.99) could be created and the user chose to wait for cx53. That choice stands. The pool has run two cx53 since 2026-12-20 (w4/761).
+- **No overflow for xl.** When cx53 had no stock on 2026-11-02, cpx62 ($152.99) could be created and the user chose to wait for cx53. That choice stands. The pool has run two cx53 since 2026-12-20 (w4/761).
 
 ## Spread placement groups (2026-11-19, w6/143)
 
@@ -134,14 +135,23 @@ For a fixed pool or the control plane that must replace nodes while Hetzner has 
 
 1. Add a cpx template of the same size for the pool, on the snapshot its cx template boots, named for the current minor (`bex-platform-k135-cpx32-ipv4`, for example) and IPv4 only, as `scripts/clusterapi-validate.sh` requires of a new worker template. The control plane keeps its pair, `bex-control-plane-k135` and `bex-control-plane-cpx32-k135`.
 2. Repoint the pool and, for the control plane or `bex-tenant-burst`, the validator's expected type, in the same commit.
-3. Apply as § Changing a pool's type says. Move back to cx the same way once a create of that type succeeds. fsn1 has created cx33 for `bex-platform` and `bex-tenant-burst` since 2026-12-14 (w5/m988), so the control plane's move back is due; no board item owns it yet. Whether something should watch for cx stock and start such moves is the user's decision, open since 2026-12-27.
+3. Apply as § Changing a pool's type says.
+
+**Moving back to cx (the user, 2026-12-28, w22/m1232).** A pool returns to cx the same way, behind a create:
+
+1. **Probe with a real create**, because `available` is unreliable (§ Context): one server of the type in fsn1, IPv6 only, with no placement group and `start_after_create: false`, so it takes no Primary IPv4 and costs a few cents. Delete it by id as soon as it exists and confirm the delete with a 404. A refused create (`resource_unavailable`) costs nothing.
+2. **Repoint only after the probe succeeds**, right after it, with the validator's expected type in the same commit. `app-cluster.yml` applies `cluster.yaml` alone, so `sandbox-pool.yaml` is applied by hand (`kubectl apply -f`), also right after a successful probe.
+3. **A stock-out mid-roll leaves the old nodes serving.** The roll surges first, and `scripts/ops/wait-capi-rollout.sh` retries a Machine Hetzner refused. If the `app-cluster.yml` run ends short, the new template stays, the healthy nodes keep serving, and the rollout wait runs again on a 24-hour date gate. Repoint back to the fallback only if the pool has no Ready node, or the control plane fewer than three healthy etcd members.
+4. **While Hetzner refuses the probe, retry it on a 24-hour date gate.** After seven refusals in a row, a week of daily probes, the move goes to the user with that history.
+
+The control plane moved back to cx33 this way on 2026-12-28: five probes were refused between 03:16 and 03:26Z, the sixth was created at 03:27Z, and the repoint pushed 93 seconds later rolled all three members onto cx33 by 03:41Z, each surge created at the first ask (w22/m1232/t002). `bex-sandbox` followed from cpx42 to cx53 (w22/m1232/t001). Eleven probes were refused between 03:14 and 03:54Z and the twelfth created at 03:57Z. The pool's overlay is applied by hand, not by `app-cluster.yml`, so the apply waited for another successful probe, the ninth after it, at 04:13Z; Hetzner refused the surge cx53 itself 16 times in a row, each retried after a minute by `scripts/ops/wait-capi-rollout.sh` run by hand, and created it at 04:40Z. A pre-drain hook on the old Machine held its drain until it ran no sandbox, so the roll ended no session. Whether something should watch for cx stock and start such moves is the user's decision, open since 2026-12-27; the user has not asked for one.
 
 Until the user decides whether a Kubernetes hop of `bex-tenant-0` may use cpx42 (open since w22/m1230), a hop rolls it one surge cx43 at a time and, while Hetzner has none, waits with the old nodes still serving.
 
 ## Consequences
 
-- General tenant capacity costs about €153 a month for the eight cx43, about €57 of it idle at the 2026-12-27 load, plus up to about €248 for three cpx42: at most about €400. Reactive growth is always cpx42, even while cx is in stock, because the cx pool is fixed.
+- General tenant capacity costs about $153 a month for the eight cx43, about $57 of it idle at the 2026-12-27 load, plus up to about $248 for three cpx42: at most about $400. Reactive growth is always cpx42, even while cx is in stock, because the cx pool is fixed.
 - A service on an overflow node restarts once when it moves back.
 - An overflow node's IPv4 joins the outbound IPs bex lists for tenant traffic while it runs, as `bex-tenant-0`'s nodes did while the autoscaler sized that pool.
-- **The same specs, not the same speed (w22/134).** Hetzner places cx33 on more than one processor: of the three cx33 platform nodes on 2026-12-25, one was Intel Xeon Skylake and two AMD EPYC Rome. On the Skylake node a bex-api pod spent 1.90 to 2.51 times the CPU of its sibling (16 pairs), and Prometheus about twice ([ADR010](ADR010-observability.md), w27/002); on the EPYC nodes 1.01 to 1.06×. The three cpx32 control-plane servers are AMD EPYC Genoa. Whether the platform pool leaves cx33 is the user's decision (w22/134).
-- The control plane on its cpx32 fallback costs about €96 a month more than on cx33 until it moves back.
+- **The same specs, not the same speed (w22/134).** Hetzner places cx33 on more than one processor: of the three cx33 platform nodes on 2026-12-25, one was Intel Xeon Skylake and two AMD EPYC Rome. On the Skylake node a bex-api pod spent 1.90 to 2.51 times the CPU of its sibling (16 pairs), and Prometheus about twice ([ADR010](ADR010-observability.md), w27/002); on the EPYC nodes 1.01 to 1.06×. The three cpx32 control-plane servers were AMD EPYC Genoa. Whether the platform pool leaves cx33 is the user's decision (w22/134).
+- The control plane on cx33 costs about $96 a month less than on its cpx32 fallback, which it ran from 2026-12-11 to 2026-12-28, and the sandbox node on cx53 about $47 less than on cpx42: about $143 a month in all. Hetzner places cx33 on more than one processor (the bullet above), so a member may land on a slower one than the cpx32's EPYC Genoa.
