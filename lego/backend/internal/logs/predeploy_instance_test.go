@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -32,6 +33,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// An `instance` filter selects among a pre-deploy step's pods, though the
+// lines it answers name no instance (tagLogEntry).
 func TestPreDeployInstanceFiltersAcrossSurfaces(t *testing.T) {
 	resource := ids.New(ids.Service)
 	app := logTenantNSApp("web", logTestWS, resource)
@@ -48,7 +51,6 @@ func TestPreDeployInstanceFiltersAcrossSurfaces(t *testing.T) {
 		"app-pod":           {"2026-07-05T00:00:01Z keep app"},
 		"foreign-migration": {"2026-07-05T00:00:01Z keep foreign"},
 	}, app, appPod, podA, podB, foreignNamespace, preDeployPodIn("other", "foreign-migration", app.Namespace))
-	podsByMessage := map[string]string{"keep A": a, "keep B": b}
 	var reads []string
 	source := svc.PodLogs
 	svc.PodLogs = func(ctx context.Context, ns, pod, container string, tail int64) (io.ReadCloser, error) {
@@ -156,9 +158,8 @@ func TestPreDeployInstanceFiltersAcrossSurfaces(t *testing.T) {
 					var messages []string
 					for _, entry := range entries {
 						messages = append(messages, entry.Message)
-						wantInstance := ids.ServiceInstanceID(resource, podsByMessage[entry.Message])
-						if entry.Labels[LabelInstance] != wantInstance || entry.Labels[LabelType] != LogTypePreDeploy {
-							t.Fatalf("entry %q labels=%v, want canonical instance=%s and predeploy type", entry.Message, entry.Labels, wantInstance)
+						if entry.Labels[LabelInstance] != "" || entry.Labels[LabelType] != LogTypePreDeploy {
+							t.Fatalf("entry %q labels=%v, want no instance and predeploy type", entry.Message, entry.Labels)
 						}
 						if resourceLabel != "" && entry.Labels[resourceLabel] != resource {
 							t.Fatalf("entry %q resource=%q, want canonical %q", entry.Message, entry.Labels[resourceLabel], resource)
@@ -185,5 +186,45 @@ func TestPreDeployInstanceFiltersAcrossSurfaces(t *testing.T) {
 	params := url.Values{"resource": {resource}, "type": {"predeploy"}, "instance": {a}}
 	if rec := serveREST(svc, http.MethodGet, "/v1/logs?"+params.Encode()); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid instance ID "+a) || len(reads) != 0 {
 		t.Errorf("raw pod name %q = %d %s, reads %q; want 400 invalid instance ID and no read", a, rec.Code, rec.Body, reads)
+	}
+}
+
+// A deploy's page and its downloaded log read a pre-deploy line twice, from
+// the store as a build line and from the step's pod, and keep one copy by its
+// id. Both reads therefore answer one id and no instance (w3-routine/287).
+// The dashboard's deploy-log-panel-sources and log-download tests feed the
+// page and the download this id: change it there too.
+func TestAPreDeployLineIsOneRecordInTheStoreAndInItsPod(t *testing.T) {
+	const (
+		resource = "srv-db0ruak48ccs739jikeg"
+		stamp    = "2026-10-04T02:54:41.610280087Z"
+		message  = "QA_R83_PREDEPLOY_FAILURE"
+		wantID   = "srv-db0ruak48ccs739jikeg-2026-10-04T02:54:41.610280087Z-cb419ccb"
+	)
+	app := logTenantNSApp("web", logTestWS, resource)
+	pod := "predeploy-web-gen-3-04p0k"
+	svc := newService(map[string][]string{pod: {stamp + " " + message}}, app, preDeployPodIn(app.Name, pod, app.Namespace))
+	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) {
+		return []LogEntry{{Timestamp: stamp, Message: message, Labels: map[string]string{
+			LabelType: LogTypeBuild, LabelInstance: pod, LabelLevel: "info", "container": core.PreDeployContainer,
+		}}}, nil
+	}
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const start, end = "2026-10-04T02:54:00Z", "2026-10-04T02:56:00Z"
+	for _, logType := range []string{LogTypeBuild, LogTypePreDeploy} {
+		params := url.Values{"resource": {resource}, "type": {logType}, "startTime": {start}, "endTime": {end}}
+		page := decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?"+params.Encode()))
+		if len(page.Logs) != 1 || page.Logs[0].ID != wantID || slices.ContainsFunc(page.Logs[0].Labels, func(l renderLabel) bool { return l.Name == LabelInstance }) {
+			t.Errorf("REST type=%s = %+v, want one line %s naming no instance", logType, page.Logs, wantID)
+		}
+		data := runQuery(t, schema, fmt.Sprintf(`{ logs(resource:%q,type:%q,startTime:%q,endTime:%q){logs{id instance type}}}`, resource, logType, start, end))
+		rows := data["logs"].(map[string]any)["logs"].([]any)
+		want := map[string]any{"id": wantID, "instance": "", "type": logType}
+		if len(rows) != 1 || !maps.Equal(rows[0].(map[string]any), want) {
+			t.Errorf("GraphQL type=%s = %v, want one row %v", logType, rows, want)
+		}
 	}
 }

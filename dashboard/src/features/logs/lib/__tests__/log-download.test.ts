@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { LogLine } from "../../types";
 import { parseAnsi } from "../ansi";
+import { toLogLine } from "../map";
 import {
   LOG_DOWNLOAD_MAX_LINES,
   LOG_DOWNLOAD_PAGE_SIZE,
@@ -144,6 +145,37 @@ describe("readLogsForward", () => {
       "line 5",
       "line 6",
     ]);
+  });
+
+  // Both reads of a pre-deploy line answer one id and no instance, as
+  // TestAPreDeployLineIsOneRecordInTheStoreAndInItsPod pins them in bex-api:
+  // a deploy's file wrote each of its migration's lines twice
+  // (w3-routine/287).
+  it("writes a pre-deploy line once, read from the store and from its pod", async () => {
+    const timestamp = "2026-10-04T02:54:41.610280087Z";
+    const read = (type: string) =>
+      toLogLine({
+        __typename: "LogEntry",
+        id: `srv-db0ruak48ccs739jikeg-${timestamp}-cb419ccb`,
+        resource: "srv-db0ruak48ccs739jikeg",
+        timestamp,
+        message: "QA_R83_PREDEPLOY_FAILURE",
+        type,
+        instance: "",
+        level: "info",
+        method: "",
+        statusCode: "",
+        host: "",
+        path: "",
+      });
+    const start = "2026-10-04T02:54:00.000Z";
+    const { lines } = await readLogsForward([
+      { ...leg([read("build")]), start },
+      { ...leg([read("predeploy")]), start },
+    ]);
+    expect(logDownloadText(lines)).toBe(
+      `${timestamp} QA_R83_PREDEPLOY_FAILURE`,
+    );
   });
 
   it("stops at Render's 200,000 lines, read in its 200 pages of 1,000, and says lines were left", async () => {

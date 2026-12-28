@@ -39,8 +39,8 @@ import (
 // renderLabels is the order labels appear on a REST log line (Render's `name`) and
 // the LogEntry key each reads from — they differ only for `resource`, which Core
 // carries as `service`. A line carries only the labels its stream actually had: an
-// app line has no method/statusCode, a request line no instance, a build line
-// no instance either (tagLogEntry). Core's
+// app line has no method/statusCode, a request line no instance, a build or a
+// pre-deploy line no instance either (tagLogEntry). Core's
 // `container` label stays off the REST line: Render's label-name enum is closed
 // and has no container (w3/m272), so GraphQL and MCP list_logs leave it off too.
 // requestID stays off for the same reason: a request line carries it in its

@@ -15,7 +15,8 @@ vi.mock("@apollo/client/react", () => ({
 
 setupVirtualGeometry();
 
-const POD = "srv-db0ruak48ccs739jikeg-socdldpjj65dr8tqj7v3";
+const SERVICE = "srv-db0ruak48ccs739jikeg";
+const POD = `${SERVICE}-socdldpjj65dr8tqj7v3`;
 const MARKER = "QA_R83_PREDEPLOY_FAILURE";
 
 const entry = (
@@ -76,8 +77,13 @@ function stubLegs(legs: Record<string, unknown[]>) {
   );
 }
 
-const twin = (type: string) =>
-  entry("2026-10-04T02:54:41.610280087Z", MARKER, type);
+// Both reads of a pre-deploy line answer this id and no instance, as
+// TestAPreDeployLineIsOneRecordInTheStoreAndInItsPod pins them in bex-api
+// (w3-routine/287).
+const twin = (type: string) => ({
+  ...entry("2026-10-04T02:54:41.610280087Z", MARKER, type, ""),
+  id: `${SERVICE}-2026-10-04T02:54:41.610280087Z-cb419ccb`,
+});
 const buildOnly = entry("2026-10-04T02:54:30Z", "==> Building", "build");
 const appOnly = entry("2026-10-04T02:54:50Z", "GET /qa-r83", "app");
 
@@ -90,7 +96,7 @@ async function choose(name: string) {
 function panel() {
   return (
     <DeployLogPanel
-      resource="srv-db0ruak48ccs739jikeg"
+      resource={SERVICE}
       startTime="2026-10-04T02:54:00Z"
       endTime="2026-10-04T02:56:00Z"
       hasPreDeploy

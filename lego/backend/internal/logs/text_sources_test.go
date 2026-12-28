@@ -27,7 +27,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -60,7 +59,7 @@ func TestTextSourcesPreDeployUnionRespectsTimeAndScope(t *testing.T) {
 		}
 		assertTextSourceMessages(t, entries, []string{"qa_text_A", "qa_text_B"})
 		for _, entry := range entries {
-			if entry.Labels[LabelType] != LogTypePreDeploy || entry.Labels["container"] != core.PreDeployContainer || entry.Labels[LabelInstance] != ids.ServiceInstanceID("web", migration) {
+			if entry.Labels[LabelType] != LogTypePreDeploy || entry.Labels["container"] != core.PreDeployContainer || entry.Labels[LabelInstance] != "" {
 				t.Errorf("pre-deploy source attribution = %+v", entry.Labels)
 			}
 		}

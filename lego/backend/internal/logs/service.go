@@ -3540,7 +3540,10 @@ func setLogEntryResource(entry *LogEntry, resource string) {
 // tagLogEntry stamps entry with resource and its instance's public id, which
 // name gives for the line's pod. A build line, and a line of a resource whose
 // lines name no instance (namesNoInstances), carries none: Render's build
-// line names its build alone (w6/m1163). A build pod's name has named its
+// line names its build alone (w6/m1163). A pre-deploy line carries none
+// either: the store keeps its copy as a build line, and a deploy's page and
+// its downloaded log, which read both copies, know them for one line by the
+// one id logID gives them (w3-routine/287). A build pod's name has named its
 // build by then (buildIndex.label). A platform line's instance, a restart
 // line's, is the instance's public id already (isPlatformLine).
 func tagLogEntry(entry *LogEntry, resource string, name func(pod string) string) {
@@ -3548,7 +3551,8 @@ func tagLogEntry(entry *LogEntry, resource string, name func(pod string) string)
 		entry.Labels = map[string]string{}
 	}
 	entry.Labels["service"] = resource
-	if namesNoInstances(resource) || entry.Labels[LabelType] == LogTypeBuild {
+	logType := entry.Labels[LabelType]
+	if namesNoInstances(resource) || logType == LogTypeBuild || logType == LogTypePreDeploy {
 		delete(entry.Labels, LabelInstance)
 		return
 	}
