@@ -447,7 +447,7 @@ func TestProtectedMemberShellNeedsAdmin(t *testing.T) {
 	svc, _ := newService(rec, inProtectedEnvironment(managedApp("web", "srv-1")))
 	asNonAdmin(svc)
 
-	if _, err := svc.CreateShellSession(ctxAs("user-a"), "web", ""); !adminOnlyRefusal(err) {
+	if _, err := svc.CreateShellSession(ctxAs("user-a"), "web", "", nil); !adminOnlyRefusal(err) {
 		t.Fatalf("CreateShellSession by a non-admin = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
 	}
 	if _, err := svc.ResolveSSHSession(ctxAs("user-a"), "web"); !adminOnlyRefusal(err) {
@@ -455,8 +455,55 @@ func TestProtectedMemberShellNeedsAdmin(t *testing.T) {
 	}
 
 	asAdmin(svc)
-	if _, err := svc.CreateShellSession(ctxAs("user-a"), "web", ""); errors.Is(err, core.ErrForbidden) {
+	if _, err := svc.CreateShellSession(ctxAs("user-a"), "web", "", nil); errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("CreateShellSession by an admin was refused for protection: %v", err)
+	}
+}
+
+// A blank instance is judged after the protected environment's Admin check
+// (w7/114): a non-Admin reads that refusal, on REST and GraphQL alike, and
+// only an Admin reads the 400 that names the argument.
+func TestProtectedMemberShellBlankInstanceAnswersAdminFirst(t *testing.T) {
+	rec := &recordingStore{protectedStatus: map[string]string{"srv-1": "protected"}}
+	svc, _ := newService(rec, inProtectedEnvironment(managedApp("web", "srv-1")))
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	rest := func() *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/services/web/shell-ticket?instance=", nil)
+		mux.ServeHTTP(rr, req.WithContext(ctxAs("user-a")))
+		return rr
+	}
+	gql := func() string {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctxAs("user-a"),
+			RequestString: `mutation { createShellSession(id: "web", instanceId: "") { ticket } }`})
+		if len(res.Errors) == 0 {
+			return ""
+		}
+		return res.Errors[0].Message
+	}
+
+	asNonAdmin(svc)
+	if rr := rest(); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), core.ProtectedPlacementCode) {
+		t.Errorf("REST blank instance by a non-admin = %d %s, want 403 %s", rr.Code, rr.Body, core.ProtectedPlacementCode)
+	}
+	if msg := gql(); strings.Contains(msg, "must name an instance") || msg == "" {
+		t.Errorf("GraphQL blank instanceId by a non-admin = %q, want the protected environment's refusal", msg)
+	}
+
+	asAdmin(svc)
+	if rr := rest(); rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "instance must name an instance of the service") {
+		t.Errorf("REST blank instance by an admin = %d %s, want 400 naming instance", rr.Code, rr.Body)
+	}
+	if msg := gql(); !strings.Contains(msg, "instanceId must name an instance of the service") {
+		t.Errorf("GraphQL blank instanceId by an admin = %q, want the 400 naming instanceId", msg)
 	}
 }
 

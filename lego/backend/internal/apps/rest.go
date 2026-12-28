@@ -1177,14 +1177,13 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 	// § Browser Web Shell). bex extension over Render's REST — the dashboard
 	// terminal opens the gateway WebSocket with it. Optional ?instance=<id>
 	// pins one Ready replica; omitted selects a random one, matching SSH.
-	// Sent blank, it is refused once the caller is authorized, as GraphQL's
-	// instanceId is: read as left out, it opened the shell in any running
-	// instance instead of the one the caller meant (w7/114).
+	// Sent blank, it is refused after the verb's authorization checks, as
+	// GraphQL's instanceId is: read as left out, it opened the shell in any
+	// running instance instead of the one the caller meant (w7/114).
 	shellTicket := core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
-		ctx := core.RefuseOnceAuthorized(r.Context(), core.BlankArgument(core.QueryArg(q, "instance"),
+		return s.CreateShellSession(r.Context(), r.PathValue("id"), q.Get("instance"), core.BlankArgument(core.QueryArg(q, "instance"),
 			"instance must name an instance of the service; leave it out to open the shell in any running one"))
-		return s.CreateShellSession(ctx, r.PathValue("id"), q.Get("instance"))
 	})
 	// scale handles POST /v1/services/{id}/scale — sets the running instance
 	// count (numInstances); out-of-range is core.ErrBadRequest => 400. Render's

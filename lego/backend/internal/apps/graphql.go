@@ -2252,9 +2252,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				// Read as left out, a blank instanceId opened the shell in any
 				// running instance instead of the one the caller meant (w7/114).
-				ctx := core.RefuseOnceAuthorized(p.Context, core.BlankArgument(gqlutil.StrPtr(p.Args, "instanceId"),
-					"instanceId must name an instance of the service; leave it out to open the shell in any running one"))
-				return s.CreateShellSession(ctx, p.Args["id"].(string), gqlutil.Str(p.Args, "instanceId"))
+				// The verb answers it after its authorization checks.
+				return s.CreateShellSession(p.Context, p.Args["id"].(string), gqlutil.Str(p.Args, "instanceId"),
+					core.BlankArgument(gqlutil.StrPtr(p.Args, "instanceId"),
+						"instanceId must name an instance of the service; leave it out to open the shell in any running one"))
 			},
 		},
 		// setRootDir writes Render's Root Directory setting (spec.rootDir) on

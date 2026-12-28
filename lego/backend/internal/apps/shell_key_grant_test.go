@@ -52,7 +52,7 @@ func TestShellMintRefusesAKeyWithoutEnvView(t *testing.T) {
 	t.Run("service", func(t *testing.T) {
 		svc := shellService()
 		svc.KeyGrants = jobsOnly
-		if _, err := svc.CreateShellSession(key, sshServiceID, ""); !isKeyPermissionDenied(err) {
+		if _, err := svc.CreateShellSession(key, sshServiceID, "", nil); !isKeyPermissionDenied(err) {
 			t.Fatalf("CreateShellSession = %v, want api_key_permission_denied", err)
 		}
 	})
@@ -61,7 +61,7 @@ func TestShellMintRefusesAKeyWithoutEnvView(t *testing.T) {
 		started := 0
 		svc := cronShellService(cronShellApp(), &started)
 		svc.KeyGrants = jobsOnly
-		if _, err := svc.CreateShellSession(key, sshServiceID, ""); !isKeyPermissionDenied(err) {
+		if _, err := svc.CreateShellSession(key, sshServiceID, "", nil); !isKeyPermissionDenied(err) {
 			t.Fatalf("CreateShellSession = %v, want api_key_permission_denied", err)
 		}
 		if started != 0 {
@@ -72,7 +72,7 @@ func TestShellMintRefusesAKeyWithoutEnvView(t *testing.T) {
 	t.Run("pair covered", func(t *testing.T) {
 		svc := shellService()
 		svc.KeyGrants = shellKeyGrants("services:read_write", "services_env:read")
-		if _, err := svc.CreateShellSession(key, sshServiceID, ""); err != nil {
+		if _, err := svc.CreateShellSession(key, sshServiceID, "", nil); err != nil {
 			t.Fatalf("a key covering the pair = %v, want a ticket", err)
 		}
 	})

@@ -2506,7 +2506,12 @@ type ShellSessionView struct {
 // exists is decided once, by the gateway's connect-time ResolveSSHSession,
 // which refuses with "service has no Ready instance" (or not-found for a
 // pinned replica). Listing here too would only race that authoritative check.
-func (s *Service) CreateShellSession(ctx context.Context, name, instanceID string) (ShellSessionView, error) {
+//
+// blank is a refusal of the instance the adapter found before the verb ran
+// (REST's ?instance= or GraphQL's instanceId sent blank, w7/114). It is
+// answered after every authorization check below, so a non-Admin in a
+// protected environment reads that refusal first; nil when there is none.
+func (s *Service) CreateShellSession(ctx context.Context, name, instanceID string, blank error) (ShellSessionView, error) {
 	// SECURITY (codex #1): an interactive shell yields arbitrary code execution in
 	// the running pod, including reading its env vars and secret files — exactly
 	// what can_view_sensitive gates on the API. Gating the shell on the weaker
@@ -2527,6 +2532,9 @@ func (s *Service) CreateShellSession(ctx context.Context, name, instanceID strin
 	// of minting a ticket the gateway would kill on connect.
 	if err := s.RequireMissingKeyGrants(ctx, ShellKeyActions...); err != nil {
 		return ShellSessionView{}, err
+	}
+	if blank != nil {
+		return ShellSessionView{}, blank
 	}
 	if len(s.ShellTicketSecret) == 0 || strings.TrimSpace(s.ShellWSURL) == "" {
 		return ShellSessionView{}, core.ErrShellUnavailable

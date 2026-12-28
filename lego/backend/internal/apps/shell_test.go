@@ -50,7 +50,7 @@ func operatorCtx() context.Context {
 
 func TestCreateShellSessionMintsVerifiableTicket(t *testing.T) {
 	svc := shellService()
-	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "")
+	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil)
 	if err != nil {
 		t.Fatalf("CreateShellSession: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestCreateShellSessionMarksOnlyAnAPIKeysTicket(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc := shellService()
-			view, err := svc.CreateShellSession(core.WithIdentity(context.Background(), tc.id), sshServiceID, "")
+			view, err := svc.CreateShellSession(core.WithIdentity(context.Background(), tc.id), sshServiceID, "", nil)
 			if err != nil {
 				t.Fatalf("CreateShellSession: %v", err)
 			}
@@ -96,7 +96,7 @@ func TestCreateShellSessionMarksOnlyAnAPIKeysTicket(t *testing.T) {
 func TestCreateShellSessionPinsInstance(t *testing.T) {
 	svc := shellService()
 	instanceID := ids.DeriveServiceInstance(sshServiceID, "web-rs-pod01")
-	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, instanceID)
+	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, instanceID, nil)
 	if err != nil {
 		t.Fatalf("CreateShellSession: %v", err)
 	}
@@ -112,19 +112,19 @@ func TestCreateShellSessionPinsInstance(t *testing.T) {
 func TestCreateShellSessionUnconfiguredIs503(t *testing.T) {
 	svc := shellService()
 	svc.ShellTicketSecret = nil
-	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, ""); !errors.Is(err, core.ErrShellUnavailable) {
+	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil); !errors.Is(err, core.ErrShellUnavailable) {
 		t.Errorf("no secret => %v, want ErrShellUnavailable", err)
 	}
 	svc = shellService()
 	svc.ShellWSURL = ""
-	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, ""); !errors.Is(err, core.ErrShellUnavailable) {
+	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil); !errors.Is(err, core.ErrShellUnavailable) {
 		t.Errorf("no url => %v, want ErrShellUnavailable", err)
 	}
 }
 
 func TestCreateShellSessionForeignInstanceIsBadRequest(t *testing.T) {
 	svc := shellService()
-	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "srv-someoneelse-pod9"); !errors.Is(err, core.ErrBadRequest) {
+	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "srv-someoneelse-pod9", nil); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("foreign instance => %v, want ErrBadRequest", err)
 	}
 }
@@ -154,7 +154,7 @@ func TestCreateShellSessionRefusesAnotherServicesInstance(t *testing.T) {
 		t.Fatalf("precondition: the other service's instance should open under its own id: %+v, %v", target, err)
 	}
 
-	if view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, otherInstance); !errors.Is(err, core.ErrBadRequest) || view.Ticket != "" {
+	if view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, otherInstance, nil); !errors.Is(err, core.ErrBadRequest) || view.Ticket != "" {
 		t.Errorf("service verb = %+v, %v; want ErrBadRequest and no ticket", view, err)
 	}
 
@@ -188,7 +188,7 @@ func TestCreateShellSessionRefusesAnotherServicesInstance(t *testing.T) {
 func TestAnotherServicesSuffixResolvesToNoInstance(t *testing.T) {
 	svc, otherInstance := shellServiceBeside()
 	spliced := sshServiceID + otherInstance[strings.LastIndex(otherInstance, "-"):]
-	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, spliced); err != nil {
+	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, spliced, nil); err != nil {
 		t.Fatalf("precondition: the mint lists no pods: %v", err)
 	}
 	target, err := svc.ResolveSSHSession(operatorCtx(), spliced)
@@ -205,11 +205,11 @@ func TestCreateShellSessionRefusesATryAfterRevocation(t *testing.T) {
 	checker := &relationChecker{allow: map[string]bool{core.RelCanViewSensitive: true}}
 	svc := shellService()
 	svc.Authz = checker
-	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, ""); err != nil {
+	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil); err != nil {
 		t.Fatalf("first try: %v", err)
 	}
 	checker.allow[core.RelCanViewSensitive] = false
-	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "")
+	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil)
 	if !errors.Is(err, core.ErrForbidden) || view.Ticket != "" {
 		t.Fatalf("a try after revocation = %+v, %v; want ErrForbidden and no ticket", view, err)
 	}
@@ -226,7 +226,7 @@ func TestCreateShellSessionFailsClosedOnFreshRevocation(t *testing.T) {
 	svc := shellService()
 	recorder := &sshAuthzRecorder{allow: true, freshDeny: true}
 	svc.Authz = recorder
-	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "")
+	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil)
 	if !errors.Is(err, core.ErrForbidden) || view.Ticket != "" {
 		t.Fatalf("a mint on a stale positive = %+v, %v; want ErrForbidden and no ticket", view, err)
 	}
@@ -234,14 +234,14 @@ func TestCreateShellSessionFailsClosedOnFreshRevocation(t *testing.T) {
 		t.Fatalf("fresh checks = %+v, want one can_view_sensitive", recorder.freshCalls)
 	}
 	recorder.freshDeny = false
-	if view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, ""); err != nil || view.Ticket == "" {
+	if view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil); err != nil || view.Ticket == "" {
 		t.Fatalf("a mint the fresh check allows = %+v, %v; want a ticket", view, err)
 	}
 }
 
 func TestCreateShellSessionRequiresIdentity(t *testing.T) {
 	svc := shellService()
-	if _, err := svc.CreateShellSession(context.Background(), sshServiceID, ""); !errors.Is(err, core.ErrForbidden) {
+	if _, err := svc.CreateShellSession(context.Background(), sshServiceID, "", nil); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("no identity => %v, want ErrForbidden", err)
 	}
 }
@@ -319,7 +319,7 @@ func TestCreateShellSessionSuspendedIsConflict(t *testing.T) {
 		ShellTicketSecret: []byte("web-shell-secret"),
 		ShellWSURL:        "wss://ssh.bex.co/shell",
 	}
-	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, ""); !errors.Is(err, core.ErrConflict) {
+	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil); !errors.Is(err, core.ErrConflict) {
 		t.Errorf("suspended => %v, want ErrConflict", err)
 	}
 }
@@ -333,14 +333,14 @@ func TestCreateShellSessionDuringDeploy(t *testing.T) {
 		app.Status.Phase = phase
 		svc := shellService()
 		svc.Client = fakeClient(app, sshPod("web-rs-pod01", "example/web:v2", true))
-		if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, ""); err != nil {
+		if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil); err != nil {
 			t.Errorf("%s over a live release: %v, want a ticket", phase, err)
 		}
 		app = sshApp()
 		app.Status.Phase = phase
 		app.Status.ActiveRevision, app.Status.Image = "", ""
 		svc.Client = fakeClient(app)
-		_, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "")
+		_, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil)
 		if !errors.Is(err, core.ErrConflict) || err.Error() != noLiveDeployRefusal {
 			t.Errorf("%s first deploy: %v, want the first-deploy 409", phase, err)
 		}

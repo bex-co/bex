@@ -224,7 +224,7 @@ func TestComposedServiceActionRowsSayWhatTheVerbsDo(t *testing.T) {
 			core.ActionRestart: func(c composedCase) error { _, err := c.srv.Apps.Restart(c.ctx, "web"); return err },
 			core.ActionResume:  func(c composedCase) error { _, err := c.srv.Apps.Resume(c.ctx, "web"); return err },
 			core.ActionShell: func(c composedCase) error {
-				_, err := c.srv.Apps.CreateShellSession(c.ctx, "web", "")
+				_, err := c.srv.Apps.CreateShellSession(c.ctx, "web", "", nil)
 				return err
 			},
 		},

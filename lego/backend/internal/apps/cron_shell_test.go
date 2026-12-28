@@ -59,7 +59,7 @@ func cronShellService(app *appv1alpha1.App, started *int) *Service {
 func TestCronJobShellSessionStartsATemporaryInstanceAndNamesItInTheTicket(t *testing.T) {
 	started := 0
 	svc := cronShellService(cronShellApp(), &started)
-	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "")
+	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestCronJobShellSessionRefusalsStartNothing(t *testing.T) {
 			app := cronShellApp()
 			edit(app)
 			started := 0
-			_, err := cronShellService(app, &started).CreateShellSession(operatorCtx(), sshServiceID, "")
+			_, err := cronShellService(app, &started).CreateShellSession(operatorCtx(), sshServiceID, "", nil)
 			if !errors.Is(err, core.ErrConflict) {
 				t.Fatalf("err = %v, want a conflict", err)
 			}
@@ -99,7 +99,7 @@ func TestCronJobShellSessionRefusalsStartNothing(t *testing.T) {
 	}
 	started := 0
 	svc := cronShellService(cronShellApp(), &started)
-	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, sshServiceID+"-pod"); !errors.Is(err, core.ErrBadRequest) || started != 0 {
+	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, sshServiceID+"-pod", nil); !errors.Is(err, core.ErrBadRequest) || started != 0 {
 		t.Fatalf("a pinned instance on a cron job = %v (started %d), want a bad request", err, started)
 	}
 }
@@ -109,7 +109,7 @@ func TestStaticSiteShellSessionIsStillRefused(t *testing.T) {
 	app.Spec.Type = appv1alpha1.TypeStaticSite
 	started := 0
 	svc := cronShellService(app, &started)
-	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, ""); !errors.Is(err, core.ErrConflict) || started != 0 {
+	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "", nil); !errors.Is(err, core.ErrConflict) || started != 0 {
 		t.Fatalf("err = %v (started %d), want a conflict", err, started)
 	}
 }

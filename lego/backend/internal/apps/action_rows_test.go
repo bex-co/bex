@@ -51,7 +51,7 @@ var serviceVerbs = map[string]func(serviceCase) error{
 		if c.app.Spec.Type == appv1alpha1.TypeCronJob {
 			return coretest.NotCompared("a cron job's shell ends in jobs (Service.CronShellStarter): internal/api compares it")
 		}
-		_, err := c.svc.CreateShellSession(c.ctx, "web", "")
+		_, err := c.svc.CreateShellSession(c.ctx, "web", "", nil)
 		return err
 	},
 	core.ActionToggleMaintenanceMode: func(c serviceCase) error {
