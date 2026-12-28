@@ -24,7 +24,9 @@ case $1 in files | make) ;; *) usage ;; esac
 mkdir -p "$2"
 out="$(cd "$2" && pwd)"
 
-(cd "$root/lego/operator" && go run ./cmd/native-ready "$out")
+# The operator's module alone, as its image is built: go.work can ask for a
+# newer Go than the module does.
+(cd "$root/lego/operator" && GOWORK=off go run ./cmd/native-ready "$out")
 echo "native-ready-image: $(find "$out" -name '*.Dockerfile' | wc -l) toolchains, key $(cat "$out/key")"
 [ "$1" = make ] || exit 0
 
