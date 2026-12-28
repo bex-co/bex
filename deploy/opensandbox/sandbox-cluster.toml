@@ -38,7 +38,7 @@ type = "kubernetes"
 # sessions through the shell wrapper. In a customer's own image with Docker in
 # it, bootstrap.sh makes plain `dockerd` start (w9-routine/169).
 # Published by sandbox-execd-image.yml; pinned here by digest.
-execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-168ba6f3f48954de9afbf911944e7041eb977920@sha256:4d095d40af6588723df4e8a8fcead74c2a683f9e754dce3e4f6570d03ce735af"
+execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-7a0163ba817a94adbf15c3626a86113aff582cdd@sha256:88cc1947d4e22d86dd57a624ba9fabd78112b764527708da7ee9526d58eb2523"
 
 # gVisor is the host/kernel boundary. A missing RuntimeClass fails scheduling
 # rather than falling back to runc. `gvisor-docker` is gVisor with the raw
