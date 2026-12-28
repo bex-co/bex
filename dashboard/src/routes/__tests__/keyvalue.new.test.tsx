@@ -274,11 +274,12 @@ describe("NewKeyValuePage", () => {
   });
 
   // Render's Free Key Value is in memory with no disk (w4/m726): on Free the
-  // persistence control is locked at Off, as Render's form locks it, and the
-  // plan list carries Render's Free note; a paid plan gets both back.
-  it("locks persistence at Off on Free with Render's note, and restores the choice on a paid plan", async () => {
+  // persistence control is locked at Off, as Render's form locks it, and a
+  // paid plan gets the choice back. Render's plan list carries no Key Value
+  // Free note (`[REDIS]: null`, read 2026-12-28, w37/067), on any plan.
+  it("locks persistence at Off on Free with no Free note under the plans, and restores the choice on a paid plan", async () => {
     const user = userEvent.setup();
-    renderPage();
+    const { container } = renderPage();
 
     await user.type(await screen.findByLabelText("Name"), "cache-free");
     // Free is the default (first) plan, so no plan click needed.
@@ -292,17 +293,19 @@ describe("NewKeyValuePage", () => {
         "Free instances aren't backed by a persistent disk, so persistence is Off.",
       ),
     ).toBeInTheDocument();
-    const note =
-      "Free instances are not backed by a persistent disk. Whenever an instance restarts, all of its data is lost. Only one free Key Value instance can be active for any workspace.";
-    expect(screen.getByText(note)).toBeInTheDocument();
+    const plans = container.querySelector<HTMLElement>(
+      '[data-page-section="plan-picker"]',
+    )!;
+    expect(within(plans).getByRole("radiogroup")).toBeVisible();
+    expect(plans).not.toHaveTextContent("Free instances");
 
     await user.click(screen.getByRole("radio", { name: /Starter/ }));
     expect(persistence).not.toBeDisabled();
     expect(persistence).toHaveTextContent("Journal + Snapshot");
-    expect(screen.queryByText(note)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("radio", { name: /Free/ }));
     expect(persistence).toBeDisabled();
+    expect(plans).not.toHaveTextContent("Free instances");
     // Maxmemory Policy stays the user's choice on Free: Render's form
     // disables only Persistence Mode (w4/765, its dashboard bundle read
     // 2026-12-01).
@@ -481,5 +484,36 @@ describe("the New Key Value page and its loading frame", () => {
       ...fields,
       "page-footer",
     ]);
+  });
+
+  // Render's New Key Value has View docs in its title bar (`titleRight` in
+  // `NewRedis-*.js`, read 2026-12-28), where a Free store's limits are a
+  // click away now that the plan list carries no Free note (w37/067). The
+  // frame, with Free preselected, draws the same header and no note.
+  it("open bex's Key Value docs from the title bar, with no Free note in the frame", async () => {
+    const page = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    const frame = render(
+      <ApolloProvider client={client}>
+        <KeyValueCreatePageSkeleton />
+      </ApolloProvider>,
+    );
+    for (const root of [page.container, frame.container]) {
+      const header = root.querySelector<HTMLElement>("[data-page-header]")!;
+      const docs = within(header).getByRole("link", {
+        name: "View docs",
+        hidden: true,
+      });
+      expect(docs).toHaveAttribute(
+        "href",
+        "https://bex.co/docs/platform/key-value",
+      );
+      expect(docs).toHaveAttribute("target", "_blank");
+    }
+    const framePlans = frame.container.querySelector(
+      '[data-skeleton-region="plan-picker"]',
+    );
+    expect(framePlans).not.toBeNull();
+    expect(framePlans).not.toHaveTextContent("Free instances");
   });
 });

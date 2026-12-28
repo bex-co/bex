@@ -1,5 +1,19 @@
 import { cn } from "@/common/lib/utils/utils";
 
+/** bex's docs for each datastore, where Render's View docs opens its own. */
+export const DATASTORE_DOCS_HREF = {
+  database: "https://bex.co/docs/platform/postgres",
+  keyvalue: "https://bex.co/docs/platform/key-value",
+} as const;
+
+/**
+ * Render's View docs is a text link, not a button: with no padding of its own
+ * it starts at the header's edge when the actions wrap under the name, and it
+ * is as tall as Connect beside it. Its pending placeholder reuses the classes.
+ */
+export const DATASTORE_VIEW_DOCS_CLASS =
+  "inline-flex h-8 items-center gap-1.5 rounded-md text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&_svg]:size-4 [&_svg]:shrink-0";
+
 /**
  * Shared layout classes for the Free-plan "Upgrade your instance" link, reused
  * by its pending placeholder so both measure the same box (w3/133).

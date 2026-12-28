@@ -37,21 +37,26 @@ import {
 } from "@/common/components/compute-plan-list";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import { useFirstProject } from "@/features/projects/hooks/use-first-project";
-import { FreePlanNote } from "@/common/components/free-plan-note";
+import { DatastoreViewDocsLink } from "@/common/components/datastore-view-docs-link";
 import {
   DATASTORE_CREATE,
   datastoreCreateCopy,
   datastoreCreateSections,
   type DatastoreCreateField,
 } from "@/common/lib/datastore-create";
-import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
+import {
+  DATASTORE_DOCS_HREF,
+  isFreeDatastorePlan,
+} from "@/common/lib/datastore-plan";
 
 // The persistence modes and maxmemory (eviction) policies live in the
 // feature's shared lib so the create page and the detail-page editors agree.
 // A paid plan defaults to journal-snapshot, matching the API create path. Free
 // is Render's in-memory instance with no disk (w4/m726), so on Free the
-// persistence control is locked at Off, as Render's form locks it, and the
-// plan list says what Free means in Render's words.
+// persistence control is locked at Off, as Render's form locks it. The plan
+// list carries no Free note: Render's sets the Key Value note to null
+// (`[REDIS]: null` in `useAutoGenerateProject-*.js`, read 2026-12-28, w37/067),
+// and its title bar's View docs opens the docs, as bex's does.
 
 /**
  * Render's "New Key Value" form (`/new/redis`, docs/render-artifacts/key-value.md):
@@ -160,6 +165,9 @@ export function NewKeyValuePage({
           <PageHeader
             title={t(pageCopy.title)}
             description={t(pageCopy.description)}
+            actions={
+              <DatastoreViewDocsLink href={DATASTORE_DOCS_HREF.keyvalue} />
+            }
           />
         }
         footer={
@@ -275,9 +283,6 @@ export function NewKeyValuePage({
                       collapsedCount={CREATE_PLAN_ROWS}
                     />
                   )}
-                  {freeChosen ? (
-                    <FreePlanNote note={t("keyvalue.freePlanNote")} />
-                  ) : null}
                 </CreateField>
               ),
               "public-access": (

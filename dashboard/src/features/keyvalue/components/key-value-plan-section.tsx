@@ -28,7 +28,6 @@ import {
   persistenceKeepsData,
 } from "@/features/keyvalue/lib/labels";
 import { isPlanDowngrade } from "@/features/keyvalue/lib/plan-downgrade";
-import { FreePlanNote } from "@/common/components/free-plan-note";
 
 export interface KeyValuePlanSectionProps {
   keyValue: KeyValueView;
@@ -148,7 +147,6 @@ export function KeyValuePlanSection({
             onChange={setSelected}
           />
         )}
-        {inMemory ? <FreePlanNote note={t("keyvalue.freePlanNote")} /> : null}
 
         <div className="flex justify-end gap-2 border-t pt-4">
           <Button

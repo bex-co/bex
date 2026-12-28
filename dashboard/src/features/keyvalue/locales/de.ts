@@ -162,8 +162,6 @@ const deKeyValue: Record<string, string> = {
   "keyvalue.reviewComputeLead": "Prüfe deine Compute-Auswahl.",
   "keyvalue.reviewUnavailable":
     "Deine Key-Value-Instanz ist während der Aktualisierung nicht verfügbar.",
-  "keyvalue.freePlanNote":
-    "Free-Instanzen haben keine persistente Festplatte. Bei jedem Neustart einer Instanz gehen alle ihre Daten verloren. In jedem Workspace kann nur eine kostenlose Key-Value-Instanz aktiv sein.",
   "keyvalue.reviewFreeDataLoss":
     "Free-Instanzen haben keine Persistenz, daher werden alle vorhandenen Daten gelöscht.",
   "keyvalue.persistenceFreeHint":

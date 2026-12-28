@@ -160,8 +160,6 @@ const ptKeyValue: Record<string, string> = {
   "keyvalue.reviewComputeLead": "Revise sua seleção de computação.",
   "keyvalue.reviewUnavailable":
     "Sua instância Key Value ficará indisponível durante a atualização.",
-  "keyvalue.freePlanNote":
-    "Instâncias gratuitas não têm um disco persistente. Sempre que uma instância reinicia, todos os seus dados são perdidos. Só uma instância gratuita de Key Value pode estar ativa em cada workspace.",
   "keyvalue.reviewFreeDataLoss":
     "Instâncias gratuitas não têm persistência, então todos os dados existentes serão excluídos.",
   "keyvalue.persistenceFreeHint":

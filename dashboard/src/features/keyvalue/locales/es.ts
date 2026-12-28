@@ -163,8 +163,6 @@ const esKeyValue: Record<string, string> = {
   "keyvalue.reviewComputeLead": "Revisa tu selección de cómputo.",
   "keyvalue.reviewUnavailable":
     "Tu instancia de Key Value no estará disponible mientras se actualiza.",
-  "keyvalue.freePlanNote":
-    "Las instancias gratuitas no tienen un disco persistente. Cada vez que una instancia se reinicia, se pierden todos sus datos. Solo puede haber una instancia gratuita de Key Value activa en cada espacio de trabajo.",
   "keyvalue.reviewFreeDataLoss":
     "Las instancias gratuitas no tienen persistencia, así que se eliminarán todos los datos existentes.",
   "keyvalue.persistenceFreeHint":

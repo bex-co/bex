@@ -7,6 +7,7 @@ import {
   DatastoreHeaderActions,
 } from "@/common/components/datastore-connect-menu";
 import {
+  DATASTORE_DOCS_HREF,
   DATASTORE_UPGRADE_LINK_CLASS,
   isFreeDatastorePlan,
 } from "@/common/lib/datastore-plan";
@@ -17,8 +18,7 @@ import { useKeyValueInstanceTypes } from "@/features/keyvalue/hooks/use-key-valu
 import { closedNoteLabel } from "@/features/keyvalue/lib/labels";
 import type { KeyValueView } from "@/features/keyvalue/types";
 
-/** bex's Key Value docs, where Render's View docs opens its own. */
-const DOCS_HREF = "https://bex.co/docs/platform/key-value";
+const DOCS_HREF = DATASTORE_DOCS_HREF.keyvalue;
 
 /**
  * An instance's plan in its header, opening Info's plan card, as Render's

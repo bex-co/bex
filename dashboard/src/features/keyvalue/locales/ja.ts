@@ -162,8 +162,6 @@ const jaKeyValue: Record<string, string> = {
   "keyvalue.reviewComputeLead": "コンピュートの選択内容を確認してください。",
   "keyvalue.reviewUnavailable":
     "更新中、Key Value インスタンスは利用できなくなります。",
-  "keyvalue.freePlanNote":
-    "無料インスタンスには永続ディスクがありません。インスタンスが再起動するたびに、そのデータはすべて失われます。各ワークスペースで有効にできる無料の Key Value インスタンスは 1 つだけです。",
   "keyvalue.reviewFreeDataLoss":
     "無料インスタンスには永続化がないため、既存のデータはすべて削除されます。",
   "keyvalue.persistenceFreeHint":

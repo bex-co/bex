@@ -313,23 +313,21 @@ describe("KeyValuePlanSection", () => {
   });
 
   // w4/m726: Render's Free Key Value is in memory. Its Compute section
-  // carries Render's Free note, and its upgrade review says in Render's
-  // words that the data is deleted, still behind the typed phrase. A Free
-  // store created before w4/m726 keeps its disk, and today's review.
+  // carries no Free note (`freePlanNotice: bv[gv.REDIS]`, null, read
+  // 2026-12-28, w37/067), and its upgrade review says in Render's words that
+  // the data is deleted, still behind the typed phrase. A Free store created
+  // before w4/m726 keeps its disk, and today's review.
   it("says in Render's words that an in-memory Free store's upgrade deletes its data", async () => {
     persistence.mode = "off";
     const user = userEvent.setup();
-    render(
+    const { container } = render(
       <KeyValuePlanSection
         keyValue={{ ...KEY_VALUE, inMemory: true }}
         onChanged={vi.fn()}
       />,
     );
-    expect(
-      screen.getByText(
-        "Free instances are not backed by a persistent disk. Whenever an instance restarts, all of its data is lost. Only one free Key Value instance can be active for any workspace.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup")).toBeVisible();
+    expect(container).not.toHaveTextContent("Free instances");
 
     await user.click(screen.getByRole("radio", { name: /Starter/ }));
     await user.click(screen.getByRole("button", { name: "Save" }));

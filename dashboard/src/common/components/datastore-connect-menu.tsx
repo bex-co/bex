@@ -19,9 +19,11 @@ import {
   TabsTrigger,
 } from "@/common/components/ui/tabs";
 import { CopyButton } from "@/common/components/copy-button";
+import { DatastoreViewDocsLink } from "@/common/components/datastore-view-docs-link";
 import { ReservedButton } from "@/common/components/reserved-skeleton";
 import { SkeletonSpan } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { DATASTORE_VIEW_DOCS_CLASS } from "@/common/lib/datastore-plan";
 import { cn } from "@/common/lib/utils/utils";
 import {
   PLACEHOLDER_SENTINEL,
@@ -109,14 +111,6 @@ export interface DatastoreConnectMenuProps {
 }
 
 /**
- * Render's View docs is a text link, not a button: with no padding of its own
- * it starts at the header's edge when the actions wrap under the name, and it
- * is as tall as Connect beside it.
- */
-const VIEW_DOCS_CLASS =
-  "inline-flex h-8 items-center gap-1.5 rounded-md text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&_svg]:size-4 [&_svg]:shrink-0";
-
-/**
  * A datastore header's actions, Render's View docs then Connect, 24 px apart
  * (docs/render-artifacts/postgres-dashboard.md § Header).
  */
@@ -128,18 +122,9 @@ export function DatastoreHeaderActions({
   /** The datastore's Connect menu. */
   children: ReactNode;
 }) {
-  const { t } = useTranslations();
   return (
     <div className="flex shrink-0 items-center gap-6">
-      <a
-        href={docsHref}
-        target="_blank"
-        rel="noreferrer"
-        className={VIEW_DOCS_CLASS}
-      >
-        {t("common.datastoreViewDocs")}
-        <ExternalLink aria-hidden="true" />
-      </a>
+      <DatastoreViewDocsLink href={docsHref} />
       {children}
     </div>
   );
@@ -157,7 +142,7 @@ export function DatastoreHeaderActionsSkeleton() {
       className="flex shrink-0 items-center gap-6"
     >
       <span className="relative inline-flex shrink-0">
-        <span className={cn(VIEW_DOCS_CLASS, "invisible")}>
+        <span className={cn(DATASTORE_VIEW_DOCS_CLASS, "invisible")}>
           {t("common.datastoreViewDocs")}
           <ExternalLink aria-hidden="true" />
         </span>

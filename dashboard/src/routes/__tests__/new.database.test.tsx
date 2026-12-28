@@ -994,4 +994,28 @@ describe("the New Postgres page and its loading frame", () => {
       "page-footer",
     ]);
   });
+
+  // Render's New Postgres has View docs in its title bar (`titleRight` in
+  // `NewDatabase-*.js`, read 2026-12-28, w37/067).
+  it("open bex's Postgres docs from the title bar", async () => {
+    const page = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    const frame = render(
+      <ApolloProvider client={client}>
+        <DatabaseCreatePageSkeleton />
+      </ApolloProvider>,
+    );
+    for (const root of [page.container, frame.container]) {
+      const header = root.querySelector<HTMLElement>("[data-page-header]")!;
+      const docs = within(header).getByRole("link", {
+        name: "View docs",
+        hidden: true,
+      });
+      expect(docs).toHaveAttribute(
+        "href",
+        "https://bex.co/docs/platform/postgres",
+      );
+      expect(docs).toHaveAttribute("target", "_blank");
+    }
+  });
 });

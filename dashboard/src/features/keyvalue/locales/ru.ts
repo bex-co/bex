@@ -160,8 +160,6 @@ const ruKeyValue: Record<string, string> = {
   "keyvalue.reviewComputeLead": "Проверьте выбранные параметры вычислений.",
   "keyvalue.reviewUnavailable":
     "Во время обновления инстанс Key Value будет недоступен.",
-  "keyvalue.freePlanNote":
-    "У бесплатных инстансов нет постоянного диска. При каждом перезапуске инстанса все его данные теряются. В каждом рабочем пространстве может быть активен только один бесплатный инстанс Key Value.",
   "keyvalue.reviewFreeDataLoss":
     "У бесплатных инстансов нет сохранения данных, поэтому все существующие данные будут удалены.",
   "keyvalue.persistenceFreeHint":

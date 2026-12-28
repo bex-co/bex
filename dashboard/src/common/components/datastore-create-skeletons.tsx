@@ -14,6 +14,7 @@ import {
   POSTGRES_PLAN_SLOTS,
   PlanTierSlots,
 } from "@/common/components/datastore-plan-preview";
+import { DatastoreViewDocsLink } from "@/common/components/datastore-view-docs-link";
 import { FreePlanNote } from "@/common/components/free-plan-note";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { PageSectionsSkeleton } from "@/common/components/page-sections";
@@ -32,7 +33,10 @@ import {
   type DatastoreCreateField,
   type DatastoreCreateKind,
 } from "@/common/lib/datastore-create";
-import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
+import {
+  DATASTORE_DOCS_HREF,
+  isFreeDatastorePlan,
+} from "@/common/lib/datastore-plan";
 import { cn } from "@/common/lib/utils/utils";
 import {
   DatabaseCreateSummary,
@@ -100,7 +104,11 @@ function DatastoreCreateSkeleton<Kind extends DatastoreCreateKind>({
       pending={`${kind}-create`}
       width="standard"
       header={
-        <PageHeader title={t(copy.title)} description={t(copy.description)} />
+        <PageHeader
+          title={t(copy.title)}
+          description={t(copy.description)}
+          actions={<DatastoreViewDocsLink href={DATASTORE_DOCS_HREF[kind]} />}
+        />
       }
       footer={
         <Region name="actions">
@@ -144,18 +152,16 @@ export function KeyValueCreatePageSkeleton({ environmentChosen }: FrameProps) {
         free ? { persistence: t("keyvalue.persistenceFreeHint") } : {}
       }
       controls={{
+        // Each row's specs, connection limit and price wrap onto a second
+        // line at 390 px: reserved once the catalog is read. Render's Key
+        // Value list carries no Free note (w37/067).
         "plan-picker": (
-          <>
-            {/* Each row's specs, connection limit and price wrap onto a
-                second line at 390 px: reserved once the catalog is read. */}
-            <PlanTierSlots
-              count={KEY_VALUE_PLAN_SLOTS}
-              connections
-              collapsedCount={CREATE_PLAN_ROWS}
-              tiers={plans}
-            />
-            {free ? <FreePlanNote note={t("keyvalue.freePlanNote")} /> : null}
-          </>
+          <PlanTierSlots
+            count={KEY_VALUE_PLAN_SLOTS}
+            connections
+            collapsedCount={CREATE_PLAN_ROWS}
+            tiers={plans}
+          />
         ),
       }}
     />

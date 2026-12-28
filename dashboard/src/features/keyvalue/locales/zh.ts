@@ -145,8 +145,6 @@ const zhKeyValue: Record<string, string> = {
   "keyvalue.planPickerCancel": "取消",
   "keyvalue.reviewComputeLead": "检查你选择的计算。",
   "keyvalue.reviewUnavailable": "更新期间，你的 Key Value 实例将不可用。",
-  "keyvalue.freePlanNote":
-    "免费实例没有持久化磁盘支持。实例每次重启，其所有数据都会丢失。每个工作区只能有一个处于活动状态的免费 Key Value 实例。",
   "keyvalue.reviewFreeDataLoss":
     "免费实例没有持久化，因此所有现有数据都将被删除。",
   "keyvalue.persistenceFreeHint":

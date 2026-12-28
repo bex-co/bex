@@ -159,8 +159,6 @@ const koKeyValue: Record<string, string> = {
   "keyvalue.reviewComputeLead": "컴퓨팅 선택 사항을 검토하세요.",
   "keyvalue.reviewUnavailable":
     "업데이트하는 동안 Key Value 인스턴스를 사용할 수 없습니다.",
-  "keyvalue.freePlanNote":
-    "무료 인스턴스는 영구 디스크를 사용하지 않습니다. 인스턴스가 다시 시작될 때마다 모든 데이터가 손실됩니다. 워크스페이스마다 무료 Key Value 인스턴스는 하나만 활성화할 수 있습니다.",
   "keyvalue.reviewFreeDataLoss":
     "무료 인스턴스에는 영속성이 없으므로 기존 데이터가 모두 삭제됩니다.",
   "keyvalue.persistenceFreeHint":

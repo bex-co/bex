@@ -1329,7 +1329,7 @@ const enCommon: Record<string, TranslationEntry> = {
   "common.datastoreViewDocs": {
     message: "View docs",
     description:
-      "A Postgres's or Key Value's header link to bex's docs for it, opening in a new tab (Render's View docs, w3/m675)",
+      "A link to bex's Postgres or Key Value docs, opening in a new tab: in a datastore's header (Render's View docs, w3/m675) and in the New Postgres and New Key Value title bars (w37/067)",
   },
   "common.datastoreConnect": {
     message: "Connect",

@@ -7,6 +7,7 @@ import {
   DatastoreHeaderActions,
 } from "@/common/components/datastore-connect-menu";
 import {
+  DATASTORE_DOCS_HREF,
   DATASTORE_UPGRADE_LINK_CLASS,
   isFreeDatastorePlan,
 } from "@/common/lib/datastore-plan";
@@ -18,8 +19,7 @@ import { fetchConnectionInfo } from "@/features/databases/hooks/use-connection-i
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
-/** bex's Postgres docs, where Render's View docs opens its own. */
-const DOCS_HREF = "https://bex.co/docs/platform/postgres";
+const DOCS_HREF = DATASTORE_DOCS_HREF.database;
 
 /**
  * A database's plan in its header, opening the Plan page, as Render's plan

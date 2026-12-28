@@ -28,13 +28,17 @@ import {
 } from "@/common/components/datastore-plan-preview";
 import { PlanCatalogUnavailable } from "@/common/components/plan-catalog-unavailable";
 import { FreePlanNote } from "@/common/components/free-plan-note";
+import { DatastoreViewDocsLink } from "@/common/components/datastore-view-docs-link";
 import {
   DATASTORE_CREATE,
   datastoreCreateCopy,
   datastoreCreateSections,
   type DatastoreCreateField,
 } from "@/common/lib/datastore-create";
-import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
+import {
+  DATASTORE_DOCS_HREF,
+  isFreeDatastorePlan,
+} from "@/common/lib/datastore-plan";
 import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import { useCreateDatabase } from "@/features/databases/hooks/use-create-database";
@@ -240,6 +244,9 @@ export function NewDatabasePage({
           <PageHeader
             title={t(pageCopy.title)}
             description={t(pageCopy.description)}
+            actions={
+              <DatastoreViewDocsLink href={DATASTORE_DOCS_HREF.database} />
+            }
           />
         }
         footer={
