@@ -68,3 +68,4 @@
 - [ ] [056](056.md) — Mobile: a service's page shows instances that do not run, old numbers as current ones, and rows a static site does not have (~1h, minor) ← from the 2026-12-27 `mobile-qa` run
 - [ ] [057](057.md) — Mobile: "Some service evidence could not refresh" blinks, and the page jumps, at every poll while a read fails (~20m, minor) ← from the 2026-12-27 `mobile-qa` run
 - [ ] [058](058.md) — Mobile QA: remove what the run of 2026-12-26 left behind in `bex-canary`: four resources, an API key and a session (~20m, minor; they hold the free Postgres slot, so no run can test Postgres) ← from the 2026-12-27 `mobile-qa` run
+- [ ] [059](059.md) — Mobile: on an iPad, the "New agent session" form can lose its close button, and only a force quit gets out of it (~1h, minor) ← from w42-routine/054
