@@ -199,3 +199,68 @@ func TestPaymentRefusedBuildCreateMeetsNoBuildLookup(t *testing.T) {
 		}
 	})
 }
+
+// The snapshot sibling of the build cells above (#569's fix, applied to
+// restoreSource): a malformed snapshotId or snapshotName is pure validation,
+// so it answers before resolveGroup ensures the workspace's default group or
+// loads a named one — a refused create changes nothing, and the malformed
+// reference is never masked by a group answer.
+func TestMalformedSnapshotCreateMeetsNoGroup(t *testing.T) {
+	wired := func(t *testing.T) (*Service, *sandboxRejectingPaymentGate, *countingGroupStore) {
+		t.Helper()
+		svc, gate := gatedSandboxService(t)
+		groups := &countingGroupStore{fakeGroupStore: &fakeGroupStore{}}
+		svc.Groups = groups
+		svc.Images = &Images{Store: &gateOrderImageStore{}}
+		svc.Snapshots = &Snapshots{Store: fakeSnapshotLimitStore{}}
+		return svc, gate, groups
+	}
+
+	t.Run("a malformed snapshot id ensures no group", func(t *testing.T) {
+		svc, gate, groups := wired(t)
+		_, err := svc.Create(callerCtx(), CreateRequest{
+			Template: "base", SnapshotID: "not-a-snapshot-id",
+		})
+		if err == nil || !strings.Contains(err.Error(), "invalid snapshot ID") {
+			t.Fatalf("create naming a malformed snapshot id = %v, want the invalid-id refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("payment gate calls = %v, want none before pure validation", gate.calls)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("pure validation ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
+
+	t.Run("a malformed snapshot id meets no group lookup", func(t *testing.T) {
+		svc, gate, groups := wired(t)
+		_, err := svc.Create(callerCtx(), CreateRequest{
+			Template: "base", SnapshotID: "not-a-snapshot-id", SandboxGroupID: "sbg-unknown",
+		})
+		if err == nil || !strings.Contains(err.Error(), "invalid snapshot ID") {
+			t.Fatalf("create naming a malformed snapshot id and an unknown group = %v, want the invalid-id refusal, never the group answer", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("payment gate calls = %v, want none before pure validation", gate.calls)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("pure validation ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
+
+	t.Run("a malformed snapshot name ensures no group", func(t *testing.T) {
+		svc, gate, groups := wired(t)
+		_, err := svc.Create(callerCtx(), CreateRequest{
+			Template: "base", SnapshotName: strings.Repeat("n", maxSnapshotName+1),
+		})
+		if err == nil || !strings.Contains(err.Error(), "snapshot name") {
+			t.Fatalf("create naming a malformed snapshot name = %v, want the invalid-name refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("payment gate calls = %v, want none before pure validation", gate.calls)
+		}
+		if groups.ensureDefault != 0 {
+			t.Fatalf("pure validation ensured the default group %d times, want 0", groups.ensureDefault)
+		}
+	})
+}

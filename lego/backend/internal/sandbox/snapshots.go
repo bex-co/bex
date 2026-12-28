@@ -772,6 +772,17 @@ func (s *Service) restoreSource(ctx context.Context, workspace string, req Creat
 		return nil, "", core.NewBadRequestError(CodeSandboxSnapshotInvalid, "start a sandbox from a snapshot or from an image, not both",
 			map[string]any{"fields": []string{"snapshotId", "snapshotName", "buildId", "buildName"}})
 	}
+	// The reference's own form is pure validation, judged before the group
+	// is resolved: resolveGroup ensures the workspace's default group on the
+	// unnamed path, and a refused create changes nothing — as a malformed
+	// build id already answers before any group is ensured (#569).
+	if req.SnapshotID != "" {
+		if err := validateSnapshotID(req.SnapshotID); err != nil {
+			return nil, "", err
+		}
+	} else if err := validateSnapshotName(req.SnapshotName, "snapshotName"); err != nil {
+		return nil, "", err
+	}
 	group, err := s.resolveGroup(ctx, workspace, req.SandboxGroupID)
 	if err != nil {
 		return nil, "", err
@@ -779,17 +790,11 @@ func (s *Service) restoreSource(ctx context.Context, workspace string, req Creat
 	now := s.Now()
 	var snap store.SandboxSnapshot
 	if req.SnapshotID != "" {
-		if err := validateSnapshotID(req.SnapshotID); err != nil {
-			return nil, "", err
-		}
 		snap, err = s.Snapshots.Store.SandboxSnapshot(ctx, workspace, group.ID, req.SnapshotID, now)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, "", snapshotNotFound(req.SnapshotID)
 		}
 	} else {
-		if err := validateSnapshotName(req.SnapshotName, "snapshotName"); err != nil {
-			return nil, "", err
-		}
 		snap, err = s.Snapshots.Store.NewestAvailableSandboxSnapshot(ctx, workspace, group.ID, req.SnapshotName, now)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, "", s.noAvailableSnapshot(ctx, workspace, group.ID, req.SnapshotName, now)
