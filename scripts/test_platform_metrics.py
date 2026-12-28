@@ -150,6 +150,11 @@ def verify_log_metric_filtering(alloy, loki):
                       component_path="/", service="dashboard", **own)
         assert retained(alloy, labels) == dict(identity, __name__=name, service="dashboard", **own)
         assert retained(alloy, dict(labels, component_id="loki.process.request_logs")) is None
+    # The dashboard's own policy refusals (DashboardPolicyRefusals reads them).
+    labels = dict(identity, __name__="bex_dashboard_policy_refusals_total",
+                  component_id="loki.process.dashboard_policy_metrics", component_path="/", service="dashboard")
+    assert retained(alloy, labels) == dict(identity, __name__=labels["__name__"], service="dashboard")
+    assert retained(alloy, dict(labels, component_id="loki.process.platform_logs")) is None
     assert retained(alloy, dict(writer, __name__="loki_process_dropped_lines_total", reason="cnpg_instance_manager")) is None
     # Render's per-instance line cap (w3/m506): app_logs' drops are kept, with
     # the capped pod; every other pipeline's intentional filtering is not.

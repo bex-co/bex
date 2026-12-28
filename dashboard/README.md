@@ -83,7 +83,8 @@ The pod's log is where to look. A failed render or bex-api read logs `level: err
 
 - `client_error route|chunk|script <class> at <asset>:<line>:<column>` with the route template in `path`: an error screen, a file of the build that would not load, or another uncaught error. `React418` is React's minified code. No message, id or person is recorded.
 - `client_error route|script <class> in <function> at <bundle>:<line>:<column> on ios|android <version>`: the same from the mobile app (`mobile/src/common/client-errors.ts`), whose bundle keeps its functions' names, so `git grep` the function at the tag `bex-mobile/v<version>`. `route` is a page lost to the error screen, and `script` any other error: the app closes on one, unless only a chart was lost.
-- `csp_refused <directive> <origin or keyword>`: the content security policy blocked something, which is therefore broken for that visitor.
+- `csp_refused <directive> <origin or keyword> in <source>`: the content security policy blocked something the dashboard itself asked for, so it is broken for everyone who does the same. `<source>` is `<asset>:<line>:<column>`, the origin of another party's script the dashboard loads (`https://js.stripe.com`), or `document` for an address on the dashboard's own origin in its HTML. Allow the origin in `server/security-headers.ts`, or stop asking for it. Three in a day raise `DashboardPolicyRefusals` ([ADR010](../docs/ADR010-observability.md#dashboard-policy-refusals)).
+- `csp_refused <directive> <origin or keyword>` with no `in`: nothing shows the dashboard asked for it. A visitor's browser put it in the page, as Quark does with its own statistics (`inline`, then `connect-src https://px.wpk.quark.cn`), and refusing it is the policy's work. Nothing counts these.
 
 ## Environment variables
 

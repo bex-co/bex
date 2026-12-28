@@ -4538,6 +4538,37 @@ dashboards:
               ]
             },
             {
+             "id": 42,
+             "type": "timeseries",
+             "title": "Dashboard requests its own security policy refused",
+             "description": "What the dashboard's content security policy refused of the dashboard's own, over 25h, as visitors' browsers reported it. DashboardPolicyRefusals warns at 3 (red line). What a visitor's browser or an extension added to the page is not counted. No line means no refusal since the log collectors started. Find the lines in Loki: ADR010, Dashboard policy refusals.",
+             "gridPos": { "h": 8, "w": 24, "x": 0, "y": 204 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "short",
+                 "min": 0,
+                 "decimals": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "green", "value": null },
+                      { "color": "red", "value": 3 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum(max_over_time(bex_dashboard_policy_refusals_total{job=\"alloy\"}[25h])) - (sum(bex_dashboard_policy_refusals_total{job=\"alloy\"} offset 25h) or vector(0))",
+                 "legendFormat": "refusals (25h)"
+                }
+              ]
+            },
+            {
              "id": 38,
              "type": "timeseries",
              "title": "drain-guard: node holds, releases by reason, left to the drain",

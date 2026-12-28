@@ -966,6 +966,29 @@ groups:
           summary: "dashboard.bex.co keeps answering 404 for one of its own JavaScript or CSS files"
           description: "At least 5 requests for one .js or .css file under /_assets/ were answered 404 within 15 minutes, so pages may load unstyled or not at all. Find the file in Loki, then compare it with what the running dashboard image serves. Runbook: docs/ADR010-observability.md#dashboard-asset-misses"
 
+      # The dashboard's content security policy refused what the dashboard
+      # itself asked for, so that is broken for everyone who does the same.
+      # Only the visitor's browser sees it; it reports to the pod's log, which
+      # the log shipper counts (dashboard_policy_metrics). Anyone can post a
+      # report, and one is a test or an odd browser: three in a day are a page.
+      # Warning: the page itself loads. The window is 25h, so the 08:00 digest
+      # has it even on the day the clocks fall back.
+      # A collector's counter starts at zero with its pod, so its highest value
+      # in the window, less what it had before, counts the first refusal too,
+      # which increase() cannot see.
+      - alert: DashboardPolicyRefusals
+        expr: |
+          sum(max_over_time(bex_dashboard_policy_refusals_total{job="alloy"}[25h]))
+            - (sum(bex_dashboard_policy_refusals_total{job="alloy"} offset 25h) or vector(0))
+            >= 3
+        labels:
+          severity: warning
+          namespace: dashboard
+          service: dashboard
+        annotations:
+          summary: "The dashboard's content security policy refuses something the dashboard asks for"
+          description: "Visitors' browsers reported at least 3 refusals of the dashboard's own requests or scripts in 25h, so a feature is broken for whoever uses it. The csp_refused lines in Loki that end in 'in <source>' name what was refused, the code that asked and the page. Runbook: docs/ADR010-observability.md#dashboard-policy-refusals"
+
       # Credential activation (w4/m347, ADR022 § Credential activation).
       # A new per-App registry credential activates by hot reload: the
       # operator nudges the zot pod, the kubelet re-projects its Secrets

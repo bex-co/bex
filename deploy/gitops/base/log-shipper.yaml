@@ -662,7 +662,7 @@ spec:
 
               loki.source.kubernetes "platform_pods" {
                 targets    = discovery.relabel.platform_pods.output
-                forward_to = [loki.process.platform_logs.receiver, loki.process.zot_gc_metrics.receiver]
+                forward_to = [loki.process.platform_logs.receiver, loki.process.zot_gc_metrics.receiver, loki.process.dashboard_policy_metrics.receiver]
               }
 
               // A separate branch leaves retained Loki entries and labels intact.
@@ -716,6 +716,45 @@ spec:
                       action            = "set"
                       max_idle_duration = "5m"
                     }
+                  }
+                }
+                forward_to = []
+              }
+
+              // Counts what dashboard.bex.co's content security policy refused
+              // of the dashboard's own: the csp_refused lines that end in
+              // "in <source>" (dashboard/src/common/server-fn/client-errors.ts).
+              // A line without a source is what a visitor's browser put in the
+              // page. DashboardPolicyRefusals reads the count. A branch of its
+              // own, like zot_gc_metrics, so its drops take nothing from Loki.
+              loki.process "dashboard_policy_metrics" {
+                stage.match {
+                  selector            = "{service=\"dashboard\"} !~ \"\\\"msg\\\":\\\"csp_refused [a-z-]+ [^ \\\"]+ in [^ \\\"]+\\\"\""
+                  action              = "drop"
+                  drop_counter_reason = "not_a_dashboard_refusal"
+                }
+                stage.match {
+                  selector            = "{service!=\"dashboard\"}"
+                  action              = "drop"
+                  drop_counter_reason = "not_the_dashboard"
+                }
+                stage.drop {
+                  older_than          = "5m"
+                  drop_counter_reason = "dashboard_policy_metrics_replay"
+                }
+                stage.label_keep {
+                  values = ["service"]
+                }
+                // Kept while the collector runs, so that a second refusal days
+                // later adds to the first instead of starting over.
+                stage.metrics {
+                  metric.counter {
+                    name              = "dashboard_policy_refusals_total"
+                    prefix            = "bex_"
+                    description       = "Requests of the dashboard's own that its content security policy refused in a visitor's browser."
+                    match_all         = true
+                    action            = "inc"
+                    max_idle_duration = "8760h"
                   }
                 }
                 forward_to = []

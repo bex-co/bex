@@ -1,0 +1,54 @@
+# The dashboard's content security policy refused its own requests. A
+# collector's counter first appears at its first refusal, so `_x60 1` is a first
+# refusal an hour in.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 5m
+tests:
+  - name: two refusals in a day stay quiet, and the third warns until they are 25 hours old
+    interval: 5m
+    input_series:
+      - series: bex_dashboard_policy_refusals_total{job="alloy",instance="a:12345",node="a",pod="alloy-a",service="dashboard"}
+        values: _x12 1x11 2x600
+      - series: bex_dashboard_policy_refusals_total{job="alloy",instance="b:12345",node="b",pod="alloy-b",service="dashboard"}
+        values: _x36 1x588
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: DashboardPolicyRefusals
+        exp_alerts: []
+      - eval_time: 2h30m
+        alertname: DashboardPolicyRefusals
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: DashboardPolicyRefusals
+        exp_alerts: &warned
+          - exp_labels:
+              severity: warning
+              namespace: dashboard
+              service: dashboard
+            exp_annotations:
+              summary: The dashboard's content security policy refuses something the dashboard asks for
+              description: "Visitors' browsers reported at least 3 refusals of the dashboard's own requests or scripts in 25h, so a feature is broken for whoever uses it. The csp_refused lines in Loki that end in 'in <source>' name what was refused, the code that asked and the page. Runbook: docs/ADR010-observability.md#dashboard-policy-refusals"
+      - eval_time: 25h
+        alertname: DashboardPolicyRefusals
+        exp_alerts: *warned
+      - eval_time: 29h
+        alertname: DashboardPolicyRefusals
+        exp_alerts: []
+  - name: a collector replaced within the day keeps its count and is not counted twice
+    interval: 5m
+    input_series:
+      - series: bex_dashboard_policy_refusals_total{job="alloy",instance="a:12345",node="a",pod="alloy-a",service="dashboard"}
+        values: 2x24 stale
+      - series: bex_dashboard_policy_refusals_total{job="alloy",instance="a:12345",node="a",pod="alloy-c",service="dashboard"}
+        values: _x48 1x552
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: DashboardPolicyRefusals
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: DashboardPolicyRefusals
+        exp_alerts: *warned
+      - eval_time: 28h
+        alertname: DashboardPolicyRefusals
+        exp_alerts: []

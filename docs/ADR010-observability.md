@@ -701,6 +701,7 @@ The groups carry actionable descriptions and links to diagnosis procedures:
 | `bex` | `ZotGarbageCollectionFailure` | the known missing-repository-metadata GC failure was freshly observed within the last 3h | warning |
 | `bex` | `ZotGarbageCollectionTelemetryMissing` | fresh Zot log evidence from a successfully scraped Alloy instance has been unavailable for 10m | warning |
 | `bex` | `DashboardAssetsMissing` | dashboard.bex.co answered 404 for its own `.js` or `.css` files at least 5 times in 15m ([dashboard asset misses](#dashboard-asset-misses)) | critical |
+| `bex` | `DashboardPolicyRefusals` | dashboard.bex.co's content security policy refused what the dashboard itself asked for at least 3 times in 25h ([dashboard policy refusals](#dashboard-policy-refusals)) | warning |
 | `log-delivery` | `LogDeliveryEntriesDropped` | final Alloy writer drops were observed within 15m | warning |
 | `log-delivery` | `LogDeliveryLokiRejected` | Loki rejected ingestion attempts in every 15m window for 20m | warning |
 | `log-delivery` | `LogDeliveryRetriesPersistent` | retry activity appears in every rolling 5m window for 10m | warning |
@@ -844,6 +845,18 @@ On 2026-12-21 every dashboard page linked a stylesheet that answered 404 for abo
 ```
 
 A name the dashboard's HTML links points at the image, a rollout serving two builds, or a cache. Names no build ever had are a scanner. To match a path to its `file_hash`: `printf %s '/_assets/<file>' | shasum -a 256 | cut -c1-2`.
+
+#### Dashboard policy refusals
+
+The dashboard's content security policy decides which scripts run on a page and which addresses it may reach. When it refuses something, only the visitor's browser knows. The policy's `report-uri` has the browser post the refusal to `/api/client-errors`, and the pod logs one `csp_refused` line ([dashboard README](../dashboard/README.md#errors-in-production)). From its release on 2026-12-24 to 2026-12-27, seven lines arrived: six from one Quark browser, which adds its own statistics script to every page, and one from a headless Chrome. None was the dashboard's.
+
+A line that ends in `in <source>` is the dashboard's own code or a script it loads. The log shipper's `dashboard_policy_metrics` branch counts those alone in `bex_dashboard_policy_refusals_total`, and `DashboardPolicyRefusals` puts three of them in 25h in the morning digest. Find them:
+
+```logql
+{namespace="dashboard"} |= "csp_refused" |~ " in [^ ]+\"" | json | line_format "{{.path}} {{.msg}}"
+```
+
+If a feature needs the refused origin, allow it in `dashboard/server/security-headers.ts`, in the narrowest directive. If nothing should ask for it, remove what does. The line cannot be trusted alone, since anyone can post one: open the page in `path` with the browser's console first. `yarn test:rollout` opens the public pages in a real Chrome in CI and fails when the policy refuses any part of them.
 
 #### Durable log ingestion
 

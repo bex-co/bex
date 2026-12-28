@@ -98,7 +98,7 @@ it("drops a bad optional field of the app's crash and keeps the line", async () 
   ]);
 });
 
-it("logs a refusal's directive and origin, never the page or the full address", async () => {
+it("logs a refusal's directive, origin and route template, never the full address", async () => {
   const report = {
     "document-uri": "https://d.test/services/srv-secret?token=t",
     "effective-directive": "script-src-elem",
@@ -106,10 +106,87 @@ it("logs a refusal's directive and origin, never the page or the full address", 
   };
   await post({ "csp-report": report });
   await post({ "csp-report": { ...report, "blocked-uri": "inline" } });
+  const path = "/services/$serviceId";
   expect(lines()).toEqual([
-    { level: "warn", msg: "csp_refused script-src-elem https://cdn.test" },
-    { level: "warn", msg: "csp_refused script-src-elem inline" },
+    {
+      level: "warn",
+      msg: "csp_refused script-src-elem https://cdn.test",
+      path,
+    },
+    { level: "warn", msg: "csp_refused script-src-elem inline", path },
   ]);
+});
+
+it("names the page by the closest route template, and a page of none by nothing", async () => {
+  for (const page of [
+    "/",
+    "/services/srv-secret/logs?q=a",
+    "/build-sources/new",
+    "/build-sources/bsr-secret",
+    "/team-invite/secretcode",
+    "/no/such/page/at/all",
+  ]) {
+    await post({
+      "csp-report": {
+        ...refusal["csp-report"],
+        "document-uri": `https://d.test${page}`,
+      },
+    });
+  }
+  await post(refusal);
+  const paths = lines().map((l) => l.path);
+  expect(paths.slice(0, 5)).toEqual([
+    "/",
+    "/services/$serviceId/logs",
+    "/build-sources/new",
+    "/build-sources/$buildSourceId",
+    "/team-invite/$",
+  ]);
+  expect(paths.slice(5)).toEqual(["/$", undefined]);
+  expect(written.join("")).not.toMatch(/secret|such/);
+});
+
+it("says when the dashboard's own code was refused, and not when the visitor's browser was", async () => {
+  const report = {
+    "document-uri": "https://d.test/services/srv-secret",
+    "effective-directive": "connect-src",
+    "blocked-uri": "https://api.test/v1?token=t",
+    "line-number": 1,
+    "column-number": 234,
+  };
+  for (const [fields, from] of [
+    [
+      { "source-file": "https://d.test/_assets/index-1a2b3c4d.js" },
+      " in index-1a2b3c4d.js:1:234",
+    ],
+    [
+      { "source-file": "https://js.stripe.com/v3?x=1" },
+      " in https://js.stripe.com",
+    ],
+    // What the browser puts in the page has the page's address, or none.
+    [{ "source-file": "https://d.test/services/srv-secret" }, ""],
+    [{ "source-file": "about" }, ""],
+    [{}, ""],
+    // A forged place is dropped, with the rest of the line kept.
+    [{ "source-file": "https://d.test/_assets/a b.js" }, ""],
+  ] as const) {
+    written = [];
+    await post({ "csp-report": { ...report, ...fields } });
+    expect(lines()[0].msg).toBe(
+      `csp_refused connect-src https://api.test${from}`,
+    );
+  }
+  written = [];
+  await post({
+    "csp-report": {
+      ...report,
+      "effective-directive": "script-src-elem",
+      "blocked-uri": "https://d.test/cdn-cgi/scripts/email-decode.min.js",
+    },
+  });
+  expect(lines()[0].msg).toBe(
+    "csp_refused script-src-elem https://d.test in document",
+  );
 });
 
 it("drops what a browser extension injected", async () => {

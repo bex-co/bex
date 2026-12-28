@@ -1288,8 +1288,7 @@ class ZotGCMetricsTest(unittest.TestCase):
             config, image = render_alloy(tmp)
             platform = re.search(r'^loki\.process "platform_logs" \{\n.*?^\}', config, re.M | re.S).group()
             metrics = re.search(r'^loki\.process "zot_gc_metrics" \{\n.*?^\}', config, re.M | re.S).group()
-            native_source = re.search(r'^loki\.source\.kubernetes "platform_pods" \{\n.*?^\}', config, re.M | re.S).group()
-            fanout = re.search(r'forward_to\s*=\s*\[.*?\]', native_source).group()
+            fanout = fan_out(config, "platform_pods", "platform_logs", "zot_gc_metrics")
             self.assertEqual(metrics.count('max_idle_duration = "5m"'), 2)
             # Shorten only idle expiry in the isolated fixture. The same locked
             # binary's expiry/reload behavior runs without a five-minute CI wait.
@@ -1429,6 +1428,71 @@ loki.source.file "test" {
                 run("docker", "rm", "-f", name)
 
 
+def fan_out(config, source, *receivers):
+    """The source's own forward_to, less the branches the fixture leaves out."""
+    block = re.search(r'^loki\.source\.kubernetes "%s" \{\n.*?^\}' % source, config, re.M | re.S).group()
+    own = re.findall(r"loki\.process\.(\w+)\.receiver", re.search(r"forward_to\s*=\s*\[(.*?)\]", block, re.S).group(1))
+    missing = set(receivers) - set(own)
+    assert not missing, f"{source} does not feed {missing}"
+    return "forward_to = [%s]" % ", ".join(f"loki.process.{name}.receiver" for name in own if name in receivers)
+
+
+def replay_branch(test, source, pipeline_name, branch_name, files, barrier, ships=0):
+    """Feed files, each a (target labels, lines) pair, through the source's own
+    fan-out until both branches have passed the barrier line and at least
+    `ships` lines have shipped; return the collector's metrics and the entries
+    the shipping pipeline sent."""
+    with tempfile.TemporaryDirectory(prefix="bex-log-branch-") as directory:
+        tmp = Path(directory)
+        config, image = render_alloy(tmp)
+
+        def process(name):
+            return re.search(r'^loki\.process "%s" \{\n.*?^\}' % name, config, re.M | re.S).group()
+
+        shipping = process(pipeline_name).replace("loki.write.default.receiver", "loki.echo.test.receiver")
+        branch = process(branch_name).replace("forward_to = []", "forward_to = [loki.echo.metrics_done.receiver]")
+        targets = ", ".join('{__path__ = "/tmp/lines%d.log", %s}' % (i, labels) for i, (labels, _) in enumerate(files))
+        (tmp / "config.alloy").write_text('''logging { format = "json" }
+loki.echo "test" {}
+loki.echo "metrics_done" {}
+loki.source.file "test" {
+  targets = [''' + targets + ''']
+  forward_to = [loki.process.fixture_clock.receiver]
+}
+''' + FIXTURE_CLOCK % fan_out(config, source, pipeline_name, branch_name) + shipping + "\n" + branch + "\n")
+        for i, (_, lines) in enumerate(files):
+            (tmp / f"lines{i}.log").write_text("\n".join(lines) + "\n")
+        name = "bex-log-branch-" + uuid.uuid4().hex[:12]
+        run("docker", "create", "--name", name, "--network", "none", image,
+            "run", "--storage.path=/tmp/alloy", "/tmp/config.alloy")
+        try:
+            for path in tmp.glob("lines*.log"):
+                run("docker", "cp", str(path), f"{name}:/tmp/{path.name}")
+            run("docker", "cp", str(tmp / "config.alloy"), f"{name}:/tmp/config.alloy")
+            run("docker", "start", name)
+            deadline = time.monotonic() + 90
+            output = ""
+            while time.monotonic() < deadline:
+                output = run("docker", "logs", name, stderr=subprocess.STDOUT)
+                entries = {"loki.echo.test": [], "loki.echo.metrics_done": []}
+                for line in output.splitlines():
+                    try:
+                        record = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    receiver = record.get("receiver") or record.get("component_id")
+                    if receiver in entries and "entry" in record:
+                        entries[receiver].append(record["entry"])
+                shipped = entries["loki.echo.test"]
+                if all(barrier in seen for seen in entries.values()) and len(shipped) >= ships:
+                    return scrape_metrics(test, name), shipped
+                test.assertEqual(run("docker", "inspect", "-f", "{{.State.Running}}", name), "true", output)
+                time.sleep(0.25)
+            test.fail(f"Alloy did not finish both branches:\n{output}")
+        finally:
+            run("docker", "rm", "-f", name)
+
+
 class DashboardAssetMetricsTest(unittest.TestCase):
     def test_counts_only_fresh_script_and_stylesheet_misses(self):
         def request(path, status=404, host="dashboard.bex.co", age=0, **fields):
@@ -1459,7 +1523,8 @@ class DashboardAssetMetricsTest(unittest.TestCase):
         # Two runs: the first proves the series exists, at 0, before any miss.
         for lines, want in [([*ignored, replayed], 0), ([*ignored, replayed, *counted], len(counted))]:
             with self.subTest(want=want):
-                metrics, shipped = self.replay([*lines, barrier], barrier)
+                metrics, shipped = replay_branch(self, "traefik", "request_logs", "dashboard_asset_metrics",
+                                                 [('job = "traefik"', [*lines, barrier])], barrier)
                 samples = re.findall(r'^bex_dashboard_asset_misses_total\{([^}]*)\} (\S+)$', metrics, re.M)
                 self.assertEqual(len(samples), 1, f"one series, whatever the paths:\n{samples}")
                 labels = dict(re.findall(r'(\w+)="([^"\\]*)"', samples[0][0]))
@@ -1477,57 +1542,39 @@ class DashboardAssetMetricsTest(unittest.TestCase):
                 self.assertEqual(files, by_file if want else {})
                 self.assertIn(replayed, shipped, "the metrics branch must not take a line from Loki")
 
-    def replay(self, lines, barrier):
-        """Feed lines through the Traefik source's own fan-out; return the
-        collector's metrics and the entries the request pipeline shipped."""
-        with tempfile.TemporaryDirectory(prefix="bex-dashboard-assets-") as directory:
-            tmp = Path(directory)
-            config, image = render_alloy(tmp)
 
-            def block(kind, name):
-                return re.search(r'^%s "%s" \{\n.*?^\}' % (re.escape(kind), name), config, re.M | re.S).group()
+class DashboardPolicyMetricsTest(unittest.TestCase):
+    def test_counts_only_the_dashboards_own_fresh_refusals(self):
+        def line(msg, age=0, **fields):
+            stamp = datetime.fromtimestamp(time.time() - age, timezone.utc).isoformat()
+            # As the pod writes it: no space after a separator.
+            return json.dumps(dict({"level": "warn", "msg": msg, "fixture_time": stamp}, **fields), separators=(",", ":"))
 
-            fanout = re.search(r'forward_to\s*=\s*\[.*?\]', block("loki.source.kubernetes", "traefik")).group()
-            requests = block("loki.process", "request_logs").replace("loki.write.default.receiver",
-                                                                     "loki.echo.test.receiver")
-            metrics = block("loki.process", "dashboard_asset_metrics").replace(
-                "forward_to = []", "forward_to = [loki.echo.metrics_done.receiver]")
-            (tmp / "config.alloy").write_text('''logging { format = "json" }
-loki.echo "test" {}
-loki.echo "metrics_done" {}
-loki.source.file "test" {
-  targets = [{__path__ = "/tmp/lines.log", job = "traefik"}]
-  forward_to = [loki.process.fixture_clock.receiver]
-}
-''' + FIXTURE_CLOCK % fanout + requests + "\n" + metrics + "\n")
-            (tmp / "lines.log").write_text("\n".join(lines) + "\n")
-            name = "bex-dashboard-assets-" + uuid.uuid4().hex[:12]
-            run("docker", "create", "--name", name, "--network", "none", image,
-                "run", "--storage.path=/tmp/alloy", "/tmp/config.alloy")
-            try:
-                for filename in ["config.alloy", "lines.log"]:
-                    run("docker", "cp", str(tmp / filename), f"{name}:/tmp/{filename}")
-                run("docker", "start", name)
-                deadline = time.monotonic() + 90
-                output = ""
-                while time.monotonic() < deadline:
-                    output = run("docker", "logs", name, stderr=subprocess.STDOUT)
-                    entries = {"loki.echo.test": [], "loki.echo.metrics_done": []}
-                    for line in output.splitlines():
-                        try:
-                            record = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        receiver = record.get("receiver") or record.get("component_id")
-                        if receiver in entries and "entry" in record:
-                            entries[receiver].append(record["entry"])
-                    if all(barrier in seen for seen in entries.values()):
-                        return scrape_metrics(self, name), entries["loki.echo.test"]
-                    self.assertEqual(run("docker", "inspect", "-f", "{{.State.Running}}", name), "true", output)
-                    time.sleep(0.25)
-                self.fail(f"Alloy did not finish both branches:\n{output}")
-            finally:
-                run("docker", "rm", "-f", name)
+        ours = [
+            line("csp_refused connect-src https://api.test in index-1a2b3c4d.js:1:234", path="/services/$serviceId"),
+            line("csp_refused connect-src https://api.test in https://js.stripe.com"),
+            line("csp_refused script-src-elem https://dashboard.bex.co in document", age=120),
+        ]
+        ignored = [
+            line("csp_refused script-src-elem inline"),
+            line("csp_refused connect-src https://px.wpk.quark.cn", path="/"),
+            line("csp_refused reports over the limit dropped: 4"),
+            line("client_error route TypeError in openDeploy at main.jsbundle:1:2 on ios 0.3.1"),
+            line("apollo_ssr Services: csp_refused connect-src https://api.test in document"),
+        ]
+        replayed = line("csp_refused connect-src https://api.test in replayed.js:1:1", age=3600)
+        # The last line is the dashboard's too, or this branch would drop it.
+        barrier = line(f"csp_refused connect-src https://{uuid.uuid4().hex}.test in document")
+        mine = [*ignored, replayed, *ours, barrier]
+        metrics, shipped = replay_branch(
+            self, "platform_pods", "platform_logs", "dashboard_policy_metrics",
+            [('service = "dashboard", namespace = "dashboard"', mine),
+             ('service = "bex-api", namespace = "bex-system"', ours)], barrier, ships=len(mine) + len(ours))
+        samples = re.findall(r'^bex_dashboard_policy_refusals_total\{([^}]*)\} (\S+)$', metrics, re.M)
+        self.assertEqual([(dict(re.findall(r'(\w+)="([^"\\]*)"', series)), float(value)) for series, value in samples],
+                         [({"service": "dashboard", "component_path": "/",
+                            "component_id": "loki.process.dashboard_policy_metrics"}, len(ours) + 1)])
+        self.assertEqual(Counter(shipped), Counter([*mine, *ours]), "the branch must not take a line from Loki")
 
 
 if __name__ == "__main__":

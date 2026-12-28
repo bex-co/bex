@@ -1,4 +1,5 @@
 import type { ClientErrorReport } from "@/common/lib/client-errors";
+import { ROUTE_SKELETON_MANIFEST } from "@/common/lib/route-skeleton-manifest";
 import { writeServerLog, type ServerLogWriter } from "@/common/lib/server-log";
 
 /**
@@ -84,6 +85,67 @@ function refused(value: unknown): string | undefined {
     : undefined;
 }
 
+const TEMPLATES = Object.keys(ROUTE_SKELETON_MANIFEST).map((template) => ({
+  template,
+  parts: template.split("/").filter(Boolean),
+}));
+
+/** The route template of the page at `url`, which names no id: the one that
+ * matches with the most words of its own. Undefined when none does. */
+function routeTemplate(url: URL): string | undefined {
+  const path = url.pathname.split("/").filter(Boolean);
+  let best: { template: string; words: number } | undefined;
+  for (const { template, parts } of TEMPLATES) {
+    const splat = parts.at(-1) === "$";
+    const named = splat ? parts.slice(0, -1) : parts;
+    if (splat ? path.length <= named.length : path.length !== named.length) {
+      continue;
+    }
+    if (!named.every((part, i) => part.startsWith("$") || part === path[i])) {
+      continue;
+    }
+    // A splat matches what nothing else does.
+    const words = named.filter((part) => !part.startsWith("$")).length;
+    const score = splat ? words - 0.5 : words;
+    if (!best || score > best.words) best = { template, words: score };
+  }
+  return best?.template;
+}
+
+function position(value: unknown): number {
+  return Number.isInteger(value) && Number(value) >= 0 ? Number(value) : 0;
+}
+
+/**
+ * Where in the dashboard a refusal came from, or undefined when nothing shows
+ * that it did: a visitor's browser may add scripts of its own to the page, and
+ * refusing those is the policy's work.
+ *
+ * The policy runs a script with an address only when the dashboard loaded it,
+ * so what such a script asked for is the dashboard's: `index-1a2b3c4d.js:1:234`,
+ * or another party's origin (`https://js.stripe.com`). So is anything of the
+ * page's own origin the policy refused, which its HTML asked for: `document`.
+ */
+function dashboardSource(report: Fields, page: URL | null): string | undefined {
+  if (!page) return undefined;
+  const file = report["source-file"];
+  const source = typeof file === "string" ? URL.parse(file) : null;
+  if (source && /^https?:$/.test(source.protocol)) {
+    if (source.origin !== page.origin) return source.origin.slice(0, 120);
+    const asset = /^\/_assets\/([\w.$-]{1,120}\.js)$/.exec(
+      source.pathname,
+    )?.[1];
+    if (asset) {
+      return `${asset}:${position(report["line-number"])}:${position(report["column-number"])}`;
+    }
+  }
+  const blocked = report["blocked-uri"];
+  return typeof blocked === "string" &&
+    URL.parse(blocked)?.origin === page.origin
+    ? "document"
+    : undefined;
+}
+
 function policyLine(report: Fields) {
   const directive = matching(
     report["effective-directive"] ?? report["violated-directive"],
@@ -94,10 +156,14 @@ function policyLine(report: Fields) {
   const extension =
     typeof source === "string" && /^[a-z-]+-extension/.test(source);
   if (!directive || !blocked || extension) return undefined;
+  const uri = report["document-uri"];
+  const page = typeof uri === "string" ? URL.parse(uri) : null;
+  const from = dashboardSource(report, page);
   return {
     type: "csp_refused" as const,
-    msg: `csp_refused ${directive} ${blocked}`,
-    path: undefined,
+    // log-shipper.yaml counts the lines that end in `in <source>`.
+    msg: `csp_refused ${directive} ${blocked}${from ? ` in ${from}` : ""}`,
+    path: page ? routeTemplate(page) : undefined,
   };
 }
 
