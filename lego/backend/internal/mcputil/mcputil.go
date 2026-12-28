@@ -147,6 +147,33 @@ func RelayedRefusal(err error) error {
 	return core.BadRequestSentence("received response code 400: " + err.Error())
 }
 
+// RelayedPageLimit is zero's OptionalPageLimit on a tool whose Render handler
+// forwards `limit` to a REST list: one outside 0-100 answers that list's
+// refusal, relayed, `received response code 400: invalid limit: negative` or
+// `… too large` (read live 2026-12-28, w6/453, w6/476).
+func RelayedPageLimit(zero core.ZeroLimit, limit *int) (int, bool, error) {
+	n, set, err := zero.OptionalPageLimit(limit)
+	if err != nil {
+		return 0, set, RelayedRefusal(core.BadRequestSentence(core.LimitRangeSentence(int64(*limit), core.MaxPageLimit, core.ZeroLimitSentence)))
+	}
+	return n, set, nil
+}
+
+// TruncatedNumber is a JSON number as the Render handlers that read one with
+// Go's `int(v)` take it: its fraction dropped, so 2.7 is 2 and -0.5 is 0. One
+// past 64 bits, either way, is the least integer, as that conversion answers
+// on Render's hosts (`limit: 1e30` is `invalid limit: negative`, read live
+// 2026-12-28, w6/476) and not on every platform bex runs on.
+func TruncatedNumber(n *float64) *int {
+	if n == nil {
+		return nil
+	}
+	if *n >= math.MaxInt64 || *n < math.MinInt64 {
+		return new(math.MinInt)
+	}
+	return new(int(*n))
+}
+
 var metricsResourceKinds = [...]ids.Kind{ids.Service, ids.CronJob, ids.Postgres, ids.KeyValue}
 
 // MetricsResourcePrefixKind reports the typed resource kind Render's

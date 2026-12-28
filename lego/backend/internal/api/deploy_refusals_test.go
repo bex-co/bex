@@ -33,6 +33,8 @@ import (
 // stack: each deploy list or trigger input Render's OpenAPI refuses, which
 // REST's request gate answers with a 400, GraphQL and MCP refuse too, all
 // three in the same sentence, and no surface opens a deploy or a build.
+// list_deploys relays a limit's, `received response code 400: …`, as Render's
+// tool does (w6/476).
 func TestDeployCallsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 	app := sampleApp("web")
 	app.Labels = map[string]string{core.LabelAppID: "srv-web"}
@@ -122,8 +124,12 @@ func TestDeployCallsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 			if got := graphQL(t, tc.query); got != tc.want {
 				t.Errorf("GraphQL = %q, want %q", got, tc.want)
 			}
-			if got := callMCP(t, tc.tool, tc.args); got != tc.want {
-				t.Errorf("MCP = %q, want %q", got, tc.want)
+			want := tc.want
+			if _, limited := tc.args["limit"]; limited {
+				want = "received response code 400: " + want
+			}
+			if got := callMCP(t, tc.tool, tc.args); got != want {
+				t.Errorf("MCP = %q, want %q", got, want)
 			}
 		})
 	}

@@ -115,7 +115,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			if _, err := core.DecodeKeysetCursor(in.Cursor); err != nil {
 				return Filter{}, mcputil.RelayedRefusal(err)
 			}
-			limit, err := in.pageLimit()
+			limit, _, err := mcputil.RelayedPageLimit(core.ZeroFirstThousand, in.Limit)
 			if err != nil {
 				return Filter{}, err
 			}
@@ -152,17 +152,6 @@ func (in listEventsArgs) window() (since, until time.Time, err error) {
 	}
 	until, err = parseListEventsTime("endTime", in.EndTime)
 	return since, until, err
-}
-
-// pageLimit is the page the call's limit reads: the default when it is left
-// out, the first 1000 events for a zero, as Render's REST list reads the one
-// its tool forwards, and that list's refusal, relayed, of one outside 0-100.
-func (in listEventsArgs) pageLimit() (int, error) {
-	limit, _, err := core.ZeroFirstThousand.OptionalPageLimit(in.Limit)
-	if err != nil {
-		return 0, mcputil.RelayedRefusal(core.BadRequestSentence(core.LimitRangeSentence(int64(*in.Limit), core.MaxPageLimit, core.ZeroLimitSentence)))
-	}
-	return limit, nil
 }
 
 // parseListEventsTime reads list_events' startTime or endTime as Render's

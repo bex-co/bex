@@ -236,7 +236,7 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		// Render has no sentence for these, so the SDK's text stays, with
 		// the value redacted: a limit only bex's integer schema refuses, a
 		// bex-only argument and a bex-only tool.
-		{"bex narrower", "list_deploys", map[string]any{"serviceId": "web", "limit": 1.5}, `validating "arguments": validating root: validating /properties/limit: type: the value has type "number", want "integer"`},
+		{"bex narrower", "list_events", map[string]any{"serviceId": "web", "limit": 1.5}, `validating "arguments": validating root: validating /properties/limit: type: the value has type "number", want "integer"`},
 		{"bex argument", "create_web_service", map[string]any{"name": "w", "runtime": "image", "image": "nginx", "dryRun": "yes"}, `validating "arguments": validating root: validating /properties/dryRun: type: the value has type "string", want "boolean"`},
 		{"bex tool missing", "get_agent_session", map[string]any{}, `validating "arguments": validating root: required: missing properties: ["id"]`},
 		{"bex tool mistyped", "update_agent_environment", map[string]any{"agentModelMonthlySpendCapUsd": "x"}, `validating "arguments": validating root: validating /properties/agentModelMonthlySpendCapUsd: type: the value has type "string", want one of "null, number"`},

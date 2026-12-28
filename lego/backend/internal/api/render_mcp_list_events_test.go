@@ -45,11 +45,8 @@ func TestRenderMCPListEventsRelaysItsRESTListsRefusals(t *testing.T) {
 	}
 	cs := mcpSessionAs(t, NewServer(base, Deps{EventStore: fake}), "user-1")
 	const (
-		nowhere  = "srv-c0000000000000000000"
-		invalid  = "received response code 400: event type is invalid"
-		negative = "received response code 400: invalid limit: negative"
-		tooLarge = "received response code 400: invalid limit: too large"
-		cursor   = `received response code 400: invalid cursor: "zzz"`
+		nowhere = "srv-c0000000000000000000"
+		invalid = "received response code 400: event type is invalid"
 	)
 	badBound := func(field string) string {
 		return "invalid " + field + `, expected RFC3339 (e.g. 2024-01-01T12:00:00Z): parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": cannot parse "yesterday" as "2006"`
@@ -83,10 +80,10 @@ func TestRenderMCPListEventsRelaysItsRESTListsRefusals(t *testing.T) {
 		{"before the cursor", map[string]any{"serviceId": "web", "eventTypes": types("bogus"), "cursor": "zzz"}, invalid + ": bogus"},
 		{"before an inverted window", map[string]any{"serviceId": "web", "eventTypes": types("bogus"), "startTime": "2026-07-02T00:00:00Z", "endTime": "2026-07-01T00:00:00Z"}, invalid + ": bogus"},
 
-		{"limit -1", map[string]any{"serviceId": "web", "limit": -1}, negative},
-		{"limit 101", map[string]any{"serviceId": "web", "limit": 101}, tooLarge},
-		{"cursor", map[string]any{"serviceId": "web", "cursor": "zzz"}, cursor},
-		{"cursor before the limit", map[string]any{"serviceId": "web", "cursor": "zzz", "limit": 101}, cursor},
+		{"limit -1", map[string]any{"serviceId": "web", "limit": -1}, relayedNegative},
+		{"limit 101", map[string]any{"serviceId": "web", "limit": 101}, relayedTooLarge},
+		{"cursor", map[string]any{"serviceId": "web", "cursor": "zzz"}, relayedCursor},
+		{"cursor before the limit", map[string]any{"serviceId": "web", "cursor": "zzz", "limit": 101}, relayedCursor},
 	} {
 		fake.gotFil = store.ServiceEventFilter{}
 		if isError, got := callResult(t, cs, "list_events", tc.args); !isError || got != tc.want {

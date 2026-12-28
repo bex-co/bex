@@ -166,8 +166,10 @@ func (s *Service) listProjectsText(ctx context.Context, in listProjectsArgs) (st
 	if err != nil {
 		return "", err
 	}
+	// Render's tool relays its REST list's refusal of a cursor (read live
+	// 2026-12-28, w6/476). The limit is bex's own argument and keeps its words.
 	if err := core.CheckBareCursor(in.Cursor, nil, ids.Project); err != nil {
-		return "", err
+		return "", mcputil.RelayedRefusal(err)
 	}
 	limit, limitSet, err := core.ZeroEveryRow.OptionalPageLimit(in.Limit)
 	if err != nil {

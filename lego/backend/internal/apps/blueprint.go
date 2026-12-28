@@ -40,6 +40,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -2146,11 +2147,6 @@ func (s *Service) listApprovedBlueprintViews(ctx context.Context, ownerID string
 	return slices.DeleteFunc(views, func(v BlueprintView) bool { return v.Status == store.BlueprintStatusCreated }), nil
 }
 
-// listApprovedBlueprints is MCP list_blueprints' page (render-mcp-server
-// #245): REST's approved Blueprints as Render's blueprint objects, at most
-// limit (1-100, default 20) after cursor. Authorizes workspace view before
-// validating limit so unauthorized callers receive 403 instead of 400
-// (w9/m801, w31/485).
 // pageLimit is list_blueprints' page size: limit, or 20 when it is absent.
 func (in listBlueprintsArgs) pageLimit() (int, error) {
 	if in.Limit == nil {
@@ -2162,6 +2158,13 @@ func (in listBlueprintsArgs) pageLimit() (int, error) {
 	return 0, core.BadRequestSentence("limit must be an integer from 1 to 100") // upstream's sentence alone (w5/207)
 }
 
+// listApprovedBlueprints is MCP list_blueprints' page (render-mcp-server
+// #245): REST's approved Blueprints as Render's blueprint objects, at most
+// limit (1-100, default 20) after cursor. Authorizes workspace view before
+// validating either so unauthorized callers receive 403 instead of 400
+// (w9/m801, w31/485). The limit is the handler's own refusal, and answers
+// before the cursor's, which the handler relays from its REST list (read live
+// 2026-12-28, w6/476).
 func (s *Service) listApprovedBlueprints(ctx context.Context, in listBlueprintsArgs) ([]renderBlueprint, error) {
 	if ownerID := core.NamedWorkspace(ctx); ownerID != "" {
 		ctx = core.WithWorkspace(ctx, ownerID)
@@ -2169,12 +2172,12 @@ func (s *Service) listApprovedBlueprints(ctx context.Context, in listBlueprintsA
 	if err := s.AuthorizeAs(ctx, "apps.ListBlueprints", core.RelCanView); err != nil {
 		return nil, err
 	}
-	if err := core.CheckBareCursor(in.Cursor, nil, ids.Blueprint); err != nil {
-		return nil, err
-	}
 	limit, err := in.pageLimit()
 	if err != nil {
 		return nil, err
+	}
+	if err := core.CheckBareCursor(in.Cursor, nil, ids.Blueprint); err != nil {
+		return nil, mcputil.RelayedRefusal(err)
 	}
 	views, err := s.listBlueprintsAuthorized(ctx)
 	if err != nil {

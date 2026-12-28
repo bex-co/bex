@@ -23,6 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -41,9 +42,10 @@ import (
 // serviceId, like every other single-service tool. Limit/Cursor (w2/m31)
 // match Render's own MCP tool's pagination knobs (render-oss/render-mcp-server
 // pkg/deploy/tools.go: limit default 10, declared mcp.Min(1), mcp.Max(100) and
-// forwarded to its REST API, which refuses one outside them; cursor from the
-// previous result). Limit is a pointer so an explicit 0 is refused rather
-// than read as omitted (w37/m978).
+// forwarded to its REST API, which refuses one outside 0-100; cursor from the
+// previous result). Limit is a pointer so an explicit 0 is told from an
+// omitted one (w37/m978), and a number, not an integer, since Render's handler
+// drops a fraction (w6/476).
 type listDeploysArgs struct {
 	ServiceID      string   `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
 	Statuses       []string `json:"status,omitempty" jsonschema:"include deploys in any of these Render lifecycle statuses"`
@@ -53,7 +55,7 @@ type listDeploysArgs struct {
 	UpdatedAfter   *string  `json:"updatedAfter,omitempty" jsonschema:"include deploys updated after this RFC3339 timestamp"`
 	FinishedBefore *string  `json:"finishedBefore,omitempty" jsonschema:"include deploys finished before this RFC3339 timestamp"`
 	FinishedAfter  *string  `json:"finishedAfter,omitempty" jsonschema:"include deploys finished after this RFC3339 timestamp"`
-	Limit          *int     `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 10)"`
+	Limit          *float64 `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 10)"`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the previous list_deploys result); omit for the first page"`
 }
 
@@ -124,21 +126,25 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeploysArgs) (*mcp.CallToolResult, any, error) {
 		// Authorize before judging the filter arguments, like the REST list
 		// and the metrics surface: an unauthorized caller reads forbidden,
-		// never the argument's refusal. The limit is judged here too: it
-		// rode ahead of the check, so a denied caller naming one read its
-		// 400 instead of forbidden. The As seam keeps the
-		// deploys.List audit verb the s.List call recorded instead of
-		// the closure's frame.
+		// never the argument's refusal, the cursor's and the limit's too. The
+		// As seam keeps the deploys.List audit verb the s.List call recorded
+		// instead of the closure's frame.
 		a, err := s.AuthorizeAppAs(ctx, "deploys.List", core.RelCanViewActivity, in.ServiceID)
 		if err != nil {
 			return nil, nil, err
 		}
+		// The two arguments Render's tool forwards to its REST list answer that
+		// list's refusal, relayed, the cursor's first (read live 2026-12-28,
+		// w6/476). The status and the times are bex's own and keep FilterOf's
+		// words.
+		if err := core.CheckBareCursor(in.Cursor, nil, ids.Deploy); err != nil {
+			return nil, nil, mcputil.RelayedRefusal(err)
+		}
 		// Render's own tool's default page of 10 when unset (w2/m31: an agent
 		// polling a long-lived service should not re-fetch hundreds of deploys
-		// per call; page with cursor). A limit outside 0-100 is refused, as
-		// Render's REST API refuses the limit its tool forwards (w37/m978),
-		// and a zero reads REST's first 1000 (w6/m1164).
-		limit, set, err := core.ZeroFirstThousand.OptionalPageLimit(in.Limit)
+		// per call; page with cursor), and REST's first 1000 for a zero
+		// (w6/m1164).
+		limit, set, err := mcputil.RelayedPageLimit(core.ZeroFirstThousand, mcputil.TruncatedNumber(in.Limit))
 		if err != nil {
 			return nil, nil, err
 		}

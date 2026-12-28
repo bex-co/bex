@@ -597,15 +597,15 @@ func TestMCPListDeploysPagination(t *testing.T) {
 	if page = callListDeploys(t, cs, map[string]any{"serviceId": "web", "limit": 100}); len(page.Deploys) != 12 {
 		t.Errorf("limit 100 = %d deploys, want all 12", len(page.Deploys))
 	}
-	// One outside it is refused with REST's sentence, never read as the
-	// default page or clamped to the cap.
+	// One outside it answers REST's refusal, relayed as Render's tool relays it
+	// (w6/476), never the default page or one clamped to the cap.
 	for _, limit := range []int{-1, 101, 200, 5000} {
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_deploys",
 			Arguments: map[string]any{"serviceId": "web", "limit": limit}})
 		if err != nil {
 			t.Fatalf("limit %d: %v", limit, err)
 		}
-		if text := mcpResultText(res); !res.IsError || text != "bad request: "+coretest.LimitRefusal(limit) {
+		if text := mcpResultText(res); !res.IsError || text != "received response code 400: "+coretest.LimitRefusal(limit) {
 			t.Errorf("limit %d = isError %v %q, want REST's refusal", limit, res.IsError, text)
 		}
 	}

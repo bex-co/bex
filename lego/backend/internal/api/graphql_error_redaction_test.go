@@ -488,14 +488,14 @@ func TestMCPArgumentErrorsNeverEchoTheValue(t *testing.T) {
 			forbid:    []string{"NEVER-ECHOED", "Go struct field", "updateAutomationArgs"},
 		},
 		{
-			name: "list_deploys integer overflow with sibling secret",
-			tool: "list_deploys",
+			name: "list_build_source_builds integer overflow with sibling secret",
+			tool: "list_build_source_builds",
 			args: map[string]any{
-				"serviceId": "srv-" + siblingSecret,
-				"limit":     json.Number("99999999999999999999"),
+				"buildSourceId": "bds-" + siblingSecret,
+				"limit":         json.Number("99999999999999999999"),
 			},
 			wantField: "limit",
-			forbid:    []string{siblingSecret, "serviceId", "99999999999999999999", "100000000000000000000", "Go struct field", "listDeploysArgs"},
+			forbid:    []string{siblingSecret, "buildSourceId", "99999999999999999999", "100000000000000000000", "Go struct field", "listBuildsArgs"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
