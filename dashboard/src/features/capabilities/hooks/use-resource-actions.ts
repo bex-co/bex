@@ -12,9 +12,12 @@ import {
 import { useApolloClient } from "@apollo/client/react";
 import {
   ADMIN_ONLY_PROJECTION,
-  queryProjection,
   type ProjectionField,
 } from "@/features/capabilities/api/query-projection";
+import {
+  readProjection,
+  type ProjectionReading,
+} from "@/features/capabilities/api/shared-projection";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useCapabilityReceipt } from "@/features/capabilities/hooks/use-capability-receipt";
@@ -53,6 +56,9 @@ type ProjectionResult =
  * 25 s. That re-check withdraws nothing while it runs: the last answer about
  * the same subject stands until the new one arrives or its own 30 s are up, so
  * a check that changes nothing is not seen (w3-routine/285).
+ *
+ * Every reader of one projection asks in the same moment, so they share one
+ * request (`readProjection`, w3-routine/296).
  */
 function useProjection(
   field: ProjectionField,
@@ -78,7 +84,7 @@ function useProjection(
   useLayoutEffect(() => {
     currentLease.current = lease;
   }, [lease]);
-  const inFlight = useRef<AbortController | null>(null);
+  const inFlight = useRef<ProjectionReading | null>(null);
   const [result, setResult] = useState<{
     lease: typeof lease;
     value: ProjectionResult;
@@ -89,13 +95,13 @@ function useProjection(
   );
 
   // Answers through `onAnswer` only while this request is still the lease's
-  // newest. `announce` withdraws the answer shown until then; without it the
-  // subject's last answer stands, and a new subject, which has none, renders
-  // as checking until its first (see below).
+  // newest. `anew` withdraws the answer shown until then and sends a request of
+  // its own; without it the subject's last answer stands, and a new subject,
+  // which has none, renders as checking until its first (see below).
   const evaluate = useCallback(
     async (
       onAnswer: (value: ProjectionResult) => void,
-      { announce }: { announce: boolean },
+      { anew }: { anew: boolean },
     ) => {
       if (
         !workspaceId ||
@@ -104,23 +110,27 @@ function useProjection(
         currentLease.current !== lease
       )
         return;
-      inFlight.current?.abort();
-      const ac = new AbortController();
-      inFlight.current = ac;
+      inFlight.current?.leave();
       const accessGeneration = getAccessGeneration();
-      const current = () =>
-        !ac.signal.aborted &&
-        currentLease.current === lease &&
-        getAccessGeneration() === accessGeneration;
-      if (announce) onAnswer({ status: "checking" });
-      try {
-        const rows = await queryProjection(
-          client,
+      const reading = readProjection(
+        client,
+        {
           field,
           resourceId,
           workspaceId,
-          ac.signal,
-        );
+          checkedAt: lease.checkedAt,
+          state: lease.subject.state,
+        },
+        { anew },
+      );
+      inFlight.current = reading;
+      const current = () =>
+        inFlight.current === reading &&
+        currentLease.current === lease &&
+        getAccessGeneration() === accessGeneration;
+      if (anew) onAnswer({ status: "checking" });
+      try {
+        const rows = await reading.rows;
         if (!current()) return;
         if (!rows) throw new Error("action check unavailable");
         onAnswer({
@@ -130,21 +140,21 @@ function useProjection(
       } catch {
         if (current()) onAnswer({ status: "unavailable" });
       } finally {
-        if (inFlight.current === ac) inFlight.current = null;
+        if (inFlight.current === reading) inFlight.current = null;
       }
     },
     [client, field, workspaceId, resourceId, eligible, lease],
   );
   const refresh = useCallback(
-    () => evaluate(settle, { announce: true }),
+    () => evaluate(settle, { anew: true }),
     [evaluate, settle],
   );
 
   // The provider's shared focus/reconnect/poll lifecycle renews checkedAt.
   // Its expiry disables these results too, without adding one timer per row.
   useEffect(() => {
-    void evaluate(settle, { announce: false });
-    return () => inFlight.current?.abort();
+    void evaluate(settle, { anew: false });
+    return () => inFlight.current?.leave();
   }, [evaluate, settle]);
 
   const answer = result?.lease.subject === subject ? result.value : null;

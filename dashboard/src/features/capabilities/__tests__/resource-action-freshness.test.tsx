@@ -76,6 +76,7 @@ type Pending = {
   answer: (response: ApolloLink.Result) => void;
   fail: (error: Error) => void;
   field: ProjectionField;
+  signal: AbortSignal;
 };
 
 let client: ApolloClient;
@@ -139,6 +140,7 @@ beforeEach(() => {
             )[operation.operationName ?? ""] ?? "deployActions";
           const request: Pending = {
             field,
+            signal: operation.getContext().fetchOptions.signal,
             answer: (result) => {
               observer.next(result);
               observer.complete();
@@ -557,6 +559,178 @@ describe("resource action projection freshness", () => {
       for (const request of obsolete) request.answer(response(request.field));
     });
     expect(result.current.status).not.toBe("ready");
+  });
+});
+
+// A page's controls each read the projection; the whole Key Value Info page is
+// page-shared-check.test.tsx (w3-routine/296).
+describe("readers of one resource's projection", () => {
+  beforeEach(() => {
+    mode = "hold";
+  });
+
+  /** A control that knows whether the service is suspended, and one that does
+   *  not, on one page. */
+  function renderPair() {
+    return renderHook(
+      ({ suspended }) => ({
+        lifecycle: useServerActions("srv-first", suspended),
+        other: useServerActions("srv-first"),
+      }),
+      { wrapper: Wrapper, initialProps: { suspended: false } },
+    );
+  }
+  const answer = (request: Pending) =>
+    act(async () => request.answer(response(request.field)));
+
+  it("share one request, and its failure", async () => {
+    const { result } = renderPair();
+    expect(pending).toHaveLength(1);
+    await act(async () => pending[0].fail(new Error("no permission service")));
+    expect(result.current.lifecycle.status).toBe("unavailable");
+    expect(result.current.other.status).toBe("unavailable");
+    expect(requests).toHaveLength(1);
+  });
+
+  it("join a request that is running, and send one after it answered", async () => {
+    renderHook(() => useServerActions("srv-first"), { wrapper: Wrapper });
+    const late = renderHook(() => useServerActions("srv-first"), {
+      wrapper: Wrapper,
+    });
+    expect(pending).toHaveLength(1);
+    await answer(pending[0]);
+    expect(late.result.current.status).toBe("ready");
+
+    renderHook(() => useServerActions("srv-first"), { wrapper: Wrapper });
+    expect(pending).toHaveLength(2);
+  });
+
+  it("send a new one for a changed state, and leave the older to the rest", async () => {
+    const page = renderPair();
+    const twin = renderHook(
+      ({ suspended }) => useServerActions("srv-first", suspended),
+      { wrapper: Wrapper, initialProps: { suspended: false } },
+    );
+    expect(pending).toHaveLength(1);
+
+    await act(async () => page.rerender({ suspended: true }));
+    // Another control that comes to the same state joins the newer request.
+    await act(async () => twin.rerender({ suspended: true }));
+    expect(pending).toHaveLength(2);
+    expect(pending[0].signal.aborted).toBe(false);
+
+    await answer(pending[0]);
+    expect(page.result.current.other.status).toBe("ready");
+    expect(page.result.current.lifecycle.status).toBe("checking");
+    expect(twin.result.current.status).toBe("checking");
+
+    await answer(pending[1]);
+    expect(page.result.current.lifecycle.status).toBe("ready");
+    expect(twin.result.current.status).toBe("ready");
+  });
+
+  // Resume mounts once a suspend is through. A check sent before that answers
+  // for the running service, which Resume would read as "not suspended".
+  it("never answer a control that mounts in a state from a request older than it", async () => {
+    renderHook(() => useServerActions("srv-first"), { wrapper: Wrapper });
+    // The request is on its way, not one these two send together.
+    await act(async () => undefined);
+    const resume = renderHook(() => useServerActions("srv-first", true), {
+      wrapper: Wrapper,
+    });
+    expect(pending).toHaveLength(2);
+    await answer(pending[0]);
+    expect(resume.result.current.status).toBe("checking");
+    await answer(pending[1]);
+    expect(resume.result.current.status).toBe("ready");
+  });
+
+  it("send a new one for refresh(), which withdraws only its own answer", async () => {
+    const { result } = renderPair();
+    act(() => void result.current.lifecycle.refresh());
+    expect(pending).toHaveLength(2);
+    await answer(pending[0]);
+    expect(result.current.other.status).toBe("ready");
+    expect(result.current.lifecycle.status).toBe("checking");
+
+    // A refresh is asked in its turn, never answered by one still running.
+    act(() => void result.current.other.refresh());
+    expect(pending).toHaveLength(3);
+    expect(pending[1].signal.aborted).toBe(false);
+    await answer(pending[1]);
+    expect(result.current.lifecycle.status).toBe("ready");
+    expect(result.current.other.status).toBe("checking");
+  });
+
+  it("abort the request once the last of them leaves", () => {
+    const first = renderHook(() => useServerActions("srv-first"), {
+      wrapper: Wrapper,
+    });
+    const second = renderHook(() => useServerActions("srv-first"), {
+      wrapper: Wrapper,
+    });
+    first.unmount();
+    expect(pending[0].signal.aborted).toBe(false);
+    second.unmount();
+    expect(pending[0].signal.aborted).toBe(true);
+
+    // And nobody joins what was aborted.
+    const third = renderHook(() => useServerActions("srv-first"), {
+      wrapper: Wrapper,
+    });
+    expect(pending).toHaveLength(2);
+    act(() => void third.result.current.refresh());
+    expect(pending.map((request) => request.signal.aborted)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it.each([
+    "projection",
+    "resource",
+    "workspace",
+    "generation",
+    "receipt",
+  ] as const)("never join one asked for another %s", (other) => {
+    renderHook(() => useServerActions("srv-first"), { wrapper: Wrapper });
+    if (other === "workspace") workspaceId = "tea-second";
+    if (other === "generation") bumpAccessGeneration();
+    if (other === "receipt") capabilityReceipt = 2;
+    const useActions =
+      other === "projection" ? useDeployActions : useServerActions;
+    renderHook(
+      () => useActions(other === "resource" ? "srv-second" : "srv-first"),
+      { wrapper: Wrapper },
+    );
+    expect(pending).toHaveLength(2);
+  });
+
+  it("take no part in the recheck before a dispatch, which asks for itself", async () => {
+    renderHook(() => useServerActions("srv-first"), { wrapper: Wrapper });
+    const confirm = renderHook(
+      () => useBoundActionConfirm({ resourceId: "srv-first" }),
+      { wrapper: Wrapper },
+    );
+    let checked!: ReturnType<
+      typeof confirm.result.current.recheckBeforeDispatch
+    >;
+    act(() => {
+      const binding = confirm.result.current.openConfirm("suspend");
+      checked = confirm.result.current.recheckBeforeDispatch(binding);
+    });
+    expect(pending).toHaveLength(2);
+    // Nor does a control that asks meanwhile join the recheck.
+    renderHook(() => useServerActions("srv-first"), { wrapper: Wrapper });
+    expect(pending).toHaveLength(2);
+    act(() => confirm.unmount());
+    expect(pending.map((request) => request.signal.aborted)).toEqual([
+      false,
+      true,
+    ]);
+    await answer(pending[1]);
+    expect((await checked).ok).toBe(false);
   });
 });
 
