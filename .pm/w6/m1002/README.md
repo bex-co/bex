@@ -1,6 +1,6 @@
 # w6 · m1002 — A workspace's logs stream to its own provider over TLS syslog, as Render's Log Streams do
 
-**Worker:** worker6 **Goal:** a workspace sets a default log stream, an endpoint and an optional token, and its services' and datastores' logs reach that endpoint as RFC 5424 lines over TLS-encrypted TCP. A Pro workspace can stop one service's stream and a Scale workspace can send it elsewhere, through Render's `/logs/streams/*` API, as [render.com/docs/log-streams](https://render.com/docs/log-streams) describes. **Status:** blocked (t001–t005, t007–t009 done; t006 and t010 wait for the production pin)
+**Worker:** worker6 **Goal:** a workspace sets a default log stream, an endpoint and an optional token, and its services' and datastores' logs reach that endpoint as RFC 5424 lines over TLS-encrypted TCP. A Pro workspace can stop one service's stream and a Scale workspace can send it elsewhere, through Render's `/logs/streams/*` API, as [render.com/docs/log-streams](https://render.com/docs/log-streams) describes. **Status:** todo (t001–t005 and t007–t009 done; t006 is next, with a receiver of bex's own, decided 2026-12-28)
 
 ## Tasks (in order)
 
@@ -26,7 +26,7 @@
 - Static sites stream nothing, as on Render. A line the 6,000-lines-a-minute cap dropped is not streamed, as Render says of its log streams (ADR010).
 - A destination that is down or slow loses lines only past a bounded buffer, counted in the forwarder's metrics, and other workspaces' streams keep flowing.
 - `GraphQL`, REST and the audit log agree. `cd lego/backend && go test ./...` passes.
-- ADR018 § Logs "Log streams (external drains)" reads ✅ for REST and GraphQL, with the dashboard left to [m1004](../m1004/README.md).
+- ADR018 § Logs "Log streams (external drains)" reads ✅ for REST and GraphQL, with the dashboard left to [m1004](../done/m1004/README.md).
 
 ## Source + Goal linkage
 
@@ -41,17 +41,26 @@
       - `/logs/streams/resource` (GET);
       - `/logs/streams/resource/{resourceId}` (GET, PUT, DELETE; body `setting`, `endpoint`, `token`).
   - **bex at `2e21afd198`:**
-    - [ADR018 § Logs](../../../../docs/ADR018/logs.md) "Log streams (external drains)" is `—`, "External log-drain integration — non-goal", with no reason and no user sign-off.
-    - [render-operation-omissions.md](../../../../docs/ADR018/render-operation-omissions.md) "External telemetry streams" says "not implemented". No route serves `/logs/streams`.
+    - [ADR018 § Logs](../../../docs/ADR018/logs.md) "Log streams (external drains)" is `—`, "External log-drain integration — non-goal", with no reason and no user sign-off.
+    - [render-operation-omissions.md](../../../docs/ADR018/render-operation-omissions.md) "External telemetry streams" says "not implemented". No route serves `/logs/streams`.
     - w3-routine/003 was closed unbuilt on 2026-07-13 only because of the DO_NOT_DO entry.
     - The logs already exist per workspace: `deploy/gitops/base/log-shipper.yaml` (Alloy into Loki, labelled by namespace, app, type and level), and `lego/backend/internal/logs/service.go` already tails Loki live for `/v1/logs/subscribe`.
 - **User decision (2026-12-10):** the proposal named filing it as the decision to reopen `.pm/DO_NOT_DO.md`'s "External log/metric drains" entry. The user asked to verify the items and file them if valid. The verification passed (Render offers both features, bex has no recorded user decision against them, nothing on the board duplicates them, and bex's Loki and Prometheus hold the data), and the filing commit amends DO_NOT_DO.
-- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). AGENTS.md: a divergence stands only with the user's sign-off in its ADR018 section file.
+- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). AGENTS.md: a divergence stands only with the user's sign-off in its ADR018 section file.
 - **Expected outcome:** a team that ships its Render logs to Papertrail, Better Stack, New Relic or its own syslog keeps doing so on bex, on any plan, without running an agent in its services.
-- **Why now:** Log streams are on every Render plan, Hobby included, so every migrating team that uses one hits this gap. [m1003](../../done/m1003/README.md) (metrics stream), [m1004](../m1004/README.md) (the dashboard page, where Render's docs configure both) and [m1005](../../m1005/README.md) (Datadog and Loggly over HTTPS) build on this milestone's settings store and forwarder.
+- **Why now:** Log streams are on every Render plan, Hobby included, so every migrating team that uses one hits this gap. [m1003](../done/m1003/README.md) (metrics stream), [m1004](../done/m1004/README.md) (the dashboard page, where Render's docs configure both) and [m1005](../done/m1005/README.md) (Datadog and Loggly over HTTPS) build on this milestone's settings store and forwarder.
 - **Security:** the forwarder sends tenant data to endpoints tenants choose.
   - It runs apart from bex-api, in its own namespace, with egress to the public internet only, and checks each resolved address when it dials (t004).
   - It reads each workspace's lines by that workspace's own labels, so lines never cross workspaces.
   - Tokens are encrypted at rest and never returned.
   - Changing a stream needs Admin, as Render's dashboard does. t002 checks the role against Render.
 - **Render parity task included (t007):** the change is customer-facing on REST and GraphQL, and on the logs a customer receives.
+
+## Decision record 2026-12-28: the receiver runs in `bex-canary`
+
+- **Affected:** t006 and t010.
+- **Source:** decided by the `/loopx w6` orchestrator on 2026-12-28 under the user's delegation of that day ("you make best decisions for the platform based on bex and render"). It is not the user's own choice on this item.
+- **Choice:** a worker builds the TLS syslog receiver in `bex-canary`, behind the existing edge on port 443, and removes it the same day. Production may send that workspace's own lines to it.
+- **Rationale:** the walk needs a public name with a trusted certificate, and `*.onbex.co` already has both. It takes no purchase, account, DNS change, certificate or open port. `bex-canary` is on Scale, so `send` can be walked too.
+- **Render:** sends to any TLS syslog endpoint the customer names, so the receiver stands in for a customer's.
+- **Remaining gates:** none. The steps and limits are in [t006](t006.md), § Unblock record 2026-12-28.

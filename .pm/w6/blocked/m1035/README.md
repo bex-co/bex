@@ -49,6 +49,6 @@
   - A failed one-off job is reported somewhere for the first time.
   - Hobby workspaces get Slack alerts with no webhook bridge.
 - **Why now:** m1034 alone gives a connected channel that stays silent. These two milestones are one feature split at the point where a user can check the connection.
-- **Assumption:** no Render Slack message has been captured. That needs a Render account, the same gate as [w6/228](../228.md). Each message reuses the lead and cause of the email for the same event. A capture can align them later as a follow-up.
+- **Assumption:** no Render Slack message has been captured. That needs a Render account, the same gate as [w6/228](../../228.md). Each message reuses the lead and cause of the email for the same event. A capture can align them later as a follow-up.
 - **Not built:** Preview Notifications (PR previews are a non-goal), and deploy-started posts (Render has none; see [w6/277](../../done/277.md)).
 - **Render parity task included (t007):** the change touches what the notifications surfaces report (`slackEnabled`, the broken state) and Render's observable delivery.
