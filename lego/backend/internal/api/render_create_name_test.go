@@ -72,16 +72,16 @@ func TestRenderCreatesJudgeANameOnlyBexRefusesLast(t *testing.T) {
 			return fmt.Sprintf(`{"name":%q,"ownerId":"tea-cli",%s}`, refused.name, fields)
 		}
 		checkRenderCreateRefusals(t, h, "/v1/postgres", []renderCreateRefusal{
-			{body: create(`"plan":"free","version":"16"`), want: refused.want},
-			{body: create(`"plan":"free","version":"16","dryRun":true`), want: refused.want},
-			{body: create(`"plan":"free","version":"16","region":"mars"`), want: mars},
-			{body: create(`"plan":"free","version":"16","databaseName":"bad name!"`), want: database},
+			{body: create(`"plan":"free","version":"16"`), want: refused.want, source: bexRuleW6439},
+			{body: create(`"plan":"free","version":"16","dryRun":true`), want: refused.want, source: bexRuleW6439},
+			{body: create(`"plan":"free","version":"16","region":"mars"`), want: mars, source: readW6439},
+			{body: create(`"plan":"free","version":"16","databaseName":"bad name!"`), want: database, source: bexRuleW6439},
 		})
 		for _, path := range []string{"/v1/key-value", "/v1/redis"} {
 			checkRenderCreateRefusals(t, h, path, []renderCreateRefusal{
-				{body: create(`"plan":"free"`), want: refused.want},
-				{body: create(`"plan":"free","dryRun":true`), want: refused.want},
-				{body: create(`"plan":"free","region":"mars"`), want: mars},
+				{body: create(`"plan":"free"`), want: refused.want, source: bexRuleW6439},
+				{body: create(`"plan":"free","dryRun":true`), want: refused.want, source: bexRuleW6439},
+				{body: create(`"plan":"free","region":"mars"`), want: mars, source: readW6439},
 			})
 		}
 		// The region, which the tools relay.
@@ -97,10 +97,10 @@ func TestRenderCreatesJudgeANameOnlyBexRefusesLast(t *testing.T) {
 
 		const service = `"type":"web_service","repo":"https://github.com/acme/app","serviceDetails":{"runtime":"docker","plan":"starter"`
 		checkRenderCreateRefusals(t, h, "/v1/services", []renderCreateRefusal{
-			{body: create(service + `}`), want: refused.want},
-			{body: create(service + `},"dryRun":true`), want: refused.want},
-			{body: create(service + `,"disk":{"name":"data","mountPath":"nope","sizeGB":10}}`), want: "bad request: mountPath must be an absolute path"},
-			{body: create(service + `},"secretFiles":[{"name":"","content":"x"}]`), want: file},
+			{body: create(service + `}`), want: refused.want, source: bexRuleW6439},
+			{body: create(service + `},"dryRun":true`), want: refused.want, source: bexRuleW6439},
+			{body: create(service + `,"disk":{"name":"data","mountPath":"nope","sizeGB":10}}`), want: "MountPath must have leading slash: nope", source: readW6439},
+			{body: create(service + `},"secretFiles":[{"name":"","content":"x"}]`), want: file, source: bexRuleW6439},
 		})
 		// Render's service tools take no argument judged after the name; bex's
 		// take secret files.

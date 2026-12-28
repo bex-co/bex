@@ -287,7 +287,7 @@ func TestMCPCreateWebServiceDefaultsOmittedPlanToFree(t *testing.T) {
 				req, err := (createWebServiceArgs{
 					Name:    strArg(args["name"]),
 					Type:    strArg(args["type"]),
-					Repo:    strArg(args["repo"]),
+					Repo:    strPtr(strArg(args["repo"])),
 					Image:   strArg(args["image"]),
 					Runtime: sp(strArg(args["runtime"])),
 					Plan:    strArg(args["plan"]),

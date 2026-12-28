@@ -18,6 +18,7 @@ package resourcemeta
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -100,6 +101,24 @@ func ServiceCreateRepoRequired(using string) error {
 	return core.BadRequestSentence("repo is required when using " + using)
 }
 
+// ServiceCreateRepoInvalid is Render's service create's answer to a repo sent
+// empty, or one that is no URL, judged where one left out is: `passed in
+// repository URL is invalid or unfetchable: https://not-a-url. Accepted
+// formats are: …` (read live 2026-12-27 through Render's MCP server, w6/436;
+// that REST's own sentence ends before the hint the server adds is an
+// inference). Render reads a value with no scheme as an https URL. The formats
+// are the ones bex takes, so not Render's cursor.com one.
+func ServiceCreateRepoInvalid(repo string) error {
+	refusal := "passed in repository URL is invalid or unfetchable"
+	switch {
+	case repo == "":
+		refusal += ": "
+	case core.IDCharacters.MatchString(repo):
+		refusal += ": https://" + repo
+	}
+	return core.BadRequestSentence(refusal + ". Accepted formats are: https://github.com/{namespace}/{repository}, https://gitlab.com/{namespace}/{repository}, https://bitbucket.org/{namespace}/{repository}, any other https URL of a Git repository, or a GitHub SSH URL (git@github.com:{namespace}/{repository}.git). You may pass in a branch in the branch field.")
+}
+
 // ServiceCreateImageRequired is Render's service create's answer to the image
 // runtime with no image.
 func ServiceCreateImageRequired() error {
@@ -112,6 +131,21 @@ func ServiceCreateImageRequired() error {
 func ServiceCreateEnvKeyRequired() error {
 	return core.BadRequestSentence("empty environment variable key")
 }
+
+// ServiceCreateEnvKeyInvalid is Render's service create's answer to an env var
+// key that breaks its rule (ServiceCreateTakesEnvKey), in the place of
+// ServiceCreateEnvKeyRequired (read live 2026-12-27, w6/437).
+func ServiceCreateEnvKeyInvalid() error {
+	return core.BadRequestSentence("environment variable keys must consist of alphabetic characters, digits, '_', '-', or '.', must not start with a digit, and must not be a single '.'")
+}
+
+var renderEnvKey = regexp.MustCompile(`^[A-Za-z_.-][A-Za-z0-9_.-]*$`)
+
+// ServiceCreateTakesEnvKey reports whether key keeps the rule
+// ServiceCreateEnvKeyInvalid states. bex's own rule (core.CheckEnvKey) takes a
+// leading digit, and refuses a key that starts with ".." or is over 253
+// characters.
+func ServiceCreateTakesEnvKey(key string) bool { return renderEnvKey.MatchString(key) && key != "." }
 
 // ServiceCreateInstancesNotPositive is Render's service create's answer to a
 // numInstances below 1, judged after the environment and before the name.
@@ -137,6 +171,27 @@ func ServiceCreateNameRequired() error { return core.BadRequestSentence("Name mu
 // numInstances above its limit, judged with the name (ServiceCreateRefusals).
 func ServiceCreateInstancesOverLimit() error {
 	return core.BadRequestSentence("Limit exceeded: Please contact Support to unlock the full scaling capabilities for your workspace.")
+}
+
+// ServiceCreateDiskNotScalable is Render's service create's answer to a disk
+// beside a numInstances above its limit, alone and before the name, whatever
+// else is wrong with the disk (read live 2026-12-27, w6/m1173).
+func ServiceCreateDiskNotScalable() error {
+	return core.BadRequestSentence("Scalable disk-backed services early access feature must be enabled to enable scaling for services with a disk.")
+}
+
+// ServiceCreateDiskMountPathError is Render's service create's answer to a
+// disk whose mount path is not absolute, judged after the name and before the
+// secret files (read live 2026-12-25 and 2026-12-27, w6/m1169, w6/439).
+func ServiceCreateDiskMountPathError(path string) error {
+	return core.BadRequestSentence(withListedValue("MountPath must have leading slash", path))
+}
+
+// ServiceCreateDiskSizeError is Render's service create's answer to a disk
+// smaller than 1 GB, in the place of ServiceCreateDiskMountPathError: `Size
+// (0) must but between 1 and 6000`, with bex's largest size for Render's.
+func ServiceCreateDiskSizeError(sizeGB, largest int32) error {
+	return core.BadRequestSentence(fmt.Sprintf("Size (%d) must but between 1 and %d", sizeGB, largest))
 }
 
 // ServiceCreateRefusals is how Render's service create answers what it judges

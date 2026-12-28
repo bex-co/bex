@@ -59,7 +59,7 @@ var blankArguments = []struct{ does, why, args string }{
 		create_agent_skill body content description name
 		create_blueprint branch name path
 		create_build_source git.branch git.repoUrl git.runtime image.imageUrl projectId
-		create_cron_job autoDeploy environmentId region rootDir runtime startCommand
+		create_cron_job autoDeploy environmentId region repo rootDir runtime startCommand
 		create_env_group environmentId
 		create_environment protectedStatus
 		create_key_value environmentId maxmemoryPolicy persistenceMode region
@@ -68,7 +68,7 @@ var blankArguments = []struct{ does, why, args string }{
 		create_sandbox_group_credential injection.name
 		create_sandbox_snapshot expiresAt kind name
 		create_static_site autoDeploy environmentId repo rootDir
-		create_web_service autoDeploy environmentId healthCheckPath region rootDir runtime startCommand
+		create_web_service autoDeploy environmentId healthCheckPath region repo rootDir runtime startCommand
 		deploy branch repo
 		link_service_to_build_source startCommand
 		move_env_group environmentId
@@ -164,8 +164,8 @@ var blankArguments = []struct{ does, why, args string }{
 	{does: blankLeftOut, why: "one argument of several has to say it: with every one blank the call is refused", args: `
 		accept_organization_invite inviteId token
 		accept_workspace_invite inviteId token
-		create_cron_job buildSourceId image repo
-		create_web_service buildSourceId image repo
+		create_cron_job buildSourceId image
+		create_web_service buildSourceId image
 		patch_env_group_environment envVars[].fromKey secretFiles[].fromName
 		patch_service_environment envVars[].fromKey secretFiles[].fromName
 	`},

@@ -114,7 +114,7 @@ func TestGraphQLCreateAndReadPreDeployCommand(t *testing.T) {
 }
 
 func TestMCPCreateWebServiceThreadsPreDeployCommand(t *testing.T) {
-	req := createWebServiceArgs{Name: "w", Repo: "https://github.com/x/mono", PreDeployCommand: "npm run migrate"}.toCreateRequest()
+	req := createWebServiceArgs{Name: "w", Repo: strPtr("https://github.com/x/mono"), PreDeployCommand: "npm run migrate"}.toCreateRequest()
 	if req.PreDeployCommand != "npm run migrate" {
 		t.Errorf("create_web_service preDeployCommand not threaded: %+v", req)
 	}

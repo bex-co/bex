@@ -536,12 +536,19 @@ func validateDiskName(name string) error {
 	return nil
 }
 
+// The refusals of a disk that Render's service create has words of its own for
+// (createServiceRequest.diskRefusal).
+var (
+	errDiskMountPathRelative = fmt.Errorf("%w: mountPath must be an absolute path", core.ErrBadRequest)
+	errDiskTooSmall          = fmt.Errorf("%w: sizeGB must be at least %d", core.ErrBadRequest, diskMinSizeGB)
+)
+
 func validateDiskMountPath(p string) error {
 	switch {
 	case p == "":
 		return fmt.Errorf("%w: mountPath is required", core.ErrBadRequest)
 	case !strings.HasPrefix(p, "/"):
-		return fmt.Errorf("%w: mountPath must be an absolute path", core.ErrBadRequest)
+		return errDiskMountPathRelative
 	case len(p) > 255:
 		return fmt.Errorf("%w: mountPath must be at most 255 characters", core.ErrBadRequest)
 	case strings.HasSuffix(p, "/"):
@@ -568,7 +575,7 @@ func validateDiskMountPath(p string) error {
 // refused, in the words of Render's own refusal.
 func validateDiskSize(sizeGB, currentGB int32) error {
 	if sizeGB < diskMinSizeGB {
-		return fmt.Errorf("%w: sizeGB must be at least %d", core.ErrBadRequest, diskMinSizeGB)
+		return errDiskTooSmall
 	}
 	if sizeGB > diskMaxSizeGB && sizeGB > currentGB {
 		return fmt.Errorf("%w: disk size cannot exceed 1TB (%dGB)", core.ErrBadRequest, diskMaxSizeGB)

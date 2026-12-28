@@ -170,14 +170,14 @@ func TestGraphQLSetBuildFilter(t *testing.T) {
 
 func TestMCPCreateWebServiceThreadsBuildFilter(t *testing.T) {
 	req := createWebServiceArgs{
-		Name: "w", Repo: "https://github.com/x/mono",
+		Name: "w", Repo: strPtr("https://github.com/x/mono"),
 		BuildFilter: &buildFilterArg{Paths: []string{"src/**"}, IgnoredPaths: []string{"docs/**"}},
 	}.toCreateRequest()
 	if req.BuildFilter == nil || len(req.BuildFilter.Paths) != 1 || req.BuildFilter.Paths[0] != "src/**" {
 		t.Errorf("create_web_service buildFilter not threaded: %+v", req.BuildFilter)
 	}
 	// Omitted arg => nil filter, not a create-time error.
-	if got := (createWebServiceArgs{Name: "w2", Repo: "https://github.com/x/mono"}.toCreateRequest()); got.BuildFilter != nil {
+	if got := (createWebServiceArgs{Name: "w2", Repo: strPtr("https://github.com/x/mono")}.toCreateRequest()); got.BuildFilter != nil {
 		t.Errorf("omitted buildFilter should thread nil, got %+v", got.BuildFilter)
 	}
 }

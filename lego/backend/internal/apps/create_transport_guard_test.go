@@ -100,7 +100,7 @@ var restCreateRules = map[string]wireRule{
 	"schedule":        to("Schedule"),
 	"command":         to("Command"),
 	"name":            to("Name"),
-	"repo":            to("Repo"),
+	"repo":            to("Repo").given("https://github.com/acme/a", "https://github.com/acme/b"),
 	"image.imagePath": to("Image"),
 	// Validation only: a value other than the effective owner is refused,
 	// and it never selects a workspace of its own.
@@ -189,9 +189,9 @@ var restCreateRules = map[string]wireRule{
 	"serviceDetails.pullRequestPreviewsEnabled": refused(true, false),
 	"serviceDetails.internalRouting":            refused(nil, "ipOnly"), // granted per workspace on Render (w22/056)
 	"serviceDetails.buildSourceId":              to("BuildSourceID"),
-	"serviceDetails.disk.name":                  to("Disk"),
-	"serviceDetails.disk.mountPath":             to("Disk"),
-	"serviceDetails.disk.sizeGB":                to("Disk"),
+	"serviceDetails.disk.name":                  to("Disk").beside(restDisk),
+	"serviceDetails.disk.mountPath":             to("Disk").given("/data", "/cache").beside(restDisk),
+	"serviceDetails.disk.sizeGB":                to("Disk").beside(restDisk),
 	"builder":                                   to("Builder"),
 	"rootDir":                                   to("RootDir"),
 	"buildFilter.paths":                         to("BuildFilter"),
@@ -283,7 +283,7 @@ var gqlCreateRules = map[string]wireRule{
 	"type":                     to("Type"),
 	"schedule":                 to("Schedule").given("*/5 * * * *", "0 * * * *"),
 	"command":                  commandWireRule,
-	"repo":                     to("Repo"),
+	"repo":                     to("Repo").given("https://github.com/acme/a", "https://github.com/acme/b"),
 	"image":                    to("Image"),
 	"buildSourceId":            to("BuildSourceID"),
 	"registryCredentialId":     to("RegistryCredentialID"),
@@ -343,7 +343,7 @@ var mcpCreateRules = map[string]wireRule{
 	"type":                     to("Type", "Plan").given("web_service", "private_service"),
 	"schedule":                 to("Schedule").given("*/5 * * * *", "0 * * * *"),
 	"command":                  commandWireRule,
-	"repo":                     to("Repo"),
+	"repo":                     to("Repo").given("https://github.com/acme/a", "https://github.com/acme/b"),
 	"image":                    to("Image"),
 	"buildSourceId":            to("BuildSourceID"),
 	"registryCredentialId":     to("RegistryCredentialID"),
@@ -510,7 +510,9 @@ type wireRule struct {
 	// shape instead.
 	values    []any
 	valuesFor func(createShape) []any
-	want      func(createShape) wireOutcome
+	// siblings are the fields, by path, the transport judges this one with.
+	siblings map[string]any
+	want     func(createShape) wireOutcome
 }
 
 type wireOutcome struct {
@@ -543,6 +545,16 @@ func (r wireRule) given(values ...any) wireRule {
 	r.values = values
 	return r
 }
+
+// beside sets the fields the transport judges this one with.
+func (r wireRule) beside(siblings map[string]any) wireRule {
+	r.siblings = siblings
+	return r
+}
+
+// restDisk is a disk POST /v1/services takes: it judges the whole disk before
+// it hands the request on (diskRefusal).
+var restDisk = map[string]any{"serviceDetails.disk.name": "data", "serviceDetails.disk.mountPath": "/data"}
 
 // check runs every field of the transport on every shape.
 func (tr createTransport) check(t *testing.T) {
@@ -591,6 +603,9 @@ func (tr createTransport) checkLeaf(t *testing.T, shape createShape, leaf wireLe
 			if sibling.path != leaf.path {
 				setWire(in, sibling.path, sibling.kind.filler())
 			}
+		}
+		for path, sibling := range rule.siblings {
+			setWire(in, path, sibling)
 		}
 		setWire(in, leaf.path, v)
 		return tr.decode(in)

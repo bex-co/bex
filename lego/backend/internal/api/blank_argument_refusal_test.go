@@ -107,6 +107,10 @@ var blankRefusalNames = map[string]string{
 	"MCP create_key_value persistenceMode": "invalid persistence mode",
 	"MCP create_key_value region":          "must be one of [frankfurt, ohio, oregon, singapore, virginia]",
 	"MCP create_postgres region":           "must be one of [frankfurt, ohio, oregon, singapore, virginia]",
+	// Render's REST service create, relayed (w7/m1100).
+	"MCP create_cron_job repo":    "passed in repository URL is invalid",
+	"MCP create_static_site repo": "passed in repository URL is invalid",
+	"MCP create_web_service repo": "passed in repository URL is invalid",
 	// default is type's deprecated alias, so a blank one is a policy that
 	// names no type.
 	"GraphQL createSandbox networkPolicy.default": "networkPolicy needs a type",

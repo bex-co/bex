@@ -4982,7 +4982,7 @@ func (req CreateRequest) replicasField() string { return cmp.Or(req.replicasKey,
 // optionalReplicas is GraphQL's and MCP's optional replicas: omitted it is 0
 // (Create's default of 1), present it must pass validateInstanceCount, so an
 // explicit 0 is refused as Render's pinned minimum refuses it. REST judges its
-// numInstances in Render's words (judgeCountAndName).
+// numInstances in Render's words (judgeAfterEnvironment).
 func optionalReplicas(n *int32) (int32, error) {
 	if n == nil {
 		return 0, nil

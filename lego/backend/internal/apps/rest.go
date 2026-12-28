@@ -324,7 +324,7 @@ type createServiceRequest struct {
 	Schedule      string    `json:"schedule"` // cron expression, required when type is cron_job
 	Command       string    `json:"command"`  // overrides the image's entrypoint for a cron_job; empty runs its own command
 	Name          string    `json:"name"`
-	Repo          string    `json:"repo"`
+	Repo          *string   `json:"repo"`  // a pointer: one sent empty is refused as no URL
 	Image         *imageRef `json:"image"` // prebuilt image: Render nests the path in an object
 	Branch        string    `json:"branch"`
 	EnvironmentID string    `json:"environmentId"`
@@ -476,6 +476,10 @@ type serviceDiskReq struct {
 	Name      string `json:"name"`
 	MountPath string `json:"mountPath"`
 	SizeGB    *int32 `json:"sizeGB"`
+}
+
+func (d serviceDiskReq) view() *ServiceDiskView {
+	return &ServiceDiskView{Name: d.Name, MountPath: d.MountPath, SizeGB: ptr.Deref(d.SizeGB, diskRESTCreateDefaultSizeGB)}
 }
 
 // staticRoutePostReq is Render's `routePost` schema: a redirect/rewrite rule
@@ -851,7 +855,7 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 		if r.ServiceDetails.BuildCommand != "" {
 			buildCommand = r.ServiceDetails.BuildCommand
 		}
-		replicas = ptr.Deref(r.ServiceDetails.NumInstances, 0) // judged by judgeCountAndName
+		replicas = ptr.Deref(r.ServiceDetails.NumInstances, 0) // judged by judgeAfterEnvironment
 		if r.ServiceDetails.MaxShutdownDelaySeconds.Set {
 			value := r.ServiceDetails.MaxShutdownDelaySeconds.Value
 			maxShutdownDelaySeconds = &value
@@ -894,7 +898,7 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 			// specFromCreate runs this through the same validateCreateDisk the
 			// Blueprint path uses, so eligibility, tier, replica count and the
 			// mount-path denylist cannot drift between the two ways in.
-			disk = &ServiceDiskView{Name: d.Name, MountPath: d.MountPath, SizeGB: ptr.Deref(d.SizeGB, diskRESTCreateDefaultSizeGB)}
+			disk = d.view()
 		}
 	}
 	routes, err := orderRESTCreateRoutes(rawRoutes)
@@ -951,7 +955,7 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 		Type:                    r.Type,
 		Schedule:                schedule,
 		Command:                 command,
-		Repo:                    r.Repo,
+		Repo:                    ptr.Deref(r.Repo, ""),
 		Image:                   imagePath,
 		RegistryCredentialID:    registryCredentialID,
 		Branch:                  r.Branch,
@@ -1651,7 +1655,7 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 	if err != nil {
 		return CreateRequest{}, err
 	}
-	if err := s.judgeCountAndName(ctx, req); err != nil {
+	if err := s.judgeAfterEnvironment(ctx, req); err != nil {
 		return CreateRequest{}, err
 	}
 	return created, nil
@@ -1660,11 +1664,11 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 // judgeInRendersOrder judges the fields Render's service create refuses
 // first, in its order and words (read live 2026-12-25, w6/400 and w6/m1169):
 // the plan, autoDeploy, the type, the region, the runtime, a missing repo or
-// image and an env var with an empty key. bex's own stand-ins for a runtime
-// (an image, a builder, a build source) keep standing in for one, and a plan
-// or a runtime keeps bex's spellings (a tier id, "pro plus", "Node"). GraphQL
-// keeps Create's own answers; the MCP create tools relay these for what they
-// forward (checkMCPForwarded).
+// image, a repo that is no URL and an env var's key. bex's own stand-ins for
+// a runtime (an image, a builder, a build source) keep standing in for one,
+// and a plan or a runtime keeps bex's spellings (a tier id, "pro plus",
+// "Node"). GraphQL keeps Create's own answers; the MCP create tools relay
+// these for what they forward (checkMCPForwarded).
 func (r createServiceRequest) judgeInRendersOrder() error {
 	details := ptr.Deref(r.ServiceDetails, serviceDetailsReq{})
 	plan := cmp.Or(details.Plan, r.Plan)
@@ -1689,51 +1693,70 @@ func (r createServiceRequest) judgeInRendersOrder() error {
 		return resourcemeta.ServiceCreateRuntimeError(sent, takesRuntime)
 	}
 	source := createSource{serviceType: r.Type, runtime: sent, repo: r.Repo, image: r.imagePath(), buildSourceID: r.buildSourceID()}
-	if err := source.missing(); err != nil {
+	if err := source.refusal(); err != nil {
 		return err
 	}
-	return emptyEnvKey(r.EnvVars)
+	return createEnvKeyRefusal(r.EnvVars)
 }
 
-// createSource is what a REST or MCP service create builds or runs.
+// createSource is what a REST or MCP service create builds or runs. A nil repo
+// is one left out.
 type createSource struct {
-	serviceType, runtime, repo, image, buildSourceID string
+	serviceType, runtime, image, buildSourceID string
+	repo                                       *string
 }
 
-// missing is Render's service create's answer to a source left out, judged
-// after the runtime and before the env vars, the environment, numInstances
-// and the name: no repo for a static site, a native runtime or docker, no
-// image for the image runtime (read live 2026-12-25, w6/m1169, and through
-// Render's MCP server 2026-12-26 and 2026-12-27, w6/436). bex's stand-ins
-// pass: a build source is one, and Create judges a call with no runtime.
-func (c createSource) missing() error {
+// refusal is Render's service create's answer to a source left out, or to a
+// repo that is no URL, judged after the runtime and before the env vars, the
+// environment, numInstances and the name: no repo for a static site, a native
+// runtime or docker, no image for the image runtime (read live 2026-12-25,
+// w6/m1169, and through Render's MCP server 2026-12-26 and 2026-12-27,
+// w6/436). bex's stand-ins pass: a build source is one, and Create judges a
+// call with no runtime, where an empty repo reads as one left out.
+func (c createSource) refusal() error {
 	runtime := strings.ToLower(strings.TrimSpace(c.runtime))
+	var builds string
 	switch {
 	case strings.TrimSpace(c.buildSourceID) != "":
 		return nil
 	case c.serviceType == appv1alpha1.TypeStaticSite:
-		if c.repo == "" {
-			return resourcemeta.ServiceCreateRepoRequired("service type: " + c.serviceType)
-		}
+		builds = "service type: " + c.serviceType
 	case runtime == "docker" || blueprintNativeRuntime(runtime):
-		if c.repo == "" {
-			return resourcemeta.ServiceCreateRepoRequired("runtime: " + runtime)
-		}
-	case runtime == "image":
-		if strings.TrimSpace(c.image) == "" {
-			return resourcemeta.ServiceCreateImageRequired()
-		}
+		builds = "runtime: " + runtime
+	case runtime == "image" && strings.TrimSpace(c.image) == "":
+		return resourcemeta.ServiceCreateImageRequired()
+	default:
+		return nil
+	}
+	switch {
+	case c.repo == nil:
+		return resourcemeta.ServiceCreateRepoRequired(builds)
+	case c.repoIsNoURL():
+		return resourcemeta.ServiceCreateRepoInvalid(*c.repo)
 	}
 	return nil
 }
 
-// emptyEnvKey is Render's service create's answer to an env var with an empty
-// key, judged after a missing repo or image and before the environment (read
-// live 2026-12-26 and 2026-12-27, w6/425, w6/437). Any other key bex does not
-// take keeps bex's words, in the same place (toEnvVars).
-func emptyEnvKey(vars []envVarInput) error {
+// repoIsNoURL reports whether the repo sent is empty or has neither a scheme
+// nor the SSH form's user, none of which store.ValidRepo takes. Any other
+// repo it does not take keeps bex's words (store.RepoRule) and their place in
+// Create, Render's answer being unread (w7/116).
+func (c createSource) repoIsNoURL() bool {
+	return c.repo != nil && !strings.Contains(*c.repo, "://") && !strings.HasPrefix(*c.repo, "git@")
+}
+
+// createEnvKeyRefusal is Render's service create's answer to an env var with
+// no key or an empty one, and then to a key that breaks Render's rule, judged
+// after the source and before the environment (read live 2026-12-26 and
+// 2026-12-27, w6/425, w6/437). A new service alone is held to that rule: one
+// that already has a key with a leading digit keeps it (core.CheckEnvKey). A
+// key only bex refuses keeps bex's words, in the same place (toEnvVars).
+func createEnvKeyRefusal(vars []envVarInput) error {
 	if slices.ContainsFunc(vars, func(v envVarInput) bool { return v.Key == "" }) {
 		return resourcemeta.ServiceCreateEnvKeyRequired()
+	}
+	if slices.ContainsFunc(vars, func(v envVarInput) bool { return !resourcemeta.ServiceCreateTakesEnvKey(v.Key) }) {
+		return resourcemeta.ServiceCreateEnvKeyInvalid()
 	}
 	return nil
 }
@@ -1762,15 +1785,19 @@ func (r createServiceRequest) judgeRegion() error {
 	return refusal
 }
 
-// judgeCountAndName is Render's service create's answer to a numInstances it
-// does not take and to a name left out or sent empty, which it judges in that
-// order after the environment: one that names nothing answers first, in
-// Render's words, on a create that names itself too (read live 2026-12-25 to
-// 2026-12-27, w6/m1169, w6/425, w6/437). Any other name passes it, and one bex
-// does not take, a name of spaces included, Create refuses in bex's words
-// after every other argument (w6/439).
-func (s *Service) judgeCountAndName(ctx context.Context, r createServiceRequest) error {
+// judgeAfterEnvironment is Render's service create's answer to a numInstances
+// it does not take, to a name left out or sent empty and to a bad disk, which
+// it judges in that order after the environment and before the secret files:
+// an environment that names nothing answers first, in Render's words, on a
+// create that names itself too (read live 2026-12-25 to 2026-12-27, w6/m1169,
+// w6/425, w6/437). Any other name passes it, and one bex does not take, a name
+// of spaces included, Create refuses in bex's words after every other argument
+// (w6/439).
+func (s *Service) judgeAfterEnvironment(ctx context.Context, r createServiceRequest) error {
 	refusal := r.countOrNameRefusal()
+	if refusal == nil {
+		refusal = r.diskRefusal()
+	}
 	if refusal == nil {
 		return nil
 	}
@@ -1781,10 +1808,11 @@ func (s *Service) judgeCountAndName(ctx context.Context, r createServiceRequest)
 	return refusal
 }
 
-// countOrNameRefusal is judgeCountAndName's refusal once the environment is
-// found: a cron job takes no numInstances, any other type none below 1 and a
-// static site none at all, and then a missing name and a count above the
-// limit answer together.
+// countOrNameRefusal is judgeAfterEnvironment's refusal of a count or a name:
+// a cron job takes no numInstances, any other type none below 1 and a static
+// site none at all, a disk none above the limit, and then a missing name and a
+// count above the limit answer together. 2 to 100 instances beside a disk,
+// unread on Render, keep bex's words in Create (diskServiceRefusal).
 func (r createServiceRequest) countOrNameRefusal() error {
 	var refusals []error
 	if r.Name == "" {
@@ -1797,11 +1825,42 @@ func (r createServiceRequest) countOrNameRefusal() error {
 			return resourcemeta.ServiceCreateInstancesNotPositive(n)
 		case !appv1alpha1.TypeSupportsScaling(r.Type):
 			return resourcemeta.ServiceCreateInstancesNotTaken(r.Type)
+		case n > appv1alpha1.MaxReplicas && r.ServiceDetails.Disk != nil:
+			return resourcemeta.ServiceCreateDiskNotScalable()
 		case n > appv1alpha1.MaxReplicas:
 			refusals = append(refusals, resourcemeta.ServiceCreateInstancesOverLimit())
 		}
 	}
 	return resourcemeta.ServiceCreateRefusals(refusals...)
+}
+
+// diskRefusal is judgeAfterEnvironment's refusal of a disk on a service that
+// may have one: a mount path that is not absolute and a size below 1 GB in
+// Render's words, and bex's own rules (its size cap, its reserved paths) in
+// bex's. A disk bad in both ways answers its path, as Render's text for the
+// two together is unread (w7/116). A service that may have no disk keeps
+// Create's refusal.
+func (r createServiceRequest) diskRefusal() error {
+	if r.ServiceDetails == nil || r.ServiceDetails.Disk == nil {
+		return nil
+	}
+	tier, err := resolveTierForType(r.Type, cmp.Or(r.ServiceDetails.Plan, r.Plan))
+	if err != nil {
+		return nil
+	}
+	service := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: r.Type, Tier: tier, Replicas: ptr.Deref(r.ServiceDetails.NumInstances, 0)}}
+	if _, err := diskServiceRefusal(service); err != nil {
+		return nil
+	}
+	disk := r.ServiceDetails.Disk.view()
+	_, _, _, err = validateDisk(service, disk.Name, disk.MountPath, disk.SizeGB, 0)
+	switch {
+	case errors.Is(err, errDiskMountPathRelative):
+		return resourcemeta.ServiceCreateDiskMountPathError(strings.TrimSpace(disk.MountPath))
+	case errors.Is(err, errDiskTooSmall):
+		return resourcemeta.ServiceCreateDiskSizeError(disk.SizeGB, diskMaxSizeGB)
+	}
+	return err
 }
 
 func (r createServiceRequest) buildSourceID() string {

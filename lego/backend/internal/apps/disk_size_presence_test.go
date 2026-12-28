@@ -91,9 +91,9 @@ func TestOnlyALeftOutDiskSizeTakesADefault(t *testing.T) {
 		// floor is the refusal of a size below 1, diskFloorRefusal when empty.
 		floor string
 	}{
-		{surface: "REST POST /v1/services web_service", call: restCreate("web_service"), leftOut: 1},
-		{surface: "REST POST /v1/services private_service", call: restCreate("private_service"), leftOut: 1},
-		{surface: "REST POST /v1/services background_worker", call: restCreate("background_worker"), leftOut: 1},
+		{surface: "REST POST /v1/services web_service", call: restCreate("web_service"), leftOut: 1, floor: "must but between 1 and 1000"},
+		{surface: "REST POST /v1/services private_service", call: restCreate("private_service"), leftOut: 1, floor: "must but between 1 and 1000"},
+		{surface: "REST POST /v1/services background_worker", call: restCreate("background_worker"), leftOut: 1, floor: "must but between 1 and 1000"},
 		{surface: "REST POST /v1/disks", call: func(t *testing.T, size string) ([]int32, string) {
 			svc, _, st := newDiskService(diskEligibleApp("web"))
 			_, msg := restDiskCall(t, svc, "POST", "/v1/disks",

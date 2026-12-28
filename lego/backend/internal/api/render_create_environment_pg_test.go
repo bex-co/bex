@@ -116,9 +116,20 @@ func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testi
 	for _, name := range []string{"", `"name":"web-env",`} {
 		head := `{"type":"web_service",` + name + `"ownerId":"` + own.ID + `",`
 		checkRenderCreateRefusals(t, h, "/v1/services", []renderCreateRefusal{
-			{body: head + repo + `,"envVars":[{"key":"","value":"x"}],"environmentId":"` + absent + `"}`, want: "empty environment variable key"},
-			{body: head + count("0") + `,"environmentId":"` + found + `"}`, want: "numInstances is not positive: 0"},
+			{body: head + repo + `,"envVars":[{"key":"","value":"x"}],"environmentId":"` + absent + `"}`, want: "empty environment variable key", source: readW6425},
+			{body: head + count("0") + `,"environmentId":"` + found + `"}`, want: "numInstances is not positive: 0", source: readW6425},
+			// A key that breaks Render's rule answers before the environment
+			// too, and a bad disk once it is found.
+			{body: head + repo + `,"envVars":[{"key":"1 BAD=KEY","value":"x"}],"environmentId":"` + absent + `"}`, want: "environment variable keys must consist of alphabetic characters, digits, '_', '-', or '.', must not start with a digit, and must not be a single '.'", source: readW6437},
 		})
+	}
+	const badDisk = `"serviceDetails":{"runtime":"node","disk":{"name":"data","mountPath":"nope","sizeGB":0}}`
+	for environmentID, refused := range map[string]renderCreateRefusal{
+		absent: {want: "not found: environment: " + absent, source: inferredW6437, status: http.StatusNotFound},
+		found:  {want: "MountPath must have leading slash: nope", source: readW6439},
+	} {
+		refused.body = `{"type":"web_service","name":"web-env","ownerId":"` + own.ID + `","repo":"https://github.com/acme/app","environmentId":"` + environmentID + `",` + badDisk + `}`
+		checkRenderCreateRefusals(t, h, "/v1/services", []renderCreateRefusal{refused})
 	}
 
 	// The MCP service create tools keep bex's words for an environment that

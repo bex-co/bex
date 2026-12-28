@@ -25,6 +25,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -105,6 +106,9 @@ func TestCreateScaleAndEnvironmentRefusalsNameTheArgument(t *testing.T) {
 
 	capWant := " must be 1 on the free plan"
 	keyWant := "envVars[1].key: invalid environment variable name: use " + core.EnvKeyRule
+	// The REST service create and the tools that relay it state Render's rule
+	// (w7/m1100).
+	createKeyWant := resourcemeta.ServiceCreateEnvKeyInvalid().Error()
 	fileWant := "secretFiles[1].name: invalid secret file name: use " + core.SecretFileNameRule
 	fromWant := strings.Replace(keyWant, "].key", "].fromKey", 1)
 	fileFromWant := strings.Replace(fileWant, "].name", "].fromName", 1)
@@ -125,9 +129,9 @@ func TestCreateScaleAndEnvironmentRefusalsNameTheArgument(t *testing.T) {
 		{"scaleService", gql(`mutation { scaleService(id:"small", numInstances:2) { id } }`, nil), "numInstances" + capWant},
 		{"POST scale", rest("POST", "/v1/services/small/scale", m{"numInstances": 2}), "numInstances" + capWant},
 
-		{"create_web_service key", tool("create_web_service", with(web, m{"envVars": badKey})), keyWant},
-		{"create_cron_job key", tool("create_cron_job", with(cron, m{"envVars": badKey})), keyWant},
-		{"create_static_site key", tool("create_static_site", with(site, m{"envVars": badKey})), keyWant},
+		{"create_web_service key", tool("create_web_service", with(web, m{"envVars": badKey})), "received response code 400: " + createKeyWant},
+		{"create_cron_job key", tool("create_cron_job", with(cron, m{"envVars": badKey})), "received response code 400: " + createKeyWant},
+		{"create_static_site key", tool("create_static_site", with(site, m{"envVars": badKey})), "received response code 400: " + createKeyWant},
 		{"create_env_group key", tool("create_env_group", m{"name": "new", "envVars": badKey}), keyWant},
 		{"update_env_vars key", tool("update_env_vars", m{"serviceId": "web", "envVars": badKey}), keyWant},
 		{"patch_service_environment key", tool("patch_service_environment", m{"serviceId": "web", "saveMode": "save_only", "envVars": badKey}), keyWant},
@@ -135,7 +139,7 @@ func TestCreateScaleAndEnvironmentRefusalsNameTheArgument(t *testing.T) {
 			strings.Replace(keyWant, "[1]", "[0]", 1)},
 		{"patch_env_group_environment key", tool("patch_env_group_environment", m{"id": group, "saveMode": "save_only", "envVars": badKey}), keyWant},
 		{"createService key", gql(gqlCreateEnv, m{"e": badKey}), keyWant},
-		{"POST /v1/services key", rest("POST", restCreate, with(restWeb, m{"envVars": badKey})), keyWant},
+		{"POST /v1/services key", rest("POST", restCreate, with(restWeb, m{"envVars": badKey})), createKeyWant},
 		{"patchServiceEnvironment key", gql(patchGQL("web"), m{"e": badKey}), keyWant},
 		{"PATCH environment key", rest("PATCH", "/v1/services/web/environment", m{"saveMode": "save_only", "envVars": badKey}), keyWant},
 		{"patchEnvGroupEnvironment key", gql(patchGQL(""), m{"e": badKey}), keyWant},
@@ -206,5 +210,27 @@ func TestCreateScaleAndEnvironmentRefusalsNameTheArgument(t *testing.T) {
 				t.Errorf("the refusal changed the store:\nbefore %v\nafter  %v", before, after)
 			}
 		})
+	}
+}
+
+// TestAKeyWithALeadingDigitIsRefusedOnACreateAlone is w7/m1100: Render's
+// service create takes no such key, and a service that already has one still
+// saves it, on every write that sends the list again.
+func TestAKeyWithALeadingDigitIsRefusedOnACreateAlone(t *testing.T) {
+	c := newContractHarness(t)
+	envVars := []any{map[string]any{"key": "1A", "value": "x"}}
+	for name, got := range map[string]contractOutcome{
+		"PATCH environment": c.rest("PATCH", "/v1/services/web/environment", map[string]any{"saveMode": "save_only", "envVars": envVars}),
+		"update_env_vars":   c.tool("update_env_vars", map[string]any{"serviceId": "web", "envVars": envVars}),
+		"PUT env-vars":      c.rest("PUT", "/v1/services/web/env-vars", envVars),
+	} {
+		if got.refused {
+			t.Errorf("%s with the key 1A was refused: %s", name, got.raw)
+		}
+	}
+	create := map[string]any{"type": "web_service", "name": "new", "ownerId": "tea-cli", "envVars": envVars,
+		"image": map[string]any{"imagePath": "nginx:1", "ownerId": "tea-cli"}, "serviceDetails": map[string]any{"runtime": "image"}}
+	if got := c.rest("POST", "/v1/services?dryRun=true", create); !got.refused || refusalWords(got) != resourcemeta.ServiceCreateEnvKeyInvalid().Error() {
+		t.Errorf("POST /v1/services with the key 1A answered %s, want Render's refusal", got.raw)
 	}
 }

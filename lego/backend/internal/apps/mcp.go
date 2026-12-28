@@ -258,7 +258,7 @@ type createWebServiceArgs struct {
 	EnvironmentID        *string         `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project; an empty value is refused"`
 	Name                 string          `json:"name" jsonschema:"A unique name for your service, at most 100 characters. This will be used to generate the service's URL if it is public."`
 	Type                 string          `json:"type,omitempty" jsonschema:"service type: web_service (default), private_service, or background_worker. Use create_cron_job for a cron_job"`
-	Repo                 string          `json:"repo,omitempty" jsonschema:"git repository URL to build from (build-from-git); omit if using image or buildSourceId"`
+	Repo                 *string         `json:"repo,omitempty" jsonschema:"git repository URL to build from (build-from-git); omit if using image or buildSourceId"`
 	Image                string          `json:"image,omitempty" jsonschema:"a prebuilt OCI image to run directly; omit if using repo or buildSourceId"`
 	BuildSourceID        string          `json:"buildSourceId,omitempty" jsonschema:"an existing build source id (bds-...) to build and deploy from; omit repo, branch, image, runtime, buildCommand, rootDir, buildFilter, dockerfilePath, dockerContext, and registryCredentialId when set. Native-runtime build sources require startCommand; Docker/image build sources refuse startCommand and accept optional dockerCommand"`
 	RegistryCredentialID *string         `json:"registryCredentialId,omitempty" jsonschema:"stored registry credential id for a private prebuilt image or Dockerfile FROM; omit to pull anonymously, since no credential is chosen for you"`
@@ -584,7 +584,7 @@ func checkMCPRootDir(rootDir *string) error {
 // 2026-12-26, w6/415, w6/423), a blank value included. They answer in the
 // REST create's order, after every argument the handler checks itself,
 // rootDir last, and before what that create judges after them: a missing
-// repo or image (checkMCPSource), an env var with an empty key
+// repo or image or a repo that is no URL (checkMCPSource), an env var's key
 // (checkMCPEnvKeys), the environment, the instance count and the name
 // (createFromMCP). One left out is the default.
 //
@@ -622,21 +622,30 @@ func checkMCPRuntime(runtime *string) error {
 
 // checkMCPSource relays the REST create's refusal of a call with no repo, or
 // of bex's image runtime with no image, `repo is required when using runtime:
-// node` (createSource.missing): Render's handler forwards a call without one
-// (read live 2026-12-26 and 2026-12-27, w6/423, w6/436).
+// node`, and of a repo that is no URL (createSource.refusal): Render's handler
+// forwards a call without one, and one sent empty (read live 2026-12-26 and
+// 2026-12-27, w6/423, w6/436). It adds its repository hint to the second, and
+// bex its own.
 func checkMCPSource(source createSource) error {
-	if err := source.missing(); err != nil {
-		return mcputil.RelayedRefusal(err)
+	err := source.refusal()
+	if err == nil {
+		return nil
 	}
-	return nil
+	err = mcputil.RelayedRefusal(err)
+	if source.repoIsNoURL() {
+		return &repoAccessHintError{err}
+	}
+	return err
 }
 
 // checkMCPEnvKeys relays the REST create's refusal of an env var with an empty
-// key, `empty environment variable key` (emptyEnvKey), which Render's handler
-// forwards (read live 2026-12-27, w6/437). Any other key bex does not take
-// keeps bex's words (toEnvVars).
+// key, `empty environment variable key`, or one that breaks Render's rule
+// (createEnvKeyRefusal), which Render's handler forwards (read live
+// 2026-12-27, w6/437). A key left out never reaches it: Render's handler
+// refuses the list, `parameter envVars is not of expected type`, and so does
+// the tools' schema.
 func checkMCPEnvKeys(vars []envVarInput) error {
-	if err := emptyEnvKey(vars); err != nil {
+	if err := createEnvKeyRefusal(vars); err != nil {
 		return mcputil.RelayedRefusal(err)
 	}
 	return nil
@@ -645,9 +654,9 @@ func checkMCPEnvKeys(vars []envVarInput) error {
 // checkMCPForwarded judges rootDir, the last argument the service create
 // tools' handler checks itself, and then what it forwards, in the REST
 // create's order: autoDeploy, the region, the runtime, a missing repo or
-// image, an env var with an empty key. The environment, the instance count
-// and the name (createFromMCP) come after it. create_static_site sends no
-// region or runtime.
+// image or a repo that is no URL, an env var's key. The environment, the
+// instance count and the name (createFromMCP) come after it.
+// create_static_site sends no region or runtime.
 func checkMCPForwarded(rootDir, autoDeploy, region, runtime *string, source createSource, envVars []envVarInput) error {
 	if err := checkMCPRootDir(rootDir); err != nil {
 		return err
@@ -670,7 +679,7 @@ func checkMCPForwarded(rootDir, autoDeploy, region, runtime *string, source crea
 // createFromMCP is Create for the service create tools, relaying the REST
 // create's refusal of a name sent empty, `Name must not be empty`, which
 // Render's handlers forward (read from the pin's source, w6/438). It answers
-// once the environment is found, as on REST (judgeCountAndName); one that
+// once the environment is found, as on REST (judgeAfterEnvironment); one that
 // names nothing keeps bex's words, environmentId being a bex argument here.
 func (s *Service) createFromMCP(ctx context.Context, req CreateRequest) (AppView, error) {
 	if req.Name == "" {
@@ -774,7 +783,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 		EnvironmentID:           derefString(a.EnvironmentID),
 		Name:                    a.Name,
 		Type:                    a.Type,
-		Repo:                    a.Repo,
+		Repo:                    derefString(a.Repo),
 		Image:                   a.Image,
 		RegistryCredentialID:    clonePtr(a.RegistryCredentialID),
 		Branch:                  a.Branch,
@@ -808,7 +817,7 @@ type createCronJobArgs struct {
 	Name                 string  `json:"name" jsonschema:"A unique name for your cron job, at most 100 characters."`
 	Schedule             string  `json:"schedule" jsonschema:"the cron schedule (standard 5-field crontab, e.g. '0 * * * *')"`
 	Command              string  `json:"command,omitempty" jsonschema:"overrides the image's default entrypoint for each run under /bin/sh, e.g. 'npm run report'; omit to run the image's own command. A native runtime takes startCommand instead and runs it in Bash. Do not combine with dockerCommand, or with startCommand except with runtime docker, which ignores startCommand"`
-	Repo                 string  `json:"repo,omitempty" jsonschema:"git repository URL to build from (build-from-git); omit if using image or buildSourceId"`
+	Repo                 *string `json:"repo,omitempty" jsonschema:"git repository URL to build from (build-from-git); omit if using image or buildSourceId"`
 	Image                string  `json:"image,omitempty" jsonschema:"a prebuilt OCI image to run directly; omit if using repo or buildSourceId"`
 	BuildSourceID        string  `json:"buildSourceId,omitempty" jsonschema:"an existing build source id (bds-...) to build and deploy from; omit repo, branch, image, runtime, buildCommand, rootDir, dockerfilePath, dockerContext, and registryCredentialId when set. Native-runtime build sources require startCommand or command; Docker/image build sources refuse startCommand and accept optional dockerCommand"`
 	RegistryCredentialID *string `json:"registryCredentialId,omitempty" jsonschema:"stored registry credential id for a private prebuilt image or Dockerfile FROM; omit to pull anonymously, since no credential is chosen for you"`
@@ -885,7 +894,7 @@ func (a createCronJobArgs) toCreateRequest() CreateRequest {
 		Type:                 appv1alpha1.TypeCronJob,
 		Schedule:             a.Schedule,
 		Command:              command,
-		Repo:                 a.Repo,
+		Repo:                 derefString(a.Repo),
 		Image:                a.Image,
 		RegistryCredentialID: clonePtr(a.RegistryCredentialID),
 		Branch:               a.Branch,
@@ -1077,7 +1086,7 @@ type staticHeaderArg struct {
 type createStaticSiteArgs struct {
 	EnvironmentID      *string                 `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project; an empty value is refused"`
 	Name               string                  `json:"name" jsonschema:"A unique name for your service, at most 100 characters. This will be used to generate the service's URL if it is public."`
-	Repo               string                  `json:"repo,omitempty" jsonschema:"git repository URL to build from"`
+	Repo               *string                 `json:"repo,omitempty" jsonschema:"git repository URL to build from"`
 	Branch             string                  `json:"branch,omitempty" jsonschema:"branch to track; omitted or empty, the repository's default branch"`
 	RootDir            *string                 `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos, relative to the repository root and not starting with / (omit for the repo root)"`
 	BuildCommand       string                  `json:"buildCommand" jsonschema:"command used to build the static site (e.g. npm run build; pass an empty string if no build step is needed)"`
@@ -1130,7 +1139,7 @@ func (a createStaticSiteArgs) toCreateRequest() CreateRequest {
 		EnvironmentID: derefString(a.EnvironmentID),
 		Name:          a.Name,
 		Type:          appv1alpha1.TypeStaticSite,
-		Repo:          a.Repo,
+		Repo:          derefString(a.Repo),
 		Branch:        a.Branch,
 		RootDir:       trimmedRootDir(a.RootDir),
 		BuildCommand:  a.BuildCommand,
