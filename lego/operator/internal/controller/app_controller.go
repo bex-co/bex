@@ -405,9 +405,18 @@ type AppReconciler struct {
 	// run now, bounded by privatePortRescanSlots; a new revision's first sweep
 	// never waits for a slot.
 	privatePortRescans atomic.Int32
-	// privatePortSwept wakes an App whose sweep finished. Made by
-	// SetupWithManager; nil in tests that drive Reconcile directly.
-	privatePortSwept chan event.GenericEvent
+	// imageUserReads holds each App's read of its new disk's image user, running
+	// or ended, until status records the answer (disk_ownership.go).
+	imageUserReads sync.Map // client.ObjectKey -> *imageUserRead
+	// imageUserLines holds the places those reads run in (enterImageUserLine):
+	// workspace namespace, or "" for the line all workspaces share -> chan
+	// struct{} with the line's places as its capacity. A line is never removed:
+	// it is one empty channel for each workspace that has needed such a read.
+	imageUserLines sync.Map
+	// appWoken wakes an App whose listener sweep or image-user read ended
+	// (wakeApp). Made by SetupWithManager; nil in tests that drive Reconcile
+	// directly.
+	appWoken chan event.GenericEvent
 	// portCandidate remembers the lone port a scan found until a second scan agrees.
 	portCandidate sync.Map // "<ns>/<name>" -> int
 	// httpReadyScanned is the web image candidate each App's HTTP port was
@@ -776,6 +785,7 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	if err := r.Get(ctx, req.NamespacedName, &app); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.registryReads().appSucceeded(req.Namespace + "/" + req.Name)
+			r.dropImageUserRead(req.NamespacedName)
 			r.forgetPortScans(req.Namespace + "/" + req.Name)
 			r.forgetMetricsFailures(req.Namespace, req.Name)
 			r.pullErrorLogged.Delete(req.Namespace + "/" + req.Name)
@@ -9965,13 +9975,14 @@ func (r *AppReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	workers := max(r.MaxConcurrentReconciles, 1)
 	r.buildSlotFreed = make(chan event.GenericEvent, buildSlotWakeBuffer)
-	r.privatePortSwept = make(chan event.GenericEvent, buildSlotWakeBuffer)
+	r.appWoken = make(chan event.GenericEvent, buildSlotWakeBuffer)
 	return ctrl.NewControllerManagedBy(mgr).
 		// A build ending frees a slot for the releases the cluster ceiling holds
 		// (wakeHeldBuilds, docs/ADR060 §D6).
 		WatchesRawSource(crsource.Channel(r.buildSlotFreed, &handler.EnqueueRequestForObject{})).
-		// A listener sweep finished off the worker (scanPrivatePorts, w4/665).
-		WatchesRawSource(crsource.Channel(r.privatePortSwept, &handler.EnqueueRequestForObject{})).
+		// A listener sweep (scanPrivatePorts, w4/665) or a read of an image's
+		// user (startImageUserRead) ended off the worker.
+		WatchesRawSource(crsource.Channel(r.appWoken, &handler.EnqueueRequestForObject{})).
 		For(&appv1alpha1.App{}, crbuilder.WithPredicates(generationOrDeletionPredicate{})).
 		// An App mid-change when the manager starts goes ahead of the
 		// startup sweep (w5/m370 t003).

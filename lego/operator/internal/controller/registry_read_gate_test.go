@@ -159,6 +159,33 @@ func TestRegistryReadGateForgetsAHostThatStayedQuiet(t *testing.T) {
 	}
 }
 
+// A read bex stops says nothing about its host: the failures before it stand,
+// and a host without any is forgotten.
+func TestRegistryReadGateKeepsAHostsRecordThroughAStoppedRead(t *testing.T) {
+	g, clock := newTestGate()
+	read := func(ctx context.Context) {
+		t.Helper()
+		if err := gatedRegistryRead(ctx, g, "tarpit.example", "ws-1", func() error { return registry.NewTransientError(errNoAnswer, 0) }); err == nil {
+			t.Fatal("the read did not fail")
+		} else if _, turnedAway := errors.AsType[*registryBusyError](err); turnedAway {
+			t.Fatal("the read was turned away")
+		}
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	read(stopped)
+	if len(g.hosts) != 0 {
+		t.Errorf("the gate remembers %d hosts after a stopped read, want none", len(g.hosts))
+	}
+	read(t.Context())
+	clock.Advance(imageRegistryRetry + time.Second)
+	read(stopped)
+	read(t.Context())
+	if _, wait, ok := g.acquire("tarpit.example", "ws-1"); ok || wait != 2*imageRegistryRetry {
+		t.Fatalf("after two failures around a stopped read: ok %v wait %v, want refused for %v", ok, wait, 2*imageRegistryRetry)
+	}
+}
+
 func TestRegistryReadGateForgetsIdleHosts(t *testing.T) {
 	g, clock := newTestGate()
 	for i := range 2000 {

@@ -106,7 +106,7 @@ func (s *blockingScanner) Scan(context.Context, string) ([]int, error) {
 func TestScanPrivatePortsNeverBlocksThePass(t *testing.T) {
 	scanner := &blockingScanner{open: []int{5432, 9187}, started: make(chan struct{}, 2), release: make(chan struct{})}
 	r, app, dep := privateScanFixture(scanner, true, time.Nanosecond)
-	r.privatePortSwept = make(chan event.GenericEvent, 1)
+	r.appWoken = make(chan event.GenericEvent, 1)
 	app.UID = "uid-1"
 
 	returned := make(chan *appv1alpha1.RuntimePortsStatus, 1)
@@ -125,7 +125,7 @@ func TestScanPrivatePortsNeverBlocksThePass(t *testing.T) {
 	}
 	close(scanner.release)
 	select {
-	case wake := <-r.privatePortSwept:
+	case wake := <-r.appWoken:
 		if wake.Object.GetName() != app.Name || wake.Object.GetNamespace() != app.Namespace {
 			t.Fatalf("woke %s/%s, want %s/%s", wake.Object.GetNamespace(), wake.Object.GetName(), app.Namespace, app.Name)
 		}

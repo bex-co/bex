@@ -46,7 +46,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-func buildDiskOwnershipTestLayer(t *testing.T, files map[string]string) ([]byte, string) {
+func buildDiskOwnershipTestLayer(t testing.TB, files map[string]string) ([]byte, string) {
 	t.Helper()
 	var raw bytes.Buffer
 	tw := tar.NewWriter(&raw)
@@ -74,8 +74,7 @@ func buildDiskOwnershipTestLayer(t *testing.T, files map[string]string) ([]byte,
 	if err := gw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	blob := gz.Bytes()
-	return blob, fmt.Sprintf("sha256:%x", sha256.Sum256(blob))
+	return gz.Bytes(), blobDigest(gz.Bytes())
 }
 
 func startDiskOwnershipRegistry(t *testing.T, repo, ref, userSpec string, files map[string]string) (host, manifestDigest string, layerHits *atomic.Int32) {
@@ -84,12 +83,13 @@ func startDiskOwnershipRegistry(t *testing.T, repo, ref, userSpec string, files 
 	return startDiskOwnershipRegistryWithLayer(t, repo, ref, userSpec, "application/vnd.oci.image.layer.v1.tar+gzip", layerBlob)
 }
 
-// startDiskOwnershipRegistryWithLayer serves an image of one layer, layerBlob
-// of mediaType, whose config sets userSpec.
-func startDiskOwnershipRegistryWithLayer(t *testing.T, repo, ref, userSpec, mediaType string, layerBlob []byte) (host, manifestDigest string, layerHits *atomic.Int32) {
+func blobDigest(blob []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(blob)) }
+
+// diskOwnershipImage is the manifest and config of an image of one layer,
+// layerBlob of mediaType, whose config sets userSpec.
+func diskOwnershipImage(t testing.TB, userSpec, mediaType string, layerBlob []byte) (manifest, config []byte) {
 	t.Helper()
-	layerDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(layerBlob))
-	cfgBytes, err := json.Marshal(map[string]any{
+	config, err := json.Marshal(map[string]any{
 		"os":           "linux",
 		"architecture": "amd64",
 		"config": map[string]any{
@@ -100,21 +100,29 @@ func startDiskOwnershipRegistryWithLayer(t *testing.T, repo, ref, userSpec, medi
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfgDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(cfgBytes))
-	manifestBytes, err := json.Marshal(map[string]any{
+	manifest, err = json.Marshal(map[string]any{
 		"schemaVersion": 2,
 		"mediaType":     "application/vnd.oci.image.manifest.v1+json",
-		"config":        map[string]any{"digest": cfgDigest, "size": len(cfgBytes)},
+		"config":        map[string]any{"digest": blobDigest(config), "size": len(config)},
 		"layers": []map[string]any{{
 			"mediaType": mediaType,
-			"digest":    layerDigest,
+			"digest":    blobDigest(layerBlob),
 			"size":      len(layerBlob),
 		}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifestDigest = fmt.Sprintf("sha256:%x", sha256.Sum256(manifestBytes))
+	return manifest, config
+}
+
+// startDiskOwnershipRegistryWithLayer serves an image of one layer, layerBlob
+// of mediaType, whose config sets userSpec.
+func startDiskOwnershipRegistryWithLayer(t *testing.T, repo, ref, userSpec, mediaType string, layerBlob []byte) (host, manifestDigest string, layerHits *atomic.Int32) {
+	t.Helper()
+	manifestBytes, cfgBytes := diskOwnershipImage(t, userSpec, mediaType, layerBlob)
+	manifestDigest = blobDigest(manifestBytes)
+	cfgDigest, layerDigest := blobDigest(cfgBytes), blobDigest(layerBlob)
 	layerHits = &atomic.Int32{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -132,6 +140,55 @@ func startDiskOwnershipRegistryWithLayer(t *testing.T, repo, ref, userSpec, medi
 	}))
 	t.Cleanup(srv.Close)
 	return strings.TrimPrefix(srv.URL, "http://"), manifestDigest, layerHits
+}
+
+// awaitImageUserRead waits for a background read of an image's user to end.
+func awaitImageUserRead(t *testing.T, read *imageUserRead) {
+	t.Helper()
+	select {
+	case <-read.done:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("the read of %s's user never ended", read.image)
+	}
+}
+
+// passThroughRead runs pass and, if it started a background read of app's image
+// user, the pass that the read's end wakes.
+func passThroughRead(t *testing.T, r *AppReconciler, app client.ObjectKey, pass func()) {
+	t.Helper()
+	before, _ := r.imageUserReads.Load(app)
+	pass()
+	if started, ok := r.imageUserReads.Load(app); ok && started != before {
+		awaitImageUserRead(t, started.(*imageUserRead))
+		pass()
+	}
+}
+
+// resolveDiskOwnerPasses is reconcileDiskOwnerBeforeDispatch over the passes a
+// background read spans, the last of which must let the deploy go on.
+func resolveDiskOwnerPasses(t *testing.T, r *AppReconciler, app *appv1alpha1.App, image, configUser string, hasConfigUser bool) {
+	t.Helper()
+	var held bool
+	var err error
+	passThroughRead(t, r, client.ObjectKeyFromObject(app), func() {
+		_, held, err = r.reconcileDiskOwnerBeforeDispatch(t.Context(), app, image, configUser, hasConfigUser)
+	})
+	if err != nil || held {
+		t.Fatalf("reconcileDiskOwnerBeforeDispatch held = %v, err = %v", held, err)
+	}
+}
+
+// reconcilePasses reconciles app passes times, each through the read it starts.
+func reconcilePasses(t *testing.T, r *AppReconciler, app client.Object, passes int) {
+	t.Helper()
+	key := client.ObjectKeyFromObject(app)
+	for range passes {
+		passThroughRead(t, r, key, func() {
+			if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}); err != nil {
+				t.Fatalf("Reconcile err = %v", err)
+			}
+		})
+	}
 }
 
 func assertDiskChownInitContainer(t *testing.T, dep *appsv1.Deployment, helper string, wantCmd []string, userNamespaces bool) {
@@ -333,16 +390,12 @@ func TestResolveDiskOwnerBuiltAndPrebuilt(t *testing.T) {
 		r := &AppReconciler{Client: cl, Scheme: scheme, BackupHelperImage: helper, HTTPClient: http.DefaultClient}
 		pinned := host + "/chainguard/minio@" + digest
 
-		if _, held, err := r.reconcileDiskOwnerBeforeDispatch(context.Background(), app, pinned, "65532", true); err != nil || held {
-			t.Fatalf("reconcileDiskOwnerBeforeDispatch held = %v, err = %v", held, err)
-		}
+		resolveDiskOwnerPasses(t, r, app, pinned, "65532", true)
 		assertResolvedDiskOwner(t, app, 65532, 65532)
 		if got := layerHits.Load(); got != 1 {
 			t.Errorf("layer hits = %d, want 1", got)
 		}
-		if _, held, err := r.reconcileDiskOwnerBeforeDispatch(context.Background(), app, pinned, "", false); err != nil || held {
-			t.Fatalf("cached reconcileDiskOwnerBeforeDispatch held = %v, err = %v", held, err)
-		}
+		resolveDiskOwnerPasses(t, r, app, pinned, "", false)
 		if got := layerHits.Load(); got != 1 {
 			t.Errorf("layer hits after cache = %d, want 1", got)
 		}
@@ -374,9 +427,7 @@ func TestResolveDiskOwnerBuiltAndPrebuilt(t *testing.T) {
 		}
 		builtImage := host + "/" + repo + "@" + digest
 
-		if _, held, err := r.reconcileDiskOwnerBeforeDispatch(context.Background(), app, builtImage, "www-data:www-data", true); err != nil || held {
-			t.Fatalf("reconcileDiskOwnerBeforeDispatch held = %v, err = %v", held, err)
-		}
+		resolveDiskOwnerPasses(t, r, app, builtImage, "www-data:www-data", true)
 		assertResolvedDiskOwner(t, app, 33, 33)
 		if got := layerHits.Load(); got != 1 {
 			t.Errorf("layer hits = %d, want 1", got)
@@ -399,9 +450,7 @@ func TestResolveDiskOwnerBuiltAndPrebuilt(t *testing.T) {
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
 		r := &AppReconciler{Client: cl, Scheme: scheme, BackupHelperImage: helper, HTTPClient: http.DefaultClient}
 
-		if _, held, err := r.reconcileDiskOwnerBeforeDispatch(context.Background(), app, host+"/acme/worker@"+digest, "", false); err != nil || held {
-			t.Fatalf("reconcileDiskOwnerBeforeDispatch held = %v, err = %v", held, err)
-		}
+		resolveDiskOwnerPasses(t, r, app, host+"/acme/worker@"+digest, "", false)
 		assertResolvedDiskOwner(t, app, 1000, 0)
 		if got := layerHits.Load(); got != 0 {
 			t.Errorf("layer hits = %d, want 0 for numeric uid:gid", got)
@@ -443,11 +492,7 @@ func TestResolveDiskOwnerUnknownUserFailsClosedBeforeDispatch(t *testing.T) {
 
 	// The failure is the release's verdict: the image is not read again for it
 	// (w9-routine/178).
-	for range 3 {
-		if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	reconcilePasses(t, r, app, 3)
 	if got := layerHits.Load(); got != 1 {
 		t.Errorf("layer hits = %d, want the image's files read once", got)
 	}
@@ -516,11 +561,7 @@ func TestResolveDiskOwnerZstdWindowOverTheCapFailsTheDeployOnce(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(app).WithObjects(app).Build()
 	r := &AppReconciler{Client: cl, Scheme: scheme, Mode: ModeKubernetes, BackupHelperImage: helper, HTTPClient: http.DefaultClient}
 
-	for range 3 {
-		if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	reconcilePasses(t, r, app, 3)
 	if got := layerHits.Load(); got != 1 {
 		t.Errorf("layer hits = %d, want the layer read once", got)
 	}
@@ -596,7 +637,9 @@ func TestDiskOwnerReadWaitEndsAtTheRolloutBudget(t *testing.T) {
 			start, live, dispatched := clock.now, appv1alpha1.App{}, false
 			for !dispatched && live.Status.Phase != appv1alpha1.PhaseFailed && clock.now.Sub(start) < 2*registryWaitBound {
 				layers.down = tc.recovers == 0 || clock.now.Sub(start) < tc.recovers
-				res, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: key})
+				var res ctrl.Result
+				var err error
+				passThroughRead(t, r, key, func() { res, err = r.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}) })
 				if err != nil && layers.down {
 					t.Fatalf("after %v: %v", clock.now.Sub(start), err)
 				}
@@ -656,11 +699,7 @@ func TestReconcileDiskOwnershipEndToEnd(t *testing.T) {
 			HTTPClient:        http.DefaultClient,
 		}
 
-		for range 3 {
-			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
-				t.Fatalf("Reconcile err = %v", err)
-			}
-		}
+		reconcilePasses(t, r, app, 3)
 
 		var pvc corev1.PersistentVolumeClaim
 		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: diskPVCName(app.Name)}, &pvc); err != nil {
@@ -705,11 +744,7 @@ func TestReconcileDiskOwnershipEndToEnd(t *testing.T) {
 			HTTPClient:        http.DefaultClient,
 		}
 
-		for range 3 {
-			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
-				t.Fatalf("Reconcile err = %v", err)
-			}
-		}
+		reconcilePasses(t, r, app, 3)
 
 		var dep appsv1.Deployment
 		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err != nil {
@@ -743,11 +778,7 @@ func TestReconcileDiskOwnershipEndToEnd(t *testing.T) {
 			HTTPClient:        http.DefaultClient,
 		}
 
-		for range 3 {
-			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
-				t.Fatalf("Reconcile err = %v", err)
-			}
-		}
+		reconcilePasses(t, r, app, 3)
 
 		var dep appsv1.Deployment
 		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err != nil {
@@ -795,11 +826,7 @@ func TestReconcileDiskOwnershipEndToEnd(t *testing.T) {
 			HTTPClient:        http.DefaultClient,
 		}
 
-		for range 3 {
-			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
-				t.Fatalf("initial Reconcile err = %v", err)
-			}
-		}
+		reconcilePasses(t, r, app, 3)
 		// Trigger a restart and a subsequent deploy generation.
 		var cur appv1alpha1.App
 		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &cur); err != nil {
@@ -810,11 +837,7 @@ func TestReconcileDiskOwnershipEndToEnd(t *testing.T) {
 		if err := cl.Update(context.Background(), &cur); err != nil {
 			t.Fatal(err)
 		}
-		for range 2 {
-			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
-				t.Fatalf("post-restart Reconcile err = %v", err)
-			}
-		}
+		reconcilePasses(t, r, app, 2)
 
 		var dep appsv1.Deployment
 		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err != nil {
@@ -878,9 +901,7 @@ func TestResolveDiskOwnerNilHTTPClientStaysOffline(t *testing.T) {
 				Registry:          tc.registry,
 				BackupHelperImage: helper,
 			}
-			if _, held, err := r.reconcileDiskOwnerBeforeDispatch(context.Background(), app, tc.image, "", false); err != nil || held {
-				t.Fatalf("reconcileDiskOwnerBeforeDispatch with nil HTTPClient held = %v, err = %v", held, err)
-			}
+			resolveDiskOwnerPasses(t, r, app, tc.image, "", false)
 			if app.Status.Disk != nil && app.Status.Disk.Owner != nil {
 				t.Fatalf("expected nil disk owner when HTTPClient is nil, got %+v", app.Status.Disk.Owner)
 			}

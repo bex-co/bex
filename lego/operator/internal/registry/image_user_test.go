@@ -346,3 +346,46 @@ func TestReadImageUserTellsADamagedLayerFromAFailedRead(t *testing.T) {
 		}
 	}
 }
+
+// The decompressed bytes of one read are capped across an image's layers, not
+// only within each: past the cap the image cannot be read, and up to it, it is.
+func TestReadImageUserCapsTheDecompressedBytesOfAllLayers(t *testing.T) {
+	layer := func(compression string, files map[string]string) (testImageLayer, int64) {
+		_, plain, _ := buildTarLayer(t, "tar", files)
+		mediaType, blob, digest := buildTarLayer(t, compression, files)
+		return testImageLayer{mediaType: mediaType, blob: blob, digest: digest}, int64(len(plain))
+	}
+	passwd, total := layer("tar", map[string]string{"etc/passwd": "app:x:1000:1000::/app:/bin/sh\n"})
+	data := map[string]string{"data": strings.Repeat("x", 64<<10)}
+	plain, padding := layer("tar", data)
+	gzipped, _ := layer("gzip", data)
+	zstded, _ := layer("zstd", data)
+	layers := []testImageLayer{passwd, plain, gzipped, zstded}
+	total += 3 * padding
+
+	previous := maxImageUserDecompressedBytes
+	t.Cleanup(func() { maxImageUserDecompressedBytes = previous })
+	for _, tc := range []struct {
+		name   string
+		limit  int64
+		refuse bool
+	}{
+		{"the layers together at the cap", total, false},
+		{"the layers together past the cap, none of them alone", 2 * padding, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			maxImageUserDecompressedBytes = tc.limit
+			reg := newFakeUserRegistry(t, "acme/app", "v1", "app", layers)
+			user, err := readImageUser(t.Context(), reg.server.Client(), reg.host, "acme/app", "v1", "", DefaultPlatform)
+			if !tc.refuse {
+				if err != nil || user != (ImageUser{UID: 1000, GID: 1000}) {
+					t.Fatalf("readImageUser = %+v, %v, want 1000:1000", user, err)
+				}
+				return
+			}
+			if _, ok := errors.AsType[*UnusableImageError](err); !ok || !errors.Is(err, errImageUserDecompressed) {
+				t.Fatalf("readImageUser = %+v, %v, want an unusable image over the cap", user, err)
+			}
+		})
+	}
+}

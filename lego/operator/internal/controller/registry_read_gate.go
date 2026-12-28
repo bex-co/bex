@@ -51,7 +51,9 @@ const (
 // in place of waiting, whenever either bound or the breaker says no, which frees
 // the worker at once. There is deliberately no global slot: it would move the
 // starvation onto other tenants' image deploys. Reads of the platform's own
-// registry are not tenant-controlled and do not pass through.
+// registry are not tenant-controlled and do not pass through. The read of an
+// image's user, which may stream whole layers, holds no worker: it runs in the
+// background, from either registry (imageUserRead, disk_ownership.go).
 type registryReadGate struct {
 	mu          sync.Mutex
 	now         func() time.Time
@@ -87,8 +89,8 @@ func registryRetryDelay(failures int) time.Duration {
 
 // acquire admits one read of host by workspace, or says how long to wait. The
 // caller reports the outcome through release: failure is the error of a read
-// that did not get an answer (a timeout or a transient status), nil for any
-// other.
+// that did not get an answer (a timeout or a transient status),
+// context.Canceled for one its caller stopped, nil for any other.
 func (g *registryReadGate) acquire(host, workspace string) (release func(failure error), retryAfter time.Duration, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -131,14 +133,16 @@ func (g *registryReadGate) finish(host, workspace string, failure error) {
 		return
 	}
 	h.inflight--
-	h.atProxy = netutil.ProxyFailed(failure)
-	if failure != nil {
+	switch {
+	case errors.Is(failure, context.Canceled): // stopped by bex: no verdict on the host
+	case failure != nil:
+		h.atProxy = netutil.ProxyFailed(failure)
 		h.failures++
 		h.openUntil = g.now().Add(registryRetryDelay(h.failures))
-		return
+	default:
+		h.atProxy, h.failures, h.openUntil = false, 0, time.Time{}
 	}
-	h.failures, h.openUntil = 0, time.Time{}
-	if h.inflight == 0 {
+	if h.failures == 0 && h.inflight == 0 {
 		delete(g.hosts, host)
 	}
 }
@@ -249,7 +253,9 @@ func gatedRegistryRead(ctx context.Context, gate *registryReadGate, host, namesp
 	}
 	err := read()
 	var failure error
-	if transient, ok := errors.AsType[*registry.TransientError](err); ok && ctx.Err() == nil {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		failure = context.Canceled
+	} else if transient, ok := errors.AsType[*registry.TransientError](err); ok && ctx.Err() == nil {
 		failure = transient
 	}
 	release(failure)

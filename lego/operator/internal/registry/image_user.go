@@ -18,7 +18,6 @@ package registry
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -45,6 +44,31 @@ const (
 	// per layer so a decompression bomb cannot spin operator CPU.
 	maxImageUserLayerDecompressedBytes = 4 << 30
 )
+
+// maxImageUserDecompressedBytes caps the decompressed bytes one read scans
+// across all of an image's layers, at four times the largest compressed image
+// bex runs: image layers compress two to three times. A variable so that a test
+// can lower it.
+var maxImageUserDecompressedBytes = 4 * appv1alpha1.MaxImageCompressedBytes
+
+// errImageUserDecompressed is a layer read stopped at that cap.
+var errImageUserDecompressed = errors.New("the image's layers decompress to more than bex reads to find its user; set the image's USER to a numeric uid:gid, which bex resolves without reading layers")
+
+// cappedReader reads r and takes what it reads off left, which the readers of
+// one image's layers share. Once more than left was read, it fails.
+type cappedReader struct {
+	r    io.Reader
+	left *int64
+}
+
+func (c cappedReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	*c.left -= int64(n)
+	if *c.left < 0 {
+		return n, errImageUserDecompressed
+	}
+	return n, err
+}
 
 // ImageUser is the resolved numeric runtime identity of a container image.
 // UID == 0 means the image runs as root and needs no disk mount-root chown.
@@ -157,6 +181,7 @@ func readIdentityFiles(ctx context.Context, session *repoSession, layers []layer
 	passwdDone := !needPasswd
 	groupDone := !needGroup
 	var totalCompressed int64
+	decompressedLeft := maxImageUserDecompressedBytes
 
 	for i := len(layers) - 1; i >= 0 && (!passwdDone || !groupDone); i-- {
 		layer := layers[i]
@@ -171,7 +196,7 @@ func readIdentityFiles(ctx context.Context, session *repoSession, layers []layer
 		}
 		totalCompressed += layer.Size
 
-		found, err := scanLayerIdentityFiles(ctx, streamSession, layer, !passwdDone, !groupDone)
+		found, err := scanLayerIdentityFiles(ctx, streamSession, layer, &decompressedLeft, !passwdDone, !groupDone)
 		if errors.Is(err, errLayerZstdWindow) {
 			return nil, nil, fmt.Errorf("layer %s: %w; recompress it with gzip, or with zstd at level 20 or lower and without --long, or set the image's USER to a numeric uid:gid, which bex resolves without reading layers", layer.Digest, errLayerZstdWindow)
 		}
@@ -206,7 +231,7 @@ type layerIdentityResult struct {
 	etcOpaque     bool
 }
 
-func scanLayerIdentityFiles(ctx context.Context, session *repoSession, layer layerDescriptor, wantPasswd, wantGroup bool) (layerIdentityResult, error) {
+func scanLayerIdentityFiles(ctx context.Context, session *repoSession, layer layerDescriptor, decompressedLeft *int64, wantPasswd, wantGroup bool) (layerIdentityResult, error) {
 	resp, err := session.doStream(ctx, http.MethodGet, "blobs/"+layer.Digest)
 	if err != nil {
 		return layerIdentityResult{}, err
@@ -214,11 +239,12 @@ func scanLayerIdentityFiles(ctx context.Context, session *repoSession, layer lay
 	defer func() { _ = resp.Body.Close() }()
 
 	limited := io.LimitReader(answerBody{resp.Body}, layer.Size+1)
-	tarReader, closeDecompressor, err := openLayerTar(limited, layer.MediaType)
+	stream, closeDecompressor, err := openLayerTarReader(limited, layer.MediaType)
 	if err != nil {
-		return layerIdentityResult{}, err
+		return layerIdentityResult{}, fmt.Errorf("open image layer %s: %w", layer.Digest, err)
 	}
 	defer closeDecompressor()
+	tarReader := tar.NewReader(cappedReader{io.LimitReader(stream, maxImageUserLayerDecompressedBytes), decompressedLeft})
 
 	var res layerIdentityResult
 	for {
@@ -256,29 +282,6 @@ func scanLayerIdentityFiles(ctx context.Context, session *repoSession, layer lay
 			}
 			res.group, res.groupSet = data, true
 		}
-	}
-}
-
-func openLayerTar(r io.Reader, mediaType string) (*tar.Reader, func(), error) {
-	switch mediaType {
-	case "application/vnd.oci.image.layer.v1.tar+gzip",
-		"application/vnd.docker.image.rootfs.diff.tar.gzip":
-		gz, err := gzip.NewReader(r)
-		if err != nil {
-			return nil, func() {}, fmt.Errorf("open gzip layer: %w", err)
-		}
-		return tar.NewReader(io.LimitReader(gz, maxImageUserLayerDecompressedBytes)), func() { _ = gz.Close() }, nil
-	case "application/vnd.oci.image.layer.v1.tar+zstd":
-		dec, closeDec, err := openLayerZstd(r)
-		if err != nil {
-			return nil, func() {}, fmt.Errorf("open zstd layer: %w", err)
-		}
-		return tar.NewReader(io.LimitReader(dec, maxImageUserLayerDecompressedBytes)), closeDec, nil
-	case "application/vnd.oci.image.layer.v1.tar",
-		"application/vnd.docker.image.rootfs.diff.tar":
-		return tar.NewReader(io.LimitReader(r, maxImageUserLayerDecompressedBytes)), func() {}, nil
-	default:
-		return nil, func() {}, fmt.Errorf("unsupported image layer media type %q", mediaType)
 	}
 }
 

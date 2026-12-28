@@ -633,6 +633,46 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 			Entry("a failed request", 0, reasonImageRegistryUnavailable, imageRegistryWaitMessage, registryRetryDelay(2)),
 		)
 
+		// A disk's first deploy reads the image's layers for the user it runs as,
+		// in the background: the pass that waits for it holds the serving release
+		// the same way.
+		It("keeps the serving release following the App while the next one's image user is read", func() {
+			f := newFixture("reads-user", appv1alpha1.TypeWebService, "starter", served, http.StatusOK)
+			layers := newLayerRegistry(GinkgoTB(), "traefik/whoami")
+			f.r.HTTPClient = &http.Client{Transport: layers}
+			f.r.BackupHelperImage = "ghcr.io/bex-co/bex@sha256:" + strings.Repeat("a", 64)
+			pass(f)
+			goLive(f)
+			servedTemplate := envtestDeployment(f.nn).Spec.Template.DeepCopy()
+
+			By("deploying with a disk")
+			update(f, func(app *appv1alpha1.App) {
+				app.Spec.Disk = &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 1}
+				metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, strconv.FormatInt(app.Generation+1, 10))
+			})
+			waiting := func() {
+				GinkgoHelper()
+				Expect(stall(f).Reason).To(Equal("Deploying"))
+				Expect(envtestApp(f.nn).Status.ActiveRevision).To(Equal("rev-1"))
+				Expect(equality.Semantic.DeepEqual(*servedTemplate, envtestDeployment(f.nn).Spec.Template)).To(BeTrue())
+			}
+			waiting()
+			update(f, func(app *appv1alpha1.App) {
+				app.Spec.SetIPAllowListEntries([]appv1alpha1.IPAllowEntry{{CIDR: "203.0.113.0/24", Description: "testnet"}})
+			})
+			Expect(middleware(f, "-ip-allow")).To(Equal([]any{"203.0.113.0/24"}))
+			waiting()
+
+			By("the read ending: the release rolls out")
+			read, ok := f.r.imageUserReads.Load(f.nn)
+			Expect(ok).To(BeTrue())
+			layers.letGo("traefik/whoami")
+			Eventually(read.(*imageUserRead).done).Should(BeClosed())
+			pass(f)
+			Expect(layers.readCount("traefik/whoami")).To(Equal(1))
+			Expect(storedDiskChownContainer(envtestDeployment(f.nn).Spec.Template.Spec)).NotTo(BeNil())
+		})
+
 		It("keeps a first release on its plain wait", func() {
 			f, _, _ := newDelayedFixture("delayed-first", delayed, http.StatusServiceUnavailable)
 			pass(f)

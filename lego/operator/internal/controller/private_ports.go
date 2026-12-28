@@ -226,16 +226,21 @@ func (r *AppReconciler) scanPrivatePorts(ctx context.Context, app *appv1alpha1.A
 		defer release()
 		sweep.next = r.sweepPrivatePorts(context.WithoutCancel(ctx), snapshot, revision, pod)
 		close(sweep.done) // before the wake, so the woken pass finds the record
-		if r.privatePortSwept == nil {
-			return
-		}
-		wake := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: snapshot.Name, Namespace: snapshot.Namespace}}
-		select {
-		case r.privatePortSwept <- event.GenericEvent{Object: wake}:
-		default: // the channel is full: the App's own requeue takes the record
-		}
+		r.wakeApp(client.ObjectKeyFromObject(snapshot))
 	}()
 	return nil
+}
+
+// wakeApp enqueues an App whose background work ended. A full channel drops the
+// wake, and the App's own requeue takes the result.
+func (r *AppReconciler) wakeApp(app client.ObjectKey) {
+	if r.appWoken == nil {
+		return
+	}
+	select {
+	case r.appWoken <- event.GenericEvent{Object: &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}}}:
+	default:
+	}
 }
 
 // sweepPrivatePorts reads the listeners of pod, a Ready instance of app's
