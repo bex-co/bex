@@ -93,3 +93,12 @@ for pair in compile:26 eof-always:23; do
   [ "$status" -eq "${pair#*:}" ]
   printf 'PASS: %s preserves exit %s\n' "$FAKE_MODE" "$status"
 done
+
+# Whatever the calendar says, the generated header names the year it was
+# committed with, or `make generate` would leave it stale every January.
+printf '#!/usr/bin/env bash\necho 2099\n' > "$work/fakes/date"
+chmod +x "$work/fakes/date"
+committed=$(sed -n 's/^Copyright \([0-9]*\)\.$/\1/p' "$operator/../types/v1alpha1/zz_generated.deepcopy.go")
+recipe=$(make --no-print-directory -n -C "$operator" generate)
+[[ "$recipe" == *",year=$committed "* ]]
+echo "PASS: the generated header keeps the year $committed"

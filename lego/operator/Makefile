@@ -1,7 +1,8 @@
 # Image URL to use all building/pushing image targets
 IMG ?= controller:latest
-# YEAR defines the year value used for substituting the YEAR placeholder in the boilerplate header.
-YEAR ?= $(shell date +%Y)
+# YEAR is the year in the generated code's license header: the one it was first committed with, never today's, which
+# would leave the committed file stale, and CI red, from the first of January.
+YEAR ?= 2026
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -78,7 +79,7 @@ test: test-tool-download manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(ENVTEST_ASSETS_DIR)" -p path)" $(HEAVY_LOCK) python3 -B "$(CURDIR)/../../scripts/envtest_procs.py" run $$PPID go test -timeout 30m $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
 .PHONY: test-tool-download
-test-tool-download: ## Test pinned tool download retries without network access.
+test-tool-download: ## Test pinned tool download retries, and the generated header's year, without network access.
 	bash hack/go-install.test.sh
 
 # TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
