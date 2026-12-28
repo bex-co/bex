@@ -21,6 +21,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -218,8 +219,10 @@ func TestSandboxCostIsABillingDetail(t *testing.T) {
 		t.Errorf("an Admin's bex CLI reads cost %v, want 0.2001", got)
 	}
 
-	// REST keeps Render's sandbox shape, which has no cost (t006).
-	if code, body := f.do(t, http.MethodGet, "/v1/sandboxes/"+running+"?ownerId="+f.ws, ""); code != http.StatusOK || strings.Contains(body, "cost") {
+	// REST keeps Render's sandbox shape, which has no cost (t006). Field names
+	// only: an id begins with its time, and for two minutes ids read dcost….
+	costField := regexp.MustCompile(`(?i)"\w*cost\w*":`)
+	if code, body := f.do(t, http.MethodGet, "/v1/sandboxes/"+running+"?ownerId="+f.ws, ""); code != http.StatusOK || costField.MatchString(body) {
 		t.Errorf("REST get = %d %s, want Render's shape without a cost", code, body)
 	}
 
