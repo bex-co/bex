@@ -6190,9 +6190,10 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 	}
 
 	// A static_site must be reachable at a host (there is no in-cluster-only mode
-	// for served content — the static-server dispatches by Host).
+	// for served content — the static-server dispatches by Host), unless its
+	// owner turned the platform subdomain off before a custom domain verified.
 	hosts := app.Spec.EffectiveHosts(app.Name, r.BaseDomain)
-	if len(hosts) == 0 {
+	if staticHostMissing(app, hosts) {
 		// A static site fails loudly here, and always has. That asymmetry is
 		// what w7/m79 closes for web services, which produced the identical
 		// no-host state in silence.
@@ -6228,7 +6229,7 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 	// site, where it would answer "no static site for host" (w4/m235).
 	if published && firstPublish && r.ActivatorService != "" {
 		recordStaticRevision(app, rev, published)
-		setStatusURLs(app, hosts)
+		setServingURLs(app, hosts)
 		if err := updateStatusIfChanged(ctx, r.Client, app); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -6244,7 +6245,7 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 	app.Status.RunningReplicas = nil
 	recordStaticRevision(app, rev, published)
 	app.Status.ObservedGeneration = app.Generation
-	setStatusURLs(app, hosts)
+	setServingURLs(app, hosts)
 	meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{
 		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: "Published",
 		Message: "static site published and served from the object-store origin", ObservedGeneration: app.Generation,
@@ -6264,6 +6265,15 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 	}
 	logf.FromContext(ctx).Info("static site running", "name", app.Name, "revision", rev, "image", image)
 	return next, nil
+}
+
+// staticHostMissing reports a static site that has no host though its owner
+// did not turn the platform subdomain off: the installation has no base
+// domain, or the App is not exposed. One whose owner did is unrouted by
+// choice, as setPublicRoutingCondition reads it, and runs, deploys and
+// suspends with no Ingress and no URL (w3-routine/278).
+func staticHostMissing(app *appv1alpha1.App, hosts []string) bool {
+	return len(hosts) == 0 && app.Spec.SubdomainPolicy != appv1alpha1.SubdomainPolicyDisabled
 }
 
 // convergeStaticRouting points a static site's hosts at the shared
@@ -9513,7 +9523,7 @@ func (r *AppReconciler) holdServingRelease(ctx context.Context, app *appv1alpha1
 // over; status is the build's to write, so it is left as the halt left it.
 func (r *AppReconciler) holdPendingStaticArtifact(ctx context.Context, app *appv1alpha1.App, buildHalt ctrl.Result) (bool, ctrl.Result, error) {
 	hosts := app.Spec.EffectiveHosts(app.Name, r.BaseDomain)
-	if !releaseHasServed(app) || len(hosts) == 0 {
+	if !releaseHasServed(app) || staticHostMissing(app, hosts) {
 		return false, ctrl.Result{}, nil
 	}
 	if _, err := r.convergeStaticRouting(ctx, app, hosts); err != nil {

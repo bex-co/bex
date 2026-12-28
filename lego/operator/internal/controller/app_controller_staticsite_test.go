@@ -18,6 +18,7 @@ package controller
 
 import (
 	"fmt"
+	"strconv"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -782,6 +783,182 @@ var _ = Describe("reconciling a static_site App", func() {
 
 		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
 		Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseFailed))
+	})
+
+	// w3-routine/278: a custom domain that has not verified yet is enough to turn
+	// the platform subdomain off, and leaves the site with no host at all. Its
+	// owner chose that, so nothing failed: deploys, suspends and resumes go on,
+	// and only the route and the URL are gone, as on a web service.
+	Context("with its platform subdomain off and no other host (w3-routine/278)", func() {
+		update := func(nn types.NamespacedName, mutate func(*appv1alpha1.App)) {
+			GinkgoHelper()
+			app := envtestApp(nn)
+			mutate(app)
+			Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		}
+		setPolicy := func(nn types.NamespacedName, policy string) {
+			GinkgoHelper()
+			update(nn, func(app *appv1alpha1.App) { app.Spec.SubdomainPolicy = policy })
+		}
+		// deploy opens a new release, stamped at the generation it writes, and
+		// returns its revision.
+		deploy := func(nn types.NamespacedName, at string) string {
+			GinkgoHelper()
+			update(nn, func(app *appv1alpha1.App) {
+				app.Spec.RestartedAt = at
+				metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, strconv.FormatInt(app.Generation+1, 10))
+			})
+			return revFor(envtestApp(nn))
+		}
+		finishPublish := func(name, rev string) {
+			GinkgoHelper()
+			job := &batchv1.Job{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: publish.JobName(name, rev), Namespace: ns}, job)).To(Succeed())
+			completeEnvtestJob(job, metav1.Now())
+		}
+		expectNoIngress := func(nn types.NamespacedName) {
+			GinkgoHelper()
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, nn, &networkingv1.Ingress{}))).To(BeTrue(), "a site with no host has no Ingress")
+		}
+		expectUnrouted := func(nn types.NamespacedName, phase appv1alpha1.AppPhase, readyReason string) {
+			GinkgoHelper()
+			app := envtestApp(nn)
+			ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
+			Expect(ready).NotTo(BeNil())
+			Expect(ready.Reason).To(Equal(readyReason), ready.Message)
+			Expect(app.Status.Phase).To(Equal(phase))
+			Expect(app.Status.URL).To(BeEmpty())
+			Expect(app.Status.URLs).To(BeEmpty())
+			Expect(meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionPublicRouting)).To(BeNil(),
+				"the owner chose to have no address, so there is no routing to report")
+			expectNoIngress(nn)
+		}
+		expectRouted := func(nn types.NamespacedName) {
+			GinkgoHelper()
+			ing := &networkingv1.Ingress{}
+			Expect(k8sClient.Get(ctx, nn, ing)).To(Succeed())
+			Expect(ing.Spec.Rules).To(HaveLen(1))
+			Expect(ing.Spec.Rules[0].Host).To(Equal(nn.Name + ".onbex.co"))
+			Expect(ing.Spec.Rules[0].HTTP.Paths[0].Backend.Service.Name).To(Equal(staticServerAliasName(nn.Name)))
+			app := envtestApp(nn)
+			Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
+			Expect(app.Status.URL).To(Equal("https://" + nn.Name + ".onbex.co"))
+		}
+		withActivator := func() *AppReconciler {
+			r := staticReconciler()
+			r.ActivatorService, r.ActivatorNamespace, r.ActivatorPort = "bex-activator", "bex-system", 8888
+			return r
+		}
+		create := func(name, policy string) types.NamespacedName {
+			GinkgoHelper()
+			nn := types.NamespacedName{Name: name, Namespace: ns}
+			Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns,
+					Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}},
+				Spec: appv1alpha1.AppSpec{
+					Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/bex-co/site", PublishPath: "dist",
+					Expose: true, SubdomainPolicy: policy,
+				},
+			})).To(Succeed())
+			return nn
+		}
+		served := func(name string) types.NamespacedName {
+			GinkgoHelper()
+			nn := create(name, "")
+			app := envtestApp(nn)
+			app.Status.ActiveRevision = "rev-1"
+			Expect(k8sClient.Status().Update(ctx, app)).To(Succeed())
+			reconcileN(withActivator(), nn)
+			expectRouted(nn)
+			return nn
+		}
+		BeforeEach(func() {
+			credential := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "static-s3", Namespace: ns},
+				Data:       map[string][]byte{"AWS_ACCESS_KEY_ID": []byte("a"), "AWS_SECRET_ACCESS_KEY": []byte("s")},
+			}
+			Expect(k8sClient.Create(ctx, credential)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, credential) })
+		})
+
+		// unrouted is a served site whose owner then turned the subdomain off. Its
+		// passes may fail, so each spec reports its own case.
+		unrouted := func(name string) types.NamespacedName {
+			GinkgoHelper()
+			nn := served(name)
+			setPolicy(nn, appv1alpha1.SubdomainPolicyDisabled)
+			reconcileFailing(withActivator(), nn)
+			return nn
+		}
+
+		It("keeps running with no URL, and routes again once the subdomain is back", func() {
+			nn := unrouted("site-nohost")
+			expectUnrouted(nn, appv1alpha1.PhaseRunning, "Published")
+
+			setPolicy(nn, appv1alpha1.SubdomainPolicyEnabled)
+			reconcileN(withActivator(), nn)
+			expectRouted(nn)
+		})
+
+		It("takes a deploy live, which serves once the subdomain is back", func() {
+			nn := unrouted("site-nohost-deploy")
+			rev := deploy(nn, "2026-12-27T09:00:00Z")
+			reconcileFailing(withActivator(), nn)
+			finishPublish(nn.Name, rev)
+			reconcileFailing(withActivator(), nn)
+			app := envtestApp(nn)
+			Expect(app.Status.ActiveRevision).To(Equal(rev), "the deploy goes live")
+			Expect(app.Status.StaticPrefix).To(HaveSuffix("/" + rev + "/"))
+			expectUnrouted(nn, appv1alpha1.PhaseRunning, "Published")
+
+			setPolicy(nn, appv1alpha1.SubdomainPolicyEnabled)
+			reconcileN(withActivator(), nn)
+			expectRouted(nn)
+			Expect(envtestApp(nn).Status.ActiveRevision).To(Equal(rev))
+		})
+
+		It("reads suspended while suspended, and running once resumed", func() {
+			nn := unrouted("site-nohost-suspend")
+			update(nn, func(app *appv1alpha1.App) { app.Spec.Suspended = true })
+			reconcileFailing(withActivator(), nn)
+			expectUnrouted(nn, appv1alpha1.PhaseHibernated, reasonSuspended)
+
+			update(nn, func(app *appv1alpha1.App) { app.Spec.Suspended = false })
+			reconcileN(withActivator(), nn)
+			expectUnrouted(nn, appv1alpha1.PhaseRunning, "Published")
+		})
+
+		It("publishes the first deploy of a site created with it off", func() {
+			nn := create("site-nohost-first", appv1alpha1.SubdomainPolicyDisabled)
+			reconcileN(withActivator(), nn)
+			finishPublish(nn.Name, "rev-1")
+			reconcileN(withActivator(), nn)
+			expectUnrouted(nn, appv1alpha1.PhaseRunning, "Published")
+			Expect(envtestApp(nn).Status.ActiveRevision).To(Equal("rev-1"))
+		})
+
+		It("drops the route at once when it is turned off while a deploy publishes", func() {
+			nn := served("site-nohost-publishing")
+			deploy(nn, "2026-12-27T09:00:00Z")
+			reconcileN(withActivator(), nn)
+			setPolicy(nn, appv1alpha1.SubdomainPolicyDisabled)
+			reconcileN(withActivator(), nn)
+			Expect(envtestApp(nn).Status.ActiveRevision).To(Equal("rev-1"), "precondition: the deploy still publishes")
+			expectNoIngress(nn)
+		})
+
+		It("still fails a site that has no host because the installation has no base domain", func() {
+			nn := create("site-nobasedomain", "")
+			app := envtestApp(nn)
+			app.Status.ActiveRevision = "rev-1"
+			Expect(k8sClient.Status().Update(ctx, app)).To(Succeed())
+			r := withActivator()
+			r.BaseDomain = ""
+			reconcileFailing(r, nn)
+			app = envtestApp(nn)
+			Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseFailed))
+			Expect(meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady).Reason).To(Equal("BadSpec"))
+		})
 	})
 
 	It("fails a static_site when the object store is unconfigured", func() {
