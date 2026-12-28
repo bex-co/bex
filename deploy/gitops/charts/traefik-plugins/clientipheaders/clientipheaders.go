@@ -999,6 +999,10 @@ func (o *originServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		trace := &httptrace.ClientTrace{GotFirstResponseByte: func() { ow.noResponse.Store(false) }}
 		r = r.WithContext(httptrace.WithClientTrace(r.Context(), trace))
 	}
+	// The delayed flush ends with the handler however it ends, a panic such
+	// as the proxy's http.ErrAbortHandler included: net/http then closes the
+	// connection, and nothing may write to it.
+	defer ow.stop()
 	o.next.ServeHTTP(ow, r)
 	ow.mu.Lock()
 	defer ow.mu.Unlock()
@@ -1007,7 +1011,6 @@ func (o *originServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ow.moved {
 		ow.moveServer(http.StatusOK)
 	}
-	ow.stop()
 }
 
 // originServerWriter moves the app's Server header just before the response
@@ -1044,8 +1047,8 @@ type originServerWriter struct {
 	// ray is the request's CF-Ray, which the entrypoint's sanitizer set.
 	ray string
 	// delayed is the pending flush of a body of known length, or of the
-	// head of an untyped stream; done stops it once the handler returns or
-	// the connection is hijacked.
+	// head of an untyped stream; done stops it once the handler ends,
+	// however it ends, or the connection is hijacked.
 	delayed *time.Timer
 	done    bool
 }
@@ -1174,9 +1177,11 @@ func (w *originServerWriter) delayedFlush() {
 	}
 }
 
-// stop ends the delayed flush, under mu: nothing may write to the response
-// once the handler has returned.
+// stop ends the delayed flush: nothing may write to the response once the
+// handler has returned or the connection is hijacked.
 func (w *originServerWriter) stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.done = true
 	w.stopDelayed()
 }
@@ -1205,8 +1210,6 @@ func (w *originServerWriter) Flush() {
 }
 
 func (w *originServerWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	hijacker, ok := w.ResponseWriter.(http.Hijacker)
 	if !ok {
 		return nil, nil, errors.New("underlying response writer does not support hijacking")

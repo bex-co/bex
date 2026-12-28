@@ -334,6 +334,48 @@ func TestOriginServerTypesAStreamByItsFirstPiece(t *testing.T) {
 	}
 }
 
+// However the proxy's answer ends, its abort of one the app ended before the
+// last byte included, the writer's delayed flush ends with the request, and
+// the edge answers the next one.
+func TestOriginServerStopsItsFlushWhenTheAnswerEndsEarly(t *testing.T) {
+	for _, tc := range []struct{ name, answer string }{
+		{"known length", "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4096\r\n\r\nhello"},
+		{"untyped stream", "HTTP/1.1 431 Request Header Fields Too Large\r\nTransfer-Encoding: chunked\r\n\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edge := originServerEdge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/end" {
+					_, _ = io.WriteString(w, "ok")
+					return
+				}
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					t.Errorf("backend hijack: %v", err)
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				_, _ = io.WriteString(conn, tc.answer)
+			}))
+			client := &http.Client{Timeout: 5 * time.Second}
+			if resp, err := client.Get(edge.URL + "/end"); err == nil {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+			// Past both delays: a flush still pending would write now.
+			time.Sleep(3 * proxyFlushInterval)
+			resp, err := client.Get(edge.URL + "/next")
+			if err != nil {
+				t.Fatalf("the next request: %v", err)
+			}
+			body, err := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if err != nil || resp.StatusCode != http.StatusOK || string(body) != "ok" {
+				t.Fatalf("the next request got %d %q err %v, want 200 ok", resp.StatusCode, body, err)
+			}
+		})
+	}
+}
+
 // A WebSocket upgrade still hijacks through the wrapper and echoes.
 func TestOriginServerKeepsWebSocketUpgrades(t *testing.T) {
 	edge := originServerEdge(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

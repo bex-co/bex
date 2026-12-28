@@ -81,6 +81,7 @@ ELSEWHERE = {
     "scripts/gitops-validate-locale.test.sh": ".github/workflows/gitops.yml",
     "scripts/test_cli_analytics.py": ".github/workflows/gitops.yml",
     "scripts/test_edge_upload.py": ".github/workflows/gitops.yml",
+    "scripts/test_edge_web_service.py": ".github/workflows/gitops.yml",
     "scripts/test_edge_websocket.py": ".github/workflows/gitops.yml",
     "scripts/test_log_delivery.py": ".github/workflows/gitops.yml",
     "scripts/test_log_shipper.py": ".github/workflows/gitops.yml",

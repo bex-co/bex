@@ -310,6 +310,11 @@ jobs:
       # (w37/m1148).
       - name: an upload meets Render's edge in the pinned Traefik image
         run: timeout 600 python3 -m unittest scripts/test_edge_upload.py -v
+      # A web service's route runs both plugins interpreted, each flushing
+      # the proxy's answer from a timer: however an answer ends, the flush
+      # ends with its request, and the edge serves the next one.
+      - name: a web service's answer ends with its request in the pinned Traefik image
+        run: timeout 600 python3 -m unittest scripts/test_edge_web_service.py -v
       - name: app log severity parsing in the pinned Alloy image
         run: python3 -m unittest scripts/test_log_shipper.py -v
       - name: log delivery failure and recovery in pinned Alloy and Loki
