@@ -801,6 +801,12 @@ assert_deploy "a deploy job that cancels the running deploy fails" 1 \
 assert_deploy "a deploy job without a group fails" 1 \
   "t = t.replace('    concurrency:\\n$job_group', '')" "$one_at_a_time"
 
+assert_deploy "a script run through another script, outside the sparse checkout, fails" 1 \
+  "t = t.replace('            /scripts/ops/lib/\\n', '            /scripts/lib/\\n')" \
+  "job secret-scan-alert: scripts/secret-scan-alert.sh runs scripts/ops/lib/tracking-issue.sh"
+assert_deploy "a script a step runs, outside the sparse checkout, fails" 1 \
+  "t = t.replace('            /scripts/gitleaks.sh\\n', '')" "job secret-scan: a step runs scripts/gitleaks.sh"
+
 if [ "$fails" -eq 0 ]; then
   echo "PASS: github-actions-validate.sh"
 else

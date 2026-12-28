@@ -48,6 +48,8 @@
 #     step after the digest write-back requires `env.SUPERSEDED != 'true'`.
 # 16. No dropped or overlapping deploy: deploy.yml queues dispatches apart from
 #     pushes, and its `deploy` job runs one at a time in a fixed group.
+# 17. Whole sparse checkouts: a job whose checkout lists single paths lists
+#     every script its steps run, and every script those run.
 #
 # Setting WORKFLOWS_DIR overrides the scanned tree; the self-test
 # (github-actions-validate.test.sh) points it at fixtures to exercise the
@@ -975,6 +977,65 @@ fi
 if [ -n "$deploy_problems" ]; then
   echo "FAIL: deploy.yml could drop a deploy, run two at once, or apply an older commit over a newer one (checks 15-16):" >&2
   printf '%s\n' "$deploy_problems" >&2
+  exit 1
+fi
+
+# 17. Whole sparse checkouts. A script moved out of a listed path is missing only
+# when the job runs: secret-scan-alert.sh called tracking-issue.sh, which moved
+# to scripts/ops/lib/ on 2026-12-20, so a found secret would have alerted nobody.
+# What a step runs is read as scripts/ci_test_inputs.py reads it, and followed
+# through shell scripts, not through what a Python or Node script loads.
+sparse_checkout_violations() {
+  python3 -B - "$@" <<'PY'
+import pathlib, re, subprocess, sys
+
+sys.path.insert(0, "scripts")
+import ci_test_inputs as cti
+
+# Named in a message, never run.
+NAMED = {("scripts/repo-artifact-guard.sh", "scripts/pm-roll-closed.py")}
+tracked = set(subprocess.run(["git", "ls-files"], check=True, capture_output=True, text=True).stdout.splitlines())
+
+def runs(text, source):
+    paths = {path for value, run in cti.shell_words(text) if run for path in cti.shell_paths(value, source, tracked)}
+    return {path for path in paths if path.endswith((".sh", ".py", ".js", ".mjs")) and (source, path) not in NAMED}
+
+def listed(path, patterns, cone):
+    folder = path.rpartition("/")[0]
+    for pattern in patterns:
+        base = pattern.strip("/").removesuffix("/**")
+        # A cone also holds the files directly in each folder above it.
+        if path == base or path.startswith(base + "/") or (cone and (not folder or base.startswith(folder + "/"))):
+            return True
+    return False
+
+for workflow in sys.argv[1:]:
+    text = pathlib.Path(workflow).read_text(encoding="utf-8")
+    for name, job in re.findall(r"^  ([\w-]+):\n((?:(?:    .*)?\n)+)", text[text.find("\njobs:\n") + 1:], re.M):
+        checkouts = [step.split("\n      - ")[0] + "\n" for step in job.split("uses: actions/checkout@")[1:]]
+        sparse = [re.search(r"^( +)sparse-checkout: *(?:\|\n((?:\1 +.*\n)+)|(\S.*)\n)", step, re.M) for step in checkouts]
+        patterns = [pattern for block in sparse if block for pattern in (block[2] or block[3]).split()]
+        if not sparse or None in sparse or "/*" in patterns:
+            continue
+        cone = "sparse-checkout-cone-mode: false" not in job
+        wanted = dict.fromkeys(runs(job, workflow), "a step")
+        queue = [*wanted]
+        while queue:
+            script = queue.pop()
+            if script.endswith(".sh"):
+                found = runs(pathlib.Path(script).read_text(encoding="utf-8"), script) - wanted.keys()
+                wanted.update(dict.fromkeys(found, script))
+                queue += found
+        for path in sorted(wanted):
+            if not listed(path, patterns, cone):
+                print(f"{workflow}: job {name}: {wanted[path]} runs {path}, which the job's sparse checkout leaves out")
+PY
+}
+# shellcheck disable=SC2046 # one workflow path a word, as above
+sparse_problems="$(sparse_checkout_violations $(collect_workflow_files) 2>&1)" || sparse_problems="${sparse_problems:-the sparse checkouts could not be read}"
+if [ -n "$sparse_problems" ]; then
+  echo "FAIL: a job runs a script its sparse checkout leaves out (check 17):" >&2
+  printf '%s\n' "$sparse_problems" >&2
   exit 1
 fi
 

@@ -50,6 +50,16 @@ targetRules = ["generic-api-key"]
 regexTarget = "match"
 regexes = ['''(?i)(sha(1|224|256|384|512)|digest|checksum)\w*["']?\s*[:=]+\s*["'`]?[0-9a-f]{40,128}\b''']
 
+# The native ready copy's annotation (deploy/gitops/base/native-ready.yaml) is
+# the SHA-256 of what the copy was built from, written by native-ready-image.yml
+# (scripts/lib/native_ready.py): a content hash whose name says key. Matched on
+# the finding, so another value on the line is still reported.
+[[allowlists]]
+description = "the native ready copy's key is a content hash, not a credential"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = ['''native-ready-key: "[0-9a-f]{64}"''']
+
 # The values the render-examples live runs answer a template's Deploy form
 # with (scripts/ops/render-examples-live-values/) start with bex-placeholder by
 # rule (docs/render-artifacts/render-examples-live.md, the value rule): they
