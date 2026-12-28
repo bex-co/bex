@@ -39,7 +39,7 @@ docker run --rm hello-world
 
 - **Suspension and snapshots:** images, containers and volumes are kept in both, as every other file is. After a resume or a restore, start `dockerd` again, then the containers (`docker compose up -d`): no process survives a suspension. A sandbox created before 2026-12-27 does not keep them.
 - **Allow-list:** a pull needs the registry's hosts. For Docker Hub allow `registry-1.docker.io`, `auth.docker.io` and `production.cloudfront.docker.com`.
-- **An imported image** with Docker in it starts with plain `dockerd` too, and keeps its own `/etc/docker/daemon.json`. In an image that had no Docker, where you installed it in the sandbox, `dockerd` exits with an `iptables` error: run `/opt/opensandbox/bex-dockerd` in its place, which adds the settings a sandbox needs. In a sandbox created before 2026-12-28 plain `dockerd` can fail in an imported image: create a new one.
+- **An imported image** with Docker in it starts with plain `dockerd` too, and keeps its own `/etc/docker/daemon.json`. One without Docker takes the steps above. To see whether Docker is installed, look for `docker`: `dockerd` is on the `PATH` without it too, and says how to install it. In a sandbox created before 2026-12-28 02:24 UTC plain `dockerd` can fail in an imported image: create a new one.
 
 ## Ephemeral storage
 

@@ -41,13 +41,13 @@ const (
 
 // dockerInSandbox is how the skill tells an agent to run Docker (ADR104 D6
 // "How a customer uses Docker"). Render's skill says nothing of it; the steps
-// are bex's, and so is the last limit (w9-routine/179 removes it).
+// are bex's.
 const dockerInSandbox = "## Docker inside a sandbox\n\n" +
 	"Docker, `docker build` and Docker Compose run inside every bex sandbox, with no option at creation. The default image has no Docker: install it and start the daemon as root, since a sandbox has no service manager.\n\n" +
 	"```bash\ncurl -fsSL https://get.docker.com | sh\nnohup dockerd >/var/log/dockerd.log 2>&1 &\ntimeout 30 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done' || tail /var/log/dockerd.log\ndocker run --rm hello-world\n```\n\n" +
 	"- **Suspension and snapshots:** images, containers and volumes are kept in both, as every other file is. After a resume or a restore, start `dockerd` again, then the containers (`docker compose up -d`): no process survives a suspension. A sandbox created before 2026-12-27 does not keep them.\n" +
 	"- **Allow-list:** a pull needs the registry's hosts. For Docker Hub allow `registry-1.docker.io`, `auth.docker.io` and `production.cloudfront.docker.com`.\n" +
-	"- **An imported image** with Docker in it starts with plain `dockerd` too, and keeps its own `/etc/docker/daemon.json`. In an image that had no Docker, where you installed it in the sandbox, `dockerd` exits with an `iptables` error: run `/opt/opensandbox/bex-dockerd` in its place, which adds the settings a sandbox needs. In a sandbox created before 2026-12-28 plain `dockerd` can fail in an imported image: create a new one."
+	"- **An imported image** with Docker in it starts with plain `dockerd` too, and keeps its own `/etc/docker/daemon.json`. One without Docker takes the steps above. To see whether Docker is installed, look for `docker`: `dockerd` is on the `PATH` without it too, and says how to install it. In a sandbox created before 2026-12-28 02:24 UTC plain `dockerd` can fail in an imported image: create a new one."
 
 // sdkOnBex is how the skill tells an agent to point Render's SDKs at bex.
 const sdkOnBex = "Render's SDKs work against bex unchanged once constructed with bex's API and key: Python `" + pythonClient + "`, " +
