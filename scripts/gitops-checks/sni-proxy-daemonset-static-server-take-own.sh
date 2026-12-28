@@ -13,8 +13,8 @@
 # wait for a held proxy digest would time out.
 echo "==> each SNI proxy DaemonSet and the static server take their own operator pin (w6/m470, w37/m1136)"
 operator_pins="$(yq -N 'select(.kind == "Application" and .metadata.name == "bex-operator") | .spec.source.kustomize.images[] | sub("=.*"; "")' deploy/gitops/base/bex.yaml | paste -sd, -)"
-if [ "$operator_pins" != controller,kv-sni-proxy,pg-sni-proxy,static-server ]; then
-  echo "FAIL: deploy/gitops/base/bex.yaml pins '$operator_pins', want controller,kv-sni-proxy,pg-sni-proxy,static-server" >&2
+if [ "$operator_pins" != controller,kv-sni-proxy,pg-sni-proxy,static-server,agent-image ]; then
+  echo "FAIL: deploy/gitops/base/bex.yaml pins '$operator_pins', want controller,kv-sni-proxy,pg-sni-proxy,static-server,agent-image" >&2
   fail=1
 fi
 mkdir -p "$tmp/sni-pins/overlay"

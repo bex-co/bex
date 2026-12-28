@@ -24,9 +24,17 @@
 # STATIC SERVER PIN (w37/m1136, docs/ADR029-static-sites.md): bex-static-server's
 # pin moves the same way, only when the image's /staticserver differs, so a deploy
 # that leaves the static server's code alone rolls neither replica and keeps their
-# caches. Keep each pin on one line in this exact `name=image@sha256:` shape:
-# deploy.yml and scripts/ops/deploy-superseded.sh match all four generated fields
-# here.
+# caches.
+#
+# AGENT IMAGE PIN (w33/m1199): the image bex-api starts agent sessions from, and
+# bex-agent-image-prewarm pulls onto the sandbox nodes first. It is another image
+# than the operator's, pinned here so one Argo sync carries both digests. Nothing
+# in lego/operator/config is named agent-image yet, so this pin changes nothing:
+# the image still comes from BEX_AGENT_SESSION_IMAGE in config/api/deployment.yaml,
+# which the write-back moves with it, until config takes this one.
+#
+# Keep each pin on one line in this exact `name=image@sha256:` shape: deploy.yml
+# and scripts/ops/deploy-superseded.sh match all five generated fields here.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -46,6 +54,7 @@ spec:
         - kv-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:53dd05ef835dc92789413345f10d8244e2a36ee7293b6bdbdf03766369d5940e
         - pg-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:53dd05ef835dc92789413345f10d8244e2a36ee7293b6bdbdf03766369d5940e
         - static-server=ghcr.io/bex-co/bex-operator@sha256:5cca8490d085e93ac04cc4df65ad388a42da3d7067c322e6667de27df32ce32e
+        - agent-image=ghcr.io/bex-co/bex-agent-sandbox@sha256:5bf037e0d42c5cbf35519471afdd7e23b4ff3cc659ab8a297d8dcab2d88eda55
   destination:
     server: https://kubernetes.default.svc
     namespace: bex-system

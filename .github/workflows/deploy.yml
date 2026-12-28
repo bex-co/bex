@@ -926,15 +926,16 @@ jobs:
           import sys
 
           revisions = sys.argv[1:]
-          # bex.yaml carries four generated digests: the operator's, the two
-          # SNI proxies' own pins (w6/m470) and the static server's
-          # (w37/m1136), each matched exactly once.
+          # bex.yaml carries five generated digests: the operator's, the two
+          # SNI proxies' own pins (w6/m470), the static server's (w37/m1136)
+          # and the agent image's (w33/m1199), each matched exactly once.
           generated = {
               "deploy/gitops/base/bex.yaml": (
                   r"(?m)^(\s+- controller=[^@\n]+@sha256:)[0-9a-f]{64}$",
                   r"(?m)^(\s+- kv-sni-proxy=[^@\n]+@sha256:)[0-9a-f]{64}$",
                   r"(?m)^(\s+- pg-sni-proxy=[^@\n]+@sha256:)[0-9a-f]{64}$",
                   r"(?m)^(\s+- static-server=[^@\n]+@sha256:)[0-9a-f]{64}$",
+                  r"(?m)^(\s+- agent-image=[^@\n]+@sha256:)[0-9a-f]{64}$",
               ),
               "deploy/gitops/base/dashboard.yaml": (
                   r"(?m)^(\s+- dashboard=[^@\n]+@sha256:)[0-9a-f]{64}$",
@@ -982,6 +983,8 @@ jobs:
             GITHUB_ENV="$pin_env" bash scripts/ops/operator-pins.sh write deploy/gitops/base/bex.yaml "$IMAGE" "$OP_DIGEST"
             sed -Ei "s#(dashboard=${DASHBOARD_IMAGE})(:[^@[:space:]]+|@sha256:[a-f0-9]+)#\1@${DASH_DIGEST}#" \
               deploy/gitops/base/dashboard.yaml
+            sed -Ei "s#(agent-image=${AGENT_SANDBOX_IMAGE})(:[^@[:space:]]+|@sha256:[a-f0-9]+)#\1@${AGENT_DIGEST}#" \
+              deploy/gitops/base/bex.yaml
             sed -Ei "s#(value: ${AGENT_SANDBOX_IMAGE})(:[^@[:space:]]+|@sha256:[a-f0-9]+)#\1@${AGENT_DIGEST}#" \
               lego/operator/config/api/deployment.yaml
             python3 - "${OPENSANDBOX_DIGEST}" <<'PY'
@@ -1019,6 +1022,7 @@ jobs:
             grep -qF "digest: ${OPENSANDBOX_DIGEST}" deploy/opensandbox/kustomization.yaml
             grep -qF "tag: ${OPENSANDBOX_CONTROLLER_TAG}@${CONTROLLER_DIGEST}" deploy/gitops/base/values/opensandbox-controller.values.yaml
             grep -qF "imageCommitterImage: \"${OPENSANDBOX_CONTROLLER_IMAGE}:${OPENSANDBOX_IMAGE_COMMITTER_TAG}@${COMMITTER_DIGEST}\"" deploy/gitops/base/values/opensandbox-controller.values.yaml
+            grep -qF "agent-image=${AGENT_SANDBOX_IMAGE}@${AGENT_DIGEST}" deploy/gitops/base/bex.yaml
             grep -qF "value: ${AGENT_SANDBOX_IMAGE}@${AGENT_DIGEST}" lego/operator/config/api/deployment.yaml
             if git diff --quiet -- deploy/gitops/base/bex.yaml deploy/gitops/base/dashboard.yaml deploy/opensandbox/kustomization.yaml deploy/gitops/base/values/opensandbox-controller.values.yaml lego/operator/config/api/deployment.yaml; then
               echo "digests already pinned — nothing to write back"

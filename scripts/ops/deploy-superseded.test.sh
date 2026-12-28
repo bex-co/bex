@@ -28,11 +28,11 @@ seed() { # create a file at $1 with content $2, committing under a fresh dir tre
 # Base commit carries one file in a filtered path; push it as origin/main.
 seed lego/app/main.go "package app // v1" "base"
 seed lego/cli/main.go "package main // CLI v1" "base CLI"
-# bex.yaml carries four generated pins (w6/m470, w37/m1136):
-# <controller> <kv> <pg> <static-server> digit.
+# bex.yaml carries five generated pins (w6/m470, w37/m1136, w33/m1199):
+# <controller> <kv> <pg> <static-server> [agent image] digit.
 bex_yaml() {
-  printf 'images:\n  - controller=ghcr.io/x@sha256:%s\n  - kv-sni-proxy=ghcr.io/x@sha256:%s\n  - pg-sni-proxy=ghcr.io/x@sha256:%s\n  - static-server=ghcr.io/x@sha256:%s' \
-    "$(printf "$1%.0s" {1..64})" "$(printf "$2%.0s" {1..64})" "$(printf "$3%.0s" {1..64})" "$(printf "$4%.0s" {1..64})"
+  printf 'images:\n  - controller=ghcr.io/x@sha256:%s\n  - kv-sni-proxy=ghcr.io/x@sha256:%s\n  - pg-sni-proxy=ghcr.io/x@sha256:%s\n  - static-server=ghcr.io/x@sha256:%s\n  - agent-image=ghcr.io/bex-co/bex-agent-sandbox@sha256:%s' \
+    "$(printf "$1%.0s" {1..64})" "$(printf "$2%.0s" {1..64})" "$(printf "$3%.0s" {1..64})" "$(printf "$4%.0s" {1..64})" "$(printf "${5:-a}%.0s" {1..64})"
 }
 seed deploy/gitops/base/bex.yaml "$(bex_yaml a a a a)" "base bex.yaml"
 seed deploy/gitops/base/dashboard.yaml $'images:\n  - dashboard=ghcr.io/x@sha256:'"$(printf 'a%.0s' {1..64})" "base dashboard.yaml"
@@ -133,6 +133,12 @@ run_case "an SNI pin moved alone (excluded)" 1 advance deploy/gitops/base/bex.ya
 # w37/m1136: so is one that holds the static server's pin, or moves it alone.
 run_case "controller pin moved, static-server pin held (excluded)" 1 advance deploy/gitops/base/bex.yaml "$(bex_yaml b b b a)"
 run_case "the static-server pin moved alone (excluded)" 1 advance deploy/gitops/base/bex.yaml "$(bex_yaml a a a b)"
+# w33/m1199: the agent image is pinned beside them.
+run_case "the agent image's pin moved with the others (excluded)" 1 advance deploy/gitops/base/bex.yaml "$(bex_yaml b b b b b)"
+run_case "the agent image's pin moved alone (excluded)" 1 advance deploy/gitops/base/bex.yaml "$(bex_yaml a a a a b)"
+run_case "agent image pin removed is a reshape" 0 advance deploy/gitops/base/bex.yaml "$(bex_yaml a a a a | grep -v agent-image)"
+run_case "agent image pin moved to another image is a reshape" 0 advance deploy/gitops/base/bex.yaml \
+  "$(bex_yaml a a a a | sed 's#bex-agent-sandbox@#other-image@#')"
 # A renamed or missing held pin is a reshape: the write-back would target the wrong line.
 run_case "SNI pin renamed is a reshape" 0 advance deploy/gitops/base/bex.yaml \
   "$(bex_yaml a a a a | sed 's/kv-sni-proxy=/kv-proxy=/')"
@@ -147,7 +153,7 @@ run_case "static-server pin removed is a reshape" 0 advance deploy/gitops/base/b
 run_case "static-server pin repeated is a reshape" 0 advance deploy/gitops/base/bex.yaml \
   "$(bex_yaml a a a a; printf '\n  - static-server=ghcr.io/x@sha256:%s' "$(printf 'c%.0s' {1..64})")"
 # Anything else in bex.yaml is an ordinary manifest change, pinned like one (w4/465).
-run_case "bex.yaml drift beyond its four digests" 4 advance deploy/gitops/base/bex.yaml \
+run_case "bex.yaml drift beyond its five digests" 4 advance deploy/gitops/base/bex.yaml \
   "$(bex_yaml b a a a; printf '\nsyncPolicy: {}')"
 # the patched controller's and image-committer's generated digest write-backs are excluded too
 run_case "generated controller digest only (excluded)" 1 advance \
@@ -177,8 +183,8 @@ pin() { # the write-back's commit pinning producer $1, on top of origin/main
   git fetch -q origin main && git reset -q --hard origin/main
   local digest
   digest="$(printf '%s' "$1" | sha256sum | cut -c1-64)"
-  printf 'images:\n  - controller=ghcr.io/x@sha256:%s\n  - kv-sni-proxy=ghcr.io/x@sha256:%s\n  - pg-sni-proxy=ghcr.io/x@sha256:%s\n  - static-server=ghcr.io/x@sha256:%s\n' \
-    "$digest" "$digest" "$digest" "$digest" >deploy/gitops/base/bex.yaml
+  printf 'images:\n  - controller=ghcr.io/x@sha256:%s\n  - kv-sni-proxy=ghcr.io/x@sha256:%s\n  - pg-sni-proxy=ghcr.io/x@sha256:%s\n  - static-server=ghcr.io/x@sha256:%s\n  - agent-image=ghcr.io/bex-co/bex-agent-sandbox@sha256:%s\n' \
+    "$digest" "$digest" "$digest" "$digest" "$digest" >deploy/gitops/base/bex.yaml
   git add -A && git commit -qm "chore(deploy): pin platform images to ${1::12} [skip ci]"
   git push -q origin main
 }
@@ -298,7 +304,7 @@ write_back_case() (
   cd "$tmp/runner-$mode"
   git switch -q --detach "$BASE"
   mkdir -p scripts/ops
-  cp "$SCRIPT" "$(dirname "$SCRIPT")/operator-pins.sh" scripts/ops/
+  cp -R "$SCRIPT" "$(dirname "$SCRIPT")/operator-pins.sh" "$(dirname "$SCRIPT")/lib" scripts/ops/
   : >attempts
   export GITHUB_SHA="$BASE" GITHUB_ENV="$PWD/env" RACE="$mode" PROXY_PIN=""
   export IMAGE=ghcr.io/x DASHBOARD_IMAGE=ghcr.io/x AGENT_SANDBOX_IMAGE=ghcr.io/bex-co/bex-agent-sandbox
@@ -317,6 +323,7 @@ write_back_case() (
     once|known|locked)
       [ "$(git rev-list --count "$BASE..origin/main")" = 2 ]
       git show origin/main:deploy/gitops/base/bex.yaml | grep -qF "controller=$IMAGE@$digest"
+      git show origin/main:deploy/gitops/base/bex.yaml | grep -qF "agent-image=$AGENT_SANDBOX_IMAGE@$digest"
       [ "$(grep -c '^OPERATOR_IMAGE=' env)" = 1 ]
       # A repeat with all digests pinned still publishes rollout values.
       # shellcheck disable=SC2238 # a file named env
