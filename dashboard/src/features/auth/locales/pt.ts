@@ -136,7 +136,7 @@ const ptAuth: Record<string, string> = {
   "auth.consentScopeRead":
     "Ler recursos comuns do workspace (serviços, logs, métricas)",
   "auth.consentScopeWrite":
-    "Alterar recursos do workspace (deploy, reiniciar, criar, excluir, faturamento)",
+    "Alterar recursos do workspace (deploy, reiniciar, criar, excluir)",
   "auth.consentScopeSensitive":
     "Ler segredos e strings de conexão (variáveis de ambiente, URLs de banco de dados, arquivos)",
   "auth.consentScopeCloudAgents":

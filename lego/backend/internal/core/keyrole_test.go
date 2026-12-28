@@ -551,6 +551,67 @@ func TestActingSubjectNamesAnAttributedKeysCreator(t *testing.T) {
 	}
 }
 
+// RefuseConnectedApp (the billing reads) refuses an app a person connected
+// over OAuth, in the class gates' words, and nobody else: a key with no
+// recorded creator, which the export class refuses, and a client bex
+// provisioned that holds only bex.read still read. It asks the registry, not
+// the token's flag, and fails closed when the registry cannot say whose a
+// client is.
+func TestRefuseConnectedAppRefusesOnlyAConnectedApp(t *testing.T) {
+	person := func(clientID string, scopes ...string) Identity {
+		return Identity{Subject: "person-a", Method: MethodOAuth2, Human: true, ClientID: clientID, CanonicalScopes: strings.Join(scopes, " ")}
+	}
+	as := func(id Identity) context.Context { return WithIdentity(context.Background(), id) }
+	b := &Base{PlatformClients: platformClients{"bex-cli": true}}
+	for name, ctx := range map[string]context.Context{
+		"session":                as(Identity{Subject: "person-a", Method: MethodSession}),
+		"bex CLI with bex.read":  as(person("bex-cli", ScopeRead)),
+		"key with no creator":    as(Identity{Subject: "key-old", ClientID: "key-old", Method: MethodOAuth2}),
+		"other machine client":   as(Identity{Subject: "svc", ClientID: "svc", Method: MethodOAuth2}),
+		"SSH key of a person":    as(Identity{Subject: "person-a", Method: MethodSSH}),
+		"bex CLI, every scope":   as(person("bex-cli", ScopeRead, ScopeWrite, ScopeSensitive)),
+		"no identity on context": context.Background(),
+	} {
+		if err := b.RefuseConnectedApp(ctx); err != nil {
+			t.Errorf("%s = %v, want it to read", name, err)
+		}
+	}
+
+	app := person("claude", ScopeRead, ScopeWrite, ScopeSensitive)
+	flagged := app
+	flagged.PlatformClient = true
+	for name, id := range map[string]Identity{"connected app": app, "connected app the token calls bex's": flagged} {
+		err := b.RefuseConnectedApp(as(id))
+		var coded *CodedError
+		if !errors.As(err, &coded) || coded.Code != "FORBIDDEN" || !strings.Contains(err.Error(), "use the bex dashboard or CLI") || IsRoleRefusal(err) {
+			t.Errorf("%s = %v, want the class gates' FORBIDDEN that names the dashboard", name, err)
+		}
+	}
+
+	b.PlatformClients = failingPlatformClients{}
+	if err := b.RefuseConnectedApp(as(person("bex-cli", ScopeRead))); !errors.Is(err, ErrAuthzUnavailable) {
+		t.Errorf("registry down = %v, want ErrAuthzUnavailable", err)
+	}
+	b.PlatformClients = nil
+	if err := b.RefuseConnectedApp(as(person("bex-cli", ScopeRead))); !errors.Is(err, ErrForbidden) {
+		t.Errorf("no registry = %v, want ErrForbidden", err)
+	}
+	if err := (*Base)(nil).RefuseConnectedApp(as(app)); !errors.Is(err, ErrForbidden) {
+		t.Errorf("no Base = %v, want ErrForbidden", err)
+	}
+}
+
+// failingPlatformClients is a registry that cannot answer.
+type failingPlatformClients struct{}
+
+func (failingPlatformClients) IsPlatformClient(context.Context, string) (bool, error) {
+	return false, errors.New("registry unreadable")
+}
+
+func (f failingPlatformClients) IsPlatformClientFresh(ctx context.Context, clientID string) (bool, error) {
+	return f.IsPlatformClient(ctx, clientID)
+}
+
 // platformClients is the operator's registry: a client id in it is bex's own.
 type platformClients map[string]bool
 

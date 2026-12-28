@@ -94,6 +94,26 @@ var mcpCallerScopedTools = map[string]struct{}{
 	"get_selected_workspace":           {},
 }
 
+// mcpBillingTools are the billing tools: an app a person connected over OAuth
+// is not listed them, as Render's MCP server, the only one its OAuth reaches,
+// has no billing tool. Every other caller is. Their verbs refuse such an app
+// too, with the class gates' 403 that names the dashboard, so one it calls
+// anyway is answered as REST and GraphQL answer it (classGateCensus).
+var mcpBillingTools = map[string]struct{}{
+	"get_billing_readiness":           {},
+	"get_billing_info":                {},
+	"update_billing_info":             {},
+	"get_billing_email":               {},
+	"update_billing_email":            {},
+	"get_usage":                       {},
+	"create_billing_checkout_session": {},
+	"create_billing_portal_session":   {},
+	"remove_payment_method":           {},
+}
+
+// mcpWorkspaceMiddleware lists the tools from mcpToolListing, without the
+// billing tools for a connected app (mcpBillingTools), and binds each tool
+// call's workspace (mcpBindCallWorkspace).
 func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Context, string, json.RawMessage) error) mcp.Middleware {
 	listing := &mcpToolListing{tools: map[*mcp.Tool]*mcp.Tool{}}
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
@@ -110,7 +130,17 @@ func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Conte
 				if !ok {
 					return result, nil
 				}
-				return listing.list(listed), nil
+				out := listing.list(listed)
+				if gate.base.ConnectedApp(ctx) {
+					out.Tools = slices.DeleteFunc(out.Tools, func(tool *mcp.Tool) bool {
+						if tool == nil {
+							return false
+						}
+						_, billing := mcpBillingTools[tool.Name]
+						return billing
+					})
+				}
+				return out, nil
 			case "tools/call":
 				return mcpBindCallWorkspace(ctx, gate, method, req, next, checkScope)
 			default:

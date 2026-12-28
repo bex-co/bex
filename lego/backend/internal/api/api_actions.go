@@ -1166,6 +1166,12 @@ var apiActions = []apiAction{
 		"GQL Mutation.removeWorkspaceMember",
 		"MCP remove_workspace_member",
 	}},
+	// No billing call is a connected app's, as on Render, whose OAuth reaches only an MCP
+	// server with no billing tool. The billing reads (usage, readiness, the billing email
+	// and info, pipelineSettings) refuse it at the verb (core.Base.RefuseConnectedApp) and
+	// stay read, so a client bex provisioned and an API key with View workspace settings
+	// keep them; the billing writes are mint, behind the export gate. classGateCensus pins
+	// both.
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceSettings}, ops: []string{"REST GET /v1/usage", "GQL Query.usage", "MCP get_usage"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST GET /v1/viewer/invites", "GQL Query.viewerWorkspaceInvites", "MCP list_viewer_workspace_invites"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceSettings}, ops: []string{
@@ -1183,7 +1189,7 @@ var apiActions = []apiAction{
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceSettings}, ops: []string{
 		"REST GET /v1/workspaces/{workspaceId}/billing/info", "GQL Query.workspaceBillingInfo", "MCP get_billing_info",
 	}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST PUT /v1/workspaces/{workspaceId}/billing/info", "GQL Mutation.setWorkspaceBillingInfo", "MCP update_billing_info",
 	}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
@@ -1228,8 +1234,8 @@ var apiActions = []apiAction{
 	// see it are mint (ADR012 § 7, w33/m975). Each takes its class gate at the verb, and
 	// classGateCensus pins the pair: deleting a workspace, and an org's sign-in rules,
 	// name and audit-log key revocation, the mint gate; a workspace's sign-in rules, name,
-	// IP rules, billing email, privacy and plan, the export gate, so an attributed key with
-	// workspace.settings.manage keeps them.
+	// IP rules, billing email, pipeline spend limit, privacy and plan, the export gate, so
+	// an attributed key with workspace.settings.manage keeps them.
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.changeWorkspacePlan"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.deleteWorkspace"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceSettings}, ops: []string{"GQL Query.firstServiceCreationCompleted"}},
@@ -1244,7 +1250,7 @@ var apiActions = []apiAction{
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceSettings}, ops: []string{"GQL Query.pipelineSettings"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.renameWorkspace"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.sendWorkspaceTwoFactorReminders"}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.setPipelineSpendLimit"}},
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.setPipelineSpendLimit"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.setWorkspaceEmail"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.setWorkspaceIPAllowList"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.setWorkspaceOverlappingDeployPolicy"}},

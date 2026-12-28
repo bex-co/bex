@@ -137,7 +137,7 @@ const esAuth: Record<string, string> = {
   "auth.consentScopeRead":
     "Leer recursos ordinarios del espacio de trabajo (servicios, logs, métricas)",
   "auth.consentScopeWrite":
-    "Cambiar recursos del espacio de trabajo (desplegar, reiniciar, crear, eliminar, facturación)",
+    "Cambiar recursos del espacio de trabajo (desplegar, reiniciar, crear, eliminar)",
   "auth.consentScopeSensitive":
     "Leer secretos y cadenas de conexión (variables de entorno, URL de bases de datos, archivos)",
   "auth.consentScopeCloudAgents":

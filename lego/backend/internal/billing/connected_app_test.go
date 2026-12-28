@@ -23,6 +23,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,16 +47,17 @@ func asCaller(clientID string) context.Context {
 	})
 }
 
-// paymentMethodCall is one of Checkout, the Portal and the card's removal, on
-// every surface it is called on.
-type paymentMethodCall struct {
+// billingCall is one billing call, on every surface it is called on.
+type billingCall struct {
 	method, path, body string // REST
 	gql                string
 	tool               string // MCP
 	args               map[string]any
 }
 
-var paymentMethodCalls = []paymentMethodCall{
+// billingChanges are Checkout, the Portal, the card's removal and billing info:
+// how the workspace pays, and who its invoices bill.
+var billingChanges = []billingCall{
 	{http.MethodPost, "/v1/workspaces/tea-a/billing/checkout-session", `{"successUrl":"https://dashboard.bex.co/billing","cancelUrl":"https://dashboard.bex.co/billing"}`,
 		`mutation { createBillingCheckoutSession(workspaceId: "tea-a", successUrl: "https://dashboard.bex.co/billing", cancelUrl: "https://dashboard.bex.co/billing") { url } }`,
 		"create_billing_checkout_session", map[string]any{"successUrl": "https://dashboard.bex.co/billing", "cancelUrl": "https://dashboard.bex.co/billing"}},
@@ -65,11 +67,22 @@ var paymentMethodCalls = []paymentMethodCall{
 	{http.MethodDelete, "/v1/workspaces/tea-a/billing/payment-method", "",
 		`mutation { removeWorkspacePaymentMethod(workspaceId: "tea-a") { paymentMethodRemoved } }`,
 		"remove_payment_method", map[string]any{}},
+	{http.MethodPut, "/v1/workspaces/tea-a/billing/info", `{"companyName":"Elsewhere Ltd"}`,
+		`mutation { setWorkspaceBillingInfo(workspaceId: "tea-a", companyName: "Elsewhere Ltd") { billTo } }`,
+		"update_billing_info", map[string]any{"companyName": "Elsewhere Ltd"}},
+}
+
+// billingReads are the workspace's billing readiness and its billing info.
+var billingReads = []billingCall{
+	{http.MethodGet, "/v1/workspaces/tea-a/billing", "",
+		`{ workspaceBillingReadiness(workspaceId: "tea-a") { workspaceId } }`, "get_billing_readiness", map[string]any{}},
+	{http.MethodGet, "/v1/workspaces/tea-a/billing/info", "",
+		`{ workspaceBillingInfo(workspaceId: "tea-a") { workspaceId } }`, "get_billing_info", map[string]any{}},
 }
 
 // refusals makes c on REST, GraphQL and MCP, in that order, and returns each
 // surface's refusal as "CODE: message", or "" where the call was done.
-func (c paymentMethodCall) refusals(t *testing.T, on billingSurfaces) map[string]string {
+func (c billingCall) refusals(t *testing.T, on billingSurfaces) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	rec := httptest.NewRecorder()
@@ -94,15 +107,18 @@ func (c paymentMethodCall) refusals(t *testing.T, on billingSurfaces) map[string
 	return out
 }
 
-// An app a person connected over OAuth reaches none of the verbs that bind,
-// change or remove how a workspace pays, on any surface, as on Render, whose
-// OAuth reaches only an MCP server with no billing tool. Stripe is never asked
-// and the card stays attached.
-func TestAConnectedAppReachesNoPaymentMethodVerb(t *testing.T) {
+// An app a person connected over OAuth reaches no billing call, on any
+// surface, as on Render, whose OAuth reaches only an MCP server with no billing
+// tool: it changes nothing about how the workspace pays or whom its invoices
+// bill, and reads neither its readiness nor its billing info. Stripe is never
+// asked, the card stays attached and the billing info is not written.
+func TestAConnectedAppReachesNoBillingCall(t *testing.T) {
 	world := cardOnFile()
 	svc := removalService(t, world)
 	provider := &billingProviderFake{checkout: HostedSession{URL: "https://checkout.stripe.com/c"}, portal: HostedSession{URL: "https://billing.stripe.com/p"}}
 	svc.Provider = provider
+	info := &billingInfoProviderSpy{}
+	svc.Info = info
 	on := surfacesOf(t, svc, asCaller("claude"))
 	want := map[string]string{
 		"REST":    "403 FORBIDDEN: " + connectedAppSays,
@@ -110,23 +126,27 @@ func TestAConnectedAppReachesNoPaymentMethodVerb(t *testing.T) {
 		"MCP":     "FORBIDDEN: " + connectedAppSays,
 	}
 
-	for _, c := range paymentMethodCalls {
+	for _, c := range slices.Concat(billingChanges, billingReads) {
 		if got := c.refusals(t, on); !maps.Equal(got, want) {
 			t.Errorf("%s = %v, want %v", c.tool, got, want)
 		}
 	}
 	if provider.workspace != "" {
-		t.Errorf("Stripe was asked for a session of %s", provider.workspace)
+		t.Errorf("Stripe was asked about %s", provider.workspace)
 	}
 	if len(world.methods) != 2 || world.eligibility.Removed {
 		t.Errorf("payment methods = %v, removed = %v; want both still attached", world.methods, world.eligibility.Removed)
 	}
+	if info.reads != 0 || len(info.writes) != 0 {
+		t.Errorf("billing info was read %d times and written %v", info.reads, info.writes)
+	}
 }
 
 // The dashboard's session, a client bex provisioned (the bex CLI, the mobile
-// app) and an API key with a recorded creator keep all three: each surface
-// opens both sessions, and then removes the card, which the first one finds.
-func TestFirstPartyCallersKeepThePaymentMethodVerbs(t *testing.T) {
+// app) and an API key with a recorded creator keep every billing call: each
+// surface reads readiness and billing info, opens both sessions, removes the
+// card, which the first one finds, and sets billing info.
+func TestFirstPartyCallersKeepTheBillingCalls(t *testing.T) {
 	for name, ctx := range map[string]context.Context{
 		"session":        billingIdentity(context.Background()),
 		"bex client":     asCaller(bexCLI),
@@ -137,14 +157,41 @@ func TestFirstPartyCallersKeepThePaymentMethodVerbs(t *testing.T) {
 			svc := removalService(t, world)
 			svc.KeyCreators = coretest.KeyCreators{"key-a": "user:admin"}
 			svc.Provider = &billingProviderFake{checkout: HostedSession{URL: "https://checkout.stripe.com/c"}, portal: HostedSession{URL: "https://billing.stripe.com/p"}}
+			info := &billingInfoProviderSpy{}
+			svc.Info = info
 			on := surfacesOf(t, svc, ctx)
-			for _, c := range paymentMethodCalls {
+			for _, c := range slices.Concat(billingReads, billingChanges) {
 				if got := c.refusals(t, on); len(got) != 0 {
 					t.Errorf("%s refused: %v", c.tool, got)
 				}
 			}
 			if len(world.methods) != 0 || !world.eligibility.Removed {
 				t.Errorf("payment methods = %v, removed = %v; want the card removed", world.methods, world.eligibility.Removed)
+			}
+			if info.reads != 3 || len(info.writes) != 3 {
+				t.Errorf("billing info was read %d times and written %d, want 3 of each", info.reads, len(info.writes))
+			}
+		})
+	}
+}
+
+// The billing reads keep their read class: the bex CLI holding bex.read alone
+// and a key with no recorded creator, which no billing change admits, read
+// readiness and billing info.
+func TestReadOnlyFirstPartyCallersKeepTheBillingReads(t *testing.T) {
+	for name, ctx := range map[string]context.Context{
+		"bex client with bex.read": core.WithIdentity(context.Background(), core.Identity{
+			Subject: "user:admin", Method: core.MethodOAuth2, Human: true, ClientID: bexCLI, CanonicalScopes: core.ScopeRead}),
+		"key with no creator": core.WithIdentity(context.Background(), core.Identity{Subject: "key-old", ClientID: "key-old", Method: core.MethodOAuth2}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := billingTestService(&billingProviderFake{})
+			svc.Info = &billingInfoProviderSpy{}
+			on := surfacesOf(t, svc, ctx)
+			for _, c := range billingReads {
+				if got := c.refusals(t, on); len(got) != 0 {
+					t.Errorf("%s refused: %v", c.tool, got)
+				}
 			}
 		})
 	}

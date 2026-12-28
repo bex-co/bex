@@ -219,6 +219,7 @@ type authzFirstFixture struct {
 	contract *renderOpenAPIContract
 	schema   graphql.Schema
 	mcp      *mcp.ClientSession
+	lister   *mcp.ClientSession // lists the tools toolVariants calls
 	tools    []sweptTool
 
 	mu      sync.Mutex
@@ -302,6 +303,10 @@ func newAuthzFirstFixture(t *testing.T, caller core.Identity) *authzFirstFixture
 			return res, err
 		}
 	})
+	// The sweep calls every registered tool, whoever its caller is, so it
+	// lists them as a person signed in, whom tools/list shows each one: a
+	// connected app is not shown the billing tools (mcpBillingTools).
+	f.lister = mcpSessionIdentity(t, f.srv, sweepIdentity)
 	f.as(t, caller)
 	return f
 }
@@ -477,7 +482,7 @@ func (f *authzFirstFixture) toolVariants() []sweptTool {
 	if f.tools != nil {
 		return f.tools
 	}
-	listed, err := f.mcp.ListTools(context.Background(), nil)
+	listed, err := f.lister.ListTools(context.Background(), nil)
 	if err != nil {
 		return nil
 	}
@@ -686,8 +691,11 @@ func schemaValue(property any, every bool) any {
 		return enum[0]
 	}
 	if types, ok := p["type"].([]any); ok && len(types) > 0 {
+		// A nullable property takes a value of its other type: a null names
+		// nothing a verb judges, and the input schema refuses the {} that
+		// stood for one before any gate runs (update_billing_info's address).
 		p = maps.Clone(p)
-		p["type"] = types[0]
+		p["type"] = types[max(0, slices.IndexFunc(types, func(t any) bool { return t != "null" }))]
 	}
 	switch {
 	case every && (p["type"] == "integer" || p["type"] == "number"):

@@ -346,7 +346,7 @@ var otherMints = map[string][]string{
 		"workspaces.Service.CreateOrganizationWorkspace", "workspaces.Service.Delete", "workspaces.Service.ChangePlan",
 		"workspaces.Service.RenameOrganization", "workspaces.Service.ownedOrganization",
 		"workspaces.Service.Rename", "workspaces.Service.SetEmail", "workspaces.Service.SetBillingEmail",
-		"billing.Service.authorizePaymentMethod",
+		"billing.Service.authorizeBillingChange", "workspaces.Service.SetPipelineSpendLimit",
 		"workspaces.Service.SetRequireTwoFactor", "workspaces.Service.SetRequireGoogleLogin",
 		"workspaces.Service.SetIPAllowList", "workspaces.Service.SetWorkspacePrivacy",
 		"environments.Service.SetACL", "environments.Service.createWithACL",
@@ -364,9 +364,10 @@ var otherMints = map[string][]string{
 	},
 }
 
-// mintSideProblems holds every gated function to one side of the rule, and
-// each of secretMints to code that asks for the scope: asking names the
-// functions that refer to core.RelCanViewSensitive.
+// mintSideProblems holds every function a class gate pins to one side of the
+// rule, and each of secretMints to code that asks for the scope: asking names
+// the functions that refer to core.RelCanViewSensitive. The read gate's
+// functions mint nothing.
 func mintSideProblems(census map[string]classGate, asking map[string][]string) []string {
 	sides := map[string]int{}
 	for site := range secretMints {
@@ -378,7 +379,10 @@ func mintSideProblems(census map[string]classGate, asking map[string][]string) [
 		}
 	}
 	var out []string
-	for site := range census {
+	for site, g := range census {
+		if g.gate == readGate {
+			continue
+		}
 		if sides[site] != 1 {
 			out = append(out, fmt.Sprintf("%s has %d entries in secretMints and otherMints, want one: in secretMints if its result can read what bex.sensitive guards or it sends a stored secret to a new host, or in otherMints under why not", site, sides[site]))
 		}

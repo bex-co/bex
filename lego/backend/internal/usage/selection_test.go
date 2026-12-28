@@ -34,6 +34,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/billing"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -204,13 +205,19 @@ func (r countingBillingReader) BillingFor(ctx context.Context, id string, from, 
 // read runs one `usage` query with nothing counted before it.
 func (f *workFixture) read(t *testing.T, selection string) (map[string]any, []error) {
 	t.Helper()
+	return f.readAs(t, withIdentity(context.Background()), selection)
+}
+
+// readAs is read as ctx's caller.
+func (f *workFixture) readAs(t *testing.T, ctx context.Context, selection string) (map[string]any, []error) {
+	t.Helper()
 	clear(f.calls)
 	f.audited = nil
 	schema, err := buildTestSchema(f.svc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ usage { ` + selection + ` } }`, Context: withIdentity(context.Background())})
+	res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ usage { ` + selection + ` } }`, Context: ctx})
 	var errs []error
 	for _, e := range res.Errors {
 		errs = append(errs, e)
@@ -386,6 +393,38 @@ func TestUsageTotalsKeepTheReadsAuthorizationAndAudit(t *testing.T) {
 	}
 	if got := auditVerbs(f.audited); !reflect.DeepEqual(got, []string{AuditVerbMonthToDate}) {
 		t.Errorf("a refused read audits %v, want %s", got, AuditVerbMonthToDate)
+	}
+}
+
+// No app a person connected over OAuth reads usage, cost or invoices, as on
+// Render, whose OAuth reaches only an MCP server with no usage tool: neither
+// GraphQL's read nor REST's and MCP's does any work, asks Stripe or records a
+// workspace decision. The bex CLI holding bex.read alone reads it all.
+func TestAConnectedAppReadsNoUsage(t *testing.T) {
+	f := newWorkFixture(t)
+	f.svc.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+	person := func(clientID string, scopes ...string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{
+			Subject: "user:alice", Method: core.MethodOAuth2, Human: true, ClientID: clientID, CanonicalScopes: strings.Join(scopes, " "),
+		})
+	}
+	app := person("claude", core.ScopeRead, core.ScopeWrite)
+	const says = "apps connected with OAuth cannot do this; use the bex dashboard or CLI"
+
+	usage, errs := f.readAs(t, app, everySelection())
+	if usage != nil || len(errs) != 1 || errs[0].Error() != says {
+		t.Errorf("a connected app's GraphQL read = %v, errors %v; want %q", usage, errs, says)
+	}
+	if _, err := f.svc.monthToDateAt(app, "", "", f.svc.Now().UTC()); !errors.Is(err, core.ErrForbidden) || err.Error() != says {
+		t.Errorf("a connected app's REST and MCP read = %v, want %q", err, says)
+	}
+	if len(f.calls) != 0 || len(f.audited) != 0 {
+		t.Errorf("a refused read did %v and audited %v, want nothing", f.calls, auditVerbs(f.audited))
+	}
+
+	usage, errs = f.readAs(t, person("bex-cli", core.ScopeRead), `estimatedCost { totalUsd } billing { invoices { id } }`)
+	if len(errs) != 0 || usage["billing"] == nil || f.calls["stripe"] != 1 {
+		t.Errorf("the bex CLI's read = %v, errors %v, work %v; want the cost and the invoices", usage, errs, f.calls)
 	}
 }
 

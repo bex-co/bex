@@ -115,7 +115,7 @@ const zhAuth: Record<string, string> = {
   "auth.consentScopeProfile": "读取你的基本资料",
   "auth.consentScopeEmail": "读取你的邮箱地址",
   "auth.consentScopeRead": "读取普通工作区资源（服务、日志、指标）",
-  "auth.consentScopeWrite": "更改工作区资源（部署、重启、创建、删除、账单）",
+  "auth.consentScopeWrite": "更改工作区资源（部署、重启、创建、删除）",
   "auth.consentScopeSensitive":
     "读取密钥与连接字符串（环境变量、数据库 URL、文件）",
   "auth.consentScopeCloudAgents":

@@ -134,7 +134,7 @@ const jaAuth: Record<string, string> = {
   "auth.consentScopeRead":
     "通常のワークスペースのリソース（サービス、ログ、メトリクス）を読み取る",
   "auth.consentScopeWrite":
-    "ワークスペースのリソースを変更する（デプロイ、再起動、作成、削除、請求）",
+    "ワークスペースのリソースを変更する（デプロイ、再起動、作成、削除）",
   "auth.consentScopeSensitive":
     "シークレットと接続文字列（環境変数、データベース URL、ファイル）を読み取る",
   "auth.consentScopeCloudAgents":

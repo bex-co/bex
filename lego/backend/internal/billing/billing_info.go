@@ -105,9 +105,10 @@ const (
 
 // BillingInfo reads a workspace's billing info. It is billing data, read with
 // can_view_billing (Admin, Developer and Billing, Render's "View billing
-// details", w9/m620), as Status is.
+// details", w9/m620), as Status is, and not by an app a person connected over
+// OAuth.
 func (s *Service) BillingInfo(ctx context.Context, workspaceID string) (BillingInfo, error) {
-	ctx, tenantID, err := s.authorize(ctx, workspaceID, core.RelCanViewBilling)
+	ctx, tenantID, err := s.authorizeBillingRead(ctx, workspaceID)
 	if err != nil {
 		return BillingInfo{}, err
 	}
@@ -125,14 +126,12 @@ func (s *Service) BillingInfo(ctx context.Context, workspaceID string) (BillingI
 // SetBillingInfo replaces a workspace's billing info. Admin and Billing
 // (can_manage_billing), as Render's Billing role "Has full access to the
 // workspace's billing settings"; what every later invoice says about who is
-// billed is a financial setting, so the grant is re-asserted uncached, as
-// Checkout and the portal re-assert it.
+// billed is a financial setting, so it takes the head Checkout and the Portal
+// take (authorizeBillingChange): the export class, then the grant re-asserted
+// uncached. Render sets it on its Billing page only.
 func (s *Service) SetBillingInfo(ctx context.Context, workspaceID string, in BillingInfoInput) (BillingInfo, error) {
-	ctx, tenantID, err := s.authorize(ctx, workspaceID, core.RelCanManageBilling)
+	ctx, tenantID, err := s.authorizeBillingChange(ctx, workspaceID)
 	if err != nil {
-		return BillingInfo{}, err
-	}
-	if err := s.AuthorizeFresh(ctx, core.RelCanManageBilling); err != nil {
 		return BillingInfo{}, err
 	}
 	if s.Info == nil {

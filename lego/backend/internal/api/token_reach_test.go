@@ -180,6 +180,20 @@ func parseReachTable(text string) (reachTable, error) {
 	return out, nil
 }
 
+// readReachTable is tokenReachFile as recorded.
+func readReachTable(t *testing.T) reachTable {
+	t.Helper()
+	text, err := os.ReadFile(tokenReachFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded, err := parseReachTable(string(text))
+	if err != nil {
+		t.Fatalf("%s: %v", tokenReachFile, err)
+	}
+	return recorded
+}
+
 // measureReach is the table as the API is now.
 func measureReach(t *testing.T) reachTable {
 	t.Helper()
@@ -578,15 +592,7 @@ func reachDrift(recorded, measured reachTable) []string {
 // one change to core's checkCapability opened 99 operations to every bex.read
 // token already issued, and no test said to ask first.
 func TestTokenReach(t *testing.T) {
-	text, err := os.ReadFile(tokenReachFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorded, err := parseReachTable(string(text))
-	if err != nil {
-		t.Fatalf("%s: %v", tokenReachFile, err)
-	}
-	for _, problem := range reachDrift(recorded, measureReach(t)) {
+	for _, problem := range reachDrift(readReachTable(t), measureReach(t)) {
 		t.Error(problem)
 	}
 }

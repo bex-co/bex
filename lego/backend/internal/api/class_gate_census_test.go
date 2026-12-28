@@ -34,17 +34,21 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// The two credential-class gates a verb can take (ADR012 §7).
+// The credential-class gates a verb can take (ADR012 §7): the two class
+// gates, and the gate of a read no app a person connected over OAuth makes,
+// which refuses that app alone.
 const (
 	mintGate   = "AuthorizeMintClass"
 	exportGate = "AuthorizeExportClass"
+	readGate   = "RefuseConnectedApp"
 )
 
 // classGate is one census entry: the gate a function takes and either the
 // operations that always reach it (each must be core.OpClassMint, or a
-// gatedRead) or, for a gate on one branch of the verb, that branch. A branch
-// gate leaves its operations their write class: the class is decided at
-// dispatch, before the verb knows the branch (webhook repoint, w9/m481).
+// gatedRead; core.OpClassRead behind the read gate) or, for a gate on one
+// branch of the verb, that branch. A branch gate leaves its operations their
+// write class: the class is decided at dispatch, before the verb knows the
+// branch (webhook repoint, w9/m481).
 type classGate struct {
 	gate   string
 	ops    []string
@@ -173,11 +177,23 @@ var classGateCensus = map[string]classGate{
 	"workspaces.Service.SetIPAllowList":        {gate: exportGate, ops: []string{"GQL Mutation.setWorkspaceIPAllowList"}},
 	"workspaces.Service.SetBillingEmail": {gate: exportGate, ops: []string{
 		"GQL Mutation.setWorkspaceBillingEmail", "MCP update_billing_email", "REST PUT /v1/workspaces/{workspaceId}/billing/email"}},
-	// Checkout, the Portal and removing the card: how the workspace pays.
-	"billing.Service.authorizePaymentMethod": {gate: exportGate, ops: []string{
+	// Checkout, the Portal, removing the card and billing info: how the
+	// workspace pays, and who its invoices bill.
+	"billing.Service.authorizeBillingChange": {gate: exportGate, ops: []string{
 		"REST POST /v1/workspaces/{workspaceId}/billing/checkout-session", "GQL Mutation.createBillingCheckoutSession", "MCP create_billing_checkout_session",
 		"REST POST /v1/workspaces/{workspaceId}/billing/portal-session", "GQL Mutation.createBillingPortalSession", "MCP create_billing_portal_session",
-		"REST DELETE /v1/workspaces/{workspaceId}/billing/payment-method", "GQL Mutation.removeWorkspacePaymentMethod", "MCP remove_payment_method"}},
+		"REST DELETE /v1/workspaces/{workspaceId}/billing/payment-method", "GQL Mutation.removeWorkspacePaymentMethod", "MCP remove_payment_method",
+		"REST PUT /v1/workspaces/{workspaceId}/billing/info", "GQL Mutation.setWorkspaceBillingInfo", "MCP update_billing_info"}},
+	"workspaces.Service.SetPipelineSpendLimit": {gate: exportGate, ops: []string{"GQL Mutation.setPipelineSpendLimit"}},
+	// The billing reads: no app a person connected over OAuth reads them, as
+	// no billing call is one's on Render; every other caller keeps them.
+	"billing.Service.authorizeBillingRead": {gate: readGate, ops: []string{
+		"REST GET /v1/workspaces/{workspaceId}/billing", "GQL Query.workspaceBillingReadiness", "MCP get_billing_readiness",
+		"REST GET /v1/workspaces/{workspaceId}/billing/info", "GQL Query.workspaceBillingInfo", "MCP get_billing_info"}},
+	"workspaces.Service.BillingEmail": {gate: readGate, ops: []string{
+		"REST GET /v1/workspaces/{workspaceId}/billing/email", "GQL Query.workspaceBillingEmail", "MCP get_billing_email"}},
+	"workspaces.Service.PipelineSettings": {gate: readGate, ops: []string{"GQL Query.pipelineSettings"}},
+	"usage.Service.readSummary":           {gate: readGate, ops: []string{"REST GET /v1/usage", "GQL Query.usage", "MCP get_usage"}},
 	"environments.Service.SetACL": {gate: exportGate, ops: []string{
 		"REST PATCH /v1/environments/{id}/acl", "GQL Mutation.setEnvironmentACL"}},
 
@@ -259,7 +275,7 @@ func classGateCensusOps(census map[string]classGate) map[string]bool {
 // (it falls through to AuthorizeMintClass), not a verb.
 func classGateSites(t *testing.T, root string) map[string][]string {
 	t.Helper()
-	got := declSites(t, root, mintGate, exportGate)
+	got := declSites(t, root, mintGate, exportGate, readGate)
 	delete(got, "core.Base."+exportGate)
 	return got
 }
@@ -267,7 +283,7 @@ func classGateSites(t *testing.T, root string) map[string][]string {
 // classGateSitesIn is declSitesIn for the class gates.
 func classGateSitesIn(t *testing.T, path string, src []byte) map[string][]string {
 	t.Helper()
-	return declSitesIn(t, path, src, mintGate, exportGate)
+	return declSitesIn(t, path, src, mintGate, exportGate, readGate)
 }
 
 // declSites names each declaration in the non-test Go files under root that
@@ -392,12 +408,13 @@ func censusSiteProblems(census map[string]classGate, sites map[string][]string) 
 }
 
 // censusClassProblems checks the census against the operation classes: a
-// whole-verb gate's operations are mint (or a gatedRead), a branch gate names
-// no operations, and every mint operation reaches a whole-verb gate.
+// whole-verb class gate's operations are mint (or a gatedRead) and the read
+// gate's are read, a branch gate names no operations, and every mint operation
+// reaches a whole-verb gate.
 func censusClassProblems(census map[string]classGate, actions map[string]apiAction) []string {
 	var out []string
 	for site, g := range census {
-		if g.gate != mintGate && g.gate != exportGate {
+		if g.gate != mintGate && g.gate != exportGate && g.gate != readGate {
 			out = append(out, fmt.Sprintf("%s: unknown gate %q", site, g.gate))
 		}
 		if (g.branch == "") == (len(g.ops) == 0) {
@@ -406,7 +423,7 @@ func censusClassProblems(census map[string]classGate, actions map[string]apiActi
 		for _, op := range g.ops {
 			action, live := actions[op]
 			want := core.OpClassMint
-			if gatedReads[op] {
+			if gatedReads[op] || g.gate == readGate {
 				want = core.OpClassRead
 			}
 			switch {
@@ -432,38 +449,39 @@ func censusClassProblems(census map[string]classGate, actions map[string]apiActi
 	return out
 }
 
-// exportOnlyOps are the operations an attributed API key may call through
-// their gate: an export gate reaches them and no mint gate does.
-func exportOnlyOps(census map[string]classGate) map[string]bool {
-	export, mint := map[string]bool{}, map[string]bool{}
+// keyPassOps are the operations an API key may call through their gate: an
+// export gate, which an attributed key passes, or the read gate, which every
+// key passes, reaches them and no mint gate does.
+func keyPassOps(census map[string]classGate) map[string]bool {
+	pass, mint := map[string]bool{}, map[string]bool{}
 	for _, g := range census {
 		for _, op := range g.ops {
-			if g.gate == exportGate {
-				export[op] = true
-			} else {
+			if g.gate == mintGate {
 				mint[op] = true
+			} else {
+				pass[op] = true
 			}
 		}
 	}
 	for op := range mint {
-		delete(export, op)
+		delete(pass, op)
 	}
-	return export
+	return pass
 }
 
 // censusKeyProblems ties the census to what a key needs: a catalog action for an
-// operation only the export gate reaches, since an attributed key passes it, and
-// KeyNoGrant for one a mint gate reaches, since no key does. A key told to ask
-// for a permission would still be refused there (w34-routine/043).
+// operation only the export gate or the read gate reaches, since a key passes
+// them, and KeyNoGrant for one a mint gate reaches, since no key does. A key
+// told to ask for a permission would still be refused there (w34-routine/043).
 func censusKeyProblems(census map[string]classGate, actions map[string]apiAction) []string {
 	var out []string
-	exportOnly := exportOnlyOps(census)
+	keyPasses := keyPassOps(census)
 	for op := range classGateCensusOps(census) {
 		noGrant := slices.Equal(actions[op].key, []core.KeyAction{core.KeyNoGrant})
 		switch {
-		case exportOnly[op] && noGrant:
-			out = append(out, fmt.Sprintf("%s takes only the export gate, which a key passes, but no permission covers it", op))
-		case !exportOnly[op] && !noGrant:
+		case keyPasses[op] && noGrant:
+			out = append(out, fmt.Sprintf("%s takes only a gate a key passes, but no permission covers it", op))
+		case !keyPasses[op] && !noGrant:
 			out = append(out, fmt.Sprintf("%s takes the mint gate, so no key passes it, but it needs %v", op, actions[op].key))
 		}
 	}
@@ -533,18 +551,22 @@ func TestClassGateCensusReportsEachDrift(t *testing.T) {
 		t.Fatalf("baseline reports %v", p)
 	}
 
-	// A gate removed from a verb (t002's workspace delete).
-	removed := maps.Clone(sites)
-	delete(removed, "workspaces.Service.Delete")
-	if p := censusSiteProblems(classGateCensus, removed); len(p) != 1 || !strings.Contains(p[0], "workspaces.Service.Delete") {
-		t.Errorf("a removed gate reports %v", p)
+	// A gate removed from a verb (t002's workspace delete), or from a billing
+	// read.
+	for _, site := range []string{"workspaces.Service.Delete", "usage.Service.readSummary"} {
+		removed := maps.Clone(sites)
+		delete(removed, site)
+		if p := censusSiteProblems(classGateCensus, removed); len(p) != 1 || !strings.Contains(p[0], site) {
+			t.Errorf("a gate removed from %s reports %v", site, p)
+		}
 	}
 	// A gate added without its entry, or swapped for the other one.
 	added := maps.Clone(sites)
 	added["workspaces.Service.PlanChangeBlockers"] = []string{mintGate}
 	added["workspaces.Service.SetBillingEmail"] = []string{mintGate}
-	if p := censusSiteProblems(classGateCensus, added); len(p) != 2 {
-		t.Errorf("an unlisted and a swapped gate report %v", p)
+	added["workspaces.Service.BillingEmail"] = []string{exportGate}
+	if p := censusSiteProblems(classGateCensus, added); len(p) != 3 {
+		t.Errorf("an unlisted and two swapped gates report %v", p)
 	}
 
 	// A gated operation reclassified as a plain write (t003's org 2FA).
@@ -559,21 +581,25 @@ func TestClassGateCensusReportsEachDrift(t *testing.T) {
 	if p := censusClassProblems(census, actionsByOp); len(p) != 1 || !strings.Contains(p[0], "createRouterKey") {
 		t.Errorf("an ungated mint operation reports %v", p)
 	}
-	// A gated read promoted, or a branch entry that names operations.
+	// A gated read promoted, a billing read made mint, or a branch entry that
+	// names operations.
 	actions = maps.Clone(actionsByOp)
 	setClass(actions, "MCP preview_workspace_invite", core.OpClassMint)
+	setClass(actions, "MCP get_usage", core.OpClassMint)
 	census = maps.Clone(classGateCensus)
 	census["sandbox.Service.UpdateGroupCredential"] = classGate{gate: exportGate, branch: "x", ops: []string{"MCP update_sandbox_group_credential"}}
-	if p := censusClassProblems(census, actions); len(p) != 3 {
-		t.Errorf("a promoted gated read and a branch with operations report %v", p)
+	if p := censusClassProblems(census, actions); len(p) != 4 {
+		t.Errorf("a promoted gated read, a mint billing read and a branch with operations report %v", p)
 	}
 
-	// An export-gated operation whose key needs nothing, or a mint-gated one a key could pass.
+	// An export-gated or a read-gated operation whose key needs nothing, or a
+	// mint-gated one a key could pass.
 	actions = maps.Clone(actionsByOp)
 	setKey(actions, "GQL Mutation.setWorkspaceRequireTwoFactor", core.KeyNoGrant)
+	setKey(actions, "MCP get_billing_info", core.KeyNoGrant)
 	setKey(actions, "GQL Mutation.deleteWorkspace", core.KeyWorkspaceSettingsManage)
-	if p := censusKeyProblems(classGateCensus, actions); len(p) != 2 {
-		t.Errorf("an export-gated operation no key can use and a grantable mint operation report %v", p)
+	if p := censusKeyProblems(classGateCensus, actions); len(p) != 3 {
+		t.Errorf("an export-gated and a read-gated operation no key can use and a grantable mint operation report %v", p)
 	}
 
 	// A mint tool that says it is read-only (w34-routine/136's get_deploy_hook).
@@ -589,6 +615,7 @@ func TestClassGateSitesNamesTheEnclosingDeclaration(t *testing.T) {
 func (s *Service) Delete(ctx context.Context) error { return s.AuthorizeMintClass(ctx) }
 func (s Service) Both(ctx context.Context) { _ = s.AuthorizeExportClass(ctx); go func() { s.AuthorizeMintClass(ctx) }() }
 func helper(b *core.Base, ctx context.Context) error { return b.AuthorizeExportClass(ctx) }
+func (s *Service) Read(ctx context.Context) error { return s.RefuseConnectedApp(ctx) }
 func (s *Service) Clean(ctx context.Context) error { return s.Authorize(ctx, "x") }
 var gate = func(s *Service) func(context.Context) error { return s.AuthorizeMintClass }
 `
@@ -597,6 +624,7 @@ var gate = func(s *Service) func(context.Context) error { return s.AuthorizeMint
 		"workspaces.Service.Delete": {mintGate},
 		"workspaces.Service.Both":   {exportGate, mintGate},
 		"workspaces.helper":         {exportGate},
+		"workspaces.Service.Read":   {readGate},
 		"workspaces.gate":           {mintGate},
 	}
 	if !maps.EqualFunc(got, want, slices.Equal) {

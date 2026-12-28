@@ -457,8 +457,7 @@ const enAuth: Record<string, TranslationEntry> = {
     description: "Human description of the bex.read OAuth capability",
   },
   "auth.consentScopeWrite": {
-    message:
-      "Change workspace resources (deploy, restart, create, delete, billing)",
+    message: "Change workspace resources (deploy, restart, create, delete)",
     description: "Human description of the bex.write OAuth capability",
   },
   "auth.consentScopeSensitive": {

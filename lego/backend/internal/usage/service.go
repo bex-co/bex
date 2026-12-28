@@ -377,12 +377,17 @@ func (s *Service) monthToDateAt(ctx context.Context, ownerID, period string, now
 // The whole read is billing details (w9/m620): Render's "View billing details"
 // is Admin, Developer and Billing, and its Contributor and Viewer "can't view
 // sensitive fields (billing info, …)", so usage, the estimate and the Stripe
-// projection all gate on can_view_billing.
+// projection all gate on can_view_billing. An app a person connected over
+// OAuth reads none of it, as on Render, whose OAuth reaches only an MCP server
+// with no usage tool (core.Base.RefuseConnectedApp).
 //
 // Authorization runs before period validation: an unauthorized caller gets
 // 403/FORBIDDEN even for a malformed period, while an authorized caller with
 // a malformed period still gets the named 400.
 func (s *Service) readSummary(ctx context.Context, ownerID, period string, now time.Time, parts summaryParts) (Summary, error) {
+	if err := s.RefuseConnectedApp(ctx); err != nil {
+		return Summary{}, err
+	}
 	ctx = core.WithWorkspace(ctx, ownerID)
 	// Named, not derived: the REST, GraphQL and MCP adapters each reach this
 	// through a closure, whose name would be the verb recorded.

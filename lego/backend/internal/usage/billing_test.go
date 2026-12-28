@@ -31,6 +31,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/billing"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 // fakeBillingReader is a stub usage.BillingReader — no Stripe call needed.
@@ -280,16 +281,17 @@ func TestBillingRevokedBeforeTheProjectionKeepsTheEstimate(t *testing.T) {
 }
 
 // TestBillingDetailsOAuthCapability: can_view_billing maps to bex.read
-// (w9/m620), the capability every read takes, so a third-party human token a
+// (w9/m620), the capability every read takes, so the bex CLI's token a
 // Developer delegated bex.read to reads the usage and the projection their
-// role reads; a token without bex.read is refused the read with the coded
+// role reads (an app a person connected reads none, TestAConnectedAppReadsNoUsage);
+// a token without bex.read is refused the read with the coded
 // insufficient_token_scope, never served figures. OpenFGA still decides the
 // role: a Contributor's bex.read token is refused (TestBillingDetailsPerRole's
 // checker, through the same gate).
 func TestBillingDetailsOAuthCapability(t *testing.T) {
 	oauth := func(scopes string) context.Context {
 		return core.WithIdentity(context.Background(), core.Identity{
-			Subject: "user:alice", Method: "oauth2", Human: true, CanonicalScopes: scopes,
+			Subject: "user:alice", Method: "oauth2", Human: true, ClientID: "bex-cli", PlatformClient: true, CanonicalScopes: scopes,
 		})
 	}
 	for _, tc := range []struct {
@@ -305,6 +307,7 @@ func TestBillingDetailsOAuthCapability(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := svcWithTenant(seedStore(), "tea-001")
 			svc.Base.Authz = billingRoleChecker{role: tc.role}
+			svc.Base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
 			reader := &fakeBillingReader{result: sampleBilling()}
 			svc.Billing = reader
 

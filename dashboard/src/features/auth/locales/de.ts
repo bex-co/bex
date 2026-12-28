@@ -136,7 +136,7 @@ const deAuth: Record<string, string> = {
   "auth.consentScopeRead":
     "Gewöhnliche Workspace-Ressourcen lesen (Services, Logs, Metriken)",
   "auth.consentScopeWrite":
-    "Workspace-Ressourcen ändern (deployen, neu starten, erstellen, löschen, Abrechnung)",
+    "Workspace-Ressourcen ändern (deployen, neu starten, erstellen, löschen)",
   "auth.consentScopeSensitive":
     "Secrets und Verbindungs-Strings lesen (Umgebungsvariablen, Datenbank-URLs, Dateien)",
   "auth.consentScopeCloudAgents":

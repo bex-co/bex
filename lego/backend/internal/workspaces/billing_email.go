@@ -67,9 +67,13 @@ func (s *Service) billingEmailStore() (BillingEmailStore, error) {
 
 // BillingEmail reads a workspace's billing email. It is billing data, so it
 // is read with can_view_billing (Admin, Developer and Billing, Render's "View
-// billing details", w9/m620), as billing.Status is; setting it stays
+// billing details", w9/m620), as billing.Status is, and not by an app a person
+// connected over OAuth (core.Base.RefuseConnectedApp); setting it stays
 // can_manage_billing.
 func (s *Service) BillingEmail(ctx context.Context, workspaceID string) (BillingEmailView, error) {
+	if err := s.RefuseConnectedApp(ctx); err != nil {
+		return BillingEmailView{}, err
+	}
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanViewBilling, workspaceID)
 	if err != nil {
 		return BillingEmailView{}, err

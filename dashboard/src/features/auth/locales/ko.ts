@@ -128,7 +128,7 @@ const koAuth: Record<string, string> = {
   "auth.consentScopeRead":
     "일반 워크스페이스 리소스 읽기 (서비스, 로그, 메트릭)",
   "auth.consentScopeWrite":
-    "워크스페이스 리소스 변경 (배포, 다시 시작, 생성, 삭제, 결제)",
+    "워크스페이스 리소스 변경 (배포, 다시 시작, 생성, 삭제)",
   "auth.consentScopeSensitive":
     "시크릿과 연결 문자열 읽기 (환경 변수, 데이터베이스 URL, 파일)",
   "auth.consentScopeCloudAgents":

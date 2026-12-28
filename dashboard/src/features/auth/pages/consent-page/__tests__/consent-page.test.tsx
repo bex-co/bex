@@ -200,7 +200,7 @@ describe("ConsentPage", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Change workspace resources (deploy, restart, create, delete, billing)",
+        "Change workspace resources (deploy, restart, create, delete)",
       ),
     ).toBeInTheDocument();
     expect(

@@ -19,9 +19,15 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
@@ -110,8 +116,9 @@ type gatedMCPCall struct {
 }
 
 // gatedSettingCalls are the calls that decide where a workspace's logs, metrics
-// and notifications go, who may join it or stays in it and how it pays, on
-// every surface each exists on, a Postgres's Datadog key included. person marks
+// and notifications go, who may join it or stays in it, how it pays, who its
+// invoices bill and what its builds may spend, on every surface each exists
+// on, a Postgres's Datadog key included. person marks
 // a call no API key makes: a push registration, leaving, and an org invite's
 // revoke.
 var gatedSettingCalls = struct {
@@ -139,6 +146,7 @@ var gatedSettingCalls = struct {
 		{http.MethodPost, "/v1/workspaces/own-1/billing/checkout-session", `{"successUrl":"https://8.8.8.8","cancelUrl":"https://8.8.8.8"}`, false},
 		{http.MethodPost, "/v1/workspaces/own-1/billing/portal-session", `{"returnUrl":"https://8.8.8.8"}`, false},
 		{http.MethodDelete, "/v1/workspaces/own-1/billing/payment-method", "", false},
+		{http.MethodPut, "/v1/workspaces/own-1/billing/info", `{"companyName":"Elsewhere Ltd"}`, false},
 	},
 	gql: []gatedGraphQLCall{
 		{`mutation { updateLogStream(ownerId: "own-1", preview: "drop") { __typename } }`, false},
@@ -160,6 +168,8 @@ var gatedSettingCalls = struct {
 		{`mutation { createBillingCheckoutSession(workspaceId: "own-1", successUrl: "https://8.8.8.8", cancelUrl: "https://8.8.8.8") { url } }`, false},
 		{`mutation { createBillingPortalSession(workspaceId: "own-1", returnUrl: "https://8.8.8.8") { url } }`, false},
 		{`mutation { removeWorkspacePaymentMethod(workspaceId: "own-1") { paymentMethodRemoved } }`, false},
+		{`mutation { setWorkspaceBillingInfo(workspaceId: "own-1", companyName: "Elsewhere Ltd") { billTo } }`, false},
+		{`mutation { setPipelineSpendLimit(workspaceId: "own-1", spendLimitUsd: "1000000") { workspaceId } }`, false},
 	},
 	mcp: []gatedMCPCall{
 		{"set_workspace_privacy", map[string]any{"privacy": "public"}, false},
@@ -173,7 +183,27 @@ var gatedSettingCalls = struct {
 		{"create_billing_checkout_session", map[string]any{"successUrl": "https://8.8.8.8", "cancelUrl": "https://8.8.8.8"}, false},
 		{"create_billing_portal_session", map[string]any{"returnUrl": "https://8.8.8.8"}, false},
 		{"remove_payment_method", nil, false},
+		{"update_billing_info", map[string]any{"companyName": "Elsewhere Ltd"}, false},
 	},
+}
+
+// billingReads are the billing reads on every surface each exists on: what the
+// workspace used and is billed, its readiness, billing info and billing email,
+// and its pipeline settings.
+var billingReads = struct {
+	rest []string
+	gql  []string
+	mcp  []string
+}{
+	rest: []string{"/v1/usage?ownerId=own-1", "/v1/workspaces/own-1/billing", "/v1/workspaces/own-1/billing/info", "/v1/workspaces/own-1/billing/email"},
+	gql: []string{
+		`{ usage(ownerId: "own-1") { workspaceId } }`,
+		`{ workspaceBillingReadiness(workspaceId: "own-1") { workspaceId } }`,
+		`{ workspaceBillingInfo(workspaceId: "own-1") { workspaceId } }`,
+		`{ workspaceBillingEmail(workspaceId: "own-1") { email } }`,
+		`{ pipelineSettings(workspaceId: "own-1") { workspaceId } }`,
+	},
+	mcp: []string{"get_usage", "get_billing_readiness", "get_billing_info", "get_billing_email"},
 }
 
 // A connected agent is refused each of them with one code and one sentence
@@ -218,8 +248,7 @@ func TestAConnectedAppsPaidCreateNamesTheBillingPageOnEverySurface(t *testing.T)
 	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default",
 		PlatformClients: coretest.PlatformClients{"bex-cli": true}, Payment: noCard{}}
 	srv := withSchema(t, NewServer(base, Deps{}))
-	cli := connectedAgent()
-	cli.ClientID = "bex-cli"
+	cli := bexCLIAgent(core.ScopeRead, core.ScopeWrite, core.ScopeSensitive, core.ScopeCloudAgents)
 	for caller, tc := range map[string]struct {
 		id   core.Identity
 		says string
@@ -270,6 +299,178 @@ func TestAnAttributedKeyKeepsTheGatedSettings(t *testing.T) {
 		if text := mcpText(mcpCall(t, srv, key, c.tool, c.args)); !c.person && strings.Contains(text, "FORBIDDEN") {
 			t.Errorf("MCP %s = %q, want past the class", c.tool, text)
 		}
+	}
+}
+
+// billingCallers is a server whose platform registry lists the bex CLI and
+// that knows key-a's creator.
+func billingCallers(t *testing.T) *Server {
+	t.Helper()
+	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default",
+		PlatformClients: coretest.PlatformClients{"bex-cli": true}, KeyCreators: coretest.KeyCreators{"key-a": "usr-agent-owner"}}
+	return withSchema(t, NewServer(base, Deps{}))
+}
+
+// bexCLIAgent is connectedAgent's person through the bex CLI, holding scopes.
+func bexCLIAgent(scopes ...string) core.Identity {
+	id := connectedAgent()
+	id.ClientID, id.PlatformClient, id.CanonicalScopes = "bex-cli", true, strings.Join(scopes, " ")
+	return id
+}
+
+// billingReadAnswers reads every billing read as id, on every surface, and
+// returns each answer by call: REST's as "status code: message", GraphQL's as
+// "code: message" and MCP's text.
+func billingReadAnswers(t *testing.T, srv *Server, id core.Identity) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, path := range billingReads.rest {
+		status, body := restAs(t, srv, id, http.MethodGet, path, "")
+		out["REST GET "+path] = fmt.Sprintf("%d %v: %v", status, body["code"], body["message"])
+	}
+	for _, doc := range billingReads.gql {
+		var message any
+		answer := graphqlDo(t, srv, id, doc)
+		if errs, _ := answer["errors"].([]any); len(errs) > 0 {
+			message = errs[0].(map[string]any)["message"]
+		}
+		out[doc] = fmt.Sprintf("%s: %v", graphqlCode(answer), message)
+	}
+	for _, tool := range billingReads.mcp {
+		out["MCP "+tool] = mcpText(mcpCall(t, srv, id, tool, nil))
+	}
+	return out
+}
+
+// No billing read is a connected app's, as on Render, whose OAuth reaches only
+// an MCP server with no billing tool: each one, on every surface, answers it
+// the class gates' 403 that names the dashboard. Everyone else gets past that
+// to the store this server lacks: a session, the bex CLI with bex.read alone,
+// an attributed key and a key with no recorded creator, which the export class
+// would refuse.
+func TestNoBillingReadIsAConnectedApps(t *testing.T) {
+	srv := billingCallers(t)
+	const says = "apps connected with OAuth cannot do this; use the bex dashboard or CLI"
+
+	for call, answer := range billingReadAnswers(t, srv, connectedAgent()) {
+		if want := "FORBIDDEN: " + says; answer != want && answer != "403 "+want {
+			t.Errorf("a connected app's %s = %q, want FORBIDDEN %q", call, answer, says)
+		}
+	}
+	missingStore := regexp.MustCompile(`^(503 <nil>: |: )?(usage unavailable|billing integration unavailable|workspaces store not configured)$`)
+	for name, id := range map[string]core.Identity{
+		"session":             sessionOf("usr-agent-owner"),
+		"bex CLI, bex.read":   bexCLIAgent(core.ScopeRead),
+		"attributed key":      keyOf("key-a"),
+		"key with no creator": keyOf("key-old"),
+	} {
+		for call, answer := range billingReadAnswers(t, srv, id) {
+			if !missingStore.MatchString(answer) {
+				t.Errorf("%s's %s = %q, want past every gate to the missing store", name, call, answer)
+			}
+		}
+	}
+}
+
+// listedToolNames lists /mcp's tools as id.
+func listedToolNames(t *testing.T, srv *Server, id core.Identity) []string {
+	t.Helper()
+	listed, err := mcpSessionIdentity(t, srv, id).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("tools/list as %s: %v", id.ClientID, err)
+	}
+	names := make([]string, 0, len(listed.Tools))
+	for _, tool := range listed.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+// A connected app's tools/list carries no billing tool, as Render's MCP server
+// lists none, and every other tool; every other caller's list is the session's.
+// A billing tool the app calls anyway answers the 403 REST and GraphQL give it,
+// which names the dashboard, rather than an unknown tool's -32602.
+func TestAConnectedAppIsListedNoBillingTool(t *testing.T) {
+	srv := billingCallers(t)
+	all := listedToolNames(t, srv, sessionOf("usr-agent-owner"))
+	for tool := range mcpBillingTools {
+		if !slices.Contains(all, tool) {
+			t.Errorf("a session is not listed %s", tool)
+		}
+	}
+
+	for name, id := range map[string]core.Identity{"bex CLI": bexCLIAgent(core.ScopeRead, core.ScopeWrite), "attributed key": keyOf("key-a"), "key with no creator": keyOf("key-old")} {
+		if got := listedToolNames(t, srv, id); !slices.Equal(got, all) {
+			t.Errorf("%s is listed %d tools, want the session's %d", name, len(got), len(all))
+		}
+	}
+
+	want := slices.DeleteFunc(slices.Clone(all), func(tool string) bool {
+		_, billing := mcpBillingTools[tool]
+		return billing
+	})
+	if app := listedToolNames(t, srv, connectedAgent()); !slices.Equal(app, want) {
+		t.Errorf("a connected app is listed %d tools, want the session's %d less the %d billing tools", len(app), len(all), len(mcpBillingTools))
+	}
+
+	const says = "FORBIDDEN: apps connected with OAuth cannot do this; use the bex dashboard or CLI"
+	for _, tool := range []string{"get_usage", "update_billing_info"} {
+		if res := mcpCall(t, srv, connectedAgent(), tool, nil); !res.IsError || mcpText(res) != says {
+			t.Errorf("a connected app calling the unlisted %s = %q, want %q", tool, mcpText(res), says)
+		}
+	}
+}
+
+// mcpBillingTools is exactly the tools whose verb asks a billing relation, and
+// a connected app reaches none of them: the list it is not shown and the gates
+// that refuse it cannot drift apart.
+func TestTheUnlistedToolsAreTheBillingToolsNoAppReaches(t *testing.T) {
+	billing := map[string]struct{}{}
+	for op, reach := range readReachTable(t).ops {
+		tool, ok := strings.CutPrefix(op, "MCP ")
+		if role := reach.at(reachRole).String(); !ok || !strings.Contains(role, core.RelCanViewBilling) && !strings.Contains(role, core.RelCanManageBilling) {
+			continue
+		}
+		billing[tool] = struct{}{}
+		if reach.at(reachApp).String() != "none" || reach.at(reachAppEvery).String() != "none" {
+			t.Errorf("%s asks a billing relation, but a connected app reaches it (%s)", op, reach)
+		}
+	}
+	if !maps.Equal(billing, mcpBillingTools) {
+		t.Errorf("the tools that ask a billing relation are %v; mcpBillingTools is %v", slices.Sorted(maps.Keys(billing)), slices.Sorted(maps.Keys(mcpBillingTools)))
+	}
+}
+
+// The listing a connected app gets is the cached listing less the billing
+// tools: each entry it keeps is the one every other caller is served, never
+// built again for it.
+func TestAConnectedAppsListingReusesTheCachedTools(t *testing.T) {
+	registered := []*mcp.Tool{
+		{Name: "list_services", InputSchema: map[string]any{"type": "object"}},
+		{Name: "get_usage", InputSchema: map[string]any{"type": "object"}},
+		nil,
+		{Name: "create_web_service", InputSchema: map[string]any{"type": "object"}},
+	}
+	listMiddleware := mcpWorkspaceMiddleware(mcpWorkspaceGate{base: &core.Base{PlatformClients: coretest.PlatformClients{}}}, nil)
+	list := listMiddleware(func(context.Context, string, mcp.Request) (mcp.Result, error) {
+		return &mcp.ListToolsResult{Tools: registered}, nil
+	})
+	listAs := func(id core.Identity) []*mcp.Tool {
+		res, err := list(core.WithIdentity(context.Background(), id), "tools/list", &mcp.ListToolsRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.(*mcp.ListToolsResult).Tools
+	}
+	session := listAs(sessionOf("usr-agent-owner"))
+	if len(session) != 4 || session[1].Name != "get_usage" {
+		t.Fatalf("a session is listed %v, want the four registered", session)
+	}
+	if app := listAs(connectedAgent()); !slices.Equal(app, []*mcp.Tool{session[0], session[2], session[3]}) {
+		t.Errorf("a connected app is listed %v, want the session's %v without get_usage", app, session)
+	}
+	if again := listAs(sessionOf("usr-agent-owner")); !slices.Equal(again, session) {
+		t.Error("a second listing built its tools again")
 	}
 }
 

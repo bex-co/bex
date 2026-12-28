@@ -660,10 +660,12 @@ func TestISO3166Alpha2Table(t *testing.T) {
 }
 
 type billingInfoProviderSpy struct {
+	reads  int
 	writes []BillingInfoInput
 }
 
 func (s *billingInfoProviderSpy) CustomerBillingInfo(_ context.Context, workspaceID string) (BillingInfo, error) {
+	s.reads++
 	return BillingInfo{WorkspaceID: workspaceID, CustomerReady: true}, nil
 }
 

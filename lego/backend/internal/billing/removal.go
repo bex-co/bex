@@ -176,7 +176,7 @@ func readinessAfterRemoval(r Readiness) PaymentMethodRemovalResult {
 // workspace whose card is gone already is answered the same way, with nothing
 // charged.
 func (s *Service) RemovePaymentMethod(ctx context.Context, workspaceID string) (PaymentMethodRemovalResult, error) {
-	ctx, tenantID, err := s.authorizePaymentMethod(core.WithDeferredAllowedWriteAudit(ctx), workspaceID)
+	ctx, tenantID, err := s.authorizeBillingChange(core.WithDeferredAllowedWriteAudit(ctx), workspaceID)
 	if err != nil {
 		return PaymentMethodRemovalResult{}, err
 	}

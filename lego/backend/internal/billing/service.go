@@ -161,7 +161,7 @@ type LifecycleReader interface {
 // Billing, w9/m620); changing what it reports is Checkout and the Portal,
 // which stay can_manage_billing.
 func (s *Service) Status(ctx context.Context, workspaceID string) (Readiness, error) {
-	ctx, tenantID, err := s.authorize(ctx, workspaceID, core.RelCanViewBilling)
+	ctx, tenantID, err := s.authorizeBillingRead(ctx, workspaceID)
 	if err != nil {
 		return Readiness{}, err
 	}
@@ -260,7 +260,7 @@ func lifecycleView(state store.BillingLifecycle) LifecycleView {
 }
 
 func (s *Service) Checkout(ctx context.Context, workspaceID string, req CheckoutRequest) (HostedSession, error) {
-	ctx, tenantID, err := s.authorizePaymentMethod(ctx, workspaceID)
+	ctx, tenantID, err := s.authorizeBillingChange(ctx, workspaceID)
 	if err != nil {
 		return HostedSession{}, err
 	}
@@ -275,7 +275,7 @@ func (s *Service) Checkout(ctx context.Context, workspaceID string, req Checkout
 }
 
 func (s *Service) Portal(ctx context.Context, workspaceID string, req PortalRequest) (HostedSession, error) {
-	ctx, tenantID, err := s.authorizePaymentMethod(ctx, workspaceID)
+	ctx, tenantID, err := s.authorizeBillingChange(ctx, workspaceID)
 	if err != nil {
 		return HostedSession{}, err
 	}
@@ -289,14 +289,15 @@ func (s *Service) Portal(ctx context.Context, workspaceID string, req PortalRequ
 	return session, nil
 }
 
-// authorizePaymentMethod is the head of the verbs that bind, change or remove
-// the workspace's payment method: Checkout, the Portal and the removal. The
-// export class comes first (ADR012 §7): a session, a platform client and an
-// attributed key with workspace.settings.manage keep them, and an app a person
-// connected over OAuth does not, as on Render, whose OAuth reaches only an MCP
-// server with no billing tool. Then can_manage_billing, re-asserted uncached,
-// so a member revoked inside PositiveTTL opens no last session.
-func (s *Service) authorizePaymentMethod(ctx context.Context, workspaceID string) (context.Context, string, error) {
+// authorizeBillingChange is the head of the verbs that change how the
+// workspace is billed: Checkout, the Portal and the removal, which bind,
+// change or remove its payment method, and its billing info. The export class
+// comes first (ADR012 §7): a session, a platform client and an attributed key
+// with workspace.settings.manage keep them, and an app a person connected over
+// OAuth does not, as on Render, whose OAuth reaches only an MCP server with no
+// billing tool. Then can_manage_billing, re-asserted uncached, so a member
+// revoked inside PositiveTTL makes no last change.
+func (s *Service) authorizeBillingChange(ctx context.Context, workspaceID string) (context.Context, string, error) {
 	if s == nil || s.Base == nil {
 		return ctx, "", core.ErrBillingUnavailable
 	}
@@ -311,6 +312,20 @@ func (s *Service) authorizePaymentMethod(ctx context.Context, workspaceID string
 		return ctx, "", err
 	}
 	return ctx, tenantID, nil
+}
+
+// authorizeBillingRead is the head of the billing reads, readiness and billing
+// info: an app a person connected over OAuth is refused first
+// (core.Base.RefuseConnectedApp), as on Render, whose OAuth reaches only an MCP
+// server with no billing tool. Then can_view_billing.
+func (s *Service) authorizeBillingRead(ctx context.Context, workspaceID string) (context.Context, string, error) {
+	if s == nil || s.Base == nil {
+		return ctx, "", core.ErrBillingUnavailable
+	}
+	if err := s.RefuseConnectedApp(ctx); err != nil {
+		return ctx, "", err
+	}
+	return s.authorize(ctx, workspaceID, core.RelCanViewBilling)
 }
 
 // authorize resolves the workspace and checks relation on it: can_view_billing

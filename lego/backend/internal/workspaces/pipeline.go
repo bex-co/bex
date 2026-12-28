@@ -63,8 +63,12 @@ func (s *Service) pipelineStore() (pipelineSpendLimitStore, error) {
 // billing data, so it is read with can_view_billing (Admin, Developer and
 // Billing, Render's "View billing details", w9/m620), as billing.Status is;
 // setting it stays can_manage_billing. The dashboard asks only for members
-// holding the read, so a page view never records a denial.
+// holding the read, so a page view never records a denial. An app a person
+// connected over OAuth reads no billing (core.Base.RefuseConnectedApp).
 func (s *Service) PipelineSettings(ctx context.Context, workspaceID string) (PipelineSettings, error) {
+	if err := s.RefuseConnectedApp(ctx); err != nil {
+		return PipelineSettings{}, err
+	}
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanViewBilling, workspaceID)
 	if err != nil {
 		return PipelineSettings{}, err
@@ -81,8 +85,14 @@ func (s *Service) PipelineSettings(ctx context.Context, workspaceID string) (Pip
 }
 
 // SetPipelineSpendLimit sets a workspace's monthly pipeline spend limit in
-// dollars; nil removes it.
+// dollars; nil removes it. It takes the export class (ADR012 §7), as the
+// billing email does: Render sets the limit in its dashboard only, so an app a
+// person connected over OAuth cannot, and an attributed key with
+// workspace.settings.manage can.
 func (s *Service) SetPipelineSpendLimit(ctx context.Context, workspaceID string, limitUSD *string) (PipelineSettings, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return PipelineSettings{}, err
+	}
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanManageBilling, workspaceID)
 	if err != nil {
 		return PipelineSettings{}, err

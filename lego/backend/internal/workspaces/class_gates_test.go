@@ -30,7 +30,8 @@ import (
 
 // class_gates_test.go is w33/m975 for this package: deleting a workspace, an
 // org's sign-in rules and name take the mint class; a workspace's sign-in
-// rules, name, IP rules and billing email take the export class (ADR012 §7).
+// rules, name, IP rules, billing email and pipeline spend limit take the export
+// class, and its billing reads refuse a connected app (ADR012 §7).
 
 // asConnectedAgent is a token Render's `claude` client holds once the person
 // approves it: every capability a connected agent is granted, and not a
@@ -304,6 +305,125 @@ func TestOrganizationPolicyTakesTheMintClass(t *testing.T) {
 		// service has none of.
 		if err := verb(ctxAs("owner")); !errors.Is(err, core.ErrWorkspacesUnavailable) {
 			t.Errorf("%s as the Owner's session = %v, want past the class to the missing store", name, err)
+		}
+	}
+}
+
+// billingSettingsFake is the workspace store with the billing email and the
+// pipeline spend limit, counting each read and write of either.
+type billingSettingsFake struct {
+	*billingEmailFake
+	limits        map[string]*int64
+	reads, writes int
+}
+
+func (f *billingSettingsFake) WorkspaceBillingEmail(ctx context.Context, id string) (string, string, error) {
+	f.reads++
+	return f.billingEmailFake.WorkspaceBillingEmail(ctx, id)
+}
+
+func (f *billingSettingsFake) PipelineSpendLimit(_ context.Context, id string) (*int64, error) {
+	f.reads++
+	return f.limits[id], nil
+}
+
+func (f *billingSettingsFake) SetPipelineSpendLimit(_ context.Context, id string, cents *int64) error {
+	f.writes++
+	f.limits[id] = cents
+	return nil
+}
+
+// billingSettingsFixture is a Pro workspace owned by owner@example.com that
+// the bex CLI may act in, with an audit log, an attributed Admin key and a key
+// with no recorded creator.
+func billingSettingsFixture(t *testing.T) (*Service, *billingSettingsFake, *auditCapture, string) {
+	t.Helper()
+	svc, emails, _, ws := billingEmailFixture(t, "pro")
+	st := &billingSettingsFake{billingEmailFake: emails, limits: map[string]*int64{}}
+	svc.Store = st
+	svc.Base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+	bindAPIKey(svc.Base, st.fakeStore, ws, "key-owner", "owner")
+	bindAPIKey(svc.Base, st.fakeStore, ws, "orphan-key", "")
+	audit := &auditCapture{}
+	svc.Base.Audit = audit
+	return svc, st, audit, ws
+}
+
+// recordsNoDecision fails t for every event audit holds: a refusal before the
+// verb's relation check is not a workspace decision.
+func recordsNoDecision(t *testing.T, audit *auditCapture) {
+	t.Helper()
+	audit.mu.Lock()
+	defer audit.mu.Unlock()
+	for _, e := range audit.events {
+		t.Errorf("a refusal recorded %s; it is not a workspace decision", e.Verb)
+	}
+}
+
+// The pipeline spend limit takes the export class, as Render sets it in its
+// dashboard only: a connected agent and a key with no recorded creator set
+// none, the store is not asked and no workspace decision is recorded; the
+// person, the bex CLI and an attributed key set it.
+func TestSetPipelineSpendLimit_TakesTheExportClass(t *testing.T) {
+	svc, st, audit, ws := billingSettingsFixture(t)
+	limit := "25"
+	for who, ctx := range map[string]context.Context{
+		"connected agent":  asConnectedAgent("owner"),
+		"unattributed key": ctxAsAPIKey("orphan-key"),
+	} {
+		if _, err := svc.SetPipelineSpendLimit(ctx, ws, &limit); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("a %s = %v, want ErrForbidden", who, err)
+		}
+	}
+	if st.reads != 0 || st.writes != 0 || st.limits[ws] != nil {
+		t.Fatalf("a refused change reached the store: %d reads, %d writes, limit %v", st.reads, st.writes, st.limits[ws])
+	}
+	recordsNoDecision(t, audit)
+
+	for who, ctx := range map[string]context.Context{
+		"session": ctxAs("owner"), "bex CLI": asPlatformClient("owner"), "attributed key": ctxAsAPIKey("key-owner"),
+	} {
+		if got, err := svc.SetPipelineSpendLimit(ctx, ws, &limit); err != nil || got.SpendLimitUSD == nil || *got.SpendLimitUSD != "25.00" {
+			t.Errorf("%s = %+v, %v; want the limit set to 25.00", who, got, err)
+		}
+	}
+}
+
+// No billing read is a connected app's, as no billing call is one's on
+// Render: it reads neither the billing email nor the pipeline settings, the
+// store is not asked and no workspace decision is recorded. The person, the
+// bex CLI holding bex.read alone and an attributed key read both.
+func TestTheBillingReadsRefuseAConnectedApp(t *testing.T) {
+	svc, st, audit, ws := billingSettingsFixture(t)
+	reads := map[string]func(context.Context) error{
+		"billing email": func(ctx context.Context) error {
+			_, err := svc.BillingEmail(ctx, ws)
+			return err
+		},
+		"pipeline settings": func(ctx context.Context) error {
+			_, err := svc.PipelineSettings(ctx, ws)
+			return err
+		},
+	}
+	for name, read := range reads {
+		err := read(asConnectedAgent("owner"))
+		if !errors.Is(err, core.ErrForbidden) || !strings.Contains(err.Error(), "use the bex dashboard or CLI") {
+			t.Errorf("a connected agent's %s = %v, want the class gates' ErrForbidden", name, err)
+		}
+	}
+	if st.reads != 0 {
+		t.Fatalf("a refused read reached the store %d times", st.reads)
+	}
+	recordsNoDecision(t, audit)
+
+	cli := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "owner", Method: core.MethodOAuth2, Human: true, ClientID: "bex-cli", PlatformClient: true, CanonicalScopes: core.ScopeRead,
+	})
+	for name, read := range reads {
+		for who, ctx := range map[string]context.Context{"session": ctxAs("owner"), "bex CLI with bex.read": cli, "attributed key": ctxAsAPIKey("key-owner")} {
+			if err := read(ctx); err != nil {
+				t.Errorf("%s's %s = %v", who, name, err)
+			}
 		}
 	}
 }

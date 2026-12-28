@@ -812,7 +812,7 @@ func (b *Base) RequirePaymentMethod(ctx context.Context, workspaceID string) err
 		return nil
 	}
 	err := b.Payment.RequirePaymentMethod(ctx, workspaceID)
-	if offersCheckout(err) && b.connectedApp(ctx) {
+	if offersCheckout(err) && b.ConnectedApp(ctx) {
 		return newPaymentRequiredOnDashboardError()
 	}
 	return err
@@ -1501,35 +1501,60 @@ func (b *Base) AuthorizeMintClass(ctx context.Context) error {
 		if !HasGranularCapability(id.CanonicalScopes) {
 			return NewInsufficientScopeError("")
 		}
-		if b.PlatformClients == nil {
-			return ErrForbidden // trust cannot be established — fail closed
-		}
-		// Use the resolver's strongest path. The current operator-owned registry is
-		// immutable, so it has no upstream marker or positive cache to go stale.
-		platform, err := b.PlatformClients.IsPlatformClientFresh(ctx, id.ClientID)
-		if err != nil {
-			log.Printf("core: authorization unavailable: %v", err)
-			return ErrAuthzUnavailable
-		}
-		if !platform {
-			return errConnectedApp
-		}
-		return nil
+		return b.requirePlatformClient(ctx, id.ClientID)
 	default:
 		return ErrForbidden
 	}
 }
 
-// connectedApp reports whether the caller is an app a person connected over
-// OAuth, which the class gates refuse (errConnectedApp): a person's OAuth token
-// from a client the platform registry does not list. A registry that is not
-// wired or cannot answer counts it as one, as the gates refuse it then too.
-func (b *Base) connectedApp(ctx context.Context) bool {
+// RefuseConnectedApp gates a read that an app a person connected over OAuth
+// does not make, as on Render, whose OAuth reaches only an MCP server without
+// it: the billing reads (ADR012 §7). It refuses that app alone, with the class
+// gates' errConnectedApp, so the read keeps its read class: a session, a
+// client bex provisioned and any API key read it under the scope and the
+// relation the verb asks. Like the class gates it asks the platform registry
+// uncached, fails closed when the registry cannot answer, and is called before
+// the verb's auditing Authorize: a refusal is no workspace decision.
+func (b *Base) RefuseConnectedApp(ctx context.Context) error {
+	id, ok := IdentityFrom(ctx)
+	if !ok || id.Method != MethodOAuth2 || !id.Human {
+		return nil
+	}
+	return b.requirePlatformClient(ctx, id.ClientID)
+}
+
+// requirePlatformClient admits a person's OAuth token only from a client the
+// platform registry lists, asked through the resolver's strongest path. The
+// operator-owned registry is immutable, so it has no upstream marker or
+// positive cache to go stale. A registry that is not wired or cannot answer
+// refuses: trust cannot be established.
+func (b *Base) requirePlatformClient(ctx context.Context, clientID string) error {
+	if b == nil || b.PlatformClients == nil {
+		return ErrForbidden
+	}
+	platform, err := b.PlatformClients.IsPlatformClientFresh(ctx, clientID)
+	if err != nil {
+		log.Printf("core: authorization unavailable: %v", err)
+		return ErrAuthzUnavailable
+	}
+	if !platform {
+		return errConnectedApp
+	}
+	return nil
+}
+
+// ConnectedApp reports whether the caller is an app a person connected over
+// OAuth, which the class gates and RefuseConnectedApp refuse (errConnectedApp):
+// a person's OAuth token from a client the platform registry does not list. It
+// shapes what such an app is shown (the paid-create 402, the MCP tool list)
+// without the gates' uncached lookup. A registry that is not wired or cannot
+// answer counts it as one, as the gates refuse it then too.
+func (b *Base) ConnectedApp(ctx context.Context) bool {
 	id, ok := IdentityFrom(ctx)
 	if !ok || id.Method != MethodOAuth2 || !id.Human || id.PlatformClient {
 		return false
 	}
-	if b.PlatformClients == nil {
+	if b == nil || b.PlatformClients == nil {
 		return true
 	}
 	platform, err := b.PlatformClients.IsPlatformClient(ctx, id.ClientID)
