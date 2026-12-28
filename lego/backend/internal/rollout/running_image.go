@@ -163,7 +163,7 @@ func (t *Tracker) replacedDeploy(ctx context.Context, a *appv1alpha1.App) (d *st
 	if lister == nil {
 		return nil, false, nil
 	}
-	if a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] != appv1alpha1.OverlappingDeployPolicyOverride {
+	if !overrides(a) {
 		open, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses()})
 		if err != nil {
 			return nil, false, err

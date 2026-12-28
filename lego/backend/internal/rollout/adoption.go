@@ -135,8 +135,7 @@ const adoptionPoll = 200 * time.Millisecond
 // writes after its first deploy opened, such as a Blueprint's copied
 // values, still reach that deploy. a itself is not changed.
 func AwaitAdoption(ctx context.Context, cl client.Reader, lister DeployLister, a *appv1alpha1.App, wait time.Duration) error {
-	if a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] == appv1alpha1.OverlappingDeployPolicyOverride ||
-		wait < 0 || lister == nil || a.Labels[store.LabelAppID] == "" {
+	if overrides(a) || wait < 0 || lister == nil || a.Labels[store.LabelAppID] == "" {
 		return nil
 	}
 	if wait == 0 {

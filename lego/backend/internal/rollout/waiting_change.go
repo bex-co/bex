@@ -48,12 +48,11 @@ import (
 // one a new release takes the place of (selectionInForce). A change that ships
 // a saved source of its own, or a source held for the next deploy, runs that
 // source whatever is ahead. Under Render's Override policy the new release
-// replaces the one in progress.
+// replaces the one in progress, whose outcome is known then (overrides).
 func (t *Tracker) waitsForOutcome(ctx context.Context, trigger string, before *Snapshot, a *appv1alpha1.App) error {
 	lister, appID := t.history(a)
 	if lister == nil || before.runs != nil || before.selected == nil || before.saveOnly || before.held || before.heldOnEmptyRepo(a) ||
-		a.Spec.Suspended || a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] == appv1alpha1.OverlappingDeployPolicyOverride ||
-		!appv1alpha1.SpecRollsRelease(before.spec, a.Spec) || rerunsArtifact(*before, a) || changesArtifactSource(before.spec, a.Spec) {
+		a.Spec.Suspended || overrides(a) || !appv1alpha1.SpecRollsRelease(before.spec, a.Spec) || rerunsArtifact(*before, a) || changesArtifactSource(before.spec, a.Spec) {
 		return nil
 	}
 	deferrer, ok := t.Store.(deployDeferrer)
@@ -90,6 +89,16 @@ func (t *Tracker) waitsForOutcome(ctx context.Context, trigger string, before *S
 // resolved it or at the digest it pulled.
 func runsImage(d *store.Deploy, image string) bool {
 	return d != nil && (image == d.ResolvedImage || image == store.PinDigest(d.ResolvedImage, d.PulledDigest()))
+}
+
+// overrides reports whether a's workspace has Render's Override policy, where a
+// new deploy cancels the one in progress ("Immediately cancel the in-progress
+// deploy and start the new one", render.com/docs/deploys). The build a
+// rollback, an image deploy or a Restart in progress selected then never
+// serves, so a save there runs what one made after its cancel runs: the build
+// that was live (w6/445).
+func overrides(a *appv1alpha1.App) bool {
+	return a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] == appv1alpha1.OverlappingDeployPolicyOverride
 }
 
 // openOrWait opens the deploy the landed write owes: its release's (Open), or

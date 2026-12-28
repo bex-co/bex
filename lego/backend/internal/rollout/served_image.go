@@ -76,9 +76,9 @@ func (t *Tracker) SelectServedImage(ctx context.Context, a *appv1alpha1.App) err
 // release serves, so a rollback's older digest of the saved tag stays until
 // the next standard deploy (w41/014), and the selected image itself while that
 // release is still rolling, so a plan change behind an override in flight runs
-// after it on the same image. A selected release that ended without serving
-// leaves the live deploy's digest, as SelectServedImage would. before.ran is
-// the deploy whose image it is.
+// after it on the same image. A selected release that ended without serving, or
+// that this one ends (overrides), leaves the live deploy's digest, as
+// SelectServedImage would. before.ran is the deploy whose image it is.
 //
 // A standard deploy in force selected nothing, and neither does this write, so
 // a saved change held for the next deploy (w8/m135), a new image included,
@@ -171,10 +171,11 @@ func (t *Tracker) keepLiveBuild(ctx context.Context, before *Snapshot, a *appv1a
 
 // selectedRelease is the deploy whose image a runs while its release in force
 // selects one (ref): that release's own deploy, rolling while it is open, else
-// the live one, nil when there is none.
+// the live one, nil when there is none. Under Override the release being
+// written ends the one that rolls out, so that is the live one too (overrides).
 func (t *Tracker) selectedRelease(ctx context.Context, lister DeployLister, appID string, a *appv1alpha1.App, ref *appv1alpha1.ReleaseConfigReference) (ran *store.Deploy, rolling bool, err error) {
 	live, err := t.ServedRelease(ctx, a)
-	if err != nil || (live != nil && live.Generation == ref.Generation) {
+	if err != nil || overrides(a) || (live != nil && live.Generation == ref.Generation) {
 		return live, false, err
 	}
 	open, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses()})
@@ -309,8 +310,13 @@ func (t *Tracker) SelectServedBuild(ctx context.Context, a *appv1alpha1.App) err
 // deploy that is executing, or one already written to a that waits. Rerunning
 // the build serving now would then roll the older build back over that deploy's
 // (w4/667). A deploy that only waits at the row level has released nothing,
-// and the new one replaces it. Unknown history reports none.
+// and the new one replaces it. So it does, under Override, a rollback, an image
+// deploy or a Restart in progress, whose build then never serves (overrides).
+// Unknown history reports none.
 func (t *Tracker) DeployInFlight(ctx context.Context, a *appv1alpha1.App) (bool, error) {
+	if overrides(a) && selectionInForce(a) != nil {
+		return false, nil
+	}
 	executing, released, err := t.deploysAhead(ctx, a)
 	return executing || released, err
 }

@@ -60,7 +60,13 @@ func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, be
 	if t == nil || !before.rolls || !buildsOwnRepo(a) || rerunsArtifact(*before, a) {
 		return nil
 	}
-	change := savedChange(trigger, false, before.spec, a) // Stamp restamps a held save's release, which builds it
+	from := before.spec
+	if before.raced && before.selected != nil && overrides(a) {
+		// The stamp is there for the race with a release that this one ends:
+		// it asks for no build.
+		from.RestartedAt = a.Spec.RestartedAt
+	}
+	change := savedChange(trigger, false, from, a) // Stamp restamps a held save's release, which builds it
 	if before.runs != nil {
 		change = before.runs.SavedChange
 	}
@@ -75,6 +81,9 @@ func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, be
 	rows, err := lister.ListDeploys(ctx, appID, store.DeployFilter{})
 	if err != nil {
 		return err
+	}
+	if overrides(a) { // this release cancels the rollback in progress
+		rows = slices.DeleteFunc(rows, func(d store.Deploy) bool { return d.RollbackOf != "" && store.IsOpenDeployStatus(d.Status) })
 	}
 	if change == store.SavedChangeStarts {
 		if image := rerunnableBuild(rows, a, held); image != "" {
@@ -101,8 +110,8 @@ func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, be
 // The operator reruns the App's artifact for a release that selects no image,
 // and that is the last image a release selected, however its deploy ended. A
 // selection that serves is left to it, and so is one that still rolls out when
-// the change did not wait for it (waitsForOutcome): it runs the live build too,
-// or this release takes its place.
+// the change did not wait for it (waitsForOutcome), which runs the live build
+// too. One that this release ends (overrides) never goes live either.
 //
 // A standard deploy in force selected nothing, and its build is the artifact
 // the operator has, or the commit spec.buildCommit pins: when it was canceled,

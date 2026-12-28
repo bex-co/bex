@@ -267,6 +267,9 @@ type Snapshot struct {
 	waits *store.DeferredRequest
 	// runs is set on the release of a change that waited (DeploySavedChange).
 	runs *store.DeferredRequest
+	// raced is whether Stamp gave the release a restart stamp only because the
+	// release ahead of it was not adopted (restampRacingRelease).
+	raced bool
 	// builds is chooseBuild's verdict: the release builds the service's
 	// repository. commit is the commit it runs, zero when it is not known, and
 	// nil when chooseBuild did not say (releaseSource does then).
@@ -402,7 +405,7 @@ func (s *Snapshot) Stamp(ctx context.Context, a *appv1alpha1.App, lister DeployL
 	// (w4/m355), and any save-only environment or secret-file projections.
 	PrepareGroupRefsForRelease(a)
 	restampHeldSaveRelease(a, s.spec)
-	restampRacingRelease(ctx, lister, a, s.spec)
+	s.raced = restampRacingRelease(ctx, lister, a, s.spec)
 	resourcemeta.StampRelease(a, s.generation+1, time.Now())
 	ActivatePendingProjectionReferences(a)
 	return true, nil
@@ -444,14 +447,18 @@ func holdsSave(a *appv1alpha1.App, own *store.DeferredRequest) bool {
 // the release differs anyway: it rolls once either way, and the stamp is only
 // release identity, never an extra restart. A write that stamps its own
 // restart keeps it. A list failure degrades to no stamp, like AwaitAdoption's
-// write-through, so a read outage cannot wedge saves.
-func restampRacingRelease(ctx context.Context, lister DeployLister, a *appv1alpha1.App, before appv1alpha1.AppSpec) {
+// write-through, so a read outage cannot wedge saves. It reports whether it
+// stamped.
+func restampRacingRelease(ctx context.Context, lister DeployLister, a *appv1alpha1.App, before appv1alpha1.AppSpec) bool {
 	if a.Spec.RestartedAt != before.RestartedAt {
-		return
+		return false
 	}
-	if ahead, err := DeployAheadUnadopted(ctx, lister, a); err == nil && ahead {
-		a.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	ahead, err := DeployAheadUnadopted(ctx, lister, a)
+	if err != nil || !ahead {
+		return false
 	}
+	a.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	return true
 }
 
 // ActivatePendingProjectionReferences folds prior save-only environment and

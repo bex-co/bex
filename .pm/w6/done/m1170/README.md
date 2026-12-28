@@ -40,7 +40,7 @@ Total: **9 tasks, ~4h30m** of a worker's time, tests included, waits for a deplo
 
 - Every deploy names the commit, or on a prebuilt image the image, of what it runs, on REST, GraphQL, MCP and the events. The 32 wrong cells named A.
 - The prebuilt image's standard deploy here is a deploy of a new saved tag (a `PATCH` of `imagePath`, then a deploy).
-- **Under the Override policy, behind a rollback in progress** (`TestPGASaveUnderOverrideBehindARollbackInProgress`, adopted or not): every save runs the rollback's build and names its commit, except an environment save, which runs the live one. A setting of a service with its own repository whose rollback was not adopted yet builds the rollback's commit again, and so does a native start command. Filed as [w6/445](../../445.md); ADR004 records "runs its build", and t002 did not change it.
+- **Under the Override policy, behind a rollback in progress** (`TestPGASaveUnderOverrideBehindARollbackInProgress`, adopted or not): every save runs the rollback's build and names its commit, except an environment save, which runs the live one. A setting of a service with its own repository whose rollback was not adopted yet builds the rollback's commit again, and so does a native start command. Filed as [w6/445](../445.md); ADR004 records "runs its build", and t002 did not change it. Since w6/445 (2026-12-27) every save runs the live build there.
 
 ## Source + Goal linkage
 

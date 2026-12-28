@@ -499,9 +499,11 @@ func onlyGroup(t *testing.T, svc *Service) string {
 
 // A group's deploy that does not wait behind a deploy in flight runs what the
 // release it takes the place of runs, never the older build live now: behind a
-// push or a settings change already written to the App, and under the
-// workspace's Override policy. Once only a waiting deploy is left, nothing is
-// in flight and the live build reruns.
+// push or a settings change already written to the App, and behind a standard
+// deploy under the workspace's Override policy. Once only a waiting deploy is
+// left, nothing is in flight and the live build reruns. So it does under
+// Override behind a rollback or an image deploy, which the group's deploy
+// cancels (w6/445).
 func TestAGroupReleaseRunsWhatTheDeployItReplacesRuns(t *testing.T) {
 	const ahead = "docker.io/library/busybox:1.38"
 	written := store.Deploy{ID: "dep-written", Status: store.DeployQueued, OverlapPending: true, Generation: 3}
@@ -517,15 +519,22 @@ func TestAGroupReleaseRunsWhatTheDeployItReplacesRuns(t *testing.T) {
 		{name: "a waiting push", app: repoApp("web", true), rows: []store.Deploy{written, servedBuild}},
 		{name: "a waiting deploy of the saved image", app: managedApp("web"), rows: []store.Deploy{written, servedBuild}},
 		{name: "a waiting settings change that keeps an override", app: managedApp("web"), selected: ahead, rows: []store.Deploy{written, servedBuild}, want: ahead},
-		{name: "Override, an imageUrl deploy", app: managedApp("web"), selected: ahead, rows: []store.Deploy{servedBuild}, override: true, want: ahead},
+		{name: "Override, an imageUrl deploy", app: managedApp("web"), selected: ahead, rows: []store.Deploy{servedBuild}, override: true, want: servedBuild.ResolvedImage},
 		{name: "Override, a deploy of the saved image", app: managedApp("web"), rows: []store.Deploy{servedBuild}, override: true},
-		{name: "Override, a rollback of a repository", app: repoApp("web", true), selected: ahead, rows: []store.Deploy{servedBuild}, override: true, want: ahead},
+		{name: "Override, a push", app: repoApp("web", true), rows: []store.Deploy{servedBuild}, override: true},
+		{name: "Override, a rollback of a repository", app: repoApp("web", true), selected: ahead, rows: []store.Deploy{servedBuild}, override: true, want: servedBuild.ResolvedImage},
 		{name: "only a waiting deploy left", app: managedApp("web"), selected: ahead, idle: true, want: servedBuild.ResolvedImage,
 			rows: []store.Deploy{{ID: "dep-row", Status: store.DeployQueued, OverlapPending: true, Deferred: true}, servedBuild}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, history := behindDeploy(tc.app, tc.selected, tc.rows...)
-			history.override = tc.override
+			if history.override = tc.override; tc.override {
+				a := getApp(t, svc.Client, "web")
+				a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] = appv1alpha1.OverlappingDeployPolicyOverride
+				if err := svc.Client.Update(testCtx(), a); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.idle {
 				history.deployHistory.rows[0].Status = store.DeployUpdateFailed
 			}

@@ -204,17 +204,24 @@ func TestSelectServedBuild(t *testing.T) {
 // flight. A live or finished one is not, nor one that only waits at the row
 // level or for its build source's build, and with no history nothing is known
 // to be. Only a written release behind another deploy waits (ReleaseWaits).
+// Under Override a new release ends the deploy in progress: one that selected
+// another build is none to come after, and a standard deploy's code still ships.
 func TestDeployInFlight(t *testing.T) {
 	live := store.Deploy{Status: store.DeployLive, ResolvedImage: servedBuild}
 	building := store.Deploy{Status: store.DeployBuildInProgress, Generation: 4}
 	written := store.Deploy{Status: store.DeployQueued, OverlapPending: true, Generation: 5}
 	row := store.Deploy{Status: store.DeployQueued, OverlapPending: true, Deferred: true}
+	rollsBack := func(a *appv1alpha1.App) {
+		a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "4"}
+		a.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 4, SourceGeneration: 1, Image: overrideDgst}
+	}
 	for _, tc := range []struct {
 		name string
 		rows []store.Deploy
 		want bool
 		// waits is ReleaseWaits' answer.
 		waits bool
+		tweak func(*appv1alpha1.App)
 	}{
 		{name: "only a live deploy", rows: []store.Deploy{live, {Status: store.DeployCanceled}}},
 		{name: "a build in progress", rows: []store.Deploy{live, building}, want: true},
@@ -224,13 +231,19 @@ func TestDeployInFlight(t *testing.T) {
 		{name: "a row waiting behind it", rows: []store.Deploy{live, row, building}, want: true},
 		{name: "that row, next once it ended", rows: []store.Deploy{live, row}},
 		{name: "a deploy awaiting its source's build", rows: []store.Deploy{live, {Status: store.DeployQueued, AwaitingBuild: true}}},
+		{name: "Override, a build in progress", rows: []store.Deploy{live, building}, tweak: overriding(nil), want: true},
+		{name: "Override, a rollback in progress", rows: []store.Deploy{live, building}, tweak: overriding(rollsBack)},
+		{name: "a rollback in progress", rows: []store.Deploy{live, building}, tweak: rollsBack, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tr := &Tracker{Store: &liveStore{live: tc.rows}}
-			if got, err := tr.DeployInFlight(context.Background(), sourceApp()); err != nil || got != tc.want {
+			tr, a := &Tracker{Store: &liveStore{live: tc.rows}}, sourceApp()
+			if tc.tweak != nil {
+				tc.tweak(a)
+			}
+			if got, err := tr.DeployInFlight(context.Background(), a); err != nil || got != tc.want {
 				t.Fatalf("DeployInFlight = %v, %v; want %v", got, err, tc.want)
 			}
-			if got, err := tr.ReleaseWaits(context.Background(), sourceApp()); err != nil || got != tc.waits {
+			if got, err := tr.ReleaseWaits(context.Background(), a); err != nil || got != tc.waits {
 				t.Fatalf("ReleaseWaits = %v, %v; want %v", got, err, tc.waits)
 			}
 		})

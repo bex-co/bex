@@ -51,9 +51,9 @@ type sequenceDeploy struct {
 	build       int
 }
 
-// saveSequenceModel is what a service runs, as w34-routine/649 and w6/m1170
-// say it should, after each step of a sequence of deploys, rollbacks, cancels
-// and saves. Build n is commit n, and a prebuilt image's digest n, pulled from
+// saveSequenceModel is what a service runs, as w34-routine/649, w6/m1170 and
+// w6/445 say it should, after each step of a sequence of deploys, rollbacks,
+// cancels and saves. Build n is commit n, and a prebuilt image's digest n, pulled from
 // tag 1.n by a standard deploy or 2.n by an imageUrl deploy.
 type saveSequenceModel struct {
 	live    int               // the build that serves
@@ -127,7 +127,9 @@ func sequenceBuild(s string) int {
 // w6/m1170: sequences nobody wrote down, of deploys, rollbacks, Restarts,
 // imageUrl deploys, cancels, failures, deploys going live and saves of every
 // kind but a group link, on a service built from its own repository and on a
-// prebuilt image. After every save the build the played operator runs and the
+// prebuilt image, under each Overlapping Deploy Policy. Behind a rollback or an
+// imageUrl deploy in flight a save waits, and under Override it cancels that
+// deploy, so the model needs no rule of its own there. After every save the build the played operator runs and the
 // build its deploy names are the model's, after every step servingImage is,
 // and at the end every surface names each save's build. The seeds are fixed,
 // and a failing sequence prints its steps, so it fails the same way again.
@@ -137,17 +139,22 @@ func TestPGASaveSequenceRunsWhatTheModelSays(t *testing.T) {
 		if service.native || service.linked {
 			continue
 		}
-		t.Run(service.name, func(t *testing.T) {
-			r := newSaveRig(t, service)
-			t.Parallel()
-			for seed := uint64(1); seed <= seeds; seed++ {
-				t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) { runSaveSequence(t, r, seed) })
-			}
-		})
+		for _, policy := range []string{store.OverlapWait, store.OverlapOverride} {
+			t.Run(service.name+", "+policy, func(t *testing.T) {
+				r := newSaveRig(t, service)
+				t.Parallel()
+				if err := r.st.SetOverlappingDeployPolicy(r.ctx, r.owner, policy); err != nil {
+					t.Fatal(err)
+				}
+				for seed := uint64(1); seed <= seeds; seed++ {
+					t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) { runSaveSequence(t, r, policy, seed) })
+				}
+			})
+		}
 	}
 }
 
-func runSaveSequence(t *testing.T, r *saveRig, seed uint64) {
+func runSaveSequence(t *testing.T, r *saveRig, policy string, seed uint64) {
 	rng := rand.New(rand.NewPCG(seed, 1170))
 	image := r.service.image
 	tag := func(n int) string { return fmt.Sprintf("docker.io/library/nginx:1.%d", n) }
@@ -353,6 +360,12 @@ func runSaveSequence(t *testing.T, r *saveRig, seed uint64) {
 			switch {
 			case saved.ID == before.ID:
 				fatal("%s opened no deploy", step)
+			case m.ahead != nil && policy == store.OverlapOverride:
+				if d := c.deploy(t, m.ahead.deploy.ID); saved.Deferred || d.Status != store.DeployCanceled {
+					fatal("%s opened %+v and left the deploy in flight %s, want that one canceled", step, saved, d.Status)
+				}
+				m.ahead.ended, m.ahead = store.DeployCanceled, nil
+				saveRan(step, saved)
 			case m.ahead != nil && !saved.Deferred:
 				fatal("the deploy of %s = %+v, want it waiting for the deploy in flight", step, saved)
 			case m.ahead != nil:

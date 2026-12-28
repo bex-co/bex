@@ -827,13 +827,15 @@ func TestPGASaveAfterAStandardDeployThatNeverServed(t *testing.T) {
 	}
 }
 
-// w6/m1170: under the Override policy a save replaces a rollback in progress
-// and does not wait for it. It runs the rollback's build, as ADR004 § Saved
-// settings and selected runtime configuration records, and its deploy names
-// the rollback's commit, whether or not the operator had adopted the rollback:
-// a setting of a service with its own repository builds that commit again
-// when it had not. An environment save alone runs the live build (w6/445).
+// w6/445: under the Override policy a save replaces a rollback in progress and
+// does not wait for it. Render cancels that rollback, so its build never
+// serves: every save runs the build that was live, as a save after a canceled
+// rollback does (w34-routine/647), and its deploy names that build. A setting
+// that has to build builds the live build's commit, and nothing else builds,
+// whether or not the operator had adopted the rollback. An image deploy in
+// progress is replaced the same way.
 func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
+	const rollback, imageURL = "a rollback", "an imageUrl deploy"
 	for _, service := range tableServices {
 		t.Run(service.name, func(t *testing.T) {
 			r := newSaveRig(t, service)
@@ -843,14 +845,21 @@ func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
 			}
 			type cell struct {
 				saveCell
+				behind  string
 				adopted bool
+			}
+			behinds := []string{rollback}
+			if service.image {
+				behinds = append(behinds, imageURL)
 			}
 			r.build(t, 1)
 			var cells []cell
 			for _, save := range tableSaves {
-				for _, adopted := range []bool{false, true} {
-					if c, ok := r.cell(t, save); ok {
-						cells = append(cells, cell{c, adopted})
+				for _, behind := range behinds {
+					for _, adopted := range []bool{false, true} {
+						if c, ok := r.cell(t, save); ok {
+							cells = append(cells, cell{c, behind, adopted})
+						}
 					}
 				}
 			}
@@ -862,31 +871,35 @@ func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
 					t.Fatalf("the service's overlapping deploy policy = %q, want Override", got)
 				}
 			}
-			ownRepo := !service.image && !service.linked
 			for _, c := range cells {
-				t.Run(fmt.Sprintf("%s, the rollback adopted %v", c.save, c.adopted), func(t *testing.T) {
-					callTool[any](t, r.session, "rollback_deploy", map[string]any{"serviceId": c.id, "deployId": c.first.ID})
+				t.Run(fmt.Sprintf("%s behind %s, adopted %v", c.save, c.behind, c.adopted), func(t *testing.T) {
+					runs := 1
+					if c.behind == rollback {
+						callTool[any](t, r.session, "rollback_deploy", map[string]any{"serviceId": c.id, "deployId": c.first.ID})
+					} else {
+						runs = 3
+						callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id, "imageUrl": "docker.io/library/nginx:1.29"})
+					}
+					ahead := c.deploys(t)[0]
 					if c.adopted {
 						c.start(t)
-						c.adopt(t, r.image(c.name, 1))
+						c.adopt(t, r.image(c.name, runs))
 					}
 					if !service.image {
 						c.autoDeployOn(t)
 					}
 					saved := r.save(t, &c.saveCell)
-					if saved.Trigger == store.TriggerRollback || saved.Deferred {
+					if saved.ID == ahead.ID || saved.Deferred {
 						t.Fatalf("the save's deploy = %+v, want one of its own that does not wait", saved)
 					}
-					leaves := 1
-					if c.save == saveEnv {
-						leaves = 2
+					if d := c.deploy(t, ahead.ID); d.Status != store.DeployCanceled {
+						t.Errorf("the deploy ahead is %s, want it canceled", d.Status)
 					}
-					want := r.image(c.name, leaves)
-					if c.save == saveBuilds || (ownRepo && c.save == saveStarts && service.native) ||
-						(ownRepo && !c.adopted && (c.save == saveSetting || c.save == saveStarts)) {
-						want = "builds " + r.commit(leaves)
+					want := r.image(c.name, 2)
+					if c.save == saveBuilds {
+						want = "builds " + r.commit(2)
 					}
-					r.ran(t, c.saveCell, saved, leaves, want)
+					r.ran(t, c.saveCell, saved, 2, want)
 				})
 			}
 		})
