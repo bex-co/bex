@@ -305,7 +305,7 @@ describe("NewDatabasePage", () => {
 
     // plan defaults to the catalog's first tier; the version is the one the
     // form shows, PostgreSQL 18, though 19 is offered; an empty disk field
-    // becomes 0 (operator applies the plan floor).
+    // becomes 0 (bex-api stores the plan's default).
     expect(create).toHaveBeenCalledWith({
       name: "shop-db",
       databaseName: "",
@@ -580,10 +580,10 @@ describe("NewDatabasePage", () => {
     await user.type(await screen.findByLabelText("Name"), "shop-db");
     await pickPlan(user, /Basic 1GB/);
     const disk = () => screen.getByRole("spinbutton", { name: "Storage" });
-    expect(disk()).toHaveAttribute("min", "5");
+    expect(disk()).toHaveAttribute("min", "1");
     expect(disk()).toHaveAttribute("max", "25");
     await user.type(disk(), "26");
-    expect(screen.getByText(/between 5 and 25 GB/i)).toBeVisible();
+    expect(screen.getByText(/between 1 and 25 GB/i)).toBeVisible();
     expect(submitButton()).toBeDisabled();
     await user.clear(disk());
     await user.type(disk(), "25");
@@ -753,6 +753,17 @@ describe("NewDatabasePage's price (w3-routine/286)", () => {
     expect(form.disk()).toHaveAccessibleDescription(/\$3\.15\/month$/);
     await form.user.clear(form.disk());
     expect(form.barPrice()).toBe("$15.05/month");
+  });
+
+  // w3-routine/298: a plan's size is its default, not a minimum.
+  it("creates 1 GB on a plan that starts with 10", async () => {
+    const form = await openForm(ONE_CPU);
+    await form.user.type(form.disk(), "1");
+    expect(form.barPrice()).toBe("$28.21/month");
+    await form.user.click(submitButton());
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ plan: "1c-2g", diskSizeGB: 1 }),
+    );
   });
 
   it("bills the standby its plan and its own copy of the storage", async () => {

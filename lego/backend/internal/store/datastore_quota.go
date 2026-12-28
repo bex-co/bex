@@ -85,14 +85,14 @@ const (
 // postgresFootprint is a Postgres at its largest shape: a high-availability
 // pair plus every read replica, a pooler and a CNPG bootstrap Job for each
 // of its clusters, and the maximum concurrent exports, each instance at the
-// largest plan floor.
+// largest plan default.
 func postgresFootprint() datastoreFootprint {
 	instances := int64(postgresHAInstances + tiers.PostgresMaxReadReplicas)
 	containers := instances*postgresInstanceContainers + postgresClusters*(postgresPoolerContainers+postgresCNPGJobContainers) +
 		postgresExportJobs
 	return datastoreFootprint{
 		pvcs:                instances,
-		storageGi:           instances * postgresFloorGi(),
+		storageGi:           instances * postgresDefaultGi(),
 		ephemeralRequestsGi: containers * limitRangeEphemeralRequestGi,
 		ephemeralLimitsGi:   containers * limitRangeEphemeralLimitGi,
 		jobs:                postgresJobs,
@@ -113,16 +113,17 @@ func keyValueFootprint() datastoreFootprint {
 	}
 }
 
-// postgresFloorGi is the largest Postgres plan's included storage, and at
-// least the read-replica minimum (a Cluster with readers has at least that).
-func postgresFloorGi() int64 {
-	floor := int64(tiers.PostgresReadReplicaMinStorageGB)
+// postgresDefaultGi is the largest storage a Postgres plan gives a create that
+// names no size, and at least the read-replica minimum (a Cluster with readers
+// has at least that).
+func postgresDefaultGi() int64 {
+	size := int64(tiers.PostgresReadReplicaMinStorageGB)
 	for _, id := range tiers.Postgres.IDs() {
 		if tier, ok := tiers.Postgres.ByID(id); ok {
-			floor = max(floor, int64(tier.StorageGB))
+			size = max(size, int64(tier.StorageGB))
 		}
 	}
-	return floor
+	return size
 }
 
 // keyValueFloorGi is the largest Key Value plan's included storage.

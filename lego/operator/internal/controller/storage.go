@@ -100,13 +100,6 @@ func storageQuantityGB(value string) int32 {
 	return quantityGiCeil(q)
 }
 
-// growOnlyStorage raises a requested volume size to a plan's floor — storage
-// can grow past the plan, never shrink below it. Shared by the Database
-// (resolvePlan) and KeyValue (resolveKVPlan) plan resolvers.
-func growOnlyStorage(requested, floor int32) int32 {
-	return max(requested, floor)
-}
-
 // growOnlyIntent is the grow-only storage arithmetic shared by the Database
 // and KeyValue storage-intent paths, which differ only in where their observed
 // substrate sizes come from (CNPG Cluster spec vs StatefulSet template + PVC).

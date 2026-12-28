@@ -98,20 +98,28 @@ func TestWALSizesAreAdmissibleAndNeverAboveTheOldDefaults(t *testing.T) {
 }
 
 // wal_keep_size 0 is safe only because nothing streams from a database below
-// the floor without a slot. Should a plan that runs high availability, or the
-// read-replica or logical-replication minimum, ever start below it, a standby
-// or subscriber would lose the WAL it needs.
+// the floor without a slot. Should the read-replica or logical-replication
+// minimum ever start below it, or a small database's standby lose its slot,
+// a replica, subscriber or standby would lose the WAL it needs.
 func TestNothingStreamsWithoutASlotBelowTheWALFloor(t *testing.T) {
 	floor := tiers.PostgresReadReplicaMinStorageGB
 	if tiers.PostgresLogicalReplicationMinStorageGB < floor {
 		t.Errorf("logical replication starts at %d GB, below the %d GB WAL floor", tiers.PostgresLogicalReplicationMinStorageGB, floor)
 	}
-	// Grow-only storage: a 1 GB database moved onto an HA plan takes the
-	// plan's floor.
+	// High availability needs a plan, not a size (w3-routine/298), so a 1 GB
+	// database may have a standby. CloudNativePG gives it a slot unless the
+	// Cluster turns replicationSlots.highAvailability off.
 	for _, id := range tiers.Postgres.IDs() {
-		plan, storage := resolvePlan(appv1alpha1.DatabaseSpec{Plan: id, StorageGB: 1})
-		if plan.SupportsHighAvailability() && storage < floor {
-			t.Errorf("a 1 GB database moved onto %s, which runs high availability, runs at %d GB, below the %d GB WAL floor", id, storage, floor)
+		plan := tiers.Postgres.Resolve(id)
+		if !plan.SupportsHighAvailability() {
+			continue
+		}
+		spec := cnpgClusterSpec(clusterParams{plan: plan, storageGB: 1, dbname: "d", owner: "o", highAvailability: true})
+		if keep := serverParameters(spec)[paramWALKeepSize]; keep != "0" {
+			t.Fatalf("%s: wal_keep_size = %v at 1 GB, want 0", id, keep)
+		}
+		if enabled, set, err := unstructured.NestedBool(spec, "replicationSlots", "highAvailability", "enabled"); err != nil || set && !enabled {
+			t.Errorf("%s: a 1 GB database's standby has no replication slot: %v", id, spec["replicationSlots"])
 		}
 	}
 }

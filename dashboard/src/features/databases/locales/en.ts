@@ -166,7 +166,7 @@ const enDatabases: Record<string, TranslationEntry> = {
   "databases.fieldDiskError": {
     message: "Enter a whole number between {min} and {max} GB.",
     description:
-      "Create-database validation message when the disk size is below the plan floor or above the volume cap",
+      "Create-database validation message when the disk size is below 1 GB or above the volume cap",
   },
   "databases.fieldPublic": {
     message: "Public Access",
@@ -1901,6 +1901,11 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
   },
+  "databases.storageFullUpgrade": {
+    message: "upgrade to a paid plan and increase its storage",
+    description:
+      "The {action} of databases.storageFullSuspended and databases.storageFullUnavailable for a Free database, whose storage is fixed: a link to the Plan page, which holds both controls. Two steps, since a plan change adds no storage (w3-routine/298)",
+  },
   "databases.storageFullTitle": {
     message: "Database suspended: storage full",
     description:
@@ -1910,7 +1915,7 @@ const enDatabases: Record<string, TranslationEntry> = {
     message:
       "Your database exceeded its storage limit, so it was suspended to prevent data loss. Click {resume} at the bottom of this page, then {action} within 30 minutes, or it will be suspended again.",
     description:
-      "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
+      "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.storageFullUnavailableTitle": {
     message: "Database unavailable: storage full",
@@ -1921,7 +1926,7 @@ const enDatabases: Record<string, TranslationEntry> = {
     message:
       "Your database ran out of storage and cannot start. To keep it from being suspended, {action}.",
     description:
-      "Body of that notice: Render's 'becomes unhealthy' until storage is added. {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
+      "Body of that notice: Render's 'becomes unhealthy' until storage is added. {action} is databases.storageAlmostFullIncrease or databases.storageFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.recoveryFailedTitle": {
     message: "Recovery failed",

@@ -29,8 +29,8 @@
 #   postgres: managed-Postgres instance types (the Database CRD's spec.plan),
 #             named in Render's newer family-size style (their Postgres
 #             instance-type redesign: basic-256mb, basic-1gb, ...). storageGB
-#             is the plan's volume floor — spec.storageGB can grow past it,
-#             never below; instances is the CNPG cluster size.
+#             is the storage a create that names no size gets, never a floor
+#             under a database's own size; instances is the CNPG cluster size.
 #
 #   valkey:   managed key-value (Valkey) instance types (the KeyValue CRD's
 #             spec.plan), the Redis-compatible sibling of the postgres family —
@@ -157,9 +157,9 @@ postgres:
     # legacy-name convention where Render has one (pro-4gb, basic-4gb); 1c-2g
     # has no legacy name and keeps Render's flexible id. Render's flexible
     # aliases (1c-4g, 2c-4g) live in aliases.go. instances stays 1 — HA raises
-    # the CNPG cluster to a primary + standby. storageGB 10 is the default
-    # volume (Render sells storage separately; 10 GB is Hetzner's smallest
-    # volume and the read-replica minimum), and like every paid plan it grows.
+    # the CNPG cluster to a primary + standby. storageGB 10 is the size a
+    # create that names none gets (10 GB is the read-replica minimum); Render
+    # sells storage separately, so 1 GB is as valid here as on a smaller plan.
     - id: 1c-2g
       cpu: "1"
       memory: 2Gi

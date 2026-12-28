@@ -171,7 +171,7 @@ type MonthlyResource struct {
 	// storage capacity rate it is billed on, and a Key Value not at all: Render
 	// has no Key Value storage rate (w4/m713). A service prices its attached
 	// DISK at the disk rate (docs/ADR082-persistent-disks.md D8). The caller
-	// resolves the plan's floor when the blueprint omits an explicit size.
+	// resolves the size when the blueprint names none.
 	StorageGB int32
 	// HighAvailability adds a standby line at the same price (ratio 1.0).
 	HighAvailability bool

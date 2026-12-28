@@ -191,7 +191,7 @@ export interface DatabaseInstanceTypeView {
   name: string;
   cpu: string;
   memory: string;
-  /** The plan's bundled storage floor, in GB. */
+  /** The storage a new database gets when its create names none, in GB. */
   storageGB: number;
   /** Limits and capabilities supplied by the API's tier policy. */
   maxStorageGB: number | null;

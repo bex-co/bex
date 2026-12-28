@@ -84,7 +84,7 @@ describe("readReplicaAddBlock", () => {
     ).toEqual({ kind: "limit", max: 2 });
   });
 
-  it("blocks below the minimum storage, reading the plan's floor when the size is unknown", () => {
+  it("blocks below the minimum storage, reading the plan's default when the size is unknown", () => {
     expect(
       readReplicaAddBlock({ diskSizeGB: 9, readReplicas: [] }, PLAN),
     ).toEqual({ kind: "storage", min: 10, current: 9 });

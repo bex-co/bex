@@ -97,7 +97,7 @@ describe("DatabaseStorageFullNotice", () => {
     render(<DatabaseStorageFullNotice database={db({ plan: "free" })} />);
     expect(
       screen.getByRole("link", {
-        name: "upgrade to a compute plan with more storage",
+        name: "upgrade to a paid plan and increase its storage",
       }),
     ).toHaveAttribute("href", "/databases/dpg-orders/plan");
   });

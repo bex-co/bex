@@ -591,6 +591,8 @@ const esDatabases: Record<string, string> = {
     "cambiar a un plan de cómputo con más almacenamiento",
   "databases.storageAlmostFullSupport":
     "{support} para crear un plan de cómputo personalizado",
+  "databases.storageFullUpgrade":
+    "cambiar a un plan de pago y aumentar su almacenamiento",
   "databases.storageFullTitle":
     "Base de datos suspendida: almacenamiento lleno",
   "databases.storageFullSuspended":

@@ -102,13 +102,14 @@ type PostgresTier struct {
 	// extension preloads, per-connection kernel memory) beside the plan's
 	// connection limit (w6/m1156). Empty is Memory.
 	ContainerMemory string `json:"containerMemory,omitempty"`
-	// StorageGB is the plan's included volume size. Paid plans may grow past
-	// it; free storage is fixed at this size.
+	// StorageGB is the storage a new database gets when its create names no
+	// size (a Blueprint entry's is BlueprintStorageGB), and the size Free is
+	// fixed at. It is no floor: a database keeps its size on every plan
+	// (EffectiveStorageGB).
 	StorageGB int32 `json:"storageGB"`
 	// BlueprintStorageGB is the storage a new Blueprint database gets when its
-	// entry names no diskSizeGB: Render's default for the plan, never below
-	// StorageGB. Only a create reads it, so an existing database keeps its
-	// size (w3-routine/294).
+	// entry names no diskSizeGB: Render's default for the plan. Only a create
+	// reads it, so an existing database keeps its size (w3-routine/294).
 	BlueprintStorageGB int32 `json:"blueprintStorageGB"`
 	// Instances is the CNPG cluster size.
 	Instances int32 `json:"instances"`
@@ -429,17 +430,25 @@ func (t PostgresTier) MaxReadReplicas() int {
 }
 
 // EffectiveStorageGB is a managed Postgres instance's logical, billed/provisioned
-// disk size in GB: the largest of the plan's included floor, the requested
-// override (spec.storageGB), and the operator-allocated grow-only high-water
-// (status.allocatedStorageGB). This is the value the user is billed for and that
-// the dashboard's Details "Storage" and autoscaling ("N GB current") show, and
-// the size a bounded volume's filesystem is held at (w6/m729) — NOT the Hetzner
-// volume under it, whose 10 GB minimum is a floor above it. It is the single
-// source of truth for both the grow-only resize floor
-// (postgres.DatabaseStorageHighWater) and the user-facing disk_capacity metric,
-// so the two can never drift.
+// disk size in GB: the larger of the requested size (spec.storageGB) and the
+// operator-allocated grow-only high-water (status.allocatedStorageGB). This is
+// the value the user is billed for and that the dashboard's Details "Storage"
+// and autoscaling ("N GB current") show, and the size a bounded volume's
+// filesystem is held at (w6/m729) — NOT the Hetzner volume under it, whose 10 GB
+// minimum is a floor above it. It is the single source of truth for both the
+// grow-only resize floor (postgres.DatabaseStorageHighWater) and the user-facing
+// disk_capacity metric, so the two can never drift.
+//
+// The plan decides only the size of a database that has neither, one created
+// without a size that the operator has not allocated yet. "Your Render Postgres
+// compute plan does not affect storage capacity"
+// (render.com/docs/compute-plans#render-postgres-plans, read 2026-12-28), so a
+// plan change never moves the size of one that has storage (w3-routine/298).
 func (c PostgresCatalog) EffectiveStorageGB(planID string, requestedGB, allocatedGB int32) int32 {
-	return max(c.Resolve(planID).StorageGB, requestedGB, allocatedGB)
+	if gb := max(requestedGB, allocatedGB); gb > 0 {
+		return gb
+	}
+	return c.Resolve(planID).StorageGB
 }
 
 // highAvailabilityMinCPU is the smallest per-instance CPU a Postgres plan needs
@@ -532,9 +541,10 @@ func (c ValkeyCatalog) MaxStorageGB(planID string) int32 {
 
 // EffectiveStorageGB is a managed Key Value instance's logical, billed/provisioned
 // disk size in GB — the Valkey sibling of PostgresCatalog.EffectiveStorageGB, with
-// the same grow-only high-water semantics (plan floor, spec.storageGB override,
-// status.allocatedStorageGB). NOT the physical data-<name> PVC size, which shares
-// the same fixed Hetzner floor.
+// the same grow-only high-water semantics (spec.storageGB override,
+// status.allocatedStorageGB) and, unlike it, the plan's size as a floor: Render
+// sells Key Value by its plan alone, with no storage setting. NOT the physical
+// data-<name> PVC size, which shares the same fixed Hetzner floor.
 func (c ValkeyCatalog) EffectiveStorageGB(planID string, requestedGB, allocatedGB int32) int32 {
 	return max(c.Resolve(planID).StorageGB, requestedGB, allocatedGB)
 }
@@ -637,8 +647,8 @@ func parsePostgres(entries []PostgresTier, defaultID string) (PostgresCatalog, e
 		if t.ContainerMemory != "" && !containerAbove(t.ContainerMemory, t.Memory) {
 			return PostgresCatalog{}, fmt.Errorf("tier %q: containerMemory must be a quantity above its memory %s, got %q", t.ID, t.Memory, t.ContainerMemory)
 		}
-		if t.BlueprintStorageGB < t.StorageGB {
-			return PostgresCatalog{}, fmt.Errorf("tier %q: blueprintStorageGB must be at least its storageGB %d, got %d", t.ID, t.StorageGB, t.BlueprintStorageGB)
+		if t.BlueprintStorageGB <= 0 {
+			return PostgresCatalog{}, fmt.Errorf("tier %q: blueprintStorageGB must be > 0", t.ID)
 		}
 		limit, err := datastoreLimit(connlimit.Postgres, t.ID)
 		if err != nil {

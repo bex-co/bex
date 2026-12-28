@@ -576,6 +576,8 @@ const ruDatabases: Record<string, string> = {
     "перейти на тариф вычислений с большим объёмом хранилища",
   "databases.storageAlmostFullSupport":
     "{support}, чтобы создать индивидуальный тариф вычислений",
+  "databases.storageFullUpgrade":
+    "перейти на платный тариф и увеличить её хранилище",
   "databases.storageFullTitle":
     "База данных приостановлена: хранилище заполнено",
   "databases.storageFullSuspended":

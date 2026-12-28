@@ -164,8 +164,10 @@ type DatabaseSpec struct {
 	// +kubebuilder:validation:Enum="13";"14";"15";"16";"17";"18";"19"
 	Version string `json:"version,omitempty"`
 
-	// StorageGB overrides the plan's default volume size (GB). Storage can only
-	// grow, never shrink. 0 => plan default.
+	// StorageGB is the requested volume size (GB). Storage can only grow, never
+	// shrink, and a plan change leaves it alone. 0 => the size already
+	// allocated (status.allocatedStorageGB), or the plan's default for a new
+	// database.
 	// +optional
 	StorageGB int32 `json:"storageGB,omitempty"`
 

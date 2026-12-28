@@ -40,7 +40,11 @@ export function DatabaseStorageAlert({
 
 function StorageAlmostFull({ database }: { database: DatabaseDetailView }) {
   const { t } = useTranslations();
-  const action = useStorageAction(database);
+  // Render's words for a plan whose storage is fixed.
+  const action = useStorageAction(
+    database,
+    "databases.storageAlmostFullUpgrade",
+  );
   if (!action) return null;
   const [before, after] = aroundPlaceholder(
     t("databases.storageAlmostFull", { action: PLACEHOLDER_SENTINEL }),
@@ -69,7 +73,11 @@ function StorageAlmostFull({ database }: { database: DatabaseDetailView }) {
  * the support sentence. Null until the catalog is read, since the ending
  * depends on the plan.
  */
-function useStorageAction(database: DatabaseDetailView) {
+function useStorageAction(
+  database: DatabaseDetailView,
+  upgradeKey:
+    "databases.storageAlmostFullUpgrade" | "databases.storageFullUpgrade",
+) {
   const { t } = useTranslations();
   const { instanceTypes, loading } = useDatabaseInstanceTypes();
   if (loading && instanceTypes.length === 0) return null;
@@ -92,7 +100,7 @@ function useStorageAction(database: DatabaseDetailView) {
       {t(
         action === "increaseStorage"
           ? "databases.storageAlmostFullIncrease"
-          : "databases.storageAlmostFullUpgrade",
+          : upgradeKey,
       )}
     </Link>
   );
@@ -104,7 +112,8 @@ function useStorageAction(database: DatabaseDetailView) {
  * steps, Resume Database (the danger zone's button at the bottom of the page)
  * and then more storage, within the window before it is suspended again. A
  * resumed database that is still down for want of space reads the second
- * step alone (t005): it stays down until its storage grows.
+ * step alone (t005): it stays down until its storage grows. A Free database
+ * reads both halves of that step, since a plan change adds no storage.
  */
 export function DatabaseStorageFullNotice({
   database,
@@ -132,7 +141,7 @@ function StorageFull({
   down: boolean;
 }) {
   const { t } = useTranslations();
-  const action = useStorageAction(database);
+  const action = useStorageAction(database, "databases.storageFullUpgrade");
   if (!action) return null;
   const body = down
     ? withNodes({ action }, (values) =>

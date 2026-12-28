@@ -482,8 +482,10 @@ spec:
                 type: string
               storageGB:
                 description: |-
-                  StorageGB overrides the plan's default volume size (GB). Storage can only
-                  grow, never shrink. 0 => plan default.
+                  StorageGB is the requested volume size (GB). Storage can only grow, never
+                  shrink, and a plan change leaves it alone. 0 => the size already
+                  allocated (status.allocatedStorageGB), or the plan's default for a new
+                  database.
                 format: int32
                 type: integer
               suspended:

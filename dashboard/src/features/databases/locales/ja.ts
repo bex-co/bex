@@ -576,6 +576,8 @@ const jaDatabases: Record<string, string> = {
     "ストレージの大きいコンピュートプランにアップグレードする",
   "databases.storageAlmostFullSupport":
     "{support}のうえ、カスタムのコンピュートプランを作成する",
+  "databases.storageFullUpgrade":
+    "有料プランにアップグレードしてストレージを増やす",
   "databases.storageFullTitle":
     "データベースを一時停止しました: ストレージが満杯です",
   "databases.storageFullSuspended":

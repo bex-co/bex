@@ -150,12 +150,12 @@ var certManagerCertificateGVK = schema.GroupVersionKind{Group: "cert-manager.io"
 
 // resolveKVPlan returns the Valkey plan (defaulting to free) and the effective
 // storage size in GB (never below the plan floor — storage only grows). The
-// ladder is lego/types/tiers' valkey family, the KeyValue sibling of
-// resolvePlan's postgres family. Reconcile resolves the plan's shape again
-// once it has read the store's volume (tiers.ValkeyCatalog.ForStore).
+// ladder is lego/types/tiers' valkey family. Reconcile resolves the plan's
+// shape again once it has read the store's volume
+// (tiers.ValkeyCatalog.ForStore).
 func resolveKVPlan(spec appv1alpha1.KeyValueSpec) (tiers.ValkeyTier, int32) {
 	plan := tiers.Valkey.Resolve(spec.Plan)
-	return plan, growOnlyStorage(spec.StorageGB, plan.StorageGB)
+	return plan, max(spec.StorageGB, plan.StorageGB)
 }
 
 // kvVersionImages pins every Valkey major a tenant may request. The set is

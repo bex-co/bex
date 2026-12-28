@@ -185,9 +185,9 @@ func (s *Service) stackAtKeptSettings(ctx context.Context, st parsedStack, snap 
 				db.spec.Plan = cmp.Or(live.Spec.Plan, tiers.Postgres.Default().ID)
 			}
 			if omits(db.fields, "diskSizeGB") {
-				// Storage never shrinks, so a plan change keeps the
-				// allocated size and raises it only to the new plan's floor.
-				db.spec.StorageGB = postgres.DatabaseStorageBaseline(live, db.spec.Plan)
+				// A sync that names no size keeps the one it has, on any
+				// plan.
+				db.spec.StorageGB = postgres.DatabaseStorageHighWater(live)
 			}
 			if omits(db.fields, "highAvailability") {
 				db.spec.HighAvailability = live.Spec.HighAvailability

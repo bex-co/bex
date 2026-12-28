@@ -393,17 +393,17 @@ describe("DatabasePlanSection compute review", () => {
     );
   });
 
-  it("lists one instance, and the storage a larger plan floor raises, without HA", async () => {
+  it("lists one instance, and the storage the database keeps, without HA", async () => {
     const { dialog } = await review(
-      { ...DATABASE, plan: "starter", diskSizeGB: 10 },
+      { ...DATABASE, plan: "starter", diskSizeGB: 1 },
       /Pro/,
     );
     expect(reviewLines(dialog)).toEqual([
       ["Compute plan", "1 CPU4 GB RAM", "$55.00/month"],
-      // Pro's 20 GB floor is above the database's 10 GB.
-      ["Storage", "20 GB", "$4.20/month"],
+      // A new Pro database gets 20 GB; this one keeps its 1 GB.
+      ["Storage", "1 GB", "$0.21/month"],
     ]);
-    expect(dialog).toHaveTextContent("Total$59.20/month");
+    expect(dialog).toHaveTextContent("Total$55.21/month");
     expect(dialog).toHaveTextContent(
       "Your database will be unavailable for a few minutes while updating.",
     );

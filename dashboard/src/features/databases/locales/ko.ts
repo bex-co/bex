@@ -570,6 +570,8 @@ const koDatabases: Record<string, string> = {
     "스토리지가 더 큰 컴퓨팅 플랜으로 업그레이드하세요",
   "databases.storageAlmostFullSupport":
     "{support}해 맞춤 컴퓨팅 플랜을 만드세요",
+  "databases.storageFullUpgrade":
+    "유료 요금제로 업그레이드한 다음 스토리지를 늘리세요",
   "databases.storageFullTitle": "데이터베이스 일시 중지됨: 스토리지 가득 참",
   "databases.storageFullSuspended":
     "데이터베이스가 스토리지 한도를 초과하여 데이터 손실을 막기 위해 일시 중지되었습니다. 이 페이지 하단의 {resume} 버튼을 클릭한 뒤 30분 안에 {action}. 그렇지 않으면 다시 일시 중지됩니다.",

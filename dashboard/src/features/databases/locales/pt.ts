@@ -588,6 +588,8 @@ const ptDatabases: Record<string, string> = {
     "fazer upgrade para um plano de computação com mais armazenamento",
   "databases.storageAlmostFullSupport":
     "{support} para criar um plano de computação personalizado",
+  "databases.storageFullUpgrade":
+    "fazer upgrade para um plano pago e aumentar o armazenamento dele",
   "databases.storageFullTitle": "Banco de dados suspenso: armazenamento cheio",
   "databases.storageFullSuspended":
     "Seu banco de dados excedeu o limite de armazenamento e foi suspenso para evitar perda de dados. Clique em {resume} no fim desta página. Depois, você tem 30 minutos para {action}; caso contrário, ele será suspenso novamente.",

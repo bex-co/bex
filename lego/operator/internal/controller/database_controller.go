@@ -158,15 +158,6 @@ func (b BackupStore) Configured() bool {
 	return b.DestinationPath != "" && b.EndpointURL != "" && b.S3Secret != ""
 }
 
-// resolvePlan returns the plan (defaulting per the shared catalog — free)
-// and the effective storage size in GB (never below the plan floor — storage
-// only grows). The ladder is lego/types/tiers' postgres family, the Database
-// sibling of the compute ladder resourcesForTier reads.
-func resolvePlan(spec appv1alpha1.DatabaseSpec) (tiers.PostgresTier, int32) {
-	plan := tiers.Postgres.Resolve(spec.Plan)
-	return plan, growOnlyStorage(spec.StorageGB, plan.StorageGB)
-}
-
 func cnpgStorageGB(cluster *unstructured.Unstructured) int32 {
 	size, found, err := unstructured.NestedString(cluster.Object, "spec", "storage", "size")
 	if err != nil || !found {
@@ -175,19 +166,24 @@ func cnpgStorageGB(cluster *unstructured.Unstructured) int32 {
 	return storageQuantityGB(size)
 }
 
+// databaseStorageIntent is the size the Cluster runs: the largest of the
+// requested size, the recorded allocation and the live Cluster's. Only a
+// database with none of the three, a new one whose create named no size, takes
+// its plan's, so a plan change never resizes one (w3-routine/298). cluster is
+// read here.
 func (r *DatabaseReconciler) databaseStorageIntent(
 	ctx context.Context,
 	db *appv1alpha1.Database,
 	cluster *unstructured.Unstructured,
-	desiredGB int32,
 ) (int32, ctrl.Result, bool, error) {
 	if err := r.Get(ctx, client.ObjectKeyFromObject(cluster), cluster); err != nil && !apierrors.IsNotFound(err) {
 		result, failErr := r.dbFail(ctx, db, appv1alpha1.ReasonClusterReadFailed, err)
 		return 0, result, true, failErr
 	}
+	clusterGB := cnpgStorageGB(cluster)
+	desiredGB := tiers.Postgres.EffectiveStorageGB(db.Spec.Plan, db.Spec.StorageGB, max(db.Status.AllocatedStorageGB, clusterGB))
 	currentGB, effectiveGB, shrink := growOnlyIntent(
-		db.Status.AllocatedStorageGB, db.Status.ObservedStorageGB, db.Spec.StorageGB, desiredGB,
-		cnpgStorageGB(cluster))
+		db.Status.AllocatedStorageGB, db.Status.ObservedStorageGB, db.Spec.StorageGB, desiredGB, clusterGB)
 	if shrink {
 		return 0, ctrl.Result{}, true, r.rejectDatabaseStorageShrink(ctx, db, currentGB, db.Spec.StorageGB)
 	}
@@ -1125,7 +1121,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonDiskAutoscalingFailed, err)
 	}
 
-	plan, storageGB := resolvePlan(db.Spec)
+	plan := tiers.Postgres.Resolve(db.Spec.Plan)
 	dbname := db.Spec.EffectiveDatabaseName(db.Name)
 	owner := db.Spec.EffectiveDatabaseUser(db.Name)
 
@@ -1133,7 +1129,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	cluster.SetGroupVersionKind(cnpgClusterGVK)
 	cluster.SetName(db.Name)
 	cluster.SetNamespace(db.Namespace)
-	storageGB, result, done, err := r.databaseStorageIntent(ctx, &db, cluster, storageGB)
+	storageGB, result, done, err := r.databaseStorageIntent(ctx, &db, cluster)
 	if done || err != nil {
 		return result, err
 	}
@@ -1805,7 +1801,7 @@ func (r *DatabaseReconciler) reconcilePooler(ctx context.Context, db *appv1alpha
 	if err != nil {
 		return false, fmt.Errorf("read served certificate: %w", err)
 	}
-	plan, _ := resolvePlan(db.Spec)
+	plan := tiers.Postgres.Resolve(db.Spec.Plan)
 	if err := r.upsertPooler(ctx, db, cluster, poolerName(db.Name), plan, digest, nil); err != nil {
 		return false, fmt.Errorf("create pooler: %w", err)
 	}

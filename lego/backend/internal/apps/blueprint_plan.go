@@ -893,16 +893,15 @@ func ApplyBlueprintDatabaseSpec(db *appv1alpha1.Database, want appv1alpha1.Datab
 			return false, &BlueprintFieldConflictError{Path: "plan", Message: message}
 		}
 	}
-	// A declared size is judged against the plan floor the sync leaves the
-	// database on — dst.Plan already carries the declared plan above — so a
-	// sync moving to a roomier plan judges only what it asks beyond that
-	// floor, exactly as the API's combined plan-and-disk update does.
-	baseline := postgres.DatabaseStorageBaseline(db, dst.Plan)
+	// A declared size is judged against the size the database has, whatever
+	// plan the sync moves it onto, exactly as the API's combined plan-and-disk
+	// update judges it.
+	storageGB := postgres.DatabaseStorageHighWater(db)
 	if present("diskSizeGB") {
-		if want.StorageGB < baseline {
+		if want.StorageGB < storageGB {
 			return false, &BlueprintFieldConflictError{Path: "diskSizeGB", Message: "cannot shrink allocated storage"}
 		}
-		if want.StorageGB > baseline {
+		if want.StorageGB > storageGB {
 			dst.StorageGB = want.StorageGB
 		}
 	}
@@ -911,9 +910,9 @@ func ApplyBlueprintDatabaseSpec(db *appv1alpha1.Database, want appv1alpha1.Datab
 	}
 	// A sync that grows storage is a manual increase, held to the same 6-hour
 	// wait as the API (w2/m317).
-	increased := present("diskSizeGB") && dst.StorageGB > baseline
+	increased := present("diskSizeGB") && dst.StorageGB > storageGB
 	if increased {
-		if err := postgres.CheckStorageIncreaseWait(db, dst.Plan, dst.StorageGB, now); err != nil {
+		if err := postgres.CheckStorageIncreaseWait(db, dst.StorageGB, now); err != nil {
 			return false, blueprintDatabaseAdmissionConflict(err, fields)
 		}
 	}

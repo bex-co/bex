@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -159,23 +160,11 @@ func TestPoolerConnectionSecretProjectsCNPGCredentials(t *testing.T) {
 	}
 }
 
-func TestResolvePlan(t *testing.T) {
-	// known plan (from the shared lego/types/tiers postgres family)
-	if p, gb := resolvePlan(appv1alpha1.DatabaseSpec{Plan: "basic-1gb"}); p.Memory != "1Gi" || gb != 5 {
-		t.Errorf("basic-1gb => mem %q storage %d, want 1Gi/5", p.Memory, gb)
-	}
-	// unknown plan falls back to free
-	if p, _ := resolvePlan(appv1alpha1.DatabaseSpec{Plan: "nonsense"}); p.Memory != "256Mi" {
-		t.Errorf("unknown plan should default to free (256Mi), got %q", p.Memory)
-	}
-	// storage only grows: a request below the plan floor is raised to the floor
-	if _, gb := resolvePlan(appv1alpha1.DatabaseSpec{Plan: "basic-1gb", StorageGB: 2}); gb != 5 {
-		t.Errorf("storage below plan floor should be raised to 5, got %d", gb)
-	}
-	// a larger request is honored
-	if _, gb := resolvePlan(appv1alpha1.DatabaseSpec{Plan: "free", StorageGB: 10}); gb != 10 {
-		t.Errorf("larger storage request should be honored, got %d", gb)
-	}
+// resolvePlan is the plan and storage of a new database with spec, for a test
+// that projects a Cluster without a reconcile. The controller also weighs the
+// storage a database already has (databaseStorageIntent).
+func resolvePlan(spec appv1alpha1.DatabaseSpec) (tiers.PostgresTier, int32) {
+	return tiers.Postgres.Resolve(spec.Plan), tiers.Postgres.EffectiveStorageGB(spec.Plan, spec.StorageGB, 0)
 }
 
 // TestDatabasePlanChangeProducesNewResources confirms that updating spec.plan

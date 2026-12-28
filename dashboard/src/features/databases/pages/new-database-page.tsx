@@ -49,7 +49,10 @@ import {
   reservedRoleOwner,
 } from "@/features/databases/lib/identifiers";
 import { databaseCreatePricing } from "@/features/databases/lib/plan-review";
-import { planStorageFixed } from "@/features/databases/lib/storage";
+import {
+  STORAGE_MIN_GB,
+  planStorageFixed,
+} from "@/features/databases/lib/storage";
 import { CreateDataCenterField } from "@/common/components/create-data-center-field";
 import { DEFAULT_DATADOG_SITE } from "@/features/databases/lib/datadog";
 import {
@@ -166,9 +169,8 @@ export function NewDatabasePage({
   const databaseUserValid =
     databaseUser === "" ||
     (isValidPostgresIdentifier(databaseUser) && databaseUserReservedBy == null);
-  const diskFloor = selectedPlan?.storageGB ?? 1;
   const diskCeiling = selectedPlan?.maxStorageGB;
-  // A plan whose floor is its ceiling (Free: 1 GB) has a fixed disk: say so in
+  // A plan whose default is its ceiling (Free: 1 GB) has a fixed disk: say so in
   // words, never validate a range of one, and let the server apply it (w4/376).
   const diskFixed = selectedPlan != null && planStorageFixed(selectedPlan);
   const diskEntered = !diskFixed && diskSizeGB.trim() !== "";
@@ -176,7 +178,7 @@ export function NewDatabasePage({
   const diskValid =
     !diskEntered ||
     (Number.isInteger(diskNum) &&
-      diskNum >= diskFloor &&
+      diskNum >= STORAGE_MIN_GB &&
       diskCeiling != null &&
       diskNum <= diskCeiling);
   const showDiskError = diskEntered && !diskValid && diskCeiling != null;
@@ -411,7 +413,9 @@ export function NewDatabasePage({
                     // that looks editable but ignores typing (w4/376) — a note.
                     <PricedControl cents={pricing?.storageFieldCents} off>
                       <FixedDiskNote>
-                        {t("databases.fieldDiskFixed", { size: diskFloor })}
+                        {t("databases.fieldDiskFixed", {
+                          size: selectedPlan.storageGB,
+                        })}
                       </FixedDiskNote>
                     </PricedControl>
                   ) : (
@@ -425,7 +429,7 @@ export function NewDatabasePage({
                             id="db-disk"
                             type="number"
                             inputMode="numeric"
-                            min={diskFloor}
+                            min={STORAGE_MIN_GB}
                             max={diskCeiling ?? undefined}
                             disabled={diskCeiling == null}
                             value={diskSizeGB}
@@ -453,7 +457,7 @@ export function NewDatabasePage({
                           className="text-sm text-destructive"
                         >
                           {t("databases.fieldDiskError", {
-                            min: diskFloor,
+                            min: STORAGE_MIN_GB,
                             max: diskCeiling,
                           })}
                         </p>

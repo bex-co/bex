@@ -929,6 +929,31 @@ func TestPostgresSupportsHighAvailability(t *testing.T) {
 	}
 }
 
+// The plan gives a database its size only while it has none (w3-routine/298): on
+// every plan the larger of the two recorded sizes is the size in effect. Key
+// Value, which Render sells by its plan alone, keeps the plan's size as a floor.
+func TestPostgresPlanIsNoStorageFloor(t *testing.T) {
+	for _, id := range Postgres.IDs() {
+		for _, tc := range []struct{ requested, allocated, want int32 }{
+			{0, 0, Postgres.Resolve(id).StorageGB},
+			{1, 0, 1},
+			{0, 1, 1},
+			{1, 1, 1},
+			{5, 1, 5},
+			{1, 20, 20},
+		} {
+			if got := Postgres.EffectiveStorageGB(id, tc.requested, tc.allocated); got != tc.want {
+				t.Errorf("%s: EffectiveStorageGB(%d, %d) = %d, want %d", id, tc.requested, tc.allocated, got, tc.want)
+			}
+		}
+	}
+	for _, id := range Valkey.IDs() {
+		if floor := Valkey.Resolve(id).StorageGB; floor > 1 && Valkey.EffectiveStorageGB(id, 1, 1) != floor {
+			t.Errorf("Key Value %s: a 1 GB volume is not raised to the plan's %d GB", id, floor)
+		}
+	}
+}
+
 func TestPostgresCapacityFeatures(t *testing.T) {
 	for _, tc := range []struct {
 		plan     string

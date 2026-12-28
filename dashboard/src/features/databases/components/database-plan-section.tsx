@@ -140,9 +140,8 @@ export function DatabasePlanSection({
 
   const currentType = instanceTypes.find((it) => it.id === database.plan);
   // Render's review of a compute change (w3/m674): the new plan, the standby
-  // and replicas it also prices, and the storage the change leaves, which a
-  // plan's larger floor raises (EffectiveStorageGB). A plan whose storage is
-  // included (Free) has no Storage line.
+  // and replicas it also prices, and the database's storage, which the change
+  // leaves alone. A plan whose storage is included (Free) has no Storage line.
   const review =
     selectedType &&
     reviewLines({

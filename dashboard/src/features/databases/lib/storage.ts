@@ -6,8 +6,11 @@ import type {
 /** Render sells Postgres storage in 5 GB steps. */
 export const STORAGE_STEP_GB = 5;
 
+/** The smallest Postgres, on every plan: a plan's size is only its default. */
+export const STORAGE_MIN_GB = 1;
+
 /**
- * A plan whose included storage is its ceiling (Free: 1 GB) has a fixed disk:
+ * A plan whose default storage is its ceiling (Free: 1 GB) has a fixed disk:
  * bex-api refuses any size change on it, as Render does.
  */
 export function planStorageFixed(
@@ -16,7 +19,7 @@ export function planStorageFixed(
   return plan.maxStorageGB != null && plan.storageGB === plan.maxStorageGB;
 }
 
-/** The database's allocated storage, or its plan's included size if unread. */
+/** The database's allocated storage, or its plan's default size if unread. */
 export function databaseStorageGB(
   database: Pick<DatabaseDetailView, "diskSizeGB">,
   plan: Pick<DatabaseInstanceTypeView, "storageGB">,

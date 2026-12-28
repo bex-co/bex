@@ -1389,12 +1389,14 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	d := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: id.New(id.Postgres), Namespace: s.TenantNamespace(tenantID)},
 		Spec: appv1alpha1.DatabaseSpec{
-			Name:             req.Name,
-			DatabaseName:     req.DatabaseName,
-			DatabaseUser:     req.DatabaseUser,
-			Plan:             req.Plan,
-			Version:          version,
-			StorageGB:        req.DiskSizeGB,
+			Name:         req.Name,
+			DatabaseName: req.DatabaseName,
+			DatabaseUser: req.DatabaseUser,
+			Plan:         req.Plan,
+			Version:      version,
+			// The plan's size is stored with the database, so neither a later
+			// plan change nor a new default moves it (w3-routine/298).
+			StorageGB:        cmp.Or(req.DiskSizeGB, tiers.Postgres.Resolve(req.Plan).StorageGB),
 			DiskAutoscaling:  req.EnableDiskAutoscaling,
 			Public:           req.Public,
 			IPAllowList:      core.AllowListToSpec(req.IPAllowList),
@@ -2062,13 +2064,16 @@ func (patch PostgresPatch) validate() error {
 	return nil
 }
 
-// DatabaseStorageHighWater is the floor a storage resize may not go below: the
-// largest of the plan's included storage, the requested size, and the size
-// already allocated. Exported because the Blueprint apply path in internal/apps
-// enforces the same grow-only rule and must not drift from it — and the
-// user-facing disk_capacity metric (metrics.DatastoreMetrics) reports the same
-// value, so both route through tiers.Postgres.EffectiveStorageGB, the single
-// source of truth for a datastore's logical/billed disk size.
+// DatabaseStorageHighWater is the size a requested diskSizeGB is judged against,
+// and the floor a resize may not go below: the larger of the requested size and
+// the size already allocated. The database's plan has no part in it, nor has one
+// the same write moves it onto: the compute plan "does not affect storage
+// capacity" (tiers EffectiveStorageGB, w3-routine/298). Exported because the
+// Blueprint apply path in internal/apps enforces the same grow-only rule and
+// must not drift from it — and the user-facing disk_capacity metric
+// (metrics.DatastoreMetrics) reports the same value, so both route through
+// tiers.Postgres.EffectiveStorageGB, the single source of truth for a
+// datastore's logical/billed disk size.
 func DatabaseStorageHighWater(d *appv1alpha1.Database) int32 {
 	return tiers.Postgres.EffectiveStorageGB(d.Spec.Plan, d.Spec.StorageGB, d.Status.AllocatedStorageGB)
 }
@@ -2105,50 +2110,26 @@ func CheckNewDatabase(spec appv1alpha1.DatabaseSpec) error {
 	return CheckDatabaseAdmission(nil, spec)
 }
 
-// DatabaseStorageBaseline is the size a requested diskSizeGB is judged
-// against: the plan floor in effect after the write, the current requested
-// size, and the operator-allocated high-water, whichever is largest. A plan
-// change that raises the plan's included storage is a plan change, not a
-// caller-requested resize (SetPlan neither gates nor stamps it), so the
-// grow-only floor, the step rule, the 6-hour wait and the increase stamp all
-// measure only what the caller asked beyond the new floor. With the plan
-// unchanged it is exactly DatabaseStorageHighWater.
-func DatabaseStorageBaseline(d *appv1alpha1.Database, planID string) int32 {
-	return tiers.Postgres.EffectiveStorageGB(tiers.Postgres.CanonicalID(planID), d.Spec.StorageGB, d.Status.AllocatedStorageGB)
-}
-
-// patchPlanID is the plan a patch leaves the database on: the patch's plan,
-// or the stored one when the patch names none.
-func patchPlanID(d *appv1alpha1.Database, patch PostgresPatch) string {
-	if patch.Plan != nil {
-		return *patch.Plan
-	}
-	return d.Spec.Plan
-}
-
-func validateDatabaseStorageResize(d *appv1alpha1.Database, planID string, requested *int32) error {
+func validateDatabaseStorageResize(d *appv1alpha1.Database, requested *int32) error {
 	if requested == nil {
 		return nil
 	}
-	baseline := DatabaseStorageBaseline(d, planID)
-	if *requested < baseline {
-		return fmt.Errorf("%w: Postgres storage is grow-only: requested %d GB is below the allocated %d GB", core.ErrBadRequest, *requested, baseline)
+	current := DatabaseStorageHighWater(d)
+	if *requested < current {
+		return fmt.Errorf("%w: Postgres storage is grow-only: requested %d GB is below the allocated %d GB", core.ErrBadRequest, *requested, current)
 	}
 	// Only an increase takes the step: an unchanged legacy size still syncs.
-	if *requested > baseline && *requested%storageStepGB != 0 {
-		return storageStepError(fmt.Sprintf("diskSizeGB must be a multiple of %d GB greater than the current %d GB, got %d", storageStepGB, baseline, *requested), *requested)
+	if *requested > current && *requested%storageStepGB != 0 {
+		return storageStepError(fmt.Sprintf("diskSizeGB must be a multiple of %d GB greater than the current %d GB, got %d", storageStepGB, current, *requested), *requested)
 	}
 	return nil
 }
 
 // CheckStorageIncreaseWait refuses an increase within StorageIncreaseWait of
 // the database's last storage increase, manual or autoscaled, naming when the
-// next one is allowed. Anything but an increase passes. planID is the plan in
-// effect after the write, so a combined plan-and-disk update judges only what
-// the caller asked beyond the new floor — exactly what a plan change followed
-// by a resize would judge.
-func CheckStorageIncreaseWait(d *appv1alpha1.Database, planID string, requested int32, now time.Time) error {
-	if requested <= DatabaseStorageBaseline(d, planID) {
+// next one is allowed. Anything but an increase passes.
+func CheckStorageIncreaseWait(d *appv1alpha1.Database, requested int32, now time.Time) error {
+	if requested <= DatabaseStorageHighWater(d) {
 		return nil
 	}
 	next := d.NextStorageIncrease(now)
@@ -2171,6 +2152,7 @@ func StampStorageIncrease(d *appv1alpha1.Database, now time.Time) {
 }
 
 func (patch PostgresPatch) apply(d *appv1alpha1.Database) {
+	storageGB := DatabaseStorageHighWater(d)
 	if patch.Name != nil {
 		d.Spec.Name = *patch.Name
 	}
@@ -2180,7 +2162,7 @@ func (patch PostgresPatch) apply(d *appv1alpha1.Database) {
 	if patch.Version != nil {
 		d.Spec.Version = *patch.Version
 	}
-	if patch.DiskSizeGB != nil && *patch.DiskSizeGB > DatabaseStorageBaseline(d, d.Spec.Plan) {
+	if patch.DiskSizeGB != nil && *patch.DiskSizeGB > storageGB {
 		d.Spec.StorageGB = *patch.DiskSizeGB
 	}
 	if patch.EnableDiskAutoscaling != nil {
@@ -2384,9 +2366,7 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 	} else {
 		before := d.Spec
 		plan := candidate.Spec.Plan
-		// The stamp measures only what the caller asked beyond the plan floor in
-		// effect after the write, like the wait check below.
-		baseline := DatabaseStorageBaseline(d, plan)
+		storageGB := DatabaseStorageHighWater(d)
 		// A new key's Secret is there before the database names it, so the
 		// instances the change restarts find it.
 		if !dryRun {
@@ -2396,7 +2376,7 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 		}
 		view, err = s.patchDatabaseToPlan(ctx, d, plan, func(d *appv1alpha1.Database) {
 			patch.apply(d)
-			if !dryRun && patch.DiskSizeGB != nil && *patch.DiskSizeGB > baseline {
+			if !dryRun && patch.DiskSizeGB != nil && *patch.DiskSizeGB > storageGB {
 				StampStorageIncrease(d, s.Now())
 			}
 		}, dryRun)
@@ -2497,7 +2477,7 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 	// billed dimensions are mutations of a plan already chosen, which the
 	// dunning gate alone holds. Each gate fires on the transition that adds
 	// to the bill, judged exactly as apply judges it (canonical plan,
-	// storage above the post-patch baseline, replica names): a PATCH naming
+	// storage above the size in effect, replica names): a PATCH naming
 	// the values already in effect changes nothing, and one that turns high
 	// availability, disk autoscaling or the pooler off, or removes read
 	// replicas, sheds what the workspace pays for, so a workspace under
@@ -2517,7 +2497,7 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 		return err
 	}
 	if patch.DiskSizeGB != nil {
-		if err := CheckStorageIncreaseWait(d, patchPlanID(d, patch), *patch.DiskSizeGB, s.Now()); err != nil {
+		if err := CheckStorageIncreaseWait(d, *patch.DiskSizeGB, s.Now()); err != nil {
 			return err
 		}
 	}
@@ -2587,12 +2567,12 @@ func DunningHolds(d *appv1alpha1.Database, next appv1alpha1.DatabaseSpec) bool {
 }
 
 // addsBilledSetting reports whether next adds a billed setting to d: a version
-// change, storage above the baseline the move leaves, turning high
-// availability, disk autoscaling or the pooler on, or a read replica d does
-// not have: a key it does not declare, so a new replica and not a renamed one.
+// change, more storage than d has, turning high availability, disk autoscaling
+// or the pooler on, or a read replica d does not have: a key it does not
+// declare, so a new replica and not a renamed one.
 func addsBilledSetting(d *appv1alpha1.Database, next appv1alpha1.DatabaseSpec) bool {
 	return next.Version != d.Spec.Version ||
-		next.StorageGB > DatabaseStorageBaseline(d, next.Plan) ||
+		next.StorageGB > DatabaseStorageHighWater(d) ||
 		(next.DiskAutoscaling && !d.Spec.DiskAutoscaling) ||
 		(next.HighAvailability && !d.Spec.HighAvailability) ||
 		(next.Pooler && !d.Spec.Pooler) ||
@@ -2625,8 +2605,7 @@ func (s *Service) recordUpdateEffects(ctx context.Context, d *appv1alpha1.Databa
 	}
 	// Keyed on the declared size (what the caller asked to change) but recorded
 	// as the high-water size, which is what every other surface reports as the
-	// disk size. A plan change that raises the plan's included storage is a
-	// plan_changed event, not a resize the caller requested.
+	// disk size.
 	if before.StorageGB != d.Spec.StorageGB {
 		fromGB := tiers.Postgres.EffectiveStorageGB(before.Plan, before.StorageGB, d.Status.AllocatedStorageGB)
 		if toGB := DatabaseStorageHighWater(d); toGB > fromGB {

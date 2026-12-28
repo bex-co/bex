@@ -582,6 +582,8 @@ const deDatabases: Record<string, string> = {
     "wechsle zu einem Compute-Plan mit mehr Speicher",
   "databases.storageAlmostFullSupport":
     "{support}, um einen individuellen Compute-Plan zu erstellen",
+  "databases.storageFullUpgrade":
+    "wechsle auf einen kostenpflichtigen Tarif und vergrößere ihren Speicher",
   "databases.storageFullTitle": "Datenbank pausiert: Speicher voll",
   "databases.storageFullSuspended":
     "Deine Datenbank hat ihr Speicherlimit überschritten und wurde pausiert, um Datenverlust zu verhindern. Klicke unten auf dieser Seite auf {resume}. Danach hast du 30 Minuten Zeit: {action}, sonst wird sie erneut pausiert.",

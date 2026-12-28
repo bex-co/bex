@@ -210,32 +210,32 @@ func TestUpdatePostgresDefaultDiskEchoAndNoOpShortCircuit(t *testing.T) {
 		}
 	})
 
-	t.Run("combined plan and floor-matching diskSizeGB emits only plan_changed; exceeding floor emits both", func(t *testing.T) {
-		dbFloor := availableDefaultDatabase("dpg-floor", "free", 0, 0, initialTime)
-		dbGrow := availableDefaultDatabase("dpg-grow", "free", 0, 0, initialTime)
-		svc, baseCl := newService(dbFloor, dbGrow)
+	t.Run("combined plan and unchanged diskSizeGB emits only plan_changed; an increase emits both", func(t *testing.T) {
+		dbKept := availableDefaultDatabase("dpg-kept", "free", 0, 1, initialTime)
+		dbGrow := availableDefaultDatabase("dpg-grow", "free", 0, 1, initialTime)
+		svc, baseCl := newService(dbKept, dbGrow)
 		svc.Clock = func() time.Time { return laterTime }
 		sink := &webhookAuditSink{}
 		svc.Audit = sink
 
-		plan := "1c-2g" // 10 GB floor
-		floorGB := int32(10)
-		if _, err := svc.UpdatePostgres(context.Background(), dbFloor.Name, PostgresPatch{Plan: &plan, DiskSizeGB: &floorGB}); err != nil {
-			t.Fatalf("floor upgrade: %v", err)
+		plan := "1c-2g"
+		keptGB := int32(1)
+		if _, err := svc.UpdatePostgres(context.Background(), dbKept.Name, PostgresPatch{Plan: &plan, DiskSizeGB: &keptGB}); err != nil {
+			t.Fatalf("same-size upgrade: %v", err)
 		}
 		gotVerbs := make([]string, 0, len(sink.events))
 		for _, e := range sink.events {
 			gotVerbs = append(gotVerbs, e.Verb)
 		}
 		if !slices.Equal(gotVerbs, []string{core.AuditVerbPostgresPlanChanged}) {
-			t.Fatalf("floor upgrade verbs = %v, want [%s]", gotVerbs, core.AuditVerbPostgresPlanChanged)
+			t.Fatalf("same-size upgrade verbs = %v, want [%s]", gotVerbs, core.AuditVerbPostgresPlanChanged)
 		}
-		storedFloor := getDatabase(t, baseCl, dbFloor.Name)
-		if storedFloor.Spec.StorageGB != 0 || storedFloor.Annotations[appv1alpha1.AnnotationStorageIncreasedAt] != "" {
-			t.Fatalf("floor upgrade mutated storage=%d or stamped %q", storedFloor.Spec.StorageGB, storedFloor.Annotations[appv1alpha1.AnnotationStorageIncreasedAt])
+		storedKept := getDatabase(t, baseCl, dbKept.Name)
+		if storedKept.Spec.StorageGB != 0 || storedKept.Annotations[appv1alpha1.AnnotationStorageIncreasedAt] != "" {
+			t.Fatalf("same-size upgrade mutated storage=%d or stamped %q", storedKept.Spec.StorageGB, storedKept.Annotations[appv1alpha1.AnnotationStorageIncreasedAt])
 		}
 
-		// Exceeding the new floor (20 GB > 10 GB) mutates StorageGB, stamps, and emits both events.
+		// More than the 1 GB it has mutates StorageGB, stamps, and emits both events.
 		sink.events = nil
 		growGB := int32(20)
 		if _, err := svc.UpdatePostgres(context.Background(), dbGrow.Name, PostgresPatch{Plan: &plan, DiskSizeGB: &growGB}); err != nil {

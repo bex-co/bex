@@ -109,8 +109,8 @@ func TestASyncWithoutASizeNeverResizesAnExistingDatabase(t *testing.T) {
 		name            string
 		spec, allocated int32
 	}{
-		// Every shape a stored size takes: none (created before the default
-		// existed, on the plan's floor), a small one, one the operator grew.
+		// Every shape a stored size takes: none (created before a create
+		// stored one), a small one, one the operator grew.
 		{"unset", 0, 0},
 		{"unset and allocated", 0, 1},
 		{"1 GB", 1, 1},
@@ -170,29 +170,69 @@ func TestASyncWithoutASizeNeverResizesAnExistingDatabase(t *testing.T) {
 	}
 }
 
-// A plan change is no new database: the new plan's default does not come with
-// it. Only the plan's floor raises the size in effect (w3-routine/298).
-func TestAPlanChangeWithoutASizeKeepsTheStoredSize(t *testing.T) {
-	svc, _ := newTenantService(fakeWorkspace{"identity-a": "tea-a"})
-	ctx := paidGateContext()
-	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: sizelessDatabase("basic-256mb", "    diskSizeGB: 1\n")}); err != nil {
-		t.Fatal(err)
+// A plan change is no new database: neither the new plan's default nor any floor
+// comes with it, in the plan review, the price or the sync (w3-routine/298). A
+// file that names the 1 GB the database has reads the same.
+func TestAPlanChangeKeepsTheDatabasesSize(t *testing.T) {
+	for _, plan := range tiers.Postgres.IDs() {
+		if plan == "free" || plan == "basic-256mb" {
+			continue
+		}
+		for _, size := range []struct{ spec, allocated int32 }{{1, 0}, {1, 1}, {0, 1}} {
+			for _, declared := range []string{"", "    diskSizeGB: 1\n"} {
+				t.Run(fmt.Sprintf("%s %+v %s", plan, size, strings.TrimSpace(declared)), func(t *testing.T) {
+					live := &appv1alpha1.Database{
+						ObjectMeta: metav1.ObjectMeta{Name: "dpg-moved", Namespace: "tea-a", Labels: map[string]string{core.LabelTenant: "tea-a"}},
+						Spec:       appv1alpha1.DatabaseSpec{Name: "db", Plan: "basic-256mb", StorageGB: size.spec},
+						Status:     appv1alpha1.DatabaseStatus{AllocatedStorageGB: size.allocated},
+					}
+					svc := &Service{Base: &core.Base{Client: fakeClient(live), Namespace: "default", Workspace: fakeWorkspace{"identity-a": "tea-a"}}}
+					moved := sizelessDatabase(plan, declared)
+					v, err := svc.ValidateBlueprint(paidGateContext(), "", moved, "")
+					if err != nil || !v.Valid || len(v.Plan.Actions) != 1 || !reflect.DeepEqual(fieldPaths(v.Plan.Actions[0].ChangedFields), []string{"plan"}) {
+						t.Fatalf("validate = %+v, %v; want the plan as the only change", v, err)
+					}
+					if len(v.EstimatedPricing.Lines) != 1 || v.EstimatedPricing.Lines[0].StorageGB != 1 {
+						t.Errorf("priced %+v, want one line with the 1 GB it has", v.EstimatedPricing.Lines)
+					}
+					if _, err := svc.DeployStack(paidGateContext(), DeployRequest{Manifest: moved}); err != nil {
+						t.Fatal(err)
+					}
+					got := onlyDatabase(t, svc)
+					if got.Spec.Plan != plan || got.Spec.StorageGB != size.spec || got.Annotations[appv1alpha1.AnnotationStorageIncreasedAt] != "" {
+						t.Errorf("synced to %+v (%v), want %s with the stored %d GB", got.Spec, got.Annotations, plan, size.spec)
+					}
+				})
+			}
+		}
 	}
-	moved := sizelessDatabase("basic-1gb", "")
-	v, err := svc.ValidateBlueprint(ctx, "", moved, "")
-	if err != nil || !v.Valid || len(v.Plan.Actions) != 1 || !reflect.DeepEqual(fieldPaths(v.Plan.Actions[0].ChangedFields), []string{"plan"}) {
-		t.Fatalf("validate = %+v, %v; want the plan as the only change", v, err)
-	}
-	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: moved}); err != nil {
-		t.Fatal(err)
-	}
-	if got := onlyDatabase(t, svc).Spec; got.Plan != "basic-1gb" || got.StorageGB != 1 {
-		t.Errorf("plan %s with %d GB stored, want basic-1gb with the 1 GB it had", got.Plan, got.StorageGB)
+}
+
+// A new database may be 1 GB on any plan, and the next sync changes nothing.
+func TestANewBlueprintDatabaseIsTheSizeItNames(t *testing.T) {
+	for _, plan := range tiers.Postgres.IDs() {
+		svc, _ := newTenantService(fakeWorkspace{"identity-a": "tea-a"})
+		manifest := sizelessDatabase(plan, "    diskSizeGB: 1\n")
+		for _, line := range estimateOf(t, svc, manifest).Lines {
+			if line.StorageGB != 1 {
+				t.Errorf("%s: priced at %d GB, want 1", plan, line.StorageGB)
+			}
+		}
+		if _, err := svc.DeployStack(paidGateContext(), DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("%s: %v", plan, err)
+		}
+		if got := onlyDatabase(t, svc).Spec.StorageGB; got != 1 {
+			t.Errorf("%s: created with %d GB, want 1", plan, got)
+		}
+		v, err := svc.ValidateBlueprint(paidGateContext(), "", manifest, "")
+		if err != nil || !v.Valid || len(v.Plan.Actions) != 1 || len(v.Plan.Actions[0].ChangedFields) != 0 {
+			t.Errorf("%s: the next sync = %+v, %v; want no change", plan, v, err)
+		}
 	}
 }
 
 // A Blueprint's own later sync, the one auto-sync runs, keeps a database it
-// created when the default was the plan's floor.
+// created before it stored a size.
 func TestABlueprintsSyncKeepsADatabaseItCreatedSmaller(t *testing.T) {
 	svc, _ := ownershipService(t)
 	ctx := ownershipCtx()

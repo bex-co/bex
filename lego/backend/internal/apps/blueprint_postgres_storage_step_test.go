@@ -101,24 +101,19 @@ func TestBlueprintDatabaseStorageIncreaseFollowsRenderRules(t *testing.T) {
 	})
 }
 
-// A declared size is judged against the plan floor the sync leaves the
-// database on, exactly as the API's combined plan-and-disk update judges it:
-// reaching the new floor is not an increase (no wait, no stamp), passing it
-// still waits and stamps, and asking below it is a grow-only refusal. The
-// live database below is basic-1gb (5 GB floor) at 5 GB, moving to 1c-2g
-// (10 GB floor).
-func TestBlueprintDatabaseStorageJudgedAgainstPostSyncPlan(t *testing.T) {
+// A declared size is judged against the size the database has, whatever plan
+// the sync moves it onto, exactly as the API's combined plan-and-disk update
+// judges it: its own size is a plan change alone, more waits and stamps, and
+// less is a grow-only refusal. The live database below is basic-1gb at 5 GB,
+// moving to 1c-2g, whose new databases get 10 GB (w3-routine/298).
+func TestBlueprintDatabaseStorageIsJudgedOnItsOwnSize(t *testing.T) {
 	recent := blueprintTestNow.Add(-time.Hour).Format(time.RFC3339)
 	aged := blueprintTestNow.Add(-7 * time.Hour).Format(time.RFC3339)
 	live := func(stamp string) *appv1alpha1.Database {
-		db := &appv1alpha1.Database{
-			ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default"},
+		return &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", Annotations: map[string]string{appv1alpha1.AnnotationStorageIncreasedAt: stamp}},
 			Spec:       appv1alpha1.DatabaseSpec{Name: "db", Plan: "basic-1gb", StorageGB: 5},
 		}
-		if stamp != "" {
-			db.Annotations = map[string]string{appv1alpha1.AnnotationStorageIncreasedAt: stamp}
-		}
-		return db
 	}
 	fields := map[string]BlueprintField{"plan": {}, "diskSizeGB": {}}
 	conflictOn := func(t *testing.T, err error, want string) {
@@ -129,52 +124,53 @@ func TestBlueprintDatabaseStorageJudgedAgainstPostSyncPlan(t *testing.T) {
 		}
 	}
 
-	t.Run("reaching the new floor applies without waiting or stamping", func(t *testing.T) {
+	t.Run("its own size moves the plan alone, without waiting or stamping", func(t *testing.T) {
 		db := live(recent)
-		changed, err := ApplyBlueprintDatabaseSpec(db, appv1alpha1.DatabaseSpec{Plan: "1c-2g", StorageGB: 10}, fields, blueprintTestNow)
+		changed, err := ApplyBlueprintDatabaseSpec(db, appv1alpha1.DatabaseSpec{Plan: "1c-2g", StorageGB: 5}, fields, blueprintTestNow)
 		if err != nil || !changed {
 			t.Fatalf("changed=%v err=%v", changed, err)
 		}
-		if db.Spec.Plan != "1c-2g" || db.Spec.StorageGB != 5 || postgres.DatabaseStorageHighWater(db) != 10 {
-			t.Fatalf("spec = %+v (effective %d), want plan 1c-2g spec storage 5 effective 10", db.Spec, postgres.DatabaseStorageHighWater(db))
+		if db.Spec.Plan != "1c-2g" || db.Spec.StorageGB != 5 || postgres.DatabaseStorageHighWater(db) != 5 {
+			t.Fatalf("spec = %+v (effective %d), want plan 1c-2g still at 5 GB", db.Spec, postgres.DatabaseStorageHighWater(db))
 		}
 		if got := db.Annotations[appv1alpha1.AnnotationStorageIncreasedAt]; got != recent {
-			t.Fatalf("reaching the floor stamped %q, want the seed stamp %q", got, recent)
+			t.Fatalf("a plan change stamped %q, want the seed stamp %q", got, recent)
 		}
-		again, err := ApplyBlueprintDatabaseSpec(db, appv1alpha1.DatabaseSpec{Plan: "1c-2g", StorageGB: 10}, fields, blueprintTestNow)
+		again, err := ApplyBlueprintDatabaseSpec(db, appv1alpha1.DatabaseSpec{Plan: "1c-2g", StorageGB: 5}, fields, blueprintTestNow)
 		if err != nil || again {
 			t.Fatalf("re-apply changed=%v err=%v, want a no-op", again, err)
 		}
 	})
 
-	t.Run("reaching the new floor stamps nothing after the wait", func(t *testing.T) {
+	t.Run("more is an increase: it stamps once the wait is over", func(t *testing.T) {
 		db := live(aged)
 		changed, err := ApplyBlueprintDatabaseSpec(db, appv1alpha1.DatabaseSpec{Plan: "1c-2g", StorageGB: 10}, fields, blueprintTestNow)
-		if err != nil || !changed {
-			t.Fatalf("changed=%v err=%v", changed, err)
+		if err != nil || !changed || db.Spec.Plan != "1c-2g" || db.Spec.StorageGB != 10 {
+			t.Fatalf("changed=%v err=%v spec=%+v, want 1c-2g at 10 GB", changed, err, db.Spec)
 		}
-		if got := db.Annotations[appv1alpha1.AnnotationStorageIncreasedAt]; got != aged {
-			t.Fatalf("storage-increased-at = %q, want the seed stamp %q (no fresh stamp)", got, aged)
-		}
-	})
-
-	t.Run("passing the new floor still waits", func(t *testing.T) {
-		db := live(recent)
-		_, err := ApplyBlueprintDatabaseSpec(db, appv1alpha1.DatabaseSpec{Plan: "1c-2g", StorageGB: 15}, fields, blueprintTestNow)
-		conflictOn(t, err, blueprintTestNow.Add(5*time.Hour).Format(time.RFC3339))
-		if db.Spec.Plan != "basic-1gb" || db.Spec.StorageGB != 5 {
-			t.Fatalf("refusal mutated the spec to %+v", db.Spec)
+		if got, want := db.Annotations[appv1alpha1.AnnotationStorageIncreasedAt], blueprintTestNow.Format(time.RFC3339); got != want {
+			t.Fatalf("storage-increased-at = %q, want %q", got, want)
 		}
 	})
 
-	t.Run("asking below the new floor is a grow-only refusal", func(t *testing.T) {
-		db := live(recent)
-		_, err := ApplyBlueprintDatabaseSpec(db, appv1alpha1.DatabaseSpec{Plan: "1c-2g", StorageGB: 8}, fields, blueprintTestNow)
-		conflictOn(t, err, "cannot shrink")
-		if db.Spec.Plan != "basic-1gb" || db.Spec.StorageGB != 5 {
-			t.Fatalf("refusal mutated the spec to %+v", db.Spec)
-		}
-	})
+	for _, tc := range []struct {
+		name string
+		gb   int32
+		want string
+	}{
+		{"more waits, the plan's own default included", 10, blueprintTestNow.Add(5 * time.Hour).Format(time.RFC3339)},
+		{"off the 5 GB step", 8, "multiple of 5 GB"},
+		{"less is a grow-only refusal", 1, "cannot shrink"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := live(recent)
+			_, err := ApplyBlueprintDatabaseSpec(db, appv1alpha1.DatabaseSpec{Plan: "1c-2g", StorageGB: tc.gb}, fields, blueprintTestNow)
+			conflictOn(t, err, tc.want)
+			if db.Spec.Plan != "basic-1gb" || db.Spec.StorageGB != 5 {
+				t.Fatalf("refusal mutated the spec to %+v", db.Spec)
+			}
+		})
+	}
 
 	t.Run("declaring effective default or autoscaled diskSizeGB when spec.storageGB is unset or lower is a no-op", func(t *testing.T) {
 		diskOnly := map[string]BlueprintField{"diskSizeGB": {}}
@@ -186,8 +182,8 @@ func TestBlueprintDatabaseStorageJudgedAgainstPostSyncPlan(t *testing.T) {
 			declareGB int32
 		}{
 			{"free default 1 GB", "free", 0, 0, 1},
-			{"basic-1gb floor 5 GB", "basic-1gb", 0, 0, 5},
-			{"1c-2g floor 10 GB", "1c-2g", 0, 0, 10},
+			{"basic-1gb default 5 GB", "basic-1gb", 0, 0, 5},
+			{"1c-2g default 10 GB", "1c-2g", 0, 0, 10},
 			{"autoscaled high-water 20 GB", "basic-1gb", 10, 20, 20},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -208,19 +204,19 @@ func TestBlueprintDatabaseStorageJudgedAgainstPostSyncPlan(t *testing.T) {
 	})
 }
 
-// The plan and the real apply judge a declared diskSizeGB against the plan
-// the sync leaves the database on, exactly as the API's combined plan-and-disk
-// update does — not against the current plan's floor. Reaching the new
-// (smaller) floor on a plan downgrade applies; asking below the current
-// size still refuses on both paths and writes nothing.
-func TestBlueprintDatabaseApplyJudgesDeclaredSizeAgainstPostSyncPlan(t *testing.T) {
-	liveDB := func(plan string, storageGB int32) *appv1alpha1.Database {
+// The plan and the real apply judge a declared diskSizeGB against the size the
+// database has, not the one a new database on the declared plan would get: a
+// move to a smaller plan cannot shrink it, and one that declares its size moves
+// the plan alone. A refusal writes nothing.
+func TestBlueprintDatabaseApplyJudgesDeclaredSizeOnItsOwnSize(t *testing.T) {
+	liveDB := func(plan string, storageGB, allocatedGB int32) *appv1alpha1.Database {
 		return &appv1alpha1.Database{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: "dpg-test", Namespace: "default",
 				Labels: map[string]string{core.LabelTenant: "tea-a"},
 			},
-			Spec: appv1alpha1.DatabaseSpec{Name: "db", Plan: plan, Version: "16", StorageGB: storageGB},
+			Spec:   appv1alpha1.DatabaseSpec{Name: "db", Plan: plan, Version: "16", StorageGB: storageGB},
+			Status: appv1alpha1.DatabaseStatus{AllocatedStorageGB: allocatedGB},
 		}
 	}
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
@@ -241,29 +237,41 @@ func TestBlueprintDatabaseApplyJudgesDeclaredSizeAgainstPostSyncPlan(t *testing.
 	}
 
 	fields := map[string]BlueprintField{"plan": {}, "diskSizeGB": {}}
-	want := appv1alpha1.DatabaseSpec{Name: "db", Plan: "basic-1gb", StorageGB: 5}
-
-	// Preview: ApplyBlueprintDatabaseSpec accepts reaching the new floor.
-	probe := liveDB("1c-2g", 0)
-	changed, err := ApplyBlueprintDatabaseSpec(probe, want, fields, blueprintTestNow)
-	if err != nil || !changed || probe.Spec.Plan != "basic-1gb" {
-		t.Fatalf("preview: changed=%v err=%v plan=%q, want the downgrade to basic-1gb", changed, err, probe.Spec.Plan)
-	}
-
-	// The real apply verb agrees: 5 GB is the new plan's floor, not a shrink
-	// below the old plan's 10 GB floor.
-	got, err := apply(t, liveDB("1c-2g", 0), want, fields)
-	if err != nil {
-		t.Fatalf("apply refused a size at the post-sync floor: %v", err)
-	}
-	if got.Spec.Plan != "basic-1gb" || postgres.DatabaseStorageHighWater(got) != 5 {
-		t.Fatalf("applied plan=%q effective storage=%d, want basic-1gb at 5 GB", got.Spec.Plan, postgres.DatabaseStorageHighWater(got))
+	for _, tc := range []struct {
+		name            string
+		spec, allocated int32
+		declared        int32
+		refused         bool
+	}{
+		{"its size, never stored", 0, 10, 10, false},
+		{"its size, stored below what it was raised to", 1, 10, 10, false},
+		{"the smaller plan's default", 0, 10, 5, true},
+		{"the size it was created with", 1, 10, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := appv1alpha1.DatabaseSpec{Name: "db", Plan: "basic-1gb", StorageGB: tc.declared}
+			plan := "basic-1gb"
+			if tc.refused {
+				plan = "1c-2g"
+			}
+			probe := liveDB("1c-2g", tc.spec, tc.allocated)
+			if _, err := ApplyBlueprintDatabaseSpec(probe, want, fields, blueprintTestNow); (err != nil) != tc.refused || probe.Spec.Plan != plan {
+				t.Fatalf("preview: err=%v plan=%q, want refused=%v", err, probe.Spec.Plan, tc.refused)
+			}
+			got, err := apply(t, liveDB("1c-2g", tc.spec, tc.allocated), want, fields)
+			if (err != nil) != tc.refused {
+				t.Fatalf("apply: err=%v, want refused=%v", err, tc.refused)
+			}
+			if got.Spec.Plan != plan || got.Spec.StorageGB != tc.spec || postgres.DatabaseStorageHighWater(got) != 10 {
+				t.Fatalf("applied plan=%q storage=%d (effective %d), want %s with the stored %d and 10 in effect", got.Spec.Plan, got.Spec.StorageGB, postgres.DatabaseStorageHighWater(got), plan, tc.spec)
+			}
+		})
 	}
 
 	// Control: a declared size below the current size still refuses on the
 	// real apply path and writes nothing.
 	shrinkFields := map[string]BlueprintField{"diskSizeGB": {}}
-	got, err = apply(t, liveDB("basic-1gb", 10), appv1alpha1.DatabaseSpec{Name: "db", StorageGB: 5}, shrinkFields)
+	got, err := apply(t, liveDB("basic-1gb", 10, 0), appv1alpha1.DatabaseSpec{Name: "db", StorageGB: 5}, shrinkFields)
 	if err == nil {
 		t.Fatalf("apply allowed shrinking 10 GB to 5 GB")
 	}

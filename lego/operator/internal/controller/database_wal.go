@@ -55,9 +55,9 @@ const (
 // walSizeParameters is the WAL a database of storageGB keeps.
 //
 // Below tiers.PostgresReadReplicaMinStorageGB nothing streams from the
-// database without a replication slot: read replicas, logical replication
-// and high availability (its ≥1-CPU plans' floor) all start at 10 GB, and an
-// HA standby is fed by its CloudNativePG slot anyway. So wal_keep_size is 0,
+// database without a replication slot: read replicas and logical replication
+// start at 10 GB, and an HA standby, which a database of any size may have
+// (w3-routine/298), is fed by its CloudNativePG slot. So wal_keep_size is 0,
 // as on Render, and a paid database's archive still holds every segment until
 // the Barman Cloud plugin has shipped it. max_wal_size is Render's 128 MB, or
 // a sixteenth of the storage where that is more, and min_wal_size

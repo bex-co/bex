@@ -217,7 +217,7 @@ func (r *DatabaseReconciler) applyDiskUsage(ctx context.Context, db *appv1alpha1
 	if db.IsUpgrading() {
 		return 0, nil
 	}
-	plan, currentGB := resolvePlan(db.Spec)
+	plan := tiers.Postgres.Resolve(db.Spec.Plan)
 	autoscale := db.Spec.DiskAutoscaling && !db.Spec.Suspended && plan.SupportsDiskAutoscaling()
 	if !autoscale {
 		if err := r.resetDiskSampleFailures(ctx, db); err != nil {
@@ -234,7 +234,7 @@ func (r *DatabaseReconciler) applyDiskUsage(ctx context.Context, db *appv1alpha1
 			delete(d.Annotations, appv1alpha1.AnnotationStorageFullSince)
 		})
 	}
-	currentGB = max(currentGB, db.Status.AllocatedStorageGB)
+	currentGB := tiers.Postgres.EffectiveStorageGB(db.Spec.Plan, db.Spec.StorageGB, db.Status.AllocatedStorageGB)
 	if err := r.syncStorageFullRecord(ctx, db, currentGB); err != nil {
 		return databaseDiskAutoscaleInterval, err
 	}

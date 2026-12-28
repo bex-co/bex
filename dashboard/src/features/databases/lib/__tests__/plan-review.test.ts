@@ -239,9 +239,9 @@ describe("highAvailabilityAddedCents", () => {
 describe("reviewStorageGB", () => {
   const paid = { storageGB: 15, storageMonthlyUsdPerGB: STORAGE_PER_GB };
 
-  it("prices the database's own storage, raised to the plan's floor", () => {
+  it("prices the database's own storage on any plan, or the plan's default without one", () => {
     expect(reviewStorageGB(paid, 40)).toBe(40);
-    expect(reviewStorageGB(paid, 10)).toBe(15);
+    expect(reviewStorageGB(paid, 1)).toBe(1);
     expect(reviewStorageGB(paid, null)).toBe(15);
   });
 

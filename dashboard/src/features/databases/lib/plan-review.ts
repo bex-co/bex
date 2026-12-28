@@ -81,9 +81,10 @@ export function databaseReviewPricing({
 }
 
 /**
- * The storage a review prices on `plan`: the database's own, raised to the
- * plan's floor, or null when the plan includes its storage (Free) and so has
- * no Storage line.
+ * The storage a review prices on `plan`: the size given, whatever the plan (a
+ * plan change never moves it, w3-routine/298), the plan's default when there is
+ * none, or null when the plan includes its storage (Free) and so has no Storage
+ * line.
  */
 export function reviewStorageGB(
   plan: Pick<DatabaseInstanceTypeView, "storageGB" | "storageMonthlyUsdPerGB">,
@@ -91,7 +92,7 @@ export function reviewStorageGB(
 ): number | null {
   return usdToCents(plan.storageMonthlyUsdPerGB) === 0
     ? null
-    : Math.max(diskSizeGB ?? 0, plan.storageGB);
+    : (diskSizeGB ?? plan.storageGB);
 }
 
 /** New Postgres's choices that set its price (w3-routine/286). */

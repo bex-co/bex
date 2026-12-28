@@ -506,6 +506,7 @@ const zhDatabases: Record<string, string> = {
   "databases.storageAlmostFullIncrease": "增加它的存储",
   "databases.storageAlmostFullUpgrade": "升级到存储更大的计算套餐",
   "databases.storageAlmostFullSupport": "{support}创建自定义计算套餐",
+  "databases.storageFullUpgrade": "升级到付费规格并增加它的存储",
   "databases.storageFullTitle": "数据库已暂停：存储已满",
   "databases.storageFullSuspended":
     "你的数据库超出了存储上限，为防止数据丢失已被暂停。请点击本页底部的{resume}，然后在 30 分钟内{action}，否则它会再次被暂停。",
