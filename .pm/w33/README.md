@@ -105,7 +105,7 @@
 
 - [ ] **045** — [The control-plane nodes clean up old images before they run out of disk](045.md) (~20m; only together with a change that rolls the control plane anyway) ← split from w33/041, 2026-12-28
 
-- [ ] **042** — [A deploy leaves Argo CD running, and tells it to sync at once](042.md) (~25m) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 3, corrected by an independent verifier; 31 deploys rolled its seven workloads twice each, then waited 152 s at the median for its poll; land it before w33/m1199/t006
+- [ ] **042** — [A deploy leaves Argo CD running, and tells it to sync at once](blocked/042.md) (~25m, then a production read) — **BLOCKED (pin must carry `ba51ac621c`, date gate: 2026-12-29T16:00Z; then a worker reads four deploys for the seven workloads' generations, the time to the first sync and the OpenSandbox wait, and closes the note)** The manifest, the refresh and the check shipped 2026-12-28. ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 3, corrected by an independent verifier; 31 deploys rolled its seven workloads twice each, then waited 152 s at the median for its poll; land it before w33/m1199/t006
 
 - [ ] **043** — [Listing repositories takes about a second less](043.md) (~20m, small) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 4, corrected by an independent verifier; 75 of 208 reads in 7 days took over a second
 
