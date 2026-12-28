@@ -18,7 +18,10 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -328,5 +331,91 @@ func TestAnUpdateServiceSaveBehindAnUnadoptedDeployAnswersAtOnce(t *testing.T) {
 				t.Fatalf("recorded spec %+v; want the spec before the patch %+v", rec.Spec, requested)
 			}
 		})
+	}
+}
+
+// lockedStore is recordingStore with the per-app trigger lock. held runs when a
+// write waits for the lock: what the trigger holding it did.
+type lockedStore struct {
+	*recordingStore
+	held   func()
+	inside bool
+	rows   []bool // whether each deploy row was opened under the lock
+}
+
+func (s *lockedStore) WithAppAdvisoryLock(ctx context.Context, _ string, fn func(context.Context) error) error {
+	if s.held != nil {
+		s.held()
+	}
+	s.inside = true
+	defer func() { s.inside = false }()
+	return fn(ctx)
+}
+
+func (s *lockedStore) CreateDeploy(ctx context.Context, appID, trigger, image string, generation int64, commit store.CommitInfo, triggeredBy string, clearCache ...bool) (store.Deploy, error) {
+	s.rows = append(s.rows, s.inside)
+	return s.recordingStore.CreateDeploy(ctx, appID, trigger, image, generation, commit, triggeredBy, clearCache...)
+}
+
+func (s *lockedStore) EnsureCheckedDeploy(ctx context.Context, appID string, generation int64, commit store.CommitInfo) (store.Deploy, error) {
+	s.rows = append(s.rows, s.inside)
+	return s.recordingStore.EnsureCheckedDeploy(ctx, appID, generation, commit)
+}
+
+// w34-routine/665: a push writes its release and its deploy row under the
+// service's trigger lock. A rollback that held the lock first turned auto-deploy
+// off, and the push, which had matched the service before that, then deploys
+// nothing there, without an error, and deploys the repository's other services.
+// A commit whose checks passed is no different.
+func TestAPushThatRacesARollbackDeploysNothing(t *testing.T) {
+	const repository = "https://github.com/acme/web"
+	for _, checked := range []bool{false, true} {
+		for _, rolledBack := range []bool{false, true} {
+			t.Run(fmt.Sprintf("checked %v, rolled back %v", checked, rolledBack), func(t *testing.T) {
+				st := &lockedStore{recordingStore: &recordingStore{}}
+				a := manage(autoDeployApp("web", repository), "srv-web")
+				if checked {
+					a.Spec.AutoDeployTrigger = checksPassTrigger
+				}
+				svc, cl := newService(st, a, manage(autoDeployApp("api", repository), "srv-api"))
+				svc.Checks = &fakeChecks{permitted: true, runs: []github.CheckRun{run("completed", "success")}}
+				st.held = func() {
+					live := getApp(t, cl, "web")
+					if !rolledBack || !live.Spec.AutoDeploy {
+						return
+					}
+					live.Spec.AutoDeploy = false
+					if err := cl.Update(context.Background(), live); err != nil {
+						t.Fatal(err)
+					}
+				}
+				h := &GitWebhook{Svc: svc}
+				var ev pushEvent
+				if err := json.Unmarshal([]byte(pushBodyWithPaths(repository+".git", "main", shaA, nil)), &ev); err != nil {
+					t.Fatal(err)
+				}
+				matched, err := h.repoCandidates(context.Background(), ev.Repository, false, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				changes := newPushChanges(ev, keyManual, nil)
+				if err := h.prepareCheckedPush(context.Background(), ev, changes, "main", matched); err != nil {
+					t.Fatal(err)
+				}
+				// An error is a push its sender makes again.
+				redeployed, _, err := h.redeployCandidates(context.Background(), ev, changes, "main", matched)
+				slices.Sort(redeployed)
+				want, rows := []string{"api", "web"}, []bool{true, true}
+				if rolledBack {
+					want, rows = want[:1], rows[:1]
+				}
+				if err != nil || !slices.Equal(redeployed, want) || !slices.Equal(st.rows, rows) {
+					t.Fatalf("the push redeployed %v and opened rows %v, %v; want %v and %v, each under the lock", redeployed, st.rows, err, want, rows)
+				}
+				if commit := getApp(t, cl, "web").Spec.BuildCommit; (commit == shaA) == rolledBack {
+					t.Fatalf("the service builds %q", commit)
+				}
+			})
+		}
 	}
 }

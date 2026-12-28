@@ -3395,6 +3395,11 @@ func insertDeploy(ctx context.Context, tx pgx.Tx, d *Deploy, replacedReason stri
 	}
 	d.Status, d.CancelReason = status, cancelReason
 	d.OverlapPending = status == DeployQueued
+	if status != DeployCanceled {
+		if err := supersedePlannedDeploys(ctx, tx, d.AppID, d.ID, d.Trigger); err != nil {
+			return err
+		}
+	}
 	d.Repo, d.Branch, d.Runtime = deploySourceAndRuntime(ctx, appRepo, appBranch, d.Image, d.Trigger)
 	var updatedProperty string
 	if d.Trigger == TriggerSettingsChange {
@@ -3673,6 +3678,9 @@ func (s *PGStore) CreateDeferredDeploy(ctx context.Context, d Deploy, req Deferr
 			return err
 		}
 		if err := cancelPendingDeploys(ctx, tx, d.AppID, replaced); err != nil {
+			return err
+		}
+		if err := supersedePlannedDeploys(ctx, tx, d.AppID, d.ID, d.Trigger); err != nil {
 			return err
 		}
 		if req.DeployMode != "deploy_only" {
@@ -4129,6 +4137,11 @@ func (s *PGStore) CreateRollbackDeploy(ctx context.Context, appID, image, resolv
 		}
 		d.Status, d.CancelReason = status, cancelReason
 		d.OverlapPending = status == DeployQueued
+		if status != DeployCanceled {
+			if err := supersedePlannedDeploys(ctx, tx, appID, d.ID, d.Trigger); err != nil {
+				return err
+			}
+		}
 		if d.RegistryCredentialName, err = registryCredentialName(ctx, tx, appID, ReleaseCredential(ctx)); err != nil {
 			return err
 		}

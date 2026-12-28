@@ -40,6 +40,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -1219,7 +1220,7 @@ func (h *GitWebhook) redeployCandidates(ctx context.Context, ev pushEvent, chang
 		// autoDeploy toggle on Render: matching pushes always rebuild the
 		// carrier, and each linked service's own autoDeploy governs fan-out
 		// (ADR097 § Git-push auto-builds).
-		if !core.IsBuildSource(a) && !a.Spec.AutoDeploy {
+		if rollout.RequireAutoDeploy(a) != nil {
 			continue
 		}
 		if !branchMatches(a.Spec.Branch, branch) {
@@ -1262,7 +1263,11 @@ func (h *GitWebhook) redeployCandidates(ctx context.Context, ev pushEvent, chang
 			}
 			continue
 		}
-		if _, rerr := h.Svc.redeployFetched(ctx, a, ev.commitInfo()); rerr != nil {
+		_, rerr := h.Svc.redeployFetched(ctx, a, ev.commitInfo())
+		if errors.Is(rerr, rollout.ErrAutoDeployOff) {
+			continue
+		}
+		if rerr != nil {
 			// Log here and keep processing the remaining candidates so one
 			// failing app never starves healthy siblings (and the inbox-less
 			// path keeps returning 200 with every healthy app redeployed).

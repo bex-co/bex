@@ -191,17 +191,24 @@ func (s *Service) disableAutoDeployWhenWaiting(ctx context.Context, a *appv1alph
 
 // patchAutoDeployOff writes auto-deploy off on a, read under its caller's
 // trigger lock, and records the switch-off with reason. A service already off
-// is neither written nor recorded.
+// is neither written nor recorded. The deploy that turns it off is recorded by
+// then, so a write that loses to another, such as the operator's status during
+// the deploy in progress, is made again: left on, auto-deploy would let the next
+// push replace that deploy (w34-routine/665).
 func (s *Service) patchAutoDeployOff(ctx context.Context, a *appv1alpha1.App, reason string) error {
-	base := client.MergeFromWithOptions(a.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	fromTrigger := disableAutoDeployWithReason(a, reason)
-	if fromTrigger == "" {
+	if !a.Spec.AutoDeploy {
 		return nil
 	}
-	if err := s.Client.Patch(ctx, a, base); err != nil {
+	fromTrigger := ""
+	if err := rollout.PatchAppLocked(ctx, s.Client, a, func(a *appv1alpha1.App) error {
+		fromTrigger = disableAutoDeployWithReason(a, reason)
+		return nil
+	}); err != nil {
 		return err
 	}
-	s.recordAutoDeployDisabled(ctx, a, fromTrigger, reason)
+	if fromTrigger != "" {
+		s.recordAutoDeployDisabled(ctx, a, fromTrigger, reason)
+	}
 	return nil
 }
 
@@ -245,14 +252,28 @@ func (s *Service) deployAheadUnadopted(ctx context.Context, a *appv1alpha1.App) 
 	return rollout.DeployAheadUnadopted(ctx, s.Store, a)
 }
 
+// whileAutoDeployOn is waits for a deploy nobody asked for: it ends with
+// rollout.ErrAutoDeployOff when the App, re-read under the trigger lock, has
+// auto-deploy off.
+func whileAutoDeployOn(waits func(context.Context, *appv1alpha1.App) (bool, error)) func(context.Context, *appv1alpha1.App) (bool, error) {
+	return func(ctx context.Context, a *appv1alpha1.App) (bool, error) {
+		if err := rollout.RequireAutoDeploy(a); err != nil {
+			return false, err
+		}
+		return waits(ctx, a)
+	}
+}
+
 // DeferNewCommit opens a git push's deploy of commit as a deploy waiting
 // behind one the operator has not adopted yet (w8/390), as a trigger waits
 // (w8/387): queued, with no App change, and run with that commit by the
 // deferred-deploy worker once the deploy ahead has ended. Only waiting
 // deploys replace each other, so a newer push replaces this one alone.
 // false means nothing waits ahead, and the push writes through.
+// rollout.ErrAutoDeployOff means that the service's auto-deploy has been turned
+// off since the push read it, and nothing deploys.
 func (s *Service) DeferNewCommit(ctx context.Context, a *appv1alpha1.App, commit store.CommitInfo) (bool, error) {
-	_, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerNewCommit}, store.DeferredRequest{CommitID: commit.Hash}, s.deployAheadUnadopted)
+	_, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerNewCommit}, store.DeferredRequest{CommitID: commit.Hash}, whileAutoDeployOn(s.deployAheadUnadopted))
 	return deferred, err
 }
 

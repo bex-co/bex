@@ -513,18 +513,10 @@ func (s *Service) kickReconciler() {
 	}
 }
 
-var _ AppLocker = (*store.PGStore)(nil)
-
-// AppLocker is the optional store capability openRelease serializes on across
-// replicas; *store.PGStore provides it.
-type AppLocker interface {
-	WithAppAdvisoryLock(ctx context.Context, appID string, fn func(context.Context) error) error
-}
-
 // withTriggerLock runs fn holding the per-app trigger lock. A hand-applied App
 // (no row id) still serializes in-process on its object name.
 func (s *Service) withTriggerLock(ctx context.Context, appID string, fn func(context.Context) error) error {
-	if locker, ok := s.Store.(AppLocker); ok && appID != "" {
+	if locker, ok := s.Store.(store.AppLocker); ok && appID != "" {
 		return locker.WithAppAdvisoryLock(ctx, appID, fn)
 	}
 	mu, _ := s.triggerLocks.LoadOrStore(appID, &sync.Mutex{})
@@ -785,6 +777,11 @@ type TriggerParams struct {
 	// deploy, which waits for this very build (BuildSucceeded), so the
 	// fan-out never waits behind it.
 	firstBuild bool
+	// autoDeploy marks a deploy nobody asked for (a build-source fan-out): it
+	// runs only while the service's auto-deploy is on, decided under the
+	// trigger lock, so one that raced a rollback, which turns auto-deploy off,
+	// leaves the rollback in place (w34-routine/665).
+	autoDeploy bool
 	// invalid is an argument an adapter could not read (an unknown clearCache
 	// or deployMode, a blank commitId, imageUrl or buildId): the trigger
 	// refuses it once the caller is authorized, so a caller with no access
@@ -1313,6 +1310,9 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		return DeployView{}, err
 	}
 	appID := appStoreID(a)
+	if p.BuildID != "" {
+		ctx = store.WithChosenBuild(ctx)
+	}
 	// A service linked to a build source ships the source's current build
 	// (Render: a deploy picks up the latest build, ADR097); a restart re-runs
 	// the build it is serving.
@@ -1353,6 +1353,9 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 			req = store.DeferredRequest{BuildID: p.build.id}
 			waits = s.deployAheadUnadopted
 		}
+		if p.autoDeploy {
+			waits = whileAutoDeployOn(waits)
+		}
 		if a.Spec.Repo != "" {
 			ctx = store.WithDeployRuntime(ctx, core.EffectiveRuntime(a.Spec, a.Spec.Type))
 		}
@@ -1371,6 +1374,11 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		commit = build.commit
 	}
 	rowWrite := func(ctx context.Context) error {
+		if p.autoDeploy {
+			if err := rollout.RequireAutoDeploy(a); err != nil {
+				return err
+			}
+		}
 		// Rollback temporarily points a repo-backed service at the selected
 		// deploy's resolved image so that exact artifact can run without
 		// rebuilding it. A subsequent source deploy must leave that override

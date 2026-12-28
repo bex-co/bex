@@ -39,6 +39,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -990,8 +991,8 @@ func (s *Service) BuildSucceeded(ctx context.Context, b store.BuiltSource) error
 		if (!a.Spec.AutoDeploy && !waiting) || a.Spec.Suspended || a.DeletionTimestamp != nil {
 			continue
 		}
-		_, err := s.triggerFetched(ctx, core.AppPublicName(&a), &a, TriggerParams{build: build, firstBuild: waiting}, store.TriggerNewCommit)
-		if err != nil && !errors.Is(err, errAlreadyOnBuild) {
+		_, err := s.triggerFetched(ctx, core.AppPublicName(&a), &a, TriggerParams{build: build, firstBuild: waiting, autoDeploy: !waiting}, store.TriggerNewCommit)
+		if err != nil && !errors.Is(err, errAlreadyOnBuild) && !errors.Is(err, rollout.ErrAutoDeployOff) {
 			errs = append(errs, fanoutFailure(wrap(row.ID, err)))
 		}
 	}

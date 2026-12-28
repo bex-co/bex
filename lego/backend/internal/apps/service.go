@@ -5564,6 +5564,9 @@ func errUnknownPlanForType(svcType, plan string) error {
 // settles. commit is the pushed head commit from the webhook payload; empty
 // falls back to the GitHub resolver. A CR-only App (no store id) keeps the
 // plain bump.
+//
+// rollout.ErrAutoDeployOff means that the service's auto-deploy has been turned
+// off since the push matched it, and the push deploys nothing.
 func (s *Service) redeployFetched(ctx context.Context, a *appv1alpha1.App, commit store.CommitInfo) (AppView, error) {
 	appID := managedAppID(a)
 	// Written to the App before the operator adopted the deploy ahead, the
@@ -5599,56 +5602,86 @@ func (s *Service) redeployFetched(ctx context.Context, a *appv1alpha1.App, commi
 	if err != nil {
 		return AppView{}, err
 	}
-	previousGeneration := a.Generation
-	// Untracked patch: this path opens its OWN deploy row below, with pushed-
-	// commit provenance that a generic config_change row cannot carry.
-	v, err := s.patchUntracked(ctx, a, func(a *appv1alpha1.App) {
-		resourcemeta.StampRelease(a, previousGeneration+1, s.Now())
-		// The first push to a repository that had no commits ends the wait
-		// (w4/m995).
-		delete(a.Annotations, appv1alpha1.AnnotationRepoEmpty)
-		// Env-group links staged on a Build Source carrier (or an Auto-Deploy-off
-		// service) ship in the next release, keeping group refs in creation order,
-		// and staged save-only env/file projection references activate into spec.
-		rollout.PrepareGroupRefsForRelease(a)
-		rollout.ActivatePendingProjectionReferences(a)
-		if secretName != "" {
-			a.Spec.CloneSecret = secretName
-		}
-		a.Spec.ExternalRegistryPullSecret = pullSecretName
-		if a.Spec.Repo != "" {
-			a.Spec.Image = ""
-			// A webhook's authenticated `after` is the immutable source of
-			// provenance. Replace the previous one-shot pin on every source
-			// deploy; never let the operator silently follow a moving branch.
-			a.Spec.BuildCommit = commit.Hash
-		}
-		a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339)
-	})
-	if err != nil {
+	// The App write and the deploy row are one step under the trigger lock, as
+	// every deploy trigger's are, so a rollback comes before both or after both.
+	if err := s.withTriggerLock(ctx, appID, func(ctx context.Context) error {
+		return s.releasePush(ctx, a, appID, commit, secretName, pullSecretName)
+	}); err != nil {
 		return AppView{}, err
 	}
-	if s.Store != nil {
-		if appID != "" {
-			if commit.Hash == "" {
-				commit = s.resolveDeployCommit(ctx, s.AppWorkspace(ctx, a), a.Spec.Repo, a.Spec.Branch)
-			}
-			// max(after, before+1): a real API server has already incremented
-			// metadata.generation on the patch; the fake client has not
-			// (deploys.patchedGeneration, the same monotonic fallback).
-			releaseGeneration := max(a.Generation, previousGeneration+1)
-			// Row failure is logged, not returned: the CR bump above already
-			// succeeded (the rebuild is rolling), and propagating a 5xx would
-			// make the git host redeliver the push, re-bumping every matched App.
-			// The reconciler's superseded-row cancel is the backstop for the
-			// open row this row would have replaced.
-			rowCtx := store.WithReleasePlan(store.WithAdoptedRelease(ctx, a), a)
-			if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(rowCtx, core.EffectiveRuntime(a.Spec, a.Spec.Type)), appID, store.TriggerNewCommit, a.Spec.Image, releaseGeneration, commit, "", false); err != nil {
-				log.Printf("webhook: recording redeploy of %s: %v", a.Name, err)
-			}
-		}
+	return s.view(a), nil
+}
+
+// withTriggerLock runs fn holding the per-app lock deploys.Service's triggers
+// take, where the store provides it.
+func (s *Service) withTriggerLock(ctx context.Context, appID string, fn func(context.Context) error) error {
+	locker, ok := s.Store.(store.AppLocker)
+	if !ok || appID == "" {
+		return fn(ctx)
 	}
-	return v, nil
+	return locker.WithAppAdvisoryLock(ctx, appID, fn)
+}
+
+// releasePush requests a push's release on a and opens its deploy row.
+//
+// Untracked patch: this path opens its OWN deploy row, with pushed-commit
+// provenance that a generic config_change row cannot carry. Auto-deploy is
+// judged on the App the write lands on: a rollback turns it off, and one made
+// since the push was matched must stay (w34-routine/665).
+func (s *Service) releasePush(ctx context.Context, a *appv1alpha1.App, appID string, commit store.CommitInfo, cloneSecret, pullSecret string) error {
+	var previousGeneration int64
+	if err := rollout.PatchAppLocked(ctx, s.Client, a, func(a *appv1alpha1.App) error {
+		if err := rollout.RequireAutoDeploy(a); err != nil {
+			return err
+		}
+		previousGeneration = a.Generation
+		s.applyChange(a, func(a *appv1alpha1.App) {
+			resourcemeta.StampRelease(a, previousGeneration+1, s.Now())
+			// The first push to a repository that had no commits ends the wait
+			// (w4/m995).
+			delete(a.Annotations, appv1alpha1.AnnotationRepoEmpty)
+			// Env-group links staged on a Build Source carrier (or an Auto-Deploy-off
+			// service) ship in the next release, keeping group refs in creation order,
+			// and staged save-only env/file projection references activate into spec.
+			rollout.PrepareGroupRefsForRelease(a)
+			rollout.ActivatePendingProjectionReferences(a)
+			if cloneSecret != "" {
+				a.Spec.CloneSecret = cloneSecret
+			}
+			a.Spec.ExternalRegistryPullSecret = pullSecret
+			if a.Spec.Repo != "" {
+				a.Spec.Image = ""
+				// A webhook's authenticated `after` is the immutable source of
+				// provenance. Replace the previous one-shot pin on every source
+				// deploy; never let the operator silently follow a moving branch.
+				a.Spec.BuildCommit = commit.Hash
+			}
+			a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339)
+		})
+		return nil
+	}); err != nil {
+		return err
+	}
+	if s.Store == nil || appID == "" {
+		return nil
+	}
+	if commit.Hash == "" {
+		commit = s.resolveDeployCommit(ctx, s.AppWorkspace(ctx, a), a.Spec.Repo, a.Spec.Branch)
+	}
+	// max(after, before+1): a real API server has already incremented
+	// metadata.generation on the patch; the fake client has not
+	// (deploys.patchedGeneration, the same monotonic fallback).
+	releaseGeneration := max(a.Generation, previousGeneration+1)
+	// Row failure is logged, not returned: the CR bump above already
+	// succeeded (the rebuild is rolling), and propagating a 5xx would
+	// make the git host redeliver the push, re-bumping every matched App.
+	// The reconciler's superseded-row cancel is the backstop for the
+	// open row this row would have replaced.
+	rowCtx := store.WithReleasePlan(store.WithAdoptedRelease(ctx, a), a)
+	if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(rowCtx, core.EffectiveRuntime(a.Spec, a.Spec.Type)), appID, store.TriggerNewCommit, a.Spec.Image, releaseGeneration, commit, "", false); err != nil {
+		log.Printf("webhook: recording redeploy of %s: %v", a.Name, err)
+	}
+	return nil
 }
 
 // Restart restarts a service on the release it is running — Render's "the exact
@@ -8222,9 +8255,8 @@ func (s *Service) recordedPatchLocked(ctx context.Context, verb string, a *appv1
 }
 
 // patchUntracked applies a CR-only mutation without opening a generic deploy
-// row or stamping a release generation. redeployFetched uses it because that
-// caller records a richer deploy row itself. A source saved for the next deploy
-// goes through patchHeldSource.
+// row or stamping a release generation. A source saved for the next deploy goes
+// through patchHeldSource.
 func (s *Service) patchUntracked(ctx context.Context, a *appv1alpha1.App, mutate func(*appv1alpha1.App)) (AppView, error) {
 	return s.patchUntrackedWithLock(ctx, a, mutate, false)
 }

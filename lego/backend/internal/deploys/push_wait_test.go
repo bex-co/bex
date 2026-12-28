@@ -18,13 +18,19 @@ package deploys
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 const (
@@ -43,6 +49,7 @@ func repoServiceLive(t *testing.T) (deferringStore, *Service) {
 	}
 	app := repoApp("web", "srv-1", "main")
 	app.Generation = 1
+	app.Spec.AutoDeploy = true
 	app.Status.ReleaseGeneration = 1
 	var tick atomic.Int64
 	clock := func() time.Time { return fixedNow().Add(time.Duration(tick.Add(1)) * time.Second) }
@@ -166,5 +173,120 @@ func TestFanoutBehindAnUnadoptedDeployShipsItsBuildOnceThatEnds(t *testing.T) {
 	}
 	if row := rowOf(t, ds, waiting.ID); row.Status != store.DeployCreated || row.Deferred {
 		t.Fatalf("fan-out deploy once the deploy ahead ended = %+v, want it running", row)
+	}
+}
+
+// racedByARollback is client for an App whose auto-deploy a rollback turns off
+// after the App called name was read once: where a push or a fan-out has picked
+// it and not yet taken its trigger lock.
+func racedByARollback(cl client.Client, name string) client.Client {
+	reads := 0
+	return interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if err := c.Get(ctx, key, obj, opts...); err != nil || key.Name != name {
+				return err
+			}
+			if reads++; reads > 1 {
+				return nil
+			}
+			off := obj.DeepCopyObject().(*appv1alpha1.App)
+			off.Spec.AutoDeploy = false
+			return c.Update(ctx, off)
+		},
+	})
+}
+
+// w34-routine/665: a build that a push started deploys no service whose
+// auto-deploy a rollback turned off after the fan-out had read it. The fan-out
+// decides again under the service's trigger lock, and is not run again for it.
+// The source's other services deploy the build.
+func TestAFanoutThatRacesARollbackLeavesTheService(t *testing.T) {
+	const tenant, old, built = "tea-a", "zot/src@sha256:old", "zot/src@sha256:new"
+	cr := func(name string) string { return store.CRName(tenant, name) }
+	ctx := context.Background()
+	links := []store.App{
+		{ID: "srv-1", TenantID: tenant, Name: "web", BuildSourceID: "bds-1", BuildSourceImage: old},
+		{ID: "srv-2", TenantID: tenant, Name: "api", BuildSourceID: "bds-1", BuildSourceImage: old},
+	}
+	for name, waiting := range map[string]bool{"it would wait": true, "it would run at once": false} {
+		t.Run(name, func(t *testing.T) {
+			ds := newDeferringStore()
+			ds.links = links
+			svc := &Service{Store: ds.fakeStore}
+			opened := 0
+			if waiting { // behind a deploy the operator has not adopted
+				svc.Store, opened = ds, 1
+				if _, err := ds.CreateDeploy(ctx, "srv-1", store.TriggerRollback, "", 1, store.CommitInfo{}, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cl := fakeClient(builtCarrier("bds-1", built), linkedService(cr("web"), "srv-1", "bds-1", old, true), linkedService(cr("api"), "srv-2", "bds-1", old, true))
+			svc.Base = &core.Base{Client: racedByARollback(cl, cr("web")), Namespace: "default", Clock: time.Now}
+			if err := svc.BuildSucceeded(ctx, store.BuiltSource{TenantID: tenant, CarrierID: "bds-1", DeployID: "dep-carrier", Namespace: "default", Carrier: "bds-1", Image: built}); err != nil {
+				t.Fatalf("BuildSucceeded = %v, want the fan-out complete", err)
+			}
+			if got := getApp(t, cl, cr("web")).Spec.BuildSource.Image; got != old || len(ds.byApp["srv-1"]) != opened || ds.builds["srv-1"] != "" {
+				t.Fatalf("the rolled back service got build %q, %+v and row build %q; want none of its own", got, ds.byApp["srv-1"], ds.builds["srv-1"])
+			}
+			if got := getApp(t, cl, cr("api")).Spec.BuildSource.Image; got != built || len(ds.byApp["srv-2"]) != 1 {
+				t.Fatalf("the other service runs %q with %d deploys, want the build deployed once", got, len(ds.byApp["srv-2"]))
+			}
+		})
+	}
+}
+
+// w34-routine/665: a push whose service was rolled back after the push matched
+// it does not wait to deploy either.
+func TestAPushThatRacesARollbackDoesNotWait(t *testing.T) {
+	ds, svc := repoServiceLive(t)
+	triggerREST(t, newRESTHarness(t, svc)) // a deploy a push would wait behind
+	matched := getApp(t, svc.Client, "web")
+	off := matched.DeepCopy()
+	off.Spec.AutoDeploy = false
+	if err := svc.Client.Update(context.Background(), off); err != nil {
+		t.Fatal(err)
+	}
+	before := len(ds.byApp["srv-1"])
+	if deferred, err := svc.DeferNewCommit(context.Background(), matched, store.CommitInfo{Hash: pushedA}); deferred || !errors.Is(err, rollout.ErrAutoDeployOff) {
+		t.Fatalf("push = %v, %v; want ErrAutoDeployOff", deferred, err)
+	}
+	if got := len(ds.byApp["srv-1"]); got != before {
+		t.Fatalf("the push opened %d deploys", got-before)
+	}
+}
+
+// w34-routine/665: a rollback that waits turns auto-deploy off though the
+// operator reports on the deploy in progress in between. It answered an error,
+// queued with auto-deploy on, so the next push replaced it.
+func TestARollbackThatWaitsTurnsAutoDeployOffPastAnotherWrite(t *testing.T) {
+	_, svc, target := imageServiceRollingOut(t)
+	on := getApp(t, svc.Client, "web")
+	on.Spec.AutoDeploy = true
+	if err := svc.Client.Update(context.Background(), on); err != nil {
+		t.Fatal(err)
+	}
+	reported := false
+	svc.Client = interceptor.NewClient(svc.Client.(client.WithWatch), interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if !reported {
+				reported = true
+				a := getApp(t, c, "web")
+				a.Status.URL = "https://web.example"
+				if err := c.Update(ctx, a); err != nil {
+					return err
+				}
+			}
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	})
+	d, err := svc.Rollback(context.Background(), "web", target)
+	if err != nil || d.Status != store.DeployQueued {
+		t.Fatalf("rollback = %+v, %v; want it queued", d, err)
+	}
+	if !reported {
+		t.Fatal("no other write raced the rollback")
+	}
+	if got := getApp(t, svc.Client, "web"); got.Spec.AutoDeploy {
+		t.Fatal("the waiting rollback left auto-deploy on")
 	}
 }

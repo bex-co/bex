@@ -18,11 +18,13 @@ package rollout
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -59,6 +61,20 @@ import (
 //     left created until another deploy canceled it (w6/163); waiting for
 //     the adoption instead ran out behind any build longer than the wait,
 //     and two held settings outlasted the request (w22/037).
+
+// ErrAutoDeployOff is a deploy nobody asked for (a git push's, a build source
+// fan-out's) on a service whose auto-deploy was turned off after the push or the
+// fan-out picked it, as a rollback does (w34-routine/665). It deploys nothing.
+var ErrAutoDeployOff = errors.New("the service's auto-deploy is off")
+
+// RequireAutoDeploy is ErrAutoDeployOff when a's auto-deploy is off. A build
+// source has none of its own: every push to its branch builds it.
+func RequireAutoDeploy(a *appv1alpha1.App) error {
+	if a.Spec.AutoDeploy || core.IsBuildSource(a) {
+		return nil
+	}
+	return ErrAutoDeployOff
+}
 
 // DeployLister is the deploy-history read ServedRelease and the Wait rule
 // need; *store.PGStore provides it.

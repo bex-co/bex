@@ -423,6 +423,39 @@ func (s *PGStore) LinkedBuild(ctx context.Context, appID, carrierID, image strin
 	return c, nil
 }
 
+type chosenBuildKey struct{}
+
+// WithChosenBuild marks the deploy opened under ctx as one whose caller chose
+// the build source build it ships (Render's create-deploy buildId), so it
+// supersedes the deploys planned on a build still running
+// (supersedePlannedDeploys).
+func WithChosenBuild(ctx context.Context) context.Context {
+	return context.WithValue(ctx, chosenBuildKey{}, true)
+}
+
+// supersedePlannedDeploys closes appID's deploys that wait for a build source
+// build still running, superseded by deploy id, opened under ctx with trigger,
+// when that deploy chose its build: a rollback, or a deploy of a buildId
+// (w34-routine/665). They were triggered before it, with their build, and
+// would put that build live over the one just chosen when it ends. It runs in
+// the transaction that records deploy id, one that waits included, so a build
+// that ends at that moment ships before the choice or not at all. Any other
+// deploy runs a build older than the one still running, whose deploy stays
+// planned.
+func supersedePlannedDeploys(ctx context.Context, tx pgx.Tx, appID, id, trigger string) error {
+	if chosen, _ := ctx.Value(chosenBuildKey{}).(bool); !chosen && trigger != TriggerRollback {
+		return nil
+	}
+	_, err := tx.Exec(ctx,
+		`UPDATE deploys
+		 SET status = $2, awaiting_build = false, cancel_reason = $3,
+		     finished_at = clock_timestamp(),
+		     updated_at = GREATEST(updated_at + interval '1 microsecond', clock_timestamp())
+		 WHERE app_id = $1 AND awaiting_build AND status = $4`,
+		appID, DeployCanceled, supersededByReason(id), DeployCreated)
+	return err
+}
+
 // CancelAwaitingBuildDeploy closes a single awaiting-build deploy row as
 // canceled, recording who asked for the cancel. Returns false if it was
 // already promoted or closed. A fan-out cancel's reason is an error's own text,

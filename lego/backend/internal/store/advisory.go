@@ -267,6 +267,15 @@ func (s *PGStore) WithTenantAdvisoryLock(ctx context.Context, tenantID string, f
 // apart from the workspace and subject locks above.
 const appLockSQL = `SELECT pg_advisory_lock(hashtextextended($1, 0))`
 
+// AppLocker is the optional store capability that serializes an app's deploy
+// triggers across replicas; *PGStore provides it. A release and its deploy row
+// are written under it, so two triggers never interleave.
+type AppLocker interface {
+	WithAppAdvisoryLock(ctx context.Context, appID string, fn func(context.Context) error) error
+}
+
+var _ AppLocker = (*PGStore)(nil)
+
 // WithAppAdvisoryLock runs fn while holding a Postgres advisory lock for one
 // app's deploy triggers (w8/m46), so two bex-api replicas cannot interleave a
 // trigger's row image, CR patch and deploy-row open.

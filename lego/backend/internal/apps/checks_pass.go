@@ -510,7 +510,7 @@ func (s *Service) dispatchCheckedCommit(ctx context.Context, a *appv1alpha1.App,
 		}
 		rowVersion = version
 	}
-	err = rollout.PatchAppLocked(ctx, s.Client, a, func(live *appv1alpha1.App) error {
+	release := func(live *appv1alpha1.App) error {
 		if !checkedSourceMatches(live, source) || live.Spec.Suspended || live.Spec.Image != image ||
 			live.Annotations[annotChecksPendingSource] != binding || live.Annotations[annotChecksDispatch] != "" {
 			return errCheckedSuperseded
@@ -543,14 +543,20 @@ func (s *Service) dispatchCheckedCommit(ctx context.Context, a *appv1alpha1.App,
 		live.Spec.BuildCommit = sha
 		live.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339Nano)
 		return nil
+	}
+	// One step under the trigger lock, as a push's release is (redeployFetched).
+	dispatched := false
+	err = s.withTriggerLock(ctx, managedAppID(a), func(ctx context.Context) error {
+		if err := rollout.PatchAppLocked(ctx, s.Client, a, release); err != nil {
+			return err
+		}
+		dispatched = true
+		return s.finishCheckedDispatch(ctx, a)
 	})
 	if errors.Is(err, errCheckedSuperseded) {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	return true, s.finishCheckedDispatch(ctx, a)
+	return dispatched, err
 }
 
 // The receipt is written with the release, and cleared only after an idempotent

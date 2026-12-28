@@ -373,7 +373,13 @@ func TestBlueprintSourceSwitchLeavesTheFormerRepositoryBehind(t *testing.T) {
 			if tc.repo == "" || tc.suspended {
 				return
 			}
-			if _, err := svc.redeployFetched(ctx, getApp(t, cl, existing.Name), store.CommitInfo{}); err != nil {
+			// A push deploys only a service with auto-deploy on.
+			pushed := getApp(t, cl, existing.Name)
+			pushed.Spec.AutoDeploy = true
+			if err := cl.Update(ctx, pushed); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.redeployFetched(ctx, pushed, store.CommitInfo{}); err != nil {
 				t.Fatal(err)
 			}
 			check("after the next deploy", tc.secret)
