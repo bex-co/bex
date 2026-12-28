@@ -55,14 +55,15 @@ import (
 // that deploy. An environment "Save and deploy" (w4/667) and an environment
 // group's deploy (w34-routine/646) select the build serving when they run, so
 // they wait here too (rollout.Tracker.DeferServedBuild opens them), and so does
-// a setting saved behind a Rollback or an image override (w34-routine/649):
+// a setting saved behind a Rollback or an image override (w34-routine/649) or
+// behind a deploy of the saved source (w7/118):
 // rollout.Tracker.DeploySavedChange runs all three. One that takes the place of a
 // waiting deploy of code runs that code instead, as that deploy would have
 // (store.DeferredRequest.ShipsCode, w7/m1097). A git push and a build-source
 // fan-out wait here behind a deploy the operator has not adopted (w8/390);
-// behind an adopted one they, a configuration save and a Blueprint sync write
-// through and wait behind the operator's pin, and a configuration save or a
-// Blueprint sync waits for that adoption first (rollout.AwaitAdoption).
+// behind an adopted one they and a Blueprint sync write through and wait behind
+// the operator's pin, and a Blueprint sync, or a configuration save that does
+// not wait here, waits for that adoption first (rollout.AwaitAdoption).
 
 // DeployDeferrer is the store capability a waiting deploy needs;
 // *store.PGStore provides it. Without it the deploy replaces the one in

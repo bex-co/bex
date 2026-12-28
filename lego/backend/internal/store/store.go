@@ -3610,10 +3610,14 @@ type DeferredRequest struct {
 	// ServedBuild marks a deploy of saved configuration that chooses what it
 	// runs when it runs, whichever trigger it records: a Blueprint sync's
 	// environment group deploys too (w34-routine/646), and so does a setting
-	// saved behind a rollback (w34-routine/649). It reruns the build serving
-	// then, unless SavedChange says otherwise.
+	// saved behind a rollback (w34-routine/649) or a push (w7/118). It reruns the
+	// build serving then, unless SavedChange or ShipsFailed says otherwise.
 	ServedBuild bool        `json:"servedBuild,omitempty"`
 	SavedChange SavedChange `json:"savedChange,omitempty"`
+	// ShipsFailed marks a ServedBuild deploy that a setting saved behind a
+	// standard deploy waits for. When that one fails, this one ships its code,
+	// which may need the setting; canceled, it leaves the build serving (w7/118).
+	ShipsFailed bool `json:"shipsFailed,omitempty"`
 	// HeldAt is the generation whose save the deploy itself holds on the App
 	// (appv1alpha1.AnnotationPendingSourceGeneration), 0 when it holds none. A
 	// later one was held for the next deploy by something else.

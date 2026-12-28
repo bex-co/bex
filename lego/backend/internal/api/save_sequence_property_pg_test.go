@@ -21,7 +21,6 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -116,6 +115,18 @@ func (m *saveSequenceModel) pinned() int {
 	return canceled
 }
 
+// bothSaves is the save whose build one deploy of both runs, behind a push: a
+// setting that builds, then a start command, then any other setting, before an
+// environment save or a group's change.
+func bothSaves(waiting, step string) string {
+	for _, save := range []string{saveBuilds, saveStarts, saveSetting} {
+		if waiting == save || step == save {
+			return save
+		}
+	}
+	return step
+}
+
 // buildOf finds the build number in what the played operator runs, an image
 // or "builds <commit>", or in a commit.
 var buildOf = regexp.MustCompile(`(?:gen-(\d+)@|nginx:[12]\.(\d+)$|@sha256:([0-9a-f]{64})$|^builds ([0-9a-f]{40})$|^([0-9a-f]{40})$)`)
@@ -137,12 +148,13 @@ func sequenceBuild(s string) int {
 	return int(n)
 }
 
-// w6/m1170, w7/m1097: sequences nobody wrote down, of deploys, pushes,
+// w6/m1170, w7/m1097, w7/118: sequences nobody wrote down, of deploys, pushes,
 // rollbacks, Restarts, imageUrl deploys, cancels, failures, deploys going live
 // and saves of every kind but a group link, on every kind of service, under
 // each Overlapping Deploy Policy. Behind a rollback or an imageUrl deploy in
 // flight a save waits, and under Override it cancels that deploy, so the model
-// needs no rule of its own there. A push can wait behind any deploy, adopted or
+// needs no rule of its own there. It waits behind a push too, and runs what one
+// made once the push has ended runs: not the push's code when it was canceled. A push can wait behind any deploy, adopted or
 // not, and a save that takes its place ships it. After every save the build the played operator runs and the
 // build its deploy names are the model's, after every step servingImage is,
 // and at the end every surface names each save's build. The seeds are fixed,
@@ -352,14 +364,13 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 				choices = []string{stepPush, stepPush, stepAdopt}
 			}
 			switch {
-			case m.waiting != nil && m.waiting.build != 0,
-				m.waiting == nil && !unpicked && m.ahead.kind != stepRestart:
+			case m.waiting != nil && (m.waiting.build != 0 || m.ahead.shipsCode()),
+				m.waiting == nil && m.ahead.kind != stepRestart:
 				choices = append(choices, saves...)
 			}
-			if m.waiting != nil && m.waiting.kind != stepDeploy && m.ahead.shipsCode() {
-				// A setting queued behind a push that is then canceled still
-				// ships it (w7/118).
-				choices = slices.DeleteFunc(choices, func(s string) bool { return s == stepCancel })
+			if m.waiting != nil && m.waiting.build == 0 && m.ahead.shipsCode() && !unpicked {
+				// The save's build depends on how the push ends: end it often.
+				choices = append(choices, stepCancel, stepCancel, stepCancel, stepFail, stepFail, stepLive)
 			}
 		}
 		step := choices[rng.IntN(len(choices))]
@@ -459,8 +470,8 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 			switch {
 			case m.waiting != nil:
 				ships = m.waiting.build
-			case m.ahead.shipsCode() && (policy == store.OverlapOverride || (step != saveEnv && step != saveGroup)):
-				ships = m.ahead.build // what an environment save runs depends on how the push ends
+			case m.ahead.shipsCode() && policy == store.OverlapOverride:
+				ships = m.ahead.build // under Wait, how the push ends decides
 			}
 			c.save, c.mutation = step, r.mutation(tableSaveNamed(step))
 			saved := r.save(t, &c)
@@ -476,7 +487,11 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 			case m.ahead != nil && saved.Status != store.DeployQueued:
 				fatal("the deploy of %s = %+v, want it waiting for the deploy in flight", step, saved)
 			case m.ahead != nil:
-				m.waiting = &sequenceDeploy{deploy: saved, kind: step, build: ships}
+				kind := step
+				if m.waiting != nil && ships == 0 {
+					kind = bothSaves(m.waiting.kind, step)
+				}
+				m.waiting = &sequenceDeploy{deploy: saved, kind: kind, build: ships}
 			case saved.Deferred:
 				fatal("the deploy of %s = %+v waits, with nothing in flight", step, saved)
 			default:

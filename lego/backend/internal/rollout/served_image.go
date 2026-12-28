@@ -90,11 +90,15 @@ func (t *Tracker) SelectServedImage(ctx context.Context, a *appv1alpha1.App) err
 // (nothing rolls), and unknown history.
 //
 // A change that waited (Snapshot.runs) reruns the build serving now, on any
-// service (SelectServedBuild); one that has to build is chooseBuild's.
+// service (SelectServedBuild), or ships the code of the deploy it waited for
+// when that failed (shipFailedCode); one that has to build is chooseBuild's.
 func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before *Snapshot, a *appv1alpha1.App) error {
 	if before.runs != nil {
 		if before.runs.SavedChange != store.SavedChangeReruns {
 			return nil
+		}
+		if shipped, err := t.shipFailedCode(ctx, before, a); err != nil || shipped {
+			return err
 		}
 		err := t.SelectServedBuild(ctx, a)
 		if err == nil && rerunsArtifact(*before, a) {
@@ -419,7 +423,8 @@ type deployDeferrer interface {
 // It replaces the deploy waiting before it. keeps carries over what that one
 // had to do, so a build setting it was to build still ships; without it, the
 // setting stays saved for the next deploy, as an environment "Save and deploy"
-// leaves one (w32/060). In place of a waiting deploy of code, such as a git
+// leaves one (w32/060). A setting that waits for a standard deploy is always
+// carried, since it ships with that deploy's code (DeferredRequest.ShipsFailed). In place of a waiting deploy of code, such as a git
 // push's, it ships that code with everything saved
 // (store.PGStore.CreateDeferredDeploy, w7/m1097).
 //
@@ -455,7 +460,8 @@ func (t *Tracker) DeferServedBuild(ctx context.Context, a *appv1alpha1.App, trig
 	if err != nil {
 		return "", err
 	}
-	if keeps || waiting.SavedChange == store.SavedChangeReruns {
+	req.ShipsFailed = waiting.ShipsFailed
+	if keeps || waiting.ShipsFailed || waiting.SavedChange == store.SavedChangeReruns {
 		req.SavedChange, req.HeldAt = waiting.SavedChange, waiting.HeldAt
 	}
 	d, err := t.openWaiting(ctx, deferrer, a, appID, trigger, req)

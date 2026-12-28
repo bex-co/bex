@@ -19,6 +19,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -300,5 +301,97 @@ func TestPGASaveShipsTheDeployWhosePlaceItTakes(t *testing.T) {
 				t.Errorf("the release carries delay %v and environment %q, want both saves", got, a.Spec.EnvFromSecret)
 			}
 		})
+	}
+}
+
+// w7/118: a save made while a push is in progress waits for it, and runs what
+// one made after it runs. Once the push was canceled that is the build that was
+// live, except that a setting that has to build builds the pinned commit. When
+// it failed, a setting still ships its code, which may need the setting, also
+// when an environment save took the waiting setting's place.
+func TestPGASaveBehindAPushRunsWhatTheCancelLeaves(t *testing.T) {
+	const (
+		whileBuilding = "canceled while it builds"
+		whileRolling  = "canceled while it rolls out"
+		failed        = "failed"
+		live, pushed  = 2, 3
+	)
+	for _, service := range tableServices {
+		for _, ends := range []string{whileBuilding, whileRolling, failed} {
+			t.Run(service.name+", a push "+ends, func(t *testing.T) {
+				r := newEarlierWork(t, service.name)
+				t.Parallel()
+				type cell struct {
+					saveCell
+					then string // the save that takes the first one's place
+				}
+				var cells []cell
+				for _, save := range tableSaves {
+					if c, ok := r.cell(t, save); ok {
+						cells = append(cells, cell{c, ""})
+					}
+				}
+				c, _ := r.cell(t, tableSaveNamed(saveSetting))
+				cells = append(cells, cell{c, saveEnv})
+				r.build(t, live)
+				for _, c := range cells {
+					if service.image {
+						r.savesTag(t, c.saveCell, live)
+					}
+					callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id})
+					c.deployed(t, r.image(c.name, live))
+					if !service.image {
+						c.autoDeployOn(t)
+					}
+				}
+				r.build(t, pushed)
+				for _, c := range cells {
+					t.Run(strings.TrimSuffix(c.save+", then "+c.then, ", then "), func(t *testing.T) {
+						if service.image {
+							r.savesTag(t, c.saveCell, pushed)
+						}
+						callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id})
+						push := c.deploys(t)[0]
+						if ends == whileBuilding {
+							c.reportRelease(t, appv1alpha1.PhaseBuilding, push.Generation, metav1.ConditionFalse)
+						} else {
+							push = c.start(t)
+							c.adopt(t, r.image(c.name, pushed))
+						}
+						saved := r.save(t, &c.saveCell)
+						if c.then != "" {
+							env := c.saveCell
+							env.save, env.mutation = c.then, tableSaveNamed(c.then).mutation
+							saved = r.save(t, &env)
+						}
+						if saved.ID == push.ID || !saved.Deferred {
+							t.Fatalf("the save's deploy = %+v, want one that waits for the push", saved)
+						}
+						want := store.DeployCanceled
+						if ends == failed {
+							want = store.DeployUpdateFailed
+							c.reportRelease(t, appv1alpha1.PhaseFailed, push.Generation, metav1.ConditionFalse)
+						} else {
+							callTool[any](t, r.session, "cancel_deploy", map[string]any{"serviceId": c.id, "deployId": push.ID})
+							c.settleCanceled(t)
+						}
+						if d := c.deploy(t, push.ID); d.Status != want {
+							t.Fatalf("the push is %s (%s), want it %s", d.Status, d.CancelReason, want)
+						}
+						c.runWaiting(t, saved.ID)
+
+						build := live
+						if setting := c.save == saveSetting || c.save == saveStarts; c.save == saveBuilds || (setting && ends == failed) {
+							build = pushed
+						}
+						runs := c.runs(c.app(t, c.id))
+						if got := sequenceBuild(runs); got != build {
+							t.Fatalf("the save runs %s, build %d; want build %d", runs, got, build)
+						}
+						r.ran(t, c.saveCell, saved, build, runs)
+					})
+				}
+			})
+		}
 	}
 }

@@ -907,25 +907,28 @@ func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
 }
 
 // w4/880: a setting that builds nothing, saved before the operator has picked
-// up the deploy ahead, waits for that and then runs the build of that deploy.
-// It chose its build before the wait, so it built the same commit again.
+// up the deploy ahead, runs the build of that deploy. It chose its build before
+// it waited, so it built the same commit again. Behind a Restart or an
+// environment save the write waits for the operator; behind a deploy that
+// selected no build it answers at once, and its deploy waits (w7/118).
 func TestPGASaveBeforeTheDeployAheadIsAdoptedBuildsNothing(t *testing.T) {
 	service := tableServices[0] // its own repository, with Docker
 	aheads := []struct {
 		name  string
-		build int // the build the deploy ahead runs
+		build int  // the build the deploy ahead runs
+		waits bool // the save's deploy waits, not its write
 		open  func(*testing.T, *saveRig, saveCell)
 	}{
-		{"a Restart", 2, func(t *testing.T, r *saveRig, c saveCell) {
+		{"a Restart", 2, false, func(t *testing.T, r *saveRig, c saveCell) {
 			callTool[any](t, r.session, "restart_service", map[string]any{"serviceId": c.id})
 		}},
-		{"another setting", 2, func(t *testing.T, r *saveRig, c saveCell) {
+		{"another setting", 2, true, func(t *testing.T, r *saveRig, c saveCell) {
 			gql(t, r.h, fmt.Sprintf(`mutation { setHealthCheckPath(id:%q, path:"/up") { id } }`, c.id))
 		}},
-		{"an environment save", 2, func(t *testing.T, r *saveRig, c saveCell) {
+		{"an environment save", 2, false, func(t *testing.T, r *saveRig, c saveCell) {
 			gql(t, r.h, fmt.Sprintf(`mutation { patchServiceEnvironment(serviceId:%q, saveMode:"deploy", envVars:[{key:"B", value:"1"}]) { rolledOut } }`, c.id))
 		}},
-		{"a new deploy", 3, func(t *testing.T, r *saveRig, c saveCell) {
+		{"a new deploy", 3, true, func(t *testing.T, r *saveRig, c saveCell) {
 			callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id})
 		}},
 	}
@@ -948,7 +951,7 @@ func TestPGASaveBeforeTheDeployAheadIsAdoptedBuildsNothing(t *testing.T) {
 
 				// The operator takes the deploy ahead up while the save waits.
 				adopted := make(chan error, 1)
-				go func() {
+				adopt := func() {
 					time.Sleep(500 * time.Millisecond)
 					live := &appv1alpha1.App{}
 					if err := r.cl.Get(r.ctx, client.ObjectKeyFromObject(requested), live); err != nil {
@@ -961,9 +964,17 @@ func TestPGASaveBeforeTheDeployAheadIsAdoptedBuildsNothing(t *testing.T) {
 					}
 					live.Status.Phase, live.Status.ReleaseGeneration, live.Status.ObservedGeneration = appv1alpha1.PhaseDeploying, first[0].Generation, live.Generation
 					adopted <- r.cl.Update(r.ctx, live)
-				}()
+				}
 				c.adopt(t, r.image(c.name, ahead.build))
+				if ahead.waits {
+					adopted <- nil
+				} else {
+					go adopt()
+				}
 				saved := r.save(t, &c)
+				if saved.Deferred != ahead.waits {
+					t.Fatalf("the save's deploy = %+v, want it waiting: %v", saved, ahead.waits)
+				}
 				if err := <-adopted; err != nil {
 					t.Fatal(err)
 				}
@@ -971,6 +982,9 @@ func TestPGASaveBeforeTheDeployAheadIsAdoptedBuildsNothing(t *testing.T) {
 					t.Fatalf("the save left %d deploys, the newest %+v; want one more than %d", len(rows), saved, len(first))
 				}
 				c.live(t, first[0], r.image(c.name, ahead.build))
+				if ahead.waits {
+					c.runWaiting(t, saved.ID)
+				}
 				r.ran(t, c, saved, ahead.build, r.image(c.name, ahead.build))
 			})
 		}

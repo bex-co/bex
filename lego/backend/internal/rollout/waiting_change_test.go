@@ -107,6 +107,7 @@ func TestASavedChangeWaitsForTheRollbackAhead(t *testing.T) {
 		{name: "after the rollback went live", rows: []store.Deploy{rolledBack, badDeploy, goodDeploy}, want: released},
 		{name: "after the rollback failed", rows: []store.Deploy{as(rolledBack, inStatus(store.DeployUpdateFailed)), rollingBack[1]}, want: released},
 		{name: "behind a release that waits for the rollback", want: released,
+			rows:  append([]store.Deploy{{ID: "dep-next", Status: store.DeployQueued, Generation: 5, OverlapPending: true}}, rollingBack...),
 			tweak: func(a *appv1alpha1.App) { a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "5" }},
 		{name: "over a branch saved for the next deploy", save: "build command", want: released,
 			tweak: holding(func(s *appv1alpha1.AppSpec) { s.Branch, s.BuildCommit = "next", "" })},
@@ -203,6 +204,90 @@ func TestASavedChangeTakesThePlaceOfWaitingCode(t *testing.T) {
 			}
 			if waits := len(ds.opened) == 1 && len(ds.created) == 0 && holdsSave(a, nil); waits != tc.waits || len(ds.opened)+len(ds.created) != 1 {
 				t.Fatalf("waiting deploys %+v, releases %+v; want it waiting: %v", ds.opened, ds.created, tc.waits)
+			}
+		})
+	}
+}
+
+// w7/118: a setting saved while a deploy that selected nothing is in progress
+// waits for it too, and its deploy ships that one's code if it fails. It
+// releases at once where no other build could run, or none is left open.
+func TestASettingWaitsForTheStandardDeployAhead(t *testing.T) {
+	push := store.Deploy{ID: "dep-push", Status: store.DeployUpdateInProgress, Generation: 4, Commit: badCommit}
+	live := as(goodDeploy, inStatus(store.DeployLive))
+	for _, tc := range []struct {
+		name  string
+		rows  []store.Deploy
+		tweak func(*appv1alpha1.App)
+		waits bool
+	}{
+		{name: "behind a push", rows: []store.Deploy{push, live}, waits: true},
+		{name: "behind a service's first deploy", rows: []store.Deploy{push}},
+		{name: "behind nothing", rows: []store.Deploy{live}},
+		{name: "in place of a release that waits for the push", rows: []store.Deploy{{ID: "dep-next", Status: store.DeployQueued, Generation: 5, OverlapPending: true}, push, live}},
+		{name: "under the Override policy", rows: []store.Deploy{push, live}, tweak: func(a *appv1alpha1.App) {
+			a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] = appv1alpha1.OverlappingDeployPolicyOverride
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cl, a := rolledBackService(t, func(a *appv1alpha1.App) {
+				a.Spec.ReleaseConfig = nil
+				if tc.tweak != nil {
+					tc.tweak(a)
+				}
+			})
+			ds := &waitingStore{liveStore: liveStore{live: tc.rows}}
+			if err := (&Tracker{Store: ds, AdoptionWait: -1}).PatchLocked(context.Background(), cl, a, store.TriggerSettingsChange, savedSettings["shutdown delay"]); err != nil {
+				t.Fatal(err)
+			}
+			if waits := len(ds.opened) == 1; waits != tc.waits || len(ds.opened)+len(ds.created) != 1 {
+				t.Fatalf("waiting deploys %+v, releases %+v; want it waiting: %v", ds.opened, ds.created, tc.waits)
+			}
+			if tc.waits && !ds.runs[0].ShipsFailed {
+				t.Errorf("it runs %+v, want the push's code if that fails", ds.runs[0])
+			}
+		})
+	}
+}
+
+// w7/118: when the push it waited for failed, a setting reruns the build the
+// push made, and builds its commit only when it made none.
+func TestAWaitingSettingShipsTheFailedPush(t *testing.T) {
+	const pushImage = "registry.test/web@sha256:3333"
+	push := store.Deploy{ID: "dep-push", Status: store.DeployUpdateFailed, Generation: 4, Commit: badCommit}
+	live := as(goodDeploy, inStatus(store.DeployLive))
+	for _, tc := range []struct {
+		name, status, artifact string
+		reruns                 string
+		commit                 string
+	}{
+		{name: "its rollout failed", status: store.DeployUpdateFailed, artifact: "push", reruns: pushImage, commit: badCommit},
+		{name: "its build failed", status: store.DeployBuildFailed, artifact: "live", commit: badCommit},
+		{name: "it was canceled", status: store.DeployCanceled, artifact: "push", reruns: goodImage, commit: goodCommit},
+		{name: "it went live", status: store.DeployLive, artifact: "push", reruns: pushImage, commit: badCommit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cl, a := rolledBackService(t, func(a *appv1alpha1.App) {
+				holding(func(*appv1alpha1.AppSpec) {})(a)
+				a.Spec.ReleaseConfig = nil
+				a.Status.ReleaseGeneration, a.Status.ReleaseArtifactFingerprint = 4, "push"
+				a.Status.ArtifactFingerprint, a.Status.ArtifactImage = tc.artifact, pushImage
+			})
+			ahead := as(push, inStatus(tc.status))
+			if tc.status == store.DeployLive {
+				ahead.ResolvedImage = pushImage
+			}
+			ds := &waitingStore{liveStore: liveStore{live: []store.Deploy{ahead, live}, fakeDeployStore: fakeDeployStore{prior: store.CommitInfo{Hash: badCommit}}}}
+			req := store.DeferredRequest{ServedBuild: true, ShipsFailed: true, HeldAt: 5}
+			if err := (&Tracker{Store: ds, AdoptionWait: -1}).DeploySavedChange(context.Background(), cl, a, store.TriggerSettingsChange, req); err != nil {
+				t.Fatal(err)
+			}
+			selected := ""
+			if ref := a.Spec.ReleaseConfig; ref != nil {
+				selected = ref.Image
+			}
+			if selected != tc.reruns || len(ds.created) != 1 || ds.created[0].Commit != tc.commit || a.Spec.BuildCommit != badCommit {
+				t.Errorf("it selects %q, pins %q and opens %+v; want %q naming %s", selected, a.Spec.BuildCommit, ds.created, tc.reruns, tc.commit)
 			}
 		})
 	}
@@ -321,6 +406,7 @@ func TestAChangeDeploysAtOnceWhenTheRollbackHasEnded(t *testing.T) {
 func TestAServedBuildDeployInPlaceOfAWaitingChange(t *testing.T) {
 	builds := store.DeferredRequest{ServedBuild: true, SavedChange: store.SavedChangeBuilds, HeldAt: 5}
 	reruns := store.DeferredRequest{ServedBuild: true, HeldAt: 5}
+	behindPush := store.DeferredRequest{ServedBuild: true, SavedChange: store.SavedChangeBuilds, ShipsFailed: true, HeldAt: 5}
 	for _, tc := range []struct {
 		name          string
 		waiting, want store.DeferredRequest
@@ -329,6 +415,7 @@ func TestAServedBuildDeployInPlaceOfAWaitingChange(t *testing.T) {
 		{name: "a group's, over a build setting", waiting: builds, keeps: true, want: builds},
 		{name: "a group's, over nothing", keeps: true, want: store.DeferredRequest{ServedBuild: true}},
 		{name: "an environment save's, over a build setting", waiting: builds, want: store.DeferredRequest{ServedBuild: true}},
+		{name: "an environment save's, over a build setting behind a push", waiting: behindPush, want: behindPush},
 		{name: "an environment save's, over a setting that builds nothing", waiting: reruns, want: reruns},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

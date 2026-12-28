@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -31,21 +32,23 @@ import (
 
 // A saved change runs the build the service runs once the deploy ahead of it
 // has ended, and one that has to build builds that build's commit
-// (w34-routine/649). A rollback or an image deploy still in progress leaves
-// open which build that is: its own when it goes live, else the one still
-// live. So the change is saved and its deploy waits for that one, at the row
+// (w34-routine/649). A deploy still in progress leaves open which build that
+// is: its own when it goes live, else the one still live, except that a setting
+// ships the code of a standard deploy that failed (w7/118). So the change is saved and its deploy waits for that one, at the row
 // level, as an environment "Save and deploy" and an environment group's deploy
 // do (DeferServedBuild), and chooses its build when it runs.
 
 // waitsForOutcome decides whether the change a carries has to wait for the
 // deploy in progress, and records what its deploy then runs (Snapshot.waits).
 //
-// It waits only behind a release that selected another build than the live one.
-// Behind a Restart the build is the same however that ends. A deploy of the
-// saved source (a push, a manual deploy, a Blueprint sync) selects nothing: the
-// change ships with that code even when that deploy fails, since it may be what
-// that code needs. A release already written to the App that waits there is the
-// one a new release takes the place of (selectionInForce). A change that ships
+// It waits behind a release that selected another build than the live one.
+// Behind a Restart the build is the same however that ends. It waits too behind
+// a deploy of the saved source (a push, a manual deploy, a Blueprint sync),
+// which selects nothing (standardOpen): the change ships that code when that
+// deploy goes live or fails, since it may be what that code needs, and not when
+// it is canceled (Tracker.shipFailedCode). A release already written to the App
+// that waits there is the one a new release takes the place of
+// (selectionInForce), so the change releases at once. A change that ships
 // a saved source of its own, or a source held for the next deploy, runs that
 // source whatever is ahead. Under Render's Override policy the new release
 // replaces the one in progress, whose outcome is known then (overrides).
@@ -72,7 +75,14 @@ func (t *Tracker) waitsForOutcome(ctx context.Context, trigger string, before *S
 		return err
 	}
 	replacesCode := saves && waiting.ShipsCode && a.Spec.Repo == before.spec.Repo && a.Spec.Branch == before.spec.Branch
-	if !replacesCode {
+	shipsFailed := false
+	switch {
+	case replacesCode:
+	case before.selected == nil:
+		if shipsFailed, err = t.standardOpen(ctx, a, &waiting); err != nil || !shipsFailed {
+			return err
+		}
+	default:
 		if open, err := t.outcomeOpen(ctx, lister, appID, before, a); err != nil || !open {
 			return err
 		}
@@ -89,9 +99,60 @@ func (t *Tracker) waitsForOutcome(ctx context.Context, trigger string, before *S
 			return err
 		}
 	}
-	before.waits = &store.DeferredRequest{ServedBuild: true, SavedChange: change.And(waiting.SavedChange)}
+	before.waits = &store.DeferredRequest{ServedBuild: true, SavedChange: change.And(waiting.SavedChange), ShipsFailed: shipsFailed}
 	before.held = true
 	return nil
+}
+
+// standardOpen reports whether a deploy that selected nothing is in progress for
+// a, over a live build that a change runs if that deploy is canceled. A release
+// that waits behind it on the App ships its own code, whose place the change
+// takes, and with nothing live there is no other build to run. A saved image
+// held for the next deploy ships with the change however the deploy ahead ends;
+// own is the waiting deploy the change replaces, whose own save is not one.
+func (t *Tracker) standardOpen(ctx context.Context, a *appv1alpha1.App, own *store.DeferredRequest) (bool, error) {
+	if overrides(a) || (runsPrebuiltImage(a) && holdsSave(a, own)) {
+		return false, nil
+	}
+	executing, released, err := t.deploysAhead(ctx, a)
+	if err != nil || !executing || released {
+		return false, err
+	}
+	live, err := t.ServedRelease(ctx, a)
+	return live != nil, err
+}
+
+// shipFailedCode makes the release of a change that waited (Snapshot.runs) ship
+// the code of the standard deploy it waited for when that one failed, as a
+// setting saved after it does (keepSelectedImage), and reports whether it did.
+// A service built from its own repository reruns the build that deploy made, or
+// builds its commit when it made none; any other takes what its spec names.
+func (t *Tracker) shipFailedCode(ctx context.Context, before *Snapshot, a *appv1alpha1.App) (bool, error) {
+	lister, appID := t.history(a)
+	if !before.runs.ShipsFailed || before.selected != nil || lister == nil {
+		return false, nil
+	}
+	rows, err := lister.ListDeploys(ctx, appID, store.DeployFilter{})
+	if err != nil {
+		return false, err
+	}
+	stamped, ok := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+	if !ok || !slices.ContainsFunc(rows, func(d store.Deploy) bool {
+		return d.Generation == stamped && store.DeployFailureStatus(d.Status)
+	}) {
+		return false, nil
+	}
+	if !buildsOwnRepo(a) {
+		return true, nil
+	}
+	if st := a.Status; st.ReleaseGeneration == stamped && st.ArtifactImage != "" && st.ArtifactFingerprint == st.ReleaseArtifactFingerprint {
+		SelectReleaseImage(a, st.ArtifactImage)
+		return true, nil
+	}
+	runs := *before.runs
+	runs.SavedChange = store.SavedChangeBuilds
+	before.runs = &runs
+	return true, nil
 }
 
 // outcomeOpen reports whether a rollback or an image deploy that still rolls
@@ -147,8 +208,9 @@ func (t *Tracker) openOrWait(ctx context.Context, cl client.Client, before Snaps
 
 // DeploySavedChange releases a's saved configuration, staged group links
 // included, for a deploy that waited for the one ahead (waitsForOutcome,
-// DeferServedBuild): on the build serving now, or on a build of the commit it
-// was made from when req has to build. Under store.WithDeferredDeploy the
+// DeferServedBuild): on the build serving now, on a build of the commit it
+// was made from when req has to build, or on the code of the deploy ahead when
+// that failed (shipFailedCode). Under store.WithDeferredDeploy the
 // release takes the waiting row.
 func (t *Tracker) DeploySavedChange(ctx context.Context, cl client.Client, a *appv1alpha1.App, trigger string, req store.DeferredRequest) error {
 	err := t.patchLocked(ctx, cl, a, trigger, &req, func(a *appv1alpha1.App) error {
