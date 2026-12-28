@@ -2,12 +2,14 @@
 
 Render's edge, Cloudflare, gives a request's headers 15 s in all, ends a
 request whose body goes 15 s without a byte with no answer (an HTTP/1.1
-connection closed with an orderly TLS close, an HTTP/2 stream reset with
+connection closed with no TLS close, a refusal's as an upload's, and a
+connection that sent nothing with one; an HTTP/2 stream reset with
 PROTOCOL_ERROR), and holds the body until it is whole before the app gets
 the request, answering a body past 5000 MiB with its 413 page
-(w37/001 and w37/m1148/t001's Render captures). On bex the first two come from
-bex's Traefik build (deploy/traefik: patches/0015 and traefik-patches/0004,
-the entrypoints' readHeaderTimeout and readGapTimeout) and the hold from the
+(w37/001 and w37/m1148/t001's Render captures, w8-routine/543's). On bex the
+first two come from bex's Traefik build (deploy/traefik: patches/0015 and
+0026 and traefik-patches/0004, the entrypoints' readHeaderTimeout and
+readGapTimeout) and the hold from the
 edge plugin's tenant-route redirect instance (hold.go), so this runs the
 image base/values/traefik.values.yaml pins with the plugin loaded as a
 tenant route runs it, with a 2 s gap and small limits in place of
@@ -152,7 +154,9 @@ def tls(port, alpn):
     # Traefik's own default certificate: the TLS layer is under test, not trust.
     context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
     context.set_alpn_protocols(alpn)
-    return context.wrap_socket(sock, server_hostname="edge.test")
+    # An end with no TLS close raises, where by default it reads as an
+    # orderly one (w8-routine/543).
+    return context.wrap_socket(sock, server_hostname="edge.test", suppress_ragged_eofs=False)
 
 
 def answered(data):
@@ -370,7 +374,7 @@ class EdgeUploadTest(unittest.TestCase):
 
     def assert_cut(self, answer, kind, after, what):
         self.assertEqual(answer, b"", f"{what}: the edge answered {answer[:80]!r}; want no answer")
-        self.assertEqual(kind, "close_notify", f"{what}: the edge ended the connection by {kind}; want an orderly TLS close")
+        self.assertEqual(kind, "eof", f"{what}: the edge ended the connection by {kind}; want no TLS close")
         self.assertGreater(after, GAP - 0.5, what)
         self.assertLess(after, GAP + 2, what)
 
@@ -400,8 +404,34 @@ class EdgeUploadTest(unittest.TestCase):
         pieces = [start[:30]] + [bytes([b]) for b in start[30:40]]  # a byte every half gap
         answer, kind, after, _ = send(self.ports["8443"], pieces, GAP / 2)
         self.assertEqual(answer, b"")
-        self.assertEqual(kind, "close_notify")
+        self.assertEqual(kind, "eof", "want no TLS close")
         self.assertEqual(self.uploads("/header-trickle"), [])
+
+    def test_a_refusal_whose_body_never_comes_is_cut_as_an_upload_is(self):
+        # Error 1000 and a method Cloudflare does not pass, the plugin's, and
+        # error 1000 beside a cut-short escape, the server's, each read the
+        # body first (w8-routine/533) and end as a silent upload does.
+        port = self.ports["8443"]
+        for target, method, framing in [
+            ("/loop", "POST", "CDN-Loop: cloudflare; loops=16\r\nContent-Length: 3"),
+            ("/foo", "FOO", "Content-Length: 3"),
+            ("/%e", "POST", "CDN-Loop: cloudflare; loops=16\r\nContent-Length: 3"),
+        ]:
+            with self.subTest(method=method, target=target):
+                request = head(target, framing).replace(b"POST ", method.encode() + b" ", 1)
+                answer, kind, after, _ = send(port, [request + b"a"], 0)
+                self.assert_cut(answer, kind, after, f"{method} {target}")
+        self.assertEqual(self.uploads("/loop") + self.uploads("/foo"), [])
+
+    def test_a_connection_that_sends_nothing_keeps_its_tls_close(self):
+        sock = tls(self.ports["8443"], ["http/1.1"])
+        try:
+            start = time.monotonic()
+            data, kind, at = wait(sock, GAP + 3)
+        finally:
+            sock.close()
+        self.assertEqual((data, kind), (b"", "close_notify"))
+        self.assertGreater(at - start, GAP - 0.5)
 
     def test_a_chunked_body_with_expect_reaches_the_app_with_its_length(self):
         sock = tls(self.ports["8443"], ["http/1.1"])
