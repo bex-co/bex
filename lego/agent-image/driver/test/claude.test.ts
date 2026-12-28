@@ -50,7 +50,9 @@ for (const model of ["deepseek-v4.1-flash-1017", "claude-sonnet-5-5"])
       t.after(() => provider.cleanup());
       assert.equal((await provider.prompt("say done")).stopReason, "end_turn");
 
+      // Claude Code also checks the server with a bodiless HEAD /api/hello.
       const offered = requests.flatMap((body): string[] => {
+        if (!body) return [];
         const { model: asked, tools } = JSON.parse(body);
         return asked === model
           ? (tools ?? []).map((tool: { name: string }) => tool.name)
