@@ -22,10 +22,12 @@
 #   5. SPLIT (w3/m8): `type=app` returns NO request lines and `type=request` returns
 #      no app lines — the split is clean in both directions.
 #   6. LEVEL (w3/m8): a JSON-logging fixture App plants one error line; `level=error`
-#      isolates exactly it, and its plaintext line lands in the honest `unknown`
-#      bucket (never substring-guessed).
-#   7. DISCOVERY (w3/m8): `list_log_label_values` / GET /v1/logs/values lists the
-#      service's REAL levels and statuses — and never another service's (tenancy).
+#      isolates exactly it, and its plaintext line reads `info`, as Render labels a
+#      line with no level (w4/838), never guessed from its words.
+#   7. DISCOVERY (w3/m8): `list_log_label_values` / GET /v1/logs/values answers
+#      `level` and `method` with Render's fixed lists (w6/344) and lists the
+#      service's own statuses, hosts, types and instances — and never another
+#      service's (tenancy).
 #
 # Like secrets-verify.sh, bex-api runs on the host (go build) talking to the
 # cluster apiserver via $KUBECONFIG; Loki and Hydra are reached through kubectl
@@ -40,19 +42,22 @@
 # The operator itself does NOT run on the host — this script never starts one —
 # so the target cluster must already have something reconciling App CRs: prod's
 # in-cluster manager (the common case, via `HCLOUD_TOKEN=… scripts/ops/fetch-app-kubeconfig.sh <path>`
-# — no mgmt cluster post-pivot), or on the CAPD mock cluster a separately-run `make run`.
+# — no mgmt cluster post-pivot), or on the CAPD mock cluster the operator
+# scripts/mock-cluster.sh deploys, which every dev-N shares.
 #
 # Usage: scripts/logs-verify.sh      # respects $KUBECONFIG; exits 0 on pass
 # Requires: kubectl, curl, jq, yq v4, go, docker; a cluster with Loki + log-shipper synced
 # (deploy/gitops/base/loki.yaml + log-shipper.yaml), Hydra (ns auth, or AUTH_NS) for the bearer
 # token bex-api now unconditionally requires to start, and an operator reconciling
-# App CRs (prod: the in-cluster manager; mock: run `make run` yourself first —
-# scripts/mock-cluster.sh alone installs no Argo CD/GitOps, so Loki never syncs
-# there and this script can't prove anything on it). A dev-N stack has Hydra
-# (AUTH_NS=dev-N-auth) and Loki, but its shipper carries only app lines
-# (scripts/dev-env/values/log-shipper.values.yaml): no request or JSON-level
-# pipeline, so the preflight refuses it (w22/146). On any cluster but the local
-# one, BEX_BOOTSTRAP_CLIENT_SECRET (exported or in .env) must be the secret that
+# App CRs (prod: the in-cluster manager; the mock cluster's shared operator).
+# A dev-N stack has all of it: Hydra (AUTH_NS=dev-N-auth), Loki, and a shipper
+# that runs production's request and JSON-level pipelines
+# (scripts/dev-env/values/log-shipper.values.yaml, w22/146). Run it there with
+# KUBECONFIG naming dev-N's .kubeconfig, AUTH_NS set to dev-N-auth, and
+# BEX_BOOTSTRAP_CLIENT_SECRET exported as dev-N-bootstrap-secret, the value
+# dev-env.sh seeds. The preflight refuses a cluster whose shipper has no
+# request pipeline. On any cluster but the local one,
+# BEX_BOOTSTRAP_CLIENT_SECRET (exported or in .env) must be the secret that
 # cluster was deployed with (scripts/lib/verify-bootstrap-secret.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -125,14 +130,15 @@ if ! kubectl -n "$MON_NS" get svc loki >/dev/null 2>&1; then
   fail "Loki service not found in ns/$MON_NS — sync deploy/gitops/base/loki.yaml first (mock-cluster.sh + GitOps)."
 fi
 # The request (4), attribution (4b) and level (6) phases read lines only
-# production's shipper writes (deploy/gitops/base/log-shipper.yaml): its
-# Traefik pipeline, found by its ServiceName regex, and its JSON-level parsing.
-# Without it the run fails at phase 4 after minutes, blaming Traefik.
+# production's pipelines write (deploy/gitops/base/log-shipper.yaml, which a
+# dev-N's shipper copies): its Traefik pipeline, found by its ServiceName
+# regex, and its JSON-level parsing. Without them the run fails at phase 4
+# after minutes, blaming Traefik.
 expr_line="$(kubectl -n "$MON_NS" get configmap -o json \
   | jq -r '.items[] | (.data // {}) | to_entries[] | .value' 2>/dev/null \
   | grep -F 'expression =' | grep -F '@kubernetes' | head -n1 || true)"
 [ -n "$expr_line" ] \
-  || fail "no deployed ConfigMap in ns/$MON_NS carries the shipper's Traefik ServiceName regex: this cluster's log-shipper has no request pipeline (a dev-N's ships only app lines), so phases 4-7 cannot pass here"
+  || fail "no deployed ConfigMap in ns/$MON_NS carries the shipper's Traefik ServiceName regex: this cluster's log-shipper has no request pipeline, so phases 4-7 cannot pass here (on a dev-N, \`bash scripts/dev-env.sh N up\` installs one)"
 # Resolved before the run changes the cluster (see the helper for the rules).
 . scripts/lib/verify-bootstrap-secret.sh && bex_verify_bootstrap_secret || exit 1
 
@@ -195,7 +201,11 @@ tenant="$(bex_curl_bearer CP_TOKEN -s -X POST -H 'Content-Type: application/json
 OWNER="$(jq -r '.id // ""' <<<"$tenant" 2>/dev/null || true)"
 [ -n "$OWNER" ] || fail "the control-plane API created no workspace: $(head -c 400 <<<"$tenant")"
 APP_NS="$OWNER"
-kubectl wait --for=create "namespace/$APP_NS" --timeout=60s >/dev/null || fail "the control plane never made namespace $APP_NS"
+# Nothing kicks the namespace reconciler on a control-plane tenant create, so
+# the namespace comes with its next pass: up to its 60 s resync
+# (defaultNamespaceResync) after bex-api started, plus the pass, which reads
+# every managed object on the cluster. 60 s of waiting lost that race on dev-22.
+kubectl wait --for=create "namespace/$APP_NS" --timeout=150s >/dev/null || fail "the control plane never made namespace $APP_NS"
 info "workspace $OWNER, namespace $APP_NS"
 
 # --- deploy the App and wait for it Running ---
@@ -424,42 +434,61 @@ echo "$errs" | jq -e --arg n "$NONCE" '.logs[0].message | contains("planted fail
   || fail "level=error returned the wrong line: $(echo "$errs" | jq -c '.logs[0].message')"
 pass "LEVEL: level=error isolates exactly the planted error line (parsed from JSON, not guessed)"
 
-n_unknown="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$JSVC&type=app&level=unknown&limit=100" \
-  | jq '[.logs[] | select(.message | contains("plain text, not json"))] | length')"
-[ "${n_unknown:-0}" -gt 0 ] \
-  && pass "LEVEL: the plaintext line lands in the honest 'unknown' bucket (never substring-guessed)" \
-  || fail "the plaintext line should be level=unknown, got $n_unknown lines"
+# A line with no level reads `info`, as on Render (w4/838): level=info finds the
+# plaintext line beside the JSON info line, and never the error line.
+infos="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$JSVC&type=app&level=info&limit=100")"
+jq -e --arg n "$NONCE" '[.logs[].message | select(contains($n))] as $m
+  | ($m | any(contains("plain text, not json"))) and ($m | any(contains("json fixture up"))) and ($m | all(contains("planted failure") | not))' <<<"$infos" >/dev/null \
+  && pass "LEVEL: the plaintext line reads info, as Render labels a line with no level (never guessed from its words)" \
+  || fail "level=info should hold the plaintext and JSON info lines and not the error line: $(jq -c '[.logs[].message]' <<<"$infos" | head -c 400)"
 
-# 7. DISCOVERY: real values, and scoped to the service that asked (tenancy).
-levels="$(api_curl -sf "http://$API/v1/logs/values?ownerId=$OWNER&resource=$JSVC&label=level&limit=100")"
-echo "$levels" | jq -e 'index("error") != null and index("info") != null and index("unknown") != null' >/dev/null \
-  || fail "level discovery should list the fixture's real levels (error/info/unknown), got $levels"
-statuses="$(api_curl -sf "http://$API/v1/logs/values?ownerId=$OWNER&resource=$SVC&label=statusCode&limit=100")"
-echo "$statuses" | jq -e 'index("200") != null' >/dev/null \
-  || fail "statusCode discovery should list 200 for $SVC, got $statuses"
-pass "DISCOVERY: label values are the service's REAL levels ($(echo "$levels" | jq -c .)) and statuses"
+# 7. DISCOVERY. Render answers `level` and `method` with one fixed list for
+#    every resource, whatever its lines carry (w6/344). statusCode, host,
+#    instance and type list what the asking resource's own lines carry.
+RENDER_LEVELS='["debug","info","notice","warning","error","critical","alert","emergency"]'
+RENDER_METHODS='["GET","HEAD","POST","PUT","DELETE","CONNECT","OPTIONS","TRACE","PATCH"]'
+label_values() { api_curl -sf "http://$API/v1/logs/values?ownerId=$OWNER&resource=$1&label=$2&limit=100"; } # resource label
+for r in "$SVC" "$JSVC"; do
+  got="$(label_values "$r" level)"
+  jq -e --argjson want "$RENDER_LEVELS" '. == $want' <<<"$got" >/dev/null \
+    || fail "level discovery for $r should answer Render's eight levels, got $got"
+  got="$(label_values "$r" method)"
+  jq -e --argjson want "$RENDER_METHODS" '. == $want' <<<"$got" >/dev/null \
+    || fail "method discovery for $r should answer Render's nine methods, got $got"
+done
+statuses="$(label_values "$SVC" statusCode)"
+jq -e 'index("200") != null' <<<"$statuses" >/dev/null || fail "statusCode discovery should list 200 for $SVC, got $statuses"
+hosts="$(label_values "$SVC" host)"
+jq -e --arg h "$HOST" 'index($h) != null' <<<"$hosts" >/dev/null || fail "host discovery should list $HOST for $SVC, got $hosts"
+pass "DISCOVERY: level and method answer Render's fixed lists; $SVC's statusCode and host list its request's ($(jq -c . <<<"$statuses"), $(jq -c . <<<"$hosts"))"
 
-# TENANCY: the JSON fixture never served a request, so it must expose NO methods —
-# proving discovery is scoped to the asking service, not the whole store.
-jmethods="$(api_curl -sf "http://$API/v1/logs/values?ownerId=$OWNER&resource=$JSVC&label=method&limit=100")"
-[ "$(echo "$jmethods" | jq 'length')" -eq 0 ] \
-  || fail "TENANCY LEAK: $JSVC has no request logs but method discovery returned $jmethods"
+# TENANCY: the JSON fixture never served a request, so the labels only a
+# request line carries list nothing for it, and its types hold no request:
+# discovery reads the asking service's lines, never the whole store's.
+for label in statusCode host; do
+  got="$(label_values "$JSVC" "$label")"
+  [ "$(jq 'length' <<<"$got")" -eq 0 ] || fail "TENANCY LEAK: $JSVC has no request logs but $label discovery returned $got"
+done
+jtypes="$(label_values "$JSVC" type)"
+jq -e 'index("app") != null and index("request") == null' <<<"$jtypes" >/dev/null \
+  || fail "TENANCY LEAK (or no line of its own): $JSVC's type discovery should list app and no request, got $jtypes"
 # Discovery names each instance under the asking resource (<resource>-<slug>),
 # so a leaked $SVC pod would read as $JSVC-<that pod's slug>: compare slugs.
-jinst="$(api_curl -sf "http://$API/v1/logs/values?ownerId=$OWNER&resource=$JSVC&label=instance&limit=100")"
+jinst="$(label_values "$JSVC" instance)"
 for inst in "$OLD_INSTANCE" "$NEW_INSTANCE"; do
   slug="${inst#"$SVC"-}"
   jq -e --arg pre "$JSVC-" --arg s "${slug:0:5}" 'length > 0 and ([.[] | ltrimstr($pre) | .[0:5]] | index($s) == null)' <<<"$jinst" >/dev/null \
     || fail "TENANCY LEAK (or no instance of its own): $JSVC's instance discovery $jinst lists $SVC's instance $inst"
 done
-pass "TENANCY: $JSVC's discovery never returns $SVC's methods or pods (scoped to the caller's service)"
+pass "TENANCY: $JSVC's discovery never returns $SVC's statuses, host, request type or pods (scoped to the caller's service)"
 
-# 7b. The same discovery over MCP, under the official tool's name/args.
-mcpv="$(mcp_call list_log_label_values "$(jq -nc --arg w "$OWNER" --arg r "$JSVC" '{workspaceId:$w,label:"level",resource:[$r]}')")" \
+# 7b. The same discovery over MCP, under the official tool's name/args: a
+#     value only the store's request line holds.
+mcpv="$(mcp_call list_log_label_values "$(jq -nc --arg w "$OWNER" --arg r "$SVC" '{workspaceId:$w,label:"statusCode",resource:[$r]}')")" \
   || fail "MCP list_log_label_values: the call failed"
-jq -e '.error == null and .result.isError != true and (.result | tostring | contains("info"))' <<<"$mcpv" >/dev/null \
-  && pass "MCP list_log_label_values: discovers the same levels (three-adapter parity)" \
-  || fail "MCP list_log_label_values did not list the fixture's levels: $(head -c 400 <<<"$mcpv")"
+jq -e '.error == null and .result.isError != true and (.result | tostring | contains("200"))' <<<"$mcpv" >/dev/null \
+  && pass "MCP list_log_label_values: discovers the same statuses (three-adapter parity)" \
+  || fail "MCP list_log_label_values did not list $SVC's status 200: $(head -c 400 <<<"$mcpv")"
 
 echo
 pass "logs verified: history survives restarts; the app/request split is real and clean; level=error is truthful; discovery is scoped"

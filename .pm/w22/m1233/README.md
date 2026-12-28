@@ -45,5 +45,5 @@ Total: **8 tasks, ~2h30m** of agent time.
 - **Goal linkage:** platform credentials reach only the service they are for ([ADR019](../../../docs/ADR019-infra-credentials.md)).
 - **Expected outcome:** a taken port ends a script with an error that names it, and the next port-forward bug is fixed in one place.
 - **Why now:** the defect is live in scripts operators run by hand, and three of the four log-race fixes landed in the last week.
-- **Collision:** [w22/146](../146.md) is editing `scripts/logs-verify.sh`. Land after it, or rebase onto it.
+- **Collision:** [w22/146](../done/146.md) is editing `scripts/logs-verify.sh`. Land after it, or rebase onto it.
 - **Render parity task omitted:** no REST, GraphQL, MCP or dashboard surface changes.

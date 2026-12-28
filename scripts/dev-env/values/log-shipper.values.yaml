@@ -1,19 +1,48 @@
 # dev-__N__ log-shipper values — the local counterpart of
-# deploy/gitops/base/log-shipper.yaml's Argo Application (w5/m62). A Grafana
-# Alloy DaemonSet that tails tenant App pod logs into dev-__N__'s Loki with exactly
-# the labels bex-api's LogQL selects on (namespace/app/pod/container/type=app —
-# see lokiSelectorFor, docs/ADR010-observability.md § Log labels), so a dev-__N__
-# service's logs read back through bex-api's log verbs (non-503) instead of only
-# the live-pod-log fallback.
+# deploy/gitops/base/log-shipper.yaml's Argo Application (w5/m62). One Grafana
+# Alloy DaemonSet, shared by every dev-N on the cluster, ships tenant App lines
+# and the Traefik edge's access lines into the shared Loki in `monitoring`, with
+# exactly the labels bex-api's LogQL selects on (lokiSelectorFor,
+# docs/ADR010-observability.md § Log labels). A dev-N service's logs then read
+# back through bex-api's log verbs instead of only the live-pod-log fallback.
 #
-# Deliberately MINIMAL vs the prod shipper: only the `type=app` pipeline. dev-__N__
-# proves the store-gated log path end to end; the prod shipper's datastore /
-# build / Traefik-request pipelines (and its JSON-`level` parsing) are prod-scale
-# concerns and stay out — dev-__N__'s `level` defaults to `unknown` (the honest
-# answer of a shipper that doesn't parse it), and the request-log (type=request)
-# pipeline that w5/m58's host/path metrics need is the prod-only residue m62's
-# note 028 names. No double-brace River template stages here, so no Helm-tpl
-# escaping is needed (the fragile part of the prod config).
+# PRODUCTION'S PIPELINES (w22/146): app_logs' severity stages (a JSON or logfmt
+# `level` or `severity`, bucketed into Render's eight levels, and `info` for a
+# line with none, as on Render) and the whole Traefik request pipeline
+# (discovery.relabel "traefik" and loki.process "request_logs", type=request)
+# are production's, stage for stage. So a dev-N reads request logs and levels
+# as production does, and scripts/logs-verify.sh runs to the end on a dev-N
+# (the user's decision, 2026-12-28). scripts/test_log_shipper.py DevShipperTest
+# fails when the two drift: change production's, then copy the block here.
+#
+# Why they had been left out: this file began (w5/m62) as the smallest shipper
+# that proves the store-gated app path. Both pipelines need `stage.template`,
+# whose River double braces must be escaped for the chart's Helm `tpl` pass,
+# the part of production's config that once froze its ConfigMap (w3/m13), and
+# both were thought of as production-scale. So every dev-N line read `unknown`,
+# no dev-N had a request log, and logs-verify.sh's request and level phases
+# could pass only on production.
+#
+# HELM TPL ESCAPING: the chart runs alloy.configMap.content through `tpl`, so
+# each River double brace in a template stage below is a Helm action that
+# prints it, as in production (its HELM TPL ESCAPING note says why). Nothing
+# inside the content may hold a raw double-brace pair, comments included.
+#
+# STILL LEFT OUT:
+#   - dashboard_asset_metrics, the counters behind production's
+#     DashboardAssetsMissing alert for dashboard.bex.co. A dev-N's dashboard
+#     runs on the host and never behind this edge, and the branch writes
+#     nothing to Loki, so the Traefik source here feeds request_logs alone.
+#   - Production's datastore, build, platform and sandbox pipelines, and its
+#     file tailing with the node mounts that needs. No dev-N check reads them
+#     yet, and each adds streams to the one 2Gi Loki every dev-N shares. Copy
+#     one over, with a DevShipperTest check, when a check needs it, as w22/146
+#     did.
+#   - The app_id label: bex-api reads a stream without it as one shipped before
+#     w8/m124, so a dev-N keeps a recreated service apart by time alone.
+# request_logs keeps production's branch for its own hosts (dashboard, api,
+# oauth, auth and obs.bex.co). No request to those reaches a dev-N's edge, so
+# it ships nothing here.
 fullnameOverride: log-shipper
 # The prod shipper's image (deploy/gitops/base/log-shipper.yaml): app_logs'
 # stage.limit below needs its carried entry_window (w3/m758).
@@ -92,14 +121,245 @@ alloy:
           entry_window        = "60s"
           entry_window_reseed = "5m"
         }
-        // dev-__N__ minimal: no JSON `level` parse (prod does) — default to unknown,
-        // the honest value, and stamp Render's `type` vocabulary.
+
+        // The severity stages below are production's (see PRODUCTION'S
+        // PIPELINES above). Lines arrive from the kubelet API here, not
+        // CRI-framed from files, so production's stage.cri has no place.
+
+        // Both spellings seen in the wild: `level` (slog/zap/logrus, and
+        // pino and bunyan, which write the number 10..60) and `severity`
+        // (OTel/GCP).
+        stage.json {
+          expressions = {
+            level    = "level",
+            severity = "severity",
+          }
+        }
+
+        // slog's TextHandler and logrus's TextFormatter emit logfmt.
+        // Extract only explicit severity keys, never message substrings.
+        // Gated to non-JSON lines carrying a top-level level=/severity=
+        // token: JSON and quoted plain text are not logfmt, and decoding
+        // them logged "failed to decode logfmt" per line (w7/m155, 8,979
+        // in one production day), burying genuine ingestion errors.
+        stage.match {
+          selector = `{app=~".+"} !~ "^\\s*[{]" |~ "(^|\\s)(level|severity)="`
+          stage.logfmt {
+            mapping = { level = "", severity = "" }
+          }
+        }
+
+        // Normalize the vocabulary to Render's eight levels, the syslog
+        // severities (debug, info, notice, warning, error, critical,
+        // alert, emergency; w3/086), and their short spellings (`crit`,
+        // `emerg`, `err`, `warn`), including pino's and bunyan's identical
+        // numeric scale (10 trace, 20 debug, 30 info, 40 warn, 50 error,
+        // 60 fatal; w8/195). `fatal` and `panic` stay `error`. A line with
+        // no severity, an empty one or one not recognized reads `info`, as
+        // Render's do: it maps a JSON or logfmt `level` and otherwise
+        // defaults to INFO (render.com/docs/log-streams; w4/838). The
+        // trailing "" keeps the template from failing on a line with
+        // neither field, so it never mints a label value per typo — the
+        // cardinality budget above holds because this template can only
+        // ever emit those 8 values.
+        stage.template {
+          source   = "level"
+          // Escaped for Helm's tpl pass — see the HELM TPL ESCAPING
+          // note at the top of this file for why.
+          template = "{{ "{{" }} $l := ToLower (or .Value .severity \"\") {{ "}}" }}{{ "{{" }} if or (eq $l \"emergency\") (eq $l \"emerg\") {{ "}}" }}emergency{{ "{{" }} else if eq $l \"alert\" {{ "}}" }}alert{{ "{{" }} else if or (eq $l \"critical\") (eq $l \"crit\") {{ "}}" }}critical{{ "{{" }} else if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"50\") (eq $l \"60\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"40\") {{ "}}" }}warning{{ "{{" }} else if eq $l \"notice\" {{ "}}" }}notice{{ "{{" }} else if or (eq $l \"info\") (eq $l \"30\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") (eq $l \"10\") (eq $l \"20\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}info{{ "{{" }} end {{ "}}" }}"
+        }
+
+        // Render's type vocabulary (app | request | build) so
+        // list_log_label_values(label="type") discovers real values, and
+        // Render's default level. These are DEFAULTS: they must precede
+        // stage.labels, which overwrites `level` with the normalized
+        // severity the template always writes. Lines stored before w4/838
+        // carry `unknown` where they now read `info`; an App's
+        // `level=info` read selects both (bex-api's storedLevels).
         stage.static_labels {
           values = {
             type  = "app",
-            level = "unknown",
+            level = "info",
           }
         }
+
+        stage.labels {
+          values = { level = "level" }
+        }
+
+        forward_to = [loki.write.default.receiver]
+      }
+
+      // --- type=request: Traefik access logs ---
+
+      discovery.relabel "traefik" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          separator     = "/"
+          regex         = "traefik/traefik"
+          action        = "keep"
+        }
+        // The ONLY label promoted here, and it never reaches Loki
+        // (stage.label_drop, below). It exists because `stage.match`'s
+        // selector reads an entry's INCOMING labels — the ones set by the
+        // source — and cannot see labels a pipeline stage added; without a
+        // label to select on, the access-line filter below could not run.
+        // The edge pod's own namespace/pod are deliberately NOT promoted:
+        // they are Traefik's, not the App's, and every label on a request
+        // stream is derived from the access line itself.
+        rule {
+          target_label = "job"
+          replacement  = "traefik"
+        }
+      }
+
+      // Production's also feeds dashboard_asset_metrics (STILL LEFT OUT above).
+      loki.source.kubernetes "traefik" {
+        targets    = discovery.relabel.traefik.output
+        forward_to = [loki.process.request_logs.receiver]
+      }
+
+      loki.process "request_logs" {
+        // Traefik's stdout mixes its own operational logs (plain text) with
+        // the JSON access log. DownstreamStatus also exists when middleware
+        // refuses a request before a service runs (no ServiceName). A LINE
+        // filter (LogQL `!=` — "does not contain") is needed instead of a drop
+        // on an extracted field: a stage keyed on extracted data is skipped
+        // entirely for a line the JSON stage could not parse, so Traefik's
+        // plaintext operational lines would sail straight through it.
+        stage.match {
+          selector            = "{job=\"traefik\"} != \"DownstreamStatus\""
+          action              = "drop"
+          drop_counter_reason = "not_an_access_line"
+        }
+
+        stage.json {
+          expressions = {
+            service           = "ServiceName",
+            ingress_name      = "KubernetesIngressName",
+            ingress_namespace = "KubernetesIngressNamespace",
+            method            = "RequestMethod",
+            status            = "DownstreamStatus",
+            host              = "RequestHost",
+            cache_status      = "\"downstream_Cf-Cache-Status\"",
+            edge_refusal      = "\"request_X-Bex-Edge-Refusal\"",
+          }
+        }
+
+        // A request the edge answered itself (TRACE, PURGE, a method
+        // Cloudflare does not pass or cannot read, a NUL or a climb
+        // above the root, a CDN-Loop past 16, too many header fields)
+        // is in neither request logs nor request metrics: on Render
+        // Cloudflare answers it before the proxy that logs requests
+        // (w8-routine/509). The client-identity plugin marks only its
+        // own refusals and drops a caller's mark, so an IP rule's 403,
+        // a redirect and the unknown host's 404 still ship.
+        stage.drop {
+          source              = "edge_refusal"
+          expression          = "^1$"
+          drop_counter_reason = "answered_by_the_edge"
+        }
+
+        // A response a web service's edge cache served without its
+        // app is in neither its request logs nor its request metrics,
+        // as on Render (w1/m1201). Only the tier's own Service
+        // (edgeCacheTierName) counts: a static site's HIT stays, and
+        // an app that sets the header itself hides nothing. A MISS,
+        // EXPIRED, REVALIDATED, BYPASS or DYNAMIC reached the app.
+        stage.drop {
+          source              = "cache_status,service"
+          separator           = ";"
+          expression          = "^(HIT|STALE|UPDATING);(tea-[a-z0-9]{20}|default)-bex-edge-cache-"
+          drop_counter_reason = "served_from_edge_cache"
+        }
+
+        // The operator names each App's Ingress after its CR. Traefik
+        // records that trusted routing identity even on IPAllowList 403s,
+        // when no service ran and ServiceName is absent (OriginStatus=0).
+        // Only ADR043 tenant namespaces or the storeless default qualify;
+        // RequestHost is client input and never selects a tenant stream.
+        // Keep ServiceName as a fallback for older lines, preferring the
+        // ingress name for static sites whose service is an ExternalName
+        // alias (`bex-static-<app>`, not an App CR name).
+        stage.regex {
+          source     = "service"
+          expression = "^(?P<namespace>tea-[a-z0-9]{20}|default)-(?P<app>.+)-\\d+@kubernetes$"
+        }
+        stage.regex {
+          source     = "ingress_namespace"
+          expression = "^(?P<ingress_app_namespace>tea-[a-z0-9]{20}|default)$"
+        }
+        // An App's wildcard custom domains route through an Ingress
+        // of its own, "<app>.wildcard" (v1alpha1.ChildIngressName,
+        // w4/m326 t012): its lines are the App's. App names hold no
+        // dot, so the suffix names no other App. (The www/apex
+        // redirect hosts' "-host-redirects" Ingress is not stripped:
+        // that could be another App's own name.)
+        stage.regex {
+          source     = "ingress_name"
+          expression = "^(?P<ingress_app>.+?)(?:\\.wildcard)?$"
+        }
+        stage.template {
+          source   = "app"
+          // Escaped for Helm's tpl pass — see the HELM TPL ESCAPING
+          // note at the top of this file for why.
+          template = "{{ "{{" }} if and .ingress_app (or .Value .ingress_app_namespace) {{ "}}" }}{{ "{{" }} .ingress_app {{ "}}" }}{{ "{{" }} else if .Value {{ "}}" }}{{ "{{" }} .Value {{ "}}" }}{{ "{{" }} end {{ "}}" }}"
+        }
+        stage.template {
+          source   = "should_drop"
+          template = "{{ "{{" }} if .app {{ "}}" }}no{{ "{{" }} else if or (eq .host \"dashboard.bex.co\") (eq .host \"api.bex.co\") (eq .host \"oauth.bex.co\") (eq .host \"auth.bex.co\") (eq .host \"obs.bex.co\") {{ "}}" }}no{{ "{{" }} else {{ "}}" }}yes{{ "{{" }} end {{ "}}" }}"
+        }
+        stage.drop {
+          source              = "should_drop"
+          expression          = "^yes$"
+          drop_counter_reason = "not_a_tenant_app"
+        }
+        // Platform hosts retain fixed bounded namespace/service pairs.
+        // Tenant ingress attribution takes priority over this allowlist;
+        // empty label values are omitted by Alloy's stage.labels.
+        stage.template {
+          source   = "namespace"
+          template = "{{ "{{" }} if and .ingress_app_namespace .ingress_name {{ "}}" }}{{ "{{" }} .ingress_app_namespace {{ "}}" }}{{ "{{" }} else if .app {{ "}}" }}{{ "{{" }} .Value {{ "}}" }}{{ "{{" }} else if eq .host \"api.bex.co\" {{ "}}" }}bex-system{{ "{{" }} else if or (eq .host \"oauth.bex.co\") (eq .host \"auth.bex.co\") {{ "}}" }}auth{{ "{{" }} else if eq .host \"obs.bex.co\" {{ "}}" }}monitoring{{ "{{" }} else {{ "}}" }}dashboard{{ "{{" }} end {{ "}}" }}"
+        }
+        stage.template {
+          source   = "platform_service"
+          template = "{{ "{{" }} if .app {{ "}}" }}{{ "{{" }} else if eq .host \"api.bex.co\" {{ "}}" }}bex-api{{ "{{" }} else if eq .host \"oauth.bex.co\" {{ "}}" }}hydra{{ "{{" }} else if eq .host \"auth.bex.co\" {{ "}}" }}kratos{{ "{{" }} else if eq .host \"obs.bex.co\" {{ "}}" }}grafana{{ "{{" }} else {{ "}}" }}dashboard{{ "{{" }} end {{ "}}" }}"
+        }
+
+        // Render's level for a request line, from its status class, so a
+        // `level` filter selects request lines as it does app lines
+        // (w4/584); bex-api's statusLevel words the same rule on read.
+        stage.regex {
+          source     = "status"
+          expression = "^(?P<status_class>[0-9])"
+        }
+        stage.template {
+          source   = "request_level"
+          template = "{{ "{{" }} if eq .status_class \"5\" {{ "}}" }}error{{ "{{" }} else if eq .status_class \"4\" {{ "}}" }}warning{{ "{{" }} else {{ "}}" }}info{{ "{{" }} end {{ "}}" }}"
+        }
+
+        stage.labels {
+          values = {
+            namespace = "namespace",
+            app       = "app",
+            service   = "platform_service",
+            method    = "method",
+            status    = "status",
+            level     = "request_level",
+          }
+        }
+        stage.static_labels {
+          values = { type = "request" }
+        }
+        // `job` was scaffolding for the match stage above — it is not part
+        // of the label taxonomy and must not become a stream. `host` was
+        // extracted for the allowlist decision only — never a label.
+        stage.label_drop {
+          values = ["job"]
+        }
+
         forward_to = [loki.write.default.receiver]
       }
 

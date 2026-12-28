@@ -1577,5 +1577,49 @@ class DashboardPolicyMetricsTest(unittest.TestCase):
         self.assertEqual(Counter(shipped), Counter([*mine, *ours]), "the branch must not take a line from Loki")
 
 
+DEV_VALUES = "scripts/dev-env/values/log-shipper.values.yaml"
+
+
+def river_code(config, header):
+    """The top-level River block named header, its comment and blank lines left out."""
+    block = re.search(r'^%s \{\n.*?^\}' % re.escape(header), config, re.M | re.S)
+    if block is None:
+        return None
+    return "\n".join(line for line in block.group().splitlines() if line.strip() and not line.lstrip().startswith("//"))
+
+
+class DevShipperTest(unittest.TestCase):
+    """w22/146: the shipper every dev-N shares runs production's request
+    pipeline and app severity stages, so scripts/logs-verify.sh on a dev-N
+    proves what production runs. Compared as written, before Helm's tpl pass,
+    so the escaping is compared too; the tests above exercise production's."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prod = run("yq", "-r", ".spec.source.helm.values | from_yaml | .alloy.configMap.content",
+                       "deploy/gitops/base/log-shipper.yaml")
+        cls.dev = run("yq", "-r", ".alloy.configMap.content", DEV_VALUES)
+
+    def test_the_request_pipeline_is_productions(self):
+        for header in ('discovery.relabel "traefik"', 'loki.process "request_logs"'):
+            prod = river_code(self.prod, header)
+            self.assertIsNotNone(prod, f"production's shipper has no {header}")
+            self.assertEqual(river_code(self.dev, header), prod,
+                             f"{DEV_VALUES} must run production's {header}: copy it over")
+        self.assertRegex(river_code(self.dev, 'loki.source.kubernetes "traefik"'),
+                         r"forward_to\s*=\s*\[loki\.process\.request_logs\.receiver\]")
+
+    def test_app_lines_get_productions_severity_stages(self):
+        def severity_stages(config):
+            code = river_code(config, 'loki.process "app_logs"') or ""
+            start = code.find("  stage.json {")
+            return code[start:code.index("  forward_to")] if start >= 0 else None
+
+        prod = severity_stages(self.prod)
+        self.assertIsNotNone(prod, "production's app_logs has no stage.json")
+        self.assertEqual(severity_stages(self.dev), prod,
+                         f"{DEV_VALUES}'s app_logs must level lines as production's does: copy its stages from stage.json on")
+
+
 if __name__ == "__main__":
     unittest.main()
