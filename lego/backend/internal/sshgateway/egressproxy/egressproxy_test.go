@@ -1112,6 +1112,32 @@ func TestRawIPConnectStillRefusesAProviderSNI(t *testing.T) {
 	}
 }
 
+// A tunnel to a named host needs that name in its TLS hello. A literal IP has
+// no name, and TLS sends none for one (RFC 6066), so HTTPS to it is relayed.
+func TestANamedTunnelNeedsItsNameInTheClientHello(t *testing.T) {
+	upstream := tlsUpstream(t)
+	for target, want := range map[string]string{"example.com:443": "sni", "93.184.215.14:443": "allowed"} {
+		t.Run(target, func(t *testing.T) {
+			registry := prometheus.NewRegistry()
+			h := newHarness(t, upstream.Listener.Addr().String(), func(b *egressproxy.Broker) {
+				b.Metrics = sshgateway.NewMetrics(registry)
+			})
+			status, conn, _ := h.connect(t, target, proxyAuth())
+			if status != http.StatusOK {
+				t.Fatalf("CONNECT = %d", status)
+			}
+			client := tls.Client(conn, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // no ServerName, so the hello carries no SNI; the test asserts the proxy's decision, not the certificate
+			_ = client.SetDeadline(time.Now().Add(5 * time.Second))
+			if err := client.Handshake(); (err == nil) != (want == "allowed") {
+				t.Errorf("hello with no SNI: handshake err = %v, want the tunnel %s", err, want)
+			}
+			if got := gatewaytest.MetricValue(t, registry, "bex_ssh_gateway_egress_proxy_connections_total", map[string]string{"result": want}); got != 1 {
+				t.Errorf("connections with result %q = %v, want 1", want, got)
+			}
+		})
+	}
+}
+
 // Plain HTTP goes to the URL's own authority: a Host header naming another
 // host (a provider) neither changes the dialed address nor reaches upstream.
 func TestPlainHTTPHostHeaderCannotRetargetTheRequest(t *testing.T) {

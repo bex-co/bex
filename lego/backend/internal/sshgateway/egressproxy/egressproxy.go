@@ -393,10 +393,11 @@ func (b *Broker) serveConnect(w http.ResponseWriter, r *http.Request, usage *ses
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
-	// The tunnel must open with a TLS ClientHello whose SNI is neither a
-	// provider nor, for a named CONNECT, a different host: that closes CDN
-	// domain fronting (CONNECT an allowed name on a shared edge, then ask it
-	// for a provider) at the one layer the proxy can see.
+	// The tunnel must open with a TLS ClientHello whose SNI is no provider
+	// and, for a named CONNECT, is that host: that closes CDN domain fronting
+	// (CONNECT an allowed name on a shared edge, then ask it for a provider)
+	// at the one layer the proxy can see. A literal IP has no name to match,
+	// and TLS sends none for one (RFC 6066).
 	prefix, refused := b.checkClientHello(client, buffered.Reader, name)
 	if refused != nil {
 		b.Metrics.EgressProxyConnection(refused.reason)
@@ -428,7 +429,6 @@ func (b *Broker) checkClientHello(client net.Conn, reader *bufio.Reader, connect
 		return nil, refuse(0, "not_tls", "")
 	}
 	switch {
-	case sni == "":
 	case blockedName(sni):
 		return nil, refuse(0, "provider", "")
 	case connectHost != "" && sni != connectHost:
