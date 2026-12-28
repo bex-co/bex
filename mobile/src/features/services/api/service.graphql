@@ -9,6 +9,8 @@ query MobileServiceSupervision($id: String!) {
     phase
     suspended
     replicas
+    runningInstances
+    runningPlan
     revision
     region
     autoDeploy

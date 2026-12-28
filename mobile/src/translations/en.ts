@@ -169,6 +169,8 @@ export const en = {
     overview: "Current state",
     region: "Region",
     replicas: "Instances",
+    instancesSuspended: "0 (%{n} when resumed)",
+    instancesSleeping: "0 (%{n} when awake)",
     revision: "Revision",
     latestDeploy: "Latest deploy",
     partialError:
@@ -287,6 +289,7 @@ export const en = {
     partial: "Partial samples — the latest valid values are shown.",
     degraded: "May be undercounted: %{sources}",
     noData: "No samples in this window.",
+    lastSample: "Last sample: %{time}",
     accessibilitySummary:
       "%{metric}, current %{value}, %{points} samples in the last hour",
   },

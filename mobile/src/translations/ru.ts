@@ -167,6 +167,8 @@ export const ru = {
     overview: "Текущее состояние",
     region: "Регион",
     replicas: "Инстансы",
+    instancesSuspended: "0 (%{n} после возобновления)",
+    instancesSleeping: "0 (%{n} после пробуждения)",
     revision: "Ревизия",
     latestDeploy: "Последний деплой",
     partialError:
@@ -286,6 +288,7 @@ export const ru = {
     partial: "Неполные выборки — показаны последние корректные значения.",
     degraded: "Возможно занижение: %{sources}",
     noData: "В этом окне нет выборок.",
+    lastSample: "Последняя выборка: %{time}",
     accessibilitySummary:
       "%{metric}, сейчас %{value}, выборок за последний час: %{points}",
   },

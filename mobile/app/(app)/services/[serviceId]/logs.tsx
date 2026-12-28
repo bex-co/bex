@@ -102,6 +102,7 @@ function ServiceLogs({
       ),
     [ownerId],
   );
+  const staticSite = shown?.type === "static_site";
   return (
     <SafeAreaView
       edges={["top", "bottom", "left", "right"]}
@@ -112,9 +113,10 @@ function ServiceLogs({
         <LogViewer
           resource={serviceId}
           session={session}
-          initialType="app"
+          initialType={staticSite ? "build" : "app"}
           requests={hasRequestLines(shown?.type, plan)}
           instances={shown?.type !== "cron_job"}
+          buildOnly={staticSite}
         />
       ) : query.loading ? (
         <ActivityIndicator color={theme.primary} style={styles.pending} />

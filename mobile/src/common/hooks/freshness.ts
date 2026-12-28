@@ -69,9 +69,8 @@ export function useFreshness(
   );
 
   useEffect(() => {
-    const nextBoundary =
-      snapshot.staleAt == null ? tickMs : Math.max(1, snapshot.staleAt - clock);
-    const delay = Math.max(1, Math.min(tickMs, nextBoundary));
+    const untilStale = snapshot.staleAt == null ? 0 : snapshot.staleAt - clock;
+    const delay = untilStale > 0 ? Math.min(tickMs, untilStale) : tickMs;
     const timer = setTimeout(() => setClock(now()), delay);
     return () => clearTimeout(timer);
   }, [clock, now, snapshot.staleAt, tickMs]);

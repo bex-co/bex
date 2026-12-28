@@ -5,6 +5,8 @@ import { Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { DashboardCard } from "@/components/dashboard-card";
 import { CompactSparkline } from "@/common/d3/compact-sparkline";
+import { formatTimestamp } from "@/common/format-util";
+import { useFreshness } from "@/common/hooks/freshness";
 import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -18,11 +20,28 @@ import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { useAccessReturn } from "@/features/capabilities/use-access-return";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { degradedSourcesNote } from "@/features/usage/usage-glance";
-import { adaptMetricSeries, formatMetricValue } from "./series";
+import {
+  adaptMetricSeries,
+  formatMetricValue,
+  newestMetricTimestamp,
+} from "./series";
 
 type MetricName = "CPU" | "MEMORY" | "BANDWIDTH";
 
-export function MetricSnapshots({ resourceId }: { resourceId: string }) {
+/** Two and a half of the query's 120-second steps. A service that runs has a
+ * sample at each one, and Outbound network has one even when nothing was sent.
+ * At a read the newest sample is a whole number of steps old: a limit on one of
+ * them would let the value come and go with each read. */
+const STALE_AFTER_MS = 2.5 * 120_000;
+
+export function MetricSnapshots({
+  resourceId,
+  instances,
+}: {
+  resourceId: string;
+  /** Whether it has instances whose CPU and memory are shown. */
+  instances: boolean;
+}) {
   const { t } = useTranslations();
   return (
     <DashboardCard title={t("metrics.title")}>
@@ -34,16 +53,20 @@ export function MetricSnapshots({ resourceId }: { resourceId: string }) {
       >
         {t("metrics.window")}
       </Text>
-      <MetricSnapshotRow
-        resourceId={resourceId}
-        metric="CPU"
-        title={t("metrics.cpu")}
-      />
-      <MetricSnapshotRow
-        resourceId={resourceId}
-        metric="MEMORY"
-        title={t("metrics.memory")}
-      />
+      {instances ? (
+        <>
+          <MetricSnapshotRow
+            resourceId={resourceId}
+            metric="CPU"
+            title={t("metrics.cpu")}
+          />
+          <MetricSnapshotRow
+            resourceId={resourceId}
+            metric="MEMORY"
+            title={t("metrics.memory")}
+          />
+        </>
+      ) : null}
       <MetricSnapshotRow
         resourceId={resourceId}
         metric="BANDWIDTH"
@@ -90,7 +113,14 @@ function MetricSnapshotRow({
     () => adaptMetricSeries(data?.metrics?.series),
     [data],
   );
-  const value = formatMetricValue(snapshot.unit, snapshot.current, t, language);
+  const newestAt = newestMetricTimestamp([snapshot]);
+  const freshness = useFreshness(newestAt ? Date.parse(newestAt) : null, {
+    staleAfterMs: STALE_AFTER_MS,
+  });
+  // A read that failed keeps the last values, and says so itself.
+  const stopped = !error && freshness.status === "stale";
+  const current = stopped ? null : snapshot.current;
+  const value = formatMetricValue(snapshot.unit, current, t, language);
   const unavailable = error?.message.includes("metrics source not configured");
   const accessibility = t("metrics.accessibilitySummary", {
     metric: title,
@@ -125,13 +155,19 @@ function MetricSnapshotRow({
           <Text style={[styles.note, { color: theme.mutedForeground }]}>
             {t("metrics.unavailable")}
           </Text>
-        ) : error && snapshot.current == null ? (
+        ) : error && current == null ? (
           <Text style={[styles.note, { color: theme.error }]}>
             {t("metrics.error")}
           </Text>
         ) : error ? (
           <Text style={[styles.note, { color: theme.warning }]}>
             {t("metrics.refreshError")}
+          </Text>
+        ) : stopped && newestAt ? (
+          <Text style={[styles.note, { color: theme.mutedForeground }]}>
+            {t("metrics.lastSample", {
+              time: formatTimestamp(newestAt, language),
+            })}
           </Text>
         ) : snapshot.partial ? (
           <Text style={[styles.note, { color: theme.warning }]}>
@@ -145,7 +181,7 @@ function MetricSnapshotRow({
               "metrics.degraded",
             )}
           </Text>
-        ) : snapshot.current == null && !loading ? (
+        ) : current == null && !loading ? (
           <Text style={[styles.note, { color: theme.mutedForeground }]}>
             {t("metrics.noData")}
           </Text>

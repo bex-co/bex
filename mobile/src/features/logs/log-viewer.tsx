@@ -32,6 +32,7 @@ const filterTypes: Array<LogType | "all"> = [
   "predeploy",
   "request",
 ];
+const buildFilterTypes: typeof filterTypes = ["all", "build"];
 
 const SEARCH_DELAY_MS = 300;
 
@@ -41,6 +42,7 @@ export function LogViewer({
   initialType = "all",
   requests = true,
   instances = true,
+  buildOnly = false,
 }: {
   resource: string;
   session: LogSession;
@@ -49,14 +51,16 @@ export function LogViewer({
   requests?: boolean;
   /** Whether its lines name an instance. */
   instances?: boolean;
+  /** Whether a build's lines are all it has: a static site runs nothing. */
+  buildOnly?: boolean;
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   // Beside a large-text time the message would have no room left.
   const stacked = useLargeText();
-  const [selectedType, setSelectedType] = useState<LogType | "all">(
-    initialType,
-  );
+  const types = buildOnly ? buildFilterTypes : filterTypes;
+  const [picked, setPicked] = useState<LogType | "all" | null>(null);
+  const selectedType = picked && types.includes(picked) ? picked : initialType;
   const [text, setText] = useState("");
   const typed = text.trim();
   const [searched, setSearched] = useState("");
@@ -123,7 +127,7 @@ export function LogViewer({
         <FlatList
           horizontal
           showsHorizontalScrollIndicator={false}
-          data={filterTypes}
+          data={types}
           keyExtractor={(item) => item}
           contentContainerStyle={styles.typeRow}
           renderItem={({ item }) => {
@@ -134,7 +138,7 @@ export function LogViewer({
                 accessibilityState={{ selected }}
                 accessibilityLabel={t(`logs.type.${item}`)}
                 onPress={() => {
-                  setSelectedType(item);
+                  setPicked(item);
                   setSearched(typed);
                 }}
                 style={[

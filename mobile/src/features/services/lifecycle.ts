@@ -9,8 +9,8 @@ export type ServiceLifecycleAction = "suspend" | "resume" | "restart";
 // serverActions projection, normalized by toResourceSnapshot): the tri-state
 // permission plus the blocking precondition, or null when the projection has
 // no row for this exact workspace+resource+action. Presentation eligibility
-// comes from here — never from the service's phase, type, or suspension,
-// which the projection's execute paths already account for.
+// comes from here — never from the service's phase or suspension, which the
+// projection's execute paths already account for.
 export type ServiceLifecycleDecision = Pick<
   ResourceActionDecision,
   "outcome" | "precondition"

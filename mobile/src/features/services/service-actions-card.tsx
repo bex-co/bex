@@ -246,6 +246,8 @@ export const ServiceActionsCard = forwardRef<
     { action: "resume", definition: resumeService },
   ] as const;
   for (const { action, definition } of lifecycleActions) {
+    // Render does not offer it for a static site, although the server allows it.
+    if (action === "restart" && service.type === "static_site") continue;
     // Denied, unavailable, or missing rows are absent, never disabled.
     if (presentAction(decide(action)).kind === "hidden") continue;
     const blocked = blockedCopy(action);

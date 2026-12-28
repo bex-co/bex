@@ -92,6 +92,16 @@ describe("translations", () => {
       );
     });
 
+    it(`counts the instances of a service that runs none as the dashboard does in ${language}`, () => {
+      for (const key of ["instancesSuspended", "instancesSleeping"] as const)
+        expect(catalog.service[key]).toBe(
+          dashboardMessage(
+            `../dashboard/src/features/services/locales/${language}.ts`,
+            `services.${key}`,
+          ).replace("{n}", "%{n}"),
+        );
+    });
+
     // The server sends one reason whether a first deploy runs or has failed.
     it(`says why a service without a live deploy cannot restart as the dashboard does in ${language}`, () => {
       expect(catalog.resourceActions.blocked.noRunningInstance).toBe(

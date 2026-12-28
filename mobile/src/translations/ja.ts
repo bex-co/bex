@@ -168,6 +168,8 @@ export const ja = {
     overview: "現在の状態",
     region: "リージョン",
     replicas: "インスタンス",
+    instancesSuspended: "0（再開すると %{n}）",
+    instancesSleeping: "0（復帰すると %{n}）",
     revision: "リビジョン",
     latestDeploy: "最新のデプロイ",
     partialError:
@@ -287,6 +289,7 @@ export const ja = {
     partial: "一部のサンプルのみ — 有効な最新の値を表示しています。",
     degraded: "実際より少なく計測されている可能性があります: %{sources}",
     noData: "この期間のサンプルはありません。",
+    lastSample: "最後のサンプル: %{time}",
     accessibilitySummary:
       "%{metric}、現在 %{value}、過去 1 時間のサンプル %{points} 件",
   },

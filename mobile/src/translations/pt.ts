@@ -170,6 +170,8 @@ export const pt = {
     overview: "Estado atual",
     region: "Região",
     replicas: "Instâncias",
+    instancesSuspended: "0 (%{n} ao retomar)",
+    instancesSleeping: "0 (%{n} ao despertar)",
     revision: "Revisão",
     latestDeploy: "Último deploy",
     partialError:
@@ -290,6 +292,7 @@ export const pt = {
     partial: "Amostras parciais — os últimos valores válidos são exibidos.",
     degraded: "Pode estar subestimado: %{sources}",
     noData: "Nenhuma amostra nesta janela.",
+    lastSample: "Última amostra: %{time}",
     accessibilitySummary:
       "%{metric}, atual %{value}, %{points} amostras na última hora",
   },

@@ -173,6 +173,8 @@ export const es = {
     overview: "Estado actual",
     region: "Región",
     replicas: "Instancias",
+    instancesSuspended: "0 (%{n} al reanudar)",
+    instancesSleeping: "0 (%{n} al despertar)",
     revision: "Revisión",
     latestDeploy: "Último despliegue",
     partialError:
@@ -293,6 +295,7 @@ export const es = {
     partial: "Muestras parciales: se muestran los últimos valores válidos.",
     degraded: "Puede estar subestimado: %{sources}",
     noData: "No hay muestras en este intervalo.",
+    lastSample: "Última muestra: %{time}",
     accessibilitySummary:
       "%{metric}, actual %{value}, %{points} muestras en la última hora",
   },

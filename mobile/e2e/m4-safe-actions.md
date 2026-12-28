@@ -13,6 +13,7 @@ Run this release gate against a disposable, non-production workspace on one phys
 
 - Trigger a deploy, cancel the active deploy, and roll back to a known successful deploy. Confirm each dialog binds the intended service/deploy id and that history converges without duplicate operations.
 - Restart, suspend, and resume the service. Confirm unsupported/transitional states remove the corresponding control.
+- Open a static site: it offers Suspend and no Restart, shows Outbound network alone, and its logs open on Build.
 - Restart, suspend, and resume Postgres; suspend and resume Key Value. Confirm Key Value never offers restart.
 - On the protected resource, verify the first refusal displays the exact server phrase and requires a second explicit confirmation.
 - Remove the caller's `can_operate` relation and verify authorization denial is explained without optimistic success.

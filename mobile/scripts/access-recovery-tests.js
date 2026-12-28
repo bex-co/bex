@@ -1813,6 +1813,8 @@ test("a Billing member reads no events, deploys, cron runs or metrics, and still
         phase: "running",
         suspended: "not_suspended",
         replicas: 1,
+        runningInstances: 1,
+        runningPlan: "starter",
         revision: "rev-1",
         region: "fsn1",
         latestDeployId: "dep-a",
@@ -1907,6 +1909,8 @@ const serviceRow = (changes = {}) => ({
     phase: "running",
     suspended: "not_suspended",
     replicas: 1,
+    runningInstances: 1,
+    runningPlan: "starter",
     revision: "rev-1",
     region: "fsn1",
     updatedAt: "2026-12-21T00:00:00Z",
@@ -2326,7 +2330,7 @@ test("metric numbers on every card follow the chosen language", async () => {
       unit,
       labels: [],
       values: [
-        { __typename: "MetricValue", time: "2026-12-21T00:00:00Z", value },
+        { __typename: "MetricValue", time: new Date().toISOString(), value },
       ],
     },
   ];
@@ -2345,7 +2349,10 @@ test("metric numbers on every card follow the chosen language", async () => {
       React.createElement(
         React.Fragment,
         null,
-        React.createElement(MetricSnapshots, { resourceId: "srv-a" }),
+        React.createElement(MetricSnapshots, {
+          resourceId: "srv-a",
+          instances: true,
+        }),
         React.createElement(PostgresInsightsCard, {
           databaseId: "dpg-a",
           status: "available",
@@ -4283,8 +4290,6 @@ const SERVICE_READS = [
   "MobileDeployActions",
   "MobileDeployHistory",
   "MobileMetricSnapshot",
-  "MobileMetricSnapshot",
-  "MobileMetricSnapshot",
   "MobileServerActions",
   "MobileServerActions",
   "MobileServiceEvents",
@@ -4960,6 +4965,8 @@ const itemRow = (typename, id, ownerId) => ({
   runtime: "image",
   phase: "running",
   replicas: 1,
+  runningInstances: 1,
+  runningPlan: "starter",
   revision: "rev-1",
   status: "available",
   suspended: "not_suspended",
@@ -5223,8 +5230,6 @@ test("activity reads stop while can_view_activity alone is unconfirmed, and catc
   const activityReads = [
     "MobileCronRuns",
     "MobileDeployHistory",
-    "MobileMetricSnapshot",
-    "MobileMetricSnapshot",
     "MobileMetricSnapshot",
     "MobileServiceEvents",
   ];
@@ -5910,7 +5915,7 @@ test("a page keeps its item and the result of an action when it cannot be read a
 });
 
 const lost = () => new TypeError("Network request failed");
-const oneSample = (value, time = "2026-12-21T00:00:00Z") => [
+const oneSample = (value, time = new Date().toISOString()) => [
   {
     __typename: "MetricSeries",
     unit: "count",
@@ -6061,6 +6066,222 @@ const openList = async (t, list) => {
   return { ...app, shown: () => listShown(app.f, list) };
 };
 const nothing = { first: false, second: false, notice: false, failed: false };
+
+/** The text of the page in front, without the Status screen under it. */
+const pageText = (app) =>
+  treeText({
+    container: app.f.root.container
+      .queryAll((node) => node.type === "ScrollView")
+      .at(-1),
+  });
+
+test("a service's page has the rows of its type and plan, and asks for no other metric", async (t) => {
+  const everyRow = [
+    "service.replicas",
+    "metrics.cpu",
+    "metrics.memory",
+    "metrics.network",
+    "safeActions.actions.restartService",
+  ];
+  const free = { runningPlan: "free" };
+  for (const [changes, missing] of [
+    [{ type: "web_service" }, []],
+    [{ type: "private_service" }, []],
+    [{ type: "background_worker" }, []],
+    [{ type: "web_service", ...free }, ["metrics.cpu", "metrics.memory"]],
+    [
+      { type: "static_site", runningInstances: null, ...free },
+      everyRow.filter((row) => row !== "metrics.network"),
+    ],
+    [
+      { type: "cron_job", runningInstances: null },
+      ["service.replicas", "metrics.cpu", "metrics.memory"],
+    ],
+  ]) {
+    const metrics = new Set();
+    const app = await openApp(t, {
+      changes: {
+        MobileServiceSupervision: () => serviceRow(changes),
+        MobileMetricSnapshot: ({ name }) => {
+          metrics.add(name);
+          return metricAnswer(1);
+        },
+      },
+    });
+    try {
+      await app.push("service");
+      await app.run(1);
+      const text = pageText(app);
+      const type = JSON.stringify(changes);
+      assert.deepEqual(
+        everyRow.filter((row) => !text.includes(translate(row))),
+        missing,
+        type,
+      );
+      assert.ok(text.includes(translate("safeActions.actions.suspendService")));
+      assert.deepEqual(
+        [...metrics].sort(),
+        missing.includes("metrics.cpu")
+          ? ["BANDWIDTH"]
+          : ["BANDWIDTH", "CPU", "MEMORY"],
+        type,
+      );
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("CPU and memory of a service that stopped are no current values, and say when the last sample was", async (t) => {
+  let stoppedAt = null;
+  // The API's samples are two minutes apart and end at the time of the read, so
+  // the newest one of a stopped service is another one at each read. This
+  // phone's clock is 20 seconds slow.
+  const newest = () => {
+    const step = 120_000;
+    const now = Date.now();
+    const missed = stoppedAt ? Math.ceil((now - stoppedAt) / step) : 0;
+    return new Date(now + 20_000 - missed * step).toISOString();
+  };
+  const app = await openApp(t, {
+    changes: {
+      MobileServiceSupervision: () => serviceRow(),
+      // Outbound network has a sample at every step, also of a stopped one.
+      MobileMetricSnapshot: ({ name }) =>
+        name === "BANDWIDTH"
+          ? metricAnswer(8765)
+          : {
+              metrics: {
+                __typename: "MetricsResult",
+                series: oneSample(4321, newest()),
+              },
+            },
+    },
+  });
+  const rows = () => {
+    const text = pageText(app).replace(/(\d),(\d)/g, "$1$2");
+    return {
+      values: text.split("4321").length - 1,
+      ages:
+        text.split(translate("metrics.lastSample", { time: "" }).trim())
+          .length - 1,
+      network: text.includes("8765"),
+    };
+  };
+  const running = { values: 2, ages: 0, network: true };
+  try {
+    await app.push("service");
+    await app.run(600);
+    assert.deepEqual(rows(), running);
+
+    stoppedAt = Date.now();
+    await app.run(239);
+    assert.deepEqual(rows(), running, "two samples are missing");
+    let seconds = 239;
+    while (rows().values) {
+      await app.run(1);
+      seconds += 1;
+      assert.ok(seconds <= 300, "five minutes");
+    }
+    for (const end = seconds + 300; seconds < end; seconds += 1) {
+      assert.deepEqual(
+        rows(),
+        { values: 0, ages: 2, network: true },
+        `${seconds} s`,
+      );
+      await app.run(1);
+    }
+    const [lastSample] = translate("metrics.lastSample", { time: "|" }).split(
+      "|",
+    );
+    assert.ok(
+      pageText(app).includes(
+        lastSample + formatTimestamp(newest(), "en").split(",")[0],
+      ),
+    );
+
+    stoppedAt = null;
+    await app.run(31);
+    assert.deepEqual(rows(), running, "it runs again");
+
+    // Reads that fail keep the values, under the notice that they may be old.
+    app.answers.MobileMetricSnapshot = lost;
+    await app.run(600);
+    assert.deepEqual(rows(), running);
+    assert.ok(pageText(app).includes(translate("metrics.refreshError")));
+  } finally {
+    await app.close();
+  }
+});
+
+test("an age is counted at its limit, and every 30 seconds before and after it", async (t) => {
+  mockPollClock(t);
+  const { useFreshness } = require("../src/common/hooks/freshness");
+  const updatedAt = Date.now();
+  let draws = 0;
+  let status;
+  const Age = () => {
+    draws += 1;
+    ({ status } = useFreshness(updatedAt, { staleAfterMs: 100_000 }));
+    return null;
+  };
+  const root = createRoot();
+  const run = async (seconds) => {
+    for (let i = 0; i < seconds; i += 1)
+      await React.act(async () => t.mock.timers.tick(1_000));
+  };
+  try {
+    await React.act(async () => root.render(h(Age)));
+    await run(99);
+    assert.deepEqual({ status, draws }, { status: "fresh", draws: 4 });
+    await run(1);
+    assert.deepEqual({ status, draws }, { status: "stale", draws: 5 });
+    await run(300);
+    assert.deepEqual({ status, draws }, { status: "stale", draws: 15 });
+  } finally {
+    await React.act(async () => root.unmount());
+    t.mock.timers.reset();
+  }
+});
+
+test("a static site's logs open on Build and offer no filter that is always empty", async () => {
+  const realFetch = globalThis.fetch;
+  let read;
+  globalThis.fetch = async (url) => {
+    read = new URL(url).searchParams;
+    return new Response(JSON.stringify({ logs: [], hasMore: false }));
+  };
+  const every = Object.keys(translate("logs.type"));
+  try {
+    for (const [type, offered, opensOn] of [
+      ["static_site", ["all", "build"], "build"],
+      ["web_service", every, "app"],
+    ]) {
+      const layout = await openLayout({
+        ...healthyAnswers(),
+        MobileServiceSupervision: () => serviceRow({ type }),
+      });
+      const chip = (name) =>
+        button(layout.root, translate(`logs.type.${name}`));
+      const selected = () =>
+        every.filter((name) => chip(name)?.props.accessibilityState.selected);
+      try {
+        await layout.link("/services/srv-a/logs");
+        await layout.answer();
+        await React.act(() => new Promise((done) => setTimeout(done, 0)));
+        assert.deepEqual(every.filter(chip), offered, type);
+        assert.deepEqual(selected(), [opensOn], type);
+        assert.deepEqual(read.getAll("type"), [opensOn], type);
+        await press(layout, translate("logs.type.all"));
+        assert.deepEqual(selected(), ["all"], type);
+      } finally {
+        await layout.close();
+      }
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
 
 test("a list keeps what it showed, with its notice, until it is read again", async (t) => {
   for (const list of LISTS) {
@@ -6591,12 +6812,12 @@ test("at the largest text size a label has its own line, and its longest word fi
   ];
   // The longest names these pages show, in the two languages checked on a phone.
   const pages = {
+    cronJob: ["cron.title", "metrics.network"],
     service: [
       "service.latestDeploy",
       "service.replicas",
       "metrics.memory",
       "metrics.network",
-      "cron.title",
       "activity.timelineTitle",
       "events.types.env_vars_changed",
       "vocabulary.status.build_failed",
@@ -6624,6 +6845,10 @@ test("at the largest text size a label has its own line, and its longest word fi
       try {
         locale = language;
         Object.assign(app.answers, datastoreAnswers(series), {
+          MobileServiceSupervision: () =>
+            serviceRow({
+              type: name === "cronJob" ? "cron_job" : "web_service",
+            }),
           MobileMetricSnapshot: () => ({
             metrics: { __typename: "Metrics", series, degradedSources: [] },
           }),
@@ -6642,7 +6867,7 @@ test("at the largest text size a label has its own line, and its longest word fi
           }),
           MobileCronRuns: () => ({ cronJobRuns: [cronRun(1)] }),
         });
-        await app.push(name);
+        await app.push(name === "cronJob" ? "service" : name);
         await app.run(1);
         const page = app.f.root.container
           .queryAll((node) => node.type === "ScrollView")

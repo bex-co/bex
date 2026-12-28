@@ -166,6 +166,8 @@ export const zh = {
     overview: "当前状态",
     region: "区域",
     replicas: "实例",
+    instancesSuspended: "0（恢复后 %{n}）",
+    instancesSleeping: "0（唤醒后 %{n}）",
     revision: "版本",
     latestDeploy: "最新部署",
     partialError: "部分服务证据无法刷新。当前显示的数据可能已过期。",
@@ -281,6 +283,7 @@ export const zh = {
     partial: "样本不完整——显示最新的有效值。",
     degraded: "可能少计：%{sources}",
     noData: "此时间范围内没有样本。",
+    lastSample: "最近一次样本：%{time}",
     accessibilitySummary:
       "%{metric}，当前值 %{value}，最近一小时 %{points} 个样本",
   },

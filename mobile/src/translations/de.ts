@@ -172,6 +172,8 @@ export const de = {
     overview: "Aktueller Zustand",
     region: "Region",
     replicas: "Instanzen",
+    instancesSuspended: "0 (%{n} nach Fortsetzen)",
+    instancesSleeping: "0 (%{n} im aktiven Zustand)",
     revision: "Revision",
     latestDeploy: "Neuestes Deployment",
     partialError:
@@ -293,6 +295,7 @@ export const de = {
       "Teilweise Messwerte — die neuesten gültigen Werte werden angezeigt.",
     degraded: "Möglicherweise zu niedrig erfasst: %{sources}",
     noData: "Keine Messwerte in diesem Zeitfenster.",
+    lastSample: "Letzter Messwert: %{time}",
     accessibilitySummary:
       "%{metric}, aktuell %{value}, %{points} Messwerte in der letzten Stunde",
   },

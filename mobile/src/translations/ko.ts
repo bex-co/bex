@@ -165,6 +165,8 @@ export const ko = {
     overview: "현재 상태",
     region: "리전",
     replicas: "인스턴스",
+    instancesSuspended: "0 (재개 시 %{n})",
+    instancesSleeping: "0 (깨어나면 %{n})",
     revision: "리비전",
     latestDeploy: "최근 배포",
     partialError:
@@ -284,6 +286,7 @@ export const ko = {
     partial: "일부 샘플만 있습니다. 가장 최근의 유효한 값을 표시합니다.",
     degraded: "실제보다 적게 집계되었을 수 있습니다: %{sources}",
     noData: "이 기간에는 샘플이 없습니다.",
+    lastSample: "마지막 샘플: %{time}",
     accessibilitySummary:
       "%{metric}, 현재 %{value}, 최근 1시간 샘플 %{points}개",
   },

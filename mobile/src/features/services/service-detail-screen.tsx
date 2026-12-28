@@ -49,6 +49,7 @@ import {
   ServiceActionsCard,
   type ServiceActionsCardHandle,
 } from "./service-actions-card";
+import { hasInstanceMetrics, hasInstances, instancesFact } from "./instances";
 import type { ServiceLifecycleResource } from "./lifecycle";
 import { useServiceActivity } from "./use-service-activity";
 
@@ -211,7 +212,12 @@ function ServiceDetail({
           </>
         ) : null}
 
-        {showActivity ? <MetricSnapshots resourceId={serviceId} /> : null}
+        {showActivity ? (
+          <MetricSnapshots
+            resourceId={serviceId}
+            instances={hasInstanceMetrics(service)}
+          />
+        ) : null}
 
         {owned && logAccess.open ? (
           <DashboardCard title={t("logs.title")}>
@@ -289,7 +295,9 @@ function ServiceIdentityCard({
       status={serviceStatus(service, t("resources.unknownStatus"))}
       details={[
         { label: t("service.region"), value: service.region },
-        { label: t("service.replicas"), value: service.replicas?.toString() },
+        ...(hasInstances(service.type)
+          ? [{ label: t("service.replicas"), value: instancesFact(service, t) }]
+          : []),
         { label: t("service.revision"), value: service.revision, mono: true },
         ...(latestDeployId === undefined
           ? []
