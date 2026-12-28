@@ -547,7 +547,7 @@ A native build's BuildKit starts empty in every pod. Before the build command it
 
 The Node service builds from the whole bex checkout, 345 MB in 39,029 files, and what is left of its stretch is reading and copying that source. The last column is an estimate of production, whose cores are about 1.6 times slower. The whole file tree a build command saw was the same with and without the copy, apart from the times that each run writes into `.pyc` files and `ldconfig`'s cache.
 
-**Budget on production,** from `Checking out commit` to `Running build command`: 20 s for each Node shape and for a cached Python build, and 15 s for Python's first and `--clear-cache` builds. [w33/m984](../.pm/w33/m984/README.md) records whether production meets it.
+**Budget on production,** from `Checking out commit` to `Running build command`: 20 s for each Node shape and for a cached Python build, and 15 s for Python's first and `--clear-cache` builds. [w33/m984](../.pm/w33/blocked/m984/README.md) records whether production meets it.
 
 ### D4 — Registry hardening for the build path
 
