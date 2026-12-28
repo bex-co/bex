@@ -683,58 +683,56 @@ let deployHookGeneration = 1;
 // rows below age out of it and only show on the Events tab.
 const minutesAgo = (m) => new Date(Date.now() - m * 60_000).toISOString();
 
-// Synthetic per-metric waveforms for the Metrics tab (metrics.graphql's
-// MetricsQueryInput → MetricsResult's series), so its charts — and the chart event
-// markers overlaid on them — render offline. Deterministic in wall-clock time:
-// a poll tick extends the series instead of redrawing a new random shape.
-function syntheticMetrics(query) {
-  const name = query?.name ?? "";
-  const resource =
-    (query?.filters ?? []).find((f) => f?.field === "RESOURCE")?.values?.[0] ??
-    "app";
+const wobble = (t, periodSeconds, amp) =>
+  amp * Math.sin((t / 1000 / periodSeconds) * 2 * Math.PI);
+
+// One MetricSeries over a metrics query's window. Deterministic in wall-clock
+// time: a poll tick extends the series instead of redrawing a new random shape.
+function syntheticSeries(query, unit, labels, valueAt) {
   const end = query?.end ? Date.parse(query.end) : Date.now();
   const start = query?.start ? Date.parse(query.start) : end - 3_600_000;
   const stepMs = (query?.resolution || 60) * 1000;
-  const wobble = (t, periodSeconds, amp) =>
-    amp * Math.sin((t / 1000 / periodSeconds) * 2 * Math.PI);
-  const series = (unit, valueAt) => {
-    const values = [];
-    for (let t = start; t <= end; t += stepMs) {
-      values.push({
-        __typename: "MetricValue",
-        time: new Date(t).toISOString(),
-        value: valueAt(t),
-      });
-    }
-    return [
-      {
-        __typename: "MetricSeries",
-        unit,
-        labels: [
-          {
-            __typename: "MetricLabel",
-            field: "instance",
-            value: `${resource}-stub-1`,
-          },
-        ],
-        values,
-        parameters: null,
-      },
-    ];
+  const values = [];
+  for (let t = start; t <= end; t += stepMs) {
+    values.push({
+      __typename: "MetricValue",
+      time: new Date(t).toISOString(),
+      value: valueAt(t),
+    });
+  }
+  return {
+    __typename: "MetricSeries",
+    unit,
+    labels: Object.entries(labels).map(([field, value]) => ({
+      __typename: "MetricLabel",
+      field,
+      value,
+    })),
+    values,
+    parameters: null,
   };
-  switch (name) {
+}
+
+const cpuAt = (t) => 0.08 + wobble(t, 900, 0.03) + wobble(t, 137, 0.01);
+const memoryAt = (t) => 200e6 + wobble(t, 1200, 30e6) + wobble(t, 173, 5e6);
+
+// Synthetic per-metric waveforms for the Metrics tab (metrics.graphql's
+// MetricsQueryInput → MetricsResult's series), so its charts — and the chart
+// event markers overlaid on them — render offline.
+function syntheticMetrics(query) {
+  const resource =
+    (query?.filters ?? []).find((f) => f?.field === "RESOURCE")?.values?.[0] ??
+    "app";
+  const series = (unit, valueAt) => [
+    syntheticSeries(query, unit, { instance: `${resource}-stub-1` }, valueAt),
+  ];
+  switch (query?.name) {
     case "CPU":
-      return series(
-        "cpu",
-        (t) => 0.08 + wobble(t, 900, 0.03) + wobble(t, 137, 0.01),
-      );
+      return series("cpu", cpuAt);
     case "CPU_LIMIT":
       return series("cpu", () => 0.5);
     case "MEMORY":
-      return series(
-        "bytes",
-        (t) => 200e6 + wobble(t, 1200, 30e6) + wobble(t, 173, 5e6),
-      );
+      return series("bytes", memoryAt);
     case "MEMORY_LIMIT":
       return series("bytes", () => 512 * 1024 * 1024);
     case "INSTANCES":
@@ -747,8 +745,81 @@ function syntheticMetrics(query) {
       return series("seconds", (t) => 0.12 + Math.abs(wobble(t, 700, 0.05)));
     case "BANDWIDTH":
       return series("bytes", (t) => 2e6 + Math.abs(wobble(t, 800, 1.2e6)));
+    // The Outbound Bandwidth chart: one line per kind of traffic.
+    case "ENRICHED_BANDWIDTH":
+      return [
+        ["http", 2],
+        ["nat", 0.6],
+        ["websocket", 0.2],
+      ].map(([source, mb]) =>
+        syntheticSeries(
+          query,
+          "MB",
+          { TRAFFIC_DIRECTION: "egress", TRAFFIC_SOURCE: source },
+          (t) => mb + Math.abs(wobble(t, 800, mb / 2)),
+        ),
+      );
     default:
       // CPU_TARGET / MEMORY_TARGET etc.: autoscaling off — no series.
+      return [];
+  }
+}
+
+// The same for a Postgres's or a Key Value's Metrics page
+// (DatastoreMetricsQueryInput → its bare list of series).
+function syntheticDatastoreMetrics(query) {
+  const instance = { INSTANCE: `${query?.resource ?? "datastore"}-stub-1` };
+  const series = (unit, valueAt, labels = instance) => [
+    syntheticSeries(query, unit, labels, valueAt),
+  ];
+  const readsAndWrites = (unit, scale) =>
+    ["read", "write"].map((direction, i) =>
+      syntheticSeries(query, unit, { ...instance, direction }, (t) =>
+        Math.abs(scale / (i + 1) + wobble(t, 700 + i * 200, scale / 3)),
+      ),
+    );
+  const database = { DATABASE_NAME: "app" };
+  switch (query?.name) {
+    case "CPU":
+      return series("cpu", cpuAt);
+    case "CPU_LIMIT":
+      return series("cpu", () => 0.5);
+    case "MEMORY":
+      return series("bytes", memoryAt);
+    case "MEMORY_RSS":
+      return series("bytes", (t) => memoryAt(t) * 0.6);
+    case "MEMORY_CACHE":
+      return series("bytes", (t) => memoryAt(t) * 0.4);
+    case "MEMORY_LIMIT":
+      return series("bytes", () => 1024 ** 3);
+    case "DISK":
+      return series("bytes", (t) => 3e9 + wobble(t, 3600, 1e8));
+    case "DISK_CAPACITY":
+      return series("bytes", () => 15 * 1024 ** 3);
+    case "DB_CONNECTIONS":
+    case "CONNECTIONS":
+      return series("count", (t) => Math.round(8 + wobble(t, 600, 4)));
+    case "TRANSACTION_VOLUME":
+      return series("count", (t) => Math.round(120 + wobble(t, 900, 40)));
+    case "LOCK_DELAYED_QUERIES":
+      return series("count", () => 0);
+    case "LOCK_DELAYED_SECONDS":
+      return series("seconds", () => 0);
+    case "DISK_ACTIVITY":
+    case "NETWORK_ACTIVITY":
+      return readsAndWrites("bytes", 4e5);
+    case "DISK_OPERATIONS":
+      return readsAndWrites("count", 30);
+    case "DATABASE_SIZE":
+      return series("bytes", (t) => 2e9 + wobble(t, 3600, 5e7), database);
+    case "DATABASE_INDEXES_SIZE":
+      return series("bytes", (t) => 5e8 + wobble(t, 3600, 1e7), database);
+    case "DATABASE_TRANSACTION_EXHAUSTION":
+      return series("count", (t) => 4e7 + wobble(t, 3600, 1e6), {});
+    case "DATABASE_TRANSACTION_EXHAUSTION_LIMIT":
+      return series("count", () => 2e8, {});
+    default:
+      // The replication charts: no replica and no slot — no series.
       return [];
   }
 }
@@ -3597,7 +3668,9 @@ function resolveGraphQL({ operationName, variables = {} }) {
       };
     }
     case "DatastoreMetrics":
-      return { datastoreMetrics: [] };
+      return {
+        datastoreMetrics: syntheticDatastoreMetrics(variables.query ?? {}),
+      };
     // Managed Key Value (w5/m12) — an interactive in-memory store, mirroring
     // the Databases stub above (per-id lookup, unknown -> null).
     case "KeyValues":

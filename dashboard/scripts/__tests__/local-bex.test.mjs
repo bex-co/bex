@@ -751,29 +751,53 @@ describe("local-bex.mjs API keys", () => {
   });
 });
 
-// The Metrics tab reads `metrics.series` (w2/m852). A bare list, the shape
-// before it, draws every chart empty with no error.
-describe("local-bex.mjs service metrics", () => {
-  it("answers the Metrics tab's query with a series that has points", async () => {
-    const query = readFileSync(
-      new URL(
-        "../../src/features/metrics/api/metrics.graphql",
-        import.meta.url,
-      ),
-      "utf8",
-    ).match(/^query Metrics\([\s\S]*?^}/m)[0];
-    const { data } = await graphql("Metrics", query, {
-      query: {
-        name: "CPU",
-        filters: [{ field: "RESOURCE", values: ["eden-cms-v2"] }],
-        start: "2026-12-24T00:00:00Z",
-        end: "2026-12-24T00:10:00Z",
-        resolution: 60,
-      },
-    });
-    expect(data.metrics.series.map((s) => [s.unit, s.values.length])).toEqual([
-      ["cpu", 11],
-    ]);
+// Every chart of the Metrics pages has data. They read `metrics.series` for a
+// service (w2/m852) and a bare list for a datastore: the other shape, or a
+// metric the stub does not name, draws an empty chart with no error.
+describe("local-bex.mjs metrics", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const documents = read("../../src/features/metrics/api/metrics.graphql");
+  const document = (name) =>
+    documents.match(new RegExp(`^query ${name}\\([\\s\\S]*?^}`, "m"))[0];
+  const window = {
+    start: "2026-12-24T00:00:00Z",
+    end: "2026-12-24T00:10:00Z",
+    resolution: 60,
+  };
+  const names = (table) => {
+    const types = read("../../src/features/metrics/types.ts");
+    const body = types.match(new RegExp(`const ${table}[^{]*\\{([^}]*)\\}`))[1];
+    return [...body.matchAll(/"([A-Z_]+)"/g)].map((match) => match[1]);
+  };
+
+  it("answers every metric a service's page charts", async () => {
+    const listed = names("RENDER_METRIC_NAMES");
+    expect(listed).toContain("CPU");
+    for (const name of [...listed, "ENRICHED_BANDWIDTH"]) {
+      if (name.endsWith("_TARGET")) continue; // the stub does not autoscale
+      const { data } = await graphql("Metrics", document("Metrics"), {
+        query: {
+          ...window,
+          name,
+          filters: [{ field: "RESOURCE", values: ["eden-cms-v2"] }],
+        },
+      });
+      expect(data.metrics.series[0]?.values, name).toHaveLength(11);
+    }
+  });
+
+  it("answers every metric a datastore's page charts", async () => {
+    const listed = names("RENDER_DATASTORE_METRIC_NAMES");
+    expect(listed).toContain("DISK_ACTIVITY");
+    for (const name of listed) {
+      if (name.includes("REPLICATION")) continue; // no replica and no slot
+      const { data } = await graphql(
+        "DatastoreMetrics",
+        document("DatastoreMetrics"),
+        { query: { ...window, name, resource: "dpg-stub", kind: "database" } },
+      );
+      expect(data.datastoreMetrics[0]?.values, name).toHaveLength(11);
+    }
   });
 });
 
