@@ -21,6 +21,9 @@
 # upgraded primary re-registers it with pgivm.restore_immv (pg_ivm's
 # documented pg_upgrade procedure), since pg_upgrade carries neither its
 # catalog row in a readable form nor its internal triggers.
+# Both call only what belongs to extension pg_ivm: in the same transaction,
+# each first locks and checks schema pgivm, and it calls nothing in a database
+# where that schema is not pg_ivm's own.
 #
 # patches/0004-controller-read-role-binding-and-primary-lease-before-creating.patch
 # reads each Cluster's RoleBinding and primary Lease from the manager's cache

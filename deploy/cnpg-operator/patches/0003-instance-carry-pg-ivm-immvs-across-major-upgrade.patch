@@ -34,17 +34,26 @@ v1.17):
   extension-upgrade logger with the commands that recreate it, without
   blocking readiness or the other views; the record is removed once
   every database was reached.
+
+Both run as the superuser. Before the first call into schema pgivm, in the
+same transaction, each empties the search_path, locks pgivm.pg_ivm_immv in
+ACCESS SHARE mode, which keeps the extension installed until the
+transaction ends, and checks that the schema, that table and every
+function it calls are members of extension pg_ivm owned by a superuser.
+Where they are not, nothing there is called: the Job goes on without that
+database's views, and the primary leaves the view as it is, each with a
+log line that says what to do.
 ---
  .../manager/instance/upgrade/execute/cmd.go   |  17 ++
- .../manager/instance/upgrade/execute/immv.go  | 167 ++++++++++++++++++
- .../instance/upgrade/execute/immv_test.go     | 117 ++++++++++++
- .../management/controller/immv_upgrade.go     | 111 ++++++++++++
- .../controller/immv_upgrade_test.go           | 148 ++++++++++++++++
+ .../manager/instance/upgrade/execute/immv.go  | 181 +++++++++++++
+ .../instance/upgrade/execute/immv_test.go     | 171 ++++++++++++
+ .../management/controller/immv_upgrade.go     | 111 ++++++++
+ .../controller/immv_upgrade_test.go           | 197 ++++++++++++++
  .../controller/instance_controller.go         |   1 +
- internal/management/immv/immv.go              | 163 +++++++++++++++++
- internal/management/immv/immv_test.go         | 162 +++++++++++++++++
- internal/management/immv/suite_test.go        |  32 ++++
- 9 files changed, 918 insertions(+)
+ internal/management/immv/immv.go              | 249 +++++++++++++++++
+ internal/management/immv/immv_test.go         | 253 ++++++++++++++++++
+ internal/management/immv/suite_test.go        |  32 +++
+ 9 files changed, 1212 insertions(+)
  create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv.go
  create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv_test.go
  create mode 100644 internal/management/controller/immv_upgrade.go
@@ -90,10 +99,10 @@ index b394f2b..ec833bf 100644
  	if err := ui.runPgUpgrade(newDataDir); err != nil {
 diff --git a/internal/cmd/manager/instance/upgrade/execute/immv.go b/internal/cmd/manager/instance/upgrade/execute/immv.go
 new file mode 100644
-index 0000000..21fcd4b
+index 0000000..3b80e68
 --- /dev/null
 +++ b/internal/cmd/manager/instance/upgrade/execute/immv.go
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,181 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -125,6 +134,7 @@ index 0000000..21fcd4b
 +	"path"
 +
 +	"github.com/cloudnative-pg/machinery/pkg/fileutils"
++	"github.com/cloudnative-pg/machinery/pkg/log"
 +	"github.com/jackc/pgx/v5"
 +	"github.com/jackc/pgx/v5/stdlib"
 +
@@ -211,7 +221,9 @@ index 0000000..21fcd4b
 +	}
 +}
 +
-+// collectIMMVs reads the IMMVs of every database that allows connections.
++// collectIMMVs reads the IMMVs of every database that allows connections. A
++// database whose schema pgivm is not pg_ivm's own has none to carry, and the
++// upgrade goes on without them.
 +func collectIMMVs(ctx context.Context, openDB func(database string) (*sql.DB, error)) ([]immv.View, error) {
 +	databases, err := accessibleDatabases(ctx, openDB)
 +	if err != nil {
@@ -220,6 +232,17 @@ index 0000000..21fcd4b
 +	var views []immv.View
 +	for _, database := range databases {
 +		found, err := captureDatabase(ctx, openDB, database)
++		if errors.Is(err, immv.ErrNotPgIvm) {
++			log.FromContext(ctx).Warning(
++				fmt.Sprintf(
++					"Not carrying pg_ivm's views in database %q across the major upgrade: %s. "+
++						"A view there keeps its contents but no longer follows its tables until it is made again with pgivm.create_immv",
++					database, err,
++				),
++				"database", database,
++			)
++			continue
++		}
 +		if err != nil {
 +			return nil, fmt.Errorf("reading pg_ivm's views in database %q: %w", database, err)
 +		}
@@ -263,10 +286,10 @@ index 0000000..21fcd4b
 +}
 diff --git a/internal/cmd/manager/instance/upgrade/execute/immv_test.go b/internal/cmd/manager/instance/upgrade/execute/immv_test.go
 new file mode 100644
-index 0000000..5bff0d3
+index 0000000..1099af5
 --- /dev/null
 +++ b/internal/cmd/manager/instance/upgrade/execute/immv_test.go
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,171 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -291,6 +314,8 @@ index 0000000..5bff0d3
 +import (
 +	"database/sql"
 +	"errors"
++	"fmt"
++	"strings"
 +
 +	"github.com/DATA-DOG/go-sqlmock"
 +
@@ -308,13 +333,33 @@ index 0000000..5bff0d3
 +JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.immvrelid
 +JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
 +ORDER BY 1`
-+		definition   = " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
-+		databasesSQL = "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn"
++		// The first lines of package immv's own query, whose text its specs pin.
++		ownObjectsSQL = "SELECT pg_catalog.count(d.objid)\nFROM pg_catalog.pg_extension e"
++		definition    = " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
++		databasesSQL  = "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn"
 +	)
 +	newMockDB := func() (*sql.DB, sqlmock.Sqlmock) {
-+		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
++		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(expected, actual string) error {
++			if !strings.HasPrefix(actual, expected) {
++				return fmt.Errorf("%q does not start with %q", actual, expected)
++			}
++			return nil
++		})))
 +		Expect(err).ToNot(HaveOccurred())
 +		return db, mock
++	}
++	expectInstalled := func(mock sqlmock.Sqlmock, installed bool) {
++		mock.ExpectBegin()
++		mock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(installed))
++	}
++	expectOwn := func(mock sqlmock.Sqlmock, own int) {
++		mock.ExpectQuery(ownObjectsSQL).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(own))
++	}
++	expectHold := func(mock sqlmock.Sqlmock) {
++		mock.ExpectExec("SET LOCAL search_path = ''").WillReturnResult(sqlmock.NewResult(0, 0))
++		expectOwn(mock, 3)
++		mock.ExpectExec("LOCK TABLE pgivm.pg_ivm_immv IN ACCESS SHARE MODE").WillReturnResult(sqlmock.NewResult(0, 0))
++		expectOwn(mock, 3)
 +	}
 +
 +	It("starts the old server as pg_upgrade does, on a private socket", func() {
@@ -346,11 +391,14 @@ index 0000000..5bff0d3
 +			WillReturnRows(sqlmock.NewRows([]string{"datname"}).AddRow("postgres").AddRow("shop"))
 +		listingMock.ExpectRollback()
 +		postgresDB, postgresMock := newMockDB()
-+		postgresMock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
++		expectInstalled(postgresMock, false)
++		postgresMock.ExpectRollback()
 +		shopDB, shopMock := newMockDB()
-+		shopMock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
++		expectInstalled(shopMock, true)
++		expectHold(shopMock)
 +		shopMock.ExpectQuery(listSQL).WillReturnRows(sqlmock.NewRows([]string{"name", "def", "populated"}).
 +			AddRow("app.totals", definition, true))
++		shopMock.ExpectRollback()
 +
 +		// Each database gets its own connection, closed once it is read.
 +		connections := map[string][]*sql.DB{"postgres": {listing, postgresDB}, "shop": {shopDB}}
@@ -372,11 +420,40 @@ index 0000000..5bff0d3
 +		postgresMock.ExpectBegin()
 +		postgresMock.ExpectQuery(databasesSQL).WillReturnRows(sqlmock.NewRows([]string{"datname"}).AddRow("shop"))
 +		postgresMock.ExpectRollback()
++		shopMock.ExpectBegin()
 +		shopMock.ExpectQuery(hasPgIvmSQL).WillReturnError(errors.New("connection refused"))
 +		_, err := collectIMMVs(ctx, func(name string) (*sql.DB, error) {
 +			return map[string]*sql.DB{"postgres": postgresDB, "shop": shopDB}[name], nil
 +		})
 +		Expect(err).To(MatchError(`reading pg_ivm's views in database "shop": connection refused`))
++	})
++
++	It("goes on without a database whose schema pgivm is not pg_ivm's own, and calls nothing in it", func(ctx SpecContext) {
++		listing, listingMock := newMockDB()
++		listingMock.ExpectBegin()
++		listingMock.ExpectQuery(databasesSQL).
++			WillReturnRows(sqlmock.NewRows([]string{"datname"}).AddRow("own").AddRow("shop"))
++		listingMock.ExpectRollback()
++		ownDB, ownMock := newMockDB()
++		expectInstalled(ownMock, true)
++		ownMock.ExpectExec("SET LOCAL search_path = ''").WillReturnResult(sqlmock.NewResult(0, 0))
++		expectOwn(ownMock, 0)
++		ownMock.ExpectRollback()
++		shopDB, shopMock := newMockDB()
++		expectInstalled(shopMock, true)
++		expectHold(shopMock)
++		shopMock.ExpectQuery(listSQL).WillReturnRows(sqlmock.NewRows([]string{"name", "def", "populated"}).
++			AddRow("app.totals", definition, true))
++		shopMock.ExpectRollback()
++
++		views, err := collectIMMVs(ctx, func(name string) (*sql.DB, error) {
++			return map[string]*sql.DB{"postgres": listing, "own": ownDB, "shop": shopDB}[name], nil
++		})
++		Expect(err).ToNot(HaveOccurred())
++		Expect(views).To(Equal([]immv.View{{Database: "shop", Name: "app.totals", Definition: definition, Populated: true}}))
++		for _, mock := range []sqlmock.Sqlmock{listingMock, ownMock, shopMock} {
++			Expect(mock.ExpectationsWereMet()).To(Succeed())
++		}
 +	})
 +
 +	It("fails when the databases cannot be listed", func(ctx SpecContext) {
@@ -503,10 +580,10 @@ index 0000000..d938f53
 +}
 diff --git a/internal/management/controller/immv_upgrade_test.go b/internal/management/controller/immv_upgrade_test.go
 new file mode 100644
-index 0000000..c303c41
+index 0000000..d042b08
 --- /dev/null
 +++ b/internal/management/controller/immv_upgrade_test.go
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,197 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -531,8 +608,10 @@ index 0000000..c303c41
 +import (
 +	"database/sql"
 +	"errors"
++	"fmt"
 +	"os"
 +	"path/filepath"
++	"strings"
 +
 +	"github.com/DATA-DOG/go-sqlmock"
 +
@@ -559,10 +638,29 @@ index 0000000..c303c41
 +	})
 +
 +	newMockDB := func() (*sql.DB, sqlmock.Sqlmock) {
-+		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
++		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(expected, actual string) error {
++			if !strings.HasPrefix(actual, expected) {
++				return fmt.Errorf("%q does not start with %q", actual, expected)
++			}
++			return nil
++		})))
 +		Expect(err).ToNot(HaveOccurred())
 +		DeferCleanup(func() { _ = db.Close() })
 +		return db, mock
++	}
++	// expectBegin starts a restore's transaction in which own of the four
++	// objects a restore uses are pg_ivm's own.
++	expectBegin := func(mock sqlmock.Sqlmock, own int) {
++		// The first lines of package immv's own query, whose text its specs pin.
++		const ownObjectsSQL = "SELECT pg_catalog.count(d.objid)\nFROM pg_catalog.pg_extension e"
++		rows := func() *sqlmock.Rows { return sqlmock.NewRows([]string{"count"}).AddRow(own) }
++		mock.ExpectBegin()
++		mock.ExpectExec("SET LOCAL search_path = ''").WillReturnResult(sqlmock.NewResult(0, 0))
++		mock.ExpectQuery(ownObjectsSQL).WillReturnRows(rows())
++		if own == 4 {
++			mock.ExpectExec("LOCK TABLE pgivm.pg_ivm_immv IN ACCESS SHARE MODE").WillReturnResult(sqlmock.NewResult(0, 0))
++			mock.ExpectQuery(ownObjectsSQL).WillReturnRows(rows())
++		}
 +	}
 +	recordExists := func() bool {
 +		_, err := os.Stat(filepath.Join(pgData, immv.RestoreFileName))
@@ -585,14 +683,14 @@ index 0000000..c303c41
 +		})).To(Succeed())
 +		shop, shopMock := newMockDB()
 +		reports, reportsMock := newMockDB()
-+		shopMock.ExpectBegin()
++		expectBegin(shopMock, 4)
 +		shopMock.ExpectExec(restoreSQL).WithArgs(`app."Totals"`, definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
 +		shopMock.ExpectCommit()
-+		shopMock.ExpectBegin()
++		expectBegin(shopMock, 4)
 +		shopMock.ExpectExec(restoreSQL).WithArgs("app.empty_totals", definition, false).WillReturnResult(sqlmock.NewResult(0, 1))
 +		shopMock.ExpectExec(unpopulateSQL).WithArgs("app.empty_totals").WillReturnResult(sqlmock.NewResult(0, 1))
 +		shopMock.ExpectCommit()
-+		reportsMock.ExpectBegin()
++		expectBegin(reportsMock, 4)
 +		reportsMock.ExpectExec(restoreSQL).WithArgs("public.daily", definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
 +		reportsMock.ExpectCommit()
 +
@@ -613,11 +711,11 @@ index 0000000..c303c41
 +			{Database: "shop", Name: "app.totals", Definition: definition, Populated: true},
 +		})).To(Succeed())
 +		shop, mock := newMockDB()
-+		mock.ExpectBegin()
++		expectBegin(mock, 4)
 +		mock.ExpectExec(restoreSQL).WithArgs("app.gone", "SELECT 'it''s' AS note", true).
 +			WillReturnError(errors.New(`relation "app.gone" does not exist`))
 +		mock.ExpectRollback()
-+		mock.ExpectBegin()
++		expectBegin(mock, 4)
 +		mock.ExpectExec(restoreSQL).WithArgs("app.totals", definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
 +		mock.ExpectCommit()
 +
@@ -630,6 +728,34 @@ index 0000000..c303c41
 +		Expect(recLog.entries[0].msg).To(Equal(`Could not restore pg_ivm view app.gone in database "shop" after the major upgrade: ` +
 +			`relation "app.gone" does not exist. It keeps its contents but no longer follows its tables. Recreate it: ` +
 +			`DROP TABLE app.gone; SELECT pgivm.create_immv('app.gone', 'SELECT ''it''''s'' AS note');`))
++		Expect(recLog.entries[1].level).To(Equal("info"))
++	})
++
++	It("logs a view whose database has no pg_ivm of its own, calls nothing there, and restores the rest", func(ctx SpecContext) {
++		Expect(immv.Write(pgData, []immv.View{
++			{Database: "own", Name: "app.totals", Definition: "SELECT 1 AS one", Populated: true},
++			{Database: "shop", Name: "app.totals", Definition: definition, Populated: true},
++		})).To(Succeed())
++		own, ownMock := newMockDB()
++		expectBegin(ownMock, 0)
++		ownMock.ExpectRollback()
++		shop, shopMock := newMockDB()
++		expectBegin(shopMock, 4)
++		shopMock.ExpectExec(restoreSQL).WithArgs("app.totals", definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
++		shopMock.ExpectCommit()
++
++		reconcilePostUpgradeIMMVs(ctx, recLog, pgData, func(name string) (*sql.DB, error) {
++			return map[string]*sql.DB{"own": own, "shop": shop}[name], nil
++		})
++
++		Expect(ownMock.ExpectationsWereMet()).To(Succeed())
++		Expect(shopMock.ExpectationsWereMet()).To(Succeed())
++		Expect(recordExists()).To(BeFalse())
++		Expect(recLog.entries).To(HaveLen(2))
++		Expect(recLog.entries[0].level).To(Equal("error"))
++		Expect(recLog.entries[0].msg).To(Equal(`Could not restore pg_ivm view app.totals in database "own" after the major upgrade: ` +
++			immv.ErrNotPgIvm.Error() + `. It keeps its contents but no longer follows its tables. Recreate it: ` +
++			`DROP TABLE app.totals; SELECT pgivm.create_immv('app.totals', 'SELECT 1 AS one');`))
 +		Expect(recLog.entries[1].level).To(Equal("info"))
 +	})
 +
@@ -669,10 +795,10 @@ index 6147d99..4d91383 100644
  }
 diff --git a/internal/management/immv/immv.go b/internal/management/immv/immv.go
 new file mode 100644
-index 0000000..b8b9cd3
+index 0000000..aff5c85
 --- /dev/null
 +++ b/internal/management/immv/immv.go
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,249 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -714,6 +840,8 @@ index 0000000..b8b9cd3
 +	"fmt"
 +	"os"
 +	"path/filepath"
++
++	"github.com/lib/pq"
 +)
 +
 +// RestoreFileName is the file in PGDATA that carries the IMMVs a major
@@ -732,12 +860,47 @@ index 0000000..b8b9cd3
 +	Populated bool `json:"populated"`
 +}
 +
++// ErrNotPgIvm is returned, and nothing in schema pgivm is called, when the
++// objects a call there would use are not extension pg_ivm's own.
++var ErrNotPgIvm = errors.New("schema pgivm does not hold extension pg_ivm's own objects; " +
++	"drop the schema unless pg_ivm made it, then install or update pg_ivm")
++
++// The functions of pg_ivm this package calls, as regprocedure prints them
++// under an empty search_path.
 +const (
-+	// hasPgIvmSQL and listSQL run on a connection whose search_path is empty
-+	// (the major-upgrade Job's capture): every relation and function they
-+	// name is schema-qualified and every operator is pg_catalog's, so no
-+	// object a database defines takes part in them.
++	getDefinition = "pgivm.get_immv_def(regclass)"
++	restoreView   = "pgivm.restore_immv(text,text,boolean,boolean)"
++	refreshView   = "pgivm.refresh_immv(text,boolean)"
++)
++
++const (
++	// emptySearchPathSQL empties the transaction's search_path, whatever the
++	// connection, the database or a role sets. No statement below resolves a
++	// name through it: every relation and function they name is
++	// schema-qualified and every operator is pg_catalog's.
++	emptySearchPathSQL = `SET LOCAL search_path = ''`
++
 +	hasPgIvmSQL = `SELECT EXISTS (SELECT FROM pg_catalog.pg_extension WHERE extname OPERATOR(pg_catalog.=) 'pg_ivm')`
++
++	// lockPgIvmSQL keeps pg_ivm installed until the transaction ends: DROP
++	// EXTENSION needs a lock on this table that conflicts with it.
++	lockPgIvmSQL = `LOCK TABLE pgivm.pg_ivm_immv IN ACCESS SHARE MODE`
++
++	// ownObjectsSQL counts which of schema pgivm, its table pg_ivm_immv and
++	// the functions $1 names belong to extension pg_ivm and to a superuser.
++	ownObjectsSQL = `SELECT pg_catalog.count(d.objid)
++FROM pg_catalog.pg_extension e
++JOIN pg_catalog.pg_depend d ON d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_extension'::pg_catalog.regclass
++  AND d.refobjid OPERATOR(pg_catalog.=) e.oid AND d.deptype OPERATOR(pg_catalog.=) 'e'
++LEFT JOIN pg_catalog.pg_namespace n ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_namespace'::pg_catalog.regclass
++  AND n.oid OPERATOR(pg_catalog.=) d.objid AND n.nspname OPERATOR(pg_catalog.=) 'pgivm'
++LEFT JOIN pg_catalog.pg_class c ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass
++  AND c.oid OPERATOR(pg_catalog.=) d.objid AND c.oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass('pgivm.pg_ivm_immv')
++LEFT JOIN pg_catalog.pg_proc p ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass
++  AND p.oid OPERATOR(pg_catalog.=) d.objid
++  AND p.oid::pg_catalog.regprocedure::pg_catalog.text OPERATOR(pg_catalog.=) ANY ($1::pg_catalog.text[])
++JOIN pg_catalog.pg_roles r ON r.oid OPERATOR(pg_catalog.=) COALESCE(n.nspowner, c.relowner, p.proowner)
++WHERE e.extname OPERATOR(pg_catalog.=) 'pg_ivm' AND r.rolsuper`
 +
 +	listSQL = `SELECT pg_catalog.format('%I.%I', n.nspname, c.relname), pgivm.get_immv_def(i.immvrelid), i.ispopulated
 +FROM pgivm.pg_ivm_immv i
@@ -756,16 +919,60 @@ index 0000000..b8b9cd3
 +	unpopulateSQL = `SELECT pgivm.refresh_immv($1, false)`
 +)
 +
-+// Capture lists the IMMVs in database, none when pg_ivm is not installed.
++// holdPgIvm readies tx to call functions, which name functions of pg_ivm, as
++// the superuser. Every call into schema pgivm comes after it, in the same
++// transaction. It returns ErrNotPgIvm unless the schema, its table and
++// functions are pg_ivm's own, and they stay so until tx ends.
++//
++// The objects are checked before the lock, so a database without them is
++// told apart from one that cannot be read, and again under the lock, because
++// only that answer still holds when tx makes its calls.
++func holdPgIvm(ctx context.Context, tx *sql.Tx, functions ...string) error {
++	if _, err := tx.ExecContext(ctx, emptySearchPathSQL); err != nil {
++		return err
++	}
++	if err := checkPgIvm(ctx, tx, functions); err != nil {
++		return err
++	}
++	if _, err := tx.ExecContext(ctx, lockPgIvmSQL); err != nil {
++		return err
++	}
++	return checkPgIvm(ctx, tx, functions)
++}
++
++func checkPgIvm(ctx context.Context, tx *sql.Tx, functions []string) error {
++	var own int
++	if err := tx.QueryRowContext(ctx, ownObjectsSQL, pq.Array(functions)).Scan(&own); err != nil {
++		return err
++	}
++	// The schema, its table and each function.
++	if own != 2+len(functions) {
++		return ErrNotPgIvm
++	}
++	return nil
++}
++
++// Capture lists the IMMVs in database, none when pg_ivm is not installed. It
++// returns ErrNotPgIvm when it cannot use pg_ivm to read them.
 +func Capture(ctx context.Context, db *sql.DB, database string) ([]View, error) {
++	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
++	if err != nil {
++		return nil, err
++	}
++	defer func() {
++		_ = tx.Rollback()
++	}()
 +	var installed bool
-+	if err := db.QueryRowContext(ctx, hasPgIvmSQL).Scan(&installed); err != nil {
++	if err := tx.QueryRowContext(ctx, hasPgIvmSQL).Scan(&installed); err != nil {
 +		return nil, err
 +	}
 +	if !installed {
 +		return nil, nil
 +	}
-+	rows, err := db.QueryContext(ctx, listSQL)
++	if err := holdPgIvm(ctx, tx, getDefinition); err != nil {
++		return nil, err
++	}
++	rows, err := tx.QueryContext(ctx, listSQL)
 +	if err != nil {
 +		return nil, err
 +	}
@@ -783,7 +990,9 @@ index 0000000..b8b9cd3
 +	return views, rows.Err()
 +}
 +
-+// Restore re-registers view on the upgraded server, in one transaction.
++// Restore re-registers view on the upgraded server, in one transaction. It
++// returns ErrNotPgIvm, and leaves the view as it is, when the pg_ivm it would
++// call is not there.
 +func Restore(ctx context.Context, db *sql.DB, view View) error {
 +	tx, err := db.BeginTx(ctx, nil)
 +	if err != nil {
@@ -792,6 +1001,9 @@ index 0000000..b8b9cd3
 +	defer func() {
 +		_ = tx.Rollback()
 +	}()
++	if err := holdPgIvm(ctx, tx, restoreView, refreshView); err != nil {
++		return err
++	}
 +	if _, err := tx.ExecContext(ctx, restoreSQL, view.Name, view.Definition, view.Populated); err != nil {
 +		return err
 +	}
@@ -838,10 +1050,10 @@ index 0000000..b8b9cd3
 +}
 diff --git a/internal/management/immv/immv_test.go b/internal/management/immv/immv_test.go
 new file mode 100644
-index 0000000..ca786ce
+index 0000000..d77ef71
 --- /dev/null
 +++ b/internal/management/immv/immv_test.go
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,253 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -869,9 +1081,11 @@ index 0000000..ca786ce
 +	"os"
 +	"path/filepath"
 +	"regexp"
++	"slices"
 +	"strings"
 +
 +	"github.com/DATA-DOG/go-sqlmock"
++	"github.com/lib/pq"
 +
 +	. "github.com/onsi/ginkgo/v2"
 +	. "github.com/onsi/gomega"
@@ -885,9 +1099,23 @@ index 0000000..ca786ce
 +		return db, mock
 +	}
 +	definition := " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
++	expectOwn := func(mock sqlmock.Sqlmock, own int, functions ...string) {
++		mock.ExpectQuery(ownObjectsSQL).WithArgs(pq.Array(functions)).
++			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(own))
++	}
++	expectHold := func(mock sqlmock.Sqlmock, functions ...string) {
++		mock.ExpectExec(emptySearchPathSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++		expectOwn(mock, 2+len(functions), functions...)
++		mock.ExpectExec(lockPgIvmSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++		expectOwn(mock, 2+len(functions), functions...)
++	}
++	expectInstalled := func(mock sqlmock.Sqlmock, installed bool) {
++		mock.ExpectBegin()
++		mock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(installed))
++	}
 +
 +	It("names every object it reads or calls with its schema, and only pg_catalog's operators", func() {
-+		for _, query := range []string{hasPgIvmSQL, listSQL, restoreSQL, unpopulateSQL} {
++		for _, query := range []string{hasPgIvmSQL, lockPgIvmSQL, ownObjectsSQL, listSQL, restoreSQL, unpopulateSQL} {
 +			Expect(searchPathNames(query)).To(BeEmpty(), "%s", query)
 +		}
 +		Expect(searchPathNames(`SELECT format('%I = %I', 1), c.oid = i.immvrelid FROM pg_class c ` +
@@ -897,7 +1125,8 @@ index 0000000..ca786ce
 +
 +	It("captures nothing from a database without pg_ivm", func(ctx SpecContext) {
 +		db, mock := newMockDB()
-+		mock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
++		expectInstalled(mock, false)
++		mock.ExpectRollback()
 +		views, err := Capture(ctx, db, "shop")
 +		Expect(err).ToNot(HaveOccurred())
 +		Expect(views).To(BeEmpty())
@@ -906,10 +1135,12 @@ index 0000000..ca786ce
 +
 +	It("captures each IMMV's name, definition and populated state", func(ctx SpecContext) {
 +		db, mock := newMockDB()
-+		mock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
++		expectInstalled(mock, true)
++		expectHold(mock, getDefinition)
 +		mock.ExpectQuery(listSQL).WillReturnRows(sqlmock.NewRows([]string{"name", "def", "populated"}).
 +			AddRow(`app."Totals"`, definition, true).
 +			AddRow("app.empty_totals", definition, false))
++		mock.ExpectRollback()
 +		views, err := Capture(ctx, db, "shop")
 +		Expect(err).ToNot(HaveOccurred())
 +		Expect(views).To(Equal([]View{
@@ -921,8 +1152,10 @@ index 0000000..ca786ce
 +
 +	It("fails the capture when pg_ivm cannot describe an IMMV", func(ctx SpecContext) {
 +		db, mock := newMockDB()
-+		mock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
++		expectInstalled(mock, true)
++		expectHold(mock, getDefinition)
 +		mock.ExpectQuery(listSQL).WillReturnError(errors.New("function pgivm.get_immv_def(oid) does not exist"))
++		mock.ExpectRollback()
 +		_, err := Capture(ctx, db, "shop")
 +		Expect(err).To(MatchError(ContainSubstring("get_immv_def")))
 +	})
@@ -930,6 +1163,7 @@ index 0000000..ca786ce
 +	It("restores a populated IMMV with its contents regenerated", func(ctx SpecContext) {
 +		db, mock := newMockDB()
 +		mock.ExpectBegin()
++		expectHold(mock, restoreView, refreshView)
 +		mock.ExpectExec(restoreSQL).WithArgs(`app."Totals"`, definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
 +		mock.ExpectCommit()
 +		Expect(Restore(ctx, db, View{Database: "shop", Name: `app."Totals"`, Definition: definition, Populated: true})).
@@ -940,6 +1174,7 @@ index 0000000..ca786ce
 +	It("returns an IMMV refreshed WITH NO DATA to that state", func(ctx SpecContext) {
 +		db, mock := newMockDB()
 +		mock.ExpectBegin()
++		expectHold(mock, restoreView, refreshView)
 +		mock.ExpectExec(restoreSQL).WithArgs("app.empty_totals", definition, false).WillReturnResult(sqlmock.NewResult(0, 1))
 +		mock.ExpectExec(unpopulateSQL).WithArgs("app.empty_totals").WillReturnResult(sqlmock.NewResult(0, 1))
 +		mock.ExpectCommit()
@@ -950,8 +1185,74 @@ index 0000000..ca786ce
 +	It("rolls a failed restore back", func(ctx SpecContext) {
 +		db, mock := newMockDB()
 +		mock.ExpectBegin()
++		expectHold(mock, restoreView, refreshView)
 +		mock.ExpectExec(restoreSQL).WithArgs("app.totals", definition, true).
 +			WillReturnError(errors.New(`relation "app.totals" does not exist`))
++		mock.ExpectRollback()
++		err := Restore(ctx, db, View{Database: "shop", Name: "app.totals", Definition: definition, Populated: true})
++		Expect(err).To(MatchError(ContainSubstring("does not exist")))
++		Expect(mock.ExpectationsWereMet()).To(Succeed())
++	})
++
++	// sqlmock refuses any statement these specs do not expect, so each one
++	// also says that nothing in schema pgivm was called.
++	Describe("when schema pgivm does not hold pg_ivm's own objects", func() {
++		view := View{Database: "shop", Name: "app.totals", Definition: definition}
++
++		It("captures nothing", func(ctx SpecContext) {
++			db, mock := newMockDB()
++			expectInstalled(mock, true)
++			mock.ExpectExec(emptySearchPathSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++			expectOwn(mock, 2, getDefinition)
++			mock.ExpectRollback()
++			views, err := Capture(ctx, db, "shop")
++			Expect(err).To(MatchError(ErrNotPgIvm))
++			Expect(views).To(BeEmpty())
++			Expect(mock.ExpectationsWereMet()).To(Succeed())
++		})
++
++		It("captures nothing when only the check under the lock says so", func(ctx SpecContext) {
++			db, mock := newMockDB()
++			expectInstalled(mock, true)
++			mock.ExpectExec(emptySearchPathSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++			expectOwn(mock, 3, getDefinition)
++			mock.ExpectExec(lockPgIvmSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++			expectOwn(mock, 0, getDefinition)
++			mock.ExpectRollback()
++			_, err := Capture(ctx, db, "shop")
++			Expect(err).To(MatchError(ErrNotPgIvm))
++			Expect(mock.ExpectationsWereMet()).To(Succeed())
++		})
++
++		It("restores nothing", func(ctx SpecContext) {
++			db, mock := newMockDB()
++			mock.ExpectBegin()
++			mock.ExpectExec(emptySearchPathSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++			expectOwn(mock, 3, restoreView, refreshView)
++			mock.ExpectRollback()
++			Expect(Restore(ctx, db, view)).To(MatchError(ErrNotPgIvm))
++			Expect(mock.ExpectationsWereMet()).To(Succeed())
++		})
++
++		It("restores nothing when only the check under the lock says so", func(ctx SpecContext) {
++			db, mock := newMockDB()
++			mock.ExpectBegin()
++			mock.ExpectExec(emptySearchPathSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++			expectOwn(mock, 4, restoreView, refreshView)
++			mock.ExpectExec(lockPgIvmSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++			expectOwn(mock, 0, restoreView, refreshView)
++			mock.ExpectRollback()
++			Expect(Restore(ctx, db, view)).To(MatchError(ErrNotPgIvm))
++			Expect(mock.ExpectationsWereMet()).To(Succeed())
++		})
++	})
++
++	It("restores nothing when the lock is refused", func(ctx SpecContext) {
++		db, mock := newMockDB()
++		mock.ExpectBegin()
++		mock.ExpectExec(emptySearchPathSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++		expectOwn(mock, 4, restoreView, refreshView)
++		mock.ExpectExec(lockPgIvmSQL).WillReturnError(errors.New(`relation "pgivm.pg_ivm_immv" does not exist`))
 +		mock.ExpectRollback()
 +		err := Restore(ctx, db, View{Database: "shop", Name: "app.totals", Definition: definition, Populated: true})
 +		Expect(err).To(MatchError(ContainSubstring("does not exist")))
@@ -987,7 +1288,8 @@ index 0000000..ca786ce
 +
 +// searchPathNames lists what query leaves to the search_path to resolve: an
 +// operator not written as OPERATOR(pg_catalog.<op>), and a relation or
-+// function named without its schema. String literals are skipped.
++// function named without its schema. String literals are skipped, and so are
++// EXISTS, ANY and COALESCE, which are syntax and take no schema.
 +func searchPathNames(query string) []string {
 +	query = regexp.MustCompile(`'(?:[^']|'')*'`).ReplaceAllString(query, "''")
 +	query = regexp.MustCompile(`OPERATOR\(pg_catalog\.[^)\s]+\)`).ReplaceAllString(query, " ")
@@ -997,8 +1299,9 @@ index 0000000..ca786ce
 +			names = append(names, match[1])
 +		}
 +	}
++	syntax := []string{"EXISTS", "ANY", "COALESCE"}
 +	for _, match := range regexp.MustCompile(`([\w.]+)\s*\(`).FindAllStringSubmatch(query, -1) {
-+		if !strings.Contains(match[1], ".") && !strings.EqualFold(match[1], "EXISTS") {
++		if !strings.Contains(match[1], ".") && !slices.Contains(syntax, strings.ToUpper(match[1])) {
 +			names = append(names, match[1]+"(")
 +		}
 +	}
