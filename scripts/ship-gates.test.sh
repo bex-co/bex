@@ -24,6 +24,7 @@ export BEX_SHIP_GATES_STATUS_DIR="$tmp/detach"
 export BEX_HEAVY_LOCK_FILE="$tmp/heavy.lock"
 unset BEX_HEAVY_LOCK_HELD
 unset GOFLAGS # the gate sets it
+unset GOTOOLCHAIN # actions/setup-go exports local, and the stub below logs what the gate itself passes on
 
 fail() {
   echo "FAIL: $*" >&2
