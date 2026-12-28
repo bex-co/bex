@@ -39,7 +39,7 @@ type = "kubernetes"
 # makes plain `dockerd` start (w9-routine/169), also where Docker is installed
 # later (w9-routine/179).
 # Published by sandbox-execd-image.yml; pinned here by digest.
-execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-6ff369c7e445d60fac05591aba931044afd28815@sha256:f10d7abdc5180706f37840718f811278e36265c1cb78a33c608776917931e006"
+execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-39c55915d82a53f8869bd50b2e41f9e673c57542@sha256:17cb5f89c0b1b280697d7257cac6da07fb228a5bfd6432199eb82f5bd0303ff5"
 
 # gVisor is the host/kernel boundary. A missing RuntimeClass fails scheduling
 # rather than falling back to runc. `gvisor-docker` is gVisor with the raw
