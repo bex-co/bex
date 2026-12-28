@@ -499,64 +499,118 @@ func TestActiveConnectionsGuardsRunAuthzThenValidation(t *testing.T) {
 	}
 }
 
-// TestDatastoreInstanceCountOnPrometheus evaluates a datastore's instance
-// count in Prometheus's engine (w6/455): its own instances alone, 0 while none
-// runs, as Render answers a suspended Postgres, and no sample where a node's
-// cAdvisor or Prometheus itself was away, when nobody knows.
-func TestDatastoreInstanceCountOnPrometheus(t *testing.T) {
+// TestInstanceCountOnPrometheus evaluates the instance count of a datastore
+// (w6/455) and of a service (w6/479) in Prometheus's engine: its own instances
+// alone, 0 while none runs, as Render answers a suspended one, and no sample
+// where nobody knows, since a node's cAdvisor or Prometheus itself was away. A
+// gap in the monitoring must never read as a stopped service.
+func TestInstanceCountOnPrometheus(t *testing.T) {
 	promtool, err := exec.LookPath("promtool")
 	if err != nil {
 		testenv.Skip(t, "promtool not on PATH")
 	}
-	count := func(resource string, resolution time.Duration) string {
-		return promDatastoreResourceQuery(DatastoreResourceRequest{
-			Kind: DatastoreDatabase, Namespace: "ns", Resource: resource, Container: postgresContainer,
-			Metric: MetricInstanceCount, Resolution: resolution,
-		})
+	datastore := func(resource string) func(time.Duration) string {
+		return func(resolution time.Duration) string {
+			return promDatastoreResourceQuery(DatastoreResourceRequest{
+				Kind: DatastoreDatabase, Namespace: "ns", Resource: resource, Container: postgresContainer,
+				Metric: MetricInstanceCount, Resolution: resolution,
+			})
+		}
 	}
+	service := func(app string, zeroWhenNone bool) func(time.Duration) string {
+		return func(resolution time.Duration) string {
+			return promResourceQueryFor(ResourceMetricsRangeRequest{
+				Namespace: "ns", App: app, NotBefore: time.Unix(1, 0), ZeroWhenNone: zeroWhenNone,
+				Metric: MetricInstanceCount, Resolution: resolution,
+			})
+		}
+	}
+	pg, ha := datastore("pg"), datastore("ha")
+	web, asleep, job := service("web", true), service("asleep", true), service("job", false)
+	onA, onB := service("on-a", true), service("on-b", true)
 	var b strings.Builder
 	b.WriteString("rule_files: []\nevaluation_interval: 15s\ntests:\n  - interval: 15s\n    input_series:\n")
 	workingSet := func(namespace, pod, container string) string {
 		return fmt.Sprintf(`container_memory_working_set_bytes{namespace=%q,pod=%q,container=%q}`, namespace, pod, container)
 	}
 	for _, s := range []struct{ series, values string }{
-		// Node b's cAdvisor answers no scrape from 8m, and Prometheus takes
-		// none from 14m.
-		{`up{job="kubernetes-cadvisor",node="a"}`, "1x56"},
-		{`up{job="kubernetes-cadvisor",node="b"}`, "1x31 0x15 1x7"},
-		{`up{job="bex-api"}`, "0x56"},
-		// pg runs until it is suspended at 3m, its sidecar and all.
+		// Node b's cAdvisor answers no scrape from 8m to 11m45s. Prometheus
+		// stops at 14m and starts at 20m, and reads node a 15 seconds before
+		// node b each time, and kube-state-metrics with node a.
+		{`up{job="kubernetes-cadvisor",node="a"}`, "1x55 _x24 1x16"},
+		{`up{job="kubernetes-cadvisor",node="b"}`, "1x31 0x15 1x8 _x24 1x15"},
+		{`kube_node_info{node="a"}`, "1x55 _x24 1x16"},
+		{`kube_node_info{node="b"}`, "1x55 _x24 1x16"},
+		{`up{job="bex-api"}`, "0x96"},
+		// pg and web run until they are suspended at 3m, sidecar and all.
 		{workingSet("ns", "pg-1", "postgres"), "5x12"},
 		{workingSet("ns", "pg-1", "plugin-barman-cloud"), "5x12"},
+		{workingSet("ns", "web-5f6d7c8b9-abcde", "app"), "5x12"},
+		{workingSet("ns", "web-5f6d7c8b9-fghij", "app"), "5x12"},
 		// ha is a primary and a standby.
 		{workingSet("ns", "ha-1", "postgres"), "5x56"},
 		{workingSet("ns", "ha-2", "postgres"), "5x56"},
-		// None of these is an instance of pg.
+		// Each of these runs all along. A sample carries cAdvisor's time, here
+		// 30 seconds before its scrape's, but for on-b's from 20m.
+		{workingSet("ns", "on-a-5f6d7c8b9-abcde", "app"), "5x53 _x24 5x18"},
+		{workingSet("ns", "on-b-5f6d7c8b9-abcde", "app"), "5x29 _x16 5x8 _x26 5x15"},
+		// A cron job's run.
+		{workingSet("ns", "job-29000000-abcde", "app"), "5x12"},
+		// None of these is an instance of pg, web or asleep.
 		{workingSet("ns", "pg-1-initdb-x2k4p", "postgres"), "5x56"},
 		{workingSet("ns", "pg-extra-1", "postgres"), "5x56"},
 		{workingSet("other", "pg-1", "postgres"), "5x56"},
+		{workingSet("ns", "web-api-5f6d7c8b9-abcde", "app"), "5x56"},
+		{workingSet("other", "asleep-5f6d7c8b9-abcde", "app"), "5x56"},
 	} {
 		fmt.Fprintf(&b, "      - series: '%s'\n        values: '%s'\n", s.series, s.values)
 	}
 	b.WriteString("    promql_expr_test:\n")
 	const unknown = -1
 	for _, tc := range []struct {
-		at, resource string
-		step         time.Duration
-		want         float64
+		at    string
+		count func(time.Duration) string
+		step  time.Duration
+		want  float64
 	}{
-		{"2m", "pg", time.Minute, 1},
-		{"6m", "pg", time.Minute, 0},
+		{"2m", pg, time.Minute, 1},
+		{"6m", pg, time.Minute, 0},
 		// A coarse step holds the most instances that ran inside it.
-		{"6m", "pg", 5 * time.Minute, 1},
-		{"10m", "pg", time.Minute, unknown},
-		{"13m30s", "pg", time.Minute, 0},
-		{"17m", "pg", time.Minute, unknown},
-		{"2m", "ha", time.Minute, 2},
+		{"6m", pg, 5 * time.Minute, 1},
+		{"10m", pg, time.Minute, unknown},
+		{"13m30s", pg, time.Minute, 0},
+		{"17m", pg, time.Minute, unknown},
+		{"2m", ha, time.Minute, 2},
 		// An instance that reports counts, whichever node is away.
-		{"10m", "ha", time.Minute, 2},
+		{"10m", ha, time.Minute, 2},
+
+		{"2m", web, time.Minute, 2},
+		{"6m", web, time.Minute, 0},
+		{"6m", web, 5 * time.Minute, 2},
+		{"13m30s", web, 5 * time.Minute, 0},
+		{"10m", web, time.Minute, unknown},
+		{"10m", web, 5 * time.Minute, unknown},
+		{"6m", asleep, time.Minute, 0},
+		// A service that runs is never 0: not as its node goes away, nor as
+		// Prometheus stops, when its samples run out before its node's
+		// scrapes, nor as Prometheus starts, when only node a has a sample.
+		{"10m", onA, time.Minute, 1},
+		{"9m10s", onB, time.Minute, unknown},
+		{"10m", onB, time.Minute, unknown},
+		{"13m30s", onB, time.Minute, 1},
+		{"14m50s", onA, time.Minute, unknown},
+		{"15m10s", onB, time.Minute, unknown},
+		{"17m", onA, time.Minute, unknown},
+		{"20m5s", onA, time.Minute, 1},
+		{"20m5s", onB, time.Minute, unknown},
+		{"20m5s", asleep, time.Minute, unknown},
+		{"20m30s", onB, time.Minute, 1},
+		{"20m30s", asleep, time.Minute, 0},
+		// A cron job is not counted between its runs.
+		{"2m", job, time.Minute, 1},
+		{"6m", job, time.Minute, unknown},
 	} {
-		fmt.Fprintf(&b, "      - expr: '%s'\n        eval_time: %s\n        exp_samples:\n", count(tc.resource, tc.step), tc.at)
+		fmt.Fprintf(&b, "      - expr: '%s'\n        eval_time: %s\n        exp_samples:\n", tc.count(tc.step), tc.at)
 		if tc.want != unknown {
 			fmt.Fprintf(&b, "          - labels: '{}'\n            value: %g\n", tc.want)
 		}

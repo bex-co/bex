@@ -359,10 +359,13 @@ type ResourceMetricsRangeRequest struct {
 	App       string
 	// NotBefore excludes pods created before it — an earlier App of the same
 	// name, whose pods share App's name shape (w8/m124). Zero: no exclusion.
-	NotBefore  time.Time
-	Metric     string // cpu | memory | instance_count
-	Start, End time.Time
-	Resolution time.Duration
+	NotBefore time.Time
+	// ZeroWhenNone makes an instance_count step that no pod reported in 0, not
+	// a gap, unless the monitoring itself was away (zeroWhereNone).
+	ZeroWhenNone bool
+	Metric       string // cpu | memory | instance_count
+	Start, End   time.Time
+	Resolution   time.Duration
 }
 
 // ResourceMetricsRangeSource returns stepped resource time-series for an App over
@@ -1430,13 +1433,14 @@ func (s *Service) rangedResourceSeries(ctx context.Context, q MetricQuery, app *
 		// cAdvisor series carry the pod's namespace; under ADR043 that is the
 		// App's per-tenant `<ws>` namespace, so resolve it from the app name rather
 		// than pinning the shared namespace (which the migration emptied of pods).
-		Namespace:  app.Namespace,
-		App:        app.Name,
-		NotBefore:  core.CreatedAt(app),
-		Metric:     metric,
-		Start:      q.Start,
-		End:        q.End,
-		Resolution: q.Resolution,
+		Namespace:    app.Namespace,
+		App:          app.Name,
+		NotBefore:    core.CreatedAt(app),
+		ZeroWhenNone: !instancesNotCounted(app.Spec.Type),
+		Metric:       metric,
+		Start:        q.Start,
+		End:          q.End,
+		Resolution:   q.Resolution,
 	})
 	if err != nil {
 		return nil, err
@@ -1658,7 +1662,8 @@ func (s *Service) instanceCountMetric(ctx context.Context, q MetricQuery, app *a
 
 // instancesNotCounted reports whether Render's REST instance-count answers a
 // service of type typ no series: a cron job, running or suspended, and a
-// static site (read live 2026-12-27, w6/455).
+// static site (read live 2026-12-27, w6/455). GraphQL answers them the pods
+// that ran, with no 0 between them.
 func instancesNotCounted(typ string) bool {
 	return typ == appv1alpha1.TypeCronJob || typ == appv1alpha1.TypeStaticSite
 }

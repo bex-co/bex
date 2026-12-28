@@ -304,7 +304,8 @@ func NewPrometheusResourceSource(base string, hc *http.Client) ResourceMetricsRa
 //
 //   - cpu:            per-pod rate of container_cpu_usage_seconds_total (cores)
 //   - memory:         per-pod sum of container_memory_working_set_bytes (bytes)
-//   - instance_count: count of pods with live cAdvisor series
+//   - instance_count: count of pods with live cAdvisor series, 0 where there
+//     are none (ZeroWhenNone)
 //
 // kubelet metrics carry pod NAMES but not pod labels (there is no
 // app.bex.co/app to match on), so an App's pods are matched by the Deployment
@@ -346,8 +347,11 @@ func promResourceQueryFor(req ResourceMetricsRangeRequest) string {
 	case MetricMemory, MetricCPU:
 		return own(resourceUsageQuery(req.Metric, containers, req.Resolution))
 	case MetricInstanceCount:
-		live := fmt.Sprintf(`count(%s)`, own(livePods(egressquery.PodNameMatcher(req.Namespace, req.App))))
-		return mostInStep(live, req.Resolution)
+		count := mostInStep(own(livePods(egressquery.PodNameMatcher(req.Namespace, req.App))), req.Resolution)
+		if req.ZeroWhenNone {
+			return zeroWhereNone(count)
+		}
+		return count
 	}
 	return own(resourceUsageQuery(MetricCPU, containers, req.Resolution))
 }
@@ -373,15 +377,45 @@ func livePods(matchers string) string {
 	return fmt.Sprintf(`sum by (pod) (count_over_time(container_memory_working_set_bytes{%s}[%ds])) > 0`, matchers, instanceLivenessSeconds)
 }
 
-// mostInStep is an instance count over a coarse step: the most instances live
-// at once inside it, not a count over the whole step, since sequential runs in
-// one step never add up to instances that did not run together.
-func mostInStep(count string, resolution time.Duration) string {
+// mostInStep counts the live pods, a sample each. Over a coarse step it is the
+// most instances live at once inside it, not a count over the whole step, since
+// sequential runs in one step never add up to instances that did not run
+// together.
+func mostInStep(live string, resolution time.Duration) string {
+	count := fmt.Sprintf(`count(%s)`, live)
 	if window := bucketWindow(resolution); window > instanceLivenessSeconds {
 		return fmt.Sprintf(`max_over_time((%s)[%ds:%ds])`, count, window, scrapeSubstep)
 	}
 	return count
 }
+
+// zeroWhereNone answers 0 where an instance count has no sample, as Render
+// answers a suspended Postgres (read live 2026-12-27, w6/455) and web service
+// (2026-12-28, w6/479), and keeps the gap where everyNodeScraped has none
+// either. It takes the count of the whole step (mostInStep), so a step is 0
+// when nothing ran in it and every node was read as it ended.
+func zeroWhereNone(count string) string {
+	return fmt.Sprintf(`%s or 0 * (%s)`, count, everyNodeScraped)
+}
+
+// nodeScrapedSeconds is how recently every node's cAdvisor must have answered a
+// scrape for a silent pod to count as stopped (everyNodeScraped). It is well
+// inside instanceLivenessSeconds because a pod's samples carry cAdvisor's own
+// time, up to about 20 seconds before the scrape's: over the same 90 seconds, a
+// running pod's last sample ran out before its node's last scrape as an outage
+// began, and the count read 0 (production's outages, w6/479). It tolerates two
+// missed 15s scrapes.
+const nodeScrapedSeconds = instanceLivenessSeconds / 2
+
+// everyNodeScraped has a sample only where every node's cAdvisor answered a
+// scrape inside nodeScrapedSeconds: there an instance that reported nothing was
+// not running, and anywhere else it is unknown. No target failed throughout,
+// and none of the nodes kube-state-metrics lists is without a sample. The
+// second half is what holds as Prometheus starts: the nodes' first scrapes
+// spread over some 15 seconds, and those that have one would answer for the
+// rest (one of 17 nodes, in production).
+var everyNodeScraped = fmt.Sprintf(`min(%[1]s) == 1 and count(kube_node_info) == count(kube_node_info and on(node) %[1]s)`,
+	fmt.Sprintf(`max_over_time(up{job="kubernetes-cadvisor"}[%ds])`, nodeScrapedSeconds))
 
 // serviceContainers selects a service's own containers: its pods
 // (egressquery.PodNameMatcher) without the platform's edge-cache sidecar,
@@ -862,11 +896,6 @@ func NewPrometheusDatastoreResourceSource(base string, hc *http.Client) Datastor
 	}
 }
 
-// everyNodeScraped has a sample, 1, only where every node's cAdvisor answered a
-// scrape inside the liveness window: there an instance that reported nothing
-// was not running, and anywhere else it is unknown.
-var everyNodeScraped = fmt.Sprintf(`min(max_over_time(up{job="kubernetes-cadvisor"}[%ds])) == 1`, instanceLivenessSeconds)
-
 // promDatastoreResourceQuery builds the PromQL for a datastore resource series.
 // The container matcher keeps sidecars (the Valkey exporter) and cAdvisor's
 // pod-level aggregate out; the anchored pod regex keeps CNPG's initdb/join Job
@@ -876,10 +905,7 @@ func promDatastoreResourceQuery(req DatastoreResourceRequest) string {
 		req.Namespace, instancePods(req.Resource), req.Container)
 	switch req.Metric {
 	case MetricInstanceCount:
-		// 0 while a suspended datastore has no instance, as Render answers
-		// one (read live 2026-12-27, w6/455), and a gap, never a 0, where
-		// Prometheus or a node's cAdvisor was away.
-		return mostInStep(fmt.Sprintf(`count(%s) or 0 * (%s)`, livePods(matchers), everyNodeScraped), req.Resolution)
+		return zeroWhereNone(mostInStep(livePods(matchers), req.Resolution))
 	case MetricCPULimit:
 		return resourceLimitQuery(matchers, "cpu")
 	case MetricMemoryLimit:
