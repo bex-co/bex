@@ -504,7 +504,7 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
 - **An address range of the customer's own** (`bip` or `default-address-pools`, in the file or on the command line) needs nothing more ([w9-routine/182](../.pm/w9-routine/blocked/182.md)): the wrapper's NAT rule holds for every source address but the sandbox's own. That one is left out because gVisor drops the sandbox's own pings under the rule.
   - **Since when:** in a customer's own image, for every sandbox created since 2026-12-28 07:21Z. The default image and an agent session's get it with the first deploy that carries `fda4fb7bb6`.
   - **In an older sandbox** only `172.16.0.0/12` and `192.168.0.0/16` have a way out. Add another range by hand, as root, once `dockerd` runs: `iptables-legacy -t nat -A POSTROUTING -s 10.211.0.0/24 -o eth0 -j MASQUERADE`.
-  - **Another `bip` than at the first start** needs nothing more either ([w9-routine/183](../.pm/w9-routine/183.md)), once new sandboxes run the images with that change. gVisor takes the old address off `docker0` when Docker asks, but answers that it cannot, and the daemon ends. So the wrapper gives `docker0` the new address before the daemon starts (`lego/backend/cmd/bex-docker-restore/bridge.go`). While a container runs that `live-restore` kept, it leaves `docker0` alone, because Docker then keeps the old range, as on any machine.
+  - **Another `bip` than at the first start** needs nothing more either ([w9-routine/183](../.pm/w9-routine/blocked/183.md)): in a customer's own image, for every sandbox created since 2026-12-28 08:52Z, and on the default image and in an agent session with the first deploy that carries `77fa9a4123`. gVisor takes the old address off `docker0` when Docker asks, but answers that it cannot, and the daemon ends. So the wrapper gives `docker0` the new address before the daemon starts (`lego/backend/cmd/bex-docker-restore/bridge.go`). While a container runs that `live-restore` kept, it leaves `docker0` alone, because Docker then keeps the old range, as on any machine.
   - **Where `dockerd` still ends** with `failed to remove current ip address from bridge`, start it once more: the old address is gone by then. That is so in an older sandbox, with a new `fixed-cidr` and no `bip`, and after a `kill -9` of a daemon whose containers still ran. Deleting `docker0` first does not help, because Docker makes it again with the old address from its own data.
 - **In a snapshot** the small file is saved with the rest of the disk. It holds no setting: the wrapper that each new sandbox brings reads Docker's version and the network whenever the daemon starts. Where there is no wrapper it starts the image's own daemon.
 - **What the image needs:** `iptables-legacy`, which Debian's and Ubuntu's `iptables` package and `docker:dind` have, and which Alpine has as a package of its own. Without it `dockerd` starts and says what is missing: containers on a bridge have no way out. In an image with no `ip` command the wrapper takes 1,450 for the MTU.
@@ -512,7 +512,7 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
 
 `scripts/sandbox-own-image-docker-check.sh` checks the wrapper in CI for Docker 27, 28 and 29, under the pool's own gVisor.
 
-**Walked on production, 2026-12-27** (pin `3d61c8dcb608`), and on 2026-12-28 the two images with a `daemon.json` (execd image `7a0163ba81`), the one without Docker (`cf0a99fe67`) and the two address ranges (`6ff369c7e4`), with Docker 29.10.2 in `bex-canary`:
+**Walked on production, 2026-12-27** (pin `3d61c8dcb608`), and on 2026-12-28 the two images with a `daemon.json` (execd image `7a0163ba81`), the one without Docker (`cf0a99fe67`), the two address ranges (`6ff369c7e4`) and the change of range (`39c55915d8`), with Docker 29.10.2 in `bex-canary`:
 
 | Imported image | Result |
 | --- | --- |
@@ -523,6 +523,7 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
 | `debian:12-slim`, Docker installed in the sandbox with Docker's own script | plain `dockerd`, `hello-world`, the same Compose service, MTU 1450 and a way out from the bridge. After a suspension it starts again with its images. The same in a sandbox restored from a filesystem snapshot that was taken before the installation |
 | `docker:29-dind`, with `dockerd --bip 10.211.0.1/24` | a container on the bridge fetches a page from the internet |
 | `debian:12-slim`, Docker installed in the sandbox, with a `default-address-pools` of `10.210.0.0/16` in its `daemon.json` | containers on the bridge and on a Compose network fetch a page from the internet, after a suspension too |
+| both of these images, `dockerd` first with its defaults, then with `--bip 10.212.0.1/24`, then with a `bip` of `10.213.0.1/24` in `daemon.json` | it starts each time, and a container on the bridge has the new range and fetches a page. The same in a sandbox restored from a filesystem snapshot, with a fourth range |
 
 **What differs from a machine with Docker on it:**
 
