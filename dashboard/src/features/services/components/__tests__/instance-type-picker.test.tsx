@@ -432,7 +432,12 @@ describe("InstanceTypePicker", () => {
     await user.click(
       within(dialog).getByRole("button", { name: "Update compute" }),
     );
-    expect(updatePlan).toHaveBeenCalledWith("app", "free", "Free");
+    expect(updatePlan).toHaveBeenCalledWith(
+      "app",
+      "free",
+      "Free",
+      expect.any(Function),
+    );
   });
 
   it("does not warn about the pre-deploy command when nothing clears it", async () => {
@@ -468,7 +473,12 @@ describe("InstanceTypePicker", () => {
       within(dialog).getByRole("button", { name: "Update compute" }),
     );
 
-    expect(updatePlan).toHaveBeenCalledWith("app", "pro", "2c-4g (Pro)");
+    expect(updatePlan).toHaveBeenCalledWith(
+      "app",
+      "pro",
+      "2c-4g (Pro)",
+      expect.any(Function),
+    );
     expect(
       await screen.findByRole("button", { name: "Edit" }),
     ).toBeInTheDocument();

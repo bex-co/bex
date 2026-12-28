@@ -103,6 +103,17 @@ type DiskView struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	// tenantID is the disk's workspace: the list's ownerId filter reads it.
 	tenantID string
+	// latestDeployID is the deploy the write that answers this disk opened, ""
+	// when it opened none and on every read. GraphQL alone answers it, as
+	// Disk.latestDeployId: Render's REST disk has no such field.
+	latestDeployID string
+}
+
+// savedDiskView is d as the write that saved service answers it.
+func savedDiskView(d store.Disk, saved AppView) DiskView {
+	v := diskView(d)
+	v.latestDeployID = saved.LatestDeployID
+	return v
 }
 
 func diskView(d store.Disk) DiskView {
@@ -157,10 +168,11 @@ func (s *Service) AddDisk(ctx context.Context, serviceID, name, mountPath string
 	// Render documents the rule, not what attaching does to a delay already
 	// set: the reset is bex's choice (w6/m548 t001).
 	delayReset := ptr.Deref(a.Spec.MaxShutdownDelaySeconds, defaultMaxShutdownDelaySeconds) != defaultMaxShutdownDelaySeconds
-	if _, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+	saved, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
 		a.Spec.Disk = &appv1alpha1.DiskSpec{Name: name, MountPath: mountPath, SizeGB: sizeGB}
 		a.Spec.MaxShutdownDelaySeconds = nil
-	}); err != nil {
+	})
+	if err != nil {
 		// The row is the source of truth and the projector converges the CR on
 		// its next pass, so a failed patch is not a lost disk — but the caller
 		// still needs to know the rollout has not happened yet.
@@ -170,7 +182,7 @@ func (s *Service) AddDisk(ctx context.Context, serviceID, name, mountPath string
 	if delayReset {
 		s.RecordAppConfigChanged(ctx, a, core.AuditVerbSetMaxShutdownDelay)
 	}
-	return diskView(disk), nil
+	return savedDiskView(disk, saved), nil
 }
 
 // ListDisks returns the workspace's disks, or one service's when serviceID is
@@ -295,7 +307,7 @@ func (s *Service) UpdateDisk(ctx context.Context, diskID string, name, mountPath
 	if err != nil {
 		return DiskView{}, store.MapError(err)
 	}
-	if _, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+	saved, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
 		var restoreSnapshot string
 		if a.Spec.Disk != nil {
 			restoreSnapshot = a.Spec.Disk.RestoreSnapshot
@@ -304,11 +316,12 @@ func (s *Service) UpdateDisk(ctx context.Context, diskID string, name, mountPath
 			Name: updated.Name, MountPath: updated.MountPath, SizeGB: updated.SizeGB,
 			RestoreSnapshot: restoreSnapshot,
 		}
-	}); err != nil {
+	})
+	if err != nil {
 		return DiskView{}, fmt.Errorf("update disk: %w", err)
 	}
 	s.RecordDiskChanged(ctx, a, core.AuditVerbUpdateDisk, updated.ID, &disk.SizeGB, &updated.SizeGB)
-	return diskView(updated), nil
+	return savedDiskView(updated, saved), nil
 }
 
 // diskDetachRolls reports whether detaching a's disk rolls a release the
@@ -326,14 +339,15 @@ func diskDetachRolls(a *appv1alpha1.App) bool {
 
 // DeleteDisk detaches and destroys the volume. Render is blunt about this and
 // so is bex: "All data on the disk will be lost. The disk's associated service
-// will immediately lose access to it."
-func (s *Service) DeleteDisk(ctx context.Context, diskID string) error {
+// will immediately lose access to it." It answers the disk it destroyed, with
+// the deploy the detach opened (w7/m1098).
+func (s *Service) DeleteDisk(ctx context.Context, diskID string) (DiskView, error) {
 	disk, a, err := s.authorizeDisk(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, diskID)
 	if err != nil {
-		return err
+		return DiskView{}, err
 	}
 	if err := s.requireUnprotected(ctx, a, "delete"); err != nil {
-		return err
+		return DiskView{}, err
 	}
 	// The detach patch rolls a release, so the rollout gate refuses it under
 	// enforcement — after the row delete below would have landed, leaving
@@ -342,19 +356,20 @@ func (s *Service) DeleteDisk(ctx context.Context, diskID string) error {
 	// writes nothing. The patch's own gate stays as the backstop.
 	if diskDetachRolls(a) {
 		if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
-			return err
+			return DiskView{}, err
 		}
 	}
 	if err := s.Store.DeleteDisk(ctx, diskID); err != nil {
-		return store.MapError(err)
+		return DiskView{}, store.MapError(err)
 	}
-	if _, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+	saved, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
 		a.Spec.Disk = nil
-	}); err != nil {
-		return fmt.Errorf("detach disk: %w", err)
+	})
+	if err != nil {
+		return DiskView{}, fmt.Errorf("detach disk: %w", err)
 	}
 	s.RecordDiskChanged(ctx, a, core.AuditVerbDeleteDisk, disk.ID, nil, nil)
-	return nil
+	return savedDiskView(disk, saved), nil
 }
 
 // authorizeDisk resolves a disk id to its row and its owning App, authorizing
@@ -690,7 +705,8 @@ func (s *Service) registerDiskRoutes(mux *http.ServeMux) {
 		return s.UpdateDisk(r.Context(), r.PathValue("diskId"), req.Name, req.MountPath, req.SizeGB)
 	}))
 	mux.HandleFunc("DELETE /v1/disks/{diskId}", core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
-		return s.DeleteDisk(r.Context(), r.PathValue("diskId"))
+		_, err := s.DeleteDisk(r.Context(), r.PathValue("diskId"))
+		return err
 	}))
 }
 
@@ -752,6 +768,9 @@ var diskGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"serviceId": gqlutil.StrField(func(d DiskView) any { return d.ServiceID }),
 		"createdAt": gqlutil.TimeField(func(d DiskView) any { return d.CreatedAt }),
 		"updatedAt": gqlutil.TimeField(func(d DiskView) any { return d.UpdatedAt }),
+		// The deploy the mutation opened, as on Service: null on a read, and
+		// for a write that deployed nothing.
+		"latestDeployId": gqlutil.OptionalStrField(func(d DiskView) any { return d.latestDeployID }),
 	},
 })
 
@@ -868,11 +887,15 @@ func (s *Service) diskGQLMutationFields() graphql.Fields {
 				return s.UpdateDisk(p.Context, p.Args["id"].(string), name, mountPath, sizeGB)
 			},
 		},
+		"removeDisk": gqlutil.IDVerb(diskGQLType, s.DeleteDisk),
+		// removeDisk with a Boolean answer, which cannot name the deploy. Kept
+		// for the dashboards and clients that already call it.
 		"deleteDisk": &graphql.Field{
-			Type: graphql.Boolean,
-			Args: graphql.FieldConfigArgument{"id": gqlutil.ReqArg(graphql.String)},
+			Type:              graphql.Boolean,
+			DeprecationReason: "Use removeDisk, which answers the disk and the deploy its removal opened.",
+			Args:              graphql.FieldConfigArgument{"id": gqlutil.ReqArg(graphql.String)},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				if err := s.DeleteDisk(p.Context, p.Args["id"].(string)); err != nil {
+				if _, err := s.DeleteDisk(p.Context, p.Args["id"].(string)); err != nil {
 					return nil, err
 				}
 				return true, nil
@@ -955,7 +978,7 @@ func (s *Service) registerDiskTools(srv *mcp.Server) {
 		Title:       "Delete disk",
 		Description: "Detach and permanently destroy a persistent disk. All data on it is lost immediately.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in diskIDArgs) (*mcp.CallToolResult, deleteDiskResult, error) {
-		if err := s.DeleteDisk(ctx, in.DiskID); err != nil {
+		if _, err := s.DeleteDisk(ctx, in.DiskID); err != nil {
 			return nil, deleteDiskResult{}, err
 		}
 		return nil, deleteDiskResult{Deleted: true}, nil

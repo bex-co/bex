@@ -20,6 +20,7 @@ export function useHealthCheckPath(): UseHealthCheckPathResult {
       success: "services.healthCheckPathSuccess",
       error: "services.healthCheckPathError",
     },
+    (data) => data.setHealthCheckPath,
   );
 
   return { setHealthCheckPath: run, busy };

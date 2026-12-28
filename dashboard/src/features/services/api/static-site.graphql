@@ -33,5 +33,6 @@ mutation SetPublishPath($id: String!, $publishPath: String!) {
     id
     publishPath
     revision
+    ...StartedDeployFields
   }
 }

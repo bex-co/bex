@@ -2225,6 +2225,7 @@ const deServices: Record<string, string> = {
   "services.deployQueuedToast":
     "Das Deploy startet, sobald das aktuelle Deploy abgeschlossen ist.",
   "services.deployQueuedView": "Deploys des Dienstes ansehen.",
+  "services.deployQueuedViewEvents": "Ereignisse des Dienstes ansehen.",
   "services.deployMenuLatestBuild": "Neuesten Build deployen",
   "services.deployMenuSpecificBuild": "Bestimmten Build deployen…",
   "services.deployBuildTitle": "Bestimmten Build deployen",

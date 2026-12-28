@@ -259,7 +259,7 @@ func TestOpenReportsTheDeployItOpened(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, opened := WithOpenedDeploy(context.Background())
 			(&Tracker{Store: &fakeDeployStore{err: tc.err}}).Open(ctx, Snapshot{appID: "srv-web", generation: 1, rolls: tc.rolls}, a, store.TriggerSettingsChange)
-			if got := opened(); got != tc.want {
+			if got := opened().ID; got != tc.want {
 				t.Fatalf("opened deploy = %q, want %q", got, tc.want)
 			}
 		})

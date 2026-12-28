@@ -2112,6 +2112,7 @@ const koServices: Record<string, string> = {
   "services.deployCancelConfirm": "확인",
   "services.deployQueuedToast": "현재 배포가 끝나면 배포가 시작됩니다.",
   "services.deployQueuedView": "서비스 배포 보기",
+  "services.deployQueuedViewEvents": "서비스 이벤트 보기",
   "services.deployMenuLatestBuild": "최신 빌드 배포",
   "services.deployMenuSpecificBuild": "특정 빌드 배포…",
   "services.deployBuildTitle": "특정 빌드 배포",

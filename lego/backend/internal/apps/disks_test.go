@@ -328,7 +328,7 @@ func TestDiskVerbsRecordRendersDiskDetails(t *testing.T) {
 	if _, err := svc.UpdateDisk(ctx, created.ID, nil, nil, ptr.To(int32(20))); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("shrink error = %v, want bad request", err)
 	}
-	if err := svc.DeleteDisk(ctx, created.ID); err != nil {
+	if _, err := svc.DeleteDisk(ctx, created.ID); err != nil {
 		t.Fatalf("DeleteDisk: %v", err)
 	}
 
@@ -355,7 +355,7 @@ func TestDeleteDiskDetachesAndStopsBilling(t *testing.T) {
 		t.Fatalf("AddDisk: %v", err)
 	}
 
-	if err := svc.DeleteDisk(context.Background(), created.ID); err != nil {
+	if _, err := svc.DeleteDisk(context.Background(), created.ID); err != nil {
 		t.Fatalf("DeleteDisk: %v", err)
 	}
 	// Clearing the spec is what releases the volume; closing the row is what
@@ -379,7 +379,7 @@ func TestARefusedDiskDeleteKeepsTheDisk(t *testing.T) {
 		t.Fatalf("AddDisk: %v", err)
 	}
 	svc.Billing = &enforcingBillingGate{enforced: "tea-disks"}
-	if err := svc.DeleteDisk(context.Background(), created.ID); !errors.Is(err, core.ErrBillingEnforced) {
+	if _, err := svc.DeleteDisk(context.Background(), created.ID); !errors.Is(err, core.ErrBillingEnforced) {
 		t.Fatalf("DeleteDisk under enforcement = %v, want BILLING_ENFORCED", err)
 	}
 	if st.disks[created.ID].DeletedAt != nil {
@@ -813,7 +813,10 @@ func TestAuthorizeDiskMissingIDAuthorizesBeforeNotFound(t *testing.T) {
 		},
 		{
 			name: "DeleteDisk", verb: core.AuditVerbDeleteDisk, relation: core.RelCanCreate,
-			call: func(ctx context.Context, svc *Service, id string) error { return svc.DeleteDisk(ctx, id) },
+			call: func(ctx context.Context, svc *Service, id string) error {
+				_, err := svc.DeleteDisk(ctx, id)
+				return err
+			},
 		},
 		{
 			name: "ListDiskSnapshots", verb: "apps.ListDiskSnapshots", relation: core.RelCanView,
@@ -929,7 +932,7 @@ func TestAuthorizeDiskMissingIDAuthorizesBeforeNotFound(t *testing.T) {
 		if _, err := svc.GetDisk(ctxAs("user-a"), "dsk-foreign"); !errors.Is(err, core.ErrForbidden) {
 			t.Fatalf("GetDisk(foreign) = %v, want ErrForbidden", err)
 		}
-		if err := svc.DeleteDisk(ctxAs("user-a"), "dsk-foreign"); !errors.Is(err, core.ErrForbidden) {
+		if _, err := svc.DeleteDisk(ctxAs("user-a"), "dsk-foreign"); !errors.Is(err, core.ErrForbidden) {
 			t.Fatalf("DeleteDisk(foreign) = %v, want ErrForbidden", err)
 		}
 	})

@@ -40,24 +40,55 @@ query DiskSnapshotHealth($id: String!) {
   }
 }
 
-mutation AddDisk($serviceId: String!, $name: String!, $mountPath: String!, $sizeGB: Int) {
-  addDisk(serviceId: $serviceId, name: $name, mountPath: $mountPath, sizeGB: $sizeGB) {
+# Adding and removing a disk each deploy the service. latestDeployId is that
+# deploy: Render stays on the Disk page, so bex reads the service again rather
+# than open it (w7/m1098).
+mutation AddDisk(
+  $serviceId: String!
+  $name: String!
+  $mountPath: String!
+  $sizeGB: Int
+) {
+  addDisk(
+    serviceId: $serviceId
+    name: $name
+    mountPath: $mountPath
+    sizeGB: $sizeGB
+  ) {
     ...DiskFields
+    latestDeployId
   }
 }
 
-mutation UpdateDisk($id: String!, $name: String, $mountPath: String, $sizeGB: Int) {
+mutation UpdateDisk(
+  $id: String!
+  $name: String
+  $mountPath: String
+  $sizeGB: Int
+) {
   updateDisk(id: $id, name: $name, mountPath: $mountPath, sizeGB: $sizeGB) {
     ...DiskFields
+    latestDeployId
   }
 }
 
-mutation DeleteDisk($id: String!) {
-  deleteDisk(id: $id)
+mutation RemoveDisk($id: String!) {
+  removeDisk(id: $id) {
+    id
+    latestDeployId
+  }
 }
 
-mutation RestoreDiskSnapshot($id: String!, $snapshotKey: String!, $instanceId: String) {
-  restoreDiskSnapshot(id: $id, snapshotKey: $snapshotKey, instanceId: $instanceId) {
+mutation RestoreDiskSnapshot(
+  $id: String!
+  $snapshotKey: String!
+  $instanceId: String
+) {
+  restoreDiskSnapshot(
+    id: $id
+    snapshotKey: $snapshotKey
+    instanceId: $instanceId
+  ) {
     id
     name
     mountPath

@@ -19,6 +19,7 @@ export function usePreDeployCommand(): UsePreDeployCommandResult {
     SetPreDeployCommandDocument,
     (id: string, command: string) => ({ id, command }),
     { success: "services.preDeploySuccess", error: "services.preDeployError" },
+    (data) => data.setPreDeployCommand,
   );
 
   return { setPreDeployCommand: run, busy };

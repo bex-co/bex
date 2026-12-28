@@ -50,6 +50,30 @@ So a static site's Deploy section is Auto-Deploy and Deploy Hook, and an image-b
 
 **A member without update permission** (re-read 2026-12-15 for w1/m1200 t001, same entry; search `` title:u?`Deploy`:`Build & Deploy` ``): when the service's `updateServer` permission (`updateCronJob` for a cron job) has `hasPermission === false`, the Build item and the Deploy item each draw `ProtectedElements`' card (chunk `ProtectedElements-*.js`, its `t` export) in place of their rows. The card is a `Block` with no rows whose title is a row (`flex items-center gap-2`) of an `h2` (`type-heading-03 text-strong`) reading **Build & Deploy**, or **Deploy** for an image-backed service, in both places, and the `ProtectedEnvironment` icon (a dashed hexagon with a lock, `aria-hidden`) wrapped in a tooltip (position bottom) carrying the permission's `noPermissionMessage`, by default "You do not have permission to perform this action." The index keeps its Build (or Image) and Deploy entries and their anchors. A cron job's page does the same with `updateCronJob`. The same card stands in for **Custom Domains** (on `updateServer`), **Networking** (on its own inbound-IP permission) and **Maintenance Mode** (on its own permission), each titled with the section's own name. Re-read 2026-12-21 for w1/293 (entry `index-BUhC__N2.js`; search ``{title:`Maintenance Mode`,component:``): Networking draws the card unless the service's `updateServerIPAllowList` has `permissionLevel` `ALLOWED`, and Maintenance Mode unless `updateMaintenanceMode` has; a Free service's Maintenance Mode is the paid-only section whatever the permission, since the plan is asked first.
 
+## Which saves open their deploy
+
+Read 2026-12-28 (w7/m1098/t001) from Render's public dashboard bundle, without sign-in: entry `index-D8BgFBVb.js`, 517 chunks. The Settings pages are in that entry (sha256 `398a1a5dfc6b…`), the shared rows in the chunk it imports as `FieldWithLabel-BTcYbeee.js`, which the page's import map serves as `FieldWithLabel-BTXvdiZg.js` (sha256 `b2c8a8b28a42…`). The plan, Health Check Path and Settings handlers were read again the same day. Nothing was saved on Render.
+
+"Same page" is Render's path guard (`usePathGuard-Zc2-rkuU.js`): the save opens the deploy only while the browser is still on the path where it began.
+
+| Save | Server | Cron job | Source |
+| --- | --- | --- | --- |
+| Health Check Path | opens, same page | none | bundle |
+| Start Command (native) | opens, same page | does not open: the mutation selects no build | bundle |
+| Docker Command | opens, no guard seen | opens, no guard seen | bundle |
+| Build Command | opens, same page | opens, same page | bundle |
+| Pre-Deploy Command | opens, same page | none | bundle |
+| Root Directory | opens, no guard seen | opens, no guard seen | bundle |
+| Publish Directory | opens, same page | none | bundle |
+| Compute plan | opens, same page | opens, same page | bundle |
+| Dockerfile Path | does not open: the row gets no completion callback | does not open, same reason | bundle |
+| Docker Build Context Directory | does not open, same reason | does not open, same reason | bundle |
+| Add Disk, Delete Disk | does not open: the mutations select no deploy, and the page reads the server again | none | bundle |
+
+**While another deploy runs**, a save that waits for it answers a null deploy. A server's plan save then shows the info toast "Deploy will start after the current deploy completes. View service events.", linking to the service's Events, and stays (`updateServerPlan`: `s===null`). Manual Deploy reads a null deploy the same way. A cron job's plan save and the other rows open a deploy only when one is answered, and say nothing without it. That a waiting settings save answers null as these two do is inferred, not observed.
+
+**bex (w7/m1098)** opens and stays as the table says, always with the "same page" guard (`dashboard/src/features/services/hooks/use-open-started-deploy.ts`). A save that opened no deploy (a suspended service, a value already saved) stays too. bex records a waiting deploy at once and names it in `latestDeployId`, so `latestDeployWaits` tells the dashboard to stay; a plan save then shows Render's toast.
+
 ## Cron job
 
 The cron job's Settings route (search `{title:\`Compute\`,component:`). In order:

@@ -1,5 +1,6 @@
 import { RadioDot } from "@/common/components/radio-dot";
 import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@/common/components/ui/button";
 import {
   ReviewChangesDialog,
@@ -36,6 +37,7 @@ import {
   InstanceTypeGroup,
   InstanceTypeGroupsSkeleton,
 } from "@/features/services/components/instance-type-groups";
+import { useOpenStartedDeploy } from "@/features/services/hooks/use-open-started-deploy";
 import { ComputePlanName } from "@/common/components/compute-plan-name";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { Badge } from "@/common/components/ui/badge";
@@ -53,11 +55,9 @@ export interface InstanceTypePickerProps {
   /** The service's pre-deploy command: a move from a paid plan to Free
    *  clears it, and the review says so first (w4/762). */
   preDeployCommand?: string | null;
-  /** Leaves edit mode: Cancel, or a change the server accepted. */
-  onDone: () => void;
-  /** Takes a change the server accepted, with the deploy it opened, instead
-   *  of onDone (a cron job's plan page opens that deploy, w3/105). */
-  onSaved?: (deployId: string | null) => void;
+  /** Leaves edit mode: Cancel, or a change the server accepted. True when the
+   *  picker opens the deploy that change started, as on Render (w7/m1098). */
+  onDone: (openingDeploy: boolean) => void;
   /** The id of the legacy-Free notice above the picker, when one is shown. */
   describedBy?: string;
 }
@@ -80,13 +80,14 @@ export function InstanceTypePicker({
   autoscalingEnabled = false,
   preDeployCommand = null,
   onDone,
-  onSaved,
   describedBy,
 }: InstanceTypePickerProps) {
   const { t } = useTranslations();
   const figures = useComputePlanFigures();
   const { instanceTypes, loading, error } = useInstanceTypes();
   const { updatePlan, busy } = useUpdatePlan();
+  const deployOpener = useOpenStartedDeploy();
+  const navigate = useNavigate();
   const [selected, setSelected] = useState<string | null>(currentPlan);
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -115,7 +116,7 @@ export function InstanceTypePicker({
           </p>
         </div>
         <div className="flex justify-end border-t pt-4">
-          <Button variant="outline" onClick={onDone}>
+          <Button variant="outline" onClick={() => onDone(false)}>
             {t("services.planPickerCancel")}
           </Button>
         </div>
@@ -140,15 +141,24 @@ export function InstanceTypePicker({
   async function handleConfirm() {
     if (!selectedType?.available) return;
     setReviewError(null);
+    const openDeploy = deployOpener();
     const result = await updatePlan(
       serviceId,
       selectedType.id,
       computePlanLabel(selectedType),
+      // Render says so on a server's Compute page alone.
+      serviceType === "cron_job"
+        ? undefined
+        : () =>
+            void navigate({
+              to: "/services/$serviceId/events",
+              params: { serviceId },
+            }),
     );
     if (result.ok) {
       setReviewing(false);
-      if (onSaved) onSaved(result.deployId);
-      else onDone();
+      openDeploy(serviceId, result.deployId);
+      onDone(result.deployId !== null);
     } else {
       setReviewError(result.error ?? null);
     }
@@ -265,7 +275,7 @@ export function InstanceTypePicker({
       )}
 
       <div className="flex justify-end gap-2 border-t pt-4">
-        <Button variant="outline" onClick={onDone}>
+        <Button variant="outline" onClick={() => onDone(false)}>
           {t("services.planPickerCancel")}
         </Button>
         <Button

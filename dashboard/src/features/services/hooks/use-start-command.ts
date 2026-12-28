@@ -18,6 +18,7 @@ export function useStartCommand(toasts: {
     SetStartCommandDocument,
     (id: string, command: string) => ({ id, command }),
     toasts,
+    (data) => data.setStartCommand,
   );
 
   return { setStartCommand: run, busy };

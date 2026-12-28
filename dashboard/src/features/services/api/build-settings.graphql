@@ -10,6 +10,7 @@ mutation SetBuildCommand($id: String!, $command: String!, $confirm: String) {
     id
     buildCommand
     phase
+    ...StartedDeployFields
   }
 }
 
@@ -19,6 +20,7 @@ mutation SetStartCommand($id: String!, $command: String!, $confirm: String) {
     startCommand
     command
     phase
+    ...StartedDeployFields
   }
 }
 
@@ -35,6 +37,7 @@ mutation SetDockerfilePath(
     id
     dockerfilePath
     phase
+    ...StartedDeployFields
   }
 }
 
@@ -50,5 +53,6 @@ mutation SetDockerContext(
     id
     dockerContext
     phase
+    ...StartedDeployFields
   }
 }

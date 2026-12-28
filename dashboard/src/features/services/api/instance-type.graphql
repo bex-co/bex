@@ -7,8 +7,8 @@
 #
 # updateServicePlan (w1/m8) resizes the App's pod (new requests==limits) and
 # rolls it — the same restart-shaped cost as Render's own plan changes. The
-# deploy that roll opened comes back in latestDeployId, which a cron job's plan
-# page opens, as Render's opens the new build (w3/105). A paid service moved to
+# deploy that roll opened comes back in latestDeployId, which the page that made
+# the change opens, as Render's does (w3/105, w7/m1098). A paid service moved to
 # Free loses its pre-deploy command in the same write, so preDeployCommand
 # comes back too and Settings reads it gone (w4/762). The undeployedChanges
 # fields say that the deploy applies the saved plan, so the pages ask for no
@@ -37,12 +37,9 @@ mutation UpdateServicePlan($id: String!, $plan: String!) {
     id
     plan
     preDeployCommand
-    latestDeployId
     suspended
     suspenders
     billingSuspension
-    undeployedChanges
-    undeployedChangesApplying
-    undeployedChangesReason
+    ...StartedDeployFields
   }
 }

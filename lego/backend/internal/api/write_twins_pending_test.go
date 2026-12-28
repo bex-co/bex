@@ -156,6 +156,7 @@ GQL Mutation.recoverDatabase | lifecycle or action verb (suspend, resume, restar
 GQL Mutation.regenerateDeployHook | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 GQL Mutation.registerNotificationDeviceSubscription | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.registerNotificationWebPushSubscription | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
+GQL Mutation.removeDisk | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.removeOrganizationMember | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.removeSlackAuth | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.removeWorkspaceMember | delete or revoke: removes a resource and takes no field to compare

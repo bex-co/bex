@@ -5,5 +5,6 @@ mutation SetHealthCheckPath($id: String!, $path: String!) {
   setHealthCheckPath(id: $id, path: $path) {
     id
     healthCheckPath
+    ...StartedDeployFields
   }
 }

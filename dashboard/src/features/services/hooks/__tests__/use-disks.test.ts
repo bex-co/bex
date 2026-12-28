@@ -8,6 +8,7 @@ const mockUseMutation = vi.fn();
 vi.mock("@apollo/client/react", () => ({
   useQuery: (...args: unknown[]) => mockUseQuery(...args),
   useMutation: (...args: unknown[]) => mockUseMutation(...args),
+  useApolloClient: () => ({ query: vi.fn(async () => ({})) }),
 }));
 
 vi.mock("sonner", () => ({

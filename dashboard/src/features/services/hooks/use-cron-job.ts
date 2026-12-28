@@ -1,14 +1,17 @@
 import { useCallback, useState } from "react";
-import type { ApolloClient } from "@apollo/client";
 import { useApolloClient, useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
 import {
-  ServerDocument,
   SetStartCommandDocument,
   UpdateCronJobDocument,
 } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import { refreshServer } from "@/features/services/lib/refresh-server";
+import {
+  deployToOpen,
+  useOpenStartedDeploy,
+} from "@/features/services/hooks/use-open-started-deploy";
 import { useAskForProtectedConfirmation } from "@/common/providers/protected-retry-context";
 import {
   ProtectedConfirmationDismissed,
@@ -17,7 +20,9 @@ import {
 
 export interface UseCronJobResult {
   /**
-   * Fires updateCronJob; resolves true on success (toasted either way).
+   * Fires updateCronJob; resolves true on success (toasted either way). A
+   * container cron's command change opens the deploy it started, as Render's
+   * Docker Command save opens its build (w7/m1098).
    *
    * `command` carries three distinct intents and all three reach the wire
    * unchanged, because the backend distinguishes them: `null` keeps the stored
@@ -54,32 +59,6 @@ export interface UseCronJobResult {
 }
 
 /**
- * Publish a committed cron save (w4/276), following the rename ordering in
- * use-rename-project: settle this service's in-flight Server reads first —
- * refetchQueries dedupes onto a read already in flight, and each result is
- * settled on its own because the aggregate rejects on the first failure
- * while others may still be writing the pre-save snapshot — and only then
- * re-read by id. queryDeduplication:false keeps that last read from joining
- * an older in-flight one. Whatever it returns is authoritative, including a
- * newer configuration another actor saved in the meantime.
- */
-async function refreshCronServer(client: ApolloClient, id: string) {
-  const reads = client.refetchQueries({
-    include: [ServerDocument],
-    onQueryUpdated: (query) =>
-      query.variables.id === id && query.getCurrentResult().loading,
-  });
-  reads.catch(() => undefined); // each result is settled below
-  await Promise.allSettled(reads.results);
-  await client.query({
-    query: ServerDocument,
-    variables: { id },
-    fetchPolicy: "network-only",
-    context: { queryDeduplication: false },
-  });
-}
-
-/**
  * Wires the cron Deploy section's Schedule + Command controls to bex-api's
  * `updateCronJob` mutation (w5/m18), and a native cron's Command to
  * `setStartCommand` (w8/m69). updateCronJob patches spec.schedule and
@@ -95,6 +74,7 @@ export function useCronJob(): UseCronJobResult {
   const [busy, setBusy] = useState(false);
   const [staleId, setStaleId] = useState<string | null>(null);
   const askForConfirmation = useAskForProtectedConfirmation();
+  const deployOpener = useOpenStartedDeploy();
 
   // The write already committed: a failed refresh is never a failed save,
   // and its retry re-reads without saving again. Until it succeeds the
@@ -104,7 +84,7 @@ export function useCronJob(): UseCronJobResult {
     (id: string, converging: string | null): Promise<void> => {
       const attempt = async () => {
         try {
-          await refreshCronServer(client, id);
+          await refreshServer(client, id);
         } catch {
           setStaleId(id);
           toast.warning(t("services.deployRefreshFailed"), {
@@ -132,28 +112,32 @@ export function useCronJob(): UseCronJobResult {
   const save = useCallback(
     async (
       id: string,
-      write: (confirm?: string) => Promise<unknown>,
+      // Resolves to the deploy to open, if any.
+      write: (confirm?: string) => Promise<string | null | undefined>,
       converging: string | null,
     ) => {
       // A previous save for this service committed but never published:
       // the caller's sibling value may be the restored pre-save snapshot.
       if (staleId === id) return false;
       setBusy(true);
+      const openDeploy = deployOpener();
       try {
+        let deployId: string | null | undefined;
         try {
-          await withProtectedRetry(askForConfirmation, write);
+          deployId = await withProtectedRetry(askForConfirmation, write);
         } catch (err) {
           if (err instanceof ProtectedConfirmationDismissed) return false;
           toast.error(mutationErrorMessage(err, t("services.deployError")));
           return false;
         }
         await publish(id, converging);
+        openDeploy(id, deployId);
         return true;
       } finally {
         setBusy(false);
       }
     },
-    [publish, staleId, t, askForConfirmation],
+    [publish, staleId, t, askForConfirmation, deployOpener],
   );
 
   // Changing the command changes what the job runs, which a protected
@@ -170,8 +154,12 @@ export function useCronJob(): UseCronJobResult {
     ) =>
       save(
         id,
-        (confirm) =>
-          mutateCron({ variables: { id, schedule, command, confirm } }),
+        async (confirm) => {
+          const { data } = await mutateCron({
+            variables: { id, schedule, command, confirm },
+          });
+          return deployToOpen(data?.updateCronJob);
+        },
         t(
           changed === "command"
             ? "services.cronCommandSaved"
@@ -189,8 +177,12 @@ export function useCronJob(): UseCronJobResult {
     (id: string, command: string) =>
       save(
         id,
-        (confirm) =>
-          mutateStartCommand({ variables: { id, command, confirm } }),
+        async (confirm) => {
+          const { data } = await mutateStartCommand({
+            variables: { id, command, confirm },
+          });
+          return deployToOpen(data?.setStartCommand);
+        },
         null,
       ),
     [mutateStartCommand, save],

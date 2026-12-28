@@ -15,6 +15,7 @@ export function useBuildCommand(): UseBuildCommandResult {
       success: "services.buildCommandSuccess",
       error: "services.buildCommandError",
     },
+    (data) => data.setBuildCommand,
   );
 
   return { setBuildCommand: run, busy };

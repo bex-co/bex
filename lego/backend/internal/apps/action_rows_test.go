@@ -77,7 +77,10 @@ var serviceVerbs = map[string]func(serviceCase) error{
 		_, err := c.svc.UpdateDisk(c.ctx, c.diskID, strPtr("renamed"), nil, nil)
 		return err
 	}),
-	core.ActionDeleteDisk: onDisk(func(c serviceCase) error { return c.svc.DeleteDisk(c.ctx, c.diskID) }),
+	core.ActionDeleteDisk: onDisk(func(c serviceCase) error {
+		_, err := c.svc.DeleteDisk(c.ctx, c.diskID)
+		return err
+	}),
 	core.ActionRestoreDiskSnapshot: onDisk(func(c serviceCase) error {
 		_, err := c.svc.RestoreDiskSnapshot(c.ctx, c.diskID, c.snapshotKey, "")
 		return err

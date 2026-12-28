@@ -2233,6 +2233,7 @@ const esServices: Record<string, string> = {
   "services.deployQueuedToast":
     "El despliegue empezará cuando termine el despliegue actual.",
   "services.deployQueuedView": "Ver los despliegues del servicio.",
+  "services.deployQueuedViewEvents": "Ver los eventos del servicio.",
   "services.deployMenuLatestBuild": "Desplegar la última compilación",
   "services.deployMenuSpecificBuild": "Desplegar una compilación específica…",
   "services.deployBuildTitle": "Desplegar una compilación específica",

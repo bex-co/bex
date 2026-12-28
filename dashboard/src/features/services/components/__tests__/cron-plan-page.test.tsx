@@ -157,6 +157,7 @@ describe("a cron job's plan page (w3/105)", () => {
       "srv-1",
       "standard",
       expect.stringContaining("Standard"),
+      undefined, // Render says nothing of a waiting build here
     );
     expect(router.state.location.pathname).toBe(
       "/services/srv-1/deploys/dep-9",

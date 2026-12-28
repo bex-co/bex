@@ -682,7 +682,7 @@ func (s *Service) finalizeEnvironmentPatch(ctx context.Context, a *appv1alpha1.A
 	if result.RolledOut {
 		// The deploy it started: the one waiting behind a deploy in flight,
 		// or else the release it rolled (w1/208).
-		result.DeployID = cmp.Or(waiting, opened())
+		result.DeployID = cmp.Or(waiting, opened().ID)
 	}
 	if suspendedAtWrite {
 		result.RolloutError = suspendedSaveMessage

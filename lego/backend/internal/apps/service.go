@@ -1056,9 +1056,10 @@ type AppView struct {
 	// SetMaintenanceMode. See docs/render-artifacts/maintenance-mode.md.
 	MaintenanceMode MaintenanceModeView `json:"maintenanceMode"`
 	// LatestDeployID is the id of the deploy row a write just opened: Create's
-	// first deploy (w3/m14), a deploying source change (w4/m593), a plan
-	// change (SetPlan, w3/105) and a resume (w3/m643). The dashboard uses it
-	// to navigate to that in-flight deploy's page. Empty on Get/List.
+	// first deploy (w3/m14), a deploying source change (w4/m593), a settings
+	// or plan save (patchFetchedLocked, w7/m1098) and a resume (w3/m643). The
+	// dashboard uses it to navigate to that in-flight deploy's page. Empty on
+	// Get/List, and for a save that opened none.
 	//
 	// Both surfaces must keep that emptiness INVISIBLE rather than render it as
 	// a value: `omitempty` drops the key from REST (which carries the id in the
@@ -1067,6 +1068,10 @@ type AppView struct {
 	// "this service has no deploy", which is false for every service that has
 	// ever deployed (w4/131).
 	LatestDeployID string `json:"latestDeployId,omitempty"`
+	// latestDeployWaits is that the deploy a settings or plan save opened waits
+	// for the one in progress. Render's saves answer no deploy then, and its
+	// dashboard stays on the page (w7/m1098). GraphQL alone answers it.
+	latestDeployWaits bool
 }
 
 // StaticRouteView is the neutral projection of one static_site redirect/rewrite
@@ -6139,11 +6144,9 @@ func apiRulesFrom(ctx context.Context) *apiRules {
 // trigger a new deploy"), and the service keeps running, and being billed
 // on, the plan it runs until a deploy applies it.
 //
-// The deploy a plan change opens is returned as LatestDeployID, so a cron
-// job's plan page can open it as Render's opens the new build (w3/105). A held
-// change opens none, and leaves it empty. The answer also says that the deploy
-// applies the saved plan, which the operator records a moment later
-// (w3-routine/280).
+// The answer names the deploy the change opened and says that it applies the
+// saved plan (patchFetchedLocked), so the dashboard can open it as Render's
+// does (w3/105, w3-routine/280). A held change opens none.
 //
 // A paid service moving to Free loses its pre-deploy command in the same
 // write (planClearsPreDeploy, w4/762), recorded as the command's own change.
@@ -6181,7 +6184,6 @@ func (s *Service) SetPlan(ctx context.Context, name, plan string) (AppView, erro
 		running.Tier, next.Tier = a.RunningTier(), tier
 		edgeCacheTo = planEdgeCacheToggle(&running, &next)
 	}
-	ctx, openedDeploy := rollout.WithOpenedDeploy(ctx)
 	result, err := s.writeThroughStoreFetched(ctx, a,
 		func(ctx context.Context, id string) error {
 			_, err := s.Store.SetAppTier(ctx, id, tier)
@@ -6208,23 +6210,7 @@ func (s *Service) SetPlan(ctx context.Context, name, plan string) (AppView, erro
 	if clearsPreDeploy {
 		s.RecordAppConfigChanged(ctx, a, core.AuditVerbSetPreDeployCommand)
 	}
-	if id := openedDeploy(); id != "" {
-		// The status result was read from is from before the save. A plan other
-		// than the running one is a saved change, over an image override too. The
-		// operator names an earlier release that runs before it.
-		if result.Plan != result.RunningPlan && result.UndeployedChangesReason != appv1alpha1.UndeployedReasonHistoricalRelease {
-			result.UndeployedChanges, result.UndeployedChangesReason = true, appv1alpha1.UndeployedReasonSaved
-		}
-		result.carriedBy(id)
-	}
 	return result, nil
-}
-
-// carriedBy answers that deploy id, just opened, applies what v's service saved.
-// Behind an image override nothing saved waits.
-func (v *AppView) carriedBy(id string) {
-	v.LatestDeployID = id
-	v.UndeployedChangesApplying = v.UndeployedChanges && v.UndeployedChangesReason != appv1alpha1.UndeployedReasonImageOverride
 }
 
 // renderPlanName is Render's `plan` spelling of a spec.tier, empty for an
@@ -6895,7 +6881,8 @@ func (s *Service) triggerSourceDeploy(ctx context.Context, id string, view AppVi
 	if err != nil {
 		return AppView{}, err
 	}
-	view.carriedBy(depID)
+	view.LatestDeployID = depID
+	view.UndeployedChangesApplying = view.UndeployedChanges && view.UndeployedChangesReason != appv1alpha1.UndeployedReasonImageOverride
 	return view, nil
 }
 
@@ -8237,7 +8224,13 @@ var errPatchNoOp = errors.New("patch no-op")
 // again against the latest CR on each 409 Conflict retry. Returning
 // errPatchNoOp stops without patching, touching updatedAt, or marking the call
 // as changed.
+//
+// The view answers for the deploy the patch opened, as Render's settings
+// mutations return theirs: LatestDeployID names it, and the undeployed-changes
+// fields say that it applies the save (w7/m1098). A patch that opened none (a
+// held or operational change, a suspended service) names none.
 func (s *Service) patchFetchedLocked(ctx context.Context, a *appv1alpha1.App, mutate func(*appv1alpha1.App) error) (AppView, bool, error) {
+	ctx, openedDeploy := rollout.WithOpenedDeploy(ctx)
 	err := s.rollouts().PatchLocked(ctx, s.Client, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
 		// A service being deleted answers every write the way reads do (w8/023):
 		// 404, before a deploy row or CR patch lands on it.
@@ -8260,7 +8253,19 @@ func (s *Service) patchFetchedLocked(ctx context.Context, a *appv1alpha1.App, mu
 	if err != nil {
 		return AppView{}, false, err
 	}
+	if d := openedDeploy(); d.ID != "" {
+		return s.openedView(ctx, a, d), true, nil
+	}
 	return s.savedView(ctx, a), true, nil
+}
+
+// openedView is savedView for a write that opened deploy d.
+func (s *Service) openedView(ctx context.Context, a *appv1alpha1.App, d store.Deploy) AppView {
+	saved := a.DeepCopy()
+	s.rollouts().SettleOpenedChange(ctx, s.Client, saved)
+	v := s.view(saved)
+	v.LatestDeployID, v.latestDeployWaits = d.ID, d.Status == store.DeployQueued
+	return v
 }
 
 // recordedPatchLocked is recordedPatch for a mutate that can refuse. When it

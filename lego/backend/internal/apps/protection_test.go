@@ -552,7 +552,7 @@ func TestProtectedMemberDiskVerbsNeedAdmin(t *testing.T) {
 			got.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation] != "" {
 			t.Fatalf("refused RestoreDiskSnapshot mutated CR: disk=%+v annotations=%v", got.Spec.Disk, got.Annotations)
 		}
-		if err := svc.DeleteDisk(ctxAs("user-a"), disk.ID); !adminOnlyRefusal(err) {
+		if _, err := svc.DeleteDisk(ctxAs("user-a"), disk.ID); !adminOnlyRefusal(err) {
 			t.Fatalf("DeleteDisk by non-admin = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
 		}
 		if st.disks[disk.ID].DeletedAt != nil || getApp(t, cl, "web").Spec.Disk == nil {
@@ -564,7 +564,7 @@ func TestProtectedMemberDiskVerbsNeedAdmin(t *testing.T) {
 		if _, err := svc.RestoreDiskSnapshot(ctxAs("user-a"), disk.ID, views[0].SnapshotKey, ""); err != nil {
 			t.Fatalf("RestoreDiskSnapshot by admin: %v", err)
 		}
-		if err := svc.DeleteDisk(ctxAs("user-a"), disk.ID); err != nil {
+		if _, err := svc.DeleteDisk(ctxAs("user-a"), disk.ID); err != nil {
 			t.Fatalf("DeleteDisk by admin: %v", err)
 		}
 		if st.disks[disk.ID].DeletedAt == nil || getApp(t, cl, "web").Spec.Disk != nil {
@@ -591,7 +591,7 @@ func TestProtectedMemberDiskVerbsNeedAdmin(t *testing.T) {
 		if _, err := svc.RestoreDiskSnapshot(ctxAs("user-a"), disk.ID, views[0].SnapshotKey, ""); err != nil {
 			t.Fatalf("RestoreDiskSnapshot on unprotected service by non-admin: %v", err)
 		}
-		if err := svc.DeleteDisk(ctxAs("user-a"), disk.ID); err != nil {
+		if _, err := svc.DeleteDisk(ctxAs("user-a"), disk.ID); err != nil {
 			t.Fatalf("DeleteDisk on unprotected service by non-admin: %v", err)
 		}
 	})

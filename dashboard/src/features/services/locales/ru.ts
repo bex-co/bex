@@ -2179,6 +2179,7 @@ const ruServices: Record<string, string> = {
   "services.deployQueuedToast":
     "Деплой начнётся после завершения текущего деплоя.",
   "services.deployQueuedView": "Посмотреть деплои сервиса.",
+  "services.deployQueuedViewEvents": "Посмотреть события сервиса.",
   "services.deployMenuLatestBuild": "Развернуть последнюю сборку",
   "services.deployMenuSpecificBuild": "Развернуть конкретную сборку…",
   "services.deployBuildTitle": "Развернуть конкретную сборку",

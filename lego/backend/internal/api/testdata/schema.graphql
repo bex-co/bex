@@ -1785,6 +1785,7 @@ type DeployTriggerDetails {
 type Disk {
   createdAt: String
   id: String
+  latestDeployId: String
   mountPath: String
   name: String
   serviceId: String
@@ -2572,6 +2573,7 @@ type Mutation {
   regenerateDeployHook(serviceId: String!): DeployHook
   registerNotificationDeviceSubscription(deviceId: String!, ownerId: String, platform: String!, provider: String!, sessionId: String!, token: String!): NotificationDeviceSubscription
   registerNotificationWebPushSubscription(auth: String!, browserId: String!, endpoint: String!, ownerId: String, p256dh: String!): NotificationWebPushSubscription
+  removeDisk(id: String!): Disk
   removeOrganizationMember(organizationId: String!, userId: String): Boolean
   removeSlackAuth(ownerId: String): Boolean!
   removeWorkspaceMember(userId: String, workspaceId: String!): String
@@ -3914,6 +3916,7 @@ type Service {
   lastDeployedAt: String
   lastSuccessfulRunAt: String
   latestDeployId: String
+  latestDeployWaits: Boolean
   linkedEnvGroupIds: [String]
   maintenanceMode: MaintenanceMode
   maxShutdownDelaySeconds: Int

@@ -47,6 +47,7 @@ export function useRootDir(): UseRootDirResult {
       success: "services.buildDeploySuccess",
       error: "services.buildDeployError",
     },
+    (data) => data.setRootDir,
   );
 
   return { setRootDir: run, busy };

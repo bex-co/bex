@@ -2160,6 +2160,7 @@ const jaServices: Record<string, string> = {
   "services.deployQueuedToast":
     "現在のデプロイが完了してからデプロイが始まります。",
   "services.deployQueuedView": "サービスのデプロイを表示",
+  "services.deployQueuedViewEvents": "サービスのイベントを表示",
   "services.deployMenuLatestBuild": "最新のビルドをデプロイ",
   "services.deployMenuSpecificBuild": "特定のビルドをデプロイ…",
   "services.deployBuildTitle": "特定のビルドをデプロイ",

@@ -1735,7 +1735,7 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	if mode == DeployModeBuildAndDeploy {
 		return s.rebuildChanged(ctx, a)
 	}
-	return heldByBilling(held, LinkStarted{DeployID: opened()})
+	return heldByBilling(held, LinkStarted{DeployID: opened().ID})
 }
 
 // rollLinkedService applies mutate to an already-fetched linked service and
@@ -1965,7 +1965,7 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 	if mounted && mode == DeployModeBuildAndDeploy {
 		return s.rebuildChanged(ctx, a)
 	}
-	return heldByBilling(held, LinkStarted{DeployID: opened()})
+	return heldByBilling(held, LinkStarted{DeployID: opened().ID})
 }
 
 // unlink takes g off a, in mode and for trigger when a mounts it, and a out of

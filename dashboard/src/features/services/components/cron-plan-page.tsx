@@ -44,13 +44,8 @@ export function CronPlanPage({ serviceId }: { serviceId: string }) {
         serviceId={serviceId}
         currentPlan={currentPlan}
         serviceType={serviceType}
-        onDone={toSettings}
-        onSaved={(deployId) => {
-          if (!deployId) return toSettings();
-          void navigate({
-            to: "/services/$serviceId/deploys/$deployId",
-            params: { serviceId, deployId },
-          });
+        onDone={(openingDeploy) => {
+          if (!openingDeploy) toSettings();
         }}
         describedBy={
           legacyFreeNotice(serviceType, currentPlan) !== null

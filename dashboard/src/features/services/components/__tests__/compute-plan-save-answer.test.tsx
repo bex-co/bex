@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { ApolloProvider } from "@apollo/client/react";
 import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { ApolloProvider } from "@apollo/client/react";
+import { toast } from "sonner";
+import {
+  Outlet,
   RouterProvider,
   createMemoryHistory,
   createRootRoute,
@@ -20,13 +29,16 @@ import { fakeBexApi } from "@/test/fake-bex-api";
  * before the save, and the next one is a poll away. The save's own answer says
  * that its deploy applies the plan, and that a paid plan lifted the Free plan's
  * suspension (w3-routine/283). Real cache, hooks, page and header; the fake API
- * answers the save with the fields it selects, and no second service read comes.
+ * answers the save with the fields it selects. The save opens its deploy, as on
+ * Render (w7/m1098), under the same header; Back shows the Compute page again.
  */
 
 vi.mock("@/features/services/components/scaling-recent-metrics", () => ({
   ScalingRecentMetrics: () => null,
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
 
 const FREE = { id: "free", planId: "free", name: "Free", monthlyUsd: "0" };
 const STARTER = {
@@ -59,7 +71,11 @@ function Header() {
   ) : null;
 }
 
-function renderCompute(before: Record<string, unknown>) {
+function renderCompute(
+  before: Record<string, unknown>,
+  deployId: string | null = "dep-1",
+  waits = false,
+) {
   const service = {
     __typename: "Service",
     id: "srv-1",
@@ -92,7 +108,8 @@ function renderCompute(before: Record<string, unknown>) {
         __typename: "Service",
         id: "srv-1",
         plan: "starter",
-        latestDeployId: "dep-1",
+        latestDeployId: deployId,
+        latestDeployWaits: waits,
         suspended: "not_suspended",
         suspenders: [],
         billingSuspension: null,
@@ -101,19 +118,30 @@ function renderCompute(before: Record<string, unknown>) {
       },
     },
   });
-  const root = createRootRoute();
-  const compute = createRoute({
-    getParentRoute: () => root,
-    path: "/services/$serviceId/compute",
+  const root = createRootRoute({
     component: () => (
       <>
         <Header />
-        <ServiceComputePage serviceId="srv-1" />
+        <Outlet />
       </>
     ),
   });
+  const compute = createRoute({
+    getParentRoute: () => root,
+    path: "/services/$serviceId/compute",
+    component: () => <ServiceComputePage serviceId="srv-1" />,
+  });
+  const deploy = createRoute({
+    getParentRoute: () => root,
+    path: "/services/$serviceId/deploys/$deployId",
+    component: () => <div>deploy {deploy.useParams().deployId}</div>,
+  });
+  const events = createRoute({
+    getParentRoute: () => root,
+    path: "/services/$serviceId/events",
+  });
   const router = createRouter({
-    routeTree: root.addChildren([compute]),
+    routeTree: root.addChildren([compute, deploy, events]),
     history: createMemoryHistory({
       initialEntries: ["/services/srv-1/compute"],
     }),
@@ -124,7 +152,7 @@ function renderCompute(before: Record<string, unknown>) {
       <RouterProvider router={router} />
     </ApolloProvider>,
   );
-  return { client, names };
+  return { client, names, router };
 }
 
 async function savePlan() {
@@ -136,7 +164,6 @@ async function savePlan() {
       name: "Update compute",
     }),
   );
-  return screen.findByTestId("compute-plan-pending-deploy");
 }
 
 describe("Compute page from a plan save's answer on (w3-routine/280)", () => {
@@ -155,9 +182,15 @@ describe("Compute page from a plan save's answer on (w3-routine/280)", () => {
       { phase: "Canceled", revision: "" },
     ],
   ])("asks for no other deploy %s", async (_name, before) => {
-    const { names } = renderCompute(before);
+    const { names, router } = renderCompute(before);
 
-    expect(await savePlan()).toHaveTextContent(
+    await savePlan();
+    expect(await screen.findByText("deploy dep-1")).toBeInTheDocument();
+    expect(names().filter((name) => name === "Server")).toHaveLength(1);
+    act(() => router.history.back());
+    expect(
+      await screen.findByTestId("compute-plan-pending-deploy"),
+    ).toHaveTextContent(
       "Currently running Free. Starter takes effect when the current deploy finishes.",
     );
     expect(document.body).not.toHaveTextContent(
@@ -168,6 +201,45 @@ describe("Compute page from a plan save's answer on (w3-routine/280)", () => {
     );
     expect(names().filter((name) => name === "Server")).toHaveLength(1);
   });
+});
+
+it("stays on Compute, its editor closed, after a plan save that started no deploy", async () => {
+  const { router } = renderCompute({}, null);
+  await savePlan();
+  expect(
+    await screen.findByTestId("compute-plan-pending-deploy"),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("radiogroup")).toBeNull();
+  expect(router.state.location.pathname).toBe("/services/srv-1/compute");
+});
+
+it("stays on Compute and links Events when the plan's deploy waits for another (w7/m1098)", async () => {
+  const info = vi.mocked(toast.info);
+  vi.mocked(toast.success).mockClear();
+  const { router } = renderCompute({}, "dep-2", true);
+  await savePlan();
+  await waitFor(() =>
+    expect(info).toHaveBeenCalledWith(
+      "Deploy will start after the current deploy completes.",
+      {
+        action: {
+          label: "View service events.",
+          onClick: expect.any(Function),
+        },
+      },
+    ),
+  );
+  expect(toast.success).not.toHaveBeenCalled();
+  expect(screen.queryByRole("radiogroup")).toBeNull();
+  expect(router.state.location.pathname).toBe("/services/srv-1/compute");
+
+  const { action } = info.mock.calls[0][1] as unknown as {
+    action: { onClick: () => void };
+  };
+  act(() => action.onClick());
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/services/srv-1/events"),
+  );
 });
 
 describe("Service status from a plan save's answer on (w3-routine/283)", () => {
@@ -196,6 +268,7 @@ describe("Service status from a plan save's answer on (w3-routine/283)", () => {
       ).toBeInTheDocument();
 
       await savePlan();
+      await screen.findByText("deploy dep-1");
 
       expect(header).not.toHaveTextContent(
         /Free usage limit reached|suspended|Upgrade compute plan/i,

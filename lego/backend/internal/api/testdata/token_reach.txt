@@ -158,6 +158,7 @@ GQL Mutation.recoverDatabase = app: bex.write; app, every call: none; bex client
 GQL Mutation.regenerateDeployHook = app: none; bex client: bex.write+bex.sensitive; role: can_create; key: none
 GQL Mutation.registerNotificationDeviceSubscription = app: none; bex client: bex.read+bex.write; role: can_view; key: none
 GQL Mutation.registerNotificationWebPushSubscription = app: none; bex client: bex.read+bex.write; role: can_view; key: none
+GQL Mutation.removeDisk = app: bex.write; role: can_create; key: services.manage
 GQL Mutation.removeOrganizationMember = app: none; bex client: bex.write; role: can_manage; key: none
 GQL Mutation.removeSlackAuth = app: bex.write; role: can_manage; key: workspace.notifications.manage
 GQL Mutation.removeWorkspaceMember = app: none; bex client: bex.write; role: can_manage; key: workspace.members.manage

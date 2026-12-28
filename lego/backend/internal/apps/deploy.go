@@ -2058,7 +2058,7 @@ func writeStoreEnv(ctx context.Context, app *appv1alpha1.App, doing string, upda
 	verbCtx, ref := stackServiceTarget(ctx, app)
 	verbCtx, opened := rollout.WithOpenedDeploy(verbCtx)
 	err := write(verbCtx, ref, companion...)
-	if opened() != "" {
+	if opened().ID != "" {
 		noteBlueprintDeploy(ctx, app)
 	}
 	if err != nil && !refused {

@@ -8,6 +8,10 @@ import {
 } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  deployToOpen,
+  useOpenStartedDeploy,
+} from "@/features/services/hooks/use-open-started-deploy";
 import { humanizeRuleError } from "@/features/services/lib/static-rule-validation";
 import type {
   ServiceView,
@@ -48,7 +52,7 @@ export interface UseStaticSiteMutationsResult {
   setHeaders: (
     headers: StaticHeaderView[],
   ) => Promise<StaticRuleSaveResult<StaticHeaderView>>;
-  /** Change the published output directory (republishes); true on success. */
+  /** Change the published output directory and open the deploy that republishes it, as on Render; true on success. */
   setPublishPath: (publishPath: string) => Promise<boolean>;
   /** A write is in flight (disable the forms while true). */
   busy: boolean;
@@ -63,6 +67,7 @@ export function useStaticSiteMutations(
   const [setStaticHeaders] = useMutation(SetStaticHeadersDocument);
   const [setPublishPathMut] = useMutation(SetPublishPathDocument);
   const [busy, setBusy] = useState(false);
+  const deployOpener = useOpenStartedDeploy();
   // A server refusal names the rule by its wire index; say the row instead.
   const ruleError = useCallback(
     (err: unknown, generic: string) =>
@@ -134,12 +139,17 @@ export function useStaticSiteMutations(
   const setPublishPath = useCallback(
     async (publishPath: string) => {
       setBusy(true);
+      const openDeploy = deployOpener();
       try {
-        await setPublishPathMut({ variables: { id: serviceId, publishPath } });
-        await refetch();
+        const { data } = await setPublishPathMut({
+          variables: { id: serviceId, publishPath },
+        });
         toast.success(t("services.publishPathSaved"), {
           description: t("services.publishPathRepublishNote"),
         });
+        openDeploy(serviceId, deployToOpen(data?.setPublishPath));
+        // The save has landed: a failed read of the service is its poll's.
+        await refetch().catch(() => undefined);
         return true;
       } catch (err) {
         toast.error(mutationErrorMessage(err, t("services.publishPathError")));
@@ -148,7 +158,7 @@ export function useStaticSiteMutations(
         setBusy(false);
       }
     },
-    [serviceId, setPublishPathMut, refetch, t],
+    [serviceId, setPublishPathMut, refetch, t, deployOpener],
   );
 
   return { setRoutes, setHeaders, setPublishPath, busy };

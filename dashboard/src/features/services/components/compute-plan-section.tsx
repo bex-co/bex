@@ -40,7 +40,8 @@ export interface ComputePlanSectionProps {
  * Select a new compute plan and click Save" (render.com/docs/compute-plans,
  * docs/render-artifacts/compute-page.md). It shows the current plan with an
  * Edit button; Edit opens the plan cards in place, and Cancel or a saved
- * change closes them again. The legacy-Free notice for a paid-only service
+ * change closes them again. A change that starts a deploy opens it, as on Render
+ * (w7/m1098). The legacy-Free notice for a paid-only service
  * stays above both states, since it is about the current plan. A static site
  * runs no instance and has no plan to edit (w4/840).
  */

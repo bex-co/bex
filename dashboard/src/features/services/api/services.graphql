@@ -131,6 +131,7 @@ mutation UpdateCronJob(
     id
     schedule
     command
+    ...StartedDeployFields
   }
 }
 

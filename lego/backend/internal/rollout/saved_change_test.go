@@ -371,3 +371,45 @@ func TestSettleSavedChangeKeepsOrFallsBack(t *testing.T) {
 		}
 	}
 }
+
+// A save that opened its deploy waits for that deploy alone, whatever the
+// operator had recorded before it (w7/m1098).
+func TestSettleOpenedChange(t *testing.T) {
+	const saved, historical, override = appv1alpha1.UndeployedReasonSaved, appv1alpha1.UndeployedReasonHistoricalRelease, appv1alpha1.UndeployedReasonImageOverride
+	first := func(s *savedOver) { s.app.Status.ActiveRevision, s.app.Status.ServedTier = "", "" }
+	for _, tc := range []struct {
+		name   string
+		setup  func(*savedOver)
+		before string // the reason recorded before the save
+		want   string // "" when nothing waits
+	}{
+		{name: "a setting", want: saved},
+		{name: "a setting over one that waited", before: saved, want: saved},
+		{name: "behind a release that runs an earlier configuration", before: historical, want: historical},
+		{name: "a first release, which carries it", setup: first},
+		{name: "a static site", setup: func(s *savedOver) { s.app.Spec.Type = appv1alpha1.TypeStaticSite }},
+		{name: "the settings that already run", setup: func(s *savedOver) { s.app.Spec.BuildCommand = s.live.BuildCommand }},
+		{name: "behind an image override", before: override, want: saved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Repo: testRepo, Branch: "main", Runtime: "node",
+				BuildCommand: "npm install", StartCommand: "npm start", EnvFromSecret: "web-env"}
+			s := &savedOver{live: spec, next: spec, env: "v", app: &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Generation: 6,
+					Labels:      map[string]string{store.LabelManagedBy: store.ManagedByValue, store.LabelAppID: "srv-web"},
+					Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "6"}},
+				Spec: spec, Status: appv1alpha1.AppStatus{ReleaseGeneration: 4, ActiveRevision: "rev-4", ServedTier: "free",
+					UndeployedChanges: tc.before != "", UndeployedChangesReason: tc.before}}}
+			s.app.Spec.BuildCommand = "make"
+			if tc.setup != nil {
+				tc.setup(s)
+			}
+			tr := &Tracker{Store: &runningStore{liveStore{}}}
+			tr.SettleOpenedChange(t.Context(), fake.NewClientBuilder().WithScheme(savedChangeScheme(t)).WithObjects(s.objects(t)...).Build(), s.app)
+			st := s.app.Status
+			if st.UndeployedChanges != (tc.want != "") || st.UndeployedChangesReason != tc.want || st.UndeployedChangesApplying != (tc.want != "") {
+				t.Errorf("undeployed %v %q applying %v, want %q applying %v", st.UndeployedChanges, st.UndeployedChangesReason, st.UndeployedChangesApplying, tc.want, tc.want != "")
+			}
+		})
+	}
+}

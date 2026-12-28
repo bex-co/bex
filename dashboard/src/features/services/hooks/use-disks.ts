@@ -1,14 +1,15 @@
-import { useMutation, useQuery } from "@apollo/client/react";
+import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
+import { refreshServer } from "@/features/services/lib/refresh-server";
 import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 
 import {
   AddDiskDocument,
-  DeleteDiskDocument,
   DiskSnapshotHealthDocument,
   DiskSnapshotsDocument,
   DisksDocument,
+  RemoveDiskDocument,
   RestoreDiskSnapshotDocument,
   UpdateDiskDocument,
 } from "@/graphql/definitions";
@@ -167,29 +168,36 @@ export interface UseDiskMutationsResult {
  * The disk write verbs. Each one refetches before resolving, so the caller's UI
  * reflects the server rather than an optimistic guess — attaching a disk
  * redeploys the service, and a restore stops it, so what the API decided is the
- * only thing worth showing.
+ * only thing worth showing. A save that started a deploy reads the service
+ * again too, so its header shows the deploy at once; the page stays, as
+ * Render's Disk page does (w7/m1098).
  */
 export function useDiskMutations(
   serviceId: string,
   refetch: () => Promise<void>,
 ): UseDiskMutationsResult {
   const { t } = useTranslations();
+  const client = useApolloClient();
   const [busy, setBusy] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [addDiskMutation] = useMutation(AddDiskDocument);
   const [updateDiskMutation] = useMutation(UpdateDiskDocument);
-  const [deleteDiskMutation] = useMutation(DeleteDiskDocument);
+  const [removeDiskMutation] = useMutation(RemoveDiskDocument);
   const [restoreMutation] = useMutation(RestoreDiskSnapshotDocument);
 
   const run = useCallback(
     async (
-      action: () => Promise<unknown>,
+      // Resolves to the deploy the write started, if any.
+      action: () => Promise<string | null | undefined>,
       successKey: string,
       onError?: (message: string) => void,
     ) => {
       setBusy(true);
       try {
-        await action();
+        const deployId = await action();
+        // The write has landed: a failed read of the service is its poll's.
+        if (deployId)
+          void refreshServer(client, serviceId).catch(() => undefined);
         await refetch();
         toast.success(t(successKey));
         return true;
@@ -206,15 +214,15 @@ export function useDiskMutations(
         setBusy(false);
       }
     },
-    [refetch, t],
+    [client, serviceId, refetch, t],
   );
 
   const addDisk = useCallback(
     async ({ mountPath, sizeGB }: { mountPath: string; sizeGB: number }) => {
       setAddError(null);
       return run(
-        () =>
-          addDiskMutation({
+        async () => {
+          const { data } = await addDiskMutation({
             // Render's dashboard has no name field and names the disk
             // `disk`, so the API-level name is never empty.
             variables: {
@@ -223,7 +231,9 @@ export function useDiskMutations(
               mountPath,
               sizeGB,
             },
-          }),
+          });
+          return data?.addDisk?.latestDeployId;
+        },
         "services.diskAddSuccess",
         setAddError,
       );
@@ -233,28 +243,32 @@ export function useDiskMutations(
 
   const growDisk = useCallback(
     (diskId: string, sizeGB: number) =>
-      run(
-        () => updateDiskMutation({ variables: { id: diskId, sizeGB } }),
-        "services.diskResizeSuccess",
-      ),
+      run(async () => {
+        const { data } = await updateDiskMutation({
+          variables: { id: diskId, sizeGB },
+        });
+        return data?.updateDisk?.latestDeployId;
+      }, "services.diskResizeSuccess"),
     [run, updateDiskMutation],
   );
 
   const deleteDisk = useCallback(
     (diskId: string) =>
-      run(
-        () => deleteDiskMutation({ variables: { id: diskId } }),
-        "services.diskDeleteSuccess",
-      ),
-    [deleteDiskMutation, run],
+      run(async () => {
+        const { data } = await removeDiskMutation({
+          variables: { id: diskId },
+        });
+        return data?.removeDisk?.latestDeployId;
+      }, "services.diskDeleteSuccess"),
+    [removeDiskMutation, run],
   );
 
   const restoreSnapshot = useCallback(
     (diskId: string, snapshotKey: string) =>
-      run(
-        () => restoreMutation({ variables: { id: diskId, snapshotKey } }),
-        "services.diskRestoreStarted",
-      ),
+      run(async () => {
+        await restoreMutation({ variables: { id: diskId, snapshotKey } });
+        return null; // a restore deploys nothing
+      }, "services.diskRestoreStarted"),
     [restoreMutation, run],
   );
 

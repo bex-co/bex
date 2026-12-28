@@ -1937,7 +1937,7 @@ func TestDiskMissingIDRoleLadderAndAuthz(t *testing.T) {
 	}{
 		{"GetDisk", core.RelCanView, func(s *apps.Service) error { _, err := s.GetDisk(ctx, missingID); return err }},
 		{"UpdateDisk", core.RelCanCreate, func(s *apps.Service) error { _, err := s.UpdateDisk(ctx, missingID, &name, nil, nil); return err }},
-		{"DeleteDisk", core.RelCanCreate, func(s *apps.Service) error { return s.DeleteDisk(ctx, missingID) }},
+		{"DeleteDisk", core.RelCanCreate, func(s *apps.Service) error { _, err := s.DeleteDisk(ctx, missingID); return err }},
 		{"ListDiskSnapshots", core.RelCanView, func(s *apps.Service) error { _, err := s.ListDiskSnapshots(ctx, missingID); return err }},
 		{"DiskSnapshotHealth", core.RelCanView, func(s *apps.Service) error { _, err := s.DiskSnapshotHealth(ctx, missingID); return err }},
 		{"RestoreDiskSnapshot", core.RelCanCreate, func(s *apps.Service) error { _, err := s.RestoreDiskSnapshot(ctx, missingID, "key", ""); return err }},

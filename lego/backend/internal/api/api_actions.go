@@ -139,7 +139,7 @@ var apiActions = []apiAction{
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyServicesManage}, ops: []string{"REST POST /v1/disks", "GQL Mutation.addDisk", "MCP add_disk"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyServicesView}, ops: []string{"REST GET /v1/disks/{diskId}", "GQL Query.disk", "MCP get_disk"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyServicesManage}, ops: []string{"REST PATCH /v1/disks/{diskId}", "GQL Mutation.updateDisk", "MCP update_disk"}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyServicesManage}, ops: []string{"REST DELETE /v1/disks/{diskId}", "GQL Mutation.deleteDisk", "MCP delete_disk"}},
+	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyServicesManage}, ops: []string{"REST DELETE /v1/disks/{diskId}", "GQL Mutation.deleteDisk", "GQL Mutation.removeDisk", "MCP delete_disk"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyServicesView}, ops: []string{
 		"REST GET /v1/disks/{diskId}/snapshots", "GQL Query.diskSnapshotHealth", "GQL Query.diskSnapshots", "MCP list_disk_snapshots",
 	}},

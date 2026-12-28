@@ -1892,6 +1892,7 @@ const zhServices: Record<string, string> = {
   "services.deployCancelConfirm": "确认",
   "services.deployQueuedToast": "当前部署完成后将开始部署。",
   "services.deployQueuedView": "查看服务部署。",
+  "services.deployQueuedViewEvents": "查看服务事件。",
   "services.deployMenuLatestBuild": "部署最新构建",
   "services.deployMenuSpecificBuild": "部署指定构建…",
   "services.deployBuildTitle": "部署指定构建",

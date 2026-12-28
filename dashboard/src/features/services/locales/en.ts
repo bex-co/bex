@@ -7559,11 +7559,17 @@ const enServices: Record<string, TranslationEntry> = {
   "services.deployQueuedToast": {
     message: "Deploy will start after the current deploy completes.",
     description:
-      "Info toast when Manual Deploy's deploy waits behind the one in progress (Overlapping Deploy Policy Wait)",
+      "Info toast when the deploy of Manual Deploy or of a compute plan change waits behind the one in progress (Overlapping Deploy Policy Wait)",
   },
   "services.deployQueuedView": {
     message: "View service deploys.",
-    description: "Action on that toast: opens the service's Deploys list",
+    description:
+      "Action on that toast after Manual Deploy: opens the service's Deploys list",
+  },
+  "services.deployQueuedViewEvents": {
+    message: "View service events.",
+    description:
+      "Action on that toast after a compute plan change: opens the service's Events",
   },
   "services.deployMenuLatestBuild": {
     message: "Deploy latest build",

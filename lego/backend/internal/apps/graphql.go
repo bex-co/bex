@@ -691,10 +691,10 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 			}),
 		},
 		// latestDeployId is the id of the deploy row the mutation just opened:
-		// Create's first deploy (w3/m14), setRepo/setImage with deploy,
-		// updateServicePlan (w3/105) and resumeService's service_resumed deploy
-		// (w3/m643). The dashboard uses it to navigate straight to that
-		// in-flight deploy's page.
+		// Create's first deploy (w3/m14), setRepo/setImage with deploy, a
+		// settings or plan save (w3/105, w7/m1098) and resumeService's
+		// service_resumed deploy (w3/m643). The dashboard uses it to navigate
+		// straight to that in-flight deploy's page.
 		//
 		// Null — never "" — on every other path, which is w4/131 and the third
 		// member of the url (w4/124) / maintenanceMode (w4/125) family: a
@@ -710,6 +710,12 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 			Type:    graphql.String,
 			Resolve: gqlutil.Field(latestDeployIDOf),
 		},
+		// latestDeployWaits is true when the deploy a settings or plan save just
+		// opened waits for the deploy in progress. Render's mutations answer a
+		// null deploy then and its dashboard stays on the page, so ours reads
+		// this before it opens latestDeployId (w7/m1098). False on every other
+		// path, reads included.
+		"latestDeployWaits": gqlutil.BoolField(func(a AppView) any { return a.latestDeployWaits }),
 		// outboundIps is Render's retrieve-service-outbound-ips read nested under
 		// the Service (w2/023; a bex extension — Render publishes no GraphQL
 		// contract): {type, ips} of the shared tenant node pool's current

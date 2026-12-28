@@ -304,6 +304,61 @@ func TestPGASaveAnswersWhetherItWaitsForADeploy(t *testing.T) {
 		reads("a variable whose deploy waits for the rollback", applying)
 	})
 
+	// w7/m1098: a GraphQL save deploys and names that deploy, the one REST and MCP
+	// list. A REST or MCP save deploys nothing, and neither answer has the field.
+	t.Run("the deploy a save opened", func(t *testing.T) {
+		s := create(t, "opened", native)
+		s.deployed(t, image(1))
+		waited := false // whether the last save's deploy waits for another
+		saves := func(name, args string) string {
+			t.Helper()
+			got := gql(t, f.h, fmt.Sprintf(`mutation { %s(%s) { latestDeployId latestDeployWaits undeployedChangesApplying } }`, name, args))[name].(map[string]any)
+			id, _ := got["latestDeployId"].(string)
+			waited = got["latestDeployWaits"] == true
+			if (got["undeployedChangesApplying"] == true) != (id != "") {
+				t.Errorf("%s answers %+v: a save that opens a deploy, and no other, is being applied", name, got)
+			}
+			return id
+		}
+		newest := func() (rest, tool string) {
+			t.Helper()
+			var listed []struct {
+				Deploy struct {
+					ID string `json:"id"`
+				} `json:"deploy"`
+			}
+			f.rest(t, http.MethodGet, "/v1/services/"+s.id+"/deploys?limit=1", "", http.StatusOK, &listed)
+			return listed[0].Deploy.ID, s.deploys(t)[0].ID
+		}
+		id := saves("setHealthCheckPath", fmt.Sprintf(`id:%q, path:"/healthz"`, s.id))
+		if rest, stored := newest(); id == "" || rest != id || stored != id || waited {
+			t.Errorf("a health check path answers deploy %q, waiting %v, want the newest, which starts: REST lists %q, stored %q", id, waited, rest, stored)
+		}
+		// Behind a deploy in progress the save's own waits, and says so.
+		start(t, s)
+		for name, args := range map[string]string{
+			"setHealthCheckPath": fmt.Sprintf(`id:%q, path:"/ready"`, s.id),
+			"updateServicePlan":  fmt.Sprintf(`id:%q, plan:"starter"`, s.id),
+		} {
+			id := saves(name, args)
+			if row := s.deploys(t)[0]; id == "" || row.ID != id || row.Status != store.DeployQueued || !waited {
+				t.Errorf("%s during a deploy answers deploy %q, waiting %v, want the queued one: %s is %s", name, id, waited, row.ID, row.Status)
+			}
+		}
+		_, before := newest()
+		var rest map[string]any
+		f.rest(t, http.MethodPatch, "/v1/services/"+s.id, `{"serviceDetails":{"healthCheckPath":"/rest"}}`, http.StatusOK, &rest)
+		tool := callTool[map[string]any](t, f.session, "update_service", map[string]any{"serviceId": s.id, "healthCheckPath": "/tool"})
+		for surface, answer := range map[string]map[string]any{"REST": rest, "MCP": tool} {
+			if _, ok := answer["latestDeployId"]; ok {
+				t.Errorf("a save on %s answers latestDeployId", surface)
+			}
+		}
+		if _, after := newest(); after != before {
+			t.Errorf("a REST and an MCP save opened deploy %q, want none", after)
+		}
+	})
+
 	t.Run("the saved image deployed again over another one", func(t *testing.T) {
 		const tag = "docker.io/library/nginx:1.27"
 		s := create(t, "image", fmt.Sprintf(`"type":"web_service","image":{"ownerId":%q,"imagePath":%q},"serviceDetails":{"plan":"free","runtime":"image"}`, f.owner, tag))

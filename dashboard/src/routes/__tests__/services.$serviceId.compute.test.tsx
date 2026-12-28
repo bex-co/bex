@@ -847,6 +847,7 @@ describe("ServiceComputePage Compute section (w6/m483)", () => {
         "app",
         "standard",
         "1c-2g (Standard)",
+        expect.any(Function),
       ),
     );
     await waitFor(() => expect(screen.queryByRole("radiogroup")).toBeNull());

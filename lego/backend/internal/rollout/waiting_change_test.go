@@ -138,7 +138,7 @@ func TestASavedChangeWaitsForTheRollbackAhead(t *testing.T) {
 				}
 				return
 			}
-			if len(ds.created) != 0 || len(ds.opened) != 1 || ds.opened[0].Trigger != trigger || opened() != "dep-waiting" {
+			if len(ds.created) != 0 || len(ds.opened) != 1 || ds.opened[0].Trigger != trigger || opened().ID != "dep-waiting" {
 				t.Fatalf("waiting deploys %+v, releases %+v; want one waiting", ds.opened, ds.created)
 			}
 			if got, want := ds.runs[0], (store.DeferredRequest{ServedBuild: true, SavedChange: tc.want, HeldAt: 6}); got != want {

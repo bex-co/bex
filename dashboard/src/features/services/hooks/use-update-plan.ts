@@ -7,24 +7,30 @@ import {
   isFreeInstanceHoursExhausted,
   mutationErrorMessage,
 } from "@/common/lib/graphql-error";
+import { deployToOpen } from "@/features/services/hooks/use-open-started-deploy";
 import { usePaymentRequiredGate } from "@/features/usage/context/payment-required-context";
 import { isPaymentOnboardingCancelled } from "@/features/usage/context/payment-required-error";
 
 /**
- * Outcome of `updateServicePlan` (w3/132): `ok` with the deploy it opened
- * (`null` when it opened none; a success toast says so), otherwise `error` is
+ * Outcome of `updateServicePlan` (w3/132): `ok` with the deploy to open
+ * (`null` when it started none, or one that waits; a toast says so), otherwise `error` is
  * the message the plan review shows in place, absent when the user closed the
  * payment-method step themselves.
  */
 export type UpdatePlanOutcome =
-  | { ok: true; deployId: string | null }
-  | { ok: false; error?: string };
+  { ok: true; deployId: string | null } | { ok: false; error?: string };
 
 export interface UseUpdatePlanResult {
   updatePlan: (
     id: string,
     plan: string,
     displayName: string,
+    /**
+     * Open the service's Events. With it, a change whose deploy waits for the
+     * one in progress shows Render's info toast "Deploy will start after the
+     * current deploy completes." with this as its link (w7/m1098).
+     */
+    onViewEvents?: () => void,
   ) => Promise<UpdatePlanOutcome>;
   busy: boolean;
 }
@@ -46,17 +52,25 @@ export function useUpdatePlan(): UseUpdatePlanResult {
       id: string,
       plan: string,
       displayName: string,
+      onViewEvents?: () => void,
     ): Promise<UpdatePlanOutcome> => {
       setBusy(true);
       try {
         const result = await paymentGate.run(() =>
           mutate({ variables: { id, plan } }),
         );
-        toast.success(t("services.planPickerSuccess", { name: displayName }));
-        return {
-          ok: true,
-          deployId: result?.data?.updateServicePlan?.latestDeployId ?? null,
-        };
+        const saved = result?.data?.updateServicePlan;
+        if (saved?.latestDeployWaits && onViewEvents) {
+          toast.info(t("services.deployQueuedToast"), {
+            action: {
+              label: t("services.deployQueuedViewEvents"),
+              onClick: onViewEvents,
+            },
+          });
+        } else {
+          toast.success(t("services.planPickerSuccess", { name: displayName }));
+        }
+        return { ok: true, deployId: deployToOpen(saved) };
       } catch (error) {
         if (isPaymentOnboardingCancelled(error)) return { ok: false };
         // A move onto Free with the month's Free instance hours spent reads

@@ -4,6 +4,11 @@ import type { TypedDocumentNode } from "@graphql-typed-document-node/core";
 import { toast } from "sonner";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  deployToOpen,
+  useOpenStartedDeploy,
+  type StartedDeploy,
+} from "@/features/services/hooks/use-open-started-deploy";
 import { useAskForProtectedConfirmation } from "@/common/providers/protected-retry-context";
 import {
   ProtectedConfirmationDismissed,
@@ -38,6 +43,13 @@ export function useFieldMutation<
   document: TypedDocumentNode<TData, TVariables>,
   toVariables: (...args: TArgs) => TVariables,
   keys: { success: string; error: string },
+  /**
+   * The service the save answers, for a setting whose save opens the deploy it
+   * started, as on Render. Left out, the page stays where it is.
+   */
+  opensDeployOf?: (
+    data: TData,
+  ) => (StartedDeploy & { id?: string | null }) | null | undefined,
 ): {
   run: (...args: TArgs) => Promise<boolean>;
   busy: boolean;
@@ -49,12 +61,14 @@ export function useFieldMutation<
   const [busy, setBusy] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
   const askForConfirmation = useAskForProtectedConfirmation();
+  const deployOpener = useOpenStartedDeploy();
 
   const run = useCallback(
     async (...args: TArgs) => {
       const variables = toVariables(...args);
       setBusy(true);
       setLastError(null);
+      const openDeploy = deployOpener();
       try {
         // w4/m126: a protected environment now guards the settings that
         // repoint a service or redefine how it is built and started, and it
@@ -62,10 +76,12 @@ export function useFieldMutation<
         // asks for that exact phrase and retries once; the dashboard never
         // rebuilds it (ADR032), so a verb-word change in bex-api cannot
         // desynchronize the dialog.
-        await withProtectedRetry(askForConfirmation, (confirm) =>
+        const result = await withProtectedRetry(askForConfirmation, (confirm) =>
           mutate({ variables: { ...variables, confirm } }),
         );
         toast.success(t(keys.success));
+        const saved = result?.data && opensDeployOf?.(result.data);
+        if (saved?.id) openDeploy(saved.id, deployToOpen(saved));
         return true;
       } catch (err) {
         if (err instanceof ProtectedConfirmationDismissed) return false;
@@ -77,11 +93,11 @@ export function useFieldMutation<
         setBusy(false);
       }
     },
-    // toVariables and keys must stay stable for the life of the mount: they are
+    // toVariables, keys and opensDeployOf must stay stable for the life of the mount: they are
     // call-site literals, or (the Deploy card's command toasts) fixed by a
     // command kind that cannot change while the card is mounted.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mutate, t, askForConfirmation],
+    [mutate, t, askForConfirmation, deployOpener],
   );
 
   return { run, busy, lastError };

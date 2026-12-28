@@ -303,21 +303,21 @@ func SaveOnly(ctx context.Context) bool {
 
 type openedDeployKey struct{}
 
-// WithOpenedDeploy gives ctx a slot that Open fills with the id of the deploy
-// row it opens, and DeferServedBuild with the one it leaves waiting, and
-// returns ctx with a reader for it: "" when no row opened (a held or
-// non-rolling write, or a failed insert). A verb whose dashboard caller then
-// opens that deploy runs its write under it, as a cron job's plan page opens
-// the new build on Render (apps.SetPlan, w3/105).
-func WithOpenedDeploy(ctx context.Context) (context.Context, func() string) {
-	opened := new(string)
-	return context.WithValue(ctx, openedDeployKey{}, opened), func() string { return *opened }
+// WithOpenedDeploy gives ctx a slot that Open fills with the deploy row it
+// opens, and DeferServedBuild with the one it leaves waiting, and returns ctx
+// with a reader for it: the zero Deploy when no row opened (a held or
+// non-rolling write, or a failed insert). apps.patchFetchedLocked runs each
+// settings and plan save under it, so that its answer names the deploy (w3/105,
+// w7/m1098).
+func WithOpenedDeploy(ctx context.Context) (context.Context, func() store.Deploy) {
+	opened := new(store.Deploy)
+	return context.WithValue(ctx, openedDeployKey{}, opened), func() store.Deploy { return *opened }
 }
 
 // reportOpened fills WithOpenedDeploy's slot with d.
 func reportOpened(ctx context.Context, d store.Deploy) {
-	if opened, ok := ctx.Value(openedDeployKey{}).(*string); ok {
-		*opened = d.ID
+	if opened, ok := ctx.Value(openedDeployKey{}).(*store.Deploy); ok {
+		*opened = d
 	}
 }
 

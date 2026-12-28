@@ -1,0 +1,12 @@
+# What a save that can deploy answers of the deploy it opened (w7/m1098):
+# latestDeployId names it, null when it opened none, latestDeployWaits says that
+# it waits for the deploy in progress, and the undeployedChanges
+# fields say that it applies the save, so the page that made it is right before
+# its next poll. started-deploy-census.test.ts holds each mutation to it.
+fragment StartedDeployFields on Service {
+  latestDeployId
+  latestDeployWaits
+  undeployedChanges
+  undeployedChangesApplying
+  undeployedChangesReason
+}

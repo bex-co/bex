@@ -2220,6 +2220,7 @@ const ptServices: Record<string, string> = {
   "services.deployQueuedToast":
     "A implantação começará depois que a implantação atual terminar.",
   "services.deployQueuedView": "Ver as implantações do serviço.",
+  "services.deployQueuedViewEvents": "Ver os eventos do serviço.",
   "services.deployMenuLatestBuild": "Fazer deploy do último build",
   "services.deployMenuSpecificBuild": "Fazer deploy de um build específico…",
   "services.deployBuildTitle": "Fazer deploy de um build específico",

@@ -180,13 +180,8 @@ func TestAPlanSaveAnswersThatItsDeployAppliesIt(t *testing.T) {
 		}, want: applying, opens: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := managedRepoApp("web")
-			a.Status.ServedTier, a.Status.ActiveRevision, a.Status.ReleaseGeneration = "starter", "rev-4", 4
-			if tc.tweak != nil {
-				tc.tweak(a)
-			}
 			st := &recordingStore{}
-			svc, _ := newService(st, a)
+			svc, _ := newService(st, servingApp(tc.tweak))
 			res := execGQL(t, sourceSwapSchema(t, svc), fmt.Sprintf(`mutation {
 				updateServicePlan(id: "web", plan: %q) { undeployedChanges undeployedChangesApplying undeployedChangesReason suspended suspenders billingSuspension }
 			}`, cmp.Or(tc.plan, "standard")), nil)

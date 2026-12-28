@@ -55,10 +55,7 @@ func (t *Tracker) SettleSavedChange(ctx context.Context, cl client.Reader, a *ap
 	if !holdsSave(a, nil) {
 		return
 	}
-	served, serves := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
-	if !serves {
-		served = a.UnservedRelease()
-	}
+	served := comparedRelease(a)
 	var reason string
 	var applying bool
 	var err error
@@ -76,36 +73,46 @@ func (t *Tracker) SettleSavedChange(ctx context.Context, cl client.Reader, a *ap
 	a.Status.UndeployedChangesReason, a.Status.UndeployedChangesApplying = reason, applying
 }
 
-// compareSaved is why the configuration a saved differs from the one its release
-// at generation served runs, or was to run when none has served, "" when it does
-// not, and whether the deploy in progress applies it. With an error it answers
-// that the save waits.
+// comparedRelease is the generation of the release what a saved is compared with:
+// the one it serves, else the first one that has not served, 0 when there is none.
+func comparedRelease(a *appv1alpha1.App) int64 {
+	if served, serves := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision); serves {
+		return served
+	}
+	return a.UnservedRelease()
+}
+
+// SettleOpenedChange is SettleSavedChange for a save that opened a deploy: that
+// deploy applies whatever a's saved configuration changes, so it reads as
+// undeployed and applying until the operator records the same. The status a
+// carries still tells one thing no record may: that the release a serves runs an
+// earlier configuration.
+//
+// Nothing waits behind the first release of a, which takes the save up, or on a
+// static site, whose status compares with the release requested last.
+func (t *Tracker) SettleOpenedChange(ctx context.Context, cl client.Reader, a *appv1alpha1.App) {
+	served := comparedRelease(a)
+	var reason string
+	if served != 0 && a.Spec.Type != appv1alpha1.TypeStaticSite {
+		var err error
+		if reason, err = t.savedReason(ctx, cl, a, served); err != nil {
+			log.Printf("rollout: compare what %s/%s saved with what it runs: %v", a.Namespace, a.Name, err)
+		}
+		if reason == appv1alpha1.UndeployedReasonSaved && a.Status.UndeployedChangesReason == appv1alpha1.UndeployedReasonHistoricalRelease {
+			reason = appv1alpha1.UndeployedReasonHistoricalRelease
+		}
+	}
+	a.Status.UndeployedChanges, a.Status.UndeployedChangesReason = reason != "", reason
+	// Behind an image override nothing saved waits.
+	a.Status.UndeployedChangesApplying = reason != "" && reason != appv1alpha1.UndeployedReasonImageOverride
+}
+
+// compareSaved is savedReason, and whether the deploy in progress applies what a
+// saved.
 func (t *Tracker) compareSaved(ctx context.Context, cl client.Reader, a *appv1alpha1.App, served int64) (reason string, applying bool, err error) {
-	reason = appv1alpha1.UndeployedReasonSaved
-	live, err := releaseRecord(ctx, cl, a, served)
-	if err != nil {
+	reason, err = t.savedReason(ctx, cl, a, served)
+	if err != nil || reason == "" || reason == appv1alpha1.UndeployedReasonImageOverride {
 		return reason, false, err
-	}
-	if live.historical() {
-		reason = appv1alpha1.UndeployedReasonHistoricalRelease
-	}
-	same, err := live.runsSaved(ctx, cl, a)
-	if err != nil {
-		return reason, false, err
-	}
-	if same {
-		// Only the image can still differ: one deploy's override of the saved
-		// one, behind which nothing saved waits, or a rollback's.
-		image, err := t.overridingImage(ctx, a, live)
-		if err != nil {
-			return reason, false, err
-		}
-		if image == "" {
-			return "", false, nil
-		}
-		if !live.historical() {
-			return appv1alpha1.UndeployedReasonImageOverride, false, nil
-		}
 	}
 	ahead, err := t.releaseAhead(ctx, a, served)
 	if err != nil || ahead == 0 {
@@ -122,7 +129,37 @@ func (t *Tracker) compareSaved(ctx context.Context, cl client.Reader, a *appv1al
 	return reason, applying, err
 }
 
-// compareSavedStatic is compareSaved for a static site, which no deploy in
+// savedReason is why the configuration a saved differs from the one its release
+// at generation served runs, or was to run when none has served, "" when it does
+// not. With an error it answers that the save waits.
+func (t *Tracker) savedReason(ctx context.Context, cl client.Reader, a *appv1alpha1.App, served int64) (reason string, err error) {
+	reason = appv1alpha1.UndeployedReasonSaved
+	live, err := releaseRecord(ctx, cl, a, served)
+	if err != nil {
+		return reason, err
+	}
+	if live.historical() {
+		reason = appv1alpha1.UndeployedReasonHistoricalRelease
+	}
+	same, err := live.runsSaved(ctx, cl, a)
+	if err != nil || !same {
+		return reason, err
+	}
+	// Only the image can still differ: one deploy's override of the saved one,
+	// behind which nothing saved waits, or a rollback's.
+	image, err := t.overridingImage(ctx, a, live)
+	switch {
+	case err != nil:
+		return reason, err
+	case image == "":
+		return "", nil
+	case !live.historical():
+		return appv1alpha1.UndeployedReasonImageOverride, nil
+	}
+	return reason, nil
+}
+
+// compareSavedStatic is savedReason for a static site, which no deploy in
 // progress reads as applying. Its status names the settings to compare with
 // (staticSaveWaits in the operator): those of the release requested last, or of
 // the one it serves once that one ended without publishing. It does not name
