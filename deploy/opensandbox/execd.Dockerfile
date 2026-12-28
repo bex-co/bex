@@ -18,7 +18,8 @@
 # (/usr/local/libexec/bex-dockerd) restores it before it starts the daemon. In
 # any other image that runs as root nothing of bex's sees dockerd start, so
 # bootstrap.sh restores before the entrypoint, and a command waits for it
-# (internal/sandboxdir DockerWait).
+# (internal/sandboxdir DockerWait). It also gives Docker's bridge its address
+# for the wrapper (bridge.go), because an image may have no ip command.
 #
 # bex-dockerd is the wrapper bex's own images carry as their dockerd
 # (lego/agent-image/docker/dockerd). gVisor needs settings that dockerd does not

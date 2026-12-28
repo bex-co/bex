@@ -31,6 +31,10 @@ limitations under the License.
 //	bex-docker-restore --command  a command in such an image: it waits for the
 //	                              restore, and hears of a failure once
 //	bex-docker-restore --empty    the customer gives the saved data up
+//	bex-docker-restore --bridge ADDRESS
+//	                              the dockerd wrapper of any image, before Docker
+//	                              starts with that address for docker0: it is
+//	                              here for images that have no ip command
 //
 // It runs in the customer's own sandbox with the rights the customer has, and
 // takes the archive to be the customer's too: it never writes outside the
@@ -50,7 +54,7 @@ import (
 	"syscall"
 )
 
-const usage = "usage: bex-docker-restore [--start | --command | --empty]"
+const usage = "usage: bex-docker-restore [--start | --command | --empty | --bridge ADDRESS]"
 
 // Names at the volume's root are bex's own when they start with reserved. The
 // archive has none of them (deploy/opensandbox/image-committer).
@@ -89,6 +93,13 @@ var sandbox = places{
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--bridge" {
+		if err := sandbox.bridge(os.Args[2]); err != nil {
+			fmt.Fprintf(os.Stderr, "dockerd: could not give %s the address %s: %v\n", defaultBridge, os.Args[2], err)
+			os.Exit(1)
+		}
+		return
+	}
 	mode := ""
 	if len(os.Args) == 2 {
 		mode = os.Args[1]

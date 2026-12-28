@@ -66,12 +66,19 @@ if [ ! -x "$real" ]; then
 fi
 case " $* " in *" --help "* | *" -h "* | *" --version "* | *" -v "* | *" --validate "*) exec "$real" "$@" ;; esac
 
-config=/etc/docker/daemon.json previous=
-for arg in "$@"; do
-  case "$previous" in --config-file) config="$arg" ;; esac
-  case "$arg" in --config-file=*) config="${arg#*=}" ;; esac
-  previous="$arg"
-done
+# flag NAME ARGS...: what the command line gives --NAME, or nothing
+flag() {
+  name="--$1" value='' previous=''
+  shift
+  for arg in "$@"; do
+    case "$previous" in "$name") value="$arg" ;; esac
+    case "$arg" in "$name="*) value="${arg#*=}" ;; esac
+    previous="$arg"
+  done
+  printf '%s\n' "$value"
+}
+config="$(flag config-file "$@")"
+config="${config:-/etc/docker/daemon.json}"
 unset_in_config() { ! grep -qs "\"$1\"" "$config"; }
 
 # The agent image's user cannot write that file, so a registry mirror for a
@@ -104,6 +111,12 @@ for f in /var/run/docker.pid /var/run/docker/containerd/containerd.pid /run/cont
   [ "$pid" != $$ ] || pid=
   case "$(cat "/proc/$pid/comm" 2>/dev/null || true)" in dockerd* | containerd*) ;; *) rm -f "$f" ;; esac
 done
+
+# gVisor fails a daemon that has to change docker0's address, so docker0 gets the
+# one in `bip` before the daemon starts (w9-routine/183, bridge.go).
+bip="$(flag bip "$@")"
+bip="${bip:-$(cat "$config" 2>/dev/null | tr -d '[:space:]' | sed -n 's/.*"bip":"\([^"]*\)".*/\1/p')}"
+[ -z "$bip" ] || [ ! -x "$restore" ] || "$restore" --bridge "$bip" || true
 
 dev="$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route)"
 dev="${dev:-eth0}"

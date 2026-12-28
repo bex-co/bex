@@ -124,6 +124,11 @@ check "a sandbox can tell that dockerd restores" test "$(readlink /usr/bin/docke
 restoring 0
 check "dockerd --version and --help restore nothing" test "$(started '' '' --version)$(started '' '' --help)$(cat /tmp/restored)" = "--version  "
 check "dockerd restores, then starts" test "$(started '' '' --debug | sed 's/.* //') $(cat /tmp/restored)" = "--debug restore "
+# docker0's new address (w9-routine/183), from the command line or the file.
+bridged() { : >/tmp/restored; started "$@" >/dev/null; tail -n +2 /tmp/restored; }
+check "dockerd gives docker0 the address in bip before it starts" test \
+  "$(bridged '' '' --bip 10.212.0.1/24) $(bridged '' '' --bip=10.212.0.1/24) $(bridged '' '{"mtu": 1400, "bip" : "10.212.0.1/24", "debug": true}')" = \
+  "restore --bridge 10.212.0.1/24 restore --bridge 10.212.0.1/24 restore --bridge 10.212.0.1/24"
 restoring 1
 check "dockerd does not start when a restore fails" test "$(started '' '' --debug; echo "$?") $(cat /tmp/restored)" = "1 restore "
 restoring 0

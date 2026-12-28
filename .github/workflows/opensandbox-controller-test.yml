@@ -130,7 +130,7 @@ jobs:
           set -o pipefail
           # In a module of its own: bex's asks for a newer Go than upstream's.
           mkdir "$RUNNER_TEMP/restore"
-          cp "$GITHUB_WORKSPACE"/lego/backend/cmd/bex-docker-restore/{main,archive}.go "$RUNNER_TEMP/restore/"
+          cp "$GITHUB_WORKSPACE"/lego/backend/cmd/bex-docker-restore/{main,archive,bridge}.go "$RUNNER_TEMP/restore/"
           printf 'module restore\n\ngo 1.25\n' >"$RUNNER_TEMP/restore/go.mod"
           CGO_ENABLED=0 go -C "$RUNNER_TEMP/restore" build -o "$RUNNER_TEMP/bex-docker-restore" .
           go test -c -o "$RUNNER_TEMP/image-committer.test" ./cmd/image-committer

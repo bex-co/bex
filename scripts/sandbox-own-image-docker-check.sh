@@ -9,7 +9,8 @@
 # (w9-routine/179). It also checks what must stay as it is: an image's own
 # daemon.json and what it sets, a flag the customer passes to dockerd, and a
 # sandbox restored from a snapshot. A container gets a way out from an address
-# range of the customer's own too, given either way (w9-routine/182).
+# range of the customer's own too, given either way (w9-routine/182), and when it
+# is another one than at Docker's first start (w9-routine/183).
 #
 # Each sandbox has a Pod's search domains and a resolver that refuses every name
 # under them, as the DNS filter of an allow-list and of an agent session's
@@ -61,6 +62,9 @@ dockerd() {
   docker exec -d "$name-$1" /bin/sh -c "exec dockerd ${2:-} >/var/log/dockerd.log 2>&1"
   in_box "$1" 'i=0; until docker info >/dev/null 2>&1; do i=$((i + 1)); [ $i -lt 90 ] || { tail -20 /var/log/dockerd.log; exit 1; }; sleep 1; done' \
     || fail "$1: dockerd ${2:-} did not start"
+}
+stop() {
+  in_box "$1" 'pid=$(cat /var/run/docker.pid) && kill "$pid" && i=0; while [ -e "/proc/$pid" ]; do i=$((i + 1)); [ $i -lt 60 ] || exit 1; sleep 0.5; done' || fail "$1: dockerd does not stop"
 }
 changed() { docker diff "$name-$1" | grep -v -e ' /opt' -e ' /tmp' -e ' /run' -e ' /var/lib/docker$' -e '^C ' || :; }
 mtu() { in_box "$1" 'docker network inspect -f "{{index .Options \"com.docker.network.driver.mtu\"}}" bridge'; }
@@ -141,6 +145,12 @@ DOCKERFILE
     bash scripts/sandbox-docker-spike.sh --no-kubectl --container "$name-$own"
   done
 
+  say "debian-$v, which has no ip command: another --bip than the first start's"
+  stop "debian-$v"
+  dockerd "debian-$v" "--bip 10.212.0.1/24"
+  way_out "debian-$v" bridge 10.212.0.
+  ok "it starts, and a container has a way out"
+
   say "dind-$v, restored from a snapshot, with the customer's own flags"
   docker commit "$name-dind-$v" "$name:snapshot-$v" >/dev/null
   images+=("$name:snapshot-$v")
@@ -153,6 +163,17 @@ DOCKERFILE
   hello "restored-$v"
   way_out "restored-$v" bridge 10.211.0.
   ok "it starts, --mtu 1400 and --dns-search win, and a container on --bip 10.211.0.1/24 has a way out"
+  # After a resume docker0 is gone, and Docker's data still has the old address.
+  stop "restored-$v"
+  in_box "restored-$v" 'ip link del docker0'
+  dockerd "restored-$v" "--live-restore --bip 10.212.0.1/24"
+  way_out "restored-$v" bridge 10.212.0.
+  ok "it starts with another --bip after a resume"
+  in_box "restored-$v" 'docker run -d --name stays alpine:3.22 sleep 1000 >/dev/null'
+  stop "restored-$v"
+  dockerd "restored-$v" "--live-restore --bip 10.213.0.1/24"
+  in_box "restored-$v" 'docker exec stays wget -q -T 20 -O /dev/null https://example.com' || fail "a container that --live-restore kept has no way out after another --bip"
+  ok "a container that --live-restore keeps has its way out"
 
   say "docker:$v-dind with every setting in a daemon.json of its own"
   box "configured-$v" "$name:configured-$v"

@@ -16,6 +16,7 @@ on:
     paths:
       - "deploy/opensandbox/execd.Dockerfile"
       - "lego/agent-image/docker/dockerd"
+      - "lego/backend/cmd/bex-docker-restore/**"
       - "scripts/sandbox-own-image-docker-check.sh"
       - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
       - "scripts/lib/sandbox-pool-runsc.sh"
@@ -27,6 +28,7 @@ on:
     paths:
       - "deploy/opensandbox/execd.Dockerfile"
       - "lego/agent-image/docker/dockerd"
+      - "lego/backend/cmd/bex-docker-restore/**"
       - "scripts/sandbox-own-image-docker-check.sh"
       - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
       - "scripts/lib/sandbox-pool-runsc.sh"
