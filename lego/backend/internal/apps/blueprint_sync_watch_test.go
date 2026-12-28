@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -343,7 +344,7 @@ func (quietBlueprints) ListenBlueprintSyncs(ctx context.Context, _ func(store.Bl
 // the replicas 1,000. The stream past a cap is refused 429 with Retry-After,
 // and a closed stream's lease goes to the next one.
 func TestBlueprintSyncWatchCaps(t *testing.T) {
-	workspaces, people := coretest.StreamCapsShape(BlueprintStreamCaps)
+	workspaces, people := coretest.StreamCapsShape(DefaultBlueprintStreamCaps)
 	blueprints := make([]store.Blueprint, workspaces)
 	members := coretest.Members{}
 	for w := range blueprints {
@@ -358,11 +359,64 @@ func TestBlueprintSyncWatchCaps(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
-	coretest.CheckStreamCaps(t, BlueprintStreamCaps, func(w, p int) (int, http.Header, func()) {
+	coretest.CheckStreamCaps(t, DefaultBlueprintStreamCaps, func(w, p int) (int, http.Header, func()) {
 		r := httptest.NewRequest(http.MethodGet, "/v1/blueprints/"+blueprints[w].ID+"/syncs/subscribe", nil)
 		r = r.WithContext(core.WithIdentity(r.Context(), core.Identity{Subject: capsPerson(w, p), Method: core.MethodSession, Human: true}))
 		return coretest.OpenStream(t, mux, r)
 	})
+}
+
+// releasedLeases grants every lease and reports each one released.
+type releasedLeases struct {
+	core.StreamLeaseStore
+	granted, released chan string
+}
+
+func (l releasedLeases) AcquireStreamLease(_ context.Context, lease core.StreamLease, _ time.Time, _ time.Duration, _ core.StreamCaps) error {
+	l.granted <- lease.ID
+	return nil
+}
+
+func (l releasedLeases) ReleaseStreamLease(_ context.Context, id string) error {
+	l.released <- id
+	return nil
+}
+
+// A terminating bex-api ends its Blueprint update streams cleanly, so each page
+// opens its stream again on another replica, and releases their leases.
+func TestABlueprintUpdateStreamEndsWhenBexAPIGoesAway(t *testing.T) {
+	goingAway := make(chan struct{})
+	leases := releasedLeases{granted: make(chan string, 1), released: make(chan string, 1)}
+	svc := &Service{
+		Base:             &core.Base{Client: fakeClient(), Namespace: "default", Workspace: coretest.Members{"ana": {"tea-away"}}, Authz: &watchAccess{}},
+		Blueprints:       quietBlueprints{newFakeBlueprintStore(store.Blueprint{ID: "blp-away", TenantID: "tea-away", Name: "away"})},
+		StreamLeaseStore: leases,
+		GoingAway:        goingAway,
+	}
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r.WithContext(core.WithIdentity(r.Context(), core.Identity{Subject: "ana", Method: core.MethodSession, Human: true})))
+	}))
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/blueprints/blp-away/syncs/subscribe", nil)
+	resp, err := ts.Client().Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream = %d, want 200", resp.StatusCode)
+	}
+	close(goingAway)
+	if body, err := io.ReadAll(resp.Body); err != nil || string(body) != ": connected\n\n" {
+		t.Fatalf("stream read %q, %v; want its first comment and a clean end", body, err)
+	}
+	if granted, released := <-leases.granted, <-leases.released; released != granted {
+		t.Fatalf("released lease %s, want %s", released, granted)
+	}
 }
 
 func capsPerson(workspace, n int) string { return fmt.Sprintf("caps-%02d-%d", workspace, n) }

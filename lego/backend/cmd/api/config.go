@@ -33,6 +33,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
+	"github.com/bex-co/bex/lego/backend/internal/api"
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/audit"
 	"github.com/bex-co/bex/lego/backend/internal/billing"
@@ -442,6 +443,8 @@ type Config struct {
 	MaxSSEConns                  int64
 	MaxSSEConnsPerSubject        int
 	MaxSSEConnsPerWorkspace      int
+	MCPListenCaps                core.StreamCaps
+	BlueprintStreamCaps          core.StreamCaps
 	LogStreamRevalidateInterval  time.Duration
 	TrustedProxies               core.TrustedProxies
 	RateLimitRPM                 float64
@@ -1014,6 +1017,8 @@ func (p *parser) serving(cfg *Config) {
 	cfg.MaxSSEConns = int64(p.quietInt("BEX_MAX_SSE_CONNS", "100"))
 	cfg.MaxSSEConnsPerSubject = p.quietInt("BEX_MAX_SSE_CONNS_PER_SUBJECT", "5")
 	cfg.MaxSSEConnsPerWorkspace = p.quietInt("BEX_MAX_SSE_CONNS_PER_WORKSPACE", "20")
+	cfg.MCPListenCaps = p.streamCaps("BEX_MAX_MCP_STREAMS", api.DefaultMCPListenCaps)
+	cfg.BlueprintStreamCaps = p.streamCaps("BEX_MAX_BLUEPRINT_STREAMS", apps.DefaultBlueprintStreamCaps)
 	// w4/034: the live log tail's authorization watchdog cadence. Negative
 	// disables.
 	cfg.LogStreamRevalidateInterval = p.signedDuration("BEX_LOG_STREAM_REVALIDATE_INTERVAL", logs.DefaultRevalidateInterval)
@@ -1305,6 +1310,23 @@ func (p *parser) positiveInt(name string, def any) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// streamCaps — policy "warn": one kind of held stream's caps, in all (name), for
+// one subject and in one workspace. A cap is never turned off, so each knob is a
+// positiveInt over def.
+func (p *parser) streamCaps(name string, def core.StreamCaps) core.StreamCaps {
+	caps := def
+	if n, ok := p.positiveInt(name, def.Max); ok {
+		caps.Max = int64(n)
+	}
+	if n, ok := p.positiveInt(name+"_PER_SUBJECT", def.PerSubject); ok {
+		caps.PerSubject = n
+	}
+	if n, ok := p.positiveInt(name+"_PER_WORKSPACE", def.PerWorkspace); ok {
+		caps.PerWorkspace = n
+	}
+	return caps
 }
 
 // zeroableDuration — policy "warn": a duration knob that accepts an explicit

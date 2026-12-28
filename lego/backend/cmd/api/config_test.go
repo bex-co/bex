@@ -29,6 +29,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
@@ -83,6 +84,8 @@ func TestLoadConfigDefaults(t *testing.T) {
 		{"MaxSSEConns", cfg.MaxSSEConns, int64(100)},
 		{"MaxSSEConnsPerSubject", cfg.MaxSSEConnsPerSubject, 5},
 		{"MaxSSEConnsPerWorkspace", cfg.MaxSSEConnsPerWorkspace, 20},
+		{"MCPListenCaps", cfg.MCPListenCaps, core.StreamCaps{Max: 1000, PerSubject: 100, PerWorkspace: 500}},
+		{"BlueprintStreamCaps", cfg.BlueprintStreamCaps, core.StreamCaps{Max: 1000, PerSubject: 20, PerWorkspace: 100}},
 		{"RateLimitRPM", cfg.RateLimitRPM, 500.0},
 		{"DeviceRateRPM", cfg.DeviceRateRPM, 30.0},
 		{"WebhookRateRPM", cfg.WebhookRateRPM, 600.0},
@@ -410,6 +413,26 @@ func TestLoadConfigWarnKnobs(t *testing.T) {
 	cfg, _, err = loadFor(t, map[string]string{"BEX_FREE_HIGH_EGRESS_BYTES": "1048576"})
 	if err != nil || cfg.FreeHighEgressBytes != 1<<20 {
 		t.Errorf("FreeHighEgressBytes = %d, %v; want 1048576", cfg.FreeHighEgressBytes, err)
+	}
+
+	// A held stream's cap is tuned, never turned off.
+	cfg, warnings, err = loadFor(t, map[string]string{
+		"BEX_MAX_MCP_STREAMS":                     "2000",
+		"BEX_MAX_MCP_STREAMS_PER_SUBJECT":         "0",
+		"BEX_MAX_BLUEPRINT_STREAMS_PER_SUBJECT":   "30",
+		"BEX_MAX_BLUEPRINT_STREAMS_PER_WORKSPACE": "many",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := (core.StreamCaps{Max: 2000, PerSubject: 100, PerWorkspace: 500}); cfg.MCPListenCaps != want {
+		t.Errorf("MCPListenCaps = %+v, want %+v", cfg.MCPListenCaps, want)
+	}
+	if want := (core.StreamCaps{Max: 1000, PerSubject: 30, PerWorkspace: 100}); cfg.BlueprintStreamCaps != want {
+		t.Errorf("BlueprintStreamCaps = %+v, want %+v", cfg.BlueprintStreamCaps, want)
+	}
+	if !hasWarning(warnings, "BEX_MAX_MCP_STREAMS_PER_SUBJECT") || !hasWarning(warnings, "BEX_MAX_BLUEPRINT_STREAMS_PER_WORKSPACE") {
+		t.Errorf("warnings missing knob names: %v", warnings)
 	}
 }
 

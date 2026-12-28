@@ -25,7 +25,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -39,12 +38,12 @@ func mcpListen(path string) *http.Request {
 	return r
 }
 
-// One subject holds at most 20 MCP listening streams, on /mcp and
-// /mcp/cloud-agents together, a workspace 100 and the replicas 1,000. The GET
+// One subject holds at most 100 MCP listening streams, on /mcp and
+// /mcp/cloud-agents together, a workspace 500 and the replicas 1,000. The GET
 // past a cap is refused 429 with Retry-After, and a closed stream's lease goes
 // to the next one.
 func TestMCPListeningStreamCaps(t *testing.T) {
-	workspaces, people := coretest.StreamCapsShape(mcpListenCaps)
+	workspaces, people := coretest.StreamCapsShape(DefaultMCPListenCaps)
 	members := coretest.Members{}
 	for w := range workspaces {
 		for p := range people {
@@ -54,7 +53,7 @@ func TestMCPListeningStreamCaps(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default", Workspace: members}, Deps{})
 	mounts := []http.Handler{srv.mcpHTTPHandler(), srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)}
 	opened := 0
-	coretest.CheckStreamCaps(t, mcpListenCaps, func(w, p int) (int, http.Header, func()) {
+	coretest.CheckStreamCaps(t, DefaultMCPListenCaps, func(w, p int) (int, http.Header, func()) {
 		opened++
 		r := mcpListen(mcpEndpointPaths[opened%len(mounts)])
 		r = r.WithContext(core.WithIdentity(r.Context(), core.Identity{Subject: fmt.Sprintf("mcp-%02d-%d", w, p), Method: core.MethodOAuth2}))
@@ -72,9 +71,9 @@ func (quietBlueprintFixture) ListenBlueprintSyncs(ctx context.Context, _ func(st
 
 // Every route exempt from the request budget is bounded some other way: each
 // held stream takes a lease of its kind before it streams, which this proves
-// for each by opening one caller's cap of them through bex-api's own handler
-// and one more, and the one route that takes none names what bounds it. A
-// route made exempt without either fails here.
+// for each by opening one caller's configured cap of them through bex-api's own
+// handler and one more, and the one route that takes none names what bounds it.
+// A route made exempt without either fails here.
 func TestEveryBudgetExemptRouteIsBounded(t *testing.T) {
 	boundedWithoutLease := map[string]string{
 		// sandbox.StreamExec: the ssh-gateway admits at most
@@ -105,7 +104,8 @@ func TestEveryBudgetExemptRouteIsBounded(t *testing.T) {
 				"blp-exempt": {ID: "blp-exempt", TenantID: "tea-exempt", Name: "exempt"},
 			}}}
 			srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{BlueprintsStore: blueprints})
-			proveLeased(t, srv, apps.BlueprintStreamCaps.PerSubject, func() *http.Request {
+			srv.Apps.BlueprintStreamCaps = core.StreamCaps{Max: 10, PerSubject: 2, PerWorkspace: 5}
+			proveLeased(t, srv, 2, func() *http.Request {
 				return httptest.NewRequest(http.MethodGet, "/v1/blueprints/blp-exempt/syncs/subscribe?ownerId=tea-exempt", nil)
 			})
 		},
@@ -113,7 +113,8 @@ func TestEveryBudgetExemptRouteIsBounded(t *testing.T) {
 			for _, path := range mcpEndpointPaths {
 				t.Run(path, func(t *testing.T) {
 					srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
-					proveLeased(t, srv, mcpListenCaps.PerSubject, func() *http.Request { return mcpListen(path) })
+					srv.MCPListenCaps = core.StreamCaps{Max: 10, PerSubject: 2, PerWorkspace: 5}
+					proveLeased(t, srv, 2, func() *http.Request { return mcpListen(path) })
 				})
 			}
 		},

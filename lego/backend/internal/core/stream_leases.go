@@ -172,11 +172,13 @@ func (l *StreamLeases) Acquire(ctx context.Context, p StreamPolicy, workspaceOf 
 	return workspace, release, nil
 }
 
-// acquireShared records lease in p.Store and renews it until its release.
+// acquireShared records lease in p.Store and renews it until its release. A
+// client that leaves meanwhile does not interrupt the recording, so its lease is
+// released with its stream instead of being left to expire.
 func (l *StreamLeases) acquireShared(ctx context.Context, p StreamPolicy, lease StreamLease, releaseHeld func()) (func(), error) {
 	lease.ID = newStreamLeaseID()
 	ttl, renewInterval := p.leaseTimings()
-	storeCtx, cancel := context.WithTimeout(ctx, streamLeaseStoreTimeout)
+	storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), streamLeaseStoreTimeout)
 	err := p.Store.AcquireStreamLease(storeCtx, lease, p.now(), ttl, p.StreamCaps)
 	cancel()
 	if errors.Is(err, ErrStreamLimit) {

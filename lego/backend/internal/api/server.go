@@ -378,6 +378,9 @@ type Server struct {
 	// replica. mcpListens is this replica's count of them.
 	StreamLeaseStore core.StreamLeaseStore
 	mcpListens       core.StreamLeases
+	// MCPListenCaps are the caps of MCP's listening streams (zero:
+	// DefaultMCPListenCaps).
+	MCPListenCaps core.StreamCaps
 
 	// OriginMetrics, when set, records bex-api's own request telemetry — the
 	// per-route HTTP histogram plus the GraphQL-operation and MCP-tool
@@ -3350,7 +3353,7 @@ func (s *Server) mcpToolsetHTTPHandler(name string) http.Handler {
 // listening-stream leases, so one caller's streams count against one cap on
 // all of them.
 func (s *Server) mcpEndpoint(path string) mcpEndpoint {
-	return mcpEndpoint{path: path, metrics: s.OriginMetrics, goingAway: s.MCPGoingAway, listens: &s.mcpListens, listenStore: s.StreamLeaseStore, workspaceOf: s.callerWorkspace}
+	return mcpEndpoint{path: path, metrics: s.OriginMetrics, goingAway: s.MCPGoingAway, listens: &s.mcpListens, listenCaps: s.MCPListenCaps, listenStore: s.StreamLeaseStore, workspaceOf: s.callerWorkspace}
 }
 
 // callerWorkspace is the caller's own workspace, "" for a caller with none.

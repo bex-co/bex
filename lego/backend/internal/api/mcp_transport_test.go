@@ -659,6 +659,9 @@ func TestMCPGetHoldsTheListeningStream(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("the handler still holds the stream after the client left")
 			}
+			if held := srv.mcpListens.Held(); held != 0 {
+				t.Fatalf("%d leases held once the client left, want 0", held)
+			}
 
 			// Past the write timeout, so its end is written after it.
 			resp, ended = open(context.Background())
@@ -674,6 +677,9 @@ func TestMCPGetHoldsTheListeningStream(t *testing.T) {
 				t.Fatal("shutdown did not end the stream")
 			}
 			<-returned
+			if held := srv.mcpListens.Held(); held != 0 {
+				t.Fatalf("%d leases held after shutdown, want 0", held)
+			}
 		})
 	}
 }

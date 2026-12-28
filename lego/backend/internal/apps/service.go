@@ -312,6 +312,13 @@ type Service struct {
 	// the dashboard's Blueprint update streams across every replica; nil keeps
 	// them per replica.
 	StreamLeaseStore core.StreamLeaseStore
+	// BlueprintStreamCaps are the caps of those streams (zero:
+	// DefaultBlueprintStreamCaps).
+	BlueprintStreamCaps core.StreamCaps
+	// GoingAway, once closed, ends every Blueprint update stream, so its page
+	// opens it again on another replica (logs.Service.GoingAway). nil never
+	// fires.
+	GoingAway <-chan struct{}
 	// GitFetcher, when set (the GitHub App is wired), fetches the render.yaml manifest
 	// from a Git repository so CreateBlueprint and SyncBlueprint can pull the
 	// latest file without a local clone (w2/m62 — Git-connected Blueprints). nil

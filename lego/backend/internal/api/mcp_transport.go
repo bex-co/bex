@@ -18,6 +18,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,6 +69,7 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 	if at.listens == nil {
 		at.listens = new(core.StreamLeases)
 	}
+	at.listenCaps = cmp.Or(at.listenCaps, DefaultMCPListenCaps)
 	get := func(*http.Request) *mcp.Server { return server() }
 	stream := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, StreamKeepAlive: -1})
 	single := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -118,29 +120,32 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 // client leaves), and the session ids this process holds such a stream for,
 // which mcpStreamableHandler makes.
 //
-// Each held GET stream also holds a lease of mcpListenCaps in listens, which
-// every mount of a Server shares (nil: the mount's own, which
-// mcpStreamableHandler makes), across replicas through listenStore when it is
-// set. workspaceOf names the caller's workspace for the workspace cap (nil, or
-// "" for a caller with none: no workspace cap).
+// Each held GET stream also holds a lease of listenCaps (zero:
+// DefaultMCPListenCaps) in listens, which every mount of a Server shares (nil:
+// the mount's own, which mcpStreamableHandler makes), across replicas through
+// listenStore when it is set. workspaceOf names the caller's workspace for the
+// workspace cap (nil, or "" for a caller with none: no workspace cap).
 type mcpEndpoint struct {
 	path        string
 	metrics     *OriginMetrics
 	goingAway   <-chan struct{}
 	listening   *sync.Map
 	listens     *core.StreamLeases
+	listenCaps  core.StreamCaps
 	listenStore core.StreamLeaseStore
 	workspaceOf func(context.Context) string
 }
 
-// mcpListenCaps bound the held MCP GET streams. A client holds one for each
-// session it runs, so one subject's 20 is twenty agents at once on one login
-// or key, and a workspace's 100 that many across its members. Past either, the
-// GET is refused and the client goes on over POST, as with a server that
-// offers no listening stream: the go-sdk and TypeScript clients both read a
-// refused GET so. 1,000 across the replicas is a fifth or less of what one
-// replica's memory holds, at about 26 KiB and two goroutines a stream.
-var mcpListenCaps = core.StreamCaps{Max: 1000, PerSubject: 20, PerWorkspace: 100}
+// DefaultMCPListenCaps bound the held MCP GET streams. A client holds one for
+// each session it runs, so one subject's 100 is a hundred agents at once on one
+// login or key, and a workspace's 500 leaves the other half of the total to
+// everyone else. Past a cap the GET is refused and the client goes on over
+// POST, as with a server that offers no listening stream: the go-sdk,
+// TypeScript, Python and Rust clients all read a refused GET so. 1,000 across
+// the replicas is at most a quarter of one replica's memory: a stream costs
+// about 36 KiB and two goroutines, and 122 KiB with its request's headers at
+// the listener's bound.
+var DefaultMCPListenCaps = core.StreamCaps{Max: 1000, PerSubject: 100, PerWorkspace: 500}
 
 const mcpListenRefusal = "too many active MCP listening streams"
 
@@ -160,12 +165,12 @@ var mcpEndpointPaths = []string{"/mcp", cloudAgentsMountPath}
 // its own store (render-mcp-server pkg/session), as it does here.
 //
 // GET opens the listening stream: 200 text/event-stream, flushed, and held
-// with nothing sent on it until the client leaves. A GET past mcpListenCaps
-// is refused 429 instead. Render's server sends
-// nothing on it either (no tool list changes at run time, no heartbeat). The
-// request budget does not end it (budgetExempt), and the server's write
-// timeout is lifted for it, as for a log tail. At shutdown the stream ends,
-// and the client opens it again on another replica.
+// with nothing sent on it until the client leaves. A GET past listenCaps is
+// refused 429 instead. Render's server sends nothing on it either (no tool list
+// changes at run time, no heartbeat). The request budget does not end it
+// (budgetExempt), and the server's write timeout is lifted for it, as for a log
+// tail. At shutdown the stream ends, and the client opens it again on another
+// replica.
 //
 // While the first GET of a session id is held, that session is one mcp-go
 // keeps among its active sessions, until that GET ends or a DELETE of the
@@ -187,7 +192,7 @@ func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	policy := core.StreamPolicy{Kind: core.StreamKindMCPListen, StreamCaps: mcpListenCaps, Store: at.listenStore}
+	policy := core.StreamPolicy{Kind: core.StreamKindMCPListen, StreamCaps: at.listenCaps, Store: at.listenStore}
 	_, release, err := at.listens.Acquire(r.Context(), policy, func() (string, error) {
 		if at.workspaceOf == nil {
 			return "", nil

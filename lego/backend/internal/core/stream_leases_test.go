@@ -156,6 +156,43 @@ func TestStreamLeasesShareThroughTheStore(t *testing.T) {
 	}
 }
 
+// leftWhileRecorded is a store whose client leaves while its lease is recorded.
+type leftWhileRecorded struct {
+	recordedLeases
+	leave context.CancelFunc
+}
+
+func (s *leftWhileRecorded) AcquireStreamLease(ctx context.Context, lease StreamLease, now time.Time, ttl time.Duration, caps StreamCaps) error {
+	if err := s.recordedLeases.AcquireStreamLease(ctx, lease, now, ttl, caps); err != nil {
+		return err
+	}
+	s.leave()
+	return ctx.Err()
+}
+
+// A client that leaves while its lease is recorded leaves no lease behind: its
+// stream still knows the lease, and releases it as it ends.
+func TestAClientThatLeavesWhileItsLeaseIsRecordedLeavesNone(t *testing.T) {
+	ctx, leave := context.WithCancel(leaseAs("a"))
+	shared := &leftWhileRecorded{leave: leave}
+	var leases StreamLeases
+	p := StreamPolicy{Kind: "test", StreamCaps: StreamCaps{Max: 5, PerSubject: 1}, Store: shared}
+	_, release, err := leases.Acquire(ctx, p, inWorkspace("ws-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the client did not leave")
+	}
+	release()
+	if len(shared.released) != 1 || shared.released[0] != shared.acquired[0].ID {
+		t.Fatalf("released %v, want the lease recorded, %s", shared.released, shared.acquired[0].ID)
+	}
+	if got := leases.Held(); got != 0 {
+		t.Fatalf("held %d after the release, want 0", got)
+	}
+}
+
 // A refused stream answers 429 with Render's error body and says when to try
 // again.
 func TestWriteStreamRefusal(t *testing.T) {

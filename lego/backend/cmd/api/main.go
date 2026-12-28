@@ -698,6 +698,8 @@ func main() {
 	srv.Logs.SubscriptionStore = st
 	srv.Apps.StreamLeaseStore = st
 	srv.StreamLeaseStore = st
+	srv.Apps.BlueprintStreamCaps = cfg.BlueprintStreamCaps
+	srv.MCPListenCaps = cfg.MCPListenCaps
 	// w4/034: the live log tail's authorization watchdog cadence — every
 	// established SSE/WebSocket/NDJSON subscription re-runs a FRESH
 	// can_view_logs check on this interval so a revocation ends the stream
@@ -713,8 +715,10 @@ func main() {
 	// (w8-routine/446).
 	goingAway := make(chan struct{})
 	srv.Logs.GoingAway = goingAway
-	// So do MCP's held GET streams (w37/m990).
+	// So do MCP's held GET streams (w37/m990) and the dashboard's Blueprint
+	// update streams.
 	srv.MCPGoingAway = goingAway
+	srv.Apps.GoingAway = goingAway
 
 	handler, err := srv.Handler()
 	if err != nil {
@@ -2594,6 +2598,9 @@ const edgeUpstreamIdleTimeout = 90 * time.Second
 //
 // ReadTimeout ends inside WriteTimeout, so a request whose body never arrives
 // is still answered (api.HTTPReadTimeout, w3/176).
+//
+// A request whose line and headers pass MaxHeaderBytes answers 431. bex's
+// clients send a few KB of them.
 func newHTTPServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
@@ -2602,6 +2609,7 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 		ReadTimeout:       api.HTTPReadTimeout,
 		WriteTimeout:      api.HTTPWriteTimeout,
 		IdleTimeout:       edgeUpstreamIdleTimeout + 30*time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 }
 

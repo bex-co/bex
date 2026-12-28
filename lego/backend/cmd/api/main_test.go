@@ -20,6 +20,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -487,5 +488,28 @@ func TestNewHTTPServerAnswersABodyThatNeverArrives(t *testing.T) {
 	}
 	if margin := srv.WriteTimeout - srv.ReadTimeout; margin < time.Second {
 		t.Fatalf("ReadTimeout %v leaves %v under WriteTimeout %v to answer a body that never arrived", srv.ReadTimeout, margin, srv.WriteTimeout)
+	}
+}
+
+// A request's line and headers are bounded, well above the few KB bex's clients
+// send.
+func TestNewHTTPServerBoundsRequestHeaders(t *testing.T) {
+	ts := httptest.NewUnstartedServer(nil)
+	ts.Config = newHTTPServer("", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	ts.Start()
+	t.Cleanup(ts.Close)
+	for size, want := range map[int]int{32 << 10: http.StatusNoContent, 100 << 10: http.StatusRequestHeaderFieldsTooLarge} {
+		r, _ := http.NewRequest(http.MethodGet, ts.URL, nil)
+		r.Header.Set("X-Padding", strings.Repeat("a", size))
+		resp, err := ts.Client().Do(r)
+		if err != nil {
+			t.Fatalf("%d bytes of headers: %v", size, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%d bytes of headers = %d, want %d", size, resp.StatusCode, want)
+		}
 	}
 }
