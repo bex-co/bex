@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -64,6 +65,13 @@ func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurn
 		return "", "", nil
 	}
 	egress := sortedDestinations(req.EgressAllowlist)
+	// The model endpoint is not the client's to choose: every spelling
+	// RegisteredModelEndpoint accepts resolves to the registered endpoint,
+	// so the digest carries the canonical spelling (omitted), and a retry
+	// that omits it where the first send spelled it out (or the reverse)
+	// hashes as the first send did.
+	config := req.AgentConfig
+	config.ModelEndpoint = agentsession.CanonicalModelEndpoint(config.Agent, config.ModelEndpoint)
 	digest, err := json.Marshal(struct {
 		Workspace string      `json:"w"`
 		Repo      string      `json:"r"`
@@ -91,7 +99,7 @@ func idempotencyOf(workspaceID string, req CreateRequest, output store.AgentTurn
 		Takeover int `json:"x,omitempty"`
 		// The pull request a review session reviews; omitted otherwise.
 		Review int `json:"v,omitempty"`
-	}{workspaceID, deref(req.Repo), req.Branch, req.AgentConfig, egress, req.Title, sortedIDsOf(req.Tags), sortedIDsOf(req.AttachmentIDs), output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), sortedSkillsOf(req.Skills), req.parent(), req.parent() != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
+	}{workspaceID, deref(req.Repo), req.Branch, config, egress, req.Title, sortedIDsOf(req.Tags), sortedIDsOf(req.AttachmentIDs), output.Schema, output.Required, req.MaxSpendUSD, secretNamesOf(req.SessionSecretsInput), sortedSkillsOf(req.Skills), req.parent(), req.parent() != "" && req.SecretNames == nil && len(req.Secrets) == 0, req.Takeover.number(), req.Review.number()})
 	if err != nil {
 		return "", "", err
 	}
