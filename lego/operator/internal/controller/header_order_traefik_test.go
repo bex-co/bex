@@ -266,6 +266,19 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 // client reads them into a map, which has no order.
 func h2HeaderNames(t *testing.T, tlsBase, method, path string, header ...string) []string {
 	t.Helper()
+	fields := h2AnswerFields(t, tlsBase, method, path, header...)
+	names := make([]string, 0, len(fields))
+	for _, hf := range fields {
+		names = append(names, hf.Name)
+	}
+	return names
+}
+
+// h2AnswerFields is h2HeaderNames' request, and returns its answer's header
+// fields, names and values, in the order the server wrote them. header may
+// name a field more than once, each pair a field line of its own.
+func h2AnswerFields(t *testing.T, tlsBase, method, path string, header ...string) []hpack.HeaderField {
+	t.Helper()
 	conn, err := tls.Dial("tcp", strings.TrimPrefix(tlsBase, "https://"),
 		&tls.Config{InsecureSkipVerify: true, ServerName: "probe.onbex.co", NextProtos: []string{"h2"}})
 	if err != nil {
@@ -306,11 +319,7 @@ func h2HeaderNames(t *testing.T, tlsBase, method, path string, header ...string)
 			}
 		case *http2.MetaHeadersFrame:
 			if f.StreamID == 1 {
-				names := make([]string, 0, len(f.Fields))
-				for _, hf := range f.Fields {
-					names = append(names, hf.Name)
-				}
-				return names
+				return f.Fields
 			}
 		case *http2.RSTStreamFrame:
 			t.Fatalf("%s %s: stream reset with %v", method, path, f.ErrCode)

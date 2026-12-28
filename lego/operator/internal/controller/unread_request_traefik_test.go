@@ -115,6 +115,7 @@ func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	t.Run("a request line nginx reads", e.testNginxLines)
 	t.Run("a body framed as Cloudflare frames it", e.testFraming)
 	t.Run("HTTP/1.0 with no host", e.testNoHost)
+	t.Run("a repeated field the front reads once", e.testReadOnce)
 	t.Run("the end of a lingered connection", func(t *testing.T) {
 		e.testLingerEnd(t, fmt.Sprintf("bex-%s-it-%d", "unread-request", os.Getpid()))
 	})
