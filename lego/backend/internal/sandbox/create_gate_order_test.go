@@ -290,7 +290,7 @@ func TestSnapshotCreatePureValidationMeetsNoGroup(t *testing.T) {
 		return svc, gate, groups
 	}
 
-	shortTimeout := 30
+	shortTimeout, negativeIdle := 30, -1
 	for _, tc := range []struct {
 		name string
 		want string
@@ -299,6 +299,8 @@ func TestSnapshotCreatePureValidationMeetsNoGroup(t *testing.T) {
 		{"an invalid plan", "unknown sandbox plan", CreateRequest{Template: "base", SnapshotID: snap.ID, Plan: Plan("nope-plan")}},
 		{"an invalid region", "region", CreateRequest{Template: "base", SnapshotID: snap.ID, Region: "bad region"}},
 		{"an invalid timeout", "timeoutSeconds", CreateRequest{Template: "base", SnapshotID: snap.ID, TimeoutSeconds: &shortTimeout}},
+		{"an invalid idle timeout", "idleTimeoutSeconds", CreateRequest{Template: "base", SnapshotID: snap.ID, IdleTimeoutSeconds: &negativeIdle}},
+		{"an invalid network policy", "networkPolicy.type", CreateRequest{Template: "base", SnapshotID: snap.ID, NetworkPolicy: &NetworkPolicy{Type: "nope"}}},
 		{"an invalid env value", "environment variable", CreateRequest{Template: "base", SnapshotID: snap.ID, Env: map[string]string{"GOOD_NAME": "bad\x00value"}}},
 		{"a too-long name", "sandbox name", CreateRequest{Template: "base", SnapshotID: snap.ID, Name: strings.Repeat("n", maxSandboxName+1)}},
 		{"an unknown template", "unknown template", CreateRequest{Template: "nope", SnapshotID: snap.ID}},

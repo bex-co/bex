@@ -1071,9 +1071,8 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Sandbox, error
 // validateSentCreate judges what the caller sent, as sent, before
 // restoreSource resolves (and, unnamed, ensures) the group: pure
 // validation answers ahead of lookups and writes, so a refused create
-// changes nothing — the malformed-snapshot-reference cells' sibling.
-// What inheritance fills (plan, timeouts, policy) is judged again after
-// it fills, in create below.
+// changes nothing. A snapshot can fill the plan, the timeouts and the
+// policy, so create judges only those again after it fills them.
 func (s *Service) validateSentCreate(req CreateRequest) error {
 	if req.Plan != "" && !ValidPlan(req.Plan) {
 		return invalidPlan(req.Plan)
@@ -1096,14 +1095,8 @@ func (s *Service) validateSentCreate(req CreateRequest) error {
 	if err := validateSandboxEnv(req.Env); err != nil {
 		return err
 	}
-	if templateName := req.Template; templateName != "" || s.DefaultTemplate != "" {
-		name := templateName
-		if name == "" {
-			name = s.DefaultTemplate
-		}
-		if tmpl, ok := s.Templates[name]; !ok || tmpl.SessionOnly {
-			return s.unknownTemplate()
-		}
+	if req.Name != "" && s.Names == nil {
+		return fmt.Errorf("%w: sandbox names need the control-plane store", core.ErrSandboxesUnavailable)
 	}
 	return nil
 }
@@ -1155,6 +1148,14 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if err := s.validateSentCreate(req); err != nil {
 		return Sandbox{}, err
 	}
+	name := req.Template
+	if name == "" {
+		name = s.DefaultTemplate // Render CLI create sends no template — use the default.
+	}
+	tmpl, ok := s.Templates[name]
+	if !ok || tmpl.SessionOnly {
+		return Sandbox{}, s.unknownTemplate()
+	}
 	// A snapshot's source sets what the request leaves out, so it is resolved
 	// before anything is defaulted.
 	restored, restoredImage, err := s.restoreSource(ctx, ws, req)
@@ -1173,9 +1174,6 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if plan != "" && !ValidPlan(plan) {
 		return Sandbox{}, invalidPlan(plan)
 	}
-	if err := validateRegion(req.Region); err != nil {
-		return Sandbox{}, err
-	}
 	timeout, err := resolveTimeout(req.TimeoutSeconds)
 	if err != nil {
 		return Sandbox{}, err
@@ -1187,23 +1185,6 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	policy, err := normalizeNetworkPolicy(req.NetworkPolicy)
 	if err != nil {
 		return Sandbox{}, err
-	}
-	if err := validateSandboxName(req.Name); err != nil {
-		return Sandbox{}, err
-	}
-	if err := validateSandboxEnv(req.Env); err != nil {
-		return Sandbox{}, err
-	}
-	if req.Name != "" && s.Names == nil {
-		return Sandbox{}, fmt.Errorf("%w: sandbox names need the control-plane store", core.ErrSandboxesUnavailable)
-	}
-	name := req.Template
-	if name == "" {
-		name = s.DefaultTemplate // Render CLI create sends no template — use the default.
-	}
-	tmpl, ok := s.Templates[name]
-	if !ok || tmpl.SessionOnly {
-		return Sandbox{}, s.unknownTemplate()
 	}
 	// A plan the caller names is the sandbox's size, as on Render; an omitted
 	// plan keeps the template's registered size (the default plan only labels).
