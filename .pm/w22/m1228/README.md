@@ -1,6 +1,6 @@
 # w22 · m1228 — Six bex-only aliases are retired: each operation keeps one name on REST, GraphQL and MCP
 
-**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** blocked (pin must carry `b268eaec69`; date gate: 2026-12-28T17:00Z, a day for tabs open on an older dashboard bundle; t001 to t005 done in `b268eaec69`, t006 next)
+**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** todo (t001 to t005 done in `b268eaec69`, t006 to t009 done; t010 reads production once it runs t006)
 
 ## Tasks (in order)
 
@@ -11,10 +11,10 @@
 | [t003](done/t003.md) | Delete the singular Git connection reads — **DONE** | 45m | t001 |
 | [t004](done/t004.md) | Delete GraphQL `setIdleTimeout` and `Service.idleTTLSeconds` — **DONE** | 20m | t001 |
 | [t005](done/t005.md) | The dashboard stops reading `instanceCountFrom` and `instanceCountTo` — **DONE** | 15m | — |
-| [t006](t006.md) | Delete the two event fields once production's dashboard no longer asks for them | 10m | t005 |
-| [t007](t007.md) | Render parity | 20m | t002, t003, t004, t006 |
-| [t008](t008.md) | Simplify | 10m | t007 |
-| [t009](t009.md) | Test coverage | 20m | t007 |
+| [t006](done/t006.md) | Delete the two event fields once production's dashboard no longer asks for them — **DONE** | 10m | t005 |
+| [t007](done/t007.md) | Render parity — **DONE** | 20m | t002, t003, t004, t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 10m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 20m | t007 |
 | [t010](t010.md) | Closeout | 15m | t008, t009 |
 
 Total: **10 tasks, ~4h**.
@@ -73,6 +73,12 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 - **Gate:** pin must carry `b268eaec69`, and date gate: 2026-12-28T17:00Z. A dashboard tab opened before production ran that pin still asks for the two fields, and deleting them would fail its whole events query; a day gives such tabs time to reload.
 - **On resume:** check production's pin carries `b268eaec69` and has for a day, then t006, then t007 to t010 as written. t009's test already exists (`retired_aliases_test.go`); t006 adds its two fields to it.
 
+## Unblock (2026-12-28, at `ff3fa3051b`)
+
+- **Source:** verified finding; the gate cleared by itself. Production's pin `eb53e34e2499` (rolled by `d62aa7a5f3`, 2026-12-28T16:15Z) carries `b268eaec69`, as every pin since `0b50592a0e70` (2026-12-27T19:07Z) has, and the date gate 2026-12-28T17:00Z has passed. `bex-api` and `dashboard` on production run that pin's digests.
+- **Open tabs:** none of the 501 chunks production's dashboard serves names `instanceCountFrom` or `instanceCountTo`; four name `fromInstances`. No decision changes. It affects t006 to t010.
+- **Next:** t006, then t007 to t010 as written. t010 reads the two fields' absence on production, so if production has not run t006 by then, the milestone parks once more on t006's pin.
+
 ## Not in this milestone
 
 - `fromCount` and `toCount`, which the released mobile app reads.
@@ -81,7 +87,7 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm deletion and cleanup, simplification opportunities` 2026-12-26, item 3, checked by an independent agent told to refute it, reshaped to what held up, and filed at the user's request.
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): the names that stay are Render's where Render has the operation. It is the second round of w1/m55, which retired the first aliases on 2026-07-27.
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): the names that stay are Render's where Render has the operation. It is the second round of w1/m55, which retired the first aliases on 2026-07-27.
 - **Expected outcome:** two fewer tools in every agent's context, and seven fewer deprecated entries to keep working through each change of events, Git and services.
 - **Why now:** most of today's calls look like bex's own QA. Each week of outside use makes a removal dearer, and ADR078 calls the Git one "ours to schedule".
 - **Render parity:** included; REST, GraphQL and MCP all change.

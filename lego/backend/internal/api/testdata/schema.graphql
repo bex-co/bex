@@ -4069,8 +4069,6 @@ type ServiceEventDetails {
   fullDeployStatus: String
   image: String
   imageSha: String
-  instanceCountFrom: Int
-  instanceCountTo: Int
   instanceId: String
   leaderId: String
   maintenanceEnabled: Boolean

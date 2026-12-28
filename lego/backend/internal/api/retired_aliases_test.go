@@ -35,8 +35,8 @@ import (
 // a caller reads.
 
 // retiredAlias is one retired name on one surface. surface is "MCP", "REST" or
-// a GraphQL type ("Query", "Mutation", "Service"); replacement is what a caller
-// uses instead, empty when nothing replaces it.
+// a GraphQL type ("Query", "Mutation", "Service", "ServiceEventDetails");
+// replacement is what a caller uses instead, empty when nothing replaces it.
 type retiredAlias struct{ surface, name, replacement, why string }
 
 var retiredAliases = []retiredAlias{
@@ -47,6 +47,16 @@ var retiredAliases = []retiredAlias{
 	{"REST", "DELETE /v1/git/connection", "DELETE /v1/git/connections/{installationId}", "a delete names its installation"},
 	{"Mutation", "setIdleTimeout", "", "a free web service spins down after a fixed 15 minutes, as on Render"},
 	{"Service", "idleTTLSeconds", "", "a free web service spins down after a fixed 15 minutes, as on Render"},
+	{"ServiceEventDetails", "instanceCountFrom", "fromInstances", "the name Render's API uses, as bex's REST and MCP do"},
+	{"ServiceEventDetails", "instanceCountTo", "toInstances", "the name Render's API uses, as bex's REST and MCP do"},
+}
+
+// keptNames look like the retired ones but stay on purpose. A change that
+// drops one has to drop it here too, and say why in the removal record.
+var keptNames = []struct{ surface, name, why string }{
+	{"MCP", "get_datastore_metrics", "no alias: a bex extension with data list_metrics lacks (disk, replication lag, slots, lock delays, load)"},
+	{"ServiceEventDetails", "fromCount", "the released mobile app reads it"},
+	{"ServiceEventDetails", "toCount", "the released mobile app reads it"},
 }
 
 func (a retiredAlias) String() string {
@@ -59,9 +69,9 @@ func (a retiredAlias) String() string {
 // TestRetiredAliasesStayRetired: no retired name is served, its replacement
 // is, and calling a retired tool or route answers as an unknown one does.
 func TestRetiredAliasesStayRetired(t *testing.T) {
-	tools := map[string]bool{}
+	tools := map[string]*mcp.Tool{}
 	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
-		tools[tool.Name] = true
+		tools[tool.Name] = tool
 	}
 	schema := servedSchema(t)
 	field := func(typeName, name string) bool {
@@ -79,10 +89,10 @@ func TestRetiredAliasesStayRetired(t *testing.T) {
 	for _, a := range retiredAliases {
 		switch a.surface {
 		case "MCP":
-			if tools[a.name] {
+			if tools[a.name] != nil {
 				t.Errorf("tools/list serves %s. %s", a.name, a)
 			}
-			if !tools[a.replacement] {
+			if tools[a.replacement] == nil {
 				t.Errorf("tools/list lacks %s, the replacement of %s", a.replacement, a.name)
 			}
 			_, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: a.name, Arguments: map[string]any{}})
@@ -105,6 +115,28 @@ func TestRetiredAliasesStayRetired(t *testing.T) {
 			}
 		}
 	}
+	for _, k := range keptNames {
+		served := tools[k.name] != nil
+		if k.surface != "MCP" {
+			served = field(k.surface, k.name)
+		}
+		if !served {
+			t.Errorf("%s %s is no longer served; it stays because %s", k.surface, k.name, k.why)
+		}
+	}
+	// REST PATCH and MCP update_service keep idleTTLSeconds, so 0 succeeds and
+	// any other value gets the fixed-window sentence instead of an unknown
+	// field (w1/m1124); TestIdleTTLRefusalIsTheSameOnRESTAndMCP holds the
+	// answers.
+	var properties map[string]any
+	if tool := tools["update_service"]; tool != nil {
+		schema, _ := tool.InputSchema.(map[string]any)
+		properties, _ = schema["properties"].(map[string]any)
+	}
+	if _, ok := properties["idleTTLSeconds"]; !ok {
+		t.Error("MCP update_service no longer takes idleTTLSeconds; it stays so that 0 succeeds and any other value gets the fixed-window sentence")
+	}
+
 	if unknownRoute.Code != http.StatusNotFound {
 		t.Fatalf("an unknown route answered %d, want 404", unknownRoute.Code)
 	}

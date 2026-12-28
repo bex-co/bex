@@ -356,9 +356,6 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// plan_changed from/to plan name strings.
 		"planFrom": gqlutil.StrField(func(d Details) any { return d.PlanFrom }),
 		"planTo":   gqlutil.StrField(func(d Details) any { return d.PlanTo }),
-		// instance_count_changed from/to instance counts.
-		"instanceCountFrom": gqlutil.IntField(func(d Details) any { return d.InstanceCountFrom }),
-		"instanceCountTo":   gqlutil.IntField(func(d Details) any { return d.InstanceCountTo }),
 		// autoscaling_config_changed before/after min+max.
 		"autoscalingMinFrom": gqlutil.IntField(func(d Details) any { return d.AutoscalingMinFrom }),
 		"autoscalingMaxFrom": gqlutil.IntField(func(d Details) any { return d.AutoscalingMaxFrom }),
