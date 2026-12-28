@@ -779,10 +779,10 @@ func TestObservedServiceStateTreatsConcreteOpenDeployFailureAsInstanceFailure(t 
 			}},
 		},
 	}
-	for _, reason := range []string{"ImagePullBackOff", "CrashLoopBackOff"} {
+	for _, reason := range []string{appv1alpha1.ReasonImagePullBackOff, appv1alpha1.ReasonInvalidImageName, appv1alpha1.ReasonCrashLoopBackOff, appv1alpha1.ReasonCreateContainerConfigError} {
 		app.Status.Conditions[0].Reason = reason
 		obs := observedServiceStateFor("srv-image", app, true)
-		if !obs.AvailabilityObserved || obs.Availability != "unhealthy" || obs.ReasonCode != EventReasonReadinessFailed {
+		if !obs.AvailabilityObserved || obs.Availability != "unhealthy" || !obs.ConcreteFailure {
 			t.Fatalf("%s observation = %+v, want unhealthy instance", reason, obs)
 		}
 	}
@@ -845,7 +845,7 @@ func TestObservedServiceStateExcludesRolloutSettling(t *testing.T) {
 
 // An instance lost with its node (the operator's Ready reason NodeLost) is
 // Render's server_hardware_failure with no reason code, while a crash on a
-// healthy node stays server_failed/readiness_failed (w5/m142).
+// healthy node stays server_failed, naming its exit (w5/m142).
 func TestObservedNodeLossIsAHardwareFailureNotAnAppCrash(t *testing.T) {
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Generation: 5},
@@ -856,6 +856,7 @@ func TestObservedNodeLossIsAHardwareFailureNotAnAppCrash(t *testing.T) {
 				Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
 				Reason: appv1alpha1.ReasonNodeLost, ObservedGeneration: 5,
 			}},
+			InstanceExits: []appv1alpha1.InstanceExit{{Instance: "web-a", RestartCount: 1, ExitCode: 3}},
 		},
 	}
 	for _, tc := range []struct {
@@ -863,7 +864,7 @@ func TestObservedNodeLossIsAHardwareFailureNotAnAppCrash(t *testing.T) {
 		want         ServiceEventFactType
 	}{
 		{appv1alpha1.ReasonNodeLost, "", EventFactServerHardwareFailure},
-		{"CrashLoopBackOff", EventReasonReadinessFailed, EventFactServerFailed},
+		{appv1alpha1.ReasonCrashLoopBackOff, EventReasonNonZeroExit, EventFactServerFailed},
 	} {
 		app.Status.Conditions[0].Reason = tc.reason
 		obs := observedServiceStateFor("srv-node", app, false)

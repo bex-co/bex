@@ -176,9 +176,9 @@ const (
 	// Why a Postgres backup or checkpoint failed (w37/m1114), mapped to Render's
 	// RETRIES_EXHAUSTED alongside EventReasonTimedOut → TIMED_OUT.
 	EventReasonRetriesExhausted = "retries_exhausted"
-	// A running service's process that ended on its own with status 0: the
-	// earlyExit reason of Render's "Server Failed" event (w8/m158). A crash
-	// and a memory kill of a running service use non_zero_exit and oom_killed.
+	// A service's process that ended on its own with status 0: the earlyExit
+	// reason of Render's "Server Failed" event (w8/m158). A crash and a memory
+	// kill of a service use non_zero_exit and oom_killed.
 	EventReasonEarlyExit = "early_exit"
 	// EventReasonHealthCheckRestart is a running service's instance that had
 	// been serving and that the platform restarted because its health check
@@ -218,6 +218,18 @@ var serviceEventReasonCodes = map[string]bool{
 	core.SuspenderBilling:         true,
 	core.SuspenderCrashLoop:       true,
 	core.SuspenderUser:            true,
+}
+
+// observedOutageReasons are the reasons an observed outage may name
+// (observedServiceStateFor): "" when its cause was not recorded.
+var observedOutageReasons = map[string]bool{
+	"":                           true,
+	EventReasonReadinessFailed:   true,
+	EventReasonDiskRestoreFailed: true,
+	EventReasonNonZeroExit:       true,
+	EventReasonOOMKilled:         true,
+	EventReasonEarlyExit:         true,
+	EventReasonImagePullBackoff:  true,
 }
 
 // PlatformSuspenderFacts are the suspender_added / suspender_removed facts for
@@ -342,8 +354,9 @@ type ServiceEventFact struct {
 	Status string
 	// ExitCode is a cron_job_run_ended (w4/m114) or job_run_ended (w38/m1052)
 	// detail: a failed run's container exit status (with ReasonCode
-	// non_zero_exit or oom_killed), and a failed build_ended's exit status
-	// (w6/396, status.buildRun.exitCode). RunID is the run's public crr- id on both
+	// non_zero_exit or oom_killed), a failed build_ended's exit status
+	// (w6/396, status.buildRun.exitCode), and that of a server_failed whose
+	// process exited with one (w8/m158). RunID is the run's public crr- id on both
 	// cron_job_run_started (w4/259) and cron_job_run_ended. MemoryLimit is the
 	// killed container's memory limit (e.g. "512Mi") on an OOM-killed
 	// cron_job_run_ended (w22/m848), job_run_ended (w38/m1052), or
@@ -686,9 +699,15 @@ type ObservedServiceState struct {
 	ReadyTransitionAt time.Time
 	// HealthCheckResult is what the failing health check of a readiness_failed
 	// conclusion last got back, in Render's words (the App's
-	// status.healthCheckFailure, w6/m634); empty when the operator recorded
-	// none. The server_failed it concludes keeps it as its Message.
+	// status.healthCheckFailure, w6/m634, or the restart of a crash loop in
+	// status.instanceExits); empty when the operator recorded none. The
+	// server_failed it concludes keeps it as its Message.
 	HealthCheckResult string
+	// ExitCode and MemoryLimit are the exit a crash loop's conclusion names
+	// (withOutageCause, w3-routine/289): the status of a non_zero_exit, and the
+	// limit an oom_killed ran out of. The server_failed it concludes keeps both.
+	ExitCode    *int32
+	MemoryLimit string
 	// AvailabilitySuppressed marks a pass whose availability conclusion a
 	// reconciler guard blanked: the debounce's first unhealthy pass, or a
 	// stale re-read (suppressAvailability). Its phase still records, but it
@@ -825,7 +844,7 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 	if obs.Availability != "" && obs.Availability != "healthy" && obs.Availability != "unhealthy" {
 		return nil, fmt.Errorf("invalid availability %q", obs.Availability)
 	}
-	if obs.ReasonCode != "" && obs.ReasonCode != EventReasonReadinessFailed && obs.ReasonCode != EventReasonDiskRestoreFailed {
+	if !observedOutageReasons[obs.ReasonCode] {
 		return nil, fmt.Errorf("invalid observed reason code %q", obs.ReasonCode)
 	}
 	if obs.AvailabilitySuppressed && obs.AvailabilityObserved {
@@ -894,7 +913,7 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 				// The process exiting is the outage's cause, and the exit already
 				// has its own server_failed with the cause on it (w8/m158). The
 				// sampled outage adds none; its server_available still follows.
-				if fact.Type == EventFactServerFailed && fact.ReasonCode == EventReasonReadinessFailed {
+				if fact.isSampledOutage() {
 					// The outage starts at its Ready transition, which follows the
 					// process's exit within seconds; only an outage dated by the
 					// pass that saw it (no transition to trust) looks a minute back.
@@ -1166,13 +1185,21 @@ func (f ServiceEventFact) isInstanceExit() bool {
 	return false
 }
 
+// isSampledOutage reports whether f is the server_failed of an outage a pass
+// observed (observedStateFacts), which names no instance, and not an exit's
+// own. A failed disk restore's is left out: no exit causes it.
+func (f ServiceEventFact) isSampledOutage() bool {
+	return f.Type == EventFactServerFailed && f.InstanceID == "" && f.ReasonCode != EventReasonDiskRestoreFailed
+}
+
 // instanceExitExplainsOutageSQL reports whether app $1 has an exit-caused
 // server_failed between $2 and $3 with no server_available between it and
-// the outage starting at $4.
+// the outage starting at $4. An exit's fact names its instance; a sampled
+// outage names the exit it was caused by, but no instance (isSampledOutage).
 const instanceExitExplainsOutageSQL = `SELECT EXISTS (
 	SELECT 1 FROM service_event_facts e
 	WHERE e.app_id = $1 AND e.fact_type = 'server_failed'
-	  AND e.reason_code IN ('non_zero_exit', 'oom_killed', 'early_exit', 'evicted')
+	  AND e.reason_code IN ('non_zero_exit', 'oom_killed', 'early_exit', 'evicted') AND e.instance_id <> ''
 	  AND e.at >= $2 AND e.at <= $3
 	  AND NOT EXISTS (
 	      SELECT 1 FROM service_event_facts a
@@ -1180,8 +1207,9 @@ const instanceExitExplainsOutageSQL = `SELECT EXISTS (
 	        AND a.at > LEAST(e.at, $4::timestamptz) AND a.at <= GREATEST(e.at, $4::timestamptz)))`
 
 // insertInstanceExitFactSQL is insertServiceEventFactSQL for an exit fact: it
-// inserts nothing when a sampled outage starting between $27 and $28, with no
-// server_available between it and the exit, already has its server_failed.
+// inserts nothing when a sampled outage (isSampledOutage) starting between $27
+// and $28, with no server_available between it and the exit, already has its
+// server_failed.
 const insertInstanceExitFactSQL = `
 INSERT INTO service_event_facts (
     source_key, app_id, fact_type, at, deploy_id, image, reason_code,
@@ -1193,7 +1221,7 @@ INSERT INTO service_event_facts (
 SELECT $1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9::integer, $10::integer, $11, $12, $13, $14, $15, $16::integer, $17, $18, $19, $20, $21::integer, $22::integer, $23::integer, $24::integer, $25::timestamptz, $26::boolean
 WHERE NOT EXISTS (
     SELECT 1 FROM service_event_facts o
-    WHERE o.app_id = $2 AND o.fact_type = 'server_failed' AND o.reason_code = 'readiness_failed'
+    WHERE o.app_id = $2 AND o.fact_type = 'server_failed' AND o.instance_id = '' AND o.reason_code <> 'disk_restore_failed'
       AND o.at >= $27 AND o.at <= $28
       AND NOT EXISTS (
           SELECT 1 FROM service_event_facts a
@@ -1201,11 +1229,12 @@ WHERE NOT EXISTS (
             AND a.at > LEAST(o.at, $4::timestamptz) AND a.at <= GREATEST(o.at, $4::timestamptz)))
 ON CONFLICT (source_key) DO NOTHING`
 
-// withHealthCheckResult is fact carrying obs's health-check result as its
-// Message when it is a readiness_failed server_failed (w6/m634).
-func withHealthCheckResult(fact ServiceEventFact, obs ObservedServiceState) ServiceEventFact {
-	if fact.Type == EventFactServerFailed && fact.ReasonCode == EventReasonReadinessFailed {
-		fact.Message = obs.HealthCheckResult
+// withOutageDetails is fact carrying what obs recorded beside its reason when it
+// is an outage's server_failed: a failing health check's result as its Message
+// (w6/m634), a crash loop's exit status and memory limit (w3-routine/289).
+func withOutageDetails(fact ServiceEventFact, obs ObservedServiceState) ServiceEventFact {
+	if fact.isSampledOutage() {
+		fact.Message, fact.ExitCode, fact.MemoryLimit = obs.HealthCheckResult, obs.ExitCode, obs.MemoryLimit
 	}
 	return fact
 }
@@ -1558,7 +1587,7 @@ func observedStateFacts(obs ObservedServiceState, previousPhase, previousAvailab
 		}
 		switch {
 		case previousAvailability == "healthy" && obs.Availability == "unhealthy":
-			facts = append(facts, withHealthCheckResult(edge("failed", failureFactType(obs)), obs))
+			facts = append(facts, withOutageDetails(edge("failed", failureFactType(obs)), obs))
 		case previousAvailability == "" && obs.Availability == "unhealthy" && previousPhase == string(appv1alpha1.PhaseHibernated):
 			// A wake or resume whose instance fails concretely
 			// (heldAvailability keeps only those): the service is down to
@@ -1567,7 +1596,7 @@ func observedStateFacts(obs ObservedServiceState, previousPhase, previousAvailab
 			// slept, so its transition dates the sleep, not this failure: the
 			// observation is the edge's time.
 			fact := makeFact("failed", failureFactType(obs))
-			facts = append(facts, withHealthCheckResult(fact, obs))
+			facts = append(facts, withOutageDetails(fact, obs))
 		case previousAvailability == "unhealthy" && obs.Availability == "healthy":
 			facts = append(facts, edge("available", EventFactServerAvailable))
 		}

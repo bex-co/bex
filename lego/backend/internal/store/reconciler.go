@@ -464,6 +464,9 @@ func clearAvailability(obs ObservedServiceState) ObservedServiceState {
 	obs.AvailabilityObserved = false
 	obs.Availability = ""
 	obs.ReasonCode = ""
+	obs.HealthCheckResult = ""
+	obs.ExitCode = nil
+	obs.MemoryLimit = ""
 	obs.ConcreteFailure = false
 	obs.NodeLost = false
 	obs.NodeUnreachable = false
@@ -2518,7 +2521,8 @@ func artifactFetchFailedMessage(msg string) string {
 // why it failed (w8/m158). The key is the instance and its restart count, so
 // every resync replays the same facts without adding any. The status holds
 // only exits of a release that is serving; a rollout that fails reports
-// through its deploy.
+// through its deploy, and through the outage's server_failed when it took the
+// service down (withOutageCause).
 //
 // An exit of an instance that had already stopped being ready is not an
 // event: it did not take the service down. That is every exit of a crash loop
@@ -2567,20 +2571,26 @@ func instanceExitFacts(appID string, app *appv1alpha1.App) []ServiceEventFact {
 				code := e.ExitCode
 				fact.ExitCode = &code
 			}
-		case e.OOMKilled:
-			// The limit it ran out of: its plan's, the one the instances
-			// run (App.RunningTier), recorded now so no later plan change
-			// rewrites the event (w5/m930).
-			fact.ReasonCode, fact.MemoryLimit = EventReasonOOMKilled, PlanMemoryLimit(app.RunningTier())
-		case e.ExitCode != 0:
-			code := e.ExitCode
-			fact.ReasonCode, fact.ExitCode = EventReasonNonZeroExit, &code
 		default:
-			fact.ReasonCode = EventReasonEarlyExit
+			fact.ReasonCode, fact.ExitCode, fact.MemoryLimit = exitCause(app, e)
 		}
 		facts = append(facts, fact)
 	}
 	return facts
+}
+
+// exitCause is how a server_failed names an exit of app's process: its reason
+// code, with the status of a crash or the limit a memory kill ran out of. That
+// limit is the plan's, the one the instances run (App.RunningTier), recorded
+// now so no later plan change rewrites the event (w5/m930).
+func exitCause(app *appv1alpha1.App, e appv1alpha1.InstanceExit) (reason string, exitCode *int32, memoryLimit string) {
+	switch {
+	case e.OOMKilled:
+		return EventReasonOOMKilled, nil, PlanMemoryLimit(app.RunningTier())
+	case e.ExitCode != 0:
+		return EventReasonNonZeroExit, &e.ExitCode, ""
+	}
+	return EventReasonEarlyExit, nil, ""
 }
 
 // evictionKeyPrefix starts the source key of an evicted instance's
@@ -3815,8 +3825,7 @@ func observedServiceStateFor(appID string, app *appv1alpha1.App, hasOpenDeploy b
 			if servingRevisionDown(app, serving) {
 				obs.Availability = "unhealthy"
 				obs.AvailabilityObserved = true
-				obs.ReasonCode = EventReasonReadinessFailed
-				obs.HealthCheckResult = healthCheckResult(app, condition)
+				obs = withOutageCause(obs, app, condition, hasOpenDeploy)
 				obs.ReadyTransitionAt = serving.LastTransitionTime.Time
 				break
 			}
@@ -3846,8 +3855,7 @@ func observedServiceStateFor(appID string, app *appv1alpha1.App, hasOpenDeploy b
 				// A node loss is not a readiness failure of the service's own
 				// container; server_hardware_failure carries no reason code.
 				if !obs.NodeLost {
-					obs.ReasonCode = EventReasonReadinessFailed
-					obs.HealthCheckResult = healthCheckResult(app, condition)
+					obs = withOutageCause(obs, app, condition, hasOpenDeploy)
 				}
 				obs.ReadyTransitionAt = restore.outageAt(condition)
 				if hasOpenDeploy {
@@ -3866,6 +3874,55 @@ func observedServiceStateFor(appID string, app *appv1alpha1.App, hasOpenDeploy b
 		break
 	}
 	return obs
+}
+
+// withOutageCause is obs naming why the outage ready, app's Ready condition,
+// describes happened (w3-routine/289): the exit a crash loop repeats, an image
+// that cannot be pulled, or otherwise the failed health check, with what the
+// check last got back. A crash loop whose exit no record holds, and a container
+// whose configuration does not resolve, name no reason rather than a health
+// check that never ran. A loop of restarts for failed health checks names the
+// check.
+func withOutageCause(obs ObservedServiceState, app *appv1alpha1.App, ready *metav1.Condition, hasOpenDeploy bool) ObservedServiceState {
+	switch {
+	case ready.Reason == appv1alpha1.ReasonCrashLoopBackOff:
+		switch exit, ok := crashLoopExit(app, ready, hasOpenDeploy); {
+		case ok && exit.Unhealthy:
+			obs.ReasonCode, obs.HealthCheckResult = EventReasonReadinessFailed, exit.HealthCheckResult
+		case ok:
+			obs.ReasonCode, obs.ExitCode, obs.MemoryLimit = exitCause(app, exit)
+		}
+	case imagePullFailure(ready.Reason):
+		obs.ReasonCode = EventReasonImagePullBackoff
+	case ready.Reason == appv1alpha1.ReasonCreateContainerConfigError:
+	default:
+		obs.ReasonCode = EventReasonReadinessFailed
+		obs.HealthCheckResult = healthCheckResult(app, ready)
+	}
+	return obs
+}
+
+// crashLoopExit is how the crash loop ready names last ended. A release still
+// rolling out under its open deploy reports through status.rolloutFailure. The
+// served release, crash-looping on its own or as a wake starts it, reports
+// through status.instanceExits, newest first, of which only those since Ready
+// went False belong to this outage. A record left by an earlier failed deploy
+// is neither.
+func crashLoopExit(app *appv1alpha1.App, ready *metav1.Condition, hasOpenDeploy bool) (appv1alpha1.InstanceExit, bool) {
+	if f := app.Status.RolloutFailure; hasOpenDeploy && f != nil && f.ExitCode != nil &&
+		f.Generation == appReleaseGeneration(app) && !servesGeneration(app, f.Generation) {
+		return appv1alpha1.InstanceExit{ExitCode: *f.ExitCode, OOMKilled: f.OOMKilled}, true
+	}
+	since := ready.LastTransitionTime.Add(-instanceExitOutageLead)
+	for _, e := range app.Status.InstanceExits {
+		if e.FinishedAt.Time.Before(since) {
+			break
+		}
+		if !e.Evicted {
+			return e, true
+		}
+	}
+	return appv1alpha1.InstanceExit{}, false
 }
 
 // healthCheckResult is what the failing health check last got back, as the

@@ -1607,6 +1607,40 @@ func TestPushWorkerSaysAnInstanceWasEvictedAndWhy(t *testing.T) {
 	}
 }
 
+// w3-routine/289: a process that exited says how, after the sentence every
+// unavailable service gets; an outage with no exit costs no read.
+func TestPushWorkerSaysHowAnInstanceExited(t *testing.T) {
+	now := time.Date(2026, time.December, 28, 7, 44, 50, 0, time.UTC)
+	eventAt := now.Add(-5 * time.Second)
+	queue := newFakePushWorkerStore()
+	queue.watermarkAt = eventAt.Add(-time.Second)
+	queue.destinations = []store.PushRecipient{
+		{TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios", Provider: "expo", Platform: "ios", Token: "token-alice-ios", CreatedAt: eventAt.Add(-time.Hour)},
+	}
+	const exited, unhealthy = "fact:observed:srv-c185th5c2rvvnhbfiltg:failed:1", "fact:observed:srv-c185th5c2rvvnhbfiltg:failed:2"
+	queue.factMessages = map[string]string{exited: "An instance exited with status 7.", unhealthy: "must not be read"}
+	queue.events = []store.WebhookEventRow{
+		{CursorAt: eventAt, Key: exited, At: eventAt, TenantID: "tea-one", ServiceName: "api", AppID: "srv-c185th5c2rvvnhbfiltg",
+			Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed), ReasonCode: store.EventReasonNonZeroExit},
+		{CursorAt: eventAt.Add(time.Second), Key: unhealthy, At: eventAt.Add(time.Second), TenantID: "tea-one", ServiceName: "api", AppID: "srv-c185th5c2rvvnhbfiltg",
+			Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed), ReasonCode: store.EventReasonReadinessFailed},
+	}
+	worker := &PushWorker{Store: queue, Sender: &fakePushSender{}, Clock: func() time.Time { return now }}
+	if err := worker.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	var bodies []string
+	for _, n := range queue.notifications {
+		bodies = append(bodies, n.Body)
+	}
+	slices.Sort(bodies)
+	if want := []string{"api is unavailable.", "api is unavailable. An instance exited with status 7."}; !slices.Equal(bodies, want) {
+		t.Fatalf("push bodies = %q, want %q", bodies, want)
+	}
+}
+
 // w5/m816: an instance restarted for its failing health check says so in its
 // push; the service it belongs to may still be serving. A service a failed disk
 // restore left stopped names the restore.

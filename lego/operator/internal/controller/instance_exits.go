@@ -66,7 +66,9 @@ const instanceExitMaxAge = 10 * time.Minute
 // rollout settled. A release whose rollout is failing reports its exit through
 // status.rolloutFailure (recordRolloutExit) and its deploy, and one that
 // crashed once while starting and then came up never took the service down:
-// the previous release served until it was Ready.
+// the previous release served until it was Ready. A service with a disk is the
+// exception, since its rollout stops the old instance first, and bex-api names
+// that outage by status.rolloutFailure too (recordCrashingRollout).
 func (r *AppReconciler) recordInstanceExits(ctx context.Context, app *appv1alpha1.App, dep *appsv1.Deployment) {
 	if dep == nil || dep.Spec.Selector == nil || len(dep.Spec.Selector.MatchLabels) == 0 || app.Status.ActiveRevision == "" {
 		return

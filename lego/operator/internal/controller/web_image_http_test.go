@@ -371,6 +371,7 @@ func TestWebHTTPSelectionNamesCrashLoopBeforeDiscovery(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		status       corev1.ContainerStatus
+		exit         *int32 // recorded with the reason (w3-routine/289)
 		reason, text string
 	}{
 		{
@@ -380,6 +381,7 @@ func TestWebHTTPSelectionNamesCrashLoopBeforeDiscovery(t *testing.T) {
 				State:                corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: crashLoopBackOff}},
 				LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1}},
 			},
+			exit:   new(int32(1)),
 			reason: crashLoopBackOff,
 			text:   "Container exited shortly after start and is restarting repeatedly (last exit code 1) — check the service logs for the crash output. If the crash is a port bind: the process must listen on $PORT (10000).",
 		},
@@ -397,7 +399,7 @@ func TestWebHTTPSelectionNamesCrashLoopBeforeDiscovery(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Generation: 2}}
+			app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Generation: 2}, Status: appv1alpha1.AppStatus{ReleaseGeneration: 1}}
 			dep := progressDeadlineDep("web")
 			dep.Status.Conditions = nil
 			cl := fake.NewClientBuilder().WithScheme(rolloutFailScheme(t)).WithObjects(app, pod(tc.status)).WithStatusSubresource(app).Build()
@@ -408,6 +410,9 @@ func TestWebHTTPSelectionNamesCrashLoopBeforeDiscovery(t *testing.T) {
 			ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
 			if ready == nil || ready.Reason != tc.reason || ready.Message != tc.text || app.Status.Phase != appv1alpha1.PhaseDeploying {
 				t.Fatalf("Ready = %+v, phase %q; want %s %q while deploying", ready, app.Status.Phase, tc.reason, tc.text)
+			}
+			if f := app.Status.RolloutFailure; (f == nil) != (tc.exit == nil) || f != nil && (f.ExitCode == nil || *f.ExitCode != *tc.exit) {
+				t.Fatalf("rolloutFailure = %+v, want exit %v", f, tc.exit)
 			}
 		})
 	}

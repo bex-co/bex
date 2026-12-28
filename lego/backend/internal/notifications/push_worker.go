@@ -75,7 +75,8 @@ type PushWorkerStore interface {
 	ListPushRecipients(context.Context) ([]store.PushRecipient, error)
 	EnsurePushWatermark(context.Context, time.Time) (time.Time, string, error)
 	ListWebhookEvents(context.Context, time.Time, string, time.Time, []string, []string, int) ([]store.WebhookEventRow, error)
-	// AlertFactMessages reads why an evicted instance was evicted (w10/m780).
+	// AlertFactMessages reads why an evicted instance was evicted (w10/m780) and
+	// how a failed one's process exited (w3-routine/289).
 	AlertFactMessages(context.Context, []store.WebhookEventRow) (map[string]string, error)
 	ListTerminalAgentSessionsForPush(context.Context, time.Time) ([]store.EndedAgentSession, error)
 	ListPausedAutomationsForPush(context.Context, time.Time) ([]store.AgentAutomation, error)
@@ -712,7 +713,7 @@ func (w *PushWorker) fanOutPage(ctx context.Context, rows []store.WebhookEventRo
 	decisionTime := w.now()
 	evaluator := DeliveryPolicyEvaluator{Now: func() time.Time { return decisionTime }}
 	levels := pushLevels{worker: w, owners: ownerPolicyCache{lookup: w.Owners}, services: map[string]string{}}
-	reasons, err := w.evictionReasons(ctx, rows)
+	reasons, err := w.failureReasons(ctx, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -762,20 +763,20 @@ func (w *PushWorker) fanOutPage(ctx context.Context, rows []store.WebhookEventRo
 	return batch, nil
 }
 
-// evictionReasons reads, by feed key, why each evicted instance on the page
-// was evicted (w10/m780), which its push names after saying so. A page with
-// no eviction reads nothing.
-func (w *PushWorker) evictionReasons(ctx context.Context, rows []store.WebhookEventRow) (map[string]string, error) {
-	var evicted []store.WebhookEventRow
+// failureReasons reads, by feed key, why each instance on the page that was
+// evicted (w10/m780) or whose process exited (w3-routine/289) failed, which its
+// push names after saying so. A page with neither reads nothing.
+func (w *PushWorker) failureReasons(ctx context.Context, rows []store.WebhookEventRow) (map[string]string, error) {
+	var failed []store.WebhookEventRow
 	for _, row := range rows {
-		if row.Source == store.EventSourceFact && store.IsEvictionFact(row.Key) {
-			evicted = append(evicted, row)
+		if row.Source == store.EventSourceFact && (store.IsEvictionFact(row.Key) || store.IsExitFailure(row)) {
+			failed = append(failed, row)
 		}
 	}
-	if len(evicted) == 0 {
+	if len(failed) == 0 {
 		return nil, nil
 	}
-	return w.Store.AlertFactMessages(ctx, evicted)
+	return w.Store.AlertFactMessages(ctx, failed)
 }
 
 // pushLevels applies each service's notification level to one feed page,

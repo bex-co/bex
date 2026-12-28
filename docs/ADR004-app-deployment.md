@@ -984,7 +984,7 @@ bex probed a private service's stored path over HTTP, so a private service whose
 
 Render removes an instance that fails its health check from rotation and restarts it ([render.com/docs/health-checks](https://render.com/docs/health-checks)). That is an instance event: the deploy list and the service keep describing the live deploy. bex reported it as a rollout. A served pod's lost readiness made `reportRolloutProgress` stamp phase `Deploying` on every surface. The saved-changes notice, reading that phase, said the settings would "go live when the current deploy finishes", though no deploy existed and none would apply them.
 
-- **The phase stays Running** when the Deployment runs the active revision, which is the release, and the App was Running (`servedReleaseOutage`). Ready stays False with the diagnosis (`HealthCheckFailing`, a crash, quota or node loss). The outage is reported by `server_failed` / `server_available` and their notifications, as before: with no ready instance bex-api reads it as `readiness_failed`, and with one still serving, as healthy.
+- **The phase stays Running** when the Deployment runs the active revision, which is the release, and the App was Running (`servedReleaseOutage`). Ready stays False with the diagnosis (`HealthCheckFailing`, a crash, quota or node loss). The outage is reported by `server_failed` / `server_available` and their notifications, as before: with no ready instance bex-api reads it as an outage with the cause Ready names ([below](#an-outage-names-what-stopped-the-instance-w3-routine289-2026-12-28)), and with one still serving, as healthy.
 - **Unchanged:** a newer release rolling, a pre-deploy step, a first release, and the live release starting after a wake or a resume (it was Hibernated, so it reads Deploying, above).
 - **Saved changes apply only with a release.** `undeployedChangesApplying` is true while a newer release is requested (its stamp) or rolling (Deploying a release other than the active one), never for a phase alone, and while a deploy that carries the changes waits for the one in progress (w34-routine/649). It is false behind an `image_override`: nothing saved waits there, so another image deploy in progress applies nothing (w34-routine/648). It is about the release in progress, not about what was written since: a save held while that one rolls out reads as not applying, and a rename leaves a carried change applying. A plan or build setting saved over an image override reads `saved` (w34-routine/658). A plan save that opens its deploy answers `saved` and applying itself, before the operator records it (w3-routine/280). During the outage, or a wake, the notice is "Use a standard deploy to apply them".
 - **The Events reason** reads "A running instance failed its health check.", naming the check the service's Settings configure, where it said "readiness checks".
@@ -1025,6 +1025,22 @@ Render (read 2026-11-24, [troubleshooting-deploys](https://render.com/docs/troub
 - **The deploy.** A probe-stall reason, in flight and once failed, ends with ` Last result: <result>.`, the `hint_last_result` part of its `{hint}`, so the reason keeps its code. With no result it is the sentence it always was.
 - **The dashboard.** Events reads "A running instance failed its health check: <result>." The deploy page words the reason in the reader's language and keeps the result in Render's English, as Render shows it.
 - **Unchanged.** A health check failing while a deploy is open records no `server_failed`: the deploy reports it, as before. Render's "can fail during startup … emitting an event" may mean it does; that is unverified.
+
+## An outage names what stopped the instance (w3-routine/289, 2026-12-28)
+
+A deploy of a service with a disk stops the old instance first, so a release that crashes as it starts takes the service down. That is an instance failure, and bex records its `server_failed`. It read "The instance failed its health check" for a process that had exited with status 7, on a service with no health check, seconds before `deploy_ended` read `nonZeroExit: 7`. bex-api gave every outage but a lost node and a failed disk restore the reason `readiness_failed`. It now reads the cause from Ready (`withOutageCause`):
+
+| Ready's reason | `server_failed` |
+| --- | --- |
+| `CrashLoopBackOff` | the process's last exit: `nonZeroExit` with its status, `oomKilled` with the plan's limit, or `earlyExit` for status 0; `unhealthy` when the platform restarted it for a failing health check |
+| `ImagePullBackOff`, `InvalidImageName` | GraphQL `reasonCode` `image_pull_backoff`, and no `reason` on REST and MCP: Render's failure reason has no field for it |
+| `CreateContainerConfigError`, or a crash whose exit was not recorded | no reason |
+| anything else, `HealthCheckFailing` included | `unhealthy`, as above |
+
+- **The exit of a release that rolls out** is `status.rolloutFailure`. The operator recorded it only when it settled the rollout, after bex-api had recorded the outage. It now records it in the status write whose Ready says `CrashLoopBackOff` (`recordCrashingRollout`). So a recorded exit alone no longer says that the rollout failed: `status.conditions[Rollout]` or a recorded deadline does, the release's app starts are recorded until then, and a release that comes up after a crash drops the record.
+- **The exit of the release that serves**, crashing on its own or as it wakes, is its newest `status.instanceExits` entry since Ready went False. An exit left by an earlier outage or an earlier deploy is never read.
+- **One crash is one `server_failed`.** An exit that has its own event (it names its instance) still leaves the outage without one, and the reverse, whatever reason the outage carries.
+- **The email and the push** add how the process exited: "An instance exited with status 7."
 
 ## A platform refusal reads as a support reference (w9-routine/090, 2026-11-12)
 

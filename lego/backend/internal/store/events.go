@@ -223,8 +223,9 @@ type ServiceEventRow struct {
 	// which carries a deploy row's terminal status (w7/m66).
 	FactStatus string
 	// FactExitCode belongs to cron_job_run_ended (w4/m114) and job_run_ended
-	// (w38/m1052): the failed run's container exit status, and to a failed
-	// build_ended (w6/396): the build's exit status. FactRunID is the
+	// (w38/m1052): the failed run's container exit status, to a failed
+	// build_ended (w6/396): the build's exit status, and to a server_failed
+	// whose process exited with one (w8/m158). FactRunID is the
 	// run's public crr- id on cron starts (w4/259) and ends. FactMemoryLimit is
 	// the killed container's memory limit on an OOM-killed cron_job_run_ended
 	// (w22/m848), job_run_ended (w38/m1052), or server_failed (w5/m930; "" on
@@ -1253,24 +1254,53 @@ func (s *PGStore) ListDatabaseEvents(ctx context.Context, workspaceID, databaseI
 // AlertFactMessages returns, by feed key, the message each fact row of the
 // feed keeps beyond it, for the alert email and the push the row alone cannot
 // word: what a server_failed instance's failing health check last got back
-// (w6/m634) or why it was evicted (w10/m780), and an image_pull_failed fact's
-// cause (w4/m669). Rows of any other kind, and facts that recorded no
-// message, are left out.
+// (w6/m634), why it was evicted (w10/m780) or how its process exited
+// (w3-routine/289), and an image_pull_failed fact's cause (w4/m669). Rows of
+// any other kind, and facts that recorded no message, are left out.
 func (s *PGStore) AlertFactMessages(ctx context.Context, feed []WebhookEventRow) (map[string]string, error) {
 	rows := make([]ServiceEventRow, len(feed))
 	for i, r := range feed {
-		rows[i] = ServiceEventRow{Key: r.Key, Source: r.Source, FactType: r.FactType}
+		rows[i] = ServiceEventRow{Key: r.Key, Source: r.Source, FactType: r.FactType, ReasonCode: r.ReasonCode}
 	}
 	if err := s.attachFactMessages(ctx, rows); err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
 	for _, r := range rows {
-		if msg := cmp.Or(r.ServerFailedMessage, r.ImagePullMessage); msg != "" {
+		if msg := cmp.Or(r.ServerFailedMessage, r.ImagePullMessage, exitSentence(r)); msg != "" {
 			out[r.Key] = msg
 		}
 	}
 	return out, nil
+}
+
+// IsExitFailure reports whether r is the server_failed of an instance whose
+// process exited or was killed for memory.
+func IsExitFailure(r WebhookEventRow) bool {
+	switch r.ReasonCode {
+	case EventReasonNonZeroExit, EventReasonOOMKilled, EventReasonEarlyExit:
+		return r.FactType == string(EventFactServerFailed)
+	}
+	return false
+}
+
+// exitSentence says how the process of an IsExitFailure row exited, for its
+// alert email and push, and "" for any other row.
+func exitSentence(r ServiceEventRow) string {
+	if r.FactType != string(EventFactServerFailed) {
+		return ""
+	}
+	switch {
+	case r.ReasonCode == EventReasonNonZeroExit && r.FactExitCode != nil:
+		return fmt.Sprintf("An instance exited with status %d.", *r.FactExitCode)
+	case r.ReasonCode == EventReasonOOMKilled && r.FactMemoryLimit != "":
+		return "An instance ran out of memory (" + storageQuantityLabel(r.FactMemoryLimit) + " limit)."
+	case r.ReasonCode == EventReasonOOMKilled:
+		return "An instance ran out of memory."
+	case r.ReasonCode == EventReasonEarlyExit:
+		return "An instance exited early, with status 0. A service is expected to keep running."
+	}
+	return ""
 }
 
 // autoscalingMetricsSnapshot holds the four optional utilization columns of an
@@ -1361,7 +1391,7 @@ func (s *PGStore) attachAutoscalingMetrics(ctx context.Context, rows []ServiceEv
 // attachFactMessages fills the details fact rows keep beyond the feed's
 // UNION, in one read: an artifact_fetch_failed fact's ArtifactBuildID and
 // ArtifactMessage (w4/m510), a server_failed fact's ServerFailedMessage
-// (w6/m634, w10/m780), an image_pull_failed fact's ImagePullMessage (w4/m669),
+// (w6/m634, w10/m780), FactMemoryLimit (w5/m930) and FactExitCode, an image_pull_failed fact's ImagePullMessage (w4/m669),
 // an OOM-killed cron_job_run_ended fact's FactMemoryLimit (w22/m848), an
 // OOM-killed or evicted job_run_ended fact's FactMemoryLimit / JobEvictionReason
 // (w38/m1052), and an OOM-killed build_ended fact's BuildMemoryLimit
@@ -1378,7 +1408,7 @@ func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow
 		return nil
 	}
 	found, err := s.Pool.Query(ctx,
-		`SELECT source_key, build_id, message, memory_limit FROM service_event_facts WHERE source_key = ANY($1)`,
+		`SELECT source_key, build_id, message, memory_limit, exit_code FROM service_event_facts WHERE source_key = ANY($1)`,
 		slices.Collect(maps.Keys(at)))
 	if err != nil {
 		return fmt.Errorf("read fact details: %w", err)
@@ -1386,13 +1416,14 @@ func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow
 	defer found.Close()
 	for found.Next() {
 		var key, buildID, message, memoryLimit string
-		if err := found.Scan(&key, &buildID, &message, &memoryLimit); err != nil {
+		var exitCode *int32
+		if err := found.Scan(&key, &buildID, &message, &memoryLimit, &exitCode); err != nil {
 			return fmt.Errorf("read fact details: %w", err)
 		}
 		for _, i := range at[key] {
 			switch ServiceEventFactType(rows[i].FactType) {
 			case EventFactServerFailed:
-				rows[i].ServerFailedMessage, rows[i].FactMemoryLimit = message, memoryLimit
+				rows[i].ServerFailedMessage, rows[i].FactMemoryLimit, rows[i].FactExitCode = message, memoryLimit, exitCode
 			case EventFactImagePullFailed:
 				rows[i].ImagePullMessage = message
 			case EventFactCronRunEnded:

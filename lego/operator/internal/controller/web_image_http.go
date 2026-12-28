@@ -421,6 +421,7 @@ func (r *AppReconciler) reportWebHTTPSelection(ctx context.Context, app *appv1al
 		reason, message = quotaReason, quotaMessage
 	} else if stallReason, stallMessage := r.stuckPodMessage(ctx, dep, crashHintPort(app, port)); stallMessage != "" && stallReason != reasonHealthCheckFailing {
 		reason, message = stallReason, stallMessage
+		r.recordCrashingRollout(ctx, app, dep, reason)
 	}
 	meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reason, Message: message, ObservedGeneration: app.Generation})
 	if err := updateStatusIfChanged(ctx, r.Client, app); err != nil {

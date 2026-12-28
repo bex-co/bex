@@ -116,14 +116,16 @@ func nativeLaunchCommand(app *appv1alpha1.App, image string, launch launchMode) 
 // releaseRolloutRunning reports that the recorded rollout is still running:
 // it is the release in flight's, dep carries that release's template, and the
 // release has neither served nor been settled failed or canceled. Its app
-// starts after that are the service's, not the deploy's.
+// starts after that are the service's, not the deploy's. An exit recorded in
+// status.rolloutFailure does not end it, since a crash loop records one while it
+// still rolls out (recordCrashingRollout); the budget it ran out of does.
 func releaseRolloutRunning(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
 	rec, gen, rev := app.Status.ReleaseRollout, releaseGeneration(app), releaseRevision(app)
 	if rec == nil || rec.Generation != gen || dep.Spec.Template.Labels[labelRevision] != rev ||
 		app.Status.ActiveRevision == rev || canceledOverServed(app) {
 		return false
 	}
-	if f := app.Status.RolloutFailure; f != nil && f.Generation == gen {
+	if f := app.Status.RolloutFailure; f != nil && f.Generation == gen && f.TimedOutSeconds > 0 {
 		return false
 	}
 	verdict := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout)

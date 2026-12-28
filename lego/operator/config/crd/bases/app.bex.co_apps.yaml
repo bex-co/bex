@@ -2638,8 +2638,10 @@ spec:
                 description: |-
                   RolloutFailure is the structured cause of a release whose rollout failed
                   (w8/m146): how its app container last exited, or the deadline it ran
-                  out of. bex-api reports it as Render's deploy_ended reason.failure.
-                  Attributed to the release generation, like ImageDigest.
+                  out of. bex-api reports it as Render's deploy_ended reason.failure, and,
+                  while the release still crash-loops, as the reason of the server_failed of
+                  a service its rollout took down (w3-routine/289). Attributed to the
+                  release generation, like ImageDigest; dropped once the release serves.
                 properties:
                   evicted:
                     description: |-
@@ -2660,8 +2662,9 @@ spec:
                     format: int32
                     type: integer
                   generation:
-                    description: Generation is the release generation whose rollout
-                      failed.
+                    description: |-
+                      Generation is the release generation whose rollout failed, or is
+                      crash-looping.
                     format: int64
                     type: integer
                   oomKilled:

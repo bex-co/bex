@@ -29,7 +29,7 @@ The result supports **19 of the 31 supplied labels** truthfully: 10 existing sou
 | Deploy | Pipeline Minutes Exhausted | `pipeline_minutes_exhausted` | Added (w9-routine/m345): a deploy whose build the operator refused because the workspace used its plan's pipeline minutes (w6/m308), one fact per refused deploy beside its failed `deploy_ended`; details `buildId` (the deploy) and the deploy's `trigger` |
 | Service Status | Resumed | `suspender_removed` | Existing: accepted user resume intent with actor |
 | Service Status | Suspended | `suspender_added` | Existing: accepted user suspend intent with actor |
-| Service Status | Instance Failed | `server_failed` | Added: previously healthy service gets a concrete readiness/container failure, including a failed new rollout instance; bounded reason only |
+| Service Status | Instance Failed | `server_failed` | Added: previously healthy service gets a concrete readiness/container failure, including a failed new rollout instance; the reason is what stopped the instance ([ADR004](../ADR004-app-deployment.md#an-outage-names-what-stopped-the-instance-w3-routine289-2026-12-28)) |
 | Service Status | Server Restarted | `server_restarted` | Existing: accepted restart with triggering user (w4/379: fires from `deploys.Restart`, which every restart surface runs; the restart deploy row's `deploy_started`/`deploy_ended` fire alongside. The store-less `apps.Restart` path went in w22/m1227) |
 | Service Status | Service Resumed | `service_resumed` | Added: operator-observed convergence from Hibernated to Running |
 | Service Status | Service Suspended | `service_suspended` | Added: operator-observed convergence to Hibernated |

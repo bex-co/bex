@@ -2717,12 +2717,14 @@ type HealthCheckFailureStatus struct {
 	Message string `json:"message"`
 }
 
-// RolloutFailureStatus is the structured cause of a failed rollout (w8/m146),
-// recorded when the operator settles it: the app container's last exit, read
-// from a current-revision pod, and the rollout budget when the deadline ended
-// it.
+// RolloutFailureStatus is the structured cause of a failed rollout (w8/m146):
+// the app container's last exit, read from a current-revision pod, and the
+// rollout budget when the deadline ended it. The operator records the exit as
+// soon as Ready says the release crash-loops, and again when it settles the
+// rollout, so an exit alone does not say the rollout has failed.
 type RolloutFailureStatus struct {
-	// Generation is the release generation whose rollout failed.
+	// Generation is the release generation whose rollout failed, or is
+	// crash-looping.
 	Generation int64 `json:"generation"`
 
 	// ExitCode is the app container's last exit code, if it exited. Zero is a
@@ -3145,8 +3147,10 @@ type AppStatus struct {
 
 	// RolloutFailure is the structured cause of a release whose rollout failed
 	// (w8/m146): how its app container last exited, or the deadline it ran
-	// out of. bex-api reports it as Render's deploy_ended reason.failure.
-	// Attributed to the release generation, like ImageDigest.
+	// out of. bex-api reports it as Render's deploy_ended reason.failure, and,
+	// while the release still crash-loops, as the reason of the server_failed of
+	// a service its rollout took down (w3-routine/289). Attributed to the
+	// release generation, like ImageDigest; dropped once the release serves.
 	// +optional
 	RolloutFailure *RolloutFailureStatus `json:"rolloutFailure,omitempty"`
 

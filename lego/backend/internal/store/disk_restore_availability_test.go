@@ -88,6 +88,8 @@ func TestDiskRestoreDowntimeIsNoInstanceFailure(t *testing.T) {
 	suspended.Spec.Suspended = true
 	neverServed := recent.failed(ago(10*time.Second), appv1alpha1.DiskReasonRestoreFailed, ago(35*time.Second))
 	neverServed.Status.ActiveRevision = ""
+	crashed := recent.restored(ago(10*time.Second), appv1alpha1.ReasonCrashLoopBackOff, ago(35*time.Second))
+	crashed.Status.InstanceExits = []appv1alpha1.InstanceExit{{Instance: "web-a", RestartCount: 1, ExitCode: 3, FinishedAt: metav1.NewTime(ago(5 * time.Second))}}
 	// The restore was refused before it stopped the service.
 	refused := recent.cr("DiskReady", progressing, ago(5*time.Second))
 	refused.Annotations[appv1alpha1.DiskRestoreFailedAnnotation] = recent.request()
@@ -110,7 +112,7 @@ func TestDiskRestoreDowntimeIsNoInstanceFailure(t *testing.T) {
 		{"the restore failed before the operator said Ready is False", recent.failed(ago(10*time.Second), "Deployed", ago(time.Hour)), false, EventReasonDiskRestoreFailed, ago(10 * time.Second)},
 		{"the restore of a suspended service failed", suspended, false, "", time.Time{}},
 		{"the restore of a service that never served failed", neverServed, false, "", time.Time{}},
-		{"crash-looping on the restored disk", recent.restored(ago(10*time.Second), appv1alpha1.ReasonCrashLoopBackOff, ago(35*time.Second)), false, EventReasonReadinessFailed, ago(10 * time.Second)},
+		{"crash-looping on the restored disk", crashed, false, EventReasonNonZeroExit, ago(10 * time.Second)},
 		{"its machine lost as it started", recent.restored(ago(10*time.Second), appv1alpha1.ReasonNodeLost, ago(35*time.Second)), false, "node", ago(10 * time.Second)},
 		{"not back 15 minutes after the restore", old.restored(ago(16*time.Minute), progressing, ago(20*time.Minute)), false, EventReasonReadinessFailed, ago(time.Minute)},
 		{"not stopped 15 minutes after the request", old.cr(appv1alpha1.DiskReasonRestorePending, restoring, ago(20*time.Minute)), false, EventReasonReadinessFailed, ago(5 * time.Minute)},

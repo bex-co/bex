@@ -83,6 +83,7 @@ func TestPGObservedCrashEdgeEmitsExactlyOnePair(t *testing.T) {
 	// CrashLoopBackOff Ready reason (app_controller's stuckPodMessage overlay);
 	// there is no dedicated operator "was Ready, now failed" phase.
 	crashed := appCR(appv1alpha1.PhaseDeploying, metav1.ConditionFalse, "CrashLoopBackOff")
+	crashed.Status.InstanceExits = []appv1alpha1.InstanceExit{{Instance: "web-a", RestartCount: 1, ExitCode: 3, FinishedAt: metav1.Now()}}
 
 	var emitted []ServiceEventFact
 	observe := func(cr *appv1alpha1.App, hasOpenDeploy bool, ticks int) {
@@ -114,8 +115,8 @@ func TestPGObservedCrashEdgeEmitsExactlyOnePair(t *testing.T) {
 	if len(failed) != 1 || len(available) != 1 {
 		t.Fatalf("emitted %d server_failed + %d server_available, want exactly 1 + 1 (all: %+v)", len(failed), len(available), emitted)
 	}
-	if failed[0].ReasonCode != EventReasonReadinessFailed {
-		t.Fatalf("server_failed reason = %q, want %q", failed[0].ReasonCode, EventReasonReadinessFailed)
+	if failed[0].ReasonCode != EventReasonNonZeroExit || failed[0].ExitCode == nil || *failed[0].ExitCode != 3 {
+		t.Fatalf("server_failed = %+v, want the exit with status 3", failed[0])
 	}
 
 	// Both edges must be visible on the composed feed the outbound webhook

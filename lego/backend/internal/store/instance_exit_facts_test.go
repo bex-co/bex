@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -153,7 +154,9 @@ func TestPGAnInstanceExitIsTheOutagesOnlyServerFailed(t *testing.T) {
 		return cr
 	}
 	healthy := appCR(appv1alpha1.PhaseRunning, metav1.ConditionTrue, "Deployed")
-	down := appCR(appv1alpha1.PhaseDeploying, metav1.ConditionFalse, "CrashLoopBackOff")
+	// What the operator's Ready says of an instance that is down, and "" when
+	// it is up.
+	const up, crash, check = "", appv1alpha1.ReasonCrashLoopBackOff, appv1alpha1.ReasonHealthCheckFailing
 
 	// followed marks an exit of an instance that had already stopped being
 	// ready, as the operator records it.
@@ -161,9 +164,9 @@ func TestPGAnInstanceExitIsTheOutagesOnlyServerFailed(t *testing.T) {
 		return appv1alpha1.InstanceExit{Instance: "web-a", RestartCount: restart, ExitCode: code, AfterUnready: followed, FinishedAt: metav1.NewTime(time.Now().Add(after))}
 	}
 	// Each step is what the operator's status shows on a run of passes: the
-	// service down or up, and the exits recorded so far.
+	// service down, and why, or up, and the exits recorded so far.
 	type step struct {
-		down  bool
+		down  string
 		exits []appv1alpha1.InstanceExit
 		// transition dates the step's Ready condition now, as the operator
 		// writes it: an outage's start, or a recovery's; without one the
@@ -196,51 +199,52 @@ func TestPGAnInstanceExitIsTheOutagesOnlyServerFailed(t *testing.T) {
 		wantAvailable int      // server_available facts; 0 reads as 1
 	}{
 		{"the process exited with status 3",
-			[]step{{true, []appv1alpha1.InstanceExit{first}, false}, {false, []appv1alpha1.InstanceExit{first}, false}},
+			[]step{{crash, []appv1alpha1.InstanceExit{first}, false}, {up, []appv1alpha1.InstanceExit{first}, false}},
 			[]string{EventReasonNonZeroExit}, 0},
 		{"a running process stopped passing its check",
-			[]step{{true, nil, false}, {false, nil, false}},
+			[]step{{check, nil, false}, {up, nil, false}},
 			[]string{EventReasonReadinessFailed}, 0},
 		// The kubelet restarts an instance that keeps failing its check, and a
 		// process that handles the signal exits cleanly. The outage already
 		// has its event; the exit is not the cause.
 		{"a health-check restart of a process that exits cleanly",
-			[]step{{true, nil, false}, {true, []appv1alpha1.InstanceExit{exit(1, 0, time.Minute, true)}, false}, {false, []appv1alpha1.InstanceExit{exit(1, 0, time.Minute, true)}, false}},
+			[]step{{check, nil, false}, {check, []appv1alpha1.InstanceExit{exit(1, 0, time.Minute, true)}, false}, {up, []appv1alpha1.InstanceExit{exit(1, 0, time.Minute, true)}, false}},
 			[]string{EventReasonReadinessFailed}, 0},
 		// A crash loop is one outage: its first exit is the event, and the
 		// later ones fall inside it.
 		{"a crash loop",
 			[]step{
-				{true, []appv1alpha1.InstanceExit{first}, false},
-				{true, []appv1alpha1.InstanceExit{exit(2, 3, time.Minute, true), first}, false},
-				{true, []appv1alpha1.InstanceExit{exit(3, 3, 2*time.Minute, true), exit(2, 3, time.Minute, true), first}, false},
-				{false, []appv1alpha1.InstanceExit{exit(3, 3, 2*time.Minute, true), exit(2, 3, time.Minute, true), first}, false},
+				{crash, []appv1alpha1.InstanceExit{first}, false},
+				{crash, []appv1alpha1.InstanceExit{exit(2, 3, time.Minute, true), first}, false},
+				{crash, []appv1alpha1.InstanceExit{exit(3, 3, 2*time.Minute, true), exit(2, 3, time.Minute, true), first}, false},
+				{up, []appv1alpha1.InstanceExit{exit(3, 3, 2*time.Minute, true), exit(2, 3, time.Minute, true), first}, false},
 			},
 			[]string{EventReasonNonZeroExit}, 0},
 		// The outage is confirmed before the exit reaches status (round 176,
 		// w8/m158 t009): the exit arriving second is that outage's cause, and
-		// the outage already has its event. One server_failed, not two.
+		// the outage already has its event. One server_failed, not two, and it
+		// blames no health check for the exit it could not name.
 		{"the outage is recorded before the exit is read",
-			[]step{{true, nil, false}, {true, []appv1alpha1.InstanceExit{first}, false}, {false, []appv1alpha1.InstanceExit{first}, false}},
-			[]string{EventReasonReadinessFailed}, 0},
+			[]step{{crash, nil, false}, {crash, []appv1alpha1.InstanceExit{first}, false}, {up, []appv1alpha1.InstanceExit{first}, false}},
+			[]string{""}, 0},
 		// A crash that recovered does not explain a later outage of a running
 		// process (round 176): the later outage has its own event, and each
 		// recovery pairs with a failure.
 		{"a health-check outage after a recovered crash",
 			[]step{
-				{true, []appv1alpha1.InstanceExit{first}, false},
-				{false, []appv1alpha1.InstanceExit{first}, false},
-				{true, []appv1alpha1.InstanceExit{first}, false},
-				{false, []appv1alpha1.InstanceExit{first}, false},
+				{crash, []appv1alpha1.InstanceExit{first}, false},
+				{up, []appv1alpha1.InstanceExit{first}, false},
+				{check, []appv1alpha1.InstanceExit{first}, false},
+				{up, []appv1alpha1.InstanceExit{first}, false},
 			},
 			[]string{EventReasonNonZeroExit, EventReasonReadinessFailed}, 2},
 		// The outage starts half a minute after a quick crash: it is its own
 		// outage (review of t009), and each failure has its recovery (t010).
 		{"an outage half a minute after a crash that recovered unseen",
 			[]step{
-				{false, []appv1alpha1.InstanceExit{quick}, false},
-				{true, []appv1alpha1.InstanceExit{quick}, true},
-				{false, []appv1alpha1.InstanceExit{quick}, false},
+				{up, []appv1alpha1.InstanceExit{quick}, false},
+				{check, []appv1alpha1.InstanceExit{quick}, true},
+				{up, []appv1alpha1.InstanceExit{quick}, false},
 			},
 			[]string{EventReasonNonZeroExit, EventReasonReadinessFailed}, 2},
 		// t010: a crash that restarted between two passes. The sampler never
@@ -248,53 +252,53 @@ func TestPGAnInstanceExitIsTheOutagesOnlyServerFailed(t *testing.T) {
 		// server_available: from the next healthy pass when the recovery was
 		// not seen yet...
 		{"a crash the sampler never saw",
-			[]step{{false, []appv1alpha1.InstanceExit{quick}, false}, {false, []appv1alpha1.InstanceExit{quick}, false}},
+			[]step{{up, []appv1alpha1.InstanceExit{quick}, false}, {up, []appv1alpha1.InstanceExit{quick}, false}},
 			[]string{EventReasonNonZeroExit}, 1},
 		// ...and at the Ready transition when the exit is read after it.
 		{"an exit read after its recovery was seen",
 			[]step{
-				{false, nil, true},
-				{false, []appv1alpha1.InstanceExit{exit(1, 3, -10*time.Second, false)}, false},
-				{false, []appv1alpha1.InstanceExit{exit(1, 3, -10*time.Second, false)}, false},
+				{up, nil, true},
+				{up, []appv1alpha1.InstanceExit{exit(1, 3, -10*time.Second, false)}, false},
+				{up, []appv1alpha1.InstanceExit{exit(1, 3, -10*time.Second, false)}, false},
 			},
 			[]string{EventReasonNonZeroExit}, 1},
 		// w10/m780: the kubelet evicted the only instance, and its replacement
 		// starting is the outage. The eviction is its one server_failed, not
 		// a failed health check.
 		{"the kubelet evicted the instance",
-			[]step{{true, []appv1alpha1.InstanceExit{evicted(0)}, false}, {false, []appv1alpha1.InstanceExit{evicted(0)}, false}},
+			[]step{{check, []appv1alpha1.InstanceExit{evicted(0)}, false}, {up, []appv1alpha1.InstanceExit{evicted(0)}, false}},
 			[]string{EventReasonEvicted}, 0},
 		{"an eviction just before its outage's Ready transition",
 			[]step{
-				{true, []appv1alpha1.InstanceExit{evicted(-3 * time.Second)}, true},
-				{false, []appv1alpha1.InstanceExit{evicted(-3 * time.Second)}, false},
+				{check, []appv1alpha1.InstanceExit{evicted(-3 * time.Second)}, true},
+				{up, []appv1alpha1.InstanceExit{evicted(-3 * time.Second)}, false},
 			},
 			[]string{EventReasonEvicted}, 1},
 		// A replacement that came up before the sampler saw an outage.
 		{"an eviction the sampler never saw",
-			[]step{{false, []appv1alpha1.InstanceExit{evicted(-30 * time.Second)}, false}, {false, []appv1alpha1.InstanceExit{evicted(-30 * time.Second)}, false}},
+			[]step{{up, []appv1alpha1.InstanceExit{evicted(-30 * time.Second)}, false}, {up, []appv1alpha1.InstanceExit{evicted(-30 * time.Second)}, false}},
 			[]string{EventReasonEvicted}, 1},
 		// w5/m816: the kubelet restarted one instance for its failing health
 		// check while the others kept serving. The restart is the event, and
 		// it gets its server_available like a crash the sampler never saw.
 		{"a health-check restart of one instance among serving ones",
-			[]step{{false, []appv1alpha1.InstanceExit{restart(137, -time.Minute)}, false}, {false, []appv1alpha1.InstanceExit{restart(137, -time.Minute)}, false}},
+			[]step{{up, []appv1alpha1.InstanceExit{restart(137, -time.Minute)}, false}, {up, []appv1alpha1.InstanceExit{restart(137, -time.Minute)}, false}},
 			[]string{EventReasonHealthCheckRestart}, 1},
 		// An outage that already recovered does not take in a later restart.
 		// (The only instance's restart during its outage is
 		// TestPGAHealthCheckRestartDuringItsOutageAddsNothing.)
 		{"a health-check restart after an outage recovered",
 			[]step{
-				{true, nil, false},
-				{false, nil, false},
-				{false, []appv1alpha1.InstanceExit{restart(137, time.Minute)}, false},
+				{check, nil, false},
+				{up, nil, false},
+				{up, []appv1alpha1.InstanceExit{restart(137, time.Minute)}, false},
 			},
 			[]string{EventReasonReadinessFailed, EventReasonHealthCheckRestart}, 2},
 		// The exit dated a few seconds before the Ready transition it caused.
 		{"an exit just before its outage's Ready transition",
 			[]step{
-				{true, []appv1alpha1.InstanceExit{exit(1, 3, -3*time.Second, false)}, true},
-				{false, []appv1alpha1.InstanceExit{exit(1, 3, -3*time.Second, false)}, false},
+				{crash, []appv1alpha1.InstanceExit{exit(1, 3, -3*time.Second, false)}, true},
+				{up, []appv1alpha1.InstanceExit{exit(1, 3, -3*time.Second, false)}, false},
 			},
 			[]string{EventReasonNonZeroExit}, 1},
 	} {
@@ -338,8 +342,8 @@ func TestPGAnInstanceExitIsTheOutagesOnlyServerFailed(t *testing.T) {
 			observe(healthy, 3)
 			for _, s := range tc.steps {
 				cr := healthy.DeepCopy()
-				if s.down {
-					cr = down.DeepCopy()
+				if s.down != up {
+					cr = appCR(appv1alpha1.PhaseDeploying, metav1.ConditionFalse, s.down)
 				}
 				if s.transition {
 					cr.Status.Conditions[0].LastTransitionTime = metav1.NewTime(time.Now())
@@ -367,8 +371,8 @@ func TestPGAnInstanceExitIsTheOutagesOnlyServerFailed(t *testing.T) {
 					available++
 				}
 			}
-			if fmt.Sprint(failed) != fmt.Sprint(tc.wantFailed) {
-				t.Errorf("server_failed reasons = %v, want %v", failed, tc.wantFailed)
+			if !slices.Equal(failed, tc.wantFailed) {
+				t.Errorf("server_failed reasons = %q, want %q", failed, tc.wantFailed)
 			}
 			want := max(tc.wantAvailable, 1)
 			if available != want {

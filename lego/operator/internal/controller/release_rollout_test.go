@@ -391,8 +391,8 @@ func TestReleaseRolloutRunsUntilTheReleaseSettles(t *testing.T) {
 		{"an older release's record", func(a *appv1alpha1.App) { a.Status.ReleaseRollout.Generation = 3 }, "rev-4"},
 		{"the served template restored", func(*appv1alpha1.App) {}, "rev-3"},
 		{"the release serves", func(a *appv1alpha1.App) { a.Status.ActiveRevision = "rev-4" }, "rev-4"},
-		{"the rollout failed with an exit", func(a *appv1alpha1.App) {
-			a.Status.RolloutFailure = &appv1alpha1.RolloutFailureStatus{Generation: 4}
+		{"the rollout ran out of its budget", func(a *appv1alpha1.App) {
+			a.Status.RolloutFailure = &appv1alpha1.RolloutFailureStatus{Generation: 4, TimedOutSeconds: rolloutBudgetSeconds}
 		}, "rev-4"},
 		{"the rollout's verdict is recorded", func(a *appv1alpha1.App) {
 			a.Status.Conditions = []metav1.Condition{{Type: appv1alpha1.ConditionRollout, Status: metav1.ConditionFalse, ObservedGeneration: 4}}
@@ -413,6 +413,13 @@ func TestReleaseRolloutRunsUntilTheReleaseSettles(t *testing.T) {
 	app.Status.Conditions = []metav1.Condition{{Type: appv1alpha1.ConditionRollout, Status: metav1.ConditionFalse, ObservedGeneration: 3}}
 	if !releaseRolloutRunning(app, dep("rev-4")) {
 		t.Error("an earlier release's failure must not end this rollout")
+	}
+	// A crash loop records its exit while the kubelet still restarts it
+	// (w3-routine/289): the next start is still the deploy's.
+	app = rolling()
+	app.Status.RolloutFailure = &appv1alpha1.RolloutFailureStatus{Generation: 4, ExitCode: new(int32(7))}
+	if !releaseRolloutRunning(app, dep("rev-4")) {
+		t.Error("an exit recorded before the rollout settled must not end it")
 	}
 }
 

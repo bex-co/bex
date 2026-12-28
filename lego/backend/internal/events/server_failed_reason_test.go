@@ -60,6 +60,18 @@ func TestServerFailedReasonNamesTheCause(t *testing.T) {
 			t.Errorf("%s: body %s carries no instanceID", tc.name, got)
 		}
 	}
+	// An outage names no instance (w3-routine/289). One caused by an image that
+	// cannot be pulled, or by something bex could not name, has no reason: Render
+	// has no field for either, and a health check did not fail.
+	for _, reason := range []string{store.EventReasonImagePullBackoff, ""} {
+		body, err := json.Marshal(toRenderEvent(view(store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeServerFailed, Key: "k", ReasonCode: reason}, "srv-1")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(body); strings.Contains(got, `"reason"`) || strings.Contains(got, `"instanceID"`) {
+			t.Errorf("reason code %q: body %s, want no reason and no instance", reason, got)
+		}
+	}
 	// The limit belongs to a memory kill of a service: no other event gets it.
 	other := view(store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeServerFailed, ReasonCode: store.EventReasonNonZeroExit, FactExitCode: &exit, Key: "k"}, "srv-1")
 	withMemoryLimit(&other, store.ServiceEventRow{}, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Tier: "free"}})

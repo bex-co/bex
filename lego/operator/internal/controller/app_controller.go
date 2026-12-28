@@ -3755,6 +3755,13 @@ func runsActiveRelease(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
 	return rev == app.Status.ActiveRevision && rev == releaseRevision(app)
 }
 
+// carriesUnservedRelease reports a Deployment whose template is the App's
+// release, which has not served.
+func carriesUnservedRelease(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
+	rev := dep.Spec.Template.Labels[labelRevision]
+	return rev == releaseRevision(app) && rev != app.Status.ActiveRevision
+}
+
 // workerSuspendedMessage is a suspended worker's Ready message, the same whether
 // a held pass or reconcileWorkerStatus parks it.
 const workerSuspendedMessage = "worker suspended (scaled to 0)"
@@ -4404,6 +4411,10 @@ func (r *AppReconciler) settleReady(ctx context.Context, app *appv1alpha1.App, d
 	clearRecoveredRolloutVerdict(app)
 	// Every instance passes its health check again (w6/m634).
 	app.Status.HealthCheckFailure = nil
+	// The release serves, so an exit while it started failed no rollout.
+	if f := app.Status.RolloutFailure; f != nil && f.Generation == releaseGeneration(app) {
+		app.Status.RolloutFailure = nil
+	}
 	app.Status.Phase = appv1alpha1.PhaseRunning
 	app.Status.ActiveRevision = releaseRevision(app)
 	if dep != nil {
@@ -4757,6 +4768,7 @@ func (r *AppReconciler) reportRolloutProgress(ctx context.Context, app *appv1alp
 	stampNotReadyCondition(app, notReadyReason, notReadyMessage)
 	if reason, msg := r.rolloutStallDiagnosis(ctx, app, dep, port); msg != "" {
 		stampNotReadyCondition(app, reason, msg+r.healthCheckResultHint(ctx, app, dep, reason, false))
+		r.recordCrashingRollout(ctx, app, dep, reason)
 	} else if reason, msg := r.rolloutQuotaBlockMessage(ctx, dep); msg != "" {
 		stampNotReadyCondition(app, reason, msg)
 	} else if reason, msg := r.nodeLoss(ctx, dep); msg != "" {
@@ -4955,8 +4967,7 @@ func runsUnservedRelease(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
 	if dep == nil || dep.Status.ObservedGeneration < dep.Generation || dep.Spec.Replicas == nil || *dep.Spec.Replicas == 0 {
 		return false
 	}
-	rev := dep.Spec.Template.Labels[labelRevision]
-	return rev == releaseRevision(app) && rev != app.Status.ActiveRevision
+	return carriesUnservedRelease(app, dep)
 }
 
 // holdFailedFirstRelease keeps a stopped first release (releasePlan.stopped)
@@ -5116,12 +5127,12 @@ func (r *AppReconciler) settleFailedRolloutMessage(ctx context.Context, app *app
 // recordRolloutExit records how the app container last ended in a pod of the
 // failing release (w8/m146): its exit code, and whether the kernel killed it
 // for memory. A clean exit (status 0) is recorded too, as Render's earlyExit
-// with no nonZeroExit (w8/383), but a non-zero exit or an OOM kill in any pod
-// wins over it. A pod the kubelet evicted is recorded as its eviction, with
+// with no nonZeroExit (w8/383), but a non-zero exit or an OOM kill in any pod,
+// the first by name, wins over it. A pod the kubelet evicted is recorded as its eviction, with
 // the kubelet's message (w10/m780), never as its process's SIGKILL; it wins
 // over a clean exit too. Nothing is recorded when no current-revision
-// container exited; an earlier record for the same release (a deadline) is
-// kept.
+// container exited; an earlier record for the same release (a deadline, or an
+// exit seen while it rolled out) is kept.
 func (r *AppReconciler) recordRolloutExit(ctx context.Context, app *appv1alpha1.App, dep *appsv1.Deployment) {
 	revision := dep.Spec.Template.Labels[labelRevision]
 	if dep.Spec.Selector == nil || len(dep.Spec.Selector.MatchLabels) == 0 || revision == "" {
@@ -5131,10 +5142,14 @@ func (r *AppReconciler) recordRolloutExit(ctx context.Context, app *appv1alpha1.
 	if err := r.List(ctx, &pods, client.InNamespace(dep.Namespace), client.MatchingLabels(dep.Spec.Selector.MatchLabels)); err != nil {
 		return
 	}
+	// The cache lists in no fixed order: pods that exited differently must not
+	// change the record on every pass.
+	slices.SortFunc(pods.Items, func(a, b corev1.Pod) int { return strings.Compare(a.Name, b.Name) })
 	record := func(t *corev1.ContainerStateTerminated) {
 		failure := rolloutFailureFor(app)
 		exit := t.ExitCode
 		failure.ExitCode, failure.OOMKilled = &exit, t.Reason == containerReasonOOMKilled
+		failure.Evicted, failure.EvictionMessage = false, ""
 	}
 	var clean *corev1.ContainerStateTerminated
 	var evicted *corev1.Pod
@@ -5171,8 +5186,21 @@ func (r *AppReconciler) recordRolloutExit(ctx context.Context, app *appv1alpha1.
 	case evicted != nil:
 		failure := rolloutFailureFor(app)
 		failure.Evicted, failure.EvictionMessage = true, evictionMessage(evicted)
+		failure.ExitCode, failure.OOMKilled = nil, false
 	case clean != nil:
 		record(clean)
+	}
+}
+
+// recordCrashingRollout records how the release dep rolls out last exited, in
+// the status write whose Ready says it crash-loops (reason), and not only once
+// its rollout settles as failed (w3-routine/289). A service with a disk is down
+// from the first exit, because its rollout stops the old instance first, and
+// bex-api records that outage before the settle, naming this exit. The served
+// release's own exits are its instances' (recordInstanceExits).
+func (r *AppReconciler) recordCrashingRollout(ctx context.Context, app *appv1alpha1.App, dep *appsv1.Deployment, reason string) {
+	if reason == crashLoopBackOff && carriesUnservedRelease(app, dep) {
+		r.recordRolloutExit(ctx, app, dep)
 	}
 }
 

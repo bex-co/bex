@@ -18,6 +18,8 @@ package controller
 
 import (
 	"context"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +33,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -693,10 +696,100 @@ func TestStartupOutOfMemorySettlesAsOutOfMemory(t *testing.T) {
 	}
 }
 
+// w3-routine/289: the status whose Ready says a rolling release crash-loops
+// carries its exit, before the crash settles the rollout: a service with a disk
+// is down from then on, and bex-api names that outage by it. A running service's
+// own crash is its instance's exit, not a rollout's, and a release that comes
+// up after a crash failed no rollout.
+func TestACrashingRolloutRecordsItsExitBeforeItSettles(t *testing.T) {
+	crashed := func(code int32, reason string) corev1.ContainerStatus {
+		return corev1.ContainerStatus{Name: appContainerName, RestartCount: crashSettleRestarts - 1,
+			State:                corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: crashLoopBackOff}},
+			LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, Reason: reason, FinishedAt: metav1.Now()}}}
+	}
+	for _, tc := range []struct {
+		name   string
+		active string // the served revision; the pod and the release are rev-1
+		status corev1.ContainerStatus
+		want   *appv1alpha1.RolloutFailureStatus
+		ready  string
+	}{
+		{"exit with a status", "rev-0", crashed(7, "Error"), &appv1alpha1.RolloutFailureStatus{Generation: 1, ExitCode: new(int32(7))}, crashLoopBackOff},
+		{"exit with 0", "rev-0", crashed(0, "Completed"), &appv1alpha1.RolloutFailureStatus{Generation: 1, ExitCode: new(int32(0))}, crashLoopBackOff},
+		{"memory kill", "rev-0", crashed(137, containerReasonOOMKilled), &appv1alpha1.RolloutFailureStatus{Generation: 1, ExitCode: new(int32(137)), OOMKilled: true}, crashLoopBackOff},
+		{"image cannot be pulled", "rev-0", corev1.ContainerStatus{Name: appContainerName,
+			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: imagePullBackOff}}}, nil, imagePullBackOff},
+		{"the served release crashes", "rev-1", crashed(7, "Error"), nil, crashLoopBackOff},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Generation: 1},
+				Status: appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseDeploying, ActiveRevision: tc.active, ReleaseGeneration: 1}}
+			dep := progressDeadlineDep("web")
+			dep.Status.Conditions = nil
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-new", Namespace: "default", CreationTimestamp: metav1.Now(),
+				Labels: map[string]string{"app": "web", labelRevision: "rev-1"}},
+				Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{tc.status}}}
+			cl := fake.NewClientBuilder().WithScheme(rolloutFailScheme(t)).WithObjects(app, dep, pod).WithStatusSubresource(&appv1alpha1.App{}).Build()
+			r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes}
+			if _, err := r.reportRolloutProgress(ctx, app, dep, 1, 3000, "waiting"); err != nil {
+				t.Fatal(err)
+			}
+			var stored appv1alpha1.App
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &stored); err != nil {
+				t.Fatal(err)
+			}
+			if ready := meta.FindStatusCondition(stored.Status.Conditions, appv1alpha1.ConditionReady); ready == nil || ready.Reason != tc.ready ||
+				meta.FindStatusCondition(stored.Status.Conditions, appv1alpha1.ConditionRollout) != nil {
+				t.Fatalf("conditions = %+v, want Ready %s and no rollout verdict yet", stored.Status.Conditions, tc.ready)
+			}
+			if !reflect.DeepEqual(stored.Status.RolloutFailure, tc.want) {
+				t.Fatalf("rolloutFailure = %+v, want %+v", stored.Status.RolloutFailure, tc.want)
+			}
+			if tc.want == nil {
+				return
+			}
+			if _, err := r.settleReady(ctx, &stored, dep, "Deployed", "1/1 replicas ready"); err != nil {
+				t.Fatal(err)
+			}
+			if stored.Status.RolloutFailure != nil {
+				t.Fatalf("rolloutFailure = %+v after the release served, want none", stored.Status.RolloutFailure)
+			}
+		})
+	}
+}
+
+// w3-routine/289: the exit is recorded on every pass while the release
+// crash-loops, and the cache lists pods in no fixed order: two instances that
+// exited differently must read as the same one's exit whatever the order.
+func TestRecordRolloutExitNamesTheSamePodWhateverTheListOrder(t *testing.T) {
+	crashed := func(name string, code int32) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Labels: map[string]string{"app": "web", labelRevision: "rev-1"}},
+			Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: appContainerName,
+				LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code}}}}}}
+	}
+	for _, reversed := range []bool{false, true} {
+		app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Generation: 1}}
+		cl := fake.NewClientBuilder().WithScheme(rolloutFailScheme(t)).WithObjects(crashed("web-a", 1), crashed("web-b", 2)).
+			WithInterceptorFuncs(interceptor.Funcs{List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				err := c.List(ctx, list, opts...)
+				if pods, ok := list.(*corev1.PodList); ok && reversed {
+					slices.Reverse(pods.Items)
+				}
+				return err
+			}}).Build()
+		(&AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes}).recordRolloutExit(context.Background(), app, progressDeadlineDep("web"))
+		if f := app.Status.RolloutFailure; f == nil || f.ExitCode == nil || *f.ExitCode != 1 {
+			t.Fatalf("reversed %v: rolloutFailure = %+v, want web-a's exit 1", reversed, f)
+		}
+	}
+}
+
 // w10/m780: a release whose pod the kubelet evicted while it rolled out
 // records the eviction and the kubelet's message, never the SIGKILL its
 // process got (exit 137, which read as Render's nonZeroExit). A non-zero exit
-// of another pod of the release still wins, as it wins over a clean exit.
+// of another pod of the release still wins, as it wins over a clean exit. What
+// an earlier pass recorded of the same release gives way to the newer cause.
 func TestRecordRolloutExitRecordsAnEviction(t *testing.T) {
 	at := time.Now().Add(-time.Minute)
 	evicted := func(name string) *corev1.Pod {
@@ -708,20 +801,27 @@ func TestRecordRolloutExitRecordsAnEviction(t *testing.T) {
 		Labels: map[string]string{"app": "web", labelRevision: "rev-1"}},
 		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: appContainerName, RestartCount: 2,
 			LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 3, Reason: "Error"}}}}}}
+	eviction := appv1alpha1.RolloutFailureStatus{Generation: 2, Evicted: true,
+		EvictionMessage: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi."}
+	exit := appv1alpha1.RolloutFailureStatus{Generation: 2, ExitCode: new(int32(3))}
 	for _, tc := range []struct {
-		name string
-		pods []client.Object
-		want appv1alpha1.RolloutFailureStatus
+		name     string
+		pods     []client.Object
+		recorded *appv1alpha1.RolloutFailureStatus
+		want     appv1alpha1.RolloutFailureStatus
 	}{
-		{"evicted", []client.Object{evicted("web-a")}, appv1alpha1.RolloutFailureStatus{Generation: 2, Evicted: true,
-			EvictionMessage: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi."}},
-		{"evicted beside a crash", []client.Object{evicted("web-a"), crashed}, appv1alpha1.RolloutFailureStatus{Generation: 2, ExitCode: new(int32(3))}},
+		{"evicted", []client.Object{evicted("web-a")}, nil, eviction},
+		{"evicted beside a crash", []client.Object{evicted("web-a"), crashed}, nil, exit},
+		{"evicted after a crash", []client.Object{evicted("web-a")}, exit.DeepCopy(), eviction},
+		{"a crash after an eviction", []client.Object{crashed}, eviction.DeepCopy(), exit},
+		{"no exit to read keeps the record", nil, exit.DeepCopy(), exit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Generation: 2},
 				Status: appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseDeploying, ReleaseGeneration: 2}}
 			cl := fake.NewClientBuilder().WithScheme(rolloutFailScheme(t)).WithObjects(tc.pods...).Build()
 			r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes}
+			app.Status.RolloutFailure = tc.recorded
 			r.recordRolloutExit(context.Background(), app, progressDeadlineDep("web"))
 			got := app.Status.RolloutFailure
 			if got == nil || got.Generation != tc.want.Generation || got.Evicted != tc.want.Evicted ||
