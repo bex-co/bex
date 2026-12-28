@@ -184,6 +184,60 @@ func TestProtectedResourceMetadataEndpoint(t *testing.T) {
 	})
 }
 
+// The discovery documents answer every method as mcp.render.com's do
+// (2026-12-28), whatever Origin and preflight headers a request carries: GET
+// and HEAD the document, and any other method, OPTIONS included, 405 with
+// Allow: GET, HEAD and the plain-text body "method not allowed". No answer
+// carries an Access-Control-* header or varies on Origin, the allowed dashboard
+// origin's included, because render-mcp-server configures no CORS (w37/066).
+// A path beside them keeps the API's CORS.
+func TestProtectedResourceMetadataAnswersAsRenders(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.OAuthIssuer, srv.OAuthResource = "https://oauth.bex.co", "https://api.bex.co/mcp"
+	srv.CORSOrigin = corsTestOrigin
+	h := buildHandler(t, srv)
+	requests := map[string]map[string]string{
+		"bare":                          nil,
+		"from the dashboard":            {"Origin": corsTestOrigin},
+		"from another origin":           {"Origin": "https://example.com"},
+		"preflight from the dashboard":  {"Origin": corsTestOrigin, "Access-Control-Request-Method": http.MethodGet, "Access-Control-Request-Headers": "mcp-protocol-version"},
+		"preflight from another origin": {"Origin": "https://example.com", "Access-Control-Request-Method": http.MethodGet},
+	}
+	paths := []string{protectedResourceMetadataPath, protectedResourceMetadataPath + "/mcp", protectedResourceMetadataPath + cloudAgentsMountPath}
+	methods := []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
+	for _, path := range paths {
+		for _, method := range methods {
+			for name, header := range requests {
+				what := method + " " + path + " " + name
+				w := request(h, method, path, "", header)
+				for key := range w.Header() {
+					if strings.HasPrefix(key, "Access-Control-") {
+						t.Errorf("%s: %s = %q, want no CORS header", what, key, w.Header().Get(key))
+					}
+				}
+				if vary := w.Header().Values("Vary"); slices.ContainsFunc(vary, func(v string) bool { return strings.Contains(v, "Origin") || strings.Contains(v, "Access-Control") }) {
+					t.Errorf("%s: Vary = %q, want none on Origin or a preflight header", what, vary)
+				}
+				if method == http.MethodGet || method == http.MethodHead {
+					if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" {
+						t.Errorf("%s = %d (%s), want the document", what, w.Code, w.Header().Get("Content-Type"))
+					}
+					continue
+				}
+				if w.Code != http.StatusMethodNotAllowed || w.Body.String() != "method not allowed\n" ||
+					w.Header().Get("Content-Type") != "text/plain; charset=utf-8" || w.Header().Get("Allow") != "GET, HEAD" {
+					t.Errorf("%s = %d %q (%s) Allow %q, want Render's 405 \"method not allowed\" with Allow: GET, HEAD",
+						what, w.Code, w.Body.String(), w.Header().Get("Content-Type"), w.Header().Get("Allow"))
+				}
+			}
+		}
+	}
+	if w := corsPreflight(h, protectedResourceMetadataPath+"/v1", http.MethodGet, corsTestOrigin); w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != corsTestOrigin {
+		t.Errorf("preflight of a path beside the documents = %d Allow-Origin %q, want the API's CORS 204", w.Code, w.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
+
 // An MCP endpoint's 401 reads as Render's server words its own,
 // `Bearer realm="https://mcp.render.com/mcp", resource_metadata="https://mcp.render.com/.well-known/oauth-protected-resource/mcp"`:
 // the endpoint as the realm and its own path-inserted metadata URL, for a

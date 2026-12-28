@@ -999,8 +999,10 @@ func standardRESTMethod(method string) bool {
 // The MCP endpoints get no CORS, as render-mcp-server configures none: every
 // method, OPTIONS included, reaches the endpoint's own chain, so a request
 // without a credential meets the gate's 401 and one with a credential mcp-go's
-// 404 (w37/053). No first-party browser code calls them; the discovery
-// documents under /.well-known/ keep CORS.
+// 404 (w37/053). Their discovery documents get none either: any method but
+// GET and HEAD, OPTIONS included, meets the mux's 405 with Allow: GET, HEAD in
+// the plain-text words mcp.render.com answers it with (w37/066). No
+// first-party browser code fetches either.
 func withCORS(origins string, routes corsRoutes) http.Handler {
 	allowed := map[string]bool{}
 	for _, o := range strings.Split(origins, ",") {
@@ -1011,6 +1013,12 @@ func withCORS(origins string, routes corsRoutes) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if slices.Contains(mcpEndpointPaths, r.URL.Path) {
 			serveMuxJSON(routes.root, w, r)
+			return
+		}
+		if isProtectedResourceMetadata(r.URL.Path) {
+			serveMuxWith(routes.root, w, r, func(w http.ResponseWriter, status int) {
+				http.Error(w, strings.ToLower(http.StatusText(status)), status)
+			})
 			return
 		}
 		if len(allowed) > 0 {

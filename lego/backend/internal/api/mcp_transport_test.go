@@ -484,8 +484,8 @@ func TestMCPGetAndDeleteRefusalsAreMCPGos(t *testing.T) {
 // carries: 401 with an empty body and the endpoint's challenge without a
 // credential, as a POST without one, and mcp-go's 404 with one. No answer
 // carries an Access-Control-* header, the allowed dashboard origin's included,
-// because render-mcp-server configures no CORS; the discovery documents keep
-// theirs (w37/053).
+// because render-mcp-server configures no CORS (w37/053); the discovery
+// documents' answers are TestProtectedResourceMetadataAnswersAsRenders'.
 func TestMCPOptionsAnswersAsRendersServer(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
 	srv.HydraAdminURL = fakeHydraURL(t)
@@ -541,12 +541,6 @@ func TestMCPOptionsAnswersAsRendersServer(t *testing.T) {
 			t.Errorf("POST %s without a credential = %d %q WWW-Authenticate %q, want Render's 401 with no body", path, w.Code, w.Body.String(), w.Header().Get("WWW-Authenticate"))
 		}
 		noCORS("POST "+path, w)
-	}
-	for _, path := range []string{protectedResourceMetadataPath + "/mcp", protectedResourceMetadataPath + cloudAgentsMountPath} {
-		w := corsPreflight(h, path, http.MethodGet, corsTestOrigin)
-		if w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != corsTestOrigin {
-			t.Errorf("preflight of %s = %d Allow-Origin %q, want CORS's 204", path, w.Code, w.Header().Get("Access-Control-Allow-Origin"))
-		}
 	}
 	// A 401 elsewhere keeps the API's JSON error.
 	if w := do(t, h, http.MethodGet, "/v1/services", "", ""); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"message":"unauthorized"`) {

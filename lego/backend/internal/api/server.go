@@ -2436,6 +2436,13 @@ func (s *Server) apiScope() string {
 // resource's own path follows (§3.1).
 const protectedResourceMetadataPath = "/.well-known/oauth-protected-resource"
 
+// isProtectedResourceMetadata reports whether path is one protectedResources
+// serves a document at: the root or an MCP endpoint's path-inserted URL.
+func isProtectedResourceMetadata(path string) bool {
+	suffix, ok := strings.CutPrefix(path, protectedResourceMetadataPath)
+	return ok && (suffix == "" || slices.Contains(mcpEndpointPaths, suffix))
+}
+
 // resourceOrigin is the resource URI's scheme and host, where bex-api serves
 // its RFC 9728 metadata. Empty when discovery isn't configured or the resource
 // URI doesn't parse.
