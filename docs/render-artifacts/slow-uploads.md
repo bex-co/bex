@@ -141,7 +141,7 @@ The fixture lived 80 minutes and answered `404` once deleted at 20:40:31Z.
 
 ## How a cut ends (w8-routine/543)
 
-**Read again** on 2026-12-28 01:36–01:41 UTC ([w8-routine/543](../../.pm/w8-routine/blocked/543.md)) on `httpbin.onrender.com` (a web service) and `wc3v.onrender.com` (a static site), request lines written by hand over TLS (HTTP/1.1 by ALPN), with Python's `ssl` told to report an end that sends no TLS close (`suppress_ragged_eofs=False`). By default it reads such an end as an orderly one, an empty read, which is how the client of [§ What the build copies](#what-the-build-copies-w37m1148) read every cut as `close_notify`: with the default, the 1 KiB of 2 KiB row below read `close_notify` at 15.02 s again.
+**Read again** on 2026-12-28 01:36–01:41 UTC ([w8-routine/543](../../.pm/w8-routine/done/543.md)) on `httpbin.onrender.com` (a web service) and `wc3v.onrender.com` (a static site), request lines written by hand over TLS (HTTP/1.1 by ALPN), with Python's `ssl` told to report an end that sends no TLS close (`suppress_ragged_eofs=False`). By default it reads such an end as an orderly one, an empty read, which is how the client of [§ What the build copies](#what-the-build-copies-w37m1148) read every cut as `close_notify`: with the default, the 1 KiB of 2 KiB row below read `close_notify` at 15.02 s again.
 
 | Request | Render's edge |
 | --- | --- |
@@ -155,6 +155,8 @@ The fixture lived 80 minutes and answered `404` once deleted at 20:40:31Z.
 So Render's edge ends an HTTP/1.1 request it cuts at 15 s with no TLS close once any of it has come, whether it refuses the request or would pass it on, and gives a connection that sent nothing its TLS close.
 
 **bex answered** on production (`bex.30`, `sbx-00000000000000000000--8080.onbex.co`, the same client, 01:37–01:41 UTC) a `POST` with no body, error `1000` with no body, half a header block and 1 KiB of 2 KiB with no answer and `close_notify` 15.16–15.37 s after the last byte, and a connection that sent nothing with `close_notify` at 15.17 s. Patch `0026` of the build ends the first four with no TLS close ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)). Over HTTP/2 bex answered error `1000` at once, where Render's edge waits for the body ([w8-routine/553](../../.pm/w8-routine/553.md)).
+
+**Walked on production** on 2026-12-28 06:46:58–06:47:36 UTC on `bex.33`, which carries patch `0026`, with the same client and one request to a fresh connection: on `sbx-00000000000000000000--8080.onbex.co` the `POST` with no body, 1 KiB of 2 KiB, error `1000` with no body and with 1 of 3 bytes and `FOO` with 1 of 3 bytes got no answer and ended 15.37–15.43 s after the last byte with no TLS close, and half a header block 15.17–15.18 s after it with none, each on four connections; a connection that sent nothing got its TLS close at 15.17 s. `httpbin.onrender.com` read the same seven rows in the same minute: no TLS close at 15.06–15.09 s and, for half a header block, 14.78 s, and its TLS close at 14.83 s. bex's edge now ends each cut as Render's does, 0.3–0.4 s later, as on `bex.30`.
 
 ## What differs, and who builds it
 
