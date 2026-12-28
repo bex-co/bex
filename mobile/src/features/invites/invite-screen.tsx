@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useRouter } from "expo-router";
 import { ActivityIndicator, StyleSheet } from "react-native";
 import { Button } from "@/components/button";
 import { MessageScreen, MessageText } from "@/components/message-screen";
@@ -8,13 +7,21 @@ import type { Translate } from "@/common/vocabulary";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { useAuth } from "@/features/auth/auth-provider";
 import { authFailureCode } from "@/features/auth/errors";
+import { backToStatus } from "@/features/navigation/open-page";
 import { useInvite } from "./invite-provider";
 import { inviteFailureKey, type InviteFlowState } from "./invite-controller";
+
+type InviteContent = {
+  title: string;
+  body: string;
+  action?: string;
+  /** Leaves an invitation that `action` would answer; it stays on the device. */
+  leave?: string;
+};
 
 export function InviteScreen() {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
-  const router = useRouter();
   const { state: auth, signIn } = useAuth();
   const invite = useInvite();
   const { badLink, dismissBadLink } = invite;
@@ -31,7 +38,7 @@ export function InviteScreen() {
       invite.state.status === "retryable" ||
       invite.state.status === "accepting" ||
       invite.state.status === "accepted");
-  const content = waiting
+  const content: InviteContent = waiting
     ? {
         title: t("invite.failedTitle"),
         body: t("invite.failures.invalid"),
@@ -60,8 +67,7 @@ export function InviteScreen() {
         : invite.state.status === "accepted" ||
             invite.state.status === "terminal" ||
             invite.state.status === "empty"
-          ? () =>
-              router.replace(auth.status === "signedIn" ? "/(app)" : "/sign-in")
+          ? backToStatus
           : (invite.state.status === "ready" ||
                 invite.state.status === "retryable") &&
               auth.status !== "loading"
@@ -106,6 +112,17 @@ export function InviteScreen() {
           {content.action}
         </Button>
       ) : null}
+      {content.leave ? (
+        <Button
+          type="outline"
+          style={styles.action}
+          onPress={backToStatus}
+          disabled={busy}
+          accessibilityLabel={content.leave}
+        >
+          {content.leave}
+        </Button>
+      ) : null}
     </MessageScreen>
   );
 }
@@ -115,7 +132,7 @@ function inviteContent(
   authStatus: "loading" | "signedOut" | "expired" | "signedIn",
   signInFailed: boolean,
   t: Translate,
-): { title: string; body: string; action?: string } {
+): InviteContent {
   if (state.status === "loading" || authStatus === "loading") {
     return {
       title: t("invite.title"),
@@ -127,7 +144,7 @@ function inviteContent(
       ? "invite.organizationTitle"
       : "invite.title",
   );
-  // No invitation is left to act on, so the way on is out of this screen.
+  // The way out of this screen, and the only way on without an invitation.
   const leave = t(
     authStatus === "signedIn" ? "common.backToStatus" : "auth.signInAction",
   );
@@ -159,6 +176,8 @@ function inviteContent(
       title,
       body: t(signInFailed ? "invite.signInError" : "invite.signInBody"),
       action: t("invite.signIn"),
+      // Not `leave`: beside "Sign in to review" it reads as one more sign-in.
+      leave: t("invite.notNow"),
     };
   }
   if (state.status === "accepting") {
@@ -169,12 +188,14 @@ function inviteContent(
       title: t("invite.retryTitle"),
       body: t(inviteFailureKey(state.failure)),
       action: t("invite.retry"),
+      leave,
     };
   }
   return {
     title,
     body: t("invite.readyBody"),
     action: t("invite.accept"),
+    leave,
   };
 }
 

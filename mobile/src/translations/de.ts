@@ -671,6 +671,7 @@ export const de = {
     signInBody:
       "Melde dich in deinem System-Browser mit der E-Mail-Adresse an, an die diese Einladung gesendet wurde, und kehre dann hierher zurück, um sie zu prüfen.",
     signIn: "Zum Prüfen anmelden",
+    notNow: "Nicht jetzt",
     signInError:
       "Die Anmeldung wurde nicht abgeschlossen. Die Einladung bleibt auf diesem Gerät gesichert, sodass du es erneut versuchen kannst.",
     readyBody:

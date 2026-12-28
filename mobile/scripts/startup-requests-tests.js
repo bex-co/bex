@@ -3150,6 +3150,8 @@ function AppBehindInvite() {
     inviteOpen && h(app.InviteScreen),
   );
 }
+/** The buttons under an invite that a signed-in person can accept. */
+const OFFER = `${translations.invite.accept} ${translations.common.backToStatus}`;
 const inviteLink = (digit) =>
   `https://dashboard.bex.co/team-invite/${digit.repeat(32)}`;
 /** A link opens in the running app, or null goes back to the app. */
@@ -3243,7 +3245,7 @@ test("a joined workspace is listed when a newer link has replaced its invite", a
     await accept();
     await openLink(inviteLink("2"));
     const shown = await a.finish();
-    assert.ok(shown.endsWith(translations.invite.accept), shown);
+    assert.ok(shown.endsWith(OFFER), shown);
     assert.equal(a.count("MobileAcceptWorkspaceInvite"), 1);
     assert.deepEqual(listed(), ["tea-b", "tea-new"]);
   });
@@ -3369,6 +3371,65 @@ test("accepting takes the invite link opened last, whatever link came before it"
     });
 });
 
+test("leaving an invite sends nothing, and its link offers it again", async (t) => {
+  const { router: pages } = adapters["expo-router"];
+  const { replace } = pages;
+  t.after(() => {
+    pages.replace = replace;
+    resetRoute();
+  });
+  const { accept, retry, signIn, notNow } = translations.invite;
+  const { backToStatus } = translations.common;
+  const token = "1".repeat(32);
+  const leave = async (a, label) => {
+    const sent = redeemed(a).length;
+    const opened = [];
+    pages.replace = (href) => opened.push(href);
+    await a.press(label);
+    assert.deepEqual(opened, ["/"]);
+    await openLink(null);
+    const shown = await a.finish();
+    assert.equal(redeemed(a).length, sent);
+    assert.equal(storedInvite().token, token);
+    // The link that opened the app is not kept, so nothing opens it again.
+    assert.equal(linkingURL, null);
+    return shown;
+  };
+  const again = async (a) => {
+    await openLink(inviteLink("1"));
+    return a.screen();
+  };
+
+  await launchedBy(inviteLink("1"), async (a) => {
+    assert.ok((await a.finish()).endsWith(OFFER));
+    assert.equal(await leave(a, backToStatus), "status of tea-b loaded");
+    assert.ok((await again(a)).endsWith(OFFER));
+    const accepts = server.MobileAcceptWorkspaceInvite;
+    server.MobileAcceptWorkspaceInvite = lost;
+    await a.press(accept);
+    assert.ok((await a.finish()).endsWith(`${retry} ${backToStatus}`));
+    assert.equal(await leave(a, backToStatus), "status of tea-b loaded");
+    server.MobileAcceptWorkspaceInvite = accepts;
+    await again(a);
+    await a.press(accept);
+    await a.finish();
+    assert.deepEqual(redeemed(a), [token, token]);
+    assert.equal(storedInvite(), null);
+  });
+
+  // The stored session is refused after the link has opened the app.
+  await launchedBy(inviteLink("1"), async (a) => {
+    server["/token"] = refusing(server["/token"]);
+    assert.ok((await a.finish()).endsWith(`${signIn} ${notNow}`));
+    assert.equal(await leave(a, notNow), "redirect /sign-in");
+    server["/token"] = newServer()["/token"];
+    await signInAs(a, "user");
+    assert.equal(a.screen(), "status of tea-b loaded");
+    assert.ok((await again(a)).endsWith(OFFER));
+    assert.deepEqual(redeemed(a), []);
+  });
+});
+
 test("signing out leaves no opened link for the next person", async (t) => {
   t.after(resetRoute);
   await launchedBy(inviteLink("1"), async (a) => {
@@ -3406,7 +3467,7 @@ test("a bad invite link says so once, and the waiting invite is one step away", 
     assert.ok(a.screen().endsWith(`${empty} ${backToStatus}`), a.screen());
 
     await openLink(inviteLink("1"));
-    assert.ok(a.screen().endsWith(accept));
+    assert.ok(a.screen().endsWith(OFFER));
     const waits = async (link, next) => {
       await openLink(link);
       assert.equal(linkingURL, null);
@@ -3415,7 +3476,7 @@ test("a bad invite link says so once, and the waiting invite is one step away", 
       assert.ok(a.screen().endsWith(next), a.screen());
       assert.ok(!a.screen().includes(failures.invalid));
     };
-    await waits(bad, accept);
+    await waits(bad, OFFER);
     await a.press(accept);
     await waits(
       `https://dashboard.bex.co/invite?a=b#invite=${token}`,
@@ -3424,7 +3485,7 @@ test("a bad invite link says so once, and the waiting invite is one step away", 
     // A genuine link after a bad one is taken as before.
     await openLink(bad);
     await openLink(inviteLink("2"));
-    assert.ok(a.screen().endsWith(accept));
+    assert.ok(a.screen().endsWith(OFFER));
     await a.finish();
   });
 });

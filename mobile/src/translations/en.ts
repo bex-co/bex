@@ -655,6 +655,7 @@ export const en = {
     signInBody:
       "Sign in in your system browser with the email address this invitation was sent to, then return here to review it.",
     signIn: "Sign in to review",
+    notNow: "Not now",
     signInError:
       "Sign-in did not complete. The invitation remains secured on this device so you can try again.",
     readyBody:

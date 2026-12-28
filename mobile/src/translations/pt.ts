@@ -667,6 +667,7 @@ export const pt = {
     signInBody:
       "Entre no navegador do sistema com o endereço de e-mail que recebeu este convite e depois volte aqui para revisá-lo.",
     signIn: "Entrar para revisar",
+    notNow: "Agora não",
     signInError:
       "O login não foi concluído. O convite continua protegido neste dispositivo para que você possa tentar novamente.",
     readyBody:

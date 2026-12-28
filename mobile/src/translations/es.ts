@@ -676,6 +676,7 @@ export const es = {
     signInBody:
       "Inicia sesión en el navegador del sistema con la dirección de correo que recibió esta invitación y vuelve aquí para revisarla.",
     signIn: "Inicia sesión para revisar",
+    notNow: "Ahora no",
     signInError:
       "El inicio de sesión no se completó. La invitación sigue protegida en este dispositivo para que puedas intentarlo de nuevo.",
     readyBody:

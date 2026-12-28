@@ -3556,29 +3556,40 @@ test("canceling sign-in returns to the plain screen; a failure still says so", a
   auth = {};
 });
 
-test("a full-screen message scrolls between margins, and a bad link leads on", async () => {
+test("a full-screen message scrolls between margins, and every invitation has a way out", async () => {
   const { default: SignInScreen } = require("../app/sign-in");
   const { default: NotFound } = require("../app/+not-found");
   const { InviteScreen } = require("../src/features/invites/invite-screen");
   const { StyleSheet } = adapters["react-native"];
+  const retryable = {
+    status: "retryable",
+    kind: "workspace",
+    failure: "transport",
+  };
+  const back = "common.backToStatus";
+  const later = ["invite.signIn", "invite.notNow"];
+  // The last button of a case that has a target leads there, and does no more.
   const cases = [
-    [SignInScreen, "signedOut", readyInvite, "auth.signInAction"],
-    [NotFound, "signedOut", readyInvite, "common.backToStatus", "/"],
-    [NotFound, "signedIn", readyInvite, "common.backToStatus", "/"],
-    [InviteScreen, "signedOut", readyInvite, "invite.signIn"],
+    [SignInScreen, "signedOut", readyInvite, ["auth.signInAction"]],
+    [NotFound, "signedOut", readyInvite, [back], "/"],
+    [NotFound, "signedIn", readyInvite, [back], "/"],
+    [InviteScreen, "signedOut", readyInvite, later, "/"],
+    [InviteScreen, "expired", readyInvite, later, "/"],
+    [InviteScreen, "signedIn", readyInvite, ["invite.accept", back], "/"],
+    [InviteScreen, "signedIn", retryable, ["invite.retry", back], "/"],
   ];
   for (const state of [
     { status: "terminal", failure: "invalid" },
     { status: "empty" },
   ]) {
     cases.push(
-      [InviteScreen, "signedOut", state, "auth.signInAction", "/sign-in"],
-      [InviteScreen, "expired", state, "auth.signInAction", "/sign-in"],
-      [InviteScreen, "signedIn", state, "common.backToStatus", "/(app)"],
+      [InviteScreen, "signedOut", state, ["auth.signInAction"], "/"],
+      [InviteScreen, "expired", state, ["auth.signInAction"], "/"],
+      [InviteScreen, "signedIn", state, [back], "/"],
     );
   }
   try {
-    for (const [Screen, status, state, actionKey, target] of cases) {
+    for (const [Screen, status, state, buttonKeys, target] of cases) {
       auth = status === "signedIn" ? {} : { state: { status } };
       inviteState = state;
       const f = await fixture(() => React.createElement(Screen));
@@ -3604,10 +3615,11 @@ test("a full-screen message scrolls between margins, and a bad link leads on", a
         const all = (type) =>
           f.root.container.queryAll((node) => node.type === type).length;
         assert.equal(within("Text"), all("Text"), name);
-        assert.equal(within("Pressable"), 1, name);
-        assert.equal(disabled(f, translate(actionKey)), false, name);
+        assert.equal(within("Pressable"), buttonKeys.length, name);
+        for (const key of buttonKeys)
+          assert.equal(disabled(f, translate(key)), false, `${name} ${key}`);
         if (target) {
-          await press(f, translate(actionKey));
+          await press(f, translate(buttonKeys.at(-1)));
           assert.deepEqual(routes, [target], name);
         }
       } finally {
@@ -4819,8 +4831,16 @@ function AppStack({ children, initialRouteName, UNSTABLE_router }) {
     }),
   );
 }
-/** The real layout, providers and detail routes. `coldLink` starts the app. */
-async function openLayout(answers, coldLink, Drawer = React.Fragment) {
+/**
+ * The real layout, providers and detail routes. `coldLink` starts the app, and
+ * `beside` names the routes of app/ that can open next to the layout.
+ */
+async function openLayout(
+  answers,
+  coldLink,
+  Drawer = React.Fragment,
+  beside = [],
+) {
   const { default: AppLayout } = require("../app/(app)/_layout");
   storage.clear();
   routes.length = 0;
@@ -4854,7 +4874,11 @@ async function openLayout(answers, coldLink, Drawer = React.Fragment) {
   Object.assign(appRouter, {
     navigate: go("NAVIGATE"),
     replace: go("REPLACE"),
-    canDismiss: () => true,
+    canDismiss: () => {
+      let state = ref.getRootState();
+      while (state?.routes.length === 1) state = state.routes[0].state;
+      return state !== undefined;
+    },
     dismissAll: () => ref.dispatch({ type: "POP_TO_TOP" }),
   });
   /** The keys of the pages over the tabs, from the back to the front. */
@@ -4881,6 +4905,11 @@ async function openLayout(answers, coldLink, Drawer = React.Fragment) {
                 Slot.Navigator,
                 null,
                 h(Slot.Screen, { name: "(app)" }, () => h(AppLayout)),
+                ...beside.map((name) =>
+                  h(Slot.Screen, { key: name, name }, () =>
+                    h(require(`../app/${name}`).default),
+                  ),
+                ),
               ),
             ),
           ),
@@ -4908,6 +4937,9 @@ async function openLayout(answers, coldLink, Drawer = React.Fragment) {
     tap: (url) => React.act(async () => openPage(url)),
     back: () => React.act(async () => ref.dispatch({ type: "GO_BACK" })),
     pages,
+    /** The root's screens, from the back to the front. */
+    rootScreens: () =>
+      ref.getRootState().routes[0].state.routes.map(({ name }) => name),
     switchTo: (id) => React.act(async () => workspace.switchWorkspace(id)),
     close: async () => {
       await React.act(async () => root.unmount());
@@ -6865,6 +6897,50 @@ test("the router opens the invite screen for an invite link and never holds its 
     while (state.routes.at(-1).state) state = state.routes.at(-1).state;
     assert.equal(state.routes.at(-1).name, "invite", link);
   }
+});
+
+test("leaving an invitation opens Status, and leaves no other page or app open behind it", async (t) => {
+  const { Redirect } = adapters["expo-router"];
+  t.after(() => {
+    inviteState = readyInvite;
+    adapters["expo-router"].Redirect = Redirect;
+  });
+  adapters["expo-router"].Redirect = ({ href }) =>
+    React.useEffect(() => appRouter.replace(href), [href]);
+  const membership = { kind: "workspace", id: "tea-a", name: "Acme" };
+  for (const [state, leaveKey] of [
+    [readyInvite, "common.backToStatus"],
+    [{ status: "terminal", failure: "invalid" }, "common.backToStatus"],
+    [
+      { status: "accepted", membership, refreshFailed: false },
+      "invite.openWorkspace",
+    ],
+  ])
+    for (const before of ["a cold start", "Status", "a service"]) {
+      const name = `${state.status} over ${before}`;
+      inviteState = state;
+      const cold = before === "a cold start";
+      const app = await openLayout(
+        healthyAnswers(),
+        cold ? "/invite" : undefined,
+        undefined,
+        ["index", "invite"],
+      );
+      try {
+        if (before === "a service") await app.link("/services/srv-a");
+        if (!cold) await app.link("/invite");
+        await app.answer();
+        assert.equal(app.rootScreens().at(-1), "invite", name);
+        await press(app, translate(leaveKey));
+        await app.answer();
+        // A second app would poll beside the first, and the swipe that opens
+        // the drawer would go back to it.
+        assert.deepEqual(app.rootScreens(), ["(app)"], name);
+        assert.equal(app.text().trim(), "Tabs", name);
+      } finally {
+        await app.close();
+      }
+    }
 });
 
 test("the sign-in callback hands on the address that arrived", async () => {
