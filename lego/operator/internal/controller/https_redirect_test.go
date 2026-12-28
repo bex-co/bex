@@ -354,12 +354,12 @@ func TestSuspendedRoutesSelectRndrIDAndOriginServer(t *testing.T) {
 	}
 }
 
-// w4/755, w9/147: a web service's route drops origin-server while the service is
-// suspended (owner or platform) and takes it back on resume. The Middleware
-// itself stays throughout: Traefik answers 404 on a route that names one it has
-// not read yet, so a resume that created it broke the host for a moment
-// (w34-routine/657).
-func TestSuspendedWebServiceTransitionRestoresOriginServer(t *testing.T) {
+// w4/755, w9/147, w8-routine/542: a web service's route drops origin-server
+// and compress while the service is suspended (owner or platform) and takes
+// them back on resume. The Middlewares themselves stay throughout: Traefik
+// answers 404 on a route that names one it has not read yet, so a resume that
+// created it broke the host for a moment (w34-routine/657).
+func TestSuspendedWebServiceTransitionRestoresItsChain(t *testing.T) {
 	ctx := context.Background()
 	scheme := newIPAllowListScheme()
 	app := appWithAllowList("web", nil, appv1alpha1.TypeWebService)
@@ -370,7 +370,7 @@ func TestSuspendedWebServiceTransitionRestoresOriginServer(t *testing.T) {
 		HTTPSRedirect: true,
 	}
 	hosts := []string{"web.onbex.co"}
-	assertState := func(wantRedirect map[string]any, wantOrigin bool) {
+	assertState := func(wantRedirect map[string]any, serving bool) {
 		t.Helper()
 		if reason, err := r.reconcileIngressWithMiddlewares(ctx, app, hosts, "web", 8080); err != nil {
 			t.Fatalf("reconcile (%s): %v", reason, err)
@@ -383,18 +383,21 @@ func TestSuspendedWebServiceTransitionRestoresOriginServer(t *testing.T) {
 		if spec, _, _ := unstructured.NestedMap(redir.Object, "spec"); !reflect.DeepEqual(spec, inWorkspace(wantRedirect, "default")) {
 			t.Fatalf("redirect spec = %v, want %v in workspace default", spec, wantRedirect)
 		}
-		origin := &unstructured.Unstructured{}
-		origin.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
-		if err := cl.Get(ctx, types.NamespacedName{Name: "web-origin-server", Namespace: "default"}, origin); err != nil {
-			t.Fatalf("origin-server missing: %v", err)
+		for _, name := range []string{"web-origin-server", "web-compress"} {
+			mw := &unstructured.Unstructured{}
+			mw.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
+			if err := cl.Get(ctx, types.NamespacedName{Name: name, Namespace: "default"}, mw); err != nil {
+				t.Fatalf("%s missing: %v", name, err)
+			}
 		}
 		ing := &networkingv1.Ingress{}
 		if err := cl.Get(ctx, types.NamespacedName{Name: "web", Namespace: "default"}, ing); err != nil {
 			t.Fatal(err)
 		}
 		chain := ing.Annotations[traefikRouterMiddlewaresAnnotation]
-		if strings.Contains(chain, "default-web-origin-server@kubernetescrd") != wantOrigin {
-			t.Fatalf("Ingress chain = %q, want origin-server=%v", chain, wantOrigin)
+		if strings.Contains(chain, "default-web-origin-server@kubernetescrd") != serving ||
+			strings.Contains(chain, "default-web-compress@kubernetescrd") != serving {
+			t.Fatalf("Ingress chain = %q, want origin-server and compress=%v", chain, serving)
 		}
 	}
 

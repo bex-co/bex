@@ -30,9 +30,9 @@ import (
 // tenantEdgeArgs configures both tenant entrypoints as traefik.values.yaml
 // does: the edge's Server header and the client-identity plugin first
 // (tenantEdgeMiddlewares), and every caller's forwarded headers trusted
-// (w8/402).
-func tenantEdgeArgs(t *testing.T) (dockerArgs, traefikArgs []string) {
-	dockerArgs, traefikArgs = edgePluginArgs(t, clientIPHeadersPlugin)
+// (w8/402). plugins are loaded beside the client-identity plugin.
+func tenantEdgeArgs(t *testing.T, plugins ...edgePlugin) (dockerArgs, traefikArgs []string) {
+	dockerArgs, traefikArgs = edgePluginArgs(t, append([]edgePlugin{clientIPHeadersPlugin}, plugins...)...)
 	for _, ep := range []string{"web", "websecure"} {
 		traefikArgs = append(traefikArgs, "--entrypoints."+ep+".http.middlewares=edge-headers@file,client-ip@file",
 			"--entrypoints."+ep+".forwardedheaders.insecure=true")

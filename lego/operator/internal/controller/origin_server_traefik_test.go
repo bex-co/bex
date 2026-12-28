@@ -153,7 +153,7 @@ func startOriginServerTraefik(t *testing.T, originPort int) string {
 	}
 	middlewares["probe-ws-egress"] = websocketMeterSpec(app)
 	middlewares["probe-origin-server"] = originServerSpec(true)
-	dockerArgs, traefikArgs := edgePluginArgs(t, clientIPHeadersPlugin, edgePlugin{"bexWebsocketEgress", "websocketegress", "github.com/bex-co/bex-websocket-egress"})
+	dockerArgs, traefikArgs := edgePluginArgs(t, clientIPHeadersPlugin, websocketEgressPlugin)
 	base, _ := runEdgeTraefik(t, originPort, edgeTraefikConfig{
 		label: "origin-server", chain: append(names, "probe-ws-egress", "probe-origin-server"), middlewares: middlewares, readyPath: "/",
 		dockerArgs:  dockerArgs,
@@ -165,7 +165,10 @@ func startOriginServerTraefik(t *testing.T, originPort int) string {
 // edgePlugin is one local Traefik plugin under deploy/gitops/charts/traefik-plugins.
 type edgePlugin struct{ name, dir, module string }
 
-var clientIPHeadersPlugin = edgePlugin{"bexClientIPHeaders", "clientipheaders", "github.com/bex-co/bex-client-ip-headers"}
+var (
+	clientIPHeadersPlugin = edgePlugin{"bexClientIPHeaders", "clientipheaders", "github.com/bex-co/bex-client-ip-headers"}
+	websocketEgressPlugin = edgePlugin{"bexWebsocketEgress", "websocketegress", "github.com/bex-co/bex-websocket-egress"}
+)
 
 // entrypointSanitizerSpec is the client-identity instance production runs on
 // every tenant entrypoint (traefik.values.yaml's bex-client-ip-headers).

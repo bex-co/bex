@@ -18,6 +18,7 @@ package controller
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -30,7 +31,13 @@ import (
 	"testing"
 	"time"
 
+	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
 	"github.com/bex-co/bex/lego/operator/internal/notserving"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestHTTPSRedirectOnTheDeployedTraefik is w8/357's actual-proxy gate. Each
@@ -328,146 +335,192 @@ func testHTTPSHoldsTheBody(t *testing.T, tlsBase string, reached <-chan struct{}
 
 // TestSuspendedHeadersOnTheDeployedTraefik is w4/755's actual-proxy gate: all
 // four suspended route shapes (owner/platform × web service/static site) run
-// through the deployed Traefik release with the production entrypoint
-// middlewares and operator-emitted route chain in front of
-// notserving.WriteSuspended, proving cf-cache-status, x-render-routing,
-// rndr-id, x-render-origin-server, server and cf-ray end to end. Opt-in: needs
-// Docker.
+// through the deployed Traefik release, with the production entrypoint
+// middlewares and the route chain the operator writes for each
+// (suspendedRoute), in front of notserving.WriteSuspended as the activator
+// calls it. It proves cf-cache-status, x-render-routing, rndr-id,
+// x-render-origin-server, server and cf-ray end to end, and the Vary of each
+// answer to a request naming gzip and to one naming no encoding: none on a
+// web service's, as on Render (w8-routine/542), and Accept-Encoding on an
+// owner-suspended static site's GET and HEAD alone. Opt-in: needs Docker.
 func TestSuspendedHeadersOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the suspended routes on the deployed Traefik release")
 	}
 	for _, tc := range []struct {
-		name              string
-		redirectSpec      map[string]any
-		originServer      bool
-		platformSuspended bool
-		staticSite        bool
-		wantRouting       string
-		wantGetCache      string
-		wantPostCache     string
-		wantRndrID        bool
-		wantOriginHeader  string
-		wantPage          string
+		name          string
+		typ           string
+		platform      bool
+		wantRouting   string
+		wantGetCache  string
+		wantPostCache string
+		wantGetVary   string
+		wantPage      string
 	}{
 		{
-			name:              "owner-suspended web service",
-			redirectSpec:      suspendedWebRedirectSpec,
-			originServer:      false,
-			platformSuspended: false,
-			staticSite:        false,
-			wantRouting:       notserving.RoutingSuspendByUser,
-			wantGetCache:      "DYNAMIC",
-			wantPostCache:     "DYNAMIC",
-			wantRndrID:        false,
-			wantOriginHeader:  "",
-			wantPage:          notserving.SuspendedPage,
+			name:          "owner-suspended web service",
+			typ:           appv1alpha1.TypeWebService,
+			platform:      false,
+			wantRouting:   notserving.RoutingSuspendByUser,
+			wantGetCache:  "DYNAMIC",
+			wantPostCache: "DYNAMIC",
+			wantGetVary:   "",
+			wantPage:      notserving.SuspendedPage,
 		},
 		{
-			name:              "platform-suspended web service",
-			redirectSpec:      suspendedWebRedirectSpec,
-			originServer:      false,
-			platformSuspended: true,
-			staticSite:        false,
-			wantRouting:       notserving.RoutingSuspend,
-			wantGetCache:      "DYNAMIC",
-			wantPostCache:     "DYNAMIC",
-			wantRndrID:        false,
-			wantOriginHeader:  "",
-			wantPage:          notserving.PlatformSuspendedPage,
+			name:          "platform-suspended web service",
+			typ:           appv1alpha1.TypeWebService,
+			platform:      true,
+			wantRouting:   notserving.RoutingSuspend,
+			wantGetCache:  "DYNAMIC",
+			wantPostCache: "DYNAMIC",
+			wantGetVary:   "",
+			wantPage:      notserving.PlatformSuspendedPage,
 		},
 		{
-			name:              "owner-suspended static site",
-			redirectSpec:      suspendedStaticSiteRedirectSpec,
-			originServer:      false,
-			platformSuspended: false,
-			staticSite:        true,
-			wantRouting:       notserving.RoutingSuspendByUser,
-			wantGetCache:      "BYPASS",
-			wantPostCache:     "DYNAMIC",
-			wantRndrID:        false,
-			wantOriginHeader:  "",
-			wantPage:          notserving.SuspendedPage,
+			name:          "owner-suspended static site",
+			typ:           appv1alpha1.TypeStaticSite,
+			platform:      false,
+			wantRouting:   notserving.RoutingSuspendByUser,
+			wantGetCache:  "BYPASS",
+			wantPostCache: "DYNAMIC",
+			wantGetVary:   "Accept-Encoding",
+			wantPage:      notserving.SuspendedPage,
 		},
 		{
-			name:              "platform-suspended static site",
-			redirectSpec:      suspendedStaticSiteRedirectSpec,
-			originServer:      false,
-			platformSuspended: true,
-			staticSite:        true,
-			wantRouting:       notserving.RoutingSuspend,
-			wantGetCache:      "DYNAMIC",
-			wantPostCache:     "DYNAMIC",
-			wantRndrID:        false,
-			wantOriginHeader:  "",
-			wantPage:          notserving.PlatformSuspendedPage,
+			name:          "platform-suspended static site",
+			typ:           appv1alpha1.TypeStaticSite,
+			platform:      true,
+			wantRouting:   notserving.RoutingSuspend,
+			wantGetCache:  "DYNAMIC",
+			wantPostCache: "DYNAMIC",
+			wantGetVary:   "",
+			wantPage:      notserving.PlatformSuspendedPage,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			app := appWithAllowList("probe", nil, tc.typ)
+			app.Spec.Suspended = true
+			if tc.platform {
+				app.Annotations = map[string]string{appv1alpha1.AnnotationFreeHoursSuspended: "2026-11"}
+			}
+			chain, middlewares := suspendedRoute(t, app)
 			origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 				notserving.WriteSuspended(rw, req, notserving.SuspendedOptions{
-					Platform:   tc.platformSuspended,
-					StaticSite: tc.staticSite,
+					Platform:   app.PlatformSuspended(),
+					StaticSite: app.Spec.Type == appv1alpha1.TypeStaticSite,
 				})
 			})
-			chain := []string{"probe-https"}
-			extra := map[string]any{"probe-https": tc.redirectSpec}
-			if tc.originServer {
-				chain = append(chain, "probe-origin")
-				extra["probe-origin"] = originServerSpec(true)
-			}
-			dockerArgs, traefikArgs := tenantEdgeArgs(t)
+			dockerArgs, traefikArgs := tenantEdgeArgs(t, websocketEgressPlugin)
 			_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
 				label: "suspended-headers", chain: chain, tls: true,
-				middlewares: tenantEdgeMiddlewares(extra),
+				middlewares: tenantEdgeMiddlewares(middlewares),
 				readyPath:   "/ready?wait=1", readyStatus: http.StatusMovedPermanently,
 				dockerArgs: dockerArgs, traefikArgs: traefikArgs,
 			})
-			transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}
+			// DisableCompression: a request with no Accept-Encoding names none.
+			transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true, DisableCompression: true}
 			for _, m := range []struct {
-				method, wantCache string
+				method, wantCache, wantVary string
 			}{
-				{http.MethodGet, tc.wantGetCache},
-				{http.MethodHead, tc.wantGetCache},
-				{http.MethodPost, tc.wantPostCache},
+				{http.MethodGet, tc.wantGetCache, tc.wantGetVary},
+				{http.MethodHead, tc.wantGetCache, tc.wantGetVary},
+				{http.MethodPost, tc.wantPostCache, ""},
 			} {
-				req, err := http.NewRequest(m.method, tlsBase+"/", nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				req.Host = "probe.onbex.co"
-				resp, err := transport.RoundTrip(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				body, _ := io.ReadAll(resp.Body)
-				_ = resp.Body.Close()
-				h := resp.Header
-				if resp.StatusCode != http.StatusServiceUnavailable {
-					t.Fatalf("%s: status = %d, want 503", m.method, resp.StatusCode)
-				}
-				wantBody := tc.wantPage
-				if m.method == http.MethodHead {
-					wantBody = ""
-				}
-				if h.Get("X-Render-Routing") != tc.wantRouting ||
-					h.Get("Cf-Cache-Status") != m.wantCache ||
-					(h.Get("Rndr-Id") != "") != tc.wantRndrID ||
-					h.Get("X-Render-Origin-Server") != tc.wantOriginHeader ||
-					h.Get("Content-Type") != "text/html; charset=utf-8" ||
-					h.Get("Retry-After") != "" ||
-					h.Get("Cache-Control") != "" ||
-					string(body) != wantBody ||
-					h.Get("Server") != "cloudflare" ||
-					!cfRayShape.MatchString(h.Get("Cf-Ray")) {
-					t.Errorf("%s: routing=%q cache=%q rndr-id=%q origin=%q ct=%q retry=%q cc=%q server=%q ray=%q body=%q; want routing=%q cache=%q rndr-id=%v origin=%q server=cloudflare",
-						m.method, h.Get("X-Render-Routing"), h.Get("Cf-Cache-Status"), h.Get("Rndr-Id"), h.Get("X-Render-Origin-Server"),
-						h.Get("Content-Type"), h.Get("Retry-After"), h.Get("Cache-Control"), h.Get("Server"), h.Get("Cf-Ray"), string(body),
-						tc.wantRouting, m.wantCache, tc.wantRndrID, tc.wantOriginHeader)
+				for _, acceptEncoding := range []string{"gzip", ""} {
+					req, err := http.NewRequest(m.method, tlsBase+"/", nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					req.Host = "probe.onbex.co"
+					if acceptEncoding != "" {
+						req.Header.Set("Accept-Encoding", acceptEncoding)
+					}
+					resp, err := transport.RoundTrip(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					body, _ := io.ReadAll(resp.Body)
+					_ = resp.Body.Close()
+					h := resp.Header
+					if resp.StatusCode != http.StatusServiceUnavailable {
+						t.Fatalf("%s %q: status = %d, want 503", m.method, acceptEncoding, resp.StatusCode)
+					}
+					wantBody := tc.wantPage
+					if m.method == http.MethodHead {
+						wantBody = ""
+					}
+					if h.Get("X-Render-Routing") != tc.wantRouting ||
+						h.Get("Cf-Cache-Status") != m.wantCache ||
+						strings.Join(h.Values("Vary"), ", ") != m.wantVary ||
+						h.Get("Rndr-Id") != "" ||
+						h.Get("X-Render-Origin-Server") != "" ||
+						h.Get("Content-Type") != "text/html; charset=utf-8" ||
+						h.Get("Content-Length") != strconv.Itoa(len(tc.wantPage)) ||
+						h.Get("Content-Encoding") != "" ||
+						h.Get("Retry-After") != "" ||
+						h.Get("Cache-Control") != "" ||
+						string(body) != wantBody ||
+						h.Get("Server") != "cloudflare" ||
+						!cfRayShape.MatchString(h.Get("Cf-Ray")) {
+						t.Errorf("%s %q: routing=%q cache=%q vary=%q rndr-id=%q origin=%q ct=%q length=%q encoding=%q retry=%q cc=%q server=%q ray=%q body=%q; want routing=%q cache=%q vary=%q, no rndr-id or origin, server=cloudflare",
+							m.method, acceptEncoding, h.Get("X-Render-Routing"), h.Get("Cf-Cache-Status"), h.Values("Vary"), h.Get("Rndr-Id"), h.Get("X-Render-Origin-Server"),
+							h.Get("Content-Type"), h.Get("Content-Length"), h.Get("Content-Encoding"), h.Get("Retry-After"), h.Get("Cache-Control"), h.Get("Server"), h.Get("Cf-Ray"), string(body),
+							tc.wantRouting, m.wantCache, m.wantVary)
+					}
 				}
 			}
 		})
 	}
+}
+
+// suspendedRoute is the route chain the operator writes for a suspended
+// app's public host, and the Middlewares it names, from a reconcile against a
+// fake cluster, named without their namespace, as the file provider reads
+// them. The route must lead to the activator, which answers the suspension.
+func suspendedRoute(t *testing.T, app *appv1alpha1.App) (chain []string, middlewares map[string]any) {
+	t.Helper()
+	ctx := context.Background()
+	scheme := newIPAllowListScheme()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app.DeepCopy()).Build()
+	r := &AppReconciler{
+		Client: cl, Scheme: scheme, Mode: ModeKubernetes, BaseDomain: "onbex.co", ClusterIssuer: "letsencrypt-prod",
+		HTTPSRedirect: true, ActivatorService: "bex-activator", ActivatorPort: 8080,
+	}
+	hosts := []string{app.Name + ".onbex.co"}
+	var reason string
+	var err error
+	if app.Spec.Type == appv1alpha1.TypeStaticSite {
+		reason, err = r.convergeStaticRouting(ctx, app, hosts)
+	} else {
+		svc, port, berr := r.ingressBackend(ctx, app, 10000, false, false)
+		if berr != nil {
+			t.Fatal(berr)
+		}
+		reason, err = r.reconcileIngressWithMiddlewares(ctx, app, hosts, svc, port)
+	}
+	if err != nil {
+		t.Fatalf("%s: %v", reason, err)
+	}
+	ing := &networkingv1.Ingress{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: app.Name, Namespace: app.Namespace}, ing); err != nil {
+		t.Fatal(err)
+	}
+	if backend := ing.Spec.Rules[0].HTTP.Paths[0].Backend.Service.Name; backend != activatorAliasName(app.Name) {
+		t.Fatalf("suspended route leads to %q, want the activator", backend)
+	}
+	middlewares = map[string]any{}
+	for ref := range strings.SplitSeq(ing.Annotations[traefikRouterMiddlewaresAnnotation], ",") {
+		name := strings.TrimSuffix(strings.TrimPrefix(ref, app.Namespace+"-"), "@kubernetescrd")
+		mw := &unstructured.Unstructured{}
+		mw.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
+		if err := cl.Get(ctx, types.NamespacedName{Name: name, Namespace: app.Namespace}, mw); err != nil {
+			t.Fatalf("%s: %v", ref, err)
+		}
+		chain = append(chain, name)
+		middlewares[name] = mw.Object["spec"]
+	}
+	return chain, middlewares
 }
 
 // TestSandboxPortsRndrIDOnTheDeployedTraefik is w9/163's actual-proxy gate:

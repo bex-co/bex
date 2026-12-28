@@ -4183,10 +4183,11 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 	if err != nil {
 		return reasonMiddlewareFailed, err
 	}
-	// A suspended service's route leaves it out, but the object stays. Traefik
-	// reads Middlewares and Ingresses on their own schedules, and answers 404 on a
-	// route naming a Middleware it does not have: right after a resume, for up to
-	// two seconds, when the resume created it (w34-routine/657).
+	// A suspended service's route leaves the compress and origin-server
+	// instances out, but the objects stay. Traefik reads Middlewares and
+	// Ingresses on their own schedules, and answers 404 on a route naming a
+	// Middleware it does not have: right after a resume, for up to two seconds,
+	// when the resume created it (w34-routine/657).
 	originServer := ""
 	if len(hosts) > 0 && app.Spec.Type != appv1alpha1.TypeStaticSite {
 		originServer, err = r.reconcileOwnedMiddleware(ctx, app, app.Name+"-origin-server",
@@ -4197,13 +4198,20 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 	} else {
 		stale = append(stale, app.Name+"-origin-server")
 	}
-	middlewareNames := append(mwNames, compression...)
+	suspended := dropsRndrID(app)
+	middlewareNames := mwNames
+	// Render's edge passes a suspended web service's 503 on with no Vary
+	// (docs/render-artifacts/suspended-response.md), where the compress
+	// middleware gives every text/html answer Accept-Encoding (w8-routine/542).
+	if !suspended {
+		middlewareNames = append(middlewareNames, compression...)
+	}
 	if wsMeter != "" {
 		middlewareNames = append(middlewareNames, wsMeter)
 	}
 	// Last: a compiled middleware after it would see its interpreted writer
 	// without Flush (originServerSpec).
-	if originServer != "" && !dropsRndrID(app) {
+	if originServer != "" && !suspended {
 		middlewareNames = append(middlewareNames, originServer)
 	}
 	if err := r.reconcileIngress(ctx, app, hosts, svc, port, middlewareNames); err != nil {
@@ -5670,7 +5678,8 @@ var suspendedStaticSiteRedirectSpec = map[string]any{traefikPluginKey: map[strin
 
 // dropsRndrID reports whether app's public HTTPS answers serve a suspended
 // response (owner or platform, not overridden by maintenance mode), which
-// omits Rndr-Id and (for web services) <app>-origin-server (w4/755, w9/147).
+// omits Rndr-Id and (for web services) <app>-origin-server (w4/755, w9/147)
+// and <app>-compress (w8-routine/542).
 func dropsRndrID(app *appv1alpha1.App) bool {
 	return app.Spec.Suspended && !maintenanceEnabled(app)
 }
