@@ -327,6 +327,19 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 			t.Fatalf("Loki got %+v, want the minute each window bound cuts, clipped", lokiQueries)
 		}
 	})
+
+	// w6/480: the lines a window holds, told from its recorded minutes and
+	// scaled up over the missed one, and over a window half of which comes
+	// before the first of them.
+	t.Run("estimated lines", func(t *testing.T) {
+		reader := newRecordedReader(hc, lokiBase, promBase, scope)
+		for from, want := range map[time.Time]float64{first: float64(pushed), first.Add(-30 * time.Minute): 2 * float64(pushed)} {
+			got, err := reader.estimateLines(ctx, RequestMetricsRequest{Namespace: ns, App: "web", Start: from, End: last})
+			if err != nil || math.Abs(got-want) > want/10 {
+				t.Errorf("from %s: %g lines, %v; want about %g", from.Format(time.RFC3339), got, err, want)
+			}
+		}
+	})
 }
 
 // withinRecordedBound reports whether a recorded percentile is within the

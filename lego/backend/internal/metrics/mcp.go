@@ -584,12 +584,11 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 					series, err = s.datastoreAppMetric(ctx, read, id)
 				} else {
 					read.App = id
-					// MetricsWithQuantiles reads http_latency at each of q.Quantiles (the
-					// percentile "All" overlay), tagging each series with its quantile.
-					var withQuantiles []QuantileSeries
-					withQuantiles, err = s.MetricsWithQuantiles(ctx, read)
-					for i := range withQuantiles {
-						series = append(series, restStatusCode(withQuantiles[i].MetricSeries, read.GroupBy))
+					// An http_latency read of several quantiles tags each series
+					// with its own.
+					series, err = s.restServiceSeries(ctx, read)
+					if read.GroupBy != "" {
+						series = withoutResource(series)
 					}
 				}
 				// An unavailable metric must not erase the series that were

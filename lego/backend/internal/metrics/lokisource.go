@@ -73,6 +73,9 @@ func newRecordedRequestMetricsSource(loki, prom string, hc *http.Client, scope m
 	loki = strings.TrimRight(loki, "/")
 	recorded := newRecordedReader(hc, loki, prom, scope)
 	return func(ctx context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
+		if req.HostLines > 0 && prom != "" {
+			req = recorded.withinHostLines(ctx, req)
+		}
 		reads := lokiRequestReads(req)
 		if len(reads) == 0 {
 			return []MetricSeries{}, nil

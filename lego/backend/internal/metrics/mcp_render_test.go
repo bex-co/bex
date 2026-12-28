@@ -234,8 +234,12 @@ func TestMCPGetMetricsScopesEachArgumentToRendersReads(t *testing.T) {
 				t.Fatalf("metrics = %+v, want one entry per type", got.Metrics)
 			}
 			for _, req := range *asked {
-				if wantGroup := req.Metric == MetricHTTPRequests; (req.GroupBy != "") != wantGroup {
-					t.Errorf("%s read carried GroupBy %q; only the request count is broken down", req.Metric, req.GroupBy)
+				want := groupByStatusHost // the plain read's (w6/480)
+				if req.Metric == MetricHTTPRequests {
+					want = map[string]string{"host": groupByHost, "statusCode": groupByStatus}[by]
+				}
+				if req.GroupBy != want {
+					t.Errorf("%s read carried GroupBy %q, want %q; the argument reaches the request count alone", req.Metric, req.GroupBy, want)
 				}
 			}
 			rest := seriesFrom(t, serveREST(svc, "/v1/metrics/http-requests?resource=web&aggregateBy="+by).Body.Bytes())

@@ -85,10 +85,7 @@ const (
 
 // restStatusCode renames a per-status breakdown's source label to REST's
 // statusCode.
-func restStatusCode(s MetricSeries, groupBy string) MetricSeries {
-	if !groupsByStatus(groupBy) {
-		return s
-	}
+func restStatusCode(s MetricSeries) MetricSeries {
 	if code, ok := s.Labels[sourceStatusCodeLabel]; ok {
 		delete(s.Labels, sourceStatusCodeLabel)
 		s.SetLabel(restStatusCodeLabel, code)

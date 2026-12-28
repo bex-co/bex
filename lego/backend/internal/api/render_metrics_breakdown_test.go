@@ -1,0 +1,241 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	"github.com/bex-co/bex/lego/backend/internal/metrics"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+)
+
+// requestLine is one request a fake request log holds.
+type requestLine struct {
+	host, code string
+	seconds    float64
+}
+
+// requestLogOf answers request reads over each service's lines, by App name,
+// all at one step, as production's source labels them: counts, the median, or
+// the lines per latency bucket.
+func requestLogOf(at time.Time, lines map[string][]requestLine) metrics.RequestMetricsSource {
+	return func(_ context.Context, req metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
+		type group struct{ code, host, bucket string }
+		groups := map[group][]float64{}
+		for _, l := range lines[req.App] {
+			if len(req.StatusCodes) > 0 && !slices.Contains(req.StatusCodes, l.code) {
+				continue
+			}
+			var g group
+			if strings.Contains(req.GroupBy, "status") {
+				g.code = l.code
+			}
+			if strings.Contains(req.GroupBy, "host") {
+				g.host = l.host
+			}
+			if req.LatencyBuckets {
+				g.bucket = fmt.Sprint(l.seconds) // a bucket's bound: 1, 2 or 4 s
+			}
+			groups[g] = append(groups[g], l.seconds)
+		}
+		var out []metrics.MetricSeries
+		for g, seconds := range groups {
+			labels := map[string]string{}
+			for name, v := range map[string]string{"code": g.code, "host": g.host, "bucket": g.bucket} {
+				if v != "" {
+					labels[name] = v
+				}
+			}
+			value := float64(len(seconds))
+			if req.Metric == metrics.MetricHTTPLatency && !req.LatencyBuckets {
+				slices.Sort(seconds)
+				value = seconds[(len(seconds)-1)/2]
+			}
+			out = append(out, metrics.MetricSeries{Labels: labels, Points: []metrics.MetricPoint{{Timestamp: at.Format(time.RFC3339), Value: value}}})
+		}
+		return out, nil
+	}
+}
+
+// w6/480: what Render's http-requests and http-latency answered with and
+// without aggregateBy, read live 2026-12-28 with the reference account's
+// Render CLI login, read-only: with none, a series for each host and status
+// code, labelled with both and the resource; a breakdown, what it names alone,
+// two services' lines together. A Hobby workspace's carry no host, and a path
+// filter leaves the host alone.
+func TestRenderMetricsRequestSeriesAreLabelledAsRendersLiveRead(t *testing.T) {
+	const web, other = "srv-aaaaaaaaaaaaaaaaaaaa", "srv-bbbbbbbbbbbbbbbbbbbb"
+	now := currentHour()
+	webApp, otherApp := tenantWebApp("tea-a", web, "web"), tenantWebApp("tea-a", other, "other")
+	lines := map[string][]requestLine{
+		webApp.Name: {
+			{"web.example.com", "200", 1}, {"web.example.com", "200", 1}, {"web.example.com", "200", 1},
+			{"web.example.com", "503", 4}, {"www.example.com", "200", 1}, {"www.example.com", "301", 1},
+		},
+		otherApp.Name: {{"other.example.com", "200", 4}, {"other.example.com", "200", 4}, {"other.example.com", "200", 4}, {"other.example.com", "200", 4}, {"other.example.com", "200", 4}},
+	}
+	requestLog := requestLogOf(now.Add(-10*time.Minute), lines)
+	counter := func(ctx context.Context, req metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
+		if strings.Contains(req.GroupBy, "host") {
+			t.Errorf("Traefik's counter was asked for GroupBy %q, and it has no host", req.GroupBy)
+		}
+		return requestLog(ctx, req)
+	}
+	server := func(plan string, log metrics.RequestMetricsSource) (http.Handler, *Server) {
+		return serverWith(t, &core.Base{
+			Client: fakeClient(webApp.DeepCopy(), otherApp.DeepCopy()), Namespace: "default", Workspace: coretest.Workspaces{"tea-a"},
+			Clock: func() time.Time { return now },
+			Plans: core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil }),
+		}, Deps{APIKeys: newFakeKeyStore(), RequestMetrics: counter, RequestLogMetrics: log})
+	}
+	type renderSeries []struct {
+		Labels []struct{ Field, Value string }
+		Values []struct{ Value float64 }
+	}
+	// render is each series as "field=value … = its one value", sorted.
+	render := func(series renderSeries) string {
+		var out []string
+		for _, s := range series {
+			var labels []string
+			for _, l := range s.Labels {
+				labels = append(labels, l.Field+"="+l.Value)
+			}
+			slices.Sort(labels)
+			out = append(out, fmt.Sprintf("%s = %.3g", strings.Join(labels, " "), s.Values[0].Value))
+		}
+		slices.Sort(out)
+		return strings.Join(out, "\n")
+	}
+	pro, proServer := server(store.PlanPro, requestLog)
+	hobby, hobbyServer := server(store.PlanHobby, requestLog)
+	logDown, _ := server(store.PlanPro, func(context.Context, metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
+		return nil, errors.New("loki: status 503")
+	})
+	onREST := func(h http.Handler, read string) string {
+		t.Helper()
+		rec := do(t, h, http.MethodGet, "/v1/metrics/"+read, testToken, "")
+		var got renderSeries
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("GET %s = %d %s, want its series", read, rec.Code, rec.Body)
+		}
+		return render(got)
+	}
+	check := func(read, got string, want ...string) {
+		t.Helper()
+		slices.Sort(want)
+		if got != strings.Join(want, "\n") {
+			t.Errorf("%s =\n%s\nwant\n%s", read, got, strings.Join(want, "\n"))
+		}
+	}
+
+	plain := []string{
+		"host=web.example.com resource=" + web + " statusCode=200 = 3", "host=web.example.com resource=" + web + " statusCode=503 = 1",
+		"host=www.example.com resource=" + web + " statusCode=200 = 1", "host=www.example.com resource=" + web + " statusCode=301 = 1",
+	}
+	hostless := []string{"resource=" + web + " statusCode=200 = 4", "resource=" + web + " statusCode=301 = 1", "resource=" + web + " statusCode=503 = 1"}
+	byStatus := []string{"statusCode=200 = 4", "statusCode=301 = 1", "statusCode=503 = 1"}
+	byHost := []string{"host=web.example.com = 4", "host=www.example.com = 2"}
+	for _, tc := range []struct {
+		name string
+		h    http.Handler
+		read string
+		want []string
+	}{
+		{"plain", pro, "http-requests?resource=" + web, plain},
+		{"one status code", pro, "http-requests?statusCode=503&resource=" + web, plain[1:2]},
+		{"by status code", pro, "http-requests?aggregateBy=statusCode&resource=" + web, byStatus},
+		{"by host", pro, "http-requests?aggregateBy=host&resource=" + web, byHost},
+		{"by both", pro, "http-requests?aggregateBy=host&aggregateBy=statusCode&resource=" + web, []string{
+			"host=web.example.com statusCode=200 = 3", "host=web.example.com statusCode=503 = 1", "host=www.example.com statusCode=200 = 1", "host=www.example.com statusCode=301 = 1",
+		}},
+		{"plain with a path", pro, "http-requests?path=/&resource=" + web, []string{"host=web.example.com resource=" + web + " = 4", "host=www.example.com resource=" + web + " = 2"}},
+		{"plain below Pro", hobby, "http-requests?resource=" + web, hostless},
+		{"by status code below Pro", hobby, "http-requests?aggregateBy=statusCode&resource=" + web, byStatus},
+		// Traefik's counter answers in the log's place, and has no host.
+		{"plain with the log store down", logDown, "http-requests?resource=" + web, hostless},
+
+		// Two services keep their own series, and share a breakdown's.
+		{"plain of two", pro, "http-requests?resource=" + web + "&resource=" + other, append([]string{"host=other.example.com resource=" + other + " statusCode=200 = 5"}, plain...)},
+		{"by status code of two", pro, "http-requests?aggregateBy=statusCode&resource=" + web + "&resource=" + other, []string{"statusCode=200 = 9", "statusCode=301 = 1", "statusCode=503 = 1"}},
+		{"by host of two", pro, "http-requests?aggregateBy=host&resource=" + web + "&resource=" + other, append([]string{"host=other.example.com = 5"}, byHost...)},
+
+		{"latency", pro, "http-latency?quantile=0.5&resource=" + web, []string{
+			"host=web.example.com resource=" + web + " statusCode=200 = 1", "host=web.example.com resource=" + web + " statusCode=503 = 4",
+			"host=www.example.com resource=" + web + " statusCode=200 = 1", "host=www.example.com resource=" + web + " statusCode=301 = 1",
+		}},
+		{"latency by status code", pro, "http-latency?quantile=0.5&aggregateBy=statusCode&resource=" + web, []string{"statusCode=200 = 1", "statusCode=301 = 1", "statusCode=503 = 4"}},
+		{"latency by host of two", pro, "http-latency?quantile=0.5&aggregateBy=host&resource=" + web + "&resource=" + other, []string{
+			"host=other.example.com = 4", "host=web.example.com = 1", "host=www.example.com = 1",
+		}},
+		// The median of web's four 1 s and other's five 4 s responses, not one of
+		// each: the lines per latency bucket put it in the 4 s one's middle.
+		{"latency by status code of two", pro, "http-latency?quantile=0.5&aggregateBy=statusCode&resource=" + web + "&resource=" + other, []string{
+			"statusCode=200 = 3.42", "statusCode=301 = 0.917", "statusCode=503 = 3.67",
+		}},
+	} {
+		check(tc.name+": GET "+tc.read, onREST(tc.h, tc.read), tc.want...)
+	}
+
+	// MCP get_metrics relays REST's series.
+	person := core.Identity{Subject: "client-1", Method: core.MethodSession, Human: true}
+	for _, tc := range []struct {
+		srv  *Server
+		args map[string]any
+		want []string
+	}{
+		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}}, plain},
+		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "statusCode"}, byStatus},
+		{proServer, map[string]any{"metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}, byHost},
+		{hobbyServer, map[string]any{"metricTypes": []string{"http_request_count"}}, hostless},
+	} {
+		tc.args["resourceId"] = web
+		failed, body := callResult(t, mcpSessionIdentity(t, tc.srv, person), "get_metrics", tc.args)
+		var got struct{ Metrics []struct{ Data renderSeries } }
+		if err := json.Unmarshal([]byte(body), &got); failed || err != nil || len(got.Metrics) != 1 {
+			t.Fatalf("get_metrics %v = isError %v %s, want its metric", tc.args, failed, body)
+		}
+		check(fmt.Sprintf("get_metrics %v", tc.args), render(got.Metrics[0].Data), tc.want...)
+	}
+
+	// GraphQL, which the dashboard's charts read, keeps the service's total and
+	// a breakdown's resource.
+	for query, want := range map[string][]string{
+		`name: "HTTP_REQUESTS"`:                               {"RESOURCE=" + web + " = 6"},
+		`name: "HTTP_REQUESTS", aggregateBy: ["STATUS_CODE"]`: {"RESOURCE=" + web + " STATUS_CODE=200 = 4", "RESOURCE=" + web + " STATUS_CODE=301 = 1", "RESOURCE=" + web + " STATUS_CODE=503 = 1"},
+		`name: "HTTP_LATENCY", parameters: [{quantile: 0.5}]`: {"RESOURCE=" + web + " = 1"},
+	} {
+		body, _ := json.Marshal(map[string]string{"query": `{ metrics(query: {filters: [{field: "RESOURCE", values: ["` + web + `"]}], ` + query + `}) { series { labels { field value } values { value } } } }`})
+		rec := do(t, pro, http.MethodPost, "/graphql", testToken, string(body))
+		var got struct {
+			Data struct{ Metrics struct{ Series renderSeries } }
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Data.Metrics.Series) == 0 {
+			t.Fatalf("GraphQL %s = %s, want its series", query, rec.Body)
+		}
+		check("GraphQL "+query, render(got.Data.Metrics.Series), want...)
+	}
+}

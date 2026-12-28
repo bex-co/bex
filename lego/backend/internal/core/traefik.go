@@ -60,8 +60,15 @@ const traefikWebEntrypoint = "web"
 // Failed/Building/etc. have no live public surface to meter (prod: Failed
 // build-never-Ingress Apps were flooding usage catch-up logs as unavailable).
 func (b *Base) TraefikRouterNames(ctx context.Context, app *appv1alpha1.App) ([]string, error) {
+	names, _, err := b.TraefikRoutes(ctx, app)
+	return names, err
+}
+
+// TraefikRoutes is TraefikRouterNames with the hosts those routers serve,
+// each once in order, a wildcard domain's as "*.<base>".
+func (b *Base) TraefikRoutes(ctx context.Context, app *appv1alpha1.App) (names, hosts []string, err error) {
 	if b.Client == nil {
-		return nil, fmt.Errorf("resolve Traefik routers: Kubernetes client is unavailable")
+		return nil, nil, fmt.Errorf("resolve Traefik routers: Kubernetes client is unavailable")
 	}
 	namespace := app.Namespace
 	if namespace == "" {
@@ -70,14 +77,13 @@ func (b *Base) TraefikRouterNames(ctx context.Context, app *appv1alpha1.App) ([]
 	// One List serves both the App's own Ingresses and the collision check.
 	var ingresses networkingv1.IngressList
 	if err := b.Client.List(ctx, &ingresses, client.InNamespace(namespace)); err != nil {
-		return nil, fmt.Errorf("resolve Traefik routers: list Ingresses in %s: %w", namespace, err)
+		return nil, nil, fmt.Errorf("resolve Traefik routers: list Ingresses in %s: %w", namespace, err)
 	}
 	children := map[string]bool{}
 	for _, name := range appv1alpha1.ChildIngressNames(app.Name) {
 		children[name] = true
 	}
 	owned := map[string]bool{}
-	var names []string
 	for i := range ingresses.Items {
 		ingress := &ingresses.Items[i]
 		if !appIngress(ingress, app, children) {
@@ -85,20 +91,24 @@ func (b *Base) TraefikRouterNames(ctx context.Context, app *appv1alpha1.App) ([]
 		}
 		routers, err := TraefikRouterNamesForIngress(ingress)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		owned[ingress.Name] = true
 		names = append(names, routers...)
+		for _, rule := range ingress.Spec.Rules {
+			hosts = append(hosts, rule.Host)
+		}
 	}
 	// Two of the App's own Ingresses can share a router key (a
 	// "wildcard.<base>" host beside "*.<base>") until the operator writes
 	// them apart; count that router once.
 	names = slices.Compact(slices.Sorted(slices.Values(names)))
+	hosts = slices.Compact(slices.Sorted(slices.Values(hosts)))
 	if len(owned) == 0 {
 		if app.Spec.HasPublicHosts() && app.Status.Phase == appv1alpha1.PhaseRunning {
-			return nil, fmt.Errorf("resolve Traefik routers: expected Ingress %s/%s is missing", namespace, app.Name)
+			return nil, nil, fmt.Errorf("resolve Traefik routers: expected Ingress %s/%s is missing", namespace, app.Name)
 		}
-		return []string{}, nil
+		return []string{}, nil, nil
 	}
 
 	// Traefik concatenates namespace, Ingress name, host, and path before it
@@ -124,12 +134,12 @@ func (b *Base) TraefikRouterNames(ctx context.Context, app *appv1alpha1.App) ([]
 		}
 		for _, name := range otherNames {
 			if _, collision := wanted[name]; collision {
-				return nil, fmt.Errorf("resolve Traefik routers: metric label %q of App %s/%s is ambiguous with Ingress %s/%s",
+				return nil, nil, fmt.Errorf("resolve Traefik routers: metric label %q of App %s/%s is ambiguous with Ingress %s/%s",
 					name, namespace, app.Name, namespace, other.Name)
 			}
 		}
 	}
-	return names, nil
+	return names, hosts, nil
 }
 
 // TraefikRouterNamesForIngress reproduces the Kubernetes Ingress provider's

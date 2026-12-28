@@ -76,6 +76,8 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggre
 	skip := skipsUnreadable(resolved, scope)
 	q.restAnswer = true
 	var all []MetricSeries
+	var services []string
+	var reads [][]MetricSeries
 	for _, res := range resolved.IDs {
 		if core.IsDatastoreResource(res) {
 			series, err := s.datastoreAppMetric(ctx, q, res)
@@ -89,21 +91,20 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggre
 			continue
 		}
 		q.App = res
-		series, err := s.MetricsWithQuantiles(ctx, q)
+		series, err := s.restServiceSeries(ctx, q)
 		if err != nil {
 			if skip && unreadable(err) {
 				continue
 			}
 			return nil, err
 		}
-		ordered, err := q.inRESTQuantileOrder(series)
-		if err != nil {
-			return nil, err
+		if q.GroupBy != "" {
+			services, reads = append(services, res), append(reads, series)
+			continue
 		}
-		for _, ser := range ordered {
-			all = append(all, restStatusCode(ser, q.GroupBy))
-		}
+		all = append(all, series...)
 	}
+	all = append(all, s.mergeBreakdown(ctx, q, services, reads)...)
 	return agg.answer(q.AggregationMethod, all), nil
 }
 
@@ -130,7 +131,7 @@ func (q MetricQuery) inRESTQuantileOrder(series []QuantileSeries) ([]MetricSerie
 	}
 	if len(q.restQuantiles) > maxExactQuantiles {
 		if err := q.checkAnswerPoints(most); err != nil {
-			return nil, err
+			return nil, answerPointsError{err}
 		}
 	}
 	var out []MetricSeries

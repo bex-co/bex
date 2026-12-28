@@ -202,6 +202,9 @@ type MetricQuery struct {
 	// for: none (instancesNotCounted, noDatastoreSeriesOf, w6/455). GraphQL
 	// keeps the labels Render's dashboard reads, and its own refusals.
 	restAnswer bool
+	// plain marks a REST read of requests or latency that names no
+	// aggregateBy, whose GroupBy restServiceSeries picks (plain_request.go).
+	plain *plainRead
 	// reads is how many metric reads the request this one is part of makes
 	// (0: this one alone). They share its fan-out budget and its answer's
 	// points (checkAnswerPoints). The adapter that knows its resources sets it.
@@ -406,6 +409,10 @@ type RequestMetricsRequest struct {
 	LatencyBuckets bool
 	StatusCodes    []string
 	GroupBy        string
+	// HostLines, when set, lets a read by status code and host answer by
+	// status code alone where its window holds more lines than that and the
+	// recorded series can answer it (NewRecordedRequestMetricsSource).
+	HostLines int
 	// Host/Path are the per-request filters served by the request-log backend
 	// (NewRecordedRequestMetricsSource, w5/m58). The Prometheus source ignores them
 	// (a host/path read is never routed to it); the Loki source turns them into
@@ -917,7 +924,11 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 	case MetricInstanceCount:
 		series, err = s.instanceCountMetric(ctx, q, app)
 	case MetricHTTPRequests, MetricHTTPLatency, MetricBandwidth:
-		series, err = s.requestMetric(ctx, q, app)
+		if q.plain != nil {
+			series, err = s.plainRequestMetric(ctx, q, app)
+		} else {
+			series, err = s.requestMetric(ctx, q, app)
+		}
 	case MetricCPUTarget, MetricMemoryTarget:
 		series = autoscaleTargetMetric(app, q, s.Now())
 	default:
@@ -1002,9 +1013,11 @@ func checkMetricFilters(q MetricQuery) (MetricQuery, error) {
 // checkMetricFilters has normalized and that narrows requests to a host or a
 // path or breaks them down by host (w37/m924). A status-code filter and a
 // status or method breakdown stay open on every plan, as do the filter
-// value reads (MetricsFilters, PathFilterSuggestions).
+// value reads (MetricsFilters, PathFilterSuggestions). A plain read asked for
+// no host: it leaves the label out below Pro (plainRequestMetric).
 func (s *Service) requireRequestFilters(ctx context.Context, workspace string, q MetricQuery) error {
-	if len(q.Hosts) == 0 && len(q.Paths) == 0 && !groupsByHost(q.GroupBy) {
+	byHost := groupsByHost(q.GroupBy) && q.plain == nil
+	if len(q.Hosts) == 0 && len(q.Paths) == 0 && !byHost {
 		return nil
 	}
 	return s.RequirePlanFeature(ctx, workspace, core.FeatureRequestFilters)
@@ -1124,13 +1137,25 @@ func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]Qu
 // lines per latency bucket: the store does the same work for eleven
 // percentiles as for ten thousand. Each is within the bound recordedQuantile
 // documents, as every percentile of a recorded minute already is, where
-// maxExactQuantiles or fewer are exact in the minutes Loki answers.
-func (s *Service) bucketQuantiles(ctx context.Context, q MetricQuery, quants []float64) ([]QuantileSeries, error) {
+// maxExactQuantiles or fewer are exact in the minutes Loki answers. Named
+// services, it reads each in place of q.App and answers the percentiles of
+// their lines together, with no resource label.
+func (s *Service) bucketQuantiles(ctx context.Context, q MetricQuery, quants []float64, services ...string) ([]QuantileSeries, error) {
 	read := q
 	read.latencyBuckets = true
-	buckets, err := s.Metrics(ctx, read)
-	if err != nil {
-		return nil, err
+	var buckets []MetricSeries
+	if len(services) == 0 {
+		var err error
+		if buckets, err = s.Metrics(ctx, read); err != nil {
+			return nil, err
+		}
+	}
+	for _, read.App = range services {
+		series, err := s.Metrics(ctx, read)
+		if err != nil {
+			return nil, err
+		}
+		buckets = append(buckets, withoutResource(series)...)
 	}
 	groups, err := latencyGroups(buckets)
 	if err != nil {
@@ -1142,7 +1167,7 @@ func (s *Service) bucketQuantiles(ctx context.Context, q MetricQuery, quants []f
 	}
 	// A breakdown's series are known only now.
 	if err := q.checkAnswerPoints(points); err != nil {
-		return nil, err
+		return nil, answerPointsError{err}
 	}
 	out := make([]QuantileSeries, 0, len(quants)*len(groups))
 	for _, quant := range quants {
@@ -1679,7 +1704,7 @@ func (s *Service) requestMetric(ctx context.Context, q MetricQuery, app *appv1al
 	// falls back to the counter below: it has no host, so it would answer one
 	// unlabelled series as if it were the breakdown. The lines per latency
 	// bucket are there alone too: Traefik's histogram has buckets of its own.
-	if len(q.Hosts) > 0 || len(q.Paths) > 0 || groupsByHost(q.GroupBy) || q.latencyBuckets {
+	if q.readsLogAlone() || groupsByHost(q.GroupBy) {
 		if s.RequestLogMetrics == nil {
 			return nil, core.ErrLogStoreUnavailable
 		}
@@ -1724,6 +1749,9 @@ func (s *Service) requestMetric(ctx context.Context, q MetricQuery, app *appv1al
 		if err == nil {
 			return series, nil
 		}
+		if q.plain != nil && q.GroupBy != "" && answerTooLarge(err) {
+			return nil, err // a coarser breakdown is exact, the counter is not
+		}
 		// Loki is wired but did not answer. Fall back below to Traefik's counter or
 		// histogram rather than blanking a chart that works today: that is the
 		// behavior before w4/m119 (count) and w4/605 (latency), so the fallback
@@ -1731,6 +1759,18 @@ func (s *Service) requestMetric(ctx context.Context, q MetricQuery, app *appv1al
 		// strictly worse. Unlike the host/path branch, Prometheus CAN answer.
 		log.Printf("metrics: request-log %s for %s/%s failed: %v", q.Metric, app.Namespace, app.Name, err)
 	}
+	return s.counterRequestMetric(ctx, q, app)
+}
+
+// readsLogAlone reports whether nothing but the request log can answer q,
+// whatever its breakdown: Traefik's counters have no host or path to filter
+// by, and its histogram has buckets of its own.
+func (q MetricQuery) readsLogAlone() bool {
+	return len(q.Hosts) > 0 || len(q.Paths) > 0 || q.latencyBuckets
+}
+
+// counterRequestMetric reads q from Traefik's counters and histogram.
+func (s *Service) counterRequestMetric(ctx context.Context, q MetricQuery, app *appv1alpha1.App) ([]MetricSeries, error) {
 	// Traefik's counters and histogram count what the edge cache answered,
 	// which Render leaves out of request metrics and the request log drops
 	// (w1/m1201), and no label tells those requests apart: for a service that
@@ -1792,6 +1832,7 @@ func (s *Service) readRequestSeries(ctx context.Context, source RequestMetricsSo
 		LatencyBuckets:  q.latencyBuckets,
 		StatusCodes:     q.StatusCodes,
 		GroupBy:         q.GroupBy,
+		HostLines:       q.hostLines(),
 		Hosts:           q.Hosts,
 		Paths:           q.Paths,
 	})

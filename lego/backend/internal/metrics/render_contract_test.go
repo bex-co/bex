@@ -88,10 +88,13 @@ func TestRESTAggregateByStatusCodeBreaksRequestsDown(t *testing.T) {
 		t.Errorf("statusCode labels = %v, want 200,404,501", codes)
 	}
 
-	// Control: no aggregateBy keeps the single series.
+	// With no aggregateBy the series name their resource too, and with no
+	// request log to read no host (w6/480).
 	rec = serveREST(svc, "/v1/metrics/http-requests?resource=web")
-	if got := seriesFrom(t, rec.Body.Bytes()); len(got) != 1 {
-		t.Errorf("no aggregateBy = %d series, want 1", len(got))
+	if got := seriesFrom(t, rec.Body.Bytes()); len(got) != 3 {
+		t.Errorf("no aggregateBy = %d series, want 3", len(got))
+	} else {
+		assertEveryFields(t, "no aggregateBy", labelFields(got), "resource,statusCode")
 	}
 }
 
@@ -206,8 +209,9 @@ func labelFields(series []renderMetricSeries) []string {
 // alike. The labels the enum has no value for (quantile, aggregate, direction,
 // degraded_sources) are Bex extensions and keep their names. REST and MCP keep
 // the lowercase names Render's REST uses, and label a service's instance
-// series service as well, which GraphQL leaves out (w6/405). REST labels no
-// series with its quantile, as Render's does (w6/419).
+// series service as well, which GraphQL leaves out (w6/405), and a breakdown's
+// with what it is broken down by alone (w6/480). REST labels no series with its
+// quantile, as Render's does (w6/419).
 func TestGraphQLMetricLabelNames(t *testing.T) {
 	svc, _ := projectFixture(t)
 	point := []MetricPoint{{Timestamp: fixedClock().Format(time.RFC3339), Value: 1}}
@@ -243,8 +247,8 @@ func TestGraphQLMetricLabelNames(t *testing.T) {
 	}{
 		{"per-instance CPU", svc, `metrics(query: {` + web + `, name: "CPU"})`, "/v1/metrics/cpu?resource=web", "INSTANCE,RESOURCE", "instance,resource,service"},
 		{"replica aggregate", svc, `metrics(query: {` + web + `, name: "CPU", aggregateAllMethod: "AVG"})`, "/v1/metrics/cpu?resource=web&aggregateAllMethod=AVG", "RESOURCE,aggregate", "aggregate,resource"},
-		{"status code breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["STATUS_CODE"]})`, "/v1/metrics/http-requests?resource=web&aggregateBy=statusCode", "RESOURCE,STATUS_CODE", "resource,statusCode"},
-		{"host breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["HOST"]})`, "/v1/metrics/http-requests?resource=web&aggregateBy=host", "HOST,RESOURCE", "host,resource"},
+		{"status code breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["STATUS_CODE"]})`, "/v1/metrics/http-requests?resource=web&aggregateBy=statusCode", "RESOURCE,STATUS_CODE", "statusCode"},
+		{"host breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["HOST"]})`, "/v1/metrics/http-requests?resource=web&aggregateBy=host", "HOST,RESOURCE", "host"},
 		{"method breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["METHOD"]})`, "", "METHOD,RESOURCE", ""},
 		{"percentile overlay", svc, `metrics(query: {` + web + `, name: "HTTP_LATENCY", parameters: [{quantile: 0.5}, {quantile: 0.9}]})`, "/v1/metrics/http-latency?resource=web&quantile=0.5&quantile=0.9", "RESOURCE,quantile", "resource"},
 		{"degraded bandwidth", svc, `metrics(query: {` + web + `, name: "BANDWIDTH"})`, "/v1/metrics/bandwidth?resource=web", "RESOURCE,degraded_sources", "degraded_sources,resource,service"},
@@ -275,7 +279,7 @@ func TestGraphQLMetricLabelNames(t *testing.T) {
 		want string
 	}{
 		{map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}}, "instance,resource,service instance,resource,service"},
-		{map[string]any{"resourceId": "web", "metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}, "host,resource"},
+		{map[string]any{"resourceId": "web", "metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}, "host"},
 	} {
 		res, err := mcpSession(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: tc.args})
 		if err != nil || res.IsError {

@@ -98,10 +98,12 @@ func matrix(series map[string][]string) string {
 // fakeRecordedProm answers the recorded source's Prometheus calls over the
 // fakes' lines: every minute was recorded but those unrecorded names (by
 // their end, Unix seconds), each with its lines, or, given buckets, those
-// lines per latency bucket. fail makes every call a 500.
+// lines per latency bucket. lines is what it says a window holds
+// (estimateLines). fail makes every call a 500.
 type fakeRecordedProm struct {
 	unrecorded func(minute int64) bool
 	buckets    map[string]float64
+	lines      float64
 	fail       bool
 
 	mu      sync.Mutex
@@ -139,6 +141,10 @@ func (f *fakeRecordedProm) start(t *testing.T) string {
 		start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
 		end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
 		step, _ := strconv.ParseInt(q.Get("step"), 10, 64)
+		if strings.Contains(query, "scalar(") {
+			_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[[%d,"%g"]]}]}}`, end, f.lines)
+			return
+		}
 		span := rangeSeconds(query)
 		perMinute := map[string]float64{"": float64(len(lineOffsets))}
 		if strings.Contains(query, recordedLatencySeries) {

@@ -19,6 +19,7 @@ package metrics
 import (
 	"context"
 	"fmt"
+	"log"
 	"maps"
 	"math"
 	"net/http"
@@ -62,6 +63,45 @@ func recordedQualifies(req RequestMetricsRequest) bool {
 	default:
 		return false
 	}
+}
+
+// withinHostLines is req, a read by status code and host, or the same read by
+// status code alone when its window holds more than its HostLines and the
+// recorded series can answer that.
+func (r recordedReader) withinHostLines(ctx context.Context, req RequestMetricsRequest) RequestMetricsRequest {
+	byStatus := req
+	byStatus.GroupBy = groupByStatus
+	if req.GroupBy != groupByStatusHost || !recordedQualifies(byStatus) {
+		return req
+	}
+	lines, err := r.estimateLines(ctx, req)
+	if err != nil {
+		// With no recorded series to read, no breakdown spares Loki the scan.
+		log.Printf("metrics: request-log lines of %s/%s not counted: %v", req.Namespace, req.App, err)
+		return req
+	}
+	if lines > float64(req.HostLines) {
+		return byStatus
+	}
+	return req
+}
+
+// estimateLines is about how many of req's lines its window holds: those of
+// its recorded minutes, scaled up to all of them. With none recorded it is 0.
+func (r recordedReader) estimateLines(ctx context.Context, req RequestMetricsRequest) (float64, error) {
+	end, ok := untilNow(req.Start, req.End)
+	span := int64(end.Sub(req.Start) / time.Second)
+	if !ok || span < 60 {
+		return 0, nil
+	}
+	query := fmt.Sprintf("sum(sum_over_time(%s[%ds])) * %d / scalar(max(count_over_time(%s{%s}[%ds])))",
+		r.selector(recordedLinesSeries, req), span, span/60, recordedMinuteSeries, strings.TrimPrefix(r.scope, ", "), span)
+	at := end.UnixNano()
+	series, err := r.promRange(ctx, query, at, at, 60)
+	if err != nil || len(series) == 0 || len(series[0].Points) == 0 {
+		return 0, err
+	}
+	return series[0].Points[0].Value, nil
 }
 
 // maxUncoveredRuns bounds the Loki calls a recorded read makes for its
