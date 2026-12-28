@@ -38,6 +38,16 @@ module.exports = defineConfig([
             'Open a page with `openPage` from "@/features/navigation/open-page": the router would move one that is already open, which the native stack cannot show.',
         })),
       ],
+      // React Native 0.86 moves such a header on the native side alone, and its
+      // buttons then drop a press that moves (react/react-native#51763).
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXAttribute[name.name='stickyHeaderIndices']",
+          message:
+            'Put the header beside the scroll view, as the `header` of "@/components/dashboard-scroll-view" does: once the page is scrolled, a sticky header ignores a finger that moves.',
+        },
+      ],
       // The package root pulls in every icon set, and each one ships its font.
       "no-restricted-imports": [
         "error",

@@ -7020,6 +7020,30 @@ test("the header shows the workspace's whole name at the largest text size, besi
   }
 });
 
+test("a tab's header is no part of the page that scrolls, and iOS still finds that page for its tab bar", async (t) => {
+  const app = await openApp(t);
+  const { container } = app.f.root;
+  try {
+    for (const tab of ["index", "activity", "sessions"]) {
+      await app.tab(tab);
+      await app.run(1);
+      const screen = container
+        .queryAll((node) => node.type === "SafeAreaView")
+        .at(-1);
+      const buttons = (node) =>
+        node.queryAll(({ type }) => type === "AppDrawerButton").length;
+      assert.equal(buttons(screen), 1, tab);
+      // React Native loses track of a header that it moves with the scrolling,
+      // and its buttons then drop each press that moves.
+      let first = screen;
+      while (first.type !== "ScrollView") first = first.children[0];
+      assert.equal(buttons(first), 0, tab);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
 test("at the normal text size the counts stay in a row, and the header on one line without room for a spinner", async (t) => {
   const app = await openApp(t);
   try {

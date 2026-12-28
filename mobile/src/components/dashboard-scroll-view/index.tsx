@@ -11,7 +11,7 @@ import {
 import { gutter, space, useTheme } from "@/common/theme";
 
 const styles = StyleSheet.create({
-  fill: { flexGrow: 1 },
+  headed: { flex: 1, flexDirection: "column-reverse" },
   content: {
     // Side gutters keep cards off the screen edges — the app-wide inset.
     // The container owns spacing; cards do not add a second bottom margin.
@@ -26,7 +26,7 @@ const styles = StyleSheet.create({
 });
 
 type Props = {
-  /** Stays at the top while keeping the scroll view first in the native tree. */
+  /** Stays in place above the page while the page scrolls. */
   header?: ReactNode;
   refreshing?: boolean;
   onRefresh?: () => void;
@@ -48,8 +48,7 @@ export function DashboardScrollView({
   contentContainerStyle,
   children,
 }: Props): React.ReactElement {
-  const theme = useTheme().colorTheme;
-  const isDark = theme.isDark;
+  const isDark = useTheme().colorTheme.isDark;
   // Only JS tabs provide a height. Native iOS tabs adjust their scroll insets
   // automatically, and detail screens live outside the tab navigator.
   const tabBarHeight = useContext(BottomTabBarHeightContext) ?? 0;
@@ -57,20 +56,19 @@ export function DashboardScrollView({
     styles.content,
     contentContainerStyle,
   ]);
-  const paddedContentStyle = [
-    contentStyle,
-    { paddingBottom: Number(contentStyle.paddingBottom ?? 0) + tabBarHeight },
-  ];
-
-  return (
+  const page = (
     <ScrollView
       showsVerticalScrollIndicator={false}
       alwaysBounceVertical
       contentInsetAdjustmentBehavior="automatic"
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      stickyHeaderIndices={header ? [0] : undefined}
-      contentContainerStyle={header ? styles.fill : paddedContentStyle}
+      contentContainerStyle={[
+        contentStyle,
+        {
+          paddingBottom: Number(contentStyle.paddingBottom ?? 0) + tabBarHeight,
+        },
+      ]}
       indicatorStyle={isDark ? "white" : "default"}
       refreshControl={
         onRefresh ? (
@@ -82,10 +80,16 @@ export function DashboardScrollView({
         ) : undefined
       }
     >
-      {header ? (
-        <View style={{ backgroundColor: theme.background }}>{header}</View>
-      ) : null}
-      {header ? <View style={paddedContentStyle}>{children}</View> : children}
+      {children}
     </ScrollView>
+  );
+  if (!header) return page;
+  // The page comes first and stands below the header: to shrink its tab bar, iOS
+  // follows the first child of each view until it finds a scroll view.
+  return (
+    <View style={styles.headed}>
+      {page}
+      {header}
+    </View>
   );
 }
