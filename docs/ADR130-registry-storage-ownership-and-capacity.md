@@ -39,7 +39,7 @@ Every repository in Zot has one of the shapes in this table. Production's catalo
 | `snapshots/<ws>-sandbox/<id>-sandbox` | A sandbox that can still resume: listed by OpenSandbox, or under an open storage object. An agent session that names the sandbox. A storage object queued for the reaper. | The meter's reaper (`Meter.reapImages`), by tag, when the sandbox is gone (ADR023). From w9-routine/m1170 t004, also for a sandbox no poll saw suspended. The workspace purge, and the sweep (D2) for a deleted workspace. |
 | `snapshots/<ws>-sandbox/<id>-sandbox` tag `snap-<32 hex>` | A snapshot capture in flight | `DeleteCommitTag`, once the snapshot's own copy exists or the capture failed. |
 | `snapshots/<ws>-sandbox/snapshots/<snp>` | The `sandbox_snapshots` row, until its image is reaped | `DeleteSnapshotImage` when the snapshot is deleted or expires (w32/m285). |
-| `snapshots/<ws>-sandbox/images/<id>` | A `sandbox_builds` row not deleted (an imported image, w2/m358). An `agent_repo_environment_builds` row whose image is not deleted (ADR111 D8). An `agent_session_retained_images` row not released (ADR047 D12). | `DeleteImportedImage` when the group, the build or the retention ends. |
+| `snapshots/<ws>-sandbox/images/<id>` | A `sandbox_builds` row not deleted (an imported image, w2/m358). An `agent_repo_environment_builds` row whose image is not deleted (ADR111 D8), the day a retired one waits for its purge included ([ADR134](ADR134-clean-up-platform-garbage-automatically.md) D4). An `agent_session_retained_images` row not released (ADR047 D12). | `DeleteImportedImage` when the group, the build or the retention ends. |
 | `bex-cnb-builder` | The platform: kpack's ClusterBuilder (`deploy/gitops/charts/kpack/platform.yaml`) | Zot retention (the `**` catch-all). |
 | `opensandbox-server`, `platform/bex-operator` | **None in this repository**: early manual pushes. Platform images come from GHCR. | Nothing. Reported, never deleted by a sweep. A person removes them. |
 
@@ -54,7 +54,7 @@ A new writer adds its row to this table, with what deletes its content, before i
 - The sweep deletes by tag, only the tags bex writes, with the reaper's credential, and never by digest.
 - A failed catalog, OpenSandbox or database read ends the attribution with nothing reported and nothing deleted. With the lookup down, everything would look unowned.
 - A shape outside `snapshots/<ws>-sandbox/` is not the sweep's to delete. App and cache repositories stay under Zot retention and their Apps' teardown.
-- `BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES` is `report` (the default) or `delete`. In report mode the sweep logs counts and exports D3's series, and deletes nothing in a workspace that exists. Deletion is switched on after a clean week of reports ([w9-routine/m1171](../.pm/w9-routine/blocked/m1171/README.md) t001).
+- `BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES` is `report` (the default) or `delete`. In report mode the sweep logs counts and exports D3's series, and deletes nothing in a workspace that exists. Deletion is switched on after a clean week of reports ([w9-routine/m1171](../.pm/w9-routine/blocked/m1171/README.md) t001). The week restarted on 2026-12-28: the sweep had counted retired environment build images, which their purge deletes a day later, as unowned (ADR134 D4).
 
 ### D3 — Every byte under `snapshots/` is attributed
 
