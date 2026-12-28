@@ -229,29 +229,32 @@ class QALoginTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("requires the path", result.stderr)
 
-    def test_logout_iphone_revokes_only_the_session_started_after_the_time(self):
+    def test_a_phones_logout_revokes_only_its_session_started_after_the_time(self):
         def started(id, at, agent):
             return {"id": id, "authenticated_at": at, "devices": [{"user_agent": agent}]}
         iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X)"
-        ours = started("ours", "2026-12-21T09:30:05.123456Z", iphone)
-        others = [started("earlier-phone", "2026-12-21T09:29:59Z", iphone),
-                  started("later-phone", "2026-12-21T09:33:00Z", iphone),
-                  started("same-time-curl", "2026-12-21T09:30:05Z", "curl/8.7.1")]
-        for sessions, revoked in (([*others, ours], True), (others, False),
-                                  ([ours, {**ours, "id": "second-run"}], False)):
-            with self.subTest(sessions=[s["id"] for s in sessions]):
-                (self.root / "calls.json").unlink(missing_ok=True)
-                steps = [flow(), submit(), whoami(),
-                         {"url": AUTH + "/sessions?active=true&per_page=250",
-                          "headers": ["Accept: application/json"], "body": sessions}]
-                if revoked:
-                    steps.append({"url": AUTH + "/sessions/ours", "method": "DELETE", "status": 204})
-                # The temporary login is ended whether or not one matched.
-                result = self.run_login(steps, "--logout-iphone", "2026-12-21T09:30:00Z", ok=revoked, cleanup=True)
-                if not revoked:
-                    self.assertIn("revoked none", result.stderr)
-        (self.root / "calls.json").unlink()
-        self.run_login([], "--logout-iphone", "today", ok=False)
+        android = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/133.0.0.0 Mobile Safari/537.36"
+        for option, phone, other in (("--logout-iphone", iphone, android), ("--logout-android", android, iphone)):
+            ours = started("ours", "2026-12-21T09:30:05.123456Z", phone)
+            others = [started("earlier-phone", "2026-12-21T09:29:59Z", phone),
+                      started("later-phone", "2026-12-21T09:33:00Z", phone),
+                      started("same-time-other-phone", "2026-12-21T09:30:05Z", other),
+                      started("same-time-curl", "2026-12-21T09:30:05Z", "curl/8.7.1")]
+            for sessions, revoked in (([*others, ours], True), (others, False),
+                                      ([ours, {**ours, "id": "second-run"}], False)):
+                with self.subTest(option, sessions=[s["id"] for s in sessions]):
+                    (self.root / "calls.json").unlink(missing_ok=True)
+                    steps = [flow(), submit(), whoami(),
+                             {"url": AUTH + "/sessions?active=true&per_page=250",
+                              "headers": ["Accept: application/json"], "body": sessions}]
+                    if revoked:
+                        steps.append({"url": AUTH + "/sessions/ours", "method": "DELETE", "status": 204})
+                    # The temporary login is ended whether or not one matched.
+                    result = self.run_login(steps, option, "2026-12-21T09:30:00Z", ok=revoked, cleanup=True)
+                    if not revoked:
+                        self.assertIn("revoked none", result.stderr)
+            (self.root / "calls.json").unlink()
+            self.run_login([], option, "today", ok=False)
 
     def test_challenge_is_encoded_and_json_redirects_finish_consent(self):
         challenge = "opaque/+&? #=%challenge"

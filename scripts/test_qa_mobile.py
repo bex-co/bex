@@ -122,6 +122,28 @@ for line in sys.stdin:
         result = {}
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
 '''
+# An emulator whose shell is sh, with a finger and settings that note what they are asked. The helper passes it no FAKE.
+ADB = r'''#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys
+here = pathlib.Path(sys.argv[0]).resolve().parent.parent
+if sys.argv[3:] == ["exec-out", "uiautomator", "dump", "/dev/tty"]:
+    line = ""
+else:
+    assert sys.argv[3:] == ["shell"], sys.argv
+    line = sys.stdin.read()
+(here / "adb.json").write_text(json.dumps({"argv": sys.argv[1:], "names": list(os.environ)}))
+if (here / "offline").exists():
+    sys.exit(f"adb: device offline, sh: {line or (here / 'screen').read_text()}")
+if not line:
+    sys.exit(print((here / "screen").read_text()))
+path = f"{here / 'android'}:{os.environ['PATH']}"
+sys.exit(subprocess.run(["sh"], input=line, text=True, env={**os.environ, "PATH": path}).returncode)
+'''
+ANDROID = r'''#!/usr/bin/env python3
+import json, pathlib, sys
+with open(pathlib.Path(sys.argv[0]).resolve().parent.parent / "steps", "a") as steps:
+    steps.write(json.dumps([pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]) + "\n")
+'''
 
 # Plays the helper's osascript script on a clock of its own and prints when each letter goes down, and into which window.
 # WINDOWS holds the ones the Simulator has open, the front one first.
@@ -158,7 +180,7 @@ class QAMobileTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         runner = "platform/Developer/Library/Xcode/Agents/XCTRunner.app"
         for directory in ("scripts", "bin", "type/Contents/Resources", "tools/expo-mcp/node_modules/expo-mcp/bin",
-                          "mobile", runner):
+                          "mobile", "android", runner):
             (self.root / directory).mkdir(parents=True)
         (self.root / runner / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "$(WRAPPEDPRODUCTNAME)"}))
         for script in ("qa-mobile.py", "qa-login.sh"):
@@ -168,7 +190,8 @@ class QAMobileTest(unittest.TestCase):
         (self.root / "type/Contents/Resources/profile.plist").write_text(
             '<?xml version="1.0"?><plist version="1.0"><dict><key>mainScreenScale</key><real>3</real></dict></plist>')
         for name, body in {"xcrun": XCRUN, "osascript": RECORDER, "sips": RECORDER, "node": NODE,
-                           "ioreg": IOREG, "ps": PS, "lsof": LSOF, "xcodebuild": XCODEBUILD}.items():
+                           "ioreg": IOREG, "ps": PS, "lsof": LSOF, "xcodebuild": XCODEBUILD, "adb": ADB,
+                           "../android/input": ANDROID, "../android/settings": ANDROID}.items():
             stub = self.root / "bin" / name
             stub.write_text(body)
             stub.chmod(0o755)
@@ -210,6 +233,67 @@ class QAMobileTest(unittest.TestCase):
             [0, False, True], [51, False, False],  # Command-A, Delete: a retry replaces the field
             [0, True, False], [0, False, False], [18, False, False], [27, True, False], [39, True, False],
             [42, False, False], [50, True, False], [49, False, False], [6, False, False]])
+
+    def type_field(self, password, serial="emulator-5588"):
+        return self.run_command("bash", "scripts/qa-login.sh", "--type-field", "password", QA_ANDROID_SERIAL=serial,
+                                QA_EMAIL="qa@example.test", QA_PASSWORD=password)
+
+    def test_type_field_types_into_the_named_emulator_of_a_locked_mac_without_showing_it(self):
+        (self.root / "locked").touch()
+        for password in (PASSWORD, "a%sb% s%%s%", "'$(id)`id`$HOME'\\;&|<>*", "-d 5"):
+            (self.root / "steps").unlink(missing_ok=True)
+            result = self.type_field(password)
+            self.assertEqual((result.returncode, result.stdout), (0, "emulator-5588\ntyped\n"), result.stderr)
+            sent = self.recorded("adb")
+            self.assertEqual(sent["argv"], ["-s", "emulator-5588", "shell"])
+            # An adb that starts its server leaves it running with this environment.
+            self.assertFalse([name for name in sent["names"] if name.startswith("QA_")])
+            steps = [json.loads(line) for line in (self.root / "steps").read_text().splitlines()]
+            self.assertEqual(steps[:3], [["settings", "put", "system", "show_password", "0"],
+                                         ["input", "keycombination", "113", "29"], ["input", "keyevent", "67"]])
+            self.assertEqual({tuple(step[:2]) for step in steps[3:]}, {("input", "text")})
+            self.assertEqual("".join(text.replace("%s", " ") for _, _, text in steps[3:]), password)
+        self.assertFalse((self.root / "osascript.json").exists())
+
+    def test_nothing_is_typed_into_a_real_phone_or_if_a_us_keyboard_cannot_type_it(self):
+        for serial, password in (("R5CT1234567", PASSWORD), ("", PASSWORD), ("emulator-5588", "pässword")):
+            result = self.type_field(password, serial)
+            self.assertEqual(result.returncode, 1, serial)
+            self.assertIn("nothing was", result.stderr)
+            self.assertNotIn(password, result.stdout + result.stderr)
+            self.assertNotIn("typed\n", result.stdout)
+        self.assertFalse((self.root / "adb.json").exists())
+        self.assertFalse((self.root / "osascript.json").exists())
+
+    def test_a_failure_of_adb_is_named_without_its_message(self):
+        (self.root / "offline").touch()
+        (self.root / "screen").write_text("s3cret")
+        for result in (self.type_field("s3cret"), self.helper("read", QA_ANDROID_SERIAL="emulator-5588")):
+            self.assertEqual((result.returncode, result.stdout), (1, ""))
+            self.assertIn("adb failed on emulator-5588", result.stderr)
+            self.assertNotIn("s3cret", result.stderr)
+            self.assertNotIn("offline", result.stderr)
+
+    def test_read_shows_the_emulators_screen_but_not_what_a_password_field_holds(self):
+        node = '<node text="{}" content-desc="{}" hint="{}" password="{}" focused="{}" bounds="{}" />'
+        nodes = [("", "", "", "false", "false", "[0,0][1080,2400]"),
+                 ("Deploy &gt;\nlatest", "", "", "false", "false", "[0,10][100,30]"),
+                 ("\ue900", "", "", "false", "false", "[0,10][20,30]"),
+                 ("off screen", "", "", "false", "false", "[0,0][0,0]"),
+                 ("s3cret", "", "Password", "true", "true", "[126,132][1080,321]"),
+                 ("", "Show password", "", "false", "false", "[900,132][1000,321]")]
+        (self.root / "screen").write_text(
+            "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">"
+            + "".join(node.format(*values) for values in nodes) + "</hierarchy>UI hierchary dumped to: /dev/tty")
+        result = self.helper("read", QA_ANDROID_SERIAL="emulator-5588")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "50 20 Deploy > latest", "603 226 (hidden) / Password [focused]", "950 226 Show password"])
+        (self.root / "screen").write_text("ERROR: could not get idle state.")
+        busy = self.helper("read", QA_ANDROID_SERIAL="emulator-5588")
+        self.assertEqual((busy.returncode, busy.stdout), (1, ""))
+        self.assertIn("a screen that keeps changing", busy.stderr)
+        self.assertIn("must name an emulator", self.helper("read").stderr)
 
     def test_typing_leaves_the_apps_own_fields_time_for_each_letter(self):
         letters, _ = self.play("East-1", "iPhone Test \u2013 iOS 26.5")

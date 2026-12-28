@@ -16,12 +16,16 @@
 #                                           prints while it waits
 #   bash scripts/qa-login.sh --type-field email|password
 #                                           type that credential into the focused
-#                                           field of the booted iOS simulator
+#                                           field of the booted iOS simulator, or
+#                                           of the Android emulator that
+#                                           QA_ANDROID_SERIAL names
 #   bash scripts/qa-login.sh --logout-iphone SINCE
-#                                           revoke the one iPhone or iPad session
-#                                           started within 2 minutes of SINCE
+#   bash scripts/qa-login.sh --logout-android SINCE
+#                                           revoke the one iPhone or iPad, or the
+#                                           one Android, session started within 2
+#                                           minutes of SINCE
 #
-# The mobile app signs in through a system browser sheet whose Kratos cookie no
+# The mobile app signs in through a system browser whose Kratos cookie no
 # script can read, and the app's own logout ends only its OAuth grant. SINCE is
 # the UTC time (2026-12-21T09:30:00Z) noted just before that password was
 # submitted. Anything but exactly one match is refused, since the account may
@@ -138,12 +142,12 @@ while [ $# -gt 0 ]; do
       TYPE_FIELD="$2"
       shift 2
       ;;
-    --logout-iphone)
+    --logout-iphone | --logout-android)
       if ! [[ "${2:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
-        echo "error: --logout-iphone takes a UTC time such as 2026-12-21T09:30:00Z" >&2
+        echo "error: $1 takes a UTC time such as 2026-12-21T09:30:00Z" >&2
         exit 2
       fi
-      MODE=logout-iphone
+      MODE="${1#--}"
       SINCE="$2"
       shift 2
       ;;
@@ -712,7 +716,7 @@ if [ -n "$DEVICE_URL" ]; then
   login_flow
 fi
 
-if [ "$MODE" = logout-iphone ]; then
+if [ "$MODE" = logout-iphone ] || [ "$MODE" = logout-android ]; then
   # This login only lists and revokes the other session; it ends either way.
   trap 'logout_jar "$jar" >/dev/null 2>&1 || echo "error: could not end the temporary session" >&2; rm -rf "$tmp"' EXIT
   qa_curl -fsS -b "$jar" -H 'Accept: application/json' \
@@ -722,19 +726,20 @@ import datetime, json, sys
 def when(value):
     return datetime.datetime.fromisoformat(value[:19] + "+00:00")
 since = when(sys.argv[2])
+phones = "Android" if sys.argv[3] == "logout-android" else "iPhone or iPad"
 found = [s["id"] for s in json.load(open(sys.argv[1]))
          if 0 <= (when(s["authenticated_at"]) - since).total_seconds() <= 120
-         and any(d in (device.get("user_agent") or "") for device in s.get("devices") or [] for d in ("iPhone", "iPad"))]
+         and any(d in (device.get("user_agent") or "") for device in s.get("devices") or [] for d in phones.split(" or "))]
 if len(found) != 1:
-    sys.exit(f"error: {len(found)} iPhone or iPad sessions started within 2 minutes of {sys.argv[2]}; revoked none")
+    sys.exit(f"error: {len(found)} {phones} sessions started within 2 minutes of {sys.argv[2]}; revoked none")
 print(found[0])
-' "$tmp/sessions.json" "$SINCE")"
+' "$tmp/sessions.json" "$SINCE" "$MODE")"
   code="$(qa_curl -sS -o /dev/null -w '%{http_code}' -b "$jar" -X DELETE "$KRATOS_PUB/sessions/$session")"
   if [ "$code" != "204" ]; then
     echo "error: revoking the session returned HTTP $code" >&2
     exit 1
   fi
-  echo "ok logged-out-iphone"
+  echo "ok logged-out-${MODE#logout-}"
   exit 0
 fi
 

@@ -2,12 +2,12 @@
 name: qa-find-bugs-mobile
 metadata:
   internal: true
-description: "Hunt bugs in the running bex mobile app on the iOS simulator and file researched fixes through /pm. Use for native mobile QA, not the dashboard. Ships only when authorized."
+description: "Hunt bugs in the running bex mobile app on the iOS simulator or an Android emulator and file researched fixes through /pm. Use for native mobile QA, not the dashboard. Ships only when authorized."
 ---
 
 # Native mobile QA → diagnosis → researched PM filing
 
-Use the bex app (`mobile/`, `co.bex.mobile`) in the iOS simulator the way an on-call customer does, against production. A mobile viewport in Playwright is not a substitute. Find and research bugs, then schedule the fixes; implementing them is separate work. The shared rules live in `../qa-find-bugs-cli/SKILL.md`; this skill restates what differs for the app.
+Use the bex app (`mobile/`, `co.bex.mobile`) in the iOS simulator, or on an Android emulator (§ 6), the way an on-call customer does, against production. A mobile viewport in Playwright is not a substitute. Find and research bugs, then schedule the fixes; implementing them is separate work. The shared rules live in `../qa-find-bugs-cli/SKILL.md`; this skill restates what differs for the app.
 
 ## Contract and scope
 
@@ -25,12 +25,12 @@ Arguments: `wN` (target workstream, default `w6`), journey names from § 3, a de
 
 Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-find-bugs-mcp/SKILL.md` § 0 does.
 
-1. **Screen lock and password dialogs.** Run `python3 scripts/qa-mobile.py unlocked` before building anything. Exit 1 means that the Mac is locked, or that a password dialog is open on it: a keychain request (`SecurityAgent`), or another program's own, which the message names. `type` and `key` cannot work then, while `tap`, `drag`, `screenshot` and `xcrun simctl` still do. Never unlock the Mac or keep it awake, and never answer, close or type into the dialog; ask the user if they are there. Until then cover what needs no typing:
+1. **Screen lock and password dialogs.** Run `python3 scripts/qa-mobile.py unlocked` before building anything. Exit 1 means that the Mac is locked, or that a password dialog is open on it: a keychain request (`SecurityAgent`), or another program's own, which the message names. `type` and `key` cannot work then, while `tap`, `drag`, `screenshot` and `xcrun simctl` still do. Never unlock the Mac or keep it awake, and never answer, close or type into the dialog; ask the user if they are there. This stops iOS only: run the journeys that need a sign-in or typing on an Android emulator (§ 6). On iOS cover until then what needs no typing:
 
    - signed out: the sign-in screen, canceling its alert, the sheet opening, invites and links, large text and dark mode;
    - signed in: only when the app already holds a session, the parts of each journey that taps, scrolling and links reach.
 
-   Report every other journey as skipped, and say which of the two it was. Both can come or go during a run, so run `unlocked` again before you give up on the rest.
+   Report every journey that neither platform reached as skipped, and say which of the two it was. Both can come or go during a run, so run `unlocked` again before you give up on the rest.
 
 2. **Device.** `xcrun simctl list devices available`: record the device's UDID, runtime and appearance, and what is already booted. The driver acts on the only booted iOS simulator and refuses when there are several. If another session booted one, report the conflict instead of tapping or shutting down its device.
 3. **Build.** Test this checkout's code. A release build needs no Metro and has no development overlay:
@@ -108,7 +108,7 @@ Reproduce each candidate after a relaunch, with a working control. Then decide w
 
 Trace **screen → hook or controller → operation → resolver or route → service**: `mobile/app/` (thin routes), `mobile/src/features/<area>/`, `mobile/src/common/`, `*.graphql` beside each feature, then `lego/backend/internal/<area>/`. `mobile/src/generated-graphql/` is generated: evidence, not where a fix goes. For native behavior read the installed module's source in `mobile/node_modules`. Name the test that should have caught it.
 
-Research, record, dedupe and file as the CLI skill's §§ 4 and 5 do, with these fields in the record: commit and build of the app, last released version, deployed pin, device and iOS version, workspace, role, appearance and language; repro as taps a person can follow; and whether Android has the same code path (it stays unverified unless exercised). The board is public ([rule](../../../AGENTS.md)): describe a screenshot in words, and leave out the account's email and any resource that is not a `qa-` fixture.
+Research, record, dedupe and file as the CLI skill's §§ 4 and 5 do, with these fields in the record: commit and build of the app, last released version, deployed pin, device and OS version, workspace, role, appearance and language; repro as taps a person can follow; and whether the other platform has the same code path (it stays unverified unless exercised). The board is public ([rule](../../../AGENTS.md)): describe a screenshot in words, and leave out the account's email and any resource that is not a `qa-` fixture.
 
 A fix reaches customers only through a mobile release, which the user cuts with `/release mobile`: say so in the filing. **Commit or push only with an explicit `/land`/`$land`**, or when a `/loopx` routine runs this skill; ship only this hunt's filing.
 
@@ -118,4 +118,51 @@ A fix reaches customers only through a mobile release, which the user cuts with 
 2. Log out in the app (drawer → account → **Log out**). That ends the app's OAuth grant but not the browser sheet's session, so also run `bash scripts/qa-login.sh --logout-iphone <the time noted in § 1>`, once for each sign-in through the login form. It revokes only the session that began in the two minutes after that time, and refuses unless exactly one did.
 3. Restore the device's settings, shut it down if this run booted it, and stop only processes this run started.
 
-Report the journeys exercised, those only deep-linked, and those skipped with reasons (Android, push delivery and physical devices stay unverified); findings by severity with root cause or stated uncertainty; filing locations, duplicates, deploy lag and release lag; and cleanup status, with any surviving fixture or session first.
+Report the journeys exercised, those only deep-linked, and those skipped with reasons (push delivery, physical devices and a platform that was not run stay unverified); findings by severity with root cause or stated uncertainty; filing locations, duplicates, deploy lag and release lag; and cleanup status, with any surviving fixture or session first.
+
+## 6 — On an Android emulator
+
+Everything here goes over adb, so a locked Mac or an open password dialog does not stop it. It replaces the device, build and driver of § 0, the taps of § 1 and the logout of § 5; the rest holds as it is.
+
+1. **Device.** An emulator of this run's own. Never use one that is already running, or a phone. Take a port that is even, from 5556 to 5584, and that neither `adb devices` nor `lsof -nP -iTCP:<port>` shows. Set the variables again in every new shell, `ANDROID_AVD_HOME` to the same directory:
+
+   ```sh
+   export ANDROID_HOME="$HOME/Library/Android/sdk" ANDROID_AVD_HOME="$(mktemp -d)" QA_ANDROID_SERIAL=emulator-5588
+   export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home PATH="$ANDROID_HOME/platform-tools:$PATH"
+   echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name qa-5588 --device pixel_8 \
+     --package 'system-images;android-36;google_apis_playstore;arm64-v8a'
+   nohup "$ANDROID_HOME/emulator/emulator" -avd qa-5588 -port 5588 -no-window -no-audio -no-boot-anim -no-snapshot \
+     >"$ANDROID_AVD_HOME/emulator.log" 2>&1 &
+   ```
+
+   It is ready, after about a minute, when `adb -s "$QA_ANDROID_SERIAL" shell getprop sys.boot_completed` says `1`.
+
+2. **Build.** A release build, with a `TMPDIR` of its own: from the shared bundler cache a build once took another build's sign-in address.
+
+   ```sh
+   cd mobile && yarn install --frozen-lockfile &&
+     CI=1 npx expo prebuild --platform android --clean --no-install && cd android &&
+     TMPDIR="$(mktemp -d)" EXPO_PUBLIC_EAS_PROJECT_ID=$(jq -er .build.production.env.EXPO_PUBLIC_EAS_PROJECT_ID ../eas.json) \
+     ./gradlew --no-daemon -PreactNativeArchitectures=arm64-v8a :app:assembleRelease &&
+     adb -s "$QA_ANDROID_SERIAL" install -r app/build/outputs/apk/release/app-release.apk &&
+     adb -s "$QA_ANDROID_SERIAL" shell am start -n co.bex.mobile/.MainActivity
+   ```
+
+3. **Driver.** `read` prints each text on the screen after the point to tap, which is also its pixel in a screenshot. From the repo root:
+
+   ```sh
+   python3 scripts/qa-mobile.py read
+   python3 scripts/qa-mobile.py type --clear 'text'
+   adb -s "$QA_ANDROID_SERIAL" shell input tap 540 1377
+   adb -s "$QA_ANDROID_SERIAL" shell input swipe 540 1900 540 700 400
+   adb -s "$QA_ANDROID_SERIAL" shell input keyevent 66   # Enter; 4 is Back
+   adb -s "$QA_ANDROID_SERIAL" exec-out screencap -p >/abs/shot.png
+   adb -s "$QA_ANDROID_SERIAL" shell "am start -a android.intent.action.VIEW -d 'bex:///…' co.bex.mobile"
+   ```
+
+   `read` fails while the screen keeps changing, as a busy live log does: take a screenshot then. **Never run `uiautomator dump` yourself.** It prints the password that Chrome's form holds in plain text, although the screen shows dots; `read` hides it.
+
+   `qa-mobile.py`'s other commands drive the iOS simulator, whatever `QA_ANDROID_SERIAL` says. The largest text is `adb … shell settings put system font_scale 2.0`; TalkBack without a finger is in `mobile/e2e/m9-side-drawer.md`.
+
+4. **Sign in.** Tap **Continue securely**, and **Use without an account** on Chrome's first page. Then follow § 1 from step 2 on, with the same two `--type-field` commands: `read` must show `[focused]` on the Password line before you type the password, and `input keyevent 66` stands for `key return`. Never tap **Show password**, nor **Save** on "Save password?".
+5. **End.** **Log out** in the app, then `bash scripts/qa-login.sh --logout-android <the time noted in § 1>`, once for each sign-in. It ends the browser's session under the rules of `--logout-iphone`. Then `adb -s "$QA_ANDROID_SERIAL" emu kill`, and delete the emulator's directory.

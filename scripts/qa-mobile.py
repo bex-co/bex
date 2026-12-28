@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Drive the bex mobile app in the iOS simulator as the QA user.
+"""Drive the bex mobile app as the QA user, in the iOS simulator and in part on an Android emulator.
 
     python3 scripts/qa-mobile.py COMMAND ...
 
 The /qa-find-bugs-mobile hunt (.claude/skills/qa-find-bugs-mobile/SKILL.md)
-drives the app through this script. Every command acts on the only booted iOS
-simulator and names it; none or several booted is an error, as in expo-mcp.
+drives the app through this script. Except on Android (below), every command
+acts on the only booted iOS simulator and names it; none or several booted is an
+error, as in expo-mcp.
 
   screenshot OUT.png [--full]   the screen, one image pixel per iOS point, so a
                                 position read off the image is a `tap` position
@@ -20,6 +21,9 @@ simulator and names it; none or several booted is an error, as in expo-mcp.
                                 printed: `scripts/qa-login.sh --type-field`
                                 calls this with the QA credentials
   key return|tab|delete|escape
+  read                          Android only: each text on the emulator's screen
+                                after the point to tap, "(hidden)" for what a
+                                password field holds
   unlocked                      exit 1 when the Mac's screen is locked or a
                                 password dialog is open on it, which stops type
                                 and key; needs no simulator
@@ -33,13 +37,20 @@ test of our own, built once per version of Xcode and of this script into
 ~/Library/Caches/bex-qa-mobile. When that test does not start, which touches
 nothing, they restart the simulator's test daemon and try once more, unless
 another test is using the daemon. tools and call run the expo-mcp locked in
-tools/expo-mcp (`npm ci --prefix tools/expo-mcp --ignore-scripts`). type and key
-post events through macOS, which needs the terminal's Accessibility permission.
-They bring the device's window and Simulator.app to the front, stop as soon as
-another app takes it, and exit 1 when the device has no window there.
-Keys go to the Simulator process alone, so a password can never land in another
-window. On a locked Mac, or behind a password dialog, they exit 1:
-unlocking it or answering the dialog is the user's to do.
+tools/expo-mcp (`npm ci --prefix tools/expo-mcp --ignore-scripts`).
+
+In the simulator, type and key post events through macOS, which needs the
+terminal's Accessibility permission. They bring the device's window and
+Simulator.app to the front, stop as soon as another app takes it, and exit 1 when
+the device has no window there. Keys go to the Simulator process alone, so a
+password can never land in another window. On a locked Mac, or behind a password
+dialog, they exit 1: unlocking it or answering the dialog is the user's to do.
+
+With QA_ANDROID_SERIAL=emulator-PORT, type goes to that Android emulator instead,
+through adb, so on a locked Mac too. It first turns off the emulator's setting
+that shows each letter of a password for a moment. read needs the same variable.
+Every other command stays with the iOS simulator.
+
 Exit 0 when done, 1 when the simulator or a tool failed, 2 for usage.
 """
 
@@ -51,11 +62,14 @@ import os
 import pathlib
 import platform
 import plistlib
+import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+from xml.etree import ElementTree
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MOBILE = ROOT / "mobile"
@@ -292,6 +306,54 @@ def post_events(device, keys):
         raise Failure(reason[0] if reason else "osascript could not post the events")
 
 
+def adb(serial, *args, **kwargs):
+    """Run adb on the Android emulator with this serial, and on nothing else."""
+    if not re.fullmatch(r"emulator-\d+", serial):
+        raise Failure("QA_ANDROID_SERIAL must name an emulator, such as emulator-5588; nothing was done")
+    tools = pathlib.Path.home() / "Library/Android/sdk/platform-tools"
+    program = shutil.which("adb", path=f"{os.environ['PATH']}:{tools}")
+    if not program:
+        raise Failure(f"adb is neither on the PATH nor in {tools}")
+    # An adb that has to start its server leaves it running with a copy of this environment, so it gets no credential.
+    result = run(program, "-s", serial, *args, env={name: os.environ[name] for name in ("HOME", "PATH")}, **kwargs)
+    if result.returncode:
+        # Its own message could quote the typed text.
+        raise Failure(f"adb failed on {serial}; check that `adb devices` lists it as a device")
+    return result.stdout
+
+
+def type_on_android(serial, text, clear):
+    """Type text into the emulator's focused field."""
+    key_events(text)  # refuses what a US keyboard cannot type
+    steps = ["settings put system show_password 0"]
+    if clear:
+        steps.append("input keycombination 113 29 && input keyevent 67")  # Control-A, Delete
+    # `input text` turns %s into a space, so a real %s goes in two parts.
+    for part in text.replace("%s", "%\0s").split("\0"):
+        steps.append(f"input text {shlex.quote(part)}")
+    # On stdin, so argv holds no typed text.
+    adb(serial, "shell", input=(" && ".join(steps) + "\n").encode())
+
+
+def read_android(serial):
+    """Print what the emulator's screen says: each element that says something or has the focus, with its middle."""
+    # Chrome tells uiautomator a password in plain text. exec-out with /dev/tty leaves no file that holds it.
+    dump = adb(serial, "exec-out", "uiautomator", "dump", "/dev/tty").decode(errors="replace")
+    xml, end, _ = dump.partition("</hierarchy>")
+    if not end:
+        raise Failure("uiautomator cannot read a screen that keeps changing, as a busy live log does; "
+                      "try again or take a screenshot")
+    for node in ElementTree.fromstring(xml + end).iter("node"):
+        text = node.get("text") and ("(hidden)" if node.get("password") == "true" else node.get("text"))
+        said = " / ".join(dict.fromkeys(filter(None, (text, node.get("content-desc"), node.get("hint")))))
+        # On one line, and without the letters of an icon font.
+        said = " ".join("".join(char if char.isprintable() else " " for char in said).split())
+        said += " [focused]" * (node.get("focused") == "true")
+        left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+        if said and left < right and top < bottom:
+            print((left + right) // 2, (top + bottom) // 2, said.strip())
+
+
 def touch_test():
     """The .xctestrun of TOUCH, built on first use of this script with this Xcode."""
     version = run("xcodebuild", "-version")
@@ -465,6 +527,7 @@ def parse(argv):
     typing.add_argument("text", nargs="?")
     typing.add_argument("--env")
     typing.add_argument("--clear", action="store_true")
+    commands.add_parser("read")
     commands.add_parser("key").add_argument("name", choices=sorted(KEYS))
     commands.add_parser("unlocked")
     commands.add_parser("tools")
@@ -482,6 +545,18 @@ def parse(argv):
 
 def main(argv):
     args = parse(argv)
+    serial = os.environ.get("QA_ANDROID_SERIAL")
+    if args.command == "type":
+        text = os.environ.get(args.env, "") if args.env else args.text
+        if not text:
+            raise Failure(f"{args.env or 'TEXT'} is empty; nothing was typed")
+        if serial is not None:
+            type_on_android(serial, text, args.clear)
+            print(f"{serial}\ntyped")
+            return
+    if args.command == "read":
+        read_android(serial or "")
+        return
     if args.command == "tools":
         with ExpoMcp() as mcp:
             for tool in mcp.request("tools/list", {})["tools"]:
@@ -508,9 +583,6 @@ def main(argv):
         touch(device, X1=args.x1, Y1=args.y1, X2=args.x2, Y2=args.y2)
         print("dragged")
     elif args.command == "type":
-        text = os.environ.get(args.env, "") if args.env else args.text
-        if not text:
-            raise Failure(f"{args.env or 'TEXT'} is empty; nothing was typed")
         post_events(device, key_events(text, args.clear))
         print("typed")
     elif args.command == "key":
