@@ -198,8 +198,9 @@ func absentIDArgs(t *testing.T, tool *mcp.Tool, named map[ids.Kind]string) (args
 }
 
 // bareNotFound matches a not-found that does not say what it did not find:
-// "not found" alone, or after a colon.
-var bareNotFound = regexp.MustCompile(`(^|: )not found`)
+// "not found" alone, or after a colon. Render's lists say it next, `not found:
+// service: <id>` (w6/477); an id there is no kind.
+var bareNotFound = regexp.MustCompile(`(^|: )not found($|[^:]|: ?$|: [a-z]{3}-)`)
 
 // TestMCPAbsentIDNamesItsKind (w34-routine/586): every by-id MCP tool, called with ids
 // nothing holds, says what kind of resource it did not find, whether the call
