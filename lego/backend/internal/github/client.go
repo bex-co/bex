@@ -63,6 +63,7 @@ const (
 	maxInventoryItems       = 10_000
 	maxInventoryPageBytes   = 8 << 20
 	maxInventoryTotalBytes  = 64 << 20
+	maxRepoPagesAtOnce      = 4
 	maxRepoTreeBytes        = 2 << 20
 	inventoryRequestTimeout = 30 * time.Second
 )
@@ -672,7 +673,7 @@ func (c *Client) ClaimableInstallations(ctx context.Context, code string) ([]Ins
 // THIS app that the user token can reach.
 func (c *Client) listUserInstallations(ctx context.Context, userToken string) ([]Installation, error) {
 	var out []Installation
-	err := c.pagedGet(ctx, c.baseURL+"/user/installations?per_page=100", "Bearer "+userToken, "list user installations", func(body []byte) error {
+	err := c.pagedGet(ctx, c.baseURL+"/user/installations?per_page=100", "Bearer "+userToken, "list user installations", 1, func(body []byte) error {
 		var page struct {
 			Installations []struct {
 				ID      int64 `json:"id"`
@@ -1049,9 +1050,11 @@ func (r ghRepo) toRepo() Repo {
 }
 
 // ListRepos returns the bounded repository inventory the installation can
-// access, following pagination (per_page=100, GitHub `Link` header rel="next").
-// Page, item, byte, origin, cycle, and wall-clock limits prevent a connected
-// installation from consuming an API worker or GitHub quota indefinitely.
+// access, following pagination (per_page=100, GitHub `Link` header rel="next")
+// with up to maxRepoPagesAtOnce pages read at a time, because someone waits at
+// the repository picker. Page, item, byte, origin, cycle, and wall-clock limits
+// prevent a connected installation from consuming an API worker or GitHub quota
+// indefinitely.
 func (c *Client) ListRepos(ctx context.Context, installationID int64) ([]Repo, error) {
 	inventoryCtx, cancel := context.WithTimeout(ctx, inventoryRequestTimeout)
 	defer cancel()
@@ -1060,7 +1063,7 @@ func (c *Client) ListRepos(ctx context.Context, installationID int64) ([]Repo, e
 		return nil, err
 	}
 	var repos []Repo
-	err = c.pagedGet(inventoryCtx, c.baseURL+"/installation/repositories?per_page=100", "token "+tok.Token, "list repos", func(body []byte) error {
+	err = c.pagedGet(inventoryCtx, c.baseURL+"/installation/repositories?per_page=100", "token "+tok.Token, "list repos", maxRepoPagesAtOnce, func(body []byte) error {
 		var page struct {
 			Repositories []ghRepo `json:"repositories"`
 		}
@@ -1082,45 +1085,55 @@ func (c *Client) ListRepos(ctx context.Context, installationID int64) ([]Repo, e
 }
 
 // pagedGet walks a bounded Link-paginated GitHub collection (per_page=100,
-// rel="next"), invoking onPage with each raw response body. authorization is
-// the full header value (scheme included) — installation tokens use "token …",
-// user tokens "Bearer …". One copy of the loop for the three paginated readers
-// (repos, branches, user installations).
-func (c *Client) pagedGet(ctx context.Context, url, authorization, opDesc string, onPage func(body []byte) error) error {
+// rel="next"), invoking onPage with each raw response body, in page order.
+// authorization is the full header value (scheme included) — installation
+// tokens use "token …", user tokens "Bearer …". One copy of the loop for the
+// three paginated readers (repos, branches, user installations).
+//
+// Up to atOnce pages are read at a time; 1 reads one after another. The second
+// page is asked for with the first, before anything says it exists, and the
+// first page's rel="last" says how far the later ones go. The walk still
+// follows rel="next": a page read ahead is used only when the link names it, so
+// one past the end is dropped, whatever it answered.
+func (c *Client) pagedGet(ctx context.Context, url, authorization, opDesc string, atOnce int, onPage func(body []byte) error) error {
+	// Returning cancels the pages still being read ahead.
 	inventoryCtx, cancel := context.WithTimeout(ctx, inventoryRequestTimeout)
 	defer cancel()
+	firstURL, last := url, 2
+	ahead := map[int]chan inventoryPage{}
 	seen := map[string]struct{}{url: {}}
 	totalBytes := 0
-	for page := 0; url != ""; page++ {
-		if page >= maxInventoryPages {
+	for page := 1; url != ""; page++ {
+		if page > maxInventoryPages {
 			return errInventoryBound
 		}
-		req, err := http.NewRequestWithContext(inventoryCtx, http.MethodGet, url, nil)
-		if err != nil {
-			return err
+		for n := page + 1; n < page+atOnce && n <= min(last, maxInventoryPages); n++ {
+			if ahead[n] != nil {
+				continue
+			}
+			answer := make(chan inventoryPage, 1)
+			ahead[n] = answer
+			go func() {
+				answer <- c.getInventoryPage(inventoryCtx, firstURL+"&page="+strconv.Itoa(n), authorization, opDesc)
+			}()
 		}
-		req.Header.Set("Authorization", authorization)
-		req.Header.Set("Accept", acceptHeader)
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return fmt.Errorf("github: %s: %w", opDesc, err)
+		var got inventoryPage
+		if ahead[page] != nil && pageNumber(url) == page {
+			got = <-ahead[page]
+		} else {
+			got = c.getInventoryPage(inventoryCtx, url, authorization, opDesc)
 		}
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxInventoryPageBytes+1))
-		nextURL := nextLink(resp.Header.Get("Link"))
-		resp.Body.Close()
-		if readErr != nil {
-			return fmt.Errorf("github: read %s response: %w", opDesc, readErr)
+		if got.err != nil {
+			return got.err
 		}
-		if len(body) > maxInventoryPageBytes || totalBytes+len(body) > maxInventoryTotalBytes {
+		totalBytes += len(got.body)
+		if totalBytes > maxInventoryTotalBytes {
 			return errInventoryBound
 		}
-		totalBytes += len(body)
-		if resp.StatusCode != http.StatusOK {
-			return newAPIError(resp, body)
-		}
-		if err := onPage(body); err != nil {
+		if err := onPage(got.body); err != nil {
 			return err
 		}
+		nextURL := nextLink(got.link)
 		if nextURL != "" {
 			if !sameOrigin(c.baseURL, nextURL) {
 				return errInventoryBound
@@ -1130,9 +1143,53 @@ func (c *Client) pagedGet(ctx context.Context, url, authorization, opDesc string
 			}
 			seen[nextURL] = struct{}{}
 		}
+		last = max(last, pageNumber(linkTo(got.link, "last")))
 		url = nextURL
 	}
 	return nil
+}
+
+// inventoryPage is one page of a paginated collection: its body and Link
+// header, or why it could not be read.
+type inventoryPage struct {
+	body []byte
+	link string
+	err  error
+}
+
+func (c *Client) getInventoryPage(ctx context.Context, url, authorization, opDesc string) inventoryPage {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return inventoryPage{err: err}
+	}
+	req.Header.Set("Authorization", authorization)
+	req.Header.Set("Accept", acceptHeader)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return inventoryPage{err: fmt.Errorf("github: %s: %w", opDesc, err)}
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxInventoryPageBytes+1))
+	if err != nil {
+		return inventoryPage{err: fmt.Errorf("github: read %s response: %w", opDesc, err)}
+	}
+	if len(body) > maxInventoryPageBytes {
+		return inventoryPage{err: errInventoryBound}
+	}
+	if resp.StatusCode != http.StatusOK {
+		return inventoryPage{err: newAPIError(resp, body)}
+	}
+	return inventoryPage{body: body, link: resp.Header.Get("Link")}
+}
+
+// pageNumber is the page a GitHub collection URL names, or 0.
+func pageNumber(url string) int {
+	u, err := neturl.Parse(url)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(u.Query().Get("page"))
+	return n
 }
 
 // ghBranch is one entry of GitHub's list-branches response.
@@ -1151,7 +1208,7 @@ func (c *Client) ListBranches(ctx context.Context, installationID int64, owner, 
 		return nil, err
 	}
 	var branches []string
-	err = c.pagedGet(inventoryCtx, c.baseURL+"/repos/"+owner+"/"+repo+"/branches?per_page=100", "token "+tok.Token, "list branches", func(body []byte) error {
+	err = c.pagedGet(inventoryCtx, c.baseURL+"/repos/"+owner+"/"+repo+"/branches?per_page=100", "token "+tok.Token, "list branches", 1, func(body []byte) error {
 		var page []ghBranch
 		if err := json.Unmarshal(body, &page); err != nil {
 			return fmt.Errorf("github: decode branches response: %w", err)
@@ -1375,7 +1432,10 @@ func (c *Client) GetBranch(ctx context.Context, token, owner, repo, branch strin
 }
 
 // nextLink extracts the rel="next" URL from a GitHub `Link` header, or "".
-func nextLink(header string) string {
+func nextLink(header string) string { return linkTo(header, "next") }
+
+// linkTo extracts the URL of one rel from a GitHub `Link` header, or "".
+func linkTo(header, rel string) string {
 	if header == "" {
 		return ""
 	}
@@ -1384,14 +1444,14 @@ func nextLink(header string) string {
 		if len(segs) < 2 {
 			continue
 		}
-		var isNext bool
+		var isRel bool
 		for _, s := range segs[1:] {
-			if strings.TrimSpace(s) == `rel="next"` {
-				isNext = true
+			if strings.TrimSpace(s) == `rel="`+rel+`"` {
+				isRel = true
 				break
 			}
 		}
-		if !isNext {
+		if !isRel {
 			continue
 		}
 		u := strings.TrimSpace(segs[0])

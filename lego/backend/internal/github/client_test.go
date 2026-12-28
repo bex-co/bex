@@ -33,6 +33,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -760,7 +761,7 @@ func TestListReposEnforcesInventoryBounds(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			keyPEM, _ := testKeyPEM(t)
-			calls := 0
+			var calls atomic.Int32
 			var srv *httptest.Server
 			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
@@ -768,10 +769,11 @@ func TestListReposEnforcesInventoryBounds(t *testing.T) {
 					w.WriteHeader(http.StatusCreated)
 					fmt.Fprint(w, `{"token":"ghs_x","expires_at":"2026-07-11T13:00:00Z"}`)
 				case "/installation/repositories":
-					calls++
+					calls.Add(1)
 					switch tc.mode {
 					case "page":
-						w.Header().Set("Link", fmt.Sprintf(`<%s/installation/repositories?page=%d>; rel="next"`, srv.URL, calls))
+						next := max(pageNumber(r.URL.String()), 1) + 1
+						w.Header().Set("Link", fmt.Sprintf(`<%s/installation/repositories?per_page=100&page=%d>; rel="next"`, srv.URL, next))
 						fmt.Fprint(w, `{"repositories":[]}`)
 					case "items":
 						items := strings.TrimSuffix(strings.Repeat(`{"id":1},`, maxInventoryItems+1), ",")
@@ -793,10 +795,138 @@ func TestListReposEnforcesInventoryBounds(t *testing.T) {
 			if _, err := c.ListRepos(context.Background(), 7); !errors.Is(err, errInventoryBound) {
 				t.Fatalf("%s bound error = %v, want inventory bound", tc.mode, err)
 			}
-			if tc.mode == "page" && calls != maxInventoryPages {
-				t.Fatalf("page calls = %d, want exactly %d", calls, maxInventoryPages)
+			if got := calls.Load(); tc.mode == "page" && got != maxInventoryPages {
+				t.Fatalf("page calls = %d, want exactly %d", got, maxInventoryPages)
 			}
 		})
+	}
+}
+
+// repoPagesServer mints tokens and hands each repository page's number to
+// servePage. A list still waiting after 10 s fails instead of hanging.
+func repoPagesServer(t *testing.T, servePage func(w http.ResponseWriter, r *http.Request, url string, page int)) (*Client, context.Context) {
+	t.Helper()
+	keyPEM, _ := testKeyPEM(t)
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	mux.HandleFunc("/app/installations/7/access_tokens", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(w, `{"token":"ghs_x","expires_at":"2026-07-11T13:00:00Z"}`)
+	})
+	mux.HandleFunc("/installation/repositories", func(w http.ResponseWriter, r *http.Request) {
+		servePage(w, r, srv.URL+"/installation/repositories?per_page=100&page=", max(pageNumber(r.URL.String()), 1))
+	})
+	c, err := NewClient(Config{AppID: "1", PrivateKey: keyPEM, Slug: "bex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.baseURL = srv.URL
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	return c, ctx
+}
+
+// TestListReposReadsPagesTogether holds pages 1 and 2 until both were asked
+// for, then pages 3 to 6 until all four were: a list that read them one after
+// another would never finish.
+func TestListReposReadsPagesTogether(t *testing.T) {
+	const pages = 9
+	firstTwo, nextFour := make(chan struct{}, 2), make(chan struct{}, maxRepoPagesAtOnce)
+	// together waits until arrived is full, or the list has given up.
+	together := func(r *http.Request, arrived chan struct{}) {
+		arrived <- struct{}{}
+		for len(arrived) < cap(arrived) && r.Context().Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	var inFlight, most atomic.Int32
+	var asked [pages + 1]atomic.Int32
+	c, ctx := repoPagesServer(t, func(w http.ResponseWriter, r *http.Request, url string, page int) {
+		n := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for old := most.Load(); n > old && !most.CompareAndSwap(old, n); old = most.Load() {
+		}
+		if page > pages {
+			t.Errorf("asked for page %d of %d", page, pages)
+			return
+		}
+		if asked[page].Add(1) > 1 {
+			t.Errorf("page %d asked for twice", page)
+			return
+		}
+		switch {
+		case page <= 2:
+			together(r, firstTwo)
+		case page <= 2+maxRepoPagesAtOnce:
+			together(r, nextFour)
+		}
+		if page < pages {
+			w.Header().Set("Link", fmt.Sprintf(`<%s%d>; rel="next", <%s%d>; rel="last"`, url, page+1, url, pages))
+		}
+		fmt.Fprintf(w, `{"repositories":[{"id":%d}]}`, page)
+	})
+
+	repos, err := c.ListRepos(ctx, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range repos {
+		if r.ID != int64(i+1) {
+			t.Fatalf("repositories out of page order: %+v", repos)
+		}
+	}
+	if len(repos) != pages {
+		t.Errorf("got %d repositories, want one from each of %d pages", len(repos), pages)
+	}
+	if got := most.Load(); got != maxRepoPagesAtOnce {
+		t.Errorf("%d pages in flight at most, want %d", got, maxRepoPagesAtOnce)
+	}
+}
+
+// TestListReposOnePageDoesNotWaitForTheSecond: page 2 is asked for before
+// page 1 says there is none, and a list of one page neither waits for its
+// answer nor fails with it.
+func TestListReposOnePageDoesNotWaitForTheSecond(t *testing.T) {
+	secondAsked, secondEnded := make(chan struct{}), make(chan struct{})
+	c, ctx := repoPagesServer(t, func(w http.ResponseWriter, r *http.Request, _ string, page int) {
+		if page == 2 {
+			close(secondAsked)
+			<-r.Context().Done()
+			close(secondEnded)
+			return
+		}
+		select {
+		case <-secondAsked:
+		case <-r.Context().Done():
+		}
+		fmt.Fprint(w, `{"repositories":[{"id":1}]}`)
+	})
+	repos, err := c.ListRepos(ctx, 7)
+	if err != nil || len(repos) != 1 {
+		t.Fatalf("ListRepos = %+v, %v; want page 1's repository", repos, err)
+	}
+	select {
+	case <-secondEnded:
+	case <-ctx.Done():
+		t.Error("the read of page 2 outlived the list")
+	}
+}
+
+// TestListReposFailsWithALaterPage: a page read ahead that the list does need
+// fails the list, as it did when pages were read one after another.
+func TestListReposFailsWithALaterPage(t *testing.T) {
+	c, ctx := repoPagesServer(t, func(w http.ResponseWriter, _ *http.Request, url string, page int) {
+		if page == 2 {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Link", fmt.Sprintf(`<%s2>; rel="next", <%s2>; rel="last"`, url, url))
+		fmt.Fprint(w, `{"repositories":[{"id":1}]}`)
+	})
+	var apiErr *APIError
+	if repos, err := c.ListRepos(ctx, 7); !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("ListRepos = %+v, %v; want page 2's 403", repos, err)
 	}
 }
 
