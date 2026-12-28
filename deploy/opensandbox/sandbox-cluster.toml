@@ -35,10 +35,11 @@ type = "kubernetes"
 # pin. batchsandbox-template.yaml's bex.co/execd label ships with it too.
 # Its helper knows contract v2, whose exit log names the signal that ended a
 # sandbox run session's command (w22/m1208); a Pod with an older helper runs
-# sessions through the shell wrapper. In a customer's own image with Docker in
-# it, bootstrap.sh makes plain `dockerd` start (w9-routine/169).
+# sessions through the shell wrapper. In a customer's own image bootstrap.sh
+# makes plain `dockerd` start (w9-routine/169), also where Docker is installed
+# later (w9-routine/179).
 # Published by sandbox-execd-image.yml; pinned here by digest.
-execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-7a0163ba817a94adbf15c3626a86113aff582cdd@sha256:88cc1947d4e22d86dd57a624ba9fabd78112b764527708da7ee9526d58eb2523"
+execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-cf0a99fe6710ba22fad9fce4aa0a78cbf56361f8@sha256:93cc969431b9ac7f4729b50dfda9463d7284e8a501670f577beaf7aa13dc510c"
 
 # gVisor is the host/kernel boundary. A missing RuntimeClass fails scheduling
 # rather than falling back to runc. `gvisor-docker` is gVisor with the raw
