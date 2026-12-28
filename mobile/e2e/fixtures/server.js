@@ -108,6 +108,12 @@ const SERVICE_METRICS = {
   BANDWIDTH: ["MB", 2],
 };
 
+const inviter = {
+  inviterName: "Fixture teammate",
+  inviterEmail: "teammate@example.com",
+  alreadyMember: false,
+};
+
 const only = (id, item) => (args) => (args.id === id ? item() : null);
 
 /** What each query answers. A field that a query asks for and the answer lacks
@@ -135,6 +141,16 @@ const queries = {
   }),
   viewerWorkspaceInvites: () => [],
   viewerOrganizationInvites: () => [],
+  workspaceInvitePreview: () => ({
+    workspaceId: "tea-invited",
+    workspaceName: "Invited workspace",
+    ...inviter,
+  }),
+  organizationInvitePreview: () => ({
+    organizationId: "org-invited",
+    organizationName: "Invited organization",
+    ...inviter,
+  }),
   projects: () => [],
   services: () => [service()],
   databases: () => [database()],

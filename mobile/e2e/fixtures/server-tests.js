@@ -32,6 +32,7 @@ const variablesOf = (operationName) => ({
   ownerId: "tea-fixture",
   name: "CPU",
   limit: 20,
+  token: "0".repeat(32),
 });
 
 test("every query of the app gets an answer that fits the schema", async () => {
