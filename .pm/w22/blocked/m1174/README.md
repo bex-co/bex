@@ -1,6 +1,6 @@
 # w22 · m1174 — A build's image push starts when the image export ends, not after the layer-cache export
 
-**Worker:** worker22 **Goal:** a build reports success and its deploy starts as soon as the image is pushed; exporting the layer cache for the next build no longer sits between the two. **Status:** todo (the user judged definition of done 3 on 2026-12-28, see the last section; t007 is next. Was: t001–t006 done; definition of done 2 holds, and point 3 holds for Dockerfile builds and the cache hit rate, but the native p50 fell 4.9 s of the 10 s asked; t007 waits for the user's call on that clause)
+**Worker:** worker22 **Goal:** a build reports success and its deploy starts as soon as the image is pushed; exporting the layer cache for the next build no longer sits between the two. **Status:** blocked (t001–t006 done. The user judged definition of done 3's native clause met on 2026-12-28, but production has run every cached build in the order before this milestone since 2026-12-26T23:00Z, while its builds hold the bucket-wide cache key; t007 waits, see the last section)
 
 ## Tasks (in order)
 
@@ -22,9 +22,11 @@ Total: **7 tasks, ~8h35m**.
 2. On production, a Dockerfile and a native fixture in `bex-canary` each start their push within 2 s of the image export ending, and log `Build successful` before the cache export ends.
 3. Over 7 days of builds after the pin, command end → `Build successful` falls by at least 7 s at p50 and 60 s at p90 for Dockerfile builds, and by at least 10 s at p50 for native builds, with the cache hit rate unchanged.
 
+**Amended 2026-12-28 (Render parity first, [AGENTS.md](../../../../AGENTS.md)):** a Dockerfile build exports its layer cache before its push again, as Render's build log shows ([w22/117](../../done/117.md), `22a2906b9e`), and that order stays ([w22/123](../../done/123.md), closed 2026-12-28 with no sign-off of the divergence). The Dockerfile clauses of points 2 and 3 held under this milestone's order (the 2026-12-15 walk and the 2026-12-18 to 2026-12-22 reading below) and are not read again. Points 2 and 3 now ask about native builds alone.
+
 ## Progress (2026-12-14)
 
-- **t001, t002, t005, t006 done.** [ADR060 § D3 amendment (w22/m1174)](../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w22m1174--the-push-starts-when-the-image-is-whole) records the design.
+- **t001, t002, t005, t006 done.** [ADR060 § D3 amendment (w22/m1174)](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w22m1174--the-push-starts-when-the-image-is-whole) records the design.
   - **Solves (t001).** BuildKit's `$BUILDCTL` is a wrapper (`buildctlWrapper`, `lego/operator/internal/build/solves.go`). It runs the image's solve exactly as asked and writes `/output/bex-image-ready`. Once the push has ended, it runs the cache's solve, the same build with `--export-cache` in place of `--output`, and a native build's `$XDG_CACHE_HOME` archive, and writes `/output/bex-cache-ready`. The daemon's GC is off, so the cache's solve finds every step. A failed cache solve empties `/cache-out` and leaves the build successful. The Dockerfile log no longer shows the cache solve; a native build's display keeps its seconds.
   - **Containers (t002).** BuildKit is a regular container beside `push` and `cache-save`, which wait for its files. The markers are files, and "BuildKit ended" is a FIFO it holds open while it runs. That covers the item's failure marker, an OOM kill included, without BuildKit having to write anything. A push that sees BuildKit end without the image exits 92 and decides nothing; BuildKit's own exit fails the build with the reason and log it had before. `cache-save` without the cache stores nothing.
   - **No solve while the push runs.** The cache's solve waits for the push to end, which the push says through a FIFO of its own in a `push-state` volume. A solve can run tenant code again (a Dockerfile's `# syntax` frontend) in the pod's network, which the push's credential crosses to the plain-HTTP Zot. A signed build and one on the shared push credential (no per-App registry users) keep BuildKit as an init container ahead of the push, as before. ADR022 and ADR034 record the residual: BuildKit's idle container is up during the push.
@@ -99,7 +101,7 @@ Total: **7 tasks, ~8h35m**.
   - The `bex-build-cache-s3` Secret did not exist in `bex-build` until 2026-12-20T02:43Z, its creation time, so those builds ran uncached. Every restore and save since then has reached the store.
   - Before the rebuild, every save stored a cache under this change (15 of 15, above). The hit rate in the table counts only the restores that reached the store.
 - **Why the native p50 falls short.**
-  - Native times form two clusters. A service's first build sends its whole image: `Uploaded in` reads 68–90 s on first deploys and 14–20 s on later ones ([w8-routine/478](../../w8-routine/done/478.md), [w8-routine/m985](../../w8-routine/done/m985/README.md)).
+  - Native times form two clusters. A service's first build sends its whole image: `Uploaded in` reads 68–90 s on first deploys and 14–20 s on later ones ([w8-routine/478](../../../w8-routine/done/478.md), [w8-routine/m985](../../../w8-routine/done/m985/README.md)).
   - Here 30 first builds read p50 86.7 s, and 36 later builds p50 21.8 s. The fleet p50 sits in whichever cluster holds the middle build, so it follows the share of first builds (45% here) more than the seconds this change removes.
   - Read by time, the builds to 2026-12-22T04:52Z give p50 72.1 s (n=42), above the before figure. The 24 builds after that read lower, most of them QA redeploys.
   - Per build, the seconds this change moved after the verdict are about what the before figures predicted. Prometheus holds 59 native builds:
@@ -128,7 +130,7 @@ Total: **7 tasks, ~8h35m**.
   - The cold Dockerfile build's cache export took 4 s, less than the gap from the verdict to the deploy's start, so nothing could be read during it.
 - **t004, the logs.** Loki no longer holds a build log from before the change, so the before side comes from `9e3d0fb1c7`'s message and the code it replaced.
   - **Native:** Render shows `==> Uploading build...`, `==> Uploaded in N.Ns. Compression took N.Ns`, `==> Build successful 🎉` and `==> Deploying...` (the captures cited in `docs/render-artifacts/live-deploy-following.md`). bex shows the same lines in the same order, before and after this change. Only the figure changed: it no longer counts the cache export (`Uploaded in 94.9s. Compression took 4.6s` on the cold fixture). No difference.
-  - **Dockerfile:** Render's log (openclaw/openclaw#3754) ends BuildKit's transcript with `#21 exporting cache to client directory` … `#21 DONE 19.3s`, then shows `Pushing image to registry...` and `Upload succeeded`. bex's log did the same before this change. It now goes from the image's `#13 DONE 0.1s` straight to `Pushing image to registry...`: the cache's step is gone from the log, and the verdict comes before it. Filed as [w22/117](../done/117.md), which put a Dockerfile build's cache export back ahead of its push (`22a2906b9e`).
+  - **Dockerfile:** Render's log (openclaw/openclaw#3754) ends BuildKit's transcript with `#21 exporting cache to client directory` … `#21 DONE 19.3s`, then shows `Pushing image to registry...` and `Upload succeeded`. bex's log did the same before this change. It now goes from the image's `#13 DONE 0.1s` straight to `Pushing image to registry...`: the cache's step is gone from the log, and the verdict comes before it. Filed as [w22/117](../../done/117.md), which put a Dockerfile build's cache export back ahead of its push (`22a2906b9e`).
 - **Fixtures:** both free, $0 at list price. The Docker service lived 21:54:15–22:02:05 (8 min) and the Node service 21:57:06–22:02:05 (5 min). Each `DELETE` answered 204 and then `GET` 404. `bex-canary` lists only `hello-go` and `bex-canary`, no build pod or Job of theirs is left, and the QA session is logged out.
 - **Remaining gate, for the user (`/unblock w22`).** Definition of done 3 asks the native p50 to fall by at least 10 s, and it fell 4.9 s. Is the clause met by the per-build reading above?
   - The verdict of every native build now precedes its cache export and archive: means 6.8 s + 6.0 s, p50 7.9 s + 2.8 s. The fleet mean fell 15.2 s.
@@ -145,9 +147,9 @@ Total: **7 tasks, ~8h35m**.
   - Native builds (129, from Prometheus): the cache export took p50 10.9 s and p95 28 s, and archiving the cache directory p50 2.4 s and p95 42 s.
   - Root cause: `--export-cache` runs in the same `buildctl` call as the image output, the archive solve runs after the image solve, and the BuildKit step is an init container, so the push (a regular container) starts only after all of it.
   - Checked and fine: the push container is throttled in 0.76% of periods, Zot peaks at 0.55 cores unthrottled, queue time is about 0, and tenant pod scheduling is 1 s at p90.
-- **Goal linkage:** pillar 1, [ADR008](../../../docs/ADR008-vision.md). Deploys are the core of a Render alternative, and every build pays this.
+- **Goal linkage:** pillar 1, [ADR008](../../../../docs/ADR008-vision.md). Deploys are the core of a Render alternative, and every build pays this.
 - **Expected outcome:** every deploy goes out sooner after its build: seconds at the median, about a minute at the tail of Dockerfile builds.
-- **Why now:** it is the largest avoidable wait after a build command ends, and [w33/m569](../../w33/done/m569/README.md) already took the cache save off the critical path, so this finishes that work.
+- **Why now:** it is the largest avoidable wait after a build command ends, and [w33/m569](../../../w33/done/m569/README.md) already took the cache save off the critical path, so this finishes that work.
 - **Render parity included:** the build log's `Uploaded in` figure and the moment `Build successful` appears change.
 
 ## Unblock record (2026-12-28, `/unblock w22`): definition of done 3's native clause is met by the per-build reading
@@ -156,3 +158,21 @@ Total: **7 tasks, ~8h35m**.
 - **Source:** the user's decision, the recommended choice.
 - **Decision:** the native clause of definition of done 3 (command end → `Build successful` falling by at least 10 s at p50) is judged by the per-build reading, and holds: every native build's verdict now precedes its cache export and archive (means 6.8 s and 6.0 s), and the fleet mean fell 15.2 s. The fleet p50 fell 4.9 s because of the share of first builds, whose upload w8-routine/m985 shortens.
 - **Next (worker):** run t007 and close the milestone against t003's reading and this record.
+
+## Parked again (2026-12-28, `/loopx w22`): production runs the order before this milestone while its builds hold the bucket-wide cache key
+
+- **Affected:** t007. **Source:** verified evidence. The decision above stands; a fact it rests on changed on production, so this is a new gate, not the same question again.
+- **What changed.** `3e03e667cd` (2026-12-26, [ADR060 § D3 amendment (2026-12-26)](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-2026-12-26--buildkit-ends-before-a-step-holds-the-bucket-wide-cache-key)) runs BuildKit as the last init container, and starts the push and `cache-save` once it has ended, for every build whose `cache-save` holds the bucket-wide key. That is every cached build while `BEX_BUILD_CACHE_KEYS` is unset.
+  - A native build's layer-cache export and `$XDG_CACHE_HOME` archive come before its push again, and its verdict follows them: about 11 s on average by that commit's figures (283 native builds over 7 days, export p50 8.3 s, archive p50 2.2 s).
+  - Under `BEX_BUILD_CACHE_KEYS=workspace`, a native build has this milestone's order again with no code change.
+- **On production (read-only, 2026-12-28T07:30Z).**
+  - The first pin carrying `3e03e667cd` was `2cf598e69a2b` (`2852ac149b`, 2026-12-26T22:32Z). The operator pod running now started at 2026-12-28T01:59:43Z, on pin `af22c9386f59` (`75072d4762`).
+  - Its manager sets `BEX_BUILD_CACHE=s3` and no `BEX_BUILD_CACHE_KEYS`. The minter's Secret, `bex-system/bex-build-cache-minter`, does not exist.
+  - kube-state-metrics (`kube_pod_container_info` in `bex-build`, the 4 days to 07:30Z): 228 build pods with a push and a `cache-save` ran BuildKit beside the push, the last created 2026-12-26T21:06:39Z. 108 ran no `buildkit` regular container, so BuildKit ran ahead of both, the first created 2026-12-26T23:00:10Z and the last 2026-12-28T07:29:00Z.
+  - The 4 build Jobs in `bex-build` with a `cache-save` list BuildKit among their init containers.
+- **So the decision's premise does not hold on production now.** Since about 2026-12-26T23:00Z every native build's verdict follows its cache export and archive again, and definition of done 2's native clause does not hold. The per-build reading above stays true of its window, 2026-12-18 to 2026-12-22.
+- **Definition of done 1 still holds.** In `lego/operator`, `go test ./internal/build/` passes `TestTheImagesSolveCarriesNoCacheExport` (native, S3 and registry), `TestThePushWaitsForTheImageAlone`, `TestAPushWithoutAnImageEndsWithoutAWord`, `TestAFailedCacheExportLeavesTheBuildSuccessful`, `TestAFailedImageSolveIsBuildKitsFailureNotThePushs`, `TestBuildKitRunsBesideThePushOnTheSameRequest` and `TestBuildKitAheadOfThePushExportsItsCacheWithoutOne`.
+- **No item owns the switch.** `106d9ec318` shipped workspace keys switched off. `scripts/build-cache-s3-credentials.sh provision minter` installs the minter's Secret with the Wasabi account's root key, and the switch moves every production build to a key of its workspace's own and a new cache root, so each App's next build runs uncached once ([ADR060 § D3, amended 2026-12-21](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w9-routinem492--the-s3-backend-off-zot)). That production credential change is outside this milestone, and this worker leaves it to the user.
+- **Gate, for the user (`/unblock w22`).** One of:
+  1. Provision the minter (`scripts/build-cache-s3-credentials.sh provision minter`, then `verify minter`) and set `BEX_BUILD_CACHE_KEYS=workspace` on the operator. Then a native fixture in `bex-canary`, built cold and warm, reads definition of done 2's native clause as t003 did (the push within 2 s of the image's archive, `Build successful` before `bex-cache-ready`), and t007 closes.
+  2. Close the milestone with its native order off on production until workspace keys are on, and file the switch as its own item.
