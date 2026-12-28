@@ -53,6 +53,26 @@ func TestStorageIntervalChunks(t *testing.T) {
 	}
 }
 
+// A start between two seconds, as a row written with time.Now() holds, still
+// ends at an hour boundary, counted from the second it falls in.
+func TestStorageIntervalChunksEndsForAStartBetweenSeconds(t *testing.T) {
+	hour := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	done := make(chan []sandboxUsageChunk, 1)
+	go func() {
+		chunks, _ := storageIntervalChunks(1_000_000_000, hour.Add(time.Hour-1500*time.Millisecond), 5, 0)
+		done <- chunks
+	}()
+	select {
+	case chunks := <-done:
+		if len(chunks) != 2 || !chunks[0].window.Equal(hour) || chunks[0].quantity != 2 ||
+			!chunks[1].window.Equal(hour.Add(time.Hour)) || chunks[1].quantity != 3 {
+			t.Errorf("split = %+v, want 2 GB-seconds in the first hour and 3 in the next", chunks)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the split never ended for a start 1.5 s before an hour boundary")
+	}
+}
+
 // The sizer is told when the sandbox last began to run, so that it can tell this
 // suspension's image from an earlier one still newest in the registry
 // (w9-routine/m1196). A sandbox with no start on record says nothing.

@@ -484,10 +484,12 @@ func accrueSandboxStorageTx(ctx context.Context, tx pgx.Tx, o *SandboxStorageObj
 // storageIntervalChunks splits `seconds` whole seconds from start at UTC hour
 // boundaries into decimal GB-seconds (bytes x seconds / 1e9). The remainder
 // carries the sub-unit byte-seconds across passes, so the pass cadence cannot
-// systematically round usage down.
+// systematically round usage down. The seconds count from the whole second
+// start falls in: from a fraction of a second, the step before an hour
+// boundary rounds to zero seconds and the loop never ends.
 func storageIntervalChunks(bytes int64, start time.Time, seconds, remainder int64) ([]sandboxUsageChunk, int64) {
 	var chunks []sandboxUsageChunk
-	cursor := start.UTC()
+	cursor := storageSecond(start)
 	for seconds > 0 {
 		window := cursor.Truncate(time.Hour)
 		n := int64(window.Add(time.Hour).Sub(cursor) / time.Second)
