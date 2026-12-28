@@ -213,6 +213,8 @@ const ptAuth: Record<string, string> = {
     "Muitas tentativas. Tente novamente em alguns minutos.",
   "auth.submitUnanswered":
     "Nenhuma resposta chegou. Tente novamente daqui a pouco.",
+  "auth.securityKeyNameMissing":
+    "Insira o nome da chave de segurança e tente novamente.",
   "auth.accountTwoFactorRequiredTitle":
     "A autenticação de dois fatores é obrigatória",
   "auth.accountTwoFactorRequiredBody":

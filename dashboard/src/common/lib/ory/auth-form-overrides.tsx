@@ -1,8 +1,17 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import type {
   OryFlowComponentOverrides,
   OryNodeInputProps,
+  OrySettingsWebauthnProps,
 } from "@ory/elements-react";
+import { getOryComponents } from "@ory/elements-react/theme";
 import { Eye, EyeOff } from "lucide-react";
 import { oryHideCardLogo } from "@/common/lib/ory/config";
 import {
@@ -12,6 +21,10 @@ import {
   useFieldRefusal,
 } from "@/common/lib/ory/form-refusal";
 import { OryMessageContent } from "@/common/lib/ory/ory-message-content";
+import {
+  SECURITY_KEY_NAME,
+  SECURITY_KEY_NAME_MISSING,
+} from "@/common/lib/ory/ory-message-text";
 import { OryToast } from "@/common/lib/ory/ory-toast";
 import {
   AuthCardContent,
@@ -271,6 +284,8 @@ function AuthNodeInput(props: OryNodeInputProps) {
 /** Ory's own Settings input caps its width the same way. */
 const settingsInputClassName = cn(textInputClassName, "max-w-[488px]");
 
+const ADD_SECURITY_KEY = 'button[name="webauthn_register_trigger"]';
+
 /**
  * Enter in the name of a new security key adds the key. The browser would press
  * the form's first submit button instead, which removes a registered key: Ory's
@@ -284,10 +299,48 @@ function addSecurityKeyOnEnter(event: KeyboardEvent<HTMLInputElement>) {
   // A held key repeats, and a browser refuses a second key while it asks for one.
   if (event.repeat) return;
   event.currentTarget.form
-    ?.querySelector<HTMLButtonElement>(
-      'button[name="webauthn_register_trigger"]',
-    )
+    ?.querySelector<HTMLButtonElement>(ADD_SECURITY_KEY)
     ?.click();
+}
+
+const OrySecurityKeys = getOryComponents().Form.WebauthnSettings;
+
+/**
+ * Ory's security key section, which refuses a new key without a name before the
+ * browser asks for the key. Kratos refuses it only after, so the person would
+ * touch the key for nothing (w28-routine/014). It is no `required` field: that
+ * would also stop the buttons that remove a key, which submit the same form.
+ */
+function SecurityKeySettings({
+  nameInput,
+  ...props
+}: OrySettingsWebauthnProps) {
+  const [nameMissing, setNameMissing] = useState(false);
+  const refuseWithoutName = (event: MouseEvent<HTMLElement>) => {
+    const name = event.currentTarget.querySelector<HTMLInputElement>(
+      `input[name="${SECURITY_KEY_NAME}"]`,
+    );
+    const adds = (event.target as Element).closest(ADD_SECURITY_KEY);
+    if (!adds || !name || name.value.trim()) return;
+    event.stopPropagation();
+    setNameMissing(true);
+    name.focus();
+  };
+  return (
+    <div
+      onClickCapture={refuseWithoutName}
+      onInput={() => setNameMissing(false)}
+    >
+      <OrySecurityKeys
+        {...props}
+        nameInput={
+          nameMissing
+            ? { ...nameInput, messages: [SECURITY_KEY_NAME_MISSING] }
+            : nameInput
+        }
+      />
+    </div>
+  );
 }
 
 /**
@@ -311,7 +364,7 @@ function SettingsNodeInput(props: OryNodeInputProps) {
       {...inputProps}
       {...refusal}
       onKeyDown={
-        inputProps.name === "webauthn_register_displayname"
+        inputProps.name === SECURITY_KEY_NAME
           ? addSecurityKeyOnEnter
           : undefined
       }
@@ -354,9 +407,9 @@ function SettingsEmailInput({ inputProps }: OryNodeInputProps) {
 }
 
 /**
- * The Settings flow's overrides: its inputs (above), its connected accounts
- * (`sso-buttons.tsx`), and its messages, which a refused field names
- * (`form-refusal.tsx`).
+ * The Settings flow's overrides: its inputs and security keys (above), its
+ * connected accounts (`sso-buttons.tsx`), and its messages, which a refused
+ * field names (`form-refusal.tsx`).
  * Ory renders a field's own messages through `Message.Content` (its default
  * label lists `node.messages` under the field: the settings guard's refusal of
  * an email change sits on `traits.email`) and the flow-level ones through
@@ -371,7 +424,10 @@ export const orySettingsFormOverrides: OryFlowComponentOverrides = {
     Label: FieldLabel,
     SsoButton: SsoLinkButton,
   },
-  Form: { SsoSettings: SettingsSsoAccounts },
+  Form: {
+    SsoSettings: SettingsSsoAccounts,
+    WebauthnSettings: SecurityKeySettings,
+  },
   Message: { Content: OryMessageContent, Toast: OryToast },
 };
 

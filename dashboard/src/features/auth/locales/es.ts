@@ -216,6 +216,8 @@ const esAuth: Record<string, string> = {
     "Demasiados intentos. Vuelve a intentarlo en unos minutos.",
   "auth.submitUnanswered":
     "No llegó ninguna respuesta. Vuelve a intentarlo en un momento.",
+  "auth.securityKeyNameMissing":
+    "Introduce el nombre de la llave de seguridad y vuelve a intentarlo.",
   "auth.accountTwoFactorRequiredTitle":
     "Se requiere la autenticación de dos factores",
   "auth.accountTwoFactorRequiredBody":

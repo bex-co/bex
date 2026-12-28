@@ -203,6 +203,7 @@ const koAuth: Record<string, string> = {
   "auth.submitThrottled":
     "시도 횟수가 너무 많습니다. 몇 분 후에 다시 시도하세요.",
   "auth.submitUnanswered": "응답이 오지 않았습니다. 잠시 후 다시 시도하세요.",
+  "auth.securityKeyNameMissing": "보안 키 이름을 입력하고 다시 시도하세요.",
   "auth.accountTwoFactorRequiredTitle": "2단계 인증이 필요합니다",
   "auth.accountTwoFactorRequiredBody":
     "2단계 인증을 요구하는 팀에 액세스하려면 인증을 사용 설정하세요: {teams}.",

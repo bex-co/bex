@@ -14,6 +14,7 @@ import {
   oryRecoveryFormOverrides,
   orySettingsFormOverrides,
 } from "../auth-form-overrides";
+import { SECURITY_KEY_NAME_MISSING } from "../ory-message-text";
 import { SUBMIT_THROTTLED_MESSAGE_ID } from "../submit-throttle";
 
 vi.mock("sonner", () => ({ toast: { dismiss: vi.fn() } }));
@@ -148,6 +149,50 @@ describe("the settings guard's refusals in account settings (w7/m465)", () => {
     );
     expect(message).toHaveClass("text-interface-foreground-validation-success");
   });
+});
+
+// w28-routine/014: Kratos names the field in `context.property`, and Ory's
+// catalog has a word for some fields only.
+describe("Kratos's refusal of an empty field Ory has no word for", () => {
+  const LANGUAGES = ["en", "de", "es", "ja", "ko", "pt", "ru", "zh"] as const;
+
+  async function refusalIn(lang: (typeof LANGUAGES)[number], message: UiText) {
+    await ensureLanguage(lang);
+    await i18n.changeLanguage(lang);
+    const { unmount } = inOry(<Content message={message} />, lang);
+    const words = screen.getByTestId("ory/message/4000002").textContent;
+    unmount();
+    return words;
+  }
+
+  it.each(LANGUAGES)(
+    "calls a security key's name what its label does, in %s",
+    async (lang) => {
+      const label = OryLocales[lang]["identities.messages.1050013"];
+      const words = await refusalIn(lang, SECURITY_KEY_NAME_MISSING);
+      expect(words!.toLowerCase()).toContain(label.toLowerCase());
+    },
+  );
+
+  it.each(["totp_code", "lookup_secret"])(
+    "calls %s a code, in every dashboard language",
+    async (property) => {
+      for (const lang of LANGUAGES) {
+        const words = await refusalIn(lang, {
+          id: 4000002,
+          type: "error",
+          text: `Property ${property} is missing.`,
+          context: { property },
+        });
+        expect(words).toBe(
+          OryLocales[lang]["identities.messages.4000002"].replace(
+            "{property}",
+            OryLocales[lang]["property.code"],
+          ),
+        );
+      }
+    },
+  );
 });
 
 // w7/m1091: the edge's refusal of a self-service submit past its budget

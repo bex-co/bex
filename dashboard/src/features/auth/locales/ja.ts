@@ -209,6 +209,8 @@ const jaAuth: Record<string, string> = {
     "試行回数が多すぎます。数分後にもう一度お試しください。",
   "auth.submitUnanswered":
     "応答がありませんでした。しばらくしてから、もう一度お試しください。",
+  "auth.securityKeyNameMissing":
+    "セキュリティキーの名前を入力して、もう一度お試しください。",
   "auth.accountTwoFactorRequiredTitle": "二要素認証が必要です",
   "auth.accountTwoFactorRequiredBody":
     "二要素認証を有効にすると、認証を必須としているチームにアクセスできます: {teams}。",

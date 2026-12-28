@@ -35,6 +35,24 @@ const BEX_MESSAGES: ReadonlyMap<number, string> = new Map([
  */
 const UNLINK_REFUSED_MESSAGE_ID = 4100002;
 
+/**
+ * Kratos's refusal of a field left empty, which `context.property` names. Ory
+ * Elements has words for some fields only and would put any other's internal
+ * name in the sentence (w28-routine/014).
+ */
+const PROPERTY_MISSING_MESSAGE_ID = 4000002;
+
+/** The field for the name of a new security key. */
+export const SECURITY_KEY_NAME = "webauthn_register_displayname";
+
+/** Kratos's refusal of a new security key without a name. */
+export const SECURITY_KEY_NAME_MISSING: UiText = {
+  id: PROPERTY_MISSING_MESSAGE_ID,
+  type: "error",
+  text: `Property ${SECURITY_KEY_NAME} is missing.`,
+  context: { property: SECURITY_KEY_NAME },
+};
+
 /** The workspace names a guard refusal carries, or null when it carries none. */
 function guardWorkspaces(message: UiText): string[] | null {
   const workspaces = (message.context as { workspaces?: unknown } | undefined)
@@ -50,19 +68,32 @@ function guardWorkspaces(message: UiText): string[] | null {
  * A Kratos UI message in the dashboard's language: the edge's "Too many
  * attempts" and the settings guard's refusals from the dashboard's own
  * catalog, a refused disconnect with the workspaces listed the language's way
- * ("A, B and C"); everything else as Ory Elements words it. A refused
- * disconnect that names no workspace keeps the server's text, which does. Must
- * render inside an Ory flow or `OryIntl` (it reads Ory's react-intl context).
+ * ("A, B and C"), and a new security key without a name; everything else as Ory
+ * Elements words it, with an authenticator's and a recovery code as its "code".
+ * A refused disconnect that names no workspace keeps the server's text, which
+ * does. Must render inside an Ory flow or `OryIntl` (it reads Ory's react-intl
+ * context).
  */
 export function useOryMessageText(message: UiText): string {
   const intl = useIntl();
   const { t, i18n } = useTranslations();
   const key = BEX_MESSAGES.get(message.id);
   if (key) return t(key);
-  const names =
-    message.id === UNLINK_REFUSED_MESSAGE_ID ? guardWorkspaces(message) : null;
-  if (!names) return uiTextToFormattedMessage(message, intl);
-  return t("auth.settingsGuardUnlinkRefused", {
-    workspaces: conjunctionList(i18n.language).format(names),
-  });
+  if (message.id === UNLINK_REFUSED_MESSAGE_ID) {
+    const names = guardWorkspaces(message);
+    if (names)
+      return t("auth.settingsGuardUnlinkRefused", {
+        workspaces: conjunctionList(i18n.language).format(names),
+      });
+  }
+  if (message.id === PROPERTY_MISSING_MESSAGE_ID) {
+    const { property } = (message.context ?? {}) as { property?: string };
+    if (property === SECURITY_KEY_NAME) return t("auth.securityKeyNameMissing");
+    if (property === "totp_code" || property === "lookup_secret")
+      return uiTextToFormattedMessage(
+        { ...message, context: { property: "code" } },
+        intl,
+      );
+  }
+  return uiTextToFormattedMessage(message, intl);
 }

@@ -215,6 +215,8 @@ const deAuth: Record<string, string> = {
     "Zu viele Versuche. Bitte versuche es in ein paar Minuten erneut.",
   "auth.submitUnanswered":
     "Es kam keine Antwort. Bitte versuche es gleich noch einmal.",
+  "auth.securityKeyNameMissing":
+    "Das Feld „Name des Sicherheitsschlüssels“ muss ausgefüllt werden.",
   "auth.accountTwoFactorRequiredTitle":
     "Zwei-Faktor-Authentifizierung ist erforderlich",
   "auth.accountTwoFactorRequiredBody":

@@ -211,6 +211,8 @@ const ruAuth: Record<string, string> = {
   "auth.submitThrottled":
     "Слишком много попыток. Повторите попытку через несколько минут.",
   "auth.submitUnanswered": "Ответ не пришёл. Повторите попытку чуть позже.",
+  "auth.securityKeyNameMissing":
+    "Введите название ключа безопасности и повторите попытку.",
   "auth.accountTwoFactorRequiredTitle":
     "Требуется двухфакторная аутентификация",
   "auth.accountTwoFactorRequiredBody":

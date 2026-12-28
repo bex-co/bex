@@ -182,6 +182,7 @@ const zhAuth: Record<string, string> = {
     "该账户的邮箱地址尚未验证。请在提供商处验证后重试，或使用邮箱地址注册。",
   "auth.submitThrottled": "尝试次数过多。请几分钟后再试。",
   "auth.submitUnanswered": "没有收到响应。请稍后重试。",
+  "auth.securityKeyNameMissing": "请输入安全密钥名称，然后重试。",
   "auth.accountTwoFactorRequiredTitle": "必须启用双重身份验证",
   "auth.accountTwoFactorRequiredBody":
     "启用双重身份验证后，才能访问要求此验证的团队：{teams}。",

@@ -175,9 +175,7 @@ it("a refused password is announced and named by its field", async () => {
   ).not.toHaveAttribute("aria-invalid");
 });
 
-// w28-routine/013: Enter presses a form's first submit button, and Ory's are
-// the ones that remove a registered key.
-describe("Enter in the name of a new security key", () => {
+describe("adding a security key", () => {
   const add = vi.fn();
 
   /** Opens the section with these keys registered; returns the name's field. */
@@ -214,17 +212,19 @@ describe("Enter in the name of a new security key", () => {
 
   beforeEach(() => add.mockClear());
 
+  // w28-routine/013: Enter presses a form's first submit button, and Ory's are
+  // the ones that remove a registered key.
   it.each([
     ["no key", []],
     ["a key", ["key-1"]],
-  ])("adds it and sends nothing with %s registered", async (_, registered) => {
+  ])("Enter in the name adds it with %s registered", async (_, registered) => {
     await userEvent.type(await openSecurityKeys(...registered), "Spare{Enter}");
 
     expect(add).toHaveBeenCalledOnce();
     expect(submits).toEqual([]);
   });
 
-  it("adds nothing while it ends an input method's composition", async () => {
+  it("Enter that ends an input method's composition adds nothing", async () => {
     const name = await openSecurityKeys("key-1");
     fireEvent.keyDown(name, { key: "Enter", isComposing: true });
     // Safari's, which ends the composition first.
@@ -233,12 +233,54 @@ describe("Enter in the name of a new security key", () => {
     expect(add).not.toHaveBeenCalled();
   });
 
-  it("does nothing more while the key is held", async () => {
+  it("a held Enter does nothing more", async () => {
     const name = await openSecurityKeys("key-1");
 
     // False: the browser is told not to press the first submit button either.
     expect(fireEvent.keyDown(name, { key: "Enter", repeat: true })).toBe(false);
     expect(add).not.toHaveBeenCalled();
+  });
+
+  // w28-routine/014: Kratos refuses it only after the person touched the key.
+  it.each(["", "  "])(
+    "is refused with the name %j before the browser asks for the key",
+    async (empty) => {
+      const name = await openSecurityKeys("key-1");
+      if (empty) await userEvent.type(name, empty);
+
+      await userEvent.click(
+        screen.getByTestId("ory/form/node/button/webauthn_register_trigger"),
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Please enter the name of the security key and try again.",
+      );
+      expect(name).toHaveAccessibleDescription(
+        "Please enter the name of the security key and try again.",
+      );
+      expect(name).toHaveAttribute("aria-invalid", "true");
+      expect(name).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      expect(add).not.toHaveBeenCalled();
+      expect(submits).toEqual([]);
+
+      await userEvent.keyboard("Spare");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
+      expect(add).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("an empty name does not stop the removal of a key", async () => {
+    await openSecurityKeys("key-1");
+
+    await userEvent.click(
+      document.querySelector('button[name="webauthn_remove"]')!,
+    );
+    await waitFor(() => expect(submits).toHaveLength(1));
+    expect(submits[0]).toMatchObject({
+      method: "webauthn",
+      webauthn_remove: "key-1",
+    });
   });
 });
 

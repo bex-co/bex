@@ -732,6 +732,11 @@ const enAuth: Record<string, TranslationEntry> = {
     description:
       "Sign-in, sign-up with its password step, recovery and verification: the form's message when nobody answered a submit in time (bex message 4100008). The submit may have done its work, so it must not say that it failed",
   },
+  "auth.securityKeyNameMissing": {
+    message: "Please enter the name of the security key and try again.",
+    description:
+      'Account settings: the refusal of a new security key without a name (Kratos message 4000002), under the field that Ory Elements labels "Name of the security key"; it calls the field what that label does (w28-routine/014)',
+  },
   "auth.accountTwoFactorRequiredTitle": {
     message: "Two-factor authentication is required",
     description: "Account settings heading for a two-factor requirement",
