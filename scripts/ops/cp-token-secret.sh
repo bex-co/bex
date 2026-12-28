@@ -47,8 +47,8 @@ if [[ -z "$secret_value" ]]; then
   echo "generated a new 256-bit control-plane token"
 fi
 
-changed=1
-[[ "$existing" != "$(secret_b64 "$secret_value")" ]] || changed=0
+new_token=1
+[[ "$existing" != "$(secret_b64 "$secret_value")" ]] || new_token=0
 apply_secret "$namespace" "$secret_name" Opaque token "$secret_value"
 unset secret_value existing
 echo "installed $secret_name in namespace $namespace; control-plane API now requires a bearer"
@@ -58,7 +58,7 @@ echo "installed $secret_name in namespace $namespace; control-plane API now requ
 # and a restart here only rolled bex-api onto the image it already ran
 # (w33/m1199). What the restarted pods read is recorded, so the deploy's own
 # wait (operator-pins.sh api) does not restart them again for this change.
-if [[ "$changed" = 0 ]]; then
+if [[ "$new_token" = 0 ]]; then
   echo "the token is unchanged: bex-api not restarted"
 elif [[ -z "$(kubectl -n "$namespace" get deployment bex-api --ignore-not-found -o name)" ]]; then
   echo "the token is new and bex-api is not deployed yet: nothing to restart"
