@@ -292,12 +292,14 @@ async function openViewer(capacity, find = () => range(0, 100)) {
       .props.onPress();
   /** Until nothing is drawn or laid out any more. */
   const settle = async () => {
-    for (let quiet = 0; quiet < 15; quiet += 1) {
-      const { offset, height } = logs;
-      await sleep(10);
-      if (!logs.settled || offset !== logs.offset || height !== logs.height)
-        quiet = 0;
-    }
+    let quiet = 0;
+    let before;
+    await until(() => {
+      const now = `${logs.offset} ${logs.height}`;
+      quiet = logs.settled && now === before ? quiet + 1 : 0;
+      before = now;
+      return quiet >= 15;
+    }, "the list at rest");
   };
   render(themes.light);
   await until(() => session.snapshot().phase === "live", "live");
@@ -420,6 +422,28 @@ for (const [name, height] of [
       await until(() => viewer.shown().includes(next), "the new line");
       await viewer.settle();
       assertFollows(viewer, next);
+    }
+    viewer.root.unmount();
+  });
+
+// Once lines leave a full log, FlatList knows only the average height of the rows
+// it does not draw.
+const twoOrThreeLines = (number) => (number % 4 === 0 ? 76 : 56);
+for (const [capacity, height] of [
+  [120, uneven],
+  [500, twoOrThreeLines],
+])
+  test(`bursts into a full log of ${capacity} lines come to rest at the newest`, async (t) => {
+    rowHeight = height;
+    t.after(() => (rowHeight = () => 20));
+    const viewer = await openViewer(capacity);
+    let next = 100;
+    for (const burst of [30, capacity, 30, 1, 5, 60]) {
+      viewer.send(...range(next, (next += burst)));
+      await until(() => viewer.shown().includes(next - 1), "the new lines");
+      await viewer.settle();
+      assertFollows(viewer, next - 1);
+      assert.equal(logs.offset, logs.end());
     }
     viewer.root.unmount();
   });

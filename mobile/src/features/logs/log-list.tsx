@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, type ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import {
   FlatList,
   Keyboard,
@@ -40,6 +46,13 @@ export function LogList({
   style?: StyleProp<ViewStyle>;
 }) {
   const hasLines = lines.length > 0;
+  /**
+   * The first rows are drawn, and from then on FlatList keeps none for good.
+   * It sizes the gap below the rows it keeps as if each had the average height.
+   * Where they have not, every change of the rows drawn moved the end, and the
+   * scroll to it changed them again, without end.
+   */
+  const [drawn, setDrawn] = useState(false);
   const list = useRef<FlatList<LogLine>>(null);
   /** Whether the reader is at the end, or wants to be. */
   const atEnd = useRef(true);
@@ -130,7 +143,7 @@ export function LogList({
       keyExtractor={(item) => item.id}
       renderItem={({ item }) => renderLine(item)}
       style={style}
-      initialNumToRender={30}
+      initialNumToRender={drawn ? 0 : 30}
       maxToRenderPerBatch={30}
       windowSize={9}
       removeClippedSubviews
@@ -143,6 +156,7 @@ export function LogList({
       }}
       onContentSizeChange={(_, height) => {
         place.current.content = height;
+        if (hasLines) setDrawn(true);
         showEnd();
       }}
       onScroll={onScroll}
