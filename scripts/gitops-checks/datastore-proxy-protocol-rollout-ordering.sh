@@ -83,7 +83,7 @@ grep -qF 'bash scripts/ops/operator-pins.sh static-server' .github/workflows/dep
   fail=1
 }
 for required in \
-  'held=(kv-sni-proxy pg-sni-proxy static-server)' \
+  'held=(kv-sni-proxy pg-sni-proxy static-server apiserver-handoff)' \
   'static-server) echo /staticserver ;;'; do
   grep -qF -- "$required" scripts/ops/operator-pins.sh || {
     echo "FAIL: scripts/ops/operator-pins.sh no longer holds the static server's pin by its binary: $required (w37/m1136)" >&2
