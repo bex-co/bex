@@ -86,6 +86,34 @@ type EnvironmentPatchResult struct {
 	vars, files core.EnvVarChanges
 }
 
+// groupRollout names the linked services a group write did not deploy, as
+// EnvironmentPatchResult does. The verbs that write one item, replace the
+// variables or delete the group answer that item or nothing, the shape REST
+// (Render's) and GraphQL keep; the MCP tools add this to it.
+type groupRollout struct {
+	PendingServiceIDs []string `json:"pendingServiceIds,omitempty" jsonschema:"linked services that take the change at their next deploy"`
+	FailedServiceIDs  []string `json:"failedServiceIds,omitempty" jsonschema:"linked services whose deploy did not start"`
+	RolloutError      string   `json:"rolloutError,omitempty" jsonschema:"why the deploy of a service in failedServiceIds was refused"`
+}
+
+type groupRolloutKey struct{}
+
+// withGroupRollout gives ctx a slot that a group write made under it fills. It
+// stays empty when every linked service deploys, and when the write changed
+// nothing.
+func withGroupRollout(ctx context.Context) (context.Context, *groupRollout) {
+	rolled := new(groupRollout)
+	return context.WithValue(ctx, groupRolloutKey{}, rolled), rolled
+}
+
+// groupRolloutOf is withGroupRollout's slot, or one nobody reads.
+func groupRolloutOf(ctx context.Context) *groupRollout {
+	if rolled, ok := ctx.Value(groupRolloutKey{}).(*groupRollout); ok {
+		return rolled
+	}
+	return new(groupRollout)
+}
+
 func envGroupRevisionConflict() error {
 	return core.NewConflictError(
 		"ENV_GROUP_REVISION_CONFLICT",
@@ -200,12 +228,15 @@ func (s *Service) putEnvironmentAuthorized(ctx context.Context, g store.EnvGroup
 
 // rollIfStored rolls the linked services of a write that owes a rollout only
 // when it changed the group: a save that stored nothing opens no deploy on any
-// of them.
+// of them. It fills withGroupRollout's slot.
 func (s *Service) rollIfStored(ctx context.Context, gid string, mode SaveMode, result EnvironmentPatchResult) error {
 	if !result.stored {
 		return nil
 	}
-	_, err := s.rollGroupPatch(ctx, gid, mode, result, store.TriggerConfigChange)
+	rolled, err := s.rollGroupPatch(ctx, gid, mode, result, store.TriggerConfigChange)
+	*groupRolloutOf(ctx) = groupRollout{
+		PendingServiceIDs: rolled.PendingServiceIDs, FailedServiceIDs: rolled.FailedServiceIDs, RolloutError: rolled.RolloutError,
+	}
 	return err
 }
 

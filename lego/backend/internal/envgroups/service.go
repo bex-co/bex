@@ -1701,7 +1701,7 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 			if mode == DeployModeDeployOnly {
 				undo = DeployModeDeployOnly
 			}
-			_ = s.detachFetched(context.WithoutCancel(ctx), gid, a, undo, trigger)
+			_, _ = s.detachFetched(context.WithoutCancel(ctx), gid, a, undo, trigger)
 		}
 		return LinkStarted{}, err
 	}
@@ -1960,7 +1960,7 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 // g's links.
 func (s *Service) unlink(ctx context.Context, g store.EnvGroup, a *appv1alpha1.App, mounted bool, mode DeployMode, trigger string) error {
 	if mounted {
-		if err := s.detachFetched(ctx, g.ID, a, mode, trigger); err != nil {
+		if _, err := s.detachFetched(ctx, g.ID, a, mode, trigger); err != nil {
 			return err
 		}
 	}
@@ -1997,7 +1997,8 @@ func (s *Service) dropDeletedLink(ctx context.Context, gid, service string, notF
 // service that no longer exists (a deleted service simply drops from the group).
 // A service deleted, or deleted and recreated, since its read is judged again:
 // the App now at service is detached if it mounts the group (w5/158). It
-// returns the service it detached, or nil when there was nothing to detach.
+// returns the service it detached, or nil when there was nothing to detach, and
+// names one whose change waits in withGroupRollout's slot.
 func (s *Service) detach(ctx context.Context, gid, service string) (*appv1alpha1.App, error) {
 	a, err := s.detachOnce(ctx, gid, service)
 	if errors.Is(err, core.ErrServiceReplaced) || apierrors.IsNotFound(err) {
@@ -2020,19 +2021,23 @@ func (s *Service) detachOnce(ctx context.Context, gid, service string) (*appv1al
 	}
 	// A group delete is Render's modify rule ("including deleting it"): only
 	// a service with Auto-Deploy on deploys.
-	if err := s.detachFetched(ctx, gid, a, gatedMode(a), store.TriggerConfigChange); err != nil {
+	waits, err := s.detachFetched(ctx, gid, a, gatedMode(a), store.TriggerConfigChange)
+	if err != nil {
 		return nil, err
+	}
+	if waits {
+		rolled := groupRolloutOf(ctx)
+		rolled.PendingServiceIDs = append(rolled.PendingServiceIDs, core.AppPublicID(a))
 	}
 	return a, nil
 }
 
 // detachFetched is detach's second half, for a caller (UnlinkService) that
 // already holds the App it authorized — reusing it rather than fetching (and
-// authorizing, and auditing) a second time. It unlinks in mode, for trigger
-// (rollLinked).
-func (s *Service) detachFetched(ctx context.Context, gid string, a *appv1alpha1.App, mode DeployMode, trigger string) error {
-	_, err := s.rollLinked(ctx, a, s.now(), gid, false, mode, trigger)
-	return err
+// authorizing, and auditing) a second time. It unlinks in mode, for trigger,
+// and reports whether the change waits for the next deploy (rollLinked).
+func (s *Service) detachFetched(ctx context.Context, gid string, a *appv1alpha1.App, mode DeployMode, trigger string) (bool, error) {
+	return s.rollLinked(ctx, a, s.now(), gid, false, mode, trigger)
 }
 
 // rollOne bumps spec.restartedAt on one fetched linked service so it picks up

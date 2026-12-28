@@ -160,6 +160,32 @@ type okResult struct {
 	OK bool `json:"ok"`
 }
 
+// The answers of the tools that write a group's variables or files, or delete
+// it: what they wrote, and the linked services that did not deploy it.
+type (
+	rolledResult struct {
+		OK bool `json:"ok"`
+		groupRollout
+	}
+	rolledVarResult struct {
+		Key string `json:"key"`
+		groupRollout
+	}
+	rolledFileResult struct {
+		Name string `json:"name"`
+		groupRollout
+	}
+)
+
+// The tools that deploy a group's linked services say which of them do not
+// deploy in one wording, so that no description promises more than another
+// (w34-routine/663): a delete the first, whose exceptions rollLink and
+// gatedMode decide, and a save, which stands when a deploy is refused, both.
+const (
+	pendingServicesNote = "A repo-backed service with Auto-Deploy off, a suspended service and a build source take the change at their next deploy instead, listed in pendingServiceIds."
+	groupSaveNote       = pendingServicesNote + " A service whose deploy did not start is in failedServiceIds, with the reason in rolloutError when there is one. To retry, call patch_env_group_environment with saveMode deploy and no changes, which deploys the linked services again."
+)
+
 // RegisterMCP adds the env-group tools to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -228,10 +254,11 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_env_group",
 		Title:       "Delete environment group",
-		Description: "Delete an environment group; it is unlinked from every service first, and linked services roll, except a repo-backed service with Auto-Deploy off, which drops the group at its next deploy.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupArgs) (*mcp.CallToolResult, okResult, error) {
+		Description: "Delete an environment group. It is unlinked from every service first, and linked services deploy without it. " + pendingServicesNote,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupArgs) (*mcp.CallToolResult, rolledResult, error) {
+		ctx, rolled := withGroupRollout(ctx)
 		err := s.DeleteEnvGroup(ctx, in.ID)
-		return nil, okResult{OK: err == nil}, err
+		return nil, rolledResult{OK: err == nil, groupRollout: *rolled}, err
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -268,17 +295,18 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_env_group_vars",
 		Title:       "Replace environment group variables",
-		Description: "Replace an environment group's whole env-var set (replace semantics); every linked service rolls when the set changes, and a set the group already holds rolls none.",
+		Description: "Replace an environment group's whole env-var set (replace semantics). Linked services deploy when the set changes, and a set the group already holds deploys none. " + groupSaveNote,
 		InputSchema: mcputil.InputSchema[setEnvGroupVarsArgs](mcputil.NullableEnvVarValue("envVars")),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvGroupVarsArgs) (*mcp.CallToolResult, okResult, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvGroupVarsArgs) (*mcp.CallToolResult, rolledResult, error) {
+		ctx, rolled := withGroupRollout(ctx)
 		_, err := s.SetEnvGroupVars(ctx, in.ID, in.EnvVars)
-		return nil, okResult{OK: err == nil}, err
+		return nil, rolledResult{OK: err == nil, groupRollout: *rolled}, err
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "patch_env_group_environment",
 		Title:       "Patch environment group variables and files",
-		Description: "Apply one revision-aware sparse patch to an environment group's variables and files, then optionally deploy or rebuild each linked service once. A repo-backed service with Auto-Deploy off, a suspended service and a build source take the change at their next deploy instead, listed in pendingServiceIds.",
+		Description: "Apply one revision-aware sparse patch to an environment group's variables and files, then optionally deploy or rebuild each linked service once. " + groupSaveNote,
 		InputSchema: mcputil.InputSchema[patchEnvGroupEnvironmentArgs](mcputil.NullableEnvVarValue("envVars"), mcputil.NullableSecretFileContent("secretFiles")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in patchEnvGroupEnvironmentArgs) (*mcp.CallToolResult, EnvironmentPatchResult, error) {
 		result, err := s.PatchEnvironment(ctx, in.ID, EnvironmentPatch{
@@ -299,42 +327,46 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "set_env_group_var",
 		Title:       "Set environment group variable",
-		Description: "Add, update, or generate one environment variable without replacing the group's other variables; linked services roll when the group changes, and a value it already holds rolls none.",
+		Description: "Add, update, or generate one environment variable without replacing the group's other variables. Linked services deploy when the group changes, and a value it already holds deploys none. " + groupSaveNote,
 		InputSchema: mcputil.InputSchema[setEnvGroupVarArgs](mcputil.NullableProps("value")),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvGroupVarArgs) (*mcp.CallToolResult, EnvVarView, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvGroupVarArgs) (*mcp.CallToolResult, rolledVarResult, error) {
+		ctx, rolled := withGroupRollout(ctx)
 		value := ""
 		if in.Value != nil {
 			value = *in.Value
 		}
 		v, err := s.SetEnvGroupVarInput(ctx, in.ID, EnvVarView{Key: in.Key, Value: value, ValueSet: in.Value != nil, GenerateValue: in.GenerateValue})
-		return nil, v, err
+		return nil, rolledVarResult{Key: v.Key, groupRollout: *rolled}, err
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_env_group_var",
 		Title:       "Delete environment group variable",
-		Description: "Remove one environment variable from an environment group; linked services roll.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupVarArgs) (*mcp.CallToolResult, okResult, error) {
+		Description: "Remove one environment variable from an environment group. Linked services deploy without it. " + groupSaveNote,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupVarArgs) (*mcp.CallToolResult, rolledResult, error) {
+		ctx, rolled := withGroupRollout(ctx)
 		err := s.DeleteEnvGroupVar(ctx, in.ID, in.Key)
-		return nil, okResult{OK: err == nil}, err
+		return nil, rolledResult{OK: err == nil, groupRollout: *rolled}, err
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "set_env_group_secret_file",
 		Title:       "Set environment group secret file",
-		Description: "Add or update one secret file in an environment group (mounted at /etc/secrets/<name> on linked services); linked services roll when the group changes, and content it already holds rolls none.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvGroupFileArgs) (*mcp.CallToolResult, SecretFileView, error) {
+		Description: "Add or update one secret file in an environment group (mounted at /etc/secrets/<name> on linked services). Linked services deploy when the group changes, and content it already holds deploys none. " + groupSaveNote,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvGroupFileArgs) (*mcp.CallToolResult, rolledFileResult, error) {
+		ctx, rolled := withGroupRollout(ctx)
 		f, err := s.SetEnvGroupFile(ctx, in.ID, in.Name, in.Content)
-		return nil, f, err
+		return nil, rolledFileResult{Name: f.Name, groupRollout: *rolled}, err
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_env_group_secret_file",
 		Title:       "Delete environment group secret file",
-		Description: "Remove one secret file from an environment group; linked services roll.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupFileArgs) (*mcp.CallToolResult, okResult, error) {
+		Description: "Remove one secret file from an environment group. Linked services deploy without it. " + groupSaveNote,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupFileArgs) (*mcp.CallToolResult, rolledResult, error) {
+		ctx, rolled := withGroupRollout(ctx)
 		err := s.DeleteEnvGroupFile(ctx, in.ID, in.Name)
-		return nil, okResult{OK: err == nil}, err
+		return nil, rolledResult{OK: err == nil, groupRollout: *rolled}, err
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{

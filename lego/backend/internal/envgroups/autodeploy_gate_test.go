@@ -73,9 +73,10 @@ func TestGroupWriteSkipsTheDeployOnAnAutoDeployOffService(t *testing.T) {
 	// PatchEnvironment in deploy mode is the shared tail every Render-shaped
 	// group verb funnels through (SetEnvGroupVar(s), DeleteEnvGroupVar,
 	// SetEnvGroupFile, DeleteEnvGroupFile, ApplyEnvGroup all call it with
-	// SaveModeDeploy), and it is the one surface that can carry a non-Render
-	// field — see the m94 README Decisions on why the per-key verbs keep
-	// Render's exact response object.
+	// SaveModeDeploy), and its answer can carry a non-Render field — see the
+	// m94 README Decisions on why REST's per-key writes keep Render's exact
+	// response object. Their MCP tools name the services too
+	// (TestGroupToolsNameTheServicesThatWait).
 	result, err := svc.PatchEnvironment(ctx, group.ID, EnvironmentPatch{
 		EnvVars: []EnvVarPatch{{Key: "MESSAGE", Value: "v2", ValueSet: true}}, SaveMode: SaveModeDeploy,
 	})
