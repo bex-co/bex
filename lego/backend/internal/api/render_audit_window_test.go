@@ -19,6 +19,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -82,16 +83,24 @@ func auditWindowServer(t *testing.T, plan string) (validated, plain http.Handler
 				Resource: core.WorkspaceObject(list.key), Outcome: string(core.AuditAllowed), At: auditWindowNow.Add(-row.age)})
 		}
 	}
-	base := &core.Base{Client: fakeClient(), Namespace: "default", Authz: nowhereChecker{},
-		Clock: func() time.Time { return auditWindowNow },
-		Plans: core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil })}
 	st := windowedAuditStore{fakeOrganizationAuditStore{&fakeAuditStore{rows: rows}}}
-	validated, srv := serverWith(t, base, Deps{Audit: &audit.Service{Base: base, Store: st}})
+	_, validated, plain = auditServerOver(t, plan, st, func() time.Time { return auditWindowNow })
+	return validated, plain
+}
+
+// auditServerOver is the composed server over st at clock, for a workspace on
+// plan, with its handler that validates no response and its audit service.
+func auditServerOver(t *testing.T, plan string, st audit.AuditStore, clock func() time.Time) (svc *audit.Service, validated, plain http.Handler) {
+	t.Helper()
+	base := &core.Base{Client: fakeClient(), Namespace: "default", Authz: nowhereChecker{}, Clock: clock,
+		Plans: core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil })}
+	svc = &audit.Service{Base: base, Store: st}
+	validated, srv := serverWith(t, base, Deps{Audit: svc})
 	plain, err := srv.Handler()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return validated, plain
+	return svc, validated, plain
 }
 
 // nowhereChecker refuses the workspace and the organization the caller is not
@@ -254,4 +263,118 @@ func TestWholeAuditLogReadsKeepEveryRow(t *testing.T) {
 			}
 		}
 	}
+}
+
+// sweptAuditStore's sweep deletes the rows older than its cutoff, as the
+// store's does, unless the database is down.
+type sweptAuditStore struct {
+	windowedAuditStore
+	down bool
+}
+
+func (s *sweptAuditStore) PurgeAuditEvents(_ context.Context, before time.Time) (int64, error) {
+	if s.down {
+		return 0, errors.New("database is down")
+	}
+	s.rows = slices.DeleteFunc(s.rows, func(r store.AuditRow) bool { return r.At.Before(before) })
+	return 0, nil
+}
+
+// TestRenderAuditLogListsRefuseAWindowBeforeTheLogBegins sends both audit log
+// lists windows older than the log (read live on Render 2026-12-28, w6/475).
+// Render names the day its log begins, last of the window's refusals and
+// before a zero limit, the direction, the plan and the workspace or
+// organization. bex's day is the one its last sweep deleted up to, so a window
+// that holds a row no sweep has deleted yet lists it: before the first sweep,
+// after one that failed, and between two.
+func TestRenderAuditLogListsRefuseAWindowBeforeTheLogBegins(t *testing.T) {
+	const hour, day = time.Hour, 24 * time.Hour
+	// The first sweep deletes up to 2026-09-29T08:34:30Z, 90 days back.
+	firstDay := time.Date(2026, 9, 29, 0, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string { return firstDay.Add(d).Format(time.RFC3339) }
+	window := func(start, end time.Duration) string { return "startTime=" + at(start) + "&endTime=" + at(end) }
+	begins := func(first string) string {
+		return "no audit logs available for the requested time range (earliest available: " + first + ")"
+	}
+
+	type server struct {
+		plan             string
+		now              time.Time
+		st               *sweptAuditStore
+		svc              *audit.Service
+		validated, plain http.Handler
+	}
+	serve := func(plan string) *server {
+		var rows []store.AuditRow
+		for _, list := range auditWindowLists {
+			for i, offset := range []time.Duration{10 * hour, 7 * hour, -10 * day} {
+				rows = append(rows, store.AuditRow{ID: fmt.Sprintf("aud-%s-%d", list.key, i), WorkspaceID: list.key, Verb: "apps.Create",
+					Resource: core.WorkspaceObject(list.key), Outcome: string(core.AuditAllowed), At: firstDay.Add(offset)})
+			}
+		}
+		s := &server{plan: plan, now: auditWindowNow}
+		s.st = &sweptAuditStore{windowedAuditStore: windowedAuditStore{fakeOrganizationAuditStore{&fakeAuditStore{rows: rows}}}}
+		s.svc, s.validated, s.plain = auditServerOver(t, plan, s.st, func() time.Time { return s.now })
+		return s
+	}
+	sweep := func(s *server) {
+		ctx, stop := context.WithCancel(context.Background())
+		stop() // Run sweeps once, then ends.
+		s.svc.Run(ctx)
+	}
+	lists := func(when string, s *server, query string, want ...int) {
+		t.Helper()
+		for _, list := range auditWindowLists {
+			if status, message, rows := auditREST(t, s.plain, list.rest+"?"+query); status != http.StatusOK || !slices.Equal(rows, want) {
+				t.Errorf("%s: GET %s?%s = %d %q %v, want 200 with rows %v", when, list.rest, query, status, message, rows, want)
+			}
+		}
+	}
+	refuses := func(when string, s *server, query, refusal string) {
+		t.Helper()
+		for _, list := range auditWindowLists {
+			for _, target := range []string{list.rest, list.nowhere} {
+				if status, message, _ := auditREST(t, s.validated, target+"?"+query); status != http.StatusBadRequest || message != refusal {
+					t.Errorf("%s, on %s: GET %s?%s = %d %q, want 400 %q", when, s.plan, target, query, status, message, refusal)
+				}
+			}
+		}
+	}
+
+	pro, hobby := serve("pro"), serve("hobby")
+	old := window(-20*day, -time.Second)
+	lists("before a sweep", pro, old, 2)
+	pro.st.down = true
+	sweep(pro)
+	lists("after a sweep that failed", pro, old, 2)
+	pro.st.down = false
+
+	for _, s := range []*server{pro, hobby} {
+		sweep(s)
+		for _, query := range []string{old, old + "&limit=0", old + "&direction=sideways", old + "&includeBexEvents=false",
+			window(-90*day-time.Second, -time.Second)} {
+			refuses("after a sweep", s, query, begins("2026-09-29"))
+		}
+		refuses("over 90 days", s, window(-91*day, -time.Second), "time range cannot exceed 90 days")
+		refuses("inverted", s, window(-day, -2*day), "end time ("+at(-2*day)+") cannot be before start time ("+at(-day)+")")
+		refuses("after a cursor", s, old+"&cursor=zzz", `invalid cursor: "zzz"`)
+	}
+	lists("an end at the day's first instant", pro, window(-20*day, 0))
+	lists("the same instant in another offset", pro, "startTime="+at(-20*day)+"&endTime=2026-09-28T19:00:00-05:00")
+	lists("the rest of the first day", pro, window(0, day), 0)
+	lists("a read of every row", pro, old+"&includeBexEvents=true")
+	for _, list := range auditWindowLists {
+		args := list.arg + `: "` + list.key + `", startTime: "` + at(-20*day) + `", endTime: "` + at(-time.Second) + `"`
+		if rows := gql(t, pro.validated, "{ "+list.field+"("+args+") { id } }")[list.field].([]any); len(rows) != 0 {
+			t.Errorf("%s(%s) = %v, want no rows", list.field, args, rows)
+		}
+	}
+
+	// 23 hours on, the row the sweep left is past its 90 days and stored.
+	pro.now = pro.now.Add(23 * hour)
+	lists("between two sweeps", pro, window(9*hour, 11*hour), 0)
+	refuses("between two sweeps", pro, old, begins("2026-09-29"))
+	pro.now = pro.now.Add(hour)
+	sweep(pro)
+	refuses("after the next sweep", pro, window(9*hour, 11*hour), begins("2026-09-30"))
 }

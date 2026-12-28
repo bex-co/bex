@@ -30,6 +30,7 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -69,6 +70,10 @@ type Service struct {
 	// RetentionDays is how long an event survives before the sweep purges it
 	// (BEX_AUDIT_RETENTION_DAYS). <1 means DefaultRetentionDays.
 	RetentionDays int
+
+	// sweptBefore is the cutoff of this process's last successful sweep of the
+	// events: no row older than it is stored. Nil until one succeeds.
+	sweptBefore atomic.Pointer[time.Time]
 }
 
 // EmailLookup resolves identity subjects to their current emails in one
@@ -541,8 +546,10 @@ var (
 // checkRenderWindow refuses a whole window, its left-out bounds filled in, as
 // Render's two audit log lists do (read live 2026-12-28, w6/451): its order
 // first, then a start in the future, then its length, which an end in the
-// future does not add to. 90 days exactly pass.
-func checkRenderWindow(since, until, now time.Time) error {
+// future does not add to, then an end before firstDay, the first day of the
+// log. 90 days exactly pass, and so does an end at firstDay's first instant. A
+// zero firstDay is not known and refuses nothing.
+func checkRenderWindow(since, until, now, firstDay time.Time) error {
 	if err := checkWindow(since, until); err != nil {
 		return err
 	}
@@ -555,7 +562,23 @@ func checkRenderWindow(since, until, now time.Time) error {
 	if until.Sub(since) > renderMaxRange {
 		return errRangeTooLong
 	}
+	if !firstDay.IsZero() && until.Before(firstDay) {
+		return windowRefusal{core.BadRequestSentence("no audit logs available for the requested time range (earliest available: " + firstDay.Format(time.DateOnly) + ")")}
+	}
 	return nil
+}
+
+// firstDay is the UTC day the log begins on, for checkRenderWindow. Render's
+// is a fixed day; bex's is the one its last sweep deleted up to (w6/475). It is
+// read from that sweep and not from the clock, which passes a row's retention
+// up to a sweep before the row is deleted, and longer when a sweep fails: a
+// window that still holds a row is listed. Zero until a sweep succeeds.
+func (s *Service) firstDay() time.Time {
+	swept := s.sweptBefore.Load()
+	if swept == nil {
+		return time.Time{}
+	}
+	return swept.Truncate(24 * time.Hour)
 }
 
 // List returns ownerID's audit trail — newest-first unless
@@ -689,6 +712,7 @@ func (s *Service) purge(ctx context.Context) {
 		log.Printf("audit: purge events before %s: %v", before.Format(time.RFC3339), err)
 		return
 	}
+	s.sweptBefore.Store(&before)
 	sessions, err := s.Store.PurgeSSHSessions(ctx, before)
 	if err != nil {
 		log.Printf("audit: purge SSH sessions before %s: %v", before.Format(time.RFC3339), err)

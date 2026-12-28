@@ -424,10 +424,10 @@ func (s *Service) resolveMemberTargets(ctx context.Context, events []Event) erro
 //
 // A read of Render's events takes Render's window at now: a bound left out is
 // filled in, the start renderLookback back and the end with now, and the
-// whole is judged (checkRenderWindow, w6/451). An end that was not sent stays
-// out of the filter, as nothing is later than now. includeBexEvents=true, a
-// read Render does not have, keeps its bounds as sent
-// (Filter.RenderEventsOnly).
+// whole is judged (checkRenderWindow, w6/451), firstDay being the log's first
+// day (Service.firstDay, w6/475). An end that was not sent stays out of the
+// filter, as nothing is later than now. includeBexEvents=true, a read Render
+// does not have, keeps its bounds as sent (Filter.RenderEventsOnly).
 //
 // limit keeps the tolerant Atoi reading: this list clamps rather than rejects
 // (see Filter.Limit), so an unparseable one falls through to the store's real
@@ -438,7 +438,7 @@ func (s *Service) resolveMemberTargets(ctx context.Context, events []Event) erro
 // includeBexEvents is bex's one addition (w22/m903): the list answers only
 // Render's events unless it is true, and a value other than true or false is
 // a named 400.
-func filterFromQuery(q url.Values, now time.Time) (Filter, error) {
+func filterFromQuery(q url.Values, now, firstDay time.Time) (Filter, error) {
 	limit := 0
 	if v := q.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -466,7 +466,7 @@ func filterFromQuery(q url.Values, now time.Time) (Filter, error) {
 	if q.Has("endTime") {
 		until = f.Until
 	}
-	return f, checkRenderWindow(f.Since, until, now)
+	return f, checkRenderWindow(f.Since, until, now, firstDay)
 }
 
 // RegisterREST mounts GET /v1/owners/{ownerId}/audit-logs. Store unconfigured
@@ -489,7 +489,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 // lists: an unauthorized caller reads the authz refusal, never a 400 naming
 // which argument was wrong. A window alone is refused first (windowRefusal).
 func (s *Service) serveAuditLogs(w http.ResponseWriter, r *http.Request, id string, open logReader) {
-	filter, refusal := filterFromQuery(r.URL.Query(), s.Now())
+	filter, refusal := filterFromQuery(r.URL.Query(), s.Now(), s.firstDay())
 	if window := (windowRefusal{}); errors.As(refusal, &window) {
 		core.WriteErr(w, refusal)
 		return

@@ -62,7 +62,8 @@ GETs only, with the reference account's Render CLI login, on its Pro and its Hob
 
 - **Order.** An undeclared parameter, a time that does not parse, `limit` and `cursor` answer first. Then the window: its order, a start in the future, its length, the earliest day. Then the owner's or the organization's 404, and the plan's 400 `audit logs not available for this plan`.
 - **`limit=0`** hides none of the window's refusals.
-- **On bex** REST answers all of it but the earliest day ([w6/475](../../.pm/w6/475.md)), with its own 403 for an owner or organization the caller is not in. GraphQL and `includeBexEvents=true`, which Render does not have, read the whole log ([ADR018](../ADR018/identity-workspaces-account.md), Audit logs row).
+- **Rows older than 90 days.** On 2026-12-28 the Pro workspace still listed a row of 2026-08-05, 145 days old, its oldest. Render's docs promise "at least the last 90 days"; bex deletes a row after 90 ([w6/498](../../.pm/w6/498.md)).
+- **On bex** REST answers all of it, with its own 403 for an owner or organization the caller is not in. Its earliest day is the UTC day the last retention sweep deleted up to, so it moves a day at each daily sweep, and no window that still holds a row is refused ([w6/475](../../.pm/w6/done/475.md)). GraphQL and `includeBexEvents=true`, which Render does not have, read the whole log ([ADR018](../ADR018/identity-workspaces-account.md), Audit logs row).
 
 ## Live capture: branch, build source and env group writes (2026-12-24, w9-routine/100)
 
