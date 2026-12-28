@@ -41,37 +41,14 @@ fi
 failed=0
 fail() { echo "FAIL: $*"; failed=1; }
 
-# forward <service> <port> — start a port-forward in the background and set
-# $forward_url to its local base URL; on failure leave $forward_url empty and the
-# first error line in $forward_err. Runs in this shell (never inside $(...)) so
-# the pid reaches the exit trap. Every forward is stopped on exit.
-pf_dir="$(mktemp -d)"
-pf_pids=()
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. "$(dirname "$0")/lib/port-forward.sh"
+err_dir="$(mktemp -d)"
 cleanup() {
-  local pid
-  for pid in "${pf_pids[@]+"${pf_pids[@]}"}"; do kill "$pid" 2>/dev/null || true; done
-  rm -rf "$pf_dir"
+  pf_stop_all
+  rm -rf "$err_dir"
 }
 trap cleanup EXIT
-forward_url="" forward_err=""
-forward() {
-  local log="$pf_dir/${1##*/}.log" port
-  forward_url="" forward_err=""
-  # The background job opens $log itself, possibly after the first read below:
-  # create it here so that read never fails on a missing file.
-  : >"$log"
-  kubectl -n monitoring port-forward "$1" ":$2" --request-timeout=20s >"$log" 2>&1 &
-  pf_pids+=("$!")
-  for _ in $(seq 1 40); do
-    port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" | head -1)"
-    [ -n "$port" ] && { forward_url="http://127.0.0.1:$port"; return 0; }
-    kill -0 "${pf_pids[${#pf_pids[@]}-1]}" 2>/dev/null || break
-    sleep 0.5
-  done
-  forward_err="$(grep -v '^Forwarding from' "$log" | head -1)"
-  forward_err="${forward_err:-port-forward to $1 did not start within 20s}"
-  return 0
-}
 
 # cluster_get <base-url> <path> <fixture> — GET through a forward, or the fixture
 # file. Leaves the first error line in $get_err.
@@ -84,7 +61,7 @@ cluster_get() {
     return 0
   fi
   [ -n "$1" ] || return 0
-  curl -sS --fail --max-time 20 "$1$2" 2>"$pf_dir/curl.err" || get_err="$(head -1 "$pf_dir/curl.err")"
+  curl -sS --fail --max-time 20 "$1$2" 2>"$err_dir/curl.err" || get_err="$(head -1 "$err_dir/curl.err")"
   return 0
 }
 
@@ -94,10 +71,16 @@ if [ -z "$FIXTURES" ]; then
     am_err="no kubeconfig (fetch failed)"
     prom_err="$am_err"
   else
-    forward "$AM_SVC" "$AM_PORT"
-    am_url="$forward_url" am_err="$forward_err"
-    forward "$PROM_SVC" "$PROM_PORT"
-    prom_url="$forward_url" prom_err="$forward_err"
+    if PF_TIMEOUT=20 pf_start kubectl -n monitoring --request-timeout=20s -- "$AM_SVC" "$AM_PORT"; then
+      am_url="http://$pf_addr"
+    else
+      am_err="$pf_error"
+    fi
+    if PF_TIMEOUT=20 pf_start kubectl -n monitoring --request-timeout=20s -- "$PROM_SVC" "$PROM_PORT"; then
+      prom_url="http://$pf_addr"
+    else
+      prom_err="$pf_error"
+    fi
   fi
 fi
 # why <error> — " (<error>)" or nothing.

@@ -72,6 +72,8 @@ export GOWORK="$PWD/lego/go.work"
 . scripts/lib/mcp-session.sh
 # shellcheck source=scripts/lib/wait-server.sh
 . scripts/lib/wait-server.sh
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. scripts/ops/lib/port-forward.sh
 
 MON_NS=monitoring
 AUTH_NS=${AUTH_NS:-auth} # a dev-N stack's Hydra is in dev-N-auth
@@ -81,8 +83,9 @@ JSVC=jsonlog-logs # the JSON-logging fixture App (level labelling, w3/m8)
 HOST=logs-verify.local
 NONCE="m8-$(date -u +%s)" # unique per run: the exact request path / planted line
 
-LOKI=127.0.0.1:23100
-EDGE_PORT=18443 # the Traefik websecure entrypoint: plain HTTP to a tenant host is redirected (w8/m118)
+# Loki, Hydra and the Traefik edge: this run's own port-forwards, set once up.
+LOKI=""
+EDGE_PORT="" # the Traefik websecure entrypoint: plain HTTP to a tenant host is redirected (w8/m118)
 API=127.0.0.1:18090
 CP=127.0.0.1:18091 # bex-api's control-plane listener (BEX_CP_ADDR)
 CP_TOKEN="$(openssl rand -hex 16)"
@@ -92,21 +95,17 @@ DB="$CP_IDENTITY-db" # bex-api's throwaway control-plane database
 # one this run creates below, whose namespace holds the fixture Apps.
 OWNER=""
 APP_NS=""
-HYDRA_PUBLIC=127.0.0.1:23444
-HYDRA_ADMIN=127.0.0.1:23445
+HYDRA_PUBLIC=""
+HYDRA_ADMIN=""
 API_PID=""
 OP_PID=""
-PIDS=()
 BINDIR="" # this run's bex-api build, about 150 MB
 
 cleanup() {
   [ -n "$OP_PID" ] && { kill "$OP_PID" 2>/dev/null || true; }
   # bex-api drains for some seconds; a rerun needs its ports.
   [ -n "$API_PID" ] && { kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; }
-  if [ "${#PIDS[@]}" -gt 0 ]; then
-    kill "${PIDS[@]}" 2>/dev/null || true
-    wait "${PIDS[@]}" 2>/dev/null || true
-  fi
+  pf_stop_all
   if [ -n "$APP_NS" ]; then
     kubectl -n "$APP_NS" delete job -l app.bex.co/app="$JSVC" --ignore-not-found >/dev/null 2>&1 || true
     kubectl -n "$APP_NS" delete app.app.bex.co "$SVC" "$JSVC" --ignore-not-found >/dev/null 2>&1 || true
@@ -143,9 +142,8 @@ expr_line="$(kubectl -n "$MON_NS" get configmap -o json \
 . scripts/lib/verify-bootstrap-secret.sh && bex_verify_bootstrap_secret || exit 1
 
 # --- port-forward Loki ---
-kubectl -n "$MON_NS" port-forward svc/loki 23100:3100 >/dev/null 2>&1 &
-PIDS+=($!)
-sleep 2
+pf_start kubectl -n "$MON_NS" -- svc/loki 3100 || fail "no port-forward to Loki"
+LOKI="$pf_addr"
 curl -sf "http://$LOKI/ready" >/dev/null 2>&1 || info "loki /ready not yet 200 (still starting is OK if pushes land)"
 
 # --- build bex-api once; BEX_HYDRA_ADMIN_URL is now unconditionally required to
@@ -156,11 +154,10 @@ info "building bex-api, and starting its throwaway control-plane database"
 CP_DB_URI="$(bex_throwaway_postgres "$DB")" || fail "no control-plane database for bex-api"
 (cd lego/backend && go build -o "$BINDIR/bex-api" ./cmd/api)
 
-kubectl -n "$AUTH_NS" port-forward svc/hydra-public "${HYDRA_PUBLIC#*:}:4444" >/dev/null 2>&1 &
-PIDS+=($!)
-kubectl -n "$AUTH_NS" port-forward svc/hydra-admin "${HYDRA_ADMIN#*:}:4445" >/dev/null 2>&1 &
-PIDS+=($!)
-sleep 2
+pf_start kubectl -n "$AUTH_NS" -- svc/hydra-public 4444 || fail "no port-forward to Hydra's public API"
+HYDRA_PUBLIC="$pf_addr"
+pf_start kubectl -n "$AUTH_NS" -- svc/hydra-admin 4445 || fail "no port-forward to Hydra's admin API"
+HYDRA_ADMIN="$pf_addr"
 
 info "seeding the bex-bootstrap OAuth2 client + minting a bearer token"
 HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/ops/auth-bootstrap-client.sh >/dev/null
@@ -323,9 +320,8 @@ start_api "http://$LOKI"
 
 # 4. REQUEST: drive one request through the real Traefik edge on a unique path, then
 #    read it back as a request log with a truthful method/status.
-kubectl -n "$TRAEFIK_NS" port-forward svc/traefik "$EDGE_PORT:443" >/dev/null 2>&1 &
-PIDS+=($!)
-sleep 2
+pf_start kubectl -n "$TRAEFIK_NS" -- svc/traefik 443 || fail "no port-forward to the Traefik edge"
+EDGE_PORT="$pf_port"
 # -k: the fixture host has no issued certificate, so Traefik serves its default.
 # --connect-to keeps the URL on :443 — the redirect sends any other port there.
 curl -sfk --connect-to "$HOST:443:127.0.0.1:$EDGE_PORT" "https://$HOST/$NONCE" >/dev/null \

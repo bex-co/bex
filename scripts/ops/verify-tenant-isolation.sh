@@ -175,7 +175,8 @@ done
 work_dir="$(mktemp -d)"
 chmod 700 "$work_dir"
 umask 077
-forward_pid=""
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. "$(dirname "$0")/lib/port-forward.sh"
 
 # delete_disposable_tenants removes the two disposable tenant rows, which is what
 # makes the NamespaceReconciler prune their namespaces — pruneOrphans keys off the
@@ -244,10 +245,7 @@ cleanup() {
     purge "app $APP_B in $WS_B" app "$APP_B" -n "$WS_B" --ignore-not-found --timeout=90s
   fi
   delete_disposable_tenants
-  if [ -n "$forward_pid" ]; then
-    kill "$forward_pid" 2>/dev/null
-    wait "$forward_pid" 2>/dev/null
-  fi
+  pf_stop_all
   # work_dir is an exact mktemp-created directory holding the control-plane
   # bearer in a curl config file.
   find "$work_dir" -type f -delete 2>/dev/null
@@ -270,28 +268,9 @@ kubectl -n "$BEX_API_NAMESPACE" get deploy bex-api >/dev/null \
 kubectl -n "$BEX_API_NAMESPACE" get secret "$CP_SECRET" >/dev/null \
   || unusable "control-plane token Secret $CP_SECRET is absent from $BEX_API_NAMESPACE"
 
-# An unpinned local port (":8091") lets the kernel pick, so two operators — or a
-# run overlapping some other forward — can never collide on a fixed number.
-# The background job opens the log itself, possibly after the first read below:
-# create it here so that read never fails on a missing file.
-: >"$work_dir/cp-forward.log"
-kubectl -n "$BEX_API_NAMESPACE" port-forward deploy/bex-api ":8091" \
-  >"$work_dir/cp-forward.log" 2>&1 &
-forward_pid="$!"
-
-cp_port=""
-for _ in $(seq 1 30); do
-  cp_port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9][0-9]*\).*/\1/p' \
-    "$work_dir/cp-forward.log" | head -1)"
-  [ -n "$cp_port" ] && break
-  sleep 1
-done
-[ -n "$cp_port" ] || {
-  echo "---- cp-forward.log ----" >&2
-  cat "$work_dir/cp-forward.log" >&2 || true
-  unusable "the control-plane port-forward never reported a local port"
-}
-cp_base="http://127.0.0.1:$cp_port"
+pf_start kubectl -n "$BEX_API_NAMESPACE" -- deploy/bex-api 8091 \
+  || unusable "the control-plane port-forward never reported a local port"
+cp_base="http://$pf_addr"
 
 # The bearer lives only in a 0600 curl config file, never in argv or the log.
 cp_token="$(kubectl -n "$BEX_API_NAMESPACE" get secret "$CP_SECRET" \

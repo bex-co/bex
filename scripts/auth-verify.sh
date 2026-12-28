@@ -13,21 +13,16 @@
 # or DNS needed, so it works on the CAPD mock cluster as-is.
 # Requires: kubectl, curl, yq v4, openssl.
 set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. scripts/ops/lib/port-forward.sh
 
 NS=auth
-KRATOS_ADMIN=127.0.0.1:14434
-HYDRA_PUBLIC=127.0.0.1:14444
-HYDRA_ADMIN=127.0.0.1:14445
-PF_PIDS=()
-
-stop_forwards() {
-  if [ "${#PF_PIDS[@]}" -gt 0 ]; then
-    kill "${PF_PIDS[@]}" 2>/dev/null || true
-    wait "${PF_PIDS[@]}" 2>/dev/null || true # reap so bash doesn't print "Terminated"
-  fi
-  PF_PIDS=()
-}
-trap stop_forwards EXIT
+# This run's own port-forwards, set once up.
+KRATOS_ADMIN=""
+HYDRA_PUBLIC=""
+HYDRA_ADMIN=""
+trap pf_stop_all EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -41,12 +36,12 @@ wait_http() {
 }
 
 port_forward() {
-  kubectl -n "$NS" port-forward "service/kratos-admin" 14434:80 >/dev/null 2>&1 &
-  PF_PIDS+=($!)
-  kubectl -n "$NS" port-forward "service/hydra-public" 14444:4444 >/dev/null 2>&1 &
-  PF_PIDS+=($!)
-  kubectl -n "$NS" port-forward "service/hydra-admin" 14445:4445 >/dev/null 2>&1 &
-  PF_PIDS+=($!)
+  pf_start kubectl -n "$NS" -- service/kratos-admin 80 || fail "no port-forward to Kratos's admin API"
+  KRATOS_ADMIN="$pf_addr"
+  pf_start kubectl -n "$NS" -- service/hydra-public 4444 || fail "no port-forward to Hydra's public API"
+  HYDRA_PUBLIC="$pf_addr"
+  pf_start kubectl -n "$NS" -- service/hydra-admin 4445 || fail "no port-forward to Hydra's admin API"
+  HYDRA_ADMIN="$pf_addr"
   wait_http "http://$KRATOS_ADMIN/admin/health/ready"
   wait_http "http://$HYDRA_PUBLIC/.well-known/openid-configuration"
   wait_http "http://$HYDRA_ADMIN/health/ready"
@@ -108,7 +103,7 @@ garbage_active="$(curl -sf -X POST "http://$HYDRA_ADMIN/admin/oauth2/introspect"
 
 # --- 4. Restart both pods: state must live in Postgres, not the pods ----------
 echo "==> restarting kratos + hydra"
-stop_forwards
+pf_stop_all
 kubectl -n "$NS" rollout restart deploy/kratos deploy/hydra
 kubectl -n "$NS" rollout status deploy/kratos --timeout=300s
 kubectl -n "$NS" rollout status deploy/hydra --timeout=300s

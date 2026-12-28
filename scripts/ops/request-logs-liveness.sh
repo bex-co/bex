@@ -70,17 +70,17 @@ MON_NS=monitoring
 # shipper's attribution regex matches and bex-api's LogQL selector queries by.
 TENANT_RE='^tea-[a-z0-9]{20}$'
 
-PIDS=()
-cleanup() { for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null || true; done; }
-trap cleanup EXIT
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. scripts/ops/lib/port-forward.sh
+trap pf_stop_all EXIT
 
 if [[ -n "${LOKI_ADDR:-}" ]]; then
   LOKI="$LOKI_ADDR"
 else
   command -v kubectl >/dev/null || { echo "kubectl is required (or set LOKI_ADDR)" >&2; exit 2; }
-  LOKI=127.0.0.1:23101
-  kubectl -n "$MON_NS" port-forward svc/loki 23101:3100 >/dev/null 2>&1 &
-  PIDS+=($!)
+  pf_start kubectl -n "$MON_NS" -- svc/loki 3100 \
+    || { echo "FAIL: no port-forward to Loki (svc/loki in $MON_NS)" >&2; exit 2; }
+  LOKI="$pf_addr"
   for _ in $(seq 1 30); do
     curl -sf "http://$LOKI/ready" >/dev/null 2>&1 && break
     sleep 1

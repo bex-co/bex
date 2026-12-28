@@ -86,13 +86,14 @@ for server in "$REMOTE" https://bex-cp.example.com:6443 https://127.0.0.1.exampl
 done
 
 # 6. Static, over every script that reaches the cluster's own Hydra (a
-#    port-forwarded hydra-admin; throwaway docker Hydras are out of scope):
+#    port-forwarded hydra-admin, through scripts/ops/lib/port-forward.sh's
+#    pf_start; throwaway docker Hydras are out of scope):
 #    one that seeds bex-bootstrap resolves its secret through the helper and
 #    sets it nowhere else, and none derives a client secret from the clock.
 cd "$repo"
 seeders=0
 for f in scripts/*.sh scripts/ops/*.sh; do
-  grep -qE 'port-forward "?(service|svc)/hydra-admin' "$f" || continue
+  grep -qE '(port-forward|pf_start .* --) "?(service|svc)/hydra-admin' "$f" || continue
   if grep -nE 'CLIENT_SECRET[A-Za-z_]*=.*(date \+%s|\$STAMP|\$\{STAMP)' "$f" | grep -q .; then
     bad "$f derives a client secret from the clock"
   fi

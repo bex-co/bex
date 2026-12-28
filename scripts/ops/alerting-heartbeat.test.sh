@@ -41,7 +41,8 @@ cat >"$stub/kubectl" <<'K'
 case " $* " in *" get --raw "*) echo "service proxy must not be used" >&2; exit 1 ;; esac
 if [ -n "${STUB_PF_ERROR:-}" ]; then echo "$STUB_PF_ERROR" >&2; exit 1; fi
 echo $$ >>"$STUB_PIDS"
-echo "Forwarding from 127.0.0.1:4$RANDOM -> 9093"
+for a in "$@"; do last="$a"; done
+echo "Forwarding from 127.0.0.1:4$RANDOM -> ${last#:}"
 exec sleep 300
 K
 cat >"$stub/curl" <<'C'

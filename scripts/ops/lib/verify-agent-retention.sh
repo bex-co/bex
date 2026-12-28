@@ -25,6 +25,9 @@
 #     registry under the workspace's repositories, neither the retained image
 #     nor the pause snapshot it was copied from.
 
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. "$(dirname "${BASH_SOURCE[0]}")/port-forward.sh"
+
 agent_retention_sandbox=""
 agent_retention_next_cr=""
 agent_retention_forward_pid=""
@@ -101,24 +104,19 @@ verify_agent_retention() {
 # agent_retention_registry: forward the registry, set agent_retention_zot_url,
 # and write a curl config with the read-only meter user (never printed).
 agent_retention_registry() {
-  local log="$fixture_dir/agent-retention-zot-pf.log" user pass port
+  local user pass
   user="$(kubectl -n bex-registry get secret bex-sandbox-registry -o jsonpath='{.data.reader-username}' | base64 -d)"
   pass="$(kubectl -n bex-registry get secret bex-sandbox-registry -o jsonpath='{.data.reader-password}' | base64 -d)"
   [ -n "$user" ] && [ -n "$pass" ] || return 1
   (umask 077 && printf 'user = "%s:%s"\n' "$user" "$pass" >"$fixture_dir/agent-retention-zot.curl")
-  kubectl -n bex-registry port-forward svc/zot :5000 --request-timeout=20s >"$log" 2>&1 &
-  agent_retention_forward_pid=$!
-  for _ in $(seq 1 40); do
-    port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" 2>/dev/null | head -1 || true)"
-    [ -n "$port" ] && { agent_retention_zot_url="http://127.0.0.1:$port"; return 0; }
-    sleep 0.5
-  done
-  return 1
+  PF_TIMEOUT=20 pf_start kubectl -n bex-registry --request-timeout=20s -- svc/zot 5000 || return 1
+  agent_retention_forward_pid="$pf_pid"
+  agent_retention_zot_url="http://$pf_addr"
 }
 
 # agent_retention_stop_forward: end the registry forward; safe to call twice.
 agent_retention_stop_forward() {
-  [ -n "$agent_retention_forward_pid" ] && kill "$agent_retention_forward_pid" 2>/dev/null
+  [ -z "$agent_retention_forward_pid" ] || pf_stop "$agent_retention_forward_pid"
   agent_retention_forward_pid=""
   return 0
 }

@@ -51,6 +51,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 . scripts/ops/lib/require-bash.sh
 require_bash 4
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. scripts/ops/lib/port-forward.sh
 
 [ "${BEX_LIVE_VERIFY:-0}" = 1 ] || {
   echo "error: set BEX_LIVE_VERIFY=1 to authorize disposable live verification fixtures" >&2
@@ -84,8 +86,8 @@ bootstrap_secret="$(openssl rand -hex 32)"
 fixture_dir="$(mktemp -d)"
 umask 077
 
-forward_pids=()
 cp_port=""
+cp_log=""
 bootstrap_created=false
 workspace_a=""
 workspace_b=""
@@ -101,16 +103,10 @@ fail() {
   exit 1
 }
 
-free_port() {
-  python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
-}
-
-hydra_public_port="$(free_port)"
-hydra_admin_port="$(free_port)"
-openfga_port="$(free_port)"
-hydra_public="http://127.0.0.1:$hydra_public_port"
-hydra_admin="http://127.0.0.1:$hydra_admin_port"
-openfga="http://127.0.0.1:$openfga_port"
+# The private auth services, through this run's own port-forwards, set once up.
+hydra_public=""
+hydra_admin=""
+openfga=""
 
 fga_call() {
   local method="$1" path="$2" output="$3"
@@ -342,10 +338,7 @@ cleanup() {
     remove_subjects "$bootstrap_client"
   fi
 
-  if [ "${#forward_pids[@]}" -gt 0 ]; then
-    kill "${forward_pids[@]}" 2>/dev/null || true
-    wait "${forward_pids[@]}" 2>/dev/null || true
-  fi
+  pf_stop_all
 
   # fixture_dir is an exact mktemp-created directory and contains credentials.
   find "$fixture_dir" -type f -delete 2>/dev/null || true
@@ -360,15 +353,12 @@ kubectl -n "$auth_namespace" get service hydra-public hydra-admin openfga >/dev/
 kubectl -n "$api_namespace" get secret "$fga_secret" >/dev/null \
   || fail "OpenFGA credential Secret is absent"
 
-kubectl -n "$auth_namespace" port-forward service/hydra-public \
-  "$hydra_public_port:4444" >"$fixture_dir/hydra-public.log" 2>&1 &
-forward_pids+=("$!")
-kubectl -n "$auth_namespace" port-forward service/hydra-admin \
-  "$hydra_admin_port:4445" >"$fixture_dir/hydra-admin.log" 2>&1 &
-forward_pids+=("$!")
-kubectl -n "$auth_namespace" port-forward service/openfga \
-  "$openfga_port:8080" >"$fixture_dir/openfga.log" 2>&1 &
-forward_pids+=("$!")
+pf_start kubectl -n "$auth_namespace" -- service/hydra-public 4444 || fail "no port-forward to Hydra's public API"
+hydra_public="http://$pf_addr"
+pf_start kubectl -n "$auth_namespace" -- service/hydra-admin 4445 || fail "no port-forward to Hydra's admin API"
+hydra_admin="http://$pf_addr"
+pf_start kubectl -n "$auth_namespace" -- service/openfga 8080 || fail "no port-forward to OpenFGA"
+openfga="http://$pf_addr"
 
 fga_token="$(kubectl -n "$api_namespace" get secret "$fga_secret" \
   -o "jsonpath={.data.$fga_secret_key}" | base64 -d)"
@@ -410,27 +400,10 @@ code="$(fga_call POST "/stores/$store_id/write" "$fixture_dir/fga-grant.json" \
 [ "$code" = 200 ] || fail "granting disposable default-workspace authority returned HTTP $code"
 
 echo "==> open the control-plane forward (tenant create and the operators' workspace delete)"
-# Match verify-tenant-isolation.sh: let the kernel pick the local port and
-# parse it out of the forward's own log. free_port()+bind races with other
-# forwards on the shared runner and was what left this step red after the
-# tenant leg had already proven the same API is reachable.
-# The background job opens the log itself, possibly after the first read below:
-# create it here so that read never fails on a missing file.
-: >"$fixture_dir/cp-forward.log"
-kubectl -n "$api_namespace" port-forward deploy/bex-api ":8091" \
-  >"$fixture_dir/cp-forward.log" 2>&1 &
-forward_pids+=("$!")
-for _ in $(seq 1 30); do
-  cp_port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9][0-9]*\).*/\1/p' \
-    "$fixture_dir/cp-forward.log" | head -1)"
-  [ -n "$cp_port" ] && break
-  sleep 1
-done
-[ -n "$cp_port" ] || {
-  echo "---- cp-forward.log ----" >&2
-  cat "$fixture_dir/cp-forward.log" >&2 || true
-  fail "control-plane port-forward never reported a local port"
-}
+pf_start kubectl -n "$api_namespace" -- deploy/bex-api 8091 \
+  || fail "control-plane port-forward never reported a local port"
+cp_port="$pf_port"
+cp_log="$pf_log"
 cp_token="$(kubectl -n "$api_namespace" get secret bex-control-plane -o 'jsonpath={.data.token}' | base64 -d)"
 [ -n "$cp_token" ] || fail "control-plane internal API token is empty"
 printf 'header = "Authorization: Bearer %s"\n' "$cp_token" >"$fixture_dir/cp.curl"
@@ -446,7 +419,7 @@ for _ in $(seq 1 30); do
 done
 [ "$cp_ready" = true ] || {
   echo "---- cp-forward.log ----" >&2
-  cat "$fixture_dir/cp-forward.log" >&2 || true
+  cat "$cp_log" >&2 || true
   fail "control-plane internal API forward did not become ready"
 }
 

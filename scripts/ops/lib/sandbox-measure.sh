@@ -15,6 +15,8 @@
 set -Eeuo pipefail
 # shellcheck source=scripts/ops/lib/require-bash.sh
 . "$(dirname "${BASH_SOURCE[0]}")/require-bash.sh"
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. "$(dirname "${BASH_SOURCE[0]}")/port-forward.sh"
 # A leg that stops on an unhandled error says where, so a failed run is diagnosable.
 trap 'echo "ERR line $LINENO of ${BASH_SOURCE[1]:-?}: $BASH_COMMAND" >&2' ERR
 
@@ -35,7 +37,6 @@ namespace_a="${BEX_WORKSPACE_A}-sandbox"
 fixture_dir="$(mktemp -d)"
 umask 077
 measure_ids=()
-measure_pf_pids=()
 
 fail() {
   echo "FAIL: $*" >&2
@@ -75,8 +76,8 @@ in_flight() {
 
 measure_cleanup() {
   set +e
-  local pid id
-  for pid in "${measure_pf_pids[@]+"${measure_pf_pids[@]}"}"; do kill "$pid" 2>/dev/null; done
+  local id
+  pf_stop_all
   for id in "${measure_ids[@]+"${measure_ids[@]}"}"; do
     api_call "$fixture_dir/owner.curl" POST "/v1/sandboxes/$id/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/cleanup-$id.json" >/dev/null 2>&1
   done
@@ -303,30 +304,16 @@ load_own_cpu() {
   esac
 }
 
-# forward_port <log> <pid>: the local port the `kubectl port-forward` running
-# as <pid> printed to <log>, waited for up to 20 s. Prints nothing when it never
-# said, or exited first (the pod or service is gone).
-forward_port() {
-  local port
-  for _ in $(seq 1 40); do
-    port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$1" 2>/dev/null | head -1 || true)" # a poll: a failed read is tried again
-    [ -n "$port" ] && { echo "$port"; return 0; }
-    kill -0 "$2" 2>/dev/null || return 0
-    sleep 0.5
-  done
-}
-
 # prom_forward: start a port-forward to Prometheus and set $prom_url ("" when
 # it did not start). The apiserver service proxy times out for the monitoring
 # namespace (Cilium remote-node denial; scripts/ops/alerting-heartbeat.sh), so use
 # a port-forward as that script does.
 prom_url=""
 prom_forward() {
-  local log="$fixture_dir/prom-pf.log" port
-  kubectl -n monitoring port-forward svc/prometheus-server :80 --request-timeout=20s >"$log" 2>&1 &
-  measure_pf_pids+=("$!")
-  port="$(forward_port "$log" "$!")"
-  prom_url="${port:+http://127.0.0.1:$port}"
+  prom_url=""
+  if PF_TIMEOUT=20 pf_start kubectl -n monitoring --request-timeout=20s -- svc/prometheus-server 80; then
+    prom_url="http://$pf_addr"
+  fi
 }
 
 # prom_query <expr>: the instant-query result array as compact JSON ("[]" on any failure).
@@ -353,15 +340,10 @@ route_requests() {
 # hold in_flight's last `wait` forever. Prints nothing when the pod could not
 # be read.
 api_pod_requests() {
-  local log="$fixture_dir/pf-$1-$RANDOM.log" pid port
-  kubectl -n "${BEX_API_NAMESPACE:-bex-system}" port-forward "pod/$1" :8091 --request-timeout=20s >"$log" 2>&1 &
-  pid=$!
-  port="$(forward_port "$log" "$pid")"
-  if [ -n "$port" ]; then
-    curl --silent --max-time 20 "http://127.0.0.1:$port/metrics" 2>/dev/null | route_requests "$2" || true
+  if PF_TIMEOUT=20 pf_start kubectl -n "${BEX_API_NAMESPACE:-bex-system}" --request-timeout=20s -- "pod/$1" 8091 2>/dev/null; then
+    curl --silent --max-time 20 "http://$pf_addr/metrics" 2>/dev/null | route_requests "$2" || true
+    pf_stop "$pf_pid"
   fi
-  kill "$pid" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
 }
 
 # db_query [psql args]: a read-only query as the bex-db superuser, SQL on stdin
@@ -379,16 +361,14 @@ db_query() {
 # in $fixture_dir/zot.curl holding the read-only meter user (never printed).
 zot_url=""
 zot_forward() {
-  local log="$fixture_dir/zot-pf.log" port user pass
+  local user pass
   user="$(kubectl -n bex-registry get secret bex-sandbox-registry -o jsonpath='{.data.reader-username}' | base64 -d)"
   pass="$(kubectl -n bex-registry get secret bex-sandbox-registry -o jsonpath='{.data.reader-password}' | base64 -d)"
   [ -n "$user" ] && [ -n "$pass" ] || fail "the Secret bex-registry/bex-sandbox-registry has no reader credentials"
   printf 'user = "%s:%s"\n' "$user" "$pass" >"$fixture_dir/zot.curl"
-  kubectl -n bex-registry port-forward svc/zot :5000 --request-timeout=20s >"$log" 2>&1 &
-  measure_pf_pids+=("$!")
-  port="$(forward_port "$log" "$!")"
-  [ -n "$port" ] || fail "port-forward to the registry did not start"
-  zot_url="http://127.0.0.1:$port"
+  PF_TIMEOUT=20 pf_start kubectl -n bex-registry --request-timeout=20s -- svc/zot 5000 \
+    || fail "port-forward to the registry did not start"
+  zot_url="http://$pf_addr"
 }
 
 # zot_get <path> <output>: GET /v2/... with the reader; prints the HTTP status.

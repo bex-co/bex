@@ -21,7 +21,8 @@ cd "$(dirname "$0")/../.."
 STORE_NAME=bex
 MODEL_FILE=deploy/gitops/authz/model.json
 NS=auth
-PF_PID=""
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. scripts/ops/lib/port-forward.sh
 
 if [ -z "${OPENFGA_PRESHARED_KEY:-}" ] && [ -f .env ]; then
   . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
@@ -29,21 +30,15 @@ fi
 key="${OPENFGA_PRESHARED_KEY:-}"
 [ -n "$key" ] || { echo "error: OPENFGA_PRESHARED_KEY is missing or empty (.env or environment)" >&2; exit 1; }
 
-cleanup() {
-  if [ -n "$PF_PID" ]; then
-    kill "$PF_PID" 2>/dev/null || true
-    wait "$PF_PID" 2>/dev/null || true
-  fi
-}
-trap cleanup EXIT
+trap pf_stop_all EXIT
 
 url="${OPENFGA_URL:-}"
 if [ -z "$url" ]; then
-  kubectl -n "$NS" port-forward service/openfga 38080:8080 >/dev/null 2>&1 &
-  PF_PID=$!
-  url=http://127.0.0.1:38080
+  pf_start kubectl -n "$NS" -- service/openfga 8080 || exit 1
+  url="http://$pf_addr"
+  # Any HTTP answer means OpenFGA is serving; the probe carries no key.
   for _ in $(seq 1 30); do
-    curl -s -o /dev/null "$url/stores" -H "Authorization: Bearer $key" && break
+    curl -s -o /dev/null "$url/healthz" && break
     sleep 2
   done
 fi

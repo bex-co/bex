@@ -147,7 +147,8 @@ SECONDS = 4
 BY_READS = ("scripts/clusterapi-validate.test.sh",)
 
 # Tests that read the whole of scripts/ rather than one script, which --changed runs on any change there.
-WHOLE_TREE = ("scripts/test_require_bash.py", "scripts/verify-bootstrap-secret.test.sh", "scripts/test_run_tests.py")
+WHOLE_TREE = ("scripts/test_require_bash.py", "scripts/verify-bootstrap-secret.test.sh", "scripts/test_run_tests.py",
+              "scripts/ops/lib/test_port_forward_callers.py")
 
 WORKFLOWS = ".github/workflows/"
 _NEAR_MISS = re.compile(r"[-_.](self-)?test\.(sh|py|mjs|js|cjs)$|\.test\.(js|cjs)$|/test[-_][^/]*\.(sh|mjs|js|cjs)$")

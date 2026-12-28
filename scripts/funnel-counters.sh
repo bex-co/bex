@@ -28,12 +28,13 @@
 # The cluster CR read (counter 3) always needs kubectl against the current
 # kubeconfig; export KUBECONFIG first (e.g. infra/local/bex.kubeconfig).
 set -euo pipefail
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. "$(dirname "$0")/ops/lib/port-forward.sh"
 
 namespace="${BEX_SYSTEM_NAMESPACE:-bex-system}"
 cluster="${BEX_CP_DB_CLUSTER:-bex-db}"
 database="${BEX_CP_DB_NAME:-bex}"
 auth_ns="${BEX_AUTH_NAMESPACE:-auth}"
-kratos_local=127.0.0.1:14454 # distinct from auth-verify.sh's 14434 so both can run
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -46,14 +47,7 @@ fi
 kubectl config current-context >/dev/null 2>&1 \
   || fail "no kubectl context — export KUBECONFIG (counter 3 reads Database/KeyValue CRs from the cluster; the DB and Kratos reads also fall back to it unless BEX_CP_DB_URI and KRATOS_ADMIN_URL are set)"
 
-PF_PID=""
-cleanup() {
-  if [[ -n "$PF_PID" ]]; then
-    kill "$PF_PID" 2>/dev/null || true
-    wait "$PF_PID" 2>/dev/null || true # reap so bash doesn't print "Terminated"
-  fi
-}
-trap cleanup EXIT
+trap pf_stop_all EXIT
 
 # wait_http URL — poll until the endpoint answers 2xx (port-forward warmup).
 wait_http() {
@@ -83,9 +77,8 @@ run_sql() {
 
 # --- 1. identities unverified >24h (Kratos admin API) ------------------------
 if [[ -z "${KRATOS_ADMIN_URL:-}" ]]; then
-  kubectl -n "$auth_ns" port-forward service/kratos-admin "${kratos_local#*:}:80" >/dev/null 2>&1 &
-  PF_PID=$!
-  KRATOS_ADMIN_URL="http://$kratos_local"
+  pf_start kubectl -n "$auth_ns" -- service/kratos-admin 80 || fail "no port-forward to Kratos's admin API"
+  KRATOS_ADMIN_URL="http://$pf_addr"
   wait_http "$KRATOS_ADMIN_URL/admin/health/ready"
 fi
 KRATOS_ADMIN_URL="${KRATOS_ADMIN_URL%/}"

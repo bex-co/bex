@@ -8,6 +8,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=scripts/ops/lib/restore.sh
 source "$HERE/lib/restore.sh"
+# shellcheck source=scripts/ops/lib/port-forward.sh
+source "$HERE/lib/port-forward.sh"
 
 usage() {
   cat <<'EOF'
@@ -77,12 +79,8 @@ bucket="${RESTORE_S3_BUCKET_NAME:-${TF_STATE_BUCKET:-}}"
 restore_resolve_snapshot "$SNAPSHOT" "s3://$bucket/openbao-snapshots/" ".snap.gz"
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/bex-bao-restore.XXXXXX")"
-BAO_PF_PID=""
 cleanup() {
-  if [ -n "$BAO_PF_PID" ]; then
-    kill "$BAO_PF_PID" 2>/dev/null || true
-    wait "$BAO_PF_PID" 2>/dev/null || true
-  fi
+  pf_stop_all
   rm -rf "$scratch"
 }
 trap cleanup EXIT
@@ -239,13 +237,12 @@ render_target | kubectl apply -f - >/dev/null
 kubectl -n "$TARGET_NAMESPACE" rollout status statefulset/openbao \
   --timeout="${RESTORE_READY_TIMEOUT:-10m}" >/dev/null
 
+# start_forward: reach the throwaway's openbao-0 at $BAO_RESTORE_ADDR, a port
+# this kubectl reported (scripts/ops/lib/port-forward.sh), once it answers.
 start_forward() {
-  local log="$scratch/port-forward.log"
-  : >"$log"
-  kubectl -n "$TARGET_NAMESPACE" port-forward pod/openbao-0 \
-    "${BAO_RESTORE_LOCAL_PORT:-38250}:8200" >"$log" 2>&1 &
-  BAO_PF_PID="$!"
-  BAO_RESTORE_ADDR="http://127.0.0.1:${BAO_RESTORE_LOCAL_PORT:-38250}"
+  pf_start kubectl -n "$TARGET_NAMESPACE" -- pod/openbao-0 8200 \
+    || restore_die "no port-forward to the throwaway OpenBao"
+  BAO_RESTORE_ADDR="http://$pf_addr"
   for _ in $(seq 1 60); do
     if curl -fsS "$BAO_RESTORE_ADDR/v1/sys/seal-status" | jq -e 'has("sealed")' >/dev/null 2>&1; then
       return
@@ -253,14 +250,6 @@ start_forward() {
     sleep 1
   done
   restore_die "throwaway OpenBao did not become reachable"
-}
-
-stop_forward() {
-  if [ -n "$BAO_PF_PID" ]; then
-    kill "$BAO_PF_PID" 2>/dev/null || true
-    wait "$BAO_PF_PID" 2>/dev/null || true
-    BAO_PF_PID=""
-  fi
 }
 
 unseal_with_key() {
@@ -288,7 +277,7 @@ token_config "$fresh_token" | curl -fsS --config - -X POST \
   --data-binary "@$snapshot_file" "$BAO_RESTORE_ADDR/v1/sys/storage/raft/snapshot-force" >/dev/null
 unset fresh_key fresh_token
 
-stop_forward
+pf_stop_all
 kubectl -n "$TARGET_NAMESPACE" delete pod openbao-0 --wait=true >/dev/null
 kubectl -n "$TARGET_NAMESPACE" rollout status statefulset/openbao \
   --timeout="${RESTORE_READY_TIMEOUT:-10m}" >/dev/null
@@ -304,7 +293,7 @@ ready_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "snapshot restore, original-key unseal, and tenants/ verification passed"
 echo "recovery ran from $started_at to $ready_at"
 
-stop_forward
+pf_stop_all
 if [ "$TEARDOWN_ON_SUCCESS" -eq 1 ]; then
   restore_delete_namespace "$TARGET_NAMESPACE"
 else

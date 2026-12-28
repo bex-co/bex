@@ -12,6 +12,10 @@ a client's sign-in on production, and each one fails a test here.
 SecretsStayOffArgvTest runs it with a stub kubectl and a curl that records its
 argv, on the default path (a port-forward) and with HYDRA_ADMIN_URL: each
 client secret reaches Hydra in a request body on stdin, never in any argv.
+
+PortForwardTest holds the default path to the forward kubectl reported
+(w22/m1233): the script used to forward the fixed port 34445, so a process
+already listening there was sent every client secret.
 """
 
 import base64
@@ -68,16 +72,23 @@ class FakeHydraAdmin:
     stores those clients without their audience, as Hydra would an ignored,
     misspelled key."""
 
-    def __init__(self, drop_audience_for=()):
+    def __init__(self, drop_audience_for=(), port=0):
         self.clients = {}
         self.secrets = {}
         self.writes = []
+        self.requests = []
         self.drop_audience_for = set(drop_audience_for)
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
+
+            def parse_request(self):
+                ok = super().parse_request()
+                if ok:
+                    fake.requests.append((self.command, self.path))
+                return ok
 
             def reply(self, code, obj=None):
                 data = json.dumps(obj, separators=(",", ":")).encode() if obj is not None else b""
@@ -121,7 +132,7 @@ class FakeHydraAdmin:
                     return self.reply(200, fake.clients[cid])
                 self.reply(404, {"error": "Unable to locate the resource"})
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -241,20 +252,84 @@ class AuthBootstrapAgentClientsTest(unittest.TestCase):
                     self.assertFalse(listed & set(AGENT_IDS), f"{name} lists {listed & set(AGENT_IDS)}")
 
 
-# kubectl: a Running Hydra pod to find, and a port-forward that is up at once.
+# kubectl: a Running Hydra pod to find, and a port-forward that is up at once,
+# in front of the fake, as kubectl reports one; it runs until stopped, its pid
+# in $STUB_PIDS. With STUB_PF_FAIL set, the forward fails instead.
 STUB_KUBECTL = """#!/usr/bin/env bash
 printf 'kubectl %s\\n' "$*" >> "$STUB_ARGV"
-case " $* " in *" get pod "*) echo hydra-0 ;; esac
+case " $* " in
+  *" get pod "*) echo hydra-0 ;;
+  *" port-forward "*)
+    if [ -n "${STUB_PF_FAIL:-}" ]; then
+      echo 'error: unable to forward port because pod is not running' >&2
+      exit 1
+    fi
+    echo "$$" >> "$STUB_PIDS"
+    echo "Forwarding from 127.0.0.1:${FAKE_HYDRA_URL##*:} -> 4445"
+    exec sleep 600
+    ;;
+esac
 exit 0
 """
-# curl: record the argv, then run the real curl with the port-forward's
-# address pointed at the fake.
+# curl: record the argv, then run the real curl.
 STUB_CURL = """#!/usr/bin/env bash
 printf 'curl %s\\n' "$*" >> "$STUB_ARGV"
-args=()
-for a in "$@"; do args+=("${a/http:\\/\\/127.0.0.1:34445/$FAKE_HYDRA_URL}"); done
-exec "$REAL_CURL" "${args[@]}"
+exec "$REAL_CURL" "$@"
 """
+
+
+def stub_bin(test):
+    """A temp dir with the stub kubectl and curl in bin/, its argv log and its
+    forwards' pid file, every forward stopped at the test's end."""
+    tmp = Path(tempfile.mkdtemp())
+    test.addCleanup(shutil.rmtree, tmp)
+    (tmp / "bin").mkdir()
+    for name, text in (("kubectl", STUB_KUBECTL), ("curl", STUB_CURL)):
+        (tmp / "bin" / name).write_text(text)
+        (tmp / "bin" / name).chmod(0o755)
+    (tmp / "argv").write_text("")
+    (tmp / "pids").write_text("")
+
+    test.addCleanup(stop_stubs, tmp)
+    return tmp
+
+
+def stop_stubs(tmp):
+    for pid in running_stubs(tmp):
+        try:
+            os.kill(int(pid), 15)
+        except ProcessLookupError:
+            pass
+
+
+def running_stubs(tmp):
+    """The stub forwards still running."""
+    running = []
+    for pid in (tmp / "pids").read_text().split():
+        try:
+            os.kill(int(pid), 0)
+            running.append(pid)
+        except ProcessLookupError:
+            pass
+    return running
+
+
+def stub_env(tmp, fake_url, secrets):
+    return {
+        "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "TMPDIR": str(tmp),
+        "STUB_ARGV": str(tmp / "argv"),
+        "STUB_PIDS": str(tmp / "pids"),
+        "FAKE_HYDRA_URL": fake_url,
+        "REAL_CURL": shutil.which("curl"),
+        # A stub that breaks fails the run in seconds, not port-forward.sh's 90.
+        "PF_TIMEOUT": "10",
+        # Every secret is set, so the script never reads a checkout's .env.
+        "BEX_BOOTSTRAP_CLIENT_SECRET": secrets["bex-bootstrap"],
+        "BEX_OBS_OAUTH_CLIENT_SECRET": secrets["bex-obs"],
+        "BEX_OPENSTATUS_OAUTH_CLIENT_SECRET": secrets["bex-openstatus"],
+    }
 
 
 class SecretsStayOffArgvTest(unittest.TestCase):
@@ -268,30 +343,14 @@ class SecretsStayOffArgvTest(unittest.TestCase):
     def run_stubbed(self, with_admin_url=False):
         fake = FakeHydraAdmin()
         self.addCleanup(fake.close)
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp)
-        (tmp / "bin").mkdir()
-        for name, text in (("kubectl", STUB_KUBECTL), ("curl", STUB_CURL)):
-            (tmp / "bin" / name).write_text(text)
-            (tmp / "bin" / name).chmod(0o755)
-        argv = tmp / "argv"
-        argv.write_text("")
-        env = {
-            "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
-            "HOME": os.environ.get("HOME", "/tmp"),
-            "STUB_ARGV": str(argv),
-            "FAKE_HYDRA_URL": fake.url,
-            "REAL_CURL": shutil.which("curl"),
-            # Every secret is set, so the script never reads a checkout's .env.
-            "BEX_BOOTSTRAP_CLIENT_SECRET": self.SECRETS["bex-bootstrap"],
-            "BEX_OBS_OAUTH_CLIENT_SECRET": self.SECRETS["bex-obs"],
-            "BEX_OPENSTATUS_OAUTH_CLIENT_SECRET": self.SECRETS["bex-openstatus"],
-        }
+        tmp = stub_bin(self)
+        env = stub_env(tmp, fake.url, self.SECRETS)
         if with_admin_url:
             env["HYDRA_ADMIN_URL"] = fake.url
         result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return fake, argv.read_text(), result.stdout + result.stderr
+        self.assertEqual(running_stubs(tmp), [], "a port-forward outlived the script")
+        return fake, (tmp / "argv").read_text(), result.stdout + result.stderr
 
     def assert_secrets_only_in_bodies(self, fake, argv, output):
         for cid, secret in self.SECRETS.items():
@@ -303,13 +362,34 @@ class SecretsStayOffArgvTest(unittest.TestCase):
     def test_the_default_path_reaches_hydra_through_a_port_forward(self):
         fake, argv, output = self.run_stubbed()
         self.assert_secrets_only_in_bodies(fake, argv, output)
-        self.assertIn(" port-forward service/hydra-admin ", argv)
+        self.assertIn(" port-forward --address 127.0.0.1 service/hydra-admin :4445\n", argv)
         self.assertNotIn(" exec ", argv)
 
     def test_hydra_admin_url_needs_no_kubectl(self):
         fake, argv, output = self.run_stubbed(with_admin_url=True)
         self.assert_secrets_only_in_bodies(fake, argv, output)
         self.assertNotIn("kubectl ", argv)
+
+
+class PortForwardTest(unittest.TestCase):
+    """A forward that fails ends the run before any client secret is sent."""
+
+    SECRETS = SecretsStayOffArgvTest.SECRETS
+    OLD_PORT = 34445
+
+    def test_a_failed_forward_ends_the_run_and_sends_nothing_to_the_old_port(self):
+        try:
+            decoy = FakeHydraAdmin(port=self.OLD_PORT)
+        except OSError as err:
+            self.skipTest(f"127.0.0.1:{self.OLD_PORT} is taken on this host: {err}")
+        self.addCleanup(decoy.close)
+        tmp = stub_bin(self)
+        env = {**stub_env(tmp, decoy.url, self.SECRETS), "STUB_PF_FAIL": "1"}
+        result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=300)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("unable to forward port", result.stderr)
+        self.assertEqual(decoy.requests, [])
+        self.assertEqual(decoy.secrets, {})
 
 
 if __name__ == "__main__":

@@ -1,18 +1,18 @@
 # w22 · m1233 — A script sends a credential through a port-forward only after its own forward is up
 
-**Worker:** worker22 **Goal:** every script that reaches a cluster service through `kubectl port-forward` uses one helper, so a key or token goes to that service and never to another process on the port. **Status:** todo
+**Worker:** worker22 **Goal:** every script that reaches a cluster service through `kubectl port-forward` uses one helper, so a key or token goes to that service and never to another process on the port. **Status:** in progress (t001 to t007 done; definition of done point 4 waits for a production deploy that carries the change)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | One port-forward helper in `scripts/ops/lib`, with its tests | 20m | — |
-| [t002](t002.md) | The scripts that send OpenFGA and Hydra credentials use it | 30m | t001 |
-| [t003](t003.md) | The scripts and the drill that send OpenBao credentials use it | 25m | t001 |
-| [t004](t004.md) | The remaining port-forwards use it | 20m | t001 |
-| [t005](t005.md) | A new hand-written port-forward fails a check | 20m | t002, t003, t004 |
-| [t006](t006.md) | Simplify | 10m | t005 |
-| [t007](t007.md) | Test coverage | 15m | t005 |
+| [t001](done/t001.md) | One port-forward helper in `scripts/ops/lib`, with its tests — **DONE** | 20m | — |
+| [t002](done/t002.md) | The scripts that send OpenFGA and Hydra credentials use it — **DONE** | 30m | t001 |
+| [t003](done/t003.md) | The scripts and the drill that send OpenBao credentials use it — **DONE** | 25m | t001 |
+| [t004](done/t004.md) | The remaining port-forwards use it — **DONE** | 20m | t001 |
+| [t005](done/t005.md) | A new hand-written port-forward fails a check — **DONE** | 20m | t002, t003, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 10m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 15m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 Total: **8 tasks, ~2h30m** of agent time.
@@ -23,6 +23,17 @@ Total: **8 tasks, ~2h30m** of agent time.
 2. The helper's tests pass under bash 3.2 and bash 5: `kubectl` exits early, it binds `[::1]` only, it never prints a port, it prints it late, and it forwards two ports.
 3. Every site in the inventory below goes through the helper, or is on the guard's exception list with a reason. A raw background port-forward added to a script or a workflow fails the guard.
 4. In the first `deploy.yml` run on production that carries the change, the authz-model, bootstrap-client and OpenBao steps succeed. Read each step: they are `continue-on-error`, so a green job does not show it.
+
+## Progress (2026-12-28)
+
+- **t001 to t007 done.** `scripts/ops/lib/port-forward.sh` defines `pf_start <kubectl command...> -- <resource> <remote port>...`, `pf_stop` and `pf_stop_all`. It runs `kubectl port-forward --address 127.0.0.1 <resource> :<remote>`, so the kernel picks the local port, and returns only once kubectl's own `Forwarding from 127.0.0.1:<port> -> <remote>` line names a port for every remote port and kubectl is still running. A kubectl that exits, binds only `[::1]` or prints nothing within `PF_TIMEOUT` (90 s by default) ends `pf_start` with status 1, kubectl's output on stderr and its first line in `pf_error`, and nothing is left running. A shell function in place of kubectl, or a remote port that is not a number, is refused with status 2.
+  - Every site of the inventory below uses it, the OpenBao restore drill and both port-forwards of ADR037's rekey runbook included. `BAO_PF_PORT_START` and `BAO_RESTORE_LOCAL_PORT` are gone, since no port is fixed any more. The readiness probe of `scripts/ops/authz-model.sh` carries no key.
+  - With a real kubectl (v1.37.1) against production, `pf_start` had Loki's port in 2 s and `/ready` answered 200 through it; a forward of both of Loki's ports reported two ports; `pf_stop_all` stopped it.
+- **Definition of done 1.** `scripts/ops/test_authz_model.py` and `PortForwardTest` in `scripts/ops/test_auth_bootstrap_client.py` hold a listener on 38080 and on 34445 and stub `kubectl` to fail: both scripts exit non-zero, with and without `DRY_RUN=1` for authz-model, and neither listener gets a request. Run against `d7bb76811f`'s two scripts, the same tests fail, the listeners' included. The tests also check that the key goes to the port kubectl reported and that the forward is stopped when the run ends.
+- **Definition of done 2.** `scripts/ops/lib/port-forward.test.sh` runs every case under each bash it finds, bash 3.2.57 and 5.3 here, each with `set -euo pipefail`: kubectl exits early, it binds `[::1]` only, it never prints a port, it prints it late, two ports, one of two ports reported, an ERR trap under `set -E`, the library sourced twice, and the refusals. All pass. With `pf_start` made to return before kubectl's line, it and `test_authz_model.py` fail.
+- **Definition of done 3.** `scripts/ops/lib/test_port_forward_callers.py` reads every tracked shell script under `scripts/` and every workflow, and fails on a `kubectl port-forward` outside the helper unless its file is one of the five exceptions in the inventory's last row, each with its reason. Planted forwards in a script, on a line split with a backslash, in a workflow block and in a one-line `- run:` step fail it, and so does an exception that matches nothing. Over `d7bb76811f`'s tree it names the hand-written forwards this milestone moved. `scripts/run_tests.py` runs it for any change under `scripts/`.
+- **t007.** The milestone's 8 test files passed 10 runs of 10, four at a time, next to two busy CPU loops.
+- **Definition of done 4** waits for the first `deploy.yml` run on production that carries the change. `scripts/ops/**` is not a deploy path, so the next deploy another commit starts runs it.
 
 ## Inventory (verified 2026-12-28)
 

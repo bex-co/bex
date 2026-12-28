@@ -207,7 +207,7 @@ live() { # [VAR=value...]
 live
 live_ok() {
   [ "$rc" -eq 0 ] && [ -n "$out" ] && [ "$out" = "$base_out" ] \
-    && grep -qF "kubectl -n monitoring port-forward svc/prometheus-alertmanager :9093" "$tmp/stub.log" \
+    && grep -qF "kubectl -n monitoring --request-timeout=20s port-forward --address 127.0.0.1 svc/prometheus-alertmanager :9093" "$tmp/stub.log" \
     && ! grep -qF -- "--raw" "$tmp/stub.log" \
     && grep -q '^curl .*http://127\.0\.0\.1:[0-9]*/api/v2/alerts?.*inhibited=false' "$tmp/stub.log" \
     && grep -q '^curl .*http://127\.0\.0\.1:[0-9]*/api/v2/silences' "$tmp/stub.log" \

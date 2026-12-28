@@ -37,6 +37,8 @@ cd "$(dirname "$0")/.."
 . scripts/lib/throwaway-postgres.sh
 # shellcheck source=scripts/lib/wait-server.sh
 . scripts/lib/wait-server.sh
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. scripts/ops/lib/port-forward.sh
 
 AUTH_NS=auth
 SECRETS_NS=secrets
@@ -54,12 +56,12 @@ CP_TOKEN="$(openssl rand -hex 16)"
 CP_IDENTITY="secrets-verify-$(openssl rand -hex 4)"
 DB="$CP_IDENTITY-db" # bex-api's throwaway control-plane database
 
-HYDRA_PUBLIC=127.0.0.1:24444
-HYDRA_ADMIN=127.0.0.1:24445
-OPENFGA=127.0.0.1:24446
-BAO=127.0.0.1:24200
+# Hydra, OpenFGA and OpenBao: this run's own port-forwards, set once up.
+HYDRA_PUBLIC=""
+HYDRA_ADMIN=""
+OPENFGA=""
+BAO=""
 API=127.0.0.1:18090
-APP=127.0.0.1:24080
 API_PID=""
 bindir=""
 # Flow 2's caller with no permissions. It is created straight in Hydra: bex-api
@@ -86,6 +88,7 @@ cleanup() {
   fi
   kubectl delete namespace -l "app.bex.co/control-plane=$CP_IDENTITY" --wait=false >/dev/null 2>&1 || true
   docker rm -f -v "$DB" >/dev/null 2>&1 || true
+  pf_stop_all
   # bex-api drains for some seconds; a rerun needs its port.
   # shellcheck disable=SC2046 # one pid per word
   kill $(jobs -p) 2>/dev/null || true
@@ -123,9 +126,9 @@ export BAO_ROOT_TOKEN OPENFGA_PRESHARED_KEY
 # Resolved before the run changes the cluster (see the helper for the rules).
 . scripts/lib/verify-bootstrap-secret.sh && bex_verify_bootstrap_secret || exit 1
 
-# The run sends OpenBao's root token and bearers to these ports: nobody else may
-# be listening there.
-for addr in "$HYDRA_PUBLIC" "$HYDRA_ADMIN" "$OPENFGA" "$BAO" "$API" "$CP" "$APP"; do
+# The run sends bearers to bex-api's own listeners: nobody else may be
+# listening there.
+for addr in "$API" "$CP"; do
   ! (: <"/dev/tcp/${addr%:*}/${addr#*:}") 2>/dev/null || fail "$addr is already in use"
 done
 
@@ -133,10 +136,14 @@ echo "==> ensuring the App CRD is installed"
 make -C lego/operator install >/dev/null
 
 echo "==> port-forwards (hydra, openfga, openbao) + building bex-api and the operator"
-kubectl -n "$AUTH_NS" port-forward service/hydra-public 24444:4444 >/dev/null 2>&1 &
-kubectl -n "$AUTH_NS" port-forward service/hydra-admin 24445:4445 >/dev/null 2>&1 &
-kubectl -n "$AUTH_NS" port-forward service/openfga 24446:8080 >/dev/null 2>&1 &
-kubectl -n "$SECRETS_NS" port-forward service/openbao 24200:8200 >/dev/null 2>&1 &
+pf_start kubectl -n "$AUTH_NS" -- service/hydra-public 4444 || fail "no port-forward to Hydra's public API"
+HYDRA_PUBLIC="$pf_addr"
+pf_start kubectl -n "$AUTH_NS" -- service/hydra-admin 4445 || fail "no port-forward to Hydra's admin API"
+HYDRA_ADMIN="$pf_addr"
+pf_start kubectl -n "$AUTH_NS" -- service/openfga 8080 || fail "no port-forward to OpenFGA"
+OPENFGA="$pf_addr"
+pf_start kubectl -n "$SECRETS_NS" -- service/openbao 8200 || fail "no port-forward to OpenBao"
+BAO="$pf_addr"
 bindir="$(mktemp -d)"
 CP_DB_URI="$(bex_throwaway_postgres "$DB")" || fail "no control-plane database for bex-api"
 (cd lego/backend && go build -o "$bindir/bex-api" ./cmd/api)
@@ -262,9 +269,10 @@ echo "    ok: Deployment reads it (envFrom $env_from) and its pods rolled"
 # forward stays on the pod it opened to, so each try opens its own.
 served=""
 for _ in $(seq 1 20); do
-  kubectl -n "$APP_NS" port-forward service/"$CR" "${APP##*:}:80" >/dev/null 2>&1 & app_pf=$!
-  served="$(curl -s --retry 10 --retry-connrefused --retry-delay 1 "http://$APP/" || true)"
-  { kill "$app_pf" && wait "$app_pf"; } 2>/dev/null || true
+  if PF_TIMEOUT=20 pf_start kubectl -n "$APP_NS" -- service/"$CR" 80; then
+    served="$(curl -s --retry 10 --retry-connrefused --retry-delay 1 "http://$pf_addr/" || true)"
+    pf_stop "$pf_pid"
+  fi
   grep -q "Name: $WANT" <<<"$served" && break
   sleep 3
 done

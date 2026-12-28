@@ -49,6 +49,7 @@ on:
       - "deploy/helm-artifacts.lock"
       - "scripts/ops/auth-bootstrap-client.sh"
       - "scripts/ops/lib/env-file.sh"
+      - "scripts/ops/lib/port-forward.sh"
       # The check itself.
       - "scripts/auth-oauth21-e2e.sh"
       - "scripts/ci-fetch-verified.sh"
@@ -95,6 +96,7 @@ on:
       - "deploy/helm-artifacts.lock"
       - "scripts/ops/auth-bootstrap-client.sh"
       - "scripts/ops/lib/env-file.sh"
+      - "scripts/ops/lib/port-forward.sh"
       - "scripts/auth-oauth21-e2e.sh"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/ci_test_inputs.py"

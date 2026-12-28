@@ -50,7 +50,7 @@ main() {
   # broke `bash bao-init.sh` from inside scripts/).
   local here; here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   cd "$here/../.."
-  # shellcheck disable=SC1091 # defines bao_resolve_endpoints / bao_cleanup_forwards
+  # shellcheck disable=SC1091 # defines bao_resolve_endpoints, and pf_stop_all
   source "$here/bao-endpoints.sh"
 
   # Load .env for the unseal keys + root token, but only when they aren't
@@ -69,7 +69,7 @@ main() {
   # Install the cleanup trap BEFORE resolving: bao_resolve_endpoints launches
   # port-forwards and can itself exit non-zero partway through, which would
   # otherwise orphan them.
-  trap bao_cleanup_forwards EXIT
+  trap pf_stop_all EXIT
   bao_resolve_endpoints "$NS"
   urls=("${bao_urls[@]}")
   leader="$bao_leader"

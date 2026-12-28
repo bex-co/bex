@@ -48,6 +48,8 @@
 #                                     kube-system UID)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. "$here/ops/lib/port-forward.sh"
 FIXTURES="${BEX_ALERTS_FIXTURE_DIR:-}"
 MIN_AGE_HOURS="${BEX_ALERTS_UNOWNED_MIN_AGE_HOURS:-24}"
 NOW="${BEX_ALERTS_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
@@ -99,10 +101,8 @@ def oneword: tostring | gsub("\\s+"; "_");
 '
 
 work="$(mktemp -d)"
-pf_pids=()
 cleanup() {
-  local pid
-  for pid in "${pf_pids[@]+"${pf_pids[@]}"}"; do kill "$pid" 2>/dev/null || true; done
+  pf_stop_all
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -110,38 +110,14 @@ trap cleanup EXIT
 jq -n --arg t "$NOW" "$JQ_DEFS"' $t | epoch' >/dev/null 2>&1 \
   || unusable "BEX_ALERTS_NOW must be an RFC3339 time, got '$NOW'"
 
-# forward <service> <port> — start a port-forward in the background and set
-# $forward_url to its local base URL; on failure leave $forward_url empty and the
-# first error line in $forward_err. Runs in this shell (never inside $(...)) so
-# the pid reaches the exit trap.
-forward_url="" forward_err=""
-forward() {
-  local log="$work/${1##*/}.log" port
-  forward_url="" forward_err=""
-  # The background job opens $log itself, possibly after the first read below:
-  # create it here so that read never fails on a missing file.
-  : >"$log"
-  kubectl -n monitoring port-forward "$1" ":$2" --request-timeout=20s >"$log" 2>&1 &
-  pf_pids+=("$!")
-  for _ in $(seq 1 40); do
-    port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" | head -1)"
-    [ -n "$port" ] && { forward_url="http://127.0.0.1:$port"; return 0; }
-    kill -0 "${pf_pids[${#pf_pids[@]}-1]}" 2>/dev/null || break
-    sleep 0.5
-  done
-  forward_err="$(grep -v '^Forwarding from' "$log" | head -1 || true)"
-  forward_err="${forward_err:-port-forward to $1 did not start within 20s}"
-  return 0
-}
-
 am_url=""
 if [ -z "$FIXTURES" ]; then
   if [ -z "${KUBECONFIG:-}" ] || [ ! -r "$KUBECONFIG" ]; then
     unreadable "no readable kubeconfig: set KUBECONFIG to production's (bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>)"
   fi
-  forward "$AM_SVC" "$AM_PORT"
-  [ -n "$forward_url" ] || unreadable "Alertmanager port-forward failed: $forward_err"
-  am_url="$forward_url"
+  PF_TIMEOUT=20 pf_start kubectl -n monitoring --request-timeout=20s -- "$AM_SVC" "$AM_PORT" \
+    || unreadable "Alertmanager port-forward failed: $pf_error"
+  am_url="http://$pf_addr"
 fi
 
 # read_json <api-path> <file> — Alertmanager's answer (or the fixture file) in

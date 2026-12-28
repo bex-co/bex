@@ -18,24 +18,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. scripts/ops/lib/port-forward.sh
+
 NS=secrets
-BAO=127.0.0.1:38200
-PF_PID=""
+BAO="" # this run's own port-forward, set once kubectl has reported its port
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-stop_forward() {
-  if [ -n "$PF_PID" ]; then
-    kill "$PF_PID" 2>/dev/null || true
-    wait "$PF_PID" 2>/dev/null || true
-  fi
-  PF_PID=""
-}
-trap stop_forward EXIT
+trap pf_stop_all EXIT
 
+# start_forward: a new forward to OpenBao (a restarted pod needs one) at $BAO,
+# once it answers.
 start_forward() {
-  kubectl -n "$NS" port-forward service/openbao 38200:8200 >/dev/null 2>&1 &
-  PF_PID=$!
+  pf_start kubectl -n "$NS" -- service/openbao 8200 || fail "no port-forward to OpenBao"
+  BAO="$pf_addr"
   for _ in $(seq 1 30); do
     code="$(curl -s -o /dev/null -w '%{http_code}' "http://$BAO/v1/sys/seal-status" || true)"
     [ "$code" != "000" ] && return 0
@@ -101,7 +98,7 @@ denied_code="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Vault-Token: $scoped
 [ "$denied_code" = "403" ] || fail "expected 403 reading sys/mounts with the scoped token, got $denied_code"
 
 echo "==> restarting openbao (delete pod — StatefulSet strategy is OnDelete) — must come back sealed"
-stop_forward
+pf_stop_all
 kubectl -n "$NS" delete pod openbao-0
 wait_pod_running
 start_forward

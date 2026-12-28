@@ -27,16 +27,17 @@
 # Requires: kubectl, helm, curl, jq, yq, promtool; a reachable cluster.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. scripts/ops/lib/port-forward.sh
 
 NS=alerts-verify
 REL=amverify
 PROM_CHART_VERSION="25.30.2" # the minor pinned in prometheus.yaml (targetRevision 25.*)
 CAPTURE=capture
-PF_PID=""
 TMP="$(mktemp -d)"
 
 cleanup() {
-  [ -n "$PF_PID" ] && kill "$PF_PID" 2>/dev/null || true
+  pf_stop_all
   kubectl delete ns "$NS" --wait=false >/dev/null 2>&1 || true
   rm -rf "$TMP"
 }
@@ -156,10 +157,8 @@ kubectl -n "$NS" rollout status statefulset/"$REL"-alertmanager --timeout=180s >
   || kubectl -n "$NS" rollout status deploy/"$REL"-alertmanager --timeout=180s >/dev/null
 
 # Port-forward the Alertmanager API and hand-fire an alert.
-kubectl -n "$NS" port-forward "svc/${REL}-alertmanager" 29093:9093 >/dev/null 2>&1 &
-PF_PID=$!
-sleep 3
-AM=http://127.0.0.1:29093
+pf_start kubectl -n "$NS" -- "svc/${REL}-alertmanager" 9093 || fail "no port-forward to Alertmanager"
+AM="http://$pf_addr"
 
 fire() { # $1 = endsAt (RFC3339) — future => firing, past => resolved
   curl -sf -X POST "$AM/api/v2/alerts" -H 'Content-Type: application/json' -d @- >/dev/null <<JSON

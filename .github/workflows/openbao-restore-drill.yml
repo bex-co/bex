@@ -143,40 +143,37 @@ jobs:
           marker_path=tenants/data/w7-m69-restore-drill
           marker_metadata_path=tenants/metadata/w7-m69-restore-drill
           backup_job="m69-openbao-${GITHUB_RUN_ID}"
-          pf_pid=""
+          . scripts/ops/lib/port-forward.sh
+          bao=""
           marker_created=0
           token_config() { printf 'header = "X-Vault-Token: %s"\n' "$BAO_ROOT_TOKEN"; }
           cleanup() {
             set +e
             if [ "$marker_created" -eq 1 ]; then
               token_config | curl -fsS --config - -X DELETE \
-                "http://127.0.0.1:38260/v1/$marker_metadata_path" >/dev/null
+                "$bao/v1/$marker_metadata_path" >/dev/null
             fi
-            if [ -n "$pf_pid" ]; then
-              kill "$pf_pid" 2>/dev/null || true
-              wait "$pf_pid" 2>/dev/null || true
-            fi
+            pf_stop_all
             kubectl -n secrets delete job "$backup_job" --ignore-not-found --wait=true >/dev/null
           }
           trap cleanup EXIT
 
           kubectl -n secrets wait --for=jsonpath='{.status.phase}'=Running \
             pod/openbao-0 --timeout=5m >/dev/null
-          kubectl -n secrets port-forward pod/openbao-0 38260:8200 \
-            >"$RUNNER_TEMP/openbao-source-port-forward.log" 2>&1 &
-          pf_pid="$!"
+          pf_start kubectl -n secrets -- pod/openbao-0 8200
+          bao="http://$pf_addr"
           for _ in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:38260/v1/sys/seal-status >/dev/null 2>&1; then break; fi
+            if curl -fsS "$bao/v1/sys/seal-status" >/dev/null 2>&1; then break; fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:38260/v1/sys/seal-status >/dev/null
+          curl -fsS "$bao/v1/sys/seal-status" >/dev/null
 
           token_config | curl -fsS --config - -X POST \
             --data-binary '{"data":{"marker":"w7-m69-20260801"}}' \
-            "http://127.0.0.1:38260/v1/$marker_path" >/dev/null
+            "$bao/v1/$marker_path" >/dev/null
           marker_created=1
           token_config | curl -fsS --config - \
-            "http://127.0.0.1:38260/v1/$marker_path" >/dev/null
+            "$bao/v1/$marker_path" >/dev/null
 
           kubectl -n secrets delete job "$backup_job" --ignore-not-found --wait=true >/dev/null
           backup_started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -192,9 +189,9 @@ jobs:
             --teardown-on-success
 
           token_config | curl -fsS --config - -X DELETE \
-            "http://127.0.0.1:38260/v1/$marker_metadata_path" >/dev/null
+            "$bao/v1/$marker_metadata_path" >/dev/null
           status="$(token_config | curl -sS --config - -o /dev/null -w '%{http_code}' \
-            "http://127.0.0.1:38260/v1/$marker_path")"
+            "$bao/v1/$marker_path")"
           [ "$status" = 404 ] || { echo "live marker cleanup verification failed" >&2; exit 1; }
           marker_created=0
           echo "live OpenBao marker deletion verified"

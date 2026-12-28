@@ -25,11 +25,18 @@ These operations are independent: rotate the root token to retire a compromised 
 # 0. Point at the live cluster.
 export KUBECONFIG=infra/local/bex.kubeconfig
 
-# 1. Set up the port-forward to OpenBao (matches what bao-init.sh does internally).
-kubectl -n secrets port-forward service/openbao 8200:8200 &
-PF_PID=$!
-trap 'kill $PF_PID 2>/dev/null' EXIT
-export BAO_ADDR=http://127.0.0.1:8200
+# 1. Port-forward to OpenBao with the helper bao-init.sh uses: the kernel picks
+#    the local port, and BAO_ADDR is set only once kubectl has reported it, so
+#    no key goes to another process on a fixed port. Run it in bash (not zsh)
+#    from the repository root.
+. scripts/ops/lib/port-forward.sh
+trap pf_stop_all EXIT
+if pf_start kubectl -n secrets -- service/openbao 8200; then
+  export BAO_ADDR="http://$pf_addr"
+else
+  unset BAO_ADDR
+  echo "STOP: no port-forward to OpenBao; present no key" >&2
+fi
 
 # 2. Initiate the generate-root operation.
 #    The returned OTP and nonce are written to variables — never printed to stdout
@@ -58,7 +65,7 @@ new_root_token="$(bao operator generate-root \
 
 # Validate: the new token can list sys/mounts.
 printf '%s' "$new_root_token" \
-  | BAO_ADDR=http://127.0.0.1:8200 bao kv list tenants/ >/dev/null
+  | bao kv list tenants/ >/dev/null
 echo "new root token validated"
 ```
 
@@ -107,11 +114,15 @@ kubectl -n secrets wait --for=condition=complete job/openbao-backup-prerekey --t
 ### Procedure
 
 ```sh
-# 0. Port-forward and authenticate.
-kubectl -n secrets port-forward service/openbao 8200:8200 &
-PF_PID=$!
-trap 'kill $PF_PID 2>/dev/null' EXIT
-export BAO_ADDR=http://127.0.0.1:8200
+# 0. Port-forward (as in root token rotation, step 1: in bash) and authenticate.
+. scripts/ops/lib/port-forward.sh
+trap pf_stop_all EXIT
+if pf_start kubectl -n secrets -- service/openbao 8200; then
+  export BAO_ADDR="http://$pf_addr"
+else
+  unset BAO_ADDR
+  echo "STOP: no port-forward to OpenBao; present no key" >&2
+fi
 set -a; source .env; set +a
 ```
 

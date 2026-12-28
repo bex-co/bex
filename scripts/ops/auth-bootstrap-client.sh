@@ -47,8 +47,8 @@ OPENSTATUS_CLIENT_ID=bex-openstatus
 OPENSTATUS_REDIRECT_URI=https://openstatus.onbex.co/api/auth/callback/oidc
 DEVICE_GRANT=urn:ietf:params:oauth:grant-type:device_code
 NS="${BEX_AUTH_NAMESPACE:-auth}"
-PF_PID=""
-PF_LOG=""
+# shellcheck source=scripts/ops/lib/port-forward.sh
+. scripts/ops/lib/port-forward.sh
 
 # An explicitly-set env var wins; .env is only consulted as the local fallback
 # (CI passes the secrets directly and has no .env). Pre-source values are
@@ -65,44 +65,32 @@ openstatus_secret="${env_openstatus_secret:-${BEX_OPENSTATUS_OAUTH_CLIENT_SECRET
 [ -n "$secret" ] || { echo "error: BEX_BOOTSTRAP_CLIENT_SECRET is missing or empty (.env or environment)" >&2; exit 1; }
 [ "${#secret}" -ge 16 ] || { echo "error: BEX_BOOTSTRAP_CLIENT_SECRET must be at least 16 characters (got ${#secret})" >&2; exit 1; }
 
-cleanup() {
-  if [ -n "$PF_PID" ]; then
-    kill "$PF_PID" 2>/dev/null || true
-    wait "$PF_PID" 2>/dev/null || true
-  fi
-  # `if`, not `[ … ] && …`: under `set -e` a trap whose LAST command returns
-  # non-zero makes the whole script exit non-zero. With HYDRA_ADMIN_URL set (the
-  # port-forward path callers like logs-verify.sh/secrets-verify.sh use) PF_LOG
-  # is empty, so the test failed and this script "failed" after succeeding.
-  if [ -n "$PF_LOG" ]; then
-    rm -f "$PF_LOG"
-  fi
-}
-trap cleanup EXIT
+trap pf_stop_all EXIT
 
 REST_ADMIN="${HYDRA_ADMIN_URL:-}"
 
-# start_port_forward: make the admin API REST-reachable at $REST_ADMIN via a
-# port-forward, with full diagnostic output captured. No-op when REST_ADMIN is
-# already set (HYDRA_ADMIN_URL given, or a forward is already up).
+# hydra_diagnostics: why the admin API could not be reached, on stderr.
+hydra_diagnostics() {
+  echo "--- hydra-admin service endpoints ---" >&2
+  kubectl -n "$NS" get endpoints hydra-admin >&2 || true
+  echo "--- hydra pod status ---" >&2
+  kubectl -n "$NS" get pods -l "app.kubernetes.io/name=hydra" >&2 || true
+}
+
+# start_port_forward: make the admin API REST-reachable at $REST_ADMIN through
+# a port-forward. No-op when REST_ADMIN is already set (HYDRA_ADMIN_URL given).
 start_port_forward() {
   [ -n "$REST_ADMIN" ] && return 0
-  PF_LOG=$(mktemp)
-  kubectl -n "$NS" port-forward service/hydra-admin 34445:4445 > "$PF_LOG" 2>&1 &
-  PF_PID=$!
-  REST_ADMIN=http://127.0.0.1:34445
+  pf_start kubectl -n "$NS" -- service/hydra-admin 4445 || { hydra_diagnostics; exit 1; }
+  REST_ADMIN="http://$pf_addr"
   ready=0
   for _ in $(seq 1 45); do
     curl -sf -o /dev/null "$REST_ADMIN/health/ready" && ready=1 && break
     sleep 2
   done
   if [ "$ready" != "1" ]; then
-    echo "error: hydra admin port-forward not ready after 90s — diagnostics:" >&2
-    cat "$PF_LOG" >&2
-    echo "--- hydra-admin service endpoints ---" >&2
-    kubectl -n "$NS" get endpoints hydra-admin >&2 || true
-    echo "--- hydra pod status ---" >&2
-    kubectl -n "$NS" get pods -l "app.kubernetes.io/name=hydra" >&2 || true
+    echo "error: hydra admin not ready after 90s through its port-forward — diagnostics:" >&2
+    hydra_diagnostics
     exit 1
   fi
 }
