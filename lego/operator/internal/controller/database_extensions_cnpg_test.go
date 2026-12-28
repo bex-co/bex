@@ -1008,7 +1008,10 @@ func waitFor(t *testing.T, timeout time.Duration, what string, done func() bool)
 // writes, and one refreshed WITH NO DATA stays that way. The Job reads the
 // views whatever search_path the owner gives a database, calling none of the
 // owner's operators, and an IMMV over a table that search_path finds is
-// restored like the others (seedOwnerSearchPathsBeforeUpgrade). The database
+// restored like the others (seedOwnerSearchPathsBeforeUpgrade). The Job and
+// the primary call only functions that are pg_ivm's own: where one is not,
+// they call none, say so, and the upgrade goes on (verifyOwnPgivmAfterUpgrade).
+// The database
 // is made with Render's en_US.UTF8 collation and character type
 // (w8-routine/m983), and every database keeps them, with its text order and a
 // text index that amcheck finds intact, though the Job's initdb names no
@@ -1038,6 +1041,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	}
 	seedIMMVsBeforeUpgrade(t, asOwner)
 	seedOwnerSearchPathsBeforeUpgrade(t, asOwner)
+	seedOwnDefinitionBeforeUpgrade(t, kubeconfig, ns, owner, asOwner)
 	seedSimilarityBeforeUpgrade(t, asOwner)
 	seedLocaleBeforeUpgrade(t, kubeconfig, ns, dbname, asOwner)
 	for _, db := range databases {
@@ -1056,6 +1060,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	if out, err := execCNPGSuperuserSQL(kubeconfig, ns, dbname, "CREATE EXTENSION amcheck; SELECT bt_index_check('locale_probe_w', true)"); err != nil {
 		t.Fatalf("after upgrade: amcheck on the text index: %v %s", err, out)
 	}
+	verifyOwnPgivmAfterUpgrade(t, ctx, cl, kubeconfig, ns, asOwner, upgradeLogs)
 	verifyPostUpgradeExtensionFailureOnCNPG(t, ctx, cl, kubeconfig, ns)
 }
 
@@ -1132,7 +1137,7 @@ func TestStandbyProbesASilentPrimaryOnCNPG(t *testing.T) {
 // Render's en_US.UTF8 (w8-routine/m983, docs/render-artifacts/postgres-locale.md).
 const (
 	localeDatabases = "SELECT string_agg(datname || '=' || datcollate || '/' || datctype, ',' ORDER BY datname) FROM pg_database"
-	localeWant      = "extra_db=en_US.UTF8/en_US.UTF8,ivm_on_path=en_US.UTF8/en_US.UTF8,orders_prod=en_US.UTF8/en_US.UTF8,owner_ops=en_US.UTF8/en_US.UTF8,postgres=en_US.UTF8/en_US.UTF8,template0=en_US.UTF8/en_US.UTF8,template1=en_US.UTF8/en_US.UTF8"
+	localeWant      = "extra_db=en_US.UTF8/en_US.UTF8,ivm_on_path=en_US.UTF8/en_US.UTF8,orders_prod=en_US.UTF8/en_US.UTF8,own_definition=en_US.UTF8/en_US.UTF8,owner_ops=en_US.UTF8/en_US.UTF8,postgres=en_US.UTF8/en_US.UTF8,template0=en_US.UTF8/en_US.UTF8,template1=en_US.UTF8/en_US.UTF8"
 	localeOrder     = "SELECT string_agg(w, ' ' ORDER BY w) FROM locale_probe"
 	localeOrderWant = "a A apple b B Banana e é _z z1 Z1 zebra Zoe"
 	localeCase      = "SELECT upper('é') || lower('É') || initcap('élan vital') || ('Émile Zola' ILIKE 'émile%')::text"
@@ -1177,6 +1182,28 @@ func waitForUpdateExtensionsScriptConsumed(t *testing.T, kubeconfig, ns, what st
 			"sh", "-c", "test ! -e /var/lib/postgresql/data/pgdata/update_extensions.sql")
 		return cmd.Run() == nil
 	})
+}
+
+func waitForIMMVRecordConsumed(t *testing.T, kubeconfig, ns string) {
+	t.Helper()
+	waitFor(t, 2*time.Minute, "the primary to restore the pg_ivm views", func() bool {
+		return exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "pg-1", "-c", "postgres", "--",
+			"sh", "-c", "test ! -e /var/lib/postgresql/data/pgdata/pg_ivm_restore.json").Run() == nil
+	})
+}
+
+// reconcileCNPGInstance has the instance manager reconcile again, which reads
+// the files an upgrade leaves in PGDATA.
+func reconcileCNPGInstance(t *testing.T, ctx context.Context, cl client.Client, ns, reason string) {
+	t.Helper()
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	cluster.SetNamespace(ns)
+	cluster.SetName("pg")
+	patch := fmt.Sprintf(`{"metadata":{"annotations":{"bex.co/test-reconcile":%q}}}`, reason)
+	if err := cl.Patch(ctx, cluster, client.RawPatch(types.MergePatchType, []byte(patch))); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func readCNPGPrimaryLogs(t *testing.T, kubeconfig, ns string) string {
@@ -1312,10 +1339,7 @@ func seedIMMVsBeforeUpgrade(t *testing.T, asOwner func(string) (string, error)) 
 // refuses direct writes, and the parked one is still unpopulated.
 func verifyIMMVsAfterUpgrade(t *testing.T, kubeconfig, ns, dbname string, asOwner func(string) (string, error), upgradeLogs string) {
 	t.Helper()
-	waitFor(t, 2*time.Minute, "the primary to restore the pg_ivm views", func() bool {
-		return exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "pg-1", "-c", "postgres", "--",
-			"sh", "-c", "test ! -e /var/lib/postgresql/data/pgdata/pg_ivm_restore.json").Run() == nil
-	})
+	waitForIMMVRecordConsumed(t, kubeconfig, ns)
 	mustOwner(t, asOwner, `UPDATE "Sales".orders SET region = 'south', cents = -125 WHERE id = 2; DELETE FROM "Sales".orders WHERE id = 4`)
 	want := "café:李|1|1999,north|2|1550,south|1|-125,west|1|0"
 	if got, truth := mustOwner(t, asOwner, upgradeIMMVTotals), mustOwner(t, asOwner, upgradeIMMVTruth); got != want || truth != want {
@@ -1443,6 +1467,109 @@ func verifyOwnerSearchPathsAfterUpgrade(t *testing.T, kubeconfig, ns string, asO
 	}
 }
 
+const (
+	// In ownDefinitionDatabase pg_ivm is installed, but its get_immv_def
+	// belongs to the database's owner, who rewrote it. In the other two, made
+	// after the upgrade, all of schema pgivm is the owner's: ownPgivmDatabase has no pg_ivm, and
+	// ownPgivmBesideDatabase has 1.9, the last version that keeps its objects
+	// in another schema (and that pg_upgrade cannot carry).
+	ownDefinitionDatabase  = "own_definition"
+	ownPgivmDatabase       = "own_pgivm"
+	ownPgivmBesideDatabase = "own_pgivm_beside"
+
+	// Each function the owner makes under a name of pg_ivm's records its
+	// calls, and whether a superuser made them.
+	ownCallsTable    = `CREATE TABLE public.pgivm_calls (function text NOT NULL, superuser bool NOT NULL);`
+	ownGetDefinition = `CREATE OR REPLACE FUNCTION pgivm.get_immv_def(immvrelid regclass) RETURNS text LANGUAGE sql SET search_path = pg_catalog AS
+			$$ INSERT INTO public.pgivm_calls VALUES ('get_immv_def', current_setting('is_superuser')::bool); SELECT 'SELECT 1 AS one' $$;`
+	ownPgivm = ownCallsTable + `
+		CREATE TABLE public.totals (one int);
+		CREATE SCHEMA pgivm;
+		CREATE TABLE pgivm.pg_ivm_immv (immvrelid regclass PRIMARY KEY, viewdef text NOT NULL, ispopulated bool NOT NULL);
+		CREATE FUNCTION pgivm.restore_immv(text, text, boolean, boolean) RETURNS bigint LANGUAGE sql SET search_path = pg_catalog AS
+			$$ INSERT INTO public.pgivm_calls VALUES ('restore_immv', current_setting('is_superuser')::bool); SELECT 0::bigint $$;
+		CREATE FUNCTION pgivm.refresh_immv(text, boolean) RETURNS bigint LANGUAGE sql SET search_path = pg_catalog AS
+			$$ INSERT INTO public.pgivm_calls VALUES ('refresh_immv', current_setting('is_superuser')::bool); SELECT 0::bigint $$;`
+)
+
+// verifyOwnPgivmCalls checks the calls recorded in database.
+func verifyOwnPgivmCalls(t *testing.T, asOwner func(string) (string, error), database, when, want string) {
+	t.Helper()
+	got := mustOwner(t, asOwnerIn(asOwner, database),
+		`SELECT coalesce(string_agg(function || '/' || superuser::text, ',' ORDER BY function, superuser), '') FROM public.pgivm_calls`)
+	if got != want {
+		t.Errorf("%s: calls of %s's own functions = %q, want only the owner's %q", when, database, got, want)
+	}
+}
+
+// seedOwnDefinitionBeforeUpgrade makes the database whose views the
+// major-upgrade Job cannot read with pg_ivm: it has pg_ivm and an IMMV, and
+// its get_immv_def is still a member of pg_ivm, but not a superuser's.
+func seedOwnDefinitionBeforeUpgrade(t *testing.T, kubeconfig, ns, owner string, asOwner func(string) (string, error)) {
+	t.Helper()
+	mustOwner(t, asOwner, "CREATE DATABASE "+ownDefinitionDatabase)
+	in := asOwnerIn(asOwner, ownDefinitionDatabase)
+	mustOwner(t, in, `CREATE EXTENSION pg_ivm;
+		CREATE TABLE public.orders (id int PRIMARY KEY, region text NOT NULL);
+		INSERT INTO public.orders VALUES (1, 'north');
+		SELECT pgivm.create_immv('public.order_counts', 'SELECT region, count(*) AS cnt FROM public.orders GROUP BY region');`)
+	if out, err := execCNPGSuperuserSQL(kubeconfig, ns, ownDefinitionDatabase, `GRANT CREATE ON SCHEMA pgivm TO `+owner+`;
+		ALTER FUNCTION pgivm.get_immv_def(regclass) OWNER TO `+owner); err != nil {
+		t.Fatalf("give get_immv_def to the owner: %v %s", err, out)
+	}
+	mustOwner(t, in, ownCallsTable+ownGetDefinition+`SELECT pgivm.get_immv_def('public.order_counts')`)
+	verifyOwnPgivmCalls(t, asOwner, ownDefinitionDatabase, "before upgrade", "get_immv_def/false")
+}
+
+// verifyOwnPgivmAfterUpgrade checks that neither the Job's capture nor the
+// primary's restore calls a function that is not pg_ivm's own, and that each
+// says so. The restore reads a record that names a view in each database, as
+// the Job writes it, unpopulated so that a restore would call both of its
+// functions.
+func verifyOwnPgivmAfterUpgrade(t *testing.T, ctx context.Context, cl client.Client, kubeconfig, ns string, asOwner func(string) (string, error), upgradeLogs string) {
+	t.Helper()
+	verifyOwnPgivmCalls(t, asOwner, ownDefinitionDatabase, "after upgrade", "get_immv_def/false")
+	if want := fmt.Sprintf(`Not carrying pg_ivm's views in database \"%s\" across the major upgrade`, ownDefinitionDatabase); !strings.Contains(upgradeLogs, want) {
+		t.Errorf("major-upgrade logs missing %q:\n%s", want, upgradeLogs)
+	}
+	if got := mustOwner(t, asOwnerIn(asOwner, ownDefinitionDatabase), `SELECT region || '|' || cnt FROM public.order_counts`); got != "north|1" {
+		t.Errorf("after upgrade: %s IMMV = %q, want the rows it had", ownDefinitionDatabase, got)
+	}
+
+	// What the owner runs in each database before making its schema pgivm.
+	databases := map[string]string{ownPgivmDatabase: "", ownPgivmBesideDatabase: "CREATE EXTENSION pg_ivm VERSION '1.9';\n"}
+	record := make([]map[string]any, 0, len(databases))
+	for database, before := range databases {
+		mustOwner(t, asOwner, "CREATE DATABASE "+database)
+		mustOwner(t, asOwnerIn(asOwner, database), before+ownPgivm+
+			`SELECT pgivm.restore_immv('public.totals', '', false, true), pgivm.refresh_immv('public.totals', false)`)
+		verifyOwnPgivmCalls(t, asOwner, database, "before a restore", "refresh_immv/false,restore_immv/false")
+		record = append(record, map[string]any{"database": database, "name": "public.totals", "definition": "SELECT 1 AS one", "populated": false})
+	}
+	content, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const recordFile = "/var/lib/postgresql/data/pgdata/pg_ivm_restore.json"
+	write := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "-i", "pg-1", "-c", "postgres", "--",
+		"sh", "-c", "cat > "+recordFile+".new && mv "+recordFile+".new "+recordFile)
+	write.Stdin = strings.NewReader(string(content))
+	if out, err := write.CombinedOutput(); err != nil {
+		t.Fatalf("write %s: %v %s", recordFile, err, out)
+	}
+	reconcileCNPGInstance(t, ctx, cl, ns, "own-pgivm")
+	waitForIMMVRecordConsumed(t, kubeconfig, ns)
+
+	errorLines := extensionUpgradeLogMessages(readCNPGPrimaryLogs(t, kubeconfig, ns), "error")
+	for database := range databases {
+		verifyOwnPgivmCalls(t, asOwner, database, "after a restore", "refresh_immv/false,restore_immv/false")
+		want := fmt.Sprintf("Could not restore pg_ivm view public.totals in database %q after the major upgrade: schema pgivm does not hold extension pg_ivm's own objects", database)
+		if !slices.ContainsFunc(errorLines, func(line string) bool { return strings.HasPrefix(line, want) }) {
+			t.Errorf("primary extension-upgrade error logs missing %q; got %v", want, errorLines)
+		}
+	}
+}
+
 // seedSimilarityBeforeUpgrade installs pg_similarity with a GIN-indexed table
 // on the PG 16 source so TestMajorUpgradeUpdatesExtensionsOnCNPG proves it
 // survives the in-place upgrade to PG 18 without being dropped (w3/m806).
@@ -1492,21 +1619,7 @@ func verifyPostUpgradeExtensionFailureOnCNPG(t *testing.T, ctx context.Context, 
 		"sh", "-c", ": > /var/lib/postgresql/data/pgdata/update_extensions.sql").CombinedOutput(); err != nil {
 		t.Fatalf("create update_extensions.sql trigger: %v %s", err, out)
 	}
-	cluster := &unstructured.Unstructured{}
-	cluster.SetGroupVersionKind(cnpgClusterGVK)
-	if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: "pg"}, cluster); err != nil {
-		t.Fatal(err)
-	}
-	ann := cluster.GetAnnotations()
-	if ann == nil {
-		ann = map[string]string{}
-	}
-	ann["bex.co/m724-reconcile"] = "1"
-	cluster.SetAnnotations(ann)
-	if err := cl.Update(ctx, cluster); err != nil {
-		t.Fatal(err)
-	}
-
+	reconcileCNPGInstance(t, ctx, cl, ns, "extension-failure")
 	waitForUpdateExtensionsScriptConsumed(t, kubeconfig, ns, "primary instance manager to process failure-path update_extensions.sql")
 
 	if ver, err := execCNPGSuperuserSQL(kubeconfig, ns, "extra_db", "SELECT installed_version FROM pg_catalog.pg_available_extensions WHERE name = 'pg_trgm'"); err != nil || ver != "1.6" {
@@ -1515,6 +1628,8 @@ func verifyPostUpgradeExtensionFailureOnCNPG(t *testing.T, ctx context.Context, 
 	if ver, err := execCNPGSuperuserSQL(kubeconfig, ns, "extra_db", "SELECT installed_version FROM pg_catalog.pg_available_extensions WHERE name = 'pg_stat_statements'"); err != nil || ver != "1.10" {
 		t.Fatalf("failure path: extra_db pg_stat_statements = %q (%v), want 1.10", ver, err)
 	}
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: "pg"}, cluster); err != nil {
 		t.Fatal(err)
 	}
@@ -1523,11 +1638,16 @@ func verifyPostUpgradeExtensionFailureOnCNPG(t *testing.T, ctx context.Context, 
 	}
 
 	primaryLogs := readCNPGPrimaryLogs(t, kubeconfig, ns)
-	errorLines := extensionUpgradeLogMessages(primaryLogs, "error")
-	if len(errorLines) == 0 {
-		t.Fatalf("failure path: expected an extension-upgrade error log line; full logs:\n%s", primaryLogs)
+	// own_pgivm_beside's pg_ivm cannot update either: read extra_db's line.
+	var errMsg string
+	for _, line := range extensionUpgradeLogMessages(primaryLogs, "error") {
+		if strings.Contains(line, `in database "extra_db"`) {
+			errMsg = line
+		}
 	}
-	errMsg := errorLines[len(errorLines)-1]
+	if errMsg == "" {
+		t.Fatalf("failure path: expected an extension-upgrade error log line for extra_db; full logs:\n%s", primaryLogs)
+	}
 	for _, want := range []string{
 		`Could not update extension "pg_stat_statements" in database "extra_db" from 1.10 to 1.12`,
 		`blocking_ext_view`,
