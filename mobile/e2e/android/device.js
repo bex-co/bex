@@ -177,7 +177,30 @@ async function prepare(apk) {
     "echo 'chrome --disable-fre --no-first-run --no-default-browser-check' > /data/local/tmp/chrome-command-line",
   );
   await shell("am", "set-debug-app", "--persistent", "com.android.chrome");
+  // Every look at the screen logs a line for each view that is not in it.
+  await adb("logcat", "-G", "16M");
   await adb("install", "-r", apk);
+}
+
+/**
+ * Until the phone itself gets an answer. An app that opens before Metro
+ * listens, or before the emulator's network is up, finds no script and stops.
+ * An emulator's app asks for Metro at 10.0.2.2, not through `adb reverse`.
+ */
+async function waitForMetro(url) {
+  const started = Date.now();
+  let reason = "at once";
+  while (Date.now() - started < 120_000) {
+    try {
+      await shell("curl", "-sS", "-f", "-m", "5", url);
+      const waited = Math.round((Date.now() - started) / 1000);
+      return console.log(`note Metro answers after ${waited}s: ${reason}`);
+    } catch (error) {
+      reason = error.stderr || error.message;
+      await sleep(1000);
+    }
+  }
+  throw new Error(`the emulator got no answer from ${url}: ${reason}`);
 }
 
 /** What a person needs to see why a journey failed. */
@@ -191,7 +214,9 @@ async function keepEvidence(directory, name) {
   };
   await save(".png", () => run("buffer", ["exec-out", "screencap", "-p"]));
   await save(".xml", () => lastXml);
-  await save(".log", () => adb("logcat", "-d", "-t", "3000"));
+  await save(".log", () =>
+    adb("logcat", "-d", "AccessibilityNodeInfoDumper:S", "*:V"),
+  );
 }
 
 /** Android builds the app again in its process, and React mounts once more. */
@@ -227,4 +252,5 @@ module.exports = {
   tap,
   tapAt,
   tapTab,
+  waitForMetro,
 };

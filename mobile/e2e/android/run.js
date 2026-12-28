@@ -5,7 +5,6 @@
 const { spawn } = require("node:child_process");
 const { mkdirSync, openSync } = require("node:fs");
 const path = require("node:path");
-const { setTimeout: sleep } = require("node:timers/promises");
 const { createServer, LIVE_LOG, NEWEST_LOG } = require("../fixtures/server");
 const device = require("./device");
 
@@ -146,18 +145,6 @@ async function walk(evidence) {
   return failed;
 }
 
-/** An app that starts before Metro answers looks for a bundle it has not got. */
-async function metroAnswers() {
-  for (let second = 0; second < 120; second++) {
-    const status = await fetch(`http://localhost:${METRO_PORT}/status`)
-      .then((response) => response.text())
-      .catch(() => "");
-    if (status.includes("running")) return;
-    await sleep(1000);
-  }
-  throw new Error("Metro did not answer in 120s: see metro.log");
-}
-
 async function main([apk, evidence = "tmp/android-evidence"]) {
   if (!apk) throw new Error("usage: run.js <debug.apk> [evidence directory]");
   mkdirSync(evidence, { recursive: true });
@@ -188,7 +175,7 @@ async function main([apk, evidence = "tmp/android-evidence"]) {
     await device.prepare(apk);
     for (const port of [PORT, METRO_PORT])
       await device.adb("reverse", `tcp:${port}`, `tcp:${port}`);
-    await metroAnswers();
+    await device.waitForMetro(`http://10.0.2.2:${METRO_PORT}/status`);
     const failed = await walk(evidence);
     if (failed.length) throw new Error(`failed: ${failed.join(", ")}`);
   } finally {
