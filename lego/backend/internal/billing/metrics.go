@@ -67,7 +67,8 @@ const (
 )
 
 // alertedOperations are, by result, the operations whose series an alert
-// reads through increase() (deploy/gitops/base/rules/alerting_rules.yml).
+// reads through increase() (deploy/gitops/base/rules/alerting_rules.yml), and
+// the version skew that only the billing dashboard reads, the same way.
 // A CounterVec child exists only once it is first used, so without this its
 // first sample on a pod would already read 1, and increase() over a series that
 // starts at 1 is 0: the first failure after every deploy would be a failure the

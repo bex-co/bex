@@ -90,8 +90,10 @@ func (h *StripeWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// up. Versions read `<date>.<release>`, and Stripe makes breaking changes
 	// only in a new release; a later date within one release only adds. So a
 	// version in the SDK's release is skew (the endpoint was pinned before a
-	// same-release SDK bump): counted, and left to BillingWebhookVersionSkew's
-	// reminder. Another release is drift and pages through BillingWebhookDrift,
+	// same-release SDK bump): counted, and no alert reads it. A handler that
+	// starts to read a field added after the endpoint's version needs the
+	// endpoint rotated first (runbook §5), or it finds the field empty.
+	// Another release is drift and pages through BillingWebhookDrift,
 	// because the handlers do not all re-read their objects: checkout
 	// completion does (verifiedCheckout), but the lifecycle (lifecycle.go),
 	// trust (trust.go) and customer.updated (portal_audit.go) handlers decode

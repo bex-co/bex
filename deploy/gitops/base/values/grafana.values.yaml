@@ -8102,7 +8102,7 @@ dashboards:
              "id": 3,
              "type": "timeseries",
              "title": "Billing operation errors (15m)",
-             "description": "result=error by operation — the shared series behind BillingLocalStampFailure, BillingProviderDuplicate, BillingWebhookDrift, BillingInvoiceReadDegraded, and BillingProvisioningFailure (all fire on small counts; red line at 1). The skew line backs the BillingWebhookVersionSkew reminder: signed events from an older date in the SDK's API release, dispatched normally.",
+             "description": "result=error by operation — the shared series behind BillingLocalStampFailure, BillingProviderDuplicate, BillingWebhookDrift, BillingInvoiceReadDegraded, and BillingProvisioningFailure (all fire on small counts; red line at 1). The skew line has no alert, because it asks for nothing: signed events from another date in the SDK's API release, dispatched normally.",
              "gridPos": { "h": 9, "w": 12, "x": 0, "y": 9 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
