@@ -66,14 +66,11 @@ test("an answer that no longer fits the schema fails", async () => {
 
 async function withServer(run) {
   const problems = [];
-  let server;
-  const listening = createServer({
+  const server = createServer({
     origin: "http://localhost:4010",
     onProblem: (problem) => problems.push(problem),
   });
-  await new Promise((resolve) => {
-    server = listening.listen(0, "127.0.0.1", resolve);
-  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     await run(`http://127.0.0.1:${server.address().port}`, problems);
   } finally {
