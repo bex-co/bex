@@ -11,7 +11,7 @@
 # pin — overriding it here would point prod at a StorageClass it doesn't have.
 server:
   # Start all 3 pods at once, not one-Ready-at-a-time. OpenBao's readiness probe
-  # (`bao status`) fails while a pod is sealed, and every pod starts sealed by
+  # (/v1/sys/health) fails while a pod is sealed, and every pod starts sealed by
   # design — with the chart default (OrderedReady) the StatefulSet would wait
   # forever for openbao-0 to go Ready and never create openbao-1/2, so quorum
   # could never form. Parallel brings all three up sealed so bao-init.sh can

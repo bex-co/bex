@@ -101,6 +101,12 @@ For each node in the roll:
    kubectl -n secrets get pdb openbao -o wide
    ```
 
+   Then check that the new pod uses under 0.04 cores (`40m`) once it has been Ready for a few minutes. More means that the readiness probe runs the `bao` program again instead of the HTTP read in [`openbao.values.yaml`](../deploy/gitops/base/values/openbao.values.yaml):
+
+   ```sh
+   kubectl -n secrets top pod "$TARGET"
+   ```
+
 5. Confirm all platform workloads are Ready and the OpenBao PDB again permits one disruption. Only then continue to the next node.
 
 For a rehearsal outside a real node roll, delete exactly one non-leader member pod, follow steps 2–5, and record the member, node change, sealed interval, peer count, and whether quorum stayed available. Do not use `rollout restart`; it can restart more than one member and defeats the one-at-a-time invariant.

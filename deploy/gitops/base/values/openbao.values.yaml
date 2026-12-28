@@ -49,6 +49,13 @@ server:
   dataStorage:
     enabled: true
     size: 10Gi
+  # An HTTP read. The chart's default starts the whole `bao` program every 5 s,
+  # which took about two thirds of each pod's CPU. A sealed member answers 503
+  # and an uninitialized one 501, so neither is Ready; a standby answers 200.
+  # Never add `sealedcode` or `uninitcode`: a sealed member would turn Ready,
+  # and a drain could then take a second one (docs/ADR015-openbao-backup-restore.md).
+  readinessProbe:
+    path: "/v1/sys/health?standbyok=true"
   resources:
     requests: { cpu: 50m, memory: 64Mi }
     limits: { cpu: 250m, memory: 256Mi }

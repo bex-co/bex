@@ -1442,7 +1442,7 @@ jobs:
       # come from GitHub Actions secrets (seeded by the one-time manual
       # bao-init.sh run against prod, pushed via scripts/gh-secrets.sh). In HA
       # (prod replicas: 3) bao-init reaches each pod directly — the readiness
-      # probe (`bao status`) fails while sealed, so wait for Running, not Ready
+      # probe (/v1/sys/health) fails while sealed, so wait for Running, not Ready
       # (same approach as scripts/bao-verify.sh's wait_pod_running).
       # continue-on-error: same kubelet-TLS caveat as 4c; OpenBao stays unsealed
       # across bex operator/api restarts (only seals on its own pod restart).
