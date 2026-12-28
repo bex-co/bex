@@ -73,7 +73,7 @@ Pages outside bex's call sites draw the same components: Dedicated IPs ("Go to D
 
 ## Lists of a workspace the user is not in
 
-**Captured:** 2026-12-28 for [w6/454](../../.pm/w6/blocked/454.md), from the same public bundle read without sign-in (`index-D8BgFBVb.js` and the chunks it imports; no request was sent to Render's API).
+**Captured:** 2026-12-28 for [w6/454](../../.pm/w6/done/454.md), from the same public bundle read without sign-in (`index-D8BgFBVb.js` and the chunks it imports; no request was sent to Render's API).
 
 - **A link to such a workspace sends no list.** `/w/:id/*` (`AccountHomeRedirect-Dbbf4dxl.js`) looks the id up in the user's own workspaces (`workspacesForUser`). For one of them it switches to it and opens the rest of the path. For any other id it draws Access denied with the id, and the join paragraph when `joinHintLookup` finds the workspace in one of the user's organizations. A workspace that exists nowhere reads the same as one the user is not in.
 - **Every list is sent for the workspace the browser has stored** (`render-owner` in local storage). The dashboard sets it from the user's own workspaces and does not check it again when it loads. So only a browser whose stored workspace the user has since left, or been removed from, sends a list for a workspace the user is not in.
