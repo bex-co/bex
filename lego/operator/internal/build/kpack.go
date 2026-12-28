@@ -103,11 +103,11 @@ func KpackImage(o Options, sourceDigest string) *unstructured.Unstructured {
 			"name": ClusterBuilderName,
 			"kind": "ClusterBuilder",
 		},
-		// The source image holds the whole checkout, as kpack's own clone
-		// did, and subPath is the root directory the build runs in.
+		// The source image is the root directory itself (sourcePack), so no
+		// subPath: kpack would mount that directory of its source volume,
+		// which the app's group cannot write to, instead of the volume's root.
 		"source": map[string]any{
 			"registry": map[string]any{"image": o.kpackSourceImage(sourceDigest)},
-			"subPath":  o.RootDir,
 		},
 		"failedBuildHistoryLimit":  int64(1),
 		"successBuildHistoryLimit": int64(1),

@@ -192,6 +192,10 @@ func TestCloneAndBuildPathsSurviveKubeletExpansion(t *testing.T) {
 	if got := expandedBuildValues(resolver.Env)[NativeProjectDirEnv]; got != nativeSourceDir(o) {
 		t.Fatalf("native resolver project dir=%q want=%q", got, nativeSourceDir(o))
 	}
+	pack := sourceContainer(t, kpackSourceJob(o).Spec.Template.Spec, sourcePackPhase)
+	if got := expandedBuildValues(pack.Env)["BEX_ROOT_DIR_PATH"]; got != boundedSourceDir(o.RootDir) {
+		t.Fatalf("source pack root directory=%q", got)
+	}
 	// Raw Options remain reusable; escapes are added only at Kubernetes fields.
 	if !reflect.DeepEqual(o.BuildEnv, dockerOpts().BuildEnv) {
 		t.Fatal("projection mutated build intent")

@@ -19,6 +19,7 @@ package build
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -26,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -323,18 +325,24 @@ func TestKpackRefusesASourceItCannotFetchOverHTTPS(t *testing.T) {
 	}
 }
 
-// runSourcePack runs the pack step's real script on the checkout at dir under
-// the host's sh, and returns its output and the layout it wrote.
-func runSourcePack(t *testing.T, dir string) (string, string) {
+// runSourcePack runs o's pack step, its real script and environment, on the
+// checkout at dir under the host's sh, and returns its output and the layout
+// it wrote.
+func runSourcePack(t *testing.T, o Options, dir string) (string, string) {
 	t.Helper()
 	layout := filepath.Join(t.TempDir(), "image")
+	pack := sourceContainer(t, kpackSourceJob(o).Spec.Template.Spec, sourcePackPhase)
 	script := strings.NewReplacer(
-		"cd /source\n", "cd \"$BEX_TEST_SOURCE\"\n",
+		"cd "+sourceMount+"\n", "cd \"$BEX_TEST_SOURCE\"\n",
 		sourceLayoutDir, layout+"/oci",
 		"/tmp/bex-links", filepath.Join(t.TempDir(), "links"),
-	).Replace(sourcePack)
+	).Replace(pack.Command[len(pack.Command)-1])
 	cmd := exec.Command("sh", "-eu", "-c", script)
-	cmd.Env = append(os.Environ(), "BEX_TEST_SOURCE="+dir)
+	// COPYFILE_DISABLE keeps macOS's tar from adding a ._ file per entry.
+	cmd.Env = append(os.Environ(), "BEX_TEST_SOURCE="+dir, "COPYFILE_DISABLE=1")
+	for _, e := range pack.Env {
+		cmd.Env = append(cmd.Env, e.Name+"="+strings.Replace(e.Value, sourceMount, dir, 1))
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("pack step: %v\n%s", err, out)
@@ -419,12 +427,55 @@ func kpackExtract(t *testing.T, layout string) map[string]string {
 	return files
 }
 
-// kpack keeps only a source image's directories and regular files, so the
-// pack step makes each symbolic link a copy of what it points to in the
-// repository, resolved from where it was committed, and leaves out one that
-// points outside the repository, nowhere, or back into itself. The build log
-// gives counts, never the tenant's paths.
-func TestSourcePackCopiesWhatEachLinkPointsTo(t *testing.T) {
+// kpackWorkspace writes the source image's files to a new volume as kpack does
+// and returns the directory of it that image's build mounts at /workspace. The
+// build pod's fsGroup makes the volume's root writable for the app's group; a
+// directory below it is one ExtractTar creates, under umask 022.
+func kpackWorkspace(t *testing.T, image *unstructured.Unstructured, files map[string]string) string {
+	t.Helper()
+	volume := t.TempDir()
+	must(t, os.Chmod(volume, 0o777))
+	for name, body := range files {
+		path := filepath.Join(volume, name)
+		if strings.HasSuffix(name, "/") {
+			must(t, os.MkdirAll(path, 0o755))
+			continue
+		}
+		must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		must(t, os.WriteFile(path, []byte(body), 0o644))
+	}
+	subPath, _, _ := unstructured.NestedString(image.Object, "spec", "source", "subPath")
+	return filepath.Join(volume, subPath)
+}
+
+// An app can write beside its source whether or not it has a root directory:
+// NGINX makes its temporary directories in /workspace at start, and a root
+// directory it could not write to ended every such deploy (w9-routine/186).
+func TestBuildpackAppCanWriteToItsWorkspace(t *testing.T) {
+	for _, rootDir := range []string{"", "web-servers/nginx"} {
+		o := opts()
+		o.Builder, o.RootDir = BuilderBuildpack, rootDir
+		dir := t.TempDir()
+		must(t, os.MkdirAll(filepath.Join(dir, rootDir), 0o755))
+		must(t, os.WriteFile(filepath.Join(dir, rootDir, "nginx.conf"), []byte("daemon off;\n"), 0o644))
+		_, layout := runSourcePack(t, o, dir)
+		workspace := kpackWorkspace(t, KpackImage(o, testSourceDigest), kpackExtract(t, layout))
+		if _, err := os.Stat(filepath.Join(workspace, "nginx.conf")); err != nil {
+			t.Errorf("root directory %q: the app's source is not in /workspace: %v", rootDir, err)
+		}
+		info, err := os.Stat(workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0o020 == 0 {
+			t.Errorf("root directory %q: /workspace is %v, which the app's group cannot write to", rootDir, info.Mode())
+		}
+	}
+}
+
+// linkedCheckout is a checkout whose app directory holds links of every kind.
+func linkedCheckout(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	write := func(name, body string) {
 		must(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755))
@@ -449,8 +500,39 @@ func TestSourcePackCopiesWhatEachLinkPointsTo(t *testing.T) {
 	link("nowhere", "app/dangling")              // nowhere
 	link("..", "app/data/up")                    // back into itself
 	link("$(touch pwned)\nx", "app/odd")         // a name no log line may carry
+	return dir
+}
 
-	out, layout := runSourcePack(t, dir)
+// A root directory's source image holds exactly what the whole checkout's
+// image holds under it, its links resolved in the whole repository, and
+// nothing beside it: no sibling, no .git. A root directory that is a link
+// itself is the directory it points to.
+func TestRootDirectorySourceIsThatDirectoryOfTheCheckout(t *testing.T) {
+	_, layout := runSourcePack(t, Options{Builder: BuilderBuildpack}, linkedCheckout(t))
+	whole := kpackExtract(t, layout)
+	for _, rootDir := range []string{"app", "app/data", "app/assets", "app/shared"} {
+		want := map[string]string{}
+		for name, body := range whole {
+			if rel, ok := strings.CutPrefix(name, rootDir+"/"); ok {
+				want[cmp.Or(rel, "/")] = body
+			}
+		}
+		_, layout := runSourcePack(t, Options{Builder: BuilderBuildpack, RootDir: rootDir}, linkedCheckout(t))
+		if got := kpackExtract(t, layout); len(want) < 2 || !maps.Equal(got, want) {
+			t.Errorf("root directory %q: the source image holds %q, want %q", rootDir,
+				slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+		}
+	}
+}
+
+// kpack keeps only a source image's directories and regular files, so the
+// pack step makes each symbolic link a copy of what it points to in the
+// repository, resolved from where it was committed, and leaves out one that
+// points outside the repository, nowhere, or back into itself. The build log
+// gives counts, never the tenant's paths.
+func TestSourcePackCopiesWhatEachLinkPointsTo(t *testing.T) {
+	dir := linkedCheckout(t)
+	out, layout := runSourcePack(t, Options{Builder: BuilderBuildpack}, dir)
 	files := kpackExtract(t, layout)
 	for name, want := range map[string]string{
 		"app/weights.bin":             "weights\n",
@@ -497,17 +579,24 @@ func TestBuildpackSourceImageHoldsLFSFilesAndSubmodules(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("clone exit %d (%q):\n%s", code, message, out)
 	}
-	_, layout := runSourcePack(t, dest)
+	_, layout := runSourcePack(t, o, dest)
 	files := kpackExtract(t, layout)
 	for name, want := range map[string]string{
-		"web/model.bin":          string(lfsModel),
-		"web/lib/data/table.bin": string(lfsModel),
-		"web/lib/lib.txt":        "lib\n",
-		"web/Procfile":           "web: ./run\n",
+		"model.bin":          string(lfsModel),
+		"lib/data/table.bin": string(lfsModel),
+		"lib/lib.txt":        "lib\n",
+		"Procfile":           "web: ./run\n",
 	} {
 		if got := files[name]; got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
+	}
+	// Without a root directory the image is the whole checkout, .git included.
+	o.RootDir = ""
+	_, layout = runSourcePack(t, o, dest)
+	files = kpackExtract(t, layout)
+	if files["web/model.bin"] != string(lfsModel) {
+		t.Error("the whole checkout's image lacks the LFS file")
 	}
 	if _, ok := files[".git/HEAD"]; !ok {
 		t.Error("the source image has no .git for Paketo's git buildpack")

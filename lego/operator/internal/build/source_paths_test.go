@@ -236,6 +236,7 @@ func TestCloneRefusesALinkThatLeavesTheRepository(t *testing.T) {
 	for _, o := range []Options{
 		{Builder: BuilderDockerfile, RootDir: "inside"},
 		{Builder: BuilderNative, RootDir: "inside"},
+		{Builder: BuilderBuildpack, RootDir: "inside"},
 		{Builder: BuilderDockerfile, RootDir: "app", DockerContext: "inside"},
 	} {
 		if out, code := runSourceChecks(t, o, dir); code != 0 {
@@ -248,6 +249,7 @@ func TestCloneRefusesALinkThatLeavesTheRepository(t *testing.T) {
 	}{
 		{Options{Builder: BuilderDockerfile, RootDir: "relative-out"}, `the root directory "relative-out" is a link that leaves the repository`},
 		{Options{Builder: BuilderNative, RootDir: "absolute-out"}, `the root directory "absolute-out" is a link that leaves the repository`},
+		{Options{Builder: BuilderBuildpack, RootDir: "absolute-out"}, `the root directory "absolute-out" is a link that leaves the repository`},
 		{Options{Builder: BuilderDockerfile, RootDir: "app", DockerContext: "relative-out"}, `the Docker build context "relative-out" is a link that leaves the repository`},
 		{Options{Builder: BuilderDockerfile, RootDir: "nest/deeper"}, `the root directory "nest/deeper" is a link that leaves the repository`},
 	} {

@@ -898,7 +898,9 @@ func TestBuildpackImageShapeAndSuccess(t *testing.T) {
 	if _, found, _ := unstructured.NestedMap(image.Object, "spec", "source", "git"); found {
 		t.Errorf("the kpack Image still names a Git source: %v", image.Object["spec"].(map[string]any)["source"])
 	}
-	if got, _, _ := unstructured.NestedString(image.Object, "spec", "source", "subPath"); got != "services/api" {
+	// The source image is the root directory itself, so kpack mounts its
+	// source volume's root, which the app can write to (w9-routine/186).
+	if got, found, _ := unstructured.NestedString(image.Object, "spec", "source", "subPath"); found {
 		t.Errorf("subPath = %q", got)
 	}
 	env, _, _ := unstructured.NestedSlice(image.Object, "spec", "build", "env")

@@ -41,9 +41,10 @@ import (
 // seen on kind (w41/m14/t001). kpack also builds from an image in a registry
 // (source.registry): its build-init extracts the image's layers into the app
 // directory. So a buildpack build runs a source Job first: the build clone,
-// unchanged, then a step that writes the checkout as a one-layer image, then a
-// push of it to the App's own repository. The kpack Image names that image by
-// digest, so kpack reads no Git and holds no clone token.
+// unchanged, then a step that writes the checkout's root directory as a
+// one-layer image, then a push of it to the App's own repository. The kpack
+// Image names that image by digest, so kpack reads no Git and holds no clone
+// token.
 //
 // The source Job is the build's Job: it takes the name and labels a BuildKit
 // build Job of the same release would (JobName, buildJobLabels), so the build
@@ -52,8 +53,8 @@ import (
 // as the build it is, and the kpack Build that follows is the rest of it.
 
 const (
-	// sourcePackPhase writes the checkout as an OCI image layout. It runs
-	// with no credential.
+	// sourcePackPhase writes the checkout's root directory as an OCI image
+	// layout. It runs with no credential.
 	sourcePackPhase = "source-pack"
 	// sourcePushPhase pushes the layout to the App's repository and reports
 	// its digest as the container's termination message.
@@ -83,8 +84,15 @@ func (o Options) kpackSourceImage(digest string) string {
 	return o.kpackRegistry() + "/" + o.RepoPath() + "@" + digest
 }
 
-// sourcePack writes the checkout at /source as a one-layer OCI image layout,
+// sourcePack writes the root directory of the checkout at /source, the whole
+// checkout when the App has none, as a one-layer OCI image layout,
 // gzip-compressed, for the push beside it.
+//
+// The root directory is the layer's own root, so kpack extracts it into the
+// root of the volume it mounts at /workspace, which the build pod's fsGroup
+// makes writable for the app's group. As a directory inside the layer it would
+// be one ExtractTar creates under its umask, and an app that writes beside its
+// source, as NGINX does, would exit at start (w9-routine/186).
 //
 // kpack's registry fetch extracts only a layer's directories and regular
 // files (pkg/archive ExtractTar in v0.18.0): a symbolic link would vanish
@@ -95,11 +103,20 @@ func (o Options) kpackSourceImage(digest string) string {
 // link itself, so a nested link is resolved from where it was committed; a
 // link that points outside the repository or nowhere, or that only leads back
 // into itself, is left out, as kpack would leave it. The build log says how
-// many of each, never a path, which is the tenant's text.
+// many of each, never a path, which is the tenant's text. The whole checkout's
+// links are settled before the root directory is packed, so one that leads out
+// of the root directory into the repository still finds its target.
 //
-// The layer keeps .git, as the build clone left it (checkoutGit): Paketo's
-// git buildpack reads the commit from it, as it read go-git's.
+// The clone step refused a root directory that is missing or a link out of the
+// repository (sourcePathChecks). One that is a link inside it is read before
+// the links are settled, as every other builder reads it.
+//
+// A whole checkout's layer keeps .git, as the build clone left it
+// (checkoutGit): Paketo's git buildpack reads the commit from it, as it read
+// go-git's. A root directory's layer holds only that directory.
 const sourcePack = `set -eu
+cd "$BEX_ROOT_DIR_PATH"
+bex_app="$(pwd -P)"
 cd /source
 bex_root="$(pwd -P)"
 bex_links() { find . -path ./.git -prune -o -type l -exec printf x \; | wc -c | tr -d ' '; }
@@ -154,7 +171,7 @@ bex_blob() {
   bex_size="$(wc -c < "$1" | tr -d ' ')"
   mv "$1" "$bex_layout/blobs/sha256/$bex_digest"
 }
-tar -cf - . | gzip -1n > "$bex_layout/layer"
+tar -C "$bex_app" -cf - . | gzip -1n > "$bex_layout/layer"
 bex_diff="$(gzip -dc "$bex_layout/layer" | sha256sum | cut -d ' ' -f 1)"
 bex_blob "$bex_layout/layer"
 bex_layer="\"mediaType\":\"application/vnd.oci.image.layer.v1.tar+gzip\",\"digest\":\"sha256:$bex_digest\",\"size\":$bex_size"
@@ -186,6 +203,7 @@ func kpackSourceJob(o Options) *batchv1.Job {
 		Name:    sourcePackPhase,
 		Image:   gitImage,
 		Command: []string{"sh", "-c", sourcePack},
+		Env:     []corev1.EnvVar{{Name: "BEX_ROOT_DIR_PATH", Value: execution.KubernetesLiteral(boundedSourceDir(o.RootDir))}},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: sourceVolume, MountPath: sourceMount},
 			{Name: sourceImageVolume, MountPath: sourceImageMount},
