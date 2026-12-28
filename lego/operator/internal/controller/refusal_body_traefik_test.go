@@ -43,7 +43,12 @@ import (
 // body over HTTP/1.1, the others came at once and closed over HTTP/1.0,
 // and to a client that waits for "100 Continue" they came at once with no
 // 100 and closed; bex.23 wrote PURGE's 400 no 100 and "Connection: close".
-// Opt-in: needs Docker.
+//
+// Port 80's redirect and each of the answers that wait for the body read it
+// to its end past 8 MiB too, as Render's do after the last byte of 16 MiB
+// (w8-routine/545): the edge plugin before c57029f8b1 read 8 MiB, answered
+// and ended the connection, and bex.33's own answers did too. Opt-in: needs
+// Docker.
 func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send refused requests with a body on its way to the deployed Traefik build")
@@ -114,6 +119,31 @@ func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
 				}
 			}
 		}
+		// A body past 8 MiB, its last byte sent after a pause: each answer
+		// comes once it has arrived, and keeps the connection.
+		const size = 9 << 20
+		body := "Content-Length: " + strconv.Itoa(size) + "\r\n\r\n" + strings.Repeat("a", size-1)
+		head := func(method, target string) string {
+			return method + " " + target + " HTTP/1.1\r\n" + host
+		}
+		rows := []struct{ what, request, status string }{
+			{"FOO", head("FOO", "/x"), "405"},
+			{"a CDN-Loop past 16", head("POST", "/x") + "CDN-Loop: cloudflare; loops=16\r\n", "403"},
+			{"a CDN-Loop past 16 the server answers", head("POST", "/%e") + "CDN-Loop: cloudflare; loops=16\r\n", "403"},
+			{"257 header fields", head("POST", "/x") + fields, "400"},
+			{"257 header fields the server answers", head("POST", "/%e") + fields, "400"},
+		}
+		if way.https {
+			rows = append(rows, struct{ what, request, status string }{"a cut-short escape", head("POST", "/%e"), "520"})
+		} else {
+			rows = append(rows, struct{ what, request, status string }{"the redirect", head("POST", "/x"), "307"})
+		}
+		for _, row := range rows {
+			want := refusalBodyAnswer{row.status, "keep-alive", false, false, true, ""}
+			if got := refusalBodyExchange(t, way.base, row.request+body, "a"); got != want {
+				t.Errorf("%s: %s, 9 MiB: %+v, want %+v", way.name, row.what, got, want)
+			}
+		}
 	}
 }
 
@@ -150,14 +180,16 @@ func refusalBodyExchange(t *testing.T, base, request, rest string) (a refusalBod
 			a.continued = true
 		}
 	}
-	if _, err := io.WriteString(conn, request); err != nil {
-		t.Fatal(err)
-	}
+	// A request the edge stops reading partway fails to send whole, and
+	// its answer has come.
+	_, sendErr := io.WriteString(conn, request)
 	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 	resp, err := final()
 	switch {
 	case err == nil:
 		a.early = true
+	case sendErr != nil:
+		t.Fatalf("%q: sending it: %v, and no answer: %v", keepAliveLine(request), sendErr, err)
 	case !errors.Is(err, os.ErrDeadlineExceeded):
 		t.Fatalf("%q: %v", keepAliveLine(request), err)
 	}

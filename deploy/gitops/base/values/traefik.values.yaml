@@ -223,7 +223,8 @@ image:
   # reads in Cloudflare's order (w8-routine/540), and a request the edge
   # cuts once it has begun ends over TLS with no TLS close (w8-routine/543),
   # and a request that repeats a field Cloudflare's front reads once gets
-  # its 400 page, over HTTP/2 too (w8-routine/544);
+  # its 400 page, over HTTP/2 too (w8-routine/544), and the refusals that
+  # wait for a body read it to its end, past 8 MiB too (w8-routine/545);
   # and with Traefik's proxy patched, so an app's answer the edge cannot pass
   # on gets Render's proxy's empty 502, and its connection wrappers give the
   # socket, and its compress middleware, so an answer's Vary is the one
@@ -240,11 +241,11 @@ image:
   # has been scraped reading it (w37/064)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.33-f5106e219c55. The chart uses the version before
+  # traefik-3.7.17-bex.34-c57029f8b149. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:a31ea936afde5389f7d6bfbbaaffa07e3d254ae9cd616f744995c7aa4943278c
+  tag: v3.7.17@sha256:3605c85f3b94cf02f757f403b662567f126effdc2f071ffbb325329e4cfcd672
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
