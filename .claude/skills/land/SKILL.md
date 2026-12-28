@@ -87,7 +87,7 @@ Rebase before the gate, so its one slow run tests your change on the newest `mai
 git pull --rebase origin main
 ```
 
-Git refuses this while a tracked file has an uncommitted edit. If the edit is yours, commit it. If it is a teammate's, run `bash scripts/rebase-keep.sh` instead, here and in Step 6: it rebases your commits without touching an uncommitted file, or refuses and changes nothing. Never use `--autostash`: it can leave the teammate's edits in the stash, and the gate then refuses to start until `git stash pop` puts them back.
+Git refuses this while a tracked file has an uncommitted edit. If the edit is yours, commit it. If it is a teammate's, run `bash scripts/rebase-keep.sh` instead, here and in Step 6: it rebases your commits without touching an uncommitted file, or refuses and changes nothing. Never use `--autostash`: it can leave the teammate's edits in the stash, where nobody looks for them.
 
 If the pull/rebase has conflicts, resolve them yourself and continue landing:
 

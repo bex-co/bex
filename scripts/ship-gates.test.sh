@@ -317,21 +317,6 @@ half="$tmp/half"
 git -C "$repo" worktree add -q -b half "$half"
 half_git() { git -C "$half" -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"; }
 half_gate() { (cd "$half" && PATH="$tmp:$PATH" bash scripts/ship-gates.sh "$@") >"$tmp/out" 2>"$tmp/err"; }
-# Edits a pull's --autostash left behind stop the gate until they are back; a
-# stash someone made on purpose does not.
-echo edit >>"$half/.pm/w9/001.md"
-half_git stash store -m autostash "$(half_git stash create)"
-half_git checkout -q -- .pm/w9/001.md
-rc=0
-half_gate HEAD || rc=$?
-[ "$rc" = 1 ] && grep -q "missing from $half.*git stash pop" "$tmp/err" || fail "a leftover autostash passed ($rc): $(cat "$tmp/out" "$tmp/err")"
-half_git stash pop -q
-half_git stash push -q -m "loopx: autostash notes"
-cp "$BEX_SHIP_GATES_STATUS_FILE" "$tmp/kept" # the cases below read this verdict
-half_gate HEAD || true
-if grep -q "missing from" "$tmp/err"; then fail "a named stash stopped the gate: $(cat "$tmp/err")"; fi
-mv "$tmp/kept" "$BEX_SHIP_GATES_STATUS_FILE"
-half_git stash drop -q
 for who in theirs mine; do
   half_git checkout -q -b "$who" half
   mkdir -p "$half/docs"

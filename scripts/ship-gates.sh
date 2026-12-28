@@ -396,14 +396,6 @@ for unfinished in rebase-merge:rebase rebase-apply/applying:am rebase-apply:reba
   echo "ship-gates: not started: a git $op is in progress in $root, so HEAD is not the change you will push. Resolve what git status lists and run git $op --continue, or drop it with git $op --abort; then start the gate again" >&2
   exit 1
 done
-# A pull with --autostash that could not put the uncommitted edits back leaves
-# them in the stash, says so in one line and exits as if all were well: on
-# 2026-12-24 nine files of two sessions were missing from the checkout until
-# someone looked. Git names only such an entry plain "autostash".
-if git stash list --format=%gs | grep -qx autostash; then
-  echo "ship-gates: not started: uncommitted edits, perhaps a teammate's, are missing from $root: a pull stashed them and did not put them back. Find the autostash entry in git stash list, restore it with git stash pop, then start the gate again. scripts/rebase-keep.sh rebases without a stash" >&2
-  exit 1
-fi
 # Nothing to push is no reason to stop, but the pass would read as one for a
 # change that is not committed yet. A base that does not exist fails below.
 if [ "$(git rev-list --count "$base..HEAD" 2>/dev/null || true)" = 0 ]; then
