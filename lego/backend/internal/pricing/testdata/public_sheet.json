@@ -162,6 +162,12 @@
   "sandbox": {
     "usdPerWeightedSecond": 2.486111111111111e-8
   },
+  "sandboxUsage": {
+    "billedFrom": "2026-11-18T00:00:00Z",
+    "agentBilledFrom": "2026-11-26T00:00:00Z",
+    "usdPerCPUSecond": 0.000023333333333333332,
+    "usdPerMemoryGBSecond": 0.0000036944444444444446
+  },
   "sandboxSnapshot": {
     "usdPerGBSecond": 2.13089802130898e-8
   }

@@ -357,7 +357,7 @@ From **2026-11-18T00:00:00Z**, in every workspace and with no allowlist, a runni
   - **The session's cost.** `outcome.cost.computeUSD` prices the session's sandboxes the same way: weighted compute before the instant, used CPU and allocated memory from it, to the micro-dollar of their rows (ADR094 D7).
   - **The instant on the API.** `estimatedCost.agentSandboxUsageBilledFrom` carries it on REST, GraphQL and MCP.
   - **Reference.** Render bills a running sandbox this way (above). Devin bills a session's awake time and lets it sleep after 5 minutes; since `w6/m563` an agent sandbox closes 5 minutes after its turn, so the two models give nearly the same idle charge.
-- **Not on bex.co yet.** `sandboxUsage` is withheld from `GET /pricing` until bex.co quotes it, like `customDomains`.
+- **Published.** `GET /pricing` carries the whole `sandboxUsage` section since 2026-12-28, for bex.co to quote.
 - **Hobby** stays open, as in §15.
 
 ### 18. Each cron job has a monthly minimum, as on Render (w9-routine/m448, 2026-11-16)

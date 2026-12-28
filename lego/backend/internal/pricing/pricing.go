@@ -1329,6 +1329,9 @@ type gbSecondRate struct {
 	USDPerGBSecond float64 `json:"usdPerGBSecond"`
 }
 
+// sandboxRate is the weighted rate that sandboxUsage replaces from its
+// billedFrom (agentBilledFrom for agent sessions). Its Stripe meter carries
+// the used CPU and memory too.
 type sandboxRate struct {
 	USDPerWeightedSecond float64 `json:"usdPerWeightedSecond"`
 }
@@ -1354,8 +1357,6 @@ type cronJobFile struct {
 // (public.go), which GET /pricing serves as they are; the rest stays private.
 type sheetFile struct {
 	publicSheet
-	// SandboxUsage stays private until bex.co quotes it (public.go).
-	SandboxUsage sandboxUsage `json:"sandboxUsage"`
 	// StorageCapacity is the instant datastore storage switches to Render's
 	// basis (w4/m713); the rate stays the public storage section's.
 	StorageCapacity struct {

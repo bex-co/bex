@@ -34,6 +34,7 @@ type publicSheet struct {
 	Storage         gbSecondRate  `json:"storage"`
 	Disk            gbSecondRate  `json:"disk"`
 	Sandbox         sandboxRate   `json:"sandbox"`
+	SandboxUsage    sandboxUsage  `json:"sandboxUsage"`
 	SandboxSnapshot gbSecondRate  `json:"sandboxSnapshot"`
 }
 
