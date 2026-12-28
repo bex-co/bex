@@ -194,6 +194,8 @@ func TestOriginServerFlushesOnlyStreams(t *testing.T) {
 		want          bool
 	}{
 		{"unknown length", http.StatusOK, "", "application/json", true},
+		// Its head waits for its first piece; the handler's return writes it.
+		{"unknown length, no type", http.StatusOK, "", "", false},
 		{"event stream of known length", http.StatusOK, "10", "text/event-stream", true},
 		{"known length", http.StatusOK, "2", "text/plain", false},
 		{"no content", http.StatusNoContent, "", "", false},
@@ -222,10 +224,12 @@ func TestOriginServerFlushesOnlyStreams(t *testing.T) {
 }
 
 // rawStreamBackend answers one request by hand, as a streaming app does: the
-// head, then each chunk only once the test releases it. A raw connection, not
-// an http.Handler, so the test also runs under Yaegi (yaegi test), where the
-// plugin really runs and an interpreted handler cannot flush.
-func rawStreamBackend(t *testing.T, contentType string, chunks []string, next chan struct{}) *url.URL {
+// head, with contentType unless it is empty, then the first atOnce chunks
+// right behind it and each other chunk only once the test releases it. A raw
+// connection, not an http.Handler, so the test also runs under Yaegi (yaegi
+// test), where the plugin really runs and an interpreted handler cannot
+// flush.
+func rawStreamBackend(t *testing.T, contentType string, atOnce int, chunks []string, next chan struct{}) *url.URL {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -245,10 +249,16 @@ func rawStreamBackend(t *testing.T, contentType string, chunks []string, next ch
 				break
 			}
 		}
-		_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nServer: stream-app\r\nContent-Type: "+contentType+"\r\nTransfer-Encoding: chunked\r\n\r\n")
-		for _, chunk := range chunks {
-			if _, ok := <-next; !ok {
-				return
+		head := "HTTP/1.1 200 OK\r\nServer: stream-app\r\n"
+		if contentType != "" {
+			head += "Content-Type: " + contentType + "\r\n"
+		}
+		_, _ = io.WriteString(conn, head+"Transfer-Encoding: chunked\r\n\r\n")
+		for i, chunk := range chunks {
+			if i >= atOnce {
+				if _, ok := <-next; !ok {
+					return
+				}
 			}
 			_, _ = io.WriteString(conn, strconv.FormatInt(int64(len(chunk)), 16)+"\r\n"+chunk+"\r\n")
 		}
@@ -259,13 +269,14 @@ func rawStreamBackend(t *testing.T, contentType string, chunks []string, next ch
 
 // A streamed answer reaches the client as the app sends it: the head before
 // any event, then each chunk before the stream ends, for an event stream and
-// for any body of unknown length.
+// for any body of unknown length. The head of a stream with no type whose
+// first piece lags goes out with none, as Render's proxy flushes it.
 func TestOriginServerKeepsStreaming(t *testing.T) {
-	for _, contentType := range []string{"text/event-stream", "application/x-ndjson"} {
-		t.Run(contentType, func(t *testing.T) {
+	for _, contentType := range []string{"text/event-stream", "application/x-ndjson", ""} {
+		t.Run("type "+contentType, func(t *testing.T) {
 			next := make(chan struct{})
 			defer close(next)
-			edge := originServerEdgeTo(t, rawStreamBackend(t, contentType, []string{"one\n", "two\n"}, next))
+			edge := originServerEdgeTo(t, rawStreamBackend(t, contentType, 0, []string{"one\n", "two\n"}, next))
 			client := &http.Client{Timeout: 10 * time.Second}
 			resp, err := client.Get(edge.URL)
 			if err != nil {
@@ -275,6 +286,9 @@ func TestOriginServerKeepsStreaming(t *testing.T) {
 			if resp.Header.Get(originServerHeader) != "stream-app" || resp.Header.Get("Server") != "" {
 				t.Fatalf("headers %v, want the moved Server", resp.Header)
 			}
+			if got := resp.Header.Get("Content-Type"); got != contentType {
+				t.Fatalf("Content-Type %q, want %q", got, contentType)
+			}
 			body := bufio.NewReader(resp.Body)
 			for _, want := range []string{"one\n", "two\n"} {
 				next <- struct{}{}
@@ -282,6 +296,39 @@ func TestOriginServerKeepsStreaming(t *testing.T) {
 				if err != nil || line != want {
 					t.Fatalf("chunk %q err %v, want %q before the stream ends", line, err, want)
 				}
+			}
+		})
+	}
+}
+
+// w8-routine/541: the head of a stream with no type goes out with the first
+// piece the app sends right behind it, which Go's server, as Render's proxy,
+// types by its sniff, and still before the stream's later pieces.
+func TestOriginServerTypesAStreamByItsFirstPiece(t *testing.T) {
+	for _, tc := range []struct{ first, want string }{
+		{"0123456789:;<=>?@ABC\n", "text/plain; charset=utf-8"},
+		{"<!DOCTYPE html><p>one</p>\n", "text/html; charset=utf-8"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			next := make(chan struct{})
+			defer close(next)
+			edge := originServerEdgeTo(t, rawStreamBackend(t, "", 1, []string{tc.first, "two\n"}, next))
+			client := &http.Client{Timeout: 10 * time.Second}
+			resp, err := client.Get(edge.URL)
+			if err != nil {
+				t.Fatalf("no head before the second piece: %v", err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if got := resp.Header.Get("Content-Type"); got != tc.want {
+				t.Fatalf("Content-Type %q, want %q, the sniff of the first piece", got, tc.want)
+			}
+			body := bufio.NewReader(resp.Body)
+			if line, err := body.ReadString('\n'); err != nil || line != tc.first {
+				t.Fatalf("first piece %q err %v, want %q", line, err, tc.first)
+			}
+			next <- struct{}{}
+			if line, err := body.ReadString('\n'); err != nil || line != "two\n" {
+				t.Fatalf("second piece %q err %v, want two", line, err)
 			}
 		})
 	}

@@ -39,9 +39,13 @@ import (
 // Accept-Encoding, a page text/html and gzip where the edge gzips, and an
 // image's bytes image/png and no Vary, while a HEAD's and an empty answer
 // read none. A stream whose header the app flushes before its body reads
-// none either, and its header is not held for the body. Over plain HTTP and
-// HTTPS on HTTP/2, with Accept-Encoding gzip and none. bex.18 fails it: an
-// answer with no type passed on with none. Opt-in: needs Docker.
+// the type of the first piece the app sends right behind its header, as
+// Render's proxy reads uvicorn's stream in most reads (w8-routine/541), and
+// none when its first piece lags; its header is not held for the stream's
+// later parts. Over plain HTTP and HTTPS on HTTP/2, with Accept-Encoding gzip
+// and none. bex.18 fails it: an answer with no type passed on with none; and
+// so does the edge plugin before w8-routine/541, which flushed a stream's
+// header before its first piece. Opt-in: needs Docker.
 func TestSniffedTypeOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the type the deployed Traefik build gives an answer with none")
@@ -68,6 +72,11 @@ func TestSniffedTypeOnTheDeployedTraefik(t *testing.T) {
 			rc := http.NewResponseController(rw)
 			_ = rc.Flush()
 			_, _ = io.WriteString(rw, "0123456789\n")
+			_ = rc.Flush()
+			time.Sleep(streamGap)
+			_, _ = io.WriteString(rw, html)
+		case "/lagging":
+			rc := http.NewResponseController(rw)
 			_ = rc.Flush()
 			time.Sleep(streamGap)
 			_, _ = io.WriteString(rw, html)
@@ -144,28 +153,53 @@ func TestSniffedTypeOnTheDeployedTraefik(t *testing.T) {
 					}
 				}
 
-				// The stream's header, flushed before its body, comes
-				// with no type, and before the origin's second part.
-				start := time.Now()
-				req, _ := http.NewRequest(http.MethodGet, ep.base+"/stream", nil)
-				if acceptEncoding != "" {
-					req.Header.Set("Accept-Encoding", acceptEncoding)
+				// A stream's header, flushed before its body, comes with the
+				// first piece right behind it, typed by it, or with none when
+				// the first piece lags, and before the origin's next part.
+				// Its Vary is w8-routine/552's, and so is the gzip handler's
+				// hold of a lagging stream's header for a client that takes
+				// gzip.
+				assertStreamType(t, ep.rt, ep.base+"/stream", acceptEncoding, "text/plain; charset=utf-8", streamGap)
+				if acceptEncoding == "" {
+					assertStreamType(t, ep.rt, ep.base+"/lagging", acceptEncoding, "", streamGap)
 				}
-				resp, err := ep.rt.RoundTrip(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if waited := time.Since(start); waited >= streamGap {
-					t.Errorf("/stream, Accept-Encoding %q: the header came after %v, want it before the origin's second part", acceptEncoding, waited)
-				}
-				if got := resp.Header.Values("Content-Type"); got != nil {
-					t.Errorf("/stream, Accept-Encoding %q: Content-Type %q, want none", acceptEncoding, got)
-				}
-				_, _ = io.Copy(io.Discard, resp.Body)
-				_ = resp.Body.Close()
 			}
 		})
 	}
+}
+
+// assertStreamType reads the stream at url with acceptEncoding: its header
+// comes within gap, the origin's pause before its next part, with wantType,
+// and gzipped to a client that takes gzip when it has a type the edge gzips.
+func assertStreamType(t *testing.T, rt http.RoundTripper, url, acceptEncoding, wantType string, gap time.Duration) {
+	t.Helper()
+	start := time.Now()
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acceptEncoding != "" {
+		req.Header.Set("Accept-Encoding", acceptEncoding)
+	}
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if waited := time.Since(start); waited >= gap {
+		t.Errorf("%s, Accept-Encoding %q: the header came after %v, want it before the origin's next part", url, acceptEncoding, waited)
+	}
+	if got := resp.Header.Values("Content-Type"); !slices.Equal(got, typeValues(wantType)) {
+		t.Errorf("%s, Accept-Encoding %q: Content-Type %q, want %q", url, acceptEncoding, got, wantType)
+	}
+	wantEncoding := ""
+	if wantType != "" && acceptEncoding == "gzip" {
+		wantEncoding = "gzip"
+	}
+	if ce := resp.Header.Get("Content-Encoding"); ce != wantEncoding {
+		t.Errorf("%s, Accept-Encoding %q: Content-Encoding %q, want %q", url, acceptEncoding, ce, wantEncoding)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 }
 
 // typeValues is the Content-Type field of an answer of mediaType, none for

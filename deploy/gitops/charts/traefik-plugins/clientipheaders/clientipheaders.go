@@ -970,18 +970,31 @@ const originServerHeader = "X-Render-Origin-Server"
 // how often its proxy flushes a body of known length.
 const proxyFlushInterval = 100 * time.Millisecond
 
+// streamHeadWait is how long the head of a stream with no Content-Type waits
+// for the stream's first piece. Render's proxy, Go's httputil.ReverseProxy,
+// flushes a stream's head from a timer it starts as the head is written
+// (maxLatencyWriter), so a first piece the app sends right behind its head
+// usually goes out with it and gets the type Go's server sniffs, while a head
+// whose first piece lags goes out with none: uvicorn's
+// httpbin.onrender.com/stream/chars/20/10, which sends its first piece at
+// once, read "text/plain; charset=utf-8" in 17 of 21 reads, whatever the
+// Accept-Encoding (2026-12-28 UTC, bex w8-routine/541).
+const streamHeadWait = 10 * time.Millisecond
+
 type originServer struct {
 	next     http.Handler
 	noDeploy bool
 }
 
 func (o *originServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ow := &originServerWriter{ResponseWriter: w, rc: http.NewResponseController(w), ray: r.Header.Get("Cf-Ray")}
+	ow := &originServerWriter{
+		ResponseWriter: w, rc: http.NewResponseController(w), ray: r.Header.Get("Cf-Ray"),
+		head: r.Method == http.MethodHead,
+	}
 	if o.noDeploy {
 		// The load balancer calls http.Error before dispatch when no
 		// endpoint is ready. Even an identical 503 from the app has read
 		// a byte from the upstream connection (w7/m1028).
-		ow.head = r.Method == http.MethodHead
 		ow.noResponse.Store(true)
 		trace := &httptrace.ClientTrace{GotFirstResponseByte: func() { ow.noResponse.Store(false) }}
 		r = r.WithContext(httptrace.WithClientTrace(r.Context(), trace))
@@ -1009,8 +1022,10 @@ func (o *originServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // proxy's own rules (httputil.ReverseProxy.flushInterval, maxLatencyWriter):
 // an event stream or a body of unknown length after the head and every
 // write, and any other body within proxyFlushInterval of its head and of
-// each write. It must be the last middleware: a compiled one after it would
-// see it without Flush too.
+// each write. The head of a stream with no type waits up to streamHeadWait
+// for the stream's first piece, as the proxy's own timer lets it, so the
+// compress middleware's typeWriter types it by that piece. It must be the
+// last middleware: a compiled one after it would see it without Flush too.
 type originServerWriter struct {
 	head       bool
 	noResponse atomic.Bool
@@ -1021,12 +1036,16 @@ type originServerWriter struct {
 	mu     sync.Mutex
 	moved  bool
 	stream bool
+	// headWaits is set while the head of a stream with no Content-Type or
+	// Content-Encoding, to a request that is not a HEAD, waits for its body.
+	headWaits bool
 	// server is the app's Server header taken off an informational answer.
 	server []string
 	// ray is the request's CF-Ray, which the entrypoint's sanitizer set.
 	ray string
-	// delayed is the pending flush of a body of known length; done stops
-	// it once the handler returns or the connection is hijacked.
+	// delayed is the pending flush of a body of known length, or of the
+	// head of an untyped stream; done stops it once the handler returns or
+	// the connection is hijacked.
 	delayed *time.Timer
 	done    bool
 }
@@ -1060,6 +1079,7 @@ func (w *originServerWriter) moveServer(code int) {
 		return
 	}
 	w.stream = len(h["Content-Length"]) == 0 || isEventStream(h["Content-Type"])
+	w.headWaits = w.stream && !w.head && len(h["Content-Type"]) == 0 && len(h["Content-Encoding"]) == 0
 }
 
 func isEventStream(contentType []string) bool {
@@ -1119,16 +1139,26 @@ func (w *originServerWriter) Write(b []byte) (int, error) {
 		w.moveServer(http.StatusOK)
 	}
 	n, err := w.ResponseWriter.Write(b)
+	if n > 0 {
+		w.headWaits = false
+	}
 	w.flushed()
 	return n, err
 }
 
 // flushed flushes a stream at once and schedules the delayed flush of any
-// other body, under mu.
+// other body, under mu. An untyped stream's head, before its body starts,
+// gets a delayed flush of streamHeadWait instead, which the flush of its
+// first piece takes over.
 func (w *originServerWriter) flushed() {
 	switch {
 	case w.done:
+	case w.headWaits:
+		if w.delayed == nil {
+			w.delayed = time.AfterFunc(streamHeadWait, w.delayedFlush)
+		}
 	case w.stream:
+		w.stopDelayed()
 		_ = w.rc.Flush()
 	case w.delayed == nil:
 		w.delayed = time.AfterFunc(proxyFlushInterval, w.delayedFlush)
@@ -1148,6 +1178,10 @@ func (w *originServerWriter) delayedFlush() {
 // once the handler has returned.
 func (w *originServerWriter) stop() {
 	w.done = true
+	w.stopDelayed()
+}
+
+func (w *originServerWriter) stopDelayed() {
 	if w.delayed != nil {
 		w.delayed.Stop()
 		w.delayed = nil
@@ -1161,6 +1195,11 @@ func (w *originServerWriter) Flush() {
 	defer w.mu.Unlock()
 	if !w.moved {
 		w.moveServer(http.StatusOK)
+	}
+	if w.headWaits {
+		// The head waits for the stream's first piece, as after WriteHeader.
+		w.flushed()
+		return
 	}
 	_ = w.rc.Flush()
 }
