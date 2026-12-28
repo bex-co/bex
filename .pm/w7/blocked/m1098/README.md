@@ -40,7 +40,7 @@ Total: **9 tasks, ~5h40m**, estimated.
 
 - **Backend:** `patchFetchedLocked`, which every settings save goes through, answers the deploy its patch opened and that it applies the save (`rollout.Tracker.SettleOpenedChange`). GraphQL gains `Disk.latestDeployId` and `removeDisk`; `deleteDisk` is deprecated.
 - **Dashboard:** `useOpenStartedDeploy` opens the deploy after a health check path, start, Docker, build and pre-deploy command, root and publish directory, container cron command and plan save. Dockerfile Path, Docker Build Context Directory and disks stay, with fresh state, and so does any save whose deploy waits for the one in progress (`latestDeployWaits`), a plan's with Render's toast. The table is in [service-settings-page.md](../../../../docs/render-artifacts/service-settings-page.md#which-saves-open-their-deploy).
-- **Parity:** on the composed test server, a GraphQL save names the deploy that REST lists first; a REST or MCP save opens none and has no such field. What differs from Render awaits the user in [w7/120](../120.md); a source save behind another deploy is filed as [w7/121](../../121.md).
+- **Parity:** on the composed test server, a GraphQL save names the deploy that REST lists first; a REST or MCP save opens none and has no such field. What differs from Render awaits the user in [w7/120](../120.md); a source save behind another deploy is filed as [w7/121](../../done/121.md).
 
 What holds each point of the definition of done:
 

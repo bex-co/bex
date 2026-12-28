@@ -1440,7 +1440,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 	var resumeDeploy apps.ResumeDeployFunc
 	// Settings → Update Source triggers one deploy immediately when deploy=true
 	// (w4/m593), matching Render's dashboard flow while REST/MCP stay save-only.
-	var triggerSourceDeploy func(ctx context.Context, service string) (string, error)
+	var triggerSourceDeploy func(ctx context.Context, service string) (string, bool, error)
 	// A git push waits behind a deploy the operator has not adopted, as the
 	// deploy verbs do (w8/390).
 	var deferNewCommit func(ctx context.Context, a *appv1alpha1.App, commit store.CommitInfo) (bool, error)
@@ -1451,12 +1451,12 @@ func NewServer(base *core.Base, d Deps) *Server {
 			return err
 		}
 		resumeDeploy = deploysSvc.ResumeDeploy
-		triggerSourceDeploy = func(ctx context.Context, service string) (string, error) {
+		triggerSourceDeploy = func(ctx context.Context, service string) (string, bool, error) {
 			dep, err := deploysSvc.TriggerManual(ctx, service, deploys.TriggerParams{})
 			if err != nil {
-				return "", err
+				return "", false, err
 			}
-			return dep.ID, nil
+			return dep.ID, dep.Status == store.DeployQueued, nil
 		}
 		deferNewCommit = deploysSvc.DeferNewCommit
 		newServiceBuild = deploysSvc.NewServiceBuild

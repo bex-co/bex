@@ -72,7 +72,7 @@ Read 2026-12-28 (w7/m1098/t001) from Render's public dashboard bundle, without s
 
 **While another deploy runs**, a save that waits for it answers a null deploy. A server's plan save then shows the info toast "Deploy will start after the current deploy completes. View service events.", linking to the service's Events, and stays (`updateServerPlan`: `s===null`). Manual Deploy reads a null deploy the same way. A cron job's plan save and the other rows open a deploy only when one is answered, and say nothing without it. That a waiting settings save answers null as these two do is inferred, not observed.
 
-**bex (w7/m1098)** opens and stays as the table says, always with the "same page" guard (`dashboard/src/features/services/hooks/use-open-started-deploy.ts`). A save that opened no deploy (a suspended service, a value already saved) stays too. bex records a waiting deploy at once and names it in `latestDeployId`, so `latestDeployWaits` tells the dashboard to stay; a plan save then shows Render's toast.
+**bex (w7/m1098)** opens and stays as the table says, always with the "same page" guard (`dashboard/src/features/services/hooks/use-open-started-deploy.ts`). A save that opened no deploy (a suspended service, a value already saved) stays too. bex records a waiting deploy at once and names it in `latestDeployId`, so `latestDeployWaits` tells the dashboard to stay; a plan save then shows Render's toast. A repository, branch, image or build source saved with a deploy opens and stays the same way, without the guard (w7/121): Render's source callbacks are `({deploy:n})=>{n&&n.id&&t(…)}`.
 
 ## Cron job
 

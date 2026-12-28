@@ -112,9 +112,9 @@ func TestSetImageDeploysAnUnchangedImageWhenAsked(t *testing.T) {
 	st := &recordingStore{}
 	svc, cl := newService(st, app)
 	deploys := 0
-	svc.TriggerSourceDeploy = func(context.Context, string) (string, error) {
+	svc.TriggerSourceDeploy = func(context.Context, string) (string, bool, error) {
 		deploys++
-		return "dep-1", nil
+		return "dep-1", false, nil
 	}
 	mustMutate(t, gqlSchema(t, svc), `mutation { setImage(id: "web", image: "`+qualifiedWhoami+`", deploy: true) { latestDeployId } }`)
 	if deploys != 1 || st.sourceCalls != 0 || getApp(t, cl, "web").Spec.Image != shortWhoami {

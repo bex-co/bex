@@ -29,6 +29,6 @@ mutation SetImage(
     buildCommand
     startCommand
     command
-    latestDeployId
+    ...StartedDeployFields
   }
 }

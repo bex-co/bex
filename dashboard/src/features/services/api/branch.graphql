@@ -59,6 +59,6 @@ mutation SetRepo(
     dockerfilePath
     dockerContext
     phase
-    latestDeployId
+    ...StartedDeployFields
   }
 }

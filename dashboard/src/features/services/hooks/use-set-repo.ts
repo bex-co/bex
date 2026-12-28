@@ -1,4 +1,5 @@
 import { SetRepoDocument } from "@/graphql/definitions";
+import { deployToOpen } from "@/features/services/hooks/use-open-started-deploy";
 import {
   useSourceMutation,
   type SourceMutationResult,
@@ -56,7 +57,7 @@ export function useSetRepo(): UseSetRepoResult {
       publishPath: publishPath ?? null,
       deploy: deploy ?? true,
     }),
-    (data) => data?.setRepo?.latestDeployId ?? null,
+    (data) => deployToOpen(data?.setRepo),
   );
 
   return { setRepo: run, busy, lastError };

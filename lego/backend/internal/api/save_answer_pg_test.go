@@ -359,6 +359,33 @@ func TestPGASaveAnswersWhetherItWaitsForADeploy(t *testing.T) {
 		}
 	})
 
+	// w7/121: a source saved with a deploy says the same of the deploy it opened.
+	t.Run("the deploy a source save opened", func(t *testing.T) {
+		var source struct {
+			ID string `json:"id"`
+		}
+		f.rest(t, http.MethodPost, "/v1/build-sources", fmt.Sprintf(`{"ownerId":%q,"name":"opened-src","git":{"repoUrl":"https://github.com/acme/mono","branch":"main","runtime":"docker"}}`, f.owner), http.StatusCreated, &source)
+		f.serve(t, source.ID, f.built(source.ID, 1))
+		for name, args := range map[string]string{
+			"setRepo":         `id:%q, repo:"https://github.com/acme/web", branch:"next", deploy:true`,
+			"setImage":        `id:%q, image:"docker.io/library/nginx:1.27", deploy:true`,
+			"linkBuildSource": `serviceId:%q, buildSourceId:"` + source.ID + `", deploy:true`,
+		} {
+			for _, waits := range []bool{false, true} {
+				s := create(t, fmt.Sprintf("%s-%v", strings.ToLower(name), waits), native)
+				s.deployed(t, image(1))
+				if waits {
+					deploy(t, s)
+				}
+				got := gql(t, f.h, fmt.Sprintf(`mutation { %s(%s) { latestDeployId latestDeployWaits } }`, name, fmt.Sprintf(args, s.id)))[name].(map[string]any)
+				row := s.deploys(t)[0]
+				if got["latestDeployId"] != row.ID || got["latestDeployWaits"] != waits || (row.Status == store.DeployQueued) != waits {
+					t.Errorf("%s, behind a deploy %v, answers %+v, want the newest deploy %s (%s), waiting %v", name, waits, got, row.ID, row.Status, waits)
+				}
+			}
+		}
+	})
+
 	t.Run("the saved image deployed again over another one", func(t *testing.T) {
 		const tag = "docker.io/library/nginx:1.27"
 		s := create(t, "image", fmt.Sprintf(`"type":"web_service","image":{"ownerId":%q,"imagePath":%q},"serviceDetails":{"plan":"free","runtime":"image"}`, f.owner, tag))

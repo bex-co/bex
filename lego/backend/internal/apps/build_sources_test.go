@@ -1228,9 +1228,9 @@ func TestBuildSourceLinksWhateverRegionEachNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	deployed := 0
-	svc.TriggerSourceDeploy = func(context.Context, string) (string, error) {
+	svc.TriggerSourceDeploy = func(context.Context, string) (string, bool, error) {
 		deployed++
-		return "dep-cross-region", nil
+		return "dep-cross-region", false, nil
 	}
 	res := graphql.Do(graphql.Params{Schema: sourceSwapSchema(t, svc), Context: ctx, RequestString: `mutation {
 		linkBuildSource(serviceId: "existing-ore", buildSourceId: "` + frankfurtGit.ID + `", startCommand: "node server.js", deploy: true) {

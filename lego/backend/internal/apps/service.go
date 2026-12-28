@@ -287,9 +287,10 @@ type Service struct {
 	NewServiceBuild func(ctx context.Context, a *appv1alpha1.App) (*appv1alpha1.BuildSourceLink, store.CommitInfo, error)
 	// TriggerSourceDeploy starts one deploy after a dashboard Update Source save
 	// (w4/m593). Wired in the composition root to deploys.Service.TriggerManual
-	// when the deploy store is active; returns the opened deploy id. nil (tests,
-	// store off) skips the deploy.
-	TriggerSourceDeploy func(ctx context.Context, name string) (string, error)
+	// when the deploy store is active; returns the opened deploy's id, and
+	// whether it waits for the deploy in progress. nil (tests, store off) skips
+	// the deploy.
+	TriggerSourceDeploy func(ctx context.Context, name string) (id string, waits bool, err error)
 	// DeferNewCommit, when set (the composition root wires
 	// deploys.Service.DeferNewCommit), opens a git push's deploy as a queued
 	// deploy behind one the operator has not adopted yet, as a deploy trigger
@@ -1068,9 +1069,10 @@ type AppView struct {
 	// "this service has no deploy", which is false for every service that has
 	// ever deployed (w4/131).
 	LatestDeployID string `json:"latestDeployId,omitempty"`
-	// latestDeployWaits is that the deploy a settings or plan save opened waits
-	// for the one in progress. Render's saves answer no deploy then, and its
-	// dashboard stays on the page (w7/m1098). GraphQL alone answers it.
+	// latestDeployWaits is that the deploy a settings, plan or source save
+	// opened waits for the one in progress. Render's saves answer no deploy
+	// then, and its dashboard stays on the page (w7/m1098). GraphQL alone
+	// answers it.
 	latestDeployWaits bool
 }
 
@@ -6866,7 +6868,7 @@ func registryBindingChanged() error {
 }
 
 // triggerSourceDeploy starts one deploy after a dashboard Update Source save
-// (w4/m593) and stamps the opened deploy id onto view.LatestDeployID. A
+// (w4/m593) and stamps its id, and whether it waits, onto the view. A
 // suspended service (or a storeless server with no TriggerSourceDeploy hook)
 // saves cleanly with no deploy. The deploy carries the save the view answers;
 // behind an image override nothing saved waits.
@@ -6877,11 +6879,11 @@ func (s *Service) triggerSourceDeploy(ctx context.Context, id string, view AppVi
 	if s.TriggerSourceDeploy == nil || view.Suspended {
 		return view, nil
 	}
-	depID, err := s.TriggerSourceDeploy(ctx, id)
+	depID, waits, err := s.TriggerSourceDeploy(ctx, id)
 	if err != nil {
 		return AppView{}, err
 	}
-	view.LatestDeployID = depID
+	view.LatestDeployID, view.latestDeployWaits = depID, waits
 	view.UndeployedChangesApplying = view.UndeployedChanges && view.UndeployedChangesReason != appv1alpha1.UndeployedReasonImageOverride
 	return view, nil
 }

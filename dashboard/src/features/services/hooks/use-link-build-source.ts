@@ -1,4 +1,5 @@
 import { LinkBuildSourceDocument } from "@/graphql/definitions";
+import { deployToOpen } from "@/features/services/hooks/use-open-started-deploy";
 import {
   useSourceMutation,
   type SourceMutationResult,
@@ -35,7 +36,7 @@ export function useLinkBuildSource(): UseLinkBuildSourceResult {
       startCommand: startCommand ?? null,
       deploy: deploy ?? true,
     }),
-    (data) => data?.linkBuildSource?.latestDeployId ?? null,
+    (data) => deployToOpen(data?.linkBuildSource),
     { withConfirm: false },
   );
   return { linkBuildSource: run, busy, lastError };

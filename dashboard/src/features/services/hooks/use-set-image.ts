@@ -1,4 +1,5 @@
 import { SetImageDocument } from "@/graphql/definitions";
+import { deployToOpen } from "@/features/services/hooks/use-open-started-deploy";
 import {
   useSourceMutation,
   type SourceMutationResult,
@@ -40,7 +41,7 @@ export function useSetImage(): UseSetImageResult {
       registryCredentialId: registryCredentialId ?? null,
       deploy: deploy ?? true,
     }),
-    (data) => data?.setImage?.latestDeployId ?? null,
+    (data) => deployToOpen(data?.setImage),
   );
 
   return { setImage: run, busy, lastError };

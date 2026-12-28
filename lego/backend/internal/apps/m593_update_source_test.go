@@ -46,9 +46,9 @@ func TestGraphQLUpdateSourceStaticSiteDeploysOnce(t *testing.T) {
 	app.Spec.BuildCommand = "npm run build"
 	svc, cl := newService(st, app)
 	var deployed []string
-	svc.TriggerSourceDeploy = func(_ context.Context, name string) (string, error) {
+	svc.TriggerSourceDeploy = func(_ context.Context, name string) (string, bool, error) {
 		deployed = append(deployed, name)
-		return "dep-static-1", nil
+		return "dep-static-1", false, nil
 	}
 	schema := sourceSwapSchema(t, svc)
 
@@ -115,9 +115,9 @@ func TestGraphQLUpdateSourceStaticSiteValidationRefusals(t *testing.T) {
 			app.Spec.PublishPath = "dist"
 			svc, cl := newService(&recordingStore{}, app)
 			deployed := 0
-			svc.TriggerSourceDeploy = func(context.Context, string) (string, error) {
+			svc.TriggerSourceDeploy = func(context.Context, string) (string, bool, error) {
 				deployed++
-				return "dep-unexpected", nil
+				return "dep-unexpected", false, nil
 			}
 			before := getApp(t, cl, "site")
 			res := execGQL(t, sourceSwapSchema(t, svc), tc.query, nil)
@@ -148,9 +148,9 @@ func TestGraphQLUpdateSourceRuntimeAndCommandsAcrossServiceTypes(t *testing.T) {
 			app.Spec.BuildCommand, app.Spec.StartCommand = "npm ci", "npm start"
 			svc, cl := newService(st, app)
 			deployed := 0
-			svc.TriggerSourceDeploy = func(context.Context, string) (string, error) {
+			svc.TriggerSourceDeploy = func(context.Context, string) (string, bool, error) {
 				deployed++
-				return "dep-rt-1", nil
+				return "dep-rt-1", false, nil
 			}
 			schema := sourceSwapSchema(t, svc)
 
@@ -218,9 +218,9 @@ func TestGraphQLUpdateSourceCronJobTransitions(t *testing.T) {
 			app.Spec.Command = "/old-docker-cmd"
 			svc, cl := newService(st, app)
 			deployed := 0
-			svc.TriggerSourceDeploy = func(context.Context, string) (string, error) {
+			svc.TriggerSourceDeploy = func(context.Context, string) (string, bool, error) {
 				deployed++
-				return "dep-cron-1", nil
+				return "dep-cron-1", false, nil
 			}
 			schema := sourceSwapSchema(t, svc)
 
@@ -266,9 +266,9 @@ func TestGraphQLUpdateSourceSuspendedSavesWithoutDeploying(t *testing.T) {
 	app.Spec.Suspended = true
 	svc, cl := newService(&recordingStore{}, app)
 	deployed := 0
-	svc.TriggerSourceDeploy = func(context.Context, string) (string, error) {
+	svc.TriggerSourceDeploy = func(context.Context, string) (string, bool, error) {
 		deployed++
-		return "dep-should-not-happen", nil
+		return "dep-should-not-happen", false, nil
 	}
 	schema := sourceSwapSchema(t, svc)
 
@@ -310,9 +310,9 @@ func TestGraphQLUpdateSourceValidationRejectsConflictingOrInvalidFields(t *testi
 	app.Spec.BuildCommand, app.Spec.StartCommand = "", ""
 	svc, cl := newService(&recordingStore{}, app)
 	deployed := 0
-	svc.TriggerSourceDeploy = func(context.Context, string) (string, error) {
+	svc.TriggerSourceDeploy = func(context.Context, string) (string, bool, error) {
 		deployed++
-		return "dep-no", nil
+		return "dep-no", false, nil
 	}
 	before := getApp(t, cl, "web")
 	schema := sourceSwapSchema(t, svc)
@@ -373,9 +373,9 @@ func TestGraphQLLinkBuildSourceDeployFlag(t *testing.T) {
 	}
 
 	deployed := 0
-	svc.TriggerSourceDeploy = func(context.Context, string) (string, error) {
+	svc.TriggerSourceDeploy = func(context.Context, string) (string, bool, error) {
 		deployed++
-		return "dep-bds-1", nil
+		return "dep-bds-1", false, nil
 	}
 	schema := sourceSwapSchema(t, svc)
 	exec := func(q string) *graphql.Result {

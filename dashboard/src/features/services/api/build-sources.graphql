@@ -28,7 +28,7 @@ mutation LinkBuildSource(
     dockerfilePath
     dockerContext
     registryCredentialId
-    latestDeployId
+    ...StartedDeployFields
     buildFilter {
       paths
       ignoredPaths

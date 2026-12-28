@@ -11,13 +11,12 @@ import {
 } from "@/features/services/lib/protected-confirmation";
 
 export type SourceMutationResult =
-  | { ok: true; deployId: string | null }
-  | { ok: false; error?: string };
+  { ok: true; deployId: string | null } | { ok: false; error?: string };
 
 /**
  * Shared mutation runner for Settings → Update Source (w4/m593): executes a
  * source-update mutation (setRepo, setImage, linkBuildSource), extracts the
- * optional deploy id returned when the backend immediately triggered one, and
+ * deploy to open (null when the save started none, or one that waits), and
  * toasts either the deploying or saved-only outcome. Keeps the dialog open on
  * refusal and exposes `lastError` for inline rendering.
  */

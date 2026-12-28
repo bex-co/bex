@@ -710,8 +710,8 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 			Type:    graphql.String,
 			Resolve: gqlutil.Field(latestDeployIDOf),
 		},
-		// latestDeployWaits is true when the deploy a settings or plan save just
-		// opened waits for the deploy in progress. Render's mutations answer a
+		// latestDeployWaits is true when the deploy a settings, plan or source
+		// save just opened waits for the deploy in progress. Render's mutations answer a
 		// null deploy then and its dashboard stays on the page, so ours reads
 		// this before it opens latestDeployId (w7/m1098). False on every other
 		// path, reads included.

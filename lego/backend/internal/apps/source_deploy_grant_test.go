@@ -36,9 +36,9 @@ func TestTriggerSourceDeployRequiresDeploysRun(t *testing.T) {
 	st := &recordingStore{}
 	svc, _ := newService(st, managedRepoApp("web"))
 	var called int
-	svc.TriggerSourceDeploy = func(context.Context, string) (string, error) {
+	svc.TriggerSourceDeploy = func(context.Context, string) (string, bool, error) {
 		called++
-		return "dep-1", nil
+		return "dep-1", false, nil
 	}
 
 	apiKey := core.Identity{Subject: "key-svc-only", ClientID: "key-svc-only", Method: core.MethodOAuth2}
