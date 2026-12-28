@@ -1,6 +1,6 @@
 # w22 · m1206 — The busiest service's 7-day request and latency charts answer within 10 s opened together cold, and its 12-hour pair within 1.5 s
 
-**Worker:** worker22 **Goal:** a service's Network card answers its first, cold read at every range without Loki scanning the whole window. The busiest request-log service's 7-day requests and p90 latency charts both answer within 10 s when read together cold, where the latency read took 31.1 s, past GraphQL's 25 s. Its 12-hour pair answers within 1.5 s, where it took 1.9 to 3.1 s. **Status:** blocked (t001, t002, t003, t006 and t007 done in `014133e676`; t004 and t005 need production read access, the pin and 7 days of recorded series)
+**Worker:** worker22 **Goal:** a service's Network card answers its first, cold read at every range without Loki scanning the whole window. The busiest request-log service's 7-day requests and p90 latency charts both answer within 10 s when read together cold, where the latency read took 31.1 s, past GraphQL's 25 s. Its 12-hour pair answers within 1.5 s, where it took 1.9 to 3.1 s. **Status:** blocked (t001, t002, t003, t006 and t007 done in `014133e676`, t005 done 2026-12-28; t004's 12-hour pairs and its 6.4 days of values are read, and its 7-day pair waits for date gate 2026-12-28T14:00Z, when the recorded series cover 7 days)
 
 ## Tasks (in order)
 
@@ -10,7 +10,7 @@
 | [t002](done/t002.md) | Record each service's per-minute request count and latency buckets from the request log in bex-api, with a marker that tells a missed minute from a quiet one — **DONE** | 1h30m | t001 |
 | [t003](done/t003.md) | bex-api reads an unfiltered request or latency chart from the recorded series where they cover its window, and from Loki for the rest — **DONE** | 2h | t002 |
 | [t004](t004.md) | Production — the busiest service's 12-hour and 7-day pairs read together cold, and the recorded values against Loki's | 45m | t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005 |
 | [t008](t008.md) | Closeout | 10m | t007 |
@@ -69,6 +69,65 @@ Total: **8 tasks, ~7h05m**.
 - **Buckets and bound.** 125 latency buckets at 2^(1/4) ratios from 61 µs to 36.4 hours. A percentile is estimated inside its buckets the way `quantile_over_time` interpolates: within 19% of it plus 61 µs, typically 0.4% to 2.4% for a 5-minute bucket. That is definition of done point 3's bound; a percentile past the last bucket is read from Loki.
 - **Edges.** The two clipped edge buckets stay on Loki (definition of done point 1 amended): at most one step of lines each, about 26,000 lines for the busiest service at 7 days.
 - **Local figures.** With 7 days of recorded minutes at the busiest service's rate, the 7-day count and p90 answered in 0.16 and 0.17 s together cold, the 12-hour pair in 0.02 s.
+
+## Unblock record (2026-12-28, `/loopx w22`): the series began at 2026-12-21T13:47Z, so the 7-day pair waits until 14:00Z
+
+- **Affected:** t004 (steps 1 and 2's 12-hour pairs done, step 3 done over the 6.4 recorded days, the 7-day pair timed early), t005 done, t008 waits. **Source:** verified evidence, no user decision.
+- **The gate held.**
+  - Production's pin `0b50592a0e70` (commit `d5d63b6d1e`, 2026-12-27T19:07Z) carries `014133e676`. So has every pin since `c7652b19a3c4` (`e12e77282f`, 2026-12-21T13:58Z), the first to carry it.
+  - The date gate 2026-12-28 had passed (read at 00:04Z).
+  - The `HCLOUD_TOKEN` in `.env` is accepted: `scripts/ops/fetch-app-kubeconfig.sh` fetched the kubeconfig. Its copy and both port-forwards were removed after the reading.
+- **t004 step 1: the marker.** `bex:request_log_minutes:recorded`'s first minute ends 2026-12-21T13:47Z. From then to 2026-12-28T00:07Z it holds all 9,261 minutes, with no gap.
+  - A 7-day window is therefore covered whole only from 2026-12-28T13:47Z, later than the 2026-12-28 the gate named.
+  - As the gate said, the 7-day reading parks again behind `date gate: 2026-12-28T14:00Z`.
+- **Method (t004 step 2).**
+  - **The reads.** They are `NewRecordedRequestMetricsSource(<Loki>, <Prometheus>, client)`, the source bex-api's `metrics.Service` sends every unfiltered request and latency read to (`wireObservability`, `lego/backend/cmd/api/main.go`). Each read is `RequestMetricsRequest{Namespace, App, Metric, Quantile: 0.9, Start: now-span, End: now, Resolution: step}`, with requests and p90 read together, as the Network card reads them, three times each.
+  - **Steps.** The dashboard's since w22/108 (240 s at 12 hours, 86,400 s at 7 days) and t004's own (300 s and 5,040 s).
+  - **Cold.** The client's transport rewrote each Loki query's `type="request"` to `type=~"request|<nonce>"`, a new nonce per pair, and Loki's stats found no cache entry for any call. Prometheus has no results cache.
+  - **Round trip.** The reads ran through port-forwards to production's Loki and Prometheus from a workstation, on pooled connections. Each call carried 0.17 to 0.25 s of round trip that bex-api, in the cluster, does not pay. A recorded read makes two rounds: the coverage, then the recorded series and Loki's parts at once. Loki's own time is given beside it.
+  - **Control.** The same reads with an empty Prometheus URL read Loki alone, as bex-api did before this milestone. Traffic has fallen since 2026-12-16: the busiest request-log service (bex's own) had 265,835 request lines in the last day, against 450,000 then. The second busiest over the 7 days is a first-party fixture, with 933,902 lines recorded.
+  - **Harness.** It was a throwaway test file in the `metrics` package, run with `go test -overlay` from a temporary directory, and is not committed.
+  - Timed 2026-12-28 from 00:09Z to 00:13Z. Loki used 0.01 to 0.03 cores before.
+
+| Service, window, step | Recorded, together cold: requests / p90 | Loki's longest call | Lines Loki read, both reads | Loki alone, together cold |
+| --- | --- | --- | --- | --- |
+| Busiest, 12 h, 240 s | 0.57 / 0.58, 0.59 / 0.59, 0.55 / 0.57 s | 0.04–0.08 s | 10,100 | 0.68 / 1.08, 1.03 / 1.38 s (Loki 0.82–0.91 s) |
+| Busiest, 12 h, 300 s | 0.58 / 0.58, 0.56 / 0.56, 0.57 / 0.57 s | 0.05–0.08 s | 11,600–11,800 | — |
+| Second busiest, 12 h, 240 s | 0.55 / 0.58, 0.55 / 0.55, 0.55 / 0.55 s | 0.03–0.07 s | 4,100 | — |
+| Second busiest, 12 h, 300 s | 0.57 / 0.56, 0.57 / 0.57, 0.55 / 0.58 s | 0.04–0.05 s | 4,200–4,500 | — |
+| Busiest, 7 days, 86,400 s | 5.51 / 6.09, 5.09 / 5.69, 5.48 / 5.99 s | 5.26–5.71 s | 1,322,000 | 15.3 / 19.8, 17.8 / 16.1 s (Loki 17.6–19.6 s) |
+| Busiest, 7 days, 5,040 s | 2.00 / 2.19, 2.14 / 1.82, 1.88 / 1.88 s | 1.50–1.77 s | 871,000 | 20.5 / 12.8, 17.6 / 20.6 s (Loki 20.1–20.4 s) |
+| Second busiest, 7 days, 86,400 s | 1.60 / 1.78, 1.46 / 1.48, 1.84 / 1.88 s | 1.11–1.52 s | 322,000 | — |
+| Second busiest, 7 days, 5,040 s | 0.65 / 0.89, 0.89 / 0.90, 0.91 / 0.75 s | 0.40–0.54 s | 232,000 | — |
+
+- **Against point 2.**
+  - **12 hours: holds.** Every pair answered within 0.59 s together cold through the port-forward, Loki's part within 0.08 s. Before this milestone the busiest service's pair took 1.9 to 3.1 s, and Loki alone still takes 0.68 to 1.38 s at today's lower traffic.
+  - **7 days: already under 10 s, with 6.4 of the 7 days recorded.** At the dashboard's day step the busiest service's pair answered within 6.09 s; at 5,040 s, within 2.19 s. Loki alone took 12.8 to 20.6 s.
+  - **Why the day step still reads a million lines.** Read at 00:10Z, each day-step read took from Loki its first edge, nearly a day from the window's start to the next midnight, and the whole previous day. That day was not yet covered, because the recorder reads a minute 15 minutes after it ends. In the first 16 minutes after each midnight UTC, a day-step read therefore takes about two days of lines from Loki, so this timing is near the day step's worst case even once the series cover 7 days. At any other minute only the two edges, a day of lines between them, stay on Loki.
+  - **Loki's CPU.** The recorded 12-hour reads left Loki at 0.03 to 0.06 cores, and the recorded 7-day reads took it to 1.47 (1-minute rate). Reading Loki alone took it to 2.43 of its 3 cores, CFS-throttled in up to 44% of periods.
+  - **Through bex-api itself.** In t005's walk, the busiest service's first REST reads of an off-grid 7-day window at 86,400 s took 4.41 s (count) and 3.79 s (p90), one after the other, and 0.36 to 0.71 s once Loki's results cache held the window. The All overlay's first read there took 10.77 s: its four percentiles are four reads, as any read of up to 10 is, and each took about two days of lines from Loki (the last edge and the first whole day, which the series do not cover yet). Re-time it once the 7 days are covered; it is not in the definition of done.
+- **t004 step 3 over the 6.4 recorded days (point 3).**
+  - **Method.** For each whole bucket the marker covers, the recorded value (`recordedReader.readSeries`, Prometheus) was compared with Loki's own `count_over_time` and `quantile_over_time` on the same lines (the whole-bucket query, `lokiQueryRange`). The windows end at 2026-12-27T23:55Z.
+  - **The bound.** A p90 is within it when |recorded − Loki| ≤ (2^(1/4) − 1) × Loki + 61 µs (t001).
+  - **Result.** Every count equals Loki's, and every p90 is within the bound. No p90 fell past the last bucket.
+
+| Service, window, step | Whole buckets, recorded | Lines | Counts ≠ Loki | p90 error: worst, mean | Past the bound |
+| --- | --- | --- | --- | --- | --- |
+| Busiest, 7 days, 5,040 s | 119, 109 | 2,102,492 | 0 | 1.32%, 0.48% | 0 |
+| Busiest, 7 days, 86,400 s | 6, 5 | 1,684,304 | 0 | 0.65%, 0.40% | 0 |
+| Busiest, 12 h, 240 s | 179, 179 | 139,574 | 0 | 6.62%, 1.19% | 0 |
+| Busiest, 12 h, 300 s | 144, 144 | 140,098 | 0 | 5.23%, 1.05% | 0 |
+| Second busiest, 7 days, 5,040 s | 119, 109 | 930,507 | 0 | 3.27%, 0.77% | 0 |
+| Second busiest, 7 days, 86,400 s | 6, 5 | 830,074 | 0 | 1.04%, 0.39% | 0 |
+| Second busiest, 12 h, 240 s | 179, 179 | 25,480 | 0 | 11.22%, 2.98% | 0 |
+| Second busiest, 12 h, 300 s | 144, 144 | 25,668 | 0 | 9.48%, 2.58% | 0 |
+
+- **t005: done.** REST, GraphQL, MCP and the Network card answer the same reads ([t005](done/t005.md)).
+- **Next, from date gate 2026-12-28T14:00Z (t004, then t008):**
+  - Time the busiest and second busiest services' 7-day pairs together cold again, at 86,400 s and 5,040 s, with the method above.
+  - Compare every whole bucket of the 7 days with Loki's, as above: the 5,040 s step's 119 and the day step's 6 should then all be recorded.
+  - Check that the marker still has no gap.
+  - Mark definition of done points 2 and 3, and close the milestone with t008. If either fails, park it behind what is left.
 
 ## Source + Goal linkage
 
