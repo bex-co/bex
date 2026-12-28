@@ -359,7 +359,7 @@ type ParameterSpecView struct {
 }
 
 // insightsTag marks every statement Insights runs as the owner
-// (runAuthorizedInsight), so Top queries and Active processes can leave bex's
+// (tagInsight), so Top queries and Active processes can leave bex's
 // own introspection out (w4/557). It goes after the leading SELECT, not before
 // it: PostgreSQL 18's pg_stat_statements drops a statement's leading comment
 // from the text it stores, and keeps one inside it. The stored text is the
@@ -368,7 +368,7 @@ type ParameterSpecView struct {
 const insightsTag = pgmonitoring.PostgresInsightsQueryTag
 
 // insightsEnvelopeStatements are the two statements every read-only round trip
-// sends around its SELECT (runSQLQuery's BeginTx and Rollback; the SQL console
+// sends around its SELECT (querySession.run's BeginTx and Rollback; the SQL console
 // runs the same envelope). pg_stat_statements records them under the connecting
 // role, which is the customer's by design, and a comment cannot tag a
 // statement that has no SELECT, so insightsTag never matches them: on a quiet
@@ -510,15 +510,16 @@ var explainQueryID = regexp.MustCompile(`Query Identifier: (-?[0-9]+)`)
 // read from EXPLAIN, which reports the query id pg_stat_statements files a
 // statement under (PostgreSQL computes it when pg_stat_statements is loaded).
 // Empty when the database reports none, as without pg_stat_statements.
-func insightQueryIDSQL(ctx context.Context, db *appv1alpha1.Database, uri string) string {
+// session is one to db, or to a replica of it.
+func insightQueryIDSQL(ctx context.Context, db *appv1alpha1.Database, session *querySession) string {
 	key := string(db.UID) + "/" + db.Namespace + "/" + db.Name
 	if v, ok := insightQueryIDCache.Load(key); ok && time.Since(v.(insightQueryIDs).at) < insightQueryIDTTL {
 		return queryIDClause(v.(insightQueryIDs).ids)
 	}
 	var ids []int64
 	for _, sql := range insightStatements {
-		res, err := runReadOnlyQuery(ctx, uri, "EXPLAIN (VERBOSE) "+tagInsight(sql), queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap})
-		if errors.Is(err, core.ErrUnavailable) {
+		res, err := session.run(ctx, "EXPLAIN (VERBOSE) "+tagInsight(sql))
+		if errors.Is(err, core.ErrUnavailable) || errors.Is(err, errQueryConnClose) {
 			// Not connected, so not the database's answer: use what earlier
 			// statements learned and cache nothing.
 			return queryIDClause(ids)
@@ -553,14 +554,27 @@ func queryIDClause(ids []int64) string {
 	return "\n  AND queryid NOT IN (" + strings.Join(list, ", ") + ")"
 }
 
-// runInsight dials the database and executes sql inside the standard read-only
-// envelope (same safety rails as Query). The caller maps rows to its typed view.
-func (s *Service) runInsight(ctx context.Context, relation, dbID, sql string) (QueryResult, error) {
+// runInsight dials the database once and executes each statement inside the
+// standard read-only envelope (same safety rails as Query), answering their
+// results in order, or the first failure. The caller is authorized once, before
+// the connection Secret is read, and maps rows to its typed view.
+func (s *Service) runInsight(ctx context.Context, relation, dbID string, statements ...string) ([]QueryResult, error) {
 	db, replica, err := s.insightDatabase(ctx, relation, dbID)
 	if err != nil {
-		return QueryResult{}, err
+		return nil, err
 	}
-	return s.runAuthorizedInsight(ctx, db, replica, sql, false)
+	session, err := s.openAuthorizedInsight(ctx, db, replica, false)
+	if err != nil {
+		return nil, err
+	}
+	defer session.close(ctx)
+	results := make([]QueryResult, len(statements))
+	for i, sql := range statements {
+		if results[i], err = session.run(ctx, tagInsight(sql)); err != nil {
+			return nil, err
+		}
+	}
+	return results, nil
 }
 
 // insightDatabase loads a database for an insight and authorizes relation on
@@ -630,20 +644,32 @@ func requireQueryable(db *appv1alpha1.Database) error {
 	return fmt.Errorf("%w: database is %s; run SQL once it is available", core.ErrUnavailable, state)
 }
 
-// runAuthorizedInsight runs sql on a database the caller already authorized,
-// tagged as Insights' own (insightsTag).
+// openAuthorizedInsight is a session to a database the caller already
+// authorized: it reads the connection Secret, and dials with the first
+// statement. The caller tags each statement as Insights' own (tagInsight).
 // serverSettings dials without the session rails, which only the pg_settings
 // read wants (queryLimits.serverSettings). A non-nil replica dials
 // that read replica of db instead of db itself (insightDatabase).
-func (s *Service) runAuthorizedInsight(ctx context.Context, db *appv1alpha1.Database, replica *appv1alpha1.DatabaseReadReplica, sql string, serverSettings bool) (QueryResult, error) {
+func (s *Service) openAuthorizedInsight(ctx context.Context, db *appv1alpha1.Database, replica *appv1alpha1.DatabaseReadReplica, serverSettings bool) (*querySession, error) {
 	if err := requireQueryable(db); err != nil {
-		return QueryResult{}, err
+		return nil, err
 	}
 	uri, err := s.insightURI(ctx, db, replica)
 	if err != nil {
+		return nil, err
+	}
+	return s.insightSession(uri, serverSettings), nil
+}
+
+// runAuthorizedInsight runs sql alone in an openAuthorizedInsight session,
+// tagged as Insights' own (insightsTag).
+func (s *Service) runAuthorizedInsight(ctx context.Context, db *appv1alpha1.Database, replica *appv1alpha1.DatabaseReadReplica, sql string, serverSettings bool) (QueryResult, error) {
+	session, err := s.openAuthorizedInsight(ctx, db, replica, serverSettings)
+	if err != nil {
 		return QueryResult{}, err
 	}
-	return s.runInsightAt(ctx, uri, sql, serverSettings)
+	defer session.close(ctx)
+	return session.run(ctx, tagInsight(sql))
 }
 
 // insightURI is the URI an insight dials: db's own, or, given
@@ -673,11 +699,19 @@ func (s *Service) insightURI(ctx context.Context, db *appv1alpha1.Database, repl
 
 // runInsightAt runs sql over uri, read-only and tagged as Insights' own.
 func (s *Service) runInsightAt(ctx context.Context, uri, sql string, serverSettings bool) (QueryResult, error) {
-	lim := queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap, serverSettings: serverSettings}
-	if s.queryExecutor != nil {
-		return s.queryExecutor(ctx, uri, tagInsight(sql), lim, true)
+	session := s.insightSession(uri, serverSettings)
+	defer session.close(ctx)
+	return session.run(ctx, tagInsight(sql))
+}
+
+// insightSession is a read-only session at uri under the Insights' limits.
+func (s *Service) insightSession(uri string, serverSettings bool) *querySession {
+	return &querySession{
+		connString: uri,
+		lim:        queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap, serverSettings: serverSettings},
+		readOnly:   true,
+		executor:   s.queryExecutor,
 	}
-	return runReadOnlyQuery(ctx, uri, tagInsight(sql), lim)
 }
 
 // databaseURI is the connection string an insight dials as the owner.
@@ -799,15 +833,7 @@ func (s *Service) TopQueries(ctx context.Context, dbID string) ([]TopQueryView, 
 	if err != nil {
 		return nil, err
 	}
-	// Ahead of insightQueryIDSQL, which dials without asking.
-	if err := requireQueryable(db); err != nil {
-		return nil, err
-	}
-	sql := sqlTopQueries
-	if uri, err := s.insightURI(ctx, db, replica); err == nil {
-		sql = strings.Replace(sql, "\nORDER BY total_exec_time", insightQueryIDSQL(ctx, db, uri)+"\nORDER BY total_exec_time", 1)
-	}
-	res, err := s.runAuthorizedInsight(ctx, db, replica, sql, false)
+	res, err := s.topQueryRows(ctx, db, replica)
 	if errors.Is(err, core.ErrUnavailable) {
 		return nil, err // names why the database refused the connection
 	}
@@ -815,6 +841,18 @@ func (s *Service) TopQueries(ctx context.Context, dbID string) ([]TopQueryView, 
 		return nil, fmt.Errorf("%w: top query statistics could not be read; the database must be reachable with pg_stat_statements enabled", core.ErrUnavailable)
 	}
 	return topQueryViews(res.Rows), nil
+}
+
+// topQueryRows reads sqlTopQueries without Insights' own statements, over the
+// session that asked for their query ids.
+func (s *Service) topQueryRows(ctx context.Context, db *appv1alpha1.Database, replica *appv1alpha1.DatabaseReadReplica) (QueryResult, error) {
+	session, err := s.openAuthorizedInsight(ctx, db, replica, false)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	defer session.close(ctx)
+	sql := strings.Replace(sqlTopQueries, "\nORDER BY total_exec_time", insightQueryIDSQL(ctx, db, session)+"\nORDER BY total_exec_time", 1)
+	return session.run(ctx, tagInsight(sql))
 }
 
 // topQueryViews maps sqlTopQueries rows onto TopQueryView, folding PostgreSQL's
@@ -856,10 +894,11 @@ func topQueryViews(rows [][]any) []TopQueryView {
 // Sizes returns the database size and per-table and per-index sizes via
 // pg_database_size / pg_table_size / pg_relation_size.
 func (s *Service) Sizes(ctx context.Context, dbID string) (SizesView, error) {
-	dbRes, err := s.runInsight(ctx, core.RelCanView, dbID, sqlDatabaseSize)
+	results, err := s.runInsight(ctx, core.RelCanView, dbID, sqlDatabaseSize, sqlTableSizes, sqlIndexSizes)
 	if err != nil {
 		return SizesView{}, err
 	}
+	dbRes, tblRes, idxRes := results[0], results[1], results[2]
 	var dbSize DatabaseSizeView
 	if len(dbRes.Rows) > 0 && len(dbRes.Rows[0]) >= 3 {
 		r := dbRes.Rows[0]
@@ -868,10 +907,6 @@ func (s *Service) Sizes(ctx context.Context, dbID string) (SizesView, error) {
 			SizeBytes:  intVal(r[1]),
 			SizePretty: strVal(r[2]),
 		}
-	}
-	tblRes, err := s.runInsight(ctx, core.RelCanView, dbID, sqlTableSizes)
-	if err != nil {
-		return SizesView{}, err
 	}
 	tables := make([]TableSizeView, 0, len(tblRes.Rows))
 	for _, row := range tblRes.Rows {
@@ -884,10 +919,6 @@ func (s *Service) Sizes(ctx context.Context, dbID string) (SizesView, error) {
 			SizeBytes:  intVal(row[2]),
 			SizePretty: strVal(row[3]),
 		})
-	}
-	idxRes, err := s.runInsight(ctx, core.RelCanView, dbID, sqlIndexSizes)
-	if err != nil {
-		return SizesView{}, err
 	}
 	indexes := make([]IndexSizeView, 0, len(idxRes.Rows))
 	for _, row := range idxRes.Rows {
@@ -907,12 +938,13 @@ func (s *Service) Sizes(ctx context.Context, dbID string) (SizesView, error) {
 
 // TableScans returns sequential vs index scan stats from pg_stat_user_tables.
 func (s *Service) TableScans(ctx context.Context, dbID string) ([]TableScanView, error) {
-	res, err := s.runInsight(ctx, core.RelCanView, dbID, sqlTableScans)
+	results, err := s.runInsight(ctx, core.RelCanView, dbID, sqlTableScans)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]TableScanView, 0, len(res.Rows))
-	for _, row := range res.Rows {
+	rows := results[0].Rows
+	out := make([]TableScanView, 0, len(rows))
+	for _, row := range rows {
 		if len(row) < 9 {
 			continue
 		}

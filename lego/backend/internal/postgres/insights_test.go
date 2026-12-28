@@ -44,7 +44,7 @@ import (
 )
 
 // TestInsightStatementsCarryTheirTag pins w4/557: the two activity reads leave
-// Insights' own tagged statements (runAuthorizedInsight tags each) and every
+// Insights' own tagged statements (tagInsight) and every
 // reserved role out, so a quiet database's panel never lists the panel itself
 // or CNPG's exporter.
 func TestInsightStatementsCarryTheirTag(t *testing.T) {

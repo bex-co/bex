@@ -596,6 +596,12 @@ var testDBServesTLS = sync.OnceValue(func() bool {
 	return conn.QueryRow(ctx, "SHOW ssl").Scan(&ssl) != nil || ssl == "on"
 })
 
+// runReadOnlyQuery runs one statement as query_render_postgres and the
+// Insights do, in the read-only envelope.
+func runReadOnlyQuery(ctx context.Context, connString, sql string, lim queryLimits) (QueryResult, error) {
+	return runSQLQuery(ctx, connString, sql, lim, true)
+}
+
 // seedDatabaseAt seeds a Ready Database whose "<name>-app" Secret uri points at
 // the given target, so svc.Query exercises the full secret→dial→execute stack.
 // It is public with no saved rules, as a new database is (CreateExposure), so

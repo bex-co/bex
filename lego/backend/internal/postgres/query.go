@@ -60,6 +60,9 @@ import (
 // flagged rather than streamed unbounded into an agent or browser.
 const (
 	queryStatementTimeout = 10 * time.Second
+	// queryNetworkSlack is what a dial and its round trips may take beyond the
+	// statement itself, and what saying goodbye to the server may take.
+	queryNetworkSlack     = 5 * time.Second
 	queryRowCap           = 500
 	queryColumnCap        = 256
 	queryColumnNameCap    = 64 << 10
@@ -343,17 +346,6 @@ func (b *budget) add(n int) error {
 	return nil
 }
 
-// runReadOnlyQuery is retained as the focused MCP/test helper. It delegates to
-// the shared executor with the strongest transaction envelope enabled.
-func runReadOnlyQuery(ctx context.Context, connString, sql string, lim queryLimits) (QueryResult, error) {
-	return runSQLQuery(ctx, connString, sql, lim, true)
-}
-
-// runSQLQuery dials connString and executes one statement. In read-only mode the
-// guarantee is layered: default_transaction_read_only=on at session startup and
-// BEGIN READ ONLY block SET transaction_read_write escapes. Writable mode still
-// gets the same statement_timeout, request deadline, single-statement extended
-// protocol, and row cap, but commits the transaction on success.
 // collectQueryRows streams the result set into out, enforcing the per-cell,
 // per-row, whole-result and encoded-size budgets as it goes. Reading stops at
 // the row cap (marking the result truncated) so an unbounded result set is never
@@ -523,23 +515,76 @@ func mapQueryConnectError(err error) error {
 	return errQueryConnClose
 }
 
+// runSQLQuery dials connString and executes one statement (querySession). In
+// read-only mode the guarantee is layered: default_transaction_read_only=on at
+// session startup and BEGIN READ ONLY block SET transaction_read_write escapes.
+// Writable mode still gets the same statement_timeout, request deadline,
+// single-statement extended protocol, and row cap, but commits the transaction
+// on success.
 func runSQLQuery(ctx context.Context, connString, sql string, lim queryLimits, readOnly bool) (QueryResult, error) {
-	cfg, err := buildQueryConnConfig(connString, lim, readOnly)
+	session := querySession{connString: connString, lim: lim, readOnly: readOnly}
+	defer session.close(ctx)
+	return session.run(ctx, sql)
+}
+
+// querySession runs one statement after another at connString over one
+// connection. It dials for the first statement, and again only after one that
+// ended the connection, as a read cut at its cap does. Every statement keeps
+// rails of its own (transaction, statement timeout, deadline, result caps), so
+// one that fails or runs long takes nothing from the next. The caller closes
+// it. It is not safe for concurrent use.
+type querySession struct {
+	connString string
+	lim        queryLimits
+	readOnly   bool
+	executor   queryExecutor // Service.queryExecutor, the test seam; nil dials
+	conn       *pgx.Conn     // nil until the first statement
+}
+
+// connect returns the session's connection, dialing when it has none open.
+func (q *querySession) connect(ctx context.Context) (*pgx.Conn, error) {
+	if q.conn != nil && !q.conn.IsClosed() {
+		return q.conn, nil
+	}
+	cfg, err := buildQueryConnConfig(q.connString, q.lim, q.readOnly)
 	if err != nil {
-		return QueryResult{}, err
+		return nil, err
+	}
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return nil, mapQueryConnectError(err)
+	}
+	registerQueryCodecs(conn.TypeMap())
+	q.conn = conn
+	return conn, nil
+}
+
+// close ends the session's connection, if it opened one.
+func (q *querySession) close(ctx context.Context) {
+	if q.conn == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryNetworkSlack)
+	defer cancel()
+	_ = q.conn.Close(ctx)
+}
+
+// run executes one statement and returns its result.
+func (q *querySession) run(ctx context.Context, sql string) (QueryResult, error) {
+	lim, readOnly := q.lim, q.readOnly
+	if q.executor != nil {
+		return q.executor(ctx, q.connString, sql, lim, readOnly)
 	}
 
 	// Bound the whole round-trip a little past the server-side timeout so a hung
 	// dial or a server that ignores statement_timeout can't wedge the request.
-	ctx, cancel := context.WithTimeout(ctx, lim.statementTimeout+5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, lim.statementTimeout+queryNetworkSlack)
 	defer cancel()
 
-	conn, err := pgx.ConnectConfig(ctx, cfg)
+	conn, err := q.connect(ctx)
 	if err != nil {
-		return QueryResult{}, mapQueryConnectError(err)
+		return QueryResult{}, err
 	}
-	defer func() { _ = conn.Close(ctx) }()
-	registerQueryCodecs(conn.TypeMap())
 
 	txOptions := pgx.TxOptions{}
 	if readOnly {
@@ -585,6 +630,7 @@ func runSQLQuery(ctx context.Context, connString, sql string, lim queryLimits, r
 	if out.Truncated && readOnly {
 		// Rows past the cut are never read: canceling drops the connection
 		// instead of draining the rest of the result, as Render's tool does.
+		// The session dials again if another statement follows.
 		cancel()
 	}
 	rows.Close()

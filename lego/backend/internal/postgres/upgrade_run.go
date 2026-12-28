@@ -260,28 +260,29 @@ type databaseExtensionList struct {
 // every insight dials the replica whose id was addressed — never the
 // primary's extensions under the replica's name.
 func (s *Service) installedExtensions(ctx context.Context, d *appv1alpha1.Database, replica *appv1alpha1.DatabaseReadReplica) ([]databaseExtensionList, error) {
-	if err := requireQueryable(d); err != nil {
-		return nil, err
-	}
-	uri, err := s.insightURI(ctx, d, replica)
+	session, err := s.openAuthorizedInsight(ctx, d, replica, false)
 	if err != nil {
 		return nil, err
 	}
-	databases, err := s.runInsightAt(ctx, uri, accessibleDatabasesSQL, false)
+	defer session.close(ctx)
+	databases, err := session.run(ctx, tagInsight(accessibleDatabasesSQL))
 	if err != nil {
 		return nil, err
 	}
-	installed, err := s.runInsightAt(ctx, uri, installedExtensionsSQL, false)
+	installed, err := session.run(ctx, tagInsight(installedExtensionsSQL))
 	if err != nil {
 		return nil, err
 	}
+	// The other databases are dialed one at a time, so a credential with one
+	// connection to spare reads them all.
+	session.close(ctx)
 	names := firstColumn(databases)
 	if len(names) == 0 {
 		return nil, errors.New("pg_database lists no database the connection dials")
 	}
 	lists := []databaseExtensionList{{database: names[0], extensions: firstColumn(installed)}}
 	for _, name := range names[1:] {
-		other, err := uriAtDatabase(uri, name)
+		other, err := uriAtDatabase(session.connString, name)
 		if err == nil {
 			installed, err = s.runInsightAt(ctx, other, installedExtensionsSQL, false)
 		}

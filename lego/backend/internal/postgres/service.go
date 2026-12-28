@@ -176,7 +176,8 @@ type Service struct {
 	// PodLogs backs the direct-pod path used by isolated tests. nil with no
 	// DatabaseLogs source => ErrLogsUnavailable.
 	PodLogs core.PodLogSource
-	// queryExecutor is the SQL transport seam used by Query and ExecuteQuery.
+	// queryExecutor is the SQL transport seam used by Query, ExecuteQuery and
+	// the Insights, which call it once per statement (querySession).
 	// Production leaves it nil and uses pgx; tests replace it so the REST and
 	// GraphQL adapters can exercise authz + secret resolution without a live DB.
 	queryExecutor queryExecutor
