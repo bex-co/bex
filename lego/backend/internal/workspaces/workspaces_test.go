@@ -1035,9 +1035,10 @@ func TestDelete_ToleratesResolverWithoutInvalidation(t *testing.T) {
 	}
 }
 
-// tupleChecker is a small OpenFGA: can_manage is the admin tuple, and
-// RevokeWorkspaceMember takes a tuple away, so a test can watch Delete's own
-// revoke leave its retry nothing in OpenFGA to pass (w9/121).
+// tupleChecker is a small OpenFGA: a role's tuple on a workspace grants that
+// role's relations there (roleRelations), and RevokeWorkspaceMember takes a
+// tuple away, so a test can watch Delete's own revoke leave its retry nothing
+// in OpenFGA to pass (w9/121).
 type tupleChecker struct{ tuples map[string]bool }
 
 func (c *tupleChecker) grant(subject, role, workspaceID string) {
@@ -1045,7 +1046,17 @@ func (c *tupleChecker) grant(subject, role, workspaceID string) {
 }
 
 func (c *tupleChecker) Check(_ context.Context, user, relation, object string) (bool, error) {
-	return relation == core.RelCanManage && c.tuples[user+"|admin|"+object], nil
+	for role, relations := range roleRelations {
+		if c.tuples[user+"|"+role+"|"+object] && slices.Contains(relations, relation) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (c *tupleChecker) GrantWorkspaceAdmin(_ context.Context, tenantID, subject string) error {
+	c.tuples[subject+"|admin|"+core.WorkspaceObject(tenantID)] = true
+	return nil
 }
 
 func (c *tupleChecker) RevokeWorkspaceMember(_ context.Context, tenantID, subject, relation string) error {

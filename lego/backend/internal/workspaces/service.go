@@ -728,11 +728,8 @@ func (s *Service) FinalizeWorkspaceCreation(ctx context.Context, attemptID strin
 		return WorkspaceView{}, mapWorkspaceCreationStoreErr(err)
 	}
 	if attempt.State == store.WorkspaceCreationFinalized {
-		tenant, getErr := s.Store.GetTenant(ctx, attempt.WorkspaceID)
-		if getErr != nil {
-			return WorkspaceView{}, getErr
-		}
-		return view(tenant, "admin"), nil
+		// A repeated finalize answers as the workspace read does.
+		return s.GetWorkspace(ctx, attempt.WorkspaceID)
 	}
 	if _, _, err := s.validateWorkspaceCreation(ctx, id, attempt.Name, attempt.Plan, attempt.BillingEmail); err != nil {
 		return WorkspaceView{}, err

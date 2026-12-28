@@ -19,6 +19,7 @@ package workspaces
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -268,6 +269,69 @@ func TestWorkspaceCreationFinalizationIsIdempotentAndNeverUsesCurrentWorkspace(t
 	}
 	if len(granter.granted) != 1 || granter.granted[0] != "tea-reserved/user:user-a" || len(revoker.revoked) != 0 {
 		t.Fatalf("grants=%v revokes=%v", granter.granted, revoker.revoked)
+	}
+}
+
+// A repeated finalize answers what GetWorkspace answers for the workspace the
+// attempt created: the same object while the caller can read it, and the
+// read's not found otherwise.
+func TestARepeatedFinalizeAnswersAsTheWorkspaceReadDoes(t *testing.T) {
+	ctx := ctxAs("user-a")
+	for name, tc := range map[string]struct {
+		change   func(st *fakeStore, fga *tupleChecker, id string) error
+		readable bool
+	}{
+		"unchanged": {
+			change:   func(*fakeStore, *tupleChecker, string) error { return nil },
+			readable: true,
+		},
+		"no role in the workspace": {change: func(_ *fakeStore, fga *tupleChecker, id string) error {
+			return fga.RevokeWorkspaceMember(ctx, id, "user:user-a", "admin")
+		}},
+		"workspace deleted": {change: func(st *fakeStore, _ *tupleChecker, id string) error {
+			return st.DeleteTenant(ctx, id)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := newFakeStore()
+			fga := &tupleChecker{tuples: map[string]bool{}}
+			svc := allowSvc(st, fga, fga, nil)
+			svc.Base.Authz = fga
+			svc.CreationStore = newCreationStoreFake(st)
+			// The caller acts from a workspace of their own throughout.
+			home, err := st.CreateWorkspace(ctx, "home", "hobby", "user-a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fga.grant("user-a", "admin", home.ID)
+
+			attempt, err := svc.PrepareWorkspaceCreation(ctx, "acme", "pro", "billing@example.com", "", false)
+			if err != nil {
+				t.Fatalf("prepare: %v", err)
+			}
+			created, err := svc.FinalizeWorkspaceCreation(ctx, attempt.ID)
+			if err != nil {
+				t.Fatalf("finalize: %v", err)
+			}
+			if err := tc.change(st, fga, created.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			replay, replayErr := svc.FinalizeWorkspaceCreation(ctx, attempt.ID)
+			if tc.readable {
+				if replayErr != nil || !reflect.DeepEqual(replay, created) {
+					t.Fatalf("repeated finalize = (%+v, %v), want the first answer %+v", replay, replayErr, created)
+				}
+				return
+			}
+			_, readErr := svc.GetWorkspace(ctx, created.ID)
+			if !errors.Is(readErr, core.ErrNotFound) {
+				t.Fatalf("workspace read = %v, want not found", readErr)
+			}
+			if !reflect.DeepEqual(replay, WorkspaceView{}) || !errors.Is(replayErr, core.ErrNotFound) || replayErr.Error() != readErr.Error() {
+				t.Fatalf("repeated finalize = (%+v, %v), want the read's answer %q alone", replay, replayErr, readErr)
+			}
+		})
 	}
 }
 
