@@ -1,6 +1,6 @@
 # w22 · m1233 — A script sends a credential through a port-forward only after its own forward is up
 
-**Worker:** worker22 **Goal:** every script that reaches a cluster service through `kubectl port-forward` uses one helper, so a key or token goes to that service and never to another process on the port. **Status:** blocked (t001 to t007 done in `11e38d6799`; definition of done point 4 waits for the first production deploy that carries it, then t008)
+**Worker:** worker22 **Goal:** every script that reaches a cluster service through `kubectl port-forward` uses one helper, so a key or token goes to that service and never to another process on the port. **Status:** done (t001 to t007 shipped in `11e38d6799`; definition of done point 4 read on production's first deploy that carries it, 2026-12-28)
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | [t005](done/t005.md) | A new hand-written port-forward fails a check — **DONE** | 20m | t002, t003, t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 10m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 15m | t005 |
-| [t008](t008.md) | Closeout | 10m | t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t006, t007 |
 
 Total: **8 tasks, ~2h30m** of agent time.
 
@@ -33,7 +33,19 @@ Total: **8 tasks, ~2h30m** of agent time.
 - **Definition of done 2.** `scripts/ops/lib/port-forward.test.sh` runs every case under each bash it finds, bash 3.2.57 and 5.3 here, each with `set -euo pipefail`: kubectl exits early, it binds `[::1]` only, it never prints a port, it prints it late, two ports, one of two ports reported, an ERR trap under `set -E`, the library sourced twice, and the refusals. All pass. With `pf_start` made to return before kubectl's line, it and `test_authz_model.py` fail.
 - **Definition of done 3.** `scripts/ops/lib/test_port_forward_callers.py` reads every tracked shell script under `scripts/` and every workflow, and fails on a `kubectl port-forward` outside the helper unless its file is one of the five exceptions in the inventory's last row, each with its reason. Planted forwards in a script, on a line split with a backslash, in a workflow block and in a one-line `- run:` step fail it, and so does an exception that matches nothing. Over `d7bb76811f`'s tree it names the hand-written forwards this milestone moved. `scripts/run_tests.py` runs it for any change under `scripts/`.
 - **t007.** The milestone's 8 test files passed 10 runs of 10, four at a time, next to two busy CPU loops.
-- **Definition of done 4** waits for the first `deploy.yml` run on production that carries the change. `scripts/ops/**` is not a deploy path, so the next deploy another commit starts runs it.
+- **Definition of done 4 (2026-12-28).** The first `deploy.yml` run whose `deploy` job ran on a commit carrying `11e38d6799` is run 52327425819 on `eb53e34e2499`, the run that pinned it in `d62aa7a5f3`; the `deploy` job of every earlier run since `11e38d6799` was skipped or never started. In its `deploy` job (161860967152), read step by step:
+  - `seed bootstrap client`: `auth-bootstrap-client.sh` passed on its first attempt, with no `attempt 1 failed` line. It updated the `bex-bootstrap` client and nine other fixed clients. It refused `bex-obs` and `bex-openstatus` for their missing secrets, as the deploy of the pin before it (run 52253270615, `b7bae1633e48`) did too.
+  - `apply authorization model`: `store bex exists`, `model unchanged`, `seed tuples already present`.
+  - `unseal OpenBao + configure Kubernetes auth`: `already initialized`, then `already unsealed` for each of the three pods, on `127.0.0.1:35339`, `:43767` and `:36167`. These are kernel-picked ports from the helper, where the deploy before it read the fixed `38200` to `38202`. It then configured Kubernetes auth and wrote its four policies and roles.
+  - No `##[error]` line anywhere in the job. The steps API reports all three steps `success`.
+- **Points 1 to 3 again on 2026-12-28,** on `origin/main` `40c3817a35`: `test_authz_model.py` (3 tests), `test_auth_bootstrap_client.py` (10), `test_port_forward_callers.py` (5) and `port-forward.test.sh` under bash 3.2 and 5.3 pass.
+
+## Decision record (2026-12-28): production's pin carries the change, the milestone closes
+
+- **Affected:** w22/m1233/t008.
+- **Source:** verified evidence. The newest `chore(deploy): pin platform images` on `origin/main`, `d62aa7a5f3`, pins `eb53e34e2499`, and `git merge-base --is-ancestor 11e38d6799 eb53e34e2499` succeeds. The pin before it, `b7bae1633e48`, does not carry `11e38d6799`.
+- **What was done.** The milestone moves from `blocked/` straight to `done/`, because the step-by-step read of point 4 ran in the same sitting (above).
+- **Remaining gate:** none.
 
 ## Inventory (verified 2026-12-28)
 
