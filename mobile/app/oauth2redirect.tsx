@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clearInitialURL, useLinkingURL } from "expo-linking";
-import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { AuthStateScreen } from "@/features/auth/auth-screen";
 import { useAuth } from "@/features/auth/auth-provider";
 import { mobileConfig } from "@/features/auth/config";
@@ -28,6 +28,15 @@ export default function OAuthRedirect() {
   const linkingURL = useLinkingURL();
   const handled = useRef<string | null>(null);
   const [failed, setFailed] = useState(false);
+  /** Back to the screen that asked, which may be an invitation. */
+  const leave = useCallback(
+    (start: "/(app)" | "/sign-in") => {
+      if (router.canGoBack()) router.back();
+      // The callback itself started the app.
+      else router.replace(start);
+    },
+    [router],
+  );
   // The address that arrived, which the transport checks: the router also opens
   // this route for the app's other schemes. Without one from the platform, the
   // parameters stand on the configured address.
@@ -54,11 +63,9 @@ export default function OAuthRedirect() {
       // A refused address must not hide the callback that came after it.
       if (handled.current !== redirectUrl) return;
       if (authFailureCode(error) !== "cancelled") return setFailed(true);
-      // Back to the screen that asked, which may be an invitation.
-      if (router.canGoBack()) router.back();
-      else router.replace("/sign-in");
+      leave("/sign-in");
     });
-  }, [completeSignIn, redirectUrl, router, state.status]);
+  }, [completeSignIn, leave, redirectUrl, state.status]);
   // Once this screen is left, its answer moves nobody, and the platform forgets
   // the address. Not earlier: another reader without an address would take the
   // configured one, and the transport's check would prove nothing.
@@ -70,14 +77,21 @@ export default function OAuthRedirect() {
     [],
   );
 
-  if (state.status === "signedIn") return <Redirect href="/(app)" />;
-  if (failed) {
+  const signedIn = state.status === "signedIn";
+  // Only in front: a link that opened over this page is not what to close.
+  useFocusEffect(
+    useCallback(() => {
+      if (signedIn) leave("/(app)");
+    }, [leave, signedIn]),
+  );
+
+  if (failed && !signedIn) {
     return (
       <AuthStateScreen
         titleKey="auth.signInTitle"
         bodyKey="auth.signInError"
         actionKey="auth.retry"
-        onAction={() => router.replace("/sign-in")}
+        onAction={() => leave("/sign-in")}
       />
     );
   }

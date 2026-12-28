@@ -10,7 +10,12 @@ const { ApolloClient, ApolloLink, InMemoryCache } = require("@apollo/client");
 const { ApolloProvider } = require("@apollo/client/react");
 const { print } = require("graphql");
 const { Observable, timer } = require("rxjs");
-const { compileReactNative, loadAppWith, nativeText } = require("./load-app");
+const {
+  compileReactNative,
+  focusEffect,
+  loadAppWith,
+  nativeText,
+} = require("./load-app");
 const { enableMockTimers } = require("./mock-timers");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const listeners = new Set();
@@ -80,6 +85,11 @@ const appRouter = {
 };
 const noContainer = { getRootState: () => undefined, addListener: () => {} };
 let container = noContainer;
+/** The app's own hook. Most tests mount a screen without a navigator. */
+const useIsFocused = () =>
+  React.useContext(navigation.NavigationContext)
+    ? navigation.useIsFocused()
+    : true;
 const adapters = {
   "react-native": {
     Platform: { OS: "ios", select: (values) => values.ios ?? values.default },
@@ -137,11 +147,8 @@ const adapters = {
     },
   },
   "expo-router": {
-    // The app's own hook. Most tests mount a screen without a navigator.
-    useIsFocused: () =>
-      React.useContext(navigation.NavigationContext)
-        ? navigation.useIsFocused()
-        : true,
+    useIsFocused,
+    useFocusEffect: focusEffect(useIsFocused),
     router: appRouter,
     useRouter: () => appRouter,
     useNavigationContainerRef: () => container,

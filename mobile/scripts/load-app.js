@@ -47,6 +47,12 @@ exports.nativeText = {
   unstable_TextAncestorContext: TextAncestor,
 };
 
+/** Expo Router's `useFocusEffect`, over the test's own `useIsFocused`. */
+exports.focusEffect = (useIsFocused) => (effect) => {
+  const focused = useIsFocused();
+  React.useEffect(() => (focused ? effect() : undefined), [effect, focused]);
+};
+
 /** Lets a test require the React Native files that match, from their source. */
 exports.compileReactNative = function compileReactNative(files) {
   const loadJs = require.extensions[".js"];

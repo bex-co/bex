@@ -44,5 +44,5 @@ Total: **8 tasks, ~3h55m** of agent time.
 - **Goal linkage:** the mobile app's checks can be trusted and read ([ADR008](../../../docs/ADR008-vision.md)).
 - **Expected outcome:** a red run names the feature, one file runs in seconds, and the repository keeps no test framework of its own.
 - **Why now:** the file gained about 7,900 lines in a week, and every mobile fix adds to it.
-- **Collisions:** open notes [w42-routine/067](../../w42-routine/067.md) and [w42-routine/069](../../w42-routine/069.md) each add a test to the two big files. Land t003 and t004 in one push each, and rebase onto whatever landed first. [w7/m1101](../../w7/m1101/README.md), the nightly Android walk, does not overlap.
+- **Collisions:** open notes [w42-routine/067](../../w42-routine/done/067.md) and [w42-routine/069](../../w42-routine/069.md) each add a test to the two big files. Land t003 and t004 in one push each, and rebase onto whatever landed first. [w7/m1101](../../w7/m1101/README.md), the nightly Android walk, does not overlap.
 - **Render parity task omitted:** only tests, test tooling and comments change.

@@ -10,7 +10,7 @@ const ts = require("typescript");
 const React = require("react");
 const { createRoot } = require("test-renderer");
 const { ApolloProvider } = require("@apollo/client/react");
-const { loadAppWith, nativeText } = require("./load-app");
+const { focusEffect, loadAppWith, nativeText } = require("./load-app");
 const { enableMockTimers } = require("./mock-timers");
 const authorizeRequest = require("../src/features/auth/authorize-request.json");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -162,6 +162,9 @@ class AuthRequest {
 
 let authSession;
 const router = { push: () => undefined };
+/** Whether the page around this is the one in front: see `openPages`. */
+const InFront = React.createContext(true);
+const useIsFocused = () => React.useContext(InFront);
 /** The address iOS keeps: see `openLink` for what replaces it. */
 let linkingURL = null;
 const urlListeners = new Set();
@@ -197,7 +200,8 @@ const adapters = {
     },
     useRouter: () => router,
     useLocalSearchParams: () => ({}),
-    useIsFocused: () => true,
+    useIsFocused,
+    useFocusEffect: focusEffect(useIsFocused),
     Redirect: ({ href }) => h("Text", null, `redirect ${href}`),
     Stack: Object.assign(Screens, { Screen: () => null }),
   },
@@ -631,7 +635,11 @@ async function launch() {
   const requests = [];
   const screens = [];
   const text = (node) =>
-    typeof node === "string" ? node : (node.children ?? []).map(text).join(" ");
+    typeof node === "string"
+      ? node
+      : node.props?.behind
+        ? ""
+        : (node.children ?? []).map(text).join(" ");
   const look = () => {
     const now = text(root.container).trim();
     if (screens.at(-1) !== now) screens.push(now);
@@ -2769,6 +2777,121 @@ test("Deny returns to the plain sign-in screen, and every other refusal still sa
         assert.equal(a.count("/token"), 0);
       });
     }
+});
+
+/**
+ * Draws these routes as the root stack does: the last one is in front, the ones
+ * behind it stay mounted, and the router moves between them.
+ */
+function openPages(...names) {
+  const screens = {
+    "/(app)": () => app.AppLayout,
+    "/sign-in": () => require("../app/sign-in").default,
+    "/invite": () => app.InviteScreen,
+    "/oauth2redirect": () => require("../app/oauth2redirect").default,
+  };
+  let pages = [];
+  let draw = () => undefined;
+  const open = (name) => {
+    pages = [...pages, { name, key: `${name} ${++uuids}` }];
+    draw();
+  };
+  names.forEach(open);
+  router.canGoBack = () => pages.length > 1;
+  router.back = () => {
+    assert.ok(pages.length > 1, "nothing to go back to");
+    pages = pages.slice(0, -1);
+    draw();
+  };
+  router.replace = (name) => {
+    pages = pages.slice(0, -1);
+    open(name);
+  };
+  Screen = () => {
+    [, draw] = React.useReducer((count) => count + 1, 0);
+    return pages.map(({ name, key }, i) => {
+      const behind = i < pages.length - 1;
+      return h(
+        InFront.Provider,
+        { key, value: !behind },
+        h("Page", { behind }, h(screens[name]())),
+      );
+    });
+  };
+  return { open, names: () => pages.map(({ name }) => name) };
+}
+
+test("on Android, a sign-in ends on the screen that asked, and on Status when its answer starts the app", async (t) => {
+  t.after(resetRoute);
+  const signedOut = () => {
+    seed({ workspace: null });
+    secure.delete(SESSION_KEY);
+  };
+  /** The browser's answer opens its own page, `late` once the app has it too. */
+  const answerOpensPage = async (a, pages, late) => {
+    if (late) await a.finish();
+    linkingURL = server.callback;
+    await React.act(async () => pages.open("/oauth2redirect"));
+    await settle();
+  };
+  const { signInAction, retry } = translations.auth;
+  const { signIn } = translations.invite;
+  for (const [asks, label, ends] of [
+    ["/invite", signIn, OFFER],
+    ["/sign-in", signInAction, "redirect /(app)"],
+  ])
+    for (const late of [false, true]) {
+      const name = `${asks}, ${late}`;
+      signedOut();
+      const pages = openPages("/sign-in", asks);
+      linkingURL = asks === "/invite" ? inviteLink("1") : null;
+      await launched(async (a) => {
+        await a.finish();
+        // The first answer is lost, and Try again leaves nothing on the way.
+        const token = server["/token"];
+        server["/token"] = lost;
+        await a.press(label);
+        await answerOpensPage(a, pages, late);
+        await a.finish();
+        assert.equal(pages.names().at(-1), "/oauth2redirect", name);
+        await a.press(retry);
+        assert.deepEqual(pages.names(), ["/sign-in", asks], name);
+        server["/token"] = token;
+        a.requests.length = 0;
+        await a.press(label);
+        await answerOpensPage(a, pages, late);
+        const shown = await a.finish();
+        assert.equal(auth.state.status, "signedIn", name);
+        assert.deepEqual(pages.names(), ["/sign-in", asks], name);
+        assert.ok(shown.endsWith(ends), `${name}: ${shown}`);
+        assert.equal(a.count("/token"), 1, name);
+        assert.deepEqual(redeemed(a), [], name);
+      });
+    }
+
+  // The system ended the app while the browser was open.
+  linkingURL = await killedInTheBrowser();
+  const started = openPages("/oauth2redirect");
+  await launched(async (a) => {
+    assert.equal(await a.finish(), "status of tea-a loaded");
+    assert.deepEqual(started.names(), ["/(app)"]);
+  });
+
+  // An invitation opens on top before the sign-in is done, and stays there.
+  signedOut();
+  const pages = openPages("/sign-in");
+  await launched(async (a) => {
+    await a.finish();
+    await a.press(signInAction);
+    await answerOpensPage(a, pages, false);
+    await React.act(async () => pages.open("/invite"));
+    await a.finish();
+    assert.equal(auth.state.status, "signedIn");
+    assert.equal(pages.names().at(-1), "/invite");
+    await React.act(async () => router.back());
+    assert.deepEqual(pages.names(), ["/sign-in"]);
+    assert.equal(a.screen(), "redirect /(app)");
+  });
 });
 
 test("a callback at another address is refused unredeemed, and one that failed can be tried again", async () => {
