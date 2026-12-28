@@ -17,3 +17,4 @@
 - [x] [007](done/007.md) — Sign-in, "forgot password" and the sign-up name do not tell the browser what they ask for ← the daily sign-up walk, 2026-12-26
 - [x] [008](done/008.md) — On a phone two team dialogs scroll sideways for a long email, and two dialogs have a smaller flaw ← w28-routine/006, 2026-12-26
 - [x] [009](done/009.md) — On a phone a dialog title's second line has no space above it ← the daily sign-up walk, 2026-12-27
+- [ ] [010](010.md) — After a refused sign-in or sign-up, the keyboard is in no field and a screen reader hears nothing ← the daily sign-up walk, 2026-12-28
