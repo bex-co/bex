@@ -131,8 +131,7 @@ export function DatabaseHeaderActions({
             databaseId={database.primaryPostgresId ?? database.id}
           />
         }
-        disabled={gate.disabled}
-        disabledReason={gate.reason}
+        gate={gate}
       />
     </DatastoreHeaderActions>
   );

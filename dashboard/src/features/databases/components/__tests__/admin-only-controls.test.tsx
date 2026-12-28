@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionInfoPanel } from "@/features/databases/components/connection-info-panel";
 import { DatabaseCredentialsCard } from "@/features/databases/components/database-credentials-card";
 import { DatabaseNetworkingCard } from "@/features/databases/components/database-networking-card";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { useAdminOnlyGates } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
@@ -97,7 +97,7 @@ describe("a protected Postgres's admin-only controls", () => {
     adminOnlyAs("developer");
     const user = userEvent.setup();
     render(<ConnectionInfoPanel id="dpg-orders" isPublic poolerEnabled />);
-    expect(useAdminOnlyActions).toHaveBeenCalledWith("database", "dpg-orders");
+    expect(useAdminOnlyGates).toHaveBeenCalledWith("database", "dpg-orders");
     const button = screen.getByRole("button", {
       name: /reveal connection info/i,
     });

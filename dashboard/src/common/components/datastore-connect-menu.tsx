@@ -29,6 +29,7 @@ import {
 } from "@/common/lib/i18n-placeholder";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useConnectionReveal } from "@/features/capabilities/hooks/use-connection-reveal";
+import type { ConnectionRevealGate } from "@/features/capabilities/hooks/use-connection-reveal-gate";
 
 /** bex's CLI docs, where Render's Connect links its own CLI. */
 const CLI_DOCS_HREF = "https://bex.co/docs/cli";
@@ -103,10 +104,8 @@ export interface DatastoreConnectMenuProps {
    * (Render's "Networking section").
    */
   networkingLink: ReactNode;
-  /** The member may not read connection info: the button is disabled. */
-  disabled: boolean;
-  /** Why, in the tooltip of the disabled button. */
-  disabledReason?: string;
+  /** Whether the member may read connection info; if not, no menu opens. */
+  gate: ConnectionRevealGate;
 }
 
 /**
@@ -179,28 +178,28 @@ export function DatastoreHeaderActionsSkeleton() {
  * traffic is allowed yet. While the external URL's publicly trusted
  * certificate is issuing or failed, the Info card's note sits above it
  * (w3-routine/247). The values are read each time the menu opens, with the
- * Info card's query, and leave memory when it closes.
+ * Info card's query, and leave memory when it closes. An open menu stays as it
+ * is while the permission check behind the button runs again or fails, as each
+ * return to the browser tab makes it, and closes once it refuses
+ * (w3-routine/292).
  */
-export function DatastoreConnectMenu({
-  disabled,
-  disabledReason,
-  ...props
-}: DatastoreConnectMenuProps) {
+export function DatastoreConnectMenu(props: DatastoreConnectMenuProps) {
   const { t } = useTranslations();
+  const { disabled, refused, reason } = props.gate;
   // A link inside the panel (Networking) navigates without unmounting the
   // header, so the panel would stay open over the destination (as the
   // service's Connect, w4/m183).
   const [open, setOpen] = useState(false);
+  if (open && refused) setOpen(false);
+  const held = disabled && !open;
   const trigger = (
-    <Button variant="outline" size="sm" disabled={disabled}>
+    <Button variant="outline" size="sm" disabled={held}>
       {t("common.datastoreConnect")}
       <ChevronDown className="size-3.5" aria-hidden="true" />
     </Button>
   );
-  if (disabled) {
-    return (
-      <PermissionTooltip reason={disabledReason}>{trigger}</PermissionTooltip>
-    );
+  if (held) {
+    return <PermissionTooltip reason={reason}>{trigger}</PermissionTooltip>;
   }
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -219,11 +218,6 @@ export function DatastoreConnectMenu({
   );
 }
 
-type ConnectPanelProps = Omit<
-  DatastoreConnectMenuProps,
-  "disabled" | "disabledReason"
->;
-
 /** What one value row shows: the value is read, failed, or there. */
 type ValueStatus = "loading" | "error" | "ready";
 
@@ -237,12 +231,16 @@ function ConnectPanel({
   closedNote,
   cliCommand,
   networkingLink,
-}: ConnectPanelProps) {
+  gate,
+}: DatastoreConnectMenuProps) {
   const { t } = useTranslations();
   const { info, loading, error, reveal } = useConnectionReveal(id, readValues);
+  // Read once, and again only for another datastore or a changed role, which
+  // drop what was read; a check in progress starts no read.
+  const unread = !info && !error && !loading && !gate.disabled;
   useEffect(() => {
-    void reveal();
-  }, [reveal]);
+    if (unread) void reveal();
+  }, [unread, reveal]);
   const status: ValueStatus = info
     ? "ready"
     : error && !loading
@@ -253,7 +251,7 @@ function ConnectPanel({
       title={title}
       value={value}
       status={status}
-      onRetry={() => void reveal()}
+      onRetry={gate.disabled ? undefined : () => void reveal()}
       copy={copy}
     />
   );
@@ -424,6 +422,7 @@ function ValueRow({
   title: string;
   value: string;
   status: ValueStatus;
+  /** Reads the values again; undefined while the member may not. */
   onRetry?: () => void;
   copy: DatastoreConnectCopy;
 }) {
@@ -451,6 +450,7 @@ function ValueRow({
           variant="ghost"
           size="icon-sm"
           onClick={onRetry}
+          disabled={!onRetry}
           aria-label={t("common.datastoreConnectRetry")}
           title={t("common.datastoreConnectRetry")}
         >

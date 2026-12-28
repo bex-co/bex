@@ -57,6 +57,9 @@ export function ConnectionInfoPanel({
 }) {
   const { t } = useTranslations();
   const { info, loading, error, reveal, hide } = useConnectionInfo(id);
+  // Revealing the strings, which carry the password, is the same rule as the
+  // header's Connect (w9/m84, w4/m594).
+  const gate = useConnectionRevealGate("database", id);
   const revealed = info !== null;
   // Strings read while the database was private lack what its first IP rule
   // brings: the pooled and replica external URLs, and the server CA until the
@@ -68,16 +71,13 @@ export function ConnectionInfoPanel({
       readWhilePublic.current = false;
       return;
     }
-    if (!revealed || readWhilePublic.current) return;
+    if (!revealed || gate.disabled || readWhilePublic.current) return;
     const timer = setTimeout(() => {
       readWhilePublic.current = true;
       void reveal();
     }, CONVERGING_POLL_INTERVAL_MS);
     return () => clearTimeout(timer);
-  }, [isPublic, revealed, reveal]);
-  // Revealing the strings, which carry the password, is the same rule as the
-  // header's Connect (w9/m84, w4/m594).
-  const gate = useConnectionRevealGate("database", id);
+  }, [isPublic, revealed, reveal, gate.disabled]);
 
   return (
     <Card>

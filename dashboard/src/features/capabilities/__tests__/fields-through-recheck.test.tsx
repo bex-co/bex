@@ -1,8 +1,10 @@
 // The shared permission check runs every 25 s, and each projection asks again
 // after it. A field someone is typing in must not notice (w3-routine/285): a
 // browser takes the cursor from a field that is disabled, for however short a
-// time. These tests drive the REAL CapabilitiesProvider, projection and gate
-// hooks under the two editors, and read every value `disabled` ever took.
+// time. Nor may connection strings someone is copying (w3-routine/292): a
+// return to the tab asks again from the start. These tests drive the REAL
+// CapabilitiesProvider, projection and gate hooks under the two editors, the
+// datastores' Connect menus and their Info cards.
 
 import type { ReactElement } from "react";
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
@@ -13,6 +15,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import {
   RouterProvider,
@@ -44,7 +47,11 @@ import {
   CAPABILITY_ACTIONS,
   CAPABILITY_FRESHNESS_MS,
 } from "@/features/capabilities/lib/capability-policy";
+import { ConnectionInfoPanel as DatabaseConnections } from "@/features/databases/components/connection-info-panel";
+import { DatabaseHeaderActions } from "@/features/databases/components/database-header";
 import { EnvGroupEditors } from "@/features/env-groups/components/env-group-editors";
+import { ConnectionInfoPanel as KeyValueConnections } from "@/features/keyvalue/components/connection-info-panel";
+import { KeyValueHeaderActions } from "@/features/keyvalue/components/key-value-header";
 import { ServiceNetworkingPanel } from "@/features/services/components/service-networking-panel";
 
 const PROJECTIONS: Record<string, { field: string; actions: string[] }> = {
@@ -53,13 +60,36 @@ const PROJECTIONS: Record<string, { field: string; actions: string[] }> = {
     field: "envGroupActions",
     actions: ["view_env_vars", "update_env_vars"],
   },
+  DatabaseActions: {
+    field: "databaseActions",
+    actions: ["view_connection_info"],
+  },
+  KeyValueActions: {
+    field: "keyValueActions",
+    actions: ["view_connection_info"],
+  },
+};
+
+const INTERNAL_URL = "scheme://user:s3cret@internal";
+const EXTERNAL_URL = "scheme://user:s3cret@external";
+const CONNECTION_INFO: Record<string, string> = {
+  DatabaseConnectionInfo: "databaseConnectionInfo",
+  KeyValueConnectionInfo: "keyValueConnectionInfo",
 };
 
 let client: ApolloClient;
+/** What the resource's own check answers. */
 let outcome: "allowed" | "denied";
-/** Re-checks wait here for `settle` while `hold` is set. */
-let hold: boolean;
+/** The workspace permissions the shared check refuses. */
+let roleLacks: string[];
+/**
+ * Re-checks wait here for `settle` while `hold` is set: the resource's own, or
+ * the shared one with "role".
+ */
+let hold: boolean | "role";
 let held: { answer: () => void; fail: () => void }[];
+/** How many times a datastore's connection strings were read. */
+let reads: number;
 
 function answerOf(name: string) {
   if (name === "ViewerCapabilities")
@@ -70,9 +100,18 @@ function answerOf(name: string) {
         grants: CAPABILITY_ACTIONS.map((action) => ({
           __typename: "CapabilityGrant",
           action,
-          outcome: "allowed",
+          outcome: roleLacks.includes(action) ? "denied" : "allowed",
           reason: null,
         })),
+      },
+    };
+  if (name in CONNECTION_INFO)
+    return {
+      [CONNECTION_INFO[name]]: {
+        __typename: CONNECTION_INFO[name],
+        password: "s3cret",
+        internalConnectionString: INTERNAL_URL,
+        externalConnectionString: EXTERNAL_URL,
       },
     };
   const { field, actions } = PROJECTIONS[name];
@@ -105,8 +144,10 @@ beforeEach(() => {
   });
   resetAccessGenerationForTests();
   outcome = "allowed";
+  roleLacks = [];
   hold = false;
   held = [];
+  reads = 0;
   client = new ApolloClient({
     cache: new InMemoryCache(apolloCacheConfig),
     link: new ApolloLink(
@@ -118,12 +159,14 @@ beforeEach(() => {
             observer.next({ data: answerOf(name) });
             observer.complete();
           };
-          if (hold && name in PROJECTIONS)
+          const isRole = name === "ViewerCapabilities";
+          if (name in CONNECTION_INFO) reads++;
+          if (hold === "role" ? isRole : hold && name in PROJECTIONS)
             held.push({
               answer,
               fail: () => observer.error(new Error("permission service down")),
             });
-          else if (name in PROJECTIONS || name === "ViewerCapabilities")
+          else if (isRole || name in PROJECTIONS || name in CONNECTION_INFO)
             queueMicrotask(answer);
         }),
     ),
@@ -149,6 +192,12 @@ async function advance(ms: number) {
 async function settle(kind: "answer" | "fail") {
   hold = false;
   await act(async () => held.splice(0).forEach((check) => check[kind]()));
+  await advance(0);
+}
+
+/** The browser tab is shown again, which asks for the permissions afresh. */
+async function returnToTab() {
+  await act(async () => void window.dispatchEvent(new Event("focus")));
   await advance(0);
 }
 
@@ -288,8 +337,7 @@ describe.each([
   it("holds only the buttons while the page's return asks again", async () => {
     const { control, expectTyping } = await startTyping();
     hold = true;
-    await act(async () => void window.dispatchEvent(new Event("focus")));
-    await advance(0);
+    await returnToTab();
     expectTyping("typed on return");
     expect(control()).toBeDisabled();
     await settle("answer");
@@ -310,5 +358,197 @@ describe.each([
     await advance(CAPABILITY_FRESHNESS_MS);
     expect(held.length).toBeGreaterThan(0);
     expect(field).toBeDisabled();
+  });
+});
+
+const POSTGRES = { id: "dpg-first", public: true };
+const KEY_VALUE = {
+  id: "red-first",
+  public: true,
+  status: "available",
+  suspended: false,
+};
+
+describe.each([
+  [
+    "a Postgres's",
+    "External Database URL",
+    () => <DatabaseHeaderActions database={POSTGRES} />,
+  ],
+  [
+    "a Key Value's",
+    "External Redis URL",
+    () => <KeyValueHeaderActions keyValue={KEY_VALUE} />,
+  ],
+] as const)("%s Connect menu left open on External", (_, row, header) => {
+  const connect = () => screen.getByRole("button", { name: "Connect" });
+
+  /** Opened and read once, then switched to External. */
+  async function openExternal() {
+    await renderPage(header());
+    fireEvent.click(connect());
+    await advance(0);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "External" }));
+    const menu = screen.getByRole("dialog");
+    const expectAsLeft = (read = 1) => {
+      // The same menu, never closed and opened again.
+      expect(menu).toBeInTheDocument();
+      expect(
+        within(menu).getByRole("tab", { name: "External" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expect(within(menu).getByRole("group", { name: row })).toHaveTextContent(
+        EXTERNAL_URL,
+      );
+      expect(reads).toBe(read);
+    };
+    expectAsLeft();
+    return { menu, expectAsLeft };
+  }
+
+  function expectClosed() {
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body).not.toHaveTextContent("s3cret");
+  }
+
+  it("stays through returns to the tab that change nothing", async () => {
+    const { expectAsLeft } = await openExternal();
+    for (let i = 0; i < 2; i++) {
+      await returnToTab();
+      expectAsLeft();
+    }
+    // Nor does the 25 s poll touch it.
+    await advance(RESOURCE_POLL_INTERVAL_MS);
+    expectAsLeft();
+  });
+
+  // The two checks behind the button: the caller's role in the workspace, and
+  // the datastore's own answer (Admins alone in a protected environment).
+  describe.each([
+    ["role's", "role"],
+    ["datastore's own", true],
+  ] as const)("while the %s check", (_, check) => {
+    it("is slow", async () => {
+      const { expectAsLeft } = await openExternal();
+      hold = check;
+      await returnToTab();
+      expect(held).toHaveLength(1);
+      expectAsLeft();
+      await advance(CAPABILITY_FRESHNESS_MS);
+      expectAsLeft();
+      await settle("answer");
+      expectAsLeft();
+    });
+
+    it("has failed, though a closed menu waits for the next answer", async () => {
+      const { menu, expectAsLeft } = await openExternal();
+      hold = check;
+      await returnToTab();
+      await settle("fail");
+      expectAsLeft();
+
+      fireEvent.keyDown(menu, { key: "Escape" });
+      await advance(0);
+      expectClosed();
+      expect(connect()).toBeDisabled();
+      await returnToTab();
+      expect(connect()).toBeEnabled();
+      expectClosed();
+      expect(reads).toBe(1);
+    });
+
+    it("refuses: then it closes, and stays closed", async () => {
+      await openExternal();
+      if (check === "role") roleLacks = ["can_view_sensitive"];
+      else outcome = "denied";
+      await returnToTab();
+      expectClosed();
+      expect(connect()).toBeDisabled();
+
+      roleLacks = [];
+      outcome = "allowed";
+      await returnToTab();
+      expect(connect()).toBeEnabled();
+      expectClosed();
+      expect(reads).toBe(1);
+    });
+  });
+
+  it("reads again when the role changed and may still read them", async () => {
+    const { expectAsLeft } = await openExternal();
+    roleLacks = ["can_manage"];
+    await returnToTab();
+    expectAsLeft(2);
+  });
+
+  // An Admin made a Developer keeps the role's say, not a protected
+  // environment's: nothing is asked of bex-api that it would refuse.
+  it("waits for the datastore's own check before it reads for a changed role", async () => {
+    const { menu } = await openExternal();
+    roleLacks = ["can_manage"];
+    outcome = "denied";
+    hold = true;
+    await returnToTab();
+    expect(menu).toBeInTheDocument();
+    expect(menu).not.toHaveTextContent("s3cret");
+    expect(reads).toBe(1);
+
+    await settle("answer");
+    expectClosed();
+    expect(reads).toBe(1);
+  });
+});
+
+describe.each([
+  [
+    "a Postgres's",
+    () => (
+      <DatabaseConnections id={POSTGRES.id} isPublic poolerEnabled={false} />
+    ),
+  ],
+  [
+    "a Key Value's",
+    () => (
+      <KeyValueConnections
+        id={KEY_VALUE.id}
+        name="cache"
+        internalAuth
+        isPublic
+        externalCertificate="publiclyTrusted"
+      />
+    ),
+  ],
+] as const)("%s strings revealed on its Info card", (_, card) => {
+  const HIDE = { name: /^hide/i };
+
+  async function revealStrings() {
+    await renderPage(card());
+    fireEvent.click(
+      screen.getByRole("button", { name: /reveal connection info/i }),
+    );
+    await advance(0);
+    expect(screen.getByRole("button", HIDE)).toBeEnabled();
+  }
+
+  it.each(["answer", "fail"] as const)(
+    "stay through a return to the tab whose check comes to: %s",
+    async (kind) => {
+      await revealStrings();
+      hold = "role";
+      await returnToTab();
+      expect(screen.getByRole("button", HIDE)).toBeEnabled();
+      await settle(kind);
+      expect(screen.getByRole("button", HIDE)).toBeEnabled();
+      expect(reads).toBe(1);
+    },
+  );
+
+  it("leave the page once the role may not read them", async () => {
+    await revealStrings();
+    roleLacks = ["can_view_sensitive"];
+    await returnToTab();
+    expect(screen.queryByRole("button", HIDE)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /reveal connection info/i }),
+    ).toBeDisabled();
   });
 });

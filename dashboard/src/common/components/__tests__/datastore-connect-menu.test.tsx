@@ -35,6 +35,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const ALLOWED = { disabled: false, refused: false, reason: undefined };
+
 const client = new ApolloClient({
   link: ApolloLink.empty(),
   cache: new InMemoryCache(),
@@ -62,14 +64,19 @@ function renderMenu(overrides: Partial<DatastoreConnectMenuProps> = {}) {
     networkingLink: (
       <a href="/databases/dpg-main/info#networking">Networking</a>
     ),
-    disabled: false,
+    gate: ALLOWED,
     ...overrides,
   };
   const wrapper = ({ children }: { children: ReactNode }) => (
     <ApolloProvider client={client}>{children}</ApolloProvider>
   );
-  render(<DatastoreConnectMenu {...props} />, { wrapper });
-  return props;
+  const { rerender } = render(<DatastoreConnectMenu {...props} />, { wrapper });
+  return {
+    ...props,
+    /** The menu as a later permission check leaves its gate. */
+    regate: (gate: DatastoreConnectMenuProps["gate"]) =>
+      rerender(<DatastoreConnectMenu {...props} gate={gate} />),
+  };
 }
 
 const row = (name: string) => screen.getByRole("group", { name });
@@ -268,6 +275,26 @@ describe("a datastore's Connect menu (w3/m675)", () => {
     );
   });
 
+  // w3-routine/292: bex-api is asked for secrets only by a member whose check
+  // allows it, in a menu left open through that check too.
+  it("offers no retry while the permission check runs, and keeps the failure", async () => {
+    const user = userEvent.setup();
+    const readValues = vi
+      .fn<DatastoreConnectMenuProps["readValues"]>()
+      .mockRejectedValue(new Error("not provisioned"));
+    const { regate } = renderMenu({ readValues });
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    const retry = await screen.findByRole("button", {
+      name: "Loading failed. Try again?",
+    });
+
+    regate({ disabled: true, refused: false, reason: "Checking…" });
+    expect(retry).toBeDisabled();
+    regate(ALLOWED);
+    expect(retry).toBeEnabled();
+    expect(readValues).toHaveBeenCalledTimes(1);
+  });
+
   it("reads afresh each time it opens, and keeps nothing once closed", async () => {
     const user = userEvent.setup();
     const props = renderMenu();
@@ -290,8 +317,11 @@ describe("a datastore's Connect menu (w3/m675)", () => {
   it("is disabled with the reason for a member who may not read connection info", async () => {
     const user = userEvent.setup();
     const props = renderMenu({
-      disabled: true,
-      disabledReason: "Your role can't view secrets.",
+      gate: {
+        disabled: true,
+        refused: true,
+        reason: "Your role can't view secrets.",
+      },
     });
 
     const connect = screen.getByRole("button", { name: "Connect" });

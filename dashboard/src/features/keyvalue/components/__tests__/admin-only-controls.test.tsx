@@ -72,7 +72,7 @@ describe("a protected Key Value's admin-only controls", () => {
     adminOnlyAs("developer");
     const user = userEvent.setup();
     render(connections());
-    expect(useAdminOnlyActions).toHaveBeenCalledWith("keyValue", "red-cache");
+    expect(useAdminOnlyGates).toHaveBeenCalledWith("keyValue", "red-cache");
     const button = screen.getByRole("button", { name: /reveal/i });
     expect(button).toBeDisabled();
     expect(await tooltipOf(user, button)).toBe(ADMIN_ONLY_REASON);

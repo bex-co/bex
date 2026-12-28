@@ -123,8 +123,7 @@ export function KeyValueHeaderActions({
             {t("keyvalue.networkingTitle")}
           </Link>
         }
-        disabled={gate.disabled}
-        disabledReason={gate.reason}
+        gate={gate}
       />
     </DatastoreHeaderActions>
   );

@@ -27,7 +27,9 @@ interface Revealed<T> {
  * the secret never lands in the Apollo cache or on the wire until the user
  * clicks Reveal. A reveal belongs to one resource id and access generation:
  * another of either re-masks the panel, confirmed access loss drops it
- * (w6/m144), and a response that lands after either moved on is discarded.
+ * (w6/m144), and a response that lands after either moved on is discarded. A
+ * check that is still running or failed starts no reveal and drops none, so
+ * the strings are still there on a return to the tab (w3-routine/292).
  * `fetchInfo` must be a stable (module-level) function.
  */
 export function useConnectionReveal<T>(
@@ -35,7 +37,7 @@ export function useConnectionReveal<T>(
   fetchInfo: (client: ApolloClient, id: string) => Promise<T>,
 ): ConnectionReveal<T> {
   const client = useApolloClient();
-  const { generation, canViewSensitive } = useCapabilities();
+  const { generation, canViewSensitive, denied } = useCapabilities();
   const [revealed, setRevealed] = useState<Revealed<T>>({
     id,
     generation,
@@ -49,7 +51,8 @@ export function useConnectionReveal<T>(
   const stale =
     revealed.id !== id ||
     revealed.generation !== generation ||
-    (!canViewSensitive && (revealed.info !== null || revealed.error));
+    (denied("can_view_sensitive") &&
+      (revealed.info !== null || revealed.error));
   if (stale) setRevealed({ id, generation, info: null, error: undefined });
   const shown = stale ? null : revealed;
 

@@ -1,10 +1,12 @@
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { useAdminOnlyGates } from "@/features/capabilities/hooks/use-admin-only-actions";
 
 export interface ConnectionRevealGate {
   /** The member may not read the datastore's connection info now. */
   disabled: boolean;
+  /** It is a settled refusal, not a check still running or failed. */
+  refused: boolean;
   /** Why, for the tooltip of the control it disables. */
   reason: string | undefined;
 }
@@ -22,7 +24,11 @@ export function useConnectionRevealGate(
   const { t } = useTranslations();
   const capabilities = useCapabilities();
   const reasonKey = capabilities.reasonKey("can_view_sensitive");
-  const adminOnly = useAdminOnlyActions(kind, id);
-  const reason = reasonKey ? t(reasonKey) : adminOnly("view_connection_info");
-  return { disabled: !capabilities.canViewSensitive || reason != null, reason };
+  const adminOnly = useAdminOnlyGates(kind, id)("view_connection_info");
+  const reason = reasonKey ? t(reasonKey) : adminOnly.reason;
+  return {
+    disabled: !capabilities.canViewSensitive || reason != null,
+    refused: capabilities.denied("can_view_sensitive") || adminOnly.refused,
+    reason,
+  };
 }

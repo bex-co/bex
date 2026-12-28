@@ -526,6 +526,24 @@ describe("ConnectionInfoPanel", () => {
         expect(reveal).toHaveBeenCalledTimes(2);
       });
 
+      // w3-routine/292: the card keeps its strings through a return to the tab,
+      // whose permission check may outlast the wait for that one read.
+      it("leaves the read for after a permission check that is still running", async () => {
+        state.info = PRIVATE;
+        const { rerender } = render(card(false));
+        vi.mocked(useCapabilities).mockReturnValue(
+          mockCapabilities({ loaded: false, canViewSensitive: false }),
+        );
+        rerender(card(true));
+        await wait(CONVERGING_POLL_INTERVAL_MS * 2);
+        expect(reveal).not.toHaveBeenCalled();
+
+        vi.mocked(useCapabilities).mockReturnValue(PERMISSIVE);
+        rerender(card(true));
+        await wait(CONVERGING_POLL_INTERVAL_MS);
+        expect(reveal).toHaveBeenCalledTimes(1);
+      });
+
       it("reads nothing for a card that was never revealed, or was hidden again", async () => {
         const { rerender } = render(card(false));
         rerender(card(true));
