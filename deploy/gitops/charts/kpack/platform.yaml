@@ -29,7 +29,7 @@ metadata:
   name: bex-kpack-config
   namespace: bex-system
 data:
-  cnbBuilder: paketobuildpacks/builder-jammy-base@sha256:531c8becc2d21832af60577c990ccd51916e604f287b6f8fd675b54a751f2015
+  cnbBuilder: paketobuildpacks/builder-jammy-base@sha256:906ba1546346a9102a1d3b583bda361ebeedca286ca537e87c282c32cc1a14f2
   clusterBuilderTag: zot.local:5000/bex-cnb-builder:latest
 ---
 # The out-of-band registry bootstrap creates bex-registry-push-kpack as a
@@ -57,7 +57,7 @@ spec:
     namespace: bex-system
   # Replaced from bex-kpack-config by kustomize.
   sources:
-    - image: paketobuildpacks/builder-jammy-base@sha256:531c8becc2d21832af60577c990ccd51916e604f287b6f8fd675b54a751f2015
+    - image: paketobuildpacks/builder-jammy-base@sha256:906ba1546346a9102a1d3b583bda361ebeedca286ca537e87c282c32cc1a14f2
 ---
 apiVersion: kpack.io/v1alpha2
 kind: ClusterStack
@@ -68,12 +68,12 @@ metadata:
 spec:
   id: io.buildpacks.stacks.jammy
   buildImage:
-    image: paketobuildpacks/build-jammy-base@sha256:3d788cccfb6aadf80ec8e354486cfed18f5b3b49f3bebce9c9c9a4c09c93f6f1
+    image: paketobuildpacks/build-jammy-base@sha256:763449c86cdd10ead656e2371fa800be57fb3b07bde2566c1eff89a50ea46d46
   # bex run image (w1/m169): run-jammy-base plus libatomic1, so current Node
   # majors (25+, which link libatomic.so.1) start. Published and Node-checked by
   # .github/workflows/cnb-run-image.yml; recipe in deploy/cnb-run/Dockerfile.
   runImage:
-    image: ghcr.io/bex-co/bex-cnb-run@sha256:89c28e010f6a4ab4275fa65cbe7361745eeae77cbb796e111495ce8ab5a2d4b2
+    image: ghcr.io/bex-co/bex-cnb-run@sha256:69aa695c7ce153936d8777e5603c8f8e1764902246525cc58f5a55eb74e17d21
 ---
 # kpack v0.18 does not accept a complete builder image directly on Image.
 # Instead, ClusterStore imports its buildpackages and this ClusterBuilder
