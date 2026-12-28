@@ -207,6 +207,45 @@ jobs:
       - name: built server serving contract
         working-directory: dashboard
         run: yarn test:built-server
+      # For the browser job. In a tar: an artifact leaves out hidden files.
+      - name: pack the built server
+        run: tar -czf "$RUNNER_TEMP/dashboard-output.tgz" -C dashboard .output
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dashboard-output
+          path: ${{ runner.temp }}/dashboard-output.tgz
+          overwrite: true # a rerun of this job
+          retention-days: 1
+
+  # The built server in a real Chrome: a rollout's two builds side by side never
+  # leave a page that does not respond, and the content security policy refuses
+  # nothing the public pages ask for.
+  browser:
+    needs: [gate, lint]
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: needs.gate.outputs.run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    # x64: the hosted arm image has no Chrome, and this one ships it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /dashboard/scripts/check-rollout-reload.mjs
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dashboard-output
+          path: ${{ runner.temp }}
+      # `yarn test:rollout`, without the dependencies it does not need.
+      - name: rollout and content security policy in Chrome
+        run: |
+          tar -xzf "$RUNNER_TEMP/dashboard-output.tgz" -C dashboard
+          node --test dashboard/scripts/check-rollout-reload.mjs
 
   test:
     needs: gate

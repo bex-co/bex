@@ -1,6 +1,8 @@
-// What a rollout does to a browser (w4/m348, w4/651, w39/m4), in a real one:
-// run `yarn build`, then `yarn test:rollout`. It needs Chrome or Chromium
-// (CHROME_BIN overrides the search) and takes well under a minute.
+// What a rollout does to a browser (w4/m348, w4/651, w39/m4), and what the
+// content security policy refuses of the dashboard's own pages, in a real one:
+// run `yarn build`, then `yarn test:rollout`, as dashboard-test.yml does. It
+// needs Chrome or Chromium (CHROME_BIN overrides the search) and takes about a
+// minute.
 //
 // A proxy stands in for Traefik while an old and a new dashboard pod serve side
 // by side. The new build is a copy of `.output` with every hashed asset renamed
@@ -102,6 +104,8 @@ let misses = 0;
 const edge = new Map();
 /** The documents browsers asked for, in order. */
 const documents = [];
+/** What the policy refused, as the pages reported it (`report-uri`). */
+const refusals = [];
 
 function freePort() {
   return new Promise((resolve) => {
@@ -230,6 +234,18 @@ before(async () => {
   const ports = await Promise.all([serve(OUTPUT), serve(next)]);
   const proxy = createServer((req, res) => {
     if (req.headers["sec-fetch-dest"] === "document") documents.push(req.url);
+    if (req.url === "/api/client-errors") {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const report = JSON.parse(body)["csp-report"];
+        if (!report) return;
+        const { pathname } = new URL(report["document-uri"]);
+        refusals.push(
+          `${pathname}: ${report["effective-directive"]} ${report["blocked-uri"]}`,
+        );
+      });
+    }
     const kept = edge.get(req.url);
     if (kept) return res.writeHead(200, kept.headers).end(kept.body);
     const upstream = request(
@@ -281,6 +297,41 @@ test("an undisturbed load of either build hydrates (the probes below are not vac
     await tab.close();
   }
   edge.clear();
+});
+
+// These pages read no backend to draw. The signed-in ones report to the pod's
+// log in production (README, Errors in production).
+test("the policy refuses nothing the public pages ask for", async () => {
+  route = () => 0;
+  const pages = [
+    PAGE,
+    "/auth/login",
+    "/auth/sign-up",
+    "/auth/forgot-password",
+    "/auth/account-deleted",
+    "/auth/device/success",
+    "/invite",
+    "/no-such-page",
+  ];
+  const tabs = await Promise.all(pages.map((path) => openTab(path)));
+  // Without a Kratos to reach, the sign-in pages soon leave for its address.
+  await Promise.all(
+    tabs.map((tab, i) =>
+      until(`${pages[i]} hydrates or leaves`, () =>
+        tab.run(`${HYDRATED} || location.origin !== ${JSON.stringify(origin)}`),
+      ),
+    ),
+  );
+  await delay(1_000);
+  assert.deepEqual(refusals, []);
+  // And a handler written into the page's HTML is refused, and heard of.
+  await tabs[0].run(
+    `document.body.insertAdjacentHTML("beforeend", '<img src="data:," onerror="window.__injected = true">')`,
+  );
+  await until("a refusal is reported", async () => refusals.length > 0);
+  assert.deepEqual(refusals, [`${PAGE}: script-src-attr inline`]);
+  assert.equal(await tabs[0].run(`window.__injected`), undefined);
+  await Promise.all(tabs.map((tab) => tab.close()));
 });
 
 test("a tab left open across a deploy: a hover never reloads it, a click arrives", async () => {
@@ -359,7 +410,8 @@ test(`${LOADS} loads while both builds answer: none ends on the error screen`, a
   const ends = await Promise.all(
     Array.from({ length: LOADS }, async (_, i) => {
       const tab = await openTab(`${PAGE}?id=${i}`);
-      await delay(6_000);
+      // A load that never does fails below, with the others' ends beside it.
+      await until("the load hydrates", () => tab.run(HYDRATED)).catch(() => {});
       const end = await tab.run(
         `({ heading: ${HEADING}, hydrated: ${HYDRATED} })`,
       );
