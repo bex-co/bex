@@ -321,7 +321,7 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 				// says so.
 				id := canonicalID(raw)
 				if _, err := s.awaitListed(ctx, key, ws, id); err != nil {
-					return raw, s.endedConflict(ctx, ws, id, err)
+					return raw, err
 				}
 				return raw, sandboxNotFound(id)
 			}

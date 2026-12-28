@@ -450,7 +450,6 @@ func TestRenderSandboxReadsLookTheSandboxUpBeforeItsPortExecutionAndOwner(t *tes
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); rec.Code != http.StatusCreated || err != nil || created.ID == "" {
 		t.Fatalf("POST /v1/sandboxes = %d %s", rec.Code, rec.Body)
 	}
-	executions.waitSandboxSettled(t, created.ID)
 	stopped := conformEpoch.Add(time.Minute)
 	executions.mu.Lock()
 	executions.execs[execID] = store.SandboxExecution{

@@ -20,7 +20,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -896,15 +898,17 @@ func TestExecutionsResolveUnlistedCreatingSandboxAcrossSurfaces(t *testing.T) {
 }
 
 // Finish the create after the live lookup missed it, just before the
-// fallback reads its record. Settlement can itself read that record.
+// fallback reads its record. Settlement can itself read that record. The first
+// creating reads find the create still going on.
 type settleBeforeRecordRead struct {
 	RecordStore
+	creating atomic.Int32
 	released atomic.Bool
 	settle   func()
 }
 
 func (r *settleBeforeRecordRead) GetSandboxRecord(ctx context.Context, ws, id string) (store.SandboxRecord, error) {
-	if !r.released.Swap(true) {
+	if r.creating.Add(-1) < 0 && !r.released.Swap(true) {
 		r.settle()
 	}
 	return r.RecordStore.GetSandboxRecord(ctx, ws, id)
@@ -957,6 +961,156 @@ func TestSandboxPortsAcrossCreateSettlement(t *testing.T) {
 			}
 			if !window.released.Load() {
 				t.Error("the create never settled between the live lookup and the record read")
+			}
+		})
+	}
+}
+
+// windowVerb is a by-id verb: want is its answer on a sandbox that runs, and
+// code the error code of one that is an error.
+type windowVerb struct {
+	name, method, path, body string
+	want                     int
+	code                     string
+}
+
+var windowVerbs = []windowVerb{
+	{"exec", http.MethodPost, "/exec", `{"command":"true"}`, http.StatusOK, ""},
+	{"mint a run token", http.MethodPost, "/runs/stream/token", "", http.StatusCreated, ""},
+	{"mint a download token", http.MethodPost, "/files/download/token?path=/tmp/a", "", http.StatusCreated, ""},
+	{"mint an upload token", http.MethodPost, "/files/upload/token?path=/tmp/a", "", http.StatusCreated, ""},
+	{"list executions", http.MethodGet, "/execs", "", http.StatusOK, ""},
+	{"read an execution", http.MethodGet, "/execs/exe-00000000000000000000", "", http.StatusNotFound, "SANDBOX_EXECUTION_NOT_FOUND"},
+	{"stop an execution", http.MethodPost, "/execs/exe-00000000000000000000/stop", "", http.StatusNotFound, "SANDBOX_EXECUTION_NOT_FOUND"},
+	{"capture", http.MethodPost, "/snapshots", `{"kind":"filesystem"}`, http.StatusAccepted, ""},
+	{"suspend", http.MethodPost, "/suspend", "", http.StatusAccepted, ""},
+	{"resume", http.MethodPost, "/resume", "", http.StatusConflict, "SANDBOX_LIFECYCLE_CONFLICT"},
+	{"terminate", http.MethodPost, "/terminate", "", http.StatusNoContent, ""},
+}
+
+// call makes the verb on the sandbox id. Its deadline ends a verb that waits
+// for a sandbox it should have answered for, which a route's own wait would
+// hold for minutes.
+func (v windowVerb) call(ctx context.Context, f *creatingFixture, id string) (int, string) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req := httptest.NewRequest(v.method, "/v1/sandboxes/"+id+v.path, strings.NewReader(v.body)).WithContext(ctx)
+	if v.body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	return rec.Code, rec.Body.String()
+}
+
+// newWindowFixture is a creating fixture that captures snapshots too, and a
+// sandbox in it whose create answered and is held until the window settles it.
+func newWindowFixture(t *testing.T) (*creatingFixture, Sandbox, *settleBeforeRecordRead) {
+	t.Helper()
+	captures := newSnapshotFixture(t)
+	f := &creatingFixture{groupFixture: captures.groupFixture, egress: &fakeSandboxEgress{}}
+	f.svc.Names, f.svc.Executions, f.svc.Lifecycle, f.svc.SandboxEgress = f.st, f.st, f.st, f.egress
+	f.svc.Base.Workspace = fakeWorkspace{"id-a": f.ws, "id-b": f.ws, "key-1": f.ws}
+	f.hold(t, 0, "")
+	window := &settleBeforeRecordRead{RecordStore: f.st, settle: f.run}
+	f.svc.Records = window
+	code, sb, body, _ := f.createBody(t, captures.group.ID, "")
+	if code != http.StatusCreated || window.released.Load() {
+		t.Fatalf("create: %d %s, settled %t; want it answered and still held", code, body, window.released.Load())
+	}
+	return f, sb, window
+}
+
+// Every other by-id verb finds the sandbox in that window too (w6/461),
+// answering as it does once the create has settled.
+func TestSandboxVerbsAcrossCreateSettlement(t *testing.T) {
+	for _, v := range windowVerbs {
+		t.Run(v.name, func(t *testing.T) {
+			for _, settled := range []bool{true, false} {
+				f, sb, window := newWindowFixture(t)
+				if settled {
+					window.released.Store(true)
+					f.run()
+				}
+				code, body := v.call(identityCtx("id-a"), f, sb.ID)
+				if code != v.want || errCode(body) != v.code {
+					t.Errorf("settled before it %t: %d %s, want %d %s", settled, code, body, v.want, v.code)
+				}
+				if !window.released.Load() {
+					t.Error("the create never settled between the live lookup and the record read")
+				}
+			}
+		})
+	}
+}
+
+// A command that waits for the create opens that window on each poll, not only
+// on its first lookup, and answers that the sandbox is still being created
+// when its wait runs out.
+func TestAnExecThatWaitsForTheCreateCrossesItsSettlement(t *testing.T) {
+	f, sb, window := newWindowFixture(t)
+	window.creating.Store(3)
+	if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/exec", `{"command":"true"}`); code != http.StatusOK || !window.released.Load() {
+		t.Errorf("exec settled on its fourth lookup = %d %s, settled %t, want it run", code, body, window.released.Load())
+	}
+
+	f, sb, window = newWindowFixture(t)
+	window.released.Store(true) // never settled
+	ctx := withResumeWait(identityCtx("id-a"), 5*time.Millisecond)
+	if _, err := f.svc.ExecBuffered(ctx, ExecRequest{OwnerID: f.ws, SandboxID: sb.ID, Command: "true"}); !hasCode(err, CodeSandboxCreating) {
+		t.Errorf("exec whose wait ran out = %v, want %s", err, CodeSandboxCreating)
+	}
+}
+
+// A sandbox the caller may not see answers every verb as an id that exists
+// nowhere does, while it is created, as its create settles and once it runs:
+// another member's, and an agent session's to a key without agents.view.
+func TestASandboxTheCallerMayNotSeeExistsNowhereAcrossItsCreate(t *testing.T) {
+	nowhere := ids.New(ids.Sandbox)
+	unseen := func(t *testing.T, ctx context.Context, f *creatingFixture, v windowVerb, id string) {
+		t.Helper()
+		wantCode, want := v.call(ctx, f, nowhere)
+		if wantCode != http.StatusNotFound || errCode(want) != "SANDBOX_NOT_FOUND" {
+			t.Fatalf("an id that exists nowhere = %d %s, want 404 SANDBOX_NOT_FOUND", wantCode, want)
+		}
+		if code, body := v.call(ctx, f, id); code != wantCode || strings.ReplaceAll(body, id, nowhere) != want {
+			t.Errorf("a sandbox the caller may not see = %d %s, want %d %s", code, body, wantCode, want)
+		}
+	}
+	for _, v := range windowVerbs {
+		t.Run(v.name, func(t *testing.T) {
+			f, sb, window := newWindowFixture(t)
+			other := identityCtx("id-b")
+			window.creating.Store(math.MaxInt32)
+			unseen(t, other, f, v, sb.ID)
+			window.creating.Store(0)
+			// The id that exists nowhere is read first, and would settle it.
+			if code, body := v.call(other, f, sb.ID); code != http.StatusNotFound || errCode(body) != "SANDBOX_NOT_FOUND" || !window.released.Load() {
+				t.Errorf("as its create settles = %d %s, settled %t, want 404 SANDBOX_NOT_FOUND", code, body, window.released.Load())
+			}
+			unseen(t, other, f, v, sb.ID)
+			if code, got, body := f.getSandbox(t, "id-a", sb.ID); code != http.StatusOK || got.Status != StatusRunning {
+				t.Errorf("its owner reads it %d %s after the refusals, want it running", code, body)
+			}
+
+			bound, until := ids.New(ids.Sandbox), f.now.Add(createLease)
+			view, err := json.Marshal(Sandbox{ID: bound, Plan: DefaultPlan, Status: StatusCreating, Owner: "key-1", Workspace: f.ws})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.st.RecordSandbox(context.Background(), store.SandboxRecord{
+				WorkspaceID: f.ws, SandboxID: bound, Owner: "key-1", View: view, CreatingUntil: &until, AgentSessionID: "ags-test123",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.svc.Base.KeyGrants = staticAPIKeyGrants{"key-1": {Grants: []core.KeyGrantEntry{
+				{Permission: "sandboxes", Level: core.KeyLevelReadWrite},
+				{Permission: "sandbox_execution", Level: core.KeyLevelExecute},
+				{Permission: "sandbox_files", Level: core.KeyLevelExecute},
+			}}}
+			unseen(t, keyCtx("key-1"), f, v, bound)
+			if r := f.record(t, bound); r.TerminatedAt != nil || r.CreatingUntil == nil {
+				t.Errorf("the session's record = %+v after the refusal, want it still creating", r)
 			}
 		})
 	}

@@ -213,16 +213,6 @@ func (s *Service) orEnded(ctx context.Context, ws, id string, err error) (Sandbo
 	return box, endedErr
 }
 
-// endedConflict is a connect-token mint's answer when its live lookup failed:
-// Render's 409 for an ended sandbox, else err.
-func (s *Service) endedConflict(ctx context.Context, ws, id string, err error) error {
-	box, endedErr := s.orEnded(ctx, ws, id, err)
-	if endedErr != nil {
-		return endedErr
-	}
-	return sandboxEndedError(box)
-}
-
 // endedSandboxes are ws's ended sandboxes the caller may see, less any id the
 // live list still holds and any agent session's that gate hides; with
 // erroredOnly, only the errored ones.

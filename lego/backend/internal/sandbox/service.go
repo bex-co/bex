@@ -2395,6 +2395,22 @@ func (s *Service) endTerminated(ctx context.Context, workspace string, raw osSan
 	s.recordEnded(ctx, workspace, raw)
 }
 
+// recordedLifecycle is a lifecycle verb on a sandbox only its record answers
+// for: one still being created, or an ended one.
+func (s *Service) recordedLifecycle(ctx context.Context, ws string, box Sandbox, phase Status) error {
+	switch {
+	case box.Status == StatusCreating:
+		return s.creatingLifecycle(ctx, ws, box, phase)
+	case phase != StatusTerminated:
+		return sandboxEndedError(box)
+	case box.Status == StatusErrored:
+		// Render: terminate is idempotent, 204 from any state; an errored
+		// sandbox reads terminated from then on.
+		s.terminateErrored(ctx, ws, box)
+	}
+	return nil
+}
+
 func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Status, op func(context.Context, string, osSandbox) error) error {
 	ctx, err := s.scopeSandbox(ctx, "", id)
 	if err != nil {
@@ -2411,38 +2427,24 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 		return err
 	}
 	ws := s.WorkspaceOrDefault(ctx)
-	// An agent session's sandbox answers a lifecycle verb only to a caller
-	// that may manage the session (w33/m974), live or ended, before anything
-	// about its state.
-	gate := s.agentSessionGate(ctx)
-	raw, err := s.ownedSandbox(ctx, key, ws, id)
+	live, recorded, err := s.liveOrRecorded(ctx, key, ws, id)
 	if err != nil {
-		if box, creating, cerr := s.creatingSandbox(ctx, ws, id, err); cerr != nil {
-			return cerr
-		} else if creating {
-			return s.creatingLifecycle(ctx, ws, box, phase)
-		}
-		box, endedErr := s.orEnded(ctx, ws, id, err)
-		if endedErr == nil {
-			endedErr = gate(box.agentSession, id, core.KeyAgentsManage)
-		}
-		switch {
-		case endedErr != nil:
-			return endedErr
-		case phase == StatusTerminated:
-			// Render: terminate is idempotent, 204 from any state; an errored
-			// sandbox reads terminated from then on.
-			if box.Status == StatusErrored {
-				s.terminateErrored(ctx, ws, box)
-			}
-			return nil
-		default:
-			return sandboxEndedError(box)
-		}
-	}
-	if err := gate(raw.Metadata[metadataAgentSession], id, core.KeyAgentsManage); err != nil {
 		return err
 	}
+	session := recorded.agentSession
+	if live != nil {
+		session = live.Metadata[metadataAgentSession]
+	}
+	// An agent session's sandbox answers a lifecycle verb only to a caller
+	// that may manage the session (w33/m974), live or recorded, before
+	// anything about its state.
+	if err := s.agentSessionGate(ctx)(session, id, core.KeyAgentsManage); err != nil {
+		return err
+	}
+	if live == nil {
+		return s.recordedLifecycle(ctx, ws, recorded, phase)
+	}
+	raw := *live
 	s.observeLifecycle(ctx, ws, raw)
 	phaseAt := s.Now()
 	undoAdmission := func() {}

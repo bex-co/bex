@@ -496,7 +496,7 @@ func (s *Service) execGate(ctx context.Context, ownerID, sandboxID string, refus
 	}
 	raw, err := s.awaitListed(ctx, key, ws, sandboxID)
 	if err != nil {
-		return ctx, "", "", osSandbox{}, s.endedConflict(ctx, ws, sandboxID, err)
+		return ctx, "", "", osSandbox{}, err
 	}
 	// An agent-session sandbox is a credential-capable pod (the Git-write and
 	// model proxies live behind it), and model.fga deliberately gates a real

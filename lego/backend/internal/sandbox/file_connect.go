@@ -140,7 +140,7 @@ func (s *Service) authorizeFileTarget(ctx context.Context, verb string, req File
 	}
 	raw, err := s.awaitListed(ctx, key, ws, req.SandboxID)
 	if err != nil {
-		return "", osSandbox{}, s.endedConflict(ctx, ws, req.SandboxID, err)
+		return "", osSandbox{}, err
 	}
 	if session := raw.Metadata[metadataAgentSession]; session != "" {
 		// w31/168: as in execGate, a bex API key moving files in or out of a

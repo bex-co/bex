@@ -17,7 +17,6 @@ limitations under the License.
 package sandbox
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -432,23 +431,12 @@ func (s *Service) settleCreates(ctx context.Context, key store.SandboxTenantKey,
 	}
 }
 
-// creatingSandbox answers a by-id read whose live lookup failed with err for a
-// sandbox whose create answered and that OpenSandbox does not list yet: its
-// record's view, creating. ok is false for any other sandbox, which the
-// caller answers as before.
-func (s *Service) creatingSandbox(ctx context.Context, ws, id string, err error) (Sandbox, bool, error) {
-	record, err := s.recordAfterMiss(ctx, ws, id, err)
-	if err != nil {
-		return Sandbox{}, false, err
-	}
-	return s.creatingView(ctx, ws, record)
-}
-
-// liveOrRecorded resolves a sandbox by id for a read: the live one, or, when
-// OpenSandbox does not list it, a nil live sandbox and its record's view,
-// creating or ended. A create can settle between the live lookup and the
-// record read, which leaves a record that is neither: the live lookup then
-// runs once more.
+// liveOrRecorded resolves a sandbox by id for a by-id verb: the live one,
+// or, when OpenSandbox does not list it, a nil live sandbox and its record's
+// view, whose status says whether it is creating or ended. A create can settle
+// between the live lookup and the record read, which leaves a record that is
+// neither: the live lookup then runs once more. A sandbox the caller may not
+// see, live or recorded, is the not-found of one that exists nowhere.
 func (s *Service) liveOrRecorded(ctx context.Context, key, ws, id string) (*osSandbox, Sandbox, error) {
 	raw, err := s.ownedSandbox(ctx, key, ws, id)
 	if err != nil {
@@ -485,12 +473,17 @@ func (s *Service) recordAfterMiss(ctx context.Context, ws, id string, err error)
 	return &r, nil
 }
 
+// creatingView is the view of a record whose create answered and that
+// OpenSandbox does not list yet, creating. ok is false for any other record,
+// and for one the caller may not see, by endedSandbox's boundary.
 func (s *Service) creatingView(ctx context.Context, ws string, r *store.SandboxRecord) (Sandbox, bool, error) {
 	if r == nil || r.CreatingUntil == nil || r.TerminatedAt != nil {
 		return Sandbox{}, false, nil
 	}
-	allowed, err := s.ownerCheck(ctx, ws)(r.Owner)
-	if err != nil || !allowed {
+	if allowed, err := s.ownerCheck(ctx, ws)(r.Owner); err != nil || !allowed {
+		return Sandbox{}, false, err
+	}
+	if sees, err := s.agentSessionGate(ctx).sees(r.AgentSessionID); err != nil || !sees {
 		return Sandbox{}, false, err
 	}
 	box, err := s.recordView(*r)
@@ -595,26 +588,27 @@ func sandboxCreatingError(id string, waited time.Duration) error {
 		map[string]any{"id": id, "status": string(StatusCreating)})
 }
 
-// awaitListed is ownedSandbox for a verb that uses the sandbox (an exec, a
-// file transfer, a connect-token mint): a sandbox whose create answered and
-// that OpenSandbox does not list yet is waited for, within the request's
-// resume wait, instead of being not found. A create that fails meanwhile
-// answers what its record says (the caller's endedConflict).
+// awaitListed is the live sandbox for a verb that uses it (an exec, a file
+// transfer, a connect-token mint): one whose create answered and that
+// OpenSandbox does not list yet is waited for, within the request's resume
+// wait. An ended one, or one whose create fails meanwhile, is Render's 409.
 func (s *Service) awaitListed(ctx context.Context, key, ws, id string) (osSandbox, error) {
-	raw, err := s.ownedSandbox(ctx, key, ws, id)
-	if _, creating, cerr := s.creatingSandbox(ctx, ws, id, err); cerr != nil || !creating {
-		return raw, cmp.Or(cerr, err)
-	}
 	budget := resumeWait(ctx)
 	poll := s.resumePoll()
-	for waited := time.Duration(0); waited < budget; waited += poll {
+	for waited := time.Duration(0); ; waited += poll {
+		raw, recorded, err := s.liveOrRecorded(ctx, key, ws, id)
+		switch {
+		case err != nil:
+			return osSandbox{}, err
+		case raw != nil:
+			return *raw, nil
+		case recorded.Status != StatusCreating:
+			return osSandbox{}, sandboxEndedError(recorded)
+		case waited >= budget:
+			return osSandbox{}, sandboxCreatingError(id, budget)
+		}
 		if err := sleepCtx(ctx, poll); err != nil {
 			return osSandbox{}, err
 		}
-		raw, err = s.ownedSandbox(ctx, key, ws, id)
-		if _, creating, cerr := s.creatingSandbox(ctx, ws, id, err); cerr != nil || !creating {
-			return raw, cmp.Or(cerr, err)
-		}
 	}
-	return osSandbox{}, sandboxCreatingError(id, budget)
 }

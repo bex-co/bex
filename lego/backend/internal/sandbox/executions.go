@@ -249,32 +249,20 @@ func (s *Service) executionsTargetAs(ctx context.Context, sandboxID, relation, v
 	if relation != core.RelCanView {
 		action = core.KeyAgentsManage
 	}
-	gate := s.agentSessionGate(ctx)
-	raw, err := s.ownedSandbox(ctx, key, ws, sandboxID)
+	// A create OpenSandbox does not list yet has its history from its record
+	// (w22/m791, w33/m1059), and an ended sandbox's stays readable (w3/m318).
+	live, recorded, err := s.liveOrRecorded(ctx, key, ws, sandboxID)
 	if err != nil {
-		// An async create that answered 201 creating before OpenSandbox lists it
-		// resolves from its record too (w22/m791, w33/m1059).
-		if box, creating, cerr := s.creatingSandbox(ctx, ws, sandboxID, err); cerr != nil || creating {
-			if cerr != nil {
-				return historyTarget{}, cerr
-			}
-			if err := gate(box.agentSession, sandboxID, action); err != nil {
-				return historyTarget{}, err
-			}
-			return historyTarget{workspace: ws, sandboxID: box.ID, agentSession: box.agentSession}, nil
-		}
-		// An ended sandbox's history stays readable with its record (w3/m318).
-		box, err := s.orEnded(ctx, ws, sandboxID, err)
-		if err == nil {
-			err = gate(box.agentSession, sandboxID, action)
-		}
-		return historyTarget{workspace: ws, sandboxID: box.ID, agentSession: box.agentSession}, err
-	}
-	session := raw.Metadata[metadataAgentSession]
-	if err := gate(session, sandboxID, action); err != nil {
 		return historyTarget{}, err
 	}
-	return historyTarget{workspace: ws, sandboxID: canonicalID(raw), agentSession: session, live: &raw}, nil
+	h := historyTarget{workspace: ws, sandboxID: recorded.ID, agentSession: recorded.agentSession, live: live}
+	if live != nil {
+		h.sandboxID, h.agentSession = canonicalID(*live), live.Metadata[metadataAgentSession]
+	}
+	if err := s.agentSessionGate(ctx)(h.agentSession, sandboxID, action); err != nil {
+		return historyTarget{}, err
+	}
+	return h, nil
 }
 
 // historyTarget is the sandbox a history read resolved to: its workspace,
