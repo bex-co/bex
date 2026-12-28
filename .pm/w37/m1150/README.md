@@ -1,16 +1,16 @@
 # w37 · m1150 — A tenant or sandbox server joining or leaving cuts no edge connection
 
-**Worker:** worker37 **Goal:** the edge load balancer `bex-traefik` targets only the servers that can run an edge pod, the platform pool's, so a tenant, build or sandbox server coming or going leaves its target set alone. Today every such change reloads the load balancer, and 300 s later every connection older than the change is closed, on all three edge pods at once: 53 times in the 7 days to 2026-12-28. **Status:** todo (t001 done; t002's cutover next, then t003)
+**Worker:** worker37 **Goal:** the edge load balancer `bex-traefik` targets only the servers that can run an edge pod, the platform pool's, so a tenant, build or sandbox server coming or going leaves its target set alone. Today every such change reloads the load balancer, and 300 s later every connection older than the change is closed, on all three edge pods at once: 53 times in the 7 days to 2026-12-28. **Status:** todo (t001, t002, t004 and t005 done; t003's live walk next)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | The node fence labels the platform pool's servers `bex.co/edge=true` — **DONE** | 2h | — |
-| [t002](t002.md) | The load balancer targets only the labelled servers, with no moment without a target | 1h30m | t001 |
+| [t002](done/t002.md) | The load balancer targets only the labelled servers, with no moment without a target — **DONE** | 1h30m | t001 |
 | [t003](t003.md) | Live check: long connections outlast a tenant server's change | 1h | t002 |
-| [t004](t004.md) | Simplify | 20m | t001, t002 |
-| [t005](t005.md) | Test coverage | 45m | t001, t002 |
+| [t004](done/t004.md) | Simplify — **DONE** | 20m | t001, t002 |
+| [t005](done/t005.md) | Test coverage — **DONE** | 45m | t001, t002 |
 | [t006](t006.md) | Closeout | 10m | t003, t004, t005 |
 
 Total: **6 tasks, ~5h45m**, plus the waits for t001's deploy and for a server change during t003.
@@ -72,4 +72,4 @@ Read from Hetzner's API (the load balancer, its actions, its `open_connections` 
   - The fence runs with `BEX_NODE_FENCE_EDGE_POOL=bex-platform` and logged `labelled the server an edge target` once per Machine at 08:41:21Z.
   - `bex-traefik` (lb11) still has its one broad target, 17 servers: the three platform servers healthy on all five listeners, the other 14 unhealthy.
 - **Next:** t002's one-push cutover with `create_before_destroy`, as its Research section says. It parks for the user only if Hetzner refuses the overlapping target. Then t003's live walk.
-
+- **2026-12-28, 13:19Z: the cutover.** `f9e6ee5f7a`'s apply added the narrow target beside the broad one (Hetzner accepts two selectors that share servers), waited 6 s for the new target's own health checks, and removed the broad one. The edge was never without a healthy target, and it answered every probe ([t002](done/t002.md#result-2026-12-28)).
