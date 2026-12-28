@@ -213,6 +213,51 @@ func TestIdempotentCreateRespeltModelEndpointReplay(t *testing.T) {
 	}
 }
 
+// A retry that omits the model endpoint where the first send spelled the
+// registered endpoint out (or the reverse) is the same request: the
+// endpoint is not the client's to choose — RegisteredModelEndpoint accepts
+// only its own registered spelling and always resolves to it, so both
+// sends store the identical config. It replays instead of conflicting on
+// the key (ADR094 D4: same normalized request, as #682 for the endpoint's
+// whitespace and trailing slash).
+func TestIdempotentCreateOmittedModelEndpointReplay(t *testing.T) {
+	svc, st, _, _ := fixture()
+	req := createInput()
+	req.AgentConfig.ModelEndpoint = ""
+	req.IdempotencyKey = str("endpoint-omitted")
+	first, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AgentConfig.ModelEndpoint = "https://api.openai.com/v1"
+	second, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatalf("respelt retry = %v, want replay of %s", err, first.ID)
+	}
+	if second.ID != first.ID || second.Created == nil || *second.Created {
+		t.Fatalf("respelt retry = %+v, want the first session with created=false", second)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("respelt retry created a session: rows=%d", len(st.rows))
+	}
+	// The mirror spelling: explicit first, omitted retry.
+	svc2, st2, _, _ := fixture()
+	req = createInput()
+	req.IdempotencyKey = str("endpoint-explicit")
+	first, err = svc2.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AgentConfig.ModelEndpoint = ""
+	second, err = svc2.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatalf("respelt retry = %v, want replay of %s", err, first.ID)
+	}
+	if second.ID != first.ID || len(st2.rows) != 1 {
+		t.Fatalf("respelt retry = %+v rows=%d, want the first session only", second, len(st2.rows))
+	}
+}
+
 // A retry that spells the egress allowlist out as an empty list where the
 // first send omitted it (or the reverse) is the same request: the effective
 // allowlist carries no extra destinations either way
@@ -261,7 +306,9 @@ func TestIdempotentCreateEmptyEgressAllowlistReplay(t *testing.T) {
 // A new list field joining the digest joins this table, so its respelling
 // is settled here instead of in a fifth follow-up fix. Scalar fields are
 // normalized by validateCreate before the digest and pinned beside their
-// fixes; the steer digest's lists are enumerated in
+// fixes, except the model endpoint, whose omitted-vs-registered spelling
+// the digest itself canonicalizes and which is pinned here; the steer
+// digest's lists are enumerated in
 // TestSteerRequestHashNormalizesSetLikeLists.
 func TestCreateDigestListFieldsAreNormalized(t *testing.T) {
 	base := createInput()
@@ -289,6 +336,10 @@ func TestCreateDigestListFieldsAreNormalized(t *testing.T) {
 		"skills reordered": func(r *CreateRequest) {
 			r.Skills = []SkillInvocation{{Name: "deploy", Arguments: "api"}, {Name: "release", Arguments: "v1"}}
 		},
+		"model endpoint omitted": func(r *CreateRequest) { r.AgentConfig.ModelEndpoint = "" },
+		"model endpoint padded": func(r *CreateRequest) {
+			r.AgentConfig.ModelEndpoint = "  https://api.openai.com/v1/  "
+		},
 	}
 	// The empty-egress case needs its own base (emptying the list above
 	// would change the digest), so it is checked separately below.
@@ -310,6 +361,9 @@ func TestCreateDigestListFieldsAreNormalized(t *testing.T) {
 		t.Errorf("egress empty vs omitted: digest = %s, %v; want %s", got, err, emptyWant)
 	}
 	different := map[string]func(*CreateRequest){
+		"model endpoint": func(r *CreateRequest) {
+			r.AgentConfig.ModelEndpoint = "https://api.anthropic.com/v1"
+		},
 		"tags":        func(r *CreateRequest) { r.Tags = []string{"alpha", "gamma"} },
 		"attachments": func(r *CreateRequest) { r.AttachmentIDs = []string{"att-1", "att-3"} },
 		"egress":      func(r *CreateRequest) { r.EgressAllowlist = []string{"a.example.com", "c.example.com"} },

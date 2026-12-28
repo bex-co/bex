@@ -45,6 +45,36 @@ func TestDevModelRouteIsRefusedInProduction(t *testing.T) {
 	}
 }
 
+// Every spelling RegisteredModelEndpoint accepts canonicalizes to "",
+// so a digest over the spelling cannot tell them apart; any other
+// spelling is kept trimmed.
+func TestCanonicalModelEndpointSpellings(t *testing.T) {
+	for _, requested := range []string{"", "https://api.openai.com/v1", "  https://api.openai.com/v1/  "} {
+		if got := CanonicalModelEndpoint("codex", requested); got != "" {
+			t.Fatalf("CanonicalModelEndpoint(codex, %q) = %q, want the omitted spelling", requested, got)
+		}
+	}
+	if got := CanonicalModelEndpoint("codex", "https://api.anthropic.com/v1"); got != "https://api.anthropic.com/v1" {
+		t.Fatalf("another provider's endpoint canonicalized to %q", got)
+	}
+	if got := CanonicalModelEndpoint("claude", openRouterEndpoint); got != openRouterEndpoint {
+		t.Fatalf("route endpoint with the route off canonicalized to %q, want it kept", got)
+	}
+	if got := CanonicalModelEndpoint("no-such-agent", " https://api.openai.com/v1/ "); got != "https://api.openai.com/v1" {
+		t.Fatalf("unknown agent endpoint = %q, want the trimmed spelling", got)
+	}
+
+	if err := EnableDevModelRoute(DevModelRouteOpenRouter, "", "dev-10"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = EnableDevModelRoute("", "", "") })
+	for _, requested := range []string{"", openRouterEndpoint, "https://api.anthropic.com/v1"} {
+		if got := CanonicalModelEndpoint("claude", requested); got != "" {
+			t.Fatalf("CanonicalModelEndpoint(claude, %q) = %q, want the omitted spelling", requested, got)
+		}
+	}
+}
+
 func TestDevModelRouteSwapsOnlyTheClaudeEndpoint(t *testing.T) {
 	if err := EnableDevModelRoute(DevModelRouteOpenRouter, "", "dev-10"); err != nil {
 		t.Fatal(err)

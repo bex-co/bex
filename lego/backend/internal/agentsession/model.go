@@ -99,6 +99,26 @@ func RegisteredModelEndpoint(agent, requested string, byoKey bool) (string, erro
 	return expected, nil
 }
 
+// CanonicalModelEndpoint is the digest spelling of a requested model
+// endpoint: every spelling RegisteredModelEndpoint accepts — omitted, the
+// profile's release endpoint, and the route endpoint while a route covers
+// the profile, ignoring the BYO key as its acceptance does — resolves to
+// the one registered endpoint, so all of them canonicalize to "". Any
+// other spelling is kept (trimmed as the resolver trims it), so a request
+// naming another provider's endpoint still digests as itself.
+func CanonicalModelEndpoint(agent, requested string) string {
+	requested = strings.TrimRight(strings.TrimSpace(requested), "/")
+	profile, ok := LookupAgentProfile(agent)
+	if !ok {
+		return requested
+	}
+	if requested == "" || requested == profile.ModelEndpoint ||
+		(requested == openRouterEndpoint && routeFor(profile.ID, false) != nil) {
+		return ""
+	}
+	return requested
+}
+
 // ModelKeyPlaceholder is the deliberately-fake value the sandbox's agent-native
 // credential env holds when the model proxy is active (ADR062 D2). It is useless
 // off-pod by construction — the proxy authenticates the source Pod, not this
