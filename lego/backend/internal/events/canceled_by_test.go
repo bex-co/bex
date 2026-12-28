@@ -20,6 +20,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -184,5 +185,61 @@ func assertNoCanceler(t *testing.T, surface, body string) {
 	}
 	if !strings.Contains(body, `"reason":{}`) {
 		t.Errorf("%s answer has no empty reason for a person's cancel: %s", surface, body)
+	}
+}
+
+// w3-routine/300: a canceled cron run's user is who canceled it, or who
+// triggered it when the platform stopped it. GraphQL's reason tells the two
+// apart; REST and MCP keep Render's details, which name no canceler.
+func TestCronJobRunEndedNamesItsCancelerOnGraphQL(t *testing.T) {
+	ended := func(runID, status, caller, canceler string) store.ServiceEventRow {
+		return store.ServiceEventRow{Key: "fact:cron:srv-1:" + runID + ":ended", At: now, Source: store.EventSourceFact,
+			FactType: TypeCronJobRunEnded, FactStatus: status, FactRunID: runID,
+			Caller: caller, CanceledBy: store.DeployCanceler{Subject: canceler}}
+	}
+	svc := newService(&fakeStore{rows: []store.ServiceEventRow{
+		ended("crr-canceled", store.EventStatusCanceled, "kratos-alice", "kratos-alice"),
+		ended("crr-stopped", store.EventStatusCanceled, "kratos-alice", ""),
+		ended("crr-ran", store.EventStatusSucceeded, "kratos-alice", ""),
+	}}, sampleApp("web", "srv-1", "tea-a"))
+	dir := testDirectory()
+	svc.Identities, svc.UserIDs = dir, dir
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "kratos-alice", Method: "session", Human: true})
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ serviceEvents(serviceId: "web") {
+		details { cronJobRunId user { email } reason { canceledBy { email } canceledWithApiKey } }
+	} }`})
+	if len(res.Errors) > 0 {
+		t.Fatalf("GraphQL: %v", res.Errors)
+	}
+	alice := map[string]any{"email": "alice@example.com"}
+	want := map[string]any{
+		"crr-canceled": map[string]any{"canceledBy": alice, "canceledWithApiKey": false},
+		"crr-stopped":  nil,
+		"crr-ran":      nil,
+	}
+	got := res.Data.(map[string]any)["serviceEvents"].([]any)
+	if len(got) != len(want) {
+		t.Fatalf("events = %v, want %d", got, len(want))
+	}
+	for _, ev := range got {
+		d := ev.(map[string]any)["details"].(map[string]any)
+		runID := d["cronJobRunId"].(string)
+		if !reflect.DeepEqual(d["reason"], want[runID]) || !reflect.DeepEqual(d["user"], alice) {
+			t.Errorf("%s = %v, want user %v and reason %v", runID, d, alice, want[runID])
+		}
+	}
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/web/events", nil).WithContext(ctx))
+	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, "crr-canceled") ||
+		strings.Contains(body, `"reason"`) || strings.Contains(body, "canceledBy") {
+		t.Errorf("REST = %d %s, want the runs with no reason and no canceler", rec.Code, body)
 	}
 }

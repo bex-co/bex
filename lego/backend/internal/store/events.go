@@ -156,7 +156,9 @@ type ServiceEventRow struct {
 	// rows written before it.
 	DeployPlan string
 	// CanceledBy is who asked for the deploy's cancel (w1/m762); attached
-	// with End to the ended phase of a deploy row, the zero value otherwise.
+	// with End to the ended phase of a deploy row. On a canceled
+	// cron_job_run_ended fact it is who canceled the run, attached by
+	// attachFactMessages (w3-routine/300). The zero value otherwise.
 	CanceledBy DeployCanceler
 	// DiskUsage is a disk-usage fact's details (w2/m255), attached after the
 	// page is read; nil on every other row.
@@ -1390,7 +1392,9 @@ func (s *PGStore) attachAutoscalingMetrics(ctx context.Context, rows []ServiceEv
 // UNION, in one read: an artifact_fetch_failed fact's ArtifactBuildID and
 // ArtifactMessage (w4/m510), a server_failed fact's ServerFailedMessage
 // (w6/m634, w10/m780), FactMemoryLimit (w5/m930) and FactExitCode, an image_pull_failed fact's ImagePullMessage (w4/m669),
-// an OOM-killed cron_job_run_ended fact's FactMemoryLimit (w22/m848), an
+// an OOM-killed cron_job_run_ended fact's FactMemoryLimit (w22/m848) and a
+// canceled one's CanceledBy, which Caller cannot tell from the run's trigger
+// when the platform stopped it (w3-routine/300), an
 // OOM-killed or evicted job_run_ended fact's FactMemoryLimit / JobEvictionReason
 // (w38/m1052), and an OOM-killed build_ended fact's BuildMemoryLimit
 // (w33/m590), matching attachDiskUsage so the UNION stays unchanged.
@@ -1406,16 +1410,18 @@ func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow
 		return nil
 	}
 	found, err := s.Pool.Query(ctx,
-		`SELECT source_key, build_id, message, memory_limit, exit_code FROM service_event_facts WHERE source_key = ANY($1)`,
+		`SELECT f.source_key, f.build_id, f.message, f.memory_limit, f.exit_code, COALESCE(ca.canceled_by, '')
+		 FROM service_event_facts f `+cronRunActorsJoin+`
+		 WHERE f.source_key = ANY($1)`,
 		slices.Collect(maps.Keys(at)))
 	if err != nil {
 		return fmt.Errorf("read fact details: %w", err)
 	}
 	defer found.Close()
 	for found.Next() {
-		var key, buildID, message, memoryLimit string
+		var key, buildID, message, memoryLimit, canceledBy string
 		var exitCode *int32
-		if err := found.Scan(&key, &buildID, &message, &memoryLimit, &exitCode); err != nil {
+		if err := found.Scan(&key, &buildID, &message, &memoryLimit, &exitCode, &canceledBy); err != nil {
 			return fmt.Errorf("read fact details: %w", err)
 		}
 		for _, i := range at[key] {
@@ -1426,6 +1432,9 @@ func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow
 				rows[i].ImagePullMessage = message
 			case EventFactCronRunEnded:
 				rows[i].FactMemoryLimit = memoryLimit
+				if rows[i].FactStatus == EventStatusCanceled {
+					rows[i].CanceledBy.Subject = canceledBy
+				}
 			case EventFactJobRunEnded:
 				rows[i].FactMemoryLimit = memoryLimit
 				if rows[i].ReasonCode == EventReasonEvicted {
@@ -1446,7 +1455,9 @@ func factNeedsDetails(r ServiceEventRow) bool {
 	switch ServiceEventFactType(r.FactType) {
 	case EventFactArtifactFetchFailed, EventFactServerFailed, EventFactImagePullFailed:
 		return true
-	case EventFactCronRunEnded, EventFactBuildEnded:
+	case EventFactCronRunEnded:
+		return r.ReasonCode == EventReasonOOMKilled || r.FactStatus == EventStatusCanceled
+	case EventFactBuildEnded:
 		return r.ReasonCode == EventReasonOOMKilled
 	case EventFactJobRunEnded:
 		return r.ReasonCode == EventReasonOOMKilled || r.ReasonCode == EventReasonEvicted

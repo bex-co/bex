@@ -537,7 +537,9 @@ function FeedState({
 
 /**
  * Who acted on an event: the first user object the event names, with that
- * user's own email (w4/602), else a stored subject the roster resolves.
+ * user's own email (w4/602), else a stored subject the roster resolves. A cron
+ * run's `user` triggered it, unless its `reason` says someone canceled it: then
+ * `user` is that person, whom EventOutcomeReasons names (w3-routine/300).
  */
 function eventActor(details: EventDetails): {
   subject: string;
@@ -550,6 +552,7 @@ function eventActor(details: EventDetails): {
       details?.resumedByUser,
       details?.trigger?.user,
       details?.edgeCacheTrigger?.user,
+      details?.reason ? null : details?.user,
     ].find((candidate) => candidate?.id) ?? null;
   if (user) {
     return {

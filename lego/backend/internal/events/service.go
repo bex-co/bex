@@ -759,6 +759,8 @@ type EndReason struct {
 	// reads on deploy_ended (w1/m762): the person who canceled the deploy,
 	// as resolveUsers names them, and whether an API key asked. GraphQL only:
 	// Render's public reason has neither, so REST and MCP never send them.
+	// A canceled cron_job_run_ended names its canceler here too, without the
+	// flag, which cron runs do not record (w3-routine/300).
 	CanceledBy         *core.UserRef `json:"-"`
 	CanceledWithAPIKey bool          `json:"-"`
 }
@@ -1009,7 +1011,10 @@ type Details struct {
 	// so clients can render it without error treatment.
 	CancelReason string
 	// EndReason is Render's buildDeployEndReason (w8/m146): always set on
-	// deploy_ended and build_ended (Render requires the field), nil elsewhere.
+	// deploy_ended and build_ended (Render requires the field). On
+	// cron_job_run_ended it is set when someone canceled the run, for
+	// GraphQL's canceledBy alone (w3-routine/300): User is then that person,
+	// and otherwise who triggered the run. Nil elsewhere.
 	EndReason *EndReason
 	// StallReason is why an OPEN deploy is not progressing (w4/m112) — the
 	// operator's live diagnosis of the current revision's pods, carried on the
@@ -2129,6 +2134,9 @@ func viewFact(ev *Event, r store.ServiceEventRow) {
 	case TypeCronJobRunEnded:
 		if r.ReasonCode == store.EventReasonOOMKilled {
 			ev.Details.MemoryLimit = r.FactMemoryLimit
+		}
+		if by := callerRef(r.CanceledBy.Subject); by != nil {
+			ev.Details.EndReason = &EndReason{CanceledBy: by}
 		}
 	case TypeJobRunEnded:
 		// Feed keys carry the "fact:" prefix the SQL composition adds;

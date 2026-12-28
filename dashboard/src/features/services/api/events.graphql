@@ -99,7 +99,8 @@ query ServiceEvents(
         ...ServiceEventUserFields
       }
       # disk_snapshot_restored (w1/261, w37/m1064): who restored the snapshot
-      # and when that snapshot was taken.
+      # and when that snapshot was taken. cron_job_run_ended (w4/631): who
+      # canceled the run when reason says someone did, else who triggered it.
       user {
         ...ServiceEventUserFields
       }
@@ -154,6 +155,8 @@ query ServiceEvents(
       fromURI
       toURI
       # deploy_ended (w8/m146, w1/m762, w37/m1064): structured end reason.
+      # cron_job_run_ended (w3-routine/300): canceledBy alone, of a run someone
+      # canceled; null for every other run.
       reason {
         buildFailed {
           id

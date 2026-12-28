@@ -3110,3 +3110,99 @@ describe("ServiceEventsPage — who canceled a deploy (w3-routine/266)", () => {
     expect(screen.queryByText(/^Canceled (by|when)/)).not.toBeInTheDocument();
   });
 });
+
+// w3-routine/300: a cron run's end names who triggered it in `user`. When
+// someone canceled it, `user` and `reason.canceledBy` are that person instead.
+describe("ServiceEventsPage — who canceled or triggered a cron run (w3-routine/300)", () => {
+  const VIEWER = "dev@example.com";
+  const person = (email: string) => ({
+    id: `usr-${email}`,
+    email,
+    avatarDownload: { url: `https://api.bex.test/v1/avatars/${email}` },
+  });
+  const avatar = {
+    name: "User-uploaded Avatar for sam@example.com",
+  };
+
+  async function cronRunEnded(details: Record<string, unknown>) {
+    mockUseQuery.mockReturnValue({
+      data: {
+        serviceEvents: [
+          row("run", "cron_job_run_ended", 10, {
+            status: "succeeded",
+            user: null,
+            reason: null,
+            ...details,
+          }),
+        ],
+      },
+      loading: false,
+      refetch: vi.fn(),
+    });
+    renderEvents("app", VIEWER);
+    expect(await screen.findByText("Cron run finished")).toBeInTheDocument();
+  }
+  const canceledBy = (user: ReturnType<typeof person>) => ({
+    status: "canceled",
+    user,
+    reason: { canceledBy: user, canceledWithApiKey: false },
+  });
+
+  it("says a run the viewer canceled was canceled by you, and not that it ran by you", async () => {
+    await cronRunEnded(canceledBy(person(VIEWER)));
+
+    expect(screen.getByText("Canceled by you")).toBeInTheDocument();
+    expect(screen.queryByText("by you")).not.toBeInTheDocument();
+  });
+
+  it("names another member who canceled a run once, with their avatar", async () => {
+    await cronRunEnded(canceledBy(person("sam@example.com")));
+
+    const sentence = screen.getByTestId("deploy-canceled-by-user").closest("p");
+    expect(sentence).toHaveTextContent(/^Canceled by .*sam@example\.com$/);
+    expect(screen.getByRole("img", avatar)).toBeInTheDocument();
+    expect(screen.getAllByText(/sam@example\.com/)).toHaveLength(1);
+  });
+
+  it.each(["succeeded", "failed"])(
+    "says a run the viewer triggered that %s is by you",
+    async (status) => {
+      await cronRunEnded({ status, user: person(VIEWER) });
+
+      expect(screen.getByText("by you")).toBeInTheDocument();
+      expect(screen.queryByText(/^Canceled by/)).not.toBeInTheDocument();
+    },
+  );
+
+  it("names another member who triggered a run, with their avatar", async () => {
+    await cronRunEnded({ user: person("sam@example.com") });
+
+    expect(screen.getByText("by sam@example.com")).toBeInTheDocument();
+    expect(screen.getByRole("img", avatar)).toBeInTheDocument();
+  });
+
+  // A suspension by the platform stops a run nobody canceled.
+  it("does not say the viewer canceled a run of theirs the platform stopped", async () => {
+    await cronRunEnded({ status: "canceled", user: person(VIEWER) });
+
+    expect(screen.getByText("by you")).toBeInTheDocument();
+    expect(screen.queryByText(/^Canceled by/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a scheduled run", {}],
+    ["a scheduled run the platform stopped", { status: "canceled" }],
+    [
+      "a run an account since deleted canceled",
+      {
+        status: "canceled",
+        user: { id: "usr-gone", email: "", avatarDownload: null },
+        reason: { canceledBy: null, canceledWithApiKey: false },
+      },
+    ],
+  ])("names nobody on %s", async (_, details) => {
+    await cronRunEnded(details);
+
+    expect(screen.queryByText(/\bby\b/)).not.toBeInTheDocument();
+  });
+});

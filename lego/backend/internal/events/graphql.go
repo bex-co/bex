@@ -268,6 +268,7 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// why the kubelet evicted the instance, in Render's words.
 		"evictionReason": gqlutil.StrField(func(d Details) any { return d.EvictionReason }),
 		// deploy_ended / build_ended / pre_deploy_ended (w8/m146, w33/m751): Render's buildDeployEndReason.
+		// cron_job_run_ended (w3-routine/300): canceledBy of a run someone canceled, null for every other run.
 		"reason": &graphql.Field{Type: endReasonGQLType, Resolve: gqlutil.Field(func(d Details) any {
 			if d.EndReason == nil {
 				return nil

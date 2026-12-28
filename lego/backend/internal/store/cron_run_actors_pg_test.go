@@ -39,17 +39,21 @@ func TestPGCronRunActorsNameTheEndedEventsUser(t *testing.T) {
 		trigger   string
 		cancel    string
 		wantEvent string
+		// wantCanceler is who the event says canceled the run (w3-routine/300).
+		wantCanceler string
 	}{
-		{"web-manual-1", appv1alpha1.CronRunCanceled, "id-alice", "id-bob", "id-bob"},
+		{"web-manual-1", appv1alpha1.CronRunCanceled, "id-alice", "id-bob", "id-bob", "id-bob"},
 		// A cancel that lost the race to the run's finish names no one.
-		{"web-manual-2", appv1alpha1.CronRunSucceeded, "id-alice", "id-bob", "id-alice"},
+		{"web-manual-2", appv1alpha1.CronRunSucceeded, "id-alice", "id-bob", "id-alice", ""},
+		// A run the platform stopped names its trigger, who did not cancel it.
+		{"web-manual-3", appv1alpha1.CronRunCanceled, "id-alice", "", "id-alice", ""},
 		// A scheduled run a user canceled names the canceler.
-		{"web-29000001", appv1alpha1.CronRunCanceled, "", "id-bob", "id-bob"},
+		{"web-29000001", appv1alpha1.CronRunCanceled, "", "id-bob", "id-bob", "id-bob"},
 		// A scheduled run nobody touched names no one.
-		{"web-29000002", appv1alpha1.CronRunFailed, "", "", ""},
+		{"web-29000002", appv1alpha1.CronRunFailed, "", "", "", ""},
 	}
 	var facts []ServiceEventFact
-	want := map[string]string{}
+	want, wantCanceler := map[string]string{}, map[string]string{}
 	for i, r := range runs {
 		runID := id.Derive(id.CronRun, r.name)
 		if r.trigger != "" {
@@ -67,7 +71,7 @@ func TestPGCronRunActorsNameTheEndedEventsUser(t *testing.T) {
 			}
 		}
 		facts = append(facts, recordedRun(appID, r.name, base.Add(time.Duration(i)*time.Minute), r.status, true)...)
-		want[runID] = r.wantEvent
+		want[runID], wantCanceler[runID] = r.wantEvent, r.wantCanceler
 	}
 	if err := s.InsertServiceEventFacts(ctx, facts); err != nil {
 		t.Fatalf("insert facts: %v", err)
@@ -89,9 +93,15 @@ func TestPGCronRunActorsNameTheEndedEventsUser(t *testing.T) {
 		if row.Caller != want[row.FactRunID] {
 			t.Errorf("feed run %s names %q, want %q", row.FactRunID, row.Caller, want[row.FactRunID])
 		}
+		if got := row.CanceledBy.Subject; got != wantCanceler[row.FactRunID] {
+			t.Errorf("feed run %s was canceled by %q, want %q", row.FactRunID, got, wantCanceler[row.FactRunID])
+		}
 		lookup, err := s.GetServiceEvent(ctx, tenantID, id.Derive(id.Event, row.Key))
 		if err != nil || lookup.Event.Caller != want[row.FactRunID] {
 			t.Errorf("by-id run %s = %q (%v), want %q", row.FactRunID, lookup.Event.Caller, err, want[row.FactRunID])
+		}
+		if got := lookup.Event.CanceledBy.Subject; got != wantCanceler[row.FactRunID] {
+			t.Errorf("by-id run %s was canceled by %q, want %q", row.FactRunID, got, wantCanceler[row.FactRunID])
 		}
 	}
 	// A start names no one: Render's cron_job_run_started has no user.
