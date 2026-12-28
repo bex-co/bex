@@ -86,7 +86,9 @@ board filing or a foreign edit that was in the tree before the worker started
 is not that worker's leftover: `outcome` and the Stop hook count only what
 appeared since. It records the commit the worker started from too, so `outcome`
 can print the choices the worker's commits carry as `Decision:` lines even when
-the worker ended without a result block.
+the worker ended without a result block. And it warns, without refusing, when
+LABEL is not the `next` the session's last `board` named, or when no `board`
+ran since the last dispatch.
 
 A drained workstream may also run routines listed in
 `.pm/<wN>/routine/README.md` on origin/main. A routine is a named row holding
@@ -2022,7 +2024,13 @@ def cmd_dispatch(label: str) -> None:
     if found:
         hand_over(*found.groups())
     state["blocks"] = 0
+    # A pick `board` did not make may have a reason, so this only says so.
+    nxt = state.pop("next", None)
     write_json(path, state)
+    if not again and nxt is None:
+        print(f"loopx guard: warning: no `board` since the last dispatch, so {label} may not be next: run it before you launch the worker")
+    elif not again and not same_item(nxt, label):
+        print(f"loopx guard: warning: `board` named {nxt or 'nothing'} next, not {label}: launch it only for a reason you can name in one line")
     print(f"loopx guard: {label} in flight; launch its worker, then end the turn")
 
 
@@ -2399,6 +2407,11 @@ def cmd_board(workstream: str) -> None:
         nxt = f"routine:{due['name']}"
     else:
         nxt = None
+    mark = calling_session()
+    if mark is not None and mark.is_file():
+        state = read_json(mark)
+        if state.get("workstream") == workstream and not state.get("inflight"):  # else a worker's own look
+            write_json(mark, state | {"next": nxt or ""})  # for `dispatch` to compare
     routine = {"due": due, "next_in": schedule.get("next_in")}
     if schedule.get("problems"):
         routine["problems"] = schedule["problems"]
@@ -2835,7 +2848,9 @@ def main() -> None:
         cmd_wait(args[1], options)
     elif args[0] == "outcome" and len(args) >= 3:
         rest = args[3:]
-        cmd_outcome(args[1], args[2], [arg for arg in rest if arg != "--check"], settle="--check" not in rest)
+        # A result block writes its commits `a, b`, and `-` for none.
+        shas = [sha for arg in rest if arg != "--check" for sha in re.split(r"[,\s]+", arg) if sha not in ("", "-")]
+        cmd_outcome(args[1], args[2], shas, settle="--check" not in rest)
     elif args[0] == "pushcheck":
         cmd_pushcheck(args[1:])
     elif args[0] == "board" and len(args) == 2:

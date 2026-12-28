@@ -966,6 +966,10 @@ class RemoteTest(RemoteFixture):
         self.assertEqual(unknown["missing_commits"], ["deadbeef1"])
         self.assertFalse(unknown["ok"])
         self.assertEqual(self.run_guard("outcome", "w2", "001", "not-a-sha").returncode, 2)
+        # As a result block writes them: `commits: a, b`, or `-` for none.
+        listed = json.loads(self.run_guard("outcome", "w2", "001", f"{sha[:9]},", "deadbeef1,deadbeef2").stdout)
+        self.assertEqual(listed["missing_commits"], ["deadbeef1", "deadbeef2"])
+        self.assertTrue(json.loads(self.run_guard("outcome", "w2", "001", "-").stdout)["ok"])
 
     def test_an_item_still_open_is_never_ok(self) -> None:
         self.write(".pm/w2/m4/README.md", "open\n")
@@ -1006,6 +1010,21 @@ class InflightTest(GuardFixture):
         self.assertEqual(self.marks(), [A])
         self.assertIn("settled w2/m53", self.run_guard("settle", session=A).stdout)
         self.assertEqual(self.stop(A)["decision"], "block")
+
+    def test_dispatch_warns_when_board_named_another_item(self) -> None:
+        # A loop that dispatched from memory launched the wrong item three times.
+        dispatch = lambda label: self.run_guard("dispatch", label, session=A).stdout  # noqa: E731
+        self.run_guard("start", "w2", session=A)
+        self.assertIn("no `board` since the last dispatch", dispatch("w2/m53"))
+        self.assertNotIn("warning", dispatch("w2/m53"), "the same worker marked again")
+        self.run_guard("settle", session=A)
+        self.assertEqual(json.loads(self.run_guard("board", "w2", session=A).stdout)["next"], "w2/m53")
+        other = dispatch("w2/089.md")
+        self.assertIn("`board` named w2/m53 next, not w2/089.md", other)
+        self.assertIn("w2/089.md in flight", other)
+        self.run_guard("settle", session=A)
+        self.run_guard("board", "w2", session=A)
+        self.assertNotIn("warning", dispatch("w2/m53"))
 
     def test_starting_the_same_loop_again_keeps_its_running_worker(self) -> None:
         # A resumed or compacted session runs the preconditions again. Without
