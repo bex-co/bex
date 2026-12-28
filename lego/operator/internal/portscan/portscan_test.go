@@ -31,20 +31,22 @@ import (
 // A listener on the scanned address is found; the closed ports around it are
 // refused, which is what proves the host reachable.
 func TestScanFindsTheListeningPorts(t *testing.T) {
+	// Below the ephemeral ranges, as in the next test. Two ports from :0 lie a
+	// third of that range apart on average, and the scan between them connected
+	// to the listeners of every test running beside this one.
 	ports := make([]int, 0, 2)
-	for range 2 {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
+	for port := 29000; port < 29100 && len(ports) < 2; port++ {
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 		if err != nil {
-			t.Skipf("no loopback listener: %v", err)
+			continue
 		}
 		defer func() { _ = l.Close() }()
-		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
+		ports = append(ports, port)
 	}
-	slices.Sort(ports)
+	if len(ports) < 2 {
+		t.Skip("no two free loopback ports in 29000..29099")
+	}
 	low, high := ports[0]-3, ports[1]+3
-	if low < 1 {
-		low = 1
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	got, err := Dialer{Low: low, High: high}.Scan(ctx, "127.0.0.1")

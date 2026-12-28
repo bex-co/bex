@@ -112,7 +112,7 @@ func waitForDials(t *testing.T, dials *atomic.Int64, want int64) {
 	deadline := time.Now().Add(5 * time.Second)
 	for dials.Load() < want {
 		if time.Now().After(deadline) {
-			t.Fatalf("backend dials = %d, want %d: the proxy shed an admissible client", dials.Load(), want)
+			t.Fatalf("backend dials = %d, want %d: a client was shed, or its dial failed", dials.Load(), want)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
