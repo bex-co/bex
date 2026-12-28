@@ -5,7 +5,8 @@
 # wait expects each DaemonSet's own pinned image. The static-server mode waits
 # for the Deployment's rollout only when its pin moved. The operator mode (w5/196) waits for Argo's rollout of the
 # pinned digest and restarts the operator only when that rollout does not
-# converge or an input it reads at start changed. A failed wait prints both
+# converge or an input it reads at start changed, and so do the api,
+# ssh-gateway and dashboard modes (w33/m1199). A failed wait prints both
 # proxies' state and nothing a public log must not carry, and still fails
 # (w1/195). proxy-pin and kubectl are shell fakes; nothing leaves the host.
 set -euo pipefail
@@ -609,7 +610,8 @@ else
 fi
 
 # --- operator ----------------------------------------------------------------
-# A fake kubectl for the operator Deployment, all state under $FAKE_OP:
+# A fake kubectl for one Deployment, the operator's unless $FAKE_NS and
+# $FAKE_NAME name another, all state under $FAKE_OP:
 #   image (+ image.next after image.after polls)  the manager's template image
 #   deployment.json                               what `get -o json` answers
 #   secret_<name> / configmap_<name>              an input's "<uid>:<rv>" (absent: no file)
@@ -620,8 +622,9 @@ mkdir -p "$tmp/opbin"
 cat >"$tmp/opbin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_OP/calls"
+ns="${FAKE_NS:-bex-system}" name="${FAKE_NAME:-bex-controller-manager}"
 case "$*" in
-  "-n bex-system get deployment bex-controller-manager -o jsonpath="*)
+  "-n $ns get deployment $name -o jsonpath="*)
     if [ -f "$FAKE_OP/image.next" ]; then
       polls=$(($(cat "$FAKE_OP/image.polls" 2>/dev/null || echo 0) + 1))
       echo "$polls" >"$FAKE_OP/image.polls"
@@ -629,21 +632,21 @@ case "$*" in
     fi
     cat "$FAKE_OP/image" 2>/dev/null || exit 1
     ;;
-  "-n bex-system get deployment bex-controller-manager -o json")
+  "-n $ns get deployment $name -o json")
     cat "$FAKE_OP/deployment.json"
     ;;
-  "-n bex-system get secret/"* | "-n bex-system get configmap/"*)
+  "-n $ns get secret/"* | "-n $ns get configmap/"*)
     [ ! -f "$FAKE_OP/read-fails" ] || { echo "the server is currently unable to handle the request" >&2; exit 1; }
     cat "$FAKE_OP/${4/\//_}" 2>/dev/null || true
     ;;
-  "-n bex-system rollout status deployment/bex-controller-manager --timeout="*)
+  "-n $ns rollout status deployment/$name --timeout="*)
     n=$(($(cat "$FAKE_OP/status.n" 2>/dev/null || echo 0) + 1))
     echo "$n" >"$FAKE_OP/status.n"
     rc="$(sed -n "${n}p" "$FAKE_OP/status-rcs" 2>/dev/null)"
     exit "${rc:-0}"
     ;;
-  "-n bex-system rollout restart deployment/bex-controller-manager") ;;
-  "-n bex-system annotate deployment bex-controller-manager --overwrite bex.co/start-inputs="*) ;;
+  "-n $ns rollout restart deployment/$name") ;;
+  "-n $ns annotate deployment $name --overwrite bex.co/start-inputs="*) ;;
   *) echo "unexpected kubectl $*" >&2; exit 2 ;;
 esac
 EOF
@@ -669,23 +672,23 @@ op_setup() {
     spec: {template: {spec: $spec}}}' >"$tmp/op/deployment.json"
 }
 
-# op_run <label> <want rc>: runs the operator mode against $FAKE_OP.
+# op_run <label> <want rc>: runs the operator mode, or $OP_MODE, against $FAKE_OP.
 op_run() {
   local got=0
-  PATH="$tmp/opbin:$PATH" FAKE_OP="$tmp/op" OPERATOR_IMAGE="${OP_PINNED-$pinned}" \
-    OPERATOR_WAIT_SECONDS=2 OPERATOR_POLL_SECONDS=0.1 "$SCRIPT" operator >"$tmp/out" 2>&1 || got=$?
+  env PATH="$tmp/opbin:$PATH" FAKE_OP="$tmp/op" "${OP_IMAGE_VAR:-OPERATOR_IMAGE}=${OP_PINNED-$pinned}" \
+    OPERATOR_WAIT_SECONDS=2 OPERATOR_POLL_SECONDS=0.1 "$SCRIPT" "${OP_MODE:-operator}" >"$tmp/out" 2>&1 || got=$?
   if [ "$got" -ne "$2" ]; then
     fail "$1: exit $got, want $2: $(cat "$tmp/out")"
     return 1
   fi
 }
 
-restarts() { grep -c '^-n bex-system rollout restart ' "$tmp/op/calls" || true; }
-statuses() { grep -c '^-n bex-system rollout status ' "$tmp/op/calls" || true; }
+restarts() { grep -c "^-n ${FAKE_NS:-bex-system} rollout restart " "$tmp/op/calls" || true; }
+statuses() { grep -c "^-n ${FAKE_NS:-bex-system} rollout status " "$tmp/op/calls" || true; }
 # The value the run recorded, or "-" when it recorded none.
 recorded() {
   local line
-  line="$(grep '^-n bex-system annotate ' "$tmp/op/calls" || true)"
+  line="$(grep "^-n ${FAKE_NS:-bex-system} annotate " "$tmp/op/calls" || true)"
   [ -n "$line" ] && printf '%s' "${line#*bex.co/start-inputs=}" || printf -- '-'
 }
 
@@ -781,6 +784,78 @@ op_setup "$pinned" - '{"initContainers":[{"name":"init","env":[{"name":"T","valu
     "env":[{"name":"C","valueFrom":{"configMapKeyRef":{"name":"cfg","key":"c"}}},{"name":"Z","valueFrom":{"secretKeyRef":{"name":"zeta","key":"z"}}}]}]}'
 printf 'u1:1' >"$tmp/op/configmap_cfg" && printf 'u2:2' >"$tmp/op/secret_alpha" && printf 'u3:3' >"$tmp/op/secret_zeta"
 op_case "env, envFrom and init containers all count as start inputs" 0 1 "configmap/cfg=u1:1,secret/alpha=u2:2,secret/zeta=u3:3"
+
+# The operator reloads the certificates it mounts, so a renewed one is not a
+# reason to restart it.
+op_setup "$pinned" "$current" '{"volumes":[{"name":"webhook-certs","secret":{"secretName":"webhook-server-cert"}}],
+  "containers":[{"name":"manager","env":[{"name":"K","valueFrom":{"secretKeyRef":{"name":"bex-disk-snapshot","key":"k"}}}]}]}'
+printf '%s' "${uid}:41" >"$tmp/op/secret_bex-disk-snapshot" && printf '%s' "${uid}:99" >"$tmp/op/secret_webhook-server-cert"
+op_case "a certificate the operator mounts was renewed: no restart" 0 0 -
+
+# --- api, ssh-gateway, dashboard (w33/m1199) ---------------------------------
+# The operator's rule on the three other Deployments a deploy rolls, each in
+# its own namespace, by its own container and pin. Their pods read what they
+# mount once, at start, so a mounted Secret counts like one named in env.
+export FAKE_NS FAKE_NAME
+for target in "api bex-system bex-api api OPERATOR_IMAGE" \
+  "ssh-gateway bex-system bex-ssh-gateway ssh-gateway OPERATOR_IMAGE" \
+  "dashboard dashboard dashboard dashboard DASHBOARD_PINNED_IMAGE"; do
+  read -r OP_MODE FAKE_NS FAKE_NAME container OP_IMAGE_VAR <<<"$target"
+  spec="$(jq -nc --arg c "$container" '{
+    volumes: [{name: "key", secret: {secretName: "host-key"}},
+      {name: "bundle", projected: {sources: [{secret: {name: "bundle-key"}}, {configMap: {name: "bundle-ca"}},
+        {serviceAccountToken: {path: "token"}}]}},
+      {name: "conf", configMap: {name: "conf"}}, {name: "tmp", emptyDir: {}}],
+    containers: [{name: $c, env: [{name: "T", valueFrom: {secretKeyRef: {name: "token", key: "t"}}}]}]}')"
+  before="configmap/bundle-ca=u1:1,configmap/conf=u2:1,secret/bundle-key=u3:1,secret/host-key=u4:1,secret/token=u5:1"
+  # three_setup <running image> <recorded inputs, "-" for none>: every input at its first version.
+  three_setup() {
+    op_setup "$1" "$2" "$spec"
+    printf 'u1:1' >"$tmp/op/configmap_bundle-ca" && printf 'u2:1' >"$tmp/op/configmap_conf"
+    printf 'u3:1' >"$tmp/op/secret_bundle-key" && printf 'u4:1' >"$tmp/op/secret_host-key" && printf 'u5:1' >"$tmp/op/secret_token"
+  }
+
+  three_setup "$pinned" "$before"
+  op_case "$OP_MODE: Argo already rolled the pin and no start input changed: no restart" 0 0 -
+  grep -qF "jsonpath={.spec.template.spec.containers[?(@.name==\"$container\")].image}" "$tmp/op/calls" &&
+    grep -q "^$FAKE_NAME runs $pinned .*: not restarted\$" "$tmp/out" &&
+    echo "ok: $OP_MODE reads the image of the container $container, and the log says why it stands" ||
+    fail "$OP_MODE read another container or gave no reason: $(cat "$tmp/op/calls" "$tmp/out")"
+
+  three_setup "$previous" "$before"
+  printf '%s' "$pinned" >"$tmp/op/image.next" && echo 3 >"$tmp/op/image.after"
+  op_case "$OP_MODE: the template reaches the pin after Argo syncs: no restart" 0 0 -
+
+  three_setup "$previous" "$before"
+  op_case "$OP_MODE: a template that never gets the pin fails without a restart" 1 0 -
+
+  three_setup "$pinned" "$before" && printf 'u5:2' >"$tmp/op/secret_token"
+  op_case "$OP_MODE: a Secret in env was rewritten: one restart, then the new record" 0 1 "${before%u5:1}u5:2"
+
+  three_setup "$pinned" "$before" && printf 'u4:2' >"$tmp/op/secret_host-key"
+  op_case "$OP_MODE: a mounted Secret was rewritten: one restart, then the new record" 0 1 "${before/host-key=u4:1/host-key=u4:2}"
+  grep -q 'changed: secret/host-key$' "$tmp/out" && ! grep -q 'u4' "$tmp/out" &&
+    echo "ok: $OP_MODE names the mounted Secret, not its uid or resourceVersion" ||
+    fail "$OP_MODE: the restart's reason is not the Secret's name alone: $(cat "$tmp/out")"
+
+  three_setup "$pinned" "$before" && printf 'u1:2' >"$tmp/op/configmap_bundle-ca" && printf 'u3:2' >"$tmp/op/secret_bundle-key"
+  op_case "$OP_MODE: a projected Secret and ConfigMap were rewritten: one restart" 0 1 \
+    "configmap/bundle-ca=u1:2,configmap/conf=u2:1,secret/bundle-key=u3:2,secret/host-key=u4:1,secret/token=u5:1"
+
+  three_setup "$pinned" "$before" && printf '1\n0\n' >"$tmp/op/status-rcs"
+  op_case "$OP_MODE: a rollout that has not converged: one restart, nothing new to record" 0 1 -
+
+  three_setup "$pinned" "$before" && printf '1\n1\n' >"$tmp/op/status-rcs"
+  op_case "$OP_MODE: a rollout that converges neither before nor after its restart fails" 1 1 -
+
+  three_setup "$pinned" -
+  op_case "$OP_MODE: no deploy recorded its start inputs yet: one restart, then the record" 0 1 "$before"
+
+  three_setup "$pinned" "$before" && : >"$tmp/op/calls"
+  OP_PINNED="" op_run "$OP_MODE: no pin recorded fails at once" 1 && [ ! -s "$tmp/op/calls" ] &&
+    echo "ok: $OP_MODE: no pin recorded fails at once" || fail "$OP_MODE: an empty $OP_IMAGE_VAR still called kubectl"
+done
+unset FAKE_NS FAKE_NAME OP_MODE OP_IMAGE_VAR
 
 # --- static-server (w37/m1136) -----------------------------------------------
 # A fake kubectl for bex-static-server, all state under $FAKE_SS:

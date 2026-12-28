@@ -19,19 +19,19 @@
 #       PG_SNI_PROXY_IMAGE= and STATIC_SERVER_IMAGE= (image@digest) to
 #       $GITHUB_ENV when it is set.
 #
-#   operator-pins.sh operator
-#       Waits until the operator Deployment's template carries the image the
-#       write-back pinned for controller= ($OPERATOR_IMAGE), then for its
-#       rollout. Argo CD rolls the operator on every pin commit, so the deploy
-#       does not restart it as well (w5/196): that re-pulled the same digest,
+#   operator-pins.sh operator | api | ssh-gateway | dashboard
+#       Waits until the Deployment's template carries the image the write-back
+#       pinned for it ($OPERATOR_IMAGE, for the dashboard
+#       $DASHBOARD_PINNED_IMAGE), then for its rollout. Argo CD rolls each of
+#       them on the pin commit, so the deploy does not restart them as well
+#       (w5/196, w33/m1199): that re-pulled the same digest, for the operator
 #       a second leader handover and a second sweep of every App. It restarts
-#       the operator once only when the rollout has not converged within
-#       OPERATOR_SETTLE_SECONDS (default 180), which resets crash backoff, or
-#       when an input the manager reads only at start changed since the last
-#       deploy: a Secret or ConfigMap its pod template reads through env or
-#       envFrom, recorded by uid and resourceVersion in the Deployment's
-#       bex.co/start-inputs annotation. Mounted volumes refresh in place.
-#       OPERATOR_WAIT_SECONDS (default 600) bounds the image wait.
+#       one once only when its rollout has not converged within
+#       OPERATOR_SETTLE_SECONDS (default 180 for the operator, 300 for the
+#       others), which resets crash backoff, or when a Secret or ConfigMap its
+#       pods read only at start changed since the last deploy
+#       (lib/start-inputs.sh). OPERATOR_WAIT_SECONDS (default 600) bounds the
+#       image wait.
 #
 #   operator-pins.sh wait
 #       Waits until each SNI proxy DaemonSet's template carries the image the
@@ -65,6 +65,8 @@
 set -euo pipefail
 
 lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+# shellcheck source=lib/start-inputs.sh
+. "$lib/start-inputs.sh"
 # The pins the write-back holds while their binary is unchanged.
 held=(kv-sni-proxy pg-sni-proxy static-server)
 
@@ -217,10 +219,10 @@ wait_for_new_pods() {
 # Waits until <kind> <name>'s template image (read by <jsonpath>) is
 # <expected>, polling every <poll> seconds for up to <seconds>, and fails
 # naming what it found otherwise.
-await_template_image() { # <kind> <name> <jsonpath> <expected> <seconds> <poll>
+await_template_image() { # <kind> <name> <jsonpath> <expected> <seconds> <poll> [namespace]
   local expected="$4" deadline=$((SECONDS + $5)) actual=""
   while :; do
-    actual="$(kubectl -n bex-system get "$1" "$2" -o jsonpath="$3" 2>/dev/null || true)"
+    actual="$(kubectl -n "${7:-bex-system}" get "$1" "$2" -o jsonpath="$3" 2>/dev/null || true)"
     [ "${actual}" = "${expected}" ] && break
     ((SECONDS < deadline)) || break
     sleep "$6"
@@ -263,7 +265,7 @@ wait_for_proxies() {
 wait_for_static_server() {
   local expected="${STATIC_SERVER_IMAGE:-}" operator_image="${OPERATOR_IMAGE:-}"
   [ -n "$expected" ] || die "no image was pinned for bex-static-server (\$STATIC_SERVER_IMAGE is empty): did the write-back run?"
-  [ -n "$operator_image" ] || die "no image was pinned for ${operator} (\$OPERATOR_IMAGE is empty): did the write-back run?"
+  [ -n "$operator_image" ] || die "no image was pinned for bex-controller-manager (\$OPERATOR_IMAGE is empty): did the write-back run?"
   if [ "$expected" != "$operator_image" ]; then
     echo "bex-static-server: its pin is held at ${expected##*@}: no roll to wait for"
     return 0
@@ -274,65 +276,38 @@ wait_for_static_server() {
     die "bex-static-server did not roll out onto ${expected##*@}"
 }
 
-operator=bex-controller-manager
-inputs_annotation=bex.co/start-inputs
+# Waits until <deployment>'s <container> carries the image the write-back pinned
+# for it (<variable>), then for Argo's rollout of it, and restarts it once only
+# when that rollout has not converged or something its pods read at start
+# changed since the last deploy (lib/start-inputs.sh).
+roll_pinned() { # <namespace> <deployment> <container> <variable> <settle seconds>
+  local namespace="$1" name="$2" expected="${!4:-}"
+  [ -n "$expected" ] || die "no image was pinned for ${name} (\$$4 is empty): did the write-back run?"
+  await_template_image deployment "$name" "{.spec.template.spec.containers[?(@.name==\"$3\")].image}" \
+    "$expected" "${OPERATOR_WAIT_SECONDS:-600}" "${OPERATOR_POLL_SECONDS:-5}" "$namespace" || exit 1
 
-# The Secrets and ConfigMaps the operator Deployment <json> reads through env
-# or envFrom, as sorted comma-separated `<kind>/<name>=<uid>:<resourceVersion>`
-# (`=absent` for a missing optional one). Fails when one cannot be read.
-start_inputs() {
-  local refs ref state
-  refs="$(jq -r '
-    .spec.template.spec | [(.containers // [])[], (.initContainers // [])[]]
-    | [.[] | ((.env // [])[] | .valueFrom // empty
-          | (.secretKeyRef // empty | "secret/\(.name)"), (.configMapKeyRef // empty | "configmap/\(.name)")),
-        ((.envFrom // [])[]
-          | (.secretRef // empty | "secret/\(.name)"), (.configMapRef // empty | "configmap/\(.name)"))]
-    | unique[]' <<<"$1")" || return 1
-  for ref in $refs; do
-    state="$(kubectl -n bex-system get "$ref" --ignore-not-found \
-      -o jsonpath='{.metadata.uid}:{.metadata.resourceVersion}')" || return 1
-    printf '%s=%s\n' "$ref" "${state:-absent}"
-  done | paste -sd, -
-}
-
-roll_operator() {
-  local expected="${OPERATOR_IMAGE:-}"
-  [ -n "$expected" ] || die "no image was pinned for ${operator} (\$OPERATOR_IMAGE is empty): did the write-back run?"
-  await_template_image deployment "$operator" '{.spec.template.spec.containers[?(@.name=="manager")].image}' \
-    "$expected" "${OPERATOR_WAIT_SECONDS:-600}" "${OPERATOR_POLL_SECONDS:-5}" || exit 1
-
-  local reason="" deployment="" inputs="" recorded="" inputs_read=1
-  if ! kubectl -n bex-system rollout status "deployment/${operator}" --timeout="${OPERATOR_SETTLE_SECONDS:-180}s"; then
+  local reason="" inputs="" recorded="" inputs_read=1
+  if ! kubectl -n "$namespace" rollout status "deployment/${name}" --timeout="${OPERATOR_SETTLE_SECONDS:-$5}s"; then
     reason="its rollout has not converged"
   fi
-  deployment="$(kubectl -n bex-system get deployment "$operator" -o json)" &&
-    recorded="$(jq -r --arg key "$inputs_annotation" '.metadata.annotations[$key] // ""' <<<"$deployment")" &&
-    inputs="$(start_inputs "$deployment")" || inputs_read=0
+  read_start_inputs "$namespace" "$name" || inputs_read=0
   if [ -z "$reason" ]; then
     if [ "$inputs_read" -eq 0 ]; then
       reason="its start inputs could not be read"
     elif [ -z "$recorded" ] && [ -n "$inputs" ]; then
       reason="no deploy has recorded its start inputs yet"
     elif [ "$inputs" != "$recorded" ]; then
-      # Names only: the uid and resourceVersion stay out of the public log.
-      reason="a Secret or ConfigMap it reads at start changed: $(comm -3 \
-        <(tr , '\n' <<<"$recorded" | sort) <(tr , '\n' <<<"$inputs" | sort) |
-        tr -d '\t' | cut -d= -f1 | sort -u | paste -sd' ' -)"
+      reason="a Secret or ConfigMap it reads at start changed: $(changed_start_inputs)"
     fi
   fi
 
   if [ -n "$reason" ]; then
-    echo "restarting ${operator} once: ${reason}"
-    kubectl -n bex-system rollout restart "deployment/${operator}"
-    kubectl -n bex-system rollout status "deployment/${operator}" --timeout=300s ||
-      die "${operator} did not converge after its restart"
+    restart_once "$namespace" "$name" "$reason" || die "${name} did not converge after its restart"
   else
-    echo "${operator} runs ${expected} from Argo's rollout and its start inputs are unchanged: not restarted"
+    echo "${name} runs ${expected} from Argo's rollout and its start inputs are unchanged: not restarted"
   fi
-  # Every running pod started after these inputs were written: record them.
-  if [ "$inputs_read" -eq 1 ] && [ "$inputs" != "$recorded" ]; then
-    kubectl -n bex-system annotate deployment "$operator" --overwrite "${inputs_annotation}=${inputs}"
+  if [ "$inputs_read" -eq 1 ]; then
+    record_start_inputs "$namespace" "$name"
   fi
 }
 
@@ -347,13 +322,25 @@ case "${1:-}" in
     ;;
   operator)
     [ "$#" -eq 1 ] || die "usage: operator-pins.sh operator"
-    roll_operator
+    roll_pinned bex-system bex-controller-manager manager OPERATOR_IMAGE 180
+    ;;
+  api)
+    [ "$#" -eq 1 ] || die "usage: operator-pins.sh api"
+    roll_pinned bex-system bex-api api OPERATOR_IMAGE 300
+    ;;
+  ssh-gateway)
+    [ "$#" -eq 1 ] || die "usage: operator-pins.sh ssh-gateway"
+    roll_pinned bex-system bex-ssh-gateway ssh-gateway OPERATOR_IMAGE 300
+    ;;
+  dashboard)
+    [ "$#" -eq 1 ] || die "usage: operator-pins.sh dashboard"
+    roll_pinned dashboard dashboard dashboard DASHBOARD_PINNED_IMAGE 300
     ;;
   static-server)
     [ "$#" -eq 1 ] || die "usage: operator-pins.sh static-server"
     wait_for_static_server
     ;;
   *)
-    die "usage: operator-pins.sh write <bex.yaml> <image> <digest> | wait | operator | static-server"
+    die "usage: operator-pins.sh write <bex.yaml> <image> <digest> | wait | operator | api | ssh-gateway | dashboard | static-server"
     ;;
 esac
