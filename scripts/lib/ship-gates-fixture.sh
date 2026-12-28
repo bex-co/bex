@@ -188,6 +188,19 @@ if grep -vxF -f deploy/gitops/base/values/grafana.values.yaml deploy/gitops/base
   exit 1
 fi
 STUB
+# Its other half, on the same lists: fails, as scripts/obs-scrape-keep-check.sh
+# does, for each alert the scrape configuration does not name, and lists files
+# with git, as it does.
+printf 'Drawn\nUndrawn\nNewer\n' >"$repo/deploy/gitops/base/prometheus.yaml"
+cat >"$repo/scripts/obs-scrape-keep-check.sh" <<STUB
+#!/bin/sh
+cd "\$(dirname "\$0")/.." && echo ran >>"$tmp/keep.log"
+git ls-files --cached --others deploy | grep -q . || { echo "FAIL: found no reader" >&2; exit 1; }
+if grep -vxF -f deploy/gitops/base/prometheus.yaml deploy/gitops/base/rules/alerting_rules.yml >"$tmp/dropped"; then
+  sed 's/^/FAIL: /; s/\$/ is kept by no scrape job/' "$tmp/dropped" >&2
+  exit 1
+fi
+STUB
 cat >"$repo/scripts/backend-test-deps.sh" <<STUB
 #!/bin/sh
 echo "deps \$1" >>"$tmp/cli.log"

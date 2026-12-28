@@ -187,7 +187,9 @@
 #      (scripts/obs-coverage-check.sh, under a second). Blocks: three alerts
 #      without a panel turned gitops.yml red in two weeks (fixed by 01794b731e,
 #      d3d96a67e9 and 5956e2a1f8). An alert the merge base already left without
-#      one only warns.
+#      one only warns. The same for a change to the rules, the dashboards or the
+#      scrape configuration that reads a metric its scrape job drops
+#      (scripts/obs-scrape-keep-check.sh, about 3 seconds; 2b5c499580).
 #  32. The push changes a path scripts.yml runs on (read from the workflow),
 #      and one of its static checks or a fast script test the push can break
 #      fails at HEAD, again when run alone, and not at the merge base
@@ -709,6 +711,10 @@ traefik_plugins_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/c
 alert_panel_inputs=(deploy/gitops/base/rules/alerting_rules.yml deploy/gitops/base/values/grafana.values.yaml
   scripts/obs-coverage-check.sh)
 alert_panels_changed=$(git diff --name-only "$base"...HEAD -- "${alert_panel_inputs[@]}")
+# Its readers are most of the tree, which would run it on nearly every push:
+# only the rules, the dashboards and the scrape configuration start it.
+scrape_keep_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/base/prometheus.yaml \
+  deploy/gitops/base/rules/alerting_rules.yml deploy/gitops/base/values/grafana.values.yaml scripts/obs-scrape-keep-check.sh)
 # Gate 33: what each generator reads and the copy it writes. controller-gen
 # reads the types, and markers in any file of the operator: those that hold one
 # on either side of the change, as a marker removed changes a copy too. Of the
@@ -943,6 +949,17 @@ if [ -n "$alert_panels_changed" ]; then
     "this push leaves an alert without a Grafana panel; draw its series in deploy/gitops/base/values/grafana.values.yaml, or waive it with the reason in scripts/obs-coverage-check.sh" \
     "alerts without a Grafana panel, already so at the merge base (gitops.yml is red on them)" \
     "${alert_panel_inputs[@]}"
+fi
+keep_errors() { # a crash gives its last line
+  local out
+  [ -e .git ] || git init -q . # the merge base's files: the check lists its readers with git
+  out=$(bash scripts/obs-scrape-keep-check.sh 2>&1) || grep '^FAIL: ' <<<"$out" || tail -n 1 <<<"$out"
+}
+if [ -n "$scrape_keep_changed" ]; then
+  block_new_errors keep_errors \
+    "this push leaves a metric something reads out of its scrape job's keep-list; add it in deploy/gitops/base/prometheus.yaml" \
+    "metrics read but not stored, already so at the merge base (gitops.yml is red on them)" \
+    deploy lego scripts .github docs
 fi
 
 # Gate 24: every divergence and ledger row that had a live owner at the merge

@@ -219,6 +219,19 @@ if gate HEAD~1; then fail "an inherited panel error hid a new one"; fi
 grep -q "UNCOVERED Newer" "$tmp/err" || fail "the panel gate did not name the new alert: $(cat "$tmp/err")"
 if grep -q "UNCOVERED Undrawn" "$tmp/err"; then fail "the panel gate blamed this push for main's alert: $(cat "$tmp/err")"; fi
 git -C "$repo" reset -q --hard HEAD~4
+# Its other half: an alert on a metric its scrape job drops, judged the same way.
+[ -e "$tmp/keep.log" ] || fail "a push that changes the alert rules did not check the keep-lists"
+rm "$tmp/keep.log"
+echo Dropped | tee -a "$rules" >>"$repo/deploy/gitops/base/values/grafana.values.yaml"
+commit "an alert on a dropped metric"
+if gate HEAD~1; then fail "an alert on a metric no scrape job keeps must block the push"; fi
+grep -q "out of its scrape job's keep-list" "$tmp/err" && grep -qx "FAIL: Dropped is kept by no scrape job" "$tmp/err" \
+  || fail "the keep-list gate did not name the metric: $(cat "$tmp/err")"
+echo Drawn >>"$rules"
+commit "an edit of the rules beside it"
+gate HEAD~1 || fail "a metric main already dropped blocked a push: $(cat "$tmp/err")"
+grep -q "warning: metrics read but not stored" "$tmp/err" || fail "an inherited dropped metric was not reported: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard HEAD~2
 echo 'export {}' >"$repo/dashboard/x.ts"
 commit dash
 rm -f "$tmp/yarn.log"
