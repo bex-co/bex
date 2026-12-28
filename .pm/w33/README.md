@@ -111,7 +111,7 @@
 
 - [ ] **044** — [A Postgres insight opens one connection to the database, not three or ten](044.md) (~20m, small) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 5, corrected by an independent verifier; sizes open three sessions in a row, a cold Top queries read ten
 
-- [ ] **040** — [OpenBao's readiness check is an HTTP read, not a run of the `bao` program](040.md) (~30m) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-27, item 5, reshaped by an independent verifier and filed by `/pm` the same day; config only, taken up when each pod is next replaced
+- [x] **040** — [OpenBao's readiness check is an HTTP read, not a run of the `bao` program](done/040.md) (~30m) — **DONE 2026-12-28**: production's StatefulSet has the new check and no pod restarted; each pod takes it when it is next replaced ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-27, item 5, reshaped by an independent verifier and filed by `/pm` the same day; config only, taken up when each pod is next replaced
 
 - [ ] **039** — [Sign off the cap on MCP listening streams, or size it otherwise](blocked/039.md) (~20m; needs the user's answer) ← the unsigned divergence in ADR018 § Surface pins and corrections, 2026-12-26 — **BLOCKED (user: keep 20 per subject, 100 per workspace and 1,000 in all with 429 and `Retry-After: 60`, or size the caps otherwise)**.
 
