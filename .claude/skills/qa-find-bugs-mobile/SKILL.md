@@ -2,7 +2,7 @@
 name: qa-find-bugs-mobile
 metadata:
   internal: true
-description: "Hunt bugs in the running bex mobile app on the iOS simulator or an Android emulator and file researched fixes through /pm. Use for native mobile QA, not the dashboard. Ships only when authorized."
+description: "Hunt bugs in the running bex mobile app on an iOS or Android simulator and file researched fixes through /pm. Use for native mobile QA, not the dashboard. Ships only when authorized."
 ---
 
 # Native mobile QA → diagnosis → researched PM filing
