@@ -29,8 +29,11 @@ package pricing
 // the coverage assertion instead of silently falling back to float.
 
 import (
+	"fmt"
 	"math"
+	"math/big"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -247,6 +250,114 @@ func TestMonthlyEstimateLinesPriceFromExactBasis(t *testing.T) {
 		if got := monthlyCents(t, est.Lines[0].StorageUSD); got != exact {
 			t.Errorf("service %d GB disk: storage line = %d cents, want %d", gb, got, exact)
 		}
+	}
+}
+
+// monthlyDisplayWant renders an exact micro-USD amount the way the monthly
+// helpers display it (three significant digits, at least two decimals,
+// half up), computed with integer arithmetic only, so the check below does
+// not share the implementation's rounding path.
+func monthlyDisplayWant(micro int64) string {
+	decimals := 2
+	switch {
+	case micro >= 1_000_000:
+		decimals = 2
+	case micro >= 100_000:
+		decimals = 3
+	case micro >= 10_000:
+		decimals = 4
+	case micro >= 1_000:
+		decimals = 5
+	default:
+		decimals = 6
+	}
+	step := int64(1)
+	for i := 0; i < 6-decimals; i++ {
+		step *= 10
+	}
+	units := (micro + step/2) / step
+	digits := fmt.Sprintf("%0*d", decimals+1, units)
+	intPart, frac := digits[:len(digits)-decimals], digits[len(digits)-decimals:]
+	for decimals > 2 && strings.HasSuffix(frac, "0") {
+		frac = frac[:len(frac)-1]
+		decimals--
+	}
+	return intPart + "." + frac
+}
+
+// exactMonthlyMicro is rate (USD per unit) times qty units, in micro-USD,
+// rounded half away from zero.
+func exactMonthlyMicro(t *testing.T, rate *big.Rat, qty int64) int64 {
+	t.Helper()
+	micro := new(big.Rat).Mul(rate, big.NewRat(qty*1_000_000, 1))
+	rounded, ok := roundRatHalfAway(micro)
+	if !ok {
+		t.Fatalf("exact micro-USD for qty %d overflows int64", qty)
+	}
+	return rounded
+}
+
+// TestMonthlyHelpersPriceFromExactBasis extends the class guard to the
+// standalone monthly helpers (the tier tables' and dialogs' billing
+// lines): each must read the cents its meter bills, not the float64 rate
+// product, which lands below exact half-cent boundaries (a 15 GB disk
+// read $2.62 from DiskMonthlyUSD while its meter bills $2.63, and 231 GB
+// $40.42 against $40.43).
+func TestMonthlyHelpersPriceFromExactBasis(t *testing.T) {
+	checked := 0
+	for _, gb := range append(rangeGB(512), 750, 1000, 4096) {
+		want := monthlyDisplayWant(exactMonthlyMicro(t, Default.diskUSD, int64(gb)*MonthSeconds))
+		if got := Default.DiskMonthlyUSD(int32(gb)); got != want {
+			t.Errorf("DiskMonthlyUSD(%d GB) = %s, want %s from the exact basis", gb, got, want)
+		}
+		checked++
+	}
+	if got := Default.DiskMonthlyUSD(15); got != "2.63" {
+		t.Errorf("DiskMonthlyUSD(15 GB) = %s, want 2.63 (the billed half-cent)", got)
+	}
+	if got := Default.DiskMonthlyUSD(231); got != "40.43" {
+		t.Errorf("DiskMonthlyUSD(231 GB) = %s, want 40.43 (the billed half-cent)", got)
+	}
+	if want := monthlyDisplayWant(exactMonthlyMicro(t, Default.customDomainUSD, MonthSeconds)); Default.CustomDomainMonthlyUSD() != want {
+		t.Errorf("CustomDomainMonthlyUSD() = %s, want %s from the exact basis", Default.CustomDomainMonthlyUSD(), want)
+	}
+	checked++
+	for tier := range Default.postgres {
+		// A Free tier's storage is included at $0 (w4/427).
+		want := "0.00"
+		if tier != "free" {
+			want = monthlyDisplayWant(exactMonthlyMicro(t, Default.storageUSD, MonthSeconds))
+		}
+		if got := Default.StorageMonthlyUSDPerGB(tier, store.ResourceKindPostgres); got != want {
+			t.Errorf("StorageMonthlyUSDPerGB(%q, postgres) = %s, want %s from the exact basis", tier, got, want)
+		}
+		checked++
+	}
+	if got := Default.StorageMonthlyUSDPerGB("pro", store.ResourceKindKeyValue); got != "0.00" {
+		t.Errorf("StorageMonthlyUSDPerGB(pro, keyvalue) = %s, want 0.00 (no Key Value storage rate)", got)
+	}
+	for _, ik := range []struct {
+		resourceKind string
+		tiers        map[string]float64
+	}{
+		{store.ResourceKindService, Default.compute},
+		{store.ResourceKindPostgres, Default.postgres},
+		{store.ResourceKindKeyValue, Default.keyvalue},
+	} {
+		for tier := range ik.tiers {
+			exact, ok := Default.exactLineCents(store.UsageKindInstanceSeconds, tier, ik.resourceKind, MonthSeconds)
+			if !ok {
+				continue
+			}
+			got, listed := Default.InstanceMonthlyUSD(tier, ik.resourceKind)
+			if !listed || got != FormatUSD(float64(exact)/100) {
+				t.Errorf("InstanceMonthlyUSD(%q, %s) = %s (listed %v), want %s from the exact basis", tier, ik.resourceKind, got, listed, FormatUSD(float64(exact)/100))
+			}
+			checked++
+		}
+	}
+	if checked < 500 {
+		t.Fatalf("guard checked only %d monthly helper cells, want the disk sizes and tier tables whole", checked)
 	}
 }
 

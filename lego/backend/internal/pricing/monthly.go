@@ -18,6 +18,9 @@ package pricing
 
 import (
 	"math"
+	"math/big"
+	"strconv"
+	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -30,6 +33,12 @@ const MonthSeconds = 2_628_000
 // catalog instance tier. listed is false for an unknown tier or resource kind;
 // a cataloged free tier returns "0.00", true.
 func (s *Sheet) InstanceMonthlyUSD(tier, resourceKind string) (usd string, listed bool) {
+	// Priced from the exact meter basis a full month bills, as the
+	// MonthlyEstimate instance line is (#643's class): the float product
+	// can land below an exact half-cent boundary and read a cent under.
+	if cents, ok := s.exactLineCents(store.UsageKindInstanceSeconds, tier, resourceKind, MonthSeconds); ok {
+		return FormatUSD(float64(cents) / 100), true
+	}
 	rate, listed := s.instanceRate(tier, resourceKind)
 	if !listed {
 		return "", false
@@ -59,7 +68,80 @@ func (s *Sheet) DiskMonthlyUSD(sizeGB int32) string {
 	if s == nil || sizeGB <= 0 {
 		return ""
 	}
+	// Priced from the exact disk basis, as MonthlyEstimate's disk line is
+	// (#657): the float product lands below the exact half-cent at many
+	// sizes (15 GB read $2.62 against the $2.63 bill, 231 GB $40.42
+	// against $40.43).
+	if s.diskUSD != nil {
+		exact := new(big.Rat).Mul(s.diskUSD, big.NewRat(int64(sizeGB)*MonthSeconds, 1))
+		return formatExactDecimal(exact, 3, 2)
+	}
 	return formatDecimal(float64(sizeGB)*s.disk*MonthSeconds, 3, 2)
+}
+
+// formatExactDecimal renders an exact amount with formatDecimal's rule
+// (sig significant digits, at least minDecimals decimals) but rounds half
+// away from zero on the exact value, where formatting the float64 product
+// lands 1 ULP below exact half-cent boundaries (and FormatFloat rounds an
+// exact tie to even): the display then reads a cent under the billed
+// amount, the drift #643-#658 restored estimate line by line.
+func formatExactDecimal(v *big.Rat, sig, minDecimals int) string {
+	if v == nil || v.Sign() == 0 {
+		return "0." + strings.Repeat("0", minDecimals)
+	}
+	neg := v.Sign() < 0
+	if neg {
+		v = new(big.Rat).Neg(v)
+	}
+	// exp is floor(log10(v)): the largest power of ten not above v.
+	ten := big.NewRat(10, 1)
+	pow := big.NewRat(1, 1)
+	exp := 0
+	for v.Cmp(new(big.Rat).Mul(pow, ten)) >= 0 {
+		pow.Mul(pow, ten)
+		exp++
+	}
+	for v.Cmp(pow) < 0 {
+		pow.Quo(pow, ten)
+		exp--
+	}
+	decimals := minDecimals
+	if exp < 0 {
+		if d := sig - 1 - exp; d > decimals {
+			decimals = d
+		}
+	}
+	scale := new(big.Rat).SetInt(pow10Int(decimals))
+	units, ok := roundRatHalfAway(new(big.Rat).Mul(v, scale))
+	if !ok {
+		f, _ := v.Float64()
+		if neg {
+			f = -f
+		}
+		return formatDecimal(f, sig, minDecimals)
+	}
+	digits := strconv.FormatInt(units, 10)
+	for len(digits) <= decimals {
+		digits = "0" + digits
+	}
+	intPart, frac := digits[:len(digits)-decimals], digits[len(digits)-decimals:]
+	for decimals > minDecimals && strings.HasSuffix(frac, "0") {
+		frac = frac[:len(frac)-1]
+		decimals--
+	}
+	out := intPart + "." + frac
+	if neg {
+		out = "-" + out
+	}
+	return out
+}
+
+func pow10Int(n int) *big.Int {
+	out := big.NewInt(1)
+	for range n {
+		out.Mul(out, big.NewInt(10))
+	}
+	return out
 }
 
 // CustomDomainMonthlyUSD returns what each custom domain beyond a plan's
@@ -69,6 +151,10 @@ func (s *Sheet) DiskMonthlyUSD(sizeGB int32) string {
 func (s *Sheet) CustomDomainMonthlyUSD() string {
 	if s == nil || s.customDomain <= 0 {
 		return ""
+	}
+	if s.customDomainUSD != nil {
+		exact := new(big.Rat).Mul(s.customDomainUSD, big.NewRat(MonthSeconds, 1))
+		return formatExactDecimal(exact, 3, 2)
 	}
 	return formatDecimal(s.customDomain*MonthSeconds, 3, 2)
 }
@@ -87,6 +173,10 @@ func (s *Sheet) StorageMonthlyUSDPerGB(tier, resourceKind string) string {
 	rate := s.rateFor(store.UsageKindStorageCapacityGBSeconds, tier, resourceKind)
 	if rate <= 0 {
 		return "0.00"
+	}
+	if s.storageUSD != nil {
+		exact := new(big.Rat).Mul(s.storageUSD, big.NewRat(MonthSeconds, 1))
+		return formatExactDecimal(exact, 3, 2)
 	}
 	return formatDecimal(rate*MonthSeconds, 3, 2)
 }
