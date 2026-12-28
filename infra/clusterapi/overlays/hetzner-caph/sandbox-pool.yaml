@@ -11,13 +11,13 @@
 # Mirrors bex-tenant-0 (baked bex-worker image) + adds: gVisor install, the
 # bex.co/pool=sandbox label, the bex.co/sandbox NoSchedule taint and kubelet
 # reservations. The generated kubeletExtraArgs use CAPI's list form
-# (server-normalized). The MachineDeployment runs bex-sandbox-k135-cpx42.
+# (server-normalized). The MachineDeployment runs bex-sandbox-k135-cx53-ipv4.
 ---
 # cpx42, 8 vCPU / 16 GB (ADR105 § Until the AX42-1 arrives, user decision
-# 2026-11-12): the cx line is out of stock in eu-central, and four agent
-# sandboxes' memory limits came to 2.1 times a cx33's. It has cx43's shape, so
-# the pool returns to a cx43 template when stock does. tenant-large, because tenant-0 holds 9
-# of the 10 servers a spread group allows.
+# 2026-11-12): the pool ran here from 2026-11-12, while the cx line was out of
+# stock in eu-central, until w22/m1232 moved it to cx53 below. The two cpx42
+# templates stay as the fallback for the next cx53 stock-out: repoint the
+# MachineDeployment to the IPv4-only one (docs/ADR053 § Fallback).
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:
@@ -46,6 +46,29 @@ spec:
         enableIPv4: true
         enableIPv6: false
       type: cpx42
+---
+# cx53, 16 vCPU / 32 GB / 320 GB (w22/m1232, the user's decision of
+# 2026-12-28). Not cx43: on 2026-12-28 the node's root filesystem held 224 GiB
+# of 300, 152 GiB of it images, and a cx43's disk is 160 GB. A cx53 has the
+# cpx42's 320 GB disk at under half its price. It moved only after a probe
+# server of the type was created in fsn1, because Hetzner's server_types list
+# is no guide to stock (docs/ADR053 § Fallback). tenant-large, because tenant-0
+# holds 9 of the 10 servers a spread group allows. IPv4 only, as every new
+# worker template (w5/m1151).
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  name: bex-sandbox-k135-cx53-ipv4
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35-r20261218
+      placementGroupName: tenant-large
+      publicNetwork:
+        enableIPv4: true
+        enableIPv6: false
+      type: cx53
 ---
 apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
 kind: KubeadmConfigTemplate
@@ -370,7 +393,7 @@ spec:
       infrastructureRef:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: HCloudMachineTemplate
-        name: bex-sandbox-k135-cpx42
+        name: bex-sandbox-k135-cx53-ipv4
 ---
 # w9/074: a sandbox machine whose bootstrap gate refused to join (or whose
 # node goes NotReady) is deleted and recreated from the current template.

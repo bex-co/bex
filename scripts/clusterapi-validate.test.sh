@@ -749,6 +749,30 @@ assert "a new worker template with no public IPv4 (no egress)" 1 "$d" "enableIPv
 d="$(fixture public-network-sandbox)"
 yq -i 'del(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-sandbox-k135-cpx42-ipv4") | .spec.template.spec.publicNetwork)' "$d/sandbox-pool.yaml"
 assert "a new sandbox template without publicNetwork" 1 "$d" "HCloudMachineTemplate/bex-sandbox-k135-cpx42-ipv4 has publicNetwork"
+
+# The sandbox pool runs one IPv4-only cx53 in tenant-large (w22/m1232). Its
+# cpx42 templates stay as the stock-out fallback, but pointing the pool at
+# either is a flip the validator must be told about.
+sandbox_md='select(.kind=="MachineDeployment" and .metadata.name=="bex-sandbox") | .spec.template.spec.infrastructureRef.name'
+sandbox_cx53='select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-sandbox-k135-cx53-ipv4") | .spec.template.spec'
+d="$(fixture sandbox-back-on-cpx42)"
+yq -i "($sandbox_md) = \"bex-sandbox-k135-cpx42\"" "$d/sandbox-pool.yaml"
+assert "the sandbox pool back on its dual-stack cpx42" 1 "$d" "bex-sandbox's HCloudMachineTemplate 'bex-sandbox-k135-cpx42' is type 'cpx42' in placement group 'tenant-large' with publicNetwork enableIPv4 'null', enableIPv6 'null' (want cx53"
+d="$(fixture sandbox-on-cpx42-ipv4)"
+yq -i "($sandbox_md) = \"bex-sandbox-k135-cpx42-ipv4\"" "$d/sandbox-pool.yaml"
+assert "the sandbox pool on its cpx42 fallback" 1 "$d" "'bex-sandbox-k135-cpx42-ipv4' is type 'cpx42' in placement group 'tenant-large' with publicNetwork enableIPv4 'true', enableIPv6 'false'"
+d="$(fixture sandbox-on-cx43)"
+yq -i "($sandbox_cx53 | .type) = \"cx43\"" "$d/sandbox-pool.yaml"
+assert "the sandbox pool on a cx43, whose disk its images outgrew" 1 "$d" "is type 'cx43' in placement group 'tenant-large'"
+d="$(fixture sandbox-dual-stack)"
+yq -i "($sandbox_cx53 | .publicNetwork.enableIPv6) = true" "$d/sandbox-pool.yaml"
+assert "the sandbox pool on a cx53 that keeps its IPv6 Primary IP" 1 "$d" "is type 'cx53' in placement group 'tenant-large' with publicNetwork enableIPv4 'true', enableIPv6 'true'"
+d="$(fixture sandbox-out-of-group)"
+yq -i "del($sandbox_cx53 | .placementGroupName)" "$d/sandbox-pool.yaml"
+assert "the sandbox pool outside every spread group" 1 "$d" "is type 'cx53' in placement group 'none'"
+d="$(fixture sandbox-template-missing)"
+yq -i "($sandbox_md) = \"bex-sandbox-k135-cx53\"" "$d/sandbox-pool.yaml"
+assert "the sandbox pool pointing at a template no overlay declares" 1 "$d" "'bex-sandbox-k135-cx53' is type 'none'"
 # HCloudMachineTemplate.Spec is immutable: CAPH's webhook refuses an edit to
 # the live dual-stack templates, so the fix is a new name, never this.
 d="$(fixture public-network-in-place)"

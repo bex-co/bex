@@ -349,6 +349,19 @@ if [ "$control_plane_type" != "cx33" ]; then
   fail=1
 fi
 
+# The sandbox pool's one node runs cx53 (w22/m1232): on 2026-12-28 its root
+# filesystem held 224 GiB, more than a cx43's 160 GB disk. It takes one Primary
+# IP like every worker, in spread group tenant-large.
+echo "==> $SANDBOX_OVERLAY sandbox pool type"
+sandbox_infra="$(yq -N 'select(.kind=="MachineDeployment" and .metadata.name=="bex-sandbox") | .spec.template.spec.infrastructureRef.name' "$SANDBOX_OVERLAY")"
+sandbox_spec="$(yq ea -o=json -I=0 -N "[select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$sandbox_infra\") | .spec.template.spec] | .[0] // {}" "$SANDBOX_OVERLAY" \
+  | jq -r '"\(.type // "none") \(.placementGroupName // "none") \(.publicNetwork.enableIPv4) \(.publicNetwork.enableIPv6)"')"
+if [ "$sandbox_spec" != "cx53 tenant-large true false" ]; then
+  read -r sb_type sb_pg sb_v4 sb_v6 <<<"$sandbox_spec"
+  echo "FAIL: bex-sandbox's HCloudMachineTemplate '$sandbox_infra' is type '$sb_type' in placement group '$sb_pg' with publicNetwork enableIPv4 '$sb_v4', enableIPv6 '$sb_v6' (want cx53 in spread group tenant-large, IPv4 only: a cx43's disk cannot hold the node's images; during a cx53 stock-out flip to bex-sandbox-k135-cpx42-ipv4 here and in the overlay — docs/ADR053 § Fallback)" >&2
+  fail=1
+fi
+
 # Autoscaler pool bounds must preserve platform quorum and route tenant
 # scale-out through a server type that fsn1 can still create.
 echo "==> $OVERLAY platform autoscaler floor"
@@ -556,7 +569,7 @@ fi
 # per GB, -216488Ki), which predicts ~31988808Ki (cx53, 32 GB) and ~64194104Ki
 # (ccx43, 64 GB); both are taken ~2% lower. Replace them with the measured
 # allocatable at w2/m250 t003.
-# cpx42 (bex-tenant-0-overflow, w22/m1231) is the sandbox node's measured
+# cpx42 (bex-tenant-0-overflow, w22/m1231) is the cpx42 sandbox node's measured
 # capacity, 15982820Ki on hetzner-prod 2026-12-27, less the 102400Ki the
 # tenant kubelet holds back (a cx43 has 15988532Ki and allocates 15886132Ki),
 # rounded down until the first overflow node is measured.
@@ -1270,7 +1283,7 @@ if grep -Eq 'wget.*\.sha(256|512)' <<<"$sandbox_prek"; then
   fail=1
 fi
 if ! grep -Fq 'test "$ARCH" = x86_64' <<<"$sandbox_prek"; then
-  echo "FAIL: sandbox bootstrap must fail closed on a non-x86_64 architecture (the pin only covers the pool's cpx32/cx33 shape)" >&2
+  echo "FAIL: sandbox bootstrap must fail closed on a non-x86_64 architecture (the pin covers x86_64 alone, which every type the pool runs is)" >&2
   fail=1
 fi
 if [ "$(echo "$sandbox_prek" | grep -c 'gvisor-x86_64.tar.gz" | sha512sum -c')" -lt 2 ]; then
