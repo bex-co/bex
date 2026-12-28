@@ -82,16 +82,16 @@ Render documents no limit, and Cloudflare's documents up to 5 GB on its Enterpri
 | Probe | Render |
 | --- | --- |
 | chunked body, 1 KiB, 10 s, 1 KiB | 200. The origin got `Content-Length: 2048` and no `Transfer-Encoding`, at once after the last chunk |
-| chunked body, 1 KiB, then 20 s | closed 15.02 s after the last byte, with `close_notify` and no answer |
+| chunked body, 1 KiB, then 20 s | closed 15.02 s after the last byte, with no answer (read as `close_notify`, which [§ How a cut ends](#how-a-cut-ends-w8-routine543) found to be no TLS close) |
 | `Expect: 100-continue` | `100 Continue` from the edge in 0.01 s. After 10 s and a second KiB, 200, and the origin saw no `Expect`. After 20 s of silence, closed 15.00 s after the last byte |
-| 1 KiB then 16 s; headers only then 20 s; half a header block then 20 s | closed at 15.01, 15.01 and 14.99 s, each with `close_notify` and no answer |
+| 1 KiB then 16 s; headers only then 20 s; half a header block then 20 s | closed at 15.01, 15.01 and 14.99 s, each with no answer (read as `close_notify`, which [§ How a cut ends](#how-a-cut-ends-w8-routine543) found to be no TLS close) |
 | half a header block, 14 s, the rest | 200 |
 | the headers one byte every 5 s for 60 s, after the request line; and from the first byte | closed at 14.98 s and 14.97 s from the end of the TLS handshake, 5 s after the last byte, with no answer |
 | HTTP/2: 1 KiB of a 2,048 B body, then 14 s | 200 |
 | HTTP/2: 1 KiB of a 2,048 B body, then 16 s or 20 s; and with no `content-length`, then 20 s | `RST_STREAM` `PROTOCOL_ERROR` on the stream 15.01 s after the last `DATA`, no `HEADERS` and no `GOAWAY`. The origin saw nothing |
 | HTTP/2: no `content-length`, 1 KiB, 10 s, 1 KiB | 200. The origin got `Content-Length: 2048` |
 
-So the headers get 15 s in all, counted from the end of the TLS handshake for a connection's first request, and the body gets 15 s for each silence. The cut sends no status line. Over TLS it is an orderly close. Over HTTP/2 only the stream ends.
+So the headers get 15 s in all, counted from the end of the TLS handshake for a connection's first request, and the body gets 15 s for each silence. The cut sends no status line. Over TLS it sends no TLS close either, which this client read as an orderly close ([§ How a cut ends](#how-a-cut-ends-w8-routine543)). Over HTTP/2 only the stream ends.
 
 ### A steady upload
 
@@ -138,6 +138,23 @@ A 1 KiB/5 s trickle sized for 6,600 s (`Content-Length` 1,352,704) started at 19
 The cause was another edge roll, bex.19 (w8-routine/530), committed at 20:21:53Z. Its pods started at 20:37:59Z and were Ready by 20:38:10Z, and the old pods were stopped from 20:38:07Z. Their 60 s `preStop` and 10 s HTTP drain ended at 20:39:17Z. bex held this upload 4,520 s, which still falls short of 6,000 s. A 6,600 s upload waits for [w37/m1149](../../.pm/w37/blocked/m1149/README.md): the edge rolled at 14:50Z, 15:31Z, 19:21Z and 20:37Z that day.
 
 The fixture lived 80 minutes and answered `404` once deleted at 20:40:31Z.
+
+## How a cut ends (w8-routine/543)
+
+**Read again** on 2026-12-28 01:36–01:41 UTC ([w8-routine/543](../../.pm/w8-routine/543.md)) on `httpbin.onrender.com` (a web service) and `wc3v.onrender.com` (a static site), request lines written by hand over TLS (HTTP/1.1 by ALPN), with Python's `ssl` told to report an end that sends no TLS close (`suppress_ragged_eofs=False`). By default it reads such an end as an orderly one, an empty read, which is how the client of [§ What the build copies](#what-the-build-copies-w37m1148) read every cut as `close_notify`: with the default, the 1 KiB of 2 KiB row below read `close_notify` at 15.02 s again.
+
+| Request | Render's edge |
+| --- | --- |
+| `POST` with `Content-Length: 3` and no body; 1 KiB of a 2 KiB body | no answer; the connection ends 15.06 s after the header and 15.01 s after the last byte, with no TLS close |
+| error `1000` (`CDN-Loop: cloudflare; loops=16`) with no body or 1 of 3 bytes; `FOO` with 1 of 3 bytes | no answer; it ends 15.01–15.07 s after the last byte, with no TLS close |
+| the static site: a `POST` with no body, and one with 256 header fields and no body | no answer; it ends 15.02–15.07 s after the header, with no TLS close |
+| half a header block | no answer; it ends 14.96 s after it, with no TLS close |
+| nothing after the handshake | it ends 14.96 s after the handshake, with a TLS close |
+| HTTP/2: error `1000` with `content-length: 3` and no `DATA` | `RST_STREAM` `PROTOCOL_ERROR` 15.04 s after the `HEADERS`, and no answer |
+
+So Render's edge ends an HTTP/1.1 request it cuts at 15 s with no TLS close once any of it has come, whether it refuses the request or would pass it on, and gives a connection that sent nothing its TLS close.
+
+**bex answered** on production (`bex.31`, `sbx-00000000000000000000--8080.onbex.co`, the same client, 01:37–01:41 UTC) a `POST` with no body, error `1000` with no body, half a header block and 1 KiB of 2 KiB with no answer and `close_notify` 15.16–15.37 s after the last byte, and a connection that sent nothing with `close_notify` at 15.17 s. Patch `0026` of the build ends the first four with no TLS close ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)). Over HTTP/2 bex answered error `1000` at once, where Render's edge waits for the body.
 
 ## What differs, and who builds it
 

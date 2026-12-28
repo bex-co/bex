@@ -107,12 +107,12 @@
 # patches/0015-net-http-end-a-request-whose-body-stops-coming-as-render-s-edge-does.patch
 # adds Server.ReadGapTimeout: each read of a request's body waits that long
 # for its next bytes, and when one runs out the request ends with no answer,
-# an HTTP/1 connection closed with an orderly TLS close and an HTTP/2 stream
-# reset with PROTOCOL_ERROR, as Render's edge ends a request whose client
-# sends nothing for 15 seconds; a body that keeps coming is not cut, and the
-# wait for the answer, the keep-alive wait and a hijacked connection keep no
-# gap. With it set, a request ReadTimeout cuts gets no answer either
-# (w37/m1148).
+# an HTTP/1 connection closed (with no TLS close since patch 0026) and an
+# HTTP/2 stream reset with PROTOCOL_ERROR, as Render's edge ends a request
+# whose client sends nothing for 15 seconds; a body that keeps coming is not
+# cut, and the wait for the answer, the keep-alive wait and a hijacked
+# connection keep no gap. With it set, a request ReadTimeout cuts gets no
+# answer either (w37/m1148).
 #
 # patches/0016-net-http-write-an-answer-s-header-in-the-order-render-s-edge-writes-it.patch
 # writes every HTTP/1.x answer's header in the order Render's hosts write
@@ -203,6 +203,13 @@
 # and a HEAD's answer that names the edge's gzip in place of the app's
 # coding with that Content-Encoding after cf-cache-status, over HTTP/1.x and
 # HTTP/2 (w8-routine/540).
+#
+# patches/0026-net-http-end-a-request-the-edge-cuts-with-no-tls-close-as-render-s-edge-does.patch
+# ends an HTTP/1 request over TLS that patch 0015's gap cuts, or whose
+# header has begun and runs out of time, with the TCP connection closed
+# and no TLS close, as Render's edge ends each, where 0015 sent one; a
+# connection that sends nothing of a request keeps its TLS close, as on
+# Render (w8-routine/543).
 #
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
