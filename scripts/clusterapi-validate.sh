@@ -1490,13 +1490,16 @@ for tenant_kct in "${tenant_kcts[@]}"; do
     fail=1
   fi
 done
-# w9/159: tenant nodes collect unused image layers well before the kubelet's
-# 15%-free imagefs eviction point (the default 85% GC trigger is that same point).
-echo "==> $OVERLAY tenant pools collect unused images at 70% disk use"
-for tenant_kct in "${tenant_kcts[@]}"; do
-  gc_args="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$tenant_kct\") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs | .image-gc-high-threshold + \"/\" + .image-gc-low-threshold" "$OVERLAY")"
+# w9/159, w33/041: tenant and sandbox nodes collect unused image layers well
+# before the kubelet's 15%-free imagefs eviction point (the default 85% GC
+# trigger is that same point). The sandbox pool writes its args as a list.
+echo "==> tenant and sandbox pools collect unused images at 70% disk use"
+for image_gc_pool in "${tenant_kcts[@]/#/$OVERLAY }" "$SANDBOX_OVERLAY bex-sandbox"; do
+  read -r file name <<<"$image_gc_pool"
+  gc_args="$(yq -o=json -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$name\") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs" "$file" \
+    | jq -r 'if type == "array" then from_entries else . end | "\(."image-gc-high-threshold")/\(."image-gc-low-threshold")"')"
   if [ "$gc_args" != "70/55" ]; then
-    echo "FAIL: KubeadmConfigTemplate/$tenant_kct image-gc-high/low-threshold is '$gc_args', want 70/55 (w9/159)" >&2
+    echo "FAIL: KubeadmConfigTemplate/$name image-gc-high/low-threshold is '$gc_args', want 70/55 (w9/159, w33/041)" >&2
     fail=1
   fi
 done

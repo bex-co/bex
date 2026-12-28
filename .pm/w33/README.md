@@ -101,7 +101,9 @@
 
 ## Inbox
 
-- [ ] **041** — [The platform and sandbox nodes clean up old images before they run out of disk](041.md) (~25m, then a production step that needs the user's yes) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 2, corrected by an independent verifier; three platform nodes under disk pressure within 41 hours, and one fills again around 2026-12-30
+- [ ] **041** — [The platform and sandbox nodes clean up old images before they run out of disk](blocked/041.md) (~25m, then a production step that needs the user's yes) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 2, corrected by an independent verifier; three platform nodes under disk pressure within 41 hours, and one fills again around 2026-12-30 — **BLOCKED (user: allow the two templates on production, since pushing the platform one applies it, then change the two kubelet flags in place on the three platform nodes and the sandbox node, or wait for their next replacement; `/unblock w33`)**. The sandbox setting, the check for the tenant and sandbox pools, and the README rule are shipped; the platform setting is held.
+
+- [ ] **045** — [The control-plane nodes clean up old images before they run out of disk](045.md) (~20m; only together with a change that rolls the control plane anyway) ← split from w33/041, 2026-12-28
 
 - [ ] **042** — [A deploy leaves Argo CD running, and tells it to sync at once](042.md) (~25m) ← from `/pm-brainstorm simplification and quality, performance improvement` 2026-12-28, item 3, corrected by an independent verifier; 31 deploys rolled its seven workloads twice each, then waited 152 s at the median for its poll; land it before w33/m1199/t006
 

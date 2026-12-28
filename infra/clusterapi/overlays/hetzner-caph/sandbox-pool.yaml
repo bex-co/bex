@@ -225,6 +225,13 @@ spec:
             value: memory.available<512Mi,nodefs.available<10%,imagefs.available<15%
           - name: feature-gates
             value: UserNamespacesSupport=true
+          # w33/041: collect unused images at 70% disk use, down to 55%, as the
+          # tenant pools do (cluster.yaml, w9-routine/159). The kubelet default
+          # of 85% is the same 15%-free point where eviction starts.
+          - name: image-gc-high-threshold
+            value: '70'
+          - name: image-gc-low-threshold
+            value: '55'
           - name: kube-reserved
             value: cpu=500m,memory=512Mi
           - name: kubeconfig

@@ -316,10 +316,18 @@ yq -i '(select(.kind == "MachineDeployment")
   "$d/cluster.yaml"
 assert "no MachineDeployment registers the build taint" 1 "$d" "the dedicated build pool"
 
-# ── RED (w9/159): a tenant pool back on the kubelet's default image GC ───────
+# ── RED (w9/159, w33/041): a pool back on the kubelet's default image GC ─────
 d="$(fixture image-gc-default)"
 yq -i 'del(select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-tenant-xl") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.image-gc-high-threshold)' "$d/cluster.yaml"
 assert "xl pool without the early image GC" 1 "$d" "bex-tenant-xl image-gc-high/low-threshold"
+# The sandbox pool's args are a list of names and values (w33/041).
+sandbox_args='select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-sandbox") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs'
+d="$(fixture image-gc-sandbox-default)"
+yq -i "del($sandbox_args | .[] | select(.name == \"image-gc-high-threshold\"))" "$d/sandbox-pool.yaml"
+assert "sandbox pool without the early image GC" 1 "$d" "bex-sandbox image-gc-high/low-threshold is 'null/55'"
+d="$(fixture image-gc-sandbox-low)"
+yq -i "($sandbox_args | .[] | select(.name == \"image-gc-low-threshold\") | .value) = \"80\"" "$d/sandbox-pool.yaml"
+assert "sandbox pool with the default low threshold" 1 "$d" "bex-sandbox image-gc-high/low-threshold is '70/80'"
 
 # ── RED (w2/m250): the dedicated serving pools ──────────────────────────────
 # Each failure mode is silent in production: an untainted pool fills with small
