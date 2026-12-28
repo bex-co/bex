@@ -6,20 +6,20 @@ group_eval_order:
   - platform
   - bex
 tests:
-  - name: healthy expected roots exclude platform nodes PVC paths and pseudo filesystems
+  - name: healthy expected roots exclude sandbox nodes PVC paths and pseudo filesystems
     interval: 1m
     input_series:
       - series: kube_node_labels{node="tenant-a",label_bex_co_pool="tenant"}
         values: 1x300
       - series: kube_node_labels{node="tenant-b",label_bex_co_pool="tenant"}
         values: 1x300
-      - series: kube_node_labels{node="platform",label_bex_co_pool="platform"}
+      - series: kube_node_labels{node="sandbox",label_bex_co_pool="sandbox"}
         values: 1x300
       - series: up{job="tenant-node-filesystem",instance="tenant-a:9100",node="tenant-a"}
         values: 1x300
       - series: up{job="tenant-node-filesystem",instance="tenant-b:9100",node="tenant-b"}
         values: 1x300
-      - series: up{job="tenant-node-filesystem",instance="platform:9100",node="platform"}
+      - series: up{job="tenant-node-filesystem",instance="sandbox:9100",node="sandbox"}
         values: 1x300
       - series: node_filesystem_size_bytes{job="tenant-node-filesystem",instance="tenant-a:9100",node="tenant-a",device="/dev/sda1",mountpoint="/",fstype="ext4"}
         values: 1000x300
@@ -45,17 +45,17 @@ tests:
         values: "0x300"
       - series: node_filesystem_device_error{job="tenant-node-filesystem",instance="tenant-b:9100",node="tenant-b",device="/dev/sda1",mountpoint="/",fstype="overlay"}
         values: "0x300"
-      - series: node_filesystem_size_bytes{job="tenant-node-filesystem",instance="platform:9100",node="platform",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+      - series: node_filesystem_size_bytes{job="tenant-node-filesystem",instance="sandbox:9100",node="sandbox",device="/dev/sda1",mountpoint="/",fstype="ext4"}
         values: 1000x300
-      - series: node_filesystem_avail_bytes{job="tenant-node-filesystem",instance="platform:9100",node="platform",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+      - series: node_filesystem_avail_bytes{job="tenant-node-filesystem",instance="sandbox:9100",node="sandbox",device="/dev/sda1",mountpoint="/",fstype="ext4"}
         values: 1x300
-      - series: node_filesystem_files{job="tenant-node-filesystem",instance="platform:9100",node="platform",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+      - series: node_filesystem_files{job="tenant-node-filesystem",instance="sandbox:9100",node="sandbox",device="/dev/sda1",mountpoint="/",fstype="ext4"}
         values: 1000x300
-      - series: node_filesystem_files_free{job="tenant-node-filesystem",instance="platform:9100",node="platform",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+      - series: node_filesystem_files_free{job="tenant-node-filesystem",instance="sandbox:9100",node="sandbox",device="/dev/sda1",mountpoint="/",fstype="ext4"}
         values: 1x300
-      - series: node_filesystem_readonly{job="tenant-node-filesystem",instance="platform:9100",node="platform",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+      - series: node_filesystem_readonly{job="tenant-node-filesystem",instance="sandbox:9100",node="sandbox",device="/dev/sda1",mountpoint="/",fstype="ext4"}
         values: "0x300"
-      - series: node_filesystem_device_error{job="tenant-node-filesystem",instance="platform:9100",node="platform",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+      - series: node_filesystem_device_error{job="tenant-node-filesystem",instance="sandbox:9100",node="sandbox",device="/dev/sda1",mountpoint="/",fstype="ext4"}
         values: "0x300"
       - series: node_filesystem_size_bytes{job="tenant-node-filesystem",instance="tenant-a:9100",node="tenant-a",device="/dev/pvc",mountpoint="/var/lib/kubelet/pods/pvc",fstype="ext4"}
         values: 1000x300
@@ -174,7 +174,7 @@ tests:
               node: space
               device: /dev/sda1
             exp_annotations:
-              summary: Tenant node space device /dev/sda1 has less than 20% available space
+              summary: Node space device /dev/sda1 has less than 20% available space
               description: 'Headroom has stayed below 20% for 10m, above the observed 15% imagefs and 10% nodefs hard eviction thresholds. Inspect the declared backing mounts, image usage and pod ephemeral-storage limits before choosing a response. Sudden writes can exhaust storage before this warning. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
       - eval_time: 15m
         alertname: TenantNodeFilesystemInodesLow
@@ -184,12 +184,54 @@ tests:
               node: inodes
               device: /dev/sda1
             exp_annotations:
-              summary: Tenant node inodes device /dev/sda1 has less than 10% free inodes
+              summary: Node inodes device /dev/sda1 has less than 10% free inodes
               description: 'Free inodes have stayed below 10% for 10m, above the observed 5% hard eviction threshold. Byte headroom alone cannot rule out inode exhaustion. Diagnose file counts and workload growth without automatic deletion. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
       - eval_time: 15m
         alertname: TenantNodeFilesystemTelemetryMissing
         exp_alerts: []
     promql_expr_test: []
+  - name: a platform node filling with images or left without an exporter warns as a tenant node does
+    interval: 1m
+    input_series:
+      - series: kube_node_labels{node="platform-low",label_bex_co_pool="platform"}
+        values: 1x30
+      - series: kube_node_labels{node="platform-dark",label_bex_co_pool="platform"}
+        values: 1x30
+      - series: up{job="tenant-node-filesystem",instance="platform-low:9100",node="platform-low"}
+        values: 1x30
+      - series: node_filesystem_size_bytes{job="tenant-node-filesystem",instance="platform-low:9100",node="platform-low",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+        values: 1000x30
+      - series: node_filesystem_avail_bytes{job="tenant-node-filesystem",instance="platform-low:9100",node="platform-low",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+        values: 199x30
+      - series: node_filesystem_files{job="tenant-node-filesystem",instance="platform-low:9100",node="platform-low",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+        values: 1000x30
+      - series: node_filesystem_files_free{job="tenant-node-filesystem",instance="platform-low:9100",node="platform-low",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+        values: 500x30
+      - series: node_filesystem_readonly{job="tenant-node-filesystem",instance="platform-low:9100",node="platform-low",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+        values: "0x30"
+      - series: node_filesystem_device_error{job="tenant-node-filesystem",instance="platform-low:9100",node="platform-low",device="/dev/sda1",mountpoint="/",fstype="ext4"}
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TenantNodeFilesystemSpaceLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              node: platform-low
+              device: /dev/sda1
+            exp_annotations:
+              summary: Node platform-low device /dev/sda1 has less than 20% available space
+              description: 'Headroom has stayed below 20% for 10m, above the observed 15% imagefs and 10% nodefs hard eviction thresholds. Inspect the declared backing mounts, image usage and pod ephemeral-storage limits before choosing a response. Sudden writes can exhaust storage before this warning. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+      - eval_time: 10m
+        alertname: TenantNodeFilesystemTelemetryMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              node: platform-dark
+              mountpoint: /
+            exp_annotations:
+              summary: Node platform-dark mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
   - name: brief low headroom never survives the persistence interval
     interval: 1m
     input_series:
@@ -294,22 +336,22 @@ tests:
               node: absent
               mountpoint: /
             exp_annotations:
-              summary: Tenant node absent mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node absent mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: failed
               mountpoint: /
             exp_annotations:
-              summary: Tenant node failed mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node failed mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: replacement
               mountpoint: /
             exp_annotations:
-              summary: Tenant node replacement mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node replacement mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
     promql_expr_test:
       - expr: bex:tenant_node_filesystem_available_ratio
         eval_time: 10m
@@ -335,15 +377,15 @@ tests:
               node: tenant-a
               mountpoint: /
             exp_annotations:
-              summary: Tenant node tenant-a mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node tenant-a mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: tenant-b
               mountpoint: /
             exp_annotations:
-              summary: Tenant node tenant-b mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node tenant-b mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
       - eval_time: 10m
         alertname: TenantNodeFilesystemInventoryMissing
         exp_alerts: []
@@ -547,85 +589,85 @@ tests:
               node: missing-size
               mountpoint: /
             exp_annotations:
-              summary: Tenant node missing-size mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node missing-size mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: missing-avail
               mountpoint: /
             exp_annotations:
-              summary: Tenant node missing-avail mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node missing-avail mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: missing-files
               mountpoint: /
             exp_annotations:
-              summary: Tenant node missing-files mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node missing-files mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: missing-free
               mountpoint: /
             exp_annotations:
-              summary: Tenant node missing-free mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node missing-free mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: missing-readonly
               mountpoint: /
             exp_annotations:
-              summary: Tenant node missing-readonly mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node missing-readonly mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: missing-error
               mountpoint: /
             exp_annotations:
-              summary: Tenant node missing-error mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node missing-error mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: zero-size
               mountpoint: /
             exp_annotations:
-              summary: Tenant node zero-size mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node zero-size mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: zero-inodes
               mountpoint: /
             exp_annotations:
-              summary: Tenant node zero-inodes mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node zero-inodes mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: negative-avail
               mountpoint: /
             exp_annotations:
-              summary: Tenant node negative-avail mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node negative-avail mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: negative-inodes
               mountpoint: /
             exp_annotations:
-              summary: Tenant node negative-inodes mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node negative-inodes mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: readonly
               mountpoint: /
             exp_annotations:
-              summary: Tenant node readonly mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node readonly mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: device-error
               mountpoint: /
             exp_annotations:
-              summary: Tenant node device-error mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node device-error mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
       - eval_time: 10m
         alertname: TenantNodeFilesystemSpaceLow
         exp_alerts: []
@@ -674,15 +716,15 @@ tests:
               node: removed
               mountpoint: /
             exp_annotations:
-              summary: Tenant node removed mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node removed mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
           - exp_labels:
               severity: warning
               node: recover
               mountpoint: /
             exp_annotations:
-              summary: Tenant node recover mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node recover mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
       - eval_time: 12m
         alertname: TenantNodeFilesystemTelemetryMissing
         exp_alerts: []
@@ -697,8 +739,8 @@ tests:
               node: new
               mountpoint: /
             exp_annotations:
-              summary: Tenant node new mount / has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node new mount / has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
     promql_expr_test:
       - expr: bex:tenant_node_filesystem_expected
         eval_time: 12m
@@ -707,10 +749,10 @@ tests:
             value: 1
           - labels: bex:tenant_node_filesystem_expected{node="recover",mountpoint="/"}
             value: 1
-  - name: zero tenant nodes is valid while node pool inventory still exists
+  - name: zero tenant and platform nodes is valid while node pool inventory still exists
     interval: 1m
     input_series:
-      - series: kube_node_labels{node="platform",label_bex_co_pool="platform"}
+      - series: kube_node_labels{node="sandbox",label_bex_co_pool="sandbox"}
         values: 1x300
     alert_rule_test:
       - eval_time: 20m
@@ -736,8 +778,8 @@ tests:
           - exp_labels:
               severity: warning
             exp_annotations:
-              summary: Node pool inventory is unavailable for tenant filesystem coverage
-              description: 'kube-state-metrics has no node pool labels for 10m, so expected tenant-node coverage cannot be established. Check its scrape and nodes=[bex.co/pool] label allowlist; absence of tenant warnings is not healthy evidence. A valid inventory with zero tenant nodes is allowed. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node pool inventory is unavailable for node filesystem coverage
+              description: 'kube-state-metrics has no node pool labels for 10m, so expected tenant and platform node coverage cannot be established. Check its scrape and nodes=[bex.co/pool] label allowlist; absence of filesystem warnings is not healthy evidence. A valid inventory with none of these nodes is allowed. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
       - eval_time: 10m
         alertname: TenantNodeFilesystemTelemetryMissing
         exp_alerts: []
@@ -784,7 +826,7 @@ tests:
               node: split
               device: /dev/sdb1
             exp_annotations:
-              summary: Tenant node split device /dev/sdb1 has less than 20% available space
+              summary: Node split device /dev/sdb1 has less than 20% available space
               description: 'Headroom has stayed below 20% for 10m, above the observed 15% imagefs and 10% nodefs hard eviction thresholds. Inspect the declared backing mounts, image usage and pod ephemeral-storage limits before choosing a response. Sudden writes can exhaust storage before this warning. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
       - eval_time: 10m
         alertname: TenantNodeFilesystemInodesLow
@@ -794,7 +836,7 @@ tests:
               node: split
               device: /dev/sdb1
             exp_annotations:
-              summary: Tenant node split device /dev/sdb1 has less than 10% free inodes
+              summary: Node split device /dev/sdb1 has less than 10% free inodes
               description: 'Free inodes have stayed below 10% for 10m, above the observed 5% hard eviction threshold. Byte headroom alone cannot rule out inode exhaustion. Diagnose file counts and workload growth without automatic deletion. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
       - eval_time: 10m
         alertname: TenantNodeFilesystemTelemetryMissing
@@ -837,8 +879,8 @@ tests:
               node: split
               mountpoint: /var/lib/containerd
             exp_annotations:
-              summary: Tenant node split mount /var/lib/containerd has unknown filesystem headroom
-              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
+              summary: Node split mount /var/lib/containerd has unknown filesystem headroom
+              description: 'An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
     promql_expr_test: []
   - name: same device backing multiple declared paths yields one conservative device result
     interval: 1m
@@ -882,7 +924,7 @@ tests:
               node: aliases
               device: /dev/sda1
             exp_annotations:
-              summary: Tenant node aliases device /dev/sda1 has less than 20% available space
+              summary: Node aliases device /dev/sda1 has less than 20% available space
               description: 'Headroom has stayed below 20% for 10m, above the observed 15% imagefs and 10% nodefs hard eviction thresholds. Inspect the declared backing mounts, image usage and pod ephemeral-storage limits before choosing a response. Sudden writes can exhaust storage before this warning. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
       - eval_time: 10m
         alertname: TenantNodeFilesystemInodesLow
@@ -892,7 +934,7 @@ tests:
               node: aliases
               device: /dev/sda1
             exp_annotations:
-              summary: Tenant node aliases device /dev/sda1 has less than 10% free inodes
+              summary: Node aliases device /dev/sda1 has less than 10% free inodes
               description: 'Free inodes have stayed below 10% for 10m, above the observed 5% hard eviction threshold. Byte headroom alone cannot rule out inode exhaustion. Diagnose file counts and workload growth without automatic deletion. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
       - eval_time: 10m
         alertname: TenantNodeFilesystemTelemetryMissing
@@ -945,7 +987,7 @@ tests:
               node: declining
               device: /dev/sda1
             exp_annotations:
-              summary: 'Advisory: tenant node declining device /dev/sda1 may cross 15% available within 4h'
+              summary: 'Advisory: node declining device /dev/sda1 may cross 15% available within 4h'
               description: 'With at least 2h history and stable capacity, both recent and longer trends decline, current headroom is below 35%, and a linear forecast crosses the observed imagefs eviction margin within 4h. This is an advisory trend, not guaranteed notice before sudden writes; verify current usage before choosing a response. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom'
     promql_expr_test:
       - expr: bex:tenant_node_filesystem_forecast_ready
@@ -1121,7 +1163,7 @@ tests:
     input_series:
       - series: kube_node_labels{node="removed",label_bex_co_pool="tenant"}
         values: 1x149 stale
-      - series: kube_node_labels{node="platform",label_bex_co_pool="platform"}
+      - series: kube_node_labels{node="sandbox",label_bex_co_pool="sandbox"}
         values: 1x300
       - series: up{job="tenant-node-filesystem",instance="removed:9100",node="removed"}
         values: 1x300

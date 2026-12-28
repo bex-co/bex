@@ -351,11 +351,12 @@ groups:
           summary: "etcd database on {{ $labels.node }} is {{ $value | humanizePercentage }} of its quota"
           description: "At the quota etcd raises NOSPACE and rejects writes. Compaction runs automatically; a large gap between size and in-use needs a defrag (docs/ADR011-etcd-backup-restore.md). Debug: kubectl -n kube-system logs etcd-{{ $labels.node }} --tail=200 | grep -i -E 'compact|quota'."
 
-      # Manifest-backed shared-root expectation: current tenant
-      # nodefs/imagefs both live on /. Declare any additional required
-      # backing mount here BEFORE changing the node storage topology.
+      # Manifest-backed shared-root expectation: nodefs/imagefs of the
+      # tenant and platform nodes both live on /. Declare any additional
+      # required backing mount here BEFORE changing the node storage
+      # topology. The names say tenant because these records began there.
       - record: bex:tenant_node_filesystem_expected
-        expr: max by (node) (kube_node_labels{label_bex_co_pool="tenant"})
+        expr: max by (node) (kube_node_labels{label_bex_co_pool=~"tenant|platform"})
         labels:
           mountpoint: "/"
 
@@ -434,7 +435,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Tenant node {{ $labels.node }} device {{ $labels.device }} has less than 20% available space"
+          summary: "Node {{ $labels.node }} device {{ $labels.device }} has less than 20% available space"
           description: "Headroom has stayed below 20% for 10m, above the observed 15% imagefs and 10% nodefs hard eviction thresholds. Inspect the declared backing mounts, image usage and pod ephemeral-storage limits before choosing a response. Sudden writes can exhaust storage before this warning. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom"
 
       - alert: TenantNodeFilesystemInodesLow
@@ -443,7 +444,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Tenant node {{ $labels.node }} device {{ $labels.device }} has less than 10% free inodes"
+          summary: "Node {{ $labels.node }} device {{ $labels.device }} has less than 10% free inodes"
           description: "Free inodes have stayed below 10% for 10m, above the observed 5% hard eviction threshold. Byte headroom alone cannot rule out inode exhaustion. Diagnose file counts and workload growth without automatic deletion. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom"
 
       - alert: TenantNodeFilesystemTelemetryMissing
@@ -454,8 +455,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Tenant node {{ $labels.node }} mount {{ $labels.mountpoint }} has unknown filesystem headroom"
-          description: "An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target, exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom"
+          summary: "Node {{ $labels.node }} mount {{ $labels.mountpoint }} has unknown filesystem headroom"
+          description: "An independently expected backing mount has no complete, successful writable-filesystem observation for 10m. Check the private tenant-node-filesystem target (tenant and platform nodes), exporter placement/host mounts, filesystem collector errors and required-mount inventory. New nodes have the same 10m collection grace; removed nodes leave the inventory. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom"
 
       - alert: TenantNodeFilesystemInventoryMissing
         expr: absent(kube_node_labels{label_bex_co_pool=~".+"})
@@ -463,8 +464,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Node pool inventory is unavailable for tenant filesystem coverage"
-          description: "kube-state-metrics has no node pool labels for 10m, so expected tenant-node coverage cannot be established. Check its scrape and nodes=[bex.co/pool] label allowlist; absence of tenant warnings is not healthy evidence. A valid inventory with zero tenant nodes is allowed. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom"
+          summary: "Node pool inventory is unavailable for node filesystem coverage"
+          description: "kube-state-metrics has no node pool labels for 10m, so expected tenant and platform node coverage cannot be established. Check its scrape and nodes=[bex.co/pool] label allowlist; absence of filesystem warnings is not healthy evidence. A valid inventory with none of these nodes is allowed. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom"
 
       - alert: TenantNodeFilesystemFillingSoon
         expr: bex:tenant_node_filesystem_filling_soon == 1
@@ -472,7 +473,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Advisory: tenant node {{ $labels.node }} device {{ $labels.device }} may cross 15% available within 4h"
+          summary: "Advisory: node {{ $labels.node }} device {{ $labels.device }} may cross 15% available within 4h"
           description: "With at least 2h history and stable capacity, both recent and longer trends decline, current headroom is below 35%, and a linear forecast crosses the observed imagefs eviction margin within 4h. This is an advisory trend, not guaranteed notice before sudden writes; verify current usage before choosing a response. Runbook: docs/ADR010-observability.md#tenant-node-filesystem-headroom"
 
       # Node ephemeral-storage pressure (w7/m159). DiskPressure is the

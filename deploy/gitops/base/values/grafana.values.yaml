@@ -9511,7 +9511,7 @@ dashboards:
              "id": 18,
              "type": "timeseries",
              "title": "Tenant filesystem available bytes ratio",
-             "description": "Per tenant backing device, deduplicated across required mounts. TenantNodeFilesystemSpaceLow warns below 20% available for 10m; current shared-root imagefs/nodefs hard thresholds are 15%/10%. Only complete usable observations appear; check collection coverage for missing nodes or mounts. This is node storage, separate from PVCs and pod ephemeral-storage limits.",
+             "description": "Per tenant or platform node backing device, deduplicated across required mounts. TenantNodeFilesystemSpaceLow warns below 20% available for 10m; current shared-root imagefs/nodefs hard thresholds are 15%/10%. Only complete usable observations appear; check collection coverage for missing nodes or mounts. This is node storage, separate from PVCs and pod ephemeral-storage limits.",
              "gridPos": {
               "h": 9,
               "w": 12,
@@ -9709,7 +9709,7 @@ dashboards:
              "id": 22,
              "type": "stat",
              "title": "Tenant filesystem collection coverage",
-             "description": "One row per independently expected tenant node/mount. PRESENT requires complete byte/inode families, a successful target and a writable error-free filesystem; it does not mean enough headroom. Missing or unusable evidence is UNKNOWN. TenantNodeFilesystemTelemetryMissing warns after 10m, allowing shorter node/exporter startup gaps.",
+             "description": "One row per independently expected tenant or platform node/mount. PRESENT requires complete byte/inode families, a successful target and a writable error-free filesystem; it does not mean enough headroom. Missing or unusable evidence is UNKNOWN. TenantNodeFilesystemTelemetryMissing warns after 10m, allowing shorter node/exporter startup gaps.",
              "gridPos": {
               "h": 6,
               "w": 12,
@@ -9771,7 +9771,7 @@ dashboards:
              "id": 23,
              "type": "stat",
              "title": "Tenant filesystem inventory presence",
-             "description": "Independent kube-state-metrics node pool labels establish which tenant nodes require coverage. TenantNodeFilesystemInventoryMissing warns after 10m with no pool labels. PRESENT permits a valid inventory with zero tenant nodes; it does not establish filesystem collection or capacity.",
+             "description": "Independent kube-state-metrics node pool labels establish which tenant and platform nodes require coverage. TenantNodeFilesystemInventoryMissing warns after 10m with no pool labels. PRESENT permits a valid inventory with none of them; it does not establish filesystem collection or capacity.",
              "gridPos": {
               "h": 6,
               "w": 12,

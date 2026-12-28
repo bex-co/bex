@@ -350,6 +350,10 @@ d="$(fixture image-gc-sandbox-low)"
 yq -i "($sandbox_args | .[] | select(.name == \"image-gc-low-threshold\") | .value) = \"80\"" "$d/sandbox-pool.yaml"
 assert "sandbox pool with the default low threshold" 1 "$d" "bex-sandbox image-gc-high/low-threshold is '70/80'"
 
+d="$(fixture image-gc-platform-default)"
+yq -i 'del(select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-platform") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.image-gc-high-threshold)' "$d/cluster.yaml"
+assert "platform pool without the early image GC" 1 "$d" "bex-platform image-gc-high/low-threshold"
+
 # ── RED (w2/m250): the dedicated serving pools ──────────────────────────────
 # Each failure mode is silent in production: an untainted pool fills with small
 # tiers and never returns to zero, a warm floor bills forever, and a tier that

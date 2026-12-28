@@ -1524,11 +1524,11 @@ for tenant_kct in "${tenant_kcts[@]}"; do
     fail=1
   fi
 done
-# w9/159, w33/041: tenant and sandbox nodes collect unused image layers well
+# w9/159, w33/041: tenant, platform and sandbox nodes collect unused image layers well
 # before the kubelet's 15%-free imagefs eviction point (the default 85% GC
 # trigger is that same point). The sandbox pool writes its args as a list.
-echo "==> tenant and sandbox pools collect unused images at 70% disk use"
-for image_gc_pool in "${tenant_kcts[@]/#/$OVERLAY }" "$SANDBOX_OVERLAY bex-sandbox"; do
+echo "==> tenant, platform and sandbox pools collect unused images at 70% disk use"
+for image_gc_pool in "${tenant_kcts[@]/#/$OVERLAY }" "$OVERLAY bex-platform" "$SANDBOX_OVERLAY bex-sandbox"; do
   read -r file name <<<"$image_gc_pool"
   gc_args="$(yq -o=json -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$name\") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs" "$file" \
     | jq -r 'if type == "array" then from_entries else . end | "\(."image-gc-high-threshold")/\(."image-gc-low-threshold")"')"

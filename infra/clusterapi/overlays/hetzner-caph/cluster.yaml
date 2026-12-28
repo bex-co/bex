@@ -2991,6 +2991,11 @@ spec:
             cloud-provider: external
             event-qps: "5"
             feature-gates: UserNamespacesSupport=true
+            # As on the tenant pools (w9/159): every deploy's images pile up here
+            # too. At the kubelet's default, all three nodes reached DiskPressure
+            # within 41 hours (2026-12-26 to 12-28, w33/041).
+            image-gc-high-threshold: "70"
+            image-gc-low-threshold: "55"
             kubeconfig: /etc/kubernetes/kubelet.conf
             max-pods: "220"
             read-only-port: "0"

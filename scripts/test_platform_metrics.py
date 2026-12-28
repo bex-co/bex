@@ -585,14 +585,21 @@ def verify_filesystem_collector(resources, prometheus, environment):
     daemonset = next(obj for obj in objects if obj["kind"] == "DaemonSet"
                      and obj["metadata"]["name"] == "prometheus-prometheus-node-exporter")
     pod = daemonset["spec"]["template"]["spec"]
-    assert pod["nodeSelector"] == {"kubernetes.io/os": "linux", "bex.co/pool": "tenant"}
+    assert pod["nodeSelector"] == {"kubernetes.io/os": "linux"}
+    assert pod["affinity"] == {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+        "nodeSelectorTerms": [{"matchExpressions": [
+            {"key": "bex.co/pool", "operator": "In", "values": ["tenant", "platform"]},
+        ]}],
+    }}}, "The exporter runs on the pools bex:tenant_node_filesystem_expected names, and no other"
     assert pod["tolerations"] == [{
+        "key": "bex.co/platform", "operator": "Equal", "value": "true", "effect": "NoSchedule",
+    }, {
         "key": "bex.co/build-only", "operator": "Equal", "value": "true", "effect": "NoSchedule",
     }, {
         "key": "bex.co/serving-pool", "operator": "Exists", "effect": "NoSchedule",
     }, {
         "key": "bex.co/overflow", "operator": "Exists", "effect": "NoSchedule",
-    }], "Build, dedicated serving-pool and overflow nodes are in scope; platform/control-plane taints must not be tolerated"
+    }], "Platform, build, dedicated serving-pool and overflow nodes are in scope; sandbox/control-plane taints must not be tolerated"
     assert not any(pod.get(flag, False) for flag in ("hostNetwork", "hostPID", "hostIPC"))
     assert pod["automountServiceAccountToken"] is False
     assert pod["securityContext"]["runAsNonRoot"] is True
