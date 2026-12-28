@@ -30,7 +30,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -89,7 +88,8 @@ const (
 	// NativeBuildCommandEnv carries the build command, to the buildkit
 	// phase's log filter (buildCommandEnv) and, on a static site's build that
 	// installs its dependencies, to the resolve phase, where a command that
-	// runs Python, pip, Poetry or uv asks for them (w41/041).
+	// runs Python, pip, Poetry or uv, itself or in a script, asks for them
+	// (w41/041).
 	NativeBuildCommandEnv = "BEX_BUILD_COMMAND"
 	// nativePipNarrationSuffix names, after that file's path, the file where
 	// the resolve phase leaves a static site's Python, Poetry and uv lines,
@@ -258,6 +258,7 @@ func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, cr
 	if !strings.Contains(dockerfile, nativeStaticInstallCopy) {
 		return dockerfile, nil, nil
 	}
+	commands := nativeStaticCommandText(sourceDir, buildCommand)
 	var choices []NativeChoice
 	for _, companion := range []struct {
 		runtime string
@@ -265,7 +266,7 @@ func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, cr
 		created time.Time
 	}{
 		{nativeRubyRuntime, hasRootFile(sourceDir, "Gemfile"), time.Time{}},
-		{nativePythonRuntime, nativeStaticWantsPython(sourceDir, buildCommand, env), created},
+		{nativePythonRuntime, nativeStaticWantsPython(sourceDir, commands, env), created},
 	} {
 		if !companion.wanted {
 			continue
@@ -282,7 +283,7 @@ func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, cr
 		var tools []NativeChoice
 		if companion.runtime == nativePythonRuntime {
 			var toolLines string
-			if toolLines, tools, err = nativeStaticPythonTools(picked, created, env, readFile, commandRuns(buildCommand, nativeStaticUVCommands...)); err != nil {
+			if toolLines, tools, err = nativeStaticPythonTools(picked, created, env, readFile, commandRuns(commands, nativeStaticUVCommands...)); err != nil {
 				return "", nil, err
 			}
 			lines += toolLines
@@ -300,17 +301,16 @@ func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, cr
 // nativeStaticPythonCommands are what asks a static site's build for Python
 // (w41/m16): a Python project file in its root directory, a Python or Poetry
 // version in its environment, or a build command that runs Python, pip,
-// Poetry or uv itself, as `cd docs && poetry install` does for a project
-// below the root (w41/041). Render's static image has Python, pip, Poetry and
-// uv on every site's PATH and sets each up when the command first runs it
-// (Render community topic 24069, 2024; farevalon/hv_game#25, 2026), which
-// bex cannot do with a pinned Python mid-command; supplying them to every
-// static site would cost every site's build and layer cache. A script the
-// command runs (./build.sh, an npm script) is not read, so a site whose
-// Python runs only there, with none of these, builds as before. UV_VERSION
-// alone is not one: as for a Python service, a uv.lock adds uv, and so, on a
-// static site, does a command that runs uv or uvx (nativeStaticUVCommands);
-// UV_VERSION then picks its release (nativeUVRelease).
+// Poetry or uv, as `cd docs && poetry install` does for a project below the
+// root (w41/041), itself or in a script it runs (nativeStaticCommandText).
+// Render's static image has Python, pip, Poetry and uv on every site's PATH
+// and sets each up when the command first runs it (Render community topic
+// 24069, 2024; farevalon/hv_game#25, 2026), which bex cannot do with a pinned
+// Python mid-command; supplying them to every static site would cost every
+// site's build and layer cache. UV_VERSION alone is not one: as for a Python
+// service, a uv.lock adds uv, and so, on a static site, does a command that
+// runs uv or uvx (nativeStaticUVCommands); UV_VERSION then picks its release
+// (nativeUVRelease).
 var (
 	nativeStaticPythonFiles    = []string{"requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", ".python-version"}
 	nativeStaticPythonVars     = []string{"PYTHON_VERSION", "POETRY_VERSION"}
@@ -320,24 +320,23 @@ var (
 
 // nativeStaticWantsPython reports whether a static site's project asks for
 // Python: a regular nativeStaticPythonFiles file in sourceDir, a
-// nativeStaticPythonVars variable that is not blank, or a build command that
-// runs one of nativeStaticPythonCommands.
-func nativeStaticWantsPython(sourceDir, buildCommand string, env map[string]string) bool {
+// nativeStaticPythonVars variable that is not blank, or commands, the build
+// command and the scripts it runs (nativeStaticCommandText), that run one of
+// nativeStaticPythonCommands.
+func nativeStaticWantsPython(sourceDir, commands string, env map[string]string) bool {
 	return slices.ContainsFunc(nativeStaticPythonVars, func(name string) bool { return strings.TrimSpace(env[name]) != "" }) ||
 		slices.ContainsFunc(nativeStaticPythonFiles, func(name string) bool { return hasRootFile(sourceDir, name) }) ||
-		commandRuns(buildCommand, nativeStaticPythonCommands...)
+		commandRuns(commands, nativeStaticPythonCommands...)
 }
 
 // commandRuns reports whether one of command's words is one of programs, by
-// itself or as a path's last element (.venv/bin/python). Words are split at
-// blanks, quotes, backquotes and the shell's ;, &, |, <, >, ( and ), so
-// `cd docs && poetry install`, `bash -c "pip install mkdocs"` and
+// itself or as a path's last element (.venv/bin/python). commandWords splits
+// them, so `cd docs && poetry install`, `bash -c "pip install mkdocs"` and
 // `$(python3 -c …)` each run theirs; a word that only names a program
 // (`echo pip`) counts too, which costs that site the tools' layers and
 // nothing else.
 func commandRuns(command string, programs ...string) bool {
-	words := strings.FieldsFunc(command, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(";&|<>()`'\"", r) })
-	return slices.ContainsFunc(words, func(word string) bool { return slices.Contains(programs, word[strings.LastIndex(word, "/")+1:]) })
+	return slices.ContainsFunc(commandWords(command), func(word string) bool { return slices.Contains(programs, word[strings.LastIndex(word, "/")+1:]) })
 }
 
 // nativeStaticPythonTools are the lines that give a static site's Python the

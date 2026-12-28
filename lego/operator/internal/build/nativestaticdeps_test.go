@@ -1033,6 +1033,14 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 		{name: "a command running Poetry in docs gets it", command: docsBuild(poetryBuild), publish: "_site", src: inDocs(poetrySite),
 			want: poetryBuilt(defaultPoetryVersion)},
 		{name: "a command running uv in docs gets it", command: docsBuild(uvBuild), publish: "_site", src: inDocs(uvSite), want: uvDocsBuilt},
+		// The command names a script, and only the package.json script that one
+		// runs names Poetry.
+		{name: "a Poetry project a script's npm script installs", command: "sh build.sh", publish: "_site",
+			src: map[string]string{"build.sh": "#!/bin/sh\nset -e\ncd docs\nnpm run site\n",
+				"docs/package.json":   `{"name":"docs","version":"1.0.0","scripts":{"site":"sh site.sh"}}`,
+				"docs/site.sh":        docsBuild(poetryBuild)[len("cd docs && "):] + "\n",
+				"docs/pyproject.toml": poetrySite["pyproject.toml"], "docs/index.md": poetrySite["index.md"]},
+			want: poetryBuilt(defaultPoetryVersion)},
 		{name: "Render's Poetry and uv directories answer the command", command: renderDirsBuild, publish: "_site", src: poetrySite,
 			want: "Poetry (version " + defaultPoetryVersion + ")\nuv " + uvDefault(time.Time{}) + "\n" + nativePythonVenv + "/bin/python\n<h1>poetry</h1>"},
 		{name: "no package.json publishes raw files", command: "mkdir -p _site && printf raw > _site/index.html", src: map[string]string{"index.html": "x"}, want: "raw"},
@@ -1366,12 +1374,21 @@ func TestNativeStaticSiteWithoutAPythonSignalGetsNoPython(t *testing.T) {
 // words runs python, python3, pip, pip3, poetry, uv or uvx, gets Python and
 // Poetry, and for uv or uvx uv too, on UV_VERSION's release or the dated
 // default, as Render's static image sets each up when the command first runs
-// it (w41/041). A command that runs none of them, or runs them only from a
-// script, gets none, and so do a compute service and a root publish.
+// it (w41/041), and so does one that runs them only from a shell script or a
+// package.json script. A command that runs none of them gets none, and so do a
+// compute service and a root publish.
 func TestNativeStaticBuildCommandAsksForPython(t *testing.T) {
 	static := staticPythonOptions()
 	python313, _ := nativeToolchains[nativePythonRuntime].find("3.13")
-	docs := map[string]string{"package.json": "{}", "docs/pyproject.toml": "[project]\n", "docs/uv.lock": "", "build.sh": "poetry install\n"}
+	docs := map[string]string{
+		"docs/pyproject.toml": "[project]\n", "docs/uv.lock": "", "build.sh": "poetry install\n",
+		"package.json": `{"scripts":{"build":"node build.js","site":"npm run docs:html","docs:html":"bash docs/html.sh","predocs":"pip install mkdocs","docs":"mkdocs build","all":"yarn all"}}`,
+		"docs/html.sh": "#!/bin/sh\ncd docs\n./uv-site\n", "docs/uv-site": "#!/usr/bin/env bash\nuv run mkdocs build\n",
+		"docs/package.json": `{"scripts":{"build":"python3 -m mkdocs build"}}`,
+		"gen":               "#!/usr/bin/env python3\nprint('ok')\n",
+		"plain.sh":          "#!/bin/sh\n# python3 is not needed here\nnode build.js\n",
+		"notes.md":          "Run python3 or uv.\n",
+	}
 	uv := uvDefault(time.Time{})
 	for command, c := range map[string]struct {
 		env map[string]string
@@ -1386,6 +1403,13 @@ func TestNativeStaticBuildCommandAsksForPython(t *testing.T) {
 		"cd docs && uv sync && uv run mkdocs build":                               {uv: uv},
 		"uvx --from mkdocs mkdocs build":                                          {uv: uv},
 		"cd docs && uv sync --locked":                                             {env: map[string]string{"UV_VERSION": "0.13.10"}, uv: "0.13.10"},
+		"./build.sh":                                                              {},
+		"bash build.sh && mkdocs build":                                           {},
+		"./gen > index.html":                                                      {},
+		"npm run docs":                                                            {},
+		"cd docs && npm run build":                                                {},
+		"npm ci && npm run site":                                                  {uv: uv},
+		"cd docs; ./uv-site":                                                      {uv: uv},
 	} {
 		o := static
 		o.BuildCommand = command
@@ -1416,8 +1440,9 @@ func TestNativeStaticBuildCommandAsksForPython(t *testing.T) {
 		command string
 	}{
 		{static, "npm run build"},
-		{static, "./build.sh"},
-		{static, "bash build.sh && mkdocs build"},
+		{static, "yarn all"},
+		{static, "sh plain.sh && cp notes.md public/"},
+		{static, "cd docs && ./build.sh"},
 		{static, "pipx run mkdocs build"},
 		{static, "npm run uv:docs -- --python=3.12"},
 		{compute, "cd docs && poetry install"},
@@ -1427,6 +1452,38 @@ func TestNativeStaticBuildCommandAsksForPython(t *testing.T) {
 		if df, choices := resolveFixture(t, c.o, nil, docs); strings.Contains(df, "-m venv ") || strings.Contains(df, nativeStaticUVEnv) || len(choices) != 1 {
 			t.Errorf("%q gained Python (choices %+v):\n%s", c.command, choices, df)
 		}
+	}
+}
+
+// The scan reads the tenant's repository, so it stays in it: no symbolic
+// link, nothing above the root directory, no script over the limit, and a
+// chain of scripts that never ends stops.
+func TestNativeStaticCommandTextStaysInTheRepository(t *testing.T) {
+	outside := t.TempDir()
+	dir := filepath.Join(outside, "src")
+	for name, body := range map[string]string{
+		"../outside.sh": "python3 outside\n",
+		"big.sh":        strings.Repeat("true\n", nativeStaticScriptBytes/5+1) + "python3 big\n",
+		"loop.sh":       "./loop.sh; sh other.sh\n",
+		"other.sh":      "./loop.sh\n",
+	} {
+		writeFile(t, filepath.Join(dir, name), body)
+	}
+	must(t, os.Symlink("../outside.sh", filepath.Join(dir, "link.sh")))
+	must(t, os.Symlink("..", filepath.Join(dir, "up")))
+	const command = "../outside.sh; ./link.sh; sh up/outside.sh; ./big.sh; ./loop.sh; cd .. && ./outside.sh"
+	if got, want := nativeStaticCommandText(dir, command), command+"\n./loop.sh; sh other.sh\n\n./loop.sh\n\n"; got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+	if got := nativeStaticCommandText(filepath.Join(dir, "absent"), command); got != command {
+		t.Errorf("without the root directory, text = %q, want the command", got)
+	}
+	chain := 2 * nativeStaticScripts
+	for i := range chain {
+		writeFile(t, filepath.Join(dir, fmt.Sprintf("s%d.sh", i)), fmt.Sprintf("./s%d.sh\n", i+1))
+	}
+	if got := strings.Count(nativeStaticCommandText(dir, "./s0.sh"), "./s"); got != nativeStaticScripts+1 {
+		t.Errorf("followed %d scripts of %d, want %d", got-1, chain, nativeStaticScripts)
 	}
 }
 
