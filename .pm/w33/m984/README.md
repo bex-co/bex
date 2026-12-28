@@ -1,6 +1,6 @@
 # w33 · m984 — A native build reaches its build command within seconds of its checkout, as on Render: the build nodes keep the platform's base and runtime images ready
 
-**Worker:** worker33 **Goal:** a native build stops spending most of a minute between `Checking out commit` and `==> Running build command`. BuildKit starts empty in every build pod and unpacks the 3.2 GB common base and the runtime before the command's step can run. Nine public Render logs show 0.7 to 16.7 s for the same stretch. **Status:** todo (t001 and t002 done: a go; t003 next)
+**Worker:** worker33 **Goal:** a native build stops spending most of a minute between `Checking out commit` and `==> Running build command`. BuildKit starts empty in every build pod and unpacks the 3.2 GB common base and the runtime before the command's step can run. Nine public Render logs show 0.7 to 16.7 s for the same stretch. **Status:** todo (t001 to t007 done; t008's production walk is left)
 
 ## Tasks (in order)
 
@@ -8,14 +8,14 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Where the minute goes: pulling, importing and unpacking the common base and the runtime, measured on a build-shaped pod and reported by every production build — **DONE** | 1h30m | — |
 | [t002](done/t002.md) | Go or no-go: BuildKit starts from unpacked snapshots on a read-only volume in a build-shaped pod; then amend ADR034 § 6 and ADR060 D3 — **DONE** | 1h30m | t001 |
-| [t003](t003.md) | Build nodes keep the platform images ready, and the buildkit phase starts from them, falling back to today's pull | 3h | t002 |
-| [t004](t004.md) | Build test: the phases in pod order against a fake BuildKit, held to the new budget | 1h | t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005, t006 |
+| [t003](done/t003.md) | Build nodes keep the platform images ready, and the buildkit phase starts from them, falling back to today's pull — **DONE** | 3h | t002 |
+| [t004](done/t004.md) | Build test: the phases in pod order against a fake BuildKit, held to the new budget — **DONE** | 1h | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
 | [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t007 |
 
-Total: **8 tasks, about 9h20m**, of which t001 and t002 are done. Estimates are not measured.
+Total: **8 tasks, about 9h20m**, of which t001 to t007 are done. Estimates are not measured.
 
 ## Definition of done
 
