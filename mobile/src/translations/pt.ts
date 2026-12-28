@@ -263,22 +263,6 @@ export const pt = {
       merged: "Mesclado",
       closed: "Fechado",
     },
-    reason: {
-      image_pull_backoff: "Falha ao baixar a imagem",
-      readiness_failed: "Falha na verificação de prontidão",
-      root_directory: "Diretório raiz",
-      build_filter: "Filtro de build",
-      skip_phrase: "Frase de omissão no commit",
-      superseded: "Substituído por um mais recente",
-      non_zero_exit: "Saída com código diferente de zero",
-      oom_killed: "Memória insuficiente",
-      evicted: "Removido do nó",
-      timed_out: "Tempo esgotado",
-      retries_exhausted: "Tentativas esgotadas",
-      early_exit: "Saída antecipada",
-      health_check_restart: "Reinício por verificação de saúde",
-      disk_restore_failed: "Falha ao restaurar o disco",
-    },
   },
   metrics: {
     cores: "%{value} núcleos",
@@ -305,6 +289,58 @@ export const pt = {
     branchTransition: "Branch %{from} → %{to}",
     countTransition: "Instâncias %{from} → %{to}",
     reason: "Motivo: %{reason}",
+    reasons: {
+      superseded: "Um deploy mais recente substituiu este deploy.",
+      image_pull_backoff:
+        "O runtime não conseguiu baixar a imagem configurada.",
+      readiness_failed: "Uma instância em execução falhou no health check.",
+      root_directory:
+        "Nenhum arquivo alterado correspondeu ao diretório raiz do serviço.",
+      build_filter:
+        "Os arquivos alterados não passaram pelos filtros de build do serviço.",
+      skip_phrase: "A mensagem do commit pediu que este deploy fosse ignorado.",
+      non_zero_exit: "A execução terminou com o status %{exitCode}.",
+      oom_killed: "A execução ficou sem memória e foi interrompida.",
+      early_exit:
+        "O processo da instância terminou e foi reiniciado. Espera-se que um serviço continue em execução.",
+      disk_restore_failed:
+        "A restauração do disco a partir de um snapshot falhou, por isso o serviço está parado.",
+      health_check_restart:
+        "A instância falhou repetidamente no health check e foi reiniciada.",
+      evicted: "A execução foi removida do nó antes de terminar.",
+      timed_out: "A execução atingiu o limite de 12 horas e foi interrompida.",
+      retries_exhausted: "Falhou em todas as tentativas.",
+      instance: {
+        non_zero_exit:
+          "O processo da instância terminou com o status %{exitCode} e foi reiniciado.",
+        oom_killed:
+          "A instância ficou sem memória (limite de %{memory}) e foi reiniciada.",
+        readiness_failed_result:
+          "Uma instância em execução falhou no health check: %{result}.",
+        oom_killed_no_limit: "A instância ficou sem memória e foi reiniciada.",
+        evicted: "A instância foi removida e substituída.",
+        evicted_reason: "A instância foi removida e substituída. %{result}",
+        health_check_restart_result:
+          "A instância falhou repetidamente no health check e foi reiniciada. Último resultado: %{result}.",
+        health_check_restart_137:
+          "Código de saída 137 (SIGKILL): a instância não foi encerrada corretamente quando foi reiniciada por falhas repetidas no health check.",
+        health_check_restart_exit:
+          "Seu processo terminou com o status %{exitCode} ao ser reiniciado.",
+      },
+      build: {
+        oom_killed: "O build ficou sem memória (limite de %{memory}).",
+        oom_killed_no_limit: "O build ficou sem memória.",
+      },
+      job: {
+        non_zero_exit: "O job terminou com o status %{exitCode}.",
+        oom_killed:
+          "O job ficou sem memória (limite de %{memory}) e foi interrompido.",
+        oom_killed_no_limit: "O job ficou sem memória e foi interrompido.",
+        evicted: "O job foi removido do nó antes de terminar.",
+        evicted_reason: "O job foi removido do nó antes de terminar. %{result}",
+        timed_out: "O job atingiu o limite de 30 dias e foi interrompido.",
+      },
+    },
     types: {
       deploy_started: "Deploy iniciado",
       deploy_ended: "Deploy concluído",

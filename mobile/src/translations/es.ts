@@ -265,22 +265,6 @@ export const es = {
       merged: "Fusionada",
       closed: "Cerrada",
     },
-    reason: {
-      image_pull_backoff: "No se pudo descargar la imagen",
-      readiness_failed: "Falló la comprobación de disponibilidad",
-      root_directory: "Directorio raíz",
-      build_filter: "Filtro de build",
-      skip_phrase: "Frase de omisión en el commit",
-      superseded: "Reemplazado por uno más reciente",
-      non_zero_exit: "Salida con código distinto de cero",
-      oom_killed: "Memoria insuficiente",
-      evicted: "Desalojado",
-      timed_out: "Tiempo agotado",
-      retries_exhausted: "Reintentos agotados",
-      early_exit: "Salida anticipada",
-      health_check_restart: "Reinicio por comprobación de estado",
-      disk_restore_failed: "Falló la restauración del disco",
-    },
   },
   metrics: {
     cores: "%{value} núcleos",
@@ -307,6 +291,61 @@ export const es = {
     branchTransition: "Rama %{from} → %{to}",
     countTransition: "Instancias %{from} → %{to}",
     reason: "Motivo: %{reason}",
+    reasons: {
+      superseded: "Un despliegue más reciente reemplazó este despliegue.",
+      image_pull_backoff:
+        "El entorno de ejecución no pudo descargar la imagen configurada.",
+      readiness_failed:
+        "Una instancia en ejecución no superó su comprobación de estado.",
+      root_directory:
+        "Ningún archivo modificado coincidió con el directorio raíz del servicio.",
+      build_filter:
+        "Los archivos modificados no superaron los filtros de build del servicio.",
+      skip_phrase: "El mensaje del commit pidió omitir este despliegue.",
+      non_zero_exit: "La ejecución terminó con el estado %{exitCode}.",
+      oom_killed: "La ejecución se quedó sin memoria y se detuvo.",
+      early_exit:
+        "El proceso de la instancia terminó y se reinició. Se espera que un servicio siga en ejecución.",
+      disk_restore_failed:
+        "No se pudo restaurar el disco desde una instantánea, por lo que el servicio está detenido.",
+      health_check_restart:
+        "La instancia no superó repetidamente su comprobación de estado y se reinició.",
+      evicted: "La ejecución fue expulsada de su nodo antes de terminar.",
+      timed_out: "La ejecución alcanzó el límite de 12 horas y se detuvo.",
+      retries_exhausted: "Falló en todos los reintentos.",
+      instance: {
+        non_zero_exit:
+          "El proceso de la instancia terminó con el estado %{exitCode} y se reinició.",
+        oom_killed:
+          "La instancia se quedó sin memoria (límite de %{memory}) y se reinició.",
+        readiness_failed_result:
+          "Una instancia en ejecución no superó su comprobación de estado: %{result}.",
+        oom_killed_no_limit: "La instancia se quedó sin memoria y se reinició.",
+        evicted: "La instancia fue expulsada y reemplazada.",
+        evicted_reason: "La instancia fue expulsada y reemplazada. %{result}",
+        health_check_restart_result:
+          "La instancia no superó repetidamente su comprobación de estado y se reinició. Último resultado: %{result}.",
+        health_check_restart_137:
+          "Código de salida 137 (SIGKILL): la instancia no se cerró correctamente cuando se reinició por fallos repetidos de la comprobación de estado.",
+        health_check_restart_exit:
+          "Su proceso terminó con el estado %{exitCode} al reiniciarse.",
+      },
+      build: {
+        oom_killed:
+          "La compilación se quedó sin memoria (límite de %{memory}).",
+        oom_killed_no_limit: "La compilación se quedó sin memoria.",
+      },
+      job: {
+        non_zero_exit: "El job terminó con el estado %{exitCode}.",
+        oom_killed:
+          "El job se quedó sin memoria (límite de %{memory}) y se detuvo.",
+        oom_killed_no_limit: "El job se quedó sin memoria y se detuvo.",
+        evicted: "El job fue expulsado de su nodo antes de terminar.",
+        evicted_reason:
+          "El job fue expulsado de su nodo antes de terminar. %{result}",
+        timed_out: "El job alcanzó el límite de 30 días y se detuvo.",
+      },
+    },
     types: {
       deploy_started: "Despliegue iniciado",
       deploy_ended: "Despliegue finalizado",

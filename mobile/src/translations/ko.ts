@@ -259,22 +259,6 @@ export const ko = {
       merged: "병합됨",
       closed: "닫힘",
     },
-    reason: {
-      image_pull_backoff: "이미지 가져오기 실패",
-      readiness_failed: "준비 상태 확인 실패",
-      root_directory: "루트 디렉터리",
-      build_filter: "빌드 필터",
-      skip_phrase: "커밋 메시지의 건너뛰기 문구",
-      superseded: "최신 배포로 대체됨",
-      non_zero_exit: "0이 아닌 종료 코드",
-      oom_killed: "메모리 부족",
-      evicted: "축출됨",
-      timed_out: "시간 초과",
-      retries_exhausted: "재시도 횟수 소진",
-      early_exit: "조기 종료",
-      health_check_restart: "상태 확인으로 다시 시작",
-      disk_restore_failed: "디스크 복원 실패",
-    },
   },
   metrics: {
     cores: "%{value} 코어",
@@ -300,6 +284,56 @@ export const ko = {
     branchTransition: "브랜치 %{from} → %{to}",
     countTransition: "인스턴스 %{from} → %{to}",
     reason: "사유: %{reason}",
+    reasons: {
+      superseded: "더 최신 배포가 이 배포를 대체했습니다.",
+      image_pull_backoff: "런타임이 구성된 이미지를 가져오지 못했습니다.",
+      readiness_failed: "실행 중인 인스턴스가 헬스 체크에 실패했습니다.",
+      root_directory: "서비스의 루트 디렉터리와 일치하는 변경 파일이 없습니다.",
+      build_filter: "변경된 파일이 서비스의 빌드 필터를 통과하지 못했습니다.",
+      skip_phrase: "커밋 메시지에서 이 배포를 건너뛰도록 요청했습니다.",
+      non_zero_exit: "실행이 상태 코드 %{exitCode}(으)로 종료되었습니다.",
+      oom_killed: "실행 중 메모리가 부족하여 중지되었습니다.",
+      early_exit:
+        "인스턴스의 프로세스가 종료되어 다시 시작되었습니다. 서비스는 계속 실행 중이어야 합니다.",
+      disk_restore_failed:
+        "스냅샷에서 디스크를 복원하지 못해 서비스가 중지되었습니다.",
+      health_check_restart:
+        "인스턴스가 헬스 체크에 계속 실패하여 다시 시작되었습니다.",
+      evicted: "실행이 완료되기 전에 노드에서 축출되었습니다.",
+      timed_out: "실행이 12시간 제한에 도달하여 중지되었습니다.",
+      retries_exhausted: "모든 재시도에 실패했습니다.",
+      instance: {
+        non_zero_exit:
+          "인스턴스의 프로세스가 상태 코드 %{exitCode}(으)로 종료되어 다시 시작되었습니다.",
+        oom_killed:
+          "인스턴스의 메모리(%{memory} 제한)가 부족하여 다시 시작되었습니다.",
+        readiness_failed_result:
+          "실행 중인 인스턴스가 헬스 체크에 실패했습니다: %{result}.",
+        oom_killed_no_limit:
+          "인스턴스의 메모리가 부족하여 다시 시작되었습니다.",
+        evicted: "인스턴스가 축출되어 교체되었습니다.",
+        evicted_reason: "인스턴스가 축출되어 교체되었습니다. %{result}",
+        health_check_restart_result:
+          "인스턴스가 헬스 체크에 계속 실패하여 다시 시작되었습니다. 마지막 결과: %{result}.",
+        health_check_restart_137:
+          "종료 코드 137 (SIGKILL): 반복된 헬스 체크 실패로 다시 시작될 때 인스턴스가 정상적으로 종료되지 않았습니다.",
+        health_check_restart_exit:
+          "다시 시작될 때 프로세스가 상태 %{exitCode}(으)로 종료되었습니다.",
+      },
+      build: {
+        oom_killed: "빌드의 메모리가 부족했습니다(%{memory} 한도).",
+        oom_killed_no_limit: "빌드의 메모리가 부족했습니다.",
+      },
+      job: {
+        non_zero_exit: "작업이 상태 코드 %{exitCode}(으)로 종료되었습니다.",
+        oom_killed: "작업의 메모리(%{memory} 제한)가 부족하여 중지되었습니다.",
+        oom_killed_no_limit: "작업의 메모리가 부족하여 중지되었습니다.",
+        evicted: "작업이 완료되기 전에 노드에서 축출되었습니다.",
+        evicted_reason:
+          "작업이 완료되기 전에 노드에서 축출되었습니다. %{result}",
+        timed_out: "작업이 30일 제한에 도달하여 중지되었습니다.",
+      },
+    },
     types: {
       deploy_started: "배포 시작됨",
       deploy_ended: "배포 종료됨",

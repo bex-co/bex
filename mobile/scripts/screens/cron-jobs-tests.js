@@ -85,7 +85,7 @@ test("a cron run's outcome is on its event and has its color, there and in the h
     type: "cron_job",
   });
   const time = (minute) => formatTimestamp(minuteOf(minute), world.locale);
-  const { types, reason, branchTransition } = translations.en.events;
+  const { types, branchTransition } = translations.en.events;
   const vocabulary = translations.en.vocabulary;
   const history = translations.en.cron.status;
   // bex-api sends "" for each text that an event does not have.
@@ -115,6 +115,7 @@ test("a cron run's outcome is on its event and has its color, there and in the h
         event(23, "cron_job_run_ended", {
           status: "failed",
           reasonCode: "non_zero_exit",
+          exitCode: 7,
         }),
         event(22, "cron_job_run_ended", { status: "canceled" }),
         event(21, "cron_job_run_ended", { status: "succeeded" }),
@@ -131,7 +132,7 @@ test("a cron run's outcome is on its event and has its color, there and in the h
           ended,
           vocabulary.status.failed,
           time(23),
-          reason.replace("%{reason}", vocabulary.reason.non_zero_exit),
+          "The run exited with status 7.",
         ],
         [ended, vocabulary.status.canceled, time(22)],
         [ended, vocabulary.status.succeeded, time(21)],

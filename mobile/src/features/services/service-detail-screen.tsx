@@ -31,6 +31,7 @@ import {
   CronRunsCard,
   type CronRunsCardHandle,
 } from "@/features/cron/cron-runs-card";
+import { eventReason } from "@/features/events/reason";
 import {
   knownEventType,
   type TimelineEvent,
@@ -436,12 +437,7 @@ function eventTransition(event: TimelineEvent, t: Translate): string | null {
       to: details.toCount ?? "—",
     });
   }
-  if (details.reasonCode) {
-    return t("events.reason", {
-      reason: tokenLabel(t, "reason", details.reasonCode),
-    });
-  }
-  return null;
+  return eventReason(event, t);
 }
 
 const styles = StyleSheet.create({

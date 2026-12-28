@@ -265,22 +265,6 @@ export const de = {
       merged: "Gemergt",
       closed: "Geschlossen",
     },
-    reason: {
-      image_pull_backoff: "Image-Pull fehlgeschlagen",
-      readiness_failed: "Bereitschaftsprüfung fehlgeschlagen",
-      root_directory: "Stammverzeichnis",
-      build_filter: "Build-Filter",
-      skip_phrase: "Skip-Hinweis im Commit",
-      superseded: "Durch ein neueres ersetzt",
-      non_zero_exit: "Exit-Code ungleich null",
-      oom_killed: "Nicht genügend Arbeitsspeicher",
-      evicted: "Verdrängt",
-      timed_out: "Zeitüberschreitung",
-      retries_exhausted: "Wiederholungen ausgeschöpft",
-      early_exit: "Vorzeitig beendet",
-      health_check_restart: "Neustart nach Health-Check",
-      disk_restore_failed: "Disk-Wiederherstellung fehlgeschlagen",
-    },
   },
   metrics: {
     cores: "%{value} Kerne",
@@ -308,6 +292,67 @@ export const de = {
     branchTransition: "Branch %{from} → %{to}",
     countTransition: "Instanzen %{from} → %{to}",
     reason: "Grund: %{reason}",
+    reasons: {
+      superseded: "Ein neueres Deployment hat dieses Deployment ersetzt.",
+      image_pull_backoff:
+        "Die Runtime konnte das konfigurierte Image nicht laden.",
+      readiness_failed:
+        "Eine laufende Instanz hat ihren Health Check nicht bestanden.",
+      root_directory:
+        "Keine geänderte Datei passte zum Stammverzeichnis des Services.",
+      build_filter:
+        "Die geänderten Dateien haben die Build-Filter des Services nicht bestanden.",
+      skip_phrase:
+        "Die Commit-Nachricht hat angefordert, dieses Deployment zu überspringen.",
+      non_zero_exit: "Die Ausführung wurde mit Status %{exitCode} beendet.",
+      oom_killed:
+        "Der Ausführung ging der Arbeitsspeicher aus und sie wurde gestoppt.",
+      early_exit:
+        "Der Prozess der Instanz wurde beendet und neu gestartet. Ein Service soll dauerhaft laufen.",
+      disk_restore_failed:
+        "Die Wiederherstellung der Disk aus einem Snapshot ist fehlgeschlagen, daher ist der Service gestoppt.",
+      health_check_restart:
+        "Die Instanz hat ihren Health Check wiederholt nicht bestanden und wurde neu gestartet.",
+      evicted:
+        "Die Ausführung wurde von ihrem Node verdrängt, bevor sie fertig war.",
+      timed_out:
+        "Die Ausführung hat das 12-Stunden-Limit erreicht und wurde gestoppt.",
+      retries_exhausted: "Bei jedem Wiederholungsversuch fehlgeschlagen.",
+      instance: {
+        non_zero_exit:
+          "Der Prozess der Instanz wurde mit Status %{exitCode} beendet und neu gestartet.",
+        oom_killed:
+          "Der Instanz ging der Arbeitsspeicher aus (%{memory} Limit) und sie wurde neu gestartet.",
+        readiness_failed_result:
+          "Eine laufende Instanz hat ihren Health Check nicht bestanden: %{result}.",
+        oom_killed_no_limit:
+          "Der Instanz ging der Arbeitsspeicher aus und sie wurde neu gestartet.",
+        evicted: "Die Instanz wurde verdrängt und ersetzt.",
+        evicted_reason: "Die Instanz wurde verdrängt und ersetzt. %{result}",
+        health_check_restart_result:
+          "Die Instanz hat ihren Health Check wiederholt nicht bestanden und wurde neu gestartet. Letztes Ergebnis: %{result}.",
+        health_check_restart_137:
+          "Exit-Code 137 (SIGKILL): Die Instanz wurde beim Neustart wegen wiederholt fehlgeschlagener Health Checks nicht ordnungsgemäß beendet.",
+        health_check_restart_exit:
+          "Ihr Prozess wurde beim Neustart mit Status %{exitCode} beendet.",
+      },
+      build: {
+        oom_killed: "Dem Build ging der Arbeitsspeicher aus (Limit %{memory}).",
+        oom_killed_no_limit: "Dem Build ging der Arbeitsspeicher aus.",
+      },
+      job: {
+        non_zero_exit: "Der Job wurde mit Status %{exitCode} beendet.",
+        oom_killed:
+          "Dem Job ging der Arbeitsspeicher aus (%{memory} Limit) und er wurde gestoppt.",
+        oom_killed_no_limit:
+          "Dem Job ging der Arbeitsspeicher aus und er wurde gestoppt.",
+        evicted:
+          "Der Job wurde von seinem Node verdrängt, bevor er fertig war.",
+        evicted_reason:
+          "Der Job wurde von seinem Node verdrängt, bevor er fertig war. %{result}",
+        timed_out: "Der Job hat das 30-Tage-Limit erreicht und wurde gestoppt.",
+      },
+    },
     types: {
       deploy_started: "Deployment gestartet",
       deploy_ended: "Deployment beendet",

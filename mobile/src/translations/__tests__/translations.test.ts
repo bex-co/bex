@@ -128,6 +128,17 @@ describe("translations", () => {
       );
     });
 
+    it(`says why an event happened in the dashboard's words in ${language}`, () => {
+      const file = `../dashboard/src/features/services/locales/${language}.ts`;
+      for (const [key, message] of leaves(catalog.events.reasons))
+        expect(message).toBe(
+          dashboardMessage(file, `services.eventsReason.${key}`).replace(
+            /\{/g,
+            "%{",
+          ),
+        );
+    });
+
     // The server sends one reason whether a first deploy runs or has failed.
     it(`says why a service without a live deploy cannot restart as the dashboard does in ${language}`, () => {
       expect(catalog.resourceActions.blocked.noRunningInstance).toBe(

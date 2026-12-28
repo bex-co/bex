@@ -261,22 +261,6 @@ export const ja = {
       merged: "マージ済み",
       closed: "クローズ",
     },
-    reason: {
-      image_pull_backoff: "イメージの取得に失敗",
-      readiness_failed: "準備状態チェックに失敗",
-      root_directory: "ルートディレクトリ",
-      build_filter: "ビルドフィルター",
-      skip_phrase: "コミットメッセージのスキップ指定",
-      superseded: "新しいデプロイに置き換え",
-      non_zero_exit: "ゼロ以外の終了コード",
-      oom_killed: "メモリ不足",
-      evicted: "退避",
-      timed_out: "タイムアウト",
-      retries_exhausted: "再試行回数の上限に到達",
-      early_exit: "早期終了",
-      health_check_restart: "ヘルスチェックによる再起動",
-      disk_restore_failed: "ディスクの復元に失敗",
-    },
   },
   metrics: {
     cores: "%{value} コア",
@@ -302,6 +286,61 @@ export const ja = {
     branchTransition: "ブランチ %{from} → %{to}",
     countTransition: "インスタンス %{from} → %{to}",
     reason: "理由: %{reason}",
+    reasons: {
+      superseded: "より新しいデプロイにこのデプロイが置き換えられました。",
+      image_pull_backoff:
+        "ランタイムが設定されたイメージを取得できませんでした。",
+      readiness_failed: "実行中のインスタンスがヘルスチェックに失敗しました。",
+      root_directory:
+        "サービスのルートディレクトリに一致する変更ファイルがありませんでした。",
+      build_filter:
+        "変更されたファイルがサービスのビルドフィルターを通過しませんでした。",
+      skip_phrase:
+        "コミットメッセージにより、このデプロイのスキップが要求されました。",
+      non_zero_exit: "実行はステータス %{exitCode} で終了しました。",
+      oom_killed: "実行中にメモリが不足し、停止されました。",
+      early_exit:
+        "インスタンスのプロセスが終了したため、再起動しました。サービスは動き続けることが想定されています。",
+      disk_restore_failed:
+        "スナップショットからのディスクの復元に失敗したため、サービスは停止しています。",
+      health_check_restart:
+        "インスタンスがヘルスチェックに失敗し続けたため、再起動しました。",
+      evicted: "実行が完了する前に、ノードから退避されました。",
+      timed_out: "実行が 12 時間の上限に達したため、停止されました。",
+      retries_exhausted: "すべての再試行に失敗しました。",
+      instance: {
+        non_zero_exit:
+          "インスタンスのプロセスがステータス %{exitCode} で終了したため、再起動しました。",
+        oom_killed:
+          "インスタンスのメモリが不足したため（上限 %{memory}）、再起動しました。",
+        readiness_failed_result:
+          "実行中のインスタンスがヘルスチェックに失敗しました: %{result}。",
+        oom_killed_no_limit:
+          "インスタンスのメモリが不足したため、再起動しました。",
+        evicted: "インスタンスが退避され、置き換えられました。",
+        evicted_reason: "インスタンスが退避され、置き換えられました。%{result}",
+        health_check_restart_result:
+          "インスタンスがヘルスチェックに失敗し続けたため、再起動しました。最後の結果: %{result}。",
+        health_check_restart_137:
+          "終了コード 137 (SIGKILL): ヘルスチェックの失敗が続いたことによる再起動の際、インスタンスが正常にシャットダウンしませんでした。",
+        health_check_restart_exit:
+          "再起動の際、プロセスはステータス %{exitCode} で終了しました。",
+      },
+      build: {
+        oom_killed: "ビルドのメモリが不足しました（上限 %{memory}）。",
+        oom_killed_no_limit: "ビルドのメモリが不足しました。",
+      },
+      job: {
+        non_zero_exit: "ジョブはステータス %{exitCode} で終了しました。",
+        oom_killed:
+          "ジョブのメモリが不足し（上限 %{memory}）、停止されました。",
+        oom_killed_no_limit: "ジョブのメモリが不足し、停止されました。",
+        evicted: "ジョブが完了する前に、ノードから退避されました。",
+        evicted_reason:
+          "ジョブが完了する前に、ノードから退避されました。%{result}",
+        timed_out: "ジョブが 30 日間の上限に達したため、停止されました。",
+      },
+    },
     types: {
       deploy_started: "デプロイ開始",
       deploy_ended: "デプロイ終了",

@@ -89,7 +89,7 @@ describe("backend vocabulary", () => {
     expect(known("suspended")).toBe(true);
   });
 
-  it("translates every service type and event reason", () => {
+  it("translates every service type and words every event reason", () => {
     const types = constants(
       read("types/v1alpha1/app_types.go"),
       "Type(?:WebService|PrivateService|BackgroundWorker|CronJob|StaticSite|BuildSource)",
@@ -105,7 +105,7 @@ describe("backend vocabulary", () => {
     ).toEqual([]);
     expect(
       missing(reasons.values(), 13, (reason) =>
-        translatedToken("reason", reason),
+        Object.hasOwn(en.events.reasons, reason),
       ),
     ).toEqual([]);
   });

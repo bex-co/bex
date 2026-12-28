@@ -30,6 +30,10 @@ export type TimelineEvent = {
     fromCount?: number | null;
     toCount?: number | null;
     reasonCode?: string | null;
+    exitCode?: number | null;
+    memoryLimit?: string | null;
+    evictionReason?: string | null;
+    unhealthy?: string | null;
     failureReason?: string | null;
   } | null;
 };

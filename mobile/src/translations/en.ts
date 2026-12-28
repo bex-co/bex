@@ -261,22 +261,6 @@ export const en = {
       merged: "Merged",
       closed: "Closed",
     },
-    reason: {
-      image_pull_backoff: "Image pull backoff",
-      readiness_failed: "Readiness failed",
-      root_directory: "Root directory",
-      build_filter: "Build filter",
-      skip_phrase: "Skip phrase",
-      superseded: "Superseded",
-      non_zero_exit: "Non zero exit",
-      oom_killed: "Oom killed",
-      evicted: "Evicted",
-      timed_out: "Timed out",
-      retries_exhausted: "Retries exhausted",
-      early_exit: "Early exit",
-      health_check_restart: "Health check restart",
-      disk_restore_failed: "Disk restore failed",
-    },
   },
   metrics: {
     cores: "%{value} cores",
@@ -302,6 +286,58 @@ export const en = {
     branchTransition: "Branch %{from} → %{to}",
     countTransition: "Instances %{from} → %{to}",
     reason: "Reason: %{reason}",
+    reasons: {
+      superseded: "A newer deploy replaced this deploy.",
+      image_pull_backoff: "The runtime could not pull the configured image.",
+      readiness_failed: "A running instance failed its health check.",
+      root_directory: "No changed file matched the service's root directory.",
+      build_filter:
+        "The changed files did not pass the service's build filters.",
+      skip_phrase: "The commit message requested that this deploy be skipped.",
+      non_zero_exit: "The run exited with status %{exitCode}.",
+      oom_killed: "The run ran out of memory and was stopped.",
+      early_exit:
+        "The instance's process exited and was restarted. A service is expected to keep running.",
+      disk_restore_failed:
+        "Restoring the disk from a snapshot failed, so the service is stopped.",
+      health_check_restart:
+        "The instance kept failing its health check and was restarted.",
+      evicted: "The run was evicted from its node before it finished.",
+      timed_out: "The run hit the 12-hour limit and was stopped.",
+      retries_exhausted: "Failed on every retry.",
+      instance: {
+        non_zero_exit:
+          "The instance's process exited with status %{exitCode} and was restarted.",
+        oom_killed:
+          "The instance ran out of memory (%{memory} limit) and was restarted.",
+        readiness_failed_result:
+          "A running instance failed its health check: %{result}.",
+        oom_killed_no_limit:
+          "The instance ran out of memory and was restarted.",
+        evicted: "The instance was evicted and replaced.",
+        evicted_reason: "The instance was evicted and replaced. %{result}",
+        health_check_restart_result:
+          "The instance kept failing its health check and was restarted. Last result: %{result}.",
+        health_check_restart_137:
+          "Exit code 137 (SIGKILL): the instance did not shut down gracefully when it was restarted because of repeated health check failures.",
+        health_check_restart_exit:
+          "Its process exited with status %{exitCode} when it was restarted.",
+      },
+      build: {
+        oom_killed: "The build ran out of memory (%{memory} limit).",
+        oom_killed_no_limit: "The build ran out of memory.",
+      },
+      job: {
+        non_zero_exit: "The job exited with status %{exitCode}.",
+        oom_killed:
+          "The job ran out of memory (%{memory} limit) and was stopped.",
+        oom_killed_no_limit: "The job ran out of memory and was stopped.",
+        evicted: "The job was evicted from its node before it finished.",
+        evicted_reason:
+          "The job was evicted from its node before it finished. %{result}",
+        timed_out: "The job hit the 30-day limit and was stopped.",
+      },
+    },
     types: {
       deploy_started: "Deploy started",
       deploy_ended: "Deploy ended",

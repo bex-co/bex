@@ -24,6 +24,10 @@ query MobileServiceEvents($serviceId: String!, $cursor: String, $limit: Int) {
       startedAt
       finishedAt
       reasonCode
+      exitCode
+      memoryLimit
+      evictionReason
+      unhealthy
       failureReason
       instanceId
       fromCount

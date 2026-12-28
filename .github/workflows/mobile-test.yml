@@ -33,6 +33,8 @@ on:
       - "dashboard/src/features/databases/locales/*.ts"
       - "dashboard/src/features/metrics/locales/*.ts"
       - "dashboard/src/features/services/locales/*.ts"
+      # src/features/events/__tests__/reason.test.ts runs this.
+      - "dashboard/src/features/services/lib/event-reason.ts"
       # src/features/logs/__tests__/search-operators.test.ts reads this.
       - "dashboard/src/features/logs/lib/__tests__/log-search-operator-vectors.json"
       # The codegen and scripts/check-production-schema-tests.js read this.
@@ -69,6 +71,8 @@ on:
       - "dashboard/src/features/databases/locales/*.ts"
       - "dashboard/src/features/metrics/locales/*.ts"
       - "dashboard/src/features/services/locales/*.ts"
+      # src/features/events/__tests__/reason.test.ts runs this.
+      - "dashboard/src/features/services/lib/event-reason.ts"
       # src/features/logs/__tests__/search-operators.test.ts reads this.
       - "dashboard/src/features/logs/lib/__tests__/log-search-operator-vectors.json"
       # The codegen and scripts/check-production-schema-tests.js read this.
