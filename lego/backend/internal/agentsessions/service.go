@@ -2503,6 +2503,15 @@ func (s *Service) validateSteerRequest(req SteerRequest, loaded bool) (string, s
 	if err := validateSkillInvocations(req.Skills); err != nil {
 		return "", store.AgentTurnOutput{}, err
 	}
+	// The egress allowlist's own shape is pure validation, judged here with
+	// the other sent fields: a send that queues records its key before
+	// dispatch, and dispatch's createEgress can only refuse an allowlist
+	// ExtraDestinations already refuses, so leaving it there queued a message
+	// no dispatch could start and burned its key on the way. The merged
+	// allowlist (workspace hosts included) is still judged at dispatch.
+	if _, err := sessionegress.ExtraDestinations(req.EgressAllowlist); err != nil {
+		return "", store.AgentTurnOutput{}, err
+	}
 	output, err := parseTurnOutput(req.OutputSchema, req.OutputRequired)
 	if err != nil {
 		return "", store.AgentTurnOutput{}, err

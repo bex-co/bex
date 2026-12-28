@@ -18,6 +18,7 @@ package agentsessions
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 )
@@ -252,5 +253,108 @@ func TestRacingRetriesOfAKeyedSendStartOneTurn(t *testing.T) {
 	}
 	if got := e.prompts(t, e.id); len(got) != 2 || len(e.pending(t)) != 0 {
 		t.Fatalf("racing retries left turns %v and queued %v", got, e.pending(t))
+	}
+}
+
+// A send that queues records its key with the queued row, before dispatch
+// validates the egress allowlist it carries: an allowlist no dispatch can
+// ever accept (a scheme, an IP literal, a repeat, padding) was queued, burned
+// the key, and only failed when the dispatcher reached it — where a direct
+// send of the same request is refused before anything is recorded. Pure
+// validation of the request's own fields answers at send time, as the
+// attachments, secrets, skills and output schema already do, so a refused
+// send queues nothing and its corrected retry under the same key still sends.
+func TestAKeyedQueuedSendWithAnInvalidEgressAllowlistIsRefusedAndBurnsNoKey(t *testing.T) {
+	e := newQueueEnv(t)
+	invalid := map[string][]string{
+		"a scheme and path":      {"https://docs.example.com/guide"},
+		"an IP literal":          {"10.0.0.1"},
+		"a repeated destination": {"docs.example.com", "docs.example.com"},
+		"a padded destination":   {" docs.example.com "},
+		"an empty destination":   {""},
+		"a single-label name":    {"localhost"},
+	}
+	var firstKey string
+	cell := 0
+	for name, egress := range invalid {
+		key := fmt.Sprintf("k-egress-%d", cell)
+		cell++
+		if firstKey == "" {
+			firstKey = key
+		}
+		_, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "reach the docs",
+			IdempotencyKey: str(key), EgressAllowlist: egress})
+		if !isCode(err, "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID") {
+			t.Fatalf("a queued send with %s = %v, want the egress refusal at send time", name, err)
+		}
+	}
+	if got := e.pending(t); len(got) != 0 {
+		t.Fatalf("the refused sends queued messages: %v", got)
+	}
+	// The corrected retry under a refused send's key queues as first sends do:
+	// the refusal recorded no key for it to conflict with.
+	view, err := e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "reach the docs",
+		IdempotencyKey: str(firstKey), EgressAllowlist: []string{"docs.example.com"}})
+	if err != nil || view.Queued == nil {
+		t.Fatalf("the corrected retry = %+v, %v; want it queued", view.Queued, err)
+	}
+	if got := e.pending(t); len(got) != 1 || got[0] != "reach the docs" {
+		t.Fatalf("queue = %v, want the one corrected message", got)
+	}
+	if got := e.prompts(t, e.id); len(got) != 1 {
+		t.Fatalf("the refused sends started turns: %v", got)
+	}
+}
+
+// The census behind the cell above: every pure field a steer carries is
+// judged in validateSteerRequest, before the queueing write and its key —
+// prompt, idempotency key, attachment ids, secret names, skills, output
+// schema and egress allowlist. A send behind a running turn that fails any
+// of them is refused at send time, queues nothing, and its corrected retry
+// under the same key queues as a first send. A new pure field joins this
+// table with its refusal, or the send path has grown a field judged only
+// at dispatch.
+func TestASteerThatQueuesJudgesEveryPureFieldBeforeRecordingItsKey(t *testing.T) {
+	e := newQueueEnv(t)
+	cells := []struct {
+		name      string
+		mutate    func(*SteerRequest)
+		corrected func(*SteerRequest)
+	}{
+		{"a blank prompt", func(r *SteerRequest) { r.Prompt = "  " }, func(r *SteerRequest) { r.Prompt = "do the thing" }},
+		{"an invalid key", func(r *SteerRequest) { r.IdempotencyKey = str("has space") }, func(r *SteerRequest) { r.IdempotencyKey = str("k-census-key") }},
+		{"a malformed attachment id", func(r *SteerRequest) { r.AttachmentIDs = []string{"not-an-attachment"} }, func(r *SteerRequest) { r.AttachmentIDs = nil }},
+		{"an invalid secret name", func(r *SteerRequest) { r.SecretNames = []string{"lower-name"} }, func(r *SteerRequest) { r.SecretNames = []string{"GOOD_NAME"} }},
+		{"a duplicated skill", func(r *SteerRequest) {
+			r.Skills = []SkillInvocation{{Name: "release"}, {Name: "release"}}
+		}, func(r *SteerRequest) { r.Skills = nil }},
+		{"an output schema with an outside ref", func(r *SteerRequest) {
+			r.OutputSchema = map[string]any{"$ref": "https://example.com/schema.json"}
+		}, func(r *SteerRequest) { r.OutputSchema = nil }},
+	}
+	queued := 0
+	for i, cell := range cells {
+		key := fmt.Sprintf("k-census-%d", i)
+		req := SteerRequest{SessionID: e.id, Prompt: "do the thing", IdempotencyKey: str(key)}
+		cell.mutate(&req)
+		if _, err := e.svc.Steer(caller("alice"), req); err == nil {
+			t.Fatalf("a queued send with %s was accepted, want a refusal at send time", cell.name)
+		}
+		if got := e.pending(t); len(got) != queued {
+			t.Fatalf("a send with %s queued a message: %v", cell.name, got)
+		}
+		retry := SteerRequest{SessionID: e.id, Prompt: "do the thing", IdempotencyKey: str(key)}
+		cell.corrected(&retry)
+		view, err := e.svc.Steer(caller("alice"), retry)
+		if err != nil || view.Queued == nil {
+			t.Fatalf("the corrected retry after %s = %+v, %v; want it queued", cell.name, view.Queued, err)
+		}
+		queued++
+		if got := e.pending(t); len(got) != queued {
+			t.Fatalf("after the corrected retry for %s: queue = %v, want %d messages", cell.name, got, queued)
+		}
+	}
+	if got := e.prompts(t, e.id); len(got) != 1 {
+		t.Fatalf("the refused sends started turns: %v", got)
 	}
 }
