@@ -271,8 +271,8 @@ func nativeReadyStart(o Options) string {
 // not be mounted, is left as it is.
 //
 // The volume is an image, so a node that does not hold it yet pulls it before
-// the pod starts, about as long as the build would have spent pulling and
-// unpacking the same layers itself.
+// the pod starts, which took production's nodes up to 1m40s. That is why the
+// operator gives builds the copy only once every build node holds it.
 func withNativeReady(o Options, buildkit *corev1.Container, volumes []corev1.Volume) []corev1.Volume {
 	if !o.nativeReady() {
 		return volumes
