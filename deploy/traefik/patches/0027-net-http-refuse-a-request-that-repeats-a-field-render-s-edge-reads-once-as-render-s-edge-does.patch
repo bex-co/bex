@@ -1,0 +1,495 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sun, 27 Dec 2026 20:55:00 -0800
+Subject: [PATCH 27/27] net/http: refuse a request that repeats a field Render's edge
+ reads once, as Render's edge does
+
+Render's edge, Cloudflare, reads nine fields once, as nginx reads each
+it handles with ngx_http_process_unique_header_line: Authorization,
+Content-Length, Content-Range, Expect, If-Match, If-Modified-Since,
+If-None-Match, If-Range and If-Unmodified-Since (read on
+httpbin.onrender.com, 2026-12-28 04:30-04:48 UTC, bex w8-routine/544,
+docs/render-artifacts/edge-headers.md). A request with more than one
+line of any of them, whatever the lines' values, a line whose value
+holds a control byte and a line with no colon counted, gets the front's
+400 page at once, with "CF-RAY: -" and the connection closed, a
+declared body unread, over TLS, on port 80 and as plain HTTP to port
+443, ahead of every answer but a request line's: TRACE's 405, PURGE's
+400, FOO's 405, error 1000, the 520 of a cut-short escape, the empty
+400 of a control byte, the 501 page of a transfer coding and the 400
+page of one beside a Content-Length. Over HTTP/2 the stream gets the
+same page. A line the front leaves out, a folded one or one with a
+space before its colon, is not counted, and every other field it reads,
+Transfer-Encoding among them, is served repeated.
+
+This server refused only a repeated Content-Length and, since patch
+0020, a repeated Expect, over HTTP/1; over HTTP/2 it served a repeated
+content-length whose values agree and reset the stream for others.
+
+readEdgeHeader now refuses a second line of any of these fields
+(httpcommon.EdgeReadsOnce) as it reads it, and NewServerRequest gives
+such an HTTP/2 stream the BadTarget refusal, the 400 page edgeRefuse
+writes; the HTTP/2 server's own check of a repeated content-length is
+gone.
+---
+ src/net/http/edgeonce_test.go                 | 146 ++++++++++++++++++
+ src/net/http/edgeread.go                      |  12 ++
+ src/net/http/internal/http2/edgeonce_test.go  |  84 ++++++++++
+ src/net/http/internal/http2/server.go         |  12 +-
+ src/net/http/internal/http2/server_test.go    |  11 +-
+ src/net/http/internal/httpcommon/edgeonce.go  |  23 +++
+ .../http/internal/httpcommon/httpcommon.go    |  16 +-
+ src/net/http/request.go                       |  14 +-
+ 8 files changed, 297 insertions(+), 21 deletions(-)
+ create mode 100644 src/net/http/edgeonce_test.go
+ create mode 100644 src/net/http/internal/http2/edgeonce_test.go
+ create mode 100644 src/net/http/internal/httpcommon/edgeonce.go
+
+diff --git a/src/net/http/edgeonce_test.go b/src/net/http/edgeonce_test.go
+new file mode 100644
+index 00000000..e6bb3261
+--- /dev/null
++++ b/src/net/http/edgeonce_test.go
+@@ -0,0 +1,146 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"net/url"
++	"slices"
++	"strconv"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	. "net/http"
++)
++
++// Render's edge, Cloudflare, reads some fields once, as nginx does: a
++// request with more than one line of one gets the front's 400 page at
++// once, whatever the lines' values, ahead of every other answer but the
++// request line's, and the connection closes, a declared body unread. A
++// line the front leaves out is not counted; a line whose value it leaves
++// out, and a line with no colon, are. Every other field it serves
++// repeated (bex w8-routine/544, docs/render-artifacts/edge-headers.md,
++// read on httpbin.onrender.com 2026-12-28).
++
++var edgeReadOnceFields = []string{
++	"Authorization", "Content-Length", "Content-Range", "Expect", "If-Match",
++	"If-Modified-Since", "If-None-Match", "If-Range", "If-Unmodified-Since",
++}
++
++func TestEdgeRefusesARepeatedFieldItReadsOnce(t *testing.T) {
++	const (
++		ims        = "If-Modified-Since: Sat, 26 Dec 2026 00:00:00 GMT"
++		badRequest = "HTTP/1.1 400 Bad Request"
++		version    = "HTTP/1.1 505 HTTP Version Not Supported"
++	)
++	type row struct {
++		what, request, status string
++		head                  bool
++	}
++	var rows []row
++	for _, name := range edgeReadOnceFields {
++		value := "1"
++		rows = append(rows, row{name, edgeRequestLine("GET / HTTP/1.1", name+": "+value, name+": "+value), badRequest, false})
++	}
++	get := func(header ...string) string { return edgeRequestLine("GET / HTTP/1.1", header...) }
++	rows = append(rows, []row{
++		{"two lines that differ", get("If-None-Match: \"a\"", "If-None-Match: \"b\""), badRequest, false},
++		{"three lines", get(ims, ims, ims), badRequest, false},
++		{"names in other cases", get("if-modified-since: a", "IF-MODIFIED-SINCE: a"), badRequest, false},
++		{"two empty lines", get("If-Modified-Since:", "If-Modified-Since:"), badRequest, false},
++		{"an empty line and another", get("If-Modified-Since:", ims), badRequest, false},
++		{"another field between", get(ims, "X-A: b", ims), badRequest, false},
++		{"a line with no colon", get("If-Modified-Since", ims), badRequest, false},
++		{"a value with a control byte", get("If-Modified-Since: a\x01", ims), badRequest, false},
++		{"HEAD", edgeRequestLine("HEAD / HTTP/1.1", ims, ims), badRequest, true},
++		{"a body declared and not sent", edgeRequestLine("POST / HTTP/1.1", "Content-Length: 3", ims, ims), badRequest, false},
++		{"HTTP/1.0", edgeRequestLine("GET / HTTP/1.0", ims, ims), badRequest, false},
++		{"HTTP/1.0 with no Host", "GET / HTTP/1.0\r\n" + ims + "\r\n" + ims + "\r\n\r\n", badRequest, false},
++		// Ahead of the edge's other answers.
++		{"TRACE", edgeRequestLine("TRACE / HTTP/1.1", ims, ims), badRequest, false},
++		{"PURGE", edgeRequestLine("PURGE / HTTP/1.1", ims, ims), badRequest, false},
++		{"FOO", edgeRequestLine("FOO / HTTP/1.1", ims, ims), badRequest, false},
++		{"a cut-short escape", edgeRequestLine("GET /%e HTTP/1.1", ims, ims), badRequest, false},
++		{"a target that does not parse", edgeRequestLine("GET /%zz HTTP/1.1", ims, ims), badRequest, false},
++		{"a CDN-Loop past 16", get("CDN-Loop: cloudflare; loops=16", ims, ims), badRequest, false},
++		{"a control byte in another value", get("X-V: a\x01", ims, ims), badRequest, false},
++		{"a transfer coding Go does not support", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: gzip", ims, ims), badRequest, false},
++		{"a transfer coding beside a length", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: chunked", "Content-Length: 5", ims, ims) + "0\r\n\r\n", badRequest, false},
++		// The request line's answer comes first.
++		{"HTTP/9", edgeRequestLine("GET / HTTP/9", ims, ims), version, false},
++	}...)
++	for _, l := range edgeReadListeners {
++		var served atomic.Int32
++		addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) { served.Add(1) }))
++		for _, row := range rows {
++			what := l.name + ", " + row.what
++			answer, after, closed := edgeReadAll(t, l, addr, row.request, 10*time.Second)
++			status, header, names, body := edgeAnswerParts(answer)
++			wantBody := map[string]string{badRequest: edgeBadRequestPage, version: edgeVersionPage}[row.status]
++			if status != row.status || header["Content-Length"] != strconv.Itoa(len(wantBody)) {
++				t.Errorf("%s: %q with Content-Length %s, want %q with %d", what, status, header["Content-Length"], row.status, len(wantBody))
++			}
++			if row.head {
++				wantBody = ""
++			}
++			if body != wantBody {
++				t.Errorf("%s: body %q, want %q", what, body, wantBody)
++			}
++			if !slices.Equal(names, []string{"Server", "Date", "Content-Type", "Content-Length", "Connection", "CF-RAY"}) ||
++				header["Server"] != "cloudflare" || header["Connection"] != "close" || header["CF-RAY"] != "-" {
++				t.Errorf("%s: header %q, want Cloudflare's", what, header)
++			}
++			if !closed || after > 2*time.Second {
++				t.Errorf("%s: the connection closed %v after %v, want at once", what, closed, after)
++			}
++		}
++		if n := served.Load(); n != 0 {
++			t.Errorf("%s: the Handler served %d requests that repeat a field the edge reads once", l.name, n)
++		}
++	}
++}
++
++// The edge serves every other field repeated, and a request whose fields
++// read once come once each, the Handler reading each line.
++func TestEdgeServesARepeatOfAnyOtherField(t *testing.T) {
++	const ims = "If-Modified-Since: Sat, 26 Dec 2026 00:00:00 GMT"
++	rows := []struct {
++		field string
++		lines []string
++		want  int // the lines of field the Handler reads
++	}{
++		{"Range", []string{"Range: bytes=0-1", "Range: bytes=0-1"}, 2},
++		{"User-Agent", []string{"User-Agent: a", "User-Agent: b"}, 3}, // edgeRequestLine adds one
++		{"Cookie", []string{"Cookie: a=1", "Cookie: b=2"}, 2},
++		{"Accept", []string{"Accept: a/b", "Accept: c/d"}, 2},
++		{"Accept-Encoding", []string{"Accept-Encoding: identity", "Accept-Encoding: identity"}, 2},
++		{"Referer", []string{"Referer: https://a/", "Referer: https://b/"}, 2},
++		{"Content-Type", []string{"Content-Type: text/plain", "Content-Type: text/plain"}, 2},
++		{"Proxy-Authorization", []string{"Proxy-Authorization: Basic YTpi", "Proxy-Authorization: Basic YTpi"}, 2},
++		{"Cache-Control", []string{"Cache-Control: no-cache", "Cache-Control: no-cache"}, 2},
++		{"Date", []string{"Date: Sat, 26 Dec 2026 00:00:00 GMT", "Date: Sat, 26 Dec 2026 00:00:00 GMT"}, 2},
++		{"X-Foo", []string{"X-Foo: a", "X-Foo: b"}, 2},
++		// A line the front leaves out is not counted.
++		{"If-Modified-Since", []string{"If-Modified-Since : a", ims}, 1},
++		{"If-Modified-Since", []string{ims, " " + ims}, 1},
++		// Each field read once, once.
++		{"If-Modified-Since", []string{"Authorization: Basic YTpi", "Content-Range: bytes 0-0/1", "Expect: foo", "If-Match: \"a\"",
++			ims, "If-None-Match: \"a\"", "If-Range: \"a\"", "If-Unmodified-Since: Sat, 26 Dec 2026 00:00:00 GMT"}, 1},
++	}
++	for _, l := range []edgeReadListener{edgeReadListeners[0], edgeReadListeners[2]} {
++		addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
++			w.Header().Set("X-Lines", strconv.Itoa(len(r.Header[r.URL.Query().Get("f")])))
++		}))
++		for _, row := range rows {
++			what := l.name + ", " + strings.Join(row.lines, " / ")
++			answer, _, _ := edgeReadAll(t, l, addr, edgeRequestLine("GET /?f="+url.QueryEscape(row.field)+" HTTP/1.1", append(row.lines, "Connection: close")...), 10*time.Second)
++			status, header, _, _ := edgeAnswerParts(answer)
++			if status != "HTTP/1.1 200 OK" || header["X-Lines"] != strconv.Itoa(row.want) {
++				t.Errorf("%.90q: %q, the Handler read %s lines of %s, want 200 and %d", what, status, header["X-Lines"], row.field, row.want)
++			}
++		}
++	}
++}
+diff --git a/src/net/http/edgeread.go b/src/net/http/edgeread.go
+index 16c0da91..cf3551bf 100644
+--- a/src/net/http/edgeread.go
++++ b/src/net/http/edgeread.go
+@@ -8,6 +8,7 @@ import (
+ 	"errors"
+ 	"io"
+ 	"net/http/internal/ascii"
++	"net/http/internal/httpcommon"
+ 	"net/textproto"
+ 	"net/url"
+ 	"os"
+@@ -100,6 +101,10 @@ func edgeHTTP09Target(target string) bool {
+ //   - A value holding any other control byte but a tab is left out, and
+ //     badValue reports it: Cloudflare answers the request with an empty 400
+ //     and keeps the connection (edgeRefuse).
++//   - A second line of a field the front reads once
++//     (httpcommon.EdgeReadsOnce) gets the 400 page, a line whose value is
++//     left out and a line with no colon counted, a line left out not
++//     (bex w8-routine/544).
+ //
+ // No line that names an edgeFramingField, or continues one, is left out, so
+ // a request is never served as if that field had not been sent. The request
+@@ -112,6 +117,7 @@ func edgeHTTP09Target(target string) bool {
+ func readEdgeHeader(tp *textproto.Reader, maxHeaders int64) (h Header, badValue bool, err error) {
+ 	h = make(Header)
+ 	framing := false // whether the last line names, or continues, an edgeFramingField
++	var once []string // the fields read once that a line has named
+ 	for {
+ 		line, err := tp.ReadLine()
+ 		if err != nil {
+@@ -135,6 +141,12 @@ func readEdgeHeader(tp *textproto.Reader, maxHeaders int64) (h Header, badValue
+ 			continue
+ 		}
+ 		key := textproto.CanonicalMIMEHeaderKey(name)
++		if httpcommon.EdgeReadsOnce(key) {
++			if slices.Contains(once, key) {
++				return nil, false, badStringError("a repeated field the edge reads once", name)
++			}
++			once = append(once, key)
++		}
+ 		value = textproto.TrimString(value)
+ 		if !httpguts.ValidHeaderFieldValue(value) {
+ 			switch key {
+diff --git a/src/net/http/internal/http2/edgeonce_test.go b/src/net/http/internal/http2/edgeonce_test.go
+new file mode 100644
+index 00000000..4f8c05d5
+--- /dev/null
++++ b/src/net/http/internal/http2/edgeonce_test.go
+@@ -0,0 +1,84 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2_test
++
++import (
++	"net/http"
++	"strconv"
++	"testing"
++	"testing/synctest"
++
++	. "net/http/internal/http2"
++)
++
++// A stream that repeats a field Render's edge reads once gets the front's
++// 400 page on its own stream, whatever the lines' values, ahead of TRACE's
++// 405 and a cut-short escape's 520, and never reaches the Handler; a
++// repeat of any other field is served, and so is the connection's next
++// stream (bex w8-routine/544, docs/render-artifacts/edge-headers.md, read
++// with curl --http2 on httpbin.onrender.com 2026-12-28).
++func TestServerRefusesARepeatedFieldItReadsOnce(t *testing.T) {
++	synctest.Test(t, testServerRefusesARepeatedFieldItReadsOnce)
++}
++func testServerRefusesARepeatedFieldItReadsOnce(t *testing.T) {
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path != "/" {
++			t.Errorf("the Handler served %s %q", r.Method, r.RequestURI)
++		}
++	})
++	st.greet()
++	const page = "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n" +
++		"<center><h1>400 Bad Request</h1></center>\r\n<hr><center>cloudflare</center>\r\n</body>\r\n</html>\r\n"
++	const ims = "Sat, 26 Dec 2026 00:00:00 GMT"
++	type row struct {
++		what   string
++		header []string
++		served bool
++	}
++	var rows []row
++	for _, name := range []string{"authorization", "content-range", "expect", "if-match", "if-modified-since",
++		"if-none-match", "if-range", "if-unmodified-since"} {
++		rows = append(rows, row{name, []string{":path", "/x", name, "1", name, "1"}, false})
++	}
++	rows = append(rows, []row{
++		// content-length, whose values Go folded when they agreed and
++		// reset the stream for when they did not.
++		{"content-length", []string{":path", "/x", "content-length", "0", "content-length", "0"}, false},
++		{"content-length that differs", []string{":path", "/x", "content-length", "0", "content-length", "1"}, false},
++		{"two lines that differ", []string{":path", "/x", "if-none-match", `"a"`, "if-none-match", `"b"`}, false},
++		{"TRACE", []string{":method", "TRACE", ":path", "/x", "if-modified-since", ims, "if-modified-since", ims}, false},
++		{"a cut-short escape", []string{":path", "/%e", "if-modified-since", ims, "if-modified-since", ims}, false},
++		{"HEAD", []string{":method", "HEAD", ":path", "/x", "if-modified-since", ims, "if-modified-since", ims}, false},
++		// Served.
++		{"range", []string{"range", "bytes=0-1", "range", "bytes=0-1"}, true},
++		{"user-agent", []string{"user-agent", "a", "user-agent", "b"}, true},
++		{"cookie", []string{"cookie", "a=1", "cookie", "b=2"}, true},
++		{"each field read once, once", []string{"authorization", "Basic YTpi", "if-modified-since", ims, "if-none-match", `"a"`, "expect", "foo"}, true},
++	}...)
++	for i, tt := range rows {
++		id := uint32(2*i + 1)
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeader(tt.header...),
++			EndStream:     true,
++			EndHeaders:    true,
++		})
++		if tt.served {
++			st.wantHeaders(wantHeader{streamID: id, endStream: true, header: http.Header{":status": {"200"}}})
++			continue
++		}
++		head := tt.what == "HEAD"
++		st.wantHeaders(wantHeader{streamID: id, endStream: head, header: http.Header{
++			":status":        {"400"},
++			"server":         {"cloudflare"},
++			"content-type":   {"text/html"},
++			"content-length": {strconv.Itoa(len(page))},
++			"cf-ray":         {"-"},
++		}})
++		if !head {
++			st.wantData(wantData{streamID: id, endStream: true, data: []byte(page)})
++		}
++	}
++}
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index 3c82680b..788bcb85 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -2187,14 +2187,10 @@ func (sc *serverConn) newWriterAndRequest(st *stream, f *MetaHeadersFrame) (*res
+ 		if !bodyOpen && req.ContentLength != 0 {
+ 			return nil, nil, sc.countError("bodyless_content_length", streamError(f.StreamID, ErrCodeProtocol))
+ 		}
+-		if len(clens) > 1 {
+-			for _, dup := range clens[1:] {
+-				if clens[0] != dup {
+-					return nil, nil, sc.countError("duplicate_content_length", streamError(f.StreamID, ErrCodeProtocol))
+-				}
+-			}
+-			rp.Header["Content-Length"] = clens[:1]
+-		}
++		// bex: more than one, whatever their values, gets the front's 400
++		// page in place of the Handler (httpcommon.EdgeReadsOnce), where
++		// Go served values that agree and reset the stream for others
++		// (w8-routine/544).
+ 	}
+ 	if bodyOpen {
+ 		if _, ok := rp.Header["Content-Length"]; !ok {
+diff --git a/src/net/http/internal/http2/server_test.go b/src/net/http/internal/http2/server_test.go
+index 452f2a7c..0e90bb68 100644
+--- a/src/net/http/internal/http2/server_test.go
++++ b/src/net/http/internal/http2/server_test.go
+@@ -2009,6 +2009,9 @@ func TestServerRejectsContentLengthWithSignNewRequests(t *testing.T) {
+ 	}
+ }
+ 
++// bex: more than one content-length, whatever their values, gets the
++// front's 400 page, as Render's edge answers it, where Go served values
++// that agree and reset the stream for others (w8-routine/544).
+ func TestServerContentLengthDuplicates(t *testing.T) {
+ 	tests := []struct {
+ 		name     string
+@@ -2023,7 +2026,7 @@ func TestServerContentLengthDuplicates(t *testing.T) {
+ 		{
+ 			name:     "identical duplicate values",
+ 			clValues: []string{"123", "123", "123"},
+-			wantOk:   true,
++			wantOk:   false,
+ 		},
+ 		{
+ 			name:     "identical duplicate values with extra whitespace",
+@@ -2061,7 +2064,11 @@ func TestServerContentLengthDuplicates(t *testing.T) {
+ 					header:    http.Header{":status": []string{"200"}},
+ 				})
+ 			} else {
+-				st.wantRSTStream(1, ErrCodeProtocol)
++				st.wantHeaders(wantHeader{
++					streamID:  1,
++					endStream: false,
++					header:    http.Header{":status": []string{"400"}, "cf-ray": []string{"-"}},
++				})
+ 			}
+ 		})
+ 	}
+diff --git a/src/net/http/internal/httpcommon/edgeonce.go b/src/net/http/internal/httpcommon/edgeonce.go
+new file mode 100644
+index 00000000..55f7d73a
+--- /dev/null
++++ b/src/net/http/internal/httpcommon/edgeonce.go
+@@ -0,0 +1,23 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httpcommon
++
++// EdgeReadsOnce reports whether Render's edge, Cloudflare, reads the field
++// whose canonical name is key once, as nginx reads each field it handles
++// with ngx_http_process_unique_header_line: a request with more than one
++// line of it gets the front's 400 page before anything else reads the
++// request, whatever the lines' values, over HTTP/1 and HTTP/2. Render's
++// hosts refused these and served a repeat of every other field read
++// (bex w8-routine/544, docs/render-artifacts/edge-headers.md).
++// Transfer-Encoding, which nginx reads once too, is not among them:
++// Render's front serves two "chunked" lines as one.
++func EdgeReadsOnce(key string) bool {
++	switch key {
++	case "Authorization", "Content-Length", "Content-Range", "Expect", "If-Match",
++		"If-Modified-Since", "If-None-Match", "If-Range", "If-Unmodified-Since":
++		return true
++	}
++	return false
++}
+diff --git a/src/net/http/internal/httpcommon/httpcommon.go b/src/net/http/internal/httpcommon/httpcommon.go
+index 434d9744..3c7a7330 100644
+--- a/src/net/http/internal/httpcommon/httpcommon.go
++++ b/src/net/http/internal/httpcommon/httpcommon.go
+@@ -549,7 +549,9 @@ type ServerRequestResult struct {
+ 	NeedsContinue bool // client provided an "Expect: 100-continue" header
+ 
+ 	// EdgeRefusal is how the server answers a :path that does not parse,
+-	// with an empty URL, in place of the Handler (bex, w8-routine/m993).
++	// with an empty URL, in place of the Handler (bex, w8-routine/m993),
++	// and a request that repeats a field the edge reads once: BadTarget
++	// (bex, w8-routine/544).
+ 	EdgeRefusal EdgeRefusal
+ 
+ 	// If the request should be rejected, this is a short string suitable for passing
+@@ -560,6 +562,15 @@ type ServerRequestResult struct {
+ }
+ 
+ func NewServerRequest(rp ServerRequestParam) ServerRequestResult {
++	// bex: more than one line of a field Render's edge reads once gets the
++	// front's 400 page, as over HTTP/1 (w8-routine/544).
++	repeats := false
++	for key, values := range rp.Header {
++		if len(values) > 1 && EdgeReadsOnce(key) {
++			repeats = true
++			break
++		}
++	}
+ 	needsContinue := httpguts.HeaderValuesContainsToken(rp.Header["Expect"], "100-continue")
+ 	if needsContinue {
+ 		delete(rp.Header, "Expect")
+@@ -622,6 +633,9 @@ func NewServerRequest(rp ServerRequestParam) ServerRequestResult {
+ 		}
+ 		requestURI = rp.Path
+ 	}
++	if repeats {
++		refusal = BadTarget
++	}
+ 
+ 	return ServerRequestResult{
+ 		URL:           url_,
+diff --git a/src/net/http/request.go b/src/net/http/request.go
+index 5b80569b..a8c54391 100644
+--- a/src/net/http/request.go
++++ b/src/net/http/request.go
+@@ -1233,21 +1233,15 @@ func readRequestLimit(b *bufio.Reader, maxHeaders int64, edge bool) (req *Reques
+ 	// Subsequent lines: Key: value.
+ 	if edge {
+ 		// bex: as Cloudflare's front reads them, which also refuses a
+-		// repeated Content-Length, even one that agrees (w8-routine/516).
++		// repeated field it reads once, a Content-Length that agrees, an
++		// Expect and an If-Modified-Since among them, with its 400 page
++		// ahead of TRACE's 405 (w8-routine/516, w8-routine/534,
++		// w8-routine/544).
+ 		var badValue bool
+ 		if req.Header, badValue, err = readEdgeHeader(tp, maxHeaders); err != nil {
+ 			return nil, err
+ 		}
+ 		req.edgeBadValue = req.edgeBadValue || badValue
+-		if len(req.Header["Content-Length"]) > 1 {
+-			return nil, badStringError("too many Content-Length fields", "")
+-		}
+-		// bex: and a repeated Expect, which gets its 400 page ahead of
+-		// TRACE's 405, as nginx refuses a field it reads once
+-		// (w8-routine/534).
+-		if len(req.Header["Expect"]) > 1 {
+-			return nil, badStringError("too many Expect fields", "")
+-		}
+ 	} else {
+ 		mimeHeader, err := readMIMEHeader(tp, math.MaxInt64, maxHeaders)
+ 		if err != nil {
+-- 
+2.43.0
+

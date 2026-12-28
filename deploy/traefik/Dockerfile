@@ -211,6 +211,16 @@
 # connection that sends nothing of a request keeps its TLS close, as on
 # Render (w8-routine/543).
 #
+# patches/0027-net-http-refuse-a-request-that-repeats-a-field-render-s-edge-reads-once-as-render-s-edge-does.patch
+# refuses a request with more than one line of a field Render's edge,
+# as nginx does, reads once (Authorization, Content-Length, Content-Range,
+# Expect, If-Match, If-Modified-Since, If-None-Match, If-Range and
+# If-Unmodified-Since), whatever the lines' values, with the front's 400
+# page as soon as it reads the second, ahead of every answer but a request
+# line's, and gives such an HTTP/2 stream the same page, where Go served a
+# repeated content-length whose values agree and reset the stream for
+# others (w8-routine/544).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

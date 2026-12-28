@@ -96,7 +96,7 @@ jobs:
       # with Cloudflare's 400 page, plain HTTP sent to the HTTPS port with
       # Cloudflare's page for it, a version past 1 with its 505 page, PURGE
       # with its body on its way with its 400 at once, Expect as Render's
-      # edge reads it, and a
+      # edge reads it, a repeated If-Modified-Since with the 400 page, and a
       # backend that refuses the connection with Render's proxy's empty 502,
       # whose Vary has no Accept-Encoding of the compress middleware's and
       # whose header reads in the order Render's hosts write it, over
@@ -192,6 +192,15 @@ jobs:
           echo "$out"
           [ "$(head -n1 <<<"$out")" = $'HTTP/1.1 100 Continue\r' ] && [ "$(grep -o 'HTTP/1.1 200 OK' <<<"$out" | wc -l)" -eq 2 ] \
             || { echo "Expect is not read as Render's edge reads it" >&2; exit 1; }
+          # A repeat of a field Cloudflare's front reads once gets its 400
+          # page, where a repeat of any other is served (w8-routine/544).
+          exec 3<>/dev/tcp/127.0.0.1/8000
+          printf 'GET /ping HTTP/1.1\r\nHost: probe\r\nAccept: a/b\r\nAccept: c/d\r\n\r\nGET /ping HTTP/1.1\r\nHost: probe\r\nIf-Modified-Since: a\r\nIf-Modified-Since: a\r\n\r\n' >&3
+          out=$(timeout 10 cat <&3)
+          exec 3<&-
+          echo "$out"
+          [ "$(head -n1 <<<"$out")" = $'HTTP/1.1 200 OK\r' ] && grep -q 'HTTP/1.1 400 Bad Request' <<<"$out" && grep -q $'^CF-RAY: -\r$' <<<"$out" \
+            || { echo "a repeated If-Modified-Since is not answered with Cloudflare's 400 page" >&2; exit 1; }
           # The edge keeps the connection after a transfer coding only for
           # one "chunked" field: what follows that is served, and what
           # follows any other is not.
