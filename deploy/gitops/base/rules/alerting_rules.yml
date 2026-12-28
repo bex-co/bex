@@ -1918,14 +1918,15 @@ groups:
           severity: critical
         annotations:
           summary: "General tenant nodes have room for only {{ $value }} standard instances"
-          description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or its node size, or add a fixed pool beside it whose Machines carry nodepool=bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+          description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0's eight nodes; the build-only, serving and overflow pools do not count. A service the autoscaler can move back (no disk, no Postgres or Key Value) gets a node in bex-tenant-0-overflow within minutes for its next rollout surge, new instance or restart; anything else waits until someone adds capacity. Read the room per node and bex-tenant-0's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: a second cx pool in its own spread group (tenant-0 has no room) whose Machines carry nodepool=bex-tenant-0, or a larger node size for bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
 
       # The ceiling before it pages: requests hold more than 85% of the
-      # general nodes' CPU or memory and no general node group can grow.
+      # general nodes' CPU or memory and the general node group cannot grow.
       # Kube-state-metrics exports no MachineDeployment for a node, so the
-      # general groups are named: bex-tenant-0 and its bex-tenant-0-* siblings.
-      # The fixed ones are always at their max; bex-tenant-0 is the one that
-      # can grow. A missing autoscaler scrape cannot grow anything either
+      # group is named: bex-tenant-0, fixed at eight since w22/m1230, so
+      # always at its max. bex-tenant-0-overflow is not one (w22/m1231): its
+      # room places no database, Key Value instance or service with a disk.
+      # A missing autoscaler scrape cannot grow anything either
       # (ClusterAutoscalerMetricsMissing).
       - record: bex:tenant_general_pool_requests:ratio
         expr: |
@@ -1936,7 +1937,7 @@ groups:
           (bex:tenant_general_pool_requests:ratio > 0.85)
           unless on ()
             (
-              cluster_autoscaler_node_group_target_count{node_group=~"MachineDeployment/bex-capi/bex-tenant-0(-.+)?"}
+              cluster_autoscaler_node_group_target_count{node_group="MachineDeployment/bex-capi/bex-tenant-0"}
               < on (node_group) cluster_autoscaler_node_group_max_count
             )
         for: 30m
@@ -1944,7 +1945,40 @@ groups:
           severity: warning
         annotations:
           summary: "The general tenant pool has {{ $value | humanizePercentage }} of its {{ $labels.resource }} requested and cannot grow"
-          description: "For 30 minutes pod requests have held more than 85% of the untainted tenant nodes' allocatable {{ $labels.resource }}, and every general node group (bex-tenant-0 and the fixed bex-tenant-0-* pools) is at its autoscaler maximum, so only a person can add general capacity. TenantGeneralCapacityLow pages once fewer than 3 standard instances fit. Read the Cluster capacity dashboard's General tenant room panels. Plan the capacity before then, in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or its node size, or add a fixed pool beside it whose Machines carry nodepool=bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+          description: "For 30 minutes pod requests have held more than 85% of the untainted tenant nodes' allocatable {{ $labels.resource }}, and bex-tenant-0, the general pool, is at its autoscaler maximum, so only a person can add general capacity; room in bex-tenant-0-overflow does not count, because it places no database, Key Value instance or service with a disk. TenantGeneralCapacityLow pages once fewer than 3 standard instances fit. Read the Cluster capacity dashboard's General tenant room panels. Plan the capacity before then, in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: a second cx pool in its own spread group (tenant-0 has no room) whose Machines carry nodepool=bex-tenant-0, or a larger node size for bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+
+      # The overflow pool (bex-tenant-0-overflow, docs/ADR053 § Overflow onto
+      # cpx, w22/m1231) takes only pods the autoscaler can move back to
+      # bex-tenant-0's eight cx43, and hands a node back about ten minutes
+      # after its pods fit there, so a node held there for a day means the
+      # eight are full, and for three days that general capacity needs a
+      # decision. As BillingPermanentRejectUnhandled does, the subquery reads
+      # stored history, so a Prometheus restart does not start the hours over
+      # the way a for: 24h would, and the offset term keeps a fresh series
+      # quiet until the pool held a node that long ago too. A reading of 0
+      # anywhere in the window (the pool emptied) starts it over. The value is
+      # the fewest nodes the pool held over the window. Alertmanager mutes
+      # TenantOverflowInUse while TenantOverflowPersistent fires.
+      - alert: TenantOverflowInUse
+        expr: |
+          min_over_time(max(cluster_autoscaler_node_group_target_count{node_group="MachineDeployment/bex-capi/bex-tenant-0-overflow"})[24h:5m]) > 0
+          and on () max(cluster_autoscaler_node_group_target_count{node_group="MachineDeployment/bex-capi/bex-tenant-0-overflow"} offset 24h) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "bex-tenant-0-overflow has not been empty for 24 hours"
+          description: "The overflow pool has held {{ $value }} or more cpx42 nodes throughout the last 24 hours. It takes only services the autoscaler can move back to bex-tenant-0's eight cx43 and hands a node back once its pods fit there, so the eight have been full for a day. Nothing waits: those services run on the overflow nodes, at about $0.13 an hour each. Read which services run there (kubectl get pods -A -o wide | grep bex-tenant-0-overflow-) and the pool's size and the room on the eight on the Cluster capacity dashboard's Overflow pool and General tenant room panels. TenantOverflowPersistent follows at 72 hours, when the user decides whether to add a second cx pool. Runbook: docs/ADR010-observability.md#tenant-capacity"
+      - alert: TenantOverflowPersistent
+        expr: |
+          min_over_time(max(cluster_autoscaler_node_group_target_count{node_group="MachineDeployment/bex-capi/bex-tenant-0-overflow"})[72h:5m]) > 0
+          and on () max(cluster_autoscaler_node_group_target_count{node_group="MachineDeployment/bex-capi/bex-tenant-0-overflow"} offset 72h) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "bex-tenant-0-overflow has not been empty for 72 hours: plan more cx capacity"
+          description: "The overflow pool has held {{ $value }} or more cpx42 nodes throughout the last 72 hours, so bex-tenant-0's eight cx43 have been full for three days and the general pool grows on cpx42 at about $83 a month a node. Decide whether to add a second cx pool in its own spread group (tenant-0 has no room) whose Machines carry nodepool=bex-tenant-0, in infra/clusterapi/overlays/hetzner-caph/cluster.yaml, as docs/ADR053-node-instance-types.md (Overflow onto cpx) and that overlay's README (Primary IPs) describe; the overflow pool then empties by itself. TenantOverflowInUse is muted while this fires. Runbook: docs/ADR010-observability.md#tenant-capacity"
 
       # A failed scale-up names its cause (w10/m1183). The page above says a
       # tenant pod cannot be placed; the next two warnings say why. Each keeps

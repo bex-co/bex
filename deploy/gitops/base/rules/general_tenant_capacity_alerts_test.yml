@@ -75,7 +75,7 @@ tests:
               severity: critical
             exp_annotations:
               summary: "General tenant nodes have room for only 2 standard instances"
-              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or its node size, or add a fixed pool beside it whose Machines carry nodepool=bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0's eight nodes; the build-only, serving and overflow pools do not count. A service the autoscaler can move back (no disk, no Postgres or Key Value) gets a node in bex-tenant-0-overflow within minutes for its next rollout surge, new instance or restart; anything else waits until someone adds capacity. Read the room per node and bex-tenant-0's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: a second cx pool in its own spread group (tenant-0 has no room) whose Machines carry nodepool=bex-tenant-0, or a larger node size for bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
 
   - name: 3.6 free cores spread over four general nodes fit nothing; empty build-only, serving, cordoned and platform nodes do not count
     interval: 1m
@@ -169,7 +169,7 @@ tests:
               severity: critical
             exp_annotations:
               summary: "General tenant nodes have room for only 0 standard instances"
-              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or its node size, or add a fixed pool beside it whose Machines carry nodepool=bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0's eight nodes; the build-only, serving and overflow pools do not count. A service the autoscaler can move back (no disk, no Postgres or Key Value) gets a node in bex-tenant-0-overflow within minutes for its next rollout surge, new instance or restart; anything else waits until someone adds capacity. Read the room per node and bex-tenant-0's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: a second cx pool in its own spread group (tenant-0 has no room) whose Machines carry nodepool=bex-tenant-0, or a larger node size for bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
 
   - name: every general node tainted reads no room; no tenant node at all (kube-state-metrics gone) stays quiet
     interval: 1m
@@ -190,7 +190,7 @@ tests:
               severity: critical
             exp_annotations:
               summary: "General tenant nodes have room for only 0 standard instances"
-              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or its node size, or add a fixed pool beside it whose Machines carry nodepool=bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0's eight nodes; the build-only, serving and overflow pools do not count. A service the autoscaler can move back (no disk, no Postgres or Key Value) gets a node in bex-tenant-0-overflow within minutes for its next rollout surge, new instance or restart; anything else waits until someone adds capacity. Read the room per node and bex-tenant-0's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: a second cx pool in its own spread group (tenant-0 has no room) whose Machines carry nodepool=bex-tenant-0, or a larger node size for bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
 
   - name: no tenant node series at all stays quiet
     interval: 1m
@@ -339,7 +339,7 @@ tests:
           - labels: 'bex:tenant_general_node_standard_fits{node="n3"}'
             value: 0
 
-  - name: general pool over 85% of its CPU at its ceiling warns after 30m; room left in bex-tenant-0 keeps it quiet
+  - name: general pool over 85% of its CPU at its ceiling warns after 30m; room left in bex-tenant-0 keeps it quiet, room in the overflow pool does not
     interval: 1m
     input_series:
       # Two general nodes, 3.6 of 4 CPU requested on each (90%), 50% memory.
@@ -372,17 +372,29 @@ tests:
         values: 16x90
       - series: kube_node_status_allocatable{node="xl",resource="memory",unit="byte"}
         values: 32000000000x90
-      # bex-tenant-0 can grow until 40m (7 of 8), then sits at its max; the
-      # fixed pool is always at its max, and the xl pool's room is not
-      # general capacity.
+      # Nor does an overflow node with room (w22/m1231): it takes no
+      # database, Key Value instance or service with a disk.
+      - series: kube_node_labels{node="ov",label_bex_co_pool="tenant"}
+        values: 1x90
+      - series: kube_node_spec_taint{node="ov",key="bex.co/overflow",value="true",effect="NoSchedule"}
+        values: 1x90
+      - series: kube_node_spec_taint{node="ov",key="bex.co/overflow",value="true",effect="PreferNoSchedule"}
+        values: 1x90
+      - series: kube_node_status_allocatable{node="ov",resource="cpu",unit="core"}
+        values: 8x90
+      - series: kube_node_status_allocatable{node="ov",resource="memory",unit="byte"}
+        values: 16000000000x90
+      # bex-tenant-0 can grow until 40m (7 of 8), then sits at its max. The
+      # overflow pool can still grow (1 of 3) and the xl pool too, but
+      # neither is general capacity.
       - series: cluster_autoscaler_node_group_target_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0"}
         values: 7x39 8x50
       - series: cluster_autoscaler_node_group_max_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0"}
         values: 8x90
-      - series: cluster_autoscaler_node_group_target_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0-extra"}
-        values: 2x90
-      - series: cluster_autoscaler_node_group_max_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0-extra"}
-        values: 2x90
+      - series: cluster_autoscaler_node_group_target_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0-overflow"}
+        values: 1x90
+      - series: cluster_autoscaler_node_group_max_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0-overflow"}
+        values: 3x90
       - series: cluster_autoscaler_node_group_target_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-xl"}
         values: 1x90
       - series: cluster_autoscaler_node_group_max_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-xl"}
@@ -410,7 +422,7 @@ tests:
               resource: cpu
             exp_annotations:
               summary: "The general tenant pool has 90% of its cpu requested and cannot grow"
-              description: "For 30 minutes pod requests have held more than 85% of the untainted tenant nodes' allocatable cpu, and every general node group (bex-tenant-0 and the fixed bex-tenant-0-* pools) is at its autoscaler maximum, so only a person can add general capacity. TenantGeneralCapacityLow pages once fewer than 3 standard instances fit. Read the Cluster capacity dashboard's General tenant room panels. Plan the capacity before then, in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or its node size, or add a fixed pool beside it whose Machines carry nodepool=bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+              description: "For 30 minutes pod requests have held more than 85% of the untainted tenant nodes' allocatable cpu, and bex-tenant-0, the general pool, is at its autoscaler maximum, so only a person can add general capacity; room in bex-tenant-0-overflow does not count, because it places no database, Key Value instance or service with a disk. TenantGeneralCapacityLow pages once fewer than 3 standard instances fit. Read the Cluster capacity dashboard's General tenant room panels. Plan the capacity before then, in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: a second cx pool in its own spread group (tenant-0 has no room) whose Machines carry nodepool=bex-tenant-0, or a larger node size for bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
 
   # w22/144: tenant-headroom's placeholders (priority -1, preempted by any
   # tenant pod at once) hold room a standard instance gets, so their
@@ -584,4 +596,4 @@ tests:
               severity: critical
             exp_annotations:
               summary: "General tenant nodes have room for only 2 standard instances"
-              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or its node size, or add a fixed pool beside it whose Machines carry nodepool=bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0's eight nodes; the build-only, serving and overflow pools do not count. A service the autoscaler can move back (no disk, no Postgres or Key Value) gets a node in bex-tenant-0-overflow within minutes for its next rollout surge, new instance or restart; anything else waits until someone adds capacity. Read the room per node and bex-tenant-0's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: a second cx pool in its own spread group (tenant-0 has no room) whose Machines carry nodepool=bex-tenant-0, or a larger node size for bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"

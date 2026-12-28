@@ -409,6 +409,11 @@ spec:
               - source_matchers: [alertname="BillingPermanentRejectUnhandled"]
                 target_matchers: [alertname="BillingPermanentReject"]
                 equal: []
+              # w22/m1231: one pool, no labels left, so three days of the
+              # overflow pool in use mutes the warning for one day.
+              - source_matchers: [alertname="TenantOverflowPersistent"]
+                target_matchers: [alertname="TenantOverflowInUse"]
+                equal: []
         server:
           # 3.13 LTS security release: Go 1.26.10 and distrust compromised CAs.
           # Keep the chart unchanged; explicitly select the reviewed server image.

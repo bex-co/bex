@@ -10088,7 +10088,7 @@ dashboards:
              "id": 31,
              "type": "timeseries",
              "title": "General tenant room: standard instances that fit",
-             "description": "Standard instances (1 CPU and 2 GiB free on one node, pod requests against allocatable, a tenant-headroom placeholder's counted as free) that fit on the untainted tenant nodes, bex-tenant-0 and the fixed pools beside it, in total and per node (bex:tenant_general_node_standard_fits). TenantGeneralCapacityLow pages when the total stays under the red line at 3 for 15 minutes. A pool can have three CPUs free in all and no node with one, so the per-node lines are the truth. Runbook: docs/ADR010-observability.md#tenant-capacity",
+             "description": "Standard instances (1 CPU and 2 GiB free on one node, pod requests against allocatable, a tenant-headroom placeholder's counted as free) that fit on the untainted tenant nodes, bex-tenant-0's eight (the tainted overflow pool does not count), in total and per node (bex:tenant_general_node_standard_fits). TenantGeneralCapacityLow pages when the total stays under the red line at 3 for 15 minutes. A pool can have three CPUs free in all and no node with one, so the per-node lines are the truth. Runbook: docs/ADR010-observability.md#tenant-capacity",
              "gridPos": {
               "h": 8,
               "w": 8,
@@ -10142,7 +10142,7 @@ dashboards:
              "id": 32,
              "type": "timeseries",
              "title": "General tenant room: share requested",
-             "description": "Pod requests over allocatable CPU and memory, summed over the untainted tenant nodes (bex:tenant_general_pool_requests:ratio), init containers and sidecars counted as the scheduler counts them. TenantGeneralPoolAtCeiling warns when either stays above the 85% line for 30 minutes while every general node group is at its autoscaler maximum (the next panel).",
+             "description": "Pod requests over allocatable CPU and memory, summed over the untainted tenant nodes (bex:tenant_general_pool_requests:ratio), init containers and sidecars counted as the scheduler counts them. TenantGeneralPoolAtCeiling warns when either stays above the 85% line for 30 minutes while bex-tenant-0 is at its autoscaler maximum (the next panel).",
              "gridPos": {
               "h": 8,
               "w": 8,
@@ -10191,7 +10191,7 @@ dashboards:
              "id": 33,
              "type": "timeseries",
              "title": "General tenant room: node groups against their max",
-             "description": "Each general node group's size as the cluster autoscaler sets it, and its max-size from infra/clusterapi/overlays/hetzner-caph/cluster.yaml. bex-tenant-0 grows on demand up to its max; the fixed bex-tenant-0-* pools sit at theirs. When every line meets its max, only a person can add general capacity.",
+             "description": "bex-tenant-0's size as the cluster autoscaler sets it, and its max-size from infra/clusterapi/overlays/hetzner-caph/cluster.yaml. It is fixed at eight (min = max), so the lines meet and only a person can add general capacity. bex-tenant-0-overflow is left out: its room places no database, Key Value instance or service with a disk (TenantOverflowInUse says when it holds a node).",
              "gridPos": {
               "h": 8,
               "w": 8,
@@ -10213,12 +10213,48 @@ dashboards:
              "targets": [
               {
                "refId": "A",
-               "expr": "max by (node_group) (cluster_autoscaler_node_group_target_count{node_group=~\"MachineDeployment/bex-capi/bex-tenant-0(-.+)?\"})",
+               "expr": "max by (node_group) (cluster_autoscaler_node_group_target_count{node_group=\"MachineDeployment/bex-capi/bex-tenant-0\"})",
                "legendFormat": "{{node_group}} nodes"
               },
               {
                "refId": "B",
-               "expr": "max by (node_group) (cluster_autoscaler_node_group_max_count{node_group=~\"MachineDeployment/bex-capi/bex-tenant-0(-.+)?\"})",
+               "expr": "max by (node_group) (cluster_autoscaler_node_group_max_count{node_group=\"MachineDeployment/bex-capi/bex-tenant-0\"})",
+               "legendFormat": "{{node_group}} max"
+              }
+             ]
+            },
+            {
+             "id": 34,
+             "type": "timeseries",
+             "title": "Overflow pool: nodes against its max",
+             "description": "bex-tenant-0-overflow's size as the cluster autoscaler sets it, and its max-size (3) from infra/clusterapi/overlays/hetzner-caph/cluster.yaml (docs/ADR053-node-instance-types.md, Overflow onto cpx). It holds a node only while bex-tenant-0's eight cx43 have no room for a service the autoscaler can move back, and hands it back about ten minutes after its pods fit there. TenantOverflowInUse warns when the line has stayed above zero for 24 hours, TenantOverflowPersistent for 72 hours. Runbook: docs/ADR010-observability.md#tenant-capacity",
+             "gridPos": {
+              "h": 8,
+              "w": 24,
+              "x": 0,
+              "y": 148
+             },
+             "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+             },
+             "fieldConfig": {
+              "defaults": {
+               "unit": "short",
+               "min": 0,
+               "decimals": 0
+              },
+              "overrides": []
+             },
+             "targets": [
+              {
+               "refId": "A",
+               "expr": "max by (node_group) (cluster_autoscaler_node_group_target_count{node_group=\"MachineDeployment/bex-capi/bex-tenant-0-overflow\"})",
+               "legendFormat": "{{node_group}} nodes"
+              },
+              {
+               "refId": "B",
+               "expr": "max by (node_group) (cluster_autoscaler_node_group_max_count{node_group=\"MachineDeployment/bex-capi/bex-tenant-0-overflow\"})",
                "legendFormat": "{{node_group}} max"
               }
              ]

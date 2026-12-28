@@ -1,6 +1,6 @@
 # w22 · m1231 — `bex-tenant-0` overflows onto cpx42 by itself, and hands the nodes back once the eight cx43 have room
 
-**Worker:** worker22 **Goal:** a service that outgrows the eight cx43 gets a node at once from whatever Hetzner has in stock, and that node goes away again as soon as the cx nodes can hold its pods, with no one acting. **Status:** todo (t001–t006, t009 and t010 done; next t007 from the stash `loopx/w22/m1231`, then t011, t008's probe and t012)
+**Worker:** worker22 **Goal:** a service that outgrows the eight cx43 gets a node at once from whatever Hetzner has in stock, and that node goes away again as soon as the cx nodes can hold its pods, with no one acting. **Status:** todo (t001–t007, t009 and t010 done; next t011, then t008's probe and t012)
 
 ## Tasks (in order)
 
@@ -12,7 +12,7 @@
 | [t004](done/t004.md) | The node agents run on overflow nodes — **DONE** | 45m | t001 |
 | [t005](done/t005.md) | A pod waiting for a node the autoscaler is adding says so — **DONE** | 1h | t001 |
 | [t006](done/t006.md) | Add `bex-tenant-0-overflow` to the overlay, with the validator and the rollout wait — **DONE** | 2h | t002, t003, t004 |
-| [t007](t007.md) | Alerts, dashboards and the records that describe the general pool | 1h | t006 |
+| [t007](done/t007.md) | Alerts, dashboards and the records that describe the general pool — **DONE** | 1h | t006 |
 | [t008](t008.md) | Prove on production that the pool grows and hands back | 1h30m | t005, t006, t007 |
 | [t009](done/t009.md) | Render parity — **DONE** | 20m | t008 |
 | [t010](done/t010.md) | Simplify — **DONE** | 10m | t009 |

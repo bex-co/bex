@@ -1,6 +1,6 @@
 # ADR053 — Node instance-type policy (cx by default; cpx overflow and fallback)
 
-**Status:** Accepted (2026-08-08). Amended 2026-12-27 by the user: `bex-tenant-0` is cx43 (w22/m1229) and held at eight (w22/m1230), and it overflows onto cpx42 (w22/m1231: the operator, admission, node agents and pool shipped; the alerts and the production check not yet). Amended 2026-12-28 by the user: the control plane is back on cx33 and `bex-sandbox` is on cx53, each moved only after a probe create of its type succeeded (w22/m1232, § Fallback).
+**Status:** Accepted (2026-08-08). Amended 2026-12-27 by the user: `bex-tenant-0` is cx43 (w22/m1229) and held at eight (w22/m1230), and it overflows onto cpx42 (w22/m1231: the operator, admission, node agents, pool and alerts shipped; the production check not yet). Amended 2026-12-28 by the user: the control plane is back on cx33 and `bex-sandbox` is on cx53, each moved only after a probe create of its type succeeded (w22/m1232, § Fallback).
 
 ## Context
 
@@ -39,7 +39,7 @@ A Primary IPv4 adds $0.60. `ccx43` (16 dedicated vCPU / 64 GB / 360 GB) is $325.
 
 ## Pools
 
-The target once w22/m1231 ships. Since 23:40Z on 2026-12-27 `bex-tenant-0` has run eight Ready cx43 (w22/m1230); the overflow pool does not exist yet.
+Since 23:40Z on 2026-12-27 `bex-tenant-0` has run eight Ready cx43 (w22/m1230). The overflow pool is in the overlay since w22/m1231 and holds no node while the eight have room.
 
 | pool | type | nodes | spread group | what it runs |
 | --- | --- | --- | --- | --- |
@@ -55,7 +55,7 @@ The target once w22/m1231 ships. Since 23:40Z on 2026-12-27 `bex-tenant-0` has r
 
 `scripts/clusterapi-validate.sh` holds this table:
 
-- It pins the types of the control plane (cx33, since w22/m1232), `bex-tenant-burst` (cx33) and `bex-sandbox` (cx53, IPv4 only, since w22/m1232), and with w22/m1231 of the overflow pool (cpx42).
+- It pins the types of the control plane (cx33, since w22/m1232), `bex-tenant-burst` (cx33), `bex-sandbox` (cx53, IPv4 only, since w22/m1232) and the overflow pool (cpx42).
 - It pins the ranges of `bex-platform`, `bex-tenant-0`, `bex-tenant-burst`, the serving pools and the overflow pool.
 - It pins the spread group of `bex-tenant-0`, the serving pools and the overflow pool, and checks every group's total (§ Spread placement groups).
 
@@ -93,7 +93,7 @@ The target once w22/m1231 ships. Since 23:40Z on 2026-12-27 `bex-tenant-0` has r
 
 **Handing back.** The overflow pool carries `cluster.x-k8s.io/autoscaling-options-scaledownutilizationthreshold: "1.0"`, so the autoscaler counts every overflow node as removable. It deletes one once its pods fit on the eight cx nodes without displacing the three placeholders (at priority -1 they sit above the autoscaler's expendable cutoff, so it counts their room as taken), about ten minutes later (`scale-down-unneeded-time` and `node-delete-delay-after-taint`, 5m each). The delete goes through drain-guard like any `bex-tenant-0` node, and each moved service restarts once.
 
-**Alerts.** `TenantOverflowInUse` (warning) fires when the overflow pool's target size has been above zero for 24 hours, and `TenantOverflowPersistent` (warning) after 72 hours. Only movable pods run there, so a pool in use that long means the eight are full: at 72 hours the user decides whether to add a second cx pool in its own spread group. `TenantGeneralPoolAtCeiling` and the general-room dashboard panels read the general pool by the name `bex-tenant-0(-.+)?`, which takes in the overflow pool; w22/m1231 narrows them to `bex-tenant-0`, because room on the overflow pool places no database. That alert, `TenantGeneralCapacityLow` and ADR010 § Tenant capacity then name a second cx pool in its own spread group as the planned answer.
+**Alerts.** `TenantOverflowInUse` (warning) fires when the overflow pool's target size has been above zero for 24 hours, and `TenantOverflowPersistent` (warning) after 72 hours. Only movable pods run there, so a pool in use that long means the eight are full: at 72 hours the user decides whether to add a second cx pool in its own spread group. `TenantGeneralPoolAtCeiling` and the general-room dashboard panels read the general pool as `bex-tenant-0` alone (until w22/m1231 they read `bex-tenant-0(-.+)?`, which takes in the overflow pool), because room on the overflow pool places no database. That alert, `TenantGeneralCapacityLow` and ADR010 § Tenant capacity name a second cx pool in its own spread group as the planned answer.
 
 **Quota.** With the overflow pool full and every other pool as it ran on 2026-12-27 (`bex-tenant-0` at eight, `bex-tenant-xl` at two), the project needs 168 shared vCPU; every pool at its ceiling needs 200. The limits are on the console's Limits page, not in the API. Read there at about 01:15Z on 2026-12-28: shared vCPUs 144 of 256, dedicated vCPUs 0 of 96, Primary IPs 34 of 100. So the full overflow pool and every pool at its ceiling fit, and so do the pool's three Primary IPv4. (The 144 that w22/m1230 recorded was the project's use, not its limit.) A create past a limit is refused with `resource_limit_exceeded`.
 

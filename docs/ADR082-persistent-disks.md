@@ -397,7 +397,7 @@ Each stage is independently shippable; disk-less Apps are untouched at every sta
 
 **StatefulSet per disk-bearing App (the KeyValue shape).** Rejected: every downstream consumer — rollout gating, metering pod-name regexes, the store reconciler's deploy gate, the activator — keys on the Deployment shape; a `Recreate` Deployment with an operator-managed PVC reproduces Render's swap semantics with a fraction of the blast radius.
 
-**Replicated node-local storage (Longhorn/OpenEBS) instead of Hetzner volumes.** Rejected: bex nodes carry 80–160 GB local disks (ADR053) with the writable layer already budgeted; running a replicated storage plane is a second product's worth of operational surface, and hcloud volumes are already triple-replicated and detachable.
+**Replicated node-local storage (Longhorn/OpenEBS) instead of Hetzner volumes.** Rejected: bex nodes carry 80–320 GB local disks (cx33 80, cx43 160, cx53 and cpx42 320; ADR053) with the writable layer already budgeted; running a replicated storage plane is a second product's worth of operational surface, and hcloud volumes are already triple-replicated and detachable.
 
 **Block-level snapshots (CSI VolumeSnapshot / LVM layer / Hetzner server snapshots).** Unavailable: the CSI driver has no snapshot capability, Hetzner has no volume snapshots and does not plan them, server snapshots exclude volumes, and an LVM shim was rejected upstream. File-level is the only honest mechanism.
 

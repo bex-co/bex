@@ -61,7 +61,7 @@ Compute is metered per second (`sandbox_compute_seconds`, `instance_seconds`) an
 
 ### 6. Do you have GPUs?
 
-**No — not today.** Bex nodes are shared-vCPU x86 (Hetzner, cx33 default; the largest schedulable node is 8 vCPU / 16 GB), and there is no GPU pool, runtime, or tier anywhere in the platform. AI for Science v1 explicitly targets the CPU-bound majority of agentic-science workloads — LLM-orchestration campaigns whose heavy lifting is remote API inference, GP/statistics fitting, and classical simulation at moderate scale. Episodic GPU training (PINNs, neural operators) stays on the lab's university or colab resources for now; GPU support is a roadmap question, not a promise (see internal FAQ).
+**No — not today.** Bex nodes are shared-vCPU x86 (Hetzner: general services run on cx43, 8 vCPU / 16 GB, and grow onto cpx42 of the same size; the largest schedulable node is a 16 vCPU / 32 GB cx53, which takes instances up to 4 CPU / 16 GB), and there is no GPU pool, runtime, or tier anywhere in the platform. AI for Science v1 explicitly targets the CPU-bound majority of agentic-science workloads — LLM-orchestration campaigns whose heavy lifting is remote API inference, GP/statistics fitting, and classical simulation at moderate scale. Episodic GPU training (PINNs, neural operators) stays on the lab's university or colab resources for now; GPU support is a roadmap question, not a promise (see internal FAQ).
 
 ### 7. Where do large artifacts and datasets live?
 
@@ -94,7 +94,7 @@ Works today, end to end: gVisor sandboxes over REST/CLI/MCP; mandatory credentia
 | # | Gap | Severity for this segment | Disposition |
 | --- | --- | --- | --- |
 | 1 | **No GPUs/accelerators** (no pool, runtime, or tier; ADR003 mentions the concept only) | Disqualifying for training-heavy labs; OK for v1 | Scope v1 to CPU-bound campaigns; treat GPU pool as a separate, user-decided investment |
-| 2 | Compute ceiling ~8 vCPU / 16 GB real node (cx43; cx53 uncreatable in fsn1; 32 Gi tier unschedulable) | Medium | Document honestly; revisit with provider stock (ADR053 watch) |
+| 2 | Compute ceiling 4 CPU / 16 GB per instance (`pro-max`, on cx53 nodes); the 8 CPU / 32 GB tier (`pro-ultra`) is paused at create | Medium | Document honestly; `pro-ultra` opens when [w2/m250](../.pm/w2/blocked/m250/README.md) lifts its pause: the dedicated-vCPU limit its ccx43 nodes waited for read 96 on 2026-12-28 ([ADR053 § Serving pools for large tiers](ADR053-node-instance-types.md#serving-pools-for-large-tiers--bex-tenant-xl-and-bex-tenant-xxl-2026-11-02-w2m250)) |
 | 3 | **No batch-queue / job-fleet product**; one-off jobs off-roadmap (`DO_NOT_DO`) | Medium — campaigns self-orchestrate | v1: publish a campaign-controller blueprint over sandboxes + cron; do not build a queue product yet |
 | 4 | **No tenant object-storage buckets** (platform buckets internal-only) | High for datasets/checkpoints | v1: document BYO-S3 via env groups; candidate roadmap item |
 | 5 | No persistent sandbox volumes; rootfs-only pause (no CRIU memory snapshots) | Medium | v1: checkpoint-out-of-band pattern (already the onboarding doc's own practice) |

@@ -1,0 +1,87 @@
+# promtool unit tests for the overflow pool's alerts (w22/m1231, docs/ADR053
+# § Overflow onto cpx). TenantOverflowInUse and TenantOverflowPersistent read
+# 24 and 72 hours of stored history, so these groups run up to 75 hours.
+# promtool evaluates the whole rule pack at every evaluation step, so the file
+# runs at 5m: the rules' `for: 5m` is one step wide, and every eval_time is on
+# a step. Alertmanager, not Prometheus, mutes TenantOverflowInUse while
+# TenantOverflowPersistent fires, so both show here.
+# Run: promtool test rules tenant_overflow_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 5m
+
+tests:
+  # The pool already holds a node when the series begin (a fresh Prometheus):
+  # min_over_time alone would fire at once. bex-tenant-0 at eight is not the
+  # overflow pool.
+  - name: an overflow node held for 24 hours warns, and for 72 hours asks for a decision
+    interval: 5m
+    input_series:
+      - series: 'cluster_autoscaler_node_group_target_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0-overflow"}'
+        values: "1x900"
+      - series: 'cluster_autoscaler_node_group_target_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0"}'
+        values: "8x900"
+    alert_rule_test:
+      - eval_time: 23h55m
+        alertname: TenantOverflowInUse
+        exp_alerts: []
+      - eval_time: 24h5m
+        alertname: TenantOverflowInUse
+        exp_alerts: &in_use
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "bex-tenant-0-overflow has not been empty for 24 hours"
+              description: "The overflow pool has held 1 or more cpx42 nodes throughout the last 24 hours. It takes only services the autoscaler can move back to bex-tenant-0's eight cx43 and hands a node back once its pods fit there, so the eight have been full for a day. Nothing waits: those services run on the overflow nodes, at about $0.13 an hour each. Read which services run there (kubectl get pods -A -o wide | grep bex-tenant-0-overflow-) and the pool's size and the room on the eight on the Cluster capacity dashboard's Overflow pool and General tenant room panels. TenantOverflowPersistent follows at 72 hours, when the user decides whether to add a second cx pool. Runbook: docs/ADR010-observability.md#tenant-capacity"
+      - eval_time: 71h55m
+        alertname: TenantOverflowPersistent
+        exp_alerts: []
+      - eval_time: 72h5m
+        alertname: TenantOverflowPersistent
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "bex-tenant-0-overflow has not been empty for 72 hours: plan more cx capacity"
+              description: "The overflow pool has held 1 or more cpx42 nodes throughout the last 72 hours, so bex-tenant-0's eight cx43 have been full for three days and the general pool grows on cpx42 at about $83 a month a node. Decide whether to add a second cx pool in its own spread group (tenant-0 has no room) whose Machines carry nodepool=bex-tenant-0, in infra/clusterapi/overlays/hetzner-caph/cluster.yaml, as docs/ADR053-node-instance-types.md (Overflow onto cpx) and that overlay's README (Primary IPs) describe; the overflow pool then empties by itself. TenantOverflowInUse is muted while this fires. Runbook: docs/ADR010-observability.md#tenant-capacity"
+      - eval_time: 72h5m
+        alertname: TenantOverflowInUse
+        exp_alerts: *in_use
+
+  # The pool emptied for one reading (its node handed back, then another
+  # added): the 24 hours start over from there.
+  - name: an overflow pool that emptied starts the hours over
+    interval: 5m
+    input_series:
+      - series: 'cluster_autoscaler_node_group_target_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0-overflow"}'
+        values: "1x359 0 2x500"
+    alert_rule_test:
+      - eval_time: 29h55m
+        alertname: TenantOverflowInUse
+        exp_alerts: *in_use
+      - eval_time: 30h5m
+        alertname: TenantOverflowInUse
+        exp_alerts: []
+      - eval_time: 54h
+        alertname: TenantOverflowInUse
+        exp_alerts: []
+      - eval_time: 54h10m
+        alertname: TenantOverflowInUse
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "bex-tenant-0-overflow has not been empty for 24 hours"
+              description: "The overflow pool has held 2 or more cpx42 nodes throughout the last 24 hours. It takes only services the autoscaler can move back to bex-tenant-0's eight cx43 and hands a node back once its pods fit there, so the eight have been full for a day. Nothing waits: those services run on the overflow nodes, at about $0.13 an hour each. Read which services run there (kubectl get pods -A -o wide | grep bex-tenant-0-overflow-) and the pool's size and the room on the eight on the Cluster capacity dashboard's Overflow pool and General tenant room panels. TenantOverflowPersistent follows at 72 hours, when the user decides whether to add a second cx pool. Runbook: docs/ADR010-observability.md#tenant-capacity"
+
+  # An empty pool, the normal state, and no autoscaler scrape at all stay quiet.
+  - name: an empty overflow pool stays quiet
+    interval: 5m
+    input_series:
+      - series: 'cluster_autoscaler_node_group_target_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0-overflow"}'
+        values: "0x900"
+    alert_rule_test:
+      - eval_time: 74h
+        alertname: TenantOverflowInUse
+        exp_alerts: []
+      - eval_time: 74h
+        alertname: TenantOverflowPersistent
+        exp_alerts: []
