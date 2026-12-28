@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { SettingsFlow } from "@ory/client-fetch";
 import { KRATOS_PUBLIC_URL } from "@/common/lib/ory/config";
 import { settingsTransientPayload } from "@/features/auth/lib/settings-transient-payload";
@@ -172,6 +173,73 @@ it("a refused password is announced and named by its field", async () => {
   expect(
     screen.getByTestId("ory/form/node/input/traits.name"),
   ).not.toHaveAttribute("aria-invalid");
+});
+
+// w28-routine/013: Enter presses a form's first submit button, and Ory's are
+// the ones that remove a registered key.
+describe("Enter in the name of a new security key", () => {
+  const add = vi.fn();
+
+  /** Opens the section with these keys registered; returns the name's field. */
+  async function openSecurityKeys(...registered: string[]) {
+    // What Kratos's own script puts there for the button to call.
+    vi.stubGlobal("oryWebAuthnRegistration", add);
+    const trigger = input(
+      "webauthn",
+      "webauthn_register_trigger",
+      "button",
+      "",
+      "Add security key",
+    );
+    Object.assign(trigger.attributes, {
+      onclickTrigger: "oryWebAuthnRegistration",
+    });
+    const flow = settingsFlow();
+    flow.ui.nodes.push(
+      ...([
+        ...registered.map((key) =>
+          input("webauthn", "webauthn_remove", "submit", key),
+        ),
+        input("webauthn", "webauthn_register_displayname", "text", ""),
+        trigger,
+      ] as unknown as SettingsFlow["ui"]["nodes"]),
+    );
+    render(<AccountSettingsFlow flow={flow} />);
+    const name = await screen.findByTestId(
+      "ory/form/node/input/webauthn_register_displayname",
+    );
+    await waitFor(() => expect(name).toBeEnabled());
+    return name;
+  }
+
+  beforeEach(() => add.mockClear());
+
+  it.each([
+    ["no key", []],
+    ["a key", ["key-1"]],
+  ])("adds it and sends nothing with %s registered", async (_, registered) => {
+    await userEvent.type(await openSecurityKeys(...registered), "Spare{Enter}");
+
+    expect(add).toHaveBeenCalledOnce();
+    expect(submits).toEqual([]);
+  });
+
+  it("adds nothing while it ends an input method's composition", async () => {
+    const name = await openSecurityKeys("key-1");
+    fireEvent.keyDown(name, { key: "Enter", isComposing: true });
+    // Safari's, which ends the composition first.
+    fireEvent.keyDown(name, { key: "Enter", keyCode: 229 });
+
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it("does nothing more while the key is held", async () => {
+    const name = await openSecurityKeys("key-1");
+
+    // False: the browser is told not to press the first submit button either.
+    expect(fireEvent.keyDown(name, { key: "Enter", repeat: true })).toBe(false);
+    expect(add).not.toHaveBeenCalled();
+  });
 });
 
 describe("settingsTransientPayload", () => {

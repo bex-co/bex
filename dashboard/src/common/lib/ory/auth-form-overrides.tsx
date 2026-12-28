@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type {
   OryFlowComponentOverrides,
   OryNodeInputProps,
@@ -272,10 +272,29 @@ function AuthNodeInput(props: OryNodeInputProps) {
 const settingsInputClassName = cn(textInputClassName, "max-w-[488px]");
 
 /**
+ * Enter in the name of a new security key adds the key. The browser would press
+ * the form's first submit button instead, which removes a registered key: Ory's
+ * "Add security key" is no submit button (w28-routine/013).
+ */
+function addSecurityKeyOnEnter(event: KeyboardEvent<HTMLInputElement>) {
+  // Not the Enter that ends an input method's composition (229 is Safari's).
+  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  // A held key repeats, and a browser refuses a second key while it asks for one.
+  if (event.repeat) return;
+  event.currentTarget.form
+    ?.querySelector<HTMLButtonElement>(
+      'button[name="webauthn_register_trigger"]',
+    )
+    ?.click();
+}
+
+/**
  * The Settings flow's inputs: its password field is the same localized,
  * unique-id toggle as sign-in's (w4/587), its email is shown but not editable,
- * and every other node keeps Ory's own input, without sign-in's email and
- * required behaviour.
+ * Enter in a new security key's name adds the key, and every other node keeps
+ * Ory's own input, without sign-in's email and required behaviour.
  */
 function SettingsNodeInput(props: OryNodeInputProps) {
   const { inputProps } = props;
@@ -291,6 +310,11 @@ function SettingsNodeInput(props: OryNodeInputProps) {
       data-testid={`ory/form/node/input/${inputProps.name}`}
       {...inputProps}
       {...refusal}
+      onKeyDown={
+        inputProps.name === "webauthn_register_displayname"
+          ? addSecurityKeyOnEnter
+          : undefined
+      }
       className={
         inputProps.type === "hidden" ? undefined : settingsInputClassName
       }
