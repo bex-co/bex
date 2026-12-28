@@ -21,9 +21,10 @@ limitations under the License.
 // Render's 5 MB of encoded JSON, query_render.go). MCP and ordinary dashboard
 // reads additionally run inside an explicit read-only transaction; the
 // dashboard can explicitly opt into a write transaction after its
-// confirmation step. Schema/syntax errors may return the Postgres message to
-// the caller (their own SQL); integrity errors stay SQLSTATE-only. SQL text and result values never reach
-// logs or audit events (the env-var-values rule; w4/071).
+// confirmation step. A mistake in the caller's SQL answers PostgreSQL's own
+// message for every error class, never its DETAIL, which is where stored
+// values are (w3-routine/293). SQL text, that message and result values never
+// reach logs or audit events (the env-var-values rule; w4/071).
 package postgres
 
 import (
@@ -76,10 +77,10 @@ const (
 	queryWireMessageSlack = 64 << 10
 )
 
-// The value-free error vocabulary the query path surfaces. None of these ever
-// embed the caller's SQL or a row value — Render-trained agents key on the class,
-// not the Postgres message (which can echo query tokens). The two caller-fault
-// classes wrap core.ErrBadRequest so they flow through the shared WriteErr
+// The fixed sentences the query path answers for its own rails; a mistake
+// PostgreSQL found in the caller's SQL is answered in its words instead
+// (statementError). None of these embed the SQL or a row value. The caller-fault
+// ones wrap core.ErrBadRequest so they flow through the shared WriteErr
 // mapping as 400 on any surface, like every other feature's verbs; the two
 // internal-fault classes stay unclassified (500).
 var (
@@ -122,6 +123,10 @@ type queryLimits struct {
 	// client), masking the server's own values (w4/185). BEGIN READ ONLY and
 	// the request deadline still bound it.
 	serverSettings bool
+	// callerSQL marks a statement the caller wrote, whose mistakes are
+	// answered in PostgreSQL's words (statementError). The Insights'
+	// statements are bex's own and leave it unset.
+	callerSQL bool
 }
 
 type queryExecutor func(context.Context, string, string, queryLimits, bool) (QueryResult, error)
@@ -290,8 +295,8 @@ func (s *Service) sqlExecutor() queryExecutor {
 // The two limit sets executeAuthorizedQuery runs under: the console's (REST,
 // GraphQL) and Render's for query_render_postgres.
 var (
-	consoleQueryLimits = queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap}
-	renderQueryLimits  = queryLimits{statementTimeout: queryStatementTimeout, renderJSONBytes: renderQueryResultBytes}
+	consoleQueryLimits = queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap, callerSQL: true}
+	renderQueryLimits  = queryLimits{statementTimeout: queryStatementTimeout, renderJSONBytes: renderQueryResultBytes, callerSQL: true}
 )
 
 // databaseSecret resolves a previously-authorized Database's CNPG application
@@ -389,7 +394,7 @@ func collectQueryRows(rows pgx.Rows, lim queryLimits, out *QueryResult) error {
 	}
 	// rows.Err surfaces read-only violations / timeouts that fire mid-stream.
 	if err := rows.Err(); err != nil {
-		return mapPGError(err)
+		return lim.statementError(renderReadingQuery, err)
 	}
 	// One encoding for the whole result, not one per row thrown away for its
 	// length: rawResult already bounded the loop, so this is bounded work.
@@ -550,14 +555,14 @@ func runSQLQuery(ctx context.Context, connString, sql string, lim queryLimits, r
 	// reading its parameters first costs no extra round trip.
 	stmt, err := tx.Prepare(ctx, sql, sql)
 	if err != nil {
-		return QueryResult{}, mapPGError(err)
+		return QueryResult{}, lim.statementError(renderExecutingQuery, err)
 	}
 	if n := len(stmt.ParamOIDs); n > 0 {
 		return QueryResult{}, queryPlaceholderError(n)
 	}
 	rows, err := tx.Query(ctx, sql)
 	if err != nil {
-		return QueryResult{}, mapPGError(err)
+		return QueryResult{}, lim.statementError(renderExecutingQuery, err)
 	}
 	defer rows.Close()
 
@@ -588,8 +593,10 @@ func runSQLQuery(ctx context.Context, connString, sql string, lim queryLimits, r
 		out.RowCount = int(rows.CommandTag().RowsAffected())
 	}
 	if !readOnly {
+		// A deferred constraint is checked here, so this too can be the
+		// caller's mistake.
 		if err := tx.Commit(ctx); err != nil {
-			return QueryResult{}, mapPGError(err)
+			return QueryResult{}, lim.statementError(renderExecutingQuery, err)
 		}
 	}
 	return out, nil
@@ -606,14 +613,66 @@ func queryPlaceholderError(n int) error {
 	return fmt.Errorf("%w: the SQL has %d parameter placeholders ($1 to $%d) and this call sends no values; write the values into the SQL", core.ErrBadRequest, n, n)
 }
 
-// mapPGError maps a Postgres/driver error onto a caller-facing sentinel.
-//
-// Schema/syntax classes whose messages only quote the caller's own SQL or
-// their own catalog identifiers surface Message (+ Position when set) so the
-// SQL console / MCP agent can self-correct (w4/071). Integrity and input-
-// casting classes whose messages quote stored row values stay collapsed to
-// SQLSTATE only — never write those messages to logs, metrics, or events.
+// statementError answers a statement that failed at stage (Render's words for
+// it, query_render.go). SQL the caller wrote gets PostgreSQL's message for
+// every error class (w3-routine/293): it names their own SQL and catalog, or,
+// for a cast over a column, a value they can select. bex's own SQL keeps
+// mapPGError's answers.
+func (lim queryLimits) statementError(stage string, err error) error {
+	if !lim.callerSQL {
+		return mapPGError(err)
+	}
+	words := pgMessageError
+	if lim.renderJSONBytes > 0 {
+		words = func(pgErr *pgconn.PgError) error { return renderStatementError(stage, pgErr) }
+	}
+	return mapStatementError(err, words)
+}
+
+// mapPGError maps the failure of SQL bex wrote itself (logical replication,
+// slots, subscriptions, the Insights) onto a caller-facing error. The caller
+// has no SQL to correct, so only the schema and syntax classes carry
+// PostgreSQL's message (w4/071) and every other one its SQLSTATE alone.
 func mapPGError(err error) error {
+	return mapStatementError(err, func(pgErr *pgconn.PgError) error {
+		switch pgErr.Code {
+		case pgerrcode.SyntaxError,
+			pgerrcode.UndefinedColumn,
+			pgerrcode.UndefinedTable,
+			pgerrcode.UndefinedFunction,
+			pgerrcode.UndefinedParameter,
+			pgerrcode.InvalidCatalogName,
+			pgerrcode.InvalidSchemaName:
+			return pgMessageError(pgErr)
+		}
+		return pgCodeError(pgErr)
+	})
+}
+
+// pgMessageError is PostgreSQL's message, and the position in the SQL it
+// points at when it has one. DETAIL is left out: a constraint violation's
+// quotes the row's stored values there. Never write the message to logs,
+// metrics or events.
+func pgMessageError(pgErr *pgconn.PgError) error {
+	msg := strings.TrimSpace(pgErr.Message)
+	if msg == "" {
+		return pgCodeError(pgErr)
+	}
+	if pgErr.Position > 0 {
+		return fmt.Errorf("%w: %s (at character %d)", core.ErrBadRequest, msg, pgErr.Position)
+	}
+	return fmt.Errorf("%w: %s", core.ErrBadRequest, msg)
+}
+
+func pgCodeError(pgErr *pgconn.PgError) error {
+	return fmt.Errorf("%w (SQLSTATE %s)", core.ErrBadRequest, pgErr.Code)
+}
+
+// mapStatementError maps a Postgres/driver error onto a caller-facing one:
+// fixed sentences for the session's own rails, words for any other error
+// PostgreSQL answered, and errQueryFailed for the rest, whose text can carry
+// connection details.
+func mapStatementError(err error, words func(*pgconn.PgError) error) error {
 	if err == nil {
 		return nil
 	}
@@ -630,25 +689,8 @@ func mapPGError(err error) error {
 			if strings.Contains(strings.ToLower(pgErr.Message), "multiple commands") {
 				return errQueryMultiStatement
 			}
-			fallthrough
-		case pgerrcode.UndefinedColumn,
-			pgerrcode.UndefinedTable,
-			pgerrcode.UndefinedFunction,
-			pgerrcode.UndefinedParameter,
-			pgerrcode.InvalidCatalogName,
-			pgerrcode.InvalidSchemaName:
-			msg := strings.TrimSpace(pgErr.Message)
-			if msg == "" {
-				return fmt.Errorf("%w (SQLSTATE %s)", core.ErrBadRequest, pgErr.Code)
-			}
-			if pgErr.Position > 0 {
-				return fmt.Errorf("%w: %s (at character %d)", core.ErrBadRequest, msg, pgErr.Position)
-			}
-			return fmt.Errorf("%w: %s", core.ErrBadRequest, msg)
 		}
-		// Integrity / cast failures quote stored or literal values — keep the
-		// SQLSTATE-only collapse (23505 unique_violation, 23503 FK, 22P02, …).
-		return fmt.Errorf("%w (SQLSTATE %s)", core.ErrBadRequest, pgErr.Code)
+		return words(pgErr)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return errQueryTimeout

@@ -1263,7 +1263,18 @@ Each replica was healthy about 65 s after it was created. On that setup:
 
 ## SQL console error mapping (w4/071)
 
-The dashboard SQL console, REST `POST /v1/postgres/{id}/query`, and MCP `query_render_postgres` share `mapPGError`. Schema and syntax SQLSTATEs (`42601`, `42703`, `42P01`, `42883`, `42P02`, `3D000`, `3F000`) return the Postgres `Message` (and `Position` when set) to the authenticated caller — those strings only quote the caller's own SQL or catalog identifiers. Multi-statement input (still `42601`, but with Postgres's "multiple commands" message) returns the product sentence `only one statement per query`, matching the console's single-statement copy. Write/DDL refusals and statement timeouts keep their fixed prose. A statement with parameter placeholders (`$1`) is refused as a `bad request` that counts them and says to write the values into the SQL, because these calls send no values; `runSQLQuery` reads the count from the prepared statement, so a `$1` inside a literal still runs (w34-routine/554). Integrity and cast failures (`23505`, `23503`, `22P02`, …) stay collapsed to `bad request (SQLSTATE …)` so stored/literal values never leave the DB response. Neither class is written to logs, metrics, or audit events.
+A statement that fails on the dashboard SQL console, REST `POST /v1/postgres/{id}/query` or MCP `query_render_postgres` answers PostgreSQL's own message, whatever its error class (w3-routine/293):
+
+| Surface | Answer to `select 1/0` |
+| --- | --- |
+| Console (GraphQL) and REST | `bad request: division by zero`, then ` (at character N)` when PostgreSQL gives a position |
+| MCP | Render's words: `Error reading query results: ERROR: division by zero (SQLSTATE 22012)`, or `Error executing query: …` when PostgreSQL refuses the statement before it runs. Render's tool gives no position, so neither does this one |
+
+- **DETAIL is never returned.** It is a separate field of the error, and it is where a constraint violation puts the row's values. `Message` names only the table, column and constraint. A cast over a column does quote the value it could not read, to a caller who can select that column.
+- **Why every class.** w4/071 returned the message for seven schema and syntax SQLSTATEs and collapsed the rest to `bad request (SQLSTATE …)`, on the reason that integrity and cast messages quote stored values. Integrity messages do not, and most of the collapsed classes (`42803`, `42702`, `42P07`, `42501`, `22012`) were neither. The person at the console had to look the code up, and an agent could not correct itself.
+- **Fixed sentences.** Several statements answer `only one statement per query` (a `42601` with PostgreSQL's "multiple commands" message). Writes and DDL in a read, and statement timeouts, keep their own prose too. A statement with parameter placeholders (`$1`) is refused as a `bad request` that counts them and says to write the values into the SQL, because these calls send no values; `runSQLQuery` reads the count from the prepared statement, so a `$1` inside a literal still runs (w34-routine/554).
+- **bex's own SQL** (the Insights, logical replication, slots, subscriptions) keeps w4/071's answers through `mapPGError`: the caller has no SQL to correct. `queryLimits.callerSQL` marks the statements the caller wrote.
+- **No sink.** The message is in the answer alone, never in a log line, a metric or an audit event.
 
 **A connection that fails (w34-routine/614).** For the same surfaces, the Insights reads and a read replica's id, `mapQueryConnectError` names the causes the caller can wait out or clear, each as a `503`:
 

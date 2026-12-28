@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -61,9 +62,10 @@ func (c *queryAuthzChecker) Check(_ context.Context, _, relation, _ string) (boo
 	return c.allow, nil
 }
 
-// TestMapPGError checks the driver-error → sentinel mapping without a database:
-// read-only and timeout get dedicated sentinels; schema/syntax classes surface
-// Message (+ Position); integrity classes stay SQLSTATE-only (w4/071).
+// TestMapPGError checks the driver-error → sentinel mapping without a database,
+// for SQL bex wrote: read-only and timeout get dedicated sentinels;
+// schema/syntax classes surface Message (+ Position); every other class stays
+// SQLSTATE-only (w4/071).
 func TestMapPGError(t *testing.T) {
 	if got := mapPGError(nil); got != nil {
 		t.Fatalf("nil => %v", got)
@@ -111,17 +113,62 @@ func TestMapPGError(t *testing.T) {
 	if got := mapPGError(multi); !errors.Is(got, errQueryMultiStatement) {
 		t.Errorf("multi-statement => %v, want errQueryMultiStatement", got)
 	}
-	// Integrity: Message quotes a stored/literal value — keep SQLSTATE-only.
-	uniq := &pgconn.PgError{Code: pgerrcode.UniqueViolation, Message: `duplicate key value violates unique constraint "t_pkey" DETAIL: Key (id)=(SECRETVALUE) already exists.`}
-	got = mapPGError(uniq)
-	if !errors.Is(got, core.ErrBadRequest) {
-		t.Errorf("unique => %v, want ErrBadRequest", got)
+	// Any other class: the caller did not write the SQL, so the code is enough.
+	if got := mapPGError(uniqueViolation).Error(); got != "bad request (SQLSTATE 23505)" {
+		t.Errorf("unique => %q, want the SQLSTATE alone", got)
 	}
-	if strings.Contains(got.Error(), "SECRETVALUE") {
-		t.Errorf("integrity mapped error leaked the Postgres message: %q", got.Error())
+}
+
+// uniqueViolation is one as PostgreSQL sends it: the stored value is in
+// DETAIL, a field of its own.
+var uniqueViolation = &pgconn.PgError{
+	Severity: "ERROR",
+	Code:     pgerrcode.UniqueViolation,
+	Message:  `duplicate key value violates unique constraint "t_pkey"`,
+	Detail:   `Key (id)=(SECRETVALUE) already exists.`,
+}
+
+// TestStatementErrorWords pins whose words a failed statement is answered in:
+// PostgreSQL's for SQL the caller wrote, Render's around them on MCP, and the
+// code alone for bex's own SQL, which the Insights run under limits that do not
+// say otherwise. The rails keep their fixed sentences for the caller's SQL.
+func TestStatementErrorWords(t *testing.T) {
+	insight := queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap}
+	grouping := &pgconn.PgError{Severity: "ERROR", Code: pgerrcode.GroupingError, Message: `column "t.a" must appear in the GROUP BY clause`, Position: 8}
+	for _, tc := range []struct {
+		name string
+		lim  queryLimits
+		err  error
+		want string
+	}{
+		{"console", consoleQueryLimits, uniqueViolation, `bad request: duplicate key value violates unique constraint "t_pkey"`},
+		{"console with a position", consoleQueryLimits, grouping, `bad request: column "t.a" must appear in the GROUP BY clause (at character 8)`},
+		{"console without a message", consoleQueryLimits, &pgconn.PgError{Code: "XX000"}, "bad request (SQLSTATE XX000)"},
+		{"mcp", renderQueryLimits, uniqueViolation, `Error reading query results: ERROR: duplicate key value violates unique constraint "t_pkey" (SQLSTATE 23505)`},
+		{"mcp with a position", renderQueryLimits, grouping, `Error reading query results: ERROR: column "t.a" must appear in the GROUP BY clause (SQLSTATE 42803)`},
+		{"insight", insight, uniqueViolation, "bad request (SQLSTATE 23505)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.lim.statementError(renderReadingQuery, fmt.Errorf("driver: %w", tc.err))
+			if got.Error() != tc.want || !errors.Is(got, core.ErrBadRequest) {
+				t.Errorf("got %q, want the 400 %q", got, tc.want)
+			}
+		})
 	}
-	if !strings.Contains(got.Error(), pgerrcode.UniqueViolation) {
-		t.Errorf("integrity mapped error should carry the SQLSTATE: %q", got.Error())
+	for _, lim := range []queryLimits{consoleQueryLimits, renderQueryLimits} {
+		for err, want := range map[error]error{
+			&pgconn.PgError{Code: pgerrcode.ReadOnlySQLTransaction, Message: "cannot execute INSERT in a read-only transaction"}: errQueryReadOnly,
+			&pgconn.PgError{Code: pgerrcode.QueryCanceled, Message: "canceling statement due to statement timeout"}:              errQueryTimeout,
+			&pgconn.PgError{Code: pgerrcode.SyntaxError, Message: "cannot insert multiple commands into a prepared statement"}:   errQueryMultiStatement,
+			errors.New("failed to receive message from 10.0.0.1:5432"):                                                           errQueryFailed,
+		} {
+			if got := lim.statementError(renderReadingQuery, err); !errors.Is(got, want) {
+				t.Errorf("mcp=%v %v => %v, want %v", lim.renderJSONBytes > 0, err, got, want)
+			}
+		}
+		if got := lim.statementError(renderReadingQuery, nil); got != nil {
+			t.Errorf("nil => %v", got)
+		}
 	}
 }
 
@@ -378,48 +425,73 @@ func TestExecuteQueryRESTAndGraphQL(t *testing.T) {
 	}
 }
 
-// TestExecuteQueryErrorSurfacesRESTAndGraphQL pins that mapPGError's schema
-// Message reaches every wire surface unchanged — REST body, GraphQL errors[],
-// and (by the same Service.Query path) MCP (w4/071).
-func TestExecuteQueryErrorSurfacesRESTAndGraphQL(t *testing.T) {
-	svc, _ := newService()
-	seedDatabaseAt(t, svc, "err-db", "postgres://resolved/uri")
-	svc.queryExecutor = func(context.Context, string, string, queryLimits, bool) (QueryResult, error) {
-		return QueryResult{}, mapPGError(&pgconn.PgError{
-			Code:    pgerrcode.UndefinedColumn,
-			Message: `column "nosuchcol" does not exist`,
-		})
-	}
-	ctx := context.Background()
+// queryRefusals is one statement's refusal on each surface, word for word.
+type queryRefusals struct{ rest, graphQL, mcp string }
 
+// refuseQuery sends sql to database id on the three surfaces and returns their
+// refusals, each asserted to be the caller's error. MCP has no write mode, so
+// it runs the statement read-only whatever writes says.
+func refuseQuery(t *testing.T, svc *Service, id, sql string, writes bool) queryRefusals {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"sql": sql, "allowWrites": writes})
+	if err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/postgres/err-db/query", strings.NewReader(`{"sql":"SELECT nosuchcol"}`)).WithContext(ctx))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("REST query => %d: %s", rec.Code, rec.Body)
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/postgres/"+id+"/query", bytes.NewReader(body)))
+	var rest struct{ ID, Message string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil {
+		t.Fatalf("decode REST %s: %v", rec.Body, err)
 	}
-	if !strings.Contains(rec.Body.String(), "nosuchcol") {
-		t.Fatalf("REST body missing Message: %s", rec.Body)
-	}
-	if strings.Contains(rec.Body.String(), "SQLSTATE") {
-		t.Fatalf("REST body still collapsed to SQLSTATE: %s", rec.Body)
+	if rec.Code != http.StatusBadRequest || rest.ID != "bad_request" {
+		t.Errorf("REST => %d %s, want a 400 bad_request", rec.Code, rec.Body)
 	}
 
 	schema, err := pgGQLSchema(svc)
 	if err != nil {
-		t.Fatalf("schema: %v", err)
+		t.Fatal(err)
 	}
-	gqlResult := graphql.Do(graphql.Params{
-		Schema:        schema,
-		RequestString: `mutation { executeDatabaseQuery(id:"err-db", sql:"SELECT nosuchcol") { rowCount } }`,
-		Context:       ctx,
+	gql := graphql.Do(graphql.Params{
+		Schema:         schema,
+		Context:        t.Context(),
+		RequestString:  `mutation($id: String!, $s: String!, $w: Boolean) { executeDatabaseQuery(id: $id, sql: $s, allowWrites: $w) { rowCount } }`,
+		VariableValues: map[string]any{"id": id, "s": sql, "w": writes},
 	})
-	if len(gqlResult.Errors) == 0 {
-		t.Fatal("GraphQL query: want error")
+	if len(gql.Errors) != 1 {
+		t.Fatalf("GraphQL errors = %v, want one", gql.Errors)
 	}
-	if !strings.Contains(gqlResult.Errors[0].Message, `column "nosuchcol" does not exist`) {
-		t.Fatalf("GraphQL error missing Message: %v", gqlResult.Errors)
+
+	args, err := json.Marshal(map[string]string{"postgresId": id, "sql": sql})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := mcpQueryWire(t, svc, string(args))
+	if string(res["isError"]) != "true" {
+		t.Errorf("MCP isError = %s, want true", res["isError"])
+	}
+	return queryRefusals{rest: rest.Message, graphQL: gql.Errors[0].Message, mcp: mcpQueryText(t, res)}
+}
+
+// TestQueryErrorSurfaces pins, without a database, that each surface runs the
+// caller's SQL under limits that answer a mistake in PostgreSQL's words
+// (w3-routine/293), and that the words reach the wire unchanged.
+func TestQueryErrorSurfaces(t *testing.T) {
+	svc, _ := newService()
+	seedDatabaseAt(t, svc, "err-db", "postgres://resolved/uri")
+	svc.queryExecutor = func(_ context.Context, _, _ string, lim queryLimits, _ bool) (QueryResult, error) {
+		return QueryResult{}, lim.statementError(renderExecutingQuery, &pgconn.PgError{
+			Severity: "ERROR",
+			Code:     pgerrcode.AmbiguousColumn,
+			Message:  `column reference "id" is ambiguous`,
+			Position: 8,
+		})
+	}
+	console := `bad request: column reference "id" is ambiguous (at character 8)`
+	want := queryRefusals{rest: console, graphQL: console, mcp: `Error executing query: ERROR: column reference "id" is ambiguous (SQLSTATE 42702)`}
+	if got := refuseQuery(t, svc, "err-db", "SELECT id FROM a JOIN b ON true", false); got != want {
+		t.Fatalf("refusals\n got %+v\nwant %+v", got, want)
 	}
 }
 
@@ -651,7 +723,7 @@ func TestQueryIntegration(t *testing.T) {
 // statement copied out of application code with its $n placeholders is the
 // caller's to fix, so every surface refuses it as a bad request that counts
 // them, instead of answering "internal error". A $1 that is not a parameter
-// still runs, and a syntax error keeps PostgreSQL's own message.
+// still runs.
 func TestQueryRefusesParameterPlaceholders(t *testing.T) {
 	uri := testDBURI(t)
 	ctx := context.Background()
@@ -660,12 +732,6 @@ func TestQueryRefusesParameterPlaceholders(t *testing.T) {
 
 	svc, _ := newService()
 	seedDatabaseAt(t, svc, "placeholder-db", uri)
-	mux := http.NewServeMux()
-	svc.RegisterREST(mux)
-	schema, err := pgGQLSchema(svc)
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	const (
 		one = "bad request: the SQL has 1 parameter placeholder ($1) and this call sends no values; write the value into the SQL"
@@ -682,43 +748,10 @@ func TestQueryRefusesParameterPlaceholders(t *testing.T) {
 		{name: "two", sql: "select 1 where 1 = $1 and 2 = $2", want: two},
 		{name: "confirmed write with one", sql: "insert into q_placeholder(id) values ($1)", writes: true, want: one},
 		{name: "confirmed write with two", sql: "insert into q_placeholder values ($1, $2)", writes: true, want: two},
-		{name: "syntax error", sql: "selec 1", want: `bad request: syntax error at or near "selec" (at character 1)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body, err := json.Marshal(map[string]any{"sql": tc.sql, "allowWrites": tc.writes})
-			if err != nil {
-				t.Fatal(err)
-			}
-			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/postgres/placeholder-db/query", bytes.NewReader(body)))
-			var rest struct{ ID, Message string }
-			if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil {
-				t.Fatalf("decode REST %s: %v", rec.Body, err)
-			}
-			if rec.Code != http.StatusBadRequest || rest.ID != "bad_request" || rest.Message != tc.want {
-				t.Errorf("REST => %d %s\nwant 400 %q", rec.Code, rec.Body, tc.want)
-			}
-
-			gql := graphql.Do(graphql.Params{
-				Schema:         schema,
-				Context:        ctx,
-				RequestString:  `mutation($s: String!, $w: Boolean) { executeDatabaseQuery(id: "placeholder-db", sql: $s, allowWrites: $w) { rowCount } }`,
-				VariableValues: map[string]any{"s": tc.sql, "w": tc.writes},
-			})
-			if len(gql.Errors) != 1 || gql.Errors[0].Message != tc.want {
-				t.Errorf("GraphQL errors = %v, want %q", gql.Errors, tc.want)
-			}
-
-			if tc.writes {
-				return // the MCP tool has no write mode
-			}
-			args, err := json.Marshal(map[string]string{"postgresId": "placeholder-db", "sql": tc.sql})
-			if err != nil {
-				t.Fatal(err)
-			}
-			res := mcpQueryWire(t, svc, string(args))
-			if got := mcpQueryText(t, res); string(res["isError"]) != "true" || got != tc.want {
-				t.Errorf("MCP isError=%s text %q, want %q", res["isError"], got, tc.want)
+			if got := refuseQuery(t, svc, "placeholder-db", tc.sql, tc.writes); got != (queryRefusals{tc.want, tc.want, tc.want}) {
+				t.Errorf("refusals = %+v, want %q on each", got, tc.want)
 			}
 		})
 	}
@@ -732,6 +765,109 @@ func TestQueryRefusesParameterPlaceholders(t *testing.T) {
 	rows, err := svc.Query(ctx, "placeholder-db", "select note, '$1' from q_placeholder")
 	if err != nil || rows.RowCount != 1 || rows.Rows[0][0] != "costs $1" || rows.Rows[0][1] != "$1" {
 		t.Fatalf("rows after the writes = %+v, %v, want only the literal", rows, err)
+	}
+}
+
+// TestQueryMistakesAnswerInPostgresWords is the w3-routine/293 regression: a
+// mistake in the caller's SQL answers PostgreSQL's own sentence for every error
+// class, on every surface, where most classes answered a bare SQLSTATE. What
+// PostgreSQL puts in DETAIL, the values a row holds, is in no answer and the
+// sentence is in no log line. The role is an ordinary owner, as a customer's
+// default user is.
+func TestQueryMistakesAnswerInPostgresWords(t *testing.T) {
+	adminURI := testDBURI(t)
+	const (
+		role = "w3_293_app"
+		// onlyInDetail is stored in every row below. No statement writes it
+		// out and no message quotes it, so an answer that holds it took it
+		// from DETAIL.
+		onlyInDetail = "ONLYINDETAIL"
+	)
+	drop := []string{"DROP SCHEMA IF EXISTS " + role + " CASCADE", "DROP ROLE IF EXISTS " + role}
+	execAs(t, adminURI, append(drop,
+		"CREATE ROLE "+role+" LOGIN PASSWORD 'pw'",
+		"CREATE SCHEMA "+role+" AUTHORIZATION "+role)...)
+	t.Cleanup(func() { execAs(t, adminURI, drop...) })
+	parsed, err := url.Parse(adminURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed.User = url.UserPassword(role, "pw")
+	uri := parsed.String()
+	// The role's own schema comes first in its search_path.
+	execAs(t, uri,
+		`CREATE TABLE customers(id text PRIMARY KEY, name text NOT NULL, age int CHECK (age > 0), seat int UNIQUE DEFERRABLE INITIALLY DEFERRED)`,
+		`CREATE TABLE orders(id int, customer text REFERENCES customers)`,
+		`INSERT INTO customers VALUES ('`+onlyInDetail+`', 'Ada', 36, 1)`,
+		`INSERT INTO orders VALUES (1, '`+onlyInDetail+`')`)
+
+	svc, _ := newService()
+	seedDatabaseAt(t, svc, "mistake-db", uri)
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	const (
+		executing = "Error executing query: ERROR: "
+		reading   = "Error reading query results: ERROR: "
+	)
+	for _, tc := range []struct {
+		code, sql string
+		writes    bool
+		message   string // PostgreSQL's sentence
+		position  int
+		stage     string // Render's words for where it failed; "" is refused as a write
+	}{
+		{code: "42601", sql: "selec 1", message: `syntax error at or near "selec"`, position: 1, stage: executing},
+		{code: "42803", sql: "select customer, count(*) from orders", stage: executing, position: 8,
+			message: `column "orders.customer" must appear in the GROUP BY clause or be used in an aggregate function`},
+		{code: "42702", sql: "select id from orders join customers on customers.id = customer", stage: executing, position: 8,
+			message: `column reference "id" is ambiguous`},
+		{code: "42P07", sql: "create table orders(a int)", writes: true, message: `relation "orders" already exists`},
+		{code: "42501", sql: "select * from pg_authid", message: "permission denied for table pg_authid", stage: reading},
+		{code: "22012", sql: "select 1/0", message: "division by zero", stage: reading},
+		{code: "22P02", sql: "select 'abc'::int", message: `invalid input syntax for type integer: "abc"`, position: 8, stage: executing},
+		// A cast over a column quotes the value, which this caller can select.
+		{code: "22P02", sql: "select name::int from customers", message: `invalid input syntax for type integer: "Ada"`, stage: reading},
+		{code: "25001", sql: "vacuum orders", message: "VACUUM cannot run inside a transaction block", stage: reading},
+		{code: "P0001", sql: "do $$ begin raise exception 'no seat' using detail = (select min(id) from customers), hint = (select min(id) from customers); end $$",
+			message: "no seat", stage: reading},
+		{code: "23505", sql: "insert into customers select id, name from customers", writes: true,
+			message: `duplicate key value violates unique constraint "customers_pkey"`},
+		{code: "23505", sql: "insert into customers select 'new', name, age, seat from customers", writes: true, // at COMMIT
+			message: `duplicate key value violates unique constraint "customers_seat_key"`},
+		{code: "23503", sql: "delete from customers", writes: true,
+			message: `update or delete on table "customers" violates foreign key constraint "orders_customer_fkey" on table "orders"`},
+		{code: "23502", sql: "update customers set name = null", writes: true,
+			message: `null value in column "name" of relation "customers" violates not-null constraint`},
+		{code: "23514", sql: "update customers set age = 0", writes: true,
+			message: `new row for relation "customers" violates check constraint "customers_age_check"`},
+	} {
+		t.Run(tc.code+" "+tc.sql, func(t *testing.T) {
+			console := "bad request: " + tc.message
+			if tc.position > 0 {
+				console += fmt.Sprintf(" (at character %d)", tc.position)
+			}
+			want := queryRefusals{rest: console, graphQL: console, mcp: tc.stage + tc.message + " (SQLSTATE " + tc.code + ")"}
+			if tc.stage == "" {
+				want.mcp = errQueryReadOnly.Error()
+			}
+			got := refuseQuery(t, svc, "mistake-db", tc.sql, tc.writes)
+			if got != want {
+				t.Errorf("refusals\n got %+v\nwant %+v", got, want)
+			}
+			if strings.Contains(fmt.Sprint(got), onlyInDetail) {
+				t.Errorf("an answer holds what only DETAIL has: %+v", got)
+			}
+			if strings.Contains(logged.String(), tc.message) {
+				t.Errorf("the message reached a log line: %s", logged.String())
+			}
+		})
+	}
+
+	// The Insights run bex's own SQL through the same path, and keep the code.
+	if _, err := svc.runInsightAt(t.Context(), uri, "SELECT 1/0", false); err == nil || err.Error() != "bad request (SQLSTATE 22012)" {
+		t.Errorf("an Insights statement => %v, want the SQLSTATE alone", err)
 	}
 }
 

@@ -22,7 +22,10 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // query_render.go is query_render_postgres' answer in Render's text
@@ -36,6 +39,22 @@ import (
 // renderQueryResultBytes is Render's maxQueryResultBytes: the most JSON one
 // query_render_postgres answer holds.
 const renderQueryResultBytes = 5 << 20
+
+// The two stages at which Render's tool reports a failed statement: preparing
+// it, where a syntax error or an unknown name fails, and reading its rows,
+// where one that fails while it runs does, such as a division by zero.
+const (
+	renderExecutingQuery = "Error executing query"
+	renderReadingQuery   = "Error reading query results"
+)
+
+// renderStatementError is Render's answer to a statement PostgreSQL refused at
+// stage: pgx's wording of the error, which has the message and the SQLSTATE
+// and leaves out DETAIL and the position. It is spelled out here, so that a
+// pgx release that words more of the error cannot widen the answer.
+func renderStatementError(stage string, pgErr *pgconn.PgError) error {
+	return core.BadRequestSentence(fmt.Sprintf("%s: %s: %s (SQLSTATE %s)", stage, pgErr.Severity, pgErr.Message, pgErr.Code))
+}
 
 // renderRowJSON encodes one row as Render does: a map keyed by column name, so
 // encoding/json writes the keys sorted and a repeated column name keeps its
@@ -104,7 +123,7 @@ func collectRenderRows(rows pgx.Rows, lim queryLimits, out *QueryResult) error {
 			out.Truncated = true
 			return nil
 		}
-		return mapPGError(err)
+		return lim.statementError(renderReadingQuery, err)
 	}
 	return nil
 }
