@@ -163,18 +163,18 @@ func TestPGStorePushDeliveryQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	destinations, err := store.ListActivePushSubscriptions(ctx)
+	recipients, err := store.ListPushRecipients(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var own []ActivePushSubscription
-	for _, destination := range destinations {
-		if destination.TenantID == tenant.ID && destination.Subject == subject {
-			own = append(own, destination)
+	var own []PushRecipient
+	for _, recipient := range recipients {
+		if recipient.TenantID == tenant.ID && recipient.Subject == subject {
+			own = append(own, recipient)
 		}
 	}
 	if len(own) != 2 || own[0].Token == "" || own[0].Role != "admin" {
-		t.Fatalf("active destinations = %+v", own)
+		t.Fatalf("recipient rows = %+v, want one for each device", own)
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	cursor, _, err := store.EnsurePushWatermark(ctx, now.Add(-time.Minute))

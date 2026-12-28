@@ -2346,8 +2346,9 @@ func wireReconcilers(ctx context.Context, srv *api.Server, rec *store.Reconciler
 	go (&store.ProductInventoryCollector{Store: st, Client: cl, Identity: cpIdentity}).Run(ctx)
 }
 
-// startDeliveryWorkers starts the outbound-webhook delivery worker and the
-// native-push consumer; each runs only when its wiring is present.
+// startDeliveryWorkers starts the workers that carry events to people and
+// systems: webhooks, alert email, the alerts inbox and its pushes, and the
+// agent sessions' own queues. Those with optional wiring run only with it.
 func startDeliveryWorkers(ctx context.Context, cfg *Config, srv *api.Server, st *store.PGStore, m members.Mailer, mobilePush pushtransport.Transport, webPush *pushtransport.WebPush, pushMetrics *notifications.PushMetrics, webhookMetrics *webhooks.Metrics) {
 	// Outbound event webhooks (w3/m11): the delivery worker tails the composed
 	// event feed (deploys + audit_events + service_event_facts — the same rows the events feed reads)
@@ -2430,26 +2431,27 @@ func startDeliveryWorkers(ctx context.Context, cfg *Config, srv *api.Server, st 
 		w.FinalResponses = agentsessions.AutomationFinalResponses{Service: srv.AgentSessions}
 	}
 	go w.Run(ctx)
-	// Native push (ADR048 D2): only an explicitly configured, startup-validated
-	// transport starts the event consumer. With config absent there is no client,
-	// no worker, no feed advancement, and no provider network traffic.
-	if mobilePush != nil || webPush != nil {
-		var cl client.Client
-		if n := srv.Notifications; n != nil && n.Base != nil {
-			cl = n.Base.Client
-		}
-		pushWorker := &notifications.PushWorker{
-			Store: st, Sender: notifications.PushTransportSender{Transport: mobilePush, WebPush: webPush},
-			Receipts: mobilePush, Metrics: pushMetrics, Evidence: notifications.PushEvidenceLogger{},
-			// A service's notification level (its override, else the workspace
-			// policy) applies to its pushes too (w3/m271).
-			Owners: notifications.StoredOwnerPolicy(st), Policy: notifications.AppNotificationPolicy(cl),
-		}
-		if cfg.KratosAdminURL != "" {
-			pushWorker.Sessions = workspaces.NewKratosIdentities(cfg.KratosAdminURL)
-		}
-		go pushWorker.Run(ctx)
+	// Alerts (ADR052 D3c): the worker writes every member's inbox. It sends to
+	// phones and browsers only with an explicitly configured, startup-validated
+	// transport (ADR048 D2); without one there is no provider network traffic.
+	var cl client.Client
+	if n := srv.Notifications; n != nil && n.Base != nil {
+		cl = n.Base.Client
 	}
+	pushWorker := &notifications.PushWorker{
+		Store: st, Metrics: pushMetrics, Evidence: notifications.PushEvidenceLogger{},
+		// A service's notification level (its override, else the workspace
+		// policy) applies to its pushes too (w3/m271).
+		Owners: notifications.StoredOwnerPolicy(st), Policy: notifications.AppNotificationPolicy(cl),
+	}
+	if mobilePush != nil || webPush != nil {
+		pushWorker.Sender = notifications.PushTransportSender{Transport: mobilePush, WebPush: webPush}
+		pushWorker.Receipts = mobilePush
+	}
+	if cfg.KratosAdminURL != "" {
+		pushWorker.Sessions = workspaces.NewKratosIdentities(cfg.KratosAdminURL)
+	}
+	go pushWorker.Run(ctx)
 }
 
 // configureRateLimiters wires the trusted-proxy-aware rate limiters and the

@@ -145,10 +145,8 @@ describe("translations", () => {
 
     // The server keeps them, for every phone of the account.
     it(`does not say that alerts belong to one phone in ${language}`, () => {
-      const { body, empty, emptyWithoutPush } = catalog.notifications;
-      expect(`${body} ${empty} ${emptyWithoutPush}`).not.toContain(
-        DEVICE[language],
-      );
+      const { body, empty } = catalog.notifications;
+      expect(`${body} ${empty}`).not.toContain(DEVICE[language]);
     });
 
     // Status shows the two side by side: "Current · Updated 10:42".

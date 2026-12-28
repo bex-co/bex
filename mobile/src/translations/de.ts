@@ -38,9 +38,7 @@ export const de = {
     disable: "Deaktivieren",
     recent: "Aktuell (%{count})",
     markAllRead: "Alle als gelesen markieren",
-    empty:
-      "Bei aktivierten Push-Benachrichtigungen erscheinen Service- und Deployment-Updates hier.",
-    emptyWithoutPush: "Service- und Deployment-Updates erscheinen hier.",
+    empty: "Service- und Deployment-Updates erscheinen hier.",
     open: "Benachrichtigung öffnen: %{title}",
     states: {
       checking: "Berechtigung wird geprüft…",

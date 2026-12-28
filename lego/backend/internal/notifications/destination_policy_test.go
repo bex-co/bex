@@ -123,16 +123,16 @@ func TestAgentPushExcludesViewerAndBillingRecipients(t *testing.T) {
 	at := now.Add(-time.Minute)
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = now.Add(-time.Hour)
-	queue.destinations = []store.ActivePushSubscription{
+	queue.destinations = []store.PushRecipient{
 		{TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios", Provider: "expo", Platform: "ios", Token: "t1", CreatedAt: now.Add(-time.Hour)},
 		{TenantID: "tea-one", Subject: "dan", Role: "contributor", DeviceID: "dan-ios", Provider: "expo", Platform: "ios", Token: "t2", CreatedAt: now.Add(-time.Hour)},
 		{TenantID: "tea-one", Subject: "bob", Role: "viewer", DeviceID: "bob-ios", Provider: "expo", Platform: "ios", Token: "t3", CreatedAt: now.Add(-time.Hour)},
 		{TenantID: "tea-one", Subject: "carol", Role: "billing", DeviceID: "carol-ios", Provider: "expo", Platform: "ios", Token: "t4", CreatedAt: now.Add(-time.Hour)},
 	}
-	queue.agentSessions = []store.AgentSession{{
+	queue.agentSessions = []store.EndedAgentSession{{EndedAt: at, AgentSession: store.AgentSession{
 		ID: "ags-c185th5c2rvvnhbfiltg", WorkspaceID: "tea-one", Repo: "org/app",
-		Phase: "failed", UpdatedAt: at,
-	}}
+		Phase: "failed",
+	}}}
 	worker := &PushWorker{Store: queue, Clock: func() time.Time { return now }}
 	if err := worker.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
@@ -163,16 +163,16 @@ func TestPreSendEligibilityRecheck(t *testing.T) {
 		now := time.Date(2026, time.September, 7, 12, 0, 0, 0, time.UTC)
 		queue := newFakePushWorkerStore()
 		queue.watermarkAt = now.Add(-time.Hour)
-		queue.destinations = []store.ActivePushSubscription{{
+		queue.destinations = []store.PushRecipient{{
 			TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios",
 			Provider: "expo", Platform: "ios", Token: "tok", CreatedAt: now.Add(-time.Hour),
 		}}
-		queue.agentSessions = []store.AgentSession{{
+		queue.agentSessions = []store.EndedAgentSession{{EndedAt: now.Add(-time.Minute), AgentSession: store.AgentSession{
 			ID: "ags-c185th5c2rvvnhbfiltg", WorkspaceID: "tea-one", Repo: "org/app",
-			Phase: "failed", UpdatedAt: now.Add(-time.Minute),
-		}}
-		// First pass enqueues only (no sender wired).
-		worker := &PushWorker{Store: queue, Clock: func() time.Time { return now }}
+			Phase: "failed",
+		}}}
+		// First pass enqueues only.
+		worker := &PushWorker{Store: queue, Sender: queueOnlySender(), Clock: func() time.Time { return now }}
 		if err := worker.RunOnce(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -324,11 +324,11 @@ func TestAutomationPausePushReachesOnlyTheCreator(t *testing.T) {
 	pausedAt := now.Add(-time.Minute)
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = now.Add(-time.Hour)
-	device := func(subject, role string) store.ActivePushSubscription {
-		return store.ActivePushSubscription{TenantID: "tea-one", Subject: subject, Role: role, DeviceID: subject + "-ios",
+	device := func(subject, role string) store.PushRecipient {
+		return store.PushRecipient{TenantID: "tea-one", Subject: subject, Role: role, DeviceID: subject + "-ios",
 			Provider: "expo", Platform: "ios", Token: subject, CreatedAt: now.Add(-time.Hour)}
 	}
-	queue.destinations = []store.ActivePushSubscription{device("alice", "developer"), device("root", "admin"), device("dan", "contributor")}
+	queue.destinations = []store.PushRecipient{device("alice", "developer"), device("root", "admin"), device("dan", "contributor")}
 	queue.automations = []store.AgentAutomation{
 		{ID: "aut-c185th5c2rvvnhbfiltg", WorkspaceID: "tea-one", CreatedBy: "alice", PausedReason: "repeated_failures", PausedAt: &pausedAt},
 		{ID: "aut-c185th5c2rvvnhbfilu0", WorkspaceID: "tea-one", CreatedBy: "dan", PausedReason: "creator_lost_access", PausedAt: &pausedAt},

@@ -31,7 +31,8 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
-func oidcKeyStore(t *testing.T) (*store.PGStore, *pgxpool.Pool) {
+// migratedStore is a store over the test database, brought to the newest schema.
+func migratedStore(t *testing.T) (*store.PGStore, *pgxpool.Pool) {
 	t.Helper()
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -45,10 +46,16 @@ func oidcKeyStore(t *testing.T) (*store.PGStore, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	return store.NewPGStore(pool), pool
+}
+
+func oidcKeyStore(t *testing.T) (*store.PGStore, *pgxpool.Pool) {
+	t.Helper()
+	st, pool := migratedStore(t)
 	if _, err := pool.Exec(context.Background(), `DELETE FROM oidc_signing_keys`); err != nil {
 		t.Fatal(err)
 	}
-	return store.NewPGStore(pool), pool
+	return st, pool
 }
 
 // TestOIDCBootstrapInsertsExactlyOneKey is ADR116 D6's bootstrap: replicas

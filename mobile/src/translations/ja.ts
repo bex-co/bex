@@ -34,9 +34,7 @@ export const ja = {
     disable: "無効にする",
     recent: "最近（%{count}）",
     markAllRead: "すべて既読にする",
-    empty:
-      "プッシュ通知を有効にすると、サービスやデプロイの更新がここに表示されます。",
-    emptyWithoutPush: "サービスやデプロイの更新がここに表示されます。",
+    empty: "サービスやデプロイの更新がここに表示されます。",
     open: "通知を開く: %{title}",
     states: {
       checking: "許可を確認中…",

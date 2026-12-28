@@ -20,15 +20,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/bex-co/bex/lego/backend/internal/notifications"
 	"github.com/bex-co/bex/lego/backend/internal/store"
-	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
 // The w3/m82 t005 chain, end to end against real Postgres: an observed
@@ -45,20 +41,8 @@ import (
 // PushWorker without a cycle AND share the store test binary, running serially
 // with TestPGStore's `TRUNCATE tenants CASCADE` instead of racing it.
 func TestPushWorkerEnqueuesObservedDatastoreFacts(t *testing.T) {
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	if err := store.Migrate(uri); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	st, pool := migratedStore(t)
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	st := store.NewPGStore(pool)
 
 	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
 	alice, bob, carol := "push-ds-alice-"+stamp, "push-ds-bob-"+stamp, "push-ds-carol-"+stamp
@@ -168,9 +152,9 @@ func TestPushWorkerEnqueuesObservedDatastoreFacts(t *testing.T) {
 		}
 	}
 
-	// No Sender/Receipts: dispatch enqueues durably and nothing is sent — the
-	// transport-off default, which is exactly what this test should prove.
-	worker := &notifications.PushWorker{Store: st, Clock: func() time.Time { return time.Now().Add(30 * time.Second) }}
+	// A sender without a transport for any destination: dispatch enqueues
+	// durably and nothing is sent, which is exactly what this test should prove.
+	worker := &notifications.PushWorker{Store: st, Sender: notifications.PushTransportSender{}, Clock: func() time.Time { return time.Now().Add(30 * time.Second) }}
 	if err := worker.RunOnce(ctx); err != nil {
 		t.Fatalf("run once: %v", err)
 	}

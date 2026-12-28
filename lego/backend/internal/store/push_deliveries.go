@@ -31,20 +31,24 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
-// ActivePushSubscription is the internal-only delivery projection. Token is
-// never selected by caller-facing device reads and can never enter JSON.
-type ActivePushSubscription struct {
+// PushRecipient is a workspace's human member paired with one of their active
+// destinations. A member without any has one row, whose DeviceID is empty.
+// Token is never selected by caller-facing device reads and can never enter
+// JSON.
+type PushRecipient struct {
 	TenantID   string
 	Subject    string
 	Role       string
+	JoinedAt   time.Time
+	PushPolicy json.RawMessage `json:"-"`
 	DeviceID   string
 	Provider   string
 	Platform   string
-	Token      string          `json:"-"`
-	P256dh     string          `json:"-"`
-	Auth       string          `json:"-"`
-	PushPolicy json.RawMessage `json:"-"`
-	CreatedAt  time.Time
+	Token      string `json:"-"`
+	P256dh     string `json:"-"`
+	Auth       string `json:"-"`
+	// CreatedAt is when the destination was registered.
+	CreatedAt time.Time
 }
 
 // PushNotification is one durable logical inbox item. It is intentionally
@@ -165,10 +169,9 @@ type DuePushDelivery struct {
 	// MemberRole is the recipient's CURRENT workspace role, joined at claim
 	// time ("" = membership gone) — the send-time input to the destination
 	// eligibility re-check (ADR087, w6/m137), read in the same query so the
-	// check cannot use stale authorization input (the
-	// ListActivePushSubscriptions pattern). Populated by
-	// ClaimDuePushDeliveries only; the receipts claim has no eligibility
-	// decision to make.
+	// check cannot use stale authorization input (the ListPushRecipients
+	// pattern). Populated by ClaimDuePushDeliveries only; the receipts claim
+	// has no eligibility decision to make.
 	MemberRole  string
 	Token       string `json:"-"`
 	P256dh      string `json:"-"`
@@ -196,45 +199,46 @@ type PushSweepResult struct {
 	TerminalNotifications int64
 }
 
-// ListActivePushSubscriptions is the worker-only destination read. Membership
-// role is read in the same query so later policy integration cannot use stale
+// ListPushRecipients is the worker-only read of everyone an event can reach:
+// the inbox needs no destination (ADR052 D3c), so every human member is here.
+// Membership role is read in the same query so policy cannot use stale
 // caller-supplied authorization input.
-func (s *PGStore) ListActivePushSubscriptions(ctx context.Context) ([]ActivePushSubscription, error) {
+func (s *PGStore) ListPushRecipients(ctx context.Context) ([]PushRecipient, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT tenant_id, subject, role, device_id, provider, platform, token,
-		       push_policy, created_at, p256dh, auth
-		FROM (
-			SELECT d.tenant_id, d.subject, m.role, d.device_id, d.provider,
-			       d.platform, d.token, n.push_policy, d.created_at, '' AS p256dh, '' AS auth
-			FROM device_push_subscriptions d
-			JOIN tenant_members m ON m.tenant_id = d.tenant_id AND m.subject = d.subject AND m.kind = 'user'
-			LEFT JOIN notification_settings n ON n.tenant_id = d.tenant_id AND n.subject = d.subject
-			WHERE d.revoked_at IS NULL
+		SELECT m.tenant_id, m.subject, m.role, m.created_at, n.push_policy,
+		       COALESCE(d.device_id, ''), COALESCE(d.provider, ''), COALESCE(d.platform, ''),
+		       COALESCE(d.token, ''), COALESCE(d.p256dh, ''), COALESCE(d.auth, ''),
+		       COALESCE(d.created_at, 'epoch')
+		FROM tenant_members m
+		LEFT JOIN notification_settings n ON n.tenant_id = m.tenant_id AND n.subject = m.subject
+		LEFT JOIN (
+			SELECT tenant_id, subject, device_id, provider, platform, token,
+			       '' AS p256dh, '' AS auth, created_at
+			FROM device_push_subscriptions
+			WHERE revoked_at IS NULL
 			UNION ALL
-			SELECT w.tenant_id, w.subject, m.role, w.browser_id, 'webpush',
-			       'web', w.endpoint, n.push_policy, w.created_at, w.p256dh, w.auth
-			FROM webpush_subscriptions w
-			JOIN tenant_members m ON m.tenant_id = w.tenant_id AND m.subject = w.subject AND m.kind = 'user'
-			LEFT JOIN notification_settings n ON n.tenant_id = w.tenant_id AND n.subject = w.subject
-			WHERE w.revoked_at IS NULL
-		) destinations
-		ORDER BY tenant_id, subject, device_id`)
+			SELECT tenant_id, subject, browser_id, 'webpush', 'web', endpoint,
+			       p256dh, auth, created_at
+			FROM webpush_subscriptions
+			WHERE revoked_at IS NULL
+		) d ON d.tenant_id = m.tenant_id AND d.subject = m.subject
+		WHERE m.kind = 'user'
+		ORDER BY m.tenant_id, m.subject, d.device_id`)
 	if err != nil {
 		return nil, safePushStoreError(ctx, err)
 	}
 	defer rows.Close()
-	var out []ActivePushSubscription
+	var out []PushRecipient
 	for rows.Next() {
-		var destination ActivePushSubscription
+		var r PushRecipient
 		if err := rows.Scan(
-			&destination.TenantID, &destination.Subject, &destination.Role,
-			&destination.DeviceID, &destination.Provider, &destination.Platform,
-			&destination.Token, &destination.PushPolicy, &destination.CreatedAt,
-			&destination.P256dh, &destination.Auth,
+			&r.TenantID, &r.Subject, &r.Role, &r.JoinedAt, &r.PushPolicy,
+			&r.DeviceID, &r.Provider, &r.Platform,
+			&r.Token, &r.P256dh, &r.Auth, &r.CreatedAt,
 		); err != nil {
 			return nil, safePushStoreError(ctx, err)
 		}
-		out = append(out, destination)
+		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, safePushStoreError(ctx, err)

@@ -89,7 +89,7 @@ func TestPGStoreWebPushSubscriptions(t *testing.T) {
 		t.Fatalf("moved endpoint still on alice: %+v", aliceOwn)
 	}
 
-	active, err := st.ListActivePushSubscriptions(ctx)
+	active, err := st.ListPushRecipients(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestPGStoreWebPushBrowserInSeveralWorkspaces(t *testing.T) {
 	}
 	active := func(browser string) []string {
 		t.Helper()
-		destinations, err := st.ListActivePushSubscriptions(ctx)
+		destinations, err := st.ListPushRecipients(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

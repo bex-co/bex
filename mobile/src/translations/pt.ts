@@ -35,9 +35,7 @@ export const pt = {
     disable: "Desativar",
     recent: "Recentes (%{count})",
     markAllRead: "Marcar tudo como lido",
-    empty:
-      "Com as notificações push ativadas, as atualizações de serviços e deploys aparecem aqui.",
-    emptyWithoutPush: "As atualizações de serviços e deploys aparecem aqui.",
+    empty: "As atualizações de serviços e deploys aparecem aqui.",
     open: "Abrir notificação: %{title}",
     states: {
       checking: "Verificando permissão…",

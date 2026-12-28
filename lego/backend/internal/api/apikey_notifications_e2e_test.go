@@ -51,7 +51,7 @@ import (
 //     subscriptions, and push inbox with PUSH_NOTIFICATIONS_PERSON_REQUIRED,
 //     and registering a device with core.ErrAPIKeyRefused, and leaves zero
 //     rows under its client UUID.
-//   - Defense in depth: ListActivePushSubscriptions ignores any machine row
+//   - Defense in depth: ListPushRecipients ignores any machine row
 //     (kind = 'machine') in device_push_subscriptions.
 func TestAPIKeyNotificationSettingsAttributionE2E(t *testing.T) {
 	run := uniqueRunSuffix()
@@ -302,20 +302,20 @@ func TestAPIKeyNotificationSettingsAttributionE2E(t *testing.T) {
 	}
 
 	// 8. Defense in depth: even if a legacy machine row existed in device_push_subscriptions,
-	//    ListActivePushSubscriptions excludes kind = 'machine' members.
+	//    ListPushRecipients excludes kind = 'machine' members.
 	if _, err := e.st.UpsertDevicePushSubscription(ctx, store.DevicePushSubscription{
 		TenantID: acme.ID, Subject: legacyKey.Subject, DeviceID: "legacy-machine-dev",
 		SessionID: "legacy-sess", Provider: "expo", Platform: "ios", Token: "ExponentPushToken[machine-" + run + "]",
 	}); err != nil {
 		t.Fatalf("seed legacy machine push row: %v", err)
 	}
-	active, err := e.st.ListActivePushSubscriptions(ctx)
+	active, err := e.st.ListPushRecipients(ctx)
 	if err != nil {
-		t.Fatalf("ListActivePushSubscriptions: %v", err)
+		t.Fatalf("ListPushRecipients: %v", err)
 	}
 	for _, dest := range active {
 		if dest.Subject == legacyKey.Subject {
-			t.Fatalf("ListActivePushSubscriptions returned machine binding %+v", dest)
+			t.Fatalf("ListPushRecipients returned machine binding %+v", dest)
 		}
 	}
 }

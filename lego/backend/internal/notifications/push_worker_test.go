@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -49,9 +50,9 @@ type fakePushQueueDelivery struct {
 type fakePushWorkerStore struct {
 	mu sync.Mutex
 
-	destinations  []store.ActivePushSubscription
+	destinations  []store.PushRecipient
 	events        []store.WebhookEventRow
-	agentSessions []store.AgentSession
+	agentSessions []store.EndedAgentSession
 	automations   []store.AgentAutomation
 	serviceIDs    map[string]string
 	factStatuses  map[string]string
@@ -77,6 +78,9 @@ type fakePushWorkerStore struct {
 
 	// listEventsErr makes the feed read fail.
 	listEventsErr error
+
+	// sweptBefore is the age limit of each sweep of the inbox.
+	sweptBefore []time.Time
 }
 
 func newFakePushWorkerStore() *fakePushWorkerStore {
@@ -105,10 +109,10 @@ func (f *fakePushWorkerStore) memberRoleLocked(tenantID, subject string) string 
 	return ""
 }
 
-func (f *fakePushWorkerStore) ListActivePushSubscriptions(context.Context) ([]store.ActivePushSubscription, error) {
+func (f *fakePushWorkerStore) ListPushRecipients(context.Context) ([]store.PushRecipient, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]store.ActivePushSubscription(nil), f.destinations...), nil
+	return append([]store.PushRecipient(nil), f.destinations...), nil
 }
 
 func (f *fakePushWorkerStore) EnsurePushWatermark(_ context.Context, at time.Time) (time.Time, string, error) {
@@ -173,12 +177,12 @@ func (f *fakePushWorkerStore) ListWebhookEvents(
 	return rows, nil
 }
 
-func (f *fakePushWorkerStore) ListTerminalAgentSessionsForPush(_ context.Context, since time.Time) ([]store.AgentSession, error) {
+func (f *fakePushWorkerStore) ListTerminalAgentSessionsForPush(_ context.Context, since time.Time) ([]store.EndedAgentSession, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []store.AgentSession
+	var out []store.EndedAgentSession
 	for _, session := range f.agentSessions {
-		if (session.Phase == "completed" || session.Phase == "failed") && !session.UpdatedAt.Before(since) {
+		if (session.Phase == "completed" || session.Phase == "failed") && !session.EndedAt.Before(since) {
 			out = append(out, session)
 		}
 	}
@@ -248,7 +252,7 @@ func (f *fakePushWorkerStore) ClaimDuePushDeliveries(
 			delivery.nextAttemptAt.After(now) || delivery.claimedUntil.After(now) {
 			continue
 		}
-		var destination store.ActivePushSubscription
+		var destination store.PushRecipient
 		for _, candidate := range f.destinations {
 			if candidate.TenantID == delivery.notification.TenantID &&
 				candidate.Subject == delivery.notification.Subject && candidate.DeviceID == delivery.deviceID {
@@ -332,7 +336,7 @@ func (f *fakePushWorkerStore) ClaimDuePushReceipts(_ context.Context, now, lease
 			continue
 		}
 		d.claimedUntil = lease
-		var dest store.ActivePushSubscription
+		var dest store.PushRecipient
 		for _, x := range f.destinations {
 			if x.DeviceID == d.deviceID && x.Subject == d.notification.Subject {
 				dest = x
@@ -387,7 +391,10 @@ func (f *fakePushWorkerStore) PushDeliveryStats(context.Context) (store.PushQueu
 	}
 	return s, nil
 }
-func (f *fakePushWorkerStore) SweepPushRetention(context.Context, time.Time, time.Time) (store.PushSweepResult, error) {
+func (f *fakePushWorkerStore) SweepPushRetention(_ context.Context, _, terminalBefore time.Time) (store.PushSweepResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sweptBefore = append(f.sweptBefore, terminalBefore)
 	return store.PushSweepResult{}, nil
 }
 
@@ -441,7 +448,7 @@ func (f *fakePushWorkerStore) RevokeWebPushSession(_ context.Context, sessionID 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	before := len(f.destinations)
-	f.destinations = slices.DeleteFunc(f.destinations, func(d store.ActivePushSubscription) bool {
+	f.destinations = slices.DeleteFunc(f.destinations, func(d store.PushRecipient) bool {
 		return f.sessions[d.DeviceID].ID == sessionID
 	})
 	for _, delivery := range f.deliveries {
@@ -459,6 +466,10 @@ type fakePushSender struct {
 	err      error
 	support  map[string]bool
 }
+
+// queueOnlySender has a transport for no destination, so a pass with it queues
+// each delivery and sends none.
+func queueOnlySender() *fakePushSender { return &fakePushSender{support: map[string]bool{}} }
 
 func (f *fakePushSender) Supports(provider string) bool {
 	if f.support == nil {
@@ -512,7 +523,7 @@ func (f *fakePushReceiptChecker) CheckReceipts(_ context.Context, ticketIDs []st
 
 func seedAcceptedPushDelivery(queue *fakePushWorkerStore, now time.Time) *fakePushQueueDelivery {
 	n := validWorkerNotification(now.Add(-time.Hour))
-	queue.destinations = []store.ActivePushSubscription{{
+	queue.destinations = []store.PushRecipient{{
 		TenantID: n.TenantID, Subject: n.Subject, DeviceID: "ios", Provider: "expo",
 		Platform: "ios", Token: "exact-secret-token",
 	}}
@@ -628,7 +639,7 @@ func TestPushWorkerReplayRestartAndConcurrentWorkersAreIdempotent(t *testing.T) 
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = eventAt.Add(-time.Second)
 	queue.serviceIDs["tea-one\x00api"] = serviceID
-	queue.destinations = []store.ActivePushSubscription{
+	queue.destinations = []store.PushRecipient{
 		{TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios", Provider: "expo", Platform: "ios", Token: "token-alice-ios", CreatedAt: eventAt.Add(-time.Hour)},
 		{TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-android", Provider: "expo", Platform: "android", Token: "token-alice-android", CreatedAt: eventAt.Add(-time.Hour)},
 		{TenantID: "tea-one", Subject: "bob", Role: "viewer", DeviceID: "bob-ios", Provider: "expo", Platform: "ios", Token: "token-bob-ios", CreatedAt: eventAt.Add(-time.Hour)},
@@ -707,7 +718,7 @@ func TestPushWorkerSendsDeliveriesConcurrently(t *testing.T) {
 		n := validWorkerNotification(now.Add(-time.Second))
 		n.SourceEventKey = fmt.Sprintf("parallel-%d", i)
 		deviceID := fmt.Sprintf("device-%d", i)
-		queue.destinations = append(queue.destinations, store.ActivePushSubscription{
+		queue.destinations = append(queue.destinations, store.PushRecipient{
 			TenantID: n.TenantID, Subject: n.Subject, DeviceID: deviceID,
 			Provider: "expo", Platform: "ios", Token: "token",
 		})
@@ -737,7 +748,7 @@ func TestPushWorkerFailureIsRedactedAndDeliveryRemainsRetryable(t *testing.T) {
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = eventAt.Add(-time.Second)
 	queue.serviceIDs["tea-one\x00api"] = "srv-c185th5c2rvvnhbfiltg"
-	queue.destinations = []store.ActivePushSubscription{{
+	queue.destinations = []store.PushRecipient{{
 		TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios",
 		Provider: "expo", Platform: "ios", Token: "secret-device-token", CreatedAt: eventAt.Add(-time.Hour),
 	}}
@@ -794,7 +805,7 @@ func TestPushWorkerClassifiesSendFailuresAndBoundsRetries(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			queue := newFakePushWorkerStore()
 			n := validWorkerNotification(now.Add(-time.Hour))
-			queue.destinations = []store.ActivePushSubscription{{
+			queue.destinations = []store.PushRecipient{{
 				TenantID: n.TenantID, Subject: n.Subject, DeviceID: "ios", Provider: "expo", Token: "secret-token",
 			}}
 			d := &fakePushQueueDelivery{notification: n, deviceID: "ios", attemptCount: test.attempts}
@@ -822,7 +833,7 @@ func TestPushWorkerLeaseRecoveryAndAcceptedRowsAreNeverResent(t *testing.T) {
 	now := time.Date(2026, time.August, 3, 12, 0, 0, 0, time.UTC)
 	queue := newFakePushWorkerStore()
 	n := validWorkerNotification(now.Add(-time.Hour))
-	queue.destinations = []store.ActivePushSubscription{{
+	queue.destinations = []store.PushRecipient{{
 		TenantID: n.TenantID, Subject: n.Subject, DeviceID: "ios", Provider: "expo", Token: "token",
 	}}
 	d := &fakePushQueueDelivery{notification: n, deviceID: "ios", claimedUntil: now.Add(-time.Second)}
@@ -904,13 +915,113 @@ func TestPushWorkerReceiptOutcomes(t *testing.T) {
 	}
 }
 
-func TestPushWorkerNilSenderQueuesAndRunCancels(t *testing.T) {
+// The inbox does not need push (ADR052 D3c): every member whose role and alert
+// settings take an event gets its row, once. Only a device that was registered
+// before the event gets a delivery.
+func TestPushWorkerWritesTheInboxOfMembersWithoutADevice(t *testing.T) {
+	now := time.Date(2026, time.December, 28, 12, 0, 10, 0, time.UTC)
+	eventAt := now.Add(-5 * time.Second)
+	member := func(subject, role string) store.PushRecipient {
+		return store.PushRecipient{TenantID: "tea-one", Subject: subject, Role: role, JoinedAt: eventAt.Add(-time.Hour)}
+	}
+	phone := func(m store.PushRecipient, at time.Time) store.PushRecipient {
+		m.DeviceID, m.Provider, m.Platform, m.Token, m.CreatedAt = m.Subject+"-ios", "expo", "ios", "token", at
+		return m
+	}
+	muted := member("muted", "admin")
+	muted.PushPolicy = encodedPushPolicy(t, func(settings *PushSettingsView) {
+		settings.Events = []DeliveryEvent{DeliveryEventServerFailed}
+	})
+	joinedLater := member("joined-later", "admin")
+	joinedLater.JoinedAt = eventAt.Add(time.Second)
+
+	queue := newFakePushWorkerStore()
+	queue.watermarkAt = eventAt.Add(-time.Second)
+	queue.serviceIDs["tea-one\x00api"] = "srv-c185th5c2rvvnhbfiltg"
+	queue.destinations = []store.PushRecipient{
+		member("no-device", "admin"),
+		phone(member("phone", "admin"), eventAt.Add(-time.Hour)),
+		phone(member("phone-later", "admin"), eventAt.Add(time.Second)),
+		member("viewer", "viewer"),
+		muted,
+		joinedLater,
+	}
+	queue.events = []store.WebhookEventRow{{
+		CursorAt: eventAt, Key: "dep-one:ended", At: eventAt,
+		TenantID: "tea-one", ServiceName: "api", Source: store.EventSourceDeploy,
+		Phase: store.EventPhaseEnded, Status: store.DeployUpdateFailed,
+	}}
+	queue.agentSessions = []store.EndedAgentSession{{EndedAt: eventAt, AgentSession: store.AgentSession{
+		ID: "ags-c185th5c2rvvnhbfiltg", WorkspaceID: "tea-one", Phase: "failed",
+	}}}
+	sender := &fakePushSender{}
+	// The second worker is a restart, which reads the session again.
+	for range 2 {
+		worker := &PushWorker{Store: queue, Sender: sender, Clock: func() time.Time { return now }}
+		if err := worker.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	inbox := map[string][]string{}
+	for _, n := range queue.notifications {
+		inbox[n.Subject] = append(inbox[n.Subject], n.EventType)
+	}
+	for _, events := range inbox {
+		sort.Strings(events)
+	}
+	both := []string{"agent_failed", "deploy_failed"}
+	if want := map[string][]string{
+		"no-device": both, "phone": both, "phone-later": both, "viewer": {"deploy_failed"},
+	}; !reflect.DeepEqual(inbox, want) {
+		t.Errorf("inbox = %v, want %v", inbox, want)
+	}
+	for _, d := range queue.deliveries {
+		if d.notification.Subject != "phone" {
+			t.Errorf("%s got a delivery of %s", d.notification.Subject, d.notification.EventType)
+		}
+	}
+	if got := len(sender.snapshot()); got != 2 {
+		t.Errorf("sends = %d, want one for each of the two events", got)
+	}
+}
+
+// The feed cursor can have stood still for months, on a server that had no
+// worker. The first pass writes no more than an inbox holds.
+func TestPushWorkerSkipsWhatIsOlderThanTheInbox(t *testing.T) {
+	now := time.Date(2026, time.December, 28, 12, 0, 0, 0, time.UTC)
+	w, st := countingPushWorker(now)
+	st.watermarkAt = now.Add(-2 * pushRetention)
+	st.events = []store.WebhookEventRow{
+		pushDeployRow("dep-old:ended", now.Add(-pushRetention-time.Hour)),
+		pushDeployRow("dep-new:ended", now.Add(-time.Hour)),
+	}
+	if err := dispatchOnce(w, st); err != nil {
+		t.Fatal(err)
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var got []string
+	for _, n := range st.notifications {
+		got = append(got, n.SourceEventKey)
+	}
+	if !slices.Equal(got, []string{"dep-new:ended"}) {
+		t.Errorf("rows = %v, want only the event the inbox still holds", got)
+	}
+}
+
+// A server with no push transport still keeps every inbox, and sweeps it. It
+// queues nothing for a device registered earlier, so turning push on later
+// does not send what is long past.
+func TestPushWorkerWithoutTransportKeepsOnlyTheInbox(t *testing.T) {
 	now := time.Date(2026, time.August, 3, 12, 0, 10, 0, time.UTC)
 	eventAt := now.Add(-5 * time.Second)
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = eventAt.Add(-time.Second)
 	queue.serviceIDs["tea-one\x00api"] = "srv-c185th5c2rvvnhbfiltg"
-	queue.destinations = []store.ActivePushSubscription{{
+	queue.destinations = []store.PushRecipient{{
 		TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios",
 		Provider: "expo", Platform: "ios", Token: "token", CreatedAt: eventAt.Add(-time.Hour),
 	}}
@@ -924,13 +1035,11 @@ func TestPushWorkerNilSenderQueuesAndRunCancels(t *testing.T) {
 		t.Fatal(err)
 	}
 	queue.mu.Lock()
-	if len(queue.notifications) != 1 || len(queue.deliveries) != 1 {
-		t.Fatalf("nil sender queue = logical %d deliveries %d", len(queue.notifications), len(queue.deliveries))
+	if len(queue.notifications) != 1 || len(queue.deliveries) != 0 {
+		t.Fatalf("without a transport: logical %d deliveries %d, want 1 and 0", len(queue.notifications), len(queue.deliveries))
 	}
-	for _, delivery := range queue.deliveries {
-		if delivery.accepted || !delivery.claimedUntil.IsZero() {
-			t.Fatalf("nil sender touched pending delivery: %+v", delivery)
-		}
+	if want := now.Add(-pushRetention); len(queue.sweptBefore) != 1 || !queue.sweptBefore[0].Equal(want) {
+		t.Fatalf("sweeps = %v, want one of rows before %v", queue.sweptBefore, want)
 	}
 	queue.mu.Unlock()
 
@@ -980,7 +1089,7 @@ func policyProjectionQueue(now time.Time, policy json.RawMessage, event store.We
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = eventAt.Add(-time.Second)
 	queue.serviceIDs["tea-one\x00api"] = "srv-c185th5c2rvvnhbfiltg"
-	queue.destinations = []store.ActivePushSubscription{{
+	queue.destinations = []store.PushRecipient{{
 		TenantID: "tea-one", Subject: "alice", Role: "viewer", DeviceID: "alice-ios",
 		Provider: "expo", Platform: "ios", Token: "token", PushPolicy: policy,
 		CreatedAt: eventAt.Add(-time.Hour),
@@ -1097,24 +1206,24 @@ func TestPushWorkerProjectsTerminalAgentSessions(t *testing.T) {
 	at := now.Add(-time.Minute)
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = now.Add(-time.Hour)
-	queue.destinations = []store.ActivePushSubscription{{
+	queue.destinations = []store.PushRecipient{{
 		TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios",
 		Provider: "expo", Platform: "ios", Token: "tok", CreatedAt: now.Add(-time.Hour),
 	}}
-	queue.agentSessions = []store.AgentSession{
-		{
+	queue.agentSessions = []store.EndedAgentSession{
+		{EndedAt: at, AgentSession: store.AgentSession{
 			ID: "ags-c185th5c2rvvnhbfiltg", WorkspaceID: "tea-one", Repo: "org/app",
-			Phase: "completed", PRURL: "https://github.com/org/app/pull/7", PRNumber: 7, UpdatedAt: at,
-		},
-		{
+			Phase: "completed", PRURL: "https://github.com/org/app/pull/7", PRNumber: 7,
+		}},
+		{EndedAt: at, AgentSession: store.AgentSession{
 			ID: "ags-c185th5c2rvvnhbfil00", WorkspaceID: "tea-one", Repo: "org/api",
-			Phase: "failed", FailureReason: "boom", UpdatedAt: at,
-		},
+			Phase: "failed", FailureReason: "boom",
+		}},
 		// Another workspace with no recipient here — must never leak into tea-one.
-		{
+		{EndedAt: at, AgentSession: store.AgentSession{
 			ID: "ags-c185th5c2rvvnhbfil99", WorkspaceID: "tea-two", Repo: "other/x",
-			Phase: "failed", UpdatedAt: at,
-		},
+			Phase: "failed",
+		}},
 	}
 	worker := &PushWorker{Store: queue, Clock: func() time.Time { return now }}
 	if err := worker.RunOnce(context.Background()); err != nil {
@@ -1156,14 +1265,14 @@ func TestPushWorkerDoesNotReprojectSettledAgentSessions(t *testing.T) {
 	now := time.Date(2026, time.August, 8, 12, 0, 0, 0, time.UTC)
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = now.Add(-time.Hour)
-	queue.destinations = []store.ActivePushSubscription{{
+	queue.destinations = []store.PushRecipient{{
 		TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios",
 		Provider: "expo", Platform: "ios", Token: "tok", CreatedAt: now.Add(-time.Hour),
 	}}
-	queue.agentSessions = []store.AgentSession{{
+	queue.agentSessions = []store.EndedAgentSession{{EndedAt: now.Add(-time.Minute), AgentSession: store.AgentSession{
 		ID: "ags-c185th5c2rvvnhbfiltg", WorkspaceID: "tea-one", Repo: "org/app",
-		Phase: "failed", FailureReason: "boom", UpdatedAt: now.Add(-time.Minute),
-	}}
+		Phase: "failed", FailureReason: "boom",
+	}}}
 	worker := &PushWorker{Store: queue, Clock: func() time.Time { return now }}
 
 	if err := worker.RunOnce(context.Background()); err != nil {
@@ -1188,10 +1297,10 @@ func TestPushWorkerDoesNotReprojectSettledAgentSessions(t *testing.T) {
 	// A session settling later — at the SAME instant as the cursor — must still
 	// be projected: the skip is strictly-older, so the boundary is re-read.
 	queue.mu.Lock()
-	queue.agentSessions = append(queue.agentSessions, store.AgentSession{
+	queue.agentSessions = append(queue.agentSessions, store.EndedAgentSession{EndedAt: now.Add(-time.Minute), AgentSession: store.AgentSession{
 		ID: "ags-c185th5c2rvvnhbfil00", WorkspaceID: "tea-one", Repo: "org/api",
-		Phase: "failed", FailureReason: "later", UpdatedAt: now.Add(-time.Minute),
-	})
+		Phase: "failed", FailureReason: "later",
+	}})
 	queue.mu.Unlock()
 	if err := worker.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
@@ -1213,7 +1322,7 @@ func TestPushWorkerWebPushCompletesWithoutReceipt(t *testing.T) {
 	now := time.Date(2026, time.August, 18, 12, 0, 0, 0, time.UTC)
 	n := validWorkerNotification(now.Add(-time.Minute))
 	queue := newFakePushWorkerStore()
-	queue.destinations = []store.ActivePushSubscription{{
+	queue.destinations = []store.PushRecipient{{
 		TenantID: n.TenantID, Subject: n.Subject, DeviceID: "wp-browser",
 		Provider: "webpush", Platform: "web", Token: "https://push.example/endpoint",
 		P256dh: "p256", Auth: "auth",
@@ -1248,7 +1357,7 @@ func TestPushWorkerSharesPolicyAcrossExpoAndWebPush(t *testing.T) {
 	queue := policyProjectionQueue(now, encodedPushPolicy(t, func(settings *PushSettingsView) {
 		settings.Enabled = false
 	}), deployFailure)
-	queue.destinations = append(queue.destinations, store.ActivePushSubscription{
+	queue.destinations = append(queue.destinations, store.PushRecipient{
 		TenantID: "tea-one", Subject: "alice", Role: "viewer", DeviceID: "wp-browser",
 		Provider: "webpush", Platform: "web", Token: "https://push.example/endpoint",
 		CreatedAt: now.Add(-time.Hour),
@@ -1267,7 +1376,7 @@ func TestPushWorkerPrunesGoneWebPushDestination(t *testing.T) {
 	now := time.Date(2026, time.August, 18, 12, 0, 0, 0, time.UTC)
 	n := validWorkerNotification(now.Add(-time.Minute))
 	queue := newFakePushWorkerStore()
-	queue.destinations = []store.ActivePushSubscription{{
+	queue.destinations = []store.PushRecipient{{
 		TenantID: n.TenantID, Subject: n.Subject, DeviceID: "wp-browser",
 		Provider: "webpush", Platform: "web", Token: "https://push.example/gone",
 	}}
@@ -1297,12 +1406,12 @@ func TestPushWorkerQuietHoursAndOverrideApplyToWebPush(t *testing.T) {
 		settings.MaxDeferralSeconds = 12 * 60 * 60
 	})
 	queue := policyProjectionQueue(now, quiet, deployFailure)
-	queue.destinations = append(queue.destinations, store.ActivePushSubscription{
+	queue.destinations = append(queue.destinations, store.PushRecipient{
 		TenantID: "tea-one", Subject: "alice", Role: "viewer", DeviceID: "wp-browser",
 		Provider: "webpush", Platform: "web", Token: "https://push.example/endpoint",
 		PushPolicy: quiet, CreatedAt: now.Add(-time.Hour),
 	})
-	if err := (&PushWorker{Store: queue, Clock: func() time.Time { return now }}).RunOnce(context.Background()); err != nil {
+	if err := (&PushWorker{Store: queue, Sender: queueOnlySender(), Clock: func() time.Time { return now }}).RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	queue.mu.Lock()
@@ -1324,7 +1433,7 @@ func TestPushWorkerQuietHoursAndOverrideApplyToWebPush(t *testing.T) {
 		}}
 	})
 	blockedQueue := policyProjectionQueue(now, blocked, deployFailure)
-	blockedQueue.destinations = append(blockedQueue.destinations, store.ActivePushSubscription{
+	blockedQueue.destinations = append(blockedQueue.destinations, store.PushRecipient{
 		TenantID: "tea-one", Subject: "alice", Role: "viewer", DeviceID: "wp-browser",
 		Provider: "webpush", Platform: "web", Token: "https://push.example/endpoint",
 		PushPolicy: blocked, CreatedAt: now.Add(-time.Hour),
@@ -1344,7 +1453,7 @@ func TestPushWorkerTransportSelectionMatrix(t *testing.T) {
 	n := validWorkerNotification(now.Add(-time.Minute))
 	seed := func() *fakePushWorkerStore {
 		queue := newFakePushWorkerStore()
-		queue.destinations = []store.ActivePushSubscription{
+		queue.destinations = []store.PushRecipient{
 			{TenantID: n.TenantID, Subject: n.Subject, DeviceID: "ios", Provider: "expo", Platform: "ios", Token: "expo-token"},
 			{TenantID: n.TenantID, Subject: n.Subject, DeviceID: "wp-browser", Provider: "webpush", Platform: "web", Token: "https://push.example/endpoint", P256dh: "p256", Auth: "auth"},
 		}
@@ -1418,7 +1527,7 @@ func TestPushWorkerFailedProjectionStillSendsQueuedDeliveries(t *testing.T) {
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = eventAt.Add(-time.Second)
 	queue.serviceIDs["tea-one\x00api"] = "srv-c185th5c2rvvnhbfiltg"
-	queue.destinations = []store.ActivePushSubscription{{
+	queue.destinations = []store.PushRecipient{{
 		TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios",
 		Provider: "expo", Platform: "ios", Token: "device-token", CreatedAt: eventAt.Add(-time.Hour),
 	}}
@@ -1428,8 +1537,8 @@ func TestPushWorkerFailedProjectionStillSendsQueuedDeliveries(t *testing.T) {
 		FactType: string(store.EventFactServerFailed),
 	}}
 
-	// A pass with no sender only projects and commits: one delivery is queued.
-	queuer := &PushWorker{Store: queue, Clock: func() time.Time { return now }}
+	// A pass that cannot send only projects and commits: one delivery is queued.
+	queuer := &PushWorker{Store: queue, Sender: queueOnlySender(), Clock: func() time.Time { return now }}
 	if err := queuer.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -1470,7 +1579,7 @@ func TestPushWorkerSaysAnInstanceWasEvictedAndWhy(t *testing.T) {
 	eventAt := now.Add(-5 * time.Second)
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = eventAt.Add(-time.Second)
-	queue.destinations = []store.ActivePushSubscription{
+	queue.destinations = []store.PushRecipient{
 		{TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios", Provider: "expo", Platform: "ios", Token: "token-alice-ios", CreatedAt: eventAt.Add(-time.Hour)},
 	}
 	const evicted = "fact:evict:srv-c185th5c2rvvnhbfiltg:web-a:1"
@@ -1506,7 +1615,7 @@ func TestPushWorkerNamesWhyAServiceFailed(t *testing.T) {
 	eventAt := now.Add(-5 * time.Second)
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = eventAt.Add(-time.Second)
-	queue.destinations = []store.ActivePushSubscription{
+	queue.destinations = []store.PushRecipient{
 		{TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios", Provider: "expo", Platform: "ios", Token: "token-alice-ios", CreatedAt: eventAt.Add(-time.Hour)},
 	}
 	queue.events = []store.WebhookEventRow{

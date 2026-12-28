@@ -34,9 +34,7 @@ export const en = {
     disable: "Disable",
     recent: "Recent (%{count})",
     markAllRead: "Mark all read",
-    empty:
-      "With push notifications on, service and deployment updates appear here.",
-    emptyWithoutPush: "Service and deployment updates appear here.",
+    empty: "Service and deployment updates appear here.",
     open: "Open notification: %{title}",
     states: {
       checking: "Checking permission…",

@@ -72,12 +72,12 @@ const (
 // PushWorkerStore is the durable projection and queue seam. *store.PGStore
 // satisfies it; tests use an in-memory transactional fake.
 type PushWorkerStore interface {
-	ListActivePushSubscriptions(context.Context) ([]store.ActivePushSubscription, error)
+	ListPushRecipients(context.Context) ([]store.PushRecipient, error)
 	EnsurePushWatermark(context.Context, time.Time) (time.Time, string, error)
 	ListWebhookEvents(context.Context, time.Time, string, time.Time, []string, []string, int) ([]store.WebhookEventRow, error)
 	// AlertFactMessages reads why an evicted instance was evicted (w10/m780).
 	AlertFactMessages(context.Context, []store.WebhookEventRow) (map[string]string, error)
-	ListTerminalAgentSessionsForPush(context.Context, time.Time) ([]store.AgentSession, error)
+	ListTerminalAgentSessionsForPush(context.Context, time.Time) ([]store.EndedAgentSession, error)
 	ListPausedAutomationsForPush(context.Context, time.Time) ([]store.AgentAutomation, error)
 	EnqueuePushNotifications(context.Context, []store.PushNotificationBatchItem, time.Time, string) error
 	ClaimDuePushDeliveries(context.Context, time.Time, time.Time, int) ([]store.DuePushDelivery, error)
@@ -149,8 +149,10 @@ type PushEvidenceRecorder interface {
 // never reflect a device token into worker logs.
 var ErrPushSenderFailed = errors.New("push sender failed")
 
-// PushWorker tails the existing composed event feed and sends already-committed
-// queue rows. Sender nil leaves the durable queue intact and performs no send.
+// PushWorker tails the existing composed event feed into each member's inbox
+// and sends already-committed queue rows. Sender nil (no transport configured)
+// only writes and sweeps the inbox: it queues nothing, so turning push on later
+// does not send what is long past.
 type PushWorker struct {
 	Store        PushWorkerStore
 	Sender       PushSender
@@ -180,7 +182,7 @@ type PushWorker struct {
 	lastSweep       time.Time
 	lastSessionPass time.Time
 	// agentSessions and automationPauses are the workspace-keyed projections'
-	// positions (terminal sessions by updated_at, platform pauses by paused_at).
+	// positions (terminal sessions by EndedAt, platform pauses by paused_at).
 	agentSessions    projectionCursor
 	automationPauses projectionCursor
 }
@@ -292,17 +294,17 @@ func (w *PushWorker) RunOnce(ctx context.Context) error {
 	if w.Store == nil {
 		return errors.New("push worker store is required")
 	}
-	destinations, err := w.Store.ListActivePushSubscriptions(ctx)
+	members, err := w.Store.ListPushRecipients(ctx)
 	if err != nil {
-		return fmt.Errorf("list active push destinations: %w", err)
+		return fmt.Errorf("list push recipients: %w", err)
 	}
 	var eventsErr, sessionsErr, pausesErr error
-	if len(destinations) > 0 {
+	if len(members) > 0 {
 		// Built once per tick: both dispatchers evaluate the SAME recipients, and
-		// the build recompiles every subscriber's stored policy (and evidences the
+		// the build recompiles every member's stored policy (and evidences the
 		// invalid ones), so doing it per dispatcher doubled that work and
 		// double-counted the invalid-policy metric.
-		byTenant, tenants := w.buildPushRecipients(ctx, destinations)
+		byTenant, tenants := w.buildPushRecipients(ctx, members)
 		if err := w.dispatch(ctx, byTenant, tenants); err != nil {
 			eventsErr = fmt.Errorf("project push events: %w", err)
 		}
@@ -315,7 +317,7 @@ func (w *PushWorker) RunOnce(ctx context.Context) error {
 	}
 	if w.Sender == nil && w.Receipts == nil {
 		w.Metrics.SetEnabled(false)
-		return errors.Join(eventsErr, sessionsErr, pausesErr)
+		return errors.Join(eventsErr, sessionsErr, pausesErr, w.sweep(ctx))
 	}
 	w.Metrics.SetEnabled(true)
 	var sendErr error
@@ -330,10 +332,11 @@ func (w *PushWorker) RunOnce(ctx context.Context) error {
 }
 
 type pushRecipient struct {
-	subject string
-	role    DeliveryWorkspaceRole
-	policy  DeliveryPolicy
-	devices []store.ActivePushSubscription
+	subject  string
+	role     DeliveryWorkspaceRole
+	joinedAt time.Time
+	policy   DeliveryPolicy
+	devices  []store.PushRecipient
 }
 
 // agentPushWindow bounds the terminal-agent-session scan: a session that goes
@@ -341,49 +344,51 @@ type pushRecipient struct {
 // the notification's source_event_key ON CONFLICT.
 const agentPushWindow = 6 * time.Hour
 
-// buildPushRecipients groups active subscriptions into per-tenant, per-subject
+// buildPushRecipients groups the members' rows into per-tenant, per-subject
 // recipients with a validated role + policy — the shared input both the feed
 // dispatch and the agent-session dispatch evaluate against. Expo devices and
 // web-push browsers are the same recipient after Evaluate; there is no second
 // policy model. Invalid role/policy rows are dropped (and evidenced) and never
 // delivered.
-func (w *PushWorker) buildPushRecipients(ctx context.Context, destinations []store.ActivePushSubscription) (map[string]map[string]*pushRecipient, []string) {
+func (w *PushWorker) buildPushRecipients(ctx context.Context, members []store.PushRecipient) (map[string]map[string]*pushRecipient, []string) {
 	byTenant := make(map[string]map[string]*pushRecipient)
 	invalidRecipients := make(map[string]bool)
-	for _, destination := range destinations {
-		recipientKey := destination.TenantID + "\x00" + destination.Subject
+	for _, member := range members {
+		recipientKey := member.TenantID + "\x00" + member.Subject
 		if invalidRecipients[recipientKey] {
 			continue
 		}
-		bySubject := byTenant[destination.TenantID]
+		bySubject := byTenant[member.TenantID]
 		if bySubject == nil {
 			bySubject = make(map[string]*pushRecipient)
-			byTenant[destination.TenantID] = bySubject
+			byTenant[member.TenantID] = bySubject
 		}
-		recipient := bySubject[destination.Subject]
+		recipient := bySubject[member.Subject]
 		if recipient == nil {
 			// A recipient whose stored role or policy no longer parses is dropped
 			// rather than delivered to under a guessed policy.
 			markInvalid := func(code string) {
 				invalidRecipients[recipientKey] = true
-				delete(bySubject, destination.Subject)
+				delete(bySubject, member.Subject)
 				w.evidence(ctx, "policy", "invalid", code)
 				w.Metrics.Operation("policy", "invalid")
 			}
-			role, ok := deliveryWorkspaceRole(destination.Role)
+			role, ok := deliveryWorkspaceRole(member.Role)
 			if !ok {
 				markInvalid("invalid_role")
 				continue
 			}
-			policy, err := storedPushDeliveryPolicy(destination.PushPolicy)
+			policy, err := storedPushDeliveryPolicy(member.PushPolicy)
 			if err != nil {
 				markInvalid("invalid_policy")
 				continue
 			}
-			recipient = &pushRecipient{subject: destination.Subject, role: role, policy: policy}
-			bySubject[destination.Subject] = recipient
+			recipient = &pushRecipient{subject: member.Subject, role: role, joinedAt: member.JoinedAt, policy: policy}
+			bySubject[member.Subject] = recipient
 		}
-		recipient.devices = append(recipient.devices, destination)
+		if member.DeviceID != "" && w.Sender != nil {
+			recipient.devices = append(recipient.devices, member)
+		}
 	}
 	tenants := make([]string, 0, len(byTenant))
 	for tenantID, recipients := range byTenant {
@@ -482,9 +487,11 @@ type pushTarget struct {
 }
 
 // fanOutPush evaluates one event against every recipient in its workspace and
-// appends the resulting batch items. A recipient contributes nothing when its
-// policy drops the event or when it has no device registered before the event
-// occurred — a device may not receive pushes for what happened before it existed.
+// appends the resulting batch items. A recipient contributes nothing when the
+// event occurred before they joined the workspace or when their policy drops it.
+// Otherwise they get the inbox row, with a delivery for each device registered
+// before the event occurred — a device may not receive pushes for what happened
+// before it existed. Without such a device the row stands alone.
 func fanOutPush(
 	batch []store.PushNotificationBatchItem,
 	evaluator DeliveryPolicyEvaluator,
@@ -492,6 +499,9 @@ func fanOutPush(
 	target pushTarget,
 ) ([]store.PushNotificationBatchItem, error) {
 	for _, recipient := range recipients {
+		if target.occurredAt.Before(recipient.joinedAt) {
+			continue
+		}
 		// Destination eligibility is derived from the event INSIDE the shared
 		// fan-out (ADR087, w6/m137) so no dispatcher — current or future — can
 		// forget it: an agent event never reaches a viewer/billing recipient,
@@ -518,9 +528,6 @@ func fanOutPush(
 			if !target.occurredAt.Before(device.CreatedAt) {
 				deviceIDs = append(deviceIDs, device.DeviceID)
 			}
-		}
-		if len(deviceIDs) == 0 {
-			continue
 		}
 		notification := store.PushNotification{
 			TenantID: target.workspaceID, Subject: recipient.subject,
@@ -596,10 +603,10 @@ func (w *PushWorker) dispatchAgentSessions(ctx context.Context, byTenant map[str
 			continue
 		}
 		sourceKey := "agent:" + session.ID + ":" + session.Phase
-		if !pass.observe(session.UpdatedAt, sourceKey) {
+		if !pass.observe(session.EndedAt, sourceKey) {
 			continue
 		}
-		projected, ok := projectAgentSessionPush(session)
+		projected, ok := projectAgentSessionPush(session.AgentSession)
 		if !ok {
 			continue
 		}
@@ -607,7 +614,7 @@ func (w *PushWorker) dispatchAgentSessions(ctx context.Context, byTenant map[str
 			workspaceID:  session.WorkspaceID,
 			sourceKey:    sourceKey,
 			resourceKind: resourceKindAgentSession, resourceID: session.ID,
-			deepLink: "/sessions/" + session.ID, occurredAt: session.UpdatedAt, projected: projected,
+			deepLink: "/sessions/" + session.ID, occurredAt: session.EndedAt, projected: projected,
 		})
 		if err != nil {
 			return err
@@ -679,6 +686,9 @@ func (w *PushWorker) dispatch(ctx context.Context, byTenant map[string]map[strin
 
 	return store.TailFeed(ctx, &w.cursor, store.FeedPass[store.PushNotificationBatchItem]{
 		Until: until,
+		// The cursor can stand still for long (a server that had no worker, or no
+		// recipient). What the inbox would no longer hold is not written.
+		Floor: until.Add(-pushRetention),
 		// No verbs => the feed's audit arms drop out entirely, which is what push
 		// wants: projectPushEvent handles deploy and fact sources only.
 		Verbs:   []string{},

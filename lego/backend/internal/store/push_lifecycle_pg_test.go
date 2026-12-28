@@ -20,15 +20,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
+	"maps"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/bex-co/bex/lego/backend/internal/notifications"
 	"github.com/bex-co/bex/lego/backend/internal/store"
-	"github.com/bex-co/bex/lego/backend/internal/testenv"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -42,20 +39,8 @@ import (
 // running serially with TestPGStore's `TRUNCATE tenants CASCADE` instead of
 // racing it from another package's concurrently-executing binary.
 func TestPushWorkerEnqueuesObservedLifecycleFacts(t *testing.T) {
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	if err := store.Migrate(uri); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	st, pool := migratedStore(t)
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	st := store.NewPGStore(pool)
 
 	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
 	alice := "push-lifecycle-alice-" + stamp
@@ -155,5 +140,94 @@ func TestPushWorkerEnqueuesObservedLifecycleFacts(t *testing.T) {
 		if counts[string(event)] != 1 {
 			t.Fatalf("inbox counts = %v, want exactly one %q", counts, event)
 		}
+	}
+}
+
+// A member with no phone and no browser registered gets the inbox row of a
+// failed deploy and of an agent session that ended, once, and it leaves with
+// the retention sweep although the server has no push transport
+// (w42-routine/066).
+func TestPushWorkerFillsTheInboxOfAMemberWithoutADevice(t *testing.T) {
+	st, pool := migratedStore(t)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
+	alice := "inbox-alice-" + stamp
+	tenant, err := st.CreateWorkspace(ctx, "inbox-"+stamp, store.PlanHobby, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), tenant.ID) })
+	exec(`UPDATE tenant_members SET created_at = now() - interval '30 days' WHERE tenant_id = $1`, tenant.ID)
+	exec(`INSERT INTO push_watermark (id, at, key) VALUES (true, now() - interval '1 hour', '')
+	      ON CONFLICT (id) DO UPDATE SET at = EXCLUDED.at, key = ''`)
+
+	app, err := st.CreateApp(ctx, store.App{
+		TenantID: tenant.ID, Name: "web-" + stamp, Image: "traefik/whoami",
+		Branch: "main", Port: 80, Replicas: 1, Tier: "starter",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Creating the service opened its first deploy.
+	var deployID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM deploys WHERE app_id = $1`, app.ID).Scan(&deployID); err != nil {
+		t.Fatal(err)
+	}
+	if closed, err := st.CloseDeploy(ctx, deployID, store.DeployUpdateFailed, ""); err != nil || !closed {
+		t.Fatalf("close deploy: closed=%v err=%v", closed, err)
+	}
+	fail := func() string {
+		t.Helper()
+		session, err := st.CreateAgentSession(ctx, store.AgentSession{WorkspaceID: tenant.ID, CreatedBy: alice})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.SetAgentSessionLifecycle(ctx, session.ID, "", "failed", "failed", false); err != nil {
+			t.Fatal(err)
+		}
+		return session.ID
+	}
+	failed, longEnded := fail(), fail()
+	// It ended two days ago and is archived now, which is no news.
+	exec(`UPDATE agent_session_turn_events SET recorded_at = now() - interval '2 days' WHERE session_id = $1`, longEnded)
+	if _, err := st.SetAgentSessionArchived(ctx, longEnded, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Each run is a new process: it reads the durable cursor again.
+	inbox := func() map[string]int {
+		t.Helper()
+		worker := &notifications.PushWorker{Store: st, Clock: func() time.Time { return time.Now().Add(30 * time.Second) }}
+		if err := worker.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := st.ListOwnPushNotifications(ctx, tenant.ID, alice, 50, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]int{}
+		for _, n := range rows {
+			got[n.EventType+" "+n.ResourceID]++
+		}
+		return got
+	}
+	want := map[string]int{"deploy_failed " + app.ID: 1, "agent_failed " + failed: 1}
+	for range 2 {
+		if got := inbox(); !maps.Equal(got, want) {
+			t.Fatalf("inbox = %v, want %v", got, want)
+		}
+	}
+
+	exec(`UPDATE push_notifications SET created_at = now() - interval '91 days' WHERE tenant_id = $1 AND event_type = 'deploy_failed'`, tenant.ID)
+	delete(want, "deploy_failed "+app.ID)
+	if got := inbox(); !maps.Equal(got, want) {
+		t.Fatalf("inbox after the retention sweep = %v, want %v", got, want)
 	}
 }

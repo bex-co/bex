@@ -64,12 +64,12 @@ func (c *countingPushStore) EnqueuePushNotifications(ctx context.Context, items 
 func countingPushWorker(now time.Time) (*PushWorker, *countingPushStore) {
 	st := &countingPushStore{fakePushWorkerStore: newFakePushWorkerStore()}
 	st.serviceIDs["tea-one\x00api"] = "srv-c185th5c2rvvnhbfiltg"
-	st.destinations = []store.ActivePushSubscription{{
+	st.destinations = []store.PushRecipient{{
 		TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios",
 		Provider: "expo", Platform: "ios", Token: "token-alice-ios",
 		CreatedAt: now.Add(-24 * time.Hour),
 	}}
-	return &PushWorker{Store: st, Clock: func() time.Time { return now }}, st
+	return &PushWorker{Store: st, Sender: queueOnlySender(), Clock: func() time.Time { return now }}, st
 }
 
 // dispatchOnce mirrors RunOnce's two steps — build the recipient set once, then
@@ -194,7 +194,7 @@ func TestPushNoEventIsDeliveredFromBeforeItsDeviceWasRegistered(t *testing.T) {
 	old := now.Add(-24 * time.Hour)
 	w, st := countingPushWorker(now)
 	st.watermarkAt = old.Add(-time.Hour)
-	st.destinations = []store.ActivePushSubscription{
+	st.destinations = []store.PushRecipient{
 		{
 			TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-old",
 			Provider: "expo", Platform: "ios", Token: "token-old", CreatedAt: old.Add(-time.Hour),

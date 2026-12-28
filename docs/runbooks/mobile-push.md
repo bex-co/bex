@@ -163,6 +163,6 @@ Simulator UI and deep-link tests are useful but do not satisfy this release gate
 
 ## 6. Disable and rollback
 
-To stop new push network traffic, remove `BEX_PUSH_PROVIDER` and `BEX_EXPO_PUSH_ACCESS_TOKEN` from `bex-system/bex-push` or delete that Secret, then restart bex-api. Existing subscriptions and inbox history remain available for repair and retention; the worker does not send while the transport is disabled. Re-enabling with a valid token resumes durable pending work subject to its retry/retention bounds.
+To stop new push network traffic, remove `BEX_PUSH_PROVIDER` and `BEX_EXPO_PUSH_ACCESS_TOKEN` from `bex-system/bex-push` or delete that Secret, then restart bex-api. The app's **Alerts** tab keeps filling: the inbox does not need push ([ADR052](../ADR052-notifications.md) D3c). Existing subscriptions remain available for repair; the worker does not send while the transport is disabled. Re-enabling with a valid token resumes durable pending work subject to its retry/retention bounds. While browsers have no transport either, nothing new is queued.
 
 `PushTransportNotConfigured` then warns every day. If push is to stay off, leave the transport out of the alert (`bex_push_transport_configured{transport!="expo"}` in `deploy/gitops/base/rules/alerting_rules.yml`, and its cases in `push_transport_alerts_test.yml`), and say so with the date in the [credential inventory](#credential-inventory-audited-2026-09-11).

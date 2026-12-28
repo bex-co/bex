@@ -98,7 +98,7 @@ func TestDatastorePushIsOptInOnly(t *testing.T) {
 
 	queue := newFakePushWorkerStore()
 	queue.watermarkAt = at.Add(-time.Hour)
-	queue.destinations = []store.ActivePushSubscription{
+	queue.destinations = []store.PushRecipient{
 		{TenantID: "tea-one", Subject: "alice", Role: "developer", DeviceID: "alice-ios",
 			Provider: "expo", Platform: "ios", Token: "t1", CreatedAt: at.Add(-time.Hour), PushPolicy: optedIn},
 		// bob's PushPolicy is nil: the stored default, which must not have grown

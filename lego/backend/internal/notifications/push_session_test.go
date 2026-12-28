@@ -100,7 +100,7 @@ func newPushSessionBench(t *testing.T) *pushSessionBench {
 	}
 	server := httptest.NewServer(b.kratos)
 	t.Cleanup(server.Close)
-	b.queue.destinations = []store.ActivePushSubscription{
+	b.queue.destinations = []store.PushRecipient{
 		{
 			TenantID: "tea-one", Subject: "alice", Role: "developer", DeviceID: "browser",
 			Provider: "webpush", Platform: "web", Token: "https://push.example/endpoint",
@@ -144,7 +144,7 @@ func (b *pushSessionBench) sent() ([]string, error) {
 }
 
 func (b *pushSessionBench) browserRegistered() bool {
-	return slices.ContainsFunc(b.queue.destinations, func(d store.ActivePushSubscription) bool {
+	return slices.ContainsFunc(b.queue.destinations, func(d store.PushRecipient) bool {
 		return d.DeviceID == "browser"
 	})
 }
@@ -239,7 +239,7 @@ func TestPushWorkerBrowserAlertWaitsForKratos(t *testing.T) {
 func TestPushWorkerAsksKratosOncePerBatch(t *testing.T) {
 	b := newPushSessionBench(t)
 	b.worker.lastSessionPass = b.now // no pass beside the batch
-	b.queue.destinations = append(b.queue.destinations, store.ActivePushSubscription{
+	b.queue.destinations = append(b.queue.destinations, store.PushRecipient{
 		TenantID: "tea-one", Subject: "alice", Role: "developer", DeviceID: "browser-other",
 		Provider: "webpush", Platform: "web", Token: "https://push.example/other",
 	})
@@ -360,7 +360,7 @@ func TestPushWorkerBoundsTheSessionPass(t *testing.T) {
 	b.queue.destinations = nil
 	for i := range pushSessionPassBatch + 10 {
 		browser := fmt.Sprintf("browser-%d", i)
-		b.queue.destinations = append(b.queue.destinations, store.ActivePushSubscription{
+		b.queue.destinations = append(b.queue.destinations, store.PushRecipient{
 			TenantID: "tea-one", Subject: "alice", Role: "developer", DeviceID: browser,
 			Provider: "webpush", Platform: "web", Token: "https://push.example/" + browser,
 		})
