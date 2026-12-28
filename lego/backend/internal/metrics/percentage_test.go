@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -341,6 +342,90 @@ func TestPercentageCrossSurfaceParity(t *testing.T) {
 	for name, vals := range map[string][]float64{"REST": restVals, "GraphQL": gqlVals, "MCP": mcpVals} {
 		if len(vals) != 1 || !closeTo(vals[0], 65) {
 			t.Errorf("%s AVG = %v, want [65]", name, vals)
+		}
+	}
+}
+
+// w22/m1222/t002: a percentage carries 3 significant digits on every surface,
+// an average of replicas' percentages included, while CPU itself keeps every
+// digit, as Render's own clients read it (the user's decision of 2026-12-28).
+// The replicas read 24.6913578% and 3.45678912%, so 24.7 and 3.46, and their
+// average 14.08 is rounded again.
+func TestPercentagesCarryThreeDigitsAndCPUKeepsEvery(t *testing.T) {
+	const cpuA, cpuB = 0.123456789, 0.0345678912
+	svc := func() *Service {
+		usage := func(_ context.Context, req ResourceMetricsRangeRequest) ([]MetricSeries, error) {
+			if req.Metric != MetricCPU {
+				return nil, nil
+			}
+			return []MetricSeries{
+				usageSeries(mixedPodA, MetricPoint{Timestamp: mixedTS, Value: cpuA}),
+				usageSeries(mixedPodB, MetricPoint{Timestamp: mixedTS, Value: cpuB}),
+			}, nil
+		}
+		return rangeService(usage, nil, sampleApp("web"),
+			podWithCPUAndMemoryLimits("web", mixedPodA, "500m", "512Mi"),
+			podWithCPUAndMemoryLimits("web", mixedPodB, "1", "1Gi"))
+	}
+	schema, err := gqlSchema(svc())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := mcpSession(t, svc())
+	read := func(percentage bool, aggregate string) map[string][]float64 {
+		t.Helper()
+		path := "/v1/metrics/cpu?resource=web"
+		gqlArgs := ""
+		mcpArgs := map[string]any{"resourceId": "web", "metricTypes": []string{MetricCPU}}
+		if percentage {
+			path += "&percentage=true"
+			gqlArgs += ", percentage:true"
+			mcpArgs["percentage"] = true
+		}
+		if aggregate != "" {
+			path += "&aggregateAllMethod=" + aggregate
+			gqlArgs += fmt.Sprintf(", aggregateAllMethod:%q", aggregate)
+			mcpArgs["aggregateAllMethod"] = aggregate
+		}
+		rec := serveREST(svc(), path)
+		if rec.Code != 200 {
+			t.Fatalf("REST %s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
+			RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]}], name:"CPU"` + gqlArgs + `}) { series { values { value } } } }`})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL: %v", res.Errors)
+		}
+		mcpRes, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: mcpArgs})
+		if err != nil || mcpRes.IsError {
+			t.Fatalf("MCP get_metrics: err=%v result=%+v", err, mcpRes)
+		}
+		var mcpVals []float64
+		for _, s := range decodeGetMetrics(t, mcpRes).series() {
+			for _, p := range s.Values {
+				mcpVals = append(mcpVals, p.Value)
+			}
+		}
+		out := map[string][]float64{"REST": restValueList(t, rec.Body.Bytes()), "GraphQL": gqlValueList(t, res.Data), "MCP": mcpVals}
+		for _, vals := range out {
+			slices.Sort(vals)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name       string
+		percentage bool
+		aggregate  string
+		want       []float64
+	}{
+		{"CPU", false, "", []float64{cpuB, cpuA}},
+		{"CPU percentage", true, "", []float64{3.46, 24.7}},
+		{"CPU percentage, AVG", true, "AVG", []float64{14.1}},
+	} {
+		for surface, got := range read(tc.percentage, tc.aggregate) {
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%s on %s = %v, want %v", tc.name, surface, got, tc.want)
+			}
 		}
 	}
 }

@@ -22,7 +22,7 @@ Total: **6 tasks, ~3h25m**.
 3. On production, the busiest request-log service's Metrics page at the default 12-hour range: the CPU and Memory charts draw within 0.5 s of their chart reads leaving on 5 hard loads, and within 0.5 s of their sections appearing on 5 in-app navigations from Events (hard-load bar amended 2026-12-28 by the user's decision; see the last section), with [w22/118's method](../../done/118.md#reading-on-production-2026-12-23-loopx-w22-every-chart-read-goes-alone-and-nothing-is-shed-but-cpu-and-memory-draw-055-to-106-s-after-their-sections).
 4. The page's session is not shed: `bex_api_auth_admission_sheds_total` is unchanged for every cause on every bex-api pod, and no answer during the runs is a 429 or carries `RATE_LIMITED` or `AUTH_OVERLOADED`.
 5. A test pins each mechanism and fails without it.
-6. Then w22/m1222/t006 times again, or cites t003's reading, for [w22/m1222](../../m1222/README.md)'s definition of done point 1.
+6. Then w22/m1222/t006 times again, or cites t003's reading, for [w22/m1222](../m1222/README.md)'s definition of done point 1.
 
 ## Progress (2026-12-23, `/loopx w22`)
 
@@ -82,7 +82,7 @@ Total: **6 tasks, ~3h25m**.
 
 ## Where the time goes (2026-12-23, pin `c021b2d71208`)
 
-From [w22/128](../../done/128.md) and [w22/m1222's reading](../../m1222/README.md#reading-on-production-2026-12-23-loopx-w22-pin-c021b2d71208-nothing-is-shed-and-the-percentages-fit-but-cpu-and-memory-still-draw-033-to-082-s-after-their-sections):
+From [w22/128](../../done/128.md) and [w22/m1222's reading](../m1222/README.md#reading-on-production-2026-12-23-loopx-w22-pin-c021b2d71208-nothing-is-shed-and-the-percentages-fit-but-cpu-and-memory-still-draw-033-to-082-s-after-their-sections):
 
 - **The page.** CPU drew 0.64 to 0.82 s after its section on 5 hard loads and 0.33 to 0.77 s on 5 in-app navigations. Memory drew 0.42 to 0.79 s after its section. Each chart draws when its percentage read answers. Every read of the page's burst took 0.28 to 0.87 s, the 64-byte `CPU_TARGET` included. One read alone takes about 0.25 to 0.3 s from the measuring host. Nothing was shed.
 - **bex-api's time per request in the burst:** 43 to 661 ms. Most requests outside the burst took 6 to 90 ms. The page's 15 requests split 7 or 8 to each pod.
@@ -107,7 +107,7 @@ From [w22/128](../../done/128.md) and [w22/m1222's reading](../../m1222/README.m
 - **Source:** promoted from [w22/128](../../done/128.md) on 2026-12-23. That note was filed by w22/m1222/t006, which timed pin `c021b2d71208` and found point 1 unmet.
 - **Goal linkage:** pillar 1, [ADR008](../../../../docs/ADR008-vision.md), and [ADR010](../../../../docs/ADR010-observability.md). The Metrics page is where a customer sees an instance's CPU and memory, and these two charts draw last.
 - **Expected outcome:** each chart read of the page's burst costs bex-api about what a read alone costs, so CPU and Memory draw within 0.5 s of their sections. Every surface's metrics read, REST and MCP included, sends one List of Apps fewer.
-- **Why now:** [w22/m1222](../../m1222/README.md)'s definition of done point 1 waits on it, and through it [w22/m1176](../../blocked/m1176/README.md)'s point 3.
+- **Why now:** [w22/m1222](../m1222/README.md)'s definition of done point 1 waits on it, and through it [w22/m1176](../../blocked/m1176/README.md)'s point 3.
 - **Render parity omitted:** no field, value, error or shape changes on REST, GraphQL, MCP or the dashboard. Only bex-api's time in a burst changes. Render's own charts cannot be timed without a Render account ([w10/002](../../../w10/blocked/002.md)).
 
 ## Unblock record (2026-12-28, `/unblock w22`): the hard-load bar is measured from the chart reads leaving, not from the sections appearing
@@ -133,4 +133,4 @@ From [w22/128](../../done/128.md) and [w22/m1222's reading](../../m1222/README.m
   - 5 in-app navigations from Events: CPU drew 0.372 to 0.484 s after its section and Memory 0.375 to 0.450 s.
 - **Point 4: holds.** None of the 18 series of `bex_api_auth_admission_sheds_total` moved on either bex-api pod between 08:26:11Z and 08:29:28Z. Every answer of the runs was 200, and none carried `RATE_LIMITED` or `AUTH_OVERLOADED`.
 - **Point 5: holds** ([t005](done/t005.md)): each mechanism, reverted in turn, failed its test.
-- **Point 6:** [w22/m1222](../../m1222/README.md)'s README records this closing, and its t006 may cite this reading for its point 1, which has the same bars.
+- **Point 6:** [w22/m1222](../m1222/README.md)'s README records this closing, and its t006 may cite this reading for its point 1, which has the same bars.

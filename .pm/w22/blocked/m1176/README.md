@@ -112,7 +112,7 @@ Total: **8 tasks, ~5h50m**.
   - **Why.** t001 took the Loki reads out of the batch, and they now answer alone in 0.26 to 0.52 s. The CPU and memory reads still travel in one batch with Deploys, MetricsRetention, MetricsFilters, ServiceInstances, MonthToDateBandwidth and ServiceEvents: 15 members, 9 of them `Metrics` reads.
     - bex-api runs a batch's members one after another. That adds up to about 0.8 s of server time, and the batch took 1.0 to 1.7 s.
     - Render's dashboard sends each operation in its own request.
-    - [w22/118](../../done/118.md) carries it. It closed on 2026-12-23 with the batch gone and the charts drawing 0.55 to 1.06 s after their sections; [w22/126](../../done/126.md) carried the rest, and was promoted to [w22/m1222](../../m1222/README.md) on 2026-12-23.
+    - [w22/118](../../done/118.md) carries it. It closed on 2026-12-23 with the batch gone and the charts drawing 0.55 to 1.06 s after their sections; [w22/126](../../done/126.md) carried the rest, and was promoted to [w22/m1222](../../done/m1222/README.md) on 2026-12-23.
 - **Point 2.** The 12-hour half holds for a read alone, from 2026-12-16 above. The 7-day half for the busiest service is carried by [w22/m1206](../m1206/README.md), whose recorded series cover 7 days from about 2026-12-28T13:47Z. It was not timed again here: until then a 7-day read still scans most of its days in Loki.
 
 ### t005: Render parity
@@ -137,6 +137,14 @@ Total: **8 tasks, ~5h50m**.
   - Time the busiest service's 7-day pair with t004's method, or cite w22/m1206's t004 reading if it is on the board.
   - Time the CPU and memory charts as above, once w22/m1222 closes (w22/118 ran on production on 2026-12-23 and left 0.55 to 1.06 s).
   - Close the milestone if both hold. Otherwise park it behind what is left, with ``pin must carry `<sha>` `` naming w22/m1222's commits once they exist.
+
+## w22/m1222 closed (2026-12-28, `/loopx w22`): the CPU and memory charts for point 3
+
+- **For t008.** [w22/m1222](../../done/m1222/README.md) closed on 2026-12-28. It cites [w22/132's reading](../../done/132.md#reading-on-production-2026-12-28-loopx-w22-pin-af22c9386f59-both-bars-hold-on-all-10-runs): the busiest request-log service's Metrics page at 12 hours, w22/118's method, pin `af22c9386f59`, 2026-12-28 from 08:26Z to 08:30Z.
+  - **Hard loads (5).** CPU and Memory drew 0.389 to 0.471 s after the chart reads left, which was 0.533 to 0.671 s after the sections appeared.
+  - **In-app navigations from Events (5).** CPU and Memory drew 0.372 to 0.484 s after their sections.
+  - Nothing was shed, and every answer was 200.
+- **Which bar.** On 2026-12-28 the user decided that a hard load's bar is measured from the chart reads leaving, for w22/132, w22/m1223 point 3 and w22/m1222 point 1, the items that carried this point's CPU and memory charts. Under that bar point 3's CPU and memory charts hold. Measured from the sections appearing, as the 2026-12-22 reading above measured them, a hard load is 0.03 to 0.17 s over 0.5 s, while an in-app navigation holds either way.
 
 ## Source + Goal linkage
 
