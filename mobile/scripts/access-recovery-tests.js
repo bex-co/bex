@@ -1483,14 +1483,16 @@ test("refresh failure preserves authorized local history and reports recovery in
   }
 });
 
-test("an empty Alerts list names push notifications only where they can be turned on", async () => {
+// bex-api lists alerts for every member, with or without push (ADR052 D3c).
+test("an empty Alerts list does not say that alerts need push notifications", async () => {
   const {
     NotificationInboxScreen,
   } = require("../src/features/notifications/notifications-screen");
   const { mobileConfig } = adapters["@/features/auth/config"];
   const words = translations.en.notifications;
+  assert.doesNotMatch(words.empty, /push/i);
   initialNotification = null;
-  for (const [projectId, state, namesPush] of [
+  for (const [projectId, state, available] of [
     [null, "unconfigured", false],
     ["project", "unavailable", false],
     ["project", "disabled", true],
@@ -1506,12 +1508,11 @@ test("an empty Alerts list names push notifications only where they can be turne
       await replyNotification(f, "MobileNotificationInbox", inboxData());
       if (projectId)
         await replyNotification(f, "MobileNotificationDeviceSubscriptions", {
-          pushNotificationsAvailable: namesPush,
+          pushNotificationsAvailable: available,
         });
       const text = treeText(f.root);
       assert.ok(text.includes(words.states[state]), `${state}: ${text}`);
-      assert.equal(text.includes(words.empty), namesPush, text);
-      assert.equal(text.includes(words.emptyWithoutPush), !namesPush, text);
+      assert.ok(text.includes(words.empty), `${state}: ${text}`);
     } finally {
       await f.close();
       mobileConfig.easProjectId = null;
