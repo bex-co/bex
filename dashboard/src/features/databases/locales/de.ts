@@ -391,6 +391,8 @@ const deDatabases: Record<string, string> = {
     "zufällig erzeugt, wenn nicht angegeben",
   "databases.accessCredentialNameTooLong":
     "Der Benutzername darf höchstens {max} Zeichen lang sein.",
+  "databases.accessCredentialNameInvalid":
+    "Verwende nur Kleinbuchstaben, Ziffern und Unterstriche; beginne mit einem Buchstaben oder Unterstrich.",
   "databases.accessCredentialNameTaken":
     "Dieser Benutzername existiert bereits.",
   "databases.accessCredentialCreateTitle": "Neue Standard-Zugangsdaten",
@@ -406,12 +408,10 @@ const deDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteConfirm": "Zugangsdaten löschen",
   "databases.accessCredentialDefaultLocked":
     "Die Standard-Zugangsdaten können nicht gelöscht werden. Füge zuerst neue Standard-Zugangsdaten hinzu.",
-  "databases.accessCredentialCreated":
-    "{name} ist jetzt der Standardzugang. Das Passwort findest du in den Verbindungsinfos.",
   "databases.accessCredentialCreatedSuspended":
     "{name} ist jetzt der Standardzugang. Die Verbindungsinfos wechseln dazu, sobald du die Datenbank fortsetzt.",
   "databases.accessCredentialError":
-    "Die Zugangsdaten konnten nicht erstellt werden. Bitte versuche es erneut.",
+    "Die Zugangsdaten konnten nicht erstellt werden. Lade die Seite neu und versuch es noch einmal.",
   "databases.accessCredentialDeleted": "Widerruf für {name} angefordert.",
   "databases.accessCredentialDeleteError":
     "{name} konnte nicht gelöscht werden. Bitte versuche es erneut.",

@@ -387,6 +387,8 @@ const ruDatabases: Record<string, string> = {
     "генерируется случайно, если не указано",
   "databases.accessCredentialNameTooLong":
     "Имя пользователя не может быть длиннее {max} символов.",
+  "databases.accessCredentialNameInvalid":
+    "Используйте только строчные буквы, цифры и символы подчёркивания; имя должно начинаться с буквы или подчёркивания.",
   "databases.accessCredentialNameTaken":
     "Такое имя пользователя уже существует.",
   "databases.accessCredentialCreateTitle": "Новые учётные данные по умолчанию",
@@ -402,12 +404,10 @@ const ruDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteConfirm": "Удалить учётные данные",
   "databases.accessCredentialDefaultLocked":
     "Учётные данные по умолчанию удалить нельзя. Сначала добавьте новые учётные данные по умолчанию.",
-  "databases.accessCredentialCreated":
-    "{name} теперь используется по умолчанию. Пароль указан в данных подключения.",
   "databases.accessCredentialCreatedSuspended":
     "{name} теперь используется по умолчанию. Данные подключения переключатся на эти учётные данные, когда вы возобновите базу данных.",
   "databases.accessCredentialError":
-    "Не удалось создать учётные данные. Попробуйте ещё раз.",
+    "Не удалось создать эти учётные данные. Обновите страницу и попробуйте ещё раз.",
   "databases.accessCredentialDeleted": "Отзыв {name} запрошен.",
   "databases.accessCredentialDeleteError":
     "Не удалось удалить {name}. Попробуйте ещё раз.",

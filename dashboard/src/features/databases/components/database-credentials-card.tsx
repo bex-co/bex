@@ -7,6 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
+import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
 import {
   Dialog,
@@ -27,6 +28,7 @@ import { useDatabaseCredentials } from "@/features/databases/hooks/use-access-co
 import {
   MAX_TYPED_CREDENTIAL_USERNAME,
   generatedCredentialUsername,
+  isValidPostgresIdentifier,
   reservedRoleMessageKey,
   reservedRoleOwner,
 } from "@/features/databases/lib/identifiers";
@@ -37,7 +39,7 @@ import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-
 import type { DatabaseDetailView } from "@/features/databases/types";
 
 export interface DatabaseCredentialsCardProps {
-  database: Pick<DatabaseDetailView, "id" | "databaseUser" | "suspended">;
+  database: Pick<DatabaseDetailView, "id" | "name" | "suspended">;
   /** Called after a credential rotation, to re-read the page (w5/m1056). */
   onChanged: () => void;
 }
@@ -124,7 +126,7 @@ export function DatabaseCredentialsCard({
         </ul>
         <NewDefaultCredential
           access={access}
-          databaseUser={database.databaseUser}
+          databaseName={database.name}
           onCreated={onChanged}
           disabled={manageDisabled}
           disabledReason={manageReason}
@@ -158,17 +160,17 @@ export function DatabaseCredentialsCard({
  * Blueprint-sync warning, "Give your credential a unique username, like
  * database_user. This is optional.", the username field, Cancel and Create
  * Credential. Nothing is created until Create Credential; a failure keeps the
- * dialog and the typed name, and the toast says why.
+ * dialog and the typed name, and is said under it (w6/446).
  */
 function NewDefaultCredential({
   access,
-  databaseUser,
+  databaseName,
   onCreated,
   disabled,
   disabledReason,
 }: {
   access: Credentials;
-  databaseUser: string | null;
+  databaseName: string;
   onCreated: () => void;
   disabled: boolean;
   disabledReason: string | undefined;
@@ -177,43 +179,60 @@ function NewDefaultCredential({
   const problemId = useId();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
+  const [refusal, setRefusal] = useState<string | null>(null);
   const pending = access.creatingCredential;
 
   // A reserved role wedged the database's reconcile (w4/m170); bex-api refuses
   // it too, but say so before the click, naming who reserves it (w6/290).
-  // Render's add-user form also takes at most 50 characters, and refuses a
-  // username the list already holds, which bex-api refuses as well.
+  // Render's add-user form also takes at most 50 characters, lowercase
+  // letters, digits and underscores that start with no digit (w6/446), and
+  // refuses a username the list already holds, as bex-api does.
   const typed = name.trim();
-  const reservedBy = reservedRoleOwner(typed, "credential");
-  const problem =
-    reservedBy != null
-      ? t(reservedRoleMessageKey[reservedBy], { name: typed })
-      : typed.length > MAX_TYPED_CREDENTIAL_USERNAME
-        ? t("databases.accessCredentialNameTooLong", {
-            max: MAX_TYPED_CREDENTIAL_USERNAME,
-          })
-        : access.credentials.some((c) => c.username === typed)
-          ? t("databases.accessCredentialNameTaken")
-          : null;
+  function usernameProblem(): string | null {
+    if (typed === "") return null;
+    const reservedBy = reservedRoleOwner(typed, "credential");
+    if (reservedBy != null) {
+      return t(reservedRoleMessageKey[reservedBy], { name: typed });
+    }
+    if (typed.length > MAX_TYPED_CREDENTIAL_USERNAME) {
+      return t("databases.accessCredentialNameTooLong", {
+        max: MAX_TYPED_CREDENTIAL_USERNAME,
+      });
+    }
+    if (!isValidPostgresIdentifier(typed)) {
+      return t("databases.accessCredentialNameInvalid");
+    }
+    if (access.credentials.some((c) => c.username === typed)) {
+      return t("databases.accessCredentialNameTaken");
+    }
+    return null;
+  }
+  const problem = usernameProblem();
 
   function close() {
     setName("");
+    setRefusal(null);
     setOpen(false);
   }
 
   // The username is optional, as on Render: left blank, one is generated
-  // from the owner role, and the new row and the toast name it (w6/197).
+  // from the database's name, and the new row shows it (w6/197, w6/446).
   // Re-reading the page updates General's User row and remounts Connections
   // on the new defaultUser, so its old URLs (pooled ones too) need a fresh
   // Reveal (w5/m1056).
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (problem != null || pending) return;
-    const username = typed || generatedCredentialUsername(databaseUser);
-    if (await access.createCredential(username)) {
-      close();
-      onCreated();
+    setRefusal(null);
+    const refused = await access.createCredential(
+      typed || generatedCredentialUsername(databaseName),
+    );
+    if (refused != null) {
+      setRefusal(refused);
+      return;
     }
+    close();
+    onCreated();
   }
 
   return (
@@ -280,6 +299,11 @@ function NewDefaultCredential({
               >
                 {problem}
               </p>
+            ) : null}
+            {refusal != null ? (
+              <Alert variant="destructive">
+                <AlertDescription>{refusal}</AlertDescription>
+              </Alert>
             ) : null}
           </div>
           <DialogFooter className="mt-6">

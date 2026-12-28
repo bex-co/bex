@@ -1,4 +1,3 @@
-import { randomHex } from "@/features/databases/lib/admin-apps";
 import type { en } from "@/i18n";
 
 /** Matches the backend/CRD's safe unquoted PostgreSQL identifier contract. */
@@ -64,33 +63,32 @@ export const reservedRoleMessageKey = {
 export const MAX_TYPED_CREDENTIAL_USERNAME = 50;
 
 /**
- * The username a new credential gets when none is typed, as Render generates
- * one (w6/197): the owner role, `_` and six random hex characters, cut to
- * PostgreSQL's 63-byte identifier limit. An owner the role rule reserves (a
- * `pg_…` database's `pg_…_user`) starts from `user` instead.
+ * The username a new credential gets when none is typed, as Render's dashboard
+ * generates it (its bundle, read 2026-12-27, w6/446):
+ * `<database name>_<4 random a-z0-9>_user`. The name is lowercased, its spaces
+ * become `_`, other characters outside `a-z0-9_` are dropped, leading digits
+ * and underscores are stripped, and it is cut to 40 characters, so the whole
+ * is at most the form's 50; `database` stands in for one with nothing left.
+ * It also stands in when the result would be a role bex-api refuses: Render
+ * does so for a database named `pg`, and bex for every `pg_…` and `cnpg_…`.
  */
 export function generatedCredentialUsername(
-  databaseUser: string | null | undefined,
-  suffix: string = randomHex(6),
+  databaseName: string,
+  suffix: string = randomAlphanumeric(4),
 ): string {
-  const owner =
-    databaseUser &&
-    isValidPostgresIdentifier(databaseUser) &&
-    !isReservedPostgresRole(databaseUser)
-      ? databaseUser
-      : "user";
-  const name = withSuffix(owner, suffix);
-  // The owner can be legal while the generated name is not: `pg` and `cnpg`
-  // pass the role rule, but `pg_<hex>` and `cnpg_<hex>` trip its prefixes,
-  // which CreateCredential refuses (POSTGRES_IDENTIFIER_RESERVED). Fall back
-  // so a blank Create never offers a name bex-api refuses.
-  if (isValidPostgresIdentifier(name) && !isReservedPostgresRole(name)) {
-    return name;
-  }
-  return withSuffix("user", suffix);
+  const stem = databaseName
+    .toLowerCase()
+    .replaceAll(" ", "_")
+    .replace(/[^a-z0-9_]/g, "")
+    .replace(/^[0-9_]+/, "")
+    .slice(0, 40);
+  const name = `${stem || "database"}_${suffix}_user`;
+  return isReservedPostgresRole(name) ? `database_${suffix}_user` : name;
 }
 
-/** A `<base>_<suffix>` name cut to PostgreSQL's 63-byte identifier limit. */
-function withSuffix(base: string, suffix: string): string {
-  return `${base.slice(0, 62 - suffix.length)}_${suffix}`;
+/** `length` random characters of `a-z0-9`, drawn as Render's generator does. */
+function randomAlphanumeric(length: number): string {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
 }

@@ -54,14 +54,14 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
 
 const DATABASE = {
   id: "dpg-orders",
-  databaseUser: "orders_user",
+  name: "orders",
   suspended: "not_suspended",
 };
 
 beforeEach(() => {
   reveal.mockReset();
   saveAllowList.mockReset();
-  createCredential.mockReset().mockResolvedValue(true);
+  createCredential.mockReset().mockResolvedValue(null);
   deleteCredential.mockReset().mockResolvedValue(true);
   conn.error = undefined;
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());

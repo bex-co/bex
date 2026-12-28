@@ -343,6 +343,8 @@ const zhDatabases: Record<string, string> = {
   "databases.accessCredentialName": "用户名",
   "databases.accessCredentialNamePlaceholder": "未指定时随机生成",
   "databases.accessCredentialNameTooLong": "用户名不能超过 {max} 个字符。",
+  "databases.accessCredentialNameInvalid":
+    "只能使用小写字母、数字和下划线，并以字母或下划线开头。",
   "databases.accessCredentialNameTaken": "用户名已存在。",
   "databases.accessCredentialCreateTitle": "新建默认凭据",
   "databases.accessCredentialCreateWarning":
@@ -357,11 +359,9 @@ const zhDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteConfirm": "删除凭据",
   "databases.accessCredentialDefaultLocked":
     "默认凭据不能删除，请先新建一个默认凭据。",
-  "databases.accessCredentialCreated":
-    "{name} 已成为默认凭据，其密码可在连接信息中查看。",
   "databases.accessCredentialCreatedSuspended":
     "{name} 已成为默认凭据。恢复数据库后，连接信息会切换到该凭据。",
-  "databases.accessCredentialError": "无法创建凭据，请重试。",
+  "databases.accessCredentialError": "无法创建此凭据。要刷新后重试吗？",
   "databases.accessCredentialDeleted": "已请求撤销 {name} 的访问权限。",
   "databases.accessCredentialDeleteError": "无法删除 {name}，请重试。",
   "databases.connPooledInternal": "内部连接池连接",

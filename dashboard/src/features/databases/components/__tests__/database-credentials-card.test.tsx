@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -48,7 +48,7 @@ function renderPanel({
 } = {}) {
   const database = {
     id: "dpg-source",
-    databaseUser: "shop_user",
+    name: "My Shop",
     suspended: "not_suspended",
     ...overrides,
   };
@@ -56,6 +56,9 @@ function renderPanel({
     <DatabaseCredentialsCard database={database} onChanged={onChanged} />,
   );
 }
+
+const CHARACTER_RULE =
+  "Use only lowercase letters, digits, and underscores; start with a letter or underscore.";
 
 const addButton = () =>
   screen.getByRole("button", { name: "New default credential" });
@@ -107,7 +110,7 @@ describe("DatabaseCredentialsCard credentials", () => {
     ).toBeEnabled();
   });
 
-  // w34-routine/598: the toast after a create depends on it.
+  // w34-routine/598: whether a create toasts depends on it.
   it.each([
     ["suspended", true],
     ["not_suspended", false],
@@ -179,7 +182,7 @@ describe("DatabaseCredentialsCard credentials", () => {
   // w6/m1093: Render's "+ New default credential" opens its creation dialog,
   // and only the dialog's Create Credential creates the credential.
   it("opens Render's New Default Credential dialog and creates nothing until Create Credential", async () => {
-    createCredential.mockResolvedValue(true);
+    createCredential.mockResolvedValue(null);
     const onChanged = vi.fn();
     const user = userEvent.setup();
     renderPanel({ onChanged });
@@ -249,7 +252,7 @@ describe("DatabaseCredentialsCard credentials", () => {
   });
 
   it("submits on Enter in the username field, as Render's form does", async () => {
-    createCredential.mockResolvedValue(true);
+    createCredential.mockResolvedValue(null);
     const user = userEvent.setup();
     renderPanel();
 
@@ -261,9 +264,10 @@ describe("DatabaseCredentialsCard credentials", () => {
     expect(createCredential).toHaveBeenCalledExactlyOnceWith("by_enter");
   });
 
-  // w6/197: Render's username is optional and generated when left blank.
-  it("generates a username from the owner role when the field is blank", async () => {
-    createCredential.mockResolvedValue(true);
+  // w6/197, w6/446: Render's username is optional, and left blank it is
+  // generated from the database's name.
+  it("generates Render's username from the database's name when the field is blank", async () => {
+    createCredential.mockResolvedValue(null);
     const user = userEvent.setup();
     renderPanel();
 
@@ -274,7 +278,7 @@ describe("DatabaseCredentialsCard credentials", () => {
 
     expect(createCredential).toHaveBeenCalledTimes(1);
     expect(createCredential.mock.calls[0][0]).toMatch(
-      /^shop_user_[0-9a-f]{6}$/,
+      /^my_shop_[a-z0-9]{4}_user$/,
     );
 
     // A blank of spaces is blank too.
@@ -282,22 +286,15 @@ describe("DatabaseCredentialsCard credentials", () => {
     await user.type(screen.getByRole("textbox", { name: "Username" }), "   ");
     await user.click(screen.getByRole("button", { name: "Create Credential" }));
     expect(createCredential.mock.calls[1][0]).toMatch(
-      /^shop_user_[0-9a-f]{6}$/,
+      /^my_shop_[a-z0-9]{4}_user$/,
     );
   });
 
-  it("generates a username when the database's owner role is unknown", async () => {
-    createCredential.mockResolvedValue(true);
-    const user = userEvent.setup();
-    renderPanel({ databaseUser: null });
-
-    await user.click(addButton());
-    await user.click(screen.getByRole("button", { name: "Create Credential" }));
-    expect(createCredential.mock.calls[0][0]).toMatch(/^user_[0-9a-f]{6}$/);
-  });
-
-  it("keeps the dialog and the username on failure, and skips refresh", async () => {
-    createCredential.mockResolvedValue(false);
+  // w6/446: Render's dialog says the failure under the username.
+  it("keeps the dialog and the username on failure and says it there, and skips refresh", async () => {
+    const refusal =
+      "We weren't able to create this credential. Refresh and try again?";
+    createCredential.mockResolvedValue(refusal);
     const onChanged = vi.fn();
     const user = userEvent.setup();
     renderPanel({ onChanged });
@@ -312,10 +309,32 @@ describe("DatabaseCredentialsCard credentials", () => {
     expect(
       screen.getByRole("dialog", { name: "New Default Credential" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Username" })).toHaveValue(
-      "analytics",
-    );
+    const dialog = screen.getByRole("dialog", {
+      name: "New Default Credential",
+    });
+    const name = within(dialog).getByRole("textbox", { name: "Username" });
+    expect(name).toHaveValue("analytics");
+    // The name itself is fine: the failure is the dialog's, not the field's.
+    expect(name).toHaveAttribute("aria-invalid", "false");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(refusal);
     expect(onChanged).not.toHaveBeenCalled();
+
+    // The next attempt starts clean, and a reopened dialog has no old failure.
+    let answer: (refused: string | null) => void = () => {};
+    createCredential.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const create = screen.getByRole("button", { name: "Create Credential" });
+    expect(create).toBeEnabled();
+    await user.click(create);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => answer(refusal));
+    expect(screen.getByRole("alert")).toHaveTextContent(refusal);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(addButton());
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("holds the dialog open while the credential is being created", async () => {
@@ -378,6 +397,7 @@ describe("DatabaseCredentialsCard credentials", () => {
   // w6/290: Render's add-user form refuses datadog, primaryuser and render,
   // and a username over 50 characters; the dialog says who reserves a name.
   // w6/m1093: and, as Render's does, a username the list already holds.
+  // w6/446: and one outside `^[a-z_][a-z0-9_]*$`.
   it.each([
     ["postgres", "“postgres” is reserved by PostgreSQL. Choose another name."],
     [
@@ -390,6 +410,10 @@ describe("DatabaseCredentialsCard credentials", () => {
       "“primaryuser” is reserved by the platform. Choose another name.",
     ],
     ["a".repeat(51), "Username cannot be more than 50 characters."],
+    ["Analytics", CHARACTER_RULE],
+    ["my-app", CHARACTER_RULE],
+    ["my app", CHARACTER_RULE],
+    ["1orders", CHARACTER_RULE],
     ["shop_user", "Username already exists."],
     [" rotated ", "Username already exists."],
   ])(

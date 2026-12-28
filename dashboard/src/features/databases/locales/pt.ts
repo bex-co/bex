@@ -395,6 +395,8 @@ const ptDatabases: Record<string, string> = {
     "gerado aleatoriamente, se não for informado",
   "databases.accessCredentialNameTooLong":
     "O nome de usuário não pode ter mais de {max} caracteres.",
+  "databases.accessCredentialNameInvalid":
+    "Use apenas letras minúsculas, dígitos e sublinhados; comece com uma letra ou sublinhado.",
   "databases.accessCredentialNameTaken": "O nome de usuário já existe.",
   "databases.accessCredentialCreateTitle": "Nova credencial padrão",
   "databases.accessCredentialCreateWarning":
@@ -409,12 +411,10 @@ const ptDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteConfirm": "Excluir credencial",
   "databases.accessCredentialDefaultLocked":
     "A credencial padrão não pode ser excluída. Adicione primeiro uma nova credencial padrão.",
-  "databases.accessCredentialCreated":
-    "{name} agora é a credencial padrão. A senha dela está nas informações de conexão.",
   "databases.accessCredentialCreatedSuspended":
     "{name} agora é a credencial padrão. As informações de conexão passarão a usá-la quando você retomar o banco de dados.",
   "databases.accessCredentialError":
-    "Não foi possível criar a credencial. Tente novamente.",
+    "Não foi possível criar esta credencial. Atualize e tente novamente.",
   "databases.accessCredentialDeleted": "Revogação solicitada para {name}.",
   "databases.accessCredentialDeleteError":
     "Não foi possível excluir {name}. Tente novamente.",

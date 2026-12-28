@@ -394,6 +394,8 @@ const esDatabases: Record<string, string> = {
     "se genera al azar si no lo indicas",
   "databases.accessCredentialNameTooLong":
     "El nombre de usuario no puede tener más de {max} caracteres.",
+  "databases.accessCredentialNameInvalid":
+    "Usa solo letras minúsculas, dígitos y guiones bajos; empieza por una letra o un guion bajo.",
   "databases.accessCredentialNameTaken": "El nombre de usuario ya existe.",
   "databases.accessCredentialCreateTitle": "Nueva credencial predeterminada",
   "databases.accessCredentialCreateWarning":
@@ -408,12 +410,10 @@ const esDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteConfirm": "Eliminar credencial",
   "databases.accessCredentialDefaultLocked":
     "La credencial predeterminada no se puede eliminar. Añade primero una nueva credencial predeterminada.",
-  "databases.accessCredentialCreated":
-    "{name} es ahora la credencial predeterminada. Su contraseña está en la información de conexión.",
   "databases.accessCredentialCreatedSuspended":
     "{name} es ahora la credencial predeterminada. La información de conexión cambiará a ella cuando reanudes la base de datos.",
   "databases.accessCredentialError":
-    "No se pudo crear la credencial. Inténtalo de nuevo.",
+    "No pudimos crear esta credencial. ¿Recargas e intentas de nuevo?",
   "databases.accessCredentialDeleted": "Se solicitó la revocación de {name}.",
   "databases.accessCredentialDeleteError":
     "No se pudo eliminar {name}. Inténtalo de nuevo.",

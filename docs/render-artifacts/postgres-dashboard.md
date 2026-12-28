@@ -222,6 +222,7 @@ Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-C
 ### Still apart
 
 - Render swaps its credentials card for one titled Credentials, "Unavailable until database is ready", while the database is not available, and either card for the permission's message for a member without it. bex's cards keep their titles and controls, disabled with the reason in a tooltip, and a suspended database still takes a new default credential ([w6/448](../../.pm/w6/448.md)).
+- Render lists the credentials in a table, newest first, with each one's Password hint, Open Connections and Created beside its username. bex lists the usernames and the Default badge ([w6/470](../../.pm/w6/470.md)).
 - Render's description links "default credentials" to its credentials docs. bex's Postgres docs have no credentials section yet, so the words are plain ([w6/449](../../.pm/w6/449.md)).
 - Render's switch reads "Enabled" or "Disabled" beside it; bex's switch carries no state text, as its HA and Storage Autoscaling switches do not.
 - Render's confirmation asks the user to type a sudo command and warns of a restart or switchover; bex's asks for one click and says direct connections are unaffected ([bex ahead of Render](../ADR018/bex-ahead-of-render.md), w6/m1093).

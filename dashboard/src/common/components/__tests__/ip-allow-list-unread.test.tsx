@@ -41,7 +41,7 @@ const datastores = [
         <DatabaseCredentialsCard
           database={{
             id: "ds-1",
-            databaseUser: "shop_user",
+            name: "shop",
             suspended: "not_suspended",
           }}
           onChanged={() => {}}

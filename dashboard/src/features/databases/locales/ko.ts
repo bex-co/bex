@@ -383,6 +383,8 @@ const koDatabases: Record<string, string> = {
     "지정하지 않으면 무작위로 생성됩니다",
   "databases.accessCredentialNameTooLong":
     "사용자 이름은 {max}자를 넘을 수 없습니다.",
+  "databases.accessCredentialNameInvalid":
+    "소문자, 숫자, 밑줄만 사용하고, 문자 또는 밑줄로 시작하세요.",
   "databases.accessCredentialNameTaken": "이미 존재하는 사용자 이름입니다.",
   "databases.accessCredentialCreateTitle": "새 기본 자격 증명",
   "databases.accessCredentialCreateWarning":
@@ -397,12 +399,10 @@ const koDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteConfirm": "자격 증명 삭제",
   "databases.accessCredentialDefaultLocked":
     "기본 자격 증명은 삭제할 수 없습니다. 먼저 새 기본 자격 증명을 추가하세요.",
-  "databases.accessCredentialCreated":
-    "{name}이(가) 기본 자격 증명이 되었습니다. 비밀번호는 연결 정보에서 확인할 수 있습니다.",
   "databases.accessCredentialCreatedSuspended":
     "{name}이(가) 기본 자격 증명이 되었습니다. 데이터베이스를 재개하면 연결 정보가 이 자격 증명으로 전환됩니다.",
   "databases.accessCredentialError":
-    "자격 증명을 생성하지 못했습니다. 다시 시도하세요.",
+    "이 자격 증명을 생성하지 못했습니다. 새로고침 후 다시 시도해 보세요.",
   "databases.accessCredentialDeleted": "{name} 폐기를 요청했습니다.",
   "databases.accessCredentialDeleteError":
     "{name} 자격 증명을 삭제하지 못했습니다. 다시 시도하세요.",

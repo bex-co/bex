@@ -61,6 +61,19 @@ describe("useDatabaseAllowList allowListPending", () => {
 });
 
 describe("useDatabaseCredentials createCredential", () => {
+  // w6/446: a failed create is the dialog's to say, so it answers the refusal
+  // and toasts nothing.
+  async function refusalOf(name: string): Promise<string | null | undefined> {
+    const { result } = renderHook(() => useDatabaseCredentials("dpg-1", false));
+    let refusal: string | null | undefined;
+    await act(async () => {
+      refusal = await result.current.createCredential(name);
+    });
+    expect(toastError).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+    return refusal;
+  }
+
   // w5/m118: add-credential refusals are coded; a role PostgreSQL owns is worded
   // locally from its code rather than echoing the server's English.
   it("words a reserved role from POSTGRES_IDENTIFIER_RESERVED", async () => {
@@ -76,13 +89,7 @@ describe("useDatabaseCredentials createCredential", () => {
         ],
       }),
     );
-    const { result } = renderHook(() => useDatabaseCredentials("dpg-1", false));
-    let created: boolean | undefined;
-    await act(async () => {
-      created = await result.current.createCredential("pg_monitor");
-    });
-    expect(created).toBe(false);
-    expect(toastError).toHaveBeenCalledWith(
+    expect(await refusalOf("pg_monitor")).toBe(
       "“pg_monitor” is reserved by PostgreSQL. Choose another name.",
     );
   });
@@ -113,11 +120,7 @@ describe("useDatabaseCredentials createCredential", () => {
         ],
       }),
     );
-    const { result } = renderHook(() => useDatabaseCredentials("dpg-1", false));
-    await act(async () => {
-      await result.current.createCredential(name);
-    });
-    expect(toastError).toHaveBeenCalledWith(message);
+    expect(await refusalOf(name)).toBe(message);
   });
 
   // w5/m265: Render's create sends `username` and echoes no password.
@@ -129,11 +132,11 @@ describe("useDatabaseCredentials createCredential", () => {
       data: { createDatabaseCredential: list },
     });
     const { result } = renderHook(() => useDatabaseCredentials("dpg-1", false));
-    let created: boolean | undefined;
+    let refusal: string | null | undefined;
     await act(async () => {
-      created = await result.current.createCredential("rotated");
+      refusal = await result.current.createCredential("rotated");
     });
-    expect(created).toBe(true);
+    expect(refusal).toBeNull();
     expect(createCredentialMut).toHaveBeenCalledWith({
       variables: { id: "dpg-1", username: "rotated" },
     });
@@ -145,30 +148,24 @@ describe("useDatabaseCredentials createCredential", () => {
     );
   });
 
+  // w6/446: as on Render, the new row is the confirmation.
+  it("toasts nothing for a create on a running database", async () => {
+    createCredentialMut.mockResolvedValue({ data: {} });
+    expect(await refusalOf("rotated")).toBeNull();
+  });
+
   // w34-routine/598: a suspended database applies the new default only after a
   // resume, and its connection info reads the previous one until then.
-  it.each([
-    [
-      false,
-      "rotated is now the default credential. Its password is in the connection info.",
-    ],
-    [
-      true,
+  it("says when a suspended database's new default applies", async () => {
+    createCredentialMut.mockResolvedValue({ data: {} });
+    const { result } = renderHook(() => useDatabaseCredentials("dpg-1", true));
+    await act(async () => {
+      await result.current.createCredential("rotated");
+    });
+    expect(toastSuccess).toHaveBeenCalledExactlyOnceWith(
       "rotated is now the default credential. Connection info switches to it once you resume the database.",
-    ],
-  ])(
-    "says when the new default applies (suspended: %s)",
-    async (suspended, message) => {
-      createCredentialMut.mockResolvedValue({ data: {} });
-      const { result } = renderHook(() =>
-        useDatabaseCredentials("dpg-1", suspended),
-      );
-      await act(async () => {
-        await result.current.createCredential("rotated");
-      });
-      expect(toastSuccess).toHaveBeenCalledExactlyOnceWith(message);
-    },
-  );
+    );
+  });
 
   // w34-routine/598: the way out of a refused delete is the server's sentence.
   it("shows why a delete waits for a resume", async () => {
@@ -190,32 +187,24 @@ describe("useDatabaseCredentials createCredential", () => {
     createCredentialMut.mockRejectedValue(
       uncodedGraphQLError('bad request: user "analytics" already exists'),
     );
-    const { result } = renderHook(() => useDatabaseCredentials("dpg-1", false));
-    await act(async () => {
-      await result.current.createCredential("analytics");
-    });
-    expect(toastError).toHaveBeenCalledWith('User "analytics" already exists');
+    expect(await refusalOf("analytics")).toBe(
+      'User "analytics" already exists',
+    );
   });
 
   // w5/166: the browser's "Failed to fetch" is untranslated and names
-  // nothing the user can act on, so the toast reads the copy alone.
-  it("shows reason-less copy for a transport failure, in the user's language", async () => {
+  // nothing the user can act on, so the dialog reads Render's copy alone.
+  it("answers Render's sentence for a transport failure, in the user's language", async () => {
     createCredentialMut.mockRejectedValue(new TypeError("Failed to fetch"));
-    const { result } = renderHook(() => useDatabaseCredentials("dpg-1", false));
-    await act(async () => {
-      await result.current.createCredential("analytics");
-    });
-    expect(toastError).toHaveBeenLastCalledWith(
-      "Couldn't create the credential. Please try again.",
+    expect(await refusalOf("analytics")).toBe(
+      "We weren't able to create this credential. Refresh and try again?",
     );
 
     await i18n.changeLanguage("zh");
     try {
-      const zh = renderHook(() => useDatabaseCredentials("dpg-1", false));
-      await act(async () => {
-        await zh.result.current.createCredential("analytics");
-      });
-      expect(toastError).toHaveBeenLastCalledWith("无法创建凭据，请重试。");
+      expect(await refusalOf("analytics")).toBe(
+        "无法创建此凭据。要刷新后重试吗？",
+      );
     } finally {
       await i18n.changeLanguage("en");
     }
@@ -235,11 +224,7 @@ describe("useDatabaseCredentials createCredential", () => {
         ],
       }),
     );
-    const { result } = renderHook(() => useDatabaseCredentials("dpg-1", false));
-    await act(async () => {
-      expect(await result.current.createCredential("rotated")).toBe(false);
-    });
-    expect(toastError).toHaveBeenLastCalledWith(
+    expect(await refusalOf("rotated")).toBe(
       "This action is limited to admins.",
     );
 

@@ -1284,6 +1284,12 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "Add-user validation: Render's add-user form takes a username of at most {max} (50) characters (w6/290)",
   },
+  "databases.accessCredentialNameInvalid": {
+    message:
+      "Use only lowercase letters, digits, and underscores; start with a letter or underscore.",
+    description:
+      "New Default Credential validation: the typed username breaks the character rule Render's add-user form checks (w6/446)",
+  },
   "databases.accessCredentialNameTaken": {
     message: "Username already exists.",
     description:
@@ -1336,11 +1342,6 @@ const enDatabases: Record<string, TranslationEntry> = {
       "The default credential can't be deleted. Add a new default credential first.",
     description: "Why the delete button is disabled on the default credential",
   },
-  "databases.accessCredentialCreated": {
-    message:
-      "{name} is now the default credential. Its password is in the connection info.",
-    description: "Toast after creating a credential",
-  },
   "databases.accessCredentialCreatedSuspended": {
     message:
       "{name} is now the default credential. Connection info switches to it once you resume the database.",
@@ -1348,8 +1349,10 @@ const enDatabases: Record<string, TranslationEntry> = {
       "Toast after creating a credential on a suspended database: connection info keeps the previous default until a resume applies the new one",
   },
   "databases.accessCredentialError": {
-    message: "Couldn't create the credential. Please try again.",
-    description: "Toast when creating a credential fails",
+    message:
+      "We weren't able to create this credential. Refresh and try again?",
+    description:
+      "Shown in the New Default Credential dialog when creating the credential fails and bex-api gives no reason, Render's own sentence (w6/446)",
   },
   "databases.accessCredentialDeleted": {
     message: "Revocation requested for {name}.",

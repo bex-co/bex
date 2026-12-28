@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  MAX_TYPED_CREDENTIAL_USERNAME,
   generatedCredentialUsername,
   isReservedPostgresDatabaseName,
   isReservedPostgresRole,
@@ -67,79 +68,55 @@ describe("reservedRoleOwner", () => {
   });
 });
 
-// w6/197: a credential created with no username gets one, as on Render.
+// w6/197, w6/446: a credential created with no username gets one, in the format
+// Render's dashboard bundle generates: `<database name>_<4 characters>_user`.
 describe("generatedCredentialUsername", () => {
-  it("is the owner role, an underscore and six random hex characters", () => {
-    const name = generatedCredentialUsername("shop_user");
-    expect(name).toMatch(/^shop_user_[0-9a-f]{6}$/);
-    expect(generatedCredentialUsername("shop_user", "a1b2c3")).toBe(
-      "shop_user_a1b2c3",
+  it("is the database's name, four random characters and user", () => {
+    expect(generatedCredentialUsername("shop")).toMatch(
+      /^shop_[a-z0-9]{4}_user$/,
     );
   });
 
-  it("draws a new suffix each time", () => {
+  it("draws new characters each time", () => {
     const names = new Set(
-      Array.from({ length: 20 }, () =>
-        generatedCredentialUsername("shop_user"),
-      ),
+      Array.from({ length: 20 }, () => generatedCredentialUsername("shop")),
     );
     expect(names.size).toBeGreaterThan(1);
   });
 
-  it("stays a valid, unreserved role within the 63-byte limit", () => {
-    const owner = `${"d".repeat(58)}_user`;
-    const name = generatedCredentialUsername(owner, "zzzzzz");
-    expect(name).toBe(`${"d".repeat(56)}_zzzzzz`);
-    expect(name).toHaveLength(63);
-    for (const o of [owner, "shop_user", null, undefined, "", "pg_x_user"]) {
-      const n = generatedCredentialUsername(o);
-      expect(isValidPostgresIdentifier(n)).toBe(true);
-      expect(isReservedPostgresRole(n)).toBe(false);
-    }
+  it.each([
+    ["My Shop", "my_shop"],
+    ["qa-20261221-pg", "qa20261221pg"],
+    ["Café №7 (EU)", "caf_7_eu"],
+    ["2026 _orders", "orders"],
+    ["_internal", "internal"],
+    ["a".repeat(60), "a".repeat(40)],
+    ["1".repeat(45) + "b", "b"],
+  ])("folds %j to %s as Render does", (databaseName, stem) => {
+    expect(generatedCredentialUsername(databaseName, "k3x9")).toBe(
+      `${stem}_k3x9_user`,
+    );
   });
 
-  it("starts from user when the owner role is unknown, invalid or reserved", () => {
-    for (const owner of [null, undefined, "", "Not-Valid", "pg_x_user"]) {
-      expect(generatedCredentialUsername(owner, "a1b2c3")).toBe("user_a1b2c3");
-    }
-  });
-
-  // The owner is legal but the generated name is not: `pg` and `cnpg` pass
-  // the role rule, yet `pg_<hex>` and `cnpg_<hex>` trip its prefixes, which
-  // CreateCredential refuses (POSTGRES_IDENTIFIER_RESERVED). A blank Create
-  // must never offer a name bex-api refuses.
-  it.each([["pg"], ["cnpg"]])(
-    "falls back to user when the owner %j would generate a reserved name",
-    (owner) => {
-      expect(generatedCredentialUsername(owner, "a1b2c3")).toBe("user_a1b2c3");
+  // Render falls back for a name with nothing left and for `pg`. Its `pg_…`
+  // names and CNPG's are ones bex-api refuses (POSTGRES_IDENTIFIER_RESERVED),
+  // so a blank Create never sends them either.
+  it.each(["", "2026", "数据库", "pg", "PG", "pg shop", "cnpg", "cnpg_app"])(
+    "starts from database when %j leaves no usable name",
+    (databaseName) => {
+      expect(generatedCredentialUsername(databaseName, "k3x9")).toBe(
+        "database_k3x9_user",
+      );
     },
   );
 
-  // The generator's whole output range stays inside what ValidateRoleIdentifier
-  // accepts: a valid, unreserved identifier within the 63-byte limit, for
-  // every owner the dashboard can observe (including prefix-trap owners and
-  // over-long ones).
-  it("never generates a name the backend refuses", () => {
-    const owners = [
-      "pg",
-      "cnpg",
-      "p",
-      "c",
-      "cnp",
-      "pg_",
-      "user",
-      "shop_user",
-      `${"o".repeat(62)}`,
-      `${"o".repeat(63)}`,
-      null,
-      undefined,
-      "",
-    ];
-    for (const owner of owners) {
-      const name = generatedCredentialUsername(owner);
+  // The dialog holds a typed username to the same three rules.
+  it("never generates a username the dialog or bex-api refuses", () => {
+    for (const databaseName of VECTORS.map((v) => repeated(v.name, v.repeat))) {
+      const name = generatedCredentialUsername(databaseName);
       expect(isValidPostgresIdentifier(name)).toBe(true);
-      expect(isReservedPostgresRole(name)).toBe(false);
-      expect(Buffer.byteLength(name, "utf8")).toBeLessThanOrEqual(63);
+      expect(reservedRoleOwner(name, "credential")).toBeNull();
+      expect(name.length).toBeLessThanOrEqual(MAX_TYPED_CREDENTIAL_USERNAME);
     }
   });
 });

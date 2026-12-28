@@ -388,6 +388,8 @@ const jaDatabases: Record<string, string> = {
     "指定しない場合はランダムに生成されます",
   "databases.accessCredentialNameTooLong":
     "ユーザー名は {max} 文字以内にしてください。",
+  "databases.accessCredentialNameInvalid":
+    "小文字の英字、数字、アンダースコアのみを使用し、英字またはアンダースコアで始めてください。",
   "databases.accessCredentialNameTaken": "このユーザー名はすでに存在します。",
   "databases.accessCredentialCreateTitle": "新しいデフォルトの認証情報",
   "databases.accessCredentialCreateWarning":
@@ -402,12 +404,10 @@ const jaDatabases: Record<string, string> = {
   "databases.accessCredentialDeleteConfirm": "認証情報を削除",
   "databases.accessCredentialDefaultLocked":
     "デフォルトの認証情報は削除できません。先に新しいデフォルトの認証情報を追加してください。",
-  "databases.accessCredentialCreated":
-    "{name} が新しいデフォルトの認証情報になりました。パスワードは接続情報に表示されます。",
   "databases.accessCredentialCreatedSuspended":
     "{name} が新しいデフォルトの認証情報になりました。データベースを再開すると、接続情報がこの認証情報に切り替わります。",
   "databases.accessCredentialError":
-    "認証情報を作成できませんでした。もう一度お試しください。",
+    "この認証情報を作成できませんでした。ページを更新してもう一度お試しください。",
   "databases.accessCredentialDeleted": "{name} の失効をリクエストしました。",
   "databases.accessCredentialDeleteError":
     "{name} を削除できませんでした。もう一度お試しください。",

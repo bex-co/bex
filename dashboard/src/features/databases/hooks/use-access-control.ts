@@ -98,9 +98,7 @@ export function useDatabaseAllowList(id: string) {
 /**
  * Reads + edits a database's credentials, Render's (w5/m265): a new
  * credential becomes the default and its password is read through the
- * connection info, never echoed. On a suspended database a new default
- * applies only after a resume, so the toast does not send the user to the
- * connection info yet (w34-routine/598).
+ * connection info, never echoed.
  */
 export function useDatabaseCredentials(id: string, suspended: boolean) {
   const { t } = useTranslations();
@@ -142,34 +140,34 @@ export function useDatabaseCredentials(id: string, suspended: boolean) {
     [client, id],
   );
 
+  /**
+   * Resolves null once created, else the refusal the dialog shows: Render's
+   * sentence, unless bex-api says why (w6/446). As on Render the new row is
+   * the confirmation, with no toast, except on a suspended database, where
+   * connection info keeps the old default until a resume (w34-routine/598).
+   */
   const createCredential = useCallback(
-    async (name: string): Promise<boolean> => {
+    async (name: string): Promise<string | null> => {
       try {
         const res = await createCredentialMut({
           variables: { id, username: name },
         });
         storeCredentials(res.data?.createDatabaseCredential);
-        toast.success(
-          t(
-            suspended
-              ? "databases.accessCredentialCreatedSuspended"
-              : "databases.accessCredentialCreated",
-            { name },
-          ),
-        );
-        return true;
+        if (suspended) {
+          toast.success(
+            t("databases.accessCredentialCreatedSuspended", { name }),
+          );
+        }
+        return null;
       } catch (e) {
-        toast.error(
-          hasGraphQLErrorCode(e, "POSTGRES_IDENTIFIER_RESERVED")
-            ? t(
-                reservedRoleMessageKey[
-                  reservedRoleOwner(name, "credential") ?? "postgres"
-                ],
-                { name },
-              )
-            : adminOnlyErrorMessage(e, t("databases.accessCredentialError"), t),
-        );
-        return false;
+        return hasGraphQLErrorCode(e, "POSTGRES_IDENTIFIER_RESERVED")
+          ? t(
+              reservedRoleMessageKey[
+                reservedRoleOwner(name, "credential") ?? "postgres"
+              ],
+              { name },
+            )
+          : adminOnlyErrorMessage(e, t("databases.accessCredentialError"), t);
       }
     },
     [createCredentialMut, storeCredentials, id, suspended, t],
