@@ -88,6 +88,7 @@ func newAddedGroupStack(t *testing.T) addedGroupStack {
 	svc.EnvironmentProtection = groups.Protection
 	svc.EnvGroups = groups
 	svc.EnvGroupWritesOwed = envgroups.GroupWritesOwed(groups)
+	svc.EnvGroupRollTargets = envgroups.GroupRollTargets(groups)
 	svc.EnvGroupPlacements = envgroups.GroupPlacements(groups)
 	sec := &secrets.Service{Base: svc.Base, Store: kv, Rollout: groups.Rollout}
 	svc.EnvSeeder, svc.EnvNames, svc.EnvCopier = sec, sec, secrets.NewEnvCopier(sec)

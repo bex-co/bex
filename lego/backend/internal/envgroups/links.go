@@ -41,6 +41,28 @@ func mountsGroup(a *appv1alpha1.App, gid string) bool {
 	return slices.Contains(env, envSecretName(gid)) || slices.Contains(files, filesSecretName(gid))
 }
 
+// linkWaits reports whether a, the service one link of group gid names, takes
+// a deploying save of the group at its next deploy rather than now: the
+// decision rollLink makes, and the one the Blueprint plan asks of it
+// (GroupRollTargets). A service that no longer mounts the group answers
+// core.ErrNotFound.
+func linkWaits(a *appv1alpha1.App, gid string) (bool, error) {
+	if !mountsGroup(a, gid) {
+		return false, core.ErrNotFound
+	}
+	// A suspended service deploys nothing, so a deploying group save leaves it
+	// pending for its next deploy, like an Auto-Deploy-off service, instead of
+	// filing a deploy the reconciler would cancel (w4/m234).
+	// Render: "If you make changes to an environment group (including
+	// deleting it), Render kicks off a new deploy for every linked service
+	// that has autodeploys enabled". That holds for "Save, rebuild, and
+	// deploy" too: a service whose owner turned Auto-Deploy off takes the
+	// group's values at its next deploy (w4/m740). A build source reads the
+	// group at its next build, which is triggered separately: a group save
+	// (rebuild included) never builds it (Render, autoDeployGated).
+	return a.Spec.Suspended || autoDeployGated(a), nil
+}
+
 // mountedGroups returns the ids of the groups a's spec references.
 func mountedGroups(a *appv1alpha1.App) []string {
 	var gids []string

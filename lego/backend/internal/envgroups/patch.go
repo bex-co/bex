@@ -451,27 +451,8 @@ func (s *Service) rollLink(ctx context.Context, gid, serviceID string, saveMode 
 	if err != nil {
 		return false, err
 	}
-	if !mountsGroup(a, gid) {
-		return false, core.ErrNotFound
-	}
-	// A build source reads the group at its next build, which is triggered
-	// separately: a group save (rebuild included) never builds it (Render).
-	if core.IsBuildSource(a) {
-		return true, nil
-	}
-	// A suspended service deploys nothing, so a deploying group save leaves it
-	// pending for its next deploy, like an Auto-Deploy-off service, instead of
-	// filing a deploy the reconciler would cancel (w4/m234).
-	if a.Spec.Suspended {
-		return true, nil
-	}
-	// Render: "If you make changes to an environment group (including
-	// deleting it), Render kicks off a new deploy for every linked service
-	// that has autodeploys enabled". That holds for "Save, rebuild, and
-	// deploy" too: a service whose owner turned Auto-Deploy off takes the
-	// group's values at its next deploy (w4/m740).
-	if autoDeployGated(a) {
-		return true, nil
+	if waits, err := linkWaits(a, gid); err != nil || waits {
+		return waits, err
 	}
 	if saveMode == SaveModeRebuild && buildable(a) {
 		_, err := s.rebuildLinked(ctx, a)

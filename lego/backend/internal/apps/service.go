@@ -372,6 +372,12 @@ type Service struct {
 	// envgroups.GroupWritesOwed; nil plans every existing group's variables
 	// as changed, failing closed.
 	EnvGroupWritesOwed func(ctx context.Context, name string, literals map[string]string, generates []string) (bool, error)
+	// EnvGroupRollTargets names, by public id, the linked services the roll
+	// EnvGroups.ApplyEnvGroup returns for the existing group it names would
+	// deploy, writing nothing, so a plan that writes the group's variables
+	// names each redeploy (w7/115). The composition root wires
+	// envgroups.GroupRollTargets; nil names none.
+	EnvGroupRollTargets func(ctx context.Context, name string) ([]string, error)
 	// EnvGroupCreatesFit reports how many of creates new groups fit under
 	// the workspace's group limit, and the refusal the first past it gets,
 	// so a plan refuses a file whose groups fit one at a time but not

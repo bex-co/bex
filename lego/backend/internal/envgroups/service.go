@@ -2551,6 +2551,42 @@ func GroupWritesOwed(s *Service) func(ctx context.Context, name string, literals
 	}
 }
 
+// GroupRollTargets is s's answer to the Blueprint plan's question for an
+// existing group whose variables the sync writes: which linked services does
+// the roll ApplyEnvGroup returns deploy (w7/115)? It names each by public id,
+// judged as rollLink judges it (linkWaits, with rollLink's relation) on the
+// group's link set as it stands, and writes nothing. A service that is gone,
+// or that the caller may not edit, is left out: the roll deploys neither. A
+// group that does not exist links nothing. A function, not a Service method,
+// so the verb sweeps do not take it for a verb.
+func GroupRollTargets(s *Service) func(ctx context.Context, name string) ([]string, error) {
+	return func(ctx context.Context, name string) ([]string, error) {
+		name, err := core.TrimmedLabel(name)
+		if err != nil {
+			return nil, err
+		}
+		g, found, err := s.findGroupByName(ctx, name)
+		if err != nil || !found || s.Client == nil {
+			return nil, err
+		}
+		appCtx := core.WithBuildSources(core.WithWorkspace(ctx, g.TenantID))
+		var deployed []string
+		for _, serviceID := range g.ServiceLinks {
+			a, err := s.GetApp(appCtx, core.RelCanCreate, serviceID)
+			if errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if waits, err := linkWaits(a, g.ID); err == nil && !waits {
+				deployed = append(deployed, core.AppPublicID(a))
+			}
+		}
+		return deployed, nil
+	}
+}
+
 // LinkEnvGroup links the named group to a service for the blueprint apply path
 // (w1/m35's `fromGroup`). Unknown group name is an error (the apply pre-flights
 // existence, but this guards the direct call too) — findGroupByName's workspace

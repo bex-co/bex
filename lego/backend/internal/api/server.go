@@ -1538,6 +1538,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		appsSvc.EnvGroupPlacements = envgroups.GroupPlacements(envGroupsSvc)
 		appsSvc.EnvGroupProtectedLink = envgroups.GroupProtectedLink(envGroupsSvc)
 		appsSvc.EnvGroupWritesOwed = envgroups.GroupWritesOwed(envGroupsSvc)
+		appsSvc.EnvGroupRollTargets = envgroups.GroupRollTargets(envGroupsSvc)
 		appsSvc.EnvGroupCreatesFit = envgroups.GroupCreatesFit(envGroupsSvc)
 		appsSvc.EnvGroupRename = envgroups.GroupRename(envGroupsSvc)
 	}

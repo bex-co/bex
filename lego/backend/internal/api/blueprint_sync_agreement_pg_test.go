@@ -735,6 +735,11 @@ func (s approvedSync) disagreements(known releases) []string {
 			default:
 				continue
 			}
+			// A service update that changes no field is the redeploy a group's
+			// changed variables open (w7/115).
+			if action.Kind == apps.BlueprintResourceService && len(action.ChangedFields) == 0 && len(deploys[key]) == 0 {
+				disagree("the plan redeploys %s, and the sync opens no deploy", key)
+			}
 			specPaths := serviceSpecPaths
 			if action.Kind != apps.BlueprintResourceService {
 				specPaths = datastoreSpecPaths
@@ -904,6 +909,16 @@ func (a *agreementPG) agrees(t *testing.T, known releases) approvedSync {
 	return s
 }
 
+// entry is the plan's entry of kind and name.
+func (s approvedSync) entry(kind apps.BlueprintResourceKind, name string) apps.BlueprintPlanAction {
+	for _, action := range s.plan.Actions {
+		if action.Kind == kind && action.Name == name {
+			return action
+		}
+	}
+	return apps.BlueprintPlanAction{}
+}
+
 // replacement is the path of the plan's entry of what service name's deploy
 // replaces (image, build or commit), "" for none.
 func (s approvedSync) replacement(name string) string {
@@ -1050,7 +1065,9 @@ func TestPGABlueprintSyncDoesWhatItsPlanSays(t *testing.T) {
 
 	t.Run("environment group", func(t *testing.T) {
 		a := newAgreementPG(t)
-		var known releases
+		// The redeploy a group's variables open reruns the release web serves,
+		// the last pull of its tag.
+		known := releases{pulls: map[string]string{fmt.Sprintf("docker.io/library/nginx@sha256:%064x", 1): "docker.io/library/nginx:1.27"}}
 		const web = "services:\n- type: web\n  name: web\n  runtime: image\n  plan: free\n  image: {url: docker.io/library/nginx:1.27}\n  envVars:\n  - fromGroup: shared\n"
 		a.file = web + "envVarGroups:\n- name: shared\n  envVars:\n  - key: A\n    value: \"1\"\n- name: other\n  envVars:\n  - key: B\n    value: \"1\"\n"
 		a.agrees(t, known)
@@ -1059,20 +1076,11 @@ func TestPGABlueprintSyncDoesWhatItsPlanSays(t *testing.T) {
 			"envVarGroups:\n- name: shared\n  envVars:\n  - key: A\n    value: \"2\"\n- name: other\n  envVars:\n  - key: B\n    value: \"1\"\n"
 		a.agrees(t, known)
 		a.live(t, "web", fmt.Sprintf("docker.io/library/nginx@sha256:%064x", 1))
-		// A group's variable alone redeploys web, a linked service, which the
-		// plan lists as unchanged: w7/115, found by this test. When the plan
-		// names that deploy, this disagreement goes, and so does this case's
-		// exception.
+		// A group's variable alone redeploys web, a linked service, and the
+		// plan names that redeploy on web's entry (w7/115, found by this test).
 		a.file = strings.Replace(a.file, "value: \"2\"", "value: \"3\"", 1)
-		s, _ := a.planThenApprove(t)
-		got := s.disagreements(known)
-		if !slices.Contains(got, "the sync deploys service web, which the plan leaves as it is") {
-			t.Errorf("disagreements = %q; w7/115's is gone, so drop this exception and check the sync with agrees", got)
-		}
-		for _, d := range got {
-			if !strings.HasPrefix(d, "the sync deploys service web,") && !strings.HasPrefix(d, "the sync writes service web (") {
-				t.Errorf("%s", d)
-			}
+		if s := a.agrees(t, known); !strings.Contains(s.entry(apps.BlueprintResourceService, "web").Message, "environment group shared") {
+			t.Errorf("web's entry = %+v, want it to name the redeploy group shared's variables open", s.entry(apps.BlueprintResourceService, "web"))
 		}
 	})
 

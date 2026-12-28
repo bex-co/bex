@@ -18,10 +18,13 @@ package envgroups
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // linkedBlueprintGroup is group shared (A=1) linked to the store-managed web
@@ -101,5 +104,61 @@ func TestApplyEnvGroupUnchangedOwesNoRoll(t *testing.T) {
 	}
 	if len(rec.rows) != 1 || rec.rows[0].Trigger != store.TriggerConfigChange {
 		t.Fatalf("dashboard edit deploy rows = %+v, want one config_change", rec.rows)
+	}
+}
+
+// w7/115: GroupRollTargets names exactly the services the roll ApplyEnvGroup
+// returns deploys, so a Blueprint plan that writes the group lists each
+// redeploy: a service the roll deploys, and none it leaves for the next
+// deploy (suspended, Auto-Deploy off) or no longer reaches (unlinked).
+func TestGroupRollTargetsAgreeWithApplyEnvGroupsRoll(t *testing.T) {
+	ctx := testCtx()
+	rec := &recordingDeploys{}
+	svc := newService(newFakeStore(), managedApp("web"), managedApp("paused"), managedApp("gated"), managedApp("gone"))
+	svc.Rollout = &rollout.Tracker{Store: rec}
+	if _, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "1"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"web", "paused", "gated", "gone"} {
+		if err := svc.LinkEnvGroup(ctx, "shared", name); err != nil {
+			t.Fatalf("LinkEnvGroup %s: %v", name, err)
+		}
+	}
+	edit := func(name string, change func(*appv1alpha1.App)) {
+		a := getApp(t, svc.Client, name)
+		change(a)
+		if err := svc.Client.Update(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("paused", func(a *appv1alpha1.App) { a.Spec.Suspended = true })
+	edit("gated", func(a *appv1alpha1.App) { a.Spec.Repo, a.Spec.AutoDeploy = "https://github.com/acme/gated", false })
+	edit("gone", func(a *appv1alpha1.App) { a.Spec.EnvFromSecrets, a.Spec.FilesFromSecrets = nil, nil })
+	rec.rows = nil
+	svc.Base.Clock = func() time.Time { return time.Unix(2_000_000, 0).UTC() }
+
+	targets, err := GroupRollTargets(svc)(ctx, " shared ")
+	if err != nil || !slices.Equal(targets, []string{"srv-web"}) {
+		t.Fatalf("targets = %v, %v; want srv-web alone", targets, err)
+	}
+	if len(rec.rows) != 0 {
+		t.Fatalf("the question opened deploys %+v", rec.rows)
+	}
+	roll, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "2"}, nil, nil)
+	if err != nil || roll == nil {
+		t.Fatalf("ApplyEnvGroup = %v, %v; want a roll", roll != nil, err)
+	}
+	if err := roll(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	var deployed []string
+	for _, row := range rec.rows {
+		deployed = append(deployed, row.AppID)
+	}
+	if !slices.Equal(deployed, targets) {
+		t.Errorf("the roll deployed %v, and the targets were %v", deployed, targets)
+	}
+	if targets, err := GroupRollTargets(svc)(ctx, "absent"); err != nil || len(targets) != 0 {
+		t.Errorf("an absent group's targets = %v, %v; want none", targets, err)
 	}
 }

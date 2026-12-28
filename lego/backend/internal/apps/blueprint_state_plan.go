@@ -87,6 +87,9 @@ func (s *Service) blueprintActionPlan(ctx context.Context, ir BlueprintIR, st pa
 	if err != nil {
 		return BlueprintPlan{}, false, err
 	}
+	if err := resolver.planGroupRedeploys(ctx, plan.Actions); err != nil {
+		return BlueprintPlan{}, false, err
+	}
 	if err := resolver.refuseStackMaintenancePages(ctx); err != nil {
 		return BlueprintPlan{}, false, err
 	}
@@ -169,6 +172,13 @@ type blueprintActionResolver struct {
 	// finals is the App the sync leaves each declared service as, a create's
 	// approximated from its declaration (refuseStackMaintenancePages).
 	finals map[string]*appv1alpha1.App
+	// groupVarWrites are the existing groups whose variables the plan lists
+	// as written, by declared name, each mapped to whether the plan read the
+	// group's values to know it (planEnvGroupVars). ownDeploys are the
+	// existing services whose own entry opens a deploy, which a changed
+	// group's roll skips (planGroupRedeploys).
+	groupVarWrites map[string]bool
+	ownDeploys     map[string]bool
 }
 
 // readsEnvValues reports whether the plan's caller may read the values it
@@ -895,6 +905,10 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 		// (envgroups' selectServedBuild), and a suspended service deploys
 		// nothing.
 		if r.service != nil && !current.Spec.Suspended && r.service.syncDeploysSpec(current, served, probe, storeWrite) {
+			if r.ownDeploys == nil {
+				r.ownDeploys = map[string]bool{}
+			}
+			r.ownDeploys[resource.Name] = true
 			if err := r.planReplacedRelease(ctx, &action, current, probe); err != nil {
 				return BlueprintPlanAction{}, err
 			}
@@ -1399,9 +1413,89 @@ func (r *blueprintActionResolver) planEnvGroupVars(ctx context.Context, action *
 	}
 	if owed {
 		addChangedFields(action, "envVars")
+		if r.groupVarWrites == nil {
+			r.groupVarWrites = map[string]bool{}
+		}
+		r.groupVarWrites[name] = known
 	}
 	if !known {
 		action.Message = envGroupValuesUnread
+	}
+	return nil
+}
+
+// planGroupRedeploys names in actions each deploy that the roll of a group
+// whose variables the sync writes opens (ApplyEnvGroup's roll, run by
+// rollStackEnvGroups once the service writes are done), as the
+// EnvGroupRollTargets seam judges them. A declared service it deploys
+// becomes an update that says so; one this file does not declare is named
+// on the group's own entry. A service whose own entry opens a deploy is left
+// as it is: the roll skips it, and its release reads the group's new values
+// (w4/633). The redeploys of a group whose values the plan cannot read are
+// only possible, as its write is. Until then a sync that changed a group's
+// variables redeployed services its plan listed as unchanged (w7/115).
+func (r *blueprintActionResolver) planGroupRedeploys(ctx context.Context, actions []BlueprintPlanAction) error {
+	if len(r.groupVarWrites) == 0 || r.service == nil || r.service.EnvGroupRollTargets == nil {
+		return nil
+	}
+	services, err := r.liveServices(ctx)
+	if err != nil {
+		return err
+	}
+	names := make(map[string]string, len(services)) // public id -> service name
+	for name, app := range services {
+		names[core.AppPublicID(app)] = name
+	}
+	entry := func(kind BlueprintResourceKind, name string) int {
+		return slices.IndexFunc(actions, func(a BlueprintPlanAction) bool {
+			return a.Kind == kind && a.Name == name && a.Operation != BlueprintPlanDetach
+		})
+	}
+	read, unread := map[int][]string{}, map[int][]string{} // groups, by service entry
+	for _, group := range slices.Sorted(maps.Keys(r.groupVarWrites)) {
+		ids, err := r.service.EnvGroupRollTargets(ctx, r.liveEnvGroupName(group))
+		if err != nil {
+			return err
+		}
+		known := r.groupVarWrites[group]
+		var undeclared []string
+		for _, id := range ids {
+			name := cmp.Or(names[id], id)
+			switch i := entry(BlueprintResourceService, name); {
+			case i < 0:
+				undeclared = append(undeclared, name)
+			case r.ownDeploys[name]: // the roll skips it
+			case known:
+				read[i] = append(read[i], group)
+			default:
+				unread[i] = append(unread[i], group)
+			}
+		}
+		if i := entry(BlueprintResourceEnvVarGroup, group); i >= 0 && len(undeclared) > 0 {
+			linked := pluralPhrase("linked service", "linked services", undeclared)
+			if known {
+				appendPlanMessage(&actions[i], "redeploys "+linked)
+			} else {
+				actions[i].Message += " A change redeploys " + linked + "."
+			}
+		}
+	}
+	for i := range actions {
+		if len(read[i])+len(unread[i]) == 0 {
+			continue
+		}
+		action := &actions[i]
+		if action.Operation != BlueprintPlanUpdate {
+			action.Associate = action.Operation == BlueprintPlanAssociate
+			action.Operation = BlueprintPlanUpdate
+		}
+		action.sheds = false // a deploy meets the dunning gate (serviceDunningHolds)
+		if groups := read[i]; len(groups) > 0 {
+			appendPlanMessage(action, "redeploys to take the new variables of "+pluralPhrase("environment group", "environment groups", groups))
+		}
+		if groups := unread[i]; len(groups) > 0 {
+			appendPlanMessage(action, "may redeploy, if the variables of "+pluralPhrase("environment group", "environment groups", groups)+" change (this plan cannot read them)")
+		}
 	}
 	return nil
 }
