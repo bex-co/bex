@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -78,6 +79,20 @@ func TestClientCreateSendsTenantKeyAndMapsStatus(t *testing.T) {
 	}
 	if gotBody.ResourceRequests.CPU != "125m" || gotBody.ResourceRequests.Memory != "128Mi" {
 		t.Errorf("requests = %+v, want overcommit 125m/128Mi", gotBody.ResourceRequests)
+	}
+}
+
+// w9-routine/180: OpenSandbox gets a create's env and entrypoint unescaped. Its
+// Kubernetes path escapes them once, so an escape here would reach the sandbox.
+func TestClientCreateSendsDollarsAsTheyAre(t *testing.T) {
+	svc, got := recordingUpstream(t)
+	env := map[string]string{"QA_A": "pa$$word", "QA_B": "x$(QA_A)y", "QA_C": "$(NOT_SET)"}
+	entrypoint := []string{"/bin/sh", "-c", `echo "$$ $1"`, "_", "/srv/a$$b$(QA_A)"}
+	if _, err := svc.Client.Create(context.Background(), "", "img:1", entrypoint, osResourceLimits{CPU: "500m", Memory: "512Mi"}, 0, env, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(got.Env, env) || !slices.Equal(got.Entrypoint, entrypoint) {
+		t.Errorf("OpenSandbox got env %q and entrypoint %q, want %q and %q", got.Env, got.Entrypoint, env, entrypoint)
 	}
 }
 

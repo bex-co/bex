@@ -231,6 +231,33 @@ func TestCreateInjectsSecretsAtDispatchAndNeverReturnsThem(t *testing.T) {
 	}
 }
 
+// w9-routine/180: a task, a follow-up message and a secret are dispatched as
+// they were written. The OpenSandbox server alone escapes the `$$` and
+// `$(NAME)` the kubelet would rewrite, so an escape here would reach the agent.
+func TestDollarsAreDispatchedAsWritten(t *testing.T) {
+	svc, st, lc, _ := secretSessionFixture(t)
+	const task, followUp, secret = "a Makefile with $$HOME and $(CC)", "insert $$1 too", "pa$$word$(HOME)"
+	in := createInput()
+	in.AgentConfig.Task = task
+	in.Secrets = []SecretInput{{Name: "DB_PASSWORD", Value: secret}}
+	view, err := svc.Create(caller("alice"), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lc.driverEnv["BEX_AGENT_PROMPT"] != task || lc.driverEnv["DB_PASSWORD"] != secret {
+		t.Errorf("first turn: prompt %q, secret %q; want %q, %q", lc.driverEnv["BEX_AGENT_PROMPT"], lc.driverEnv["DB_PASSWORD"], task, secret)
+	}
+	row := st.rows[view.ID]
+	row.Phase = PhaseCompleted
+	st.rows[view.ID] = row
+	if _, err := svc.Steer(caller("alice"), SteerRequest{SessionID: view.ID, Prompt: followUp}); err != nil {
+		t.Fatal(err)
+	}
+	if lc.driverEnv["BEX_AGENT_PROMPT"] != followUp || lc.driverEnv["DB_PASSWORD"] != secret {
+		t.Errorf("follow-up: prompt %q, secret %q; want %q, %q", lc.driverEnv["BEX_AGENT_PROMPT"], lc.driverEnv["DB_PASSWORD"], followUp, secret)
+	}
+}
+
 func TestAttachRefusesUnknownOrOversizedSecrets(t *testing.T) {
 	svc, st, lc, _ := secretSessionFixture(t)
 	in := createInput()

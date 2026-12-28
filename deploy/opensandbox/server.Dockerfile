@@ -44,8 +44,9 @@ RUN grep -qx "opensandbox-server==${OPENSANDBOX_SERVER_VERSION}" /tmp/opensandbo
 #   file WORKDIR boots, missing WORKDIRs are not created by the runtime, and
 #   removing WORKDIR at runtime never breaks pods/exec.
 # - w22/m1088: the sandbox container's env is exactly the create's: no
-#   OPENSANDBOX_EGRESS_* split without a network policy, and no EXECD of the
-#   server's own after the caller's.
+#   OPENSANDBOX_EGRESS_* split without a network policy, no EXECD of the
+#   server's own after the caller's, and no `$$` or `$(NAME)` the kubelet
+#   rewrites, in the entrypoint either (w9-routine/180).
 # - status.lastTransitionAt is the BatchSandbox phase condition's
 #   lastTransitionTime, not the creation time, so a suspend or resume event is
 #   dated when it completed.

@@ -210,6 +210,10 @@ func (s osSandbox) transitionAt() *time.Time {
 // required when an image is given, and `resourceLimits` is required when no
 // pool is referenced. bex resolves all of these from a template (never an
 // arbitrary caller image), so this is server-facing only.
+//
+// Env and Entrypoint go as they are: the server's Kubernetes path escapes the
+// `$$` and `$(NAME)` the kubelet would rewrite (deploy/opensandbox/patches/
+// server-caller-env.py), so an escape on this side would reach the sandbox.
 type createRequest struct {
 	Image            osImageSpec       `json:"image"`
 	Entrypoint       []string          `json:"entrypoint"`

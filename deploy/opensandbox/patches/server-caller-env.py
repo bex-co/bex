@@ -2,7 +2,7 @@
 
 Render reserves no env name, and bex-api passes a create's `env` to the
 OpenSandbox server unchanged. The server 0.2.2 changed it on the way to the
-sandbox's `sandbox` container in two places:
+sandbox's `sandbox` container in three ways:
 
 - `_build_create_workload_context` (opensandbox_server/services/k8s/
   create_helpers.py) runs `split_egress_env` on every create. That moves each
@@ -16,18 +16,30 @@ sandbox's `sandbox` container in two places:
   the last of two entries with one name, so a caller's EXECD was hidden.
   Nothing reads it any more: bex's bootstrap.sh starts no execd and reads no
   env (deploy/opensandbox/execd.Dockerfile), so the server adds nothing.
+- `_build_main_container` also put each value and each entrypoint argument in
+  the Pod as sent, where the kubelet reads `$$` as an escaped `$` and `$(NAME)`
+  as a variable of the container (w9-routine/180): a password `pa$$word`
+  arrived as `pa$word`, and an agent session's task, its secrets and an
+  imported image's WORKDIR changed the same way. Each `$` now goes in doubled,
+  and the kubelet's one pass gives back what was sent. A resume starts its Pod
+  from the same template, so it gets one pass too. Only this function doubles:
+  bex-api sends values as they are, and the server's Docker runtime, which
+  rewrites nothing, does not call it.
 
 server.Dockerfile runs this after the other server patches. It edits the
 installed modules, then sends a create shaped like bex-api's through the
 server's own create path for the Kubernetes BatchSandbox provider, and fails
-the build when an edit or a check fails: the `sandbox` container's env must be
-the request's, every name once, in its order. Drop it once upstream leaves a
-create's env alone without a network policy and stops setting EXECD.
+the build when an edit or a check fails: once the kubelet has read it, the
+`sandbox` container's env must be the request's, every name once, in its order,
+and its command bootstrap.sh and the request's entrypoint. Drop it once
+upstream leaves a create's env alone without a network policy, stops setting
+EXECD and escapes what the kubelet would rewrite.
 """
 
 import datetime
 import importlib.util
 import pathlib
+import re
 import sys
 import types
 
@@ -45,12 +57,15 @@ EXECD_ANCHOR = """    env_vars = [V1EnvVar(name=k, value=v) for k, v in env.item
     env_vars.append(V1EnvVar(name="EXECD", value="/opt/opensandbox/execd"))
 """
 EXECD_PATCHED = """    # bex (w22/m1088): the caller's env alone; bex's bootstrap.sh reads no EXECD.
-    env_vars = [V1EnvVar(name=k, value=v) for k, v in env.items()]
+    # bex (w9-routine/180): the kubelet rewrites `$$` and `$(NAME)` in env values
+    # and in the command, so each `$` goes in doubled and arrives as sent.
+    env_vars = [V1EnvVar(name=k, value=v and v.replace("$", "$$")) for k, v in env.items()]
+    entrypoint = [arg.replace("$", "$$") for arg in entrypoint]
 """
 
 # Every name OpenSandbox 0.2.2 or the v1.0.16 bootstrap.sh acted on, a name
-# upstream's split refuses, and ordinary ones around them. The order is
-# deliberately not sorted, so a reordering shows.
+# upstream's split refuses, every form the kubelet rewrites, and ordinary ones
+# around them. The order is deliberately not sorted, so a reordering shows.
 CALLER_ENV = {
     "Z_FIRST": "1",
     "OPENSANDBOX_EGRESS_FOO": "foo",
@@ -62,8 +77,14 @@ CALLER_ENV = {
     "EXECD_ENVS": "/root/marker",
     "EXECD_TOKEN": "t",
     "BEX_X": "b",
+    "DOLLARS": "pa$$word $$$ $",
+    "REFERENCE": "x$(DOLLARS)y $$(BEX_X)",
+    "NOT_A_REFERENCE": "$(NOT_SET) $BEX_X ${BEX_X} $(date $$",
     "A_LAST": "",
 }
+
+# bex-api's shape: a script of its own, then an imported image's WORKDIR.
+ENTRYPOINT = ["/bin/sh", "-c", 'echo "$1 $$ $(BEX_X)"; exec sleep infinity', "_", "/srv/a$$b$(BEX_X)"]
 
 
 def package_root() -> pathlib.Path:
@@ -91,6 +112,24 @@ class CapturingClient:
         return {**kwargs["body"], "metadata": {**kwargs["body"]["metadata"], "uid": "uid"}}
 
 
+def expand(value, env):
+    """What the kubelet makes of an env value or a command argument
+    (kubernetes third_party/forked/golang/expansion): `$$` is `$`, and `$(NAME)`
+    is NAME's value where env has it."""
+    return re.sub(r"\$(?:\$|\(([^)]*)\))", lambda m: "$" if m[1] is None else env.get(m[1], m[0]), value)
+
+
+def started(container):
+    """The env and the command the container's process gets. The kubelet expands
+    each env value with the ones before it, and the command with all of them."""
+    env = {}
+    for entry in container.get("env") or []:
+        if entry["name"] in env:
+            sys.exit(f"the sandbox container's env names {entry['name']} twice")
+        env[entry["name"]] = expand(entry["value"], env)
+    return env, [expand(arg, env) for arg in container["command"]]
+
+
 def create(env, network_policy=None):
     """Run a create shaped like bex-api's (internal/sandbox/client.go
     createRequest) through the server's create path; return the workload
@@ -101,7 +140,7 @@ def create(env, network_policy=None):
 
     body = {
         "image": {"uri": "alpine:3"},
-        "entrypoint": ["/bin/sh", "-c", "exec sleep infinity"],
+        "entrypoint": ENTRYPOINT,
         "resourceLimits": {"cpu": "1", "memory": "2Gi"},
         "env": env,
         "metadata": {"bex.co/owner": "check"},
@@ -139,10 +178,11 @@ def create(env, network_policy=None):
 
 def check() -> None:
     _, container = create(CALLER_ENV)
-    got = [(e["name"], e["value"]) for e in container.get("env") or []]
-    want = list(CALLER_ENV.items())
-    if got != want:
-        sys.exit(f"the sandbox container's env is {got}, want the caller's {want}")
+    env, command = started(container)
+    if list(env.items()) != list(CALLER_ENV.items()):
+        sys.exit(f"the sandbox starts with the env {env}, want the caller's {CALLER_ENV}")
+    if command != ["/opt/opensandbox/bootstrap.sh", *ENTRYPOINT]:
+        sys.exit(f"the sandbox starts {command}, want bootstrap.sh and the caller's {ENTRYPOINT}")
 
     _, container = create({})
     if container.get("env"):
@@ -164,4 +204,4 @@ if __name__ == "__main__":
     patch(root / "services" / "k8s" / "provider_common.py", EXECD_ANCHOR, EXECD_PATCHED,
           "_build_main_container's env")
     check()
-    print("sandbox env patched: the caller's env reaches the sandbox container unchanged")
+    print("sandbox env patched: the caller's env and entrypoint reach the sandbox's process unchanged")
