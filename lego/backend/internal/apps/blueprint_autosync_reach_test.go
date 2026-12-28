@@ -233,7 +233,7 @@ func TestNoChangesFirstPlanOfAManualBlueprintSettlesPaused(t *testing.T) {
 			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: recreateManifest}); err != nil {
 				t.Fatal(err)
 			}
-			claimForBlueprint(t, st, created.Blueprint.ID, "api")
+			manageAs(t, svc, created.Blueprint.ID, store.BlueprintClaimService, "api")
 			again, err := svc.PlanBlueprint(ctx, created.Blueprint.ID, "tea-a")
 			if err != nil || again.PlanningOutcome != PlanningNoChanges {
 				t.Fatalf("plan = %+v err=%v, want no_changes", again, err)

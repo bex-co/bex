@@ -122,7 +122,7 @@ func TestANoChangesReplanOfACreatedBlueprintLeavesItsFirstPlanForApprove(t *test
 	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: recreateManifest}); err != nil {
 		t.Fatal(err)
 	}
-	claimForBlueprint(t, st, res.Blueprint.ID, "api")
+	manageAs(t, svc, res.Blueprint.ID, store.BlueprintClaimService, "api")
 	plan, err := svc.PlanBlueprint(ctx, res.Blueprint.ID, "tea-a")
 	if err != nil || plan.PlanningOutcome != PlanningNoChanges {
 		t.Fatalf("plan = %+v err=%v, want no_changes", plan, err)

@@ -113,13 +113,42 @@ func releaseAppFinalizer(t *testing.T, ctx context.Context, cl client.Client, ke
 	}
 }
 
-// claimForBlueprint makes the workspace's service name the Blueprint bpID's,
-// as an apply that wrote it would: a plan finds no changes for a `created`
-// Blueprint only over resources it already manages, since one that no
-// Blueprint manages is associated (w36/m950).
-func claimForBlueprint(t *testing.T, st *fakeBlueprintStore, bpID, name string) {
+// manageAs makes the live resource kind/name of tea-a the Blueprint bpID's, as
+// an apply that wrote it leaves it, with its claim and its label: a plan finds
+// no changes for a `created` Blueprint only over resources it already manages,
+// since one that no Blueprint manages is associated (w36/m950).
+func manageAs(t *testing.T, svc *Service, bpID string, kind store.BlueprintClaimKind, name string) {
 	t.Helper()
-	if err := st.ClaimBlueprintResource(context.Background(), "tea-a", store.BlueprintClaimService, name, ids.BlueprintStorageID(bpID), ""); err != nil {
+	ctx, bpID := context.Background(), ids.BlueprintStorageID(bpID)
+	if err := svc.Blueprints.ClaimBlueprintResource(ctx, "tea-a", kind, name, bpID, ""); err != nil {
+		t.Fatal(err)
+	}
+	snap := &workspaceSnapshot{s: svc, tenantID: "tea-a"}
+	services, errServices := snap.services(ctx)
+	carriers, errCarriers := snap.buildSources(ctx)
+	databases, errDatabases := snap.databases(ctx)
+	keyValues, errKeyValues := snap.keyValues(ctx)
+	if err := errors.Join(errServices, errCarriers, errDatabases, errKeyValues); err != nil {
+		t.Fatal(err)
+	}
+	live := map[store.BlueprintResourceKey]client.Object{}
+	for name, app := range services {
+		live[store.BlueprintResourceKey{Kind: store.BlueprintClaimService, Name: name}] = app
+	}
+	for name, carrier := range carriers {
+		live[store.BlueprintResourceKey{Kind: store.BlueprintClaimBuildSource, Name: name}] = carrier
+	}
+	for i := range databases.Items {
+		live[store.BlueprintResourceKey{Kind: store.BlueprintClaimDatabase, Name: databases.Items[i].Spec.Name}] = &databases.Items[i]
+	}
+	for i := range keyValues.Items {
+		live[store.BlueprintResourceKey{Kind: store.BlueprintClaimKeyValue, Name: keyValues.Items[i].Spec.Name}] = &keyValues.Items[i]
+	}
+	obj := live[store.BlueprintResourceKey{Kind: kind, Name: name}]
+	if obj == nil {
+		t.Fatalf("no live %s %q", kind, name)
+	}
+	if err := svc.labelBlueprintOwnership(ctx, bpID, obj); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -246,16 +246,17 @@ func (snap *workspaceSnapshot) renameDatastoresBack(ctx context.Context, kind st
 
 // recordPlannedDatastoreIDs records, on each of b's datastore claims made
 // before claims recorded an id, the id of the datastore the plan resolved its
-// declared name to. Only an applied sync's ownership stamp records ids
-// otherwise, so a Blueprint whose syncs change nothing would never be followed
-// through a rename.
+// declared name to, when b manages that datastore: one the plan would only
+// associate waits for the apply. Only an applied sync's ownership stamp records
+// ids otherwise, so a Blueprint whose syncs change nothing would never be
+// followed through a rename.
 func (s *Service) recordPlannedDatastoreIDs(ctx context.Context, b store.Blueprint, actions []BlueprintPlanAction) error {
 	if s.Blueprints == nil {
 		return nil
 	}
 	planned := map[store.BlueprintResourceKey]string{}
 	for _, a := range actions {
-		if a.ResourceID == "" || a.Operation == BlueprintPlanCreate || a.Operation == BlueprintPlanDetach {
+		if a.ResourceID == "" || a.Associate || a.Operation == BlueprintPlanAssociate || a.Operation == BlueprintPlanCreate || a.Operation == BlueprintPlanDetach {
 			continue
 		}
 		switch a.Kind {

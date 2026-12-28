@@ -572,7 +572,7 @@ func TestMCPBlueprintByIDTrimsAndValidatesPrefix(t *testing.T) {
 func TestUpdateBlueprintAnswersTheBlueprintItsPlanSettled(t *testing.T) {
 	for _, autoSync := range []bool{true, false} {
 		t.Run(fmt.Sprintf("autoSync %v", autoSync), func(t *testing.T) {
-			svc, st, ctx := newOnboardingService(t, onboardingManifest)
+			svc, _, ctx := newOnboardingService(t, onboardingManifest)
 			server := mcp.NewServer(&mcp.Implementation{Name: "m952", Version: "0"}, nil)
 			svc.RegisterMCP(server)
 			a, b := mcp.NewInMemoryTransports()
@@ -612,7 +612,7 @@ func TestUpdateBlueprintAnswersTheBlueprintItsPlanSettled(t *testing.T) {
 			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: onboardingManifest}); err != nil {
 				t.Fatal(err)
 			}
-			st.claims[claimKey("tea-a", store.BlueprintClaimService, "api")] = ids.BlueprintStorageID(id)
+			manageAs(t, svc, id, store.BlueprintClaimService, "api")
 
 			moved := call("update_blueprint", map[string]any{"blueprintId": id, "branch": "release"})
 			if moved["planningOutcome"] != PlanningNoChanges {

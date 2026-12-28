@@ -232,9 +232,7 @@ func TestAnAssociationIsPlannedOnlyForAResourceNoBlueprintManages(t *testing.T) 
 		if c.name == "orders" {
 			owner = "blp-other"
 		}
-		if err := st.ClaimBlueprintResource(ctx, "tea-a", c.kind, c.name, owner, ""); err != nil {
-			t.Fatal(err)
-		}
+		manageAs(t, svc, owner, c.kind, c.name)
 	}
 	ops := operations(plan(associateManifest, "blp-self"))
 	want := map[string]BlueprintPlanOperation{
@@ -262,7 +260,7 @@ func TestAnAssociationIsPlannedOnlyForAResourceNoBlueprintManages(t *testing.T) 
 	if op := operations(plan(associateManifest, ""))["service/api"]; op != BlueprintPlanNoop {
 		t.Errorf("a bare validate planned api %q, which blp-self manages; want noop", op)
 	}
-	if err := st.ReleaseBlueprintResourceClaims(ctx, "tea-a", "blp-self"); err != nil {
+	if err := errors.Join(st.ReleaseBlueprintResourceClaims(ctx, "tea-a", "blp-self"), svc.clearBlueprintOwnership(ctx, "tea-a", "blp-self")); err != nil {
 		t.Fatal(err)
 	}
 	changed := strings.Replace(associateManifest, "image: {url: nginx:1}\n  - type: keyvalue", "image: {url: nginx:2}\n  - type: keyvalue", 1)

@@ -4172,6 +4172,7 @@ func (s *Service) materializeNewAppLocked(ctx context.Context, req CreateRequest
 	// release the deploy row had never heard of, which reads as a supersede and
 	// closed brand-new deploys canceled (w6/m46 t004).
 	resourcemeta.StampRelease(a, store.FirstDeployGeneration, s.Now())
+	labelNewBlueprintResource(ctx, a)
 	if err := s.writeInitialApp(ctx, req, a, seed, createdRowID, func(cause error) (error, bool) {
 		cause = rollbackStoreRow(cause)
 		return cause, createdRowID == ""

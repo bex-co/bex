@@ -229,7 +229,7 @@ func (w *pushWorkspace) state(t *testing.T) string {
 	}
 	claims := map[string]string{}
 	for k, owner := range w.blueprints.claims {
-		claims[fmt.Sprintf("%v", k)] = owner
+		claims[fmt.Sprintf("%v", k)] = owner + " " + w.blueprints.claimIDs[k]
 	}
 	out, err := json.MarshalIndent([]any{apps.Items, databases.Items, keyValues.Items, w.st.projects, w.st.environments, w.st.placements,
 		len(w.st.appCreates), groups, w.kv.m, claims, w.blueprints.envGroupClaims}, "", " ")

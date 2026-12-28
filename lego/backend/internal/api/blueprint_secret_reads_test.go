@@ -19,6 +19,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -346,6 +348,66 @@ func TestAnInlineSyncWiresAManagedDatastoreIntoANewReaderOnlyWithItsCredentialGr
 	}
 	if st, b := restAs(t, srv, applyOnly, http.MethodPost, "/v1/blueprints/"+bpID+"/sync", `{"bexYaml":`+string(mustJSON(t, secretBlueprintManifest+wiring))+`}`); st != http.StatusCreated && st != http.StatusOK {
 		t.Fatalf("REST sync of the service that reads it = %d %v, want it applied", st, b)
+	}
+}
+
+// claimedBlueprintStore answers claims beside what the store holds.
+type claimedBlueprintStore struct {
+	*bpValidationScopeStore
+	owners map[store.BlueprintResourceKey]string
+}
+
+func (s *claimedBlueprintStore) BlueprintResourceOwners(context.Context, string) (map[store.BlueprintResourceKey]string, error) {
+	return maps.Clone(s.owners), nil
+}
+
+// A sync of the Blueprint's Git file wires a Postgres or Key Value that carries
+// the Blueprint's label without a credential read. Its claim on the name asks
+// the key for one, on every sync surface.
+func TestASyncAsksForTheCredentialGrantUnlessTheDatastoreCarriesItsLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name, wiring string
+		key          store.BlueprintResourceKey
+		want         core.KeyAction
+	}{
+		{"Postgres", "      - key: DB_URL\n        fromDatabase:\n          name: ext-db\n          property: connectionString\n",
+			store.BlueprintResourceKey{Kind: store.BlueprintClaimDatabase, Name: "ext-db"}, core.KeyPostgresCredentials},
+		{"Key Value", "      - key: KV_URL\n        fromService:\n          type: keyvalue\n          name: ext-kv\n          property: connectionString\n",
+			store.BlueprintResourceKey{Kind: store.BlueprintClaimKeyValue, Name: "ext-kv"}, core.KeyKeyValueConnection},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, grants, cl, bpID := newBlueprintSecretReadsServer(t, secretBlueprintManifest+tc.wiring)
+			storageID := ids.BlueprintStorageID(bpID)
+			srv.Apps.Blueprints = &claimedBlueprintStore{bpValidationScopeStore: srv.Apps.Blueprints.(*bpValidationScopeStore),
+				owners: map[store.BlueprintResourceKey]string{tc.key: storageID}}
+			applyOnly := keyOf("key-sync-no-credentials")
+			grants.set(applyOnly.Subject, grantOf(blueprintApplyGrants...))
+			want := []string{string(tc.want)}
+			if st, b := restAs(t, srv, applyOnly, http.MethodPost, "/v1/blueprints/"+bpID+"/sync", `{}`); !grantRefused(st, b) || !slices.Equal(restRequiredGrants(b), want) {
+				t.Errorf("REST sync = %d %v, want 403 naming %v", st, b, want)
+			}
+			if out := graphqlDo(t, srv, applyOnly, `mutation { syncBlueprint(id: "`+bpID+`") { blueprint { id } } }`); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), want) {
+				t.Errorf("GQL syncBlueprint = %v, want %s naming %v", out, core.KeyPermissionDeniedCode, want)
+			}
+			if res := mcpCall(t, srv, applyOnly, "sync_blueprint", map[string]any{"id": bpID}); !res.IsError || !strings.Contains(mcpText(res), core.KeyActionName(tc.want)) {
+				t.Errorf("MCP sync_blueprint = %v %q, want a refusal naming %q", res.IsError, mcpText(res), core.KeyActionName(tc.want))
+			}
+
+			var databases appv1alpha1.DatabaseList
+			var keyValues appv1alpha1.KeyValueList
+			if err := errors.Join(cl.List(context.Background(), &databases), cl.List(context.Background(), &keyValues)); err != nil {
+				t.Fatal(err)
+			}
+			for _, obj := range []client.Object{&databases.Items[0], &keyValues.Items[0]} {
+				obj.GetLabels()[core.LabelBlueprint] = storageID
+				if err := cl.Update(context.Background(), obj); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if st, b := restAs(t, srv, applyOnly, http.MethodPost, "/v1/blueprints/"+bpID+"/sync", `{}`); st != http.StatusOK && st != http.StatusCreated {
+				t.Errorf("REST sync of what the Blueprint manages = %d %v, want it applied", st, b)
+			}
+		})
 	}
 }
 

@@ -17,8 +17,9 @@ limitations under the License.
 package apps
 
 // blueprint_ownership.go (w8/m23 + w8/m40): a resource created or adopted by a
-// Git-connected Blueprint carries a durable workspace claim
-// (blueprint_resource_claims) mirrored by core.LabelBlueprint; a second
+// Git-connected Blueprint has a durable workspace claim on its name
+// (blueprint_resource_claims) and carries core.LabelBlueprint, which is what
+// says the Blueprint manages it (blueprintResourceOwner); a second
 // blueprint naming the same resource is refused with BLUEPRINT_RESOURCE_CONFLICT
 // unless the explicit takeover confirmation transfers ownership. Claims couple
 // to each successful resource write so partial apply cannot leave mutated
@@ -29,6 +30,7 @@ package apps
 // manual resources without a marker adopt freely, unchanged.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -95,13 +97,19 @@ func (s *Service) blueprintResourceOwners(ctx context.Context, tenantID string) 
 	return owners
 }
 
-// blueprintResourceOwner prefers the durable claim and falls back to the CR
-// label.
-func blueprintResourceOwner(owners map[store.BlueprintResourceKey]string, kind store.BlueprintClaimKind, name, labelOwner string) string {
-	if owner := owners[store.BlueprintResourceKey{Kind: kind, Name: name}]; owner != "" {
-		return owner
+// blueprintResourceOwner is the Blueprint that manages the live resource the
+// workspace has under name, "" for none: the one whose durable claim reserves
+// the name, else labelOwner, the one the resource's CR label names. A claim
+// only reserves a name, so selfID's own claim counts for a resource that
+// carries selfID's label, which a sync puts on what it creates and applies
+// (labelNewBlueprintResource, stampBlueprintOwnership), and for no other.
+// Another Blueprint's claim counts as it is: the ownership conflict names it.
+func blueprintResourceOwner(owners map[store.BlueprintResourceKey]string, selfID string, kind store.BlueprintClaimKind, name, labelOwner string) string {
+	owner := cmp.Or(owners[store.BlueprintResourceKey{Kind: kind, Name: name}], labelOwner)
+	if owner == selfID && labelOwner != selfID {
+		return ""
 	}
-	return labelOwner
+	return owner
 }
 
 // blueprintOwnershipConflicts lists the parsed stack's resources that a
@@ -118,7 +126,7 @@ func (s *Service) blueprintOwnershipConflicts(ctx context.Context, selfID string
 	owners, _ := snap.claimOwners(ctx)
 	var conflicts []blueprintOwnershipConflict
 	record := func(kind store.BlueprintClaimKind, name, labelOwner string) {
-		if owner := blueprintResourceOwner(owners, kind, name, labelOwner); owner != "" && owner != selfID {
+		if owner := blueprintResourceOwner(owners, selfID, kind, name, labelOwner); owner != "" && owner != selfID {
 			conflicts = append(conflicts, blueprintOwnershipConflict{kind: kind, name: name, owner: owner})
 		}
 	}
@@ -267,9 +275,9 @@ func takeoverExpectedOwner(confirm string) string {
 	return ""
 }
 
-// claimBlueprintResourceName takes the durable claim for one resource and
-// stamps the CR label. expectedOwner comes from an explicit takeover Confirm;
-// empty means adopt-or-keep-mine only.
+// claimBlueprintResourceName takes the durable claim for one resource name.
+// expectedOwner comes from an explicit takeover Confirm; empty means
+// adopt-or-keep-mine only.
 func (s *Service) claimBlueprintResourceName(ctx context.Context, kind store.BlueprintClaimKind, name string) error {
 	req, ok := ctx.Value(deployAuthorityKey{}).(DeployRequest)
 	if !ok || req.BlueprintID == "" || s.Blueprints == nil {
@@ -304,6 +312,24 @@ func (s *Service) claimBlueprintResource(ctx context.Context, tenantID string, k
 // Spec.DisplayName) remain traceable to their declared entry and durable claim
 // across get_blueprint, detachments, and marker release (w36/m837).
 const annotationBlueprintBuildSourceName = "app.bex.co/blueprint-build-source-name"
+
+// labelNewBlueprintResource puts the label of the Blueprint whose sync ctx
+// applies, if any, on obj, which the sync is about to create in a workspace:
+// what a sync created is its Blueprint's from the first write, also when the
+// sync stops before its ownership stamp. Only a create may: on an App that
+// exists, the label before the stamp's core.AnnotationBlueprintEnv would make
+// every variable read as the file's.
+func labelNewBlueprintResource(ctx context.Context, obj client.Object) {
+	req, _ := ctx.Value(deployAuthorityKey{}).(DeployRequest)
+	labels := obj.GetLabels()
+	if req.BlueprintID == "" || labels[core.LabelTenant] == "" {
+		return
+	}
+	labels[core.LabelBlueprint] = req.BlueprintID
+	if app, ok := obj.(*appv1alpha1.App); ok && core.IsBuildSource(app) {
+		metav1.SetMetaDataAnnotation(&app.ObjectMeta, annotationBlueprintBuildSourceName, buildSourceName(app))
+	}
+}
 
 // labelBlueprintBuildSource stamps core.LabelBlueprint and the declared
 // manifest name annotation on a build source carrier in one patch.
@@ -382,18 +408,41 @@ func (s *Service) stampBlueprintEnv(ctx context.Context, app *appv1alpha1.App, o
 	return nil
 }
 
+// appliedIDs is the id of each resource an apply created or updated for its
+// file, by the claim on its declared name: a Postgres's and Key Value's object
+// name, and a service's and build source's public id.
+func (st parsedStack) appliedIDs(databases map[string]databaseRef, keyValues map[string]string, buildSources []StackBuildSourceView, services map[string]*appv1alpha1.App) map[store.BlueprintResourceKey]string {
+	applied := map[store.BlueprintResourceKey]string{}
+	for _, db := range st.databases {
+		applied[store.BlueprintResourceKey{Kind: store.BlueprintClaimDatabase, Name: db.name}] = databases[db.name].id
+	}
+	for _, kv := range st.keyValues {
+		applied[store.BlueprintResourceKey{Kind: store.BlueprintClaimKeyValue, Name: kv.name}] = keyValues[kv.name]
+	}
+	for _, b := range buildSources {
+		applied[store.BlueprintResourceKey{Kind: store.BlueprintClaimBuildSource, Name: b.Name}] = b.ID
+	}
+	for name, app := range services {
+		applied[store.BlueprintResourceKey{Kind: store.BlueprintClaimService, Name: name}] = core.AppPublicID(app)
+	}
+	return applied
+}
+
 // stampBlueprintOwnership records req.BlueprintID on every resource the apply
 // converged — create, adopt, and takeover all land here as a fail-loud
 // backfill for no-op short circuits that already claimed at write time
 // (w8/m40). A failed claim or label patch fails the sync: ownership
 // persistence failure cannot look like success.
 //
+// It finds each one by the id the apply wrote it under (applied, appliedIDs):
+// only what the apply wrote comes under the Blueprint.
+//
 // It is the apply's last write, so it reads the workspace afresh through snap
 // and stamps the copy of each service the apply resolved. Its label patches
 // land on the objects it read, so a reader of snap after a successful stamp
 // sees the declared resources as the apply left them; a failed patch fails the
 // apply (w5/141).
-func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID string, generation int64, runID string, st parsedStack, snap *workspaceSnapshot) error {
+func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID string, generation int64, runID string, st parsedStack, applied map[store.BlueprintResourceKey]string, snap *workspaceSnapshot) error {
 	snap.forget()
 	if blueprintID == "" {
 		return nil
@@ -421,6 +470,9 @@ func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID strin
 
 	req, _ := ctx.Value(deployAuthorityKey{}).(DeployRequest)
 	expected := takeoverExpectedOwner(req.Confirm)
+	appliedID := func(kind store.BlueprintClaimKind, name string) string {
+		return applied[store.BlueprintResourceKey{Kind: kind, Name: name}]
+	}
 
 	claimAndLabel := func(kind store.BlueprintClaimKind, name string, obj client.Object) error {
 		if s.Blueprints != nil {
@@ -446,14 +498,14 @@ func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID strin
 	}
 
 	// A kind the manifest does not declare has nothing to stamp, so it is not
-	// listed. Each declared service is the one the apply resolved and wrote.
+	// listed.
 	if len(st.services) > 0 {
 		services, err := snap.services(ctx)
 		if err != nil {
 			return fmt.Errorf("resolving services for ownership stamp: %w", err)
 		}
 		for _, svc := range st.services {
-			if app := services[svc.req.Name]; app != nil {
+			if app := services[svc.req.Name]; app != nil && core.AppPublicID(app) == appliedID(store.BlueprintClaimService, svc.req.Name) {
 				if err := claimAndLabel(store.BlueprintClaimService, svc.req.Name, app); err != nil {
 					return err
 				}
@@ -468,13 +520,10 @@ func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID strin
 		if err != nil {
 			return fmt.Errorf("listing databases for ownership stamp: %w", err)
 		}
-		wanted := map[string]bool{}
 		for _, db := range st.databases {
-			wanted[db.name] = true
-		}
-		for i := range databases.Items {
-			if wanted[databases.Items[i].Spec.Name] {
-				if err := claimDatastore(store.BlueprintClaimDatabase, databases.Items[i].Spec.Name, &databases.Items[i]); err != nil {
+			id := appliedID(store.BlueprintClaimDatabase, db.name)
+			if i := slices.IndexFunc(databases.Items, func(d appv1alpha1.Database) bool { return d.Name == id }); i >= 0 {
+				if err := claimDatastore(store.BlueprintClaimDatabase, db.name, &databases.Items[i]); err != nil {
 					return err
 				}
 			}
@@ -485,25 +534,26 @@ func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID strin
 		if err != nil {
 			return fmt.Errorf("listing key values for ownership stamp: %w", err)
 		}
-		wanted := map[string]bool{}
 		for _, kv := range st.keyValues {
-			wanted[kv.name] = true
-		}
-		for i := range keyValues.Items {
-			if wanted[keyValues.Items[i].Spec.Name] {
-				if err := claimDatastore(store.BlueprintClaimKeyValue, keyValues.Items[i].Spec.Name, &keyValues.Items[i]); err != nil {
+			id := appliedID(store.BlueprintClaimKeyValue, kv.name)
+			if i := slices.IndexFunc(keyValues.Items, func(k appv1alpha1.KeyValue) bool { return k.Name == id }); i >= 0 {
+				if err := claimDatastore(store.BlueprintClaimKeyValue, kv.name, &keyValues.Items[i]); err != nil {
 					return err
 				}
 			}
 		}
 	}
 	if len(st.buildSources) > 0 {
-		carriers, err := snap.buildSources(ctx)
+		carriers, err := snap.carriers(ctx)
 		if err != nil {
 			return fmt.Errorf("listing build sources for ownership stamp: %w", err)
 		}
+		byID := make(map[string]*appv1alpha1.App, len(carriers))
+		for _, carrier := range carriers {
+			byID[core.AppPublicID(carrier)] = carrier
+		}
 		for _, b := range st.buildSources {
-			if carrier := carriers[b.name]; carrier != nil {
+			if carrier := byID[appliedID(store.BlueprintClaimBuildSource, b.name)]; carrier != nil {
 				if s.Blueprints != nil {
 					if err := s.claimBlueprintResource(ctx, tenantID, store.BlueprintClaimBuildSource, b.name, blueprintID, expected); err != nil {
 						return err

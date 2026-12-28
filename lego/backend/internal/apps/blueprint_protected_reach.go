@@ -165,7 +165,7 @@ func (st parsedStack) namesEnvGroups() bool {
 }
 
 func (r *stackReach) owner(kind store.BlueprintClaimKind, name string, labels map[string]string) string {
-	return blueprintResourceOwner(r.owners, kind, name, labels[core.LabelBlueprint])
+	return blueprintResourceOwner(r.owners, r.blueprintID, kind, name, labels[core.LabelBlueprint])
 }
 
 func (r *stackReach) manages(kind store.BlueprintClaimKind, name string, labels map[string]string) bool {

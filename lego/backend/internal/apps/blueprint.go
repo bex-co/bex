@@ -3259,12 +3259,11 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 		}
 	}
 
-	// The durable claim (preferred) or CR label attributes a resource to b
-	// (w8/m40). Unclaimed resources that only match the manifest by name are
-	// not reported as managed.
+	// Only a resource b manages is listed (blueprintResourceOwner, w8/m40):
+	// one that only matches the manifest or b's claim by name is not.
 	owners := s.blueprintResourceOwners(ctx, tenantID)
 	owned := func(kind store.BlueprintClaimKind, name, labelOwner string) bool {
-		return blueprintResourceOwner(owners, kind, name, labelOwner) == b.ID
+		return blueprintResourceOwner(owners, b.ID, kind, name, labelOwner) == b.ID
 	}
 	var resources []BlueprintResource
 	for _, resource := range ir.Resources {
@@ -3287,10 +3286,8 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 			d := dbByName[resource.Name]
 			if id := claimIDs[key]; id != "" {
 				d = dbByID[id]
-			} else if d != nil && !owned(key.Kind, resource.Name, d.Labels[core.LabelBlueprint]) {
-				d = nil
 			}
-			if d == nil {
+			if d == nil || !owned(key.Kind, resource.Name, d.Labels[core.LabelBlueprint]) {
 				continue
 			}
 			resources = append(resources, BlueprintResource{ID: d.Name, Name: snap.liveDatastoreName(key.Kind, d.Name, d.Spec.Name), Type: string(BlueprintResourcePostgres)})
@@ -3299,10 +3296,8 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 			kv := keyValueByName[resource.Name]
 			if id := claimIDs[key]; id != "" {
 				kv = keyValueByID[id]
-			} else if kv != nil && !owned(key.Kind, resource.Name, kv.Labels[core.LabelBlueprint]) {
-				kv = nil
 			}
-			if kv == nil {
+			if kv == nil || !owned(key.Kind, resource.Name, kv.Labels[core.LabelBlueprint]) {
 				continue
 			}
 			resources = append(resources, BlueprintResource{ID: kv.Name, Name: snap.liveDatastoreName(key.Kind, kv.Name, kv.Spec.Name), Type: string(BlueprintResourceKeyValue)})

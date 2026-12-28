@@ -609,10 +609,10 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 }
 
 // associates reports whether applying the plan brings the existing resource
-// kind/name under this Blueprint: no Blueprint's claim or label ties it to one
-// (the apply's claim then takes it, stampBlueprintOwnership). One another
-// Blueprint manages is the ownership check's to refuse, not this plan's to
-// associate. Env groups are not exclusive (blueprint_env_group_claims), so a
+// kind/name under this Blueprint: no Blueprint manages it
+// (blueprintResourceOwner) until the apply's stamp (stampBlueprintOwnership).
+// One another Blueprint manages is the ownership check's to refuse, not this
+// plan's to associate. Env groups are not exclusive (blueprint_env_group_claims), so a
 // group is associated whenever this Blueprint has not applied it. Without a
 // Blueprint store nothing can manage a resource, so nothing is associated.
 func (r *blueprintActionResolver) associates(ctx context.Context, kind BlueprintResourceKind, name string) (bool, error) {
@@ -663,7 +663,7 @@ func (r *blueprintActionResolver) associates(ctx context.Context, kind Blueprint
 	default:
 		return false, nil
 	}
-	return blueprintResourceOwner(r.owners, claimKind, name, labels[core.LabelBlueprint]) == "", nil
+	return blueprintResourceOwner(r.owners, r.blueprintID, claimKind, name, labels[core.LabelBlueprint]) == "", nil
 }
 
 //nolint:gocyclo // one judgment per resource kind and action; w22/m1210 dropped its split, which closes no gap by itself

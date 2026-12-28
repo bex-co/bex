@@ -1334,7 +1334,8 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.requireBlueprintExecution(ctx, req); err != nil {
 		return res, err
 	}
-	if err := s.stampBlueprintOwnership(ctx, req.BlueprintID, req.BlueprintGeneration, req.BlueprintRunID, st, snap); err != nil {
+	applied := st.appliedIDs(dbRefs, kvCRNames, res.BuildSources, serviceApps)
+	if err := s.stampBlueprintOwnership(ctx, req.BlueprintID, req.BlueprintGeneration, req.BlueprintRunID, st, applied, snap); err != nil {
 		return res, err
 	}
 	written = true
@@ -2777,7 +2778,7 @@ func (s *Service) requireReadableDatastoreRefs(ctx context.Context, st parsedSta
 		owners, _ := snap.claimOwners(ctx) // unread, the CR labels decide
 		asked := reads[:0]
 		for _, r := range reads {
-			if blueprintResourceOwner(owners, r.kind, r.name, r.labels[core.LabelBlueprint]) == blueprintID {
+			if blueprintResourceOwner(owners, blueprintID, r.kind, r.name, r.labels[core.LabelBlueprint]) == blueprintID {
 				if gitFile(ctx) {
 					continue
 				}
@@ -7210,6 +7211,7 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 	if err != nil {
 		return StackDatabaseView{}, err
 	}
+	labelNewBlueprintResource(ctx, d)
 	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, d.Spec.Plan == core.FreePlanID, func(ctx context.Context) error {
 		return postgres.CreateResource(ctx, s.Base, tenantID, d)
 	}); err != nil {
@@ -7332,6 +7334,7 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 	if err != nil {
 		return StackKeyValueView{}, err
 	}
+	labelNewBlueprintResource(ctx, resource)
 	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, resource.Spec.Plan == core.FreePlanID, func(ctx context.Context) error {
 		return keyvalue.CreateResource(ctx, s.Base, tenantID, resource)
 	}); err != nil {
