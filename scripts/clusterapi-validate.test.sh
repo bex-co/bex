@@ -464,6 +464,39 @@ d="$(fixture tenant-0-slow-provision)"
 yq -i '(select(.kind == "MachineDeployment" and .metadata.name == "bex-tenant-0") | .metadata.annotations) |= with_entries(select(.key != "cluster.x-k8s.io/autoscaling-options-maxnodeprovisiontime"))' "$d/cluster.yaml"
 assert "bex-tenant-0 at the default 15m provision time" 1 "$d" "bex-tenant-0 autoscaling-options-maxnodeprovisiontime is ''"
 
+# The rest of ADR053 § Overflow onto cpx, one drift each. A higher max spends
+# past the user's ceiling, another type or snapshot is a node unlike the eight,
+# a NoSchedule taint alone lets the scheduler prefer an overflow node over room
+# on the eight, the default 15m provision time lets bex-tenant-0's joining
+# check recreate a refused server first, an undeclared spread group is a
+# server CAPH can never place, and a hint below a standard tier's request
+# leaves that tier Pending with no scale-up.
+OVERFLOW_HMT='select(.kind == "HCloudMachineTemplate" and .metadata.name == "bex-tenant-0-overflow-k135-cpx42-ipv4")'
+d="$(fixture overflow-over-ceiling)"
+yq -i "($OVERFLOW_MD | .metadata.annotations.\"cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size\") = \"5\"" "$d/cluster.yaml"
+assert "overflow pool past its max of 3" 1 "$d" "node-group-max-size\" is '5' (want '3'"
+d="$(fixture overflow-on-cx43)"
+yq -i "($OVERFLOW_HMT | .spec.template.spec.type) = \"cx43\"" "$d/cluster.yaml"
+assert "overflow pool on cx43" 1 "$d" "HCloudMachineTemplate 'bex-tenant-0-overflow-k135-cpx42-ipv4' is 'cx43 tenant-overflow"
+d="$(fixture overflow-other-snapshot)"
+yq -i "($OVERFLOW_HMT | .spec.template.spec.imageName) = \"bex-worker-k8s-1-35-r20990101\"" "$d/cluster.yaml"
+assert "overflow pool on another snapshot than bex-tenant-0" 1 "$d" "is 'cpx42 tenant-overflow bex-worker-k8s-1-35-r20990101' (want type cpx42 in spread group tenant-overflow on bex-tenant-0's snapshot"
+d="$(fixture overflow-no-prefer)"
+yq -i '(select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-tenant-0-overflow") | .spec.template.spec.joinConfiguration.nodeRegistration.taints) |= map(select(.effect != "PreferNoSchedule"))' "$d/cluster.yaml"
+assert "overflow nodes that register no PreferNoSchedule taint" 1 "$d" "whose registered taints are [{\"key\":\"bex.co/overflow\",\"value\":\"true\",\"effect\":\"NoSchedule\"}] (want exactly"
+d="$(fixture overflow-slow-provision)"
+yq -i "($OVERFLOW_MD | .metadata.annotations) |= with_entries(select(.key != \"cluster.x-k8s.io/autoscaling-options-maxnodeprovisiontime\"))" "$d/cluster.yaml"
+assert "overflow pool at the default 15m provision time" 1 "$d" "bex-tenant-0-overflow .metadata.annotations.\"cluster.x-k8s.io/autoscaling-options-maxnodeprovisiontime\" is '' (want '5m'"
+d="$(fixture overflow-group-undeclared)"
+yq -i '(select(.kind == "HetznerCluster") | .spec.hcloudPlacementGroups) |= map(select(.name != "tenant-overflow"))' "$d/cluster.yaml"
+assert "overflow pool in a spread group the HetznerCluster does not declare" 1 "$d" "bex-tenant-0-overflow (bex-tenant-0-overflow-k135-cpx42-ipv4) uses placement group 'tenant-overflow', which the HetznerCluster does not declare"
+d="$(fixture overflow-small-cpu-hint)"
+yq -i "($OVERFLOW_MD | .metadata.annotations.\"capacity.cluster-autoscaler.kubernetes.io/cpu\") = \"1\"" "$d/cluster.yaml"
+assert "overflow pool whose cpu hint fits no pro instance" 1 "$d" "tier pro (2 CPU / 4Gi) no longer fits the overflow pool bex-tenant-0-overflow (cpx42)"
+d="$(fixture overflow-no-disk-hint)"
+yq -i "($OVERFLOW_MD | .metadata.annotations) |= with_entries(select(.key != \"capacity.cluster-autoscaler.kubernetes.io/ephemeral-disk\"))" "$d/cluster.yaml"
+assert "overflow pool without its ephemeral-disk hint" 1 "$d" "tier standard requests 4Gi ephemeral-storage but bex-tenant-0-overflow's CA ephemeral-disk hint is ''"
+
 # ── RED (codex-security round 18, CWE-494): the gVisor trust anchor ──────────
 # runsc is the kernel boundary for hostile tenant sandboxes. These cases prove
 # the guard turns red on every path back to trusting the release origin.

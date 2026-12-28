@@ -257,6 +257,13 @@ stall plat-d "$(iso_ago 5)" "hcloud://13"; machine_obj plat-d MachineSet
 raised 1 0 '{"metadata":{"name":"plat-d"},"spec":{"version":"v1.34.9","providerID":"hcloud://13"},"status":{"phase":"Provisioned"}}' 0
 if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a cold pool's Machine with a server and no Node must be waited for"; fi
 
+# Every deploy meets the overflow pool empty: no Machine, nothing to wait for.
+# It converges at once and deletes nothing.
+raised 0 0 "" 0; cp "$state/hcms.healed.json" "$state/hcms.json"
+run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300 || fail "a cold pool at zero should converge"
+grep -q "bex-platform: 0/0 Running+Ready at v1.34.9$" "$work/stdout" || fail "the empty cold pool is not reported"
+[ ! -e "$state/deleted" ] || fail "an empty cold pool deleted a Machine"
+
 # A bad interval is refused before any kubectl call.
 if run env SERVER_CREATE_RETRY_SECONDS=0; then fail "a zero retry interval must be refused"; fi
 grep -q "must be positive integers" "$work/stderr" || fail "no input error"

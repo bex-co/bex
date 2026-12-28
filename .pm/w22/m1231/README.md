@@ -1,6 +1,6 @@
 # w22 · m1231 — `bex-tenant-0` overflows onto cpx42 by itself, and hands the nodes back once the eight cx43 have room
 
-**Worker:** worker22 **Goal:** a service that outgrows the eight cx43 gets a node at once from whatever Hetzner has in stock, and that node goes away again as soon as the cx nodes can hold its pods, with no one acting. **Status:** todo (t001–t007, t009 and t010 done; next t011, then t008's probe and t012)
+**Worker:** worker22 **Goal:** a service that outgrows the eight cx43 gets a node at once from whatever Hetzner has in stock, and that node goes away again as soon as the cx nodes can hold its pods, with no one acting. **Status:** todo (t001–t007 and t009–t011 done; next t008's probe, then t012)
 
 ## Tasks (in order)
 
@@ -16,7 +16,7 @@
 | [t008](t008.md) | Prove on production that the pool grows and hands back | 1h30m | t005, t006, t007 |
 | [t009](done/t009.md) | Render parity — **DONE** | 20m | t008 |
 | [t010](done/t010.md) | Simplify — **DONE** | 10m | t009 |
-| [t011](t011.md) | Test coverage | 20m | t009 |
+| [t011](done/t011.md) | Test coverage — **DONE** | 20m | t009 |
 | [t012](t012.md) | Closeout | 15m | t010, t011 |
 
 Total: **12 tasks, ~10h40m**.
