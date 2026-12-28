@@ -205,3 +205,22 @@ That is the `520`'s shape ([edge-headers.md § An app's interim answers](edge-he
 So Render's edge, Cloudflare, waits 6,000 s at most between two reads from the origin, its Proxy Read Timeout, Render's 100 minutes. An app that has started no answer gets the `524`. An answer that has started and then sends nothing for 6,000 s ends with no more bytes. An answer that keeps sending is not cut, however long it lasts.
 
 **bex answers** an app that has started no answer as Render's edge does since the tenant edge runs its Traefik build's `bex.29` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)). Its default ServersTransport, which every route uses, waits 6,000 s for an answer's header (`--serversTransport.forwardingTimeouts.responseHeaderTimeout`), from the moment the whole request, a held body included, has been sent. Patch `0024` then answers Cloudflare's `524` with the header above, over HTTP/1.1 and HTTP/2, and the app's connection closes. `TestAnswerWaitOnTheDeployedTraefik` pins it with the wait scaled down to 2 s, and `bex.28` fails it with an empty `502`. Before it, bex waited as long as the app took. An answer that has started keeps no bound on bex, where Render's edge ends one that then sends nothing for 6,000 s ([w37/071](../../.pm/w37/071.md)).
+
+### bex on production (2026-12-28)
+
+Walked on 2026-12-28 for [w37/063](../../.pm/w37/blocked/063.md), with a Free web service in `bex-canary` (`srv-dcp9pv16h2oc73e1vbh0`, (disposable), deleted afterwards, `404`), the same image, Docker Command and paths, and the tenant edge on bex.34 with the 6,000 s wait. Each request went out at 17:33:00Z on its own connection, with `GET /status` every 60 s on another, which read `200` and one process start throughout. No edge pod restarted and no server joined or left the cluster during the run.
+
+| Request | Through the edge load balancer | Straight to an edge pod |
+| --- | --- | --- |
+| `/hang` over HTTP/1.1, as curl sends it | no answer, the connection closed at 3,600.5 s | `HTTP/1.1 524 <none>`, `error code: 524`, 6,000.0 s after the request |
+| `/hang` with a browser's `Accept` and `User-Agent` | the same close at 3,600.6 s |  |
+| `/hang` over HTTP/2 (curl 8.5.0) | the stream failed at 3,600.7 s |  |
+| `/hang` over HTTP/1.0 with `Connection: keep-alive` | the connection closed with no byte at 3,600.7 s |  |
+| `/hang` with the client's TCP keepalive off | the same close at 3,600.5 s |  |
+| `/late`, answered at 5,990 s | no answer, the connection closed at 3,600.5 s | `200` with every byte at 5,990.8 s |
+| `/stall` | the header and 6 bytes at 0.5 s; the connection closed at 3,600.5 s |  |
+| `/drip` | every chunk, and the end at 6,120 s |  |
+
+The edge pod's `524` reads as Render's, field for field and in its order, but `Connection: keep-alive` for a request that sent no `Connection` (Render's edge keeps such a connection after its own answers, [edge-headers.md](edge-headers.md)) and the missing `alt-svc`, which no bex answer carries. The app saw each `/hang` and `/stall` connection end when the edge gave its request up: 3,600.0 s after it through the load balancer, where the edge logged the client's close as `499`, and 6,000.0 s after it straight to the pod.
+
+So the edge waits as Render's does, and the Hetzner load balancer in front of it ends a flow that carries no byte either way for 3,600 s first, as it ends an idle datastore stream ([ADR009](../ADR009-postgresql-management.md), [w6/149](../../.pm/w6/blocked/149.md)). Through it, an app that has not answered within the hour gets an empty close where Render's gives the `524` at 6,000 s, and an answer it starts later never arrives. A client's TCP keepalive does not hold the flow. Which way bex closes that gap is the user's decision ([w37/063](../../.pm/w37/blocked/063.md)).
