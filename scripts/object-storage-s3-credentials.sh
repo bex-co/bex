@@ -215,7 +215,6 @@ ensure_user_and_keys() {
 }
 
 provision() {
-  bex_require_wasabi_root
   local r
   for r in "${REGIONS[@]}"; do ensure_bucket "$r" "$(bucket_of "$r")"; done
   ensure_user_and_keys "$RW_USER" "$RW_POLICY" object-storage-s3-policy.json \
@@ -230,7 +229,6 @@ provision() {
 # read and delete the log files (and nothing write them but Wasabi), and the
 # request log itself, last, so no file is written that bex-api cannot read.
 access_logs() {
-  bex_require_wasabi_root
   local r bucket logs status
   if [ "${1:-}" != off ]; then
     for r in "${REGIONS[@]}"; do ensure_bucket "$r" "$(log_bucket_of "$r")"; done
@@ -395,8 +393,11 @@ install() {
 }
 
 case "$COMMAND" in
-  provision) provision ;;
+  provision) bex_prove_wasabi_root; provision ;;
   verify) verify ;;
   install) install ;;
-  access-logs) access_logs "${2:-}" ;;
+  access-logs)
+    # Turning the log off changes the buckets alone, no IAM policy.
+    if [ "${2:-}" = off ]; then bex_require_wasabi_root; else bex_prove_wasabi_root; fi
+    access_logs "${2:-}" ;;
 esac

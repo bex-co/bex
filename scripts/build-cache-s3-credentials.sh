@@ -568,9 +568,10 @@ verify_minter() {
   unset MINTER_ACCESS MINTER_SECRET
 }
 
+# verify asks IAM nothing; verify minter deletes the IAM users it had made.
 case "$COMMAND:$TARGET" in
-  provision:store) provision ;;
+  provision:store) bex_prove_wasabi_root; provision ;;
   verify:store) verify ;;
-  provision:minter) provision_minter ;;
-  verify:minter) verify_minter ;;
+  provision:minter) bex_prove_wasabi_root; provision_minter ;;
+  verify:minter) bex_prove_wasabi_root; verify_minter ;;
 esac

@@ -109,7 +109,7 @@ PY
 }
 
 provision() {
-  bex_require_wasabi_root
+  bex_prove_wasabi_root
   require_nonempty "S3 endpoint (BEX_AGENT_ATTACHMENTS_S3_ENDPOINT or TF_STATE_ENDPOINT)" "$S3_ENDPOINT"
   require_nonempty "S3 region (BEX_AGENT_ATTACHMENTS_S3_REGION or TF_STATE_REGION)" "$S3_REGION"
 

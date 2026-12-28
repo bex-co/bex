@@ -136,6 +136,8 @@ trap 'rm -rf "$STUBS"' EXIT
 mkdir -p "$STUBS/bin" "$STUBS/repo/scripts/ops/lib"
 cp "$SCRIPT" "$STUBS/repo/scripts/"
 cp scripts/ops/lib/env-file.sh scripts/ops/lib/wasabi-root.sh "$STUBS/repo/scripts/ops/lib/"
+mkdir "$STUBS/repo/scripts/lib"
+cp scripts/lib/toolchains-path.sh "$STUBS/repo/scripts/lib/"
 # STUB_AGE is the age Secret's private keys (it cannot be read with
 # STUB_NO_READ), STUB_ROTATED its rotation time and STUB_MODE the operator's BEX_DISK_SNAPSHOT_KEYS. STUB_SECRETS, STUB_JOBS,
 # STUB_APPS and STUB_CRONS are the items of a list.

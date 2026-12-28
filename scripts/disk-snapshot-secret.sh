@@ -682,7 +682,7 @@ PY
 
 case "$COMMAND" in
   provision)
-    bex_require_wasabi_root
+    bex_prove_wasabi_root
     require_nonempty BEX_DISK_SNAPSHOT_ENDPOINT "$S3_ENDPOINT"
     require_nonempty BEX_DISK_SNAPSHOT_REGION "$S3_REGION"
 
@@ -739,7 +739,7 @@ case "$COMMAND" in
     ;;
 
   rotate-s3)
-    bex_require_wasabi_root
+    bex_prove_wasabi_root
     require_nonempty BEX_DISK_SNAPSHOT_ENDPOINT "$S3_ENDPOINT"
     require_nonempty BEX_DISK_SNAPSHOT_REGION "$S3_REGION"
     require_nonempty BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "${BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY:-}"

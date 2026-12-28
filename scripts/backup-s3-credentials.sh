@@ -73,6 +73,8 @@ shift || true
 if [ -f .env ]; then
   . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
+. scripts/ops/lib/wasabi-root.sh
+bex_wasabi_root
 
 command -v docker >/dev/null || { echo "error: docker not found" >&2; exit 1; }
 command -v jq >/dev/null || { echo "error: jq not found" >&2; exit 1; }
@@ -90,8 +92,6 @@ BUCKET="${TF_STATE_BUCKET:-bex-tfstate}"
 APPS_NAMESPACE="${BEX_APPS_NAMESPACE:-default}"
 READER_FILE="${BACKUP_READER_CREDS_FILE:-.backup-reader-creds.env}"
 
-. scripts/ops/lib/wasabi-root.sh
-bex_wasabi_root
 # The shared key the backup Secrets held before this script, which
 # revoke-legacy looks for.
 STATE_ACCESS="${TF_STATE_ACCESS_KEY:-}"
@@ -652,7 +652,7 @@ verify_store() {
 
 case "$COMMAND" in
   provision)
-    bex_require_wasabi_root
+    bex_prove_wasabi_root
     require_nonempty TF_STATE_ENDPOINT "$S3_ENDPOINT"
     require_nonempty TF_STATE_REGION "$S3_REGION"
     umask 077
@@ -682,7 +682,7 @@ case "$COMMAND" in
     require_nonempty TF_STATE_ENDPOINT "$S3_ENDPOINT"
     require_nonempty TF_STATE_REGION "$S3_REGION"
     if [ "$#" = 1 ] && [ "$1" = tenant-policy ]; then
-      bex_require_wasabi_root
+      bex_prove_wasabi_root
       verify_tenant_policy
       exit
     fi

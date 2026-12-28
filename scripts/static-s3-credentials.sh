@@ -34,6 +34,8 @@ esac
 if [ -f .env ]; then
   . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 fi
+. scripts/ops/lib/wasabi-root.sh
+bex_wasabi_root
 
 command -v docker >/dev/null || { echo "error: docker not found" >&2; exit 1; }
 command -v jq >/dev/null || { echo "error: jq not found" >&2; exit 1; }
@@ -56,9 +58,6 @@ PUBLISH_NAMESPACE="${BEX_BUILD_NAMESPACE:-bex-build}"
 READ_SECRET="${BEX_STATIC_READ_S3_SECRET:-bex-static-read-s3}"
 PUBLISH_SECRET="${BEX_STATIC_PUBLISH_S3_SECRET:-bex-static-publish-s3}"
 LEGACY_SECRET="${BEX_STATIC_LEGACY_S3_SECRET:-static-s3}"
-
-. scripts/ops/lib/wasabi-root.sh
-bex_wasabi_root
 
 require_nonempty() {
   local name="$1" value="$2"
@@ -345,7 +344,7 @@ legacy_references() {
 
 case "$COMMAND" in
   provision)
-    bex_require_wasabi_root
+    bex_prove_wasabi_root
     ensure_user_and_secret "$READ_USER" BexStaticRead static-s3-read-policy.json "$READ_NAMESPACE" "$READ_SECRET"
     ensure_user_and_secret "$PUBLISH_USER" BexStaticPublish static-s3-publish-policy.json "$PUBLISH_NAMESPACE" "$PUBLISH_SECRET"
     ;;

@@ -150,7 +150,8 @@ out="$(run bash "$SCRIPT" access-logs on)"
 grep -q 'usage:' <<<"$out" && pass "access-logs refuses an unknown argument" || fail "access-logs should refuse an unknown argument"
 
 out="$(logs bash "$SCRIPT" access-logs)"
-want='https://s3.us-west-1.wasabisys.com s3api head-bucket --bucket bex-objects-oregon-logs
+want='https://iam.wasabisys.com iam list-policies --scope Local --max-items 1
+https://s3.us-west-1.wasabisys.com s3api head-bucket --bucket bex-objects-oregon-logs
 https://s3.us-west-1.wasabisys.com s3api create-bucket --bucket bex-objects-oregon-logs --create-bucket-configuration LocationConstraint=us-west-1
 https://s3.eu-central-2.wasabisys.com s3api head-bucket --bucket bex-objects-frankfurt-logs
 https://s3.eu-central-2.wasabisys.com s3api create-bucket --bucket bex-objects-frankfurt-logs --create-bucket-configuration LocationConstraint=eu-central-2
@@ -160,7 +161,7 @@ https://s3.us-west-1.wasabisys.com s3api get-bucket-logging --bucket bex-objects
 https://s3.eu-central-2.wasabisys.com s3api put-bucket-logging --bucket bex-objects-frankfurt --bucket-logging-status {"LoggingEnabled":{"TargetBucket":"bex-objects-frankfurt-logs","TargetPrefix":"access/"}}
 https://s3.eu-central-2.wasabisys.com s3api get-bucket-logging --bucket bex-objects-frankfurt'
 if [ "$(cat "$stub/calls")" = "$want" ] && grep -q 'request log on: bex-objects-frankfurt' <<<"$out"; then
-  pass "access-logs makes the log buckets, lets bex-api read them, then turns the log on, in each region"
+  pass "access-logs proves the root key, makes the log buckets, lets bex-api read them, then turns the log on, in each region"
 else
   fail "access-logs made these calls: $(cat "$stub/calls") and said: $out"
 fi
