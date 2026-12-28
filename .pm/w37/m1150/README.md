@@ -1,0 +1,64 @@
+# w37 · m1150 — A tenant or sandbox server joining or leaving cuts no edge connection
+
+**Worker:** worker37 **Goal:** the edge load balancer `bex-traefik` targets only the servers that can run an edge pod, the platform pool's, so a tenant, build or sandbox server coming or going leaves its target set alone. Today every such change reloads the load balancer, and 300 s later every connection older than the change is closed, on all three edge pods at once: 53 times in the 7 days to 2026-12-28. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | The node fence labels the platform pool's servers `bex.co/edge=true` | 2h | — |
+| [t002](t002.md) | The load balancer targets only the labelled servers, with no moment without a target | 1h30m | t001 |
+| [t003](t003.md) | Live check: long connections outlast a tenant server's change | 1h | t002 |
+| [t004](t004.md) | Simplify | 20m | t001, t002 |
+| [t005](t005.md) | Test coverage | 45m | t001, t002 |
+| [t006](t006.md) | Closeout | 10m | t003, t004, t005 |
+
+Total: **6 tasks, ~5h45m**, plus the waits for t001's deploy and for a server change during t003.
+
+## Why the load balancer cuts (measured 2026-12-28, read-only)
+
+Read from Hetzner's API (the load balancer, its actions, its `open_connections` and `connections_per_second` metrics at full resolution in one-hour windows from 2026-12-21, the project's servers) and from the cluster (nodes, Machines, the edge pods' access logs, the hcloud CCM's log).
+
+- **Every change to the target set reloads the load balancer.**
+  - Its targets come from one label selector, `caph-cluster-bex=owned,machine_type=worker`, with `use_private_ip` (`hcloud_load_balancer_target.traefik_workers`, `infra/terraform/main.tf`). On 2026-12-28 it matched 17 servers. The three platform servers passed the health checks; the other 14 are `unhealthy` (`externalTrafficPolicy: Local`).
+  - Within 6 to 33 s of a server joining or leaving the selector, `open_connections` falls to 0–3 and then counts only connections opened since. That held for the new sandbox server created at 04:40:27Z (74 → 0 between 04:40:32Z and 04:40:34Z) and for the old one deleted at 04:44:30Z (31 → 0 at 04:44:42Z). It held for the tenant servers created on 2026-12-27 at 10:12:31Z, 10:18:28Z, 10:57:44Z and 23:39:02Z, and on 2026-12-22 at 01:12:54Z and 01:15:58Z.
+  - Changes outside the target set reset nothing. The three control-plane servers created from 03:31:45Z on 2026-12-28 carry `machine_type=control_plane`. The edge roll of 04:13:36Z to 04:15:47Z kept every target's health as it was.
+  - Hetzner records no action for these changes (`GET /v1/load_balancers/{id}/actions` lists nothing after 2026-12-18's `add_target`). The reload follows the selector's own re-evaluation.
+- **The old configuration's connections are closed 300 s later.**
+  - w37/063's eight connections, all opened at 04:16:05Z, ended at 04:45:32.3Z. That is 298–300 s after the reset of 04:40:33Z, which the new sandbox server's creation caused. The deletion at 04:44:30Z, 62 s before the cut, was not its cause.
+  - Over the 53 resets from 2026-12-21 to 2026-12-28, open connections jump by a median of 12 between 290 s and 310 s after the reset, in 44 of 53 cases: the clients that were cut reconnect. At 240, 270, 360, 420 and 480 s the median jump is −1 to 3.
+  - Hetzner documents neither the reload nor the 300 s.
+- **Not the cause.**
+  - The hcloud CCM manages no load balancer here. The cluster has no `LoadBalancer` Service, the CCM's log since 03:40Z holds only the new node's initialization, and its route controller is off ("cloud provider does not support routes").
+  - The target type and `use_private_ip` only decide how membership follows the servers' labels.
+  - A target's health changing does not reload the load balancer.
+- **CAPH cannot label a pool.** CAPH v1.1.7 gives every worker server the same three labels, `caph-cluster-bex=owned`, `machine.caph-name=<machine>` and `machine_type=worker` (`createLabels`, `pkg/services/hcloud/server/server.go`). It sets them only at creation. Its `HCloudMachineTemplate` has no labels field, in v1.1.7 or on upstream `main`. So no selector today tells a platform server from a tenant one.
+- **The cap.** `lb11` allows 25 targets (`GET /v1/load_balancer_types`). The pools' autoscaler maxima add up to about 24 workers before a roll's surge, so the broad selector also nears the cap as the tenant pools grow.
+
+## The change
+
+- **t001.** The node fence adds `bex.co/edge=true` to the server behind each Machine of the `bex-platform` pool. The fence already holds CAPH's Hetzner token and may reach only `api.hetzner.cloud` ([ADR127](../../../docs/ADR127-security-review-node-fence.md) F8).
+  - The pool comes from the Machine, not the Node. A kubelet may set `bex.co/pool` on its own Node, so a tenant node could otherwise make itself a target.
+  - Hetzner's `PUT /servers/{id}` replaces the whole label set. The fence reads the server's labels and writes them back with the one label added. It never touches another server and never removes a label.
+- **t002.** The target's selector becomes `caph-cluster-bex=owned,machine_type=worker,bex.co/edge=true`, once all three platform servers carry the label.
+  - The provider's `label_selector` is `ForceNew` (`internal/loadbalancertarget/resource.go` in terraform-provider-hcloud). A plain edit would delete the target before adding the new one, leaving the edge with no target in between.
+  - t002 adds the narrow target first and removes the broad one in a later apply, if Hetzner accepts two selectors that share servers. If it refuses, the cutover's gap (seconds, one reload) is the user's decision, and the item parks with it.
+- **What stays.** A platform server's own change still reloads the load balancer and cuts every connection older than it, 300 s later. A platform server changes only in a platform roll or a failed node's replacement, and both also move an edge pod.
+
+## Definition of done
+
+1. `GET /v1/load_balancers/{id}` for `bex-traefik` lists as targets exactly the servers of the `bex-platform` Machines (three), each healthy on all five listeners.
+2. On production, a tenant, build or sandbox server is created and one is deleted, and the load balancer's `open_connections` shows no reset at either change. Across them, a pinged WebSocket, a dripping answer and a `/hang` request are held through the edge to a disposable Free web service in `bex-canary`, and each is still open 300 s after each change.
+3. A test shows that the fence labels a platform Machine's server and keeps CAPH's labels. It leaves a tenant Machine's server alone, including one whose Node claims `bex.co/pool=platform`. It fails with the label write reverted.
+4. The docs record the change:
+   - [ADR002](../../../docs/ADR002-architecture.md)'s edge section, which today names an "autoscaling-safe worker label selector";
+   - [the node-fence runbook](../../../docs/runbooks/node-fence.md) and ADR127, for the fence's new write;
+   - [ADR022](../../../docs/ADR022-tenant-isolation.md), for the cut that remains.
+
+## Source + Goal linkage
+
+- **Source:** [w37/074](../done/074.md), filed 2026-12-28 from [w37/063](../blocked/063.md)'s walk, which the load balancer cut at 1,767 s. The walk's eight connections and two other long WebSockets through the edge ended in the same second.
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). On Render a connection ends with its instance, its edge's release, the app or the client. This load balancer carries every `*.onbex.co` host and custom domain, SSH, and external Postgres and Key Value connections.
+- **Expected outcome:** autoscaling, node replacements and sandbox churn no longer cut long-lived connections. Those cuts came about 7 times a day: WebSockets, long answers, uploads, SSH sessions and external database connections, for every tenant at once.
+- **Why now:** w37/063's 100-minute walk and w37/m1148's 6,600 s trickle are parked behind cuts like this, and a walk cannot dodge the server changes of seven pools.
+- **Render parity task omitted:** no REST, GraphQL, MCP or dashboard surface changes. t003 checks the live edge against Render's behavior instead.
