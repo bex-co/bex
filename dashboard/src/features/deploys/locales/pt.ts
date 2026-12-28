@@ -206,6 +206,22 @@ const ptDeploys: Record<string, string> = {
     'O contêiner encerrou logo após iniciar e está reiniciando repetidamente (último código de saída 0): o processo encerrou "com sucesso", mas cedo demais. Um serviço roda continuamente e não deve encerrar até receber SIGTERM; use um Cron Job para uma tarefa que termina quando seu trabalho acaba. Verifique nos logs do serviço por que ele encerrou.{hint}',
   "deploys.reason.startup_early_exit_stopped":
     'O contêiner encerrou logo após iniciar e sua instância parou (último código de saída 0): o processo encerrou "com sucesso", mas cedo demais. Um serviço roda continuamente e não deve encerrar até receber SIGTERM; use um Cron Job para uma tarefa que termina quando seu trabalho acaba. Verifique nos logs do serviço por que ele encerrou.{hint}',
+  "deploys.reason.start_program_missing":
+    'O contêiner não pôde iniciar: o programa de inicialização "{program}" não existe nesta imagem. O programa nunca rodou, então não há saída da aplicação nos logs. Verifique o comando do Docker e o entrypoint da imagem.',
+  "deploys.reason.start_program_not_executable":
+    'O contêiner não pôde iniciar: o programa de inicialização "{program}" não é executável nesta imagem. O programa nunca rodou, então não há saída da aplicação nos logs. Verifique o comando do Docker e o entrypoint da imagem.',
+  "deploys.reason.start_program_not_executed":
+    'O contêiner não pôde iniciar: o runtime de contêineres não conseguiu executar o programa de inicialização "{program}". O programa nunca rodou, então não há saída da aplicação nos logs. Verifique o comando do Docker e o entrypoint da imagem.',
+  "deploys.reason.start_shell_missing":
+    'O contêiner não pôde iniciar: o programa de inicialização "{program}" não existe nesta imagem. O programa nunca rodou, então não há saída da aplicação nos logs. Um comando do Docker roda por meio de {program} -c: remova o comando do Docker para usar o programa padrão da imagem ou use uma imagem que inclua {program}.',
+  "deploys.reason.start_shell_not_executable":
+    'O contêiner não pôde iniciar: o programa de inicialização "{program}" não é executável nesta imagem. O programa nunca rodou, então não há saída da aplicação nos logs. Um comando do Docker roda por meio de {program} -c: remova o comando do Docker para usar o programa padrão da imagem ou use uma imagem que inclua {program}.',
+  "deploys.reason.start_shell_not_executed":
+    'O contêiner não pôde iniciar: o runtime de contêineres não conseguiu executar o programa de inicialização "{program}". O programa nunca rodou, então não há saída da aplicação nos logs. Um comando do Docker roda por meio de {program} -c: remova o comando do Docker para usar o programa padrão da imagem ou use uma imagem que inclua {program}.',
+  "deploys.reason.start_environment_too_large":
+    'O contêiner não pôde iniciar: o ambiente é grande demais para iniciar "{program}": uma variável pode ter no máximo 128 KiB e o ambiente inteiro, cerca de 2 MiB. O programa nunca rodou, então não há saída da aplicação nos logs. Mova os valores grandes para arquivos secretos ou desvincule um grupo de ambiente.',
+  "deploys.reason.start_could_not_launch":
+    "O contêiner não pôde iniciar: o runtime de contêineres não conseguiu iniciar o programa de inicialização. O programa nunca rodou, então não há saída da aplicação nos logs. Verifique o comando do Docker e o entrypoint da imagem.",
   "deploys.reason.probe_http_waiting":
     "O contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: GET {path} na porta {port}. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
   "deploys.reason.probe_http_waiting_restarted":
@@ -234,6 +250,12 @@ const ptDeploys: Record<string, string> = {
     "O comando de pré-deploy falhou; verifique os logs de pré-deploy",
   "deploys.reason.pre_deploy_could_not_launch":
     "O comando de pré-deploy não pôde iniciar: o runtime de contêineres não conseguiu executar seu programa; o programa nunca rodou, então não há logs de pré-deploy",
+  "deploys.reason.pre_deploy_program_missing":
+    'O comando de pré-deploy não pôde iniciar: o programa "{program}" não existe nesta imagem; o programa nunca rodou, então não há logs de pré-deploy',
+  "deploys.reason.pre_deploy_program_not_executable":
+    'O comando de pré-deploy não pôde iniciar: o programa "{program}" não é executável nesta imagem; o programa nunca rodou, então não há logs de pré-deploy',
+  "deploys.reason.pre_deploy_program_not_executed":
+    'O comando de pré-deploy não pôde iniciar: o runtime de contêineres não conseguiu executar "{program}"; o programa nunca rodou, então não há logs de pré-deploy',
   "deploys.reason.build_never_started": "O build nunca iniciou: {cause}",
   "deploys.reason.build_abandoned":
     "O build não terminou dentro da janela de build, e o registro App deste serviço não pôde ser lido para explicar o motivo",

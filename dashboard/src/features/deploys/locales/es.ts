@@ -205,6 +205,22 @@ const esDeploys: Record<string, string> = {
     "El contenedor terminó poco después de arrancar y se está reiniciando repetidamente (último código de salida 0): el proceso terminó «correctamente», pero antes de tiempo. Un servicio se ejecuta de forma continua y no debe terminar hasta recibir SIGTERM; usa un Cron Job para una tarea que termina cuando completa su trabajo. Revisa los logs del servicio para ver por qué terminó.{hint}",
   "deploys.reason.startup_early_exit_stopped":
     "El contenedor terminó poco después de arrancar y su instancia se detuvo (último código de salida 0): el proceso terminó «correctamente», pero antes de tiempo. Un servicio se ejecuta de forma continua y no debe terminar hasta recibir SIGTERM; usa un Cron Job para una tarea que termina cuando completa su trabajo. Revisa los logs del servicio para ver por qué terminó.{hint}",
+  "deploys.reason.start_program_missing":
+    "El contenedor no pudo iniciarse: el programa de inicio «{program}» no existe en esta imagen. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Revisa el comando de Docker y el entrypoint de la imagen.",
+  "deploys.reason.start_program_not_executable":
+    "El contenedor no pudo iniciarse: el programa de inicio «{program}» no es ejecutable en esta imagen. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Revisa el comando de Docker y el entrypoint de la imagen.",
+  "deploys.reason.start_program_not_executed":
+    "El contenedor no pudo iniciarse: el entorno de ejecución de contenedores no pudo ejecutar el programa de inicio «{program}». El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Revisa el comando de Docker y el entrypoint de la imagen.",
+  "deploys.reason.start_shell_missing":
+    "El contenedor no pudo iniciarse: el programa de inicio «{program}» no existe en esta imagen. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Un comando de Docker se ejecuta mediante {program} -c: borra el comando de Docker para usar el programa predeterminado de la imagen, o usa una imagen que incluya {program}.",
+  "deploys.reason.start_shell_not_executable":
+    "El contenedor no pudo iniciarse: el programa de inicio «{program}» no es ejecutable en esta imagen. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Un comando de Docker se ejecuta mediante {program} -c: borra el comando de Docker para usar el programa predeterminado de la imagen, o usa una imagen que incluya {program}.",
+  "deploys.reason.start_shell_not_executed":
+    "El contenedor no pudo iniciarse: el entorno de ejecución de contenedores no pudo ejecutar el programa de inicio «{program}». El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Un comando de Docker se ejecuta mediante {program} -c: borra el comando de Docker para usar el programa predeterminado de la imagen, o usa una imagen que incluya {program}.",
+  "deploys.reason.start_environment_too_large":
+    "El contenedor no pudo iniciarse: el entorno es demasiado grande para iniciar «{program}»: una variable puede tener como máximo 128 KiB y todo el entorno, unos 2 MiB. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Mueve los valores grandes a archivos secretos o desvincula un grupo de entorno.",
+  "deploys.reason.start_could_not_launch":
+    "El contenedor no pudo iniciarse: el entorno de ejecución de contenedores no pudo lanzar el programa de inicio. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Revisa el comando de Docker y el entrypoint de la imagen.",
   "deploys.reason.probe_http_waiting":
     "El contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: GET {path} en el puerto {port}. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
   "deploys.reason.probe_http_waiting_restarted":
@@ -233,6 +249,12 @@ const esDeploys: Record<string, string> = {
     "El comando previo al despliegue falló; revisa los logs de pre-despliegue",
   "deploys.reason.pre_deploy_could_not_launch":
     "El comando previo al despliegue no pudo iniciarse: el entorno de ejecución de contenedores no pudo lanzar su programa; el programa nunca se ejecutó, por lo que no hay logs de pre-despliegue",
+  "deploys.reason.pre_deploy_program_missing":
+    "El comando previo al despliegue no pudo iniciarse: el programa «{program}» no existe en esta imagen; el programa nunca se ejecutó, por lo que no hay logs de pre-despliegue",
+  "deploys.reason.pre_deploy_program_not_executable":
+    "El comando previo al despliegue no pudo iniciarse: el programa «{program}» no es ejecutable en esta imagen; el programa nunca se ejecutó, por lo que no hay logs de pre-despliegue",
+  "deploys.reason.pre_deploy_program_not_executed":
+    "El comando previo al despliegue no pudo iniciarse: el entorno de ejecución de contenedores no pudo ejecutar «{program}»; el programa nunca se ejecutó, por lo que no hay logs de pre-despliegue",
   "deploys.reason.build_never_started": "El build nunca se inició: {cause}",
   "deploys.reason.build_abandoned":
     "El build no terminó dentro de su ventana de tiempo y no se pudo leer el registro App de este servicio para explicar el motivo",

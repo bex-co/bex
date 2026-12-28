@@ -77,10 +77,16 @@ func TestMergedEnvironmentPastArgMaxIsRefusedBeforeTheSnapshot(t *testing.T) {
 	}
 }
 
-// runc's E2BIG is named as the environment's size, not a missing program.
+// runc's E2BIG is named as the environment's size, not a missing program, and
+// a shell it stops gets the same advice as any other program.
 func TestStartErrorNamesAnOversizedEnvironment(t *testing.T) {
-	msg := startErrorMessage(`failed to create containerd task: exec: "/whoami": argument list too long`)
-	if !strings.Contains(msg, "environment is too large") || !strings.Contains(msg, "/whoami") || strings.Contains(msg, "does not exist") {
-		t.Fatalf("message = %q", msg)
+	for _, program := range []string{"/whoami", "/bin/sh"} {
+		msg := startErrorMessage(`failed to create containerd task: exec: "` + program + `": argument list too long`)
+		if !strings.Contains(msg, "environment is too large") || !strings.Contains(msg, program) || strings.Contains(msg, "does not exist") {
+			t.Fatalf("message = %q", msg)
+		}
+		if code, _, _ := appv1alpha1.ParseDeployReason(msg); code != appv1alpha1.DeployReasonStartEnvironmentTooLarge {
+			t.Fatalf("%q parses as %q", msg, code)
+		}
 	}
 }

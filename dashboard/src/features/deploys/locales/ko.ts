@@ -194,6 +194,22 @@ const koDeploys: Record<string, string> = {
     '컨테이너가 시작 직후 종료되어 반복해서 재시작하고 있습니다(마지막 종료 코드 0): 프로세스가 "성공적으로" 종료되었지만 너무 일찍 종료되었습니다. 서비스는 계속 실행되며 SIGTERM을 받기 전에는 종료되면 안 됩니다. 작업을 마치면 끝나는 작업에는 Cron Job을 사용하세요. 서비스 로그에서 종료된 이유를 확인하세요.{hint}',
   "deploys.reason.startup_early_exit_stopped":
     '컨테이너가 시작 직후 종료되었고 해당 인스턴스는 중지되었습니다(마지막 종료 코드 0): 프로세스가 "성공적으로" 종료되었지만 너무 일찍 종료되었습니다. 서비스는 계속 실행되며 SIGTERM을 받기 전에는 종료되면 안 됩니다. 작업을 마치면 끝나는 작업에는 Cron Job을 사용하세요. 서비스 로그에서 종료된 이유를 확인하세요.{hint}',
+  "deploys.reason.start_program_missing":
+    '컨테이너를 시작할 수 없습니다: 시작 프로그램 "{program}"이(가) 이 이미지에 없습니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령과 이미지의 엔트리포인트를 확인하세요.',
+  "deploys.reason.start_program_not_executable":
+    '컨테이너를 시작할 수 없습니다: 시작 프로그램 "{program}"은(는) 이 이미지에서 실행할 수 없는 파일입니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령과 이미지의 엔트리포인트를 확인하세요.',
+  "deploys.reason.start_program_not_executed":
+    '컨테이너를 시작할 수 없습니다: 컨테이너 런타임이 시작 프로그램 "{program}"을(를) 실행하지 못했습니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령과 이미지의 엔트리포인트를 확인하세요.',
+  "deploys.reason.start_shell_missing":
+    '컨테이너를 시작할 수 없습니다: 시작 프로그램 "{program}"이(가) 이 이미지에 없습니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령은 {program} -c를 통해 실행됩니다. Docker 명령을 지워 이미지의 기본 프로그램을 사용하거나 {program}이(가) 포함된 이미지를 사용하세요.',
+  "deploys.reason.start_shell_not_executable":
+    '컨테이너를 시작할 수 없습니다: 시작 프로그램 "{program}"은(는) 이 이미지에서 실행할 수 없는 파일입니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령은 {program} -c를 통해 실행됩니다. Docker 명령을 지워 이미지의 기본 프로그램을 사용하거나 {program}이(가) 포함된 이미지를 사용하세요.',
+  "deploys.reason.start_shell_not_executed":
+    '컨테이너를 시작할 수 없습니다: 컨테이너 런타임이 시작 프로그램 "{program}"을(를) 실행하지 못했습니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령은 {program} -c를 통해 실행됩니다. Docker 명령을 지워 이미지의 기본 프로그램을 사용하거나 {program}이(가) 포함된 이미지를 사용하세요.',
+  "deploys.reason.start_environment_too_large":
+    '컨테이너를 시작할 수 없습니다: 환경이 너무 커서 "{program}"을(를) 시작할 수 없습니다. 변수 하나는 최대 128 KiB, 전체 환경은 약 2 MiB까지 가능합니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. 큰 값을 시크릿 파일로 옮기거나 환경 그룹의 연결을 해제하세요.',
+  "deploys.reason.start_could_not_launch":
+    "컨테이너를 시작할 수 없습니다: 컨테이너 런타임이 시작 프로그램을 실행하지 못했습니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령과 이미지의 엔트리포인트를 확인하세요.",
   "deploys.reason.probe_http_waiting":
     "컨테이너는 실행 중이지만 {kind} 헬스 체크가 아직 성공하지 않아 롤아웃이 대기 중입니다. {port} 포트의 GET {path} 요청입니다. 해당 경로가 서비스 자체 포트에서 2xx 또는 3xx 상태를 반환하는지 확인하세요.{hint}",
   "deploys.reason.probe_http_waiting_restarted":
@@ -222,6 +238,12 @@ const koDeploys: Record<string, string> = {
     "사전 배포 명령이 실패했습니다. 사전 배포 로그를 확인하세요",
   "deploys.reason.pre_deploy_could_not_launch":
     "사전 배포 명령을 시작할 수 없습니다. 컨테이너 런타임이 프로그램을 실행하지 못했으며, 프로그램이 실행되지 않았으므로 사전 배포 로그가 없습니다",
+  "deploys.reason.pre_deploy_program_missing":
+    '사전 배포 명령을 시작할 수 없습니다: 프로그램 "{program}"이(가) 이 이미지에 없습니다. 프로그램이 실행되지 않았으므로 사전 배포 로그가 없습니다',
+  "deploys.reason.pre_deploy_program_not_executable":
+    '사전 배포 명령을 시작할 수 없습니다: 프로그램 "{program}"은(는) 이 이미지에서 실행할 수 없는 파일입니다. 프로그램이 실행되지 않았으므로 사전 배포 로그가 없습니다',
+  "deploys.reason.pre_deploy_program_not_executed":
+    '사전 배포 명령을 시작할 수 없습니다: 컨테이너 런타임이 "{program}"을(를) 실행하지 못했습니다. 프로그램이 실행되지 않았으므로 사전 배포 로그가 없습니다',
   "deploys.reason.build_never_started": "빌드가 시작되지 않았습니다: {cause}",
   "deploys.reason.build_abandoned":
     "빌드가 허용 시간 내에 끝나지 않았으며, 이 서비스의 App 레코드를 읽을 수 없어 원인을 설명할 수 없습니다",

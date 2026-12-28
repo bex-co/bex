@@ -8345,34 +8345,27 @@ const runtimeStartError = "StartError"
 // image (traefik/whoami) was reported as an application crash pointing at
 // logs that never existed (w4/m177).
 func startErrorMessage(runtimeMsg string) string {
-	const prefix = "container could not start: "
-	const neverRan = " The program never ran, so there is no application output in the logs."
-	const checkCommand = " Check the Docker Command and the image's entrypoint."
 	m := predeploy.StartExecFailure.FindStringSubmatch(runtimeMsg)
 	if m == nil {
-		return prefix + "the container runtime could not launch the startup program." + neverRan + checkCommand
+		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonStartCouldNotLaunch)
 	}
 	program, cause := m[1], m[2]
-	var what string
+	// A Docker Command can run as `/bin/sh -c <command>` (shell_command.go),
+	// so a shell the image lacks has advice of its own.
+	code, shell := appv1alpha1.DeployReasonStartProgramNotExecuted, appv1alpha1.DeployReasonStartShellNotExecuted
 	switch {
 	case strings.Contains(cause, "no such file or directory"), strings.Contains(cause, "executable file not found"):
-		what = fmt.Sprintf("the startup program %q does not exist in this image.", program)
+		code, shell = appv1alpha1.DeployReasonStartProgramMissing, appv1alpha1.DeployReasonStartShellMissing
 	case strings.Contains(cause, "permission denied"):
-		what = fmt.Sprintf("the startup program %q is not executable in this image.", program)
+		code, shell = appv1alpha1.DeployReasonStartProgramNotExecutable, appv1alpha1.DeployReasonStartShellNotExecutable
 	case strings.Contains(cause, "argument list too long"):
 		// E2BIG: the environment, not the program, is the problem (w4/423).
-		return prefix + fmt.Sprintf("the environment is too large to start %q: one variable can be at most 128 KiB and the whole environment about 2 MiB.", program) +
-			neverRan + " Move large values into secret files, or unlink an environment group."
-	default:
-		what = fmt.Sprintf("the container runtime could not execute the startup program %q.", program)
+		code, shell = appv1alpha1.DeployReasonStartEnvironmentTooLarge, appv1alpha1.DeployReasonStartEnvironmentTooLarge
 	}
 	if program == shellBinary {
-		// A Docker Command is run as `/bin/sh -c <command>` (deployment_projection.go).
-		return prefix + what + neverRan + " A Docker Command runs through " + shellBinary +
-			" -c, so clear the Docker Command to use the image's default program, or use an image that includes " +
-			shellBinary + "."
+		code = shell
 	}
-	return prefix + what + neverRan + checkCommand
+	return appv1alpha1.FormatDeployReason(code, appv1alpha1.DeployReasonParam{Name: "program", Value: program})
 }
 
 // probeStallMessage names the health-check probe a Running-but-unready pod is
@@ -9432,7 +9425,7 @@ func preDeployNotStarted(ctx context.Context, app *appv1alpha1.App, err error) s
 	if shown, masked := customerFailure(ctx, app, appv1alpha1.ReasonPreDeployFailed, err); masked {
 		return shown
 	}
-	return "the pre-deploy command could not be started: " + err.Error()
+	return "The pre-deploy command could not be started: " + err.Error()
 }
 
 // hasPreDeployStep reports whether spec.preDeployCommand gates this App's

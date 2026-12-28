@@ -285,9 +285,11 @@ func TestFailureMessageNamesTheProgramThatNeverStarted(t *testing.T) {
 // template and values, so the dashboard can word it in its own language,
 // while every API keeps the English it has always returned.
 func TestFailureMessageParsesAsItsTemplate(t *testing.T) {
-	startError := corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
-		ExitCode: 128, Reason: "StartError", Message: "failed to create containerd task: unknown",
-	}}
+	startError := func(runtimeMsg string) *corev1.ContainerState {
+		return &corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			ExitCode: 128, Reason: "StartError", Message: "failed to create containerd task: " + runtimeMsg,
+		}}
+	}
 	for name, tc := range map[string]struct {
 		job    *batchv1.Job
 		state  *corev1.ContainerState
@@ -316,9 +318,25 @@ func TestFailureMessageParsesAsItsTemplate(t *testing.T) {
 			code: appv1alpha1.DeployReasonPreDeployFailed,
 		},
 		"unrecognized start error": {
-			job: failedJob("BackoffLimitExceeded"), state: &startError,
+			job: failedJob("BackoffLimitExceeded"), state: startError("unknown"),
 			want: "The pre-deploy command could not start: the container runtime could not launch its program; the program never ran, so there are no pre-deploy logs",
 			code: appv1alpha1.DeployReasonPreDeployCouldNotLaunch,
+		},
+		// w3-routine/299: a start error that names its program.
+		"missing program": {
+			job: failedJob("BackoffLimitExceeded"), state: startError(`exec: "release": executable file not found in $PATH`),
+			want: `The pre-deploy command could not start: the program "release" does not exist in this image; the program never ran, so there are no pre-deploy logs`,
+			code: appv1alpha1.DeployReasonPreDeployProgramMissing, params: []appv1alpha1.DeployReasonParam{{Name: "program", Value: "release"}},
+		},
+		"program not executable": {
+			job: failedJob("BackoffLimitExceeded"), state: startError(`exec: "./migrate": permission denied`),
+			want: `The pre-deploy command could not start: the program "./migrate" is not executable in this image; the program never ran, so there are no pre-deploy logs`,
+			code: appv1alpha1.DeployReasonPreDeployProgramNotExecutable, params: []appv1alpha1.DeployReasonParam{{Name: "program", Value: "./migrate"}},
+		},
+		"program not executed": {
+			job: failedJob("BackoffLimitExceeded"), state: startError(`exec: "./migrate": exec format error`),
+			want: `The pre-deploy command could not start: the container runtime could not execute "./migrate"; the program never ran, so there are no pre-deploy logs`,
+			code: appv1alpha1.DeployReasonPreDeployProgramNotExecuted, params: []appv1alpha1.DeployReasonParam{{Name: "program", Value: "./migrate"}},
 		},
 	} {
 		objs := []client.Object{tc.job}

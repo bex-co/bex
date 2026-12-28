@@ -500,16 +500,14 @@ func startErrorMessage(runtimeMsg string) string {
 		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonPreDeployCouldNotLaunch)
 	}
 	program, cause := m[1], m[2]
+	code := appv1alpha1.DeployReasonPreDeployProgramNotExecuted
 	switch {
 	case strings.Contains(cause, "no such file or directory"), strings.Contains(cause, "executable file not found"):
-		return fmt.Sprintf("%sthe program %q does not exist in this image%s",
-			appv1alpha1.PreDeployCouldNotStartPrefix, program, appv1alpha1.PreDeployNeverRanSuffix)
+		code = appv1alpha1.DeployReasonPreDeployProgramMissing
 	case strings.Contains(cause, "permission denied"):
-		return fmt.Sprintf("%sthe program %q is not executable in this image%s",
-			appv1alpha1.PreDeployCouldNotStartPrefix, program, appv1alpha1.PreDeployNeverRanSuffix)
+		code = appv1alpha1.DeployReasonPreDeployProgramNotExecutable
 	}
-	return fmt.Sprintf("%sthe container runtime could not execute %q%s",
-		appv1alpha1.PreDeployCouldNotStartPrefix, program, appv1alpha1.PreDeployNeverRanSuffix)
+	return appv1alpha1.FormatDeployReason(code, appv1alpha1.DeployReasonParam{Name: "program", Value: program})
 }
 
 // ImagePullGrace is how long a pod may wait on a permanent image-pull refusal

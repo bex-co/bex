@@ -187,6 +187,22 @@ const zhDeploys: Record<string, string> = {
     "容器在启动后不久退出，正在反复重启（最后退出码 0）：进程“成功”退出了，但退出得太早。服务需要持续运行，在收到 SIGTERM 之前不能退出；完成工作就结束的任务请使用 Cron 任务。请在服务日志中查看它退出的原因。{hint}",
   "deploys.reason.startup_early_exit_stopped":
     "容器在启动后不久退出，其实例已停止（最后退出码 0）：进程“成功”退出了，但退出得太早。服务需要持续运行，在收到 SIGTERM 之前不能退出；完成工作就结束的任务请使用 Cron 任务。请在服务日志中查看它退出的原因。{hint}",
+  "deploys.reason.start_program_missing":
+    "容器无法启动：此镜像中不存在启动程序“{program}”。该程序从未运行，因此日志中没有应用输出。请检查 Docker 命令和镜像的入口点（entrypoint）。",
+  "deploys.reason.start_program_not_executable":
+    "容器无法启动：启动程序“{program}”在此镜像中不可执行。该程序从未运行，因此日志中没有应用输出。请检查 Docker 命令和镜像的入口点（entrypoint）。",
+  "deploys.reason.start_program_not_executed":
+    "容器无法启动：容器运行时无法执行启动程序“{program}”。该程序从未运行，因此日志中没有应用输出。请检查 Docker 命令和镜像的入口点（entrypoint）。",
+  "deploys.reason.start_shell_missing":
+    "容器无法启动：此镜像中不存在启动程序“{program}”。该程序从未运行，因此日志中没有应用输出。Docker 命令通过 {program} -c 运行，因此请清除 Docker 命令以使用镜像的默认程序，或使用包含 {program} 的镜像。",
+  "deploys.reason.start_shell_not_executable":
+    "容器无法启动：启动程序“{program}”在此镜像中不可执行。该程序从未运行，因此日志中没有应用输出。Docker 命令通过 {program} -c 运行，因此请清除 Docker 命令以使用镜像的默认程序，或使用包含 {program} 的镜像。",
+  "deploys.reason.start_shell_not_executed":
+    "容器无法启动：容器运行时无法执行启动程序“{program}”。该程序从未运行，因此日志中没有应用输出。Docker 命令通过 {program} -c 运行，因此请清除 Docker 命令以使用镜像的默认程序，或使用包含 {program} 的镜像。",
+  "deploys.reason.start_environment_too_large":
+    "容器无法启动：环境过大，无法启动“{program}”：单个变量最多为 128 KiB，整个环境约为 2 MiB。该程序从未运行，因此日志中没有应用输出。请将较大的值移到机密文件中，或取消关联某个环境组。",
+  "deploys.reason.start_could_not_launch":
+    "容器无法启动：容器运行时无法运行启动程序。该程序从未运行，因此日志中没有应用输出。请检查 Docker 命令和镜像的入口点（entrypoint）。",
   "deploys.reason.probe_http_waiting":
     "容器正在运行，但其{kind}健康检查尚未成功，发布正在等待：端口 {port} 上的 GET {path}。请确认该路径在服务自身端口上返回 2xx 或 3xx 状态码。{hint}",
   "deploys.reason.probe_http_waiting_restarted":
@@ -214,6 +230,12 @@ const zhDeploys: Record<string, string> = {
   "deploys.reason.pre_deploy_failed": "预部署命令失败；请查看预部署日志",
   "deploys.reason.pre_deploy_could_not_launch":
     "预部署命令无法启动：容器运行时无法运行其程序；该程序从未运行，因此没有预部署日志",
+  "deploys.reason.pre_deploy_program_missing":
+    "预部署命令无法启动：此镜像中不存在程序“{program}”；该程序从未运行，因此没有预部署日志",
+  "deploys.reason.pre_deploy_program_not_executable":
+    "预部署命令无法启动：程序“{program}”在此镜像中不可执行；该程序从未运行，因此没有预部署日志",
+  "deploys.reason.pre_deploy_program_not_executed":
+    "预部署命令无法启动：容器运行时无法执行“{program}”；该程序从未运行，因此没有预部署日志",
   "deploys.reason.build_never_started": "构建一直未开始：{cause}",
   "deploys.reason.build_abandoned":
     "构建未在构建时限内完成，且无法读取此服务的 App 记录来说明原因",

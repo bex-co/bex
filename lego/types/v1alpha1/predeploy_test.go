@@ -110,7 +110,7 @@ func TestPreDeployFailureReasonClassifiers(t *testing.T) {
 		FormatDeployReason(DeployReasonPreDeployOutOfMemory, DeployReasonParam{Name: "code", Value: "137"}),
 		FormatDeployReason(DeployReasonPreDeployExited, DeployReasonParam{Name: "code", Value: "1"}),
 		FormatDeployReason(DeployReasonPreDeployFailed),
-		"the pre-deploy command could not be started: the platform failed",
+		"The pre-deploy command could not be started: the platform failed",
 		"image pull is failing: not found; the pre-deploy command never ran",
 	} {
 		if IsPreDeployWindowExceeded(other) || IsPreDeployCouldNotLaunch(other) {

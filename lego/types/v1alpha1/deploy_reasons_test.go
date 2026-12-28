@@ -90,7 +90,7 @@ func sentenceReasons() map[string]string {
 		"cause": "workspace has 2/2 concurrent builds active; waiting for a slot", "detail": "the scheduler is busy",
 		"resources": "cpu, memory", "active": "2", "limit": "2", "noun": "workspace", "ref": "abc123",
 		"database": "dpg-abc", "keyvalue": "red-abc", "service": "srv-abc", "ports": "8080, 9090", "result": "HTTP 503",
-		"reserved": "18012", "previous": "8080", "env": "10000",
+		"reserved": "18012", "previous": "8080", "env": "10000", "program": "/app/run",
 	}
 	reasons := map[string]string{}
 	for code, tmpl := range DeployReasonTemplates() {
@@ -171,6 +171,49 @@ func TestALowerCaseReasonStoredBeforeStillReadsAsItsCode(t *testing.T) {
 	for _, text := range []string{"the container is running but its owner stopped it", "container exited because its owner stopped it"} {
 		if code, _, ok := ParseDeployReason(text); ok {
 			t.Errorf("an unrelated sentence %q parsed as %q", text, code)
+		}
+	}
+}
+
+// w3-routine/299: a program the runtime could not start was a sentence with no
+// template, the container's in lower case. A row stored then reads as its code
+// and program, and so does today's sentence, word for word but the capital.
+func TestAStartFailureStoredBeforeItsTemplateReadsAsItsCode(t *testing.T) {
+	const (
+		neverRan  = " The program never ran, so there is no application output in the logs."
+		check     = neverRan + " Check the Docker Command and the image's entrypoint."
+		shell     = neverRan + " A Docker Command runs through /bin/sh -c, so clear the Docker Command to use the image's default program, or use an image that includes /bin/sh."
+		preDeploy = "; the program never ran, so there are no pre-deploy logs"
+	)
+	for _, tc := range []struct{ code, program, stored string }{
+		{DeployReasonStartProgramMissing, "/no/such/binary", `container could not start: the startup program "/no/such/binary" does not exist in this image.` + check},
+		{DeployReasonStartProgramNotExecutable, "./run-app", `container could not start: the startup program "./run-app" is not executable in this image.` + check},
+		{DeployReasonStartProgramNotExecuted, "server", `container could not start: the container runtime could not execute the startup program "server".` + check},
+		{DeployReasonStartShellMissing, "/bin/sh", `container could not start: the startup program "/bin/sh" does not exist in this image.` + shell},
+		{DeployReasonStartShellNotExecutable, "/bin/sh", `container could not start: the startup program "/bin/sh" is not executable in this image.` + shell},
+		{DeployReasonStartShellNotExecuted, "/bin/sh", `container could not start: the container runtime could not execute the startup program "/bin/sh".` + shell},
+		{DeployReasonStartEnvironmentTooLarge, "/whoami", `container could not start: the environment is too large to start "/whoami": one variable can be at most 128 KiB and the whole environment about 2 MiB.` +
+			neverRan + " Move large values into secret files, or unlink an environment group."},
+		{DeployReasonStartCouldNotLaunch, "", "container could not start: the container runtime could not launch the startup program." + check},
+		{DeployReasonPreDeployProgramMissing, "release", `the pre-deploy command could not start: the program "release" does not exist in this image` + preDeploy},
+		{DeployReasonPreDeployProgramNotExecutable, "./migrate", `the pre-deploy command could not start: the program "./migrate" is not executable in this image` + preDeploy},
+		{DeployReasonPreDeployProgramNotExecuted, "./migrate", `the pre-deploy command could not start: the container runtime could not execute "./migrate"` + preDeploy},
+	} {
+		var want []DeployReasonParam
+		if tc.program != "" {
+			want = []DeployReasonParam{{Name: "program", Value: tc.program}}
+		}
+		sentence := strings.ToUpper(tc.stored[:1]) + tc.stored[1:]
+		if got := FormatDeployReason(tc.code, want...); got != sentence {
+			t.Errorf("%s reads %q, want %q", tc.code, got, sentence)
+		}
+		for _, text := range []string{tc.stored, sentence} {
+			if code, params, ok := ParseDeployReason(text); !ok || code != tc.code || !slices.Equal(params, want) {
+				t.Errorf("ParseDeployReason(%q) = %q %v %v, want %q %v", text, code, params, ok, tc.code, want)
+			}
+			if got := IsPreDeployCouldNotLaunch(text); got != strings.HasPrefix(tc.code, "pre_deploy_") {
+				t.Errorf("IsPreDeployCouldNotLaunch(%q) = %v", text, got)
+			}
 		}
 	}
 }

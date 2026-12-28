@@ -152,7 +152,7 @@ func (r *AppReconciler) reconcileInitialDeployHook(ctx context.Context, app *app
 		// release's run, worded as the platform's fault (w9/090), instead of
 		// being asked again every few seconds for as long as the release lives.
 		if shown, refused := customerFailure(ctx, app, "InitialDeployHookFailed", err); refused {
-			return record(failedStep(jobName, gen, started, "the initial deploy hook could not be started: "+shown), "refused")
+			return record(failedStep(jobName, gen, started, "The initial deploy hook could not be started: "+shown), "refused")
 		}
 		logf.FromContext(ctx).Error(err, "start the initial deploy hook", "app", app.Name, "job", jobName)
 		return initialDeployHookPoll

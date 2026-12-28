@@ -204,6 +204,22 @@ const deDeploys: Record<string, string> = {
     "Der Container wurde kurz nach dem Start beendet und startet wiederholt neu (letzter Exit-Code 0): Der Prozess wurde „erfolgreich“, aber zu früh beendet. Ein Service läuft dauerhaft und darf sich erst beenden, wenn er SIGTERM erhält; nutze einen Cron Job für eine Aufgabe, die endet, sobald ihre Arbeit erledigt ist. Prüfe in den Service-Logs, warum er beendet wurde.{hint}",
   "deploys.reason.startup_early_exit_stopped":
     "Der Container wurde kurz nach dem Start beendet und seine Instanz wurde gestoppt (letzter Exit-Code 0): Der Prozess wurde „erfolgreich“, aber zu früh beendet. Ein Service läuft dauerhaft und darf sich erst beenden, wenn er SIGTERM erhält; nutze einen Cron Job für eine Aufgabe, die endet, sobald ihre Arbeit erledigt ist. Prüfe in den Service-Logs, warum er beendet wurde.{hint}",
+  "deploys.reason.start_program_missing":
+    "Der Container konnte nicht gestartet werden: Das Startprogramm „{program}“ ist in diesem Image nicht vorhanden. Das Programm wurde nie ausgeführt, daher gibt es in den Logs keine Ausgabe der Anwendung. Prüfe den Docker-Befehl und den Entrypoint des Images.",
+  "deploys.reason.start_program_not_executable":
+    "Der Container konnte nicht gestartet werden: Das Startprogramm „{program}“ ist in diesem Image nicht ausführbar. Das Programm wurde nie ausgeführt, daher gibt es in den Logs keine Ausgabe der Anwendung. Prüfe den Docker-Befehl und den Entrypoint des Images.",
+  "deploys.reason.start_program_not_executed":
+    "Der Container konnte nicht gestartet werden: Die Container-Runtime konnte das Startprogramm „{program}“ nicht ausführen. Das Programm wurde nie ausgeführt, daher gibt es in den Logs keine Ausgabe der Anwendung. Prüfe den Docker-Befehl und den Entrypoint des Images.",
+  "deploys.reason.start_shell_missing":
+    "Der Container konnte nicht gestartet werden: Das Startprogramm „{program}“ ist in diesem Image nicht vorhanden. Das Programm wurde nie ausgeführt, daher gibt es in den Logs keine Ausgabe der Anwendung. Ein Docker-Befehl läuft über {program} -c: Entferne den Docker-Befehl, um das Standardprogramm des Images zu verwenden, oder nutze ein Image, das {program} enthält.",
+  "deploys.reason.start_shell_not_executable":
+    "Der Container konnte nicht gestartet werden: Das Startprogramm „{program}“ ist in diesem Image nicht ausführbar. Das Programm wurde nie ausgeführt, daher gibt es in den Logs keine Ausgabe der Anwendung. Ein Docker-Befehl läuft über {program} -c: Entferne den Docker-Befehl, um das Standardprogramm des Images zu verwenden, oder nutze ein Image, das {program} enthält.",
+  "deploys.reason.start_shell_not_executed":
+    "Der Container konnte nicht gestartet werden: Die Container-Runtime konnte das Startprogramm „{program}“ nicht ausführen. Das Programm wurde nie ausgeführt, daher gibt es in den Logs keine Ausgabe der Anwendung. Ein Docker-Befehl läuft über {program} -c: Entferne den Docker-Befehl, um das Standardprogramm des Images zu verwenden, oder nutze ein Image, das {program} enthält.",
+  "deploys.reason.start_environment_too_large":
+    "Der Container konnte nicht gestartet werden: Die Umgebung ist zu groß, um „{program}“ zu starten: Eine einzelne Variable darf höchstens 128 KiB groß sein, die gesamte Umgebung etwa 2 MiB. Das Programm wurde nie ausgeführt, daher gibt es in den Logs keine Ausgabe der Anwendung. Verschiebe große Werte in Secret-Dateien oder trenne eine Umgebungsgruppe vom Service.",
+  "deploys.reason.start_could_not_launch":
+    "Der Container konnte nicht gestartet werden: Die Container-Runtime konnte das Startprogramm nicht starten. Das Programm wurde nie ausgeführt, daher gibt es in den Logs keine Ausgabe der Anwendung. Prüfe den Docker-Befehl und den Entrypoint des Images.",
   "deploys.reason.probe_http_waiting":
     "Der Container läuft, aber sein {kind}-Health-Check war noch nicht erfolgreich, daher wartet der Rollout: GET {path} auf Port {port}. Prüfe, ob der Pfad auf dem eigenen Port des Services einen 2xx- oder 3xx-Status zurückgibt.{hint}",
   "deploys.reason.probe_http_waiting_restarted":
@@ -232,6 +248,12 @@ const deDeploys: Record<string, string> = {
     "Der Pre-Deploy-Befehl ist fehlgeschlagen; prüfe die Pre-Deploy-Logs",
   "deploys.reason.pre_deploy_could_not_launch":
     "Der Pre-Deploy-Befehl konnte nicht gestartet werden: Die Container-Runtime konnte sein Programm nicht starten; das Programm wurde nie ausgeführt, daher gibt es keine Pre-Deploy-Logs",
+  "deploys.reason.pre_deploy_program_missing":
+    "Der Pre-Deploy-Befehl konnte nicht gestartet werden: Das Programm „{program}“ ist in diesem Image nicht vorhanden; das Programm wurde nie ausgeführt, daher gibt es keine Pre-Deploy-Logs",
+  "deploys.reason.pre_deploy_program_not_executable":
+    "Der Pre-Deploy-Befehl konnte nicht gestartet werden: Das Programm „{program}“ ist in diesem Image nicht ausführbar; das Programm wurde nie ausgeführt, daher gibt es keine Pre-Deploy-Logs",
+  "deploys.reason.pre_deploy_program_not_executed":
+    "Der Pre-Deploy-Befehl konnte nicht gestartet werden: Die Container-Runtime konnte „{program}“ nicht ausführen; das Programm wurde nie ausgeführt, daher gibt es keine Pre-Deploy-Logs",
   "deploys.reason.build_never_started":
     "Der Build wurde nie gestartet: {cause}",
   "deploys.reason.build_abandoned":

@@ -130,7 +130,7 @@ func TestStuckPodMessage(t *testing.T) {
 		{
 			name: "start error: missing shell", pod: missingShell, port: 3000,
 			wantReason: "CrashLoopBackOff",
-			wantIn:     []string{"could not start", `"/bin/sh" does not exist`, "clear the Docker Command", "never ran"},
+			wantIn:     []string{"Container could not start: ", `"/bin/sh" does not exist`, "clear the Docker Command", "never ran"},
 			wantNotIn:  []string{"exited shortly after start", "crash output", "$PORT", "exit code", "containerd", "runc"},
 		},
 		{
@@ -185,6 +185,35 @@ func TestStuckPodMessage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// w3-routine/299: whatever the runtime said of the program it could not start,
+// the diagnosis parses back to its code and the program, so the dashboard can
+// word it in its own language, in flight and once the deploy has failed. A
+// shell keeps the advice of a Docker Command that runs through it.
+func TestStartErrorMessageParsesAsItsTemplate(t *testing.T) {
+	const checkCommand, clearCommand = "Check the Docker Command and the image's entrypoint.", "clear the Docker Command to use the image's default program"
+	for name, tc := range map[string]struct{ runtimeMsg, code, program, advice string }{
+		"missing":              {`exec: "/no/such/binary": stat /no/such/binary: no such file or directory`, appv1alpha1.DeployReasonStartProgramMissing, "/no/such/binary", checkCommand},
+		"not on PATH":          {`exec: "server": executable file not found in $PATH: unknown`, appv1alpha1.DeployReasonStartProgramMissing, "server", checkCommand},
+		"not executable":       {`exec: "/app/run": permission denied: unknown`, appv1alpha1.DeployReasonStartProgramNotExecutable, "/app/run", checkCommand},
+		"not executed":         {`exec: "/app/run": exec format error`, appv1alpha1.DeployReasonStartProgramNotExecuted, "/app/run", checkCommand},
+		"shell missing":        {`exec: "/bin/sh": stat /bin/sh: no such file or directory`, appv1alpha1.DeployReasonStartShellMissing, "/bin/sh", clearCommand},
+		"shell not executable": {`exec: "/bin/sh": permission denied`, appv1alpha1.DeployReasonStartShellNotExecutable, "/bin/sh", clearCommand},
+		"shell not executed":   {`exec: "/bin/sh": exec format error`, appv1alpha1.DeployReasonStartShellNotExecuted, "/bin/sh", clearCommand},
+		"no program named":     {"OCI runtime create failed: internal detail", appv1alpha1.DeployReasonStartCouldNotLaunch, "", checkCommand},
+	} {
+		msg := startErrorMessage("failed to create containerd task: " + tc.runtimeMsg)
+		if !strings.HasPrefix(msg, "Container could not start: ") || !strings.Contains(msg, tc.advice) {
+			t.Errorf("%s: message = %q, want the advice %q", name, msg, tc.advice)
+		}
+		for _, text := range []string{msg, appv1alpha1.TerminalStallText(msg)} {
+			code, params, ok := appv1alpha1.ParseDeployReason(text)
+			if !ok || code != tc.code || (tc.program == "") != (len(params) == 0) || (len(params) == 1 && params[0].Value != tc.program) {
+				t.Errorf("%s: %q parses as %s %v (ok=%v), want %s %q", name, text, code, params, ok, tc.code, tc.program)
+			}
+		}
 	}
 }
 

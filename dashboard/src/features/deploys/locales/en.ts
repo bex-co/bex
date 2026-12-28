@@ -770,6 +770,54 @@ const enDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_early_exit_stopped, w8/386); the start command exited with code 0; hint is the port advice (a part)",
   },
+  "deploys.reason.start_program_missing": {
+    message:
+      'Container could not start: the startup program "{program}" does not exist in this image. The program never ran, so there is no application output in the logs. Check the Docker Command and the image\'s entrypoint.',
+    description:
+      "A deploy failure or in-progress reason by its code (bex-api DeployReason start_program_missing, w3-routine/299): the image has no {program}, the program its container starts; {program} is shown as-is",
+  },
+  "deploys.reason.start_program_not_executable": {
+    message:
+      'Container could not start: the startup program "{program}" is not executable in this image. The program never ran, so there is no application output in the logs. Check the Docker Command and the image\'s entrypoint.',
+    description:
+      "A deploy failure or in-progress reason by its code (bex-api DeployReason start_program_not_executable, w3-routine/299): {program}, the program the container starts, is not executable; {program} is shown as-is",
+  },
+  "deploys.reason.start_program_not_executed": {
+    message:
+      'Container could not start: the container runtime could not execute the startup program "{program}". The program never ran, so there is no application output in the logs. Check the Docker Command and the image\'s entrypoint.',
+    description:
+      "A deploy failure or in-progress reason by its code (bex-api DeployReason start_program_not_executed, w3-routine/299): the container runtime could not execute {program}, the program the container starts; {program} is shown as-is",
+  },
+  "deploys.reason.start_shell_missing": {
+    message:
+      'Container could not start: the startup program "{program}" does not exist in this image. The program never ran, so there is no application output in the logs. A Docker Command runs through {program} -c, so clear the Docker Command to use the image\'s default program, or use an image that includes {program}.',
+    description:
+      "A deploy failure or in-progress reason by its code (bex-api DeployReason start_shell_missing, w3-routine/299): start_program_missing for {program} /bin/sh, the shell a Docker Command runs through; {program} is shown as-is",
+  },
+  "deploys.reason.start_shell_not_executable": {
+    message:
+      'Container could not start: the startup program "{program}" is not executable in this image. The program never ran, so there is no application output in the logs. A Docker Command runs through {program} -c, so clear the Docker Command to use the image\'s default program, or use an image that includes {program}.',
+    description:
+      "A deploy failure or in-progress reason by its code (bex-api DeployReason start_shell_not_executable, w3-routine/299): start_program_not_executable for {program} /bin/sh, the shell a Docker Command runs through; {program} is shown as-is",
+  },
+  "deploys.reason.start_shell_not_executed": {
+    message:
+      'Container could not start: the container runtime could not execute the startup program "{program}". The program never ran, so there is no application output in the logs. A Docker Command runs through {program} -c, so clear the Docker Command to use the image\'s default program, or use an image that includes {program}.',
+    description:
+      "A deploy failure or in-progress reason by its code (bex-api DeployReason start_shell_not_executed, w3-routine/299): start_program_not_executed for {program} /bin/sh, the shell a Docker Command runs through; {program} is shown as-is",
+  },
+  "deploys.reason.start_environment_too_large": {
+    message:
+      'Container could not start: the environment is too large to start "{program}": one variable can be at most 128 KiB and the whole environment about 2 MiB. The program never ran, so there is no application output in the logs. Move large values into secret files, or unlink an environment group.',
+    description:
+      "A deploy failure or in-progress reason by its code (bex-api DeployReason start_environment_too_large, w3-routine/299): the service's environment variables are too large for the kernel to start {program}; {program} is shown as-is",
+  },
+  "deploys.reason.start_could_not_launch": {
+    message:
+      "Container could not start: the container runtime could not launch the startup program. The program never ran, so there is no application output in the logs. Check the Docker Command and the image's entrypoint.",
+    description:
+      "A deploy failure or in-progress reason by its code (bex-api DeployReason start_could_not_launch, w3-routine/299): the container runtime started nothing and named no program",
+  },
   "deploys.reason.probe_http_waiting": {
     message:
       "The container is running but its {kind} health check has not succeeded, so the rollout is waiting: GET {path} on port {port}. Check that the path returns a 2xx or 3xx status on the service's own port.{hint}",
@@ -851,6 +899,24 @@ const enDeploys: Record<string, TranslationEntry> = {
       "The pre-deploy command could not start: the container runtime could not launch its program; the program never ran, so there are no pre-deploy logs",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_could_not_launch, w4/591)",
+  },
+  "deploys.reason.pre_deploy_program_missing": {
+    message:
+      'The pre-deploy command could not start: the program "{program}" does not exist in this image; the program never ran, so there are no pre-deploy logs',
+    description:
+      "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_program_missing, w3-routine/299): the image has no {program}, the pre-deploy command's program; {program} is shown as-is",
+  },
+  "deploys.reason.pre_deploy_program_not_executable": {
+    message:
+      'The pre-deploy command could not start: the program "{program}" is not executable in this image; the program never ran, so there are no pre-deploy logs',
+    description:
+      "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_program_not_executable, w3-routine/299): {program}, the pre-deploy command's program, is not executable; {program} is shown as-is",
+  },
+  "deploys.reason.pre_deploy_program_not_executed": {
+    message:
+      'The pre-deploy command could not start: the container runtime could not execute "{program}"; the program never ran, so there are no pre-deploy logs',
+    description:
+      "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_program_not_executed, w3-routine/299): the container runtime could not execute {program}, the pre-deploy command's program; {program} is shown as-is",
   },
   "deploys.reason.build_never_started": {
     message: "The build never started: {cause}",

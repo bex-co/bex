@@ -107,6 +107,20 @@ const (
 	DeployReasonStartupCrashStopped        = "startup_crash_stopped"
 	DeployReasonStartupEarlyExitRestarting = "startup_early_exit_restarting"
 	DeployReasonStartupEarlyExitStopped    = "startup_early_exit_stopped"
+	// w3-routine/299: the runtime could not launch the container's program, so
+	// it never ran (a StartError, w4/m177): {program} does not exist in the
+	// image, is not executable, or could not be executed, its environment is
+	// too large, or the runtime named no program. The start_shell_ forms are
+	// the first three when {program} is the shell a Docker Command runs
+	// through, whose advice differs.
+	DeployReasonStartProgramMissing       = "start_program_missing"
+	DeployReasonStartProgramNotExecutable = "start_program_not_executable"
+	DeployReasonStartProgramNotExecuted   = "start_program_not_executed"
+	DeployReasonStartShellMissing         = "start_shell_missing"
+	DeployReasonStartShellNotExecutable   = "start_shell_not_executable"
+	DeployReasonStartShellNotExecuted     = "start_shell_not_executed"
+	DeployReasonStartEnvironmentTooLarge  = "start_environment_too_large"
+	DeployReasonStartCouldNotLaunch       = "start_could_not_launch"
 
 	// w4/591: the health-check stall, by its target and whether liveness has
 	// restarted the container. The operator writes the waiting half;
@@ -143,6 +157,10 @@ const (
 	DeployReasonPreDeployExited         = "pre_deploy_exited"
 	DeployReasonPreDeployFailed         = "pre_deploy_failed"
 	DeployReasonPreDeployCouldNotLaunch = "pre_deploy_could_not_launch"
+	// w3-routine/299: the same StartError, when the runtime names {program}.
+	DeployReasonPreDeployProgramMissing       = "pre_deploy_program_missing"
+	DeployReasonPreDeployProgramNotExecutable = "pre_deploy_program_not_executable"
+	DeployReasonPreDeployProgramNotExecuted   = "pre_deploy_program_not_executed"
 
 	// PreDeployCouldNotStartPrefix and PreDeployNeverRanSuffix frame the
 	// operator's StartError verdicts for a pre-deploy container whose program
@@ -275,6 +293,18 @@ const (
 	crashStopped   = crashHead + CrashStallFailed
 )
 
+// The sentence's parts of a container whose program never ran
+// (w3-routine/299), by what the runtime said of {program}.
+const (
+	startHead          = "Container could not start: "
+	startMissing       = `the startup program "{program}" does not exist in this image.`
+	startNotExecutable = `the startup program "{program}" is not executable in this image.`
+	startNotExecuted   = `the container runtime could not execute the startup program "{program}".`
+	startNeverRan      = " The program never ran, so there is no application output in the logs."
+	startCheckCommand  = startNeverRan + " Check the Docker Command and the image's entrypoint."
+	startShellAdvice   = startNeverRan + " A Docker Command runs through {program} -c, so clear the Docker Command to use the image's default program, or use an image that includes {program}."
+)
+
 // imagePullInternal opens the sentence of a pull the platform itself failed.
 const imagePullInternal = "The image {image} could not be pulled because of an internal system error, not a problem with your code or settings. "
 
@@ -322,6 +352,15 @@ var deployReasonTemplates = map[string]string{
 	DeployReasonStartupEarlyExitRestarting: crashRestarted + earlyExitTail,
 	DeployReasonStartupEarlyExitStopped:    crashStopped + earlyExitTail,
 
+	DeployReasonStartProgramMissing:       startHead + startMissing + startCheckCommand,
+	DeployReasonStartProgramNotExecutable: startHead + startNotExecutable + startCheckCommand,
+	DeployReasonStartProgramNotExecuted:   startHead + startNotExecuted + startCheckCommand,
+	DeployReasonStartShellMissing:         startHead + startMissing + startShellAdvice,
+	DeployReasonStartShellNotExecutable:   startHead + startNotExecutable + startShellAdvice,
+	DeployReasonStartShellNotExecuted:     startHead + startNotExecuted + startShellAdvice,
+	DeployReasonStartEnvironmentTooLarge:  startHead + `the environment is too large to start "{program}": one variable can be at most 128 KiB and the whole environment about 2 MiB.` + startNeverRan + " Move large values into secret files, or unlink an environment group.",
+	DeployReasonStartCouldNotLaunch:       startHead + "the container runtime could not launch the startup program." + startCheckCommand,
+
 	DeployReasonProbeHTTPWaiting:          probeStallHead + ProbeStallWaiting + probeStallHTTP + probeStallPathTail + probeStallHint,
 	DeployReasonProbeHTTPWaitingRestarted: probeStallHead + ProbeStallWaiting + probeStallHTTP + probeStallRestarted + probeStallPathTail + probeStallHint,
 	DeployReasonProbeHTTPFailed:           probeStallHead + ProbeStallFailed + probeStallHTTP + probeStallPathTail + probeStallHint,
@@ -351,6 +390,10 @@ var deployReasonTemplates = map[string]string{
 	DeployReasonBuildAbandoned:          "The build did not finish within the build window, and this service's App record could not be read to explain why",
 	DeployReasonDeployAbandoned:         "The deploy did not finish within its window, and this service's App record could not be read to explain why",
 	DeployReasonPlatformError:           "bex could not apply this release because of a platform error, not a problem with your code or settings. Contact support with reference {ref}",
+
+	DeployReasonPreDeployProgramMissing:       PreDeployCouldNotStartPrefix + `the program "{program}" does not exist in this image` + PreDeployNeverRanSuffix,
+	DeployReasonPreDeployProgramNotExecutable: PreDeployCouldNotStartPrefix + `the program "{program}" is not executable in this image` + PreDeployNeverRanSuffix,
+	DeployReasonPreDeployProgramNotExecuted:   PreDeployCouldNotStartPrefix + `the container runtime could not execute "{program}"` + PreDeployNeverRanSuffix,
 
 	// Render's CancelReasonText for a suspend (w1/232).
 	DeployReasonCanceledSuspended:   "Canceled when the service was suspended",

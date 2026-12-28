@@ -380,6 +380,29 @@ describe("deployReasonText", () => {
     expect(zh).not.toContain("端口绑定");
   });
 
+  // w3-routine/299: a program the runtime could not start reads as-is inside
+  // the page's language, and the shell of a Docker Command keeps its advice.
+  it("words a container whose program could not start, keeping the program", () => {
+    const program = wire("start_program_missing", [
+      { name: "program", value: "/no/such/binary" },
+    ]);
+    const sentence =
+      'Container could not start: the startup program "/no/such/binary" does not exist in this image.' +
+      " The program never ran, so there is no application output in the logs. Check the Docker Command and the image's entrypoint.";
+    expect(deployReasonText(translator("en"), sentence, program)).toBe(
+      sentence,
+    );
+    expect(deployReasonText(translator("zh"), sentence, program)).toBe(
+      "容器无法启动：此镜像中不存在启动程序“/no/such/binary”。该程序从未运行，因此日志中没有应用输出。请检查 Docker 命令和镜像的入口点（entrypoint）。",
+    );
+    const shell = wire("start_shell_missing", [
+      { name: "program", value: "/bin/sh" },
+    ]);
+    const zh = deployReasonText(translator("zh"), "", shell);
+    expect(zh).toContain("Docker 命令通过 /bin/sh -c 运行");
+    expect(zh).toContain("或使用包含 /bin/sh 的镜像");
+  });
+
   // w4/m671: a running service's unavailable image starts with its cause, a
   // whole image reason, worded where the sentence places it.
   it("words a running service's unavailable image, cause first", () => {
