@@ -125,16 +125,27 @@ verify-tenant-isolation:
 # (scripts/heavy_lock.py, w22/m1221). hack/deadcode.sh takes the lock itself.
 HEAVY_LOCK = python3 -B "$(CURDIR)/../../scripts/heavy_lock.py"
 
+# go-lint.yml runs the two halves as jobs side by side.
 .PHONY: lint
-lint: golangci-lint deadcode ## Run lint, formatting and reachability checks over all Go modules; fails if any does
+lint: ## Run lint, formatting and reachability checks over all Go modules; fails if any does
+	@rc=0; \
+	$(MAKE) --no-print-directory lint-golangci || rc=1; \
+	$(MAKE) --no-print-directory lint-deadcode || rc=1; \
+	exit $$rc
+
+.PHONY: lint-golangci
+lint-golangci: golangci-lint ## Run golangci-lint and the formatting check over all Go modules
 	@rc=0; \
 	$(MAKE) --no-print-directory fmt-check || rc=1; \
 	$(HEAVY_LOCK) "$(GOLANGCI_LINT)" run || rc=1; \
 	( cd ../backend && $(HEAVY_LOCK) "$(GOLANGCI_LINT)" run ) || rc=1; \
 	( cd ../types && $(HEAVY_LOCK) "$(GOLANGCI_LINT)" run ) || rc=1; \
 	( cd ../cli && $(HEAVY_LOCK) "$(GOLANGCI_LINT)" run ) || rc=1; \
-	bash hack/deadcode.sh "$(DEADCODE)" || rc=1; \
 	exit $$rc
+
+.PHONY: lint-deadcode
+lint-deadcode: deadcode ## Run the whole-program reachability checks over all Go modules
+	@bash hack/deadcode.sh "$(DEADCODE)"
 
 # Only the operator's golangci-lint config enables the gofmt and goimports
 # formatters, so backend, types and cli drifted (w21/060); gofmt itself checks all four.

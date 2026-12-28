@@ -17,6 +17,7 @@
 
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -288,6 +289,26 @@ PRODUCTION = {
 EXCEPTIONS = """# kept on purpose
 backend/internal/kept.Kept   another package's tests need it
 """
+
+
+class WorkflowTests(unittest.TestCase):
+    """go-lint.yml runs `make lint` in halves, so a half left out of either is a check CI no longer makes."""
+
+    def test_the_jobs_run_every_half_of_make_lint(self):
+        makefile = (ROOT / "lego/operator/Makefile").read_text()
+        recipe = re.search(r"^lint:.*\n((?:\t.*\n)+)", makefile, re.MULTILINE).group(1)
+        halves = re.findall(r"\$\(MAKE\) --no-print-directory lint-(\w+)", recipe)
+        workflow = (ROOT / ".github/workflows/go-lint.yml").read_text()
+        matrix = re.search(r"^ +check: \[(.*)\]$", workflow, re.MULTILINE).group(1).split(", ")
+        self.assertIn("run: make lint-${{ matrix.check }}\n", workflow)
+        self.assertEqual(sorted(matrix), sorted(halves))
+
+    def test_no_lint_plugin_floats(self):
+        config = (ROOT / "lego/operator/.custom-gcl.yml").read_text()
+        versions = re.findall(r"^ *version: (\S+)$", config, re.MULTILINE)
+        self.assertEqual(len(versions), 1 + config.count("- module:"))
+        for version in versions:
+            self.assertRegex(version, r"^v\d+\.\d+\.\d+$")
 
 
 class DeadcodeScriptTests(unittest.TestCase):

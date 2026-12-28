@@ -8,4 +8,5 @@ plugins:
   # logcheck validates structured logging calls and parameters (e.g., balanced key-value pairs)
   - module: "sigs.k8s.io/logtools"
     import: "sigs.k8s.io/logtools/logcheck/gclplugin"
-    version: latest
+    # Never latest: a release upstream would change what main's lint refuses. Bump it with golangci-lint.
+    version: v0.11.0

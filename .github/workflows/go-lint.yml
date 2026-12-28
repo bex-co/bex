@@ -1,8 +1,9 @@
 name: go lint
 
-# Runs `make lint` from lego/operator — golangci-lint over all four modules
-# (operator + backend + types + cli), followed by whole-program dead-code
-# analysis across every executable and test root (including e2e build tags).
+# Runs `make lint`'s two halves from lego/operator as jobs side by side:
+# golangci-lint over all four modules (operator + backend + types + cli), and
+# whole-program dead-code analysis across every executable and test root
+# (including e2e build tags). One after the other they took about 10 minutes.
 #
 # Notable enforced conventions: the backend config's depguard forbids importing
 # github.com/rs/xid outside internal/id (the resource-id convention,
@@ -58,6 +59,11 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
+    strategy:
+      # One half's finding must not cancel the other's.
+      fail-fast: false
+      matrix:
+        check: [golangci, deadcode]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,11 +76,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lego/cli/go.mod
+          # Only golangci-lint compiles the workspace. Both halves would share
+          # one immutable cache key, and deadcode, which type-checks from
+          # source and ends first when go.sum changes, would save an empty
+          # build cache under it.
+          cache: ${{ matrix.check == 'golangci' }}
           # Hosted runners start empty: restore the module + build caches for
-          # all four modules (the custom golangci-lint build and whole-program
-          # analysis). The old runner's save outran the home link and hung in
-          # "Post Run setup-go"; hosted runners upload to the Actions cache
-          # over GitHub's own network.
+          # all four modules and the custom golangci-lint build. The old
+          # runner's save outran the home link and hung in "Post Run setup-go";
+          # hosted runners upload to the Actions cache over GitHub's own network.
           cache-dependency-path: |
             lego/types/go.sum
             lego/operator/go.sum
@@ -82,16 +92,21 @@ jobs:
             lego/cli/go.sum
       # Go writes missing workspace checksums into this tracked file on the next
       # build, so a stale one dirties every checkout. List all four modules in
-      # one command: a single module can miss lines.
+      # one command: a single module can miss lines. It also downloads the
+      # modules, every time for deadcode, so a proxy.golang.org failure is retried.
       - name: go.work.sum is up to date
         working-directory: lego
         run: |
           list='go list -deps -test ./types/... ./operator/... ./backend/... ./cli/...'
-          $list >/dev/null
+          for i in 1 2 3; do
+            $list >/dev/null && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "go list attempt $i failed, retrying in $((i * 15))s..."; sleep $((i * 15))
+          done
           if ! git diff --exit-code -- go.work.sum; then
             echo "::error file=lego/go.work.sum::lego/go.work.sum is stale. Run (cd lego && $list >/dev/null) and commit lego/go.work.sum."
             exit 1
           fi
-      - name: lint and dead-code analysis (operator + backend + types + cli)
+      - name: ${{ matrix.check }} (operator + backend + types + cli)
         working-directory: lego/operator
-        run: make lint
+        run: make lint-${{ matrix.check }}
