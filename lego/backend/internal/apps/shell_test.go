@@ -282,6 +282,34 @@ func TestREST_ShellTicketStatuses(t *testing.T) {
 	}
 }
 
+// w7/114: REST's ?instance= sent blank is refused as GraphQL's instanceId is,
+// instead of opening the shell in any running instance; left out, it still
+// picks one.
+func TestREST_ShellTicketRefusesABlankInstance(t *testing.T) {
+	svc, _ := newService(nil, sshApp())
+	svc.ShellTicketSecret = []byte("web-shell-secret")
+	svc.ShellWSURL = "wss://ssh.bex.co/shell"
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	post := func(query string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/v1/services/"+sshServiceID+"/shell-ticket"+query, nil)
+		req = req.WithContext(core.WithIdentity(req.Context(), core.Identity{Subject: "user-1", Method: "session"}))
+		validated(t, mux).ServeHTTP(rec, req)
+		return rec
+	}
+	for _, query := range []string{"?instance=", "?instance=%20"} {
+		rec := post(query)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "instance must name an instance of the service") ||
+			strings.Contains(rec.Body.String(), `"ticket"`) {
+			t.Errorf("%s => %d %s, want 400 naming instance and no ticket", query, rec.Code, rec.Body)
+		}
+	}
+	if rec := post(""); rec.Code != http.StatusCreated {
+		t.Errorf("instance left out => %d %s, want 201", rec.Code, rec.Body)
+	}
+}
+
 func TestCreateShellSessionSuspendedIsConflict(t *testing.T) {
 	app := sshApp()
 	app.Spec.Suspended = true

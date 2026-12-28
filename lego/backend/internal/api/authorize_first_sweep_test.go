@@ -992,6 +992,7 @@ var authorizeFirstRows = []authorizeFirstRow{
 	{op: "REST POST /v1/blueprints/{id}/approve", note: "w34-routine/572", call: restRow(http.MethodPost, "/v1/blueprints/"+missingBlueprint+"/approve?ownerId={ws}", `{"syncId": ""}`)},
 	{op: "REST POST /v1/blueprints/{id}/sync", note: "w34-routine/572", call: restRow(http.MethodPost, "/v1/blueprints/"+missingBlueprint+"/sync", `{"ownerId": "{ws}", "commitId": ""}`)},
 	{op: "REST POST /v1/services/{id}/deploys", note: "w34-routine/581", call: restRow(http.MethodPost, "/v1/services/web/deploys", `{"commitId": ""}`)},
+	{op: "REST POST /v1/services/{id}/shell-ticket", note: "w7/114", call: restRow(http.MethodPost, "/v1/services/web/shell-ticket?instance=", "")},
 	{op: "REST POST /v1/build-sources/{buildSourceId}/builds", note: "w34-routine/581", call: restRow(http.MethodPost, "/v1/build-sources/bds-d0000000000000000000/builds", `{"commitId": ""}`)},
 	{op: "MCP cancel_cron_job_run", note: "w34-routine/619", call: mcpRow("cancel_cron_job_run", `{"serviceId": "web", "runId": ""}`)},
 	{op: "REST POST /v1/env-groups/{id}/clone", note: "w34-routine/619", call: restRow(http.MethodPost, "/v1/env-groups/evg-d0000000000000000000/clone", `{"name": "copy", "ownerId": ""}`)},
