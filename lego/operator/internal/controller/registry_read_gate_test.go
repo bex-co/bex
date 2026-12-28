@@ -426,6 +426,9 @@ func TestRegistryWaitExpiresAtTheRolloutBudget(t *testing.T) {
 		{"a failed read at the budget", app(3), transient, budget, true},
 		{"a turned-away read past the budget", app(3), busy, budget + time.Minute, true},
 		{"a credential not active yet at the budget", app(3), errRegistryCredentialPending, budget, true},
+		{"an unread credential within the budget", app(3), &clusterReadError{errNoAnswer}, budget - time.Second, false},
+		{"an unread credential at the budget", app(3), &clusterReadError{errNoAnswer}, budget, true},
+		{"an unusable image past the budget", app(3), &registry.UnusableImageError{Platform: "linux/amd64"}, 2 * budget, false},
 		{"a refusal past the budget", app(3), &registry.RefusedError{Status: http.StatusNotFound}, 2 * budget, false},
 		{"a success past the budget", app(3), nil, 2 * budget, false},
 		{"another release's wait", app(2), transient, 2 * budget, false},
@@ -518,6 +521,8 @@ func TestAnExpiredRegistryWaitNamesItsLastRead(t *testing.T) {
 		{"every read turned away while bex's proxy is down", after(), &registryBusyError{host: "docker.io", retryAfter: time.Minute, atProxy: true}, platform},
 		{"the registry timed out after bex's proxy came back", after(atProxy), timedOut, unreachable},
 		{"a read turned away after the registry timed out", after(timedOut), busy, unreachable},
+		{"the credential could not be read from the cluster", after(throttled), &clusterReadError{errNoAnswer}, platform},
+		{"the registry timed out once the credential was read", after(&clusterReadError{errNoAnswer}), timedOut, unreachable},
 	} {
 		err := registryUnreachableError(tc.app, image, tc.err)
 		if err.Error() != tc.want {

@@ -178,6 +178,10 @@ const deDeploys: Record<string, string> = {
     "Das Image {image} konnte wegen eines internen Systemfehlers nicht gepullt werden, nicht wegen deines Codes oder deiner Einstellungen. Deploye erneut, um es noch einmal zu versuchen",
   "deploys.reason.image_too_large":
     "Das Image {image} ist komprimiert {size} GB groß und überschreitet das Limit von 10 GB für die komprimierte Größe eines Images. Verkleinere das Image, etwa mit einem Multi-Stage-Build oder einem kleineren Basis-Image, und deploye dann erneut",
+  "deploys.reason.image_platform_unsupported":
+    "Das Image {image} ist nicht für {platform} gebaut, die Plattform, auf der Services laufen. Baue es für diese Plattform, etwa mit docker build --platform {platform}, pushe es und deploye dann erneut",
+  "deploys.reason.image_unreadable":
+    "Das Image {image} konnte nicht gelesen werden: {cause}. Prüfe das Image und seine Registry, pushe das Image erneut, falls es beschädigt ist, und deploye dann erneut",
   "deploys.reason.image_user_unknown":
     "Das Image {image} konfiguriert den Benutzer {user}, der in /etc/passwd oder /etc/group des Images nicht gefunden werden konnte. Setze USER auf eine numerische uid:gid oder auf einen im Image definierten Benutzer und deploye dann erneut",
   "deploys.reason.image_unavailable_serving":

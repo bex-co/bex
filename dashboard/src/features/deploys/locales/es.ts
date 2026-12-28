@@ -179,6 +179,10 @@ const esDeploys: Record<string, string> = {
     "No se pudo descargar la imagen {image} debido a un error interno del sistema, no a un problema con tu código o configuración. Vuelve a desplegar para reintentarlo",
   "deploys.reason.image_too_large":
     "La imagen {image} ocupa {size} GB comprimida, por encima del límite de 10 GB para el tamaño comprimido de una imagen. Reduce el tamaño de la imagen, por ejemplo con una compilación multietapa o una imagen base más pequeña, y vuelve a desplegar",
+  "deploys.reason.image_platform_unsupported":
+    "La imagen {image} no está compilada para {platform}, la plataforma en la que se ejecutan los servicios. Compílala para esa plataforma, por ejemplo con docker build --platform {platform}, súbela y vuelve a desplegar",
+  "deploys.reason.image_unreadable":
+    "No se pudo leer la imagen {image}: {cause}. Comprueba la imagen y su registro, vuelve a subir la imagen si está dañada y vuelve a desplegar",
   "deploys.reason.image_user_unknown":
     "La imagen {image} configura el usuario {user}, que no se pudo encontrar en /etc/passwd ni en /etc/group de la imagen. Define USER como un uid:gid numérico o un usuario definido en la imagen, y vuelve a desplegar",
   "deploys.reason.image_unavailable_serving":

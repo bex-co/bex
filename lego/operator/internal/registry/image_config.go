@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -112,6 +113,50 @@ type RefusedError struct {
 func (e *RefusedError) Error() string { return e.err.Error() }
 func (e *RefusedError) Unwrap() error { return e.err }
 
+// UnusableImageError is an image bex cannot run because of what the registry
+// served: no build for the hosting platform, or a manifest, a config, a layer or
+// a token answer it cannot read. No later read of the same image differs, so a
+// caller ends on it as it does on a RefusedError (w9-routine/178).
+type UnusableImageError struct {
+	// Platform is the hosting platform the image is not built for, as
+	// "linux/amd64"; "" when the image could not be read.
+	Platform string
+	err      error
+}
+
+func (e *UnusableImageError) Error() string { return e.err.Error() }
+func (e *UnusableImageError) Unwrap() error { return e.err }
+
+// unusable is err, met while reading an image, as the image's own fault, unless
+// the registry refused the read or a later one may answer it.
+func unusable(err error) error {
+	_, refused := errors.AsType[*RefusedError](err)
+	_, transient := errors.AsType[*TransientError](err)
+	_, typed := errors.AsType[*UnusableImageError](err)
+	if refused || transient || typed {
+		return err
+	}
+	return &UnusableImageError{err: err}
+}
+
+// notBuiltFor is an image without a build for platform.
+func notBuiltFor(platform Platform, err error) error {
+	return &UnusableImageError{Platform: platform.OS + "/" + platform.Architecture, err: err}
+}
+
+// answerBody is a registry answer's body. A read of it that breaks off (a reset
+// connection, a timeout) is a failed request like one that never answered, not
+// a fault of the image it was part of.
+type answerBody struct{ io.Reader }
+
+func (b answerBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = &TransientError{err: err}
+	}
+	return n, err
+}
+
 // statusFailure classifies a non-200 registry answer: 429 and 5xx are
 // transient, anything else is the registry's definitive refusal.
 func statusFailure(what string, status int, header http.Header) error {
@@ -181,7 +226,7 @@ func readImageConfig(ctx context.Context, httpClient *http.Client, registryHost,
 	}
 	size, err := compressedBytes(document.layers)
 	if err != nil {
-		return ImageConfig{}, err
+		return ImageConfig{}, unusable(err)
 	}
 	return ImageConfig{
 		Digest:          digest,
@@ -273,7 +318,7 @@ func fetchOnce(ctx context.Context, client *http.Client, method, target, authori
 	if resp.StatusCode != http.StatusOK {
 		return nil, resp.StatusCode, resp.Header, redirected, nil
 	}
-	data, err = boundedhttp.ReadAll(resp.Body)
+	data, err = boundedhttp.ReadAll(answerBody{resp.Body})
 	return data, resp.StatusCode, nil, redirected, err
 }
 
@@ -413,7 +458,7 @@ func bearerToken(ctx context.Context, client *http.Client, params map[string]str
 	if resp.StatusCode != http.StatusOK {
 		return "", statusFailure("registry token request", resp.StatusCode, resp.Header)
 	}
-	data, err := boundedhttp.ReadAll(resp.Body)
+	data, err := boundedhttp.ReadAll(answerBody{resp.Body})
 	if err != nil {
 		return "", err
 	}
@@ -587,7 +632,10 @@ func CheckImageManifest(ctx context.Context, httpClient *http.Client, registryHo
 
 func readImageConfigDocument(ctx context.Context, httpClient *http.Client, registryHost, repo, reference, authorization string, platform Platform) (string, string, imageConfigDocument, error) {
 	digest, platformDigest, doc, _, err := readImageConfigDocumentWithSession(ctx, httpClient, registryHost, repo, reference, authorization, platform)
-	return digest, platformDigest, doc, err
+	if err != nil {
+		return "", "", imageConfigDocument{}, unusable(err)
+	}
+	return digest, platformDigest, doc, nil
 }
 
 func readImageConfigDocumentWithSession(ctx context.Context, httpClient *http.Client, registryHost, repo, reference, authorization string, platform Platform) (string, string, imageConfigDocument, *repoSession, error) {
@@ -656,7 +704,7 @@ func readImageConfigDocumentWithSession(ctx context.Context, httpClient *http.Cl
 				}
 			}
 			if reference == "" {
-				return "", "", imageConfigDocument{}, nil, fmt.Errorf("image has no %s manifest", platform)
+				return "", "", imageConfigDocument{}, nil, notBuiltFor(platform, fmt.Errorf("image has no %s manifest", platform))
 			}
 			continue
 		case "application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json":
@@ -675,7 +723,7 @@ func readImageConfigDocumentWithSession(ctx context.Context, httpClient *http.Cl
 			return "", "", imageConfigDocument{}, nil, fmt.Errorf("decode image config: %w", err)
 		}
 		if document.OS != platform.OS || document.Architecture != platform.Architecture {
-			return "", "", imageConfigDocument{}, nil, fmt.Errorf("image config is not %s", platform)
+			return "", "", imageConfigDocument{}, nil, notBuiltFor(platform, fmt.Errorf("image config is not %s", platform))
 		}
 		document.layers = manifest.Layers
 		return requestedDigest, digest, document, session, nil

@@ -325,3 +325,24 @@ func TestReadImageUserForms(t *testing.T) {
 		})
 	}
 }
+
+// w9-routine/178: a layer whose bytes are not what its media type says ends the
+// read for good, and one whose download breaks off is read again.
+func TestReadImageUserTellsADamagedLayerFromAFailedRead(t *testing.T) {
+	files := map[string]string{"etc/passwd": "app:x:1000:1000::/app:/bin/sh\n"}
+	for _, compression := range []string{"gzip", "zstd"} {
+		mediaType, blob, digest := buildTarLayer(t, compression, files)
+		reg := newFakeUserRegistry(t, "acme/app", "v1", "app", []testImageLayer{{mediaType: mediaType, blob: blob, digest: digest}})
+		_, err := readImageUser(t.Context(), cutAnswers(reg.server.Client(), "/blobs/"+digest), reg.host, "acme/app", "v1", "", DefaultPlatform)
+		if _, ok := errors.AsType[*TransientError](err); !ok {
+			t.Errorf("a %s layer cut halfway: err = %#v (%v), want a transient failure", compression, err, err)
+		}
+
+		junk := []byte("not a layer")
+		reg = newFakeUserRegistry(t, "acme/app", "v1", "app", []testImageLayer{{mediaType: mediaType, blob: junk, digest: fmt.Sprintf("sha256:%x", sha256.Sum256(junk))}})
+		_, err = readImageUser(t.Context(), reg.server.Client(), reg.host, "acme/app", "v1", "", DefaultPlatform)
+		if unusable, ok := errors.AsType[*UnusableImageError](err); !ok || unusable.Platform != "" {
+			t.Errorf("a damaged %s layer: err = %#v (%v), want an unusable image", compression, err, err)
+		}
+	}
+}

@@ -17,11 +17,15 @@ limitations under the License.
 package registry
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"math"
 	"math/rand"
 	"net/http"
@@ -31,6 +35,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
 	"github.com/bex-co/bex/lego/types/imageplatform"
@@ -786,4 +791,71 @@ func TestAnAnonymousReadOfARegistryThatAsksForAPassword(t *testing.T) {
 			})
 		}
 	}
+}
+
+// w9-routine/178: what a failed read says decides whether the deploy that asked
+// for it ends. An image the registry served and bex cannot run is final, and
+// one without the hosting platform names that platform; an answer that breaks
+// off says nothing about the image, so it is read again.
+func TestReadImageConfigTellsAnUnusableImageFromAFailedRead(t *testing.T) {
+	arm, _ := archFixture(t, "arm64")
+	served := func(status int, header http.Header, body string) *http.Client {
+		return imageMetadataClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			maps.Copy(w.Header(), header)
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}))
+	}
+	challenge := func(realm string) http.Header {
+		return http.Header{"Www-Authenticate": {`Bearer realm="` + realm + `"`}}
+	}
+	for name, tc := range map[string]struct {
+		client    *http.Client
+		reference string
+		platform  string
+	}{
+		"a single image for another platform": {arm, "single", "linux/amd64"},
+		"an index for other platforms": {served(200, nil,
+			`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"digest":"sha256:`+strings.Repeat("0", 64)+`","platform":{"os":"linux","architecture":"arm64"}}]}`),
+			"index", "linux/amd64"},
+		"a manifest that is not JSON":     {served(200, nil, "<html>"), "v1", ""},
+		"a manifest of another schema":    {served(200, nil, `{"schemaVersion":1}`), "v1", ""},
+		"a manifest of another kind":      {served(200, nil, `{"schemaVersion":2,"mediaType":"application/vnd.example"}`), "v1", ""},
+		"a manifest over the size limit":  {served(200, nil, strings.Repeat(" ", boundedhttp.MaxBodyBytes+1)), "v1", ""},
+		"a token realm that is not https": {served(401, challenge("http://auth.test/token"), ""), "v1", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ReadImageConfig(t.Context(), tc.client, "https://registry.test", "owned/app", tc.reference, "")
+			unusable, ok := errors.AsType[*UnusableImageError](err)
+			if !ok || unusable.Platform != tc.platform {
+				t.Fatalf("err = %#v (%v), want an unusable image with platform %q", err, err, tc.platform)
+			}
+		})
+	}
+
+	for _, cut := range []string{"/manifests/", "/blobs/"} {
+		t.Run("an answer from "+cut+" that breaks off", func(t *testing.T) {
+			served, digest, _ := imageMetadataFixture(t)
+			_, err := ReadImageConfig(t.Context(), cutAnswers(served, cut), "https://registry.test", "owned/clickhouse", digest, "Basic fixture")
+			if _, ok := errors.AsType[*TransientError](err); !ok {
+				t.Fatalf("err = %#v (%v), want a transient failure", err, err)
+			}
+		})
+	}
+}
+
+// cutAnswers is client with a connection that resets halfway through the body of
+// each answer whose path contains path.
+func cutAnswers(client *http.Client, path string) *http.Client {
+	base := cmp.Or(client.Transport, http.DefaultTransport)
+	return &http.Client{Transport: imageMetadataTransport(func(r *http.Request) (*http.Response, error) {
+		response, err := base.RoundTrip(r)
+		if err != nil || !strings.Contains(r.URL.Path, path) {
+			return response, err
+		}
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		response.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body[:len(body)/2]), iotest.ErrReader(errors.New("connection reset by peer"))))
+		return response, err
+	})}
 }

@@ -336,7 +336,7 @@ func (r *AppReconciler) resolveImageNetworkWithUser(ctx context.Context, app *ap
 		prefix = r.Registry + "/" + appIdentity(app).Repo()
 		authorization, ready, err := r.registryAuthHeader(ctx, app)
 		if err != nil {
-			return "", 0, "", false, err
+			return "", 0, "", false, &clusterReadError{err}
 		}
 		if !ready {
 			return "", 0, "", false, errRegistryCredentialPending
@@ -347,7 +347,7 @@ func (r *AppReconciler) resolveImageNetworkWithUser(ctx context.Context, app *ap
 			return "", 0, "", false, err2
 		}
 	} else if credentials, external, err := r.externalImageCredentials(ctx, app, image); err != nil {
-		return "", 0, "", false, err
+		return "", 0, "", false, &clusterReadError{err}
 	} else if external {
 		var pinned string
 		metadata, pinned, err = r.readVerifiedExternalImage(ctx, app, credentials, image)
@@ -402,7 +402,7 @@ func (r *AppReconciler) readVerifiedExternalImage(ctx context.Context, app, hold
 	}
 	authorization, err := r.externalImageAuthHeader(ctx, holder, host)
 	if err != nil {
-		return registry.ImageConfig{}, "", err
+		return registry.ImageConfig{}, "", &clusterReadError{err}
 	}
 	metadata, err := r.readExternalImageConfig(ctx, app.Namespace, host, repo, reference, authorization)
 	if err != nil {
@@ -457,7 +457,7 @@ func (r *AppReconciler) resolveExternalImage(ctx context.Context, app *appv1alph
 	}
 	credentials, external, err := r.externalImageCredentials(ctx, app, image)
 	if err != nil {
-		return "", "", false, err
+		return "", "", false, &clusterReadError{err}
 	}
 	if !external {
 		return image, "", false, nil
@@ -799,11 +799,23 @@ func (r *AppReconciler) rolloutQuotaBlocked(ctx context.Context, dep *appsv1.Dep
 	return msg != ""
 }
 
+// clusterReadError is a failed read of what an image's metadata read needs from
+// the cluster first: the Secret of the registry credential, or the build source
+// that holds it. No registry was asked, so it says nothing about the image, and
+// a short API server fault must not end a deploy: the deploy waits on it
+// (imageRegistryWait), and fails as the platform's own once the wait expires
+// (w9-routine/178).
+type clusterReadError struct{ err error }
+
+func (e *clusterReadError) Error() string { return e.err.Error() }
+func (e *clusterReadError) Unwrap() error { return e.err }
+
 // imageRegistryWait keeps a deploy open while the image registry throttles or
 // fails a metadata read: a 429, 5xx or network error is transient, and Render
-// retries the pull rather than failing the deploy (w4/m243 t008). The wait's
-// first pass records its start (startRegistryWait), and no requeue sleeps past
-// the rollout budget it is bounded by (registryWaitExpired).
+// retries the pull rather than failing the deploy (w4/m243 t008). A read that
+// the cluster stopped waits the same way (clusterReadError). The wait's first
+// pass records its start (startRegistryWait), and no requeue sleeps past the
+// rollout budget it is bounded by (registryWaitExpired).
 func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.App, err error) (ctrl.Result, bool) {
 	now := r.registryReads().now()
 	// A read the gate turned away is neither a failure nor a reason to wait
@@ -814,8 +826,9 @@ func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.
 		r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, reason, msg, startRegistryWait(app, now))
 		return ctrl.Result{RequeueAfter: min(busy.busyRequeue(), registryWaitLeft(app, now))}, true
 	}
-	var transient *registry.TransientError
-	if !errors.As(err, &transient) {
+	_, unread := errors.AsType[*clusterReadError](err)
+	transient, failed := errors.AsType[*registry.TransientError](err)
+	if !unread && !failed {
 		// The read answered (or failed for good).
 		r.endRegistryWait(app)
 		return ctrl.Result{}, false
@@ -823,10 +836,11 @@ func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.
 	logf.FromContext(ctx).Info("image registry read failed; retrying", "app", app.Name, "error", err.Error())
 	reason, msg := registryWaitStall(app, err)
 	r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, reason, msg, startRegistryWait(app, now))
-	// A credential the registry has not loaded yet is no failure of the
-	// registry's: it is re-probed as often as the pull-credential gate does
-	// (awaitRegistryCredActive), as its activation takes seconds.
-	if errors.Is(err, errRegistryCredentialPending) {
+	// A credential that could not be read, or that the registry has not loaded
+	// yet, is no failure of the registry's: it is re-probed as often as the
+	// pull-credential gate does (awaitRegistryCredActive), as its activation
+	// takes seconds.
+	if unread || errors.Is(err, errRegistryCredentialPending) {
 		return ctrl.Result{RequeueAfter: min(registryCredsPendingRequeue, registryWaitLeft(app, now))}, true
 	}
 	// Consecutive failures of one App back off, 30 s doubling to 5 minutes,
@@ -847,17 +861,20 @@ func (r *AppReconciler) endRegistryWait(app *appv1alpha1.App) {
 // registry, so the wait keeps saying what its own last read met, unless bex's
 // egress proxy is what stops the host's reads (registryBusyError.atProxy).
 func registryWaitStall(app *appv1alpha1.App, err error) (reason, msg string) {
+	if _, ok := errors.AsType[*clusterReadError](err); ok {
+		return reasonImageRegistryUnavailable, imageInternalWaitMessage
+	}
 	if transient, ok := errors.AsType[*registry.TransientError](err); ok {
 		switch {
 		case transient.Status == http.StatusTooManyRequests:
 			return reasonImageRegistryRateLimited, imageRegistryRateLimitedMessage
 		case netutil.ProxyFailed(transient):
-			return reasonImageRegistryUnavailable, imageProxyWaitMessage
+			return reasonImageRegistryUnavailable, imageInternalWaitMessage
 		}
 		return reasonImageRegistryUnavailable, imageRegistryWaitMessage
 	}
 	if busy, ok := errors.AsType[*registryBusyError](err); ok && busy.atProxy {
-		return reasonImageRegistryUnavailable, imageProxyWaitMessage
+		return reasonImageRegistryUnavailable, imageInternalWaitMessage
 	}
 	if ready := registryWaitReady(app); ready != nil {
 		return ready.Reason, ready.Message
@@ -923,8 +940,9 @@ func registryWaitLeft(app *appv1alpha1.App, now time.Time) time.Duration {
 func registryWaitExpired(app *appv1alpha1.App, err error, now time.Time) bool {
 	_, busy := errors.AsType[*registryBusyError](err)
 	_, transient := errors.AsType[*registry.TransientError](err)
+	_, unread := errors.AsType[*clusterReadError](err)
 	wait := app.Status.RegistryWait
-	if (!busy && !transient) || wait == nil || wait.Generation != releaseGeneration(app) {
+	if (!busy && !transient && !unread) || wait == nil || wait.Generation != releaseGeneration(app) {
 		return false
 	}
 	return now.Sub(wait.Since.Time) >= registryWaitBound
@@ -936,20 +954,20 @@ func registryWaitExpired(app *appv1alpha1.App, err error, now time.Time) bool {
 // (imageMetadataFailureReason), as a refused read does. A wait whose last read
 // the registry rate-limited fails as Render's "Rate limited (429 error)", with
 // its remedies, rather than as a registry that did not answer (w4/m669), and
-// one whose last read never got past bex's proxy as the platform's failure, as
-// a node's pull does (w27/014).
+// one whose last read never got past bex's proxy (w27/014) or its own cluster
+// (clusterReadError) as the platform's failure, as a node's pull does.
 func registryUnreachableError(app *appv1alpha1.App, image string, err error) error {
 	reason, wait := registryWaitStall(app, err)
 	if reason == reasonImageRegistryRateLimited {
 		return &unreachableRegistryError{msg: predeploy.RegistryRefusal(image, http.StatusTooManyRequests, predeploy.PullCredential{})}
 	}
-	if wait == imageProxyWaitMessage {
+	if wait == imageInternalWaitMessage {
 		return &unreachableRegistryError{msg: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalFailed,
-			appv1alpha1.DeployReasonParam{Name: "image", Value: image})}
+			imageParam(image))}
 	}
 	return &unreachableRegistryError{msg: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryUnreachable,
 		appv1alpha1.DeployReasonParam{Name: "host", Value: predeploy.RegistryHost(image)},
-		appv1alpha1.DeployReasonParam{Name: "image", Value: image},
+		imageParam(image),
 		appv1alpha1.DeployReasonParam{Name: "minutes", Value: strconv.Itoa(int(registryWaitBound / time.Minute))},
 	)}
 }
@@ -965,7 +983,7 @@ const (
 	imageRegistryRetryMax = 5 * time.Minute
 
 	imageRegistryWaitMessage        = "Waiting for the image registry to answer the image metadata read; bex retries it automatically"
-	imageProxyWaitMessage           = "Waiting to read the image metadata: an internal system error stopped the read, not a problem with your code or settings; bex retries it automatically"
+	imageInternalWaitMessage        = "Waiting to read the image metadata: an internal system error stopped the read, not a problem with your code or settings; bex retries it automatically"
 	imageRegistryRateLimitedMessage = "Waiting for the image registry: it rate-limited the image metadata read (HTTP 429); bex retries it automatically"
 )
 
@@ -984,7 +1002,7 @@ func newImageTooLargeError(image string, size int64) error {
 	const hundredthGB = 10_000_000
 	hundredths := (size + hundredthGB - 1) / hundredthGB
 	return &imageTooLargeError{msg: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageTooLarge,
-		appv1alpha1.DeployReasonParam{Name: "image", Value: image},
+		imageParam(image),
 		appv1alpha1.DeployReasonParam{Name: "size", Value: fmt.Sprintf("%d.%02d", hundredths/100, hundredths%100)},
 	)}
 }
@@ -993,22 +1011,24 @@ func newImageTooLargeError(image string, size int64) error {
 // its deploy under. A registry refusal (missing image or tag, refused
 // credential) is what Render reports as Image Pull Failed, so it fails under
 // ReasonImagePullFailed and bex-api emits image_pull_failed for it (w2/072),
-// as does a registry that never answered within the deploy's rollout budget
-// (registryUnreachableError, w4/692) and an image over the size limit
-// (imageTooLargeError, w4/734); any other failure stays
-// ImageMetadataUnavailable.
+// as does an image without the hosting platform or one bex cannot read
+// (registry.UnusableImageError, w9-routine/178), a registry that never answered
+// within the deploy's rollout budget (registryUnreachableError, w4/692) and an
+// image over the size limit (imageTooLargeError, w4/734); any other failure
+// stays ImageMetadataUnavailable.
 func imageMetadataFailureReason(err error) string {
 	_, refused := errors.AsType[*registry.RefusedError](err)
+	_, unusable := errors.AsType[*registry.UnusableImageError](err)
 	_, unreachable := errors.AsType[*unreachableRegistryError](err)
 	_, tooLarge := errors.AsType[*imageTooLargeError](err)
-	if refused || unreachable || tooLarge {
+	if refused || unusable || unreachable || tooLarge {
 		return appv1alpha1.ReasonImagePullFailed
 	}
 	return reasonImageMetadataUnavailable
 }
 
 // reasonImageMetadataUnavailable is a release whose image metadata is not
-// available: a failed read that is not a registry refusal
+// available: a read that failed for neither the registry's nor the image's sake
 // (imageMetadataFailureReason), or a served release with no recorded network.
 const reasonImageMetadataUnavailable = "ImageMetadataUnavailable"
 
@@ -1029,30 +1049,41 @@ func imageReadFailureRecorded(app *appv1alpha1.App) bool {
 	if !failedRolloutOverServed(app) {
 		return false
 	}
-	reason := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout).Reason
-	return reason == appv1alpha1.ReasonImagePullFailed || reason == reasonImageMetadataUnavailable
+	return imageReadVerdict(app) != nil
 }
 
-// firstImageRefusal is the verdict of a first release whose image the registry
-// refused before dispatch (failBeforeDispatch), nil for any other release. It is
-// final, as imageReadFailureRecorded's is: only a newer release reads its image
-// again.
-func firstImageRefusal(app *appv1alpha1.App) *metav1.Condition {
+// firstImageReadFailure is the verdict of a first release whose image metadata
+// read failed before dispatch (failBeforeDispatch), nil for any other release.
+// It is final, as imageReadFailureRecorded's is: only a newer release reads its
+// image again.
+func firstImageReadFailure(app *appv1alpha1.App) *metav1.Condition {
 	if !failedFirstRelease(app) {
 		return nil
 	}
+	return imageReadVerdict(app)
+}
+
+// imageReadVerdict is the Rollout condition when a failed image metadata read
+// wrote it (imageMetadataFailureReason), nil otherwise.
+func imageReadVerdict(app *appv1alpha1.App) *metav1.Condition {
 	verdict := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout)
-	if verdict.Reason != appv1alpha1.ReasonImagePullFailed {
+	if verdict == nil || verdict.Reason != appv1alpha1.ReasonImagePullFailed && verdict.Reason != reasonImageMetadataUnavailable {
 		return nil
 	}
 	return verdict
 }
 
+// imageParam is the {image} value of a deploy reason.
+func imageParam(image string) appv1alpha1.DeployReasonParam {
+	return appv1alpha1.DeployReasonParam{Name: "image", Value: image}
+}
+
 // imageRefusalError says in plain words why the registry refused an image's
-// metadata read, naming the image and what to check, in the style of the
-// startup diagnosis (w4/534); the raw "image metadata request returned status
-// 404" named neither. Registry bodies and tokens never reach it. Any other
-// error is returned unchanged. cred is what the read carried (readCredential).
+// metadata read, or why bex cannot run what it served, naming the image and what
+// to check, in the style of the startup diagnosis (w4/534); the raw "image
+// metadata request returned status 404" named neither. Registry bodies and
+// tokens never reach it. Any other error is returned unchanged. cred is what the
+// read carried (readCredential).
 func imageRefusalError(image string, err error, cred predeploy.PullCredential) error {
 	if errors.Is(err, netutil.ErrDisallowedPort) {
 		// The proxy (not the registry) refused the read: no registry status
@@ -1060,11 +1091,18 @@ func imageRefusalError(image string, err error, cred predeploy.PullCredential) e
 		// the port policy instead, which is the user's fix.
 		return fmt.Errorf("the image %s names a registry port the egress proxy does not allow: external registries must serve HTTPS on TCP 443", image)
 	}
-	var refused *registry.RefusedError
-	if !errors.As(err, &refused) {
-		return err
+	if refused, ok := errors.AsType[*registry.RefusedError](err); ok {
+		return errors.New(predeploy.RegistryRefusal(image, refused.Status, cred))
 	}
-	return errors.New(predeploy.RegistryRefusal(image, refused.Status, cred))
+	if unusable, ok := errors.AsType[*registry.UnusableImageError](err); ok {
+		if unusable.Platform != "" {
+			return errors.New(appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePlatform,
+				imageParam(image), appv1alpha1.DeployReasonParam{Name: "platform", Value: unusable.Platform}))
+		}
+		return errors.New(appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageUnreadable,
+			imageParam(image), appv1alpha1.DeployReasonParam{Name: "cause", Value: unusable.Error()}))
+	}
+	return err
 }
 
 // readCredential is the registry credential app's read of image carried: its

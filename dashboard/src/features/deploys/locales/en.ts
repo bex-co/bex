@@ -692,6 +692,18 @@ const enDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_too_large, w4/734): a prebuilt image over Render's 10 GB compressed-size limit, refused before any pull; {size} is its compressed size in decimal GB, a number such as 10.40; params are the sentence's values",
   },
+  "deploys.reason.image_platform_unsupported": {
+    message:
+      "The image {image} is not built for {platform}, the platform services run on. Build it for that platform, for example with docker build --platform {platform}, push it, then deploy again",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason image_platform_unsupported, w9-routine/178): a prebuilt image without a build for the hosting platform, refused before any pull; {platform} is linux/amd64, and docker build --platform {platform} is a command to keep as is; params are the sentence's values",
+  },
+  "deploys.reason.image_unreadable": {
+    message:
+      "The image {image} could not be read: {cause}. Check the image and its registry, push the image again if it is damaged, then deploy again",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason image_unreadable, w9-routine/178): a prebuilt image whose manifest, config or registry answer bex cannot read; {cause} says what was wrong with it, in English; params are the sentence's values",
+  },
   "deploys.reason.image_user_unknown": {
     message:
       "The image {image} configures user {user}, which could not be found in the image's /etc/passwd or /etc/group. Set USER to a numeric uid:gid or a user defined in the image, then deploy again",

@@ -168,6 +168,10 @@ const koDeploys: Record<string, string> = {
     "코드나 설정의 문제가 아니라 내부 시스템 오류 때문에 {image} 이미지를 pull하지 못했습니다. 다시 배포하여 재시도하세요",
   "deploys.reason.image_too_large":
     "{image} 이미지의 압축 크기가 {size} GB로, 이미지 압축 크기 한도인 10 GB를 초과합니다. 멀티 스테이지 빌드나 더 작은 베이스 이미지 등으로 이미지 크기를 줄인 뒤 다시 배포하세요",
+  "deploys.reason.image_platform_unsupported":
+    "{image} 이미지는 서비스가 실행되는 플랫폼인 {platform}용으로 빌드되지 않았습니다. docker build --platform {platform} 등으로 이 플랫폼용으로 빌드하고 푸시한 뒤 다시 배포하세요",
+  "deploys.reason.image_unreadable":
+    "{image} 이미지를 읽을 수 없습니다: {cause}. 이미지와 레지스트리를 확인하고, 이미지가 손상되었다면 다시 푸시한 뒤 다시 배포하세요",
   "deploys.reason.image_user_unknown":
     "{image} 이미지에 설정된 사용자 {user}을(를) 이미지의 /etc/passwd 또는 /etc/group에서 찾을 수 없습니다. USER를 숫자 uid:gid 또는 이미지에 정의된 사용자로 설정한 뒤 다시 배포하세요",
   "deploys.reason.image_unavailable_serving":

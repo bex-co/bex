@@ -165,7 +165,7 @@ func diskOwnerError(image string, err error) error {
 		return err
 	}
 	return errors.New(appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageUserUnknown,
-		appv1alpha1.DeployReasonParam{Name: "image", Value: image},
+		imageParam(image),
 		appv1alpha1.DeployReasonParam{Name: "user", Value: unknown.Spec},
 	))
 }
@@ -230,14 +230,14 @@ func (r *AppReconciler) resolveDiskOwnerForNewDisk(ctx context.Context, app *app
 		}
 		authorization, ready, authErr := r.registryAuthHeader(ctx, app)
 		if authErr != nil {
-			return authErr
+			return &clusterReadError{authErr}
 		}
 		if !ready {
 			return errRegistryCredentialPending
 		}
 		user, err = registry.ReadImageUser(ctx, r.HTTPClient, r.Registry, appIdentity(app).Repo(), reference, authorization)
 	} else if credentials, external, extErr := r.externalImageCredentials(ctx, app, image); extErr != nil {
-		return extErr
+		return &clusterReadError{extErr}
 	} else if external {
 		if r.externalRegistryHTTPClient() == nil {
 			// Tests that construct AppReconciler without HTTPClient stay
@@ -250,7 +250,7 @@ func (r *AppReconciler) resolveDiskOwnerForNewDisk(ctx context.Context, app *app
 		}
 		authorization, authErr := r.externalImageAuthHeader(ctx, credentials, host)
 		if authErr != nil {
-			return authErr
+			return &clusterReadError{authErr}
 		}
 		user, err = r.readExternalImageUser(ctx, app.Namespace, host, repo, reference, authorization)
 	} else {

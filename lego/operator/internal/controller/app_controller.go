@@ -929,9 +929,9 @@ func (r *AppReconciler) resolveImageMetadataBeforeDispatch(
 ) (string, int, ctrl.Result, bool, error) {
 	var resolvedConfigUser string
 	var hasResolvedConfigUser bool
-	if refusal := firstImageRefusal(app); refusal != nil {
+	if failure := firstImageReadFailure(app); failure != nil {
 		// Recorded again so that Ready describes the App's newest generation.
-		res, _ := r.fail(ctx, app, refusal.Reason, errors.New(refusal.Message))
+		res, _ := r.fail(ctx, app, failure.Reason, errors.New(failure.Message))
 		return "", 0, res, true, nil
 	}
 	if imageReadFailureRecorded(app) {
@@ -8916,8 +8916,8 @@ func (r *AppReconciler) fail(ctx context.Context, app *appv1alpha1.App, reason s
 	return ctrl.Result{}, err
 }
 
-// failBeforeDispatch is fail for a release refused before any of its pods
-// were dispatched, such as an image whose metadata the registry refuses
+// failBeforeDispatch is fail for a release whose image metadata read failed
+// before any of its pods were dispatched, such as an image the registry refuses
 // (w4/533). Over a release that has served, nothing stopped: the prior
 // release keeps serving, so the phase and Ready keep describing it, as for a
 // failed build, and the release's Rollout verdict carries the failure to its
@@ -8925,14 +8925,13 @@ func (r *AppReconciler) fail(ctx context.Context, app *appv1alpha1.App, reason s
 // build: its routing, IP allow-lists, replicas and suspension converge on this
 // pass and every later one (w32/m419).
 //
-// Without a served release it is an ordinary failure, retried like any other,
-// unless the registry gave its answer (ReasonImagePullFailed). That verdict is
-// final for the first release too (firstImageRefusal): retrying only read the
-// refused image again and again, and a registry that changed its answer rolled
-// out a deploy already closed as failed (w9-routine/171).
+// The verdict is final, for a first release too (firstImageReadFailure):
+// retrying only read the image again and again, and a registry that changed its
+// answer rolled out a deploy already closed as failed (w9-routine/171,
+// w9-routine/178). A read that a later pass may answer never comes here: it
+// waits (imageRegistryWait).
 func (r *AppReconciler) failBeforeDispatch(ctx context.Context, app *appv1alpha1.App, reason string, err error) (ctrl.Result, error) {
-	first := !releaseHasServed(app)
-	if apierrors.IsConflict(err) || first && reason != appv1alpha1.ReasonImagePullFailed {
+	if apierrors.IsConflict(err) {
 		return r.fail(ctx, app, reason, err)
 	}
 	shown, _ := customerFailure(ctx, app, reason, err)
@@ -8940,7 +8939,7 @@ func (r *AppReconciler) failBeforeDispatch(ctx context.Context, app *appv1alpha1
 		Type: appv1alpha1.ConditionRollout, Status: metav1.ConditionFalse, Reason: reason,
 		Message: shown, ObservedGeneration: releaseGeneration(app),
 	})
-	if first {
+	if !releaseHasServed(app) {
 		// fail writes the verdict with the phase. The next pass finds it there
 		// and stops, or reads the image again if the write was lost.
 		_, _ = r.fail(ctx, app, reason, err)

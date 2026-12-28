@@ -408,7 +408,7 @@ func TestResolveDiskOwnerUnknownUserFailsClosedBeforeDispatch(t *testing.T) {
 	_ = appv1alpha1.AddToScheme(scheme)
 
 	const helper = "ghcr.io/bex-co/bex@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	host, _, _ := startDiskOwnershipRegistry(t, "acme/baduser", "v1", "nonexistent", map[string]string{
+	host, _, layerHits := startDiskOwnershipRegistry(t, "acme/baduser", "v1", "nonexistent", map[string]string{
 		"etc/passwd": "root:x:0:0:root:/root:/bin/sh\n",
 	})
 	app := &appv1alpha1.App{
@@ -433,12 +433,15 @@ func TestResolveDiskOwnerUnknownUserFailsClosedBeforeDispatch(t *testing.T) {
 		HTTPClient:        http.DefaultClient,
 	}
 
-	var lastErr error
-	for range 2 {
-		_, lastErr = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)})
+	// The failure is the release's verdict: the image is not read again for it
+	// (w9-routine/178).
+	for range 3 {
+		if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if lastErr == nil {
-		t.Fatal("Reconcile succeeded despite unresolvable image user")
+	if got := layerHits.Load(); got != 1 {
+		t.Errorf("layer hits = %d, want the image's files read once", got)
 	}
 	var updated appv1alpha1.App
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &updated); err != nil {

@@ -160,8 +160,8 @@ func TestAnImageReadTheProxyStopsIsThePlatformsFailure(t *testing.T) {
 	if _, waiting := r.imageRegistryWait(t.Context(), app, err); !waiting {
 		t.Fatalf("the read did not wait: %v", err)
 	}
-	if ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady); ready == nil || ready.Message != imageProxyWaitMessage {
-		t.Errorf("Ready = %+v, want the platform's wait %q", ready, imageProxyWaitMessage)
+	if ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady); ready == nil || ready.Message != imageInternalWaitMessage {
+		t.Errorf("Ready = %+v, want the platform's wait %q", ready, imageInternalWaitMessage)
 	}
 	want := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalFailed, appv1alpha1.DeployReasonParam{Name: "image", Value: app.Spec.Image})
 	if got := registryUnreachableError(app, app.Spec.Image, err).Error(); got != want {

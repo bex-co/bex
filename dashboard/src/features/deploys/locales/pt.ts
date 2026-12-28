@@ -180,6 +180,10 @@ const ptDeploys: Record<string, string> = {
     "Não foi possível fazer o pull da imagem {image} por um erro interno do sistema, não por um problema no seu código ou nas suas configurações. Faça o deploy novamente para tentar outra vez",
   "deploys.reason.image_too_large":
     "A imagem {image} tem {size} GB compactada, acima do limite de 10 GB para o tamanho compactado de uma imagem. Reduza o tamanho da imagem, por exemplo com um build multiestágio ou uma imagem base menor, e faça o deploy novamente",
+  "deploys.reason.image_platform_unsupported":
+    "A imagem {image} não foi compilada para {platform}, a plataforma em que os serviços são executados. Compile-a para essa plataforma, por exemplo com docker build --platform {platform}, envie-a e faça o deploy novamente",
+  "deploys.reason.image_unreadable":
+    "Não foi possível ler a imagem {image}: {cause}. Verifique a imagem e o registry dela, envie a imagem novamente se ela estiver danificada e faça o deploy novamente",
   "deploys.reason.image_user_unknown":
     "A imagem {image} configura o usuário {user}, que não pôde ser encontrado em /etc/passwd nem em /etc/group da imagem. Defina USER como um uid:gid numérico ou um usuário definido na imagem e faça o deploy novamente",
   "deploys.reason.image_unavailable_serving":

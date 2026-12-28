@@ -112,7 +112,7 @@ func ReadImageUser(ctx context.Context, httpClient *http.Client, registryHost, r
 func readImageUser(ctx context.Context, httpClient *http.Client, registryHost, repo, reference, authorization string, platform Platform) (ImageUser, error) {
 	_, _, document, session, err := readImageConfigDocumentWithSession(ctx, httpClient, registryHost, repo, reference, authorization, platform)
 	if err != nil {
-		return ImageUser{}, err
+		return ImageUser{}, unusable(err)
 	}
 	if user, resolved, err := ParseDirectImageUser(document.Config.User); resolved || err != nil {
 		return user, err
@@ -133,7 +133,7 @@ func readImageUser(ctx context.Context, httpClient *http.Client, registryHost, r
 	}
 	passwd, group, err := readIdentityFiles(ctx, session, document.layers, needPasswd, needGroup)
 	if err != nil {
-		return ImageUser{}, err
+		return ImageUser{}, unusable(err)
 	}
 	return resolveUserFromFiles(document.Config.User, passwd, group)
 }
@@ -210,7 +210,7 @@ func scanLayerIdentityFiles(ctx context.Context, session *repoSession, layer lay
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	limited := io.LimitReader(resp.Body, layer.Size+1)
+	limited := io.LimitReader(answerBody{resp.Body}, layer.Size+1)
 	tarReader, closeDecompressor, err := openLayerTar(limited, layer.MediaType)
 	if err != nil {
 		return layerIdentityResult{}, err

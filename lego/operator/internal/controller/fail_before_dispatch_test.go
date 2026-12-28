@@ -88,13 +88,15 @@ func TestImageRefusedBeforeDispatchKeepsThePriorReleaseServing(t *testing.T) {
 
 	t.Run("with nothing served", func(t *testing.T) {
 		r, app := setup(t, false)
-		_, _ = r.failBeforeDispatch(ctx, app, "ImageMetadataUnavailable", refused)
+		if _, err := r.failBeforeDispatch(ctx, app, "ImageMetadataUnavailable", refused); err != nil {
+			t.Fatalf("err = %v, want none: the verdict is final (w9-routine/178)", err)
+		}
 		got := &appv1alpha1.App{}
 		if err := r.Get(ctx, client.ObjectKeyFromObject(app), got); err != nil {
 			t.Fatal(err)
 		}
-		if got.Status.Phase != appv1alpha1.PhaseFailed {
-			t.Fatalf("phase = %q, want Failed for a first release", got.Status.Phase)
+		if got.Status.Phase != appv1alpha1.PhaseFailed || !rolloutFailedFor(got, 2) {
+			t.Fatalf("phase %q, conditions %+v; want Failed with release 2's verdict", got.Status.Phase, got.Status.Conditions)
 		}
 	})
 }
@@ -173,7 +175,8 @@ func TestImageTooLargeNamesItsSizeRoundedUp(t *testing.T) {
 // an Image Pull Failed service event and email. The registry's refusal of the
 // image metadata read is that case caught before any pod is dispatched, so it
 // fails the deploy under ReasonImagePullFailed, which bex-api records as
-// image_pull_failed; any other metadata failure keeps ImageMetadataUnavailable.
+// image_pull_failed, as it does an image bex cannot run (w9-routine/178); any
+// other metadata failure keeps ImageMetadataUnavailable.
 func TestImageRefusalFailsUnderImagePullFailed(t *testing.T) {
 	// The registry's real answer for a tag that does not exist.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -198,6 +201,7 @@ func TestImageRefusalFailsUnderImagePullFailed(t *testing.T) {
 		{"other refusal", &registry.RefusedError{Status: http.StatusBadRequest}, appv1alpha1.ReasonImagePullFailed},
 		{"refused registry port (no registry status)", &registry.RefusedError{}, appv1alpha1.ReasonImagePullFailed},
 		{"image over 10 GB (w4/734)", newImageTooLargeError("docker.io/acme/big:v1", 10_000_000_001), appv1alpha1.ReasonImagePullFailed},
+		{"unusable image (w9-routine/178)", fmt.Errorf("wrapped: %w", &registry.UnusableImageError{Platform: "linux/amd64"}), appv1alpha1.ReasonImagePullFailed},
 		{"unparseable image", errors.New("image port discovery cannot parse image"), "ImageMetadataUnavailable"},
 	} {
 		if got := imageMetadataFailureReason(tc.err); got != tc.want {

@@ -85,7 +85,7 @@ var reasonsOpeningWithAValue = []string{
 func sentenceReasons() map[string]string {
 	values := map[string]string{
 		"image": "ghcr.io/acme/app:1", "host": "ghcr.io", "status": "403", "minutes": "10", "size": "12.5",
-		"user": "app", "memory": "512MB", "code": "1", "kind": "startup", "path": "/healthz", "port": "3000",
+		"user": "app", "platform": "linux/amd64", "memory": "512MB", "code": "1", "kind": "startup", "path": "/healthz", "port": "3000",
 		"restarts": "2", "hint": " The process is listening on port 8080.", "wait": "3h0m0s", "deploy": "dep-abc",
 		"cause": "workspace has 2/2 concurrent builds active; waiting for a slot", "detail": "the scheduler is busy",
 		"resources": "cpu, memory", "active": "2", "limit": "2", "noun": "workspace", "ref": "abc123",

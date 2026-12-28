@@ -162,6 +162,10 @@ const zhDeploys: Record<string, string> = {
     "由于内部系统错误，无法拉取镜像 {image}；这不是你的代码或设置的问题。请重新部署以重试",
   "deploys.reason.image_too_large":
     "镜像 {image} 压缩后大小为 {size} GB，超过了镜像压缩大小 10 GB 的上限。请减小镜像大小（例如使用多阶段构建或更小的基础镜像），然后重新部署",
+  "deploys.reason.image_platform_unsupported":
+    "镜像 {image} 未针对服务运行所用的平台 {platform} 构建。请为该平台构建镜像（例如使用 docker build --platform {platform}），推送后重新部署",
+  "deploys.reason.image_unreadable":
+    "无法读取镜像 {image}：{cause}。请检查镜像及其镜像仓库，如果镜像已损坏，请重新推送，然后重新部署",
   "deploys.reason.image_user_unknown":
     "镜像 {image} 配置了用户 {user}，但在镜像的 /etc/passwd 或 /etc/group 中找不到该用户。请将 USER 设为数字 uid:gid 或镜像中定义的用户，然后重新部署",
   "deploys.reason.image_unavailable_serving":

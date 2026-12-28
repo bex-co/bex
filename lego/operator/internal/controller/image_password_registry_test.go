@@ -29,6 +29,41 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
+// imageServiceKinds are the services that run a prebuilt image, with the port
+// mode each is created in.
+var imageServiceKinds = map[string]string{
+	appv1alpha1.TypeWebService:       appv1alpha1.PortModeWebImageV1,
+	appv1alpha1.TypePrivateService:   appv1alpha1.PortModeImageV1,
+	appv1alpha1.TypeBackgroundWorker: "",
+	appv1alpha1.TypeCronJob:          "",
+}
+
+// prebuiltImageApp is a service of kind that runs image, its own or, linked,
+// that of the build source carrier. holder is the one whose registry credential
+// reads it.
+func prebuiltImageApp(kind, image string, linked bool) (app, carrier, holder *appv1alpha1.App) {
+	app, carrier = workerLinkedTo(image), carrierApp(image)
+	app.Spec.Type, app.Spec.PortMode = kind, imageServiceKinds[kind]
+	if kind == appv1alpha1.TypeCronJob {
+		app.Spec.Schedule = "0 0 1 1 *"
+	}
+	if linked {
+		return app, carrier, carrier
+	}
+	app.Spec.Image, app.Spec.BuildSource = image, nil
+	return app, carrier, app
+}
+
+// registryLogin is holder's pull Secret for registry.example.com, sent as
+// "Basic Ym90OnMzY3JldA==" (bot:s3cret).
+func registryLogin(holder *appv1alpha1.App) *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.ExternalRegistryPullSecretName(holder.Name, "rgc-aaaaaaaaaaaaaaaaaaaa"), Namespace: holder.Namespace},
+		Type:       corev1.SecretTypeDockerConfigJson,
+		Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{"registry.example.com":{"username":"bot","password":"s3cret"}}}`)},
+	}
+}
+
 // w9-routine/171: a registry behind a plain password answers an anonymous read
 // with a Basic challenge. The deploy failed with the registry client's own
 // "returned status 401 without a Bearer challenge", under a reason bex-api
@@ -38,13 +73,6 @@ import (
 // whose image it runs.
 func TestAPrivateImageOnAPasswordRegistryNamesWhereTheCredentialBelongs(t *testing.T) {
 	const image = "registry.example.com/acme/private:v1"
-	login := func(name string) *corev1.Secret {
-		return &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "tea-bsrc"},
-			Type:       corev1.SecretTypeDockerConfigJson,
-			Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{"registry.example.com":{"username":"bot","password":"s3cret"}}}`)},
-		}
-	}
 	for name, tc := range map[string]struct {
 		linked, credential bool
 		code               string
@@ -54,23 +82,10 @@ func TestAPrivateImageOnAPasswordRegistryNamesWhereTheCredentialBelongs(t *testi
 		"its source's image, no credential":   {true, false, appv1alpha1.DeployReasonImageSourceAccess},
 		"its source's image, a refused one":   {true, true, appv1alpha1.DeployReasonImageSourceCredential},
 	} {
-		for kind, portMode := range map[string]string{
-			appv1alpha1.TypeWebService:       appv1alpha1.PortModeWebImageV1,
-			appv1alpha1.TypePrivateService:   appv1alpha1.PortModeImageV1,
-			appv1alpha1.TypeBackgroundWorker: "",
-			appv1alpha1.TypeCronJob:          "",
-		} {
+		for kind := range imageServiceKinds {
 			t.Run(name+"/"+kind, func(t *testing.T) {
-				app, carrier := workerLinkedTo(image), carrierApp(image)
-				app.Spec.Type, app.Spec.PortMode = kind, portMode
-				if kind == appv1alpha1.TypeCronJob {
-					app.Spec.Schedule = "0 0 1 1 *"
-				}
-				holder := carrier
-				if !tc.linked {
-					app.Spec.Image, app.Spec.BuildSource, holder = image, nil, app
-				}
-				secret := login(appv1alpha1.ExternalRegistryPullSecretName(holder.Name, "rgc-aaaaaaaaaaaaaaaaaaaa"))
+				app, carrier, holder := prebuiltImageApp(kind, image, tc.linked)
+				secret := registryLogin(holder)
 				if tc.credential {
 					holder.Spec.ExternalRegistryPullSecret = secret.Name
 				}

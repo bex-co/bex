@@ -49,8 +49,8 @@ import (
 const refusedTag = "v0.0.99-qa3221"
 
 // noHostingPlatform is the refusingImageRegistry status that serves an index
-// without the hosting platform's manifest: a read that fails without a
-// registry refusal (ImageMetadataUnavailable).
+// without the hosting platform's manifest: the registry refuses nothing, and bex
+// cannot run what it serves (w9-routine/178).
 const noHostingPlatform = 0
 
 // passwordAsked is the refusingImageRegistry status that answers 401 with a
@@ -387,7 +387,7 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 		Entry("a registry that asks for a password (401, Basic)", refusal{status: passwordAsked, reason: appv1alpha1.ReasonImagePullFailed}),
 		Entry("a forbidden image (403), saved", refusal{status: http.StatusForbidden, reason: appv1alpha1.ReasonImagePullFailed, saved: true}),
 		Entry("another refusal (400)", refusal{status: http.StatusBadRequest, reason: appv1alpha1.ReasonImagePullFailed}),
-		Entry("an image without the hosting platform (ImageMetadataUnavailable)", refusal{status: noHostingPlatform, reason: reasonImageMetadataUnavailable}),
+		Entry("an image without the hosting platform", refusal{status: noHostingPlatform, reason: appv1alpha1.ReasonImagePullFailed}),
 	)
 
 	It("converges every other setting that acts without a deploy", func() {
@@ -503,9 +503,10 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 	// w9-routine/171: the refusal used to come back as each pass's error, so
 	// the registry was asked again within milliseconds and for as long as the
 	// service existed, and an image that appeared later rolled out a deploy
-	// already closed as failed.
-	It("ends a first release on its refusal, until the next deploy", func() {
-		f := newFixture("refused-first", appv1alpha1.TypeWebService, "starter", refused, http.StatusNotFound)
+	// already closed as failed. An image without the hosting platform did the
+	// same until w9-routine/178.
+	DescribeTable("ends a first release on its image's failed read, until the next deploy", func(name string, status int, code string) {
+		f := newFixture(name, appv1alpha1.TypeWebService, "starter", refused, status)
 		pass(f)
 		reads := f.reads.Load()
 		Expect(reads).To(Equal(int32(1)), "the refused image is read once")
@@ -518,7 +519,9 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 				Expect(c).NotTo(BeNil(), condition)
 				Expect(c.Status).To(Equal(metav1.ConditionFalse), condition)
 				Expect(c.Reason).To(Equal(appv1alpha1.ReasonImagePullFailed), condition)
-				Expect(c.Message).To(ContainSubstring(refused), condition)
+				got, params, _ := appv1alpha1.ParseDeployReason(c.Message)
+				Expect(got).To(Equal(code), c.Message)
+				Expect(params).To(ContainElement(appv1alpha1.DeployReasonParam{Name: "image", Value: refused}), condition)
 			}
 			ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
 			Expect(ready.ObservedGeneration).To(Equal(app.Generation), "bex-api reads the current generation's Ready")
@@ -538,7 +541,10 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 		app := envtestApp(f.nn)
 		Expect(app.Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", next)))
 		Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
-	})
+	},
+		Entry("a missing tag (404)", "refused-first", http.StatusNotFound, appv1alpha1.DeployReasonImageNotFound),
+		Entry("an image without the hosting platform", "refused-first-platform", noHostingPlatform, appv1alpha1.DeployReasonImagePlatform),
+	)
 
 	// w32/031: a deploy whose image metadata read waits on a throttled or
 	// failing registry (a 429, a 5xx, a failed request) returned before the

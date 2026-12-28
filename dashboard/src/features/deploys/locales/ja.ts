@@ -171,6 +171,10 @@ const jaDeploys: Record<string, string> = {
     "コードや設定の問題ではなく、内部システムエラーにより、イメージ {image} を pull できませんでした。もう一度デプロイして再試行してください",
   "deploys.reason.image_too_large":
     "イメージ {image} の圧縮後のサイズは {size} GB で、イメージの圧縮サイズの上限 10 GB を超えています。マルチステージビルドやより小さなベースイメージを使うなどしてイメージのサイズを減らし、もう一度デプロイしてください",
+  "deploys.reason.image_platform_unsupported":
+    "イメージ {image} は、サービスが実行されるプラットフォーム {platform} 向けにビルドされていません。docker build --platform {platform} などでこのプラットフォーム向けにビルドしてプッシュし、もう一度デプロイしてください",
+  "deploys.reason.image_unreadable":
+    "イメージ {image} を読み取れませんでした: {cause}。イメージとそのレジストリを確認し、イメージが破損している場合はプッシュし直してから、もう一度デプロイしてください",
   "deploys.reason.image_user_unknown":
     "イメージ {image} で設定されているユーザー {user} は、イメージの /etc/passwd または /etc/group に見つかりませんでした。USER に数値の uid:gid またはイメージ内で定義されたユーザーを指定して、もう一度デプロイしてください",
   "deploys.reason.image_unavailable_serving":
