@@ -439,6 +439,7 @@ export const ja = {
     window: "過去 1 時間 · 30 秒ごとに更新",
     connectionHealth: "可用性（プロトコルの ping ではありません）",
     storage: "ストレージの使用量 / 容量",
+    noDisk: "無料の Key Value インスタンスはデータをディスクに永続化しません",
     memory: "メモリ使用量",
     connections: "接続中のクライアント",
     accessibilitySummary: "%{metric}: %{value}（観測 %{points} 件に基づく）",

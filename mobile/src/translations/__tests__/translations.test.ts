@@ -102,6 +102,21 @@ describe("translations", () => {
         );
     });
 
+    it(`says of a database that restarts, and of a store without a disk, what the dashboard does in ${language}`, () => {
+      expect(catalog.vocabulary.status.config_restart).toBe(
+        dashboardMessage(
+          `../dashboard/src/features/databases/locales/${language}.ts`,
+          "databases.statusRestarting",
+        ),
+      );
+      expect(catalog.keyValueInsights.noDisk).toBe(
+        dashboardMessage(
+          `../dashboard/src/features/metrics/locales/${language}.ts`,
+          "metrics.freeKeyValueNoDisk",
+        ),
+      );
+    });
+
     // The server sends one reason whether a first deploy runs or has failed.
     it(`says why a service without a live deploy cannot restart as the dashboard does in ${language}`, () => {
       expect(catalog.resourceActions.blocked.noRunningInstance).toBe(

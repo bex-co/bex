@@ -259,6 +259,7 @@ function KeyValueDetail({
           resourceId={keyValue.id}
           status={keyValue.status}
           suspended={keyValue.suspended}
+          inMemory={keyValue.inMemory}
         />
       ) : null}
     </DatastoreDetailLayout>

@@ -112,7 +112,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileKeyValueInsights:
     "query|id|datastoreMetrics,field,labels,time,unit,value,values",
   MobileKeyValueLifecycle:
-    "query|id|id,keyValue,name,ownerId,plan,region,status,suspended,updatedAt,version",
+    "query|id|id,inMemory,keyValue,name,ownerId,plan,region,status,suspended,updatedAt,version",
   MobileMarkPushNotificationRead:
     "mutation|id,ownerId|markPushNotificationRead",
   MobileMetricSnapshot:

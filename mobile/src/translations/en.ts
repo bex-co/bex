@@ -238,7 +238,7 @@ export const en = {
       deploying: "Deploying",
       deleting: "Deleting",
       recovery_in_progress: "Recovery in progress",
-      config_restart: "Config restart",
+      config_restart: "Restarting",
       upgrading: "Upgrading",
       suspended: "Suspended",
       created: "Created",
@@ -438,6 +438,7 @@ export const en = {
     window: "Last hour · refreshes every 30 seconds",
     connectionHealth: "Availability (not a protocol ping)",
     storage: "Storage used / capacity",
+    noDisk: "Free Key Value instances do not persist data to disk",
     memory: "Memory used",
     connections: "Connected clients",
     accessibilitySummary:

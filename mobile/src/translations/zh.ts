@@ -431,6 +431,7 @@ export const zh = {
     window: "最近一小时 · 每 30 秒刷新",
     connectionHealth: "可用性（非协议连通测试）",
     storage: "已用存储 / 容量",
+    noDisk: "免费 Key Value 实例不会将数据持久化到磁盘",
     memory: "已用内存",
     connections: "已连接客户端",
     accessibilitySummary: "%{metric}：%{value}，基于 %{points} 个观测值",

@@ -48,8 +48,13 @@ export const KeyValueInsightsCard = forwardRef<
     resourceId: string;
     status: string | null | undefined;
     suspended: boolean | string | null | undefined;
+    /** A store in memory has no disk. Null: not known. */
+    inMemory?: boolean | null;
   }
->(function KeyValueInsightsCard({ resourceId, status, suspended }, ref) {
+>(function KeyValueInsightsCard(
+  { resourceId, status, suspended, inMemory },
+  ref,
+) {
   const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
   const pollInterval = useForegroundPollInterval();
@@ -136,18 +141,29 @@ export const KeyValueInsightsCard = forwardRef<
       </View>
       {showMetrics ? (
         <>
-          <InsightRow
-            title={t("keyValueInsights.storage")}
-            snapshot={snapshot.disk}
-            failure={failureOf("disk", "diskCapacity")}
-            value={storageValue(snapshot, t, language)}
-            freshnessAt={newestMetricTimestamp([
-              snapshot.disk,
-              snapshot.diskCapacity,
-            ])}
-            partial={snapshot.disk.partial || snapshot.diskCapacity.partial}
-            loading={initialLoading}
-          />
+          {inMemory ? (
+            <View style={[styles.noDisk, { borderTopColor: theme.border }]}>
+              <Label style={[styles.name, { color: theme.mutedForeground }]}>
+                {t("keyValueInsights.storage")}
+              </Label>
+              <Text style={[styles.note, { color: theme.mutedForeground }]}>
+                {t("keyValueInsights.noDisk")}
+              </Text>
+            </View>
+          ) : (
+            <InsightRow
+              title={t("keyValueInsights.storage")}
+              snapshot={snapshot.disk}
+              failure={failureOf("disk", "diskCapacity")}
+              value={storageValue(snapshot, t, language)}
+              freshnessAt={newestMetricTimestamp([
+                snapshot.disk,
+                snapshot.diskCapacity,
+              ])}
+              partial={snapshot.disk.partial || snapshot.diskCapacity.partial}
+              loading={initialLoading}
+            />
+          )}
           <InsightRow
             title={t("keyValueInsights.memory")}
             snapshot={snapshot.memory}
@@ -301,6 +317,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: space.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingVertical: space.md,
+  },
+  noDisk: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingVertical: space.md,
   },

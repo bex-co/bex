@@ -453,6 +453,7 @@ export const es = {
     window: "Última hora · se actualiza cada 30 segundos",
     connectionHealth: "Disponibilidad (no es un ping de protocolo)",
     storage: "Almacenamiento usado / capacidad",
+    noDisk: "Las instancias gratuitas de Key Value no persisten datos en disco",
     memory: "Memoria usada",
     connections: "Clientes conectados",
     accessibilitySummary:

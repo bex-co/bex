@@ -437,6 +437,7 @@ export const ru = {
     window: "Последний час · обновляется каждые 30 секунд",
     connectionHealth: "Доступность (не ping по протоколу)",
     storage: "Хранилище: занято / ёмкость",
+    noDisk: "Бесплатные инстансы Key Value не сохраняют данные на диск",
     memory: "Использовано памяти",
     connections: "Подключённые клиенты",
     accessibilitySummary: "%{metric}: %{value}, по наблюдениям: %{points}",

@@ -15,6 +15,7 @@ import { Text } from "@/components/text";
 import { DashboardCard } from "@/components/dashboard-card";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { useLastAnswer } from "@/common/apollo/use-last-answer";
+import { formatTimestamp } from "@/common/format-util";
 import { useFreshness } from "@/common/hooks/freshness";
 import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import { useLargeText } from "@/common/hooks/window-fit";
@@ -26,6 +27,7 @@ import {
   MobilePostgresSizesDocument,
   MobilePostgresTableScansDocument,
 } from "@/generated-graphql";
+import { useCurrentMetric } from "@/features/metrics/current-metric";
 import {
   adaptMetricSeries,
   formatMetricValue,
@@ -142,6 +144,8 @@ export const PostgresInsightsCard = forwardRef<
     () => adaptMetricSeries(capacity.data?.connections),
     [capacity.data?.connections],
   );
+  // A suspended database keeps its disk, and no connection.
+  const connected = useCurrentMetric(connections, capacity.stale);
   const sampledAt = timestampMilliseconds(
     newestMetricTimestamp([disk, diskCapacity, connections]),
   );
@@ -206,10 +210,17 @@ export const PostgresInsightsCard = forwardRef<
               label={t("postgresInsights.connections")}
               value={formatMetricValue(
                 connections.unit,
-                connections.current,
+                connected.current,
                 t,
                 language,
               )}
+              note={
+                connected.lastSampleAt
+                  ? t("metrics.lastSample", {
+                      time: formatTimestamp(connected.lastSampleAt, language),
+                    })
+                  : undefined
+              }
             />
           </>
         ) : null}
@@ -324,23 +335,38 @@ function InsightSection({
   );
 }
 
-function InsightRow({ label, value }: { label: string; value: string }) {
+function InsightRow({
+  label,
+  value,
+  note,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+}) {
   const theme = useTheme().colorTheme;
   const largeText = useLargeText();
   return (
-    <View style={[styles.metricRow, largeText && styles.stacked]}>
-      <Label
-        style={[
-          styles.metricLabel,
-          !largeText && styles.metricLabelBeside,
-          { color: theme.mutedForeground },
-        ]}
-      >
-        {label}
-      </Label>
-      <Text style={[styles.metricValue, { color: theme.foreground }]}>
-        {value}
-      </Text>
+    <View style={styles.metric}>
+      <View style={[styles.metricRow, largeText && styles.stacked]}>
+        <Label
+          style={[
+            styles.metricLabel,
+            !largeText && styles.metricLabelBeside,
+            { color: theme.mutedForeground },
+          ]}
+        >
+          {label}
+        </Label>
+        <Text style={[styles.metricValue, { color: theme.foreground }]}>
+          {value}
+        </Text>
+      </View>
+      {note ? (
+        <Text style={[styles.metricNote, { color: theme.mutedForeground }]}>
+          {note}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -416,6 +442,7 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.medium },
   state: { fontSize: fontSizes.xs },
   primaryValue: { fontSize: fontSizes.lg, fontWeight: "600" },
+  metric: { gap: space.xxs },
   metricRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -424,6 +451,7 @@ const styles = StyleSheet.create({
   metricLabel: { fontSize: fontSizes.sm },
   metricLabelBeside: { flex: 1 },
   metricValue: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium },
+  metricNote: { fontSize: fontSizes.xs },
   tableRow: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: space.sm,

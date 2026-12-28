@@ -448,6 +448,8 @@ export const de = {
     window: "Letzte Stunde · Aktualisierung alle 30 Sekunden",
     connectionHealth: "Verfügbarkeit (kein Protokoll-Ping)",
     storage: "Speicher belegt / Kapazität",
+    noDisk:
+      "Kostenlose Key-Value-Instanzen speichern keine Daten dauerhaft auf der Festplatte",
     memory: "Arbeitsspeicher belegt",
     connections: "Verbundene Clients",
     accessibilitySummary:

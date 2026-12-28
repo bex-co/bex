@@ -435,6 +435,8 @@ export const ko = {
     window: "최근 1시간 · 30초마다 새로 고침",
     connectionHealth: "가용성(프로토콜 핑 아님)",
     storage: "사용 중인 스토리지 / 용량",
+    noDisk:
+      "무료 Key Value 인스턴스는 데이터를 디스크에 영구 저장하지 않습니다",
     memory: "사용 중인 메모리",
     connections: "연결된 클라이언트",
     accessibilitySummary: "%{metric}: %{value}, 관측값 %{points}개 기준",

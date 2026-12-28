@@ -6,7 +6,6 @@ import { Text } from "@/components/text";
 import { DashboardCard } from "@/components/dashboard-card";
 import { CompactSparkline } from "@/common/d3/compact-sparkline";
 import { formatTimestamp } from "@/common/format-util";
-import { useFreshness } from "@/common/hooks/freshness";
 import { FILLS_ROW, useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -20,19 +19,10 @@ import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { useAccessReturn } from "@/features/capabilities/use-access-return";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { degradedSourcesNote } from "@/features/usage/usage-glance";
-import {
-  adaptMetricSeries,
-  formatMetricValue,
-  newestMetricTimestamp,
-} from "./series";
+import { useCurrentMetric } from "./current-metric";
+import { adaptMetricSeries, formatMetricValue } from "./series";
 
 type MetricName = "CPU" | "MEMORY" | "BANDWIDTH";
-
-/** Two and a half of the query's 120-second steps. A service that runs has a
- * sample at each one, and Outbound network has one even when nothing was sent.
- * At a read the newest sample is a whole number of steps old: a limit on one of
- * them would let the value come and go with each read. */
-const STALE_AFTER_MS = 2.5 * 120_000;
 
 export function MetricSnapshots({
   resourceId,
@@ -113,13 +103,7 @@ function MetricSnapshotRow({
     () => adaptMetricSeries(data?.metrics?.series),
     [data],
   );
-  const newestAt = newestMetricTimestamp([snapshot]);
-  const freshness = useFreshness(newestAt ? Date.parse(newestAt) : null, {
-    staleAfterMs: STALE_AFTER_MS,
-  });
-  // A read that failed keeps the last values, and says so itself.
-  const stopped = !error && freshness.status === "stale";
-  const current = stopped ? null : snapshot.current;
+  const { current, lastSampleAt } = useCurrentMetric(snapshot, Boolean(error));
   const value = formatMetricValue(snapshot.unit, current, t, language);
   const unavailable = error?.message.includes("metrics source not configured");
   const accessibility = t("metrics.accessibilitySummary", {
@@ -163,10 +147,10 @@ function MetricSnapshotRow({
           <Text style={[styles.note, { color: theme.warning }]}>
             {t("metrics.refreshError")}
           </Text>
-        ) : stopped && newestAt ? (
+        ) : lastSampleAt ? (
           <Text style={[styles.note, { color: theme.mutedForeground }]}>
             {t("metrics.lastSample", {
-              time: formatTimestamp(newestAt, language),
+              time: formatTimestamp(lastSampleAt, language),
             })}
           </Text>
         ) : snapshot.partial ? (

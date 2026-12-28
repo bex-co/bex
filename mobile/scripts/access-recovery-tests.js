@@ -4166,7 +4166,9 @@ const datastoreAnswers = (series = []) => {
     }),
     MobilePostgresSizes: () => ({ databaseSizes: null }),
     MobilePostgresTableScans: () => ({ databaseTableScans: [] }),
-    MobileKeyValueLifecycle: () => ({ keyValue: store("KeyValue", "red-a") }),
+    MobileKeyValueLifecycle: () => ({
+      keyValue: { ...store("KeyValue", "red-a"), inMemory: false },
+    }),
     MobileKeyValueActions: () => ({ keyValueActions: lifecycleRows(false) }),
     MobileKeyValueInsights: () => ({
       disk: series,
@@ -6394,6 +6396,122 @@ test("CPU and memory of a service that stopped are no current values, and say wh
     assert.ok(pageText(app).includes(translate("metrics.refreshError")));
   } finally {
     await app.close();
+  }
+});
+
+test("a suspended database keeps its disk figures, and its connections only while they are current", async (t) => {
+  // The API's samples are two minutes apart and end at the time of the read.
+  const step = 120_000;
+  let stoppedAt = null;
+  const newest = () => {
+    const missed = stoppedAt ? Math.ceil((Date.now() - stoppedAt) / step) : 0;
+    return new Date(Date.now() - missed * step).toISOString();
+  };
+  const measured = () => ({
+    disk: oneSample(5432, newest()),
+    capacity: oneSample(6543, newest()),
+    connections: oneSample(4321, newest()),
+  });
+  const app = await openInsights(t, { MobilePostgresCapacity: measured });
+  const { answers } = app;
+  const [lastSample] = translate("metrics.lastSample", { time: "|" }).split(
+    "|",
+  );
+  const age = () =>
+    lastSample + formatTimestamp(newest(), "en").replace(/(\d),(\d)/g, "$1$2");
+  const shown = () => app.shown("5432", "6543", "4321", lastSample);
+  const current = ["5432", "6543", "4321"];
+  const old = ["5432", "6543", lastSample];
+  const page = answers.MobilePostgresLifecycle;
+  try {
+    await app.run(600);
+    assert.deepEqual(shown(), current, "running");
+
+    stoppedAt = Date.now();
+    answers.MobilePostgresLifecycle = () => ({
+      database: {
+        ...page().database,
+        status: "suspended",
+        suspended: "suspended",
+      },
+    });
+    await app.run(239);
+    assert.deepEqual(shown(), current, "two samples are missing");
+    let seconds = 239;
+    while (shown().includes("4321")) {
+      await app.run(1);
+      seconds += 1;
+      assert.ok(seconds <= 300, "five minutes");
+    }
+    for (const end = seconds + 300; seconds < end; seconds += 1) {
+      assert.deepEqual(shown(), old, `${seconds} s`);
+      await app.run(1);
+    }
+    assert.deepEqual(app.shown(age()), [age()]);
+
+    stoppedAt = null;
+    answers.MobilePostgresLifecycle = page;
+    await app.run(31);
+    assert.deepEqual(shown(), current, "it runs again");
+
+    // Reads that fail keep the values, under the notice that they may be old.
+    answers.MobilePostgresCapacity = lost;
+    await app.run(600);
+    assert.deepEqual(shown(), current);
+    assert.equal(app.notices(), 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a store in memory says that it has no disk, and any other keeps its storage row", async (t) => {
+  const noDisk = translate("keyValueInsights.noDisk");
+  const noData = translate("metrics.noData");
+  const stored = "4321 / 4321 (100.0%)";
+  for (const [inMemory, series, expected] of [
+    [true, [], { noDisk: true, noData: false, stored: false }],
+    [false, oneSample(4321), { noDisk: false, noData: false, stored: true }],
+    [false, [], { noDisk: false, noData: true, stored: false }],
+    // The server did not say.
+    [null, oneSample(4321), { noDisk: false, noData: false, stored: true }],
+  ]) {
+    const answers = datastoreAnswers();
+    const app = await openApp(t, {
+      changes: {
+        ...answers,
+        MobileKeyValueLifecycle: () => ({
+          keyValue: { ...answers.MobileKeyValueLifecycle().keyValue, inMemory },
+        }),
+        MobileKeyValueInsights: () => ({
+          disk: series,
+          diskCapacity: series,
+          memory: oneSample(8765),
+          connections: oneSample(9876),
+        }),
+      },
+    });
+    const shown = () => {
+      const text = pageText(app).replace(/(\d),(\d)/g, "$1$2");
+      assert.ok(text.includes(translate("keyValueInsights.storage")), text);
+      assert.ok(text.includes("8765") && text.includes("9876"), text);
+      return {
+        noDisk: text.includes(noDisk),
+        noData: text.includes(noData),
+        stored: text.includes(stored),
+      };
+    };
+    try {
+      await app.push("keyValue");
+      await app.run(1);
+      const about = `inMemory ${inMemory}, ${series.length} series`;
+      assert.deepEqual(shown(), expected, about);
+      // The page keeps what it knew when it cannot be read again.
+      app.answers.MobileKeyValueLifecycle = lost;
+      await app.run(31);
+      assert.deepEqual(shown(), expected, `${about}, page lost`);
+    } finally {
+      await app.close();
+    }
   }
 });
 
