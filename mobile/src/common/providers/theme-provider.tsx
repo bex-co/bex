@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { NavigationBar } from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
 import { Appearance } from "react-native";
 import {
@@ -67,11 +68,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({ mode, setMode }), [mode, setMode]);
   const effective = resolveScheme(mode, scheme);
+  const systemIcons = effective === "dark" ? "light" : "dark";
 
   return (
     <ThemeModeContext.Provider value={value}>
       <BaseThemeProvider theme={themes[effective]}>
-        <StatusBar style={effective === "dark" ? "light" : "dark"} />
+        <StatusBar style={systemIcons} />
+        <NavigationBar style={systemIcons} />
         {children}
       </BaseThemeProvider>
     </ThemeModeContext.Provider>

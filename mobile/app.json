@@ -106,6 +106,12 @@
       "expo-router",
       "expo-status-bar",
       [
+        "expo-navigation-bar",
+        {
+          "enforceContrast": false
+        }
+      ],
+      [
         "expo-secure-store",
         {
           "configureAndroidBackup": true

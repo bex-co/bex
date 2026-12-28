@@ -1,3 +1,4 @@
+import { NavigationBar } from "expo-navigation-bar";
 import {
   ActivityIndicator,
   Pressable,
@@ -132,6 +133,8 @@ export function SafeActionConfirmationDialog({
       animationType="fade"
       onRequestClose={pending ? undefined : onCancel}
     >
+      {/* The overlay is dark in both schemes, and Android's buttons are over it. */}
+      <NavigationBar style="light" />
       <SafeAreaView style={styles.overlay}>
         <View style={styles.card}>
           <ScrollView

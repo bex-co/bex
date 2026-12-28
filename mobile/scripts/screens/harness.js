@@ -24,9 +24,9 @@ const routes = [];
 const storage = new Map();
 const networkListeners = new Set();
 const ADA = { status: "ready", user: { name: "Ada", email: "" } };
-/** The window, and how much of its left side a notch covers, or of its foot a bar. */
-const UPRIGHT = { width: 390, height: 844, left: 0, bottom: 0 };
-const TURNED = { width: 844, height: 390, left: 47, bottom: 0 };
+/** The window, and how much of its sides a notch or a bar covers, or of its foot a bar. */
+const UPRIGHT = { width: 390, height: 844, left: 0, right: 0, bottom: 0 };
+const TURNED = { width: 844, height: 390, left: 47, right: 0, bottom: 0 };
 const phoneListeners = new Set();
 const usePhone = () =>
   React.useSyncExternalStore(
@@ -150,8 +150,8 @@ const adapters = {
     SafeAreaView: "SafeAreaView",
     SafeAreaProvider: "SafeAreaProvider",
     useSafeAreaInsets: () => {
-      const { left, bottom } = usePhone();
-      return { top: 0, right: 0, bottom, left };
+      const { left, right, bottom } = usePhone();
+      return { top: 0, right, bottom, left };
     },
   },
   // Draws with Animated, which has no part in what these tests check.
@@ -167,6 +167,7 @@ const adapters = {
     Path: "Path",
   },
   "@expo/vector-icons/Ionicons": { __esModule: true, default: "Ionicons" },
+  "expo-navigation-bar": { NavigationBar: "NavigationBar" },
   "expo-secure-store": {
     getItemAsync: async () => null,
     setItemAsync: async () => undefined,

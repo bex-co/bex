@@ -14,6 +14,8 @@ import { useNotifications } from "@/features/notifications/notifications-provide
 const TAB_BAR_CONTENT_HEIGHT = 80;
 const TAB_BAR_PILL_INSET = 6;
 const TAB_BAR_SIDE_INSET = 12;
+/** Android's bar of buttons is 48 high, and its bar for gestures about 24. */
+const BUTTON_BAR_MIN_HEIGHT = 40;
 
 const styles = StyleSheet.create({
   label: {
@@ -22,6 +24,9 @@ const styles = StyleSheet.create({
     lineHeight: fontSizes.xs + 2,
     marginTop: 2,
   },
+  // The app turns off the white that Android puts behind its buttons. Only the
+  // tabs' pages scroll under them.
+  behindButtons: { position: "absolute", right: 0, bottom: 0, left: 0 },
   background: {
     position: "absolute",
     borderRadius: 36,
@@ -56,6 +61,8 @@ export default function TabLayout() {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   const insets = useSafeAreaInsets();
+  const barLeft = insets.left + TAB_BAR_SIDE_INSET;
+  const barRight = insets.right + TAB_BAR_SIDE_INSET;
   const { unread } = useNotifications();
   // ADR087 navigation matrix: Sessions exists only with confirmed session
   // read access (can_operate) — Viewer/Billing never see the destination.
@@ -137,30 +144,45 @@ export default function TabLayout() {
           backgroundColor: "transparent",
           borderTopWidth: 0,
           elevation: 0,
-          paddingHorizontal: TAB_BAR_SIDE_INSET,
+          paddingLeft: barLeft,
+          paddingRight: barRight,
           height: TAB_BAR_CONTENT_HEIGHT + insets.bottom,
         },
         tabBarBackground: () => (
-          <View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              styles.background,
-              {
-                top: TAB_BAR_PILL_INSET,
-                right: TAB_BAR_SIDE_INSET,
-                bottom: insets.bottom + TAB_BAR_PILL_INSET,
-                left: TAB_BAR_SIDE_INSET,
-                backgroundColor: withAlpha(
-                  theme.card,
-                  theme.isDark ? 0.94 : 0.9,
-                ),
-                borderColor: withAlpha(theme.border, 0.6),
-                shadowColor: theme.nav01,
-                shadowOpacity: theme.isDark ? 0.4 : 0.16,
-              },
-            ]}
-          />
+          <>
+            {insets.bottom >= BUTTON_BAR_MIN_HEIGHT ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.behindButtons,
+                  {
+                    height: insets.bottom,
+                    backgroundColor: withAlpha(theme.background, 0.9),
+                  },
+                ]}
+              />
+            ) : null}
+            <View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                styles.background,
+                {
+                  top: TAB_BAR_PILL_INSET,
+                  right: barRight,
+                  bottom: insets.bottom + TAB_BAR_PILL_INSET,
+                  left: barLeft,
+                  backgroundColor: withAlpha(
+                    theme.card,
+                    theme.isDark ? 0.94 : 0.9,
+                  ),
+                  borderColor: withAlpha(theme.border, 0.6),
+                  shadowColor: theme.nav01,
+                  shadowOpacity: theme.isDark ? 0.4 : 0.16,
+                },
+              ]}
+            />
+          </>
         ),
       }}
     >

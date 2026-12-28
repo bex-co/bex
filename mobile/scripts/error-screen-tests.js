@@ -102,6 +102,7 @@ const adapters = {
     __esModule: true,
     default: { expoConfig: { version: "0.3.1" } },
   },
+  "expo-navigation-bar": { NavigationBar: "NavigationBar" },
   "expo-status-bar": { StatusBar: "StatusBar" },
   "expo-router": {
     Stack,
