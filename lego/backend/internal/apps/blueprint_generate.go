@@ -956,10 +956,12 @@ func generateDatabaseEntry(d *appv1alpha1.Database) map[string]any {
 	if d.Spec.Plan != "" {
 		entry["plan"] = d.Spec.Plan
 	}
-	if d.Spec.StorageGB > 0 {
-		if t, ok := tiers.Postgres.ByID(d.Spec.Plan); !ok || d.Spec.StorageGB > t.StorageGB {
-			entry["diskSizeGB"] = d.Spec.StorageGB
-		}
+	// Left out only when a new database without a diskSizeGB gets this size
+	// anyway, on bex and on Render (w3-routine/294), or cannot have it: a
+	// grandfathered Free database above the fixed 1 GB.
+	plan := cmp.Or(d.Spec.Plan, blueprintDatabaseDefaultPlan)
+	if size := postgres.DatabaseStorageHighWater(d); size != tiers.Postgres.Resolve(plan).BlueprintStorageGB && size <= tiers.Postgres.MaxStorageGB(plan) {
+		entry["diskSizeGB"] = size
 	}
 	if version := cmp.Or(d.Spec.Version, d.Status.CurrentVersion); version != "" {
 		entry["postgresMajorVersion"] = version

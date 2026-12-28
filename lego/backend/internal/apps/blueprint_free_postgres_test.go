@@ -35,12 +35,14 @@ import (
 // and as the API's plan change does, judging the workspace the whole file
 // leaves (w4/m241).
 
-// databasesBlueprint declares one database per name/plan pair, in order.
+// databasesBlueprint declares one database per name/plan pair, in order. Each is
+// 1 GB, the size Free holds, so it can move onto Free: storage never shrinks,
+// and a paid database that names no size is created larger (w3-routine/294).
 func databasesBlueprint(pairs ...string) string {
 	var out strings.Builder
 	out.WriteString("databases:\n")
 	for i := 0; i+1 < len(pairs); i += 2 {
-		out.WriteString("  - name: " + pairs[i] + "\n    plan: " + pairs[i+1] + "\n")
+		out.WriteString("  - name: " + pairs[i] + "\n    plan: " + pairs[i+1] + "\n    diskSizeGB: 1\n")
 	}
 	return out.String()
 }

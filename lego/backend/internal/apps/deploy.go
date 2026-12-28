@@ -5589,7 +5589,8 @@ func parseDatabase(d bexDatabase) (parsedDatabase, error) {
 		plan = blueprintDatabaseDefaultPlan
 	}
 	plan = tiers.Postgres.CanonicalID(plan)
-	if _, ok := tiers.Postgres.ByID(plan); !ok {
+	tier, ok := tiers.Postgres.ByID(plan)
+	if !ok {
 		return parsedDatabase{}, fmt.Errorf("%w: database %q plan %q is not available on bex; choose one of %s", core.ErrBadRequest, d.Name, plan, strings.Join(tiers.Postgres.IDs(), "|"))
 	}
 	allow, err := parseBlueprintIPAllowList("database", d.Name, d.IPAllowList)
@@ -5623,13 +5624,19 @@ func parseDatabase(d bexDatabase) (parsedDatabase, error) {
 		return parsedDatabase{}, fmt.Errorf("%w: database %q connectionPool must be pgbouncer or none", core.ErrBadRequest, d.Name)
 	}
 	diskAutoscaling := d.StorageAutoscalingEnabled != nil && *d.StorageAutoscalingEnabled
+	// Render: "For a new database, Render sets the disk size based on plan",
+	// and "For an existing database, Render retains the current disk size"
+	// (blueprint-spec § diskSizeGB). Like the plan's, this is a create default:
+	// ApplyBlueprintDatabaseSpec reads the size only from an entry that
+	// declares one, so a sync never grows a database to it (w3-routine/294).
+	storageGB := cmp.Or(d.DiskSizeGB, tier.BlueprintStorageGB)
 	spec := appv1alpha1.DatabaseSpec{
 		Name:             d.Name,
 		DatabaseName:     d.DatabaseName,
 		DatabaseUser:     d.User,
 		Plan:             plan,
 		Version:          d.PostgresMajorVersion,
-		StorageGB:        d.DiskSizeGB,
+		StorageGB:        storageGB,
 		DiskAutoscaling:  diskAutoscaling,
 		Pooler:           d.ConnectionPool == "pgbouncer",
 		Public:           len(allow) > 0,

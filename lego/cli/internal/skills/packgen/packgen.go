@@ -192,6 +192,8 @@ var filePatches = map[string][]rule{
 	"render-migrate-from-heroku/references/service-mapping.md": {
 		r(`- \*\*Heroku Pipelines\*\* → [^\n]*`, "- **Heroku Pipelines** → separate bex services or projects per stage, promoted manually (bex has no preview environments)"),
 		r(`- \*\*Review Apps\*\* → [^\n]*`, "- **Review Apps** → no bex equivalent (bex has no pull request previews)"),
+		// tiers.Postgres's blueprintStorageGB for basic-1gb (w3-routine/294).
+		r(`bex uses a default disk size`, "bex then makes a 15 GB disk"),
 	},
 	// bex has no preview environments or service previews (.pm/DO_NOT_DO.md)
 	// and refuses a Blueprint that turns them on, so the pack offers neither:

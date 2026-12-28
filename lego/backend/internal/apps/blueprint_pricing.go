@@ -34,8 +34,8 @@ import (
 // price sheet). It prices what bex would actually provision: plans resolve
 // through the same defaults the create path applies (omitted service plan ⇒
 // the paid default, omitted database plan ⇒ basic-256mb, omitted Key Value
-// plan ⇒ starter, omitted database storage ⇒ the plan's volume floor); the
-// parse has already written both datastore plan defaults into each spec.
+// plan ⇒ starter, omitted database storage ⇒ Render's default size for the
+// plan); the parse has already written the datastore defaults into each spec.
 // Those are create defaults: callers pass stackAtKeptSettings, so an existing
 // resource is priced with the plan, disk, scaling, storage, standby and
 // replicas it keeps where its entry omits them.

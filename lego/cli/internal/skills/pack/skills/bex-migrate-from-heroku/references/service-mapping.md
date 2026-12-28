@@ -78,7 +78,7 @@ On bex, storage is billed separately from compute and configured with `diskSizeG
 
 **Disclaimer to present to the user:** Heroku bundles a fixed storage allocation with each plan. On bex, compute and storage are billed separately. Storage cannot be scaled down once provisioned, so right-size based on actual usage rather than the Heroku allocation. Check current usage with `heroku pg:info` (look for `Data Size`). If actual data is much smaller than the allocated disk, start with a smaller `diskSizeGB`; you can expand later from the bex dashboard. Confirm current charges at [bex pricing](https://bex.co/pricing).
 
-**Fallback default:** `basic-1gb` with no `diskSizeGB` (when Heroku Postgres plan is unknown — bex uses a default disk size)
+**Fallback default:** `basic-1gb` with no `diskSizeGB` (when Heroku Postgres plan is unknown — bex then makes a 15 GB disk)
 
 **Notes:**
 - bex Pro and Accelerated both support HA (enable separately in Dashboard or Blueprint)

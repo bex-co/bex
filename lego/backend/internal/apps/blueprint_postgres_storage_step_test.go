@@ -273,7 +273,7 @@ func TestBlueprintDatabaseApplyJudgesDeclaredSizeAgainstPostSyncPlan(t *testing.
 }
 
 // A new Blueprint database takes Render's create sizes: 1 GB or a multiple of
-// 5 GB. The plan default (diskSizeGB omitted) is untouched.
+// 5 GB. Render's default for a plan (diskSizeGB omitted) is always one of them.
 func TestBlueprintDatabaseCreateStorageStep(t *testing.T) {
 	for _, tc := range []struct {
 		manifest string

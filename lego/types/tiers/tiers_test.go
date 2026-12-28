@@ -41,17 +41,23 @@ var wantCompute = map[string]struct{ cpu, mem, disk string }{
 
 // wantPostgres is the operator's former dbPlans map
 // (lego/operator/internal/controller/database_controller.go), same rationale.
+//
+// blueprintGB is Render's default disk size for a new Blueprint database on
+// the plan (render.com/docs/blueprint-spec#disksizegb, read 2026-12-28):
+// free 1 GB; 0.1c-256mb, 0.5c-1g and 2c-4g 15 GB; 1c-2g and the plans with
+// 4 GB of RAM per CPU 100 GB (w3-routine/294).
 var wantPostgres = map[string]struct {
-	cpu, mem  string
-	storageGB int32
-	instances int32
+	cpu, mem    string
+	storageGB   int32
+	blueprintGB int32
+	instances   int32
 }{
-	"free":        {"100m", "256Mi", 1, 1},
-	"basic-256mb": {"100m", "256Mi", 1, 1},
-	"basic-1gb":   {"500m", "1Gi", 5, 1},
-	"1c-2g":       {"1", "2Gi", 10, 1},
-	"pro-4gb":     {"1", "4Gi", 10, 1},
-	"basic-4gb":   {"2", "4Gi", 10, 1},
+	"free":        {"100m", "256Mi", 1, 1, 1},
+	"basic-256mb": {"100m", "256Mi", 1, 15, 1},
+	"basic-1gb":   {"500m", "1Gi", 5, 15, 1},
+	"1c-2g":       {"1", "2Gi", 10, 100, 1},
+	"pro-4gb":     {"1", "4Gi", 10, 100, 1},
+	"basic-4gb":   {"2", "4Gi", 10, 15, 1},
 }
 
 // wantValkey is the managed key-value ladder shipped in tiers.yaml — Render's
@@ -148,7 +154,8 @@ func TestPostgresCatalogMatchesFormerDBPlans(t *testing.T) {
 		if !ok {
 			t.Fatalf("postgres tier %q missing from embedded catalog", id)
 		}
-		if got.CPU != want.cpu || got.Memory != want.mem || got.StorageGB != want.storageGB || got.Instances != want.instances {
+		if got.CPU != want.cpu || got.Memory != want.mem || got.StorageGB != want.storageGB ||
+			got.BlueprintStorageGB != want.blueprintGB || got.Instances != want.instances {
 			t.Errorf("postgres %q: got %+v, want %+v", id, got, want)
 		}
 	}
@@ -446,6 +453,7 @@ postgres:
       cpu: 100m
       memory: 256Mi
       storageGB: 1
+      blueprintStorageGB: 1
       instances: 1
 valkey:
   default: free
@@ -486,7 +494,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 valkey:
   default: free
   tiers:
@@ -503,7 +511,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"paused default tier": `
 compute:
@@ -513,7 +521,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"valkey tier on an unknown pool": `
 compute:
@@ -524,7 +532,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 valkey:
   default: free
   tiers:
@@ -539,7 +547,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 valkey:
   default: free
   tiers:
@@ -562,7 +570,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 valkey:
   default: free
   tiers: []
@@ -584,7 +592,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"duplicate compute id": `
 compute:
@@ -595,7 +603,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"duplicate renderPlan": `
 compute:
@@ -606,7 +614,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"empty renderPlan": `
 compute:
@@ -616,7 +624,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"unparseable quantity": `
 compute:
@@ -626,7 +634,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"compute tier missing ephemeralStorage (round-14 #2)": `
 compute:
@@ -636,7 +644,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"compute tier bad ephemeralStorage (round-14 #2)": `
 compute:
@@ -646,7 +654,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"compute default names undefined tier": `
 compute:
@@ -656,7 +664,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"missing postgres default": `
 compute:
@@ -665,7 +673,7 @@ compute:
     - {id: starter, renderPlan: starter, cpu: 500m, memory: 512Mi, ephemeralStorage: 1Gi}
 postgres:
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"duplicate postgres id": `
 compute:
@@ -675,8 +683,8 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"postgres zero storage": `
 compute:
@@ -686,7 +694,17 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 0, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 0, blueprintStorageGB: 0, instances: 1}
+` + validValkey,
+		"postgres tier without a Blueprint storage default": `
+compute:
+  default: starter
+  tiers:
+    - {id: starter, renderPlan: starter, cpu: 500m, memory: 512Mi, ephemeralStorage: 1Gi}
+postgres:
+  default: free
+  tiers:
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
 ` + validValkey,
 		"postgres zero instances": `
 compute:
@@ -696,7 +714,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 0}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 0}
 ` + validValkey,
 		"postgres tier without a connection limit": `
 compute:
@@ -706,8 +724,8 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
-    - {id: gold, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
+    - {id: gold, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"postgres default other than connlimit's": `
 compute:
@@ -717,8 +735,8 @@ compute:
 postgres:
   default: basic-256mb
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
-    - {id: basic-256mb, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
+    - {id: basic-256mb, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"a connection limit in the catalog": `
 compute:
@@ -728,7 +746,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1, maxConnections: 100}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1, maxConnections: 100}
 ` + validValkey,
 		"valkey zero storage": `
 compute:
@@ -738,7 +756,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 valkey:
   default: free
   tiers:
@@ -752,7 +770,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 valkey:
   default: free
   tiers:
@@ -766,7 +784,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 valkey:
   default: free
   tiers:
@@ -781,12 +799,12 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 valkey:
   default: starter
   tiers:
     - {id: free, cpu: 100m, memory: 128Mi, storageGB: 1, instances: 1}
-    - {id: starter, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: starter, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 `,
 		"a Key Value connection limit in the catalog": `
 compute:
@@ -796,7 +814,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 valkey:
   default: free
   tiers:
@@ -810,7 +828,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 		"servingPool not a node label value": `
 compute:
@@ -820,7 +838,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 ` + validValkey,
 	}
 	for name, raw := range cases {
@@ -873,7 +891,7 @@ postgres:
   tiers:
     - ` + tier + "\n" + validValkey)
 	}
-	_, pg, _, err := parse(catalog(`{id: free, cpu: 100m, memory: 256Mi, containerMemory: 512Mi, storageGB: 1, instances: 1}`))
+	_, pg, _, err := parse(catalog(`{id: free, cpu: 100m, memory: 256Mi, containerMemory: 512Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}`))
 	if err != nil {
 		t.Fatalf("a container above the plan's memory rejected: %v", err)
 	}
@@ -881,7 +899,7 @@ postgres:
 		t.Errorf("container memory %s, want 512Mi", got)
 	}
 	for name, container := range map[string]string{"equal": "256Mi", "below": "128Mi", "unparseable": "lots"} {
-		tier := `{id: free, cpu: 100m, memory: 256Mi, containerMemory: ` + container + `, storageGB: 1, instances: 1}`
+		tier := `{id: free, cpu: 100m, memory: 256Mi, containerMemory: ` + container + `, storageGB: 1, blueprintStorageGB: 1, instances: 1}`
 		if _, _, _, err := parse(catalog(tier)); err == nil {
 			t.Errorf("%s container memory %q accepted", name, container)
 		}
@@ -955,7 +973,7 @@ compute:
 postgres:
   default: free
   tiers:
-    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}
 valkey:
   default: free
   tiers:
@@ -1006,7 +1024,7 @@ compute:
   tiers: [{id: starter, renderPlan: starter, cpu: 500m, memory: 512Mi, ephemeralStorage: 1Gi}]
 postgres:
   default: free
-  tiers: [{id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}]
+  tiers: [{id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}]
 valkey:
   default: free
   maxStorageGB: -1
@@ -1021,7 +1039,7 @@ compute:
   tiers: [{id: starter, renderPlan: starter, cpu: 500m, memory: 512Mi, ephemeralStorage: 1Gi}]
 postgres:
   default: free
-  tiers: [{id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}]
+  tiers: [{id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}]
 valkey:
   default: free
   maxStorageGB: 4
@@ -1038,7 +1056,7 @@ compute:
   tiers: [{id: starter, renderPlan: starter, cpu: 500m, memory: 512Mi, ephemeralStorage: 1Gi}]
 postgres:
   default: free
-  tiers: [{id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}]
+  tiers: [{id: free, cpu: 100m, memory: 256Mi, storageGB: 1, blueprintStorageGB: 1, instances: 1}]
 valkey:
   default: free
   maxStorageGB: 1

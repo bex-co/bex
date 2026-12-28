@@ -38,7 +38,7 @@ func TestBlueprintDatabaseCapacityRefusalsAreLocatedAndWriteNothing(t *testing.T
 		{"free storage", "plan: free\n    diskSizeGB: 15", "diskSizeGB", "fixed at 1 GB"},
 		{"free autoscaling", "plan: free\n    storageAutoscalingEnabled: true", "storageAutoscalingEnabled", "requires a paid"},
 		{"free pooler", "plan: free\n    connectionPool: pgbouncer", "connectionPool", "requires a paid"},
-		{"replica storage floor", "plan: basic-1gb\n    readReplicas: [{name: reader}]", "readReplicas", "at least 10 GB"},
+		{"replica storage floor", "plan: basic-1gb\n    diskSizeGB: 5\n    readReplicas: [{name: reader}]", "readReplicas", "at least 10 GB"},
 		{"replica count", "plan: basic-1gb\n    diskSizeGB: 10\n    readReplicas: [{name: a}, {name: b}, {name: c}, {name: d}, {name: e}, {name: f}]", "readReplicas", "at most 5"},
 		{"paid storage cap", "plan: basic-256mb\n    diskSizeGB: 16385", "diskSizeGB", "limited to 16384 GB"},
 	} {

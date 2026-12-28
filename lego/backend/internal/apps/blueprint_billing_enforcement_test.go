@@ -354,7 +354,8 @@ func TestBlueprintDeployMovesPostgresOntoFreeUnderBillingEnforcement(t *testing.
 	ctx := paidGateContext()
 	svc, cl := newTenantService(fakeWorkspace{"identity-a": "tea-a"})
 	const small = "databases:\n  - name: cache\n    plan: basic-256mb\n"
-	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: small}); err != nil {
+	// 1 GB, all that Free holds: storage never shrinks (w3-routine/294).
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: small + "    diskSizeGB: 1\n"}); err != nil {
 		t.Fatalf("good-standing deploy: %v", err)
 	}
 	svc.Billing = &enforcingBillingGate{enforced: "tea-a"}

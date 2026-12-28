@@ -105,6 +105,11 @@ type PostgresTier struct {
 	// StorageGB is the plan's included volume size. Paid plans may grow past
 	// it; free storage is fixed at this size.
 	StorageGB int32 `json:"storageGB"`
+	// BlueprintStorageGB is the storage a new Blueprint database gets when its
+	// entry names no diskSizeGB: Render's default for the plan, never below
+	// StorageGB. Only a create reads it, so an existing database keeps its
+	// size (w3-routine/294).
+	BlueprintStorageGB int32 `json:"blueprintStorageGB"`
 	// Instances is the CNPG cluster size.
 	Instances int32 `json:"instances"`
 	// Backup is the durability axis (docs/ADR009-postgresql-management.md §5): when
@@ -631,6 +636,9 @@ func parsePostgres(entries []PostgresTier, defaultID string) (PostgresCatalog, e
 		}
 		if t.ContainerMemory != "" && !containerAbove(t.ContainerMemory, t.Memory) {
 			return PostgresCatalog{}, fmt.Errorf("tier %q: containerMemory must be a quantity above its memory %s, got %q", t.ID, t.Memory, t.ContainerMemory)
+		}
+		if t.BlueprintStorageGB < t.StorageGB {
+			return PostgresCatalog{}, fmt.Errorf("tier %q: blueprintStorageGB must be at least its storageGB %d, got %d", t.ID, t.StorageGB, t.BlueprintStorageGB)
 		}
 		limit, err := datastoreLimit(connlimit.Postgres, t.ID)
 		if err != nil {

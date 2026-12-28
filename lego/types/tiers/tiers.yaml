@@ -122,12 +122,19 @@ postgres:
   # dev-6 a 512Mi container held 100 of 110 sessions for 60 s at a 406 MiB
   # peak, and a 384Mi one did not (ADR009 § Instance container memory).
   # PostgreSQL's settings and every surface still read the plan's memory.
+  # blueprintStorageGB (w3-routine/294): the storage a new render.yaml database
+  # gets when its entry names no diskSizeGB, Render's table for the plan
+  # (render.com/docs/blueprint-spec#disksizegb, read 2026-12-28). It is a
+  # create default for that surface alone: an existing database keeps its size,
+  # and a REST, GraphQL, MCP or dashboard create that names no size gets
+  # storageGB.
   tiers:
     - id: free
       cpu: 100m
       memory: 256Mi
       containerMemory: 512Mi
       storageGB: 1
+      blueprintStorageGB: 1
       instances: 1
       backup: false # Render's Free Postgres is ephemeral — no backups, expires
     - id: basic-256mb
@@ -135,12 +142,14 @@ postgres:
       memory: 256Mi
       containerMemory: 512Mi
       storageGB: 1
+      blueprintStorageGB: 15
       instances: 1
       backup: true # daily base backup + WAL archiving => PITR
     - id: basic-1gb
       cpu: 500m
       memory: 1Gi
       storageGB: 5
+      blueprintStorageGB: 15
       instances: 1
       backup: true
     # The ≥1-CPU rungs (w2/m171): the first plans that can run high
@@ -155,18 +164,21 @@ postgres:
       cpu: "1"
       memory: 2Gi
       storageGB: 10
+      blueprintStorageGB: 100
       instances: 1
       backup: true
     - id: pro-4gb
       cpu: "1"
       memory: 4Gi
       storageGB: 10
+      blueprintStorageGB: 100
       instances: 1
       backup: true
     - id: basic-4gb
       cpu: "2"
       memory: 4Gi
       storageGB: 10
+      blueprintStorageGB: 15
       instances: 1
       backup: true
 

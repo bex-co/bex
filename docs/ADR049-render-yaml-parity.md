@@ -141,6 +141,7 @@ Render's rules are the default. Examples that must be locked by conformance fixt
 
 - omitted service `plan` defaults to Render's new-service default but preserves an existing service plan;
 - omitted datastore `plan` follows the same rule: a new database is `basic-256mb` and a new Key Value is Render's `256mb`, bex's `starter` (w33/m436), while an existing one keeps its plan;
+- omitted database `diskSizeGB` gives a new database Render's size for its plan, 1 GB for `free`, 15 GB for `0.1c-256mb`, `0.5c-1g` and `2c-4g`, and 100 GB for `1c-2g` and `1c-4g`, while a sync never grows an existing one to it (w3-routine/294, `blueprintStorageGB` in `lego/types/tiers/tiers.yaml`);
 - omitted `numInstances`, IP allow lists, auto-deploy setting, subdomain policy, database disk size/autoscaling, and connection-pool setting preserve existing values where the Render reference says so;
 - omitted `buildFilter` clears existing build filters, because Render documents this field as replacement semantics;
 - environment variables not declared by the Blueprint are retained, while explicitly Blueprint-owned values continue to reconcile;
