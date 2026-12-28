@@ -4336,6 +4336,14 @@ function resolveGraphQL({ operationName, variables = {} }) {
       const one = agentSessionsFor().find((s) => s.id === variables.id);
       return { agentSession: one ?? null };
     }
+    case "AgentSessionTurnMeta":
+      // The session page reads `turns` without a guard: bex-api never omits it.
+      return {
+        agentSessionTranscript: {
+          __typename: "AgentSessionTranscriptPage",
+          turns: [],
+        },
+      };
     case "CreateAgentSession": {
       // Stub-only: echo a fresh running session from the input so the offline
       // create → navigate → detail flow works end to end (remembered in
@@ -4561,7 +4569,7 @@ function agentSessionsFor(ownerId = WORKSPACE_DEFAULT) {
 // A recorded v1 UI-message-stream transcript (ADR047 D9) the stream route
 // replays so the dashboard chat column renders a realistic conversation offline:
 // intro text → plan checklist → reasoning ("Thought") → a grouped tool/command/
-// terminal/diff activity → final text. Chunk shapes match the driver's server.ts.
+// terminal/diff activity → final text. Chunk shapes match the driver's acp-map.ts.
 const AGENT_STREAM_TRANSCRIPT = [
   { type: "start", messageId: "asm-1" },
   { type: "start-step" },
@@ -4573,9 +4581,8 @@ const AGENT_STREAM_TRANSCRIPT = [
   },
   { type: "text-end", id: "t0" },
   {
-    type: "data-acp",
+    type: "data-acp-plan",
     data: {
-      type: "plan",
       entries: [
         {
           content: "Add the /healthz handler",
@@ -4610,29 +4617,21 @@ const AGENT_STREAM_TRANSCRIPT = [
   {
     type: "tool-input-start",
     toolCallId: "c1",
-    toolName: "acp_agent",
+    toolName: "List the repo",
     dynamic: true,
+    title: "List the repo",
   },
   {
     type: "tool-input-available",
     toolCallId: "c1",
-    toolName: "acp_agent",
-    input: { command: "ls" },
+    toolName: "List the repo",
+    input: { command: "ls -la" },
     dynamic: true,
+    title: "List the repo",
   },
   {
-    type: "data-acp",
+    type: "data-acp-diff",
     data: {
-      sessionUpdate: "tool_call",
-      title: "List the repo",
-      command: "ls -la",
-      kind: "execute",
-    },
-  },
-  {
-    type: "data-acp",
-    data: {
-      type: "diff",
       path: "healthz.go",
       oldText: "",
       newText:
@@ -4641,9 +4640,8 @@ const AGENT_STREAM_TRANSCRIPT = [
     },
   },
   {
-    type: "data-acp",
+    type: "data-acp-terminal",
     data: {
-      type: "terminal",
       terminalId: "term-1",
       output: "$ go test ./...\nok  \tbex-hello-go-live\t0.12s",
       toolCallId: "c1",

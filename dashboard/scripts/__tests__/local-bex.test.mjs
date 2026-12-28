@@ -10,6 +10,8 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { TranscriptStreamStore } from "../../src/features/agent-sessions/lib/transcript-stream-store";
+import { createAgentSessionTransport } from "../../src/features/agent-sessions/lib/transport";
 
 const scriptPath = fileURLToPath(new URL("../local-bex.mjs", import.meta.url));
 const PORT = 8137; // distinct from the dev default (8099) to avoid clashing with a running `yarn local-bex`
@@ -771,6 +773,49 @@ describe("local-bex.mjs service metrics", () => {
     });
     expect(data.metrics.series.map((s) => [s.unit, s.values.length])).toEqual([
       ["cpu", 11],
+    ]);
+  });
+});
+
+// A coding session's page: it crashes without a list of turns, and draws only
+// the part types the agent driver sends (w3-routine/282).
+describe("local-bex.mjs coding sessions", () => {
+  const sessionId = "ags-demo00000000000000006";
+
+  it("answers the session page's turn metadata with a list of turns", async () => {
+    const { data } = await graphql("AgentSessionTurnMeta", "query", {
+      id: sessionId,
+    });
+    expect(data.agentSessionTranscript.turns).toEqual([]);
+  });
+
+  it("replays a conversation the page reads as a plan, a diff and a terminal output", async () => {
+    const store = new TranscriptStreamStore(
+      sessionId,
+      createAgentSessionTransport({
+        sessionId,
+        api: `${BASE}/v1/agent-sessions/${sessionId}/stream`,
+        mintTicket: async () => ({ ticket: "mock-attach-ticket" }),
+      }),
+    );
+    await store.resumeStream();
+    const blocks = store.getSnapshot().blocks.toArray();
+
+    const plan = blocks.find((block) => block.type === "plan");
+    expect(plan.entries.map((entry) => entry.status)).toEqual([
+      "completed",
+      "completed",
+      "in_progress",
+    ]);
+    const activity = blocks.find((block) => block.type === "activity");
+    expect(activity.steps.toArray()).toEqual([
+      expect.objectContaining({ kind: "thought" }),
+      expect.objectContaining({ kind: "tool", name: "List the repo" }),
+      expect.objectContaining({ kind: "diff", path: "healthz.go" }),
+      expect.objectContaining({
+        kind: "terminal",
+        output: expect.stringContaining("go test ./..."),
+      }),
     ]);
   });
 });
