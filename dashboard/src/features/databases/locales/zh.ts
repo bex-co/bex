@@ -353,17 +353,18 @@ const zhDatabases: Record<string, string> = {
     "为凭据指定一个唯一的用户名，例如 {example}。此项可选。",
   "databases.accessCredentialCreateConfirm": "创建凭据",
   "databases.accessCredentialDelete": "删除 {name}",
-  "databases.accessCredentialDeleteTitle": "删除凭据 {name}？",
-  "databases.accessCredentialDeleteBody":
-    "所有使用 {name} 的连接都会立即失败，包括环境变量中保存其连接字符串的服务。此操作无法撤销。",
-  "databases.accessCredentialDeleteConfirm": "删除凭据",
+  "databases.accessCredentialDeleteBody": "此凭据将被{deleted}。",
+  "databases.accessCredentialDeleteBodyDeleted": "永久删除",
+  "databases.accessCredentialDeleteImpact":
+    "使用此凭据的服务可能无法连接到你的数据库，并可能出现中断。",
   "databases.accessCredentialDefaultLocked":
     "默认凭据不能删除，请先新建一个默认凭据。",
   "databases.accessCredentialCreatedSuspended":
     "{name} 已成为默认凭据。恢复数据库后，连接信息会切换到该凭据。",
   "databases.accessCredentialError": "无法创建此凭据。要刷新后重试吗？",
   "databases.accessCredentialDeleted": "已请求撤销 {name} 的访问权限。",
-  "databases.accessCredentialDeleteError": "无法删除 {name}，请重试。",
+  "databases.accessCredentialDeleteError":
+    "无法删除凭据 {name}。要刷新后重试吗？",
   "databases.connPooledInternal": "内部连接池连接",
   "databases.poolerPlanUnsupported":
     "当前规格不支持连接池。请先选择支持连接池的规格，再启用连接池。",

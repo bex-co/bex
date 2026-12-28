@@ -21,6 +21,7 @@ vi.mock("sonner", () => ({
 }));
 
 import i18n from "@/i18n/init";
+import { UNTIL_DISMISSED } from "@/common/lib/outcome-unknown-toast";
 import { uncodedGraphQLError } from "@/test/mocks/apollo";
 import {
   useDatabaseAllowList,
@@ -167,22 +168,6 @@ describe("useDatabaseCredentials createCredential", () => {
     );
   });
 
-  // w34-routine/598: the way out of a refused delete is the server's sentence.
-  it("shows why a delete waits for a resume", async () => {
-    createCredentialMut.mockRejectedValue(
-      uncodedGraphQLError(
-        'conflict: Postgres "dpg-1" is suspended; resume it so its new default credential applies, then delete this one',
-      ),
-    );
-    const { result } = renderHook(() => useDatabaseCredentials("dpg-1", true));
-    await act(async () => {
-      expect(await result.current.deleteCredential("old_cred")).toBe(false);
-    });
-    expect(toastError).toHaveBeenCalledWith(
-      'Postgres "dpg-1" is suspended; resume it so its new default credential applies, then delete this one',
-    );
-  });
-
   it("keeps the server's reason for any other refusal", async () => {
     createCredentialMut.mockRejectedValue(
       uncodedGraphQLError('bad request: user "analytics" already exists'),
@@ -230,15 +215,69 @@ describe("useDatabaseCredentials createCredential", () => {
 
     await i18n.changeLanguage("zh");
     try {
-      const zh = renderHook(() => useDatabaseCredentials("dpg-1", false));
-      await act(async () => {
-        expect(await zh.result.current.deleteCredential("old_cred")).toBe(
-          false,
-        );
-      });
-      expect(toastError).toHaveBeenLastCalledWith("此操作仅限管理员执行。");
+      await deleteOldCredential();
+      expect(toastError).toHaveBeenLastCalledWith(
+        "此操作仅限管理员执行。",
+        UNTIL_DISMISSED,
+      );
     } finally {
       await i18n.changeLanguage("en");
     }
+  });
+});
+
+async function deleteOldCredential(): Promise<void> {
+  const { result } = renderHook(() => useDatabaseCredentials("dpg-1", false));
+  await act(() => result.current.deleteCredential("old_cred"));
+}
+
+describe("useDatabaseCredentials deleteCredential", () => {
+  it("stores the answered list and says the revocation was requested", async () => {
+    const list = [
+      { __typename: "DatabaseCredential", username: "rotated", default: true },
+    ];
+    createCredentialMut.mockResolvedValue({
+      data: { deleteDatabaseCredential: list },
+    });
+    await deleteOldCredential();
+
+    expect(createCredentialMut).toHaveBeenCalledWith({
+      variables: { id: "dpg-1", username: "old_cred" },
+    });
+    expect(writeQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        variables: { id: "dpg-1" },
+        data: { databaseCredentials: list },
+      }),
+    );
+    expect(toastSuccess).toHaveBeenCalledExactlyOnceWith(
+      "Revocation requested for old_cred.",
+    );
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  // w34-routine/598: the way out of a refused delete is the server's sentence.
+  it("shows why a delete waits for a resume", async () => {
+    createCredentialMut.mockRejectedValue(
+      uncodedGraphQLError(
+        'conflict: Postgres "dpg-1" is suspended; resume it so its new default credential applies, then delete this one',
+      ),
+    );
+    await deleteOldCredential();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(
+      'Postgres "dpg-1" is suspended; resume it so its new default credential applies, then delete this one',
+      UNTIL_DISMISSED,
+    );
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  // w6/447: Render's failure, which stays until dismissed.
+  it("says Render's sentence for a transport failure", async () => {
+    createCredentialMut.mockRejectedValue(new TypeError("Failed to fetch"));
+    await deleteOldCredential();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(
+      "We weren't able to delete this credential old_cred. Refresh and try again?",
+      UNTIL_DISMISSED,
+    );
   });
 });

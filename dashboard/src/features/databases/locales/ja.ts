@@ -398,10 +398,10 @@ const jaDatabases: Record<string, string> = {
     "認証情報には {example} のような一意のユーザー名を付けてください。これは任意です。",
   "databases.accessCredentialCreateConfirm": "認証情報を作成",
   "databases.accessCredentialDelete": "{name} を削除",
-  "databases.accessCredentialDeleteTitle": "認証情報 {name} を削除しますか？",
-  "databases.accessCredentialDeleteBody":
-    "{name} を使用しているすべての接続は直ちに失敗します。その接続文字列を環境変数に保持しているサービスも含まれます。この操作は元に戻せません。",
-  "databases.accessCredentialDeleteConfirm": "認証情報を削除",
+  "databases.accessCredentialDeleteBody": "この認証情報は{deleted}。",
+  "databases.accessCredentialDeleteBodyDeleted": "完全に削除されます",
+  "databases.accessCredentialDeleteImpact":
+    "この認証情報を使用しているサービスは、データベースに接続できなくなり、中断が発生する可能性があります。",
   "databases.accessCredentialDefaultLocked":
     "デフォルトの認証情報は削除できません。先に新しいデフォルトの認証情報を追加してください。",
   "databases.accessCredentialCreatedSuspended":
@@ -410,7 +410,7 @@ const jaDatabases: Record<string, string> = {
     "この認証情報を作成できませんでした。ページを更新してもう一度お試しください。",
   "databases.accessCredentialDeleted": "{name} の失効をリクエストしました。",
   "databases.accessCredentialDeleteError":
-    "{name} を削除できませんでした。もう一度お試しください。",
+    "認証情報 {name} を削除できませんでした。ページを更新してもう一度お試しください。",
   "databases.connPooledInternal": "内部プール接続",
   "databases.poolerPlanUnsupported":
     "このプランはコネクションプーリングに対応していません。プーラーを有効にする前に、対応しているプランを選択してください。",

@@ -1319,23 +1319,24 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessCredentialDelete": {
     message: "Delete {name}",
-    description: "Accessible label to delete a database credential",
-  },
-  "databases.accessCredentialDeleteTitle": {
-    message: "Delete credential {name}?",
     description:
-      "Title of the confirmation before deleting a database credential (w4/551)",
+      "Deletes the database credential {name}: the row button's accessible label, and the title and confirm button of the confirmation it opens (Render's words, w6/447)",
   },
   "databases.accessCredentialDeleteBody": {
-    message:
-      "Every connection that uses {name} fails immediately, including services whose environment variables hold its connection string. This can't be undone.",
+    message: "This credential will be {deleted}.",
     description:
-      "Body of the credential delete confirmation: retiring the login breaks its clients at once (w4/551)",
+      "Credential delete confirmation body; {deleted} is databases.accessCredentialDeleteBodyDeleted, in bold (Render's words, w6/447)",
   },
-  "databases.accessCredentialDeleteConfirm": {
-    message: "Delete credential",
+  "databases.accessCredentialDeleteBodyDeleted": {
+    message: "permanently deleted",
     description:
-      "Confirm button of the credential delete confirmation (w4/551)",
+      "The bold end of databases.accessCredentialDeleteBody (Render's words, w6/447)",
+  },
+  "databases.accessCredentialDeleteImpact": {
+    message:
+      "Any services using this credential may not be able to connect to your database and may experience interruptions.",
+    description:
+      "Second paragraph of the credential delete confirmation (Render's words, w6/447)",
   },
   "databases.accessCredentialDefaultLocked": {
     message:
@@ -1360,8 +1361,10 @@ const enDatabases: Record<string, TranslationEntry> = {
       "Toast after deleting a credential: the login is retired asynchronously on the next reconcile, so this confirms accepted intent, not a completed revocation",
   },
   "databases.accessCredentialDeleteError": {
-    message: "Couldn't delete {name}. Please try again.",
-    description: "Toast when deleting a credential fails",
+    message:
+      "We weren't able to delete this credential {name}. Refresh and try again?",
+    description:
+      "Toast when deleting a credential fails and bex-api gives no reason, Render's own sentence (w6/447)",
   },
   "databases.connPooledInternal": {
     message: "Internal pooled connection",

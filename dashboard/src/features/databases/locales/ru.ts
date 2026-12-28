@@ -398,10 +398,11 @@ const ruDatabases: Record<string, string> = {
     "Задайте для учётных данных уникальное имя пользователя, например {example}. Это необязательно.",
   "databases.accessCredentialCreateConfirm": "Создать учётные данные",
   "databases.accessCredentialDelete": "Удалить {name}",
-  "databases.accessCredentialDeleteTitle": "Удалить учётные данные {name}?",
-  "databases.accessCredentialDeleteBody":
-    "Все подключения, использующие {name}, немедленно перестанут работать, включая сервисы, в переменных окружения которых хранится строка подключения с ними. Это действие нельзя отменить.",
-  "databases.accessCredentialDeleteConfirm": "Удалить учётные данные",
+  "databases.accessCredentialDeleteBody": "Эти учётные данные будут {deleted}.",
+  "databases.accessCredentialDeleteBodyDeleted":
+    "удалены без возможности восстановления",
+  "databases.accessCredentialDeleteImpact":
+    "Сервисы, использующие эти учётные данные, могут потерять возможность подключаться к вашей базе данных, и в их работе возможны перебои.",
   "databases.accessCredentialDefaultLocked":
     "Учётные данные по умолчанию удалить нельзя. Сначала добавьте новые учётные данные по умолчанию.",
   "databases.accessCredentialCreatedSuspended":
@@ -410,7 +411,7 @@ const ruDatabases: Record<string, string> = {
     "Не удалось создать эти учётные данные. Обновите страницу и попробуйте ещё раз.",
   "databases.accessCredentialDeleted": "Отзыв {name} запрошен.",
   "databases.accessCredentialDeleteError":
-    "Не удалось удалить {name}. Попробуйте ещё раз.",
+    "Не удалось удалить учётные данные {name}. Обновите страницу и попробуйте ещё раз.",
   "databases.connPooledInternal": "Внутреннее подключение через пул",
   "databases.poolerPlanUnsupported":
     "Этот тариф не поддерживает пул подключений. Выберите тариф с такой поддержкой, прежде чем включать пулер.",

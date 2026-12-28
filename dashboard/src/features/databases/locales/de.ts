@@ -402,10 +402,11 @@ const deDatabases: Record<string, string> = {
     "Gib deinen Zugangsdaten einen eindeutigen Benutzernamen, etwa {example}. Das ist optional.",
   "databases.accessCredentialCreateConfirm": "Zugangsdaten erstellen",
   "databases.accessCredentialDelete": "{name} löschen",
-  "databases.accessCredentialDeleteTitle": "Zugangsdaten {name} löschen?",
   "databases.accessCredentialDeleteBody":
-    "Jede Verbindung, die {name} verwendet, schlägt sofort fehl – auch bei Services, deren Umgebungsvariablen den zugehörigen Verbindungs-String enthalten. Das kann nicht rückgängig gemacht werden.",
-  "databases.accessCredentialDeleteConfirm": "Zugangsdaten löschen",
+    "Diese Zugangsdaten werden {deleted}.",
+  "databases.accessCredentialDeleteBodyDeleted": "endgültig gelöscht",
+  "databases.accessCredentialDeleteImpact":
+    "Services, die diese Zugangsdaten verwenden, können sich möglicherweise nicht mehr mit deiner Datenbank verbinden, und es kann zu Unterbrechungen kommen.",
   "databases.accessCredentialDefaultLocked":
     "Die Standard-Zugangsdaten können nicht gelöscht werden. Füge zuerst neue Standard-Zugangsdaten hinzu.",
   "databases.accessCredentialCreatedSuspended":
@@ -414,7 +415,7 @@ const deDatabases: Record<string, string> = {
     "Die Zugangsdaten konnten nicht erstellt werden. Lade die Seite neu und versuch es noch einmal.",
   "databases.accessCredentialDeleted": "Widerruf für {name} angefordert.",
   "databases.accessCredentialDeleteError":
-    "{name} konnte nicht gelöscht werden. Bitte versuche es erneut.",
+    "Die Zugangsdaten {name} konnten nicht gelöscht werden. Lade die Seite neu und versuch es noch einmal.",
   "databases.connPooledInternal": "Interne gepoolte Verbindung",
   "databases.poolerPlanUnsupported":
     "Dieser Tarif unterstützt kein Connection Pooling. Wähle einen Tarif, der es unterstützt, bevor du einen Pooler aktivierst.",

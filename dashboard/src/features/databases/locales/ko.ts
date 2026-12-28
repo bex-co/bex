@@ -393,10 +393,10 @@ const koDatabases: Record<string, string> = {
     "자격 증명에 {example}처럼 고유한 사용자 이름을 지정하세요. 선택 사항입니다.",
   "databases.accessCredentialCreateConfirm": "자격 증명 만들기",
   "databases.accessCredentialDelete": "{name} 삭제",
-  "databases.accessCredentialDeleteTitle": "{name} 자격 증명을 삭제할까요?",
-  "databases.accessCredentialDeleteBody":
-    "{name}을(를) 사용하는 모든 연결이 즉시 실패하며, 연결 문자열이 환경 변수에 들어 있는 서비스도 마찬가지입니다. 이 작업은 되돌릴 수 없습니다.",
-  "databases.accessCredentialDeleteConfirm": "자격 증명 삭제",
+  "databases.accessCredentialDeleteBody": "이 자격 증명은 {deleted}.",
+  "databases.accessCredentialDeleteBodyDeleted": "영구적으로 삭제됩니다",
+  "databases.accessCredentialDeleteImpact":
+    "이 자격 증명을 사용하는 서비스가 데이터베이스에 연결하지 못하고 중단될 수 있습니다.",
   "databases.accessCredentialDefaultLocked":
     "기본 자격 증명은 삭제할 수 없습니다. 먼저 새 기본 자격 증명을 추가하세요.",
   "databases.accessCredentialCreatedSuspended":
@@ -405,7 +405,7 @@ const koDatabases: Record<string, string> = {
     "이 자격 증명을 생성하지 못했습니다. 새로고침 후 다시 시도해 보세요.",
   "databases.accessCredentialDeleted": "{name} 폐기를 요청했습니다.",
   "databases.accessCredentialDeleteError":
-    "{name} 자격 증명을 삭제하지 못했습니다. 다시 시도하세요.",
+    "{name} 자격 증명을 삭제하지 못했습니다. 새로고침 후 다시 시도해 보세요.",
   "databases.connPooledInternal": "내부 풀링 연결",
   "databases.poolerPlanUnsupported":
     "이 요금제는 커넥션 풀링을 지원하지 않습니다. 풀러를 활성화하려면 지원하는 요금제를 선택하세요.",

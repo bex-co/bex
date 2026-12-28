@@ -22,8 +22,10 @@ import { Input } from "@/common/components/ui/input";
 import { Badge } from "@/common/components/ui/badge";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { useDatabaseCredentials } from "@/features/databases/hooks/use-access-control";
 import {
   MAX_TYPED_CREDENTIAL_USERNAME,
@@ -69,15 +71,10 @@ export function DatabaseCredentialsCard({
   )("manage_credentials");
   const manageReason = createReason ?? adminOnlyReason;
   const manageDisabled = createDenied || adminOnlyReason != null;
-  // Retiring a login breaks every client on it at once, so Delete asks first,
-  // as the page's other destructive controls do (w4/551). The name outlives
-  // the open flag so the dialog keeps it while it fades out.
-  const [doomed, setDoomed] = useState<string | null>(null);
+  // The credential Delete asks about. The name outlives the open flag so the
+  // dialog keeps it while it fades out.
+  const [doomed, setDoomed] = useState("");
   const [confirming, setConfirming] = useState(false);
-
-  async function deleteDoomed(username: string) {
-    if (await access.deleteCredential(username)) setConfirming(false);
-  }
 
   return (
     <Card>
@@ -131,26 +128,93 @@ export function DatabaseCredentialsCard({
           disabled={manageDisabled}
           disabledReason={manageReason}
         />
-        <ConfirmDialog
+        <DeleteCredentialDialog
+          access={access}
+          username={doomed}
           open={confirming}
-          onOpenChange={(open) => {
-            if (!open && !access.deletingCredential) setConfirming(false);
-          }}
-          title={t("databases.accessCredentialDeleteTitle", {
-            name: doomed ?? "",
-          })}
-          description={t("databases.accessCredentialDeleteBody", {
-            name: doomed ?? "",
-          })}
-          confirmLabel={t("databases.accessCredentialDeleteConfirm")}
-          pending={access.deletingCredential}
-          closeOnConfirm={false}
-          onConfirm={() => {
-            if (doomed != null) void deleteDoomed(doomed);
-          }}
+          onClose={() => setConfirming(false)}
         />
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Render's credential delete confirmation (w6/447, read from its dashboard
+ * bundle 2026-12-27): retiring a login breaks every client on it at once, so
+ * it asks for `sudo delete <username>`. It closes once the delete is
+ * answered, and the hook's toast says how it went.
+ */
+function DeleteCredentialDialog({
+  access,
+  username,
+  open,
+  onClose,
+}: {
+  access: Credentials;
+  username: string;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const { t } = useTranslations();
+  const [typed, setTyped] = useState("");
+  const phrase = `sudo delete ${username}`;
+  const pending = access.deletingCredential;
+  const label = t("databases.accessCredentialDelete", { name: username });
+
+  function close() {
+    setTyped("");
+    onClose();
+  }
+
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !pending) close();
+      }}
+      title={label}
+      description={
+        <>
+          <span className="block">
+            {withNodes(
+              {
+                deleted: (
+                  <strong className="font-semibold text-foreground">
+                    {t("databases.accessCredentialDeleteBodyDeleted")}
+                  </strong>
+                ),
+              },
+              (values) => t("databases.accessCredentialDeleteBody", values),
+            )}
+          </span>
+          <span className="mt-2 block">
+            {t("databases.accessCredentialDeleteImpact")}
+          </span>
+        </>
+      }
+      confirmLabel={
+        <>
+          {pending ? <Loader2 className="animate-spin" /> : null}
+          {/* A username takes up to 63 characters, wider than the dialog. */}
+          <span className="sm:max-w-80 sm:truncate">{label}</span>
+        </>
+      }
+      confirmDisabled={!sudoCommandMatches(typed, phrase)}
+      pending={pending}
+      closeOnConfirm={false}
+      onConfirm={() => void access.deleteCredential(username).then(close)}
+    >
+      <SudoCommandField
+        id="credential-delete-confirm"
+        promptKey="databases.deleteConfirmPrompt"
+        phrase={phrase}
+        value={typed}
+        onValueChange={setTyped}
+        hideLabel
+        autoFocus
+      />
+    </ConfirmDialog>
   );
 }
 

@@ -18,6 +18,7 @@ import {
 import { useAllowListRead } from "@/common/hooks/use-allow-list-read";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
+import { UNTIL_DISMISSED } from "@/common/lib/outcome-unknown-toast";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 import {
   reservedRoleMessageKey,
@@ -173,16 +174,18 @@ export function useDatabaseCredentials(id: string, suspended: boolean) {
     [createCredentialMut, storeCredentials, id, suspended, t],
   );
 
-  /** True once the credential is gone; a failure is toasted. */
+  /**
+   * Toasts how it went, as Render does: a failure stays until dismissed, in
+   * Render's sentence unless bex-api says why (w6/447).
+   */
   const deleteCredential = useCallback(
-    async (name: string): Promise<boolean> => {
+    async (name: string): Promise<void> => {
       try {
         const res = await deleteCredentialMut({
           variables: { id, username: name },
         });
         storeCredentials(res.data?.deleteDatabaseCredential);
         toast.success(t("databases.accessCredentialDeleted", { name }));
-        return true;
       } catch (err) {
         toast.error(
           adminOnlyErrorMessage(
@@ -190,8 +193,8 @@ export function useDatabaseCredentials(id: string, suspended: boolean) {
             t("databases.accessCredentialDeleteError", { name }),
             t,
           ),
+          UNTIL_DISMISSED,
         );
-        return false;
       }
     },
     [deleteCredentialMut, storeCredentials, id, t],

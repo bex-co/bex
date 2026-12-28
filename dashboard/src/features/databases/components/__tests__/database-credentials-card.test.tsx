@@ -15,6 +15,7 @@ const deleteCredential = vi.fn();
 let credentials: { username: string; default: boolean }[] = [];
 let credentialsPending = false;
 let creatingCredential = false;
+let deletingCredential = false;
 
 vi.mock("@/features/databases/hooks/use-access-control", () => ({
   useDatabaseCredentials: (...args: unknown[]) => {
@@ -23,7 +24,7 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
       credentials,
       credentialsPending,
       creatingCredential,
-      deletingCredential: false,
+      deletingCredential,
       createCredential,
       deleteCredential,
     };
@@ -33,29 +34,29 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
 
 beforeEach(() => {
   createCredential.mockReset();
-  deleteCredential.mockReset();
+  deleteCredential.mockReset().mockResolvedValue(undefined);
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   credentials = [];
   credentialsPending = false;
   creatingCredential = false;
+  deletingCredential = false;
 });
 
-function renderPanel({
-  onChanged = vi.fn(),
-  ...overrides
-}: Partial<DatabaseCredentialsCardProps["database"]> & {
+type PanelProps = Partial<DatabaseCredentialsCardProps["database"]> & {
   onChanged?: () => void;
-} = {}) {
+};
+
+function card({ onChanged = vi.fn(), ...overrides }: PanelProps = {}) {
   const database = {
     id: "dpg-source",
     name: "My Shop",
     suspended: "not_suspended",
     ...overrides,
   };
-  return render(
-    <DatabaseCredentialsCard database={database} onChanged={onChanged} />,
-  );
+  return <DatabaseCredentialsCard database={database} onChanged={onChanged} />;
 }
+
+const renderPanel = (props?: PanelProps) => render(card(props));
 
 const CHARACTER_RULE =
   "Use only lowercase letters, digits, and underscores; start with a letter or underscore.";
@@ -122,61 +123,123 @@ describe("DatabaseCredentialsCard credentials", () => {
     );
   });
 
-  // w4/551: retiring a login breaks every client on it at once, so Delete
-  // asks first, naming it; Cancel sends nothing.
-  it("deletes a credential only once the confirmation is accepted", async () => {
+  // w4/551, w6/447: retiring a login breaks every client on it at once, so
+  // Delete opens Render's confirmation, which asks for a sudo command.
+  it("deletes a credential only once its sudo command is typed", async () => {
     credentials = [
       { username: "dpg_x_user", default: false },
+      { username: "analytics", default: false },
       { username: "rotated", default: true },
     ];
-    deleteCredential.mockResolvedValue(true);
     const user = userEvent.setup();
     renderPanel();
 
     await user.click(screen.getByRole("button", { name: "Delete dpg_x_user" }));
-    let dialog = await screen.findByRole("alertdialog");
-    expect(
-      within(dialog).getByText("Delete credential dpg_x_user?"),
-    ).toBeInTheDocument();
-    expect(dialog).toHaveTextContent(
-      "Every connection that uses dpg_x_user fails immediately",
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Delete dpg_x_user",
+    });
+    expect(dialog).toHaveAccessibleDescription(
+      /^This credential will be permanently deleted\.\s*Any services using this credential may not be able to connect to your database and may experience interruptions\.$/,
     );
-    expect(deleteCredential).not.toHaveBeenCalled();
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(within(dialog).getByText("permanently deleted").tagName).toBe(
+      "STRONG",
+    );
+    expect(dialog).toHaveTextContent(
+      "Type sudo delete dpg_x_user below to confirm.",
+    );
+    const command = within(dialog).getByRole("textbox", {
+      name: "Sudo Command",
+    });
+    expect(command).toHaveFocus();
+    const confirm = within(dialog).getByRole("button", {
+      name: "Delete dpg_x_user",
+    });
+    expect(confirm).toBeDisabled();
+    // Another credential's command does not arm it.
+    await user.type(command, "sudo delete analytics");
+    expect(confirm).toBeDisabled();
+    await user.clear(command);
+    // Extra spaces are set aside, as Render's check does.
+    await user.type(command, " sudo delete  dpg_x_user ");
+    expect(confirm).toBeEnabled();
     expect(deleteCredential).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "Delete dpg_x_user" }));
-    dialog = await screen.findByRole("alertdialog");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Delete credential" }),
-    );
-    expect(deleteCredential).toHaveBeenCalledWith("dpg_x_user");
-    await vi.waitFor(() =>
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
-    );
+    await user.click(confirm);
+    expect(deleteCredential).toHaveBeenCalledExactlyOnceWith("dpg_x_user");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  // A refused delete is toasted by the hook; the dialog stays, as the Connection Pool's
-  // does, so the user can retry or cancel.
-  it("keeps the confirmation open when the delete fails", async () => {
+  it("deletes nothing when the confirmation is cancelled, and reopens blank", async () => {
     credentials = [
       { username: "dpg_x_user", default: false },
       { username: "rotated", default: true },
     ];
-    deleteCredential.mockResolvedValue(false);
     const user = userEvent.setup();
     renderPanel();
+    const open = () =>
+      user.click(screen.getByRole("button", { name: "Delete dpg_x_user" }));
+    const command = () => screen.getByRole("textbox", { name: "Sudo Command" });
+
+    await open();
+    await user.type(command(), "sudo delete dpg_x_user");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    await open();
+    expect(command()).toHaveValue("");
+    await user.type(command(), "sudo delete dpg_x_user");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    await open();
+    expect(command()).toHaveValue("");
+    expect(deleteCredential).not.toHaveBeenCalled();
+  });
+
+  // w6/447: as on Render, a refused delete closes the confirmation too; the
+  // hook's toast says why and stays.
+  it("closes the confirmation once the delete is answered, not before", async () => {
+    credentials = [
+      { username: "dpg_x_user", default: false },
+      { username: "rotated", default: true },
+    ];
+    let answer: () => void = () => {};
+    deleteCredential.mockReturnValue(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    const { rerender } = renderPanel();
 
     await user.click(screen.getByRole("button", { name: "Delete dpg_x_user" }));
-    const dialog = await screen.findByRole("alertdialog");
+    await user.type(
+      screen.getByRole("textbox", { name: "Sudo Command" }),
+      "sudo delete dpg_x_user",
+    );
     await user.click(
-      within(dialog).getByRole("button", { name: "Delete credential" }),
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Delete dpg_x_user",
+      }),
     );
-    expect(deleteCredential).toHaveBeenCalledWith("dpg_x_user");
-    expect(screen.getByRole("alertdialog")).toHaveTextContent(
-      "Delete credential dpg_x_user?",
-    );
+    deletingCredential = true;
+    rerender(card());
+    const dialog = screen.getByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", {
+      name: "Delete dpg_x_user",
+    });
+    expect(confirm).toBeDisabled();
+    expect(confirm.querySelector(".animate-spin")).not.toBeNull();
+    expect(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    ).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+
+    deletingCredential = false;
+    await act(async () => answer());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(deleteCredential).toHaveBeenCalledOnce();
   });
 
   // w6/m1093: Render's "+ New default credential" opens its creation dialog,

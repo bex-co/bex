@@ -405,10 +405,10 @@ const ptDatabases: Record<string, string> = {
     "Dê à sua credencial um nome de usuário único, como {example}. Isso é opcional.",
   "databases.accessCredentialCreateConfirm": "Criar credencial",
   "databases.accessCredentialDelete": "Excluir {name}",
-  "databases.accessCredentialDeleteTitle": "Excluir a credencial {name}?",
-  "databases.accessCredentialDeleteBody":
-    "Toda conexão que usa {name} falha imediatamente, inclusive os serviços cujas variáveis de ambiente contêm a string de conexão dela. Isso não pode ser desfeito.",
-  "databases.accessCredentialDeleteConfirm": "Excluir credencial",
+  "databases.accessCredentialDeleteBody": "Esta credencial será {deleted}.",
+  "databases.accessCredentialDeleteBodyDeleted": "excluída permanentemente",
+  "databases.accessCredentialDeleteImpact":
+    "Os serviços que usam esta credencial podem não conseguir se conectar ao seu banco de dados e sofrer interrupções.",
   "databases.accessCredentialDefaultLocked":
     "A credencial padrão não pode ser excluída. Adicione primeiro uma nova credencial padrão.",
   "databases.accessCredentialCreatedSuspended":
@@ -417,7 +417,7 @@ const ptDatabases: Record<string, string> = {
     "Não foi possível criar esta credencial. Atualize e tente novamente.",
   "databases.accessCredentialDeleted": "Revogação solicitada para {name}.",
   "databases.accessCredentialDeleteError":
-    "Não foi possível excluir {name}. Tente novamente.",
+    "Não foi possível excluir a credencial {name}. Atualize e tente novamente.",
   "databases.connPooledInternal": "Conexão interna em pool",
   "databases.poolerPlanUnsupported":
     "Este plano não oferece pool de conexões. Escolha um plano compatível antes de ativar um pooler.",

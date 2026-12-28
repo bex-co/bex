@@ -404,10 +404,11 @@ const esDatabases: Record<string, string> = {
     "Dale a tu credencial un nombre de usuario único, como {example}. Es opcional.",
   "databases.accessCredentialCreateConfirm": "Crear credencial",
   "databases.accessCredentialDelete": "Eliminar {name}",
-  "databases.accessCredentialDeleteTitle": "¿Eliminar la credencial {name}?",
-  "databases.accessCredentialDeleteBody":
-    "Todas las conexiones que usan {name} fallan de inmediato, incluidos los servicios cuyas variables de entorno contienen su cadena de conexión. Esta acción no se puede deshacer.",
-  "databases.accessCredentialDeleteConfirm": "Eliminar credencial",
+  "databases.accessCredentialDeleteBody": "Esta credencial se {deleted}.",
+  "databases.accessCredentialDeleteBodyDeleted":
+    "eliminará de forma permanente",
+  "databases.accessCredentialDeleteImpact":
+    "Es posible que los servicios que usan esta credencial no puedan conectarse a tu base de datos y sufran interrupciones.",
   "databases.accessCredentialDefaultLocked":
     "La credencial predeterminada no se puede eliminar. Añade primero una nueva credencial predeterminada.",
   "databases.accessCredentialCreatedSuspended":
@@ -416,7 +417,7 @@ const esDatabases: Record<string, string> = {
     "No pudimos crear esta credencial. ¿Recargas e intentas de nuevo?",
   "databases.accessCredentialDeleted": "Se solicitó la revocación de {name}.",
   "databases.accessCredentialDeleteError":
-    "No se pudo eliminar {name}. Inténtalo de nuevo.",
+    "No pudimos eliminar la credencial {name}. ¿Recargas e intentas de nuevo?",
   "databases.connPooledInternal": "Conexión agrupada interna",
   "databases.poolerPlanUnsupported":
     "Este plan no admite la agrupación de conexiones. Elige un plan que la admita antes de habilitar un pooler.",
