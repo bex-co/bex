@@ -96,7 +96,7 @@ User request 2026-12-10: research how to fix CVE-2026-124275, code execution in 
 
 User selection 2026-12-10: "pm them to w5", over the seventeenth `/pm-brainstorm` proposal (one aspect of Render parity: sandbox exposed ports and Render's published sandbox limits, from Render's docs of 2026-12-09). Re-checked against `origin/main@d3d1bc4c3e` before filing. Four of the five items were already on the board or shipped by then, so only the remainder of item 4 is filed:
 
-- **Items 1–3 (exposed ports: REST and the public URL, the lifecycle and limits, the CLI, SDKs, GraphQL and MCP) — dropped as duplicates:** shipped as [w22/m939](../w22/done/m939/README.md) and [w22/m937](../w22/done/m937/README.md), with the open production lines in [w9-routine/153](../w9-routine/done/153.md) and a registrable domain of their own in [w6/262](../w6/blocked/262.md) (see `5d4eb62062`).
+- **Items 1–3 (exposed ports: REST and the public URL, the lifecycle and limits, the CLI, SDKs, GraphQL and MCP) — dropped as duplicates:** shipped as [w22/m939](../w22/done/m939/README.md) and [w22/m937](../w22/done/m937/README.md), with the open production lines in [w9-routine/153](../w9-routine/done/153.md) and a registrable domain of their own in [w6/262](../w6/done/262.md) (see `5d4eb62062`).
 - **Item 4 (image import limits) — reshaped:** two imports at once and `Retry-After: 30` are [w8-routine/438](../w8-routine/done/438.md); its remainder, the 10 GB compressed cap against Render's 40 GB of temporary storage, is 214 below.
 - **Item 5 (skills pack at `render-oss/skills@acc90c0`) — dropped as done:** [w9-routine/150](../w9-routine/done/150.md), with [w9-routine/154](../w9-routine/done/154.md) parked for the ports wording.
 
