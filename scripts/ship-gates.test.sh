@@ -371,7 +371,7 @@ done
 # its own, and like a test that dies before its AfterSuite does not stop it.
 op="$repo/lego/operator"
 mkdir -p "$op/internal/controller" "$op/internal/leaf" "$op/internal/other" "$op/hack" "$tmp/opstub" "$tmp/envtest-assets"
-cp "$root/lego/operator/hack/controller_shard.py" "$root/lego/operator/hack/deadcode.sh" "$op/hack/"
+cp "$root/lego/operator/hack/controller_shard.py" "$root/lego/operator/hack/deadcode.sh" "$root/lego/operator/hack/go-install.sh" "$op/hack/"
 echo '# no function only tests call is kept here' >"$op/hack/deadcode-test-only.txt"
 cat >"$tmp/fake-control-plane" <<STUB
 #!/usr/bin/env python3
@@ -381,8 +381,31 @@ with open("$tmp/operator.log", "a") as log:
     log.write(f"control-plane {os.getpid()}\\n")
 os.execvp("sleep", ["sleep", "300"])
 STUB
-# What gate 26 keys its tool cache on.
-printf 'GOLANGCI_LINT_VERSION ?= v2.0.0\nDEADCODE_VERSION ?= v0.1.0\n' >"$op/Makefile"
+# What gate 26 keys its tool cache on, and gate 33 its controller-gen.
+printf 'GOLANGCI_LINT_VERSION ?= v2.0.0\nDEADCODE_VERSION ?= v0.1.0\nCONTROLLER_TOOLS_VERSION ?= v0.3.0\n' >"$op/Makefile"
+# What gate 33 generates again: the CRDs are one line for each line of
+# lego/types/kinds.txt, the authz model.json is model.fga itself with its keys
+# in any order, and the stand-ins below play the generators.
+mkdir -p "$op/config/crd/bases" "$repo/deploy/gitops/authz" "$repo/deploy/gitops/base/values" "$repo/dashboard/scripts" "$repo/dashboard/src" "$repo/lego/backend/internal/email"
+echo App >"$repo/lego/types/kinds.txt"
+echo 'crd App' >"$op/config/crd/bases/kinds.yaml"
+echo 'example.com/a v1.0.0 h1:a=' >"$repo/lego/go.work.sum"
+echo '{"b": 1, "a": 2}' >"$repo/deploy/gitops/authz/model.fga"
+echo '{"a":2,"b":1}' >"$repo/deploy/gitops/authz/model.json"
+echo '  - run: fetch https://github.com/openfga/cli/releases/download/v0.7.1/fga.tar.gz' >>"$repo/.github/workflows/gitops.yml"
+echo 'templates' >"$repo/deploy/gitops/base/values/kratos-email-templates.values.yaml"
+echo green >"$repo/dashboard/src/style.css"
+printf '// Licensed under the Apache License\npackage email\n\n// green\n' >"$repo/lego/backend/internal/email/brand_gen.go"
+cat >"$repo/dashboard/scripts/generate-email-brand.mjs" <<STUB
+import { appendFileSync, readFileSync } from "node:fs";
+appendFileSync("$tmp/generated.log", "email-brand " + process.argv.slice(2) + "\\n");
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const palette = read("../../lego/backend/internal/email/brand_gen.go");
+if (!read("../src/style.css").trim().split("\\n").every((color) => palette.includes(color))) {
+  console.error("brand_gen.go is out of date (stub)");
+  process.exit(1);
+}
+STUB
 echo 'version: v2.0.0' >"$op/.custom-gcl.yml"
 echo '{}' >"$op/hack/controller-spec-seconds.json"
 for f in leaf/leaf.go other/other.go controller/controller.go; do echo "package ${f%%/*}" >"$op/internal/$f"; done
@@ -391,6 +414,28 @@ cat >"$tmp/opstub/go" <<STUB
 #!/bin/sh
 # Gate 26's package filter: every pattern is a package with files.
 if [ "\$1 \$2 \$3" = "list -e -f" ]; then shift 4; printf '%s\n' "\$@"; exit 0; fi
+# Gate 33's: the courier templates' test, the Go that builds a tool, the build,
+# and the workspace's packages, whose listing adds the checksum of a dependency
+# the committed file lacks.
+if [ "\$4" = "^TestKratosCourierTemplatesInSync\\\$" ]; then
+  echo "courier \$5" >>"$tmp/generated.log"
+  grep "a hand edit" ../../deploy/gitops/base/values/kratos-email-templates.values.yaml >/dev/null || exit 0
+  echo "    the courier templates' file is stale (stub)"
+  exit 1
+fi
+case "\$1 \$2" in
+  "env GOVERSION") echo "go1.26.7 X:stub"; exit 0 ;;
+  "install "*)
+    echo "install GOTOOLCHAIN=\${GOTOOLCHAIN:-} \$2" >>"$tmp/generated.log"
+    tool=\${2##*/}
+    printf '#!/bin/sh\ncat "\$4"\n' >"\$GOBIN/\${tool%@*}" # fga model transform --file MODEL
+    chmod +x "\$GOBIN/\${tool%@*}"
+    exit 0 ;;
+  "list -deps")
+    echo "go-list \${PWD#*/tree/}" >>"$tmp/generated.log"
+    grep example.com/b operator/go.mod go.work.sum | grep -c . | grep -qx 1 && echo 'example.com/b v1.0.0 h1:b=' >>go.work.sum
+    exit 0 ;;
+esac
 case "\$PWD" in
   */lego/operator)
     case "\$1 \$2" in
@@ -433,6 +478,16 @@ case "\$*" in
     bin=\${2#LOCALBIN=}
     cp "$tmp/stub-golangci-lint" "\$bin/golangci-lint"
     ln -sf "$tmp/stub-deadcode" "\$bin/deadcode"
+    exit 0 ;;
+  "-s -C lego/operator CONTROLLER_GEN="*" -o controller-gen manifests generate")
+    # Gate 33's code generation, which stops at a func type as controller-gen does.
+    tool=\${4#CONTROLLER_GEN=}
+    [ -x "\$tool" ] || exit 1
+    side=base
+    [ "\$PWD" != "$tmp/tree" ] || side=head
+    echo "codegen \$side \${tool##*/}" >>"$tmp/generated.log"
+    if grep func lego/types/kinds.txt >/dev/null; then echo "lego/types:-: invalid type: func()"; exit 2; fi
+    sed 's/^/crd /' lego/types/kinds.txt >lego/operator/config/crd/bases/kinds.yaml
     exit 0 ;;
 esac
 echo "make \${PWD##*/} ENVTEST_ASSETS_DIR=\$ENVTEST_ASSETS_DIR \$*" >>"$tmp/operator.log"
@@ -1341,6 +1396,80 @@ for sig in TERM HUP KILL; do
   [ "$(op_ran "shard stopped")$(op_ran "packages stopped")" = 41 ] || fail "a gate stopped by $sig left operator tests running: $(cat "$tmp/operator.log")"
   [ "$sig" = KILL ] || [ ! -e "$tmp/tree.lock" ] || fail "an operator gate stopped by $sig left the worktree locked"
 done
+
+# The generated files gate (gate 33, w34-routine/664): a push that changes what
+# a workflow generates again, or the committed copy, generates it at HEAD in the
+# gate's worktree before any suite starts. A copy that differs or a generator
+# that fails blocks and is named, unless the merge base has it too, which warns.
+# A push that touches none of it runs no generator.
+gen_push() { # <path> <line> — appended, and committed with what is already changed
+  echo "$2" >>"$repo/$1"
+  commit "$1: $2"
+  rm -f "$tmp/generated.log" "$tmp/operator.log" "$tmp/cli.log"
+}
+gen_refused() { # <what the refusal says>...
+  local want
+  if cli_gate HEAD~1; then fail "a push that leaves $1 passed"; fi
+  for want; do grep -qF -- "$want" "$tmp/err" || fail "the refusal does not say $want: $(cat "$tmp/err")"; done
+  [ ! -e "$tmp/operator.log" ] && [ ! -e "$tmp/cli.log" ] || fail "a suite started beside a stale copy: $(cat "$tmp/operator.log" "$tmp/cli.log")"
+}
+rm -rf "$tmp/go-lint-tools"
+echo 'crd Database' >>"$op/config/crd/bases/kinds.yaml"
+gen_push lego/types/kinds.txt Database
+cli_gate HEAD~1 || fail "a type pushed with its CRD failed the gate: $(cat "$tmp/err")"
+[ "$(cat "$tmp/generated.log")" = "install GOTOOLCHAIN=go1.26.7 sigs.k8s.io/controller-tools/cmd/controller-gen@v0.3.0
+codegen head controller-gen-v0.3.0-go1.26.7" ] || fail "code generation did not run once with the pinned tool: $(cat "$tmp/generated.log")"
+# The same change on another commit reuses its suites, and is generated again.
+git -C "$repo" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null commit -q --amend -m "reworded"
+rm "$tmp/generated.log"
+cli_gate HEAD~1 || fail "a reworded types push failed the gate: $(cat "$tmp/err")"
+grep -q "own change passed every suite" "$tmp/err" || fail "a reworded types push reused no suite: $(cat "$tmp/err")"
+[ "$(cat "$tmp/generated.log")" = "codegen head controller-gen-v0.3.0-go1.26.7" ] || fail "a reused push was not generated with the tool already built: $(cat "$tmp/generated.log")"
+gen_push docs/generated.md "a note"
+gen_push lego/operator/internal/other/other.go "// no marker here"
+cli_gate HEAD~2 || fail "a push with no generated file failed the gate: $(cat "$tmp/err")"
+[ ! -e "$tmp/generated.log" ] || fail "a push that touches no generator's input ran one: $(cat "$tmp/generated.log")"
+gen_push lego/operator/internal/other/other.go "// +kubebuilder:rbac:groups=stub"
+cli_gate HEAD~1 || fail "a new marker failed the gate: $(cat "$tmp/err")"
+sed '/+kubebuilder/d' "$op/internal/other/other.go" >"$tmp/other.go" && cp "$tmp/other.go" "$op/internal/other/other.go"
+gen_push docs/generated.md "a marker removed"
+cli_gate HEAD~1 || fail "a removed marker failed the gate: $(cat "$tmp/err")"
+grep -q "^codegen head" "$tmp/generated.log" || fail "a removed marker started no code generation"
+gen_push lego/types/kinds.txt KeyValue
+gen_refused "committed codegen is stale" "run 'make manifests generate' from lego/operator/" "lego/operator/config/crd/bases/kinds.yaml: +crd KeyValue"
+gen_push lego/types/README.txt "over a stale CRD"
+cli_gate HEAD~1 || fail "a CRD the merge base left stale stopped a push: $(cat "$tmp/err")"
+grep -qF "warning: test (operator) is already red at the merge base on a generated file" "$tmp/err" || fail "the merge base's stale CRD was not reported: $(cat "$tmp/err")"
+grep -q "^codegen base" "$tmp/generated.log" || fail "the merge base was not generated: $(cat "$tmp/generated.log")"
+[ -z "$(git -C "$tmp/tree" status --porcelain)" ] || fail "the suites read a generated CRD the commit lacks: $(git -C "$tmp/tree" status --porcelain)"
+gen_push lego/types/kinds.txt AppJob
+gen_refused "kinds.yaml: +crd AppJob"
+if grep -q "+crd KeyValue" "$tmp/err"; then fail "the refusal names a line the merge base already lacks: $(cat "$tmp/err")"; fi
+sed 's/^/crd /' "$repo/lego/types/kinds.txt" >"$op/config/crd/bases/kinds.yaml"
+gen_push lego/types/kinds.txt "func()"
+gen_refused "lego/types:-: invalid type: func()"
+sed '/func/d' "$repo/lego/types/kinds.txt" >"$tmp/kinds" && cp "$tmp/kinds" "$repo/lego/types/kinds.txt"
+gen_push lego/operator/go.mod "require example.com/b v1.0.0"
+gen_refused "lego/go.work.sum is stale" "lego/go.work.sum: +example.com/b v1.0.0 h1:b="
+gen_push lego/go.work.sum "example.com/b v1.0.0 h1:b="
+cli_gate HEAD~2 || fail "a complete go.work.sum failed the gate: $(cat "$tmp/err")"
+echo '{"a": 3}' >"$repo/deploy/gitops/authz/model.json"
+gen_push docs/generated.md "a model.json of its own"
+gen_refused "deploy/gitops/authz/model.json is not what"
+grep -qxF "install GOTOOLCHAIN= github.com/openfga/cli/cmd/fga@v0.7.1" "$tmp/generated.log" || fail "fga is not the version gitops.yml pins: $(cat "$tmp/generated.log")"
+echo '{"a": 2, "b": 1}' >"$repo/deploy/gitops/authz/model.json"
+gen_push dashboard/src/style.css "teal"
+gen_refused "yarn generate:email-brand" "brand_gen.go is out of date (stub)"
+gen_push lego/backend/internal/email/brand_gen.go "// teal"
+cli_gate HEAD~2 || fail "current copies of the authz model and the email palette failed the gate: $(cat "$tmp/err")"
+grep -qxF "email-brand --check" "$tmp/generated.log" || fail "the email palette was not checked: $(cat "$tmp/generated.log")"
+gen_push deploy/gitops/base/values/kratos-email-templates.values.yaml "a hand edit"
+gen_refused "the Kratos courier templates are not the ones their Go source writes" "file is stale (stub)"
+sed 's/a hand edit/a generated line/' "$repo/deploy/gitops/base/values/kratos-email-templates.values.yaml" >"$tmp/couriers"
+cp "$tmp/couriers" "$repo/deploy/gitops/base/values/kratos-email-templates.values.yaml"
+gen_push docs/generated.md "generated couriers"
+cli_gate HEAD~1 || fail "current courier templates failed the gate: $(cat "$tmp/err")"
+[ "$(cat "$tmp/generated.log")" = "courier ./internal/email" ] || fail "the courier templates were not checked alone: $(cat "$tmp/generated.log")"
 
 # The Go lint gate (gate 26, w22/m1221): a push that changes Go code runs the
 # pinned golangci-lint on the packages it changes, for issues the merge base

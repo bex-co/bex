@@ -194,8 +194,16 @@
 #      most often red on main, 37 of its newest 200 failed runs (w6/m1171). A
 #      failure that does not repeat or that the merge base has too only warns;
 #      scripts.yml runs everything after the push.
+#  33. The push changes an input or the committed copy of a file that a workflow
+#      generates again and compares, and at HEAD its generator fails or changes
+#      it: the operator's CRDs, role and deepcopy code (`make manifests
+#      generate`), lego/go.work.sum, the authz model.json, the email palette or
+#      the Kratos courier templates. Seconds, before any suite starts. Blocks:
+#      4f955d6da7 passed its gate twice and turned test (operator) red on a type
+#      controller-gen cannot read, and the API server drops a field that a stale
+#      CRD lacks (w34-routine/664). What the merge base fails too only warns.
 #
-# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27, 30, 31 and 32 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27, 30, 31, 32 and 33 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -688,6 +696,22 @@ traefik_plugins_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/c
 alert_panel_inputs=(deploy/gitops/base/rules/alerting_rules.yml deploy/gitops/base/values/grafana.values.yaml
   scripts/obs-coverage-check.sh)
 alert_panels_changed=$(git diff --name-only "$base"...HEAD -- "${alert_panel_inputs[@]}")
+# Gate 33: what each generator reads and the copy it writes. controller-gen
+# reads the types, and markers in any file of the operator: those that hold one
+# on either side of the change, as a marker removed changes a copy too. Of the
+# courier templates only the copy counts, as gate 2 tests their Go source.
+marker_files=$(git grep -lF '+kubebuilder' "$(git merge-base "$base" HEAD)" HEAD -- 'lego/operator/*.go' | sed 's/^[^:]*://' || true)
+codegen_changed=$({
+  git diff --name-only --no-renames "$base"...HEAD -- lego/types lego/operator/{Makefile,go.mod,go.sum,hack/boilerplate.go.txt} \
+    lego/operator/config/{crd/bases,rbac/role.yaml,webhook/manifests.yaml} ':(exclude)*.md' ':(exclude)*_test.go'
+  git diff --name-only --no-renames "$base"...HEAD -- 'lego/operator/*.go' ':(exclude)*_test.go' | grep -xF -f <(printf '%s\n' "$marker_files")
+} || true)
+go_work_changed=$(git diff --name-only "$base"...HEAD -- lego/go.work lego/go.work.sum 'lego/*/go.mod' 'lego/*/go.sum')
+authz_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/authz/model.fga deploy/gitops/authz/model.json)
+email_brand=(dashboard/src/style.css dashboard/scripts/generate-email-brand.mjs lego/backend/internal/email/brand_gen.go)
+email_brand_changed=$(git diff --name-only "$base"...HEAD -- "${email_brand[@]}")
+courier_templates=deploy/gitops/base/values/kratos-email-templates.values.yaml
+courier_changed=$(git diff --name-only "$base"...HEAD -- "$courier_templates")
 # Gate 15: what the cli-analytics job's two test files read. gitops.yml's own
 # paths are all of lego/, scripts/ and deploy/ and would start Postgres on
 # nearly every push. The tests apply a fixed list of migrations, so only an
@@ -883,7 +907,7 @@ block_new_errors() ( # <function printing the errors in the current directory> <
   git archive "$(git merge-base "$base" HEAD)" "$@" | tar -x -C "$sides/tree"
   (cd "$sides/tree" && "$errors") >"$sides/base"
   # Line numbers do not count: an edit above an inherited error moves it.
-  LC_ALL=C awk '{ key = $0; gsub(/,line=[0-9]+|\.md:[0-9]+/, "", key) }
+  LC_ALL=C awk '{ key = $0; gsub(/,line=[0-9]+|\.md:[0-9]+|\.go:[0-9]+:[0-9]+/, "", key) }
     FILENAME == ARGV[1] { inherited[key]++; next }
     inherited[key]-- <= 0' "$sides/base" "$sides/head" >"$sides/new"
   if [ -s "$sides/new" ]; then
@@ -1091,6 +1115,105 @@ if [ -n "$go_changed" ]; then
 fi
 if [ -n "$suite_inputs_changed" ]; then
   python3 -B scripts/ci_test_inputs.py >&2
+fi
+
+# Gate 33. Each check prints the lines its generator changes in the committed
+# copy, or what a failing generator says. The generators write over files the
+# suites read, so the checks end before a suite starts. A push whose suites are
+# reused runs them too: a clean rebase can leave a copy stale.
+
+# Prints the path of a pinned tool, built once per version into the directory
+# every checkout's gate shares, and renamed into place, as another gate may be
+# building it too. A tool that cannot be built fails the gate.
+shared_go_tool() ( # <package> <version> [Go toolchain to build it with]
+  tool="$go_tools_dir/${1##*/}-$2${3:+-$3}"
+  if [ ! -x "$tool" ]; then
+    echo "ship-gates: building the pinned ${1##*/} into $tool" >&2
+    build=$(mktemp -d)
+    trap 'rm -rf "$build"' EXIT
+    if ! { bounded "$step_timeout" env GOBIN="$build" ${3:+GOTOOLCHAIN="$3"} bash "$tree/lego/operator/hack/go-install.sh" "$1@$2" >&2 \
+      && mkdir -p "$go_tools_dir" && cp "$build/${1##*/}" "$tool.$$" && mv -f "$tool.$$" "$tool"; }; then
+      echo "ship-gates: could not build $1@$2 (above), so what it generates is unchecked" >&2
+      exit 1
+    fi
+  fi
+  echo "$tool"
+)
+changed_lines() { # <copy from before> <path> — each line that differs, after its file's name
+  { diff -rNU0 "$1" "$2" || [ $? = 1 ]; } \
+    | awk '/^(diff |--- |@@ )/ { next } /^\+\+\+ / { file = $2; next } { print file ": " $0 }'
+}
+codegen_errors() (
+  # Built by the Go that reads the module: a tool an older Go built refuses it.
+  go_version=$(cd lego/operator && GOWORK=off go env GOVERSION)
+  controller_gen=$(shared_go_tool sigs.k8s.io/controller-tools/cmd/controller-gen \
+    "$(sed -n 's/^CONTROLLER_TOOLS_VERSION ?= //p' lego/operator/Makefile)" "${go_version%% *}") || exit 1
+  before=$(mktemp -d)
+  trap 'rm -rf "$before"' EXIT
+  cp -R lego/types lego/operator/config "$before/"
+  if out=$(bounded "$step_timeout" make -s -C lego/operator CONTROLLER_GEN="$controller_gen" -o controller-gen manifests generate 2>&1); then
+    changed_lines "$before/types" lego/types
+    changed_lines "$before/config" lego/operator/config
+  else # its paths without this directory, and without make's own last line
+    out=${out//"$PWD/"/}
+    grep -vE '^make(\[[0-9]+\])?: ' <<<"$out" || echo "make manifests generate failed and named no error"
+  fi
+)
+go_work_errors() (
+  unset GOWORK
+  before=$(mktemp)
+  trap 'rm -f "$before"' EXIT
+  cp lego/go.work.sum "$before"
+  # One command over the four modules, as go-lint.yml runs it: a single module can miss lines.
+  if out=$(cd lego && bounded "$step_timeout" go list -deps -test ./types/... ./operator/... ./backend/... ./cli/... 2>&1 >/dev/null); then
+    changed_lines "$before" lego/go.work.sum
+  else
+    printf '%s\n' "$out"
+  fi
+)
+authz_errors() (
+  release=$(grep -m1 -oE 'openfga/cli/releases/download/v[0-9.]+' .github/workflows/gitops.yml) || {
+    echo "ship-gates: no fga release in .github/workflows/gitops.yml" >&2
+    exit 1
+  }
+  fga=$(shared_go_tool github.com/openfga/cli/cmd/fga "${release##*/}") || exit 1
+  if out=$("$fga" model transform --file deploy/gitops/authz/model.fga 2>&1); then
+    [ "$(jq -S . <<<"$out")" = "$(jq -S . deploy/gitops/authz/model.json)" ] \
+      || echo "deploy/gitops/authz/model.json is not what $fga model transform --file deploy/gitops/authz/model.fga prints"
+  else
+    printf '%s\n' "$out"
+  fi
+)
+email_brand_errors() {
+  local out
+  out=$(node dashboard/scripts/generate-email-brand.mjs --check 2>&1) || printf '%s\n' "$out"
+}
+courier_errors() { # a crash gives its last line
+  local out
+  out=$(cd lego/backend && GOWORK=off bounded "$step_timeout" go test -count=1 -run '^TestKratosCourierTemplatesInSync$' ./internal/email 2>&1) \
+    || grep -E 'is stale|templates missing' <<<"$out" || tail -n 1 <<<"$out"
+}
+check_generated() { # <changed files> <what compares it after the push> <function> <what is wrong and what to run> <path the check reads>...
+  [ -z "$1" ] || block_new_errors "$3" "$4; $2 fails on it" "$2 is already red at the merge base on a generated file" "${@:5}"
+}
+generated_started=$SECONDS
+check_generated "$codegen_changed" "test (operator)" codegen_errors \
+  "committed codegen is stale, or controller-gen fails — run 'make manifests generate' from lego/operator/ and commit the result" lego
+check_generated "$go_work_changed" go-lint.yml go_work_errors \
+  "lego/go.work.sum is stale, or go list fails — run (cd lego && go list -deps -test ./types/... ./operator/... ./backend/... ./cli/... >/dev/null) and commit lego/go.work.sum" lego
+check_generated "$authz_changed" gitops.yml authz_errors \
+  "the authz model.json is not the one model.fga generates — write it with the command below and commit it" \
+  deploy/gitops/authz .github/workflows/gitops.yml
+check_generated "$email_brand_changed" "test (dashboard)" email_brand_errors \
+  "the emails' palette is stale — run 'yarn generate:email-brand' in dashboard/ and commit the result" "${email_brand[@]}"
+check_generated "$courier_changed" "test (backend)" courier_errors \
+  "the Kratos courier templates are not the ones their Go source writes — regenerate them as lego/backend/internal/email/kratos_templates_gen_test.go says and commit the result" \
+  lego "$courier_templates"
+if [ -n "$codegen_changed$go_work_changed$authz_changed$email_brand_changed$courier_changed" ]; then
+  echo "ship-gates: this push's generated files checked in $((SECONDS - generated_started))s" >&2
+  # After a warning the suites still test what the commit holds.
+  git checkout -q --force
+  git clean -qfd
 fi
 run_analytics_checks() (
   echo "ship-gates: CLI/product analytics inputs changed — running their SQL suites against the CI-pinned Postgres" >&2
