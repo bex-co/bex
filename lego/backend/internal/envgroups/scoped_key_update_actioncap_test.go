@@ -106,3 +106,42 @@ func TestEnvGroupUpdateActionCapSplitMirrorsRollGrant(t *testing.T) {
 		t.Errorf("unlinked SetEnvGroupVar = %v, want allowed", err)
 	}
 }
+
+// A link that lands after an API key's write passed its check, and before the
+// write has the group's lock, makes it a write that rolls a service: a key
+// without deploys_run is refused, but for a save that rolls nothing.
+func TestAKeysWriteIsJudgedOnTheLinksUnderTheLock(t *testing.T) {
+	for _, verb := range contentWrites {
+		if verb.name == "save and deploy the editor's draft" {
+			continue // refused before it reads the group
+		}
+		t.Run(verb.name, func(t *testing.T) {
+			svc, group := protectedGroup(t, "", false, nil)
+			if _, err := svc.UnlinkService(testCtx(), group.ID, "web", ""); err != nil {
+				t.Fatal(err)
+			}
+			svc.KeyGrants = coretest.KeyGrants{
+				"key-no-deploy": core.KeyGrantFromEntries([]string{"env_groups:read_write", "env_group_values:read_write"}),
+			}
+			groups := svc.Groups
+			svc.Groups = &beforeContentLockStore{GroupStore: groups, before: func() {
+				svc.Groups = groups
+				if _, err := svc.LinkService(testCtx(), group.ID, "web", ""); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			keyCtx := core.WithIdentity(testCtx(), core.Identity{Subject: "key-no-deploy", ClientID: "key-no-deploy", Method: core.MethodOAuth2})
+			err := verb.run(svc, keyCtx, group.ID)
+			if verb.name == "save the editor's draft" {
+				if err != nil {
+					t.Fatalf("a save that rolls nothing = %v", err)
+				}
+				return
+			}
+			if got := missingGrantActions(t, err); !slices.Equal(got, []string{string(core.KeyDeploysRun)}) {
+				t.Fatalf("missing = %v (%v), want deploys.run", got, err)
+			}
+			wantContentsUnchanged(t, svc, group.ID)
+		})
+	}
+}

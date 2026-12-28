@@ -1309,6 +1309,24 @@ func (s *Service) authorizeItemWrite(ctx context.Context, g store.EnvGroup) erro
 	return s.requireSingleItemRollGrant(ctx, g)
 }
 
+// authorizeLockedWrite judges every write of g's contents again on the row it
+// found under the content lock: since its first check a service may have been
+// linked, or an environment protected. It asks what that check did, but for the
+// role only where the values are an Admin's: a save of any other group asks
+// OpenFGA and the sign-in service nothing more, and pays one lookup of each
+// linked service.
+func (s *Service) authorizeLockedWrite(ctx context.Context, g store.EnvGroup, mode SaveMode) error {
+	if protected, err := s.valuesProtected(ctx, g); err != nil || protected {
+		if err := s.requireValuesAdmin(ctx, g); err != nil {
+			return err
+		}
+	}
+	if mode == SaveModeDeploy || mode == SaveModeRebuild {
+		return s.requireSingleItemRollGrant(ctx, g)
+	}
+	return nil
+}
+
 // SetEnvGroupVars replaces the group's whole env set, re-materializes the group's
 // env Secret, and rolls every linked service when the set changed. Manage scope.
 func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVarView) ([]EnvVarView, error) {
@@ -1329,7 +1347,10 @@ func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVar
 		desired[key] = v // retain replace-all's historical last-declaration-wins rule
 	}
 	var result EnvironmentPatchResult
-	err = s.withGroupContent(ctx, gid, s.authorizeItemWrite, func(ctx context.Context, g store.EnvGroup) error {
+	err = s.withGroupContent(ctx, gid, nil, func(ctx context.Context, g store.EnvGroup) error {
+		if err := s.authorizeLockedWrite(ctx, g, SaveModeDeploy); err != nil {
+			return err
+		}
 		prior, err := s.readGroupContents(ctx, g)
 		if err != nil {
 			return err

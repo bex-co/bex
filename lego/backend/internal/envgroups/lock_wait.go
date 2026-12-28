@@ -53,8 +53,9 @@ type lockWait struct {
 	queue   *core.Turns
 	refusal error // the answer when the lock never comes free
 	// recheck, when set, repeats after a wait, or on a group a sync holds, the
-	// checks the call passed before it: meanwhile its access may have been
-	// revoked, or the group moved, linked or held.
+	// checks a reading call passed before it: meanwhile its access may have been
+	// revoked, or the group moved, linked or held. A write or a delete repeats
+	// its own each time, under the lock.
 	recheck groupCheck
 	until   time.Time // when the wait ends; zero while there was none
 }

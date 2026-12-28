@@ -102,6 +102,46 @@ func protectedGroup(t *testing.T, scope string, protected bool, authz core.Check
 	return svc, group
 }
 
+type groupVerb struct {
+	name string
+	run  func(s *Service, ctx context.Context, gid string) error
+}
+
+// contentWrites are the six verbs that write a group's variables and secret
+// files, the editor's save in two of its modes.
+var contentWrites = []groupVerb{
+	{"replace the variables", func(s *Service, ctx context.Context, gid string) error {
+		_, err := s.SetEnvGroupVars(ctx, gid, []EnvVarView{{Key: "API_KEY", Value: "changed", ValueSet: true}})
+		return err
+	}},
+	{"set a variable", func(s *Service, ctx context.Context, gid string) error {
+		_, err := s.SetEnvGroupVarInput(ctx, gid, EnvVarView{Key: "API_KEY", Value: "changed", ValueSet: true})
+		return err
+	}},
+	{"delete a variable", func(s *Service, ctx context.Context, gid string) error {
+		return s.DeleteEnvGroupVar(ctx, gid, "API_KEY")
+	}},
+	{"set a file", func(s *Service, ctx context.Context, gid string) error {
+		_, err := s.SetEnvGroupFile(ctx, gid, "cert.pem", "CHANGED")
+		return err
+	}},
+	{"delete a file", func(s *Service, ctx context.Context, gid string) error {
+		return s.DeleteEnvGroupFile(ctx, gid, "cert.pem")
+	}},
+	{"save the editor's draft", func(s *Service, ctx context.Context, gid string) error {
+		_, err := s.PatchEnvironment(ctx, gid, EnvironmentPatch{
+			EnvVars: []EnvVarPatch{{Key: "API_KEY", Value: "changed", ValueSet: true}}, SaveMode: SaveModeOnly,
+		})
+		return err
+	}},
+	{"save and deploy the editor's draft", func(s *Service, ctx context.Context, gid string) error {
+		_, err := s.PatchEnvironment(ctx, gid, EnvironmentPatch{
+			SecretFiles: []SecretFilePatch{{Name: "cert.pem", Content: "CHANGED", ContentSet: true}}, SaveMode: SaveModeDeploy,
+		})
+		return err
+	}},
+}
+
 // Render: "Deleting a group and viewing or changing its variables or secret
 // files are admin-only actions in a protected environment"
 // (render.com/docs/projects; w4/m594). Before, a Developer did all of it, as
@@ -109,10 +149,7 @@ func protectedGroup(t *testing.T, scope string, protected bool, authz core.Check
 // variables are also those of the services it links, so the same holds for one
 // linked to a service in a protected environment.
 func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
-	verbs := []struct {
-		name string
-		run  func(s *Service, ctx context.Context, gid string) error
-	}{
+	verbs := append([]groupVerb{
 		{"reveal a variable", func(s *Service, ctx context.Context, gid string) error {
 			_, err := s.GetEnvGroupVar(ctx, gid, "API_KEY")
 			return err
@@ -123,36 +160,6 @@ func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
 		}},
 		{"export for a blueprint", func(s *Service, ctx context.Context, gid string) error {
 			_, _, err := s.ExportEnvGroup(ctx, gid)
-			return err
-		}},
-		{"replace the variables", func(s *Service, ctx context.Context, gid string) error {
-			_, err := s.SetEnvGroupVars(ctx, gid, []EnvVarView{{Key: "API_KEY", Value: "changed", ValueSet: true}})
-			return err
-		}},
-		{"set a variable", func(s *Service, ctx context.Context, gid string) error {
-			_, err := s.SetEnvGroupVarInput(ctx, gid, EnvVarView{Key: "API_KEY", Value: "changed", ValueSet: true})
-			return err
-		}},
-		{"delete a variable", func(s *Service, ctx context.Context, gid string) error {
-			return s.DeleteEnvGroupVar(ctx, gid, "API_KEY")
-		}},
-		{"set a file", func(s *Service, ctx context.Context, gid string) error {
-			_, err := s.SetEnvGroupFile(ctx, gid, "cert.pem", "CHANGED")
-			return err
-		}},
-		{"delete a file", func(s *Service, ctx context.Context, gid string) error {
-			return s.DeleteEnvGroupFile(ctx, gid, "cert.pem")
-		}},
-		{"save the editor's draft", func(s *Service, ctx context.Context, gid string) error {
-			_, err := s.PatchEnvironment(ctx, gid, EnvironmentPatch{
-				EnvVars: []EnvVarPatch{{Key: "API_KEY", Value: "changed", ValueSet: true}}, SaveMode: SaveModeOnly,
-			})
-			return err
-		}},
-		{"save and deploy the editor's draft", func(s *Service, ctx context.Context, gid string) error {
-			_, err := s.PatchEnvironment(ctx, gid, EnvironmentPatch{
-				SecretFiles: []SecretFilePatch{{Name: "cert.pem", Content: "CHANGED", ContentSet: true}}, SaveMode: SaveModeDeploy,
-			})
 			return err
 		}},
 		{"apply a blueprint", func(s *Service, ctx context.Context, _ string) error {
@@ -182,7 +189,7 @@ func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
 		{"delete the group", func(s *Service, ctx context.Context, gid string) error {
 			return s.DeleteEnvGroup(ctx, gid)
 		}},
-	}
+	}, contentWrites...)
 	for _, verb := range verbs {
 		for scopeName, scope := range groupScopes {
 			for _, admin := range []bool{true, false} {
@@ -210,13 +217,7 @@ func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
 							}
 						}
 						// Nothing moved: the Admin still reads what was there.
-						svc.Authz = nil
-						if v, err := svc.GetEnvGroupVar(testCtx(), group.ID, "API_KEY"); err != nil || v.Value != "s3cret-value" {
-							t.Errorf("after the refusal the variable reads %+v (%v), want unchanged", v, err)
-						}
-						if f, err := svc.GetEnvGroupFile(testCtx(), group.ID, "cert.pem"); err != nil || f.Content != "PEM-BODY" {
-							t.Errorf("after the refusal the file reads %+v (%v), want unchanged", f, err)
-						}
+						wantContentsUnchanged(t, svc, group.ID)
 						after, err := svc.GetEnvGroup(testCtx(), group.ID)
 						if err != nil || !slices.Equal(after.ServiceLinks, []string{"web"}) {
 							t.Errorf("after the refusal the links read %v (%v), want [web]", after.ServiceLinks, err)
@@ -228,6 +229,142 @@ func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// wantContentsUnchanged reads, as an Admin, what protectedGroup stored.
+func wantContentsUnchanged(t *testing.T, svc *Service, gid string) {
+	t.Helper()
+	svc.Authz = nil
+	if v, err := svc.GetEnvGroupVar(testCtx(), gid, "API_KEY"); err != nil || v.Value != "s3cret-value" {
+		t.Errorf("after the refusal the variable reads %+v (%v), want unchanged", v, err)
+	}
+	if f, err := svc.GetEnvGroupFile(testCtx(), gid, "cert.pem"); err != nil || f.Content != "PEM-BODY" {
+		t.Errorf("after the refusal the file reads %+v (%v), want unchanged", f, err)
+	}
+}
+
+// A write is judged on the row it writes. Between a Developer's first check and
+// the group's lock, an Admin may link a service in a protected environment, or
+// protect that of a linked one: the write is refused, changes nothing, rolls
+// nothing and records no change, as when the protection can no longer be read.
+// An Admin's write passes.
+func TestAGroupProtectedBeforeTheLockIsRefused(t *testing.T) {
+	for name, change := range map[string]struct {
+		unlinked bool // web links the group only by the change
+		make     func(svc *Service, gid string) error
+		refusal  func(err error) bool
+	}{
+		"a service is linked": {unlinked: true, refusal: adminOnlyRefusal, make: func(svc *Service, gid string) error {
+			_, err := svc.LinkService(testCtx(), gid, "web", "")
+			return err
+		}},
+		"an environment is protected": {refusal: adminOnlyRefusal, make: func(svc *Service, _ string) error {
+			svc.Protection = protectionStatuses{prodEnv: core.ProtectedStatusProtected}
+			return nil
+		}},
+		"the protection cannot be read": {refusal: func(err error) bool { return err != nil }, make: func(svc *Service, _ string) error {
+			svc.Protection = failingProtection{}
+			return nil
+		}},
+	} {
+		for _, verb := range contentWrites {
+			for role, caller := range map[string]core.Checker{"admin": nil, "developer": developer} {
+				t.Run(name+"/"+verb.name+"/"+role, func(t *testing.T) {
+					svc, group := protectedGroup(t, "", change.unlinked, caller)
+					if change.unlinked {
+						svc.Authz = nil
+						if _, err := svc.UnlinkService(testCtx(), group.ID, "web", ""); err != nil {
+							t.Fatal(err)
+						}
+						svc.Authz = caller
+					}
+					groups, audit, web := svc.Groups, &deferredAuditSink{}, ""
+					svc.Groups = &beforeContentLockStore{GroupStore: groups, before: func() {
+						svc.Groups, svc.Authz = groups, nil
+						if err := change.make(svc, group.ID); err != nil {
+							t.Fatal(err)
+						}
+						svc.Authz, svc.Audit = caller, audit
+						web = getApp(t, svc.Client, "web").ResourceVersion
+					}}
+					err := verb.run(svc, testCtx(), group.ID)
+					if web == "" {
+						t.Fatal("the write took no content lock")
+					}
+					if caller == nil {
+						if err != nil || len(audit.allowed()) == 0 {
+							t.Fatalf("an Admin's write = %v, recorded as %+v, want it saved and recorded", err, audit.events)
+						}
+						return
+					}
+					if !change.refusal(err) {
+						t.Fatalf("a Developer's write = %v, want it refused", err)
+					}
+					if rows := audit.allowed(); len(rows) != 0 {
+						t.Errorf("the refused write recorded %+v", rows)
+					}
+					if getApp(t, svc.Client, "web").ResourceVersion != web {
+						t.Error("the refused write rolled the linked service")
+					}
+					wantContentsUnchanged(t, svc, group.ID)
+				})
+			}
+		}
+	}
+}
+
+// roleAsks records each role and login check a call makes, and lets a
+// Developer's pass.
+type roleAsks struct{ asked []string }
+
+func (r *roleAsks) Check(_ context.Context, _, relation, _ string) (bool, error) {
+	r.asked = append(r.asked, relation)
+	return relation != core.RelCanManage, nil
+}
+
+type loginAsks struct{ *roleAsks }
+
+func (l loginAsks) Check(context.Context, string, core.Identity) error {
+	l.asked = append(l.asked, "login requirements")
+	return nil
+}
+
+// lockAsks splits a write's checks into those before its content lock and those
+// under it.
+type lockAsks struct {
+	GroupStore
+	asks          *roleAsks
+	before, under []string
+}
+
+func (s *lockAsks) WithEnvGroupContentLock(ctx context.Context, gid string, fn func(context.Context) error) error {
+	s.before, s.asks.asked = s.asks.asked, nil
+	err := s.GroupStore.WithEnvGroupContentLock(ctx, gid, fn)
+	s.under = slices.Clone(s.asks.asked)
+	return err
+}
+
+// Judging a write again under the lock asks OpenFGA and the sign-in service
+// nothing about a group that no protected environment runs with.
+func TestAWriteOfAnUnprotectedGroupAsksForTheRoleOnce(t *testing.T) {
+	for _, verb := range contentWrites {
+		t.Run(verb.name, func(t *testing.T) {
+			svc, group := protectedGroup(t, "", false, nil)
+			asks := &roleAsks{}
+			svc.Authz, svc.TwoFactor = asks, loginAsks{asks}
+			lock := &lockAsks{GroupStore: svc.Groups, asks: asks}
+			svc.Groups = lock
+			if err := verb.run(svc, testCtx(), group.ID); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(lock.before, core.RelCanManage) {
+				t.Fatalf("before the lock the write asked %v, want the role, as web is linked", lock.before)
+			}
+			if len(lock.under) != 0 {
+				t.Errorf("under the lock the write asked %v, want nothing", lock.under)
+			}
+		})
 	}
 }
 

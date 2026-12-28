@@ -226,7 +226,7 @@ func (s *Service) withGroupContentRead(ctx context.Context, gid string, refusal 
 
 // withGroupContent runs a write of a group's contents under its exclusive
 // lock, which it waits for: writes at once that each name their own variable
-// or file do not disagree. recheck is lockWait's.
+// or file do not disagree. recheck is lockWait's, for a clone, which reads them.
 func (s *Service) withGroupContent(ctx context.Context, gid string, recheck groupCheck, fn func(context.Context, store.EnvGroup) error) error {
 	if err := s.requireGroups(); err != nil {
 		return err

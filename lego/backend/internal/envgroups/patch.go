@@ -184,7 +184,7 @@ func (s *Service) PatchEnvironment(ctx context.Context, gid string, patch Enviro
 	if err := s.requireValuesAdmin(ctx, g); err != nil {
 		return EnvironmentPatchResult{}, err
 	}
-	result, err := s.commitEnvironment(ctx, g, s.requireValuesAdmin, patch)
+	result, err := s.commitEnvironment(ctx, g, patch)
 	if err != nil {
 		return EnvironmentPatchResult{}, err
 	}
@@ -215,7 +215,7 @@ func (s *Service) PatchEnvironment(ctx context.Context, gid string, patch Enviro
 // already holds is none. The retry of a failed rollout is PatchEnvironment's
 // empty patch.
 func (s *Service) putEnvironmentAuthorized(ctx context.Context, g store.EnvGroup, patch EnvironmentPatch) error {
-	result, err := s.commitEnvironment(ctx, g, s.authorizeItemWrite, patch)
+	result, err := s.commitEnvironment(ctx, g, patch)
 	if err != nil {
 		return err
 	}
@@ -241,11 +241,14 @@ func (s *Service) rollIfStored(ctx context.Context, gid string, mode SaveMode, r
 }
 
 // commitEnvironment writes one patch under the group's content lock, before any
-// service is rolled. recheck is the check the caller passed on g.
-func (s *Service) commitEnvironment(ctx context.Context, g store.EnvGroup, recheck groupCheck, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
+// service is rolled.
+func (s *Service) commitEnvironment(ctx context.Context, g store.EnvGroup, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
 	var result EnvironmentPatchResult
-	err := s.withGroupContent(ctx, g.ID, recheck, func(ctx context.Context, fresh store.EnvGroup) error {
-		var err error
+	err := s.withGroupContent(ctx, g.ID, nil, func(ctx context.Context, fresh store.EnvGroup) error {
+		err := s.authorizeLockedWrite(ctx, fresh, patch.SaveMode)
+		if err != nil {
+			return err
+		}
 		result, err = s.patchContents(ctx, fresh, patch)
 		return err
 	})
