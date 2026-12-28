@@ -23,10 +23,13 @@ import (
 	"crypto/rand"
 	"io"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 )
@@ -552,6 +555,88 @@ func TestBackupSkipsEntriesThatVanishMidWalk(t *testing.T) {
 			t.Errorf("%s was archived although it vanished before it was read", name)
 		}
 	}
+}
+
+// A database can leave its Unix socket on its disk, and archive/tar has no form
+// for one. The socket is left out and everything beside it is restored.
+func TestBackupLeavesOutASocketAndRestoresTheRest(t *testing.T) {
+	recipient, identity := newKeypair(t)
+	volume := tree(t)
+	want := snapshot(t, volume)
+	// Relative names, because a socket's path has room for about 100 bytes.
+	t.Chdir(volume)
+	for _, name := range []string{"a.sock", filepath.Join("nested", "mysqld.sock")} {
+		listener, err := net.Listen("unix", name)
+		if err != nil {
+			t.Fatalf("listen on %s: %v", name, err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+	}
+
+	var archive bytes.Buffer
+	if err := Backup(volume, &archive, recipient); err != nil {
+		t.Fatalf("Backup: %v (a socket must not fail the snapshot)", err)
+	}
+	dst := t.TempDir()
+	if err := Restore(dst, bytes.NewReader(archive.Bytes()), fileKeyOf(t, archive.Bytes(), identity)); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if got := snapshot(t, dst); !maps.Equal(got, want) {
+		t.Errorf("restored %v, want everything but the sockets: %v", keys(got), keys(want))
+	}
+}
+
+// A listed file or directory can be a FIFO by the time it is opened, and an
+// open that waits for a writer would hold the Job until its deadline. The file
+// is archived as what it now is, with no bytes; the directory cannot be listed.
+func TestAFIFOInPlaceOfAListedEntryNeverBlocks(t *testing.T) {
+	dir := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(dir, "swapped"), 0o600); err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("open root: %v", err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+
+	// archived runs one step of the walk on the FIFO and returns the archive.
+	archived := func(t *testing.T, step func(*tar.Writer, *os.Root, string) error) (*tar.Reader, error) {
+		t.Helper()
+		var raw bytes.Buffer
+		archive := tar.NewWriter(&raw)
+		done := make(chan error, 1)
+		go func() { done <- step(archive, root, "swapped") }()
+		select {
+		case err := <-done:
+			if closeErr := archive.Close(); closeErr != nil {
+				t.Fatalf("close archive: %v", closeErr)
+			}
+			return tar.NewReader(&raw), err
+		case <-time.After(10 * time.Second):
+			t.Fatal("still waiting for the FIFO's writer after 10 s")
+			return nil, nil
+		}
+	}
+
+	t.Run("file", func(t *testing.T) {
+		archive, err := archived(t, writeRegularFile)
+		if err != nil {
+			t.Fatalf("writeRegularFile: %v", err)
+		}
+		header, err := archive.Next()
+		if err != nil {
+			t.Fatalf("read archive: %v", err)
+		}
+		if header.Name != "swapped" || header.Typeflag != tar.TypeFifo || header.Size != 0 {
+			t.Errorf("archived %q as type %q with %d bytes, want an empty FIFO", header.Name, header.Typeflag, header.Size)
+		}
+	})
+	t.Run("directory", func(t *testing.T) {
+		if _, err := archived(t, walkTree); err == nil {
+			t.Error("a FIFO was listed as a directory")
+		}
+	})
 }
 
 // A restore gives every entry its archived owner and exact mode. The restore

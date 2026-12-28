@@ -42,6 +42,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"filippo.io/age"
 )
@@ -109,7 +110,7 @@ func writeTree(archive *tar.Writer, root string) error {
 // may contain a link pointing outside the mount, and following it would copy data
 // the disk does not own into the disk's own snapshot" contract.
 func walkTree(archive *tar.Writer, root *os.Root, dir string) error {
-	d, err := root.Open(dir)
+	d, err := openWithoutWaiting(root, dir)
 	if vanished(err) {
 		return nil
 	}
@@ -167,9 +168,12 @@ func walkTree(archive *tar.Writer, root *os.Root, dir string) error {
 			if err := writeRegularFile(archive, root, name); err != nil {
 				return err
 			}
+		case info.Mode()&os.ModeSocket != 0:
+			// tar has no entry for a socket, so it is left out, as GNU tar does.
+			// The program that listens on it makes it again when it starts.
 		default:
-			// Device nodes, fifos, and sockets carry no payload and are archived
-			// as their header alone, so a restore reproduces the tree's shape.
+			// Device nodes and fifos carry no payload and are archived as their
+			// header alone.
 			if err := writeHeader(archive, info, "", name); err != nil {
 				return err
 			}
@@ -191,11 +195,18 @@ func vanished(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 // and their reads, the race a live volume produces.
 var testHookAfterReadDir func(dir string)
 
+// openWithoutWaiting opens name, which the walk saw as a file or directory. The
+// live volume can hold a FIFO there by now, and a plain open would wait for its
+// writer until the Job's deadline.
+func openWithoutWaiting(root *os.Root, name string) (*os.File, error) {
+	return root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
+
 // writeRegularFile opens name through the root, builds the tar header from the
 // opened descriptor (not the earlier Lstat), and copies exactly the header's
 // worth of bytes.
 func writeRegularFile(archive *tar.Writer, root *os.Root, name string) error {
-	file, err := root.Open(name)
+	file, err := openWithoutWaiting(root, name)
 	if vanished(err) {
 		return nil
 	}
@@ -211,8 +222,8 @@ func writeRegularFile(archive *tar.Writer, root *os.Root, name string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		// The path became a non-regular inode (an in-root symlink to a directory,
-		// say) between the Lstat and this open. Archive the header alone; a
+		// The path became a non-regular inode (a FIFO, or an in-root symlink to a
+		// directory) between the Lstat and this open. Archive the header alone; a
 		// snapshot never copies payload from an inode it did not verify as regular.
 		return writeHeader(archive, info, "", name)
 	}
