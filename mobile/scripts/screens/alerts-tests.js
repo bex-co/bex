@@ -15,6 +15,7 @@ const {
   routes,
   sessionClearHooks,
   storage,
+  translate,
   translations,
   treeText,
   workspaceData,
@@ -337,6 +338,63 @@ test("an empty Alerts list does not say that alerts need push notifications", as
       await f.close();
       mobileConfig.easProjectId = null;
     }
+  }
+});
+// On Android a row that loses a border width shows no content (w42-routine/074).
+test("an alert's left edge has a width before and after it is read, here or on another device", async () => {
+  const {
+    NotificationInboxScreen,
+  } = require("../../src/features/notifications/notifications-screen");
+  const { StyleSheet } = adapters["react-native"];
+  const alerts = ["one", "two", "three"];
+  const inbox = (read) =>
+    inboxData(
+      alerts.map((id) => ({
+        id,
+        event: "SERVER_FAILED",
+        title: `Alert ${id}`,
+        body: "",
+        deepLink: "/services/srv-one",
+        occurredAt: "2026-12-28T00:00:00Z",
+        readAt: read.includes(id) ? "2026-12-28T00:01:00Z" : null,
+      })),
+    );
+  world.initialNotification = null;
+  const f = await fixture(
+    () => React.createElement(NotificationInboxScreen),
+    true,
+  );
+  const withText = (text) =>
+    f.root.container.queryAll(
+      (node) =>
+        node.type === "Pressable" &&
+        treeText({ container: node }).includes(text),
+    )[0].props;
+  const press = (text) => React.act(async () => withText(text).onPress());
+  const edges = () =>
+    alerts.map((id) => {
+      const style = withText(`Alert ${id}`).style({ pressed: false });
+      return StyleSheet.flatten(style).borderLeftWidth;
+    });
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileNotificationInbox", inbox([]));
+    assert.deepEqual(edges(), [3, 3, 3]);
+    await press("Alert one");
+    assert.deepEqual(edges(), [1, 3, 3]);
+    await replyNotification(f, "MobileMarkPushNotificationRead", {
+      markPushNotificationRead: true,
+    });
+    await appState("background");
+    await appState("active");
+    await f.reply("MobileWorkspaceAccess", accessData());
+    await replyNotification(f, "MobileNotificationInbox", inbox(["two"]));
+    assert.deepEqual(edges(), [1, 1, 3]);
+    await press(translate("notifications.markAllRead"));
+    assert.deepEqual(edges(), [1, 1, 1]);
+  } finally {
+    await f.close();
   }
 });
 test("logout hides items immediately and a delayed mark-read cannot navigate or resurrect persistence", async () => {

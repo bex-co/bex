@@ -208,6 +208,9 @@ const styles = StyleSheet.create({
   action: { minWidth: 112, paddingHorizontal: space.lg, flexShrink: 0 },
   item: {
     borderWidth: 1,
+    // Wider while unread, and named here too: with `overflow` hidden, a row that
+    // loses a border width shows no content on Android (React Native 0.86).
+    borderLeftWidth: 1,
     borderRadius: space.md,
     padding: space.md,
     gap: space.sm,

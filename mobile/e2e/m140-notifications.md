@@ -40,6 +40,13 @@ This is **synthetic client handling evidence**, including a startup-response cal
 
 Both native runs recorded the same post-revocation values: `workspace=tea-b`, one persisted `server_failed` row with `read=true`, `badge=0`. After explicit selection of A and stale-callback replay: `workspace=tea-a`, `count=0`, `badge=0`; route history remained exactly the service and session openings above. The session screenshots also retain the pre-existing literal `Updated {time}` text; this run does not claim session timestamp presentation was repaired.
 
+## Check on a device: a read alert keeps its text
+
+On Android, in light and in dark, with at least three unread alerts in **Alerts** (a Free service that exits at once and notifies on failures makes one within two minutes). Look at the screen: TalkBack, `uiautomator` and the tests in Node find the text of a blank card too (w42-routine/074).
+
+- Tap an alert and go back: its card keeps the title, the text and the time, and loses only the green edge. Its left edge is then as thin and as gray as the others.
+- Tap **Mark all read**: every card keeps its text, also after a visit to another tab and back.
+
 ## Automated checks
 
 - `yarn test:unit`: 343 unit tests plus 18 mounted integration scenarios. Notification additions cover the non-default cold tap, duplicate responses, terminal wrong-workspace/denied responses, confirmed persistence/badge pruning, delayed receipt/inbox completion across a switch, scoped device transport, refresh errors retaining history, logout during a delayed read, and obsolete listeners versus a newer pending tap. Store/controller tests cover delayed writes and registration results, disposal during token lookup, bounded-page history, and read dedupe.
