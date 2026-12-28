@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Download, Eye, EyeOff, Loader2 } from "lucide-react";
 import {
   Card,
@@ -15,17 +15,23 @@ import {
 } from "@/common/components/ui/alert";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { downloadTextFile } from "@/common/lib/download-file";
+import { withNodes } from "@/common/lib/i18n-placeholder";
+import { CONVERGING_POLL_INTERVAL_MS } from "@/common/lib/polling";
 import { useConnectionInfo } from "@/features/databases/hooks/use-connection-info";
 import { useConnectionRevealGate } from "@/features/capabilities/hooks/use-connection-reveal-gate";
 import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { CopyButton } from "@/common/components/copy-button";
-import { ConnectionField } from "@/common/components/connection-field";
+import {
+  ConnectionField,
+  ConnectionFieldNote,
+} from "@/common/components/connection-field";
 import type { ConnectionInfoView } from "@/features/databases/types";
 import {
   connectionURLPassword,
   maskSecret,
 } from "@/features/databases/lib/mask-secret";
+import { DatabaseNetworkingLink } from "@/features/databases/components/database-networking-link";
 import { LogicalReplicationNote } from "@/features/databases/components/logical-replication-note";
 import { readReplicaPrimaryId } from "@/features/databases/lib/read-replicas";
 
@@ -40,13 +46,35 @@ import { readReplicaPrimaryId } from "@/features/databases/lib/read-replicas";
  */
 export function ConnectionInfoPanel({
   id,
+  isPublic,
   poolerEnabled,
 }: {
   id: string;
+  /** Whether any IP rule admits external traffic. The API answers an external
+   *  URL and a psql command either way, as Render's does (w9-routine/140). */
+  isPublic: boolean;
   poolerEnabled: boolean;
 }) {
   const { t } = useTranslations();
   const { info, loading, error, reveal, hide } = useConnectionInfo(id);
+  const revealed = info !== null;
+  // Strings read while the database was private lack what its first IP rule
+  // brings: the pooled and replica external URLs, and the server CA until the
+  // trusted certificate is served. The operator publishes those hosts just
+  // after the rule is saved, so a card still revealed then reads once more.
+  const readWhilePublic = useRef(isPublic);
+  useEffect(() => {
+    if (!isPublic) {
+      readWhilePublic.current = false;
+      return;
+    }
+    if (!revealed || readWhilePublic.current) return;
+    const timer = setTimeout(() => {
+      readWhilePublic.current = true;
+      void reveal();
+    }, CONVERGING_POLL_INTERVAL_MS);
+    return () => clearTimeout(timer);
+  }, [isPublic, revealed, reveal]);
   // Revealing the strings, which carry the password, is the same rule as the
   // header's Connect (w9/m84, w4/m594).
   const gate = useConnectionRevealGate("database", id);
@@ -71,7 +99,12 @@ export function ConnectionInfoPanel({
 
         {info ? (
           <>
-            <RevealedInfo id={id} info={info} poolerEnabled={poolerEnabled} />
+            <RevealedInfo
+              id={id}
+              info={info}
+              isPublic={isPublic}
+              poolerEnabled={poolerEnabled}
+            />
             <Button variant="outline" size="sm" onClick={hide}>
               {t("databases.connHide")}
             </Button>
@@ -79,7 +112,10 @@ export function ConnectionInfoPanel({
         ) : (
           <PermissionTooltip reason={gate.reason}>
             <Button
-              onClick={() => void reveal()}
+              onClick={() => {
+                readWhilePublic.current = isPublic;
+                void reveal();
+              }}
               disabled={loading || gate.disabled}
             >
               {loading ? <Loader2 className="animate-spin" /> : <Eye />}
@@ -100,10 +136,12 @@ export function ConnectionInfoPanel({
 function RevealedInfo({
   id,
   info,
+  isPublic,
   poolerEnabled,
 }: {
   id: string;
   info: ConnectionInfoView;
+  isPublic: boolean;
   poolerEnabled: boolean;
 }) {
   const { t } = useTranslations();
@@ -130,19 +168,44 @@ function RevealedInfo({
       copyErrorText={copyErrorText}
     />
   );
+  // While no IP rule admits external traffic, every external value reads the
+  // Connect menu's note instead of a string that cannot connect, as Render's
+  // Connections does (w3-routine/288). A read replica follows its Postgres's
+  // rules.
+  const closedNote = isPublic
+    ? null
+    : withNodes(
+        {
+          link: (
+            <DatabaseNetworkingLink
+              databaseId={readReplicaPrimaryId(id) ?? id}
+            />
+          ),
+        },
+        (values) => t("common.datastoreConnectExternalClosed", values),
+      );
+  const externalField = (label: string, value: string | null) => {
+    if (closedNote) {
+      return (
+        <ConnectionFieldNote key={label} label={label} note={closedNote} />
+      );
+    }
+    return value ? field(label, value) : null;
+  };
   return (
     <div className="space-y-4">
-      <CertificateNote state={info.externalCertificate} />
+      {isPublic ? <CertificateNote state={info.externalCertificate} /> : null}
       <PasswordField
         value={info.password}
         shown={shown}
         onToggle={() => setShown((s) => !s)}
       />
       {field(t("databases.connInternal"), info.internalConnectionString)}
-      {info.externalConnectionString
-        ? field(t("databases.connExternal"), info.externalConnectionString)
-        : null}
-      {field(t("databases.connPsql"), info.psqlCommand)}
+      {externalField(
+        t("databases.connExternal"),
+        info.externalConnectionString,
+      )}
+      {externalField(t("databases.connPsql"), info.psqlCommand)}
       {info.readReplicaConnectionStrings.flatMap(
         ({ name, internalConnectionString, externalConnectionString }) => [
           internalConnectionString
@@ -151,16 +214,16 @@ function RevealedInfo({
                 internalConnectionString,
               )
             : null,
-          externalConnectionString
-            ? field(
-                t("databases.connReplicaExternal", { name }),
-                externalConnectionString,
-              )
-            : null,
+          externalField(
+            t("databases.connReplicaExternal", { name }),
+            externalConnectionString,
+          ),
         ],
       )}
-      {poolerEnabled ? <PooledURLs info={info} field={field} /> : null}
-      {info.serverCaCertificate ? (
+      {poolerEnabled ? (
+        <PooledURLs info={info} field={field} externalField={externalField} />
+      ) : null}
+      {isPublic && info.serverCaCertificate ? (
         <ServerCAField id={id} pem={info.serverCaCertificate} />
       ) : null}
     </div>
@@ -176,9 +239,12 @@ function RevealedInfo({
 function PooledURLs({
   info,
   field,
+  externalField,
 }: {
   info: ConnectionInfoView;
   field: (label: string, value: string) => ReactNode;
+  /** The value, the closed note while external access is off, or nothing. */
+  externalField: (label: string, value: string) => ReactNode;
 }) {
   const { t } = useTranslations();
   const internal = info.internalConnectionPoolString ?? "";
@@ -194,14 +260,15 @@ function PooledURLs({
   return (
     <>
       {internal ? field(t("databases.connPooledInternal"), internal) : null}
-      {external ? field(t("databases.connPooledExternal"), external) : null}
+      {externalField(t("databases.connPooledExternal"), external)}
       {replicas.flatMap(({ name, internal, external }) => [
         internal
           ? field(t("databases.connPooledReplicaInternal", { name }), internal)
           : null,
-        external
-          ? field(t("databases.connPooledReplicaExternal", { name }), external)
-          : null,
+        externalField(
+          t("databases.connPooledReplicaExternal", { name }),
+          external,
+        ),
       ])}
     </>
   );

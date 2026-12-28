@@ -11,11 +11,12 @@ import type { DatabaseDetailView } from "@/features/databases/types";
 // with Delete Replica and Restart Replica. bex-api deletes a replica by
 // dropping it from its Postgres's replica set and restarts it alone.
 
-const { mutate, navigate, run, primary } = vi.hoisted(() => ({
+const { mutate, navigate, run, primary, replica } = vi.hoisted(() => ({
   mutate: vi.fn(),
   navigate: vi.fn(),
   run: vi.fn(),
   primary: { current: null as unknown },
+  replica: { current: null as unknown },
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -51,9 +52,13 @@ vi.mock("@/features/databases/components/database-metadata-card", () => ({
   ),
 }));
 vi.mock("@/features/databases/components/connection-info-panel", () => ({
-  ConnectionInfoPanel: ({ id }: { id: string }) => (
-    <div data-testid="connections" data-id={id} />
-  ),
+  ConnectionInfoPanel: ({
+    id,
+    isPublic,
+  }: {
+    id: string;
+    isPublic: boolean;
+  }) => <div data-testid="connections" data-id={id} data-public={isPublic} />,
 }));
 vi.mock(
   "@/features/observability/components/datastore-log-stream-sections",
@@ -69,7 +74,7 @@ vi.mock(
 );
 vi.mock("@/features/databases/lib/database-detail", () => ({
   useDatabaseDetail: () => ({
-    database: REPLICA,
+    database: replica.current,
     refetch: vi.fn(),
     lifecycle: { pending: null, run },
   }),
@@ -106,6 +111,7 @@ beforeEach(() => {
   mutate.mockReset().mockResolvedValue({ data: {} });
   navigate.mockReset();
   run.mockReset().mockResolvedValue({ status: "success" });
+  replica.current = REPLICA;
   primary.current = {
     ...BASE,
     readReplicas: [
@@ -145,6 +151,19 @@ describe("a read replica's Info (w6/m1158)", () => {
       expect(document.getElementById(id)).toBeNull();
     }
     expect(screen.queryByRole("button", { name: /Suspend/ })).toBeNull();
+  });
+
+  // bex-api answers the Postgres's `public` on its replica, whose IP rules are
+  // the Postgres's. An access change keeps the card mounted (w3-routine/288).
+  it("tells the Connections card when its Postgres's external access opens and closes", () => {
+    const { rerender } = render(<DatabaseInfoPage />);
+    const card = screen.getByTestId("connections");
+    for (const isPublic of [false, true]) {
+      replica.current = { ...REPLICA, public: isPublic };
+      rerender(<DatabaseInfoPage />);
+      expect(screen.getByTestId("connections")).toBe(card);
+      expect(card).toHaveAttribute("data-public", String(isPublic));
+    }
   });
 
   it("deletes the replica by dropping it from its Postgres's set, then opens the Postgres", async () => {

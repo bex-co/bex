@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { CopyButton } from "@/common/components/copy-button";
 import { useTranslations } from "@/common/hooks/use-translations";
 
@@ -43,6 +44,22 @@ export function ConnectionField({
           {displayValue || "—"}
         </code>
       </div>
+    </div>
+  );
+}
+
+/** A connection field with no value to copy, only a note saying why. */
+export function ConnectionFieldNote({
+  label,
+  note,
+}: {
+  label: string;
+  note: ReactNode;
+}) {
+  return (
+    <div className="space-y-1">
+      <span className="text-sm font-medium">{label}</span>
+      <p className="text-sm text-muted-foreground">{note}</p>
     </div>
   );
 }

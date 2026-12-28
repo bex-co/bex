@@ -22,7 +22,10 @@ import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-onl
 import { useConnectionRevealGate } from "@/features/capabilities/hooks/use-connection-reveal-gate";
 import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
-import { ConnectionField } from "@/common/components/connection-field";
+import {
+  ConnectionField,
+  ConnectionFieldNote,
+} from "@/common/components/connection-field";
 import type { KeyValueConnectionInfoView } from "@/features/keyvalue/types";
 
 /**
@@ -205,11 +208,11 @@ function RevealedInfo({
     return (
       <div className="space-y-4">
         {internal}
-        <UnavailableField
+        <ConnectionFieldNote
           label={t("keyvalue.connExternal")}
           note={notAllowed}
         />
-        <UnavailableField label={t("keyvalue.connCli")} note={notAllowed} />
+        <ConnectionFieldNote label={t("keyvalue.connCli")} note={notAllowed} />
       </div>
     );
   }
@@ -259,16 +262,6 @@ function RevealedInfo({
         copiedText={copiedText}
         copyErrorText={copyErrorText}
       />
-    </div>
-  );
-}
-
-// A connection field with no value to copy, only a note saying why.
-function UnavailableField({ label, note }: { label: string; note: string }) {
-  return (
-    <div className="space-y-1">
-      <span className="text-sm font-medium">{label}</span>
-      <p className="text-sm text-muted-foreground">{note}</p>
     </div>
   );
 }

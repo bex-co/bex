@@ -178,6 +178,7 @@ describe("datastore Details and Connections previews (w4/298)", () => {
       <DatabaseConnectionInfoPanel
         key="connections"
         id={database.id}
+        isPublic={database.public}
         poolerEnabled={database.poolerEnabled}
       />,
     ],

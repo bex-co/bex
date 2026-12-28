@@ -85,15 +85,17 @@ function PrimaryInfoPage() {
         />
       </section>
       <section id="connection" className="scroll-mt-6">
-        {/* A revealed snapshot belongs to one publication, pooling and
-            default-credential state: when a confirmed access change flips
-            `public`, a pool toggle retires or mints the pooled URLs, or a
+        {/* A revealed snapshot belongs to one pooling and default-credential
+            state: when a pool toggle retires or mints the pooled URLs, or a
             credential rotation changes `defaultUser`, remount so the old URLs
-            are no longer copyable and a fresh Reveal is required (w4/222,
-            w2/m307, w5/m1056). Renames and status polls keep it. */}
+            are no longer copyable and a fresh Reveal is required (w2/m307,
+            w5/m1056). Renames and status polls keep it, and so does an access
+            change: the card itself takes the external strings away with the
+            last IP rule, and shows them from the first (w3-routine/288). */}
         <ConnectionInfoPanel
-          key={`${database.id}:${database.public}:${database.poolerEnabled}:${database.defaultUser ?? ""}`}
+          key={`${database.id}:${database.poolerEnabled}:${database.defaultUser ?? ""}`}
           id={database.id}
+          isPublic={database.public}
           poolerEnabled={database.poolerEnabled}
         />
       </section>

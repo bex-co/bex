@@ -13,6 +13,7 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { useConnectionRevealGate } from "@/features/capabilities/hooks/use-connection-reveal-gate";
+import { DatabaseNetworkingLink } from "@/features/databases/components/database-networking-link";
 import { fetchConnectionInfo } from "@/features/databases/hooks/use-connection-info";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import type { DatabaseDetailView } from "@/features/databases/types";
@@ -126,16 +127,9 @@ export function DatabaseHeaderActions({
         }}
         cliCommand={`bex psql ${database.id}`}
         networkingLink={
-          // The IP rules are on Info's Networking card, which Render's note
-          // links as `#networking` too (w6/m1096).
-          <Link
-            to="/databases/$databaseId/info"
-            params={{ databaseId: database.primaryPostgresId ?? database.id }}
-            hash="networking"
-            className="text-foreground underline underline-offset-2"
-          >
-            {t("databases.networkingTitle")}
-          </Link>
+          <DatabaseNetworkingLink
+            databaseId={database.primaryPostgresId ?? database.id}
+          />
         }
         disabled={gate.disabled}
         disabledReason={gate.reason}

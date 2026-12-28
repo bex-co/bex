@@ -1338,7 +1338,7 @@ const enCommon: Record<string, TranslationEntry> = {
     message:
       "External traffic not allowed. Add IP addresses in the {link} section.",
     description:
-      "Connect menu's External tab while no IP rule admits traffic (Render's note); {link} is the Info card holding the IP rules, named as that card is",
+      "Connect menu's External tab, and a Postgres's external strings on Info's Connections card, while no IP rule admits traffic (Render's note); {link} is the Info card holding the IP rules, named as that card is",
   },
   "common.datastoreConnectCliBody": {
     message: "Connect using the {link}",

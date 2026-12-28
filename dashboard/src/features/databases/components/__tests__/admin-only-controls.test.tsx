@@ -96,7 +96,7 @@ describe("a protected Postgres's admin-only controls", () => {
   it("disables the connection-info reveal for a Developer with Render's reason, and sends nothing", async () => {
     adminOnlyAs("developer");
     const user = userEvent.setup();
-    render(<ConnectionInfoPanel id="dpg-orders" poolerEnabled />);
+    render(<ConnectionInfoPanel id="dpg-orders" isPublic poolerEnabled />);
     expect(useAdminOnlyActions).toHaveBeenCalledWith("database", "dpg-orders");
     const button = screen.getByRole("button", {
       name: /reveal connection info/i,
@@ -109,7 +109,9 @@ describe("a protected Postgres's admin-only controls", () => {
 
   it("keeps the reveal for an Admin", async () => {
     const user = userEvent.setup();
-    render(<ConnectionInfoPanel id="dpg-orders" poolerEnabled={false} />);
+    render(
+      <ConnectionInfoPanel id="dpg-orders" isPublic poolerEnabled={false} />,
+    );
     await user.click(
       screen.getByRole("button", { name: /reveal connection info/i }),
     );
@@ -119,7 +121,9 @@ describe("a protected Postgres's admin-only controls", () => {
   it("gives a Viewer the role reason", async () => {
     adminOnlyAs("viewer");
     const user = userEvent.setup();
-    render(<ConnectionInfoPanel id="dpg-orders" poolerEnabled={false} />);
+    render(
+      <ConnectionInfoPanel id="dpg-orders" isPublic poolerEnabled={false} />,
+    );
     const button = screen.getByRole("button", {
       name: /reveal connection info/i,
     });
@@ -129,7 +133,9 @@ describe("a protected Postgres's admin-only controls", () => {
 
   it("reads a raced refusal as the same reason", () => {
     conn.error = codedGraphQLError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED");
-    render(<ConnectionInfoPanel id="dpg-orders" poolerEnabled={false} />);
+    render(
+      <ConnectionInfoPanel id="dpg-orders" isPublic poolerEnabled={false} />,
+    );
     expect(screen.getByRole("alert")).toHaveTextContent(ADMIN_ONLY_REASON);
   });
 

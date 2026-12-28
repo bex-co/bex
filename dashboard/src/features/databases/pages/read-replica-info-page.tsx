@@ -66,8 +66,10 @@ export function ReadReplicaInfoPage() {
       </section>
       <section id="connection" className="scroll-mt-6">
         <ConnectionInfoPanel
-          key={`${database.id}:${database.public}:${database.poolerEnabled}`}
+          key={`${database.id}:${database.poolerEnabled}`}
           id={database.id}
+          // Its Postgres's: bex-api answers the primary's on the replica.
+          isPublic={database.public}
           poolerEnabled={database.poolerEnabled}
         />
       </section>

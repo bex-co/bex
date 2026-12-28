@@ -49,10 +49,16 @@ vi.mock("@/features/databases/components/database-metadata-card", () => ({
 vi.mock("@/features/databases/components/connection-info-panel", () => ({
   // Stateful stand-in: local revealed state must reset when the page remounts
   // ConnectionInfoPanel on a defaultUser rotation (w5/m1056).
-  ConnectionInfoPanel: ({ id }: { id: string }) => {
+  ConnectionInfoPanel: ({
+    id,
+    isPublic,
+  }: {
+    id: string;
+    isPublic: boolean;
+  }) => {
     const [revealed, setRevealed] = useState(false);
     return (
-      <div data-testid="connection-info" data-id={id}>
+      <div data-testid="connection-info" data-id={id} data-public={isPublic}>
         {revealed ? (
           <span>revealed-secret</span>
         ) : (
@@ -150,6 +156,26 @@ describe("DatabaseInfoPage credential rotation remount", () => {
     );
     expect(screen.queryByText("revealed-secret")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reveal" })).toBeInTheDocument();
+  });
+});
+
+// w3-routine/288: the card itself says external traffic is not allowed while
+// no IP rule admits any, so an access change keeps it revealed.
+describe("DatabaseInfoPage access changes", () => {
+  it("tells a revealed Connections card when external access opens and closes", async () => {
+    const user = userEvent.setup();
+    detailState.database = makeDB({ public: false });
+    const { rerender } = render(<DatabaseInfoPage />);
+    const card = () => screen.getByTestId("connection-info");
+    expect(card()).toHaveAttribute("data-public", "false");
+    await user.click(screen.getByRole("button", { name: "Reveal" }));
+
+    for (const isPublic of [true, false]) {
+      detailState.database = makeDB({ public: isPublic });
+      rerender(<DatabaseInfoPage />);
+      expect(card()).toHaveAttribute("data-public", String(isPublic));
+      expect(screen.getByText("revealed-secret")).toBeInTheDocument();
+    }
   });
 });
 

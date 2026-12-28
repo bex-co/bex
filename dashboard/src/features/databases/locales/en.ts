@@ -1231,7 +1231,7 @@ const enDatabases: Record<string, TranslationEntry> = {
   "databases.networkingTitle": {
     message: "Networking",
     description:
-      "Title of the Info page's IP allow list card, Render's own; also the link text of the Connect menu's \"Add IP addresses in the {link} section.\" (w6/m1096)",
+      "Title of the Info page's IP allow list card, Render's own; also the link text of \"Add IP addresses in the {link} section.\" in the Connect menu and on the Connections card (w6/m1096)",
   },
   "databases.accessAllowListHint": {
     message:
