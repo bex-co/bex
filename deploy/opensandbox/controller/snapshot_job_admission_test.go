@@ -36,6 +36,8 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	sandboxv1alpha1 "github.com/alibaba/OpenSandbox/sandbox-k8s/apis/sandbox/v1alpha1"
 )
 
 // bexFile opens a file of the bex checkout.
@@ -96,6 +98,10 @@ func TestSnapshotJobsPassProductionAdmission(t *testing.T) {
 		} else {
 			require.NoError(t, err)
 		}
+		// The stricter policy only records on production so far; here it refuses.
+		if object.GetKind() == "ValidatingAdmissionPolicyBinding" {
+			require.NoError(t, unstructured.SetNestedStringSlice(object.Object, []string{"Deny"}, "spec", "validationActions"))
+		}
 		require.NoError(t, admin.Create(ctx, object))
 	}
 	require.NoError(t, admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: r.SnapshotJobNamespace}}))
@@ -107,7 +113,16 @@ func TestSnapshotJobsPassProductionAdmission(t *testing.T) {
 	controller, err := client.New(asController, client.Options{Scheme: scheme.Scheme})
 	require.NoError(t, err)
 
-	live := jobNamespaceTestSnapshot("live", "tenant-a")
+	// The upstream tests' snapshots, in a workspace's sandbox namespace and with
+	// the image names the controller gives them under production's registry.
+	live := jobNamespaceTestSnapshot("live", "")
+	for _, snapshot := range []*sandboxv1alpha1.SandboxSnapshot{pause, live} {
+		snapshot.Namespace = "tea-00000000000000000000-sandbox"
+		for i, container := range snapshot.Status.Containers {
+			sandbox := &sandboxv1alpha1.BatchSandbox{ObjectMeta: metav1.ObjectMeta{Name: snapshot.Spec.SandboxName, Generation: 2}}
+			snapshot.Status.Containers[i].ImageURI = r.snapshotImageURI(snapshot, sandbox, container.ContainerName)
+		}
+	}
 	for _, node := range []string{"bex-sandbox-2rntg-6hhdw", "bm-bex-3121194"} {
 		pause.Status.SourceNodeName, live.Status.SourceNodeName = node, node
 		jobs := map[string]*batchv1.Job{}

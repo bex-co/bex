@@ -24,6 +24,8 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -74,6 +76,7 @@ func sandboxSnapshotJob() *batchv1.Job {
 				{Name: "registry-creds", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "bex-snapshot-push"}}},
 				hostPath("docker-data", "/var/lib/kubelet/pods/0b5f3a52-6a4c-4c43-9d2a-3a1f6c1f9f10/volumes/kubernetes.io~empty-dir/bex-docker-data", new(corev1.HostPathDirectory)),
 			},
+			AutomountServiceAccountToken: new(false),
 		}}},
 	}
 }
@@ -87,6 +90,10 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 		admin, err := client.New(config, client.Options{Scheme: k8sClient.Scheme()})
 		Expect(err).NotTo(HaveOccurred())
 		for _, object := range yamlObjects("../../../../deploy/gitops/overlays/prod/sandbox-snapshot-job-admission.yaml") {
+			// The stricter policy only records on production so far; here it refuses.
+			if object.GetKind() == "ValidatingAdmissionPolicyBinding" {
+				Expect(unstructured.SetNestedStringSlice(object.Object, []string{"Deny"}, "spec", "validationActions")).To(Succeed())
+			}
 			Expect(admin.Create(ctx, object)).To(Succeed())
 		}
 		Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "opensandbox-snapshot"}})).To(Succeed())
@@ -132,8 +139,12 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 		const (
 			node    = "must be bound to a sandbox node"
 			program = "must run the image committer"
+			target  = "must name one sandbox"
 			mounts  = "may mount only"
 			rights  = "may not run privileged"
+
+			sandboxes = "tea-00000000000000000000-sandbox"
+			snapshots = "zot.bex-registry.svc:5000/snapshots/"
 		)
 		type podChange = func(*corev1.PodSpec)
 		committer := func(change func(*corev1.Container)) podChange {
@@ -149,6 +160,26 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 		}
 		onNode := func(name string) podChange { return func(p *corev1.PodSpec) { p.NodeName = name } }
 		image := func(ref string) podChange { return committer(func(c *corev1.Container) { c.Image = ref }) }
+		args := func(args ...string) podChange { return committer(func(c *corev1.Container) { c.Args = args }) }
+		probe := func(handler corev1.ProbeHandler) podChange {
+			return committer(func(c *corev1.Container) { c.ReadinessProbe = &corev1.Probe{ProbeHandler: handler} })
+		}
+		dockerData := func(value string) podChange {
+			return committer(func(c *corev1.Container) { c.Env[len(c.Env)-1].Value = value })
+		}
+		for name, change := range map[string]podChange{
+			"two containers":           args("sbx-0", sandboxes, "sandbox:"+snapshots+sandboxes+"/sbx-sandbox:snap-gen2", "web:"+snapshots+sandboxes+"/sbx-web:snap-gen2"),
+			"an unpause":               args("unpause", "sbx-0", sandboxes, "sandbox"),
+			"a stop":                   args("stop", "sbx-0", sandboxes, "sandbox", "web"),
+			"no probe":                 committer(func(c *corev1.Container) { c.ReadinessProbe = nil }),
+			"no Docker data":           committer(func(c *corev1.Container) { c.Env, c.VolumeMounts = c.Env[:len(c.Env)-1], c.VolumeMounts[:3] }),
+			"no push Secret":           committer(func(c *corev1.Container) { c.VolumeMounts = c.VolumeMounts[:2] }),
+			"another container's data": dockerData("web:/run/bex/docker-data"),
+		} {
+			job := sandboxSnapshotJob()
+			change(&job.Spec.Template.Spec)
+			Expect(create(job)).To(Succeed(), name)
+		}
 		for name, refused := range map[string]struct {
 			change podChange
 			rule   string
@@ -167,7 +198,12 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 			"variables from a Secret": {committer(func(c *corev1.Container) {
 				c.EnvFrom = []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "s"}}}}
 			}), program},
-			"another probe": {committer(func(c *corev1.Container) { c.ReadinessProbe.Exec.Command = []string{"id"} }), program},
+			"another probe":                               {committer(func(c *corev1.Container) { c.ReadinessProbe.Exec.Command = []string{"id"} }), program},
+			"a probe over HTTP":                           {probe(corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Host: "192.0.2.10", Port: intstr.FromInt32(80)}}), program},
+			"a probe over TCP":                            {probe(corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Host: "192.0.2.10", Port: intstr.FromInt32(80)}}), program},
+			"a probe over gRPC":                           {probe(corev1.ProbeHandler{GRPC: &corev1.GRPCAction{Port: 80}}), program},
+			"Docker's data from another directory":        {dockerData("sandbox:/var/run/opensandbox/registry"), program},
+			"Docker's data from a directory with a colon": {dockerData("sandbox:/var/run/opensandbox/registry/x:/run/bex/docker-data"), program},
 			"a liveness probe": {committer(func(c *corev1.Container) {
 				c.LivenessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"id"}}}}
 			}), program},
@@ -181,13 +217,25 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 				p.InitContainers = []corev1.Container{{Name: "first", Image: p.Containers[0].Image}}
 			}, program},
 
-			"the node's disk":          {nodePath("/"), mounts},
-			"a directory of the node":  {nodePath("/etc/kubernetes"), mounts},
-			"every Pod's volumes":      {nodePath("/var/lib/kubelet/pods"), mounts},
-			"another volume of a Pod":  {nodePath("/var/lib/kubelet/pods/0b5f3a52-6a4c-4c43-9d2a-3a1f6c1f9f10/volumes/kubernetes.io~projected/token"), mounts},
-			"another Secret":           {volume(corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "other"}}), mounts},
-			"a claim":                  {volume(corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "c"}}), mounts},
-			"a mount over the program": {committer(func(c *corev1.Container) { c.VolumeMounts[3].MountPath = "/usr/local/bin" }), mounts},
+			"no arguments":                      {args(), target},
+			"no image":                          {args("sbx-0", sandboxes), target},
+			"another repository":                {args("sbx-0", sandboxes, "sandbox:zot.bex-registry.svc:5000/app:gen-7"), target},
+			"another namespace's repository":    {args("sbx-0", sandboxes, "sandbox:"+snapshots+"tea-11111111111111111111-sandbox/sbx-sandbox:snap-gen2"), target},
+			"a path out of the repository":      {args("sbx-0", sandboxes, "sandbox:"+snapshots+sandboxes+"/../app:gen-7"), target},
+			"another image registry":            {args("sbx-0", sandboxes, "sandbox:registry.example.com/snapshots/"+sandboxes+"/sbx-sandbox:snap-gen2"), target},
+			"a second image elsewhere":          {args("sbx-0", sandboxes, "sandbox:"+snapshots+sandboxes+"/sbx-sandbox:snap-gen2", "web:registry.example.com/app:1"), target},
+			"a Pod that is no sandbox":          {args("web-0", "monitoring", "web:"+snapshots+"monitoring/web:snap-gen2"), target},
+			"stopping a Pod that is no sandbox": {args("stop", "web-0", "monitoring", "web"), target},
+
+			"the node's disk":                          {nodePath("/"), mounts},
+			"a directory of the node":                  {nodePath("/etc/kubernetes"), mounts},
+			"every Pod's volumes":                      {nodePath("/var/lib/kubelet/pods"), mounts},
+			"another volume of a Pod":                  {nodePath("/var/lib/kubelet/pods/0b5f3a52-6a4c-4c43-9d2a-3a1f6c1f9f10/volumes/kubernetes.io~projected/token"), mounts},
+			"another Secret":                           {volume(corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "other"}}), mounts},
+			"a claim":                                  {volume(corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "c"}}), mounts},
+			"a mount over the program":                 {committer(func(c *corev1.Container) { c.VolumeMounts[3].MountPath = "/usr/local/bin" }), mounts},
+			"the push Secret at another path":          {committer(func(c *corev1.Container) { c.VolumeMounts[3].Name = "registry-creds" }), mounts},
+			"another volume at the push Secret's path": {committer(func(c *corev1.Container) { c.VolumeMounts[2].Name = "docker-data" }), mounts},
 
 			"privileged": {committer(func(c *corev1.Container) {
 				c.SecurityContext = &corev1.SecurityContext{Privileged: new(true), Capabilities: c.SecurityContext.Capabilities}
@@ -199,6 +247,14 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 			"the node's processes":     {func(p *corev1.PodSpec) { p.HostPID = true }, rights},
 			"the node's IPC":           {func(p *corev1.PodSpec) { p.HostIPC = true }, rights},
 			"a ServiceAccount":         {func(p *corev1.PodSpec) { p.ServiceAccountName = "other" }, rights},
+			"a ServiceAccount token":   {func(p *corev1.PodSpec) { p.AutomountServiceAccountToken = new(true) }, rights},
+			"the default token":        {func(p *corev1.PodSpec) { p.AutomountServiceAccountToken = nil }, rights},
+			"names of its own": {func(p *corev1.PodSpec) {
+				p.HostAliases = []corev1.HostAlias{{IP: "192.0.2.10", Hostnames: []string{"zot.bex-registry.svc"}}}
+			}, rights},
+			"a DNS server of its own": {func(p *corev1.PodSpec) { p.DNSConfig = &corev1.PodDNSConfig{Nameservers: []string{"192.0.2.10"}} }, rights},
+			"a port":                  {committer(func(c *corev1.Container) { c.Ports = []corev1.ContainerPort{{ContainerPort: 80}} }), rights},
+			"a port of the node":      {committer(func(c *corev1.Container) { c.Ports = []corev1.ContainerPort{{ContainerPort: 80, HostPort: 80}} }), rights},
 		} {
 			job := sandboxSnapshotJob()
 			refused.change(&job.Spec.Template.Spec)
