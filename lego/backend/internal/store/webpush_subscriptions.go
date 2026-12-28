@@ -49,6 +49,7 @@ type WebPushSubscription struct {
 	Auth             string     `json:"-"`
 	EndpointDigest   string     `json:"-"`
 	SessionID        string     `json:"-"`
+	Language         string     `json:"-"`
 	PreferenceID     string     `json:"preferenceRef,omitempty"`
 	RevokedAt        *time.Time `json:"-"`
 	CreatedAt        time.Time  `json:"createdAt"`
@@ -116,8 +117,8 @@ func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubs
 	sub.EndpointDigest = digest
 	err = tx.QueryRow(ctx, `
 		INSERT INTO webpush_subscriptions
-			(tenant_id, subject, browser_id, endpoint, p256dh, auth, endpoint_digest, session_id, session_expires_at, preference_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+			(tenant_id, subject, browser_id, endpoint, p256dh, auth, endpoint_digest, session_id, language, session_expires_at, preference_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
 			(SELECT max(session_expires_at) FROM webpush_subscriptions WHERE session_id = $8 AND $8 <> ''),
 			(SELECT id FROM notification_settings WHERE tenant_id = $1 AND subject = $2))
 		ON CONFLICT (tenant_id, subject, browser_id) DO UPDATE SET
@@ -126,6 +127,7 @@ func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubs
 			auth = EXCLUDED.auth,
 			endpoint_digest = EXCLUDED.endpoint_digest,
 			session_id = EXCLUDED.session_id,
+			language = EXCLUDED.language,
 			session_expires_at = EXCLUDED.session_expires_at,
 			session_checked_at = EXCLUDED.session_checked_at,
 			preference_id = EXCLUDED.preference_id,
@@ -135,7 +137,7 @@ func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubs
 			updated_at = now(),
 			last_registered_at = now()
 		RETURNING COALESCE(preference_id, ''), revoked_at, created_at, updated_at, last_registered_at`,
-		sub.TenantID, sub.Subject, sub.BrowserID, sub.Endpoint, sub.P256dh, sub.Auth, digest, sub.SessionID,
+		sub.TenantID, sub.Subject, sub.BrowserID, sub.Endpoint, sub.P256dh, sub.Auth, digest, sub.SessionID, sub.Language,
 	).Scan(&sub.PreferenceID, &sub.RevokedAt, &sub.CreatedAt, &sub.UpdatedAt, &sub.LastRegisteredAt)
 	if err != nil {
 		return WebPushSubscription{}, classifyWebPushSubscriptionError(err)

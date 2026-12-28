@@ -127,10 +127,10 @@ func TestObservedOutageNamesItsCause(t *testing.T) {
 }
 
 // One crash of a service with a disk on its deploy records one server_failed,
-// which names the exit on the feed and in the sentence its email and push read,
-// and one server_available once the served release is back. A service that
-// sleeps, and crashes as it wakes, records the same (w4/m230); an instance that
-// served before it crashed has recorded its own exit, and the outage adds none.
+// which names the exit on the feed and in what its email and push read, and one
+// server_available once the served release is back. A service that sleeps, and
+// crashes as it wakes, records the same (w4/m230); an instance that served
+// before it crashed has recorded its own exit, and the outage adds none.
 func TestPGACrashOnADeployRecordsOneFailureNamedByItsExit(t *testing.T) {
 	st, _, tenant := openDatastoreTestStore(t)
 	ctx := context.Background()
@@ -149,21 +149,22 @@ func TestPGACrashOnADeployRecordsOneFailureNamedByItsExit(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name     string
-		wake     bool
-		down     func(at time.Time) *appv1alpha1.App
-		reason   string
-		sentence string
+		name   string
+		wake   bool
+		down   func(at time.Time) *appv1alpha1.App
+		reason string
+		// value is the exit status or the memory limit.
+		value string
 		// instance is whether the event is the instance's own exit.
 		instance bool
 	}{
-		{"exit-7", false, deploying(crash, rolloutExit(2, 7, false)), EventReasonNonZeroExit, "An instance exited with status 7.", false},
-		{"exit-0", false, deploying(crash, rolloutExit(2, 0, false)), EventReasonEarlyExit, "An instance exited early, with status 0. A service is expected to keep running.", false},
-		{"oom", false, deploying(crash, rolloutExit(2, 137, true)), EventReasonOOMKilled, "An instance ran out of memory (512MB limit).", false},
+		{"exit-7", false, deploying(crash, rolloutExit(2, 7, false)), EventReasonNonZeroExit, "7", false},
+		{"exit-0", false, deploying(crash, rolloutExit(2, 0, false)), EventReasonEarlyExit, "", false},
+		{"oom", false, deploying(crash, rolloutExit(2, 137, true)), EventReasonOOMKilled, "512MB", false},
 		{"image-pull", false, deploying(appv1alpha1.ReasonImagePullBackOff, nil), EventReasonImagePullBackoff, "", false},
 		{"config", false, deploying(appv1alpha1.ReasonCreateContainerConfigError, nil), "", "", false},
-		{"wake", true, waking(false), EventReasonNonZeroExit, "An instance exited with status 3.", false},
-		{"wake-served", true, waking(true), EventReasonNonZeroExit, "An instance exited with status 3.", true},
+		{"wake", true, waking(false), EventReasonNonZeroExit, "3", false},
+		{"wake-served", true, waking(true), EventReasonNonZeroExit, "3", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: "outage-" + tc.name, Image: "traefik/whoami", Branch: "main", Port: 80, Replicas: 1, Tier: "starter"})
@@ -210,10 +211,10 @@ func TestPGACrashOnADeployRecordsOneFailureNamedByItsExit(t *testing.T) {
 			}
 			feed := WebhookEventRow{Key: failed.Key, Source: EventSourceFact, FactType: failed.FactType, ReasonCode: failed.ReasonCode}
 			messages, err := st.AlertFactMessages(ctx, []WebhookEventRow{feed})
-			if err != nil || messages[failed.Key] != tc.sentence {
-				t.Errorf("alert sentence = %q (%v), want %q", messages[failed.Key], err, tc.sentence)
+			if err != nil || messages[failed.Key] != tc.value {
+				t.Errorf("alert value = %q (%v), want %q", messages[failed.Key], err, tc.value)
 			}
-			if IsExitFailure(feed) != (tc.sentence != "") {
+			if exited := tc.value != "" || tc.name == "exit-0"; IsExitFailure(feed) != exited {
 				t.Errorf("IsExitFailure = %v for %q", IsExitFailure(feed), tc.reason)
 			}
 		})

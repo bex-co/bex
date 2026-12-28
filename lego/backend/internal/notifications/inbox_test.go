@@ -70,7 +70,7 @@ func inboxFixture(t *testing.T) (*Service, *fakeStore, context.Context, string, 
 func TestNotificationInboxIsCallerScopedAndSafe(t *testing.T) {
 	svc, _, ctx, ownID, foreignID := inboxFixture(t)
 
-	items, err := svc.ListNotificationInbox(ctx, 1)
+	items, err := svc.ListNotificationInbox(ctx, 1, "")
 	if err != nil {
 		t.Fatalf("ListNotificationInbox: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestNotificationInboxIsCallerScopedAndSafe(t *testing.T) {
 func TestNotificationInboxValidatesPublicInputs(t *testing.T) {
 	svc, _, ctx, _, _ := inboxFixture(t)
 	for _, limit := range []int{0, 101} {
-		if _, err := svc.ListNotificationInbox(ctx, limit); !errors.Is(err, core.ErrBadRequest) {
+		if _, err := svc.ListNotificationInbox(ctx, limit, ""); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("ListNotificationInbox(%d) error = %v, want bad request", limit, err)
 		}
 	}

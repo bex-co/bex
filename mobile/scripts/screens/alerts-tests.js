@@ -231,7 +231,11 @@ test("the native subscription transport sends explicit workspace on list, regist
     const {
       ApolloNotificationSubscriptionClient,
     } = require("../../src/features/notifications/graphql-client");
-    const api = new ApolloNotificationSubscriptionClient(f.client, "tea-b");
+    const api = new ApolloNotificationSubscriptionClient(
+      f.client,
+      "tea-b",
+      () => "ja",
+    );
     const listing = api.list();
     const listed = await replyNotification(
       f,
@@ -265,6 +269,7 @@ test("the native subscription transport sends explicit workspace on list, regist
     );
     assert.deepEqual(registered.operation.variables, {
       ...input,
+      language: "ja",
       ownerId: "tea-b",
     });
     await registering;
@@ -401,8 +406,8 @@ test("an alert's left edge has a width before and after it is read, here or on a
     await f.close();
   }
 });
-/** The Alerts tab with the inbox read, and alerts of two services in it. */
-async function openAlerts() {
+/** The Alerts tab with the inbox read: by default, alerts of two services. */
+async function openAlerts(inbox = deployFailures()) {
   const {
     NotificationInboxScreen,
   } = require("../../src/features/notifications/notifications-screen");
@@ -413,7 +418,7 @@ async function openAlerts() {
   );
   await f.reply("MobileWorkspaces", workspaceData());
   await f.reply("MobileViewerCapabilities", capabilityData());
-  await replyNotification(f, "MobileNotificationInbox", deployFailures());
+  await replyNotification(f, "MobileNotificationInbox", inbox);
   return f;
 }
 const deployFailures = (...services) =>
@@ -428,6 +433,39 @@ const deployFailures = (...services) =>
       readAt: name === "web" ? "2026-12-28T09:00:00Z" : null,
     })),
   );
+test("an event this app does not know is an alert in the server's words, and opens its route", async () => {
+  const row = (id, event, deepLink) => ({
+    id,
+    event,
+    title: `Title ${id}`,
+    body: `Text ${id}`,
+    deepLink,
+    occurredAt: "2026-12-28T00:00:00Z",
+    readAt: null,
+  });
+  const f = await openAlerts(
+    inboxData([
+      row("known", "DEPLOY_FAILED", "/services/srv-one"),
+      row("newer", "DISK_NEARLY_FULL", "/services/srv-two"),
+      row("elsewhere", "DISK_NEARLY_FULL", "/billing/two"),
+    ]),
+  );
+  try {
+    const text = treeText(f.root);
+    for (const id of ["known", "newer"])
+      assert.ok(
+        text.includes(`Title ${id}`) && text.includes(`Text ${id}`),
+        text,
+      );
+    assert.ok(!text.includes("elsewhere"), "the app has no such screen");
+    routes.length = 0;
+    const { items, open } = f.observed.notifications;
+    await React.act(async () => open(items.find(({ id }) => id === "newer")));
+    assert.deepEqual(routes, ["/services/srv-two"]);
+  } finally {
+    await f.close();
+  }
+});
 test("a screen reader names an alert by its title, text and time, and says that it is unread", async () => {
   const { formatTimestamp } = require("../../src/common/format-util");
   const f = await openAlerts();

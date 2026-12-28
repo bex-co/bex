@@ -6,6 +6,7 @@ import {
   MobileRegisterNotificationDeviceSubscriptionDocument,
   MobileUnregisterNotificationDeviceSubscriptionDocument,
 } from "@/generated-graphql";
+import type { SupportedLanguage } from "@/common/preferences/preferences";
 import type { DeviceSubscriptionClient } from "./registration-controller";
 import type { RemoteNotificationInboxItem } from "./inbox-store";
 
@@ -13,6 +14,8 @@ export class ApolloNotificationSubscriptionClient implements DeviceSubscriptionC
   constructor(
     private readonly client: ApolloClient,
     private readonly workspaceId: string,
+    /** The language the app is in, for the server to write alerts in. */
+    private readonly language: () => SupportedLanguage,
   ) {}
 
   async list(): Promise<{ available: boolean }> {
@@ -33,7 +36,11 @@ export class ApolloNotificationSubscriptionClient implements DeviceSubscriptionC
   }): Promise<void> {
     await this.client.mutate({
       mutation: MobileRegisterNotificationDeviceSubscriptionDocument,
-      variables: { ...input, ownerId: this.workspaceId },
+      variables: {
+        ...input,
+        language: this.language(),
+        ownerId: this.workspaceId,
+      },
     });
   }
 
@@ -51,7 +58,11 @@ export class ApolloNotificationSubscriptionClient implements DeviceSubscriptionC
   async inbox(limit = 100): Promise<RemoteNotificationInboxItem[]> {
     const result = await this.client.query({
       query: MobileNotificationInboxDocument,
-      variables: { limit, ownerId: this.workspaceId },
+      variables: {
+        limit,
+        language: this.language(),
+        ownerId: this.workspaceId,
+      },
       fetchPolicy: "network-only",
     });
     return (result.data?.notificationInbox ?? []).map((item) => ({

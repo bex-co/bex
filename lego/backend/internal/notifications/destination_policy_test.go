@@ -262,7 +262,7 @@ func TestInboxFollowsDestinationAccess(t *testing.T) {
 		} {
 			svc := newTestService(seed(), fakeWorkspace{"alice": "tea-a"}, nil, nil)
 			svc.Base.Authz = tc.grants
-			rows, err := svc.ListNotificationInbox(ctx, 50)
+			rows, err := svc.ListNotificationInbox(ctx, 50, "")
 			if err != nil {
 				t.Fatalf("%s list: %v", tc.name, err)
 			}
@@ -287,7 +287,7 @@ func TestInboxFollowsDestinationAccess(t *testing.T) {
 		})
 		svc := newTestService(st, fakeWorkspace{"alice": "tea-a"}, nil, nil)
 		svc.Base.Authz = grantSetChecker{core.RelCanOperate: true} // contributor: no can_create
-		rows, err := svc.ListNotificationInbox(ctx, 50)
+		rows, err := svc.ListNotificationInbox(ctx, 50, "")
 		if err != nil {
 			t.Fatalf("contributor list: %v", err)
 		}
@@ -304,7 +304,7 @@ func TestInboxFollowsDestinationAccess(t *testing.T) {
 	t.Run("checker outage suppresses gated rows (fail closed)", func(t *testing.T) {
 		svc := newTestService(seed(), fakeWorkspace{"alice": "tea-a"}, nil, nil)
 		svc.Base.Authz = erroringOperateChecker{}
-		rows, err := svc.ListNotificationInbox(ctx, 50)
+		rows, err := svc.ListNotificationInbox(ctx, 50, "")
 		if err != nil {
 			t.Fatalf("list under outage: %v", err)
 		}

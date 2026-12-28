@@ -20,7 +20,7 @@ export const notificationEvents = [
   "postgres_upgrade_failed",
 ] as const;
 
-export type NotificationEvent = (typeof notificationEvents)[number];
+type NotificationEvent = (typeof notificationEvents)[number];
 type DashboardRoute = `/automations/aut-${string}`;
 export type NotificationRoute =
   | `/services/srv-${string}`
@@ -41,6 +41,7 @@ export type NotificationEnvelope = {
 };
 
 const eventSet = new Set<string>(notificationEvents);
+const eventName = /^[a-z][a-z0-9_]{0,63}$/;
 const notificationId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const bindingID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 const routes = [
@@ -50,6 +51,34 @@ const routes = [
   /^\/sessions\/ags-[a-z0-9]{1,64}$/,
   /^\/automations\/aut-[a-z0-9]{1,64}$/,
 ];
+
+const isId = (value: unknown): value is string =>
+  typeof value === "string" && notificationId.test(value);
+const isRoute = (value: unknown): value is NotificationRoute =>
+  typeof value === "string" &&
+  !value.includes("?") &&
+  !value.includes("#") &&
+  !value.includes("..") &&
+  routes.some((pattern) => pattern.test(value));
+
+/**
+ * Whether an inbox item names an alert and one of the app's own routes. Its
+ * event can be one that a newer server added, for which the server's words are
+ * all there is to show: the inbox comes from the authenticated API, unlike the
+ * content of a push, whose events are a closed list.
+ */
+export function hasInboxDestination(item: {
+  id?: unknown;
+  event?: unknown;
+  route?: unknown;
+}): boolean {
+  return (
+    isId(item.id) &&
+    typeof item.event === "string" &&
+    eventName.test(item.event) &&
+    isRoute(item.route)
+  );
+}
 
 export function parseNotificationEnvelope(
   value: unknown,
@@ -63,12 +92,7 @@ export function parseNotificationEnvelope(
   )
     return null;
   if (record.schema !== "bex.notification.v1") return null;
-  if (
-    typeof record.notificationId !== "string" ||
-    !notificationId.test(record.notificationId)
-  ) {
-    return null;
-  }
+  if (!isId(record.notificationId)) return null;
   if (typeof record.event !== "string" || !eventSet.has(record.event)) {
     return null;
   }
@@ -82,16 +106,7 @@ export function parseNotificationEnvelope(
   ) {
     return null;
   }
-  const route = record.route;
-  if (
-    typeof route !== "string" ||
-    route.includes("?") ||
-    route.includes("#") ||
-    route.includes("..") ||
-    !routes.some((pattern) => pattern.test(route))
-  ) {
-    return null;
-  }
+  if (!isRoute(record.route)) return null;
   return record as NotificationEnvelope;
 }
 

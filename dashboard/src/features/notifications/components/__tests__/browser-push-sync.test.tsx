@@ -1,8 +1,9 @@
-import { beforeEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AppToaster } from "@/common/providers/app-toaster";
 import { useSignIn } from "@/common/hooks/use-account-id";
+import i18n from "@/i18n/init";
 import { BrowserPushSync } from "@/features/notifications/components/browser-push-sync";
 
 const push = vi.hoisted(() => ({
@@ -23,6 +24,10 @@ beforeEach(() => {
   vi.stubGlobal("Notification", {
     requestPermission: vi.fn().mockResolvedValue("granted"),
   });
+});
+
+afterEach(async () => {
+  await act(() => i18n.changeLanguage("en"));
 });
 
 const page = (
@@ -86,6 +91,45 @@ it("syncs once per session of the account", () => {
     first,
     next,
   ]);
+});
+
+it("syncs again when the dashboard's language changes", async () => {
+  render(<BrowserPushSync />);
+  expect(push.syncBrowserPush).toHaveBeenCalledTimes(1);
+  await act(() => i18n.changeLanguage("zh"));
+  expect(push.syncBrowserPush).toHaveBeenCalledTimes(2);
+});
+
+it("makes an offer the language changed under, and none to the next account", async () => {
+  const answers: ((refused: unknown) => void)[] = [];
+  push.syncBrowserPush.mockImplementation(
+    () => new Promise((resolve) => answers.push(resolve)),
+  );
+  const refused = { vapidPublicKey: "key", workspaces: ["tea-a"] };
+  const tree = () => (
+    <>
+      <AppToaster />
+      <BrowserPushSync />
+    </>
+  );
+  const { rerender } = render(tree());
+  await act(() => i18n.changeLanguage("zh"));
+  expect(answers).toHaveLength(2);
+  await act(async () => answers[0](refused));
+  // The second one finds the choice forgotten.
+  await act(async () => answers[1](null));
+  const offer = () =>
+    screen.queryByRole("button", { name: "在此浏览器启用" });
+  await waitFor(() => expect(offer()).toBeInTheDocument());
+
+  vi.mocked(useSignIn).mockReturnValue(next);
+  rerender(tree());
+  vi.mocked(useSignIn).mockReturnValue({ account: "usr-b", session: "sess-b" });
+  rerender(tree());
+  await waitFor(() => expect(offer()).toBeNull());
+  await act(async () => answers[2](refused));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(offer()).toBeNull();
 });
 
 it("does nothing while no account is signed in", () => {

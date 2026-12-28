@@ -1,13 +1,12 @@
 import {
-  parseNotificationEnvelope,
+  hasInboxDestination,
   type NotificationEnvelope,
-  type NotificationEvent,
   type NotificationRoute,
 } from "./deep-link";
 
 export type NotificationInboxItem = {
   id: string;
-  event: NotificationEvent;
+  event: string;
   route: NotificationRoute;
   title: string;
   body: string;
@@ -15,15 +14,10 @@ export type NotificationInboxItem = {
   read: boolean;
 };
 
-export type RemoteNotificationInboxItem = {
-  id: string;
-  event: string;
-  route: string;
-  title: string;
-  body: string;
-  receivedAt: number;
-  read: boolean;
-};
+export type RemoteNotificationInboxItem = Omit<
+  NotificationInboxItem,
+  "route"
+> & { route: string };
 
 export interface KeyValueStorage {
   getItem(key: string): Promise<string | null>;
@@ -34,20 +28,8 @@ export interface KeyValueStorage {
 const isItem = (value: unknown): value is NotificationInboxItem => {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<NotificationInboxItem>;
-  const envelope = parseNotificationEnvelope({
-    schema: "bex.notification.v1",
-    notificationId: item.id,
-    event: item.event,
-    route: item.route,
-    subject: "stored-subject",
-    workspaceId: "stored-workspace",
-    sessionId: "stored-session",
-  });
   return (
-    envelope !== null &&
-    typeof item.id === "string" &&
-    typeof item.event === "string" &&
-    typeof item.route === "string" &&
+    hasInboxDestination(item) &&
     typeof item.title === "string" &&
     typeof item.body === "string" &&
     typeof item.receivedAt === "number" &&
@@ -142,29 +124,12 @@ export class NotificationInboxStore {
       const existing = await this.list();
       const byID = new Map(existing.map((item) => [item.id, item]));
       for (const candidate of remote.slice(0, this.limit)) {
-        const envelope = parseNotificationEnvelope({
-          schema: "bex.notification.v1",
-          notificationId: candidate.id,
-          event: candidate.event,
-          route: candidate.route,
-          subject: "stored-subject",
-          workspaceId: "stored-workspace",
-          sessionId: "stored-session",
-        });
-        if (
-          !envelope ||
-          typeof candidate.title !== "string" ||
-          typeof candidate.body !== "string" ||
-          !Number.isFinite(candidate.receivedAt) ||
-          typeof candidate.read !== "boolean"
-        ) {
-          continue;
-        }
+        if (!isItem(candidate)) continue;
         const previous = byID.get(candidate.id);
         byID.set(candidate.id, {
-          id: envelope.notificationId,
-          event: envelope.event,
-          route: envelope.route,
+          id: candidate.id,
+          event: candidate.event,
+          route: candidate.route,
           title: candidate.title.slice(0, 200),
           body: candidate.body.slice(0, 2_000),
           receivedAt: candidate.receivedAt,

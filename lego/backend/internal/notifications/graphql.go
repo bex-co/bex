@@ -350,11 +350,12 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		"notificationInbox": &graphql.Field{
 			Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(pushNotificationGQLType))),
 			Args: graphql.FieldConfigArgument{
-				"ownerId": gqlutil.Arg(graphql.String),
-				"limit":   &graphql.ArgumentConfig{Type: graphql.Int, DefaultValue: defaultNotificationInboxLimit},
+				"ownerId":  gqlutil.Arg(graphql.String),
+				"limit":    &graphql.ArgumentConfig{Type: graphql.Int, DefaultValue: defaultNotificationInboxLimit},
+				"language": &graphql.ArgumentConfig{Type: graphql.String, Description: "Write the titles and bodies in this language, a tag such as ja. English when left out, and for a language bex does not write."},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.ListNotificationInbox(core.WithWorkspace(p.Context, gqlutil.Str(p.Args, "ownerId")), p.Args["limit"].(int))
+				return s.ListNotificationInbox(core.WithWorkspace(p.Context, gqlutil.Str(p.Args, "ownerId")), p.Args["limit"].(int), gqlutil.Str(p.Args, "language"))
 			},
 		},
 		"unreadPushNotificationCount": &graphql.Field{
@@ -366,6 +367,8 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		},
 	}
 }
+
+const alertLanguageArg = "The language to write this destination's alerts in, a tag such as ja. English when left out, and for a language bex does not write."
 
 // GraphQLMutation contributes the `updateNotificationSettings` mutation.
 func (s *Service) GraphQLMutation() graphql.Fields {
@@ -434,11 +437,13 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"provider":  gqlutil.ReqArg(graphql.String),
 				"platform":  gqlutil.ReqArg(graphql.String),
 				"token":     gqlutil.ReqArg(graphql.String),
+				"language":  &graphql.ArgumentConfig{Type: graphql.String, Description: alertLanguageArg},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.RegisterDeviceSubscription(core.WithWorkspace(p.Context, gqlutil.Str(p.Args, "ownerId")), RegisterDeviceInput{
 					DeviceID: p.Args["deviceId"].(string), Provider: p.Args["provider"].(string),
 					SessionID: p.Args["sessionId"].(string), Platform: p.Args["platform"].(string), Token: p.Args["token"].(string),
+					Language: gqlutil.Str(p.Args, "language"),
 				})
 			},
 		},
@@ -480,11 +485,13 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"endpoint":  gqlutil.ReqArg(graphql.String),
 				"p256dh":    gqlutil.ReqArg(graphql.String),
 				"auth":      gqlutil.ReqArg(graphql.String),
+				"language":  &graphql.ArgumentConfig{Type: graphql.String, Description: alertLanguageArg},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.RegisterWebPushSubscription(core.WithWorkspace(p.Context, gqlutil.Str(p.Args, "ownerId")), RegisterWebPushInput{
 					BrowserID: p.Args["browserId"].(string), Endpoint: p.Args["endpoint"].(string),
 					P256dh: p.Args["p256dh"].(string), Auth: p.Args["auth"].(string),
+					Language: gqlutil.Str(p.Args, "language"),
 				})
 			},
 		},

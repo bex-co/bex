@@ -51,6 +51,17 @@ type PushRecipient struct {
 	CreatedAt time.Time
 }
 
+// AlertText is which of its texts an alert has, with the values in it, so that
+// each reader gets it in their own language. The notifications package holds
+// the words. It is empty for a row from before migration 0468.
+type AlertText struct {
+	Key string `json:"key,omitempty"`
+	// Name is the resource's, as it was at the event.
+	Name string `json:"name,omitempty"`
+	// Detail is the text's own value, such as an exit status.
+	Detail string `json:"detail,omitempty"`
+}
+
 // PushNotification is one durable logical inbox item. It is intentionally
 // thin and token-free; clients fetch details through the authenticated API.
 type PushNotification struct {
@@ -59,16 +70,18 @@ type PushNotification struct {
 	SourceEventKey string
 	EventID        string
 	EventType      string
-	Title          string
-	Body           string
-	Urgency        string
-	ResourceKind   string
-	ResourceID     string
-	DeepLink       string
-	OccurredAt     time.Time
-	DeliverAt      time.Time
-	CreatedAt      time.Time
-	ReadAt         *time.Time
+	// Title and Body are Text in English.
+	Title        string
+	Body         string
+	Text         AlertText
+	Urgency      string
+	ResourceKind string
+	ResourceID   string
+	DeepLink     string
+	OccurredAt   time.Time
+	DeliverAt    time.Time
+	CreatedAt    time.Time
+	ReadAt       *time.Time
 }
 
 // defaultPushInboxPage is the mobile inbox's default page — deliberately
@@ -90,7 +103,7 @@ func (s *PGStore) ListOwnPushNotifications(ctx context.Context, tenantID, subjec
 		limit = defaultPushInboxPage
 	}
 	limit = min(limit, core.MaxPageLimit)
-	rows, err := s.Pool.Query(ctx, `SELECT tenant_id,subject,source_event_key,event_id,event_type,title,body,urgency,resource_kind,resource_id,deep_link,occurred_at,deliver_at,created_at,read_at
+	rows, err := s.Pool.Query(ctx, `SELECT tenant_id,subject,source_event_key,event_id,event_type,title,body,alert_text,urgency,resource_kind,resource_id,deep_link,occurred_at,deliver_at,created_at,read_at
 	 FROM push_notifications WHERE tenant_id=$1 AND subject=$2 AND ($4::text[] IS NULL OR event_type <> ALL($4))
 	 ORDER BY occurred_at DESC,event_id DESC LIMIT $3`, tenantID, subject, limit, excludeEvents)
 	if err != nil {
@@ -100,7 +113,7 @@ func (s *PGStore) ListOwnPushNotifications(ctx context.Context, tenantID, subjec
 	var out []PushNotification
 	for rows.Next() {
 		var n PushNotification
-		if err := rows.Scan(&n.TenantID, &n.Subject, &n.SourceEventKey, &n.EventID, &n.EventType, &n.Title, &n.Body, &n.Urgency, &n.ResourceKind, &n.ResourceID, &n.DeepLink, &n.OccurredAt, &n.DeliverAt, &n.CreatedAt, &n.ReadAt); err != nil {
+		if err := rows.Scan(&n.TenantID, &n.Subject, &n.SourceEventKey, &n.EventID, &n.EventType, &n.Title, &n.Body, &n.Text, &n.Urgency, &n.ResourceKind, &n.ResourceID, &n.DeepLink, &n.OccurredAt, &n.DeliverAt, &n.CreatedAt, &n.ReadAt); err != nil {
 			return nil, safePushStoreError(ctx, err)
 		}
 		out = append(out, n)
@@ -166,6 +179,8 @@ type DuePushDelivery struct {
 	SessionID string
 	Provider  string
 	Platform  string
+	// Language is the one the destination registered with; "" names none.
+	Language string
 	// MemberRole is the recipient's CURRENT workspace role, joined at claim
 	// time ("" = membership gone) — the send-time input to the destination
 	// eligibility re-check (ADR087, w6/m137), read in the same query so the
@@ -298,12 +313,12 @@ func (s *PGStore) EnqueuePushNotifications(ctx context.Context, items []PushNoti
 			INSERT INTO push_notifications (
 				tenant_id, subject, source_event_key, event_id, event_type,
 				title, body, urgency, resource_kind, resource_id, deep_link,
-				occurred_at, deliver_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+				occurred_at, deliver_at, alert_text
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 			ON CONFLICT (tenant_id, subject, source_event_key) DO NOTHING`,
 			n.TenantID, n.Subject, n.SourceEventKey, n.EventID, n.EventType,
 			n.Title, n.Body, n.Urgency, n.ResourceKind, n.ResourceID, n.DeepLink,
-			n.OccurredAt, n.DeliverAt)
+			n.OccurredAt, n.DeliverAt, n.Text)
 		for _, deviceID := range item.DeviceIDs {
 			batch.Queue(`
 				INSERT INTO push_deliveries (
@@ -358,10 +373,11 @@ func (s *PGStore) ClaimDuePushDeliveries(ctx context.Context, now, leaseUntil ti
 			RETURNING d.tenant_id, d.subject, d.device_id, d.source_event_key
 		)
 		SELECT n.tenant_id, n.subject, n.source_event_key, n.event_id,
-		       n.event_type, n.title, n.body, n.urgency, n.resource_kind,
+		       n.event_type, n.title, n.body, n.alert_text, n.urgency, n.resource_kind,
 		       n.resource_id, n.deep_link, n.occurred_at, n.deliver_at, n.created_at,
 		       c.device_id, COALESCE(expo.session_id, ''),
 		       COALESCE(expo.provider, 'webpush'), COALESCE(expo.platform, 'web'),
+		       COALESCE(expo.language, web.language),
 		       COALESCE(expo.token, web.endpoint), COALESCE(web.p256dh, ''), COALESCE(web.auth, ''),
 		       COALESCE(web.session_id, ''), COALESCE(web.session_expires_at, 'epoch'),
 		       COALESCE(m.role, ''),
@@ -387,11 +403,11 @@ func (s *PGStore) ClaimDuePushDeliveries(ctx context.Context, now, leaseUntil ti
 		var delivery DuePushDelivery
 		if err := rows.Scan(
 			&delivery.TenantID, &delivery.Subject, &delivery.SourceEventKey,
-			&delivery.EventID, &delivery.EventType, &delivery.Title, &delivery.Body,
+			&delivery.EventID, &delivery.EventType, &delivery.Title, &delivery.Body, &delivery.Text,
 			&delivery.Urgency, &delivery.ResourceKind, &delivery.ResourceID,
 			&delivery.DeepLink, &delivery.OccurredAt, &delivery.DeliverAt,
 			&delivery.CreatedAt, &delivery.DeviceID, &delivery.SessionID, &delivery.Provider,
-			&delivery.Platform, &delivery.Token, &delivery.P256dh, &delivery.Auth,
+			&delivery.Platform, &delivery.Language, &delivery.Token, &delivery.P256dh, &delivery.Auth,
 			&delivery.BrowserSession.ID, &delivery.BrowserSession.ExpiresAt, &delivery.MemberRole, &delivery.ClaimedUntil,
 			&delivery.AttemptCount, &delivery.AcceptedAt, &delivery.ReceiptDueAt,
 			&delivery.ProviderTicketID,

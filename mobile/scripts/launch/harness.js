@@ -33,6 +33,7 @@ const keychain = async (key, use) => {
 const preferences = new Map();
 const appListeners = new Set();
 const networkListeners = new Set();
+const languageListeners = new Set();
 const tokenListeners = new Set();
 const AppState = {
   currentState: "active",
@@ -286,7 +287,16 @@ const adapters = {
     removeItem: async (key) => void preferences.delete(key),
   },
   "@/common/hooks/use-translations": {
-    useTranslations: () => ({ t: translate }),
+    useTranslations: () => ({
+      t: translate,
+      language: React.useSyncExternalStore(
+        (listener) => {
+          languageListeners.add(listener);
+          return () => languageListeners.delete(listener);
+        },
+        () => world.language,
+      ),
+    }),
   },
   "@/common/apollo/network-state": {
     useNetworkState: () =>
@@ -745,6 +755,14 @@ async function network(state) {
   });
   await settle();
 }
+/** The person picks a language in the app's settings. */
+async function chooseLanguage(language) {
+  await React.act(async () => {
+    world.language = language;
+    for (const listener of [...languageListeners]) listener();
+  });
+  await settle();
+}
 const signedIn = [
   [DISCOVER, "/token"],
   ["/userinfo"],
@@ -957,6 +975,7 @@ async function waitsForToken(a, name) {
 
 /** What a test may change: every test starts with these values. */
 const fresh = () => ({
+  language: "en",
   refusedKey: undefined,
   connectivity: "online",
   auth: undefined,
@@ -990,6 +1009,7 @@ resetToLoaded(
   preferences,
   appListeners,
   networkListeners,
+  languageListeners,
   tokenListeners,
   urlListeners,
   linkingReaders,
@@ -1017,6 +1037,7 @@ module.exports = {
   appState,
   atBexApi,
   beginSignIn,
+  chooseLanguage,
   discovery,
   ended,
   h,

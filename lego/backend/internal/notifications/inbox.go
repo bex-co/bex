@@ -50,9 +50,10 @@ type PushNotificationView struct {
 	ReadAt       *time.Time `json:"readAt"`
 }
 
-func pushNotificationView(n store.PushNotification) PushNotificationView {
+func pushNotificationView(n store.PushNotification, language string) PushNotificationView {
+	title, body := alertIn(language, n)
 	return PushNotificationView{
-		ID: n.EventID, Event: n.EventType, Title: n.Title, Body: n.Body,
+		ID: n.EventID, Event: n.EventType, Title: title, Body: body,
 		Urgency: n.Urgency, ResourceKind: n.ResourceKind, ResourceID: n.ResourceID,
 		DeepLink: n.DeepLink, OccurredAt: n.OccurredAt, CreatedAt: n.CreatedAt,
 		ReadAt: n.ReadAt,
@@ -60,8 +61,9 @@ func pushNotificationView(n store.PushNotification) PushNotificationView {
 }
 
 // ListNotificationInbox returns only the authenticated caller's durable push
-// notifications in their current workspace.
-func (s *Service) ListNotificationInbox(ctx context.Context, limit int) ([]PushNotificationView, error) {
+// notifications in their current workspace, written in language (a tag such as
+// "ja", or "" for English).
+func (s *Service) ListNotificationInbox(ctx context.Context, limit int, language string) ([]PushNotificationView, error) {
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return nil, err
 	}
@@ -75,6 +77,9 @@ func (s *Service) ListNotificationInbox(ctx context.Context, limit int) ([]PushN
 	if limit < 1 || limit > maxNotificationInboxLimit {
 		return nil, fmt.Errorf("%w: notification limit must be between 1 and %d", core.ErrBadRequest, maxNotificationInboxLimit)
 	}
+	if language, err = normalizeLanguage(language); err != nil {
+		return nil, err
+	}
 	// Destination access decides visibility (destination_policy.go): gated
 	// event types the caller's REAL current relations don't cover are
 	// filtered in SQL, so a downgrade removes historic rows and the badge
@@ -85,7 +90,7 @@ func (s *Service) ListNotificationInbox(ctx context.Context, limit int) ([]PushN
 	}
 	out := make([]PushNotificationView, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, pushNotificationView(row))
+		out = append(out, pushNotificationView(row, language))
 	}
 	return out, nil
 }

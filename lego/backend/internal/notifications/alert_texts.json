@@ -1,0 +1,302 @@
+{
+  "deploy_started": {
+    "en": { "title": "Deploy started", "body": "{name} deploy started." },
+    "zh": { "title": "部署已开始", "body": "{name} 的部署已开始。" },
+    "ko": { "title": "배포 시작됨", "body": "{name} 배포가 시작되었습니다." },
+    "ja": { "title": "デプロイ開始", "body": "{name} のデプロイを開始しました。" },
+    "es": { "title": "Despliegue iniciado", "body": "Se inició el despliegue de {name}." },
+    "pt": { "title": "Deploy iniciado", "body": "O deploy de {name} foi iniciado." },
+    "ru": { "title": "Деплой начат", "body": "Деплой {name} начат." },
+    "de": { "title": "Deployment gestartet", "body": "Das Deployment von {name} wurde gestartet." }
+  },
+  "deploy_succeeded": {
+    "en": { "title": "Deploy succeeded", "body": "{name} is live." },
+    "zh": { "title": "部署成功", "body": "{name} 已上线。" },
+    "ko": { "title": "배포 성공", "body": "{name} 배포가 라이브 상태입니다." },
+    "ja": { "title": "デプロイ成功", "body": "{name} が公開されました。" },
+    "es": { "title": "Despliegue correcto", "body": "{name} está activo." },
+    "pt": { "title": "Deploy concluído com sucesso", "body": "{name} está no ar." },
+    "ru": { "title": "Деплой прошёл успешно", "body": "Новая версия {name} запущена." },
+    "de": { "title": "Deployment erfolgreich", "body": "{name} ist live." }
+  },
+  "deploy_failed": {
+    "en": { "title": "Deploy failed", "body": "{name} deploy failed." },
+    "zh": { "title": "部署失败", "body": "{name} 的部署失败。" },
+    "ko": { "title": "배포 실패", "body": "{name} 배포가 실패했습니다." },
+    "ja": { "title": "デプロイ失敗", "body": "{name} のデプロイに失敗しました。" },
+    "es": { "title": "Despliegue fallido", "body": "Falló el despliegue de {name}." },
+    "pt": { "title": "Deploy com falha", "body": "O deploy de {name} falhou." },
+    "ru": { "title": "Деплой завершился с ошибкой", "body": "Деплой {name} завершился с ошибкой." },
+    "de": { "title": "Deployment fehlgeschlagen", "body": "Das Deployment von {name} ist fehlgeschlagen." }
+  },
+  "server_failed": {
+    "en": { "title": "Service unavailable", "body": "{name} is unavailable." },
+    "zh": { "title": "服务不可用", "body": "{name} 不可用。" },
+    "ko": { "title": "서비스 사용 불가", "body": "{name} 서비스를 사용할 수 없습니다." },
+    "ja": { "title": "サービスが利用不可", "body": "{name} は利用できません。" },
+    "es": { "title": "Servicio no disponible", "body": "{name} no está disponible." },
+    "pt": { "title": "Serviço indisponível", "body": "{name} está indisponível." },
+    "ru": { "title": "Сервис недоступен", "body": "Сервис {name} недоступен." },
+    "de": { "title": "Service nicht verfügbar", "body": "{name} ist nicht verfügbar." }
+  },
+  "server_failed_exit": {
+    "en": { "title": "Service unavailable", "body": "{name} is unavailable. An instance exited with status {detail}." },
+    "zh": { "title": "服务不可用", "body": "{name} 不可用。一个实例以状态码 {detail} 退出。" },
+    "ko": { "title": "서비스 사용 불가", "body": "{name} 서비스를 사용할 수 없습니다. 인스턴스가 상태 코드 {detail}(으)로 종료되었습니다." },
+    "ja": { "title": "サービスが利用不可", "body": "{name} は利用できません。インスタンスがステータス {detail} で終了しました。" },
+    "es": { "title": "Servicio no disponible", "body": "{name} no está disponible. Una instancia terminó con el estado {detail}." },
+    "pt": { "title": "Serviço indisponível", "body": "{name} está indisponível. Uma instância terminou com o status {detail}." },
+    "ru": { "title": "Сервис недоступен", "body": "Сервис {name} недоступен. Инстанс завершился со статусом {detail}." },
+    "de": { "title": "Service nicht verfügbar", "body": "{name} ist nicht verfügbar. Eine Instanz wurde mit Status {detail} beendet." }
+  },
+  "server_failed_early_exit": {
+    "en": { "title": "Service unavailable", "body": "{name} is unavailable. An instance exited early, with status 0. A service is expected to keep running." },
+    "zh": { "title": "服务不可用", "body": "{name} 不可用。一个实例提前退出，状态码为 0。服务应当持续运行。" },
+    "ko": { "title": "서비스 사용 불가", "body": "{name} 서비스를 사용할 수 없습니다. 인스턴스가 상태 코드 0으로 조기 종료되었습니다. 서비스는 계속 실행 중이어야 합니다." },
+    "ja": { "title": "サービスが利用不可", "body": "{name} は利用できません。インスタンスがステータス 0 で早期に終了しました。サービスは動き続けることが想定されています。" },
+    "es": { "title": "Servicio no disponible", "body": "{name} no está disponible. Una instancia terminó antes de tiempo, con el estado 0. Se espera que un servicio siga en ejecución." },
+    "pt": { "title": "Serviço indisponível", "body": "{name} está indisponível. Uma instância terminou antes do esperado, com o status 0. Espera-se que um serviço continue em execução." },
+    "ru": { "title": "Сервис недоступен", "body": "Сервис {name} недоступен. Инстанс завершился раньше времени, со статусом 0. Сервис должен работать постоянно." },
+    "de": { "title": "Service nicht verfügbar", "body": "{name} ist nicht verfügbar. Eine Instanz wurde vorzeitig mit Status 0 beendet. Ein Service soll dauerhaft laufen." }
+  },
+  "server_failed_memory": {
+    "en": { "title": "Service unavailable", "body": "{name} is unavailable. An instance ran out of memory." },
+    "zh": { "title": "服务不可用", "body": "{name} 不可用。一个实例内存不足。" },
+    "ko": { "title": "서비스 사용 불가", "body": "{name} 서비스를 사용할 수 없습니다. 인스턴스의 메모리가 부족했습니다." },
+    "ja": { "title": "サービスが利用不可", "body": "{name} は利用できません。インスタンスのメモリが不足しました。" },
+    "es": { "title": "Servicio no disponible", "body": "{name} no está disponible. Una instancia se quedó sin memoria." },
+    "pt": { "title": "Serviço indisponível", "body": "{name} está indisponível. Uma instância ficou sem memória." },
+    "ru": { "title": "Сервис недоступен", "body": "Сервис {name} недоступен. Инстансу не хватило памяти." },
+    "de": { "title": "Service nicht verfügbar", "body": "{name} ist nicht verfügbar. Einer Instanz ging der Arbeitsspeicher aus." }
+  },
+  "server_failed_memory_limit": {
+    "en": { "title": "Service unavailable", "body": "{name} is unavailable. An instance ran out of memory ({detail} limit)." },
+    "zh": { "title": "服务不可用", "body": "{name} 不可用。一个实例内存不足（上限 {detail}）。" },
+    "ko": { "title": "서비스 사용 불가", "body": "{name} 서비스를 사용할 수 없습니다. 인스턴스의 메모리({detail} 제한)가 부족했습니다." },
+    "ja": { "title": "サービスが利用不可", "body": "{name} は利用できません。インスタンスのメモリが不足しました（上限 {detail}）。" },
+    "es": { "title": "Servicio no disponible", "body": "{name} no está disponible. Una instancia se quedó sin memoria (límite de {detail})." },
+    "pt": { "title": "Serviço indisponível", "body": "{name} está indisponível. Uma instância ficou sem memória (limite de {detail})." },
+    "ru": { "title": "Сервис недоступен", "body": "Сервис {name} недоступен. Инстансу не хватило памяти (лимит {detail})." },
+    "de": { "title": "Service nicht verfügbar", "body": "{name} ist nicht verfügbar. Einer Instanz ging der Arbeitsspeicher aus (Limit {detail})." }
+  },
+  "server_failed_evicted": {
+    "en": { "title": "Service unavailable", "body": "{name} lost an instance to an eviction. {detail}" },
+    "zh": { "title": "服务不可用", "body": "{name} 的一个实例已被驱逐。{detail}" },
+    "ko": { "title": "서비스 사용 불가", "body": "{name}의 인스턴스 하나가 축출되었습니다. {detail}" },
+    "ja": { "title": "サービスが利用不可", "body": "{name} のインスタンスが 1 つ退避されました。{detail}" },
+    "es": { "title": "Servicio no disponible", "body": "Una instancia de {name} fue expulsada. {detail}" },
+    "pt": { "title": "Serviço indisponível", "body": "Uma instância de {name} foi removida do nó. {detail}" },
+    "ru": { "title": "Сервис недоступен", "body": "Инстанс сервиса {name} был вытеснен. {detail}" },
+    "de": { "title": "Service nicht verfügbar", "body": "Eine Instanz von {name} wurde verdrängt. {detail}" }
+  },
+  "server_failed_health_check": {
+    "en": { "title": "Service unavailable", "body": "{name} restarted an instance that failed its health check." },
+    "zh": { "title": "服务不可用", "body": "{name} 的一个实例未通过健康检查，已重新启动。" },
+    "ko": { "title": "서비스 사용 불가", "body": "{name}의 인스턴스 하나가 헬스 체크에 실패하여 다시 시작되었습니다." },
+    "ja": { "title": "サービスが利用不可", "body": "{name} のインスタンスがヘルスチェックに失敗したため、再起動しました。" },
+    "es": { "title": "Servicio no disponible", "body": "Una instancia de {name} no superó su comprobación de estado y se reinició." },
+    "pt": { "title": "Serviço indisponível", "body": "Uma instância de {name} falhou no health check e foi reiniciada." },
+    "ru": { "title": "Сервис недоступен", "body": "Инстанс сервиса {name} не прошёл проверку работоспособности и был перезапущен." },
+    "de": { "title": "Service nicht verfügbar", "body": "Eine Instanz von {name} hat ihren Health Check nicht bestanden und wurde neu gestartet." }
+  },
+  "server_failed_disk_restore": {
+    "en": { "title": "Service unavailable", "body": "{name} is stopped because restoring its disk failed." },
+    "zh": { "title": "服务不可用", "body": "{name} 的磁盘恢复失败，服务已停止。" },
+    "ko": { "title": "서비스 사용 불가", "body": "{name}의 디스크를 복원하지 못해 서비스가 중지되었습니다." },
+    "ja": { "title": "サービスが利用不可", "body": "{name} のディスクの復元に失敗したため、サービスは停止しています。" },
+    "es": { "title": "Servicio no disponible", "body": "No se pudo restaurar el disco de {name}, por lo que el servicio está detenido." },
+    "pt": { "title": "Serviço indisponível", "body": "A restauração do disco de {name} falhou, por isso o serviço está parado." },
+    "ru": { "title": "Сервис недоступен", "body": "Не удалось восстановить диск {name}, поэтому сервис остановлен." },
+    "de": { "title": "Service nicht verfügbar", "body": "Die Wiederherstellung der Disk von {name} ist fehlgeschlagen, daher ist der Service gestoppt." }
+  },
+  "server_failed_hardware": {
+    "en": { "title": "Service unavailable", "body": "{name} lost an instance to a hardware failure." },
+    "zh": { "title": "服务不可用", "body": "{name} 因硬件故障失去了一个实例。" },
+    "ko": { "title": "서비스 사용 불가", "body": "하드웨어 장애로 {name}의 인스턴스 하나가 중단되었습니다." },
+    "ja": { "title": "サービスが利用不可", "body": "ハードウェア障害により、{name} のインスタンスが 1 つ失われました。" },
+    "es": { "title": "Servicio no disponible", "body": "{name} perdió una instancia por un fallo de hardware." },
+    "pt": { "title": "Serviço indisponível", "body": "{name} perdeu uma instância por uma falha de hardware." },
+    "ru": { "title": "Сервис недоступен", "body": "Из-за аппаратного сбоя сервис {name} потерял инстанс." },
+    "de": { "title": "Service nicht verfügbar", "body": "{name} hat durch einen Hardwareausfall eine Instanz verloren." }
+  },
+  "server_available": {
+    "en": { "title": "Service recovered", "body": "{name} recovered." },
+    "zh": { "title": "服务已恢复健康", "body": "{name} 已恢复健康。" },
+    "ko": { "title": "서비스 복구됨", "body": "{name} 서비스가 복구되었습니다." },
+    "ja": { "title": "サービスが復旧", "body": "{name} が復旧しました。" },
+    "es": { "title": "Servicio recuperado", "body": "{name} se recuperó." },
+    "pt": { "title": "Serviço recuperado", "body": "{name} se recuperou." },
+    "ru": { "title": "Сервис восстановлен", "body": "Сервис {name} восстановлен." },
+    "de": { "title": "Service wiederhergestellt", "body": "{name} ist wieder verfügbar." }
+  },
+  "service_suspended": {
+    "en": { "title": "Service suspended", "body": "{name} was suspended." },
+    "zh": { "title": "服务已暂停", "body": "{name} 已暂停。" },
+    "ko": { "title": "서비스 일시 중지됨", "body": "{name} 서비스가 일시 중지되었습니다." },
+    "ja": { "title": "サービスを一時停止", "body": "{name} が一時停止されました。" },
+    "es": { "title": "Servicio suspendido", "body": "{name} fue suspendido." },
+    "pt": { "title": "Serviço suspenso", "body": "{name} foi suspenso." },
+    "ru": { "title": "Сервис приостановлен", "body": "Сервис {name} приостановлен." },
+    "de": { "title": "Service pausiert", "body": "{name} wurde pausiert." }
+  },
+  "service_resumed": {
+    "en": { "title": "Service resumed", "body": "{name} resumed." },
+    "zh": { "title": "服务已恢复运行", "body": "{name} 已恢复运行。" },
+    "ko": { "title": "서비스 재개됨", "body": "{name} 서비스가 재개되었습니다." },
+    "ja": { "title": "サービスを再開", "body": "{name} が再開されました。" },
+    "es": { "title": "Servicio reanudado", "body": "{name} se reanudó." },
+    "pt": { "title": "Serviço retomado", "body": "{name} foi retomado." },
+    "ru": { "title": "Сервис возобновлён", "body": "Сервис {name} возобновлён." },
+    "de": { "title": "Service fortgesetzt", "body": "{name} wurde fortgesetzt." }
+  },
+  "cron_failed": {
+    "en": { "title": "Cron job failed", "body": "{name} cron job failed." },
+    "zh": { "title": "定时任务失败", "body": "定时任务 {name} 运行失败。" },
+    "ko": { "title": "Cron 실행 실패", "body": "{name} Cron 실행이 실패했습니다." },
+    "ja": { "title": "Cron 実行の失敗", "body": "{name} の Cron 実行に失敗しました。" },
+    "es": { "title": "Ejecución de cron fallida", "body": "Falló la ejecución de cron de {name}." },
+    "pt": { "title": "Execução de cron com falha", "body": "A execução de cron de {name} falhou." },
+    "ru": { "title": "Запуск Cron Job завершился с ошибкой", "body": "Запуск Cron Job {name} завершился с ошибкой." },
+    "de": { "title": "Cron-Lauf fehlgeschlagen", "body": "Der Cron-Lauf von {name} ist fehlgeschlagen." }
+  },
+  "cron_failed_evicted": {
+    "en": { "title": "Cron job failed", "body": "{name} cron run was evicted." },
+    "zh": { "title": "定时任务失败", "body": "定时任务 {name} 的运行被驱逐。" },
+    "ko": { "title": "Cron 실행 실패", "body": "{name} Cron 실행이 축출되었습니다." },
+    "ja": { "title": "Cron 実行の失敗", "body": "{name} の Cron 実行が退避されました。" },
+    "es": { "title": "Ejecución de cron fallida", "body": "La ejecución de cron de {name} fue expulsada." },
+    "pt": { "title": "Execução de cron com falha", "body": "A execução de cron de {name} foi removida do nó." },
+    "ru": { "title": "Запуск Cron Job завершился с ошибкой", "body": "Запуск Cron Job {name} был вытеснен." },
+    "de": { "title": "Cron-Lauf fehlgeschlagen", "body": "Der Cron-Lauf von {name} wurde verdrängt." }
+  },
+  "agent_pr_ready": {
+    "en": { "title": "Draft PR ready", "body": "An agent session opened a draft pull request." },
+    "zh": { "title": "草稿 PR 已就绪", "body": "一个智能体会话创建了草稿拉取请求。" },
+    "ko": { "title": "초안 PR 준비됨", "body": "에이전트 세션이 초안 풀 리퀘스트를 열었습니다." },
+    "ja": { "title": "ドラフト PR の準備完了", "body": "エージェントセッションがドラフトのプルリクエストを作成しました。" },
+    "es": { "title": "PR en borrador listo", "body": "Una sesión de agente abrió un pull request en borrador." },
+    "pt": { "title": "PR em rascunho pronto", "body": "Uma sessão de agente abriu um pull request em rascunho." },
+    "ru": { "title": "Черновик PR готов", "body": "Сессия агента открыла черновик pull request." },
+    "de": { "title": "Draft-PR bereit", "body": "Eine Agent-Sitzung hat einen Draft-Pull-Request geöffnet." }
+  },
+  "agent_failed": {
+    "en": { "title": "Agent session failed", "body": "An agent session failed." },
+    "zh": { "title": "智能体会话失败", "body": "一个智能体会话失败了。" },
+    "ko": { "title": "에이전트 세션 실패", "body": "에이전트 세션이 실패했습니다." },
+    "ja": { "title": "エージェントセッションの失敗", "body": "エージェントセッションが失敗しました。" },
+    "es": { "title": "Sesión del agente fallida", "body": "Falló una sesión de agente." },
+    "pt": { "title": "Sessão do agente com falha", "body": "Uma sessão de agente falhou." },
+    "ru": { "title": "Сбой сессии агента", "body": "Сессия агента завершилась ошибкой." },
+    "de": { "title": "Agent-Sitzung fehlgeschlagen", "body": "Eine Agent-Sitzung ist fehlgeschlagen." }
+  },
+  "agent_ended_without_pr": {
+    "en": { "title": "Agent session ended", "body": "An agent session ended without a pull request." },
+    "zh": { "title": "智能体会话已结束", "body": "一个智能体会话已结束，未创建拉取请求。" },
+    "ko": { "title": "에이전트 세션 종료됨", "body": "에이전트 세션이 풀 리퀘스트 없이 종료되었습니다." },
+    "ja": { "title": "エージェントセッションが終了", "body": "エージェントセッションがプルリクエストを作成せずに終了しました。" },
+    "es": { "title": "Sesión del agente finalizada", "body": "Una sesión de agente finalizó sin un pull request." },
+    "pt": { "title": "Sessão do agente encerrada", "body": "Uma sessão de agente terminou sem um pull request." },
+    "ru": { "title": "Сессия агента завершена", "body": "Сессия агента завершилась без pull request." },
+    "de": { "title": "Agent-Sitzung beendet", "body": "Eine Agent-Sitzung wurde ohne Pull Request beendet." }
+  },
+  "agent_automation_paused": {
+    "en": { "title": "Automation paused", "body": "An agent automation was paused and will not run until it is resumed." },
+    "zh": { "title": "自动化已暂停", "body": "一个智能体自动化已暂停，恢复之前不会运行。" },
+    "ko": { "title": "자동화 일시 중지됨", "body": "에이전트 자동화가 일시 중지되었으며, 재개할 때까지 실행되지 않습니다." },
+    "ja": { "title": "オートメーションを一時停止", "body": "エージェントのオートメーションが一時停止されました。再開するまで実行されません。" },
+    "es": { "title": "Automatización en pausa", "body": "Una automatización de agente se puso en pausa y no se ejecutará hasta que se reanude." },
+    "pt": { "title": "Automação pausada", "body": "Uma automação de agente foi pausada e não será executada até ser retomada." },
+    "ru": { "title": "Автоматизация приостановлена", "body": "Автоматизация агента приостановлена и не будет запускаться, пока её не возобновят." },
+    "de": { "title": "Automatisierung pausiert", "body": "Eine Agent-Automatisierung wurde pausiert und läuft erst wieder, wenn sie fortgesetzt wird." }
+  },
+  "postgres_unavailable": {
+    "en": { "title": "Database unavailable", "body": "{name} is unavailable." },
+    "zh": { "title": "数据库不可用", "body": "{name} 不可用。" },
+    "ko": { "title": "데이터베이스 사용 불가", "body": "{name} 데이터베이스를 사용할 수 없습니다." },
+    "ja": { "title": "データベースが利用不可", "body": "{name} は利用できません。" },
+    "es": { "title": "Base de datos no disponible", "body": "{name} no está disponible." },
+    "pt": { "title": "Banco de dados indisponível", "body": "{name} está indisponível." },
+    "ru": { "title": "База данных недоступна", "body": "База данных {name} недоступна." },
+    "de": { "title": "Datenbank nicht verfügbar", "body": "{name} ist nicht verfügbar." }
+  },
+  "postgres_available": {
+    "en": { "title": "Database recovered", "body": "{name} recovered." },
+    "zh": { "title": "数据库已恢复正常", "body": "{name} 已恢复正常。" },
+    "ko": { "title": "데이터베이스 복구됨", "body": "{name} 데이터베이스가 복구되었습니다." },
+    "ja": { "title": "データベースが復旧", "body": "{name} が復旧しました。" },
+    "es": { "title": "Base de datos recuperada", "body": "{name} se recuperó." },
+    "pt": { "title": "Banco de dados recuperado", "body": "{name} se recuperou." },
+    "ru": { "title": "База данных снова доступна", "body": "База данных {name} снова доступна." },
+    "de": { "title": "Datenbank wieder verfügbar", "body": "{name} ist wieder verfügbar." }
+  },
+  "key_value_unhealthy": {
+    "en": { "title": "Key Value unhealthy", "body": "{name} is unhealthy." },
+    "zh": { "title": "Key Value 异常", "body": "{name} 状态异常。" },
+    "ko": { "title": "Key Value 비정상", "body": "{name} Key Value가 비정상 상태입니다." },
+    "ja": { "title": "Key Value が異常", "body": "{name} に異常が発生しています。" },
+    "es": { "title": "Key Value en mal estado", "body": "{name} está en mal estado." },
+    "pt": { "title": "Key Value instável", "body": "{name} está instável." },
+    "ru": { "title": "Key Value неработоспособен", "body": "Key Value {name} неработоспособен." },
+    "de": { "title": "Key Value fehlerhaft", "body": "{name} ist fehlerhaft." }
+  },
+  "key_value_available": {
+    "en": { "title": "Key Value recovered", "body": "{name} recovered." },
+    "zh": { "title": "Key Value 已恢复正常", "body": "{name} 已恢复正常。" },
+    "ko": { "title": "Key Value 복구됨", "body": "{name} Key Value가 복구되었습니다." },
+    "ja": { "title": "Key Value が復旧", "body": "{name} が復旧しました。" },
+    "es": { "title": "Key Value recuperado", "body": "{name} se recuperó." },
+    "pt": { "title": "Key Value recuperado", "body": "{name} se recuperou." },
+    "ru": { "title": "Key Value восстановлен", "body": "Key Value {name} восстановлен." },
+    "de": { "title": "Key Value wieder verfügbar", "body": "{name} ist wieder verfügbar." }
+  },
+  "postgres_backup_failed": {
+    "en": { "title": "Backup failed", "body": "{name} backup failed." },
+    "zh": { "title": "备份失败", "body": "{name} 的备份失败。" },
+    "ko": { "title": "백업 실패", "body": "{name} 백업이 실패했습니다." },
+    "ja": { "title": "バックアップに失敗", "body": "{name} のバックアップに失敗しました。" },
+    "es": { "title": "Copia de seguridad fallida", "body": "Falló la copia de seguridad de {name}." },
+    "pt": { "title": "Falha no backup", "body": "O backup de {name} falhou." },
+    "ru": { "title": "Резервное копирование не удалось", "body": "Резервное копирование {name} не удалось." },
+    "de": { "title": "Backup fehlgeschlagen", "body": "Das Backup von {name} ist fehlgeschlagen." }
+  },
+  "postgres_export_failed": {
+    "en": { "title": "Export failed", "body": "{name} export failed." },
+    "zh": { "title": "导出失败", "body": "{name} 的导出失败。" },
+    "ko": { "title": "내보내기 실패", "body": "{name} 내보내기가 실패했습니다." },
+    "ja": { "title": "エクスポートに失敗", "body": "{name} のエクスポートに失敗しました。" },
+    "es": { "title": "Exportación fallida", "body": "Falló la exportación de {name}." },
+    "pt": { "title": "Falha na exportação", "body": "A exportação de {name} falhou." },
+    "ru": { "title": "Экспорт не удался", "body": "Экспорт {name} не удался." },
+    "de": { "title": "Export fehlgeschlagen", "body": "Der Export von {name} ist fehlgeschlagen." }
+  },
+  "postgres_wal_archive_failed": {
+    "en": { "title": "Backups failing", "body": "{name} stopped archiving WAL; point-in-time recovery is not advancing." },
+    "zh": { "title": "备份持续失败", "body": "{name} 已停止归档 WAL，时间点恢复不再推进。" },
+    "ko": { "title": "백업이 계속 실패함", "body": "{name}의 WAL 아카이브가 중단되어 특정 시점 복구가 더 이상 진행되지 않습니다." },
+    "ja": { "title": "バックアップの失敗が継続中", "body": "{name} の WAL アーカイブが停止しました。ポイントインタイムリカバリで復旧できる時点が進んでいません。" },
+    "es": { "title": "Las copias de seguridad están fallando", "body": "{name} dejó de archivar el WAL; la recuperación a un punto en el tiempo no avanza." },
+    "pt": { "title": "Os backups estão falhando", "body": "{name} parou de arquivar o WAL; a recuperação a um ponto no tempo não está avançando." },
+    "ru": { "title": "Резервное копирование не работает", "body": "База данных {name} больше не архивирует WAL; восстановление на момент времени не продвигается." },
+    "de": { "title": "Backups schlagen fehl", "body": "{name} archiviert kein WAL mehr; Point-in-Time Recovery schreitet nicht voran." }
+  },
+  "postgres_restore_failed": {
+    "en": { "title": "Restore failed", "body": "{name} restore failed." },
+    "zh": { "title": "数据库恢复失败", "body": "{name} 的恢复失败。" },
+    "ko": { "title": "복원 실패", "body": "{name} 복원이 실패했습니다." },
+    "ja": { "title": "リストアに失敗", "body": "{name} のリストアに失敗しました。" },
+    "es": { "title": "Restauración fallida", "body": "Falló la restauración de {name}." },
+    "pt": { "title": "Falha na restauração", "body": "A restauração de {name} falhou." },
+    "ru": { "title": "Восстановление не удалось", "body": "Восстановление {name} не удалось." },
+    "de": { "title": "Wiederherstellung fehlgeschlagen", "body": "Die Wiederherstellung von {name} ist fehlgeschlagen." }
+  },
+  "postgres_upgrade_failed": {
+    "en": { "title": "Upgrade failed", "body": "{name} major version upgrade failed." },
+    "zh": { "title": "升级失败", "body": "{name} 的主版本升级失败。" },
+    "ko": { "title": "업그레이드 실패", "body": "{name} 메이저 버전 업그레이드가 실패했습니다." },
+    "ja": { "title": "アップグレードに失敗", "body": "{name} のメジャーバージョンのアップグレードに失敗しました。" },
+    "es": { "title": "Actualización fallida", "body": "Falló la actualización de versión mayor de {name}." },
+    "pt": { "title": "Falha na atualização", "body": "A atualização de versão principal de {name} falhou." },
+    "ru": { "title": "Обновление не удалось", "body": "Обновление основной версии {name} не удалось." },
+    "de": { "title": "Upgrade fehlgeschlagen", "body": "Das Major-Version-Upgrade von {name} ist fehlgeschlagen." }
+  }
+}

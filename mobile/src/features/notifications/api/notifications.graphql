@@ -18,6 +18,7 @@ mutation MobileRegisterNotificationDeviceSubscription(
   $provider: String!
   $platform: String!
   $token: String!
+  $language: String
 ) {
   registerNotificationDeviceSubscription(
     ownerId: $ownerId
@@ -26,6 +27,7 @@ mutation MobileRegisterNotificationDeviceSubscription(
     provider: $provider
     platform: $platform
     token: $token
+    language: $language
   ) {
     deviceId
     provider
@@ -48,8 +50,12 @@ mutation MobileRevokeNotificationDeviceSession(
   revokeNotificationDeviceSession(deviceId: $deviceId, sessionId: $sessionId)
 }
 
-query MobileNotificationInbox($ownerId: String!, $limit: Int!) {
-  notificationInbox(ownerId: $ownerId, limit: $limit) {
+query MobileNotificationInbox(
+  $ownerId: String!
+  $limit: Int!
+  $language: String
+) {
+  notificationInbox(ownerId: $ownerId, limit: $limit, language: $language) {
     id
     event
     title

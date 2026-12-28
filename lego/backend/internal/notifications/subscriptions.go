@@ -58,6 +58,9 @@ type RegisterDeviceInput struct {
 	Provider  string `json:"provider"`
 	Platform  string `json:"platform"`
 	Token     string `json:"token"`
+	// Language is the one to write its alerts in, as a tag such as "ja".
+	// English when left out.
+	Language string `json:"language"`
 }
 
 // DeviceSubscriptionView is safe to return to the owning member. It omits the
@@ -102,6 +105,7 @@ func (s *Service) RegisterDeviceSubscription(ctx context.Context, in RegisterDev
 	row, err := s.Store.UpsertDevicePushSubscription(ctx, store.DevicePushSubscription{
 		TenantID: tenantID, Subject: subject, DeviceID: in.DeviceID,
 		SessionID: in.SessionID, Provider: in.Provider, Platform: in.Platform, Token: in.Token,
+		Language: in.Language,
 	})
 	if err != nil {
 		switch {
@@ -292,6 +296,10 @@ func normalizeDeviceInput(in RegisterDeviceInput) (RegisterDeviceInput, error) {
 	if !validBounded(in.Token, maxPushTokenBytes) {
 		return RegisterDeviceInput{}, fmt.Errorf("%w: token must be between 1 and %d bytes", core.ErrBadRequest, maxPushTokenBytes)
 	}
+	var err error
+	if in.Language, err = normalizeLanguage(in.Language); err != nil {
+		return RegisterDeviceInput{}, err
+	}
 	return in, nil
 }
 
@@ -300,6 +308,8 @@ type RegisterWebPushInput struct {
 	Endpoint  string `json:"endpoint"`
 	P256dh    string `json:"p256dh"`
 	Auth      string `json:"auth"`
+	// Language is RegisterDeviceInput.Language.
+	Language string `json:"language"`
 }
 
 type WebPushSubscriptionView struct {
@@ -339,7 +349,7 @@ func (s *Service) RegisterWebPushSubscription(ctx context.Context, in RegisterWe
 	row, err := s.Store.UpsertWebPushSubscription(ctx, store.WebPushSubscription{
 		TenantID: tenantID, Subject: subject, BrowserID: in.BrowserID,
 		Endpoint: in.Endpoint, P256dh: in.P256dh, Auth: in.Auth,
-		SessionID: signins.SessionIDFrom(ctx),
+		SessionID: signins.SessionIDFrom(ctx), Language: in.Language,
 	})
 	if err != nil {
 		switch {
@@ -446,6 +456,9 @@ func normalizeWebPushInput(in RegisterWebPushInput) (RegisterWebPushInput, error
 	auth, err := decodeWebPushKey(in.Auth)
 	if err != nil || len(auth) < 16 || len(auth) > 32 {
 		return RegisterWebPushInput{}, fmt.Errorf("%w: auth must be a base64url secret", core.ErrBadRequest)
+	}
+	if in.Language, err = normalizeLanguage(in.Language); err != nil {
+		return RegisterWebPushInput{}, err
 	}
 	return in, nil
 }

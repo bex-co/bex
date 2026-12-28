@@ -17,6 +17,7 @@ limitations under the License.
 package notifications
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -406,16 +407,21 @@ func (w *PushWorker) buildPushRecipients(ctx context.Context, members []store.Pu
 // source's projector (projectPushEvent for the app feed, projectAgentSessionPush
 // for terminal agent sessions) and consumed by fanOutPush.
 type projectedPush struct {
-	event   string
+	event string
+	// title and body are text in English.
 	title   string
 	body    string
 	urgency string
+	text    store.AlertText
 }
 
 // newProjectedPush is the only way a projection names its push, so its urgency
-// is always pushEventUrgency's — the value the settings read publishes.
-func newProjectedPush(event DeliveryEvent, title, body string) projectedPush {
-	return projectedPush{event: string(event), title: title, body: body, urgency: string(pushEventUrgency[event])}
+// is always pushEventUrgency's — the value the settings read publishes — and
+// its words are always alert_texts.json's, which each reader gets in their own
+// language.
+func newProjectedPush(event DeliveryEvent, text store.AlertText) projectedPush {
+	title, body := writeAlert(alertTexts[text.Key], defaultAlertLanguage, text)
+	return projectedPush{event: string(event), title: title, body: body, urgency: string(pushEventUrgency[event]), text: text}
 }
 
 // pushEventUrgency is the urgency each selectable push event is delivered at.
@@ -534,7 +540,7 @@ func fanOutPush(
 			TenantID: target.workspaceID, Subject: recipient.subject,
 			SourceEventKey: target.sourceKey,
 			EventID:        ids.Derive(ids.Event, target.workspaceID, recipient.subject, target.sourceKey),
-			EventType:      target.projected.event, Title: target.projected.title, Body: target.projected.body,
+			EventType:      target.projected.event, Title: target.projected.title, Body: target.projected.body, Text: target.projected.text,
 			Urgency: target.projected.urgency, ResourceKind: target.resourceKind, ResourceID: target.resourceID,
 			DeepLink: target.deepLink, OccurredAt: target.occurredAt, DeliverAt: decision.DeliverAt,
 		}
@@ -565,11 +571,11 @@ func projectAgentSessionPush(s store.AgentSession) (projectedPush, bool) {
 	switch s.Phase {
 	case "completed":
 		if s.PRURL != "" {
-			return newProjectedPush(DeliveryEventAgentPRReady, "Draft PR ready", "An agent session opened a draft pull request."), true
+			return newProjectedPush(DeliveryEventAgentPRReady, store.AlertText{Key: "agent_pr_ready"}), true
 		}
-		return newProjectedPush(DeliveryEventAgentFailed, "Agent session ended", "An agent session ended without a pull request."), true
+		return newProjectedPush(DeliveryEventAgentFailed, store.AlertText{Key: "agent_ended_without_pr"}), true
 	case "failed":
-		return newProjectedPush(DeliveryEventAgentFailed, "Agent session failed", "An agent session failed."), true
+		return newProjectedPush(DeliveryEventAgentFailed, store.AlertText{Key: "agent_failed"}), true
 	default:
 		return projectedPush{}, false
 	}
@@ -628,8 +634,7 @@ func (w *PushWorker) dispatchAgentSessions(ctx context.Context, byTenant map[str
 // agent-session pushes its lock-screen text stays generic (ADR087): no
 // automation name or reason, which the deep link shows after sign-in.
 func projectAutomationPausePush() projectedPush {
-	return newProjectedPush(DeliveryEventAgentAutomationPaused, "Automation paused",
-		"An agent automation was paused and will not run until it is resumed.")
+	return newProjectedPush(DeliveryEventAgentAutomationPaused, store.AlertText{Key: "agent_automation_paused"})
 }
 
 // dispatchAutomationPauses projects a platform auto-pause of an agent
@@ -722,16 +727,9 @@ func (w *PushWorker) fanOutPage(ctx context.Context, rows []store.WebhookEventRo
 		// neither costs a per-row round trip. It also means an app deleted
 		// between the read and a resolve can no longer poison the whole pass.
 		serviceID := row.AppID
-		factStatus := ""
-		if row.Source == store.EventSourceFact && row.FactType == string(store.EventFactCronRunEnded) {
-			factStatus = row.Status
-		}
-		projected, ok := projectPushEvent(row, serviceID, factStatus)
+		projected, ok := projectPushEvent(row, reasons[row.Key])
 		if !ok {
 			continue
-		}
-		if reason := reasons[row.Key]; reason != "" {
-			projected.body += " " + reason
 		}
 		target := pushTarget{
 			workspaceID: row.TenantID, sourceKey: row.Key, serviceID: serviceID,
@@ -860,54 +858,60 @@ func deliveryWorkspaceRole(role string) (DeliveryWorkspaceRole, bool) {
 	}
 }
 
-func projectPushEvent(row store.WebhookEventRow, serviceID, factStatus string) (projectedPush, bool) {
-	serviceName := row.ServiceName
-	if serviceName == "" {
-		serviceName = serviceID
+// projectPushEvent maps a feed row to its push. detail is the value its fact
+// keeps beyond the feed (failureReasons), if it has one.
+func projectPushEvent(row store.WebhookEventRow, detail string) (projectedPush, bool) {
+	pushText := func(event DeliveryEvent, key string) (projectedPush, bool) {
+		return newProjectedPush(event, store.AlertText{Key: key, Name: cmp.Or(row.ServiceName, row.AppID), Detail: detail}), true
 	}
+	// Most events have one text, under their own name.
+	push := func(event DeliveryEvent) (projectedPush, bool) { return pushText(event, string(event)) }
 	switch row.Source {
 	case store.EventSourceDeploy:
 		if row.Phase == store.EventPhaseStarted {
-			return newProjectedPush(DeliveryEventDeployStarted, "Deploy started", serviceName+" deploy started."), true
+			return push(DeliveryEventDeployStarted)
 		}
 		if row.Phase != store.EventPhaseEnded {
 			return projectedPush{}, false
 		}
 		switch row.Status {
 		case store.DeployLive:
-			return newProjectedPush(DeliveryEventDeploySucceeded, "Deploy succeeded", serviceName+" is live."), true
+			return push(DeliveryEventDeploySucceeded)
 		case store.DeployBuildFailed, store.DeployPreDeployFailed, store.DeployUpdateFailed:
-			return newProjectedPush(DeliveryEventDeployFailed, "Deploy failed", serviceName+" deploy failed."), true
+			return push(DeliveryEventDeployFailed)
 		default:
 			return projectedPush{}, false
 		}
 	case store.EventSourceFact:
 		switch row.FactType {
 		case string(store.EventFactServerFailed):
-			// An evicted instance says so (w10/m780); fanOutPage adds why.
+			// An evicted instance says so, and why (w10/m780).
 			if store.IsEvictionFact(row.Key) {
-				return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" lost an instance to an eviction."), true
+				return pushText(DeliveryEventServerFailed, "server_failed_evicted")
 			}
 			// The platform restarted one instance for its failing health
 			// check (w5/m816); the service itself may still be serving.
 			if store.IsHealthCheckRestartFact(row.Key) {
-				return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" restarted an instance that failed its health check."), true
+				return pushText(DeliveryEventServerFailed, "server_failed_health_check")
 			}
 			if row.ReasonCode == store.EventReasonDiskRestoreFailed {
-				return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" is stopped because restoring its disk failed."), true
+				return pushText(DeliveryEventServerFailed, "server_failed_disk_restore")
 			}
-			return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" is unavailable."), true
+			if key := exitTextKey(row.ReasonCode, detail); key != "" {
+				return pushText(DeliveryEventServerFailed, key)
+			}
+			return push(DeliveryEventServerFailed)
 		// A node failure is the same outage to the owner, so it shares the
 		// server_failed push category (and its saved preference); the copy
 		// says the machine, not the app, went away (w5/m142).
 		case string(store.EventFactServerHardwareFailure):
-			return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" lost an instance to a hardware failure."), true
+			return pushText(DeliveryEventServerFailed, "server_failed_hardware")
 		case string(store.EventFactServerAvailable):
-			return newProjectedPush(DeliveryEventServerAvailable, "Service recovered", serviceName+" recovered."), true
+			return push(DeliveryEventServerAvailable)
 		case string(store.EventFactServiceSuspended):
-			return newProjectedPush(DeliveryEventServiceSuspended, "Service suspended", serviceName+" was suspended."), true
+			return push(DeliveryEventServiceSuspended)
 		case string(store.EventFactServiceResumed):
-			return newProjectedPush(DeliveryEventServiceResumed, "Service resumed", serviceName+" resumed."), true
+			return push(DeliveryEventServiceResumed)
 		// service_hibernated / service_woken are deliberately absent (w6/m47):
 		// a free-tier service sleeping and waking on its idle timeout is the
 		// designed behavior, not news, and pushing it would page the owner on
@@ -920,13 +924,13 @@ func projectPushEvent(row store.WebhookEventRow, serviceID, factStatus string) (
 		// job_run_ended, the retired one-off jobs surface, so a real cron failure
 		// never pushed while a one-off job's did, titled "Cron job failed" (w2/m252).
 		case string(store.EventFactCronRunEnded):
-			if factStatus != store.EventStatusFailed {
+			if row.Status != store.EventStatusFailed {
 				return projectedPush{}, false
 			}
 			if row.ReasonCode == store.EventReasonEvicted {
-				return newProjectedPush(DeliveryEventCronFailed, "Cron job failed", serviceName+" cron run was evicted."), true
+				return pushText(DeliveryEventCronFailed, "cron_failed_evicted")
 			}
-			return newProjectedPush(DeliveryEventCronFailed, "Cron job failed", serviceName+" cron job failed."), true
+			return push(DeliveryEventCronFailed)
 
 		// The successful backup/restore/upgrade facts and
 		// postgres_upgrade_started are deliberately absent: a nightly backup
@@ -935,27 +939,27 @@ func projectPushEvent(row store.WebhookEventRow, serviceID, factStatus string) (
 		// service_hibernated/service_woken, though, the facts below are never
 		// excluded — an unreachable datastore is real downtime.
 		case string(store.DatastoreFactPostgresUnavailable):
-			return newProjectedPush(DeliveryEventPostgresUnavailable, "Database unavailable", serviceName+" is unavailable."), true
+			return push(DeliveryEventPostgresUnavailable)
 		case string(store.DatastoreFactPostgresAvailable):
-			return newProjectedPush(DeliveryEventPostgresAvailable, "Database recovered", serviceName+" recovered."), true
+			return push(DeliveryEventPostgresAvailable)
 		case string(store.DatastoreFactKeyValueUnhealthy):
-			return newProjectedPush(DeliveryEventKeyValueUnhealthy, "Key Value unhealthy", serviceName+" is unhealthy."), true
+			return push(DeliveryEventKeyValueUnhealthy)
 		case string(store.DatastoreFactKeyValueAvailable):
-			return newProjectedPush(DeliveryEventKeyValueAvailable, "Key Value recovered", serviceName+" recovered."), true
+			return push(DeliveryEventKeyValueAvailable)
 		// One "backup failed" push category covers every way a database's
 		// backups can fail (w5/m141): a failed export, a failed nightly
 		// checkpoint, and WAL no longer archiving, so a saved preference keeps
 		// covering the nightly failure it covered before the rename.
 		case string(store.DatastoreFactPostgresBackupFailed):
-			return newProjectedPush(DeliveryEventPostgresBackupFailed, "Export failed", serviceName+" export failed."), true
+			return pushText(DeliveryEventPostgresBackupFailed, "postgres_export_failed")
 		case string(store.DatastoreFactPostgresPITRCheckpointFailed):
-			return newProjectedPush(DeliveryEventPostgresBackupFailed, "Backup failed", serviceName+" backup failed."), true
+			return push(DeliveryEventPostgresBackupFailed)
 		case string(store.DatastoreFactPostgresWALArchiveFailed):
-			return newProjectedPush(DeliveryEventPostgresBackupFailed, "Backups failing", serviceName+" stopped archiving WAL; point-in-time recovery is not advancing."), true
+			return pushText(DeliveryEventPostgresBackupFailed, "postgres_wal_archive_failed")
 		case string(store.DatastoreFactPostgresRestoreFailed):
-			return newProjectedPush(DeliveryEventPostgresRestoreFailed, "Restore failed", serviceName+" restore failed."), true
+			return push(DeliveryEventPostgresRestoreFailed)
 		case string(store.DatastoreFactPostgresUpgradeFailed):
-			return newProjectedPush(DeliveryEventPostgresUpgradeFailed, "Upgrade failed", serviceName+" major version upgrade failed."), true
+			return push(DeliveryEventPostgresUpgradeFailed)
 		}
 	}
 	return projectedPush{}, false
@@ -1051,10 +1055,11 @@ func (w *PushWorker) sendDelivery(ctx context.Context, delivery store.DuePushDel
 			return nil
 		}
 	}
+	title, body := alertIn(delivery.Language, delivery.PushNotification)
 	ticketID, sendErr := w.Sender.Send(ctx, PushSendRequest{
 		Provider: delivery.Provider, Platform: delivery.Platform, Token: delivery.Token,
 		P256dh: delivery.P256dh, Auth: delivery.Auth,
-		Title: delivery.Title, Body: delivery.Body, Urgency: delivery.Urgency,
+		Title: title, Body: body, Urgency: delivery.Urgency,
 		Data: PushEnvelopeData{
 			Schema: pushSchema, NotificationID: delivery.EventID,
 			Event: delivery.EventType, Route: delivery.DeepLink,

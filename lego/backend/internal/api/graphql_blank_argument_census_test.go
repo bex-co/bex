@@ -209,6 +209,10 @@ var graphQLBlankArguments = []struct{ does, why, args string }{
 	{does: blankLeftOut, why: "a check of what the disk id already names", args: `
 		restoreDiskSnapshot instanceId
 	`},
+	{does: blankLeftOut, why: "a phone or a browser that names no language gets its alerts in English, rather than none", args: `
+		registerNotificationDeviceSubscription language
+		registerNotificationWebPushSubscription language
+	`},
 	{does: blankLeftOut, why: "a registry login of blanks is none: the pull is anonymous, as with both left out", args: `
 		importSandboxImage registryPassword registryUsername
 	`},

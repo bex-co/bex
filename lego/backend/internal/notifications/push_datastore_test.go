@@ -67,7 +67,7 @@ func TestProjectDatastorePushEvents(t *testing.T) {
 				Source: store.EventSourceFact, FactType: test.factType,
 				ServiceID: testDatabaseID, ServiceName: testDatabaseID,
 			}
-			got, ok := projectPushEvent(row, "", "")
+			got, ok := projectPushEvent(row, "")
 			if ok != test.ok || got.event != test.want || got.urgency != test.urgency {
 				t.Fatalf("projectPushEvent(%s) = (%+v,%v), want event=%q urgency=%q ok=%v",
 					test.factType, got, ok, test.want, test.urgency, test.ok)

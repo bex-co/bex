@@ -14,6 +14,7 @@ import {
   RegisterNotificationWebPushSubscriptionDocument,
 } from "@/graphql/definitions";
 import type { SignIn } from "@/common/hooks/use-account-id";
+import i18n from "@/i18n/init";
 import { memoryStorage } from "@/test/mocks/storage";
 
 const VAPID = "BNpgAAAA";
@@ -130,7 +131,8 @@ beforeEach(async () => {
   await dropBrowserPush();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await i18n.changeLanguage("en");
   vi.unstubAllGlobals();
   Reflect.deleteProperty(navigator, "serviceWorker");
 });
@@ -354,6 +356,74 @@ describe("syncBrowserPush", () => {
     expect(mutate).not.toHaveBeenCalled();
     await syncBrowserPush(client, A_AGAIN);
     expect(registeredIn()).toEqual(["tea-a"]);
+  });
+
+  /** Each registration as "<workspace> <language>". */
+  const registeredWith = () =>
+    registered()
+      .map(([{ variables }]) => `${variables.ownerId} ${variables.language}`)
+      .sort();
+
+  it("registers every chosen workspace again in another language, once", async () => {
+    await enable("tea-a");
+    await enable("tea-b");
+    expect(registeredWith()).toEqual(["tea-a en", "tea-b en"]);
+    await syncBrowserPush(client, A);
+    mutate.mockClear();
+
+    // In the page, from the account menu.
+    await i18n.changeLanguage("ja");
+    await syncBrowserPush(client, A);
+    await syncBrowserPush(client, A);
+    expect(registeredWith()).toEqual(["tea-a ja", "tea-b ja"]);
+    expect(live).not.toBeNull();
+
+    mutate.mockClear();
+    await reload();
+    await syncBrowserPush(client, A);
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it("leaves bex-api with the last of two languages, whichever answer is late", async () => {
+    await enable("tea-a");
+    await reload();
+    mutate.mockClear();
+    let answer = () => {};
+    mutate.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = () => resolve({}))),
+    );
+    await i18n.changeLanguage("de");
+    const first = syncBrowserPush(client, A);
+    await vi.waitFor(() => expect(registeredWith()).toEqual(["tea-a de"]));
+    await i18n.changeLanguage("ja");
+    const second = syncBrowserPush(client, A);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(registered()).toHaveLength(1);
+    answer();
+    await Promise.all([first, second]);
+    expect(registered().map(([o]) => o.variables.language)).toEqual([
+      "de",
+      "ja",
+    ]);
+
+    mutate.mockClear();
+    await reload();
+    await syncBrowserPush(client, A);
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it("registers a browser from before languages were only for one that is not English", async () => {
+    await enable("tea-a");
+    localStorage.removeItem("bex.webpush.language");
+    await reload();
+    mutate.mockClear();
+    await syncBrowserPush(client, A);
+    expect(mutate).not.toHaveBeenCalled();
+
+    await reload();
+    await i18n.changeLanguage("ja");
+    await syncBrowserPush(client, A);
+    expect(registeredWith()).toEqual(["tea-a ja"]);
   });
 
   it("registers a subscription kept from before sessions were, once", async () => {

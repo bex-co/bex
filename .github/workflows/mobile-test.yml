@@ -14,6 +14,7 @@ on:
       - "lego/backend/internal/egressquery/query.go"
       - "lego/backend/internal/events/service.go"
       - "lego/backend/internal/eventvocab/datastore.go"
+      - "lego/backend/internal/notifications/alert_texts.json"
       - "lego/backend/internal/store/*.go"
       - "lego/types/v1alpha1/app_types.go"
       # src/features/postgres/__tests__/insights.test.ts reads this.
@@ -49,6 +50,7 @@ on:
       - "lego/backend/internal/egressquery/query.go"
       - "lego/backend/internal/events/service.go"
       - "lego/backend/internal/eventvocab/datastore.go"
+      - "lego/backend/internal/notifications/alert_texts.json"
       - "lego/backend/internal/store/*.go"
       - "lego/types/v1alpha1/app_types.go"
       # src/features/postgres/__tests__/insights.test.ts reads this.

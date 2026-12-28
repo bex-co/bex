@@ -10,6 +10,7 @@ const {
   REGISTER,
   SESSION_KEY,
   appState,
+  chooseLanguage,
   html,
   json,
   launched,
@@ -70,6 +71,60 @@ test("alerts that could not be turned on stay off, on the phone and for the acco
         assert.deepEqual(receives(), registered);
       });
     }
+});
+test("the server hears the app's language with a registration and with every read of the inbox", async () => {
+  const INBOX = "MobileNotificationInbox";
+  const words = { ja: "デプロイ失敗", de: "Deployment fehlgeschlagen" };
+  const asked = (a, name) => {
+    const languages = a.requests
+      .filter((request) => request.name === name)
+      .map(({ variables }) => variables.language);
+    a.requests.length = 0;
+    return languages;
+  };
+  seed();
+  world.withNotifications = true;
+  world.language = "ja";
+  world.server[INBOX] = ({ variables }) =>
+    json({
+      data: {
+        notificationInbox: [
+          {
+            __typename: "PushNotification",
+            id: "evt-1",
+            event: "DEPLOY_FAILED",
+            title: words[variables.language],
+            body: "",
+            deepLink: "/services/srv-one",
+            occurredAt: "2026-12-28T00:00:00Z",
+            readAt: null,
+          },
+        ],
+        unreadPushNotificationCount: 1,
+      },
+    });
+  const shown = () => world.alerts.items.map(({ title }) => title);
+  await launched(async (a) => {
+    await a.finish();
+    assert.deepEqual(shown(), [words.ja]);
+    assert.deepEqual(new Set(asked(a, INBOX)), new Set(["ja"]));
+
+    // Off on this phone: a new language is read, and registers nothing.
+    await chooseLanguage("de");
+    await a.finish();
+    assert.deepEqual(shown(), [words.de]);
+    assert.equal(a.count(REGISTER), 0);
+    assert.deepEqual(asked(a, INBOX), ["de"]);
+    assert.equal(world.alerts.state, "disabled");
+
+    await tapEnable(a);
+    assert.deepEqual(asked(a, REGISTER), ["de"]);
+    await chooseLanguage("ja");
+    await a.finish();
+    assert.equal(world.alerts.state, "enabled");
+    assert.deepEqual(asked(a, REGISTER), ["ja"]);
+    assert.deepEqual(shown(), [words.ja]);
+  });
 });
 test("a phone that is registered keeps its alerts through a failed repair", async () => {
   seed();

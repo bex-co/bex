@@ -19,6 +19,8 @@ import { notificationActions } from "./destination-access";
 import { PendingNotificationResponse } from "./pending-response";
 import { apolloClient } from "@/common/apollo/apollo-client";
 import { useNetworkState } from "@/common/apollo/network-state";
+import { useTranslations } from "@/common/hooks/use-translations";
+import type { SupportedLanguage } from "@/common/preferences/preferences";
 import { authManager, useAuth } from "@/features/auth/auth-provider";
 import { mobileConfig } from "@/features/auth/config";
 import { openPage } from "@/features/navigation/open-page";
@@ -112,6 +114,7 @@ function createNotificationScope(
     workspace: ReturnType<typeof useWorkspace>;
     access: ReturnType<typeof useCapabilities>;
     network: ReturnType<typeof useNetworkState>;
+    language: SupportedLanguage;
   }>,
   mounted: RefObject<boolean>,
   signingOut: RefObject<boolean>,
@@ -158,6 +161,7 @@ function createNotificationScope(
     subscriptions: new ApolloNotificationSubscriptionClient(
       apolloClient,
       workspaceId,
+      () => live.current.language,
     ),
     store: new NotificationInboxStore(
       AsyncStorage,
@@ -173,14 +177,15 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const workspace = useWorkspace();
   const access = useCapabilities();
   const network = useNetworkState();
+  const { language } = useTranslations();
   const sessionId =
     auth.status === "signedIn" ? auth.session.sessionId : "signed-out";
   const subject =
     auth.status === "signedIn" ? auth.session.subject : "signed-out";
   const workspaceId = workspace.selected?.id ?? "no-workspace";
   const generation = access.generation;
-  const live = useRef({ workspace, access, network });
-  live.current = { workspace, access, network };
+  const live = useRef({ workspace, access, network, language });
+  live.current = { workspace, access, network, language };
   const signingOut = useRef(false);
   const mounted = useRef(true);
   const pending = useRef(
@@ -214,10 +219,11 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     void writeBadge(unread, scope.current);
   }, [scope, unread, ready]);
   // A new one for each start of the registration effect. What an earlier one
-  // reported, in another workspace or before a reconnect, is not shown.
+  // reported, in another workspace or before a reconnect, is not shown. A new
+  // language starts one too: the server writes this phone's alerts in it.
   const registration = useMemo(
     () => ({ current: null as NotificationRegistrationController | null }),
-    [scope, network, ready],
+    [scope, network, ready, language],
   );
   const [registrationResult, setRegistrationResult] = useState<{
     registration: typeof registration;
@@ -384,7 +390,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       latestRead.current += 1;
       clearInterval(interval);
     };
-  }, [scope, ready, access.state, readInbox]);
+  }, [scope, ready, access.state, readInbox, language]);
 
   useEffect(() => {
     const controller = new NotificationRegistrationController(

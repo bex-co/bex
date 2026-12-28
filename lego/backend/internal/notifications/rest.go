@@ -64,7 +64,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			}
 			return nil, err
 		}
-		return s.ListNotificationInbox(ctx, limit)
+		return s.ListNotificationInbox(ctx, limit, r.URL.Query().Get("language"))
 	}))
 	mux.HandleFunc("POST /v1/notifications/{id}/read", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		read, err := s.MarkPushNotificationRead(core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId")), r.PathValue("id"))

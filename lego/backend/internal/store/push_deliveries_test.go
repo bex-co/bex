@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -548,4 +549,87 @@ func TestPGStoreCompletedPushDeliveryIsNeverClaimedAgain(t *testing.T) {
 			t.Errorf("accepted_at = %v after the receipt, want the send's %v", acceptedAt, now)
 		}
 	})
+}
+
+// TestPGStoreAlertKeepsItsTextAndEachReadersLanguage: what an alert needs to be
+// written in another language survives the queue, and a delivery is claimed with
+// the language its phone or browser registered with last (w42-routine/077).
+func TestPGStoreAlertKeepsItsTextAndEachReadersLanguage(t *testing.T) {
+	st, pool := byIDRoutingStore(t)
+	ctx := context.Background()
+	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
+	subject := "push-language-" + stamp
+	tenant, err := st.CreateWorkspace(ctx, "push-language-"+stamp, PlanHobby, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), tenant.ID) })
+	register := func(phone, browser string) {
+		t.Helper()
+		if _, err := st.UpsertDevicePushSubscription(ctx, DevicePushSubscription{
+			TenantID: tenant.ID, Subject: subject, DeviceID: "phone", SessionID: "session", Provider: "expo",
+			Platform: "ios", Token: "ExponentPushToken[language-" + stamp + "]", Language: phone,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.UpsertWebPushSubscription(ctx, WebPushSubscription{
+			TenantID: tenant.ID, Subject: subject, BrowserID: "wp-browser", Endpoint: "https://push.example.com/language-" + stamp,
+			P256dh: "BNpg", Auth: "authsecret16bytes", Language: browser,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	n := validPushNotificationForTest(tenant.ID, subject, ids.New(ids.Service), now)
+	n.EventType = "server_failed"
+	n.Text = AlertText{Key: "server_failed_exit", Name: `a "quoted" 名前`, Detail: "137"}
+
+	register("ja", "de")
+	if err := st.EnqueuePushNotifications(ctx, []PushNotificationBatchItem{
+		{Notification: n, DeviceIDs: []string{"phone", "wp-browser"}},
+	}, now, n.SourceEventKey); err != nil {
+		t.Fatal(err)
+	}
+	claimedIn := func(at time.Time) map[string]string {
+		t.Helper()
+		due, err := st.ClaimDuePushDeliveries(ctx, at, at.Add(time.Minute), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		languages := map[string]string{}
+		for _, d := range due {
+			if d.TenantID != tenant.ID {
+				continue
+			}
+			languages[d.DeviceID] = d.Language
+			if d.Text != n.Text || d.Title != n.Title || d.Body != n.Body {
+				t.Errorf("%s claimed %+v %q %q, want %+v beside the English words", d.DeviceID, d.Text, d.Title, d.Body, n.Text)
+			}
+		}
+		return languages
+	}
+	if got, want := claimedIn(now), map[string]string{"phone": "ja", "wp-browser": "de"}; !maps.Equal(got, want) {
+		t.Errorf("claimed languages = %v, want %v", got, want)
+	}
+	// The next registration names another language, or none, as an older app does.
+	register("", "pt-BR")
+	if got, want := claimedIn(now.Add(time.Hour)), map[string]string{"phone": "", "wp-browser": "pt-BR"}; !maps.Equal(got, want) {
+		t.Errorf("languages after registering again = %v, want %v", got, want)
+	}
+
+	// A bex-api from before migration 0468 names no text.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO push_notifications (tenant_id, subject, source_event_key, event_id, event_type, title, body,
+			urgency, resource_kind, resource_id, deep_link, occurred_at, deliver_at)
+		VALUES ($1, $2, 'older', $3, 'deploy_failed', 'Deploy failed', 'api deploy failed.', 'important', 'service', $4, $5, $6, $6)`,
+		tenant.ID, subject, ids.New(ids.Event), n.ResourceID, n.DeepLink, now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := st.ListOwnPushNotifications(ctx, tenant.ID, subject, 10, nil)
+	if err != nil || len(inbox) != 2 {
+		t.Fatalf("inbox = %+v, %v, want two rows", inbox, err)
+	}
+	if inbox[0].Text != n.Text || inbox[1].Text != (AlertText{}) || inbox[1].Body != "api deploy failed." {
+		t.Errorf("inbox texts = %+v and %+v, want %+v and none", inbox[0].Text, inbox[1].Text, n.Text)
+	}
 }

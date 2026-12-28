@@ -107,6 +107,7 @@ mutation RegisterNotificationWebPushSubscription(
   $endpoint: String!
   $p256dh: String!
   $auth: String!
+  $language: String
 ) {
   registerNotificationWebPushSubscription(
     ownerId: $ownerId
@@ -114,6 +115,7 @@ mutation RegisterNotificationWebPushSubscription(
     endpoint: $endpoint
     p256dh: $p256dh
     auth: $auth
+    language: $language
   ) {
     browserId
     createdAt

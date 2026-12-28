@@ -103,6 +103,27 @@ describe("NotificationInboxStore", () => {
     expect(items[0]?.read).toBe(true);
   });
 
+  it("keeps an event this app does not know, and refuses one that is no event", async () => {
+    const storage = new MemoryStorage();
+    const item = {
+      id: "newer",
+      event: "disk_nearly_full",
+      route: "/services/srv-abc",
+      title: "Disk nearly full",
+      body: "web has 1 GB left.",
+      receivedAt: 2,
+      read: false,
+    };
+    await new NotificationInboxStore(storage).mergeRemote([
+      item,
+      { ...item, id: "no-event", event: "" },
+      { ...item, id: "../bad" },
+      { ...item, id: "elsewhere", route: "/billing/two" },
+    ]);
+    // Also at the next start, from what was stored.
+    expect(await new NotificationInboxStore(storage).list()).toEqual([item]);
+  });
+
   it("drops tampered routes and malformed timestamps from persisted data", async () => {
     const storage = new MemoryStorage();
     storage.values.set(

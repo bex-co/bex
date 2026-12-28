@@ -7,6 +7,8 @@ import {
 } from "@/graphql/definitions";
 import type { SignIn } from "@/common/hooks/use-account-id";
 import { isForbiddenError } from "@/common/lib/graphql-error";
+import { DEFAULT_LANGUAGE } from "@/i18n";
+import i18n from "@/i18n/init";
 
 /**
  * This browser's push subscription, and whose alerts it carries
@@ -21,6 +23,10 @@ import { isForbiddenError } from "@/common/lib/graphql-error";
  * bex-api ends the registrations of a session that is revoked, from here or
  * from another device, so `localStorage` also keeps the session they were made
  * under, and each new session of the account registers them again.
+ *
+ * bex-api writes a browser's alerts in the language it was registered with, so
+ * `localStorage` keeps that one too, and another language of the dashboard
+ * registers the browser again as a new session does.
  */
 
 /** Names this browser to bex-api. Kept through a sign-out: a new one each time
@@ -31,6 +37,8 @@ const BROWSER_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 const HOLDER_KEY = "bex.webpush.account";
 /** The session the holder's workspaces were last registered under. */
 const SESSION_KEY = "bex.webpush.session";
+/** The language they were last registered with. */
+const LANGUAGE_KEY = "bex.webpush.language";
 /** `<prefix><account>`: the workspaces, as a JSON array of ids, that account
  *  turned alerts on for in this browser. */
 const CHOICE_PREFIX = "bex.webpush.on:";
@@ -85,15 +93,19 @@ function forgetLocal(key: string): void {
   }
 }
 
-/** Whether the current subscription was registered under this very sign-in. */
+/** Whether the current subscription was registered under this very sign-in, in
+ *  the dashboard's language. One that named no language gets the default. */
 const registeredUnder = ({ account, session }: SignIn) =>
-  readLocal(HOLDER_KEY) === account && readLocal(SESSION_KEY) === session;
+  readLocal(HOLDER_KEY) === account &&
+  readLocal(SESSION_KEY) === session &&
+  (readLocal(LANGUAGE_KEY) ?? DEFAULT_LANGUAGE) === i18n.language;
 
 /** Forget whose the subscription is, and what was still to be registered for
  *  them: without a holder, every chosen workspace is registered again. */
 function forgetHolder(): void {
   forgetLocal(HOLDER_KEY);
   forgetLocal(SESSION_KEY);
+  forgetLocal(LANGUAGE_KEY);
   forgetLocal(PENDING_KEY);
 }
 
@@ -198,6 +210,7 @@ async function registerBrowser(
   client: ApolloClient,
   sub: PushSubscription,
   workspace: string,
+  language: string,
 ): Promise<void> {
   const { endpoint, keys } = sub.toJSON();
   if (!endpoint || !keys?.p256dh || !keys.auth) {
@@ -211,6 +224,7 @@ async function registerBrowser(
       endpoint,
       p256dh: keys.p256dh,
       auth: keys.auth,
+      language,
     },
   });
 }
@@ -218,11 +232,11 @@ async function registerBrowser(
 /**
  * Turn this browser's alerts on for the signed-in account in `workspaces`; the
  * browser must already permit them. A subscription that is new, or was not
- * registered under this session, is registered in every workspace the account
- * chose before too. A chosen workspace bex-api did not take is tried again at
- * the next page load, and one the account has left is forgotten. Throws when
- * none of `workspaces` took the browser; a new subscription that no workspace
- * took is dropped again.
+ * registered under this session and in this language, is registered in every
+ * workspace the account chose before too. A chosen workspace bex-api did not
+ * take is tried again at the next page load, and one the account has left is
+ * forgotten. Throws when none of `workspaces` took the browser; a new
+ * subscription that no workspace took is dropped again.
  */
 export async function subscribeBrowserPush(
   client: ApolloClient,
@@ -232,6 +246,7 @@ export async function subscribeBrowserPush(
 ): Promise<void> {
   const { sub, created } = await ensureSubscription(vapidPublicKey);
   const { account, session } = signIn;
+  const { language } = i18n;
   const held = !created && registeredUnder(signIn);
   const wanted = [
     ...new Set([...workspaces, ...(held ? [] : chosenWorkspaces(account))]),
@@ -239,9 +254,11 @@ export async function subscribeBrowserPush(
   const failures = new Map<string, unknown>();
   await Promise.all(
     wanted.map((workspace) =>
-      registerBrowser(client, sub, workspace).catch((error: unknown) => {
-        failures.set(workspace, error);
-      }),
+      registerBrowser(client, sub, workspace, language).catch(
+        (error: unknown) => {
+          failures.set(workspace, error);
+        },
+      ),
     ),
   );
   const turnedOn = workspaces.some((workspace) => !failures.has(workspace));
@@ -262,6 +279,7 @@ export async function subscribeBrowserPush(
     );
     window.localStorage.setItem(HOLDER_KEY, account);
     window.localStorage.setItem(SESSION_KEY, session);
+    window.localStorage.setItem(LANGUAGE_KEY, language);
   }
   chooseWorkspaces(account, chosen);
   if (!turnedOn) throw failures.get(workspaces[0]);
@@ -374,23 +392,30 @@ async function matchPushToSignIn(
 
 let matched: {
   session: string;
+  language: string;
   result: Promise<RefusedResume | null>;
 } | null = null;
 
 /**
  * Make this browser's subscription the signed-in account's own, once per
- * document and session: resume the alerts it turned on here, register them
- * under a new session, or drop another account's. Never rejects. Resolves to
- * what a browser that wants a click refused.
+ * document, session and language: resume the alerts it turned on here, register
+ * them under a new session or in a new language, or drop another account's.
+ * Never rejects. Resolves to what a browser that wants a click refused.
  */
 export function syncBrowserPush(
   client: ApolloClient,
   signIn: SignIn,
 ): Promise<RefusedResume | null> {
-  if (matched?.session !== signIn.session) {
+  const { language } = i18n;
+  if (matched?.session !== signIn.session || matched.language !== language) {
+    // After the one before, so that the last language is the one bex-api keeps.
+    const before = matched?.result ?? Promise.resolve(null);
     matched = {
       session: signIn.session,
-      result: matchPushToSignIn(client, signIn).catch(() => null),
+      language,
+      result: before
+        .then(() => matchPushToSignIn(client, signIn))
+        .catch(() => null),
     };
   }
   return matched.result;

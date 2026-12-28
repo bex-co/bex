@@ -520,6 +520,29 @@ func TestAnEvictionEmailSaysTheInstanceWasEvictedAndWhy(t *testing.T) {
 // a failure email under the failure setting: it says so under the lead, with
 // what the check got back when that was recorded. A service on "none" mails
 // nobody, and a member who turned failure email off gets none.
+// The email of an instance whose process exited says how, in its push's words.
+func TestAnExitEmailSaysHowTheInstanceExited(t *testing.T) {
+	byTenant := map[string][]store.AlertEmailRecipient{"tea-a": {{TenantID: "tea-a", Subject: "alice", DeployFailed: true}}}
+	for _, tc := range []struct{ reason, value, want string }{
+		{store.EventReasonNonZeroExit, "7", "An instance exited with status 7."},
+		{store.EventReasonNonZeroExit, "", ""},
+		{store.EventReasonEarlyExit, "", "An instance exited early, with status 0. A service is expected to keep running."},
+		{store.EventReasonOOMKilled, "512MB", "An instance ran out of memory (512MB limit)."},
+		{store.EventReasonOOMKilled, "", "An instance ran out of memory."},
+	} {
+		const key = "fact:observed:srv-web:failed:1"
+		w := &AlertEmailWorker{Store: &fakeAlertStore{results: map[string]string{key: tc.value}}}
+		items, err := w.projectFeed(t.Context(), []store.WebhookEventRow{{TenantID: "tea-a", ServiceID: "tea-a-web", AppID: "srv-web", ServiceName: "web",
+			Key: key, Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed), ReasonCode: tc.reason}}, byTenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 1 || items[0].Detail != tc.want {
+			t.Errorf("%s %q emails %+v, want one with %q", tc.reason, tc.value, items, tc.want)
+		}
+	}
+}
+
 func TestAHealthCheckRestartEmailSaysTheInstanceWasRestarted(t *testing.T) {
 	const withResult, bare = "fact:unhealthy:srv-web:web-a:1", "fact:unhealthy:srv-web:web-b:3"
 	byTenant := map[string][]store.AlertEmailRecipient{"tea-a": {

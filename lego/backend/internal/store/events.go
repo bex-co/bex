@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1251,12 +1252,13 @@ func (s *PGStore) ListDatabaseEvents(ctx context.Context, workspaceID, databaseI
 	return out, nil
 }
 
-// AlertFactMessages returns, by feed key, the message each fact row of the
-// feed keeps beyond it, for the alert email and the push the row alone cannot
-// word: what a server_failed instance's failing health check last got back
-// (w6/m634), why it was evicted (w10/m780) or how its process exited
-// (w3-routine/289), and an image_pull_failed fact's cause (w4/m669). Rows of
-// any other kind, and facts that recorded no message, are left out.
+// AlertFactMessages returns, by feed key, what each fact row of the feed keeps
+// beyond it, for the alert email and the push the row alone cannot word: what a
+// server_failed instance's failing health check last got back (w6/m634), why it
+// was evicted (w10/m780), and an image_pull_failed fact's cause (w4/m669). For
+// an IsExitFailure row that is the one value of the sentence about it
+// (w3-routine/289), its exit status or its memory limit ("512MB"). Rows of any
+// other kind, and facts that recorded nothing, are left out.
 func (s *PGStore) AlertFactMessages(ctx context.Context, feed []WebhookEventRow) (map[string]string, error) {
 	rows := make([]ServiceEventRow, len(feed))
 	for i, r := range feed {
@@ -1267,7 +1269,7 @@ func (s *PGStore) AlertFactMessages(ctx context.Context, feed []WebhookEventRow)
 	}
 	out := map[string]string{}
 	for _, r := range rows {
-		if msg := cmp.Or(r.ServerFailedMessage, r.ImagePullMessage, exitSentence(r)); msg != "" {
+		if msg := cmp.Or(r.ServerFailedMessage, r.ImagePullMessage, exitValue(r)); msg != "" {
 			out[r.Key] = msg
 		}
 	}
@@ -1284,21 +1286,17 @@ func IsExitFailure(r WebhookEventRow) bool {
 	return false
 }
 
-// exitSentence says how the process of an IsExitFailure row exited, for its
-// alert email and push, and "" for any other row.
-func exitSentence(r ServiceEventRow) string {
+// exitValue is the exit status or the memory limit that ended the process of an
+// IsExitFailure row, and "" for any other row or when none was recorded.
+func exitValue(r ServiceEventRow) string {
 	if r.FactType != string(EventFactServerFailed) {
 		return ""
 	}
 	switch {
 	case r.ReasonCode == EventReasonNonZeroExit && r.FactExitCode != nil:
-		return fmt.Sprintf("An instance exited with status %d.", *r.FactExitCode)
+		return strconv.Itoa(int(*r.FactExitCode))
 	case r.ReasonCode == EventReasonOOMKilled && r.FactMemoryLimit != "":
-		return "An instance ran out of memory (" + storageQuantityLabel(r.FactMemoryLimit) + " limit)."
-	case r.ReasonCode == EventReasonOOMKilled:
-		return "An instance ran out of memory."
-	case r.ReasonCode == EventReasonEarlyExit:
-		return "An instance exited early, with status 0. A service is expected to keep running."
+		return storageQuantityLabel(r.FactMemoryLimit)
 	}
 	return ""
 }

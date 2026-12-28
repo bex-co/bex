@@ -17,6 +17,7 @@ limitations under the License.
 package notifications
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -73,8 +74,13 @@ type fakePushWorkerStore struct {
 	sessions      map[string]store.WebPushSession
 	askedSessions map[string]time.Time
 
+	// languages is the one each device or browser id registered with.
+	languages map[string]string
+
 	// factMessages is AlertFactMessages' answer by feed key (w10/m780).
 	factMessages map[string]string
+	// askedMessages is the feed keys it was asked for.
+	askedMessages []string
 
 	// listEventsErr makes the feed read fail.
 	listEventsErr error
@@ -129,6 +135,7 @@ func (f *fakePushWorkerStore) AlertFactMessages(_ context.Context, rows []store.
 	defer f.mu.Unlock()
 	out := map[string]string{}
 	for _, row := range rows {
+		f.askedMessages = append(f.askedMessages, row.Key)
 		if msg, ok := f.factMessages[row.Key]; ok {
 			out[row.Key] = msg
 		}
@@ -267,7 +274,7 @@ func (f *fakePushWorkerStore) ClaimDuePushDeliveries(
 		out = append(out, store.DuePushDelivery{
 			PushNotification: delivery.notification,
 			DeviceID:         delivery.deviceID, Provider: destination.Provider,
-			Platform: destination.Platform, Token: destination.Token,
+			Platform: destination.Platform, Token: destination.Token, Language: f.languages[delivery.deviceID],
 			P256dh: destination.P256dh, Auth: destination.Auth,
 			BrowserSession: f.sessions[delivery.deviceID],
 			MemberRole:     f.memberRoleLocked(delivery.notification.TenantID, delivery.notification.Subject),
@@ -584,7 +591,8 @@ func TestProjectPushEventVocabulary(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			row := test.row
 			row.ServiceName = base.ServiceName
-			got, ok := projectPushEvent(row, "srv-c185th5c2rvvnhbfiltg", test.factStatus)
+			row.Status = cmp.Or(test.factStatus, row.Status)
+			got, ok := projectPushEvent(row, "")
 			if ok != test.ok || got.event != test.want {
 				t.Fatalf("projectPushEvent() = (%+v,%v), want event=%q ok=%v", got, ok, test.want, test.ok)
 			}
@@ -609,7 +617,7 @@ func TestProjectPushEventLifecycleUrgencies(t *testing.T) {
 	}
 	for _, test := range tests {
 		row := store.WebhookEventRow{Source: store.EventSourceFact, FactType: test.factType, ServiceName: "api"}
-		got, ok := projectPushEvent(row, "srv-c185th5c2rvvnhbfiltg", "")
+		got, ok := projectPushEvent(row, "")
 		if !ok || got.urgency != test.urgency {
 			t.Fatalf("projectPushEvent(%s) = (%+v,%v), want urgency=%q", test.factType, got, ok, test.urgency)
 		}
@@ -1618,7 +1626,7 @@ func TestPushWorkerSaysHowAnInstanceExited(t *testing.T) {
 		{TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios", Provider: "expo", Platform: "ios", Token: "token-alice-ios", CreatedAt: eventAt.Add(-time.Hour)},
 	}
 	const exited, unhealthy = "fact:observed:srv-c185th5c2rvvnhbfiltg:failed:1", "fact:observed:srv-c185th5c2rvvnhbfiltg:failed:2"
-	queue.factMessages = map[string]string{exited: "An instance exited with status 7.", unhealthy: "must not be read"}
+	queue.factMessages = map[string]string{exited: "7", unhealthy: "must not be read"}
 	queue.events = []store.WebhookEventRow{
 		{CursorAt: eventAt, Key: exited, At: eventAt, TenantID: "tea-one", ServiceName: "api", AppID: "srv-c185th5c2rvvnhbfiltg",
 			Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed), ReasonCode: store.EventReasonNonZeroExit},
@@ -1636,6 +1644,9 @@ func TestPushWorkerSaysHowAnInstanceExited(t *testing.T) {
 		bodies = append(bodies, n.Body)
 	}
 	slices.Sort(bodies)
+	if !slices.Equal(queue.askedMessages, []string{exited}) {
+		t.Errorf("read what the facts %q keep, want only the exit's", queue.askedMessages)
+	}
 	if want := []string{"api is unavailable.", "api is unavailable. An instance exited with status 7."}; !slices.Equal(bodies, want) {
 		t.Fatalf("push bodies = %q, want %q", bodies, want)
 	}

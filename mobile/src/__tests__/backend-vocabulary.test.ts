@@ -4,6 +4,7 @@ import { RESOURCE_PRECONDITIONS } from "../features/capabilities/resource-action
 import { sessionPhaseView } from "../features/agent-sessions/lifecycle";
 import { knownEventType } from "../features/events/timeline";
 import { notificationEvents } from "../features/notifications/deep-link";
+import { SUPPORTED_LANGUAGES } from "../common/preferences/preferences";
 import { knownMeter, knownUsageSource } from "../features/usage/usage-glance";
 import { humanizeToken } from "../common/format-util";
 import { translatedToken } from "../common/vocabulary";
@@ -218,5 +219,24 @@ describe("backend vocabulary", () => {
     ];
     const known = new Set<string>(notificationEvents);
     expect(missing(events, 19, (value) => known.has(value))).toEqual([]);
+  });
+
+  // The server writes an alert's title and body in the language the app names.
+  it("has every push notification's texts in each of the app's languages", () => {
+    const texts: Record<
+      string,
+      Record<string, { title?: string; body?: string }>
+    > = JSON.parse(read("backend/internal/notifications/alert_texts.json"));
+    // An event can have more texts than its own, such as server_failed_evicted.
+    const untold = Object.entries(texts).flatMap(([key, words]) =>
+      SUPPORTED_LANGUAGES.filter(
+        (language) => !words[language]?.title || !words[language]?.body,
+      ).map((language) => `${key} in ${language}`),
+    );
+    expect(untold).toEqual([]);
+    // Nothing sends agent_needs_decision (unsentPushEvents in push_worker.go).
+    expect(notificationEvents.filter((event) => !(event in texts))).toEqual([
+      "agent_needs_decision",
+    ]);
   });
 });

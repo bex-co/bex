@@ -385,10 +385,10 @@ func TestAPIKeyRefusedOnPushSettingsSubscriptionsAndInbox(t *testing.T) {
 			_, err = svc.UnregisterWebPushSubscription(ctx, "browser-1")
 			assertForbiddenCode(t, "UnregisterWebPushSubscription", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
 
-			_, err = svc.ListNotificationInbox(ctx, 10)
+			_, err = svc.ListNotificationInbox(ctx, 10, "")
 			assertForbiddenCode(t, "ListNotificationInbox", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
 
-			_, err = svc.ListNotificationInbox(ctx, 0)
+			_, err = svc.ListNotificationInbox(ctx, 0, "")
 			assertForbiddenCode(t, "ListNotificationInbox(limit=0)", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
 
 			_, err = svc.UnreadPushNotificationCount(ctx)

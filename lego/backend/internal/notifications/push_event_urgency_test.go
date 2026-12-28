@@ -28,7 +28,6 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // TestPushEventUrgencyCoversEverySelectableEvent pins the published table
@@ -63,53 +62,11 @@ func TestPushEventUrgencyCoversEverySelectableEvent(t *testing.T) {
 // selectable event must be projected exactly when the settings read publishes
 // it as sent; a new event without a projection fails here (w4/349).
 func TestProjectedPushUrgencyIsPublished(t *testing.T) {
-	fact := func(factType string) store.WebhookEventRow {
-		return store.WebhookEventRow{Source: store.EventSourceFact, FactType: factType, ServiceName: "api"}
-	}
-	deploy := func(phase, status string) store.WebhookEventRow {
-		return store.WebhookEventRow{Source: store.EventSourceDeploy, Phase: phase, Status: status, ServiceName: "api"}
-	}
-	type projection struct {
-		push projectedPush
-		ok   bool
-	}
-	project := func(row store.WebhookEventRow, factStatus string) projection {
-		push, ok := projectPushEvent(row, "srv-c185th5c2rvvnhbfiltg", factStatus)
-		return projection{push, ok}
-	}
-	agent := func(s store.AgentSession) projection {
-		push, ok := projectAgentSessionPush(s)
-		return projection{push, ok}
-	}
-	projections := []projection{
-		project(deploy(store.EventPhaseStarted, ""), ""),
-		project(deploy(store.EventPhaseEnded, store.DeployLive), ""),
-		project(deploy(store.EventPhaseEnded, store.DeployBuildFailed), ""),
-		project(fact(string(store.EventFactServerFailed)), ""),
-		project(fact(string(store.EventFactServerAvailable)), ""),
-		project(fact(string(store.EventFactServiceSuspended)), ""),
-		project(fact(string(store.EventFactServiceResumed)), ""),
-		project(fact(string(store.EventFactCronRunEnded)), store.EventStatusFailed),
-		project(fact(string(store.DatastoreFactPostgresUnavailable)), ""),
-		project(fact(string(store.DatastoreFactPostgresAvailable)), ""),
-		project(fact(string(store.DatastoreFactKeyValueUnhealthy)), ""),
-		project(fact(string(store.DatastoreFactKeyValueAvailable)), ""),
-		project(fact(string(store.DatastoreFactPostgresBackupFailed)), ""),
-		project(fact(string(store.DatastoreFactPostgresRestoreFailed)), ""),
-		project(fact(string(store.DatastoreFactPostgresUpgradeFailed)), ""),
-		agent(store.AgentSession{Phase: "completed", PRURL: "https://github.com/o/r/pull/1"}),
-		agent(store.AgentSession{Phase: "completed"}),
-		agent(store.AgentSession{Phase: "failed"}),
-		{projectAutomationPausePush(), true},
-	}
 	projected := map[DeliveryEvent]bool{}
-	for _, p := range projections {
-		if !p.ok {
-			t.Fatalf("projection unexpectedly declined: %+v", p.push)
-		}
-		event := DeliveryEvent(p.push.event)
-		if published := pushEventUrgency[event]; p.push.urgency != string(published) {
-			t.Fatalf("%s pushes at %q, but the settings read publishes %q", event, p.push.urgency, published)
+	for _, push := range alertProjections(t) {
+		event := DeliveryEvent(push.event)
+		if published := pushEventUrgency[event]; push.urgency != string(published) {
+			t.Fatalf("%s pushes at %q, but the settings read publishes %q", event, push.urgency, published)
 		}
 		projected[event] = true
 	}

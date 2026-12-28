@@ -78,6 +78,7 @@ const KEPT_FOR_THE_NEXT: Record<string, string> = {
   "bex.telemetry.checkout": "whether this tab opened Checkout; names nobody",
   "bex.webpush.account": "BrowserPushSync ends another account's alerts",
   "bex.webpush.session": "BrowserPushSync ends another account's alerts",
+  "bex.webpush.language": "BrowserPushSync ends another account's alerts",
   "bex.webpush.pending": "BrowserPushSync ends another account's alerts",
 };
 

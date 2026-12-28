@@ -120,7 +120,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileNotificationDeviceSubscriptions:
     "query|ownerId|createdAt,deviceId,lastRegisteredAt,notificationDeviceSubscriptions,platform,preferenceRef,provider,pushNotificationsAvailable,updatedAt",
   MobileNotificationInbox:
-    "query|limit,ownerId|body,deepLink,event,id,notificationInbox,occurredAt,readAt,title,unreadPushNotificationCount",
+    "query|language,limit,ownerId|body,deepLink,event,id,notificationInbox,occurredAt,readAt,title,unreadPushNotificationCount",
   MobilePostgresCapacity:
     "query|id|datastoreMetrics,field,labels,time,unit,value,values",
   MobilePostgresLifecycle:
@@ -132,7 +132,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileRevokeNotificationDeviceSession:
     "mutation|deviceId,sessionId|revokeNotificationDeviceSession",
   MobileRegisterNotificationDeviceSubscription:
-    "mutation|deviceId,ownerId,platform,provider,sessionId,token|createdAt,deviceId,lastRegisteredAt,platform,preferenceRef,provider,registerNotificationDeviceSubscription,updatedAt",
+    "mutation|deviceId,language,ownerId,platform,provider,sessionId,token|createdAt,deviceId,lastRegisteredAt,platform,preferenceRef,provider,registerNotificationDeviceSubscription,updatedAt",
   MobileResourceStatus:
     "query|ownerId|databaseIds,databases,displayName,id,keyValueIds,keyValues,name,ownerId,phase,projectId,projects,runtime,serviceIds,services,status,suspended,type,updatedAt,version",
   MobileRestartPostgres:
