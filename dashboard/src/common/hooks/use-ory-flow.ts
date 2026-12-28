@@ -68,7 +68,7 @@ function writeStoredFlowId(kind: keyof OryFlowMap, id: string | null) {
   }
 }
 
-/** Has the flow's page resume this one, begun elsewhere, when it opens. */
+/** Has the flow's page resume this one when it next opens. */
 export function storeOryFlow(kind: keyof OryFlowMap, id: string) {
   writeStoredFlowId(kind, id);
 }

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { SettingsFlow } from "@ory/client-fetch";
+import { FlowType, type SettingsFlow } from "@ory/client-fetch";
 import { Settings, getOryComponents } from "@ory/elements-react/theme";
 import { SessionProvider } from "@ory/elements-react/client";
 import type {
@@ -13,7 +13,7 @@ import {
   oryHideSettingsPageHeader,
 } from "@/common/lib/ory/config";
 import { orySettingsFormOverrides } from "@/common/lib/ory/auth-form-overrides";
-import { clearStoredOryFlow } from "@/common/hooks/use-ory-flow";
+import { clearStoredOryFlow, storeOryFlow } from "@/common/hooks/use-ory-flow";
 import { ACCOUNT_TWO_FACTOR_HASH } from "@/features/auth/lib/account-security";
 import { settingsTransientPayload } from "@/features/auth/lib/settings-transient-payload";
 import { useFocusAfterSave } from "@/features/auth/pages/settings-page/use-focus-after-save";
@@ -74,6 +74,14 @@ export function AccountSettingsFlow({
   useEffect(() => {
     if (flow.state === "success") clearStoredOryFlow("settings");
   }, [flow]);
+  // The next Save still goes on that flow, so it is resumed again once Kratos
+  // has answered: what it says then is about this Save. Ory calls this before it
+  // follows Kratos to the page that shows it.
+  const resumeFlow: OrySuccessHandler = (event) => {
+    if (event.flowType === FlowType.Settings)
+      storeOryFlow("settings", event.flow.id);
+    return onSuccess?.(event);
+  };
   return (
     // Without baseUrl, SessionProvider guesses the Ory SDK URL as this app's
     // own origin — but Kratos lives on its own host, so its whoami would
@@ -85,7 +93,7 @@ export function AccountSettingsFlow({
         config={oryConfig}
         components={settingsComponents}
         transientPayload={settingsTransientPayload}
-        onSuccess={onSuccess}
+        onSuccess={resumeFlow}
       />
     </SessionProvider>
   );
