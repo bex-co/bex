@@ -3,6 +3,8 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/secret-install.sh
 . "$script_dir/lib/secret-install.sh"
+# shellcheck source=lib/start-inputs.sh
+. "$script_dir/lib/start-inputs.sh"
 
 # Install the internal control-plane API bearer token (w1/m53) without ever
 # rendering its bytes to stdout or checking them into Git.
@@ -25,16 +27,18 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 namespace="${BEX_SYSTEM_NAMESPACE:-bex-system}"
 secret_name="bex-control-plane"
 
-for command in kubectl; do
+for command in kubectl jq; do
   command -v "$command" >/dev/null || { echo "missing required command: $command" >&2; exit 1; }
 done
 
+# Base64, and empty only when there is no Secret: a read that fails stops here,
+# since taking it for a missing token would rotate the one in use.
+existing="$(kubectl -n "$namespace" get secret "$secret_name" --ignore-not-found -o jsonpath='{.data.token}')"
 secret_value="${BEX_CP_TOKEN:-}"
 
 if [[ -z "$secret_value" && "${ROTATE:-0}" != "1" ]]; then
   # Reuse the existing token so re-runs are idempotent.
-  secret_value="$(kubectl -n "$namespace" get secret "$secret_name" \
-    -o jsonpath='{.data.token}' 2>/dev/null | base64 --decode 2>/dev/null || true)"
+  secret_value="$(base64 --decode <<<"$existing")"
 fi
 
 if [[ -z "$secret_value" ]]; then
@@ -43,14 +47,24 @@ if [[ -z "$secret_value" ]]; then
   echo "generated a new 256-bit control-plane token"
 fi
 
+changed=1
+[[ "$existing" != "$(secret_b64 "$secret_value")" ]] || changed=0
 apply_secret "$namespace" "$secret_name" Opaque token "$secret_value"
-unset secret_value
-
-# bex-api reads BEX_CP_TOKEN once at startup, so roll it after install/rotation.
-# On first install the Deployment may not exist yet.
-if kubectl -n "$namespace" get deployment/bex-api >/dev/null 2>&1; then
-  kubectl -n "$namespace" rollout restart deployment/bex-api >/dev/null
-  kubectl -n "$namespace" rollout status deployment/bex-api --timeout=180s >/dev/null
-fi
-
+unset secret_value existing
 echo "installed $secret_name in namespace $namespace; control-plane API now requires a bearer"
+
+# bex-api reads BEX_CP_TOKEN once at startup, so a new token needs new pods. An
+# unchanged one does not: a deploy runs this before Argo CD has synced its pin,
+# and a restart here only rolled bex-api onto the image it already ran
+# (w33/m1199). What the restarted pods read is recorded, so the deploy's own
+# wait (operator-pins.sh api) does not restart them again for this change.
+if [[ "$changed" = 0 ]]; then
+  echo "the token is unchanged: bex-api not restarted"
+elif [[ -z "$(kubectl -n "$namespace" get deployment bex-api --ignore-not-found -o name)" ]]; then
+  echo "the token is new and bex-api is not deployed yet: nothing to restart"
+else
+  readable=1
+  read_start_inputs "$namespace" bex-api || readable=0
+  restart_once "$namespace" bex-api "its control-plane token changed"
+  [[ "$readable" = 0 ]] || record_start_inputs "$namespace" bex-api
+fi
