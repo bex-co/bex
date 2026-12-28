@@ -750,7 +750,7 @@ else
   fails=$((fails + 1))
 fi
 
-# deploy.yml itself, changed one way at a time (check 15). The mutation is
+# deploy.yml itself, changed one way at a time (checks 15-16). The mutation is
 # Python over `t`, the file's text, and must change it.
 assert_deploy() { # <label> <want-rc> <mutation> [expected-stderr-substring]
   local label="$1" want="$2" mutation="$3" needle="${4:-}" dir err got=0
@@ -788,6 +788,18 @@ assert_deploy "a new unnamed step after the write-back fails" 1 \
   "run: kubectl apply -f x.yaml"
 assert_deploy "a renamed write-back fails instead of checking nothing" 1 \
   "t = t.replace('name: pin image digests in GitOps (write-back)', 'name: pin')" "has no step named"
+assert_deploy "pushes and dispatches in one group fail" 1 \
+  "t = re.sub(r'(?m)^(  group: bex-production-deploy).*', r'\\1', t)" "dispatches must not share a group with pushes"
+one_at_a_time="the deploy job must run one at a time"
+job_group="      group: reviewed-helm-mirror\\n      queue: max\\n      cancel-in-progress: false\\n"
+assert_deploy "a deploy job whose group depends on the event fails" 1 \
+  "t = t.replace('group: reviewed-helm-mirror', 'group: deploy-\${{ github.event_name }}')" "$one_at_a_time"
+assert_deploy "a deploy job that keeps one pending run fails" 1 \
+  "t = t.replace('$job_group', '$job_group'.replace('      queue: max\\n', ''))" "$one_at_a_time"
+assert_deploy "a deploy job that cancels the running deploy fails" 1 \
+  "t = t.replace('$job_group', '$job_group'.replace('false', 'true'))" "$one_at_a_time"
+assert_deploy "a deploy job without a group fails" 1 \
+  "t = t.replace('    concurrency:\\n$job_group', '')" "$one_at_a_time"
 
 if [ "$fails" -eq 0 ]; then
   echo "PASS: github-actions-validate.sh"

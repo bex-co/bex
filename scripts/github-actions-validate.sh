@@ -46,6 +46,8 @@
 #     with a workflow-level `queue: max`.
 # 15. A superseded deploy changes nothing: in deploy.yml's `deploy` job, every
 #     step after the digest write-back requires `env.SUPERSEDED != 'true'`.
+# 16. No dropped or overlapping deploy: deploy.yml queues dispatches apart from
+#     pushes, and its `deploy` job runs one at a time in a fixed group.
 #
 # Setting WORKFLOWS_DIR overrides the scanned tree; the self-test
 # (github-actions-validate.test.sh) points it at fixtures to exercise the
@@ -919,6 +921,11 @@ fi
 # an older tree to production. Each one carries `env.SUPERSEDED != 'true'`, one
 # that is skipped through another step's outcome included, so that an `always()`
 # cannot bring it back. The named exceptions change nothing on the cluster.
+#
+# 16. No dropped or overlapping deploy. In a group shared with pushes, the next push
+# replaces a pending dispatch, finds a fresh pin and deploys nothing. With two
+# groups, only the deploy job's own keeps a push's rollout and a dispatch's
+# apart: it needs one fixed name, room for every waiting run and no cancelling.
 deploy_violations() {
   python3 - "$1" <<'PY'
 import re, sys
@@ -927,11 +934,25 @@ path = sys.argv[1]
 WRITE_BACK = "pin image digests in GitOps (write-back)"
 EXCEPT = {"get app cluster kubeconfig", "scrub SSH credentials", "final credential scrub"}
 GUARD = "env.SUPERSEDED != 'true'"
+GROUP = "bex-production-deploy${{ github.event_name == 'workflow_dispatch' && '-dispatched' || '' }}"
 
 lines = [line for line in open(path, encoding="utf-8").read().splitlines() if not line.lstrip().startswith("#")]
-job = re.search(r"^  deploy:\n(.*?)(?=^  \S|\Z)", "\n".join(lines) + "\n", re.M | re.S)
+text = "\n".join(lines) + "\n"
+job = re.search(r"^  deploy:\n(.*?)(?=^  \S|\Z)", text, re.M | re.S)
 if not job:
     sys.exit(f"{path}: has no deploy job")
+
+def concurrency(text, indent):
+    block = re.search(rf"^{indent}concurrency:\n((?:{indent}  .*\n)+)", text, re.M)
+    return dict(re.findall(r"^ *([a-z-]+): (.*?)(?: +#.*)?$", block.group(1), re.M)) if block else {}
+
+queue = concurrency(text, "")
+if queue.get("group") != GROUP or queue.get("cancel-in-progress") != "false":
+    print(f"{path}: dispatches must not share a group with pushes, whose next run drops a pending one: want group: {GROUP} and cancel-in-progress: false")
+queue = concurrency(job.group(1), "    ")
+if "${{" in queue.get("group", "${{") or queue.get("queue") != "max" or queue.get("cancel-in-progress") != "false":
+    print(f"{path}: the deploy job must run one at a time across pushes and dispatches: want a concurrency group without an expression, queue: max and cancel-in-progress: false")
+
 steps = re.split(r"^      - ", job.group(1), flags=re.M)[1:]
 
 def key(step, name):
@@ -952,7 +973,7 @@ if [ "$canonical_tree" -eq 1 ] || [ -f "$WORKFLOWS_DIR/deploy.yml" ]; then
   deploy_problems="$(deploy_violations "$WORKFLOWS_DIR/deploy.yml" 2>&1)" || deploy_problems="${deploy_problems:-deploy.yml could not be read}"
 fi
 if [ -n "$deploy_problems" ]; then
-  echo "FAIL: deploy.yml could apply an older commit over a newer deploy (check 15):" >&2
+  echo "FAIL: deploy.yml could drop a deploy, run two at once, or apply an older commit over a newer one (checks 15-16):" >&2
   printf '%s\n' "$deploy_problems" >&2
   exit 1
 fi

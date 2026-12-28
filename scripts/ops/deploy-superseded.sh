@@ -19,10 +19,10 @@
 # must never receive images built from an older tree: that is a supersession.
 # IMAGE SOURCE — everything else under lego/ and dashboard/ — only means newer
 # images are coming. Pinning this run's images onto unchanged manifests is an
-# ordinary deploy of this commit, and runs are serialized, so the newer run pins
-# right after. Treating source drift as supersession starved production: with
-# code landing more often than one ~50-minute run, no run could ever pin (no pin
-# from cae30d1e0, 2026-09-28 16:41Z, until this change; w1/116).
+# ordinary deploy of this commit, and deploy jobs run one at a time, so the
+# newer run pins right after. Treating source drift as supersession starved
+# production: with code landing more often than one ~50-minute run, no run could
+# ever pin (no pin from cae30d1e0, 2026-09-28 16:41Z, until this change; w1/116).
 #
 # Newer MANIFESTS are not a reason to skip either (w4/439). Argo CD auto-syncs
 # them from main the moment they land, so they already run on the PREVIOUS
@@ -186,8 +186,9 @@ case "$generated_rc" in
     ;;
 esac
 
-# Every pin path refuses a commit older than the current pin. Runs are
-# serialized in push order, so only a re-run of an old run trips this. The pin
+# Every pin path refuses a commit older than the current pin. A run gets here
+# when a newer one overtook it (a push and a dispatch test and build at once,
+# and their deploy jobs queue) or when an old run is re-run. The pin
 # commit names its producer; without one in reach (a fresh repository, history
 # beyond the deepen) there is nothing to roll back over.
 pinned_producer() {

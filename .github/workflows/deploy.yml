@@ -42,11 +42,23 @@ on:
 permissions:
   contents: read
 
-# Digest write-back and the subsequent Argo rollout are one production
-# transaction. Queue runs (scheduled or dispatched) so two cannot race their
-# image digests or deploy an older commit after a newer one.
+# A group keeps one pending run, and the next run replaces it. A push that
+# replaces one finds the fresh pin of the deploy it waited for and skips, so in
+# one shared group it dropped deploys someone had dispatched (five on
+# 2026-11-16 and 17). Dispatches therefore wait in a group of their own, where
+# only a later dispatch replaces a pending one.
+#
+# A push and a dispatch can then test and build at once. That is safe: images
+# are pinned by digest, each run's test suites have their own group, and two
+# cache exports cost at most a slower next build. The digest write-back and the
+# rollout are one production transaction, which the deploy job's own group runs
+# one at a time.
+#
+# Accepted: a push no longer waits for a dispatch that is still building. When
+# the pin is over 6 hours old, that push deploys too, and production gets two
+# deploys in a row.
 concurrency:
-  group: bex-production-deploy
+  group: bex-production-deploy${{ github.event_name == 'workflow_dispatch' && '-dispatched' || '' }}
   cancel-in-progress: false
 
 env:
@@ -171,8 +183,8 @@ jobs:
   # pin is at least 6 hours old; the pin write-back itself does not count (and,
   # being [skip ci], starts no run). git only, no API. A dispatch always
   # deploys unless its only_if_changed input asks for the gate without the
-  # interval. Pushes during a deploy wait in the concurrency group with one
-  # pending run, which then reads main's live tip, finds the fresh pin and
+  # interval. Pushes during a push's deploy wait in the concurrency group with
+  # one pending run, which then reads main's live tip, finds the fresh pin and
   # skips; the w1/m59 write-back guard in the deploy job stays the correctness
   # gate against pinning images built from a tree older than production's
   # inputs.
@@ -822,8 +834,16 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     environment: production-deploy
-    # The maintenance mirror publishes the same version tags. Queue both
-    # callers so timestamp normalization cannot race or cancel a pending deploy.
+    # This group runs production deploys one at a time across pushes and
+    # dispatches: the workflow's own groups let one of each build at once, so
+    # nothing else keeps two write-backs and rollouts apart (check 16 of
+    # scripts/github-actions-validate.sh). A run that waited here can be older
+    # than the one before it. It compares its commit with main's live pin once
+    # it starts, in the write-back, and changes nothing when that pin is newer.
+    #
+    # The maintenance mirror shares it because it publishes the same version
+    # tags: timestamp normalization cannot race, and no pending deploy is
+    # cancelled.
     concurrency:
       group: reviewed-helm-mirror
       queue: max
