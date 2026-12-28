@@ -587,13 +587,13 @@ export type SavedPlanDeployState = Partial<
 
 /**
  * Whether a deploy already on its way applies the saved compute plan, for a
- * service whose saved and running plans differ. The operator's flags decide as
- * soon as they report the save. They do so a moment after it, and the page
- * reads them with its next poll. Until then a plan that differs was saved from
- * the dashboard, which started its deploy, so no other one is asked for
- * (w3-routine/276). Two services have no such deploy: a suspended one, whose
- * save waits, and one that never served and whose last deploy ended, which the
- * operator does not flag at all.
+ * service whose saved and running plans differ. The flags decide once they
+ * report the save: the save's own answer does (w3-routine/280), and so does the
+ * operator a moment later. A read from in between has a plan that differs and no
+ * flag. That plan was saved from the dashboard, which started its deploy, so no
+ * other one is asked for (w3-routine/276). Two services have no such deploy: a
+ * suspended one, whose save waits, and one that never served and whose last
+ * deploy ended, which the operator does not flag at all.
  */
 export function deployAppliesSavedPlan(s: SavedPlanDeployState): boolean {
   if (s.undeployedChanges) return s.undeployedChangesApplying === true;

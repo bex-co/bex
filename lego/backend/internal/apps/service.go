@@ -6086,7 +6086,9 @@ func apiRulesFrom(ctx context.Context) *apiRules {
 //
 // The deploy a plan change opens is returned as LatestDeployID, so a cron
 // job's plan page can open it as Render's opens the new build (w3/105). A held
-// change opens none, and leaves it empty.
+// change opens none, and leaves it empty. The answer also says that the deploy
+// applies the saved plan, which the operator records a moment later
+// (w3-routine/280).
 //
 // A paid service moving to Free loses its pre-deploy command in the same
 // write (planClearsPreDeploy, w4/762), recorded as the command's own change.
@@ -6151,8 +6153,23 @@ func (s *Service) SetPlan(ctx context.Context, name, plan string) (AppView, erro
 	if clearsPreDeploy {
 		s.RecordAppConfigChanged(ctx, a, core.AuditVerbSetPreDeployCommand)
 	}
-	result.LatestDeployID = openedDeploy()
+	if id := openedDeploy(); id != "" {
+		// The status result was read from is from before the save. A plan other
+		// than the running one is a saved change, over an image override too. The
+		// operator names an earlier release that runs before it.
+		if result.Plan != result.RunningPlan && result.UndeployedChangesReason != appv1alpha1.UndeployedReasonHistoricalRelease {
+			result.UndeployedChanges, result.UndeployedChangesReason = true, appv1alpha1.UndeployedReasonSaved
+		}
+		result.carriedBy(id)
+	}
 	return result, nil
+}
+
+// carriedBy answers that deploy id, just opened, applies what v's service saved.
+// Behind an image override nothing saved waits.
+func (v *AppView) carriedBy(id string) {
+	v.LatestDeployID = id
+	v.UndeployedChangesApplying = v.UndeployedChanges && v.UndeployedChangesReason != appv1alpha1.UndeployedReasonImageOverride
 }
 
 // renderPlanName is Render's `plan` spelling of a spec.tier, empty for an
@@ -6823,8 +6840,7 @@ func (s *Service) triggerSourceDeploy(ctx context.Context, id string, view AppVi
 	if err != nil {
 		return AppView{}, err
 	}
-	view.LatestDeployID = depID
-	view.UndeployedChangesApplying = view.UndeployedChanges && view.UndeployedChangesReason != appv1alpha1.UndeployedReasonImageOverride
+	view.carriedBy(depID)
 	return view, nil
 }
 

@@ -17,12 +17,16 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -118,6 +122,76 @@ func TestSettingsVerbsOpenDeployHistory(t *testing.T) {
 			// one it just left, or the reconciler cannot close it.
 			if d.Generation <= 4 {
 				t.Errorf("generation = %d, want the post-patch release generation (> 4)", d.Generation)
+			}
+		})
+	}
+}
+
+// w3-routine/280: the operator records what a plan save leaves undeployed a
+// moment after it, so the save's own answer says that the deploy it opened
+// applies the plan. The dashboard keeps that answer until its next poll, and
+// asked for a second deploy meanwhile.
+func TestAPlanSaveAnswersThatItsDeployAppliesIt(t *testing.T) {
+	type answer struct {
+		undeployed, applying bool
+		reason               string
+	}
+	applying := answer{true, true, appv1alpha1.UndeployedReasonSaved}
+	waits := answer{true, false, appv1alpha1.UndeployedReasonSaved}
+	// records is the operator's word from before the save.
+	records := func(a *appv1alpha1.App, is answer) {
+		a.Status.UndeployedChanges, a.Status.UndeployedChangesApplying, a.Status.UndeployedChangesReason = is.undeployed, is.applying, is.reason
+	}
+	for _, tc := range []struct {
+		name  string
+		plan  string // saved over Starter, which the service runs; "standard" by default
+		tweak func(a *appv1alpha1.App)
+		want  answer
+		opens int
+	}{
+		{name: "nothing saved before", want: applying, opens: 1},
+		{name: "a saved change waited", tweak: func(a *appv1alpha1.App) { records(a, waits) }, want: applying, opens: 1},
+		{name: "an image override runs", tweak: func(a *appv1alpha1.App) {
+			records(a, answer{true, false, appv1alpha1.UndeployedReasonImageOverride})
+		}, want: applying, opens: 1},
+		{name: "an earlier release runs", tweak: func(a *appv1alpha1.App) {
+			records(a, answer{true, false, appv1alpha1.UndeployedReasonHistoricalRelease})
+		}, want: answer{true, true, appv1alpha1.UndeployedReasonHistoricalRelease}, opens: 1},
+		{name: "the first deploy failed after its instances started", tweak: func(a *appv1alpha1.App) {
+			a.Status.Phase, a.Status.ActiveRevision = appv1alpha1.PhaseFailed, ""
+		}, want: applying, opens: 1},
+		{name: "suspended for its Free instance hours", tweak: func(a *appv1alpha1.App) {
+			a.Spec.Tier, a.Status.ServedTier, a.Spec.Suspended = "free", "free", true
+			a.Annotations = map[string]string{core.AnnotFreeHoursSuspended: FreeHoursMonth(time.Now())}
+		}, want: applying, opens: 1},
+		{name: "suspended by its owner", tweak: func(a *appv1alpha1.App) {
+			a.Spec.Suspended = true
+			a.Annotations = map[string]string{core.AnnotUserSuspended: "2026-12-27T00:00:00Z"}
+		}, want: waits},
+		{name: "the plan already saved", plan: "starter", want: answer{}},
+		{name: "back to the plan it runs, with another change waiting", plan: "starter", tweak: func(a *appv1alpha1.App) {
+			a.Spec.Tier = "standard"
+			records(a, waits)
+		}, want: applying, opens: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := managedRepoApp("web")
+			a.Status.ServedTier, a.Status.ActiveRevision, a.Status.ReleaseGeneration = "starter", "rev-4", 4
+			if tc.tweak != nil {
+				tc.tweak(a)
+			}
+			st := &recordingStore{}
+			svc, _ := newService(st, a)
+			res := execGQL(t, sourceSwapSchema(t, svc), fmt.Sprintf(`mutation {
+				updateServicePlan(id: "web", plan: %q) { undeployedChanges undeployedChangesApplying undeployedChangesReason }
+			}`, cmp.Or(tc.plan, "standard")), nil)
+			if len(res.Errors) > 0 {
+				t.Fatalf("updateServicePlan errors: %v", res.Errors)
+			}
+			v := res.Data.(map[string]any)["updateServicePlan"].(map[string]any)
+			got := answer{v["undeployedChanges"] == true, v["undeployedChangesApplying"] == true, fmt.Sprint(v["undeployedChangesReason"])}
+			if got != tc.want || len(st.deployCalls) != tc.opens {
+				t.Errorf("answers %+v and opens %d deploys, want %+v and %d", got, len(st.deployCalls), tc.want, tc.opens)
 			}
 		})
 	}
