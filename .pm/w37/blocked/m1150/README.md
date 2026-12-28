@@ -1,6 +1,6 @@
 # w37 · m1150 — A tenant or sandbox server joining or leaving cuts no edge connection
 
-**Worker:** worker37 **Goal:** the edge load balancer `bex-traefik` targets only the servers that can run an edge pod, the platform pool's, so a tenant, build or sandbox server coming or going leaves its target set alone. Today every such change reloads the load balancer, and 300 s later every connection older than the change is closed, on all three edge pods at once: 53 times in the 7 days to 2026-12-28. **Status:** todo (t001, t002, t004 and t005 done; t003's live walk next)
+**Worker:** worker37 **Goal:** the edge load balancer `bex-traefik` targets only the servers that can run an edge pod, the platform pool's, so a tenant, build or sandbox server coming or going leaves its target set alone. Today every such change reloads the load balancer, and 300 s later every connection older than the change is closed, on all three edge pods at once: 53 times in the 7 days to 2026-12-28. **Status:** blocked (t001, t002, t004 and t005 done; t003's live walk waits for a server change)
 
 ## Tasks (in order)
 
@@ -37,7 +37,7 @@ Read from Hetzner's API (the load balancer, its actions, its `open_connections` 
 
 ## The change
 
-- **t001.** The node fence adds `bex.co/edge=true` to the server behind each Machine of the `bex-platform` pool. The fence already holds CAPH's Hetzner token and may reach only `api.hetzner.cloud` ([ADR127](../../../docs/ADR127-security-review-node-fence.md) F8).
+- **t001.** The node fence adds `bex.co/edge=true` to the server behind each Machine of the `bex-platform` pool. The fence already holds CAPH's Hetzner token and may reach only `api.hetzner.cloud` ([ADR127](../../../../docs/ADR127-security-review-node-fence.md) F8).
   - The pool comes from the Machine, not the Node. A kubelet may set `bex.co/pool` on its own Node, so a tenant node could otherwise make itself a target.
   - Hetzner's `PUT /servers/{id}` replaces the whole label set. The fence reads the server's labels and writes them back with the one label added. It never touches another server and never removes a label.
 - **t002.** The target's selector becomes `caph-cluster-bex=owned,machine_type=worker,bex.co/edge=true`, once all three platform servers carry the label.
@@ -51,14 +51,14 @@ Read from Hetzner's API (the load balancer, its actions, its `open_connections` 
 2. On production, a tenant, build or sandbox server is created and one is deleted, and the load balancer's `open_connections` shows no reset at either change. Across them, a pinged WebSocket, a dripping answer and a `/hang` request are held through the edge to a disposable Free web service in `bex-canary`, and each is still open 300 s after each change.
 3. A test shows that the fence labels a platform Machine's server and keeps CAPH's labels. It leaves a tenant Machine's server alone, including one whose Node claims `bex.co/pool=platform`. It fails with the label write reverted.
 4. The docs record the change:
-   - [ADR002](../../../docs/ADR002-architecture.md)'s edge section, which today names an "autoscaling-safe worker label selector";
-   - [the node-fence runbook](../../../docs/runbooks/node-fence.md) and ADR127, for the fence's new write;
-   - [ADR022](../../../docs/ADR022-tenant-isolation.md), for the cut that remains.
+   - [ADR002](../../../../docs/ADR002-architecture.md)'s edge section, which today names an "autoscaling-safe worker label selector";
+   - [the node-fence runbook](../../../../docs/runbooks/node-fence.md) and ADR127, for the fence's new write;
+   - [ADR022](../../../../docs/ADR022-tenant-isolation.md), for the cut that remains.
 
 ## Source + Goal linkage
 
-- **Source:** [w37/074](../done/074.md), filed 2026-12-28 from [w37/063](../blocked/063.md)'s walk, which the load balancer cut at 1,767 s. The walk's eight connections and two other long WebSockets through the edge ended in the same second.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). On Render a connection ends with its instance, its edge's release, the app or the client. This load balancer carries every `*.onbex.co` host and custom domain, SSH, and external Postgres and Key Value connections.
+- **Source:** [w37/074](../../done/074.md), filed 2026-12-28 from [w37/063](../063.md)'s walk, which the load balancer cut at 1,767 s. The walk's eight connections and two other long WebSockets through the edge ended in the same second.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). On Render a connection ends with its instance, its edge's release, the app or the client. This load balancer carries every `*.onbex.co` host and custom domain, SSH, and external Postgres and Key Value connections.
 - **Expected outcome:** autoscaling, node replacements and sandbox churn no longer cut long-lived connections. Those cuts came about 7 times a day: WebSockets, long answers, uploads, SSH sessions and external database connections, for every tenant at once.
 - **Why now:** w37/063's 100-minute walk and w37/m1148's 6,600 s trickle are parked behind cuts like this, and a walk cannot dodge the server changes of seven pools.
 - **Render parity task omitted:** no REST, GraphQL, MCP or dashboard surface changes. t003 checks the live edge against Render's behavior instead.
@@ -73,3 +73,10 @@ Read from Hetzner's API (the load balancer, its actions, its `open_connections` 
   - `bex-traefik` (lb11) still has its one broad target, 17 servers: the three platform servers healthy on all five listeners, the other 14 unhealthy.
 - **Next:** t002's one-push cutover with `create_before_destroy`, as its Research section says. It parks for the user only if Hetzner refuses the overlapping target. Then t003's live walk.
 - **2026-12-28, 13:19Z: the cutover.** `f9e6ee5f7a`'s apply added the narrow target beside the broad one (Hetzner accepts two selectors that share servers), waited 6 s for the new target's own health checks, and removed the broad one. The edge was never without a healthy target, and it answered every probe ([t002](done/t002.md#result-2026-12-28)).
+
+## Parked 2026-12-28: no server changed during the walk
+
+- **What holds.** Since `f9e6ee5f7a`'s apply, the edge targets only the three `bex-platform` servers, each healthy on all five listeners, and the daily drift plan is clean ([t002](done/t002.md#result-2026-12-28)). The docs record the change: ADR002, the node-fence runbook, ADR127 and ADR022.
+- **What waits.** The second part of the definition of done, [t003](t003.md)'s walk. A walk from 13:25Z to 16:41Z saw no server created or deleted. The tenant pools now hold fixed sizes, except `bex-tenant-0-overflow` (0 to 3), `bex-tenant-xl` (0 to 4) and `bex-tenant-xxl` (0 to 2), and the autoscaler reported no activity. A change now comes from an autoscaler step, a MachineHealthCheck remediation or a template change on `main`. None of those was due.
+- **Gate.** `date gate: 2026-12-29T00:00Z`, which only spaces the retry. Then the walk t003 names, held until 300 s after one non-platform server's creation and one's deletion. A worker may wait for them, or use a pool change already due on `main`. Then w37/m1150/t006.
+
