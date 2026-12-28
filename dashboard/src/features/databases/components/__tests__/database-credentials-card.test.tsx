@@ -5,9 +5,14 @@ import {
   DatabaseCredentialsCard,
   type DatabaseCredentialsCardProps,
 } from "@/features/databases/components/database-credentials-card";
-import { useDatabaseAdminOnlyGate } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { useAdminOnlyGates } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { adminOnlyAs, ADMIN_ONLY_REASON } from "@/test/mocks/admin-only";
+import {
+  ADMIN_ONLY_REASON,
+  CHECKING,
+  adminOnlyAs,
+  adminOnlyGate,
+} from "@/test/mocks/admin-only";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 
 const useDatabaseCredentialsArgs = vi.fn();
@@ -542,11 +547,7 @@ describe("DatabaseCredentialsCard while it cannot be used", () => {
 
   // A refusal not settled yet must not turn the title over on load.
   it("keeps its title and list, held, while the permission is checked", async () => {
-    const checking = "Checking whether you can perform this action…";
-    vi.mocked(useDatabaseAdminOnlyGate).mockReturnValue({
-      reason: checking,
-      refused: false,
-    });
+    adminOnlyGate(CHECKING);
     credentials = OLD_AND_DEFAULT;
     const user = userEvent.setup();
     renderPanel();
@@ -559,7 +560,9 @@ describe("DatabaseCredentialsCard while it cannot be used", () => {
     for (const control of [add, remove]) {
       expect(control).toBeDisabled();
       await user.hover(control.parentElement!);
-      expect(await screen.findByRole("tooltip")).toHaveTextContent(checking);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        CHECKING.reason!,
+      );
       await user.unhover(control.parentElement!);
     }
     await user.click(add);
@@ -571,11 +574,14 @@ describe("DatabaseCredentialsCard while it cannot be used", () => {
   });
 
   it("asks for the decision on this database's credentials", () => {
+    const gate = vi.fn(() => ({ reason: undefined, refused: false }));
+    vi.mocked(useAdminOnlyGates).mockReturnValue(gate);
     renderPanel();
-    expect(useDatabaseAdminOnlyGate).toHaveBeenLastCalledWith(
+    expect(useAdminOnlyGates).toHaveBeenLastCalledWith(
+      "database",
       "dpg-source",
-      "manage_credentials",
     );
+    expect(gate).toHaveBeenLastCalledWith("manage_credentials");
   });
 
   // A list nobody could read is unknown, not empty. Render keeps the button.

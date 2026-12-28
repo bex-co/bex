@@ -95,6 +95,7 @@ import {
 } from "@/common/lib/graphql-error";
 import { useReauthDraft } from "@/common/hooks/use-reauth-draft";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
+import type { AdminOnlyGate } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   useEnvVarKeys,
@@ -483,10 +484,11 @@ export interface EnvironmentEditorProps {
   /**
    * Why the caller may not change the values now although their role may: an
    * environment group in a protected environment, whose values only an Admin
-   * changes (w4/m594), or that check still running. Every write stays
-   * disabled with this reason, as for a role that may not create.
+   * changes (w4/m594), or that check still running. Every button that writes
+   * stays disabled with its reason, as for a role that may not create; the
+   * text fields are off only once the change is refused (w3-routine/285).
    */
-  writeBlockedReason?: string;
+  writeGate?: AdminOnlyGate;
   /** The same for revealing, copying or exporting a value (w4/m594). */
   revealBlockedReason?: string;
   /**
@@ -553,7 +555,7 @@ export function EnvironmentEditor({
   copy,
   headingLevel = "h2",
   saveTarget,
-  writeBlockedReason,
+  writeGate,
   revealBlockedReason,
   refusalBody,
   offerCreateEnvGroup = false,
@@ -596,13 +598,16 @@ export function EnvironmentEditor({
   );
   const capabilities = useCapabilities();
   const { canCreate, canViewSensitive } = capabilities;
-  const createDenied = !canCreate || writeBlockedReason != null;
+  const createDenied = !canCreate || writeGate?.reason != null;
+  // What turns a text field off: a settled refusal, never a check still running
+  // or failed. A browser takes the cursor from a field that is disabled, and
+  // the keys typed after it go nowhere (w3-routine/285).
+  const writeRefused =
+    capabilities.denied("can_create") || writeGate?.refused === true;
   const sensitiveDenied = !canViewSensitive || revealBlockedReason != null;
   const createReasonKey = capabilities.reasonKey("can_create");
   const sensitiveReasonKey = capabilities.reasonKey("can_view_sensitive");
-  const createReason = createReasonKey
-    ? t(createReasonKey)
-    : writeBlockedReason;
+  const createReason = createReasonKey ? t(createReasonKey) : writeGate?.reason;
   // A rebuild forces a source build, which the operator refuses while the
   // workspace's pipeline minutes are spent (w3/108): the choice is disabled
   // with Render's notice ahead of any other reason, as Manual Build, Manual
@@ -1068,7 +1073,7 @@ export function EnvironmentEditor({
   // Render's Delete marks it with Restore (w4/776): the save sends the delete
   // for a saved row and leaves a new one out.
   function updateEnvRow(id: string, update: Partial<EnvDraftRow>) {
-    if (createDenied) return;
+    if (writeRefused) return;
     setEnvDraft((current) =>
       current
         ? { ...current, rows: patchDraftRows(current.rows, id, update) }
@@ -1077,7 +1082,7 @@ export function EnvironmentEditor({
   }
 
   function updateFileRow(id: string, update: Partial<SecretFileDraftRow>) {
-    if (createDenied) return;
+    if (writeRefused) return;
     setFilesDraft((current) =>
       current
         ? { ...current, rows: patchDraftRows(current.rows, id, update) }
@@ -1266,7 +1271,7 @@ export function EnvironmentEditor({
   // (an empty new row at once, any other staged), as on Render (w4/m739,
   // w4/772, w4/776).
   function pasteVariables(rowID: string, entries: DotenvEntry[]) {
-    if (createDenied) return;
+    if (writeRefused) return;
     setEnvDraft((current) =>
       current
         ? {
@@ -1279,7 +1284,7 @@ export function EnvironmentEditor({
   }
 
   function pasteFiles(rowID: string, entries: DotenvEntry[]) {
-    if (createDenied) return;
+    if (writeRefused) return;
     setFilesDraft((current) =>
       current
         ? {
@@ -1701,6 +1706,7 @@ export function EnvironmentEditor({
                 row={row}
                 error={envValidation[row.id]}
                 disabled={createDenied}
+                fieldsDisabled={writeRefused}
                 permissionDescriptionID={writeReasonID}
                 externalUrlScope={externalUrlScope}
                 revealDisabled={sensitiveDenied}
@@ -1849,6 +1855,7 @@ export function EnvironmentEditor({
                 row={row}
                 error={filesValidation[row.id]}
                 disabled={createDenied}
+                fieldsDisabled={writeRefused}
                 permissionDescriptionID={writeReasonID}
                 loadingContent={loadingRows.includes(loadKey("files", row.id))}
                 onLoadContent={loadFileContent}
@@ -1875,9 +1882,10 @@ export function EnvironmentEditor({
       </EnvironmentSection>
 
       <EnvImportDialog
-        open={importOpen && !createDenied}
+        open={importOpen && !writeRefused}
+        held={createDenied}
         onOpenChange={(open) => {
-          if (!createDenied) setImportOpen(open);
+          if (!writeRefused) setImportOpen(open);
         }}
         onImport={importVariables}
       />
@@ -1888,7 +1896,8 @@ export function EnvironmentEditor({
           description={copy?.secretFileDialogDescription}
           content={contentRow.content}
           unread={contentRow.unreadBytes != null}
-          disabled={createDenied}
+          disabled={writeRefused}
+          held={createDenied}
           reveal={
             contentRow.originalName && !sensitiveDenied && !createDenied
               ? () => loadContent(contentRow)
@@ -2520,6 +2529,7 @@ const EnvDraftItem = memo(function EnvDraftItem({
   row,
   error,
   disabled,
+  fieldsDisabled,
   permissionDescriptionID,
   externalUrlScope,
   revealDisabled,
@@ -2531,7 +2541,10 @@ const EnvDraftItem = memo(function EnvDraftItem({
 }: {
   row: EnvDraftRow;
   error?: EnvVarsValidation[string];
+  /** The row's buttons are off: the change is refused or being checked. */
   disabled: boolean;
+  /** Its text fields are off too: the change is refused. */
+  fieldsDisabled: boolean;
   permissionDescriptionID?: string;
   externalUrlScope?: ExternalUrlScope;
   /** The member may not read values: a saved one stays a blank to replace. */
@@ -2623,8 +2636,10 @@ const EnvDraftItem = memo(function EnvDraftItem({
       <div className="min-w-0 space-y-1">
         <Input
           value={row.key}
-          disabled={disabled}
-          aria-describedby={disabled ? permissionDescriptionID : undefined}
+          disabled={fieldsDisabled}
+          aria-describedby={
+            fieldsDisabled ? permissionDescriptionID : undefined
+          }
           onChange={(event) => onChange({ key: event.target.value })}
           onPaste={(event) => {
             const entries = takeDotenvPaste(event);
@@ -2675,15 +2690,17 @@ const EnvDraftItem = memo(function EnvDraftItem({
         <div className="flex min-w-0 items-start gap-1">
           <AutoTextarea
             value={masked ? "" : (row.value ?? "")}
-            disabled={disabled}
-            readOnly={masked}
+            disabled={fieldsDisabled}
+            // A saved value out of sight while a check runs is not typed over:
+            // what is typed would replace all of it.
+            readOnly={masked || (disabled && unreadable)}
             // An empty field too, so what is typed into it stays shown.
             onFocus={show}
             onClick={show}
             aria-describedby={
               valueRule
                 ? valueErrorId
-                : disabled
+                : fieldsDisabled
                   ? permissionDescriptionID
                   : undefined
             }
@@ -2857,6 +2874,7 @@ const FileDraftItem = memo(function FileDraftItem({
   row,
   error,
   disabled,
+  fieldsDisabled,
   permissionDescriptionID,
   loadingContent,
   onLoadContent,
@@ -2866,7 +2884,10 @@ const FileDraftItem = memo(function FileDraftItem({
 }: {
   row: SecretFileDraftRow;
   error?: SecretFilesValidation[string];
+  /** The row's buttons are off: the change is refused or being checked. */
   disabled: boolean;
+  /** Its text field is off too: the change is refused. */
+  fieldsDisabled: boolean;
   permissionDescriptionID?: string;
   /** This row's saved contents are being loaded. */
   loadingContent: boolean;
@@ -2905,8 +2926,10 @@ const FileDraftItem = memo(function FileDraftItem({
       <div className="min-w-0 space-y-1">
         <Input
           value={row.name}
-          disabled={disabled}
-          aria-describedby={disabled ? permissionDescriptionID : undefined}
+          disabled={fieldsDisabled}
+          aria-describedby={
+            fieldsDisabled ? permissionDescriptionID : undefined
+          }
           onChange={(event) => onChange({ name: event.target.value })}
           onPaste={(event) => {
             const entries = takeDotenvPaste(event);

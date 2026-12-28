@@ -1,7 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { renderHook } from "@testing-library/react";
-import { DatabaseActionsDocument } from "@/graphql/definitions";
+import {
+  DatabaseActionsDocument,
+  EnvGroupActionsDocument,
+} from "@/graphql/definitions";
 import { toResourceSnapshot } from "@/features/capabilities/lib/resource-actions";
 import type { ResourceActionsState } from "@/features/capabilities/hooks/use-resource-actions";
 
@@ -26,7 +29,7 @@ vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "tea-test" }),
 }));
 
-const { useAdminOnlyActions, useDatabaseAdminOnlyGate } =
+const { useAdminOnlyActions, useAdminOnlyGates } =
   await import("@/features/capabilities/hooks/use-admin-only-actions");
 
 function ready(
@@ -165,8 +168,9 @@ describe("useAdminOnlyActions", () => {
   });
 });
 
-// w6/448: Render's no-permission card stands on a settled refusal alone.
-describe("useDatabaseAdminOnlyGate", () => {
+// w6/448, w3-routine/285: Render's no-permission card, and a text field turned
+// off, stand on a settled refusal alone.
+describe("useAdminOnlyGates", () => {
   const ADMIN_ONLY = "This action is limited to admins.";
   const CHECKING = "Checking whether you can perform this action…";
   const row = (outcome: string, reason: string | null = null) => ({
@@ -185,8 +189,9 @@ describe("useDatabaseAdminOnlyGate", () => {
       data: { databaseActions: [decision] },
     });
   const gate = () =>
-    renderHook(() => useDatabaseAdminOnlyGate("dpg-1", "manage_credentials"))
-      .result.current;
+    renderHook(() => useAdminOnlyGates("database", "dpg-1")).result.current(
+      "manage_credentials",
+    );
   const unsettled = (status: "checking" | "unavailable") => ({
     status,
     refresh: async () => undefined,
@@ -219,6 +224,29 @@ describe("useDatabaseAdminOnlyGate", () => {
     // Nothing is enabled from the cache.
     remember("dpg-1", row("allowed"));
     expect(gate()).toEqual({ reason: CHECKING, refused: false });
+  });
+
+  it("reads the last answer of the resource's own kind", () => {
+    projection.state = unsettled("checking");
+    client.writeQuery({
+      query: EnvGroupActionsDocument,
+      variables: { id: "evg-1", ownerId: "tea-test" },
+      data: {
+        envGroupActions: [
+          { ...DENIED, action: "update_env_vars" },
+          { ...row("allowed"), action: "view_env_vars" },
+        ],
+      },
+    });
+    const { result } = renderHook(() => useAdminOnlyGates("envGroup", "evg-1"));
+    expect(result.current("update_env_vars")).toEqual({
+      reason: ADMIN_ONLY,
+      refused: true,
+    });
+    expect(result.current("view_env_vars")).toEqual({
+      reason: CHECKING,
+      refused: false,
+    });
   });
 
   it("takes no other database's answer, nor the last one once a check failed", () => {

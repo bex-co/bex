@@ -1,7 +1,7 @@
 import { useTranslations } from "@/common/hooks/use-translations";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import { EnvironmentEditor } from "@/features/services/components/service-environment-editor";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { useAdminOnlyGates } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
 import {
   envVarKeys,
@@ -41,8 +41,8 @@ export function EnvGroupEditors({
   const patch = useEnvGroupEnvironmentPatch(group.id, refetch);
   // In a protected environment only an Admin views or changes a group's
   // variables and secret files (w4/m594).
-  const adminOnly = useAdminOnlyActions("envGroup", group.id);
-  const revealBlockedReason = adminOnly("view_env_vars");
+  const adminOnly = useAdminOnlyGates("envGroup", group.id);
+  const revealBlockedReason = adminOnly("view_env_vars").reason;
   const access = useEnvGroupValuesAccess(revealBlockedReason);
   // Lists left out of the answer are not empty lists: each card says its own
   // is hidden, and why.
@@ -67,7 +67,7 @@ export function EnvGroupEditors({
             ? t("capabilities.actionAdminOnly")
             : undefined
       }
-      writeBlockedReason={adminOnly("update_env_vars")}
+      writeGate={adminOnly("update_env_vars")}
       revealBlockedReason={revealBlockedReason}
       revealEnv={revealEnv}
       revealFile={revealFile}

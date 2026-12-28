@@ -19,6 +19,7 @@ export function SecretFileContentDialog({
   content,
   unread = false,
   disabled = false,
+  held = false,
   readOnly = false,
   reveal,
   description,
@@ -34,6 +35,11 @@ export function SecretFileContentDialog({
    */
   unread?: boolean;
   disabled?: boolean;
+  /**
+   * Whether the contents may be changed is being checked: they can still be
+   * typed, once they are here to type into, and Done waits.
+   */
+  held?: boolean;
   /** Read-only viewer (e.g. a service's linked environment group, w35/m1084):
    *  contents stay selectable and scrollable, with Done alone and no edits. */
   readOnly?: boolean;
@@ -103,7 +109,7 @@ export function SecretFileContentDialog({
             ) : null}
             <Textarea
               value={value}
-              readOnly={readOnly}
+              readOnly={readOnly || (held && initial == null && edited == null)}
               disabled={!readOnly && disabled}
               onChange={(event) => {
                 if (!readOnly) setEdited(event.target.value);
@@ -134,9 +140,9 @@ export function SecretFileContentDialog({
                 {t("services.envCancel")}
               </Button>
               <Button
-                disabled={loading || error || disabled}
+                disabled={loading || error || disabled || held}
                 onClick={() => {
-                  if (disabled) return;
+                  if (disabled || held) return;
                   onSave?.(value, value !== (initial ?? ""));
                   onOpenChange(false);
                 }}

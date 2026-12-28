@@ -1403,7 +1403,7 @@ describe("ServiceEnvironmentEditor restored-draft row identity (w4/139)", () => 
 // its child in the tree; a DropdownMenu root inside it remounted and dropped
 // the open menu. The root now stays put — the open menu survives, refuses to
 // act while checking, and recovers without replaying anything.
-describe("ServiceEnvironmentEditor menus across a capability refresh (w4/260)", () => {
+describe("ServiceEnvironmentEditor across a capability refresh (w4/260)", () => {
   let current = mockCapabilities();
   const listeners = new Set<() => void>();
   function subscribe(listener: () => void) {
@@ -1508,6 +1508,119 @@ describe("ServiceEnvironmentEditor menus across a capability refresh (w4/260)", 
       { envVars: [{ key: "ALPHA", value: "v2" }], secretFiles: [] },
       "save_only",
     );
+  });
+
+  // w3-routine/285: a field turned off for the check loses the cursor and what
+  // is typed next. Only the buttons wait for it.
+  it("takes typing while checking, and holds the buttons", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await editVars());
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    const key = screen.getAllByRole("textbox", { name: "Key" }).at(-1)!;
+    await user.type(key, "NEW");
+    const field = screen.getByRole("textbox", { name: "Value for NEW" });
+    await user.type(field, "half");
+
+    setCapabilities(checking());
+    expect(field).toHaveFocus();
+    await user.type(field, " and the rest");
+    await user.type(key, "_KEY");
+    for (const name of ["Add variable", "Delete NEW_KEY", "Save and deploy"])
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    // A .env pasted into the key still becomes variables.
+    await user.click(key);
+    await user.paste("PASTED=1\nTWICE=2");
+
+    setCapabilities(mockCapabilities());
+    expect(field).toHaveValue("half and the rest");
+    expect(
+      screen.getByRole("textbox", { name: "Value for TWICE" }),
+    ).toHaveValue("2");
+  });
+
+  it("does not let a value hidden by the check be typed over", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await editVars());
+    const field = screen.getByRole("textbox", { name: "Value for ALPHA" });
+    await loadSavedValue(user, field);
+    const saved = (field as HTMLTextAreaElement).value;
+    expect(saved).not.toBe("");
+
+    setCapabilities(checking());
+    expect(field).toHaveValue("");
+    expect(field).toBeEnabled();
+    expect(field).toHaveFocus();
+    await user.type(field, "x");
+
+    setCapabilities(mockCapabilities());
+    expect(field).toHaveValue(saved);
+    expect(field).toHaveFocus();
+    await user.type(field, "!");
+    expect(field).toHaveValue(`${saved}!`);
+  });
+
+  it("keeps the .env import open with its text while checking", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await editVars());
+    await user.click(
+      screen.getByRole("button", { name: "More ways to add a variable" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Import from .env" }),
+    );
+    const text = screen.getByRole("textbox", { name: "Dotenv contents" });
+    await user.type(text, "GAMMA=");
+
+    setCapabilities(checking());
+    await user.type(text, "3");
+    expect(text).toBeInTheDocument();
+    expect(text).toHaveValue("GAMMA=3");
+    const add = screen.getByRole("button", { name: "Add variables" });
+    expect(add).toBeDisabled();
+    await user.type(text, "{Control>}{Enter}{/Control}");
+    expect(text).toBeInTheDocument();
+
+    setCapabilities(mockCapabilities());
+    await user.click(add);
+    expect(
+      screen.getByRole("textbox", { name: "Value for GAMMA" }),
+    ).toHaveValue("3");
+  });
+
+  it("takes a file's contents while checking, and never over ones it hides", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await editFiles());
+    // Loaded by the name's focus, so the row holds them before they open.
+    await user.click(screen.getByRole("textbox", { name: "File name" }));
+    await waitFor(() => expect(revealFile).toHaveBeenCalledOnce());
+    await user.click(
+      screen.getByRole("button", { name: "View contents of token.txt" }),
+    );
+    const contents = () =>
+      within(screen.getByRole("dialog")).getByRole("textbox");
+    const saved = (contents() as HTMLTextAreaElement).value;
+    expect(saved).not.toBe("");
+
+    setCapabilities(checking());
+    expect(contents()).toHaveValue("");
+    await user.type(contents(), "x");
+    setCapabilities(mockCapabilities());
+    expect(contents()).toHaveValue(saved);
+
+    await user.type(contents(), " more");
+    setCapabilities(checking());
+    await user.type(contents(), " text");
+    expect(contents()).toHaveValue(`${saved} more text`);
+    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+    setCapabilities(mockCapabilities());
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(
+      screen.getByRole("button", { name: "Edit contents of token.txt" }),
+    ).toBeEnabled();
   });
 });
 

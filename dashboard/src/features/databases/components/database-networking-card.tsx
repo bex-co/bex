@@ -15,6 +15,7 @@ import {
 } from "@/common/lib/ip-allow-list";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useDatabaseAllowList } from "@/features/databases/hooks/use-access-control";
+import type { AdminOnlyGate } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useDatabaseCardGate } from "@/features/databases/hooks/use-database-card-gate";
 import { NoPermissionCard } from "@/features/capabilities/components/no-permission-card";
 
@@ -38,16 +39,16 @@ export function DatabaseNetworkingCard({ databaseId }: { databaseId: string }) {
       reason={gate.reason}
     />
   ) : (
-    <InboundIPCard databaseId={databaseId} disabledReason={gate.reason} />
+    <InboundIPCard databaseId={databaseId} gate={gate} />
   );
 }
 
 function InboundIPCard({
   databaseId,
-  disabledReason,
+  gate,
 }: {
   databaseId: string;
-  disabledReason: string | undefined;
+  gate: AdminOnlyGate;
 }) {
   const { t } = useTranslations();
   const access = useDatabaseAllowList(databaseId);
@@ -68,7 +69,7 @@ function InboundIPCard({
         <AllowListContent
           key={ipAllowListEntryKey(access.allowList)}
           access={access}
-          disabledReason={disabledReason}
+          gate={gate}
         />
       )}
     </Card>
@@ -77,10 +78,10 @@ function InboundIPCard({
 
 function AllowListContent({
   access,
-  disabledReason,
+  gate,
 }: {
   access: ReturnType<typeof useDatabaseAllowList>;
-  disabledReason: string | undefined;
+  gate: AdminOnlyGate;
 }) {
   const { t } = useTranslations();
   const [draft, setDraft] = useState<IPAllowListEntryDraft[] | null>(null);
@@ -115,7 +116,7 @@ function AllowListContent({
         pendingRows={access.allowListPending ? 2 : undefined}
         saving={access.savingAllowList}
         onSave={access.saveAllowList}
-        disabledReason={disabledReason}
+        gate={gate}
         labels={{
           hint: t("databases.accessAllowListHint"),
           empty: t("databases.accessAllowListEmpty"),

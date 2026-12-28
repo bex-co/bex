@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { useAdminOnlyGates } from "@/features/capabilities/hooks/use-admin-only-actions";
 import {
   ADMIN_ONLY_REASON,
   ROLE_REASON,
@@ -342,7 +342,7 @@ describe("ServiceNetworkingPanel role and protected-environment gating (w9/m619,
         currentAllowList={allowAll}
       />,
     );
-    expect(useAdminOnlyActions).toHaveBeenCalledWith("service", "srv-web");
+    expect(useAdminOnlyGates).toHaveBeenCalledWith("service", "srv-web");
     expect(
       screen.getByRole("button", { name: "Add allowlist entry" }),
     ).toBeDisabled();
@@ -381,7 +381,7 @@ describe("ServiceNetworkingPanel role and protected-environment gating (w9/m619,
         ]}
       />,
     );
-    expect(useAdminOnlyActions).toHaveBeenCalledWith("service", "srv-web");
+    expect(useAdminOnlyGates).toHaveBeenCalledWith("service", "srv-web");
     expect(screen.getByDisplayValue("203.0.113.0/24")).toBeDisabled();
     const save = screen.getByRole("button", { name: "Save allowlist" });
     expect(save).toBeDisabled();

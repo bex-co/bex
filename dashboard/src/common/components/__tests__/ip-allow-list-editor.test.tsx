@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { IPAllowListEditor } from "@/common/components/ip-allow-list-editor";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import type { IPAllowListEntryDraft } from "@/common/lib/ip-allow-list";
+import type { AdminOnlyGate } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { CHECKING } from "@/test/mocks/admin-only";
 import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import i18n, { ensureLanguage } from "@/i18n/init";
 
@@ -557,6 +559,47 @@ describe("IPAllowListEditor row identity", () => {
     ).toBe(description);
     expect(description.selectionStart).toBe("corp abc".length);
   });
+
+  // w3-routine/285: a field turned off for a permission check loses the cursor
+  // and what is typed next, so a check holds the buttons alone.
+  it("takes typing while the permission is checked, and adds and saves nothing", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn(async () => true);
+    const editor = (gate: AdminOnlyGate) => (
+      <IPAllowListEditor
+        entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
+        labels={labels}
+        saving={false}
+        gate={gate}
+        onSave={onSave}
+      />
+    );
+    const { rerender } = render(editor(CHECKING));
+    const rule = screen.getByRole("textbox", {
+      name: "Description for rule 1",
+    });
+    await user.type(rule, " vpn");
+    expect(rule).toHaveValue("corp vpn");
+    const cidr = screen.getByRole("textbox", { name: "New CIDR block" });
+    await user.type(cidr, "192.0.2.0/24{Enter}");
+    expect(cidr).toHaveValue("192.0.2.0/24");
+    expect(cidr).toHaveFocus();
+    for (const name of ["Add", "Save allowlist", "Remove 10.0.0.0/8"])
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    expect(screen.queryByRole("textbox", { name: /rule 2/ })).toBeNull();
+
+    rerender(editor({ reason: undefined, refused: false }));
+    await user.type(cidr, "{Enter}");
+    await user.click(screen.getByRole("button", { name: "Save allowlist" }));
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([
+      { cidrBlock: "10.0.0.0/8", description: "corp vpn" },
+      { cidrBlock: "192.0.2.0/24", description: "" },
+    ]);
+
+    rerender(editor({ reason: "Admin only", refused: true }));
+    for (const field of screen.getAllByRole("textbox"))
+      expect(field).toBeDisabled();
+  });
 });
 
 // w4/759: Render's "Use my IP address" shortcut inside the add row's CIDR
@@ -730,7 +773,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
         entries={[]}
         labels={labels}
         saving={false}
-        disabledReason="Admin only"
+        gate={{ reason: "Admin only", refused: true }}
         onSave={vi.fn(async () => true)}
       />,
     );

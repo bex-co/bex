@@ -33,17 +33,15 @@ const DOCUMENTS: Record<ProjectionField, DocumentNode> = {
 };
 
 /** The projections whose last answer `cachedProjection` reads. */
-const CACHED_FIELDS = ["serverActions", "databaseActions"] as const;
-
-export type CachedProjectionField = (typeof CACHED_FIELDS)[number];
+export type CachedProjectionField = Exclude<ProjectionField, "deployActions">;
 
 /**
  * A read of `field`'s decisions for `resourceId` in the selected workspace,
  * always from the server, or undefined when the response carries no decision
- * list. Every failure rejects: callers read both as "couldn't check". A
- * service's and a Postgres's answer is also left in the Apollo cache, where a
- * page learns what to draw as Render's no-permission card before its own read
- * answers (w1/302, w6/448); nothing is enabled from there.
+ * list. Every failure rejects: callers read both as "couldn't check". Every
+ * answer but a deploy's is also left in the Apollo cache, where a page learns
+ * what is refused before its own read answers (w1/302, w6/448,
+ * w3-routine/285); nothing is enabled from there.
  */
 export async function queryProjection(
   client: Pick<ApolloClient, "query">,
@@ -58,9 +56,7 @@ export async function queryProjection(
       field === "deployActions"
         ? { serviceId: resourceId, ownerId: workspaceId }
         : { id: resourceId, ownerId: workspaceId },
-    fetchPolicy: (CACHED_FIELDS as readonly string[]).includes(field)
-      ? "network-only"
-      : "no-cache",
+    fetchPolicy: field === "deployActions" ? "no-cache" : "network-only",
     errorPolicy: "none",
     context: { fetchOptions: { signal }, queryDeduplication: false },
   });
@@ -69,6 +65,14 @@ export async function queryProjection(
   )?.[field];
   return Array.isArray(rows) ? rows : undefined;
 }
+
+/** The projection that decides each resource's admin-only actions. */
+export const ADMIN_ONLY_PROJECTION = {
+  service: "serverActions",
+  database: "databaseActions",
+  keyValue: "keyValueActions",
+  envGroup: "envGroupActions",
+} as const satisfies Record<string, CachedProjectionField>;
 
 /** The last answer `queryProjection` left in the cache, or null without one. */
 export function cachedProjection(

@@ -27,10 +27,13 @@ export const ENV_IMPORT_DOCS_URL = "https://bex.co/docs/platform/secrets";
 
 export function EnvImportDialog({
   open,
+  held = false,
   onOpenChange,
   onImport,
 }: {
   open: boolean;
+  /** Whether the variables may be added is being checked: Add waits for it. */
+  held?: boolean;
   onOpenChange: (open: boolean) => void;
   onImport: (entries: DotenvEntry[]) => void;
 }) {
@@ -41,6 +44,7 @@ export function EnvImportDialog({
             the dialog closes: each opening starts empty, and a file read
             still in flight then lands nowhere (w4/m222). */}
         <EnvImportForm
+          held={held}
           onCancel={() => onOpenChange(false)}
           onImport={(entries) => {
             onImport(entries);
@@ -53,9 +57,11 @@ export function EnvImportDialog({
 }
 
 function EnvImportForm({
+  held,
   onCancel,
   onImport,
 }: {
+  held: boolean;
   onCancel: () => void;
   onImport: (entries: DotenvEntry[]) => void;
 }) {
@@ -79,7 +85,7 @@ function EnvImportForm({
   function submit() {
     // The latest file choice owns what is imported: never commit the previous
     // preview while its replacement is being read, or after it failed.
-    if (reading || errorLine === "file") return;
+    if (held || reading || errorLine === "file") return;
     const entries = parseDotenv(text);
     if (entries.length === 0) setErrorLine("parse");
     else onImport(entries);
@@ -184,7 +190,7 @@ function EnvImportForm({
           </Button>
           <Button
             type="button"
-            disabled={!text.trim() || reading || errorLine === "file"}
+            disabled={held || !text.trim() || reading || errorLine === "file"}
             onClick={submit}
           >
             {t("services.envImportAdd")}

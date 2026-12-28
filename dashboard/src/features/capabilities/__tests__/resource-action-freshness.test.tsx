@@ -21,9 +21,12 @@ import { Observable } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DatabaseActionsDocument,
+  EnvGroupActionsDocument,
+  KeyValueActionsDocument,
   ServerActionsDocument,
 } from "@/graphql/definitions";
 import { apolloCacheConfig } from "@/common/apollo/cache";
+import type { ProjectionField } from "@/features/capabilities/api/query-projection";
 import {
   useAdminOnlyProjection,
   useDatastoreActions,
@@ -39,6 +42,8 @@ import {
 } from "@/features/capabilities/lib/access-generation";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import type { Capabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
+import { CAPABILITY_FRESHNESS_MS } from "@/features/capabilities/lib/capability-policy";
 import { decisionForSelectedRollback } from "@/features/capabilities/lib/resource-actions";
 import { DeploysListPage } from "@/features/deploys/components/deploys-list-page";
 import type { DeployRow } from "@/features/deploys/hooks/use-deploys";
@@ -70,8 +75,7 @@ vi.mock("@/features/capabilities/hooks/use-capability-receipt", () => ({
 type Pending = {
   answer: (response: ApolloLink.Result) => void;
   fail: (error: Error) => void;
-  field:
-    "serverActions" | "deployActions" | "databaseActions" | "keyValueActions";
+  field: ProjectionField;
 };
 
 let client: ApolloClient;
@@ -130,6 +134,7 @@ beforeEach(() => {
                 ServerActions: "serverActions",
                 DatabaseActions: "databaseActions",
                 KeyValueActions: "keyValueActions",
+                EnvGroupActions: "envGroupActions",
               } as const
             )[operation.operationName ?? ""] ?? "deployActions";
           const request: Pending = {
@@ -236,7 +241,8 @@ describe("resource action projection freshness", () => {
     ]);
   });
   // The Settings frame (w1/302) and a Postgres's Info (w6/448) draw their
-  // no-permission cards from it.
+  // no-permission cards from it, and an editor keeps its fields off for a
+  // refused member (w3-routine/285).
   it.each([
     ["a service", "serverActions", ServerActionsDocument, useServerActions],
     [
@@ -244,6 +250,18 @@ describe("resource action projection freshness", () => {
       "databaseActions",
       DatabaseActionsDocument,
       (id: string) => useAdminOnlyProjection("database", id),
+    ],
+    [
+      "a Key Value",
+      "keyValueActions",
+      KeyValueActionsDocument,
+      (id: string) => useAdminOnlyProjection("keyValue", id),
+    ],
+    [
+      "an environment group",
+      "envGroupActions",
+      EnvGroupActionsDocument,
+      (id: string) => useAdminOnlyProjection("envGroup", id),
     ],
   ] as const)(
     "asks the server each time and leaves %s's answer in the cache",
@@ -264,7 +282,7 @@ describe("resource action projection freshness", () => {
       }
     },
   );
-  it("preserves receipt time on rerender and refreshes after a shared capability receipt", async () => {
+  it("holds its answer while a shared capability receipt asks again, and takes the new one", async () => {
     const { result, rerender } = renderHook(
       () => useServerActions("srv-first"),
       { wrapper: Wrapper },
@@ -285,11 +303,95 @@ describe("resource action projection freshness", () => {
     mode = "hold";
     capabilityReceipt = 2;
     await act(async () => rerender());
-    expect(result.current.status).toBe("checking");
+    // One more request, and the answer it renews still stands
+    // (w3-routine/285).
     expect(pending).toHaveLength(1);
-    await act(async () => pending[0].answer(response("serverActions")));
-    expect(result.current.status).toBe("ready");
+    expect(requests).toHaveLength(2);
+    expect(result.current.status === "ready" && result.current.snapshot).toBe(
+      snapshot,
+    );
+    const denied = response("serverActions");
+    denied.data!.serverActions = denied.data!.serverActions.map(
+      (row: { outcome: string }) => ({ ...row, outcome: "denied" }),
+    );
+    await act(async () => pending[0].answer(denied));
+    expect(
+      result.current.status === "ready" &&
+        result.current.snapshot.decisions.suspend?.outcome,
+    ).toBe("denied");
   });
+
+  it("withdraws a held answer once a re-check that runs on outlives it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { result, rerender } = renderHook(
+        () => useServerActions("srv-first"),
+        { wrapper: Wrapper },
+      );
+      await act(async () => undefined);
+      expect(result.current.status).toBe("ready");
+      await act(async () => vi.advanceTimersByTime(RESOURCE_POLL_INTERVAL_MS));
+      mode = "hold";
+      capabilityReceipt = 2;
+      await act(async () => rerender());
+      const left = CAPABILITY_FRESHNESS_MS - RESOURCE_POLL_INTERVAL_MS;
+      await act(async () => vi.advanceTimersByTime(left - 1));
+      expect(result.current.status).toBe("ready");
+      // Nothing else renders by then: the expiry is the projection's own.
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(result.current.status).toBe("checking");
+      await act(async () => pending[0].answer(response("serverActions")));
+      expect(result.current.status).toBe("ready");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops a held answer when its re-check fails", async () => {
+    const { result, rerender } = renderHook(
+      () => useServerActions("srv-first"),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    mode = "hold";
+    capabilityReceipt = 2;
+    await act(async () => rerender());
+    expect(result.current.status).toBe("ready");
+    await act(async () => pending[0].fail(new Error("no permission service")));
+    expect(result.current.status).toBe("unavailable");
+
+    // Nor does the next re-check bring it back.
+    capabilityReceipt = 3;
+    await act(async () => rerender());
+    expect(result.current.status).toBe("checking");
+  });
+
+  // The same receipt that renews an answer may come with a change of what the
+  // answer was about.
+  it.each(["resource", "state", "workspace", "generation"] as const)(
+    "holds nothing across a change of %s",
+    async (change) => {
+      const { result, rerender } = renderHook(
+        ({ id, suspended }) => useServerActions(id, suspended),
+        {
+          wrapper: Wrapper,
+          initialProps: { id: "srv-first", suspended: false },
+        },
+      );
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      mode = "hold";
+      capabilityReceipt = 2;
+      await act(async () => {
+        if (change === "workspace") workspaceId = "tea-second";
+        if (change === "generation") bumpAccessGeneration();
+        rerender({
+          id: change === "resource" ? "srv-second" : "srv-first",
+          suspended: change === "state",
+        });
+      });
+      expect(result.current.status).toBe("checking");
+    },
+  );
 
   it.each(["stale", "unavailable"] as const)(
     "drops an allowed projection when the shared capability check becomes %s",

@@ -2,9 +2,13 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseNetworkingCard } from "@/features/databases/components/database-networking-card";
-import { useDatabaseAdminOnlyGate } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { useAdminOnlyGates } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { ADMIN_ONLY_REASON, adminOnlyAs } from "@/test/mocks/admin-only";
+import {
+  ADMIN_ONLY_REASON,
+  CHECKING,
+  adminOnlyAs,
+} from "@/test/mocks/admin-only";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 
 const useDatabaseAllowListArgs = vi.fn();
@@ -153,19 +157,20 @@ describe("DatabaseNetworkingCard permission", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
   });
 
-  it("holds the rules, listed, while the permission is checked", () => {
-    vi.mocked(useDatabaseAdminOnlyGate).mockReturnValue({
-      reason: "Checking whether you can perform this action…",
-      refused: false,
-    });
+  // The fields stay on: one turned off for a check loses the cursor
+  // (w3-routine/285).
+  it("lists the rules and holds the buttons while the permission is checked", () => {
+    const gate = vi.fn(() => CHECKING);
+    vi.mocked(useAdminOnlyGates).mockReturnValue(gate);
     allowList = [{ cidrBlock: "203.0.113.0/24", description: "office" }];
     renderCard();
 
-    expect(useDatabaseAdminOnlyGate).toHaveBeenLastCalledWith(
+    expect(useAdminOnlyGates).toHaveBeenLastCalledWith(
+      "database",
       "dpg-source",
-      "update_ip_allow_list",
     );
-    expect(screen.getByDisplayValue("203.0.113.0/24")).toBeDisabled();
+    expect(gate).toHaveBeenLastCalledWith("update_ip_allow_list");
+    expect(screen.getByDisplayValue("203.0.113.0/24")).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Save allowlist" }),
     ).toBeDisabled();

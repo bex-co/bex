@@ -90,8 +90,8 @@ export function MaintenanceModeSection({
           t,
         )
       : undefined;
-  // A routine re-check disables the switch for a moment; only a settled
-  // refusal replaces the hint, so the line does not flicker.
+  // A check still running disables the switch; only a settled refusal replaces
+  // the hint, so the line does not flicker.
   const refusal =
     serverActions.status === "checking" ? undefined : toggleReason;
   const current = maintenanceMode?.uri ?? "";

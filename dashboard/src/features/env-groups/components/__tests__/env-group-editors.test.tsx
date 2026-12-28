@@ -21,7 +21,7 @@ import {
 import { EnvGroupEditors } from "@/features/env-groups/components/env-group-editors";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { useAdminOnlyGates } from "@/features/capabilities/hooks/use-admin-only-actions";
 import {
   ADMIN_ONLY_REASON,
   ROLE_REASON,
@@ -963,7 +963,7 @@ describe("EnvGroupEditors — a protected group's values", () => {
     renderEditors({ ...GROUP, environmentId: "evm-prod" });
     // The router renders the editors after a tick: ask once they are drawn.
     const edit = await screen.findByRole("button", { name: "Edit" });
-    expect(useAdminOnlyActions).toHaveBeenCalledWith("envGroup", "eg-1");
+    expect(useAdminOnlyGates).toHaveBeenCalledWith("envGroup", "eg-1");
     expect(edit).toBeDisabled();
     await user.hover(edit.parentElement!);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(

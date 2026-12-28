@@ -5,7 +5,8 @@
 import { vi } from "vitest";
 import {
   useAdminOnlyActions,
-  useDatabaseAdminOnlyGate,
+  useAdminOnlyGates,
+  type AdminOnlyGate,
 } from "@/features/capabilities/hooks/use-admin-only-actions";
 
 export type AdminOnlyCaller = "admin" | "developer" | "viewer";
@@ -24,8 +25,16 @@ const REASONS: Record<AdminOnlyCaller, string | undefined> = {
 export function adminOnlyAs(caller: AdminOnlyCaller) {
   const reason = REASONS[caller];
   vi.mocked(useAdminOnlyActions).mockReturnValue(() => reason);
-  vi.mocked(useDatabaseAdminOnlyGate).mockReturnValue({
-    reason,
-    refused: reason !== undefined,
-  });
+  adminOnlyGate({ reason, refused: reason !== undefined });
+}
+
+/** An action's check still running: it holds the buttons and refuses nothing. */
+export const CHECKING: AdminOnlyGate = {
+  reason: "Checking whether you can perform this action…",
+  refused: false,
+};
+
+/** Makes every form's and card's gate answer `gate`. */
+export function adminOnlyGate(gate: AdminOnlyGate) {
+  vi.mocked(useAdminOnlyGates).mockReturnValue(() => gate);
 }

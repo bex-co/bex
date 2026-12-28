@@ -11,6 +11,7 @@ import {
 } from "react";
 import { useApolloClient } from "@apollo/client/react";
 import {
+  ADMIN_ONLY_PROJECTION,
   queryProjection,
   type ProjectionField,
 } from "@/features/capabilities/api/query-projection";
@@ -18,7 +19,10 @@ import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useCapabilityReceipt } from "@/features/capabilities/hooks/use-capability-receipt";
 import { getAccessGeneration } from "@/features/capabilities/lib/access-generation";
-import { snapshotIsFresh } from "@/features/capabilities/lib/capability-policy";
+import {
+  CAPABILITY_FRESHNESS_MS,
+  snapshotIsFresh,
+} from "@/features/capabilities/lib/capability-policy";
 import {
   toResourceSnapshot,
   type ResourceActionSnapshot,
@@ -44,6 +48,11 @@ type ProjectionResult =
  * changes the old answer is withdrawn and the projection asked again, rather
  * than offering the new state's action with the old state's reason until the
  * next poll (w4/m578).
+ *
+ * The shared capability check's receipt asks the projection again too, every
+ * 25 s. That re-check withdraws nothing while it runs: the last answer about
+ * the same subject stands until the new one arrives or its own 30 s are up, so
+ * a check that changes nothing is not seen (w3-routine/285).
  */
 function useProjection(
   field: ProjectionField,
@@ -57,17 +66,13 @@ function useProjection(
   const checkedAt = useCapabilityReceipt();
   const eligible =
     capabilities.loaded && !capabilities.stale && !capabilities.unavailable;
-  const lease = useMemo(
-    () => ({
-      workspaceId,
-      resourceId,
-      state,
-      generation,
-      checkedAt,
-      eligible,
-    }),
-    [workspaceId, resourceId, state, generation, checkedAt, eligible],
+  // What an answer is about. A change of any of it makes a new subject, which
+  // no earlier answer speaks for.
+  const subject = useMemo(
+    () => ({ workspaceId, resourceId, state, generation, eligible }),
+    [workspaceId, resourceId, state, generation, eligible],
   );
+  const lease = useMemo(() => ({ subject, checkedAt }), [subject, checkedAt]);
   // A layout effect, so the request effect below already sees this lease.
   const currentLease = useRef(lease);
   useLayoutEffect(() => {
@@ -84,8 +89,9 @@ function useProjection(
   );
 
   // Answers through `onAnswer` only while this request is still the lease's
-  // newest. `announce` withdraws the answer this same lease already holds; a
-  // new lease has none and renders as checking until its first (see below).
+  // newest. `announce` withdraws the answer shown until then; without it the
+  // subject's last answer stands, and a new subject, which has none, renders
+  // as checking until its first (see below).
   const evaluate = useCallback(
     async (
       onAnswer: (value: ProjectionResult) => void,
@@ -141,16 +147,28 @@ function useProjection(
     return () => inFlight.current?.abort();
   }, [evaluate, settle]);
 
+  const answer = result?.lease.subject === subject ? result.value : null;
+  const rechecking = result?.lease !== lease;
+  const snapshot = answer?.status === "ready" ? answer.snapshot : null;
+  const fresh = snapshot !== null && snapshotIsFresh(snapshot);
+  // The answer held through a re-check expires on a timer of its own: nothing
+  // else renders until the re-check answers or the next receipt comes.
+  const heldSince = rechecking && fresh ? snapshot.receivedAt : null;
+  useEffect(() => {
+    if (heldSince === null) return;
+    const timeout = window.setTimeout(
+      () => setResult((current) => (current === result ? null : current)),
+      Math.max(0, heldSince + CAPABILITY_FRESHNESS_MS - Date.now()),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [heldSince, result]);
+
   if (capabilities.unavailable || capabilities.stale)
     return { status: "unavailable", refresh };
-  if (!eligible || result?.lease !== lease)
+  if (!eligible || !answer || (rechecking && !fresh))
     return { status: "checking", refresh };
-  if (
-    result.value.status === "ready" &&
-    !snapshotIsFresh(result.value.snapshot)
-  )
-    return { status: "unavailable", refresh };
-  return { ...result.value, refresh };
+  if (snapshot && !fresh) return { status: "unavailable", refresh };
+  return { ...answer, refresh };
 }
 
 /** `suspended` re-asks on a lifecycle change (see useProjection). */
@@ -166,13 +184,6 @@ export function useDeployActions(
 ): ResourceActionsState {
   return useProjection("deployActions", serviceId);
 }
-
-const ADMIN_ONLY_PROJECTION = {
-  service: "serverActions",
-  database: "databaseActions",
-  keyValue: "keyValueActions",
-  envGroup: "envGroupActions",
-} as const satisfies Record<string, ProjectionField>;
 
 /**
  * The decisions of the verbs a protected environment keeps to Admins on a

@@ -12,6 +12,7 @@ import { isValidCIDR } from "@/common/lib/cidr";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
+import type { AdminOnlyGate } from "@/features/capabilities/hooks/use-admin-only-actions";
 import {
   ALLOW_ALL_ENTRIES,
   ipAllowListHasAddress,
@@ -90,7 +91,7 @@ export function IPAllowListEditor({
   readOnly,
   emptyBlocks,
   pendingRows,
-  disabledReason,
+  gate,
   onDraftChange,
 }: {
   entries: IPAllowListEntryDraft[];
@@ -125,12 +126,14 @@ export function IPAllowListEditor({
    */
   pendingRows?: number;
   /**
-   * Why the caller may not change the list right now (a non-Admin in a
-   * protected environment, w4/m594, a role without can_create, w9/m619, or
-   * the check still running): the editor keeps its shape with every input and
-   * action disabled, and Add, Save and the clear-only action say why.
+   * Whether the caller may change the list right now. For any `reason` (a
+   * non-Admin in a protected environment, w4/m594, a role without can_create,
+   * w9/m619, or the check still running) the editor keeps its shape with every
+   * button disabled, and Add, Save and the clear-only action say why. The text
+   * fields are off only once the change is `refused`: a browser takes the
+   * cursor from a field that is disabled, so a check must not (w3-routine/285).
    */
-  disabledReason?: string;
+  gate?: AdminOnlyGate;
   /**
    * Told the unsaved rows whenever they change, and the saved list on mount,
    * so a caller can judge the draft before it is saved (Render's Validate IP
@@ -139,7 +142,9 @@ export function IPAllowListEditor({
   onDraftChange?: (entries: IPAllowListEntryDraft[]) => void;
 }) {
   const { t } = useTranslations();
+  const disabledReason = gate?.reason;
   const off = disabledReason != null;
+  const fieldsOff = gate?.refused === true;
   const locked = readOnly ?? clearOnly;
   const viewerIP = useViewerIPRule(!locked);
   const cidrInputRef = useRef<HTMLInputElement>(null);
@@ -182,6 +187,8 @@ export function IPAllowListEditor({
       draftEntries.length;
 
   function add() {
+    // Enter in a field reaches this while the button is disabled.
+    if (off) return;
     const nextCIDR = cidr.trim();
     if (
       !isValidCIDR(nextCIDR) ||
@@ -339,7 +346,7 @@ export function IPAllowListEditor({
                 }
                 aria-invalid={!isValidCIDR(entry.cidrBlock)}
                 aria-label={labels.cidrRule(index + 1)}
-                disabled={off}
+                disabled={fieldsOff}
                 className="max-w-xs font-mono"
               />
               <Input
@@ -349,7 +356,7 @@ export function IPAllowListEditor({
                 }
                 aria-label={labels.descriptionRule(index + 1)}
                 placeholder={labels.descriptionPlaceholder}
-                disabled={off}
+                disabled={fieldsOff}
                 className="max-w-xs"
               />
               <Button
@@ -405,7 +412,7 @@ export function IPAllowListEditor({
             placeholder="203.0.113.0/24"
             aria-label={labels.cidr}
             aria-invalid={invalid}
-            disabled={!!pendingRows || off}
+            disabled={!!pendingRows || fieldsOff}
           />
           {canUseMyIP ? (
             <Button
@@ -428,7 +435,7 @@ export function IPAllowListEditor({
           }
           aria-label={labels.description}
           placeholder={labels.descriptionPlaceholder}
-          disabled={!!pendingRows || off}
+          disabled={!!pendingRows || fieldsOff}
           className="max-w-xs"
         />
         <PermissionTooltip reason={disabledReason}>

@@ -11,7 +11,10 @@ import { useCallback } from "react";
 import { useApolloClient } from "@apollo/client/react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { cachedProjection } from "@/features/capabilities/api/query-projection";
+import {
+  ADMIN_ONLY_PROJECTION,
+  cachedProjection,
+} from "@/features/capabilities/api/query-projection";
 import { useAdminOnlyProjection } from "@/features/capabilities/hooks/use-resource-actions";
 import {
   projectionReason,
@@ -53,30 +56,45 @@ export interface AdminOnlyGate {
 }
 
 /**
- * `useAdminOnlyActions` for one Postgres `action` that Render's no-permission
- * card stands in for once it is refused (w6/448). While the decision is
- * checked, the last answer in the Apollo cache stands in, so a refused member
- * reads the same card on the first paint and through each re-check. A check
- * that failed holds the controls and refuses nothing.
+ * `useAdminOnlyActions` for a form or a card, which must tell a refusal from a
+ * check still running: a button waits for either, but a text field turned off
+ * for a check drops the cursor and the keys typed after it (w3-routine/285),
+ * and Render's no-permission card stands on a refusal alone (w6/448). While a
+ * decision is checked, a refusal the Apollo cache holds from the last answer
+ * stands in, so a refused member reads the same on the first paint and through
+ * each re-check. A check that failed holds the buttons and refuses nothing.
  */
-export function useDatabaseAdminOnlyGate(
+export function useAdminOnlyGates(
+  kind: AdminOnlyResource,
   id: string,
-  action: ResourceActionId,
-): AdminOnlyGate {
+): (action: ResourceActionId) => AdminOnlyGate {
   const { t } = useTranslations();
   const client = useApolloClient();
   const { currentWorkspaceId } = useWorkspace();
-  const projection = useAdminOnlyProjection("database", id);
+  const projection = useAdminOnlyProjection(kind, id);
 
   function snapshot() {
     if (projection.status === "ready") return projection.snapshot;
     if (projection.status === "unavailable" || !currentWorkspaceId) return null;
-    return cachedProjection(client, "databaseActions", id, currentWorkspaceId);
+    return cachedProjection(
+      client,
+      ADMIN_ONLY_PROJECTION[kind],
+      id,
+      currentWorkspaceId,
+    );
   }
-  const refusal = refusalReason(snapshot(), currentWorkspaceId, id, action, t);
-  if (refusal !== undefined) return { reason: refusal, refused: true };
-  return {
-    reason: projectionReason(projection, currentWorkspaceId, id, action, t),
-    refused: false,
+  return (action) => {
+    const refusal = refusalReason(
+      snapshot(),
+      currentWorkspaceId,
+      id,
+      action,
+      t,
+    );
+    if (refusal !== undefined) return { reason: refusal, refused: true };
+    return {
+      reason: projectionReason(projection, currentWorkspaceId, id, action, t),
+      refused: false,
+    };
   };
 }

@@ -130,11 +130,11 @@ afterEach(() => {
 // The protected-environment gates of a datastore's and an environment group's
 // controls (w4/m594) read the resource's action projection through Apollo, so
 // default to "nothing refused", as useCapabilities above grants everything.
-// Gating tests override per file with
-// vi.mocked(useAdminOnlyActions).mockReturnValue; the hook's own test unmocks it.
+// Gating tests override per file with adminOnlyAs (test/mocks/admin-only) or
+// vi.mocked(...).mockReturnValue; the hooks' own test unmocks them.
 vi.mock("@/features/capabilities/hooks/use-admin-only-actions", () => ({
   useAdminOnlyActions: vi.fn(() => () => undefined),
-  useDatabaseAdminOnlyGate: vi.fn(() => ({
+  useAdminOnlyGates: vi.fn(() => () => ({
     reason: undefined,
     refused: false,
   })),

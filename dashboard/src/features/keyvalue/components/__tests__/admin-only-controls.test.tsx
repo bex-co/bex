@@ -3,7 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionInfoPanel } from "@/features/keyvalue/components/connection-info-panel";
 import { KeyValueNetworkingPanel } from "@/features/keyvalue/components/key-value-networking-panel";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import {
+  useAdminOnlyActions,
+  useAdminOnlyGates,
+} from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
@@ -101,7 +104,7 @@ describe("a protected Key Value's admin-only controls", () => {
     adminOnlyAs("developer");
     const user = userEvent.setup();
     render(<KeyValueNetworkingPanel id="red-cache" />);
-    expect(useAdminOnlyActions).toHaveBeenCalledWith("keyValue", "red-cache");
+    expect(useAdminOnlyGates).toHaveBeenCalledWith("keyValue", "red-cache");
     expect(screen.getByDisplayValue("203.0.113.0/24")).toBeDisabled();
     const save = screen.getByRole("button", { name: "Save allowlist" });
     expect(save).toBeDisabled();
