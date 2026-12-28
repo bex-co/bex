@@ -36,15 +36,43 @@ for required in \
     fail=1
   }
 done
-# Argo rolls the operator onto its digest pin; the deploy waits for that and
-# restarts it only when the rollout stalls or a start-time input changed. An
-# unconditional restart is a second leader handover and fleet sweep (w5/196).
-grep -qF 'bash scripts/ops/operator-pins.sh operator' .github/workflows/deploy.yml || {
-  echo "FAIL: deploy workflow no longer waits for the operator's digest pin (scripts/ops/operator-pins.sh operator)" >&2
+# Argo rolls the operator, bex-api, the SSH gateway and the dashboard onto their
+# digest pins. The deploy waits for each, and restarts one only when its rollout
+# stalls or something it reads at start changed. An unconditional restart is a
+# second roll for the same image: of the operator, a second leader handover and
+# fleet sweep (w5/196); of the others, 110 rolls a week (w33/m1199). The order is
+# the release's: bex-api migrates before the grants, and the gateway needs both.
+deploy_waits="$(sed -nE 's/^ *(GRANTS_ONLY=1) bash scripts\/ops\/ssh-gateway-db-role\.sh.*/\1/p
+  s/^ *bash scripts\/ops\/operator-pins\.sh (operator|api|ssh-gateway|dashboard)( .*)?$/\1/p' .github/workflows/deploy.yml | paste -sd' ' -)"
+if [ "$deploy_waits" != "operator api GRANTS_ONLY=1 ssh-gateway dashboard" ]; then
+  echo "FAIL: deploy workflow waits for '$deploy_waits', want 'operator api GRANTS_ONLY=1 ssh-gateway dashboard' (scripts/ops/operator-pins.sh, w33/m1199)" >&2
   fail=1
+fi
+# control_plane_restarts < WORKFLOW: its restarts of anything but Argo CD and
+# OpenSandbox, which restart only when they need to, continued lines joined.
+control_plane_restarts() {
+  sed -e ':join' -e '/\\$/{N;s/\\\n */ /;b join' -e '}' | grep 'rollout restart' | grep -vE 'kubectl -n (argocd|opensandbox-system) rollout restart ' || true
 }
-if grep -nE 'rollout restart .*(deploy|deployment)/bex-controller-manager' .github/workflows/deploy.yml; then
-  echo "FAIL: deploy workflow restarts the operator after Argo rolled its pin; use scripts/ops/operator-pins.sh operator (w5/196)" >&2
+restarts="$(control_plane_restarts <.github/workflows/deploy.yml)"
+if [ -n "$restarts" ]; then
+  echo "FAIL: deploy workflow restarts what Argo already rolled; wait with scripts/ops/operator-pins.sh (w5/196, w33/m1199): $restarts" >&2
+  fail=1
+fi
+# The guard bites on each restart deploy.yml has had, and across a line break.
+for restart in 'kubectl -n bex-system rollout restart deploy/bex-controller-manager' \
+  'kubectl -n bex-system rollout restart deploy/bex-api' \
+  'kubectl -n bex-system rollout restart deploy/bex-ssh-gateway' \
+  'kubectl -n dashboard rollout restart deploy/dashboard' \
+  $'kubectl -n bex-system rollout restart \\\n            deployment/bex-api'; do
+  if [ -z "$(control_plane_restarts <<<"          $restart")" ]; then
+    echo "FAIL: the restart guard passes a deploy workflow with: $restart" >&2
+    fail=1
+  fi
+done
+# cp-token-secret.sh runs before Argo synced the pin. It restarts bex-api through
+# restart_once, for a new token alone (scripts/ops/cp-token-secret.test.sh).
+if grep -nE '^[^#]*rollout restart' scripts/ops/cp-token-secret.sh; then
+  echo "FAIL: scripts/ops/cp-token-secret.sh restarts bex-api itself, whether or not the token changed; use restart_once under its new_token check (w33/m1199)" >&2
   fail=1
 fi
 # w37/m1136: the write-back holds the static server's pin with the SNI

@@ -322,6 +322,7 @@ write_back_case() (
       bash -e "$tmp/write-back.sh" >output 2>&1
       [ "$(wc -l <attempts)" -eq "$count" ]
       grep -qxF "OPERATOR_IMAGE=$IMAGE@$digest" env
+      grep -qxF "DASHBOARD_PINNED_IMAGE=$DASHBOARD_IMAGE@$digest" env
       ;;
     manifest) grep -q 'changed beyond its generated digest' output ;;
     reshape) grep -qx 'SUPERSEDED=true' env ;;

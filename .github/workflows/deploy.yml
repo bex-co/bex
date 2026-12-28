@@ -978,6 +978,7 @@ jobs:
             # the wait steps expect.
             : >"$pin_env"
             GITHUB_ENV="$pin_env" bash scripts/ops/operator-pins.sh write deploy/gitops/base/bex.yaml "$IMAGE" "$OP_DIGEST"
+            echo "DASHBOARD_PINNED_IMAGE=${DASHBOARD_IMAGE}@${DASH_DIGEST}" >>"$pin_env"
             sed -Ei "s#(dashboard=${DASHBOARD_IMAGE})(:[^@[:space:]]+|@sha256:[a-f0-9]+)#\1@${DASH_DIGEST}#" \
               deploy/gitops/base/dashboard.yaml
             sed -Ei "s#(agent-image=${AGENT_SANDBOX_IMAGE})(:[^@[:space:]]+|@sha256:[a-f0-9]+)#\1@${AGENT_DIGEST}#" \
@@ -1471,42 +1472,38 @@ jobs:
             || { echo "operator not ready — Argo status:"; kubectl -n argocd get applications; exit 1; }
           echo "bex operator running. Deploy an App: kubectl apply -f examples/whoami-app.yaml"
 
-      # --- 5. roll bex onto the freshly-pushed image ---
+      # --- 5. wait for bex on the freshly-pushed image ---
       # The write-back above pins controller= to the digest just pushed
-      # (deploy/gitops/base/bex.yaml), so Argo rolls the operator and bex-api
-      # onto it from the pin commit. The operator is not restarted on top of
-      # that: the restart re-pulled the same digest, a second leader handover
-      # and a second sweep of every App that cut off the first (w5/196, 25
-      # pairs in 71 h). operator-pins.sh waits until Argo has put the pinned
-      # digest in the operator's template and its rollout is done, and
-      # restarts it once only when that rollout does not converge or a Secret
-      # or ConfigMap it reads at start changed since the last deploy.
-      # bex-api is still restarted: steps above rewrite Secrets it reads only
-      # at start (bex-control-plane, bex-smtp). Waiting for the operator first
-      # means Argo has applied the pin, so the restart rolls the new digest.
+      # (deploy/gitops/base/bex.yaml), so Argo rolls the operator, bex-api and
+      # the SSH gateway onto it from the pin commit. Nothing is restarted on top
+      # of that: it re-pulled the same digest, cost the operator a second leader
+      # handover and a second sweep of every App (w5/196), and rolled bex-api
+      # three or four times a deploy (w33/m1199). operator-pins.sh waits until
+      # Argo has put the pinned digest in the Deployment's template and its
+      # rollout is done, and restarts it once only when that rollout does not
+      # converge or a Secret or ConfigMap its pods read at start changed since
+      # the last deploy, as steps above can change bex-smtp.
+      # The order is the release's: bex-api migrates the schema and grants the
+      # gateway's role what the release adds, and a new gateway pod is not Ready
+      # before that (scripts/gitops-validate.sh pins it).
       # if: always(): the rollout must be checked even when earlier idempotent
       # steps fail (e.g. kubelet TLS cert expiry blocking exec/port-forward).
       - name: roll bex onto the freshly-pushed image
         id: roll_bex
         if: ${{ always() && steps.app_kubeconfig.outcome == 'success' && env.SUPERSEDED != 'true' }}
         run: |
-          bash scripts/ops/operator-pins.sh operator \
-            || { echo "operator not on its pin — Argo status:"; kubectl -n argocd get applications; exit 1; }
-          kubectl -n bex-system rollout status deploy/bex-api --timeout=300s
-          kubectl -n bex-system rollout restart deploy/bex-api
-          kubectl -n bex-system rollout status deploy/bex-api --timeout=300s
-          # bex-api migrates the schema and then grants the gateway's role what
-          # this release adds, and a new gateway pod is not Ready before that
-          # (w33/m1199). Now that bex-api's new pods are Ready, reconcile the
-          # role to THIS release's exact dbrole.sql, which also takes back what
-          # the release dropped, without rotating the credential/Secret (w5/m72).
+          not_on_pin() { echo "$1 not on its pin — Argo status:"; kubectl -n argocd get applications; exit 1; }
+          bash scripts/ops/operator-pins.sh operator || not_on_pin bex-controller-manager
+          bash scripts/ops/operator-pins.sh api || not_on_pin bex-api
+          # Reconcile the gateway's role to THIS release's exact dbrole.sql, which
+          # also takes back what the release dropped, without rotating the
+          # credential/Secret (w5/m72).
           GRANTS_ONLY=1 bash scripts/ops/ssh-gateway-db-role.sh
           # The old gateway pods drain: they keep their open SSH and Shell
           # sessions for up to an hour (w6/m482, ADR035 § Sessions across a
           # gateway release). Terminating pods are not counted as replicas, so
-          # the status wait returns once the new pods are available.
-          kubectl -n bex-system rollout restart deploy/bex-ssh-gateway
-          kubectl -n bex-system rollout status deploy/bex-ssh-gateway --timeout=300s
+          # the wait returns once the new pods are available.
+          bash scripts/ops/operator-pins.sh ssh-gateway || not_on_pin bex-ssh-gateway
           # drain-guard holds a pre-drain hook on every tenant Machine; while it
           # is down, a node roll waits on that hook (docs/runbooks/drain-guard.md).
           # Argo moves it to the new digest itself, hence no restart and a
@@ -1555,15 +1552,14 @@ jobs:
         # STATIC_SERVER_IMAGE and OPERATOR_IMAGE come from the write-back.
         run: bash scripts/ops/operator-pins.sh static-server
 
-      # --- 6. roll the dashboard onto the freshly-pushed image ---
-      # Same mutable-:latest caveat as step 5 (deploy/gitops/base/dashboard.yaml).
+      # --- 6. wait for the dashboard on the freshly-pushed image ---
+      # As step 5: Argo rolls it from dashboard= (deploy/gitops/base/dashboard.yaml).
       - name: roll dashboard onto the freshly-pushed image
         if: ${{ always() && steps.app_kubeconfig.outcome == 'success' && env.SUPERSEDED != 'true' }}
+        # DASHBOARD_PINNED_IMAGE comes from the write-back.
         run: |
-          kubectl -n dashboard rollout status deploy/dashboard --timeout=300s \
-            || { echo "dashboard not ready — Argo status:"; kubectl -n argocd get applications; exit 1; }
-          kubectl -n dashboard rollout restart deploy/dashboard
-          kubectl -n dashboard rollout status deploy/dashboard --timeout=300s
+          bash scripts/ops/operator-pins.sh dashboard \
+            || { echo "dashboard not on its pin — Argo status:"; kubectl -n argocd get applications; exit 1; }
 
       # Final F6 scrub: runs even when everything above failed, so no staged
       # credential outlives the steps that need it (defense in depth; the
