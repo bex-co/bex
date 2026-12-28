@@ -91,4 +91,4 @@
 - [ ] [079](079.md) — Mobile: a failed run says "Reason: Non zero exit" and not which exit status (~45m, minor) ← from the 2026-12-28 `mobile-qa` run (third of the day)
 - [ ] [080](080.md) — Mobile: a cron job's page calls a running run "Pending", and talks of logs a cron job does not have (~45m, minor) ← from the 2026-12-28 `mobile-qa` run (third of the day)
 - [ ] [081](081.md) — Mobile: "Suspended" is cut off in Russian, and the search field can keep the largest text on iPhone (~40m, minor) ← from the 2026-12-28 `mobile-qa` run (third of the day)
-- [ ] [082](082.md) — Mobile QA tooling: `type` says "typed" while the Simulator's hardware keyboard is off, and a dev stack refuses every invitation from the app (~40m, minor) ← from the 2026-12-28 `mobile-qa` run (third of the day)
+- [ ] [082](082.md) — Mobile QA tooling: `type` says "typed" while the Simulator's hardware keyboard is off, and a dev stack refuses the app's invitations and leaves its workspaces behind (~1h, minor) ← from the 2026-12-28 `mobile-qa` run (third of the day)
