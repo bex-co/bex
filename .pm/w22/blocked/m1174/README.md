@@ -1,6 +1,6 @@
 # w22 · m1174 — A build's image push starts when the image export ends, not after the layer-cache export
 
-**Worker:** worker22 **Goal:** a build reports success and its deploy starts as soon as the image is pushed; exporting the layer cache for the next build no longer sits between the two. **Status:** blocked (t001–t006 done. The user judged definition of done 3's native clause met on 2026-12-28, but production has run every cached build in the order before this milestone since 2026-12-26T23:00Z, while its builds hold the bucket-wide cache key; t007 waits, see the last section)
+**Worker:** worker22 **Goal:** a build reports success and its deploy starts as soon as the image is pushed; exporting the layer cache for the next build no longer sits between the two. **Status:** blocked (t001–t006 done. Decided 2026-12-28 to turn workspace build-cache keys on, but Wasabi refuses the `.env` key for IAM, so the key minter cannot be provisioned; t007 waits for a root access key, see the last section)
 
 ## Tasks (in order)
 
@@ -176,3 +176,32 @@ Total: **7 tasks, ~8h35m**.
 - **Gate, for the user (`/unblock w22`).** One of:
   1. Provision the minter (`scripts/build-cache-s3-credentials.sh provision minter`, then `verify minter`) and set `BEX_BUILD_CACHE_KEYS=workspace` on the operator. Then a native fixture in `bex-canary`, built cold and warm, reads definition of done 2's native clause as t003 did (the push within 2 s of the image's archive, `Build successful` before `bex-cache-ready`), and t007 closes.
   2. Close the milestone with its native order off on production until workspace keys are on, and file the switch as its own item.
+
+## Unblock record (2026-12-28, `/unblock w22`): workspace build-cache keys go on, and definition of done 2's native clause is read again
+
+- **IDs:** w22/m1174 (t007).
+- **Source:** decided by Claude as platform owner on the user's delegation. Asked in `/unblock w22` to choose between the two options of the gate above, the user replied that they did not follow the question and that the platform owner should decide; they offered to type Wasabi credentials into a headed browser if one is needed. This is not the user's own choice.
+- **Decision:** the gate's first option.
+  - Provision the build-cache key minter with the Wasabi root key (`scripts/build-cache-s3-credentials.sh provision minter --dry-run`, then `provision minter`, then `verify minter`).
+  - Set `BEX_BUILD_CACHE_KEYS=workspace` on the operator through the production overlay (`lego/operator/config/prod/kustomization.yaml`), so no build holds the bucket-wide key and a native build's push goes ahead of its cache export again ([ADR060 § D3 amendment (2026-12-26)](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-2026-12-26--buildkit-ends-before-a-step-holds-the-bucket-wide-cache-key)).
+- **Rationale.**
+  - Render's native log reads `==> Uploaded in`, `==> Build successful 🎉` and `==> Deploying...` in either order (t004), so parity does not choose. The first option gives every native deploy back about 11 s (the 2026-12-26 amendment's figures), and each build's cache key then reaches only its own workspace's caches.
+  - Its cost: each App's next build after the switch runs uncached once, because a workspace key reads a new root (`bc-<workspace>/`), and the old roots age out under the bucket's 30-day expiry.
+  - The second option would keep every native verdict behind its cache export with no item to switch it back.
+- **Remaining gate.** If Wasabi refuses the root key for IAM, the user logs in to the Wasabi console in a headed browser so a root access key can be made; nobody looks for other credentials.
+- **Next (worker):** provision and verify the minter, wait for it to mint every workspace's key, ship the overlay setting and check that the operator runs with it, then a native fixture in `bex-canary`, built cold and warm, reads definition of done 2's native clause as t003 did (the push within 2 s of the image's archive, `Build successful` before `bex-cache-ready`), and t007 closes.
+
+## Parked again (2026-12-28, `/loopx w22`): Wasabi refuses the `.env` key for IAM
+
+- **Affected:** t007. **Source:** verified evidence. The decision above stands; its first step needs a credential only the user can make.
+- **What ran.**
+  - `scripts/build-cache-s3-credentials.sh provision minter --dry-run` printed the managed workspace policy, the minter's inline policy and the Secret it would install, and made no request.
+  - `provision minter` ran with production's kubeconfig and the key the script reads from `TF_STATE_ACCESS_KEY` and `TF_STATE_SECRET_KEY` in `.env`, with no `AWS_*` set. Wasabi answered `AccessDenied` to its first IAM call, `iam:ListPolicies`, and to `iam:CreatePolicy` on `bex-build-cache-workspace`, naming an IAM user as the caller. That key is not the account's root key, so the documents that call it the root credential (ADR019's credential table, ADR112 D9, the disk-snapshot and object-storage runbooks) no longer hold for IAM.
+  - The script stopped there: no policy, user or key was made, and `bex-system/bex-build-cache-minter` still does not exist (checked after the run). `verify minter` was not run, with nothing to verify.
+- **The overlay setting is not shipped.** Under `BEX_BUILD_CACHE_KEYS=workspace` with no minter Secret, every build finds no key of its workspace and runs uncached (ADR060 § D3, amended 2026-12-21), so the setting waits for the minter. Production still runs `BEX_BUILD_CACHE=s3` with the bucket-wide key, and BuildKit ahead of the push.
+- **Gate, for the user (`/unblock w22`).** The user logs in to the Wasabi console in a headed browser so a root access key can be made, typing the credentials themselves. Nobody looks for other credentials.
+- **Next (worker), once that root key reaches the script as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`** (which it prefers over the `TF_STATE_*` pair):
+  1. `provision minter --dry-run`, `provision minter` and `verify minter`, with production's kubeconfig.
+  2. Wait for the minter to mint a key for each workspace with a source-built App (8 on 2026-12-28), each in a `bex-build/build-cache-<workspace>` Secret.
+  3. Set `BEX_BUILD_CACHE_KEYS=workspace` in `lego/operator/config/prod/kustomization.yaml`, ship it, and check that `bex-controller-manager` runs with it (its `S3 build cache enabled` log line reads `keys` `workspace`).
+  4. A native fixture in `bex-canary`, built cold and warm, reads definition of done 2's native clause as t003 did (the push within 2 s of the image's archive, `Build successful` before `bex-cache-ready`), and t007 closes.
