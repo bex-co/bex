@@ -62,6 +62,9 @@ class Repo(unittest.TestCase):
             patcher = mock.patch.dict(getattr(rt, table), {}, clear=True)
             patcher.start()
             self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(rt, "BY_READS", ())
+        patcher.start()
+        self.addCleanup(patcher.stop)
         rt.ELSEWHERE["scripts/elsewhere.test.sh"] = "scripts/gitops.sh"
         rt.MANUAL["scripts/manual.test.sh"] = "needs a person"
 
@@ -149,6 +152,22 @@ class Changed(Repo):
         self.assertEqual(self.changed("docs/a.md"), ([], []))
         # A test another job or a person runs is never this one's.
         self.assertEqual(self.changed("scripts/elsewhere.test.sh", "scripts/manual.test.sh")[0], sorted(rt.WHOLE_TREE))
+
+    def test_a_by_reads_test_runs_for_a_file_it_or_its_script_names_and_no_other_slow_test_does(self):
+        slow = "scripts/clusterapi-validate.test.sh"
+        for path in ("infra/x.yaml", "lego/y.go", "docs/a.md"):
+            self.write(path, "")
+        self.write(slow, 'cp "$root/infra/x.yaml" "$tmp/x.yaml"\n')
+        self.write("scripts/clusterapi-validate.sh", "grep -q x lego/y.go\n")
+        self.write("scripts/ship-gates.test.sh", 'cp "$root/infra/x.yaml" "$tmp/x.yaml"\n')
+        with mock.patch.object(rt, "BY_READS", (slow,)):
+            for path in ("infra/x.yaml", "lego/y.go", "scripts/clusterapi-validate.sh", slow):
+                self.assertEqual(self.changed(path), ([slow], []), path)
+            self.assertEqual(self.changed("docs/a.md"), ([], []))
+            # A slow test outside BY_READS still runs only by name, and is left to CI even then.
+            self.assertNotIn("scripts/ship-gates.test.sh", sum(self.changed("infra/x.yaml"), []))
+            self.assertEqual(self.changed("scripts/ship-gates.test.sh"), ([], ["scripts/ship-gates.test.sh"]))
+        self.assertEqual(self.changed("infra/x.yaml"), ([], []), "outside BY_READS, a file it reads selects nothing")
 
     def test_the_cli_reads_paths_on_stdin_and_names_each_slow_test_with_its_command(self):
         self.write("scripts/ship-gates.test.sh", "exit 1\n")
@@ -309,6 +328,17 @@ class Problems(Repo):
             "MANUAL lists scripts/gone-too.test.sh, which is no tracked test; remove it",
         ])
 
+    def test_a_stale_by_reads_entry_fails(self):
+        self.write("scripts/clusterapi-validate.test.sh", "")
+        with mock.patch.object(rt, "BY_READS", ("scripts/clusterapi-validate.test.sh", "scripts/gone.test.sh",
+                                                 "scripts/pass.test.sh", "scripts/manual.test.sh")):
+            self.assertEqual(self.problems(), [
+                "BY_READS lists scripts/gone.test.sh, which is no test this runs; remove it",
+                "BY_READS lists scripts/pass.test.sh, which is not in SLOWEST: a fast test runs for the scripts "
+                "it runs, not for every file it reads (w6/m1171); remove it",
+                "BY_READS lists scripts/manual.test.sh, which is no test this runs; remove it",
+            ])
+
     def test_a_file_named_like_a_test_that_no_pattern_runs_fails(self):
         named = ["scripts/a-test.sh", "scripts/b-self-test.sh", "scripts/c_test.py", "scripts/d.test.js",
                  "scripts/test-e.sh", "scripts/test_f.sh"]
@@ -355,6 +385,15 @@ class RealTree(unittest.TestCase):
                                  check=True).stdout.split()
         self.assertEqual(rt.problems(HERE.parent, tracked), [])
         self.assertIn("scripts/test_run_tests.py", rt.selected(tracked))
+
+    def test_an_overlay_change_runs_clusterapi_validate_before_the_push(self):
+        # 2bc552ffcd (w22/m1229) changed the overlay alone, and the test it broke was left to CI.
+        tracked = subprocess.run(["git", "-C", str(HERE.parent), "ls-files"], capture_output=True, text=True,
+                                 check=True).stdout.split()
+        for path in ("infra/clusterapi/overlays/hetzner-caph/cluster.yaml", "lego/types/tiers/tiers.yaml"):
+            run, slow = rt.changed(HERE.parent, tracked, [path])
+            self.assertIn("scripts/clusterapi-validate.test.sh", run, path)
+            self.assertNotIn("scripts/clusterapi-validate.test.sh", slow, path)
 
 
 if __name__ == "__main__":

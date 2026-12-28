@@ -22,7 +22,6 @@ require_bash 4
 OVERLAY_SRC="$root/infra/clusterapi/overlays/hetzner-caph/cluster.yaml"
 SANDBOX_SRC="$root/infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
 METAL_SRC="$root/infra/clusterapi/overlays/hetzner-caph/sandbox-metal.yaml"
-GITOPS_SRC="$root/deploy/gitops/base"
 PACKER_SRC="$root/infra/packer/bex-worker.pkr.hcl"
 TIERS_SRC="$root/lego/types/tiers/tiers.yaml"
 RELEASE_SRC="$root/infra/packer/release.conf"
@@ -59,18 +58,20 @@ require_yq_error "unsupported local yq"
 [ "$(cat "$tmp/home/probe")" = --version ] || { echo 'FAIL: local yq was never probed' >&2; exit 1; }
 
 # fixture <name> — a fresh overlay + sandbox overlay + gitops copy; echoes the fixture dir.
+# Each file is named by its repository path, not one built from a directory variable: run_tests.py's
+# BY_READS runs this before a push that changes a file it names, and a scanner sees only literal paths.
 fixture() {
   local dir="$tmp/$1"
   mkdir -p "$dir/gitops"
   cp "$OVERLAY_SRC" "$dir/cluster.yaml"
   cp "$SANDBOX_SRC" "$dir/sandbox-pool.yaml"
   cp "$METAL_SRC" "$dir/sandbox-metal.yaml"
-  cp "$GITOPS_SRC/build-image-prewarm.yaml" "$GITOPS_SRC/log-shipper.yaml" "$dir/gitops/"
+  cp "$root/deploy/gitops/base/build-image-prewarm.yaml" "$root/deploy/gitops/base/log-shipper.yaml" "$dir/gitops/"
   cp "$PACKER_SRC" "$dir/bex-worker.pkr.hcl"
   cp "$TIERS_SRC" "$dir/tiers.yaml"
   cp "$RELEASE_SRC" "$dir/release.conf"
   cp -r "$FRAMING_SRC" "$dir/framing"
-  cp "$GITOPS_SRC/autoscaler.yaml" "$dir/autoscaler.yaml"
+  cp "$root/deploy/gitops/base/autoscaler.yaml" "$dir/autoscaler.yaml"
   cp "$AUTOSCALER_VALUES_SRC" "$dir/autoscaler-values.yaml"
   echo "$dir"
 }

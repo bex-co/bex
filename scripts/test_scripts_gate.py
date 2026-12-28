@@ -251,6 +251,20 @@ class Gate(unittest.TestCase):
         self.assertIn("skipped scripts/ship-gates.test.sh, one of the slowest script tests", err)
         self.assertIn("run it by hand: bash scripts/ship-gates.test.sh", err)
 
+    def test_a_slow_test_in_by_reads_runs_for_a_file_it_names_and_refuses_the_push_it_fails(self):
+        # 2bc552ffcd changed the hetzner-caph overlay alone and turned clusterapi-validate.test.sh red in CI.
+        self.write("infra/overlay.yaml", "ok\n")
+        self.write("scripts/clusterapi-validate.test.sh",
+                   'root="$(cd "$(dirname "$0")/.." && pwd)"\ngrep -qx ok "$root/infra/overlay.yaml"\n')
+        self.commit("the overlay's test")
+        self.write("infra/overlay.yaml", "broken\n")
+        self.commit("break the overlay")
+        code, err = self.gate()
+        self.assertEqual(code, 1, err)
+        self.assertNotIn("skipped scripts/clusterapi-validate.test.sh", err)
+        self.assertIn("scripts/clusterapi-validate.test.sh fails, and passes at the merge base: fix it and amend "
+                      "(run it with: bash scripts/clusterapi-validate.test.sh)", err)
+
     def test_a_hung_test_is_killed_with_what_it_started(self):
         pids = pathlib.Path(self.tmp.name, "pids")
         self.write("scripts/tool.test.sh", f'sleep 60 & echo $! >>"{pids}"\nwait\n')

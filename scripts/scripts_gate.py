@@ -22,7 +22,9 @@ a changed script. ship-gates.sh runs this for a push that runs scripts.yml, from
     github-actions-validate.sh only when the push changes .github/ or scripts/, the image digest-pin
     guard on the changed files alone, the CSI pin when its file exists;
   - the fast tests the push can break (run_tests.py --changed), with no GOFLAGS, KUBECONFIG or
-    BEX_SHIP_GATES_* of the gate's. The slowest are left to CI, each named with its command.
+    BEX_SHIP_GATES_* of the gate's. The slowest are left to CI, each named with its command, but for
+    run_tests.py's BY_READS: clusterapi-validate.test.sh runs here too when the push changes it, its
+    script or a file either names (w22/m1229, amending w6/m1171's "never run the five slowest").
 
 What fails runs once more, alone, and what still fails runs at the merge base, in a worktree checked
 out as scripts.yml checks out, each check and test by the base's own copy. Only what the base does not

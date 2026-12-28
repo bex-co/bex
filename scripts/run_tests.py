@@ -42,7 +42,9 @@ still cover every file the tests this runs read.
 changed test; a test whose same-named script beside it changed (x-y.sh or x_y.py for x-y.test.sh or
 test_x_y.py); a test with no such script that runs a changed one (scripts/lib/x.sh, which x.test.sh
 sources); and on any change under scripts/ the tests in WHOLE_TREE. It leaves out the SLOWEST, and names
-each with the command to run it by hand.
+each with the command to run it by hand, but for one in BY_READS, which runs when those rules pick it or the
+push changes a file it or its same-named script names (w22/m1229 amends w6/m1171's "never run the five
+slowest" for clusterapi-validate.test.sh alone).
 
 scripts.yml runs it as two jobs, --shard 1/2 and 2/2: four at a time on a hosted
 runner's four cores, the tests took 5 to 8 minutes of CPU-bound wall time in one.
@@ -138,6 +140,12 @@ SLOWEST = {"scripts/clusterapi-validate.test.sh": 220, "scripts/test_loopx_guard
 SLOW = {"scripts/render-pricing-drift.test.sh": 150, "scripts/render-version-drift.test.sh": 140}
 SECONDS = 4
 
+# Slow tests that still run when a push changes a file the test or its same-named script names: w22/m1229's
+# change to the hetzner-caph overlay (2bc552ffcd) broke clusterapi-validate.test.sh unseen, as b71988f189 and
+# bd437245f1 had. This amends w6/m1171's "never run the five slowest" for this one test; ship-gates.test.sh
+# stays out, since most of the files its scanner finds are fixtures.
+BY_READS = ("scripts/clusterapi-validate.test.sh",)
+
 # Tests that read the whole of scripts/ rather than one script, which --changed runs on any change there.
 WHOLE_TREE = ("scripts/test_require_bash.py", "scripts/verify-bootstrap-secret.test.sh", "scripts/test_run_tests.py")
 
@@ -187,6 +195,8 @@ def changed(repo: pathlib.Path, tracked, paths) -> tuple[list[str], list[str]]:
     By name and by what a test runs, not by everything it reads: a test of the inputs a suite reads came up
     for ship-gates.test.sh on 73 of 262 pushes that were not docs (w6/m1171). scripts/ops/ssh-hostkey.test.sh,
     whose library is ops/lib/ssh-hostkey.sh, runs ops/fetch-app-kubeconfig.sh, and broke with it (5a4154e67e).
+    A test in BY_READS is the exception: one these rules pick, or whose push changes a file the test or its
+    same-named script names, runs though it is slow (w22/m1229).
     """
     tracked, paths = set(tracked), set(paths)
     cti = _sibling("ci_test_inputs")
@@ -206,7 +216,17 @@ def changed(repo: pathlib.Path, tracked, paths) -> tuple[list[str], list[str]]:
                 picked.add(test)
     if any(path.startswith(ROOT) for path in paths):
         picked.update(set(WHOLE_TREE) & set(tests))
-    return sorted(picked - SLOWEST.keys()), sorted(picked & SLOWEST.keys())
+    forced = set()
+    for test in set(BY_READS) & set(tests):
+        sources = [test, *sorted(scripts.get((os.path.dirname(test), stem(test)), ()))]
+        names = {path for source in sources
+                 for value, _ in cti.shell_words((repo / source).read_text(encoding="utf-8", errors="replace"))
+                 for path in cti.shell_paths(value, source, tracked)}
+        if test in picked or names & paths:
+            forced.add(test)
+    picked |= forced
+    slow = SLOWEST.keys() - forced
+    return sorted(picked - slow), sorted(picked & slow)
 
 
 def expected(test: str) -> int:
@@ -283,6 +303,13 @@ def problems(repo: pathlib.Path, tracked) -> list[str]:
     for test in sorted(MANUAL):
         if test not in tests:
             found.append(f"MANUAL lists {test}, which is no tracked test; remove it")
+    runnable = set(selected(tracked))
+    for test in BY_READS:
+        if test not in runnable:
+            found.append(f"BY_READS lists {test}, which is no test this runs; remove it")
+        elif test not in SLOWEST:
+            found.append(f"BY_READS lists {test}, which is not in SLOWEST: a fast test runs for the scripts it "
+                         "runs, not for every file it reads (w6/m1171); remove it")
     for path in sorted(tracked):
         if path.startswith(ROOT) and not kind(path) and _NEAR_MISS.search(path):
             found.append(f"{path} is named like a test, but no pattern runs it: rename a test *.test.sh, "

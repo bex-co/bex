@@ -190,10 +190,13 @@
 #      and one of its static checks or a fast script test the push can break
 #      fails at HEAD, again when run alone, and not at the merge base
 #      (scripts/scripts_gate.py; the tests from run_tests.py --changed, the
-#      slowest named and left to CI). Blocks: scripts (test) was the workflow
-#      most often red on main, 37 of its newest 200 failed runs (w6/m1171). A
-#      failure that does not repeat or that the merge base has too only warns;
-#      scripts.yml runs everything after the push.
+#      slowest named and left to CI but for its BY_READS, which run when the
+#      push changes a file they or their scripts name: w22/m1229's overlay
+#      change broke clusterapi-validate.test.sh unseen). Blocks: scripts
+#      (test) was the workflow most often red on main, 37 of its newest 200
+#      failed runs (w6/m1171). A failure that does not repeat or that the
+#      merge base has too only warns; scripts.yml runs everything after the
+#      push.
 #  33. The push changes an input or the committed copy of a file that a workflow
 #      generates again and compares, and at HEAD its generator fails or changes
 #      it: the operator's CRDs, role and deepcopy code (`make manifests
