@@ -226,10 +226,11 @@ func TestADetachedExecGivesUpItsCallerSlot(t *testing.T) {
 	defer srv.Close()
 
 	leaveExec(t, srv.URL, secret, false)
-	waitFor(t, "the exec to detach", func() bool { return sandboxStreams(t, registry, "detached") == 1 })
-	if got := sandboxStreams(t, registry, "caller"); got != 0 {
-		t.Fatalf("active_sandbox_streams{caller} while detached = %v, want 0", got)
-	}
+	// The stream takes its detached slot before its handler returns and frees
+	// the caller one, so the two gauges settle a moment apart.
+	waitFor(t, "the exec to detach and give up its caller slot", func() bool {
+		return sandboxStreams(t, registry, "detached") == 1 && sandboxStreams(t, registry, "caller") == 0
+	})
 	if resp := openExec(t, srv.URL, secret, "id-a"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("the caller's next command beside a detached one = %d, want 200 from a pool of 1", resp.StatusCode)
 	}
