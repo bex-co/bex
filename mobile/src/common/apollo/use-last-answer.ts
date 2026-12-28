@@ -14,7 +14,9 @@ type LastAnswer<Data> = Answer<Data> & { stale: boolean };
  * What a screen shows of a query with `errorPolicy: "all"`. A read that failed
  * has no `data`, and null for a field that alone could not be read. Neither may
  * empty the screen: `data` stays as it was last answered for the same
- * variables, with `error` beside it until a read answers.
+ * variables, with `error` beside it until a read answers. That holds also where
+ * nothing was ever read, so a screen that shows a spinner for `loading` shows it
+ * for `loading && !error`: a failed read is retried at every poll.
  *
  * To show, never to act on: hasAuthoritativeCurrentEvidence reads the query
  * itself. Nothing is kept once the server says that the caller has no such
@@ -36,8 +38,7 @@ export function useLastAnswer<Data extends object>(
       ? last.current
       : undefined;
   // The next read is on its way: the failure before it is still the last word.
-  const error =
-    query.error ?? (query.loading && kept?.data ? kept.error : undefined);
+  const error = query.error ?? (query.loading ? kept?.error : undefined);
   const data = error ? fill(query.data, kept?.data) : query.data;
   const stale = query.error
     ? Object.entries(kept?.data ?? {}).some(

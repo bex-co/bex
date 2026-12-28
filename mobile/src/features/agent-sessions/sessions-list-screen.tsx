@@ -113,7 +113,7 @@ function SessionsList() {
     }
   };
 
-  const initialLoading = loading && !data;
+  const initialLoading = loading && !error && !data;
 
   return (
     <SafeAreaView
@@ -123,7 +123,9 @@ function SessionsList() {
       <DashboardScrollView
         header={
           <TopBar
-            refreshing={Boolean(loading && data && recovery.reason !== "focus")}
+            refreshing={
+              loading && !initialLoading && recovery.reason !== "focus"
+            }
             right={
               create.open ? (
                 <Pressable

@@ -12,6 +12,7 @@ import { DetailHeader } from "@/components/detail-header";
 import { Button } from "@/components/button";
 import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { openPage } from "@/features/navigation/open-page";
 import {
@@ -93,6 +94,7 @@ function ServiceDetail({
     notifyOnNetworkStatusChange: true,
     pollInterval,
   });
+  const { error: serviceError } = useLastAnswer(serviceQuery);
   const { owned, shown: service } = useWorkspaceItem({
     typename: "Service",
     id: serviceId,
@@ -119,11 +121,12 @@ function ServiceDetail({
   });
   const { timeline } = activity;
   const serviceName = service?.displayName || service?.name;
+  const anyError = serviceError || activity.error;
   const initialLoading =
     (serviceQuery.loading || activity.loading) &&
+    !anyError &&
     !service &&
     timeline.length === 0;
-  const anyError = serviceQuery.error || activity.error;
 
   return (
     <SafeAreaView

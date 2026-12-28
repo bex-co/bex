@@ -5902,9 +5902,10 @@ test("a page keeps its item and the result of an action when it cannot be read a
 
       answers[name] = () => new TypeError("Network request failed");
       await app.run(31);
-      assert.deepEqual(shown(), { ...answered, notice: true }, page);
+      const failed = { ...answered, notice: true };
+      assert.deepEqual(shown(), failed, page);
       await untilRead(t, f, name);
-      assert.deepEqual(shown(), answered, `${page}: reading`);
+      assert.deepEqual(shown(), failed, `${page}: reading`);
       answers[name] = read;
       await app.answer();
       assert.deepEqual(shown(), answered, page);
@@ -5915,6 +5916,150 @@ test("a page keeps its item and the result of an action when it cannot be read a
 });
 
 const lost = () => new TypeError("Network request failed");
+
+/**
+ * Passes the time to the next read of `name`, answers all others, and leaves
+ * that one waiting for `app.answer()`.
+ */
+async function untilOnlyRead(t, app, name) {
+  const { requests } = app.f;
+  const waiting = [];
+  for (let i = 0; !waiting.length; i += 1) {
+    assert.ok(i < 700, `${name} is read again`);
+    await React.act(async () => t.mock.timers.tick(500));
+    for (const request of pendingReads(app.f, name))
+      waiting.push(...requests.splice(requests.indexOf(request), 1));
+    await app.answer();
+  }
+  requests.push(...waiting);
+}
+
+test("a failed read keeps its notice, moves nothing and allows nothing while it is tried again", async (t) => {
+  const datastore = "datastores.loadError";
+  const session = "agentSessions.detail";
+  for (const [page, name, notice, neverRead = notice, action_] of [
+    [
+      "service",
+      "MobileServiceSupervision",
+      "service.partialError",
+      "service.loadError",
+      translate("cron.runNow"),
+    ],
+    ["service", "MobileDeployHistory", "service.partialError"],
+    ["service", "MobileServiceEvents", "service.partialError"],
+    [
+      "database",
+      "MobilePostgresLifecycle",
+      datastore,
+      datastore,
+      label("suspendDatabase"),
+    ],
+    [
+      "keyValue",
+      "MobileKeyValueLifecycle",
+      datastore,
+      datastore,
+      label("suspendKeyValue"),
+    ],
+    [
+      "session",
+      "MobileAgentSession",
+      `${session}.refreshError`,
+      `${session}.unavailable`,
+    ],
+  ])
+    for (const wasRead of [true, false]) {
+      const app = await openApp(t, {
+        changes: {
+          ...datastoreAnswers(),
+          MobileAgentSession: () => ({
+            agentSession: {
+              ...itemRow("AgentSession", "ags-a", "tea-a"),
+              phase: "running",
+            },
+          }),
+        },
+      });
+      const { f, answers } = app;
+      const read = answers[name];
+      const message = translate(wasRead ? notice : neverRead);
+      const when = `${page}: ${name}, ${wasRead ? "read before" : "never read"}`;
+      const shown = () => ({ text: pageText(app), spinners: app.spinners() });
+      const allowed = () => {
+        const row = action_ && button(f.root, action_);
+        return Boolean(row && !row.props.disabled);
+      };
+      try {
+        if (!wasRead) answers[name] = lost;
+        await app.push(page);
+        await app.run(1);
+        assert.equal(allowed(), Boolean(action_ && wasRead), when);
+        answers[name] = lost;
+        if (wasRead) await untilOnlyRead(t, app, name);
+        await app.answer();
+        const failed = shown();
+        assert.ok(failed.text.includes(message), `${when}: ${failed.text}`);
+        assert.equal(allowed(), false, when);
+
+        await untilOnlyRead(t, app, name);
+        assert.deepEqual(shown(), failed, `${when}, reading`);
+        assert.equal(allowed(), false, `${when}, reading`);
+
+        answers[name] = read;
+        await app.answer();
+        assert.ok(!pageText(app).includes(message), when);
+        assert.equal(allowed(), Boolean(action_), when);
+      } finally {
+        await app.close();
+      }
+    }
+});
+
+test("a metric without samples says so also while it is read again", async (t) => {
+  const app = await openApp(t);
+  try {
+    await app.push("service");
+    await app.run(1);
+    const shown = pageText(app);
+    assert.ok(shown.includes(translate("metrics.noData")), shown);
+    await untilOnlyRead(t, app, "MobileMetricSnapshot");
+    assert.equal(pageText(app), shown);
+  } finally {
+    await app.close();
+  }
+});
+
+test("the usage card says that it could not refresh until it does", async (t) => {
+  const app = await openApp(t, { changes: { MobileUsageGlance: lost } });
+  const shown = () => {
+    const text = treeText(app.f.root);
+    return {
+      total: text.includes(translate("usageGlance.meters.instance_seconds")),
+      never: text.includes(translate("usageGlance.states.unavailable")),
+      old: text.includes(translate("usageGlance.refreshUnavailable")),
+    };
+  };
+  try {
+    const never = { total: false, never: true, old: false };
+    assert.deepEqual(shown(), never);
+    await untilOnlyRead(t, app, "MobileUsageGlance");
+    assert.deepEqual(shown(), never, "reading");
+    app.answers.MobileUsageGlance = () => usageAnswer();
+    await app.answer();
+    assert.deepEqual(shown(), { total: true, never: false, old: false });
+
+    app.answers.MobileUsageGlance = lost;
+    await untilOnlyRead(t, app, "MobileUsageGlance");
+    await app.answer();
+    const old = { total: true, never: false, old: true };
+    assert.deepEqual(shown(), old);
+    await untilOnlyRead(t, app, "MobileUsageGlance");
+    assert.deepEqual(shown(), old, "reading");
+  } finally {
+    await app.close();
+  }
+});
+
 const oneSample = (value, time = new Date().toISOString()) => [
   {
     __typename: "MetricSeries",
@@ -6684,10 +6829,16 @@ test("a list that stays on screen shows nothing of another workspace or service"
         );
       assert.equal(shown().first, false, `${list.read}: reading`);
       await run(31);
-      assert.deepEqual(shown(), { ...nothing, failed: true }, list.read);
-      // With nothing to keep, the next read is a first one.
+      const failed = { ...nothing, failed: true };
+      const spinners = () =>
+        f.root.container.queryAll((node) => node.type === "ActivityIndicator")
+          .length;
+      assert.deepEqual(shown(), failed, list.read);
+      assert.equal(spinners(), 0, list.read);
+      // Only the header of a tab says that it is read again.
       await untilRead(t, f, list.read);
-      assert.deepEqual(shown(), nothing, `${list.read}: read again`);
+      assert.deepEqual(shown(), failed, `${list.read}: read again`);
+      assert.equal(spinners(), card.length === 0 ? 1 : 0, list.read);
     } finally {
       await f.close();
       t.mock.timers.reset();

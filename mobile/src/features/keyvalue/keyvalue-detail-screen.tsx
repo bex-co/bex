@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
 import { hasAuthoritativeCurrentEvidence } from "@/common/apollo/authoritative-evidence";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import {
   defineSafeAction,
   mobileLifecycleResult,
@@ -80,6 +81,7 @@ function KeyValueDetail({
     notifyOnNetworkStatusChange: true,
     pollInterval: useForegroundPollInterval(),
   });
+  const { error } = useLastAnswer(query);
   const { owned, shown: keyValue } = useWorkspaceItem({
     typename: "KeyValue",
     id: keyValueId,
@@ -167,7 +169,7 @@ function KeyValueDetail({
     resume: resumeKeyValue,
   } as const;
   const options: MobileActionOption[] =
-    resource && actionsSnapshot && !query.error
+    resource && actionsSnapshot && !error
       ? (Object.keys(keyValueDefinitions) as KeyValueLifecycleAction[]).flatMap(
           (action) => {
             const decision = shownDecision(
@@ -244,8 +246,8 @@ function KeyValueDetail({
         { label: t("datastores.region"), value: keyValue?.region },
         { label: t("datastores.id"), value: keyValue?.id, mono: true },
       ]}
-      loading={query.loading && !keyValue}
-      error={Boolean(query.error)}
+      loading={query.loading && !error && !keyValue}
+      error={Boolean(error)}
       refreshing={pull.refreshing}
       onRefresh={pull.onRefresh}
       options={options}

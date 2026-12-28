@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@apollo/client/react";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import {
   MobileDeployHistoryDocument,
   MobileServiceEventsDocument,
@@ -81,6 +82,8 @@ export function useServiceActivity({
   };
   const deployQuery = useQuery(MobileDeployHistoryDocument, options);
   const eventQuery = useQuery(MobileServiceEventsDocument, options);
+  const { error: deployError } = useLastAnswer(deployQuery);
+  const { error: eventError } = useLastAnswer(eventQuery);
   const [loadingMore, setLoadingMore] = useState(false);
 
   const deployPage = deployQuery.data?.deploys;
@@ -152,7 +155,7 @@ export function useServiceActivity({
     // Newest first. A service read answers no deploy id; only history does.
     latestDeployId: deployRows[0]?.id ?? null,
     loading: enabled && (deployQuery.loading || eventQuery.loading),
-    error: enabled ? deployQuery.error || eventQuery.error : undefined,
+    error: enabled ? deployError || eventError : undefined,
     hasMore: enabled && (deploys.feed.hasMore || events.feed.hasMore),
     loadingMore,
     loadMore,

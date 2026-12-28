@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
 import { hasAuthoritativeCurrentEvidence } from "@/common/apollo/authoritative-evidence";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import {
   defineSafeAction,
   mobileLifecycleResult,
@@ -82,6 +83,7 @@ function PostgresDetail({
     notifyOnNetworkStatusChange: true,
     pollInterval: useForegroundPollInterval(),
   });
+  const { error } = useLastAnswer(query);
   const { owned, shown: database } = useWorkspaceItem({
     typename: "Database",
     id: databaseId,
@@ -176,7 +178,7 @@ function PostgresDetail({
     resume: resumeDatabase,
   } as const;
   const options: MobileActionOption[] =
-    resource && actionsSnapshot && !query.error
+    resource && actionsSnapshot && !error
       ? (Object.keys(postgresDefinitions) as PostgresLifecycleAction[]).flatMap(
           (action) => {
             const decision = shownDecision(
@@ -253,8 +255,8 @@ function PostgresDetail({
         { label: t("datastores.region"), value: database?.region },
         { label: t("datastores.id"), value: database?.id, mono: true },
       ]}
-      loading={query.loading && !database}
-      error={Boolean(query.error)}
+      loading={query.loading && !error && !database}
+      error={Boolean(error)}
       refreshing={pull.refreshing}
       onRefresh={pull.onRefresh}
       options={options}

@@ -20,6 +20,7 @@ import {
 import { formatTimestamp } from "@/common/format-util";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { dataBoundary } from "@/common/apollo/data-boundary";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { AccessBoundary } from "@/features/capabilities/access-required-screen";
 import { useCapabilities } from "@/features/capabilities/capabilities-provider";
 import {
@@ -92,12 +93,13 @@ function SessionDetail({
     notifyOnNetworkStatusChange: true,
     pollInterval: useForegroundPollInterval(everyMs),
   });
-  const { data, loading, error, refetch } = query;
+  const { data, loading, refetch } = query;
+  const { error } = useLastAnswer(query);
   const { shown: session } = useWorkspaceItem({
     typename: "AgentSession",
     id: sessionId,
     item: data?.agentSession,
-    error,
+    error: query.error,
     onMissing,
   });
 
@@ -183,7 +185,7 @@ function SessionDetail({
             )}
           </Text>
         ) : null}
-        {loading && !session ? null : !session ? (
+        {loading && !error && !session ? null : !session ? (
           <DashboardCard>
             <Text
               accessibilityRole="alert"

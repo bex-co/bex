@@ -441,7 +441,8 @@ export const CronRunsCard = forwardRef<
     }
   }
 
-  const initialLoading = (query.loading || !access.open) && !history.data;
+  const initialLoading =
+    (query.loading || !access.open) && !history.error && !history.data;
   return (
     <DashboardCard title={t("cron.title")}>
       <Text style={[styles.description, { color: theme.mutedForeground }]}>

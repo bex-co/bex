@@ -98,6 +98,7 @@ export const KeyValueInsightsCard = forwardRef<
           : theme.mutedForeground;
   const refreshing =
     query.networkStatus === NetworkStatus.refetch && !quiet.current;
+  const initialLoading = query.loading && !error && !data;
   const failureOf = (...metrics: KeyValueInsightMetric[]) =>
     keyValueRowFailure(error, snapshot, metrics);
 
@@ -145,7 +146,7 @@ export const KeyValueInsightsCard = forwardRef<
               snapshot.diskCapacity,
             ])}
             partial={snapshot.disk.partial || snapshot.diskCapacity.partial}
-            loading={query.loading && !data}
+            loading={initialLoading}
           />
           <InsightRow
             title={t("keyValueInsights.memory")}
@@ -153,7 +154,7 @@ export const KeyValueInsightsCard = forwardRef<
             failure={failureOf("memory")}
             value={metricValue(snapshot.memory, t, language)}
             freshnessAt={newestMetricTimestamp([snapshot.memory])}
-            loading={query.loading && !data}
+            loading={initialLoading}
           />
           <InsightRow
             title={t("keyValueInsights.connections")}
@@ -161,7 +162,7 @@ export const KeyValueInsightsCard = forwardRef<
             failure={failureOf("connections")}
             value={metricValue(snapshot.connections, t, language)}
             freshnessAt={newestMetricTimestamp([snapshot.connections])}
-            loading={query.loading && !data}
+            loading={initialLoading}
           />
         </>
       ) : null}

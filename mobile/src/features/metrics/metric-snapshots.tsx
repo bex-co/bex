@@ -140,7 +140,7 @@ function MetricSnapshotRow({
         <Label style={[styles.name, { color: theme.mutedForeground }]}>
           {title}
         </Label>
-        {loading && !data ? (
+        {loading && !error && !data ? (
           <ActivityIndicator
             accessibilityLabel={t("metrics.loading", { metric: title })}
             color={theme.primary}
@@ -181,7 +181,7 @@ function MetricSnapshotRow({
               "metrics.degraded",
             )}
           </Text>
-        ) : current == null && !loading ? (
+        ) : current == null && data ? (
           <Text style={[styles.note, { color: theme.mutedForeground }]}>
             {t("metrics.noData")}
           </Text>

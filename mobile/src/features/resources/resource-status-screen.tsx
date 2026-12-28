@@ -120,6 +120,7 @@ export function ResourceStatusScreen({
     notifyOnNetworkStatusChange: true,
     pollInterval: billing.active ? usagePollInterval : 0,
   });
+  const { error: usageError } = useLastAnswer(usageQuery);
   useEffect(() => {
     if (!usageQuery.loading) setUsageFailed(Boolean(usageQuery.error));
   }, [usageQuery.error, usageQuery.loading]);
@@ -239,7 +240,7 @@ export function ResourceStatusScreen({
     grouped.ungrouped.length;
   const hasFilters =
     Boolean(search.trim()) || (!activityOnly && filter !== "all");
-  const initialLoading = loading && !data;
+  const initialLoading = loading && !error && !data;
   const errorText = t(data ? "resources.partialError" : "resources.loadError");
   const usageCopy = useMemo<UsageGlanceCopy>(
     () => ({
@@ -273,7 +274,9 @@ export function ResourceStatusScreen({
       <DashboardScrollView
         header={
           <TopBar
-            refreshing={Boolean(loading && data && recovery.reason !== "focus")}
+            refreshing={
+              loading && !initialLoading && recovery.reason !== "focus"
+            }
           />
         }
         refreshing={recovery.pulling || usageRecovery.pulling}
@@ -509,7 +512,10 @@ export function ResourceStatusScreen({
           </>
         )}
         {showUsage ? (
-          usageQuery.loading && !usageQuery.data && !usageQuery.previousData ? (
+          usageQuery.loading &&
+          !usageError &&
+          !usageQuery.data &&
+          !usageQuery.previousData ? (
             <DashboardCard title={t("usageGlance.title")}>
               <ActivityIndicator
                 accessibilityLabel={t("usageGlance.loading")}
@@ -519,7 +525,7 @@ export function ResourceStatusScreen({
           ) : (
             <UsageGlanceCard
               summary={usageQuery.data?.usage ?? usageQuery.previousData?.usage}
-              unavailable={Boolean(usageQuery.error)}
+              unavailable={Boolean(usageError)}
               copy={usageCopy}
             />
           )
