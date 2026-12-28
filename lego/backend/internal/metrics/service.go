@@ -648,8 +648,10 @@ const (
 	// costs Loki what 4 percentiles do, however many are named (w6/431).
 	maxExactQuantiles = 10
 	// maxAnswerPoints bounds the points an http_latency answer holds, over
-	// its resources and every percentile named, a repeated one included: as
-	// many as maxMetricsFanOut reads of maxPointsPerSeries.
+	// its resources and every percentile named, a repeated one included, and
+	// a REST bandwidth answer, over every resource named, a repeated one
+	// included (seriesPerValue): as many as maxMetricsFanOut reads of
+	// maxPointsPerSeries.
 	maxAnswerPoints = maxMetricsFanOut * maxPointsPerSeries
 	// maxPointsPerSeries bounds window/resolution so a caller cannot pin a
 	// 1-second step across the full BEX_MAX_QUERY_HOURS window (round-5 finding
@@ -673,7 +675,9 @@ const (
 
 // checkFanOut bounds the (resource, metric) product one request may expand
 // into, called by the REST/GraphQL/MCP adapters before their read loops — the
-// array dimensions exist only adapter-side. Every dimension clamps to one so
+// array dimensions exist only adapter-side. resources are those the request
+// reads, each once however often it names them, as Render reads one named 400
+// times (read live 2026-12-28, w6/459). Every dimension clamps to one so
 // an absent axis counts as a single read. Latency percentiles do not count:
 // MetricsWithQuantiles keeps them within the budget (maxExactQuantiles).
 func checkFanOut(resources, metrics int) error {

@@ -17,8 +17,10 @@ limitations under the License.
 package metrics
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -64,7 +66,7 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggre
 	}
 	// The window cap lives in the shared service (Metrics); only the
 	// resource-array fan-out is adapter-shaped, so it is checked here.
-	if err := checkFanOut(max(len(scope.Resources), len(resolved.IDs)), 1); err != nil {
+	if err := checkFanOut(len(resolved.IDs), 1); err != nil {
 		return nil, err
 	}
 	q.reads = len(resolved.IDs)
@@ -289,11 +291,37 @@ func (s *Service) pathFilterValues(ctx context.Context, q PathFilterSuggestionsQ
 	return s.PathFilterSuggestions(ctx, q)
 }
 
+// seriesPerValue is what a REST bandwidth read of resolved answers: the series
+// read of each value the scope names, in order, those of one named twice
+// twice, as Render answers bandwidth and bandwidth-sources and no other
+// /metrics read (read live 2026-12-28, w6/459), or of every resource a project
+// or environment read whole keeps. Each was read once, so a repeat costs its
+// points alone, which hold to maxAnswerPoints.
+func seriesPerValue(scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope, read map[string][]renderMetricSeries) ([]renderMetricSeries, error) {
+	values := scope.Resources
+	if len(values) == 0 {
+		values = resolved.IDs
+	}
+	out := make([]renderMetricSeries, 0, len(values))
+	points := 0
+	for _, value := range values {
+		// A value beside a project or environment is the id itself.
+		for _, series := range read[cmp.Or(resolved.Named[value], value)] {
+			out = append(out, series)
+			points += len(series.Values)
+		}
+	}
+	if points > maxAnswerPoints {
+		return nil, fmt.Errorf("%w: %d resources over this window answer %d points; the limit is %d — name each resource once or shorten the window", core.ErrBadRequest, len(values), points, maxAnswerPoints)
+	}
+	return out, nil
+}
+
 // bandwidthSeries is each service's hours of bandwidth in resolved
-// (bandwidthHours), `[]` when none. Its aggregationMethod is judged before
-// its window (agg).
+// (bandwidthHours), a series for each value the scope names (seriesPerValue),
+// `[]` when none. Its aggregationMethod is judged before its window (agg).
 func (s *Service) bandwidthSeries(ctx context.Context, q MetricQuery, agg restAggregation, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]renderMetricSeries, error) {
-	if err := checkFanOut(max(len(scope.Resources), len(resolved.IDs)), 1); err != nil {
+	if err := checkFanOut(len(resolved.IDs), 1); err != nil {
 		return nil, err
 	}
 	if err := agg.refuse(q.AggregationMethod); err != nil {
@@ -315,7 +343,7 @@ func (s *Service) bandwidthSeries(ctx context.Context, q MetricQuery, agg restAg
 		return []renderMetricSeries{}, nil
 	}
 	skip := skipsUnreadable(resolved, scope)
-	out := make([]renderMetricSeries, 0, len(resolved.IDs))
+	byResource := make(map[string][]renderMetricSeries, len(resolved.IDs))
 	for _, res := range resolved.IDs {
 		series, err := s.hourlyBandwidth(ctx, read, last, res)
 		if err != nil {
@@ -324,9 +352,9 @@ func (s *Service) bandwidthSeries(ctx context.Context, q MetricQuery, agg restAg
 			}
 			return nil, err
 		}
-		out = append(out, series)
+		byResource[res] = []renderMetricSeries{series}
 	}
-	return out, nil
+	return seriesPerValue(scope, resolved, byResource)
 }
 
 // errBandwidthSourcesFloor is Render's refusal of a bandwidth-sources window
@@ -334,8 +362,9 @@ func (s *Service) bandwidthSeries(ctx context.Context, q MetricQuery, agg restAg
 var errBandwidthSourcesFloor = core.BadRequestSentence("bandwidth sources data is only available after 2025-03-09")
 
 // bandwidthSourceSeries is each service's hours of bandwidth in resolved by
-// traffic source, in MiB, a series per source that sent any. q is normalized
-// at now. Its aggregationMethod is judged before its window (agg).
+// traffic source, in MiB, a series per source that sent any for each value the
+// scope names (seriesPerValue). q is normalized at now. Its aggregationMethod
+// is judged before its window (agg).
 func (s *Service) bandwidthSourceSeries(ctx context.Context, q MetricQuery, agg restAggregation, now time.Time, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]renderMetricSeries, error) {
 	if err := agg.refuse(q.AggregationMethod); err != nil {
 		return nil, err
@@ -354,7 +383,7 @@ func (s *Service) bandwidthSourceSeries(ctx context.Context, q MetricQuery, agg 
 	}
 	// The widened reads skip Metrics' cap, so they name its verb themselves.
 	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
-	out := []renderMetricSeries{}
+	byResource := make(map[string][]renderMetricSeries, len(resolved.IDs))
 	skip := skipsUnreadable(resolved, scope)
 	for _, res := range resolved.IDs {
 		if core.IsDatastoreResource(res) {
@@ -373,7 +402,7 @@ func (s *Service) bandwidthSourceSeries(ctx context.Context, q MetricQuery, agg 
 				return nil, err
 			}
 			if values := hourlyMiB(read, last, series); len(values) > 0 {
-				out = append(out, renderMetricSeries{
+				byResource[res] = append(byResource[res], renderMetricSeries{
 					Labels: []renderMetricLabel{{Field: LabelResource, Value: res}, {Field: LabelTrafficSource, Value: source.render}},
 					Unit:   bandwidthUnit,
 					Values: values,
@@ -381,5 +410,5 @@ func (s *Service) bandwidthSourceSeries(ctx context.Context, q MetricQuery, agg 
 			}
 		}
 	}
-	return out, nil
+	return seriesPerValue(scope, resolved, byResource)
 }

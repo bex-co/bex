@@ -555,7 +555,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			}
 		}
 
-		if err := checkFanOut(max(len(explicit), len(resources)), len(in.MetricTypes)); err != nil {
+		if err := checkFanOut(len(resources), len(in.MetricTypes)); err != nil {
 			return nil, nil, err
 		}
 		q.reads = len(resources) * len(in.MetricTypes)

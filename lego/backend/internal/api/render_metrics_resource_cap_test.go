@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -209,5 +210,118 @@ func TestRenderMetricsResourceCapCountsAfterLookup(t *testing.T) {
 	}
 	if got := mcpRead(ghosts(51)); strings.Contains(got, "too_many_resources") || !strings.Contains(got, `"isError":true`) {
 		t.Errorf("MCP get_metrics of 51 ghosts = %.300s, want the first one's refusal", got)
+	}
+}
+
+// w6/459: Render reads a resource once however often a /metrics read names it.
+// Read live 2026-12-28 with the reference account's Render CLI login,
+// read-only: its running web service named 101 and 200 times answers cpu (400
+// times too) and http-latency as named once. bandwidth and bandwidth-sources
+// answer the series of each value named, in order, a repeat's again, beside an
+// environment too, and of each `service` alone where both are named. bex reads
+// the store once for each resource either way.
+func TestRenderMetricsReadsAResourceOnceHoweverOftenNamed(t *testing.T) {
+	const (
+		ws  = "tea-cli"
+		prj = "prj-c185th5c2rvvnhbfilt0"
+	)
+	now := currentHour().Add(30 * time.Minute)
+	ts := now.Add(-10 * time.Minute).Format(time.RFC3339)
+	web, other := ids.New(ids.Service), ids.New(ids.Service)
+	webApp, otherApp := tenantWebApp(ws, web, "web"), tenantWebApp(ws, other, "other")
+
+	// other's traffic is twice web's.
+	reads := 0
+	h, srv := serverWith(t, &core.Base{
+		Client: fakeClient(webApp, otherApp), Namespace: "default",
+		Workspace: fakeWorkspace{"client-1": ws}, Plans: proPlan(),
+		Clock: func() time.Time { return now },
+	}, Deps{
+		APIKeys: newFakeKeyStore(),
+		ResourceMetricsRange: func(_ context.Context, req metrics.ResourceMetricsRangeRequest) ([]metrics.MetricSeries, error) {
+			reads++
+			return []metrics.MetricSeries{{Labels: map[string]string{"instance": req.App + "-1"}, Points: []metrics.MetricPoint{{Timestamp: ts, Value: 0.2}}}}, nil
+		},
+		RequestMetrics: func(_ context.Context, req metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
+			reads++
+			value := float64(1 << 20)
+			if req.AppID == other {
+				value *= 2
+			}
+			return []metrics.MetricSeries{{Labels: map[string]string{"resource": req.AppID}, Points: []metrics.MetricPoint{{Timestamp: ts, Value: value}}}}, nil
+		},
+	})
+	srv.Metrics.Projects = &round9Projects{workspace: ws, byProject: map[string][]savedsearch.Resource{
+		prj: {{ID: web, Type: appv1alpha1.TypeWebService}, {ID: other, Type: appv1alpha1.TypeWebService}},
+	}}
+
+	// read answers a read's series and how often it read the store.
+	read := func(path string, resources ...string) ([]any, int) {
+		t.Helper()
+		reads = 0
+		rec := do(t, h, http.MethodGet, "/v1/metrics/"+path+url.Values{"resource": resources}.Encode(), testToken, "")
+		var series []any
+		if err := json.Unmarshal(rec.Body.Bytes(), &series); rec.Code != http.StatusOK || err != nil || len(series) == 0 {
+			t.Fatalf("GET %s of %d values = %d %.300s, want its series", path, len(resources), rec.Code, rec.Body)
+		}
+		return series, reads
+	}
+	for _, path := range []string{"cpu?", "http-latency?quantile=0.5&"} {
+		once, onceReads := read(path, web)
+		for _, n := range []int{101, 200} {
+			got, gotReads := read(path, slices.Repeat([]string{web}, n)...)
+			if !reflect.DeepEqual(got, once) || gotReads != onceReads {
+				t.Errorf("%s of web %d times = %d series after %d reads, want %d after %d, as once", path, n, len(got), gotReads, len(once), onceReads)
+			}
+		}
+	}
+	for _, path := range []string{"bandwidth?", "bandwidth-sources?", "bandwidth?project=" + prj + "&", "bandwidth-sources?project=" + prj + "&"} {
+		ofWeb, webReads := read(path, web)
+		ofOther, otherReads := read(path, other)
+		// A service named by its name, bex's own form, is one more value.
+		values := map[string][]any{web: ofWeb, other: ofOther, "web": ofWeb}
+		cases := [][]string{{web, other, web}, {other, web, web}}
+		if !strings.Contains(path, "project") {
+			cases = append(cases, []string{"web", other, web, "web"})
+			if path == "bandwidth?" {
+				cases = append(cases, slices.Repeat([]string{web}, 101), slices.Repeat([]string{web, other}, 100))
+			}
+		}
+		for _, named := range cases {
+			var want []any
+			for _, value := range named {
+				want = append(want, values[value]...)
+			}
+			wantReads := webReads
+			if slices.Contains(named, other) {
+				wantReads += otherReads
+			}
+			if got, gotReads := read(path, named...); !reflect.DeepEqual(got, want) || gotReads != wantReads {
+				t.Errorf("%s of %d values from %v = %d series after %d reads, want each value's in order, %d after %d", path, len(named), named[:3], len(got), gotReads, len(want), wantReads)
+			}
+		}
+		for _, resource := range []string{web, other} {
+			if got, _ := read(path+"service="+web+"&", resource); !reflect.DeepEqual(got, ofWeb) {
+				t.Errorf("%s of service web and a resource = %v, want web's series once", path, got)
+			}
+		}
+	}
+
+	// GraphQL metrics and MCP get_metrics answer each resource once, bandwidth
+	// too: Render's dashboard and its MCP server name none twice.
+	repeated, _ := json.Marshal(slices.Repeat([]string{web}, 101))
+	for _, name := range []string{"CPU", "HTTP_LATENCY", "BANDWIDTH"} {
+		body, _ := json.Marshal(map[string]any{
+			"query":     `query($r: [String!]!) { metrics(query: {filters: [{field: "RESOURCE", values: $r}], name: "` + name + `"}) { series { unit } } }`,
+			"variables": map[string]any{"r": json.RawMessage(repeated)},
+		})
+		rec := do(t, h, http.MethodPost, "/graphql", testToken, string(body))
+		if strings.Contains(rec.Body.String(), `"errors"`) || strings.Count(rec.Body.String(), `"unit"`) != 1 {
+			t.Errorf("GraphQL %s of web 101 times = %.300s, want its one series", name, rec.Body)
+		}
+	}
+	got := mcpTool(t, h, testToken, "get_metrics", fmt.Sprintf(`{"workspaceId":%q,"resource":%s,"metricTypes":["cpu_usage","http_latency","bandwidth_usage"]}`, ws, repeated)).Body.String()
+	if strings.Contains(got, `"isError":true`) || strings.Count(got, `\"resourceId\"`) != 1 {
+		t.Errorf("MCP get_metrics of web 101 times = %.300s, want web's answer once", got)
 	}
 }

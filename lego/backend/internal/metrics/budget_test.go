@@ -183,16 +183,12 @@ func TestMetricsFanOutBudget(t *testing.T) {
 		t.Errorf("MCP >50 resources = err %v result %+v, want %s", err, result, TooManyResourcesCode)
 	}
 
-	resources := make([]string, 11)
-	for i := range resources {
-		resources[i] = "web"
-	}
 	result, err = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
-		"resource":    resources,
+		"resource":    overCap[:11],
 		"metricTypes": []string{MetricCPU, MetricMemory, MetricInstanceCount, MetricHTTPRequests, MetricHTTPLatency, MetricBandwidth, MetricCPUTarget, MetricMemoryTarget, MetricCPULimit, MetricMemoryLimit},
 	}})
-	if err != nil || !result.IsError {
-		t.Errorf("MCP fan-out = err %v isError %v, want a tool error", err, result != nil && result.IsError)
+	if err != nil || !result.IsError || !strings.Contains(rendertest.MCPText(t, result), "request expands into 110 metric reads; the limit is 100") {
+		t.Errorf("MCP fan-out = err %v result %+v, want the refusal of 110 reads", err, result)
 	}
 }
 

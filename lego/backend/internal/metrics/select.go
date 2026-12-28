@@ -141,13 +141,12 @@ func checkInstanceBytes(instances []string) error {
 // `<resource>-<slug>` for each service of resources, whose id may be the name
 // of a hand-applied App. A datastore's is judged by Render's shape alone, so
 // a read replica's `dpg-…-ro-<key>-<slug>` is malformed, as Render's live
-// reads answer it (read 2026-12-24, w6/371).
+// reads answer it (read 2026-12-24, w6/371). The slug holds no hyphen, so one
+// resource alone can match: a read may name thousands, repeats included
+// (w6/459), beside thousands of instances.
 func instanceIDResource(id string, resources []string) (string, bool) {
-	for _, r := range resources {
-		if r == "" || core.IsDatastoreResource(r) {
-			continue
-		}
-		if slug, ok := strings.CutPrefix(id, r+"-"); ok && !strings.Contains(slug, "-") {
+	if i := strings.LastIndex(id, "-"); i > 0 {
+		if r := id[:i]; !core.IsDatastoreResource(r) && slices.Contains(resources, r) {
 			return r, true
 		}
 	}

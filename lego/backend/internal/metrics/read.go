@@ -50,10 +50,10 @@ type metricRead struct {
 	countRepeats bool
 	// keep is what a read of a whole project or environment reads of it.
 	keep func(savedsearch.Resource) bool
-	// named authorizes the resources a read names alone and answers the ids
-	// to read and the workspace that holds them, refusing resources of two
-	// once each is found (oneWorkspace); nil when the read authorizes each
-	// itself.
+	// named authorizes the resources a read names alone and answers the id
+	// each of the scope's IDs resolves to, in their order, and the workspace
+	// that holds them, refusing resources of two once each is found
+	// (oneWorkspace); nil when the read authorizes each itself.
 	named func(context.Context, savedsearch.ResolvedScope) ([]string, string, error)
 	// parseErr is the first of the read's arguments that did not parse.
 	parseErr error
@@ -79,7 +79,16 @@ type metricRead struct {
 func (s *Service) openMetricRead(ctx context.Context, read metricRead) (savedsearch.ResolvedScope, error) {
 	resolved, err := s.loadMetricScope(ctx, read)
 	if err == nil && !resolved.Scoped && read.named != nil {
-		resolved.IDs, resolved.WorkspaceID, err = read.named(ctx, resolved)
+		var ids []string
+		if ids, resolved.WorkspaceID, err = read.named(ctx, resolved); err == nil {
+			resolved.Named = make(map[string]string, len(ids))
+			for i, name := range resolved.IDs {
+				resolved.Named[name] = ids[i]
+			}
+			// A service named by its srv- id and by its name is read once
+			// (w37/m923).
+			resolved.IDs = savedsearch.Distinct(ids)
+		}
 	}
 	if err == nil && !resolved.Scoped {
 		err = read.checkResourceCount(resolved.IDs, read.scope.Resources, false)

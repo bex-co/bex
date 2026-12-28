@@ -18,6 +18,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -291,5 +293,22 @@ func TestAttackHoursAreNotReadTwice(t *testing.T) {
 		if times != 1 {
 			t.Errorf("asked %d times for the ended hours of %s", times, query)
 		}
+	}
+}
+
+// w6/459: a REST bandwidth read answers a repeated value's series again, of
+// one read of the store, so what bounds a request line full of one service is
+// the points its answer holds.
+func TestSeriesPerValueBoundsTheAnswersPoints(t *testing.T) {
+	read := map[string][]renderMetricSeries{"srv-a": {{Values: make([]renderMetricValue, maxAnswerPoints/100)}}}
+	resolved := savedsearch.ResolvedScope{IDs: []string{"srv-a"}, Named: map[string]string{"web": "srv-a"}}
+	named := func(n int) savedsearch.ScopeRequest {
+		return savedsearch.ScopeRequest{Resources: slices.Repeat([]string{"web"}, n)}
+	}
+	if got, err := seriesPerValue(named(100), resolved, read); err != nil || len(got) != 100 {
+		t.Errorf("%d points = %d series, %v; want 100", maxAnswerPoints, len(got), err)
+	}
+	if _, err := seriesPerValue(named(101), resolved, read); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("101 series of %d points = %v, want ErrBadRequest", maxAnswerPoints/100, err)
 	}
 }

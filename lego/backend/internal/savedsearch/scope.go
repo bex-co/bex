@@ -172,7 +172,10 @@ type ResolvedScope struct {
 	WorkspaceID string
 	Resources   []Resource // populated only when Scoped is true
 	IDs         []string   // deduplicated resource ids to read
-	Scoped      bool       // true when project or environment scoping was used
+	// Named is the id each resource a metrics read names alone resolved to, by
+	// the value that named it (metrics.openMetricRead); nil on any other read.
+	Named  map[string]string
+	Scoped bool // true when project or environment scoping was used
 	// RegionHoldsNone reports a region none of the scope's resources are in
 	// (InRegion's regionless static sites aside), which the logs reads refuse
 	// (LogsRegionHoldsNone) and the metrics reads read as nothing.

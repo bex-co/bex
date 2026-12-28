@@ -20,6 +20,7 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 
@@ -210,7 +211,18 @@ func (s *Service) bandwidthSources(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	return s.bandwidthSourceSeries(r.Context(), q, agg, now, scopeReq, resolved)
+	return s.bandwidthSourceSeries(r.Context(), q, agg, now, bandwidthAnswerScope(scopeReq, v), resolved)
+}
+
+// bandwidthAnswerScope is scope as bandwidth and bandwidth-sources answer it
+// once every resource it names is found: beside a `service`, Render answers no
+// `resource`, whichever came first and whether or not they name one resource
+// (read live 2026-12-28, w6/459). metricScopeFromQuery puts them last.
+func bandwidthAnswerScope(scope savedsearch.ScopeRequest, v url.Values) savedsearch.ScopeRequest {
+	if v.Has("service") {
+		scope.Resources = scope.Resources[len(v["resource"]):]
+	}
+	return scope
 }
 
 // hourlyRead is the stepped read under Render's hourly points (w8/414). It
@@ -296,7 +308,7 @@ func (s *Service) bandwidth(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	return s.bandwidthSeries(r.Context(), q, agg, scopeReq, resolved)
+	return s.bandwidthSeries(r.Context(), q, agg, bandwidthAnswerScope(scopeReq, v), resolved)
 }
 
 // bandwidthNotAService is Render's /metrics/bandwidth answer to a resource the

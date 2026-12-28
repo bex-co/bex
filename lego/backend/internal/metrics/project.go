@@ -600,12 +600,11 @@ func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Re
 
 // namedResources authorizes every explicit resource a read names with no
 // project or environment before any adapter judges caller-supplied windows or
-// filter arguments, and deduplicates multi-resource or service-name reads by
-// canonical id (savedsearch.ResolveNamed) so a service named by its srv- id
-// and by its name is read once (w37/m923), whatever regions they name
-// (w10/m1020). A single typed resource id is authorized in place and kept as
-// named. It answers the workspace that holds them all (resolveNamed). A scope
-// is authorized as it is listed.
+// filter arguments, and answers the canonical id each resolves to, by which
+// openMetricRead reads a service named by its srv- id and by its name once,
+// whatever regions they name (w10/m1020). A single typed resource id is
+// authorized in place and kept as named. It answers the workspace that holds
+// them all (resolveNamed). A scope is authorized as it is listed.
 func (s *Service) namedResources(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, string, error) {
 	if resolved.Scoped || len(resolved.IDs) == 0 {
 		return resolved.IDs, resolved.WorkspaceID, nil
@@ -633,16 +632,18 @@ func (s *Service) namedResources(ctx context.Context, resolved savedsearch.Resol
 	})
 }
 
-// resolveNamed is savedsearch.ResolveNamed for a metrics read: the resources
-// names name, each authorized as authorize does, and the workspace that holds
-// them all. Once every one is found, and before they are counted, resources of
-// two workspaces are refused (errResourcesOfTwoWorkspaces).
+// resolveNamed is savedsearch.ResolveNamed for a metrics read: the id each of
+// names, no two alike, resolves to, in their order, each authorized as
+// authorize does, and the workspace that holds them all. Once every one is
+// found, and before they are counted, resources of two workspaces are refused
+// (errResourcesOfTwoWorkspaces).
 func resolveNamed(ctx context.Context, names []string, authorize func(context.Context, string) (id, workspace string, err error)) ([]string, string, error) {
 	var (
 		mu         sync.Mutex
 		workspaces []string
+		byName     = make(map[string]string, len(names))
 	)
-	resolved, err := savedsearch.ResolveNamed(ctx, names, func(ctx context.Context, name string) (string, error) {
+	if _, err := savedsearch.ResolveNamed(ctx, names, func(ctx context.Context, name string) (string, error) {
 		id, workspace, err := authorize(ctx, name)
 		if err != nil {
 			return "", namedNotFound(name, err)
@@ -650,10 +651,14 @@ func resolveNamed(ctx context.Context, names []string, authorize func(context.Co
 		mu.Lock()
 		defer mu.Unlock()
 		workspaces = append(workspaces, workspace)
+		byName[name] = id
 		return id, nil
-	})
-	if err != nil {
+	}); err != nil {
 		return nil, "", err
+	}
+	resolved := make([]string, len(names))
+	for i, name := range names {
+		resolved[i] = byName[name]
 	}
 	workspace, err := oneWorkspace(workspaces, errResourcesOfTwoWorkspaces)
 	return resolved, workspace, err
@@ -669,8 +674,7 @@ func namesAService(resource string) bool {
 // namedDatastoreResources is namedResources for a datastore read
 // (w9/m800/t004): every explicit resource is authorized under
 // cmp.Or(baseKind, datastoreKindFor(id)) before its time window or filter
-// arguments are judged, and multi-resource reads deduplicate by canonical id
-// (w37/m923). Kind/metric compatibility checks run afterwards in
+// arguments are judged. Kind/metric compatibility checks run afterwards in
 // datastoreSeries, so a caller who may not read a resource never reads a
 // refusal tied to it (argumentsBeforeResource answers only those that hold
 // for every resource).

@@ -638,7 +638,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 // Service Metrics page charts Total Requests by status code (w2/m852).
 func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery, resolved savedsearch.ResolvedScope) ([]QuantileSeries, error) {
 	q := in.query
-	if err := checkFanOut(max(len(in.scope.Resources), len(resolved.IDs)), 1); err != nil {
+	if err := checkFanOut(len(resolved.IDs), 1); err != nil {
 		return nil, err
 	}
 	q.reads = len(resolved.IDs)

@@ -136,6 +136,34 @@ func TestCheckInstanceBytes(t *testing.T) {
 	}
 }
 
+// w6/459: a read counts each resource it names once, so nothing caps the
+// values it sends but its request line, 64 KiB. Judging an instance id costs
+// the same however many resources stand beside it.
+func TestInstanceIDCostsTheSameBesideAnyNumberOfResources(t *testing.T) {
+	const web = "srv-c185th5c2rvvnhbfiltg"
+	resources := append(slices.Repeat([]string{web}, 1000), "my-app", "", "dpg-c185th5c2rvvnhbfiltg")
+	for id, want := range map[string]string{
+		web + "-abcde":                       web,
+		"my-app-abcde":                       "my-app",
+		"srv-other-abcde":                    "srv-other",
+		"dpg-c185th5c2rvvnhbfiltg-abcde":     "dpg-c185th5c2rvvnhbfiltg",
+		"dpg-c185th5c2rvvnhbfiltg-ro-k-abcd": "",
+		"my-other-app-abcde":                 "",
+		"-abcde":                             "",
+		"abcde":                              "",
+	} {
+		if got, ok := instanceIDResource(id, resources); got != want || ok != (want != "") {
+			t.Errorf("instanceIDResource(%q) = %q, %v, want %q", id, got, ok, want)
+		}
+	}
+	allocs := func(resources []string) float64 {
+		return testing.AllocsPerRun(100, func() { _ = checkInstanceIDs([]string{"a-b-c"}, resources) })
+	}
+	if one, many := allocs([]string{web}), allocs(resources); many > one {
+		t.Errorf("an instance id beside %d resources takes %v allocations, want the %v beside one", len(resources), many, one)
+	}
+}
+
 func TestParseReplicaAggregate(t *testing.T) {
 	r, max, err := parseReplicaAggregate("MAX")
 	if err != nil || r != replicaAggregateMax || !max {
