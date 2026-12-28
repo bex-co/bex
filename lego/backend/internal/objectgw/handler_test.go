@@ -358,6 +358,12 @@ func TestOriginFailures(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "fake") || strings.Contains(rec.Body.String(), "<") {
 		t.Errorf("the store's own error text reached the visitor: %q", rec.Body)
 	}
+	// A store that cannot be reached at all counts as unavailable for a visitor
+	// who waits for the answer.
+	e.fake.Close()
+	if rec := e.do(http.MethodGet, "/anything"); rec.Code != http.StatusServiceUnavailable || e.requests(resultUnavailable) != 1 {
+		t.Errorf("no store to connect to = %d, requests{result=unavailable} = %v, want 503 and 1", rec.Code, e.requests(resultUnavailable))
+	}
 	// The gateway's own lookup failing is 503 with Retry-After, never 404 (that
 	// would be cached by a visitor's browser as "this bucket does not exist").
 	e.resolver.mu.Lock()
@@ -365,6 +371,71 @@ func TestOriginFailures(t *testing.T) {
 	e.resolver.mu.Unlock()
 	if rec := e.do(http.MethodGet, "/o"); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
 		t.Errorf("a failed lookup = %d (Retry-After %q), want 503 with one", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}
+
+// leavingOrigin is a store whose visitor hangs up on it: once it has sent the
+// first sends bytes of an object of size bytes, or, with no size, before it
+// answers.
+type leavingOrigin struct {
+	hangUp      context.CancelFunc
+	size, sends int
+}
+
+func (o leavingOrigin) Fetch(ctx context.Context, _ objectstorage.Region, _, _ string, _ http.Header) (*http.Response, error) {
+	gone := func() error { o.hangUp(); return ctx.Err() }
+	if o.size == 0 {
+		return nil, gone()
+	}
+	body := io.MultiReader(strings.NewReader(strings.Repeat("x", o.sends)), readerFunc(func([]byte) (int, error) { return 0, gone() }))
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: int64(o.size), Body: io.NopCloser(body)}, nil
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// TestAVisitorWhoLeavesIsCountedOnlyOnceAnswered: a visitor who hangs up before
+// an answer starts is written nothing and counted under no result, since the
+// store did not fail and no one received a 503 (w6/468). One who leaves partway
+// through a body was answered, and is metered for what was sent.
+func TestAVisitorWhoLeavesIsCountedOnlyOnceAnswered(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		size, sends int
+		wantOK      float64
+		wantSent    int
+	}{
+		{name: "before the store answers"},
+		{name: "while a small object is read for the cache", size: 2000, sends: 1000},
+		{name: "partway through a streamed body", size: CacheMaxObjectBytes + 1, sends: 1000, wantOK: 1, wantSent: 1000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newGW(t)
+			ctx, hangUp := context.WithCancel(t.Context())
+			defer hangUp()
+			e.handler.Origin = leavingOrigin{hangUp: hangUp, size: tc.size, sends: tc.sends}
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/o", nil)
+			req.Host = e.host
+			rec := httptest.NewRecorder()
+			e.handler.ServeHTTP(rec, req)
+
+			if rec.Body.Len() != tc.wantSent {
+				t.Errorf("wrote %d bytes, want %d", rec.Body.Len(), tc.wantSent)
+			}
+			for _, result := range allResults {
+				want := 0.0
+				if result == resultOK {
+					want = tc.wantOK
+				}
+				if got := e.requests(result); got != want {
+					t.Errorf("requests{result=%s} = %v, want %v", result, got, want)
+				}
+			}
+			if got, metered := e.counter(originWasabi), e.sentBytes(); int(got) != tc.wantSent || int(metered) != tc.wantSent {
+				t.Errorf("counted %v bytes and metered %d, want %d of each", got, metered, tc.wantSent)
+			}
+		})
 	}
 }
 

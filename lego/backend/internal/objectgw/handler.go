@@ -89,7 +89,7 @@ type reqState struct {
 type countingWriter struct {
 	http.ResponseWriter
 	n      int64
-	status int
+	status int // 0 until an answer starts
 
 	rc       *http.ResponseController // set by stream
 	hardStop time.Time
@@ -159,7 +159,10 @@ func (h *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if h.Metrics != nil {
-		h.Metrics.requests.WithLabelValues(string(st.result)).Inc()
+		// No status is no answer: the visitor left before one could start.
+		if w.status != 0 {
+			h.Metrics.requests.WithLabelValues(string(st.result)).Inc()
+		}
 		if w.n > 0 {
 			h.Metrics.responseBytes.WithLabelValues(string(st.origin)).Add(float64(w.n))
 		}
@@ -297,9 +300,11 @@ func (h *Handler) serveObject(w *countingWriter, r *http.Request, b Bucket, key,
 	forwarded := forwardHeaders(r.Header)
 	resp, err := h.Origin.Fetch(r.Context(), b.Region, wasabiKey, r.Method, forwarded)
 	if err != nil {
-		if r.Context().Err() == nil {
-			log.Printf("objectgw: origin: %v", err)
+		if r.Context().Err() != nil {
+			// The visitor left during the fetch: there is no one to answer.
+			return
 		}
+		log.Printf("objectgw: origin: %v", err)
 		unavailable(w, st, 5, "temporarily unavailable")
 		return
 	}
@@ -331,10 +336,14 @@ func (h *Handler) serveObject(w *countingWriter, r *http.Request, b Bucket, key,
 	}
 
 	if cacheable(r, forwarded, resp) {
-		if obj, filled, ok := h.tryFill(cacheKey, resp); filled {
-			if !ok {
+		if obj, filled, err := h.tryFill(cacheKey, resp); filled {
+			if err != nil {
+				if r.Context().Err() != nil {
+					return // the visitor left, as above
+				}
 				// A body that did not read whole is not served half: the headers
 				// are still unsent, so the visitor gets an error, not a truncated object.
+				log.Printf("objectgw: reading %s to cache it: %v", cacheKey, err)
 				plain(w, st, http.StatusBadGateway, resultError, "bad gateway")
 				return
 			}
@@ -355,23 +364,22 @@ func cacheable(r *http.Request, forwarded http.Header, resp *http.Response) bool
 
 // tryFill reads a cacheable object whole into the cache, if one of the
 // MaxBufferedFetches fill slots is free. filled is false when none was, and the
-// caller streams the object instead; ok is false when the body did not read whole.
-func (h *Handler) tryFill(cacheKey string, resp *http.Response) (obj *cachedObject, filled, ok bool) {
+// caller streams the object instead; err is why the body did not read whole.
+func (h *Handler) tryFill(cacheKey string, resp *http.Response) (obj *cachedObject, filled bool, err error) {
 	select {
 	case h.buffering <- struct{}{}:
 		defer func() { <-h.buffering }()
 	default:
-		return nil, false, false
+		return nil, false, nil
 	}
 	body := make([]byte, resp.ContentLength)
 	if _, err := io.ReadFull(resp.Body, body); err != nil {
-		log.Printf("objectgw: reading %s to cache it: %v", cacheKey, err)
-		return nil, true, false
+		return nil, true, err
 	}
 	obj = &cachedObject{key: cacheKey, body: body, header: entityHeadersOf(resp.Header)}
 	obj.modTime, _ = http.ParseTime(resp.Header.Get("Last-Modified"))
 	h.cache.put(obj)
-	return obj, true, true
+	return obj, true, nil
 }
 
 func entityHeadersOf(in http.Header) http.Header {
