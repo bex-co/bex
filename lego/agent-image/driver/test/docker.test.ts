@@ -72,7 +72,7 @@ test("dockerd takes registry mirrors, and nothing else, from the user's own file
     wrapper,
     source
       .replace("/usr/local/libexec/bex-dockerd-root", helper)
-      .replace("config=/etc/docker/daemon.json", `config=${system}`),
+      .replaceAll("/etc/docker/daemon.json", system),
     program,
   );
   const start = (...args: string[]) => {
