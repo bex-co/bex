@@ -524,7 +524,10 @@ func ownerPrivilegedRoles(d *appv1alpha1.Database) []string {
 // or retries exhaust (w36/m842 t005).
 func (s *Service) writeLogicalReplication(ctx context.Context, d *appv1alpha1.Database, lr *appv1alpha1.DatabaseLogicalReplication) (*appv1alpha1.Database, error) {
 	expected := d.Spec.LogicalReplication.DeepCopy()
-	err := s.retryDatabaseOptimisticPatch(ctx, d, false, func(cur *appv1alpha1.Database) (bool, error) {
+	// Stamped with the restart-free mark alone: this write has never moved
+	// updatedAt.
+	w := core.DatastoreWriter[*appv1alpha1.Database]{Base: s.Base, Stamp: MarkRestartFree}
+	_, err := w.Patch(ctx, d, false, func(cur *appv1alpha1.Database) (bool, error) {
 		if err := core.NotFoundIfDeleting(cur); err != nil {
 			return false, err
 		}

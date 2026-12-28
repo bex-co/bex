@@ -171,7 +171,7 @@ func (s *Service) Restart(ctx context.Context, name string) (PostgresView, error
 	if target.isReplica() {
 		// An optimistic-lock update, not a merge patch: a merge patch writes
 		// spec.readReplicas whole and would drop a concurrent replica change.
-		err = s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+		_, err = s.writer().Patch(ctx, d, false, func(cur *appv1alpha1.Database) (bool, error) {
 			if err := core.NotFoundIfDeleting(cur); err != nil {
 				return false, err
 			}

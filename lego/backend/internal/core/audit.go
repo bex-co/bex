@@ -616,6 +616,10 @@ const (
 	// suspend type, so they stay out of eventvocab.DatastoreAuditTypes.
 	AuditVerbPostgresSuspended = "postgres.Suspend"
 	AuditVerbPostgresResumed   = "postgres.Resume"
+	// A Key Value's suspend and resume, recorded once the write changed
+	// spec.suspended as a Postgres's are (w22/149). They are no event yet.
+	AuditVerbKeyValueSuspended = "keyvalue.Suspend"
+	AuditVerbKeyValueResumed   = "keyvalue.Resume"
 	// Team-membership effects (w1/m33). Invite and ChangeRole are spelled exactly
 	// as callerVerb() derives them (deferred-success recording, like SetPlan);
 	// AcceptInvite is recorded explicitly — redemption happens on the auth gate's

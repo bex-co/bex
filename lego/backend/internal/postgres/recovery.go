@@ -1190,7 +1190,7 @@ func (s *Service) CreateExport(ctx context.Context, name string) (ExportView, er
 
 	exportID := id.New(id.Export)
 	requestedAt := s.Now().UTC().Format(time.RFC3339)
-	err = s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+	_, err = s.writer().Patch(ctx, d, false, func(cur *appv1alpha1.Database) (bool, error) {
 		statusByID, err := checkExportPreconditions(cur, name)
 		if err != nil {
 			return false, err

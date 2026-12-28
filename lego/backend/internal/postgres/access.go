@@ -374,7 +374,7 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 	// Retry boundedly on resource-version conflict (reusing sec across
 	// attempts and re-checking duplicate role on fresh reads); a loser removes
 	// only its generation-specific Secret below (w36/m842 t005).
-	err = s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+	_, err = s.writer().Patch(ctx, d, false, func(cur *appv1alpha1.Database) (bool, error) {
 		if err := core.NotFoundIfDeleting(cur); err != nil {
 			return false, err
 		}
@@ -463,7 +463,7 @@ const secretCleanupTimeout = 5 * time.Second
 
 func (s *Service) deleteUser(ctx context.Context, d *appv1alpha1.Database, role string) error {
 	var secretName string
-	err := s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+	_, err := s.writer().Patch(ctx, d, false, func(cur *appv1alpha1.Database) (bool, error) {
 		if err := core.NotFoundIfDeleting(cur); err != nil {
 			return false, err
 		}
@@ -535,7 +535,7 @@ func (s *Service) DeleteCredential(ctx context.Context, name, username string) (
 }
 
 func (s *Service) retireOwner(ctx context.Context, d *appv1alpha1.Database, owner string) error {
-	err := s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+	_, err := s.writer().Patch(ctx, d, false, func(cur *appv1alpha1.Database) (bool, error) {
 		if err := core.NotFoundIfDeleting(cur); err != nil {
 			return false, err
 		}

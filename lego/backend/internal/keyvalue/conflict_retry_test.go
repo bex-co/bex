@@ -218,8 +218,8 @@ func TestKeyValueOptimisticWritesRetryAConflict(t *testing.T) {
 			if !errors.Is(err, core.ErrConflict) || !core.IsPublicError(err) || apierrors.IsConflict(err) {
 				t.Fatalf("err = %v, want a public core.ErrConflict, not the raw Kubernetes 409", err)
 			}
-			if racing.writes != lockedPatchAttempts {
-				t.Fatalf("writes = %d, want %d", racing.writes, lockedPatchAttempts)
+			if racing.writes != core.LockedPatchAttempts {
+				t.Fatalf("writes = %d, want %d", racing.writes, core.LockedPatchAttempts)
 			}
 		})
 	}

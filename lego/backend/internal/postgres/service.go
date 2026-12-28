@@ -2954,172 +2954,57 @@ func (s *Service) patchDatabaseToPlan(ctx context.Context, d *appv1alpha1.Databa
 	return view, err
 }
 
-const optimisticPatchAttempts = 3
+// writer is this package's half of the write path Postgres and Key Value
+// share (core.DatastoreWriter): every write it sends under the resourceVersion
+// it read is stamped as one, its restart-free mark and updatedAt.
+func (s *Service) writer() core.DatastoreWriter[*appv1alpha1.Database] {
+	return core.DatastoreWriter[*appv1alpha1.Database]{Base: s.Base, Stamp: s.stamp}
+}
 
-// retryDatabaseOptimisticPatch runs an optimistic-lock merge patch on d,
-// retrying up to optimisticPatchAttempts times on Kubernetes 409 Conflict by
-// re-fetching the latest Database CR and re-running mutate (which re-checks
-// invariants against the fresh object). Exhausted conflicts map to
-// core.ErrConflict (409) so raw Kubernetes StatusErrors never leak as 500
-// internal error (w36/m842 t005).
-func (s *Service) retryDatabaseOptimisticPatch(
-	ctx context.Context,
-	d *appv1alpha1.Database,
-	touch bool,
-	mutate func(cur *appv1alpha1.Database) (changed bool, err error),
-) error {
-	key := client.ObjectKeyFromObject(d)
-	origUID := d.UID
-	cur := d
-	for attempt := 1; ; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		before := cur.DeepCopy()
-		changed, err := mutate(cur)
-		if err != nil {
-			return err
-		}
-		if !changed {
-			*d = *cur
-			return nil
-		}
-		MarkRestartFree(before, cur)
-		if touch {
-			resourcemeta.Touch(cur, s.Now())
-		}
-		patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
-		err = s.Client.Patch(ctx, cur, patch)
-		if err == nil {
-			*d = *cur
-			return nil
-		}
-		if !apierrors.IsConflict(err) {
-			return err
-		}
-		if attempt == optimisticPatchAttempts {
-			return fmt.Errorf("%w: too many concurrent updates to Postgres %q; retry", core.ErrConflict, d.Name)
-		}
-		fresh := &appv1alpha1.Database{}
-		if err := s.Client.Get(ctx, key, fresh); err != nil {
-			if apierrors.IsNotFound(err) {
-				return core.NotFound("Postgres")
-			}
-			return err
-		}
-		if origUID != "" && fresh.UID != origUID {
-			return fmt.Errorf("%w: Postgres %q was replaced during update; retry", core.ErrConflict, d.Name)
-		}
-		cur = fresh
-	}
+func (s *Service) stamp(before, after *appv1alpha1.Database) {
+	MarkRestartFree(before, after)
+	resourcemeta.Touch(after, s.Now())
 }
 
 // SetProjectID assigns the project and atomically drops the former
-// environment and its inherited rules when the project changes.
-// expectedEnvironmentID is the environment the caller observed and authorized
-// leaving (w4/m232); one the resource has since moved to is refused.
+// environment and its inherited rules when the project changes
+// (core.DatastoreWriter.SetProjectID).
 func (s *Service) SetProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error {
 	d, err := s.fetchDatabase(ctx, core.RelCanCreate, name)
 	if err != nil {
 		return err
 	}
-	return s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
-		if err := core.PlacementChanged(cur.Labels[core.LabelEnvironment], expectedEnvironmentID); err != nil {
-			return false, err
-		}
-		return applyProjectID(cur, projectID), nil
-	})
+	return s.writer().SetProjectID(ctx, d, expectedEnvironmentID, projectID)
 }
 
-// RepairProjectID stamps core.LabelProject on a Database already in
-// expectedEnvironmentID (one of projectID's own environments) without stripping
-// LabelEnvironment, LabelNetworkIsolation, or Spec.EnvironmentIPAllowList
-// (w31/481). A concurrent move out of expectedEnvironmentID is refused with
-// RESOURCE_PLACEMENT_CHANGED.
+// RepairProjectID stamps core.LabelProject on a Database already in one of
+// projectID's environments (core.DatastoreWriter.RepairProjectID, w31/481).
 func (s *Service) RepairProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error {
 	d, err := s.fetchDatabase(ctx, core.RelCanCreate, name)
 	if err != nil {
 		return err
 	}
-	if expectedEnvironmentID == "" || projectID == "" {
-		return fmt.Errorf("%w: project and environment are required", core.ErrBadRequest)
-	}
-	return s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
-		if err := core.PlacementChanged(cur.Labels[core.LabelEnvironment], expectedEnvironmentID); err != nil {
-			return false, err
-		}
-		if cur.Labels[core.LabelProject] == projectID {
-			return false, nil
-		}
-		if cur.Labels == nil {
-			cur.Labels = map[string]string{}
-		}
-		cur.Labels[core.LabelProject] = projectID
-		return true, nil
-	})
+	return s.writer().RepairProjectID(ctx, d, expectedEnvironmentID, projectID)
 }
 
 // ClearProjectID removes only the placement observed by the caller. A
 // reassignment since the caller listed the resource is left intact.
 func (s *Service) ClearProjectID(ctx context.Context, name, expectedProjectID string) error {
-	return core.RetryPlacementClear(ctx,
-		func() (*appv1alpha1.Database, error) {
-			return s.fetchDatabaseAs(ctx, AuditVerbClearProjectID, core.RelCanCreate, name)
-		},
-		func(d *appv1alpha1.Database) error {
-			if d.Labels[core.LabelProject] != expectedProjectID {
-				return nil
-			}
-			return s.setProjectID(ctx, d, "")
-		})
-}
-
-func applyProjectID(d *appv1alpha1.Database, projectID string) bool {
-	if d.Labels[core.LabelProject] == projectID && (projectID != "" || (d.Labels[core.LabelEnvironment] == "" && len(d.Spec.EnvironmentIPAllowList) == 0 && !core.HasNetworkIsolation(d.Labels))) {
-		return false
-	}
-	delete(d.Labels, core.LabelEnvironment)
-	delete(d.Labels, core.LabelNetworkIsolation)
-	d.Spec.EnvironmentIPAllowList = nil
-	if projectID == "" {
-		delete(d.Labels, core.LabelProject)
-	} else {
-		if d.Labels == nil {
-			d.Labels = map[string]string{}
-		}
-		d.Labels[core.LabelProject] = projectID
-	}
-	return true
-}
-
-func (s *Service) setProjectID(ctx context.Context, d *appv1alpha1.Database, projectID string) error {
-	before := d.DeepCopy()
-	if !applyProjectID(d, projectID) {
-		return nil
-	}
-	MarkRestartFree(before, d)
-	resourcemeta.Touch(d, s.Now())
-	// A concurrent assignment must conflict, never lose its environment or rules.
-	return s.Client.Patch(ctx, d, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+	return s.writer().ClearProjectID(ctx, func() (*appv1alpha1.Database, error) {
+		return s.fetchDatabaseAs(ctx, AuditVerbClearProjectID, core.RelCanCreate, name)
+	}, expectedProjectID)
 }
 
 // SetEnvironmentIPAllowList projects (or, with nil, clears) the environment
 // inbound-IP layer onto this Database (w4/m28) — the internal/environments
 // fan-out's write path. The Database's OWN IPAllowList is never touched: the
 // operator chains one middleware per layer, so a source must pass both.
-// A departed member must not inherit rules from a delayed fan-out.
 func (s *Service) SetEnvironmentIPAllowList(ctx context.Context, name, expectedEnvironmentID string, cidrs []string) error {
-	d, err := s.AuthorizeDatabase(ctx, core.RelCanCreate, name)
+	d, err := s.fetchDatabase(ctx, core.RelCanCreate, name)
 	if err != nil {
 		return err
 	}
-	return s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
-		if cur.Labels[core.LabelEnvironment] != expectedEnvironmentID || slices.Equal(cur.Spec.EnvironmentIPAllowList, cidrs) {
-			return false, nil
-		}
-		cur.Spec.EnvironmentIPAllowList = slices.Clone(cidrs)
-		return true, nil
-	})
+	return s.writer().SetEnvironmentIPAllowList(ctx, d, expectedEnvironmentID, cidrs)
 }
 
 // SetWorkspaceIPAllowList projects (or, with nil, clears) the workspace
@@ -3155,106 +3040,37 @@ func (s *Service) SetWorkspaceIPAllowList(ctx context.Context, workspaceID strin
 // SetEnvironmentIsolation stamps (or, with isolated=false, clears)
 // core.LabelNetworkIsolation on this Database (w8/m136): the operator keeps an
 // isolated environment's Postgres out of the same-namespace allow and admits
-// only that environment's members. Like SetEnvironmentIPAllowList, a departed
-// member never inherits state from a delayed fan-out.
+// only that environment's members.
 func (s *Service) SetEnvironmentIsolation(ctx context.Context, name, expectedEnvironmentID string, isolated bool) error {
-	d, err := s.AuthorizeDatabase(ctx, core.RelCanCreate, name)
+	d, err := s.fetchDatabase(ctx, core.RelCanCreate, name)
 	if err != nil {
 		return err
 	}
-	want := core.WithNetworkIsolation(expectedEnvironmentID, isolated)
-	return s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
-		if cur.Labels[core.LabelEnvironment] != expectedEnvironmentID || cur.Labels[core.LabelNetworkIsolation] == want {
-			return false, nil
-		}
-		if want == "" {
-			delete(cur.Labels, core.LabelNetworkIsolation)
-		} else {
-			if cur.Labels == nil {
-				cur.Labels = map[string]string{}
-			}
-			cur.Labels[core.LabelNetworkIsolation] = want
-		}
-		return true, nil
-	})
+	return s.writer().SetEnvironmentIsolation(ctx, d, expectedEnvironmentID, isolated)
 }
 
 // SetEnvironmentID changes the environment without retaining rules inherited
-// from its predecessor. The parent project and resource-owned rules stay intact.
-// expectedEnvironmentID is the environment the caller observed and authorized
-// leaving (w4/m232); one the resource has since moved to is refused. No
-// environment also passes: the caller's own SetProjectID just dropped it.
+// from its predecessor (core.DatastoreWriter.SetEnvironmentID).
 func (s *Service) SetEnvironmentID(ctx context.Context, name, expectedEnvironmentID, environmentID string) error {
 	d, err := s.fetchDatabase(ctx, core.RelCanCreate, name)
 	if err != nil {
 		return err
 	}
-	return s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
-		if current := cur.Labels[core.LabelEnvironment]; current != "" {
-			if err := core.PlacementChanged(current, expectedEnvironmentID); err != nil {
-				return false, err
-			}
-		}
-		return applyEnvironmentID(cur, environmentID), nil
-	})
+	return s.writer().SetEnvironmentID(ctx, d, expectedEnvironmentID, environmentID)
 }
 
 // ClearEnvironmentID removes only the environment observed by the caller.
 func (s *Service) ClearEnvironmentID(ctx context.Context, name, expectedEnvironmentID string) error {
-	return core.RetryPlacementClear(ctx,
-		func() (*appv1alpha1.Database, error) {
-			return s.fetchDatabaseAs(ctx, AuditVerbClearEnvironmentID, core.RelCanCreate, name)
-		},
-		func(d *appv1alpha1.Database) error {
-			if d.Labels[core.LabelEnvironment] != expectedEnvironmentID {
-				return nil
-			}
-			return s.setEnvironmentID(ctx, d, "")
-		})
+	return s.writer().ClearEnvironmentID(ctx, func() (*appv1alpha1.Database, error) {
+		return s.fetchDatabaseAs(ctx, AuditVerbClearEnvironmentID, core.RelCanCreate, name)
+	}, expectedEnvironmentID)
 }
 
-// Ungroup takes the resource out of the environment the caller observed and
-// out of that environment's project, with the environment's inherited rules,
-// in one write: Render's remove-from-environment, after which the resource is
-// ungrouped, since a Render resource belongs to a project only through one of
-// its environments (w4/714). A resource that has moved since is left where it
-// is.
+// Ungroup takes the Database out of the environment the caller observed and
+// out of that environment's project, as Render's remove-from-environment does
+// (core.DatastoreWriter.Ungroup, w4/714).
 func (s *Service) Ungroup(ctx context.Context, name, expectedEnvironmentID string) error {
-	return core.RetryPlacementClear(ctx,
-		func() (*appv1alpha1.Database, error) {
-			return s.fetchDatabaseAs(ctx, AuditVerbUngroup, core.RelCanCreate, name)
-		},
-		func(d *appv1alpha1.Database) error {
-			if d.Labels[core.LabelEnvironment] != expectedEnvironmentID {
-				return nil
-			}
-			return s.setProjectID(ctx, d, "")
-		})
-}
-
-func applyEnvironmentID(d *appv1alpha1.Database, environmentID string) bool {
-	if d.Labels[core.LabelEnvironment] == environmentID && (environmentID != "" || (len(d.Spec.EnvironmentIPAllowList) == 0 && !core.HasNetworkIsolation(d.Labels))) {
-		return false
-	}
-	if environmentID == "" {
-		delete(d.Labels, core.LabelEnvironment)
-	} else {
-		if d.Labels == nil {
-			d.Labels = map[string]string{}
-		}
-		d.Labels[core.LabelEnvironment] = environmentID
-	}
-	delete(d.Labels, core.LabelNetworkIsolation)
-	d.Spec.EnvironmentIPAllowList = nil
-	return true
-}
-
-func (s *Service) setEnvironmentID(ctx context.Context, d *appv1alpha1.Database, environmentID string) error {
-	before := d.DeepCopy()
-	if !applyEnvironmentID(d, environmentID) {
-		return nil
-	}
-	MarkRestartFree(before, d)
-	resourcemeta.Touch(d, s.Now())
-	return s.Client.Patch(ctx, d, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+	return s.writer().Ungroup(ctx, func() (*appv1alpha1.Database, error) {
+		return s.fetchDatabaseAs(ctx, AuditVerbUngroup, core.RelCanCreate, name)
+	}, expectedEnvironmentID)
 }

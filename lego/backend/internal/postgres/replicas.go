@@ -130,7 +130,7 @@ func (s *Service) renameReadReplica(ctx context.Context, id, name string, dryRun
 		return s.viewReplica(d, replica), nil
 	}
 	renamed := false
-	err = s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+	_, err = s.writer().Patch(ctx, d, false, func(cur *appv1alpha1.Database) (bool, error) {
 		if err := core.NotFoundIfDeleting(cur); err != nil {
 			return false, err
 		}
