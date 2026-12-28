@@ -330,7 +330,9 @@ func TestRenderListsRefuseATimeFilterInRendersWords(t *testing.T) {
 		"list-environments": {"createdBefore", "updatedAfter"}, "list-webhook-events": {"sentBefore", "sentAfter"},
 		"list-owner-audit-logs": {"startTime", "endTime"}, "list-organization-audit-logs": {"startTime", "endTime"},
 	}
-	const valid, other = "2026-07-05T00:00:00Z", "2999-01-01T00:00:00Z"
+	// Both before the server's clock: an audit log refuses a startTime after
+	// it (w6/451).
+	const valid, other = "2026-07-05T00:00:00Z", "2026-07-10T00:00:00Z"
 	check := func(tw listTwin, query string, status int, message string) {
 		t.Helper()
 		query += fixedQuery(tw)

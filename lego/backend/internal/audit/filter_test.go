@@ -152,16 +152,28 @@ func TestValidTimeBoundsReachTheStore(t *testing.T) {
 }
 
 // TestAbsentTimeBoundsStayUnbounded pins that "" is still absence, not a
-// malformed value — the whole audit history remains the default answer when no
-// window is named, which is the pre-existing contract.
+// malformed value: the whole audit history remains the answer when no window
+// is named on the reads that list every row, GraphQL and REST's
+// includeBexEvents=true. REST's read of Render's events opens 24 hours back,
+// as Render's does (w6/451), and leaves its end open.
 func TestAbsentTimeBoundsStayUnbounded(t *testing.T) {
-	fs, mux, _ := filterHarness(t)
+	fs, mux, schema := filterHarness(t)
+	if err := queryAuditGraphQL(t, schema, ""); err != nil {
+		t.Fatal(err)
+	}
+	assertWindow(t, fs, time.Time{}, time.Time{})
+	if rec := getAuditREST(t, mux, "includeBexEvents=true"); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	assertWindow(t, fs, time.Time{}, time.Time{})
+
+	before := time.Now()
 	if rec := getAuditREST(t, mux, ""); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
 	}
 	got := fs.filter()
-	if !got.Since.IsZero() || !got.Until.IsZero() {
-		t.Fatalf("filter = %+v, want both bounds zero", got)
+	if opened := got.Since.Add(24 * time.Hour); opened.Before(before) || opened.After(time.Now()) || !got.Until.IsZero() {
+		t.Fatalf("filter = %+v, want a start 24 hours back and no end", got)
 	}
 }
 

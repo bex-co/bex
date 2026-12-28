@@ -106,12 +106,21 @@ var notRefusedFirst = map[string]string{
 	"REST GET /v1/postgres":              renderJudgesFiltersFirst,
 	"REST GET /v1/projects":              renderJudgesFiltersFirst,
 	"REST GET /v1/redis":                 renderJudgesFiltersFirst,
+	// Its audit log lists judge their window there too (read live
+	// 2026-12-28). The other arguments their handler judges wait for the
+	// caller's access: internal/audit's
+	// TestRESTAuditLogsAuthorizeBeforeJudgingFilter.
+	"REST GET /v1/organizations/{orgId}/audit-logs": renderJudgesWindowFirst,
+	"REST GET /v1/owners/{ownerId}/audit-logs":      renderJudgesWindowFirst,
 	// A metrics read names its scope in a way a placeholder does not.
 	"GQL Query.metrics":        "its scope is a filter on RESOURCE, PROJECT or ENVIRONMENT, and a placeholder filter's field is none of them; authorizeFirstRows names a resource",
 	"GQL Query.metricsFilters": "its scope is a filter on RESOURCE, PROJECT or ENVIRONMENT, and a placeholder filter's field is none of them; authorizeFirstRows names a resource",
 }
 
-const renderJudgesFiltersFirst = "Render's list judges its filters before its owners (w6/421, w6/422)"
+const (
+	renderJudgesFiltersFirst = "Render's list judges its filters before its owners (w6/421, w6/422)"
+	renderJudgesWindowFirst  = "Render's audit log list judges its window, by the query and the clock alone, before its owner (w6/451)"
+)
 
 // judgesArgumentsFirst is every operation the sweep found answering about its
 // arguments before refusing a caller with no access, each with the item that

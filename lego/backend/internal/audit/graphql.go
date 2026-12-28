@@ -18,7 +18,6 @@ package audit
 
 import (
 	"cmp"
-	"context"
 	"time"
 
 	"github.com/graphql-go/graphql"
@@ -151,40 +150,25 @@ var auditLogGQLType = graphql.NewObject(graphql.ObjectConfig{
 // GraphQLQuery contributes `auditLogs(ownerId, startTime, endTime, direction,
 // cursor, limit)` to the root Query. direction is read by the verb
 // (Service.List), so a value other than forward is newest-first over REST and
-// here alike (w6/364).
+// here alike (w6/364). A bound that is not sent stays open and a range has no
+// limit, where REST's read of Render's events opens 24 hours back (w6/451):
+// the dashboard's Audit Log table pages the whole log from here with no window
+// (Filter.RenderEventsOnly).
 //
 // organizationAuditLogs(organizationId, …) is the org log in the same dialect
-// (w7/m464, ADR115 D7), through ListOrganization, which REST's org route
-// also calls.
+// (w7/m464, ADR115 D7), read as REST's org route reads it.
 func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
-		// Each field authorizes before the arguments are judged, like the
-		// REST routes: an unauthorized caller reads the authz refusal,
-		// never a 400 naming which argument was wrong. The verbs are
-		// explicit so denials audit as audit.List /
-		// audit.ListOrganization, as the s.List / s.ListOrganization calls
-		// recorded.
-		"auditLogs": s.auditLogsField("ownerId", func(ctx context.Context, id string) (func(Filter) ([]Event, error), error) {
-			ownerID, err := s.AuthorizeWorkspaceAuditLogAs(ctx, "audit.List", id)
-			if err != nil {
-				return nil, err
-			}
-			return func(f Filter) ([]Event, error) { return s.listAuthorized(ctx, ownerID, f) }, nil
-		}),
-		"organizationAuditLogs": s.auditLogsField("organizationId", func(ctx context.Context, id string) (func(Filter) ([]Event, error), error) {
-			orgKey, err := s.AuthorizeOrganizationAuditLogAs(ctx, "audit.ListOrganization", id)
-			if err != nil {
-				return nil, err
-			}
-			return func(f Filter) ([]Event, error) { return s.listOrganizationAuthorized(ctx, id, orgKey, f) }, nil
-		}),
+		"auditLogs":             s.auditLogsField("ownerId", s.workspaceLog),
+		"organizationAuditLogs": s.auditLogsField("organizationId", s.organizationLog),
 	}
 }
 
-// auditLogsField is one audit-log list field: authorize reads the id, judges
-// the shared arguments once, then reads. authorize runs first so the filter
-// is never judged for a caller who cannot read the log.
-func (s *Service) auditLogsField(key string, authorize func(context.Context, string) (func(Filter) ([]Event, error), error)) *graphql.Field {
+// auditLogsField is one audit-log list field: open reads the id, then the
+// shared arguments are judged once, then the log is read. open runs first, so
+// a caller who cannot read the log gets the authz refusal, never a 400 naming
+// which argument was wrong.
+func (s *Service) auditLogsField(key string, open logReader) *graphql.Field {
 	return &graphql.Field{
 		Type: graphql.NewList(auditLogGQLType),
 		Args: graphql.FieldConfigArgument{
@@ -196,7 +180,7 @@ func (s *Service) auditLogsField(key string, authorize func(context.Context, str
 			"limit":     gqlutil.Arg(graphql.Int),
 		},
 		Resolve: func(p graphql.ResolveParams) (any, error) {
-			read, err := authorize(p.Context, p.Args[key].(string))
+			read, err := open(p.Context, p.Args[key].(string))
 			if err != nil {
 				return nil, err
 			}

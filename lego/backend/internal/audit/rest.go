@@ -19,6 +19,7 @@ package audit
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -421,6 +422,13 @@ func (s *Service) resolveMemberTargets(ctx context.Context, events []Event) erro
 // the GraphQL fragment also uses. direction is honored (w4/013) and read in
 // Service.List; the time bounds are validated in FilterOf.
 //
+// A read of Render's events takes Render's window at now: a bound left out is
+// filled in, the start renderLookback back and the end with now, and the
+// whole is judged (checkRenderWindow, w6/451). An end that was not sent stays
+// out of the filter, as nothing is later than now. includeBexEvents=true, a
+// read Render does not have, keeps its bounds as sent
+// (Filter.RenderEventsOnly).
+//
 // limit keeps the tolerant Atoi reading: this list clamps rather than rejects
 // (see Filter.Limit), so an unparseable one falls through to the store's real
 // default page, and an explicit zero is no row (Filter.Empty). Contrast deploys
@@ -430,7 +438,7 @@ func (s *Service) resolveMemberTargets(ctx context.Context, events []Event) erro
 // includeBexEvents is bex's one addition (w22/m903): the list answers only
 // Render's events unless it is true, and a value other than true or false is
 // a named 400.
-func filterFromQuery(q url.Values) (Filter, error) {
+func filterFromQuery(q url.Values, now time.Time) (Filter, error) {
 	limit := 0
 	if v := q.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -447,7 +455,18 @@ func filterFromQuery(q url.Values) (Filter, error) {
 		return Filter{}, err
 	}
 	f.RenderEventsOnly = !includeBex
-	return f, nil
+	if includeBex {
+		return f, nil
+	}
+	now = now.UTC()
+	if !q.Has("startTime") {
+		f.Since = now.Add(-renderLookback)
+	}
+	until := now
+	if q.Has("endTime") {
+		until = f.Until
+	}
+	return f, checkRenderWindow(f.Since, until, now)
 }
 
 // RegisterREST mounts GET /v1/owners/{ownerId}/audit-logs. Store unconfigured
@@ -457,44 +476,36 @@ func filterFromQuery(q url.Values) (Filter, error) {
 // It also mounts Render's GET /v1/organizations/{orgId}/audit-logs (w7/m464,
 // ADR115 D7): the same parameters and rows, for an org's Owners.
 func (s *Service) RegisterREST(mux *http.ServeMux) {
-	// Each route authorizes before the filter is judged, like the deploy,
-	// jobs and metrics lists: an unauthorized caller reads the authz
-	// refusal, never a 400 naming which argument was wrong. The As seam
-	// keeps the audit verb the s.List/s.ListOrganization call recorded
-	// instead of the closure's frame.
 	mux.HandleFunc("GET /v1/owners/{ownerId}/audit-logs", func(w http.ResponseWriter, r *http.Request) {
-		ownerID, err := s.AuthorizeWorkspaceAuditLogAs(r.Context(), "audit.List", r.PathValue("ownerId"))
-		if err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		s.serveAuditLogs(w, r, func(filter Filter) ([]Event, error) {
-			return s.listAuthorized(r.Context(), ownerID, filter)
-		})
+		s.serveAuditLogs(w, r, r.PathValue("ownerId"), s.workspaceLog)
 	})
 	mux.HandleFunc("GET /v1/organizations/{orgId}/audit-logs", func(w http.ResponseWriter, r *http.Request) {
-		orgKey, err := s.AuthorizeOrganizationAuditLogAs(r.Context(), "audit.ListOrganization", r.PathValue("orgId"))
-		if err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		s.serveAuditLogs(w, r, func(filter Filter) ([]Event, error) {
-			return s.listOrganizationAuthorized(r.Context(), r.PathValue("orgId"), orgKey, filter)
-		})
+		s.serveAuditLogs(w, r, r.PathValue("orgId"), s.organizationLog)
 	})
 }
 
-// serveAuditLogs parses the query, reads through list, and answers one of
-// Render's audit-log lists. The caller authorized first.
-func (s *Service) serveAuditLogs(w http.ResponseWriter, r *http.Request, list func(Filter) ([]Event, error)) {
-	filter, err := filterFromQuery(r.URL.Query())
+// serveAuditLogs answers one of Render's audit-log lists, the log of id. It
+// authorizes before it judges the filter, like the deploy, jobs and metrics
+// lists: an unauthorized caller reads the authz refusal, never a 400 naming
+// which argument was wrong. A window alone is refused first (windowRefusal).
+func (s *Service) serveAuditLogs(w http.ResponseWriter, r *http.Request, id string, open logReader) {
+	filter, refusal := filterFromQuery(r.URL.Query(), s.Now())
+	if window := (windowRefusal{}); errors.As(refusal, &window) {
+		core.WriteErr(w, refusal)
+		return
+	}
+	read, err := open(r.Context(), id)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	events, err := list(filter)
+	if refusal != nil {
+		core.WriteErr(w, refusal)
+		return
+	}
+	events, err := read(filter)
 	if err != nil {
-		core.WriteErr(w, err)
+		core.WriteErr(w, renderPlanRefusal(err))
 		return
 	}
 	if err := s.resolveActors(r.Context(), events); err != nil {
@@ -502,4 +513,15 @@ func (s *Service) serveAuditLogs(w http.ResponseWriter, r *http.Request, list fu
 		return
 	}
 	core.WriteJSON(w, http.StatusOK, toAuditLogList(events))
+}
+
+// renderPlanRefusal is the plan gate's refusal in Render's sentence (read
+// live 2026-12-27, w6/451), its code and params kept. GraphQL, the
+// dashboard's read, keeps bex's words, which name the plan to move to.
+func renderPlanRefusal(err error) error {
+	var coded *core.CodedError
+	if errors.As(err, &coded) && coded.Code == core.PlanFeatureRequiredCode {
+		return core.NewBadRequestError(coded.Code, "audit logs not available for this plan", coded.Params)
+	}
+	return err
 }

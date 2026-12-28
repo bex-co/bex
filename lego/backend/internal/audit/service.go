@@ -440,10 +440,10 @@ type Filter struct {
 	Since time.Time
 	Until time.Time
 	// Direction is Render's ordering enum: DirectionForward is oldest-first
-	// and every other value newest-first, as Render's log reads take it and
-	// as its audit list takes it as far as a Hobby workspace can read it
-	// (w6/364; w4/013 made the list honor it). Read here in the verb so REST
-	// and GraphQL cannot diverge.
+	// and every other value newest-first, as Render's audit list takes it on a
+	// workspace whose plan has one (read live 2026-12-28, w6/451; w6/364, and
+	// w4/013 made the list honor it). Read here in the verb so REST and
+	// GraphQL cannot diverge.
 	Direction string
 	Cursor    string
 	// Limit is clamped, not rejected, when non-positive or above the audit cap
@@ -465,6 +465,11 @@ type Filter struct {
 	// includeBexEvents=true, because Render's SDKs read the event as a closed
 	// enum and refuse a page holding any other name; GraphQL, bex's own
 	// dialect, reads every row.
+	//
+	// It is also the read Render's window governs (filterFromQuery, w6/451).
+	// The two that read every row leave a bound that was not sent open and
+	// take any range: the dashboard's Audit Log table sends no window, and its
+	// CSV exports ask for bex's events too.
 	RenderEventsOnly bool
 }
 
@@ -494,22 +499,63 @@ func FilterOf(startTime, endTime *string, direction, cursor string, limit int) (
 	if err := core.CheckBareCursor(cursor, nil, ids.Audit); err != nil {
 		return Filter{}, err
 	}
-	f := Filter{Direction: direction, Cursor: cursor, Limit: limit, Since: bounds[0], Until: bounds[1]}
-	if err := checkWindow(f.Since, f.Until); err != nil {
-		return Filter{}, err
+	if startTime != nil && endTime != nil {
+		if err := checkWindow(bounds[0], bounds[1]); err != nil {
+			return Filter{}, err
+		}
 	}
-	return f, nil
+	return Filter{Direction: direction, Cursor: cursor, Limit: limit, Since: bounds[0], Until: bounds[1]}, nil
 }
+
+// windowRefusal is a refusal of a list's window alone. It says nothing of the
+// workspace or the organization named, so REST answers it before it reads
+// one, as Render's lists do.
+type windowRefusal struct{ error }
+
+func (w windowRefusal) Unwrap() error { return w.error }
 
 // checkWindow refuses a window that ends before it starts as Render's two
 // audit log lists do, in their sentence, both times to the second in the
 // offset they were sent in (read live 2026-12-27, w6/m1173). Equal bounds
 // pass.
 func checkWindow(since, until time.Time) error {
-	if since.IsZero() || until.IsZero() || !until.Before(since) {
+	if !until.Before(since) {
 		return nil
 	}
-	return core.BadRequestSentence("end time (" + until.Format(time.RFC3339) + ") cannot be before start time (" + since.Format(time.RFC3339) + ")")
+	return windowRefusal{core.BadRequestSentence("end time (" + until.Format(time.RFC3339) + ") cannot be before start time (" + since.Format(time.RFC3339) + ")")}
+}
+
+// Render's two audit log lists open renderLookback back when no startTime is
+// sent, and read at most renderMaxRange (read live 2026-12-28, w6/451).
+const (
+	renderLookback = 24 * time.Hour
+	renderMaxRange = 90 * 24 * time.Hour
+)
+
+// Render's refusals of a window its lists do not read.
+var (
+	errStartInFuture = windowRefusal{core.BadRequestSentence("start time cannot be in the future")}
+	errRangeTooLong  = windowRefusal{core.BadRequestSentence("time range cannot exceed 90 days")}
+)
+
+// checkRenderWindow refuses a whole window, its left-out bounds filled in, as
+// Render's two audit log lists do (read live 2026-12-28, w6/451): its order
+// first, then a start in the future, then its length, which an end in the
+// future does not add to. 90 days exactly pass.
+func checkRenderWindow(since, until, now time.Time) error {
+	if err := checkWindow(since, until); err != nil {
+		return err
+	}
+	if since.After(now) {
+		return errStartInFuture
+	}
+	if until.After(now) {
+		until = now
+	}
+	if until.Sub(since) > renderMaxRange {
+		return errRangeTooLong
+	}
+	return nil
 }
 
 // List returns ownerID's audit trail — newest-first unless
@@ -527,6 +573,28 @@ func (s *Service) List(ctx context.Context, ownerID string, filter Filter) ([]Ev
 		return nil, err
 	}
 	return s.listAuthorized(ctx, ownerID, filter)
+}
+
+// logReader authorizes reading the log of the workspace or the organization id
+// names, and returns the read. Both adapters open a log through one, so they
+// can put the refusals of a filter after the authorization's. The verb is
+// named, so a denial is recorded as List's or ListOrganization's.
+type logReader func(ctx context.Context, id string) (func(Filter) ([]Event, error), error)
+
+func (s *Service) workspaceLog(ctx context.Context, id string) (func(Filter) ([]Event, error), error) {
+	ownerID, err := s.AuthorizeWorkspaceAuditLogAs(ctx, "audit.List", id)
+	if err != nil {
+		return nil, err
+	}
+	return func(f Filter) ([]Event, error) { return s.listAuthorized(ctx, ownerID, f) }, nil
+}
+
+func (s *Service) organizationLog(ctx context.Context, id string) (func(Filter) ([]Event, error), error) {
+	orgKey, err := s.AuthorizeOrganizationAuditLogAs(ctx, "audit.ListOrganization", id)
+	if err != nil {
+		return nil, err
+	}
+	return func(f Filter) ([]Event, error) { return s.listOrganizationAuthorized(ctx, id, orgKey, f) }, nil
 }
 
 // listAuthorized is List for a caller the adapter already authorized (with

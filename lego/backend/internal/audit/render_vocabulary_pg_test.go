@@ -59,7 +59,10 @@ func TestPGRESTPagesRendersEventsWithoutGapsOrRepeats(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	st := store.NewPGStore(pool)
-	svc := &Service{Base: &core.Base{Authz: fakeAllowChecker{}}, Store: st}
+	base := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	// An hour on, so REST's default window holds every row (w6/451).
+	clock := func() time.Time { return base.Add(time.Hour) }
+	svc := &Service{Base: &core.Base{Authz: fakeAllowChecker{}, Clock: clock}, Store: st}
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -80,7 +83,6 @@ func TestPGRESTPagesRendersEventsWithoutGapsOrRepeats(t *testing.T) {
 		"sandbox.UpdateGroupCredential", core.AuditVerbSetAutoDeploy, "objectstorage.GetObject",
 		"sandbox.RestoreGroupCredential", "members.ResendInvite",
 	}
-	base := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	var all, render []string // oldest first
 	for i, verb := range verbs {
 		id := fmt.Sprintf("aud-m903-%s-%02d", ws, i)

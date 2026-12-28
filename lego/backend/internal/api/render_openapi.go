@@ -158,10 +158,8 @@ var renderCommaListQueryCompatibility = map[string][]string{
 // Render's live log reads take any `direction` and read every value but
 // `forward`, `FORWARD` and `sideways` included, as the default, backward
 // (read 2026-12-24, w6/364; logs.LogQuery.validate). Its audit log lists
-// share the parameter, and a Hobby workspace's list answers `audit logs not
-// available for this plan` for any direction, though it refuses a cursor or
-// a limit that does not parse before that: all the reference account can read
-// of them (audit.Filter.Direction).
+// share the parameter and read it alike (read 2026-12-28, w6/451;
+// audit.Filter.Direction).
 var renderOpenQueryCompatibility = map[string][]string{
 	"list-logs":                    {"direction"},
 	"list-logs-values":             {"direction"},

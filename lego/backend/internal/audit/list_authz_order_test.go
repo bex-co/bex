@@ -35,7 +35,10 @@ import (
 // argument's 400 — otherwise the refusal split tells an unauthorized caller
 // which argument was wrong. An authorized caller still reads each argument's
 // 400. REST and GraphQL share the Service verbs, so both adapters authorize
-// first, for the workspace log and the organization log alike.
+// first, for the workspace log and the organization log alike. The one
+// exception is a window REST does not read, which Render refuses before the
+// owner and which is the same whichever workspace is named (w6/451, api
+// TestRenderAuditLogListsReadRendersWindow).
 
 // denyAllAudit refuses every relation on every object: the unauthorized
 // caller for these cells.
