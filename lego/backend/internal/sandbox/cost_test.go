@@ -89,7 +89,8 @@ const sandboxCostQuery = `query($id: String!) { sandbox(id: $id) { id status sta
 // sandbox so far, priced from its billed rows, to a caller who can read
 // billing (Admin, Developer, Billing; a key whose grant holds Workspaces
 // Read), and null to anyone else (Contributor, Viewer, a key with Sandboxes
-// view alone), with the rest of the read intact. A member reads their own
+// view alone, an app an Admin connected over OAuth), with the rest of the read
+// intact. A member reads their own
 // sandboxes and an Admin everyone's (ownerCheck), so each member reads one
 // they started while they could create sandboxes. Lists answer null and read
 // no usage, and a failed usage read answers null while the sandbox still
@@ -198,6 +199,23 @@ func TestSandboxCostIsABillingDetail(t *testing.T) {
 				t.Errorf("%s reads %s's cost %v, want %v", tc.who, id, got, want)
 			}
 		}
+	}
+
+	// An app an Admin connected over OAuth reads no cost, as it reads no
+	// usage and as no sandbox read Render's OAuth reaches carries one; the
+	// Admin's bex CLI, which the platform registry lists, reads it.
+	f.svc.Base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+	oauth := func(clientID string) context.Context {
+		return core.WithRequestOrigin(core.WithIdentity(context.Background(), core.Identity{
+			Subject: "admin-1", Method: core.MethodOAuth2, Human: true, ClientID: clientID,
+			CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+		}), core.RequestOrigin{Transport: core.TransportGraphQL})
+	}
+	if got := costOf(read(oauth("claude"), running)); got != nil {
+		t.Errorf("an app an Admin connected reads cost %v, want null", got)
+	}
+	if got := costOf(read(oauth("bex-cli"), running)); got != "0.2001" {
+		t.Errorf("an Admin's bex CLI reads cost %v, want 0.2001", got)
 	}
 
 	// REST keeps Render's sandbox shape, which has no cost (t006).

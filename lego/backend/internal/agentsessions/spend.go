@@ -158,7 +158,7 @@ func (s *Service) validateSpendCap(status agentsession.SpendStatus, input Enviro
 		patch.ClearSpendCapOverride = true
 		return nil
 	}
-	if !input.AgentModelMonthlySpendCapSet && input.AgentModelMonthlySpendCapUSD == nil {
+	if !input.changesSpendCap() {
 		return nil
 	}
 	if input.AgentModelMonthlySpendCapUSD == nil {
@@ -176,6 +176,25 @@ func (s *Service) validateSpendCap(status agentsession.SpendStatus, input Enviro
 	}
 	patch.SpendCapOverrideMicroUSD = &micro
 	return nil
+}
+
+// authorizeSpendCapChange refuses an app a person connected over OAuth an
+// update that sets, clears or resets the spend cap. The cap is a billing
+// setting that such an app does not read (spendFor): Render sets a spend limit
+// in its dashboard only, as setPipelineSpendLimit does here, and Devin's ACU
+// limits are on no tool of its MCP server. The rest of the update stays the
+// app's, and an API key and bex's own clients keep the cap.
+func (s *Service) authorizeSpendCapChange(ctx context.Context, input EnvironmentInput) error {
+	if !input.changesSpendCap() {
+		return nil
+	}
+	return s.RefuseConnectedApp(ctx)
+}
+
+// changesSpendCap reports whether the update names the spend cap: a value, an
+// explicit null or a reset.
+func (in EnvironmentInput) changesSpendCap() bool {
+	return in.ResetAgentModelMonthlySpendCap || in.AgentModelMonthlySpendCapSet || in.AgentModelMonthlySpendCapUSD != nil
 }
 
 // SpendCapInvalidCode refuses a spend-cap override outside (0, 10× plan].
@@ -203,13 +222,18 @@ func (s *Service) readSpend(ctx context.Context, workspaceID string) (agentsessi
 // platform-model requests, so the composer stops them before they start one;
 // the session's own failure reason would name the same cause. An API key
 // reads the figures as it reads usage (ADR012 § Billing details): its
-// creator's role views billing and its grant holds Workspaces Read. The
-// probe is asked uncached, as every billing read is (w22/m1213), and fails
-// closed: a check that cannot be answered withholds the figures.
+// creator's role views billing and its grant holds Workspaces Read. An app a
+// person connected over OAuth reads none, as it reads no usage and as Devin's
+// organization consumption is on no tool of its MCP server
+// (core.Base.RefuseConnectedApp). The probes are asked uncached, as every
+// billing read is (w22/m1213), and fail closed: a check that cannot be
+// answered withholds the figures.
 func (s *Service) spendFor(ctx context.Context, workspaceID string, view Environment, status agentsession.SpendStatus) Environment {
-	if billing, _ := s.HoldsFresh(ctx, core.RelCanViewBilling, core.WorkspaceObject(workspaceID)); billing {
-		if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceSettings); err == nil && granted {
-			return withSpend(view, status)
+	if s.RefuseConnectedApp(ctx) == nil {
+		if billing, _ := s.HoldsFresh(ctx, core.RelCanViewBilling, core.WorkspaceObject(workspaceID)); billing {
+			if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceSettings); err == nil && granted {
+				return withSpend(view, status)
+			}
 		}
 	}
 	reached, balanceDue := status.RefusesAtCap(), status.BalanceDue

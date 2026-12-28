@@ -1509,12 +1509,14 @@ func (b *Base) AuthorizeMintClass(ctx context.Context) error {
 
 // RefuseConnectedApp gates a read that an app a person connected over OAuth
 // does not make, as on Render, whose OAuth reaches only an MCP server without
-// it: the billing reads (ADR012 §7). It refuses that app alone, with the class
-// gates' errConnectedApp, so the read keeps its read class: a session, a
-// client bex provisioned and any API key read it under the scope and the
-// relation the verb asks. Like the class gates it asks the platform registry
-// uncached, fails closed when the registry cannot answer, and is called before
-// the verb's auditing Authorize: a refusal is no workspace decision.
+// it: the billing reads, and the billing figures and the spend cap inside other
+// answers, which then read null or refuse (ADR012 §7). It refuses that app
+// alone, with the class gates' errConnectedApp, so the read keeps its read
+// class: a session, a client bex provisioned and any API key read it under the
+// scope and the relation the verb asks. Like the class gates it asks the
+// platform registry uncached, fails closed when the registry cannot answer,
+// and is called before the verb's auditing Authorize: a refusal is no
+// workspace decision.
 func (b *Base) RefuseConnectedApp(ctx context.Context) error {
 	id, ok := IdentityFrom(ctx)
 	if !ok || id.Method != MethodOAuth2 || !id.Human {

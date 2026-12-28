@@ -31,6 +31,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -302,14 +303,27 @@ func TestEnvironmentReportsTheCreditAndUnbilledSpend(t *testing.T) {
 	}
 }
 
+// connectedAs is a person's OAuth token from clientID with bex.read and
+// bex.write: an app the person connected, unless the platform registry lists
+// clientID (bex's own CLI).
+func connectedAs(subject, clientID string) context.Context {
+	return core.WithIdentity(context.Background(), core.Identity{
+		Subject: subject, Method: core.MethodOAuth2, Human: true, ClientID: clientID,
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+	})
+}
+
 // w9/144: the spend figures, the caps and the trust tier are billing details.
 // As Render's "View billing details" is Admin, Developer and Billing (w9/m620)
 // and Devin's organization consumption is its org admins', a Contributor and
-// a Viewer read the agent environment without them on every surface. Every
-// member keeps the two verdicts that refuse a new session's platform-model
-// requests, so the composer can stop them before they start one.
+// a Viewer read the agent environment without them on every surface, and so
+// does an app an Admin connected over OAuth, which reads no usage either
+// (ADR012 § Billing details). Every member keeps the two verdicts that refuse
+// a new session's platform-model requests, so the composer can stop them
+// before they start one.
 func TestEnvironmentSpendFiguresAreBillingDetails(t *testing.T) {
 	svc, spend := spendEnvironmentService(store.PlanPro, paidT1)
+	svc.PlatformClients = coretest.PlatformClients{"bex-cli": true}
 	if _, err := svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{AgentModelMonthlySpendCapUSD: ptr(300.0)}); err != nil {
 		t.Fatal(err)
 	}
@@ -334,8 +348,17 @@ func TestEnvironmentSpendFiguresAreBillingDetails(t *testing.T) {
 		_ = json.Unmarshal(raw, &out)
 		return out
 	}
-	for subject, views := range map[string]bool{"admin": true, "dev": true, "billing": true, "contrib": false, "viewer": false} {
-		ctx := caller(subject)
+	readers := map[string]struct {
+		ctx   context.Context
+		views bool
+	}{
+		"admin": {caller("admin"), true}, "dev": {caller("dev"), true}, "billing": {caller("billing"), true},
+		"contrib": {caller("contrib"), false}, "viewer": {caller("viewer"), false},
+		"the bex CLI of an admin":   {connectedAs("admin", "bex-cli"), true},
+		"an app an admin connected": {connectedAs("admin", "claude"), false},
+	}
+	for subject, reader := range readers {
+		ctx, views := reader.ctx, reader.views
 		got, err := svc.Environment(ctx, "tea-a")
 		if err != nil {
 			t.Fatalf("%s's environment: %v", subject, err)
@@ -372,6 +395,78 @@ func TestEnvironmentSpendFiguresAreBillingDetails(t *testing.T) {
 			if out["nextChargeThresholdUsd"] != nil {
 				t.Errorf("%s's %s nextChargeThresholdUsd = %v, want nil (balance due)", subject, surface, out["nextChargeThresholdUsd"])
 			}
+		}
+	}
+}
+
+// An app an Admin connected over OAuth sets, clears and resets no spend cap,
+// which it does not read either, on any surface: the update answers the class
+// gates' 403 that names the dashboard and saves nothing, as setPipelineSpendLimit
+// does. Every other field of the update stays the app's, and the Admin's own
+// session and bex CLI keep the cap.
+func TestAConnectedAppSetsNoSpendCap(t *testing.T) {
+	svc, _ := spendEnvironmentService(store.PlanPro, paidT1)
+	svc.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+	app := connectedAs("admin", "claude")
+	if _, err := svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{AgentModelMonthlySpendCapUSD: ptr(300.0)}); err != nil {
+		t.Fatal(err)
+	}
+	overrideIs := func(want float64) {
+		t.Helper()
+		got, err := svc.Environment(caller("admin"), "tea-a")
+		if err != nil || got.AgentModelSpendCapOverrideUSD == nil || *got.AgentModelSpendCapOverrideUSD != want {
+			t.Fatalf("override = %+v err=%v, want %v", got.AgentModelSpendCapOverrideUSD, err, want)
+		}
+	}
+	refused := func(surface string, err error) {
+		t.Helper()
+		if !errors.Is(err, core.ErrForbidden) || !strings.Contains(err.Error(), "apps connected with OAuth cannot do this") {
+			t.Errorf("%s = %v, want the connected-app 403", surface, err)
+		}
+		overrideIs(300)
+	}
+	for name, input := range map[string]EnvironmentInput{
+		"set":                      {AgentModelMonthlySpendCapUSD: ptr(1000.0)},
+		"clear":                    {AgentModelMonthlySpendCapSet: true},
+		"reset":                    {ResetAgentModelMonthlySpendCap: true},
+		"set beside another field": {AgentModelMonthlySpendCapUSD: ptr(1000.0), NetworkTier: ptr(NetworkTierCustom)},
+	} {
+		_, err := svc.UpdateEnvironment(app, "tea-a", input)
+		refused("service "+name, err)
+	}
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	for _, body := range []string{`{"agentModelMonthlySpendCapUsd":1000}`, `{"agentModelMonthlySpendCapUsd":null}`, `{"resetAgentModelMonthlySpendCap":true}`} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/agent-environment?ownerId=tea-a", strings.NewReader(body)).WithContext(app))
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "apps connected with OAuth cannot do this") {
+			t.Errorf("REST %s = %d %s, want the connected-app 403", body, rec.Code, rec.Body.String())
+		}
+		overrideIs(300)
+	}
+	r := graphql.Do(graphql.Params{Schema: environmentSchema(t, svc), Context: app,
+		RequestString: `mutation { updateAgentEnvironment(ownerId: "tea-a", input: {agentModelMonthlySpendCapUsd: 1000}) { trustTier } }`})
+	if len(r.Errors) != 1 || r.Errors[0].Extensions["code"] != "FORBIDDEN" {
+		t.Errorf("GraphQL = %#v, want FORBIDDEN", r.Errors)
+	}
+	overrideIs(300)
+	res, err := newMCPClient(t, app, svc).CallTool(app, &mcp.CallToolParams{Name: "update_agent_environment",
+		Arguments: map[string]any{"ownerId": "tea-a", "agentModelMonthlySpendCapUsd": 1000}})
+	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "apps connected with OAuth cannot do this") {
+		t.Errorf("MCP = %+v %v, want the connected-app 403", res, err)
+	}
+	overrideIs(300)
+
+	// The rest of the update is the app's, and its answer carries no figure.
+	got, err := svc.UpdateEnvironment(app, "tea-a", EnvironmentInput{NetworkTier: ptr(NetworkTierCustom)})
+	if err != nil || got.NetworkTier != NetworkTierCustom || got.AgentModelSpendCapOverrideUSD != nil || got.AgentModelSpendCapReached == nil {
+		t.Fatalf("the app's network-tier update = %+v err=%v", got, err)
+	}
+	overrideIs(300)
+	for name, ctx := range map[string]context.Context{"session": caller("admin"), "bex CLI": connectedAs("admin", "bex-cli")} {
+		if got, err := svc.UpdateEnvironment(ctx, "tea-a", EnvironmentInput{AgentModelMonthlySpendCapUSD: ptr(400.0)}); err != nil || *got.AgentModelSpendCapOverrideUSD != 400 {
+			t.Errorf("the admin's %s sets the cap: %+v err=%v", name, got, err)
 		}
 	}
 }

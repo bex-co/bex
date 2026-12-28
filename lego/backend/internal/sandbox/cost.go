@@ -44,11 +44,15 @@ const costCurrency = "USD"
 // billing as the usage read does: a role with can_view_billing (Admin,
 // Developer, Billing, as Render's "View billing details") and, for an API key,
 // a grant holding Workspaces Read (core.KeyWorkspaceSettings), what usage
-// needs. Any other caller reads nil, not a refusal, and so does a check that
-// cannot be answered. A failed read is logged and reads nil too, as outcomeCost
-// does: a partial figure would understate the bill.
+// needs. An app a person connected over OAuth reads none, as it reads no usage
+// and as no sandbox read Render's OAuth reaches carries a cost
+// (core.Base.RefuseConnectedApp). Any other caller reads nil, not a refusal,
+// and so does a check that cannot be answered. A failed read is logged and
+// reads nil too, as outcomeCost does: a partial figure would understate the
+// bill.
 func (s *Service) costFor(ctx context.Context, ws, sandboxID string) *string {
-	if s.BilledUsage == nil || s.AuthorizeFreshOn(ctx, core.RelCanViewBilling, core.WorkspaceObject(ws)) != nil {
+	if s.BilledUsage == nil || s.RefuseConnectedApp(ctx) != nil ||
+		s.AuthorizeFreshOn(ctx, core.RelCanViewBilling, core.WorkspaceObject(ws)) != nil {
 		return nil
 	}
 	if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceSettings); err != nil || !granted {

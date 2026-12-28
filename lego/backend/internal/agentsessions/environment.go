@@ -491,6 +491,9 @@ func (s *Service) UpdateEnvironment(ctx context.Context, ownerID string, input E
 			return Environment{}, err
 		}
 	}
+	if err := s.authorizeSpendCapChange(ctx, input); err != nil {
+		return Environment{}, err
+	}
 	workspaceID, err := s.AuthorizeWorkspaceTarget(ctx, core.RelCanManage, ownerID, target)
 	if err != nil {
 		return Environment{}, err

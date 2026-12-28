@@ -968,8 +968,9 @@ var apiActions = []apiAction{
 	}},
 	// A sandbox's cost (Sandbox.cost, w1/m759) answers null, not a refusal, for a key
 	// without View workspace settings, plan, and usage (core.KeyWorkspaceSettings, what
-	// the usage read needs) and for a member without can_view_billing; the rest of the
-	// read is this row's (sandbox.Service.costFor).
+	// the usage read needs), for a member without can_view_billing and for an app a
+	// person connected over OAuth; the rest of the read is this row's
+	// (sandbox.Service.costFor).
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeySandboxesView}, ops: []string{
 		"REST GET /v1/sandboxes", "REST GET /v1/sandboxes/{id}",
 		"GQL Query.sandbox", "GQL Query.sandboxEvents", "GQL Query.sandboxGroupRuns", "GQL Query.sandboxes", "GQL Query.sandboxesForGroup",

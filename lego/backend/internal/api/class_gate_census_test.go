@@ -35,8 +35,8 @@ import (
 )
 
 // The credential-class gates a verb can take (ADR012 §7): the two class
-// gates, and the gate of a read no app a person connected over OAuth makes,
-// which refuses that app alone.
+// gates, and the gate that refuses an app a person connected over OAuth alone:
+// a billing read, or a billing figure or setting inside another answer.
 const (
 	mintGate   = "AuthorizeMintClass"
 	exportGate = "AuthorizeExportClass"
@@ -239,6 +239,13 @@ var classGateCensus = map[string]classGate{
 	"sandbox.Service.UpdateGroupCredential": {gate: exportGate, branch: "a new domain without the value (w33/m975 t004)"},
 	"agentsessions.Service.UpdateEnvironment": {gate: exportGate,
 		branch: "setting a customer-supplied model key (w33/m975 t007)"},
+	// The billing figures and the spend cap inside answers that are not
+	// billing calls: no app a person connected over OAuth reads or sets them.
+	"agentsessions.Service.authorizeSpendCapChange": {gate: readGate,
+		branch: "an agent environment update that sets, clears or resets the agent-model spend cap"},
+	"agentsessions.Service.spendFor": {gate: readGate,
+		branch: "the agent environment's spend figures, caps and trust tier, null to a connected app"},
+	"sandbox.Service.costFor": {gate: readGate, branch: "a sandbox's cost, null to a connected app"},
 }
 
 // gatedReads are the reads that take a gate: each previews an invite, or

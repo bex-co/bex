@@ -295,8 +295,8 @@ var agentEnvironmentGQLInput = graphql.NewInputObject(graphql.InputObjectConfig{
 		"customHosts":                    &graphql.InputObjectFieldConfig{Type: graphql.NewList(graphql.NewNonNull(graphql.String)), Description: "Replaces the whole list; [] clears it. Opened only by the CUSTOM tier."},
 		"defaultModel":                   &graphql.InputObjectFieldConfig{Type: graphql.String, Description: "\"\" returns to the provider default."},
 		"defaultTemplate":                &graphql.InputObjectFieldConfig{Type: graphql.String, Description: "The sandbox template sessions and automation runs that name none run on: one of templates; \"\" returns to agent. Applies to sessions created afterwards."},
-		spendCapField:                    &graphql.InputObjectFieldConfig{Type: graphql.Float, Description: "Monthly agent-model spend cap in USD (more than 0, at most 10x the plan default)."},
-		"resetAgentModelMonthlySpendCap": &graphql.InputObjectFieldConfig{Type: graphql.Boolean, Description: "true returns the spend cap to the plan default."},
+		spendCapField:                    &graphql.InputObjectFieldConfig{Type: graphql.Float, Description: "Monthly agent-model spend cap in USD (more than 0, at most 10x the plan default). Apps connected with OAuth cannot set it."},
+		"resetAgentModelMonthlySpendCap": &graphql.InputObjectFieldConfig{Type: graphql.Boolean, Description: "true returns the spend cap to the plan default. Apps connected with OAuth cannot reset it."},
 		"modelApiKey":                    &graphql.InputObjectFieldConfig{Type: graphql.String, Description: "Write-only: sets or rotates the workspace's own model provider key. Never returned; read modelKeySet."},
 		"clearModelApiKey":               &graphql.InputObjectFieldConfig{Type: graphql.Boolean, Description: "true removes the workspace's own model provider key."},
 		"enabledAgents":                  &graphql.InputObjectFieldConfig{Type: graphql.NewList(graphql.NewNonNull(graphql.String)), Description: "Replaces the agent profiles members can start sessions with; the others are turned off. A profile in agentDataUse needs its acknowledgement first."},
@@ -1069,7 +1069,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		},
 		"agentEnvironment": &graphql.Field{
 			Type:        graphql.NewNonNull(agentEnvironmentGQLType),
-			Description: "The workspace's agent environment, readable by every member. Its agent-model spend figures, caps and trust tier are billing details: null for a caller who may not view billing (a Contributor, a Viewer, or an API key whose grant lacks Workspaces Read), who still reads agentModelSpendCapReached and billingBalanceDue.",
+			Description: "The workspace's agent environment, readable by every member. Its agent-model spend figures, caps and trust tier are billing details: null for a caller who may not view billing (a Contributor, a Viewer, an API key whose grant lacks Workspaces Read, or an app connected with OAuth), who still reads agentModelSpendCapReached and billingBalanceDue.",
 			Args:        graphql.FieldConfigArgument{"ownerId": gqlutil.Arg(graphql.String)},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.Environment(p.Context, gqlutil.Str(p.Args, "ownerId"))
