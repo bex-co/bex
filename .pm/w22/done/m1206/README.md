@@ -24,7 +24,7 @@ Total: **8 tasks, ~7h05m**.
    - a bucket before the series begin, or one with a minute the marker lacks, is read from Loki, never as zero;
    - a host or path filter and the host breakdown still read Loki;
    - counts equal Loki's `count_over_time` on the same lines bucket for bucket, on pinned Loki.
-2. On production, timed with [m1176 t004's method](../../blocked/m1176/README.md#unblock-record-2026-12-16-loopx-w22-loki-has-run-the-change-since-2026-12-15t0927z-and-t004s-reads-are-timed) through bex-api's own read path with Loki's results cache cold:
+2. On production, timed with [m1176 t004's method](../../done/m1176/README.md#unblock-record-2026-12-16-loopx-w22-loki-has-run-the-change-since-2026-12-15t0927z-and-t004s-reads-are-timed) through bex-api's own read path with Loki's results cache cold:
    - the busiest request-log service's 7-day requests and p90 latency reads each answer within 10 s when read together;
    - its 12-hour pair each answer within 1.5 s when read together.
 3. The values do not move. Over the same 7 days on production:
@@ -190,7 +190,7 @@ Total: **8 tasks, ~7h05m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w22/102](../../done/102.md), found by [w22/m1176](../../blocked/m1176/README.md) t004 on 2026-12-16. m1176's unblock record holds the table. Timed with bex-api's own `NewLokiRequestMetricsSource` through a port-forward, 2026-12-16T05:50Z to 06:03Z:
+- **Source:** promoted from inbox note [w22/102](../../done/102.md), found by [w22/m1176](../../done/m1176/README.md) t004 on 2026-12-16. m1176's unblock record holds the table. Timed with bex-api's own `NewLokiRequestMetricsSource` through a port-forward, 2026-12-16T05:50Z to 06:03Z:
   - **Busiest request-log service** (bex's own, about 450,000 request lines a day, 5.59 million in 7 days), 7 days at a 5,040 s step:
     - alone, the count took 14.0 and 14.5 s and p90 latency 17.0 and 17.1 s;
     - read together cold, they took 24.2 and 31.1 s;

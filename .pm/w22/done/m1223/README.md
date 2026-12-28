@@ -107,7 +107,7 @@ From [w22/128](../../done/128.md) and [w22/m1222's reading](../m1222/README.md#r
 - **Source:** promoted from [w22/128](../../done/128.md) on 2026-12-23. That note was filed by w22/m1222/t006, which timed pin `c021b2d71208` and found point 1 unmet.
 - **Goal linkage:** pillar 1, [ADR008](../../../../docs/ADR008-vision.md), and [ADR010](../../../../docs/ADR010-observability.md). The Metrics page is where a customer sees an instance's CPU and memory, and these two charts draw last.
 - **Expected outcome:** each chart read of the page's burst costs bex-api about what a read alone costs, so CPU and Memory draw within 0.5 s of their sections. Every surface's metrics read, REST and MCP included, sends one List of Apps fewer.
-- **Why now:** [w22/m1222](../m1222/README.md)'s definition of done point 1 waits on it, and through it [w22/m1176](../../blocked/m1176/README.md)'s point 3.
+- **Why now:** [w22/m1222](../m1222/README.md)'s definition of done point 1 waits on it, and through it [w22/m1176](../../done/m1176/README.md)'s point 3.
 - **Render parity omitted:** no field, value, error or shape changes on REST, GraphQL, MCP or the dashboard. Only bex-api's time in a burst changes. Render's own charts cannot be timed without a Render account ([w10/002](../../../w10/blocked/002.md)).
 
 ## Unblock record (2026-12-28, `/unblock w22`): the hard-load bar is measured from the chart reads leaving, not from the sections appearing

@@ -31,7 +31,7 @@ Total: **10 tasks, ~8h05m**.
    - a percentage read's two Prometheus queries in flight together (t003);
    - no cluster-wide List of Apps per read, with authorization still judged on every read (t004);
    - an in-app navigation's chart reads sent before the real Metrics card mounts (t005).
-5. Then [w22/m1176](../../blocked/m1176/README.md)'s definition of done point 3 holds for the CPU and memory charts.
+5. Then [w22/m1176](../../done/m1176/README.md)'s definition of done point 3 holds for the CPU and memory charts.
 
 ## Where the time goes (2026-12-23, `/loopx w22`, pin `e3d8daead8cf`)
 
@@ -152,7 +152,7 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
 - **Source:** promoted from [w22/126](../126.md) on 2026-12-23. w22/126 was found by [w22/118](../118.md), which left the charts 0.55 to 1.06 s after their sections.
 - **Goal linkage:** pillar 1, [ADR008](../../../../docs/ADR008-vision.md), and [ADR010](../../../../docs/ADR010-observability.md). The Metrics page is where a customer sees an instance's CPU and memory, and these two charts draw last.
 - **Expected outcome:** the CPU and memory charts draw with the rest of the page, about 0.3 s sooner on a hard load and 0.4 s sooner on an in-app navigation. Every reader of those series also gets a smaller answer: REST and MCP as well as the dashboard.
-- **Why now:** [w22/m1176](../../blocked/m1176/README.md)'s definition of done point 3 waits on it. The work touches both bex-api and the dashboard, which is why the note was promoted.
+- **Why now:** [w22/m1176](../../done/m1176/README.md)'s definition of done point 3 waits on it. The work touches both bex-api and the dashboard, which is why the note was promoted.
   - t004 changes how a metrics read finds its service. [w22/m1218](../m1218/README.md) moves every metrics read onto one flow, so t004 makes its change in whichever flow is on `main`.
 - **Render parity included:** t002 may change the values REST, GraphQL and MCP answer, and t005 changes when the dashboard reads. t007 checks the three surfaces against each other and against what Render publishes.
 
@@ -204,5 +204,5 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
 - **Point 2: met.** No shed on either bex-api pod in that reading, and every answer 200 (t006).
 - **Point 3, as narrowed on 2026-12-28: met.** On pin `b7bae1633e48` the 12-hour CPU percentage and memory percentage answers at 30 s were 7.9 and 6.4 KB gzipped as the dashboard reads them, under t001's 9.5 KB, and REST, GraphQL and MCP agreed on every point of four windows (t007). The absolute reads keep every digit.
 - **Point 4: met.** Each mechanism's test fails with the mechanism reverted (t009): `TestTwelveHourPercentageAnswersFitOneRoundTrip` and `TestPercentagesCarryThreeDigitsAndCPUKeepsEvery`; `TestPercentageReadSendsUsageAndLimitTogether` and its datastore twin; `TestChartReadsOfOneServiceShareOneLookup`, with `TestSharedLookupStillRefusesAndHidesDeletion` for authorization on every read; and the dashboard's `primeSessionCache` tests, by which the first in-app navigation's chart reads leave with the click, before a pending skeleton could hold the real card back.
-- **Point 5: met under the bar the user restated on 2026-12-28.** [w22/m1176's README](../../blocked/m1176/README.md#w22m1222-closed-2026-12-28-loopx-w22-the-cpu-and-memory-charts-for-point-3) records these figures for its point 3, and its t008 checks that point itself. Measured from the sections appearing, as w22/m1176 measured on 2026-12-22, a hard load's charts drew 0.53 to 0.67 s after them.
+- **Point 5: met under the bar the user restated on 2026-12-28.** [w22/m1176's README](../../done/m1176/README.md#w22m1222-closed-2026-12-28-loopx-w22-the-cpu-and-memory-charts-for-point-3) records these figures for its point 3, and its t008 checks that point itself. Measured from the sections appearing, as w22/m1176 measured on 2026-12-22, a hard load's charts drew 0.53 to 0.67 s after them.
 

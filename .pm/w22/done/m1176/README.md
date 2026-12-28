@@ -1,6 +1,6 @@
 # w22 · m1176 — The Metrics page's request and latency charts answer from Loki in under 1.5 s, and a 7-day range never times out
 
-**Worker:** worker22 **Goal:** the service Metrics page's charts no longer wait on Loki's slowest reads, and its request and latency charts answer quickly at every range, 7 days included, for the busiest services. **Status:** blocked (t001, t002, t003, t006, t007 done in `e65ee82b85`; t004 and t005 done on production 2026-12-22; t008 waits for definition of done point 2's 7-day half, carried by w22/m1206, and point 3's CPU and memory charts, carried by w22/m1222 since w22/118 closed on 2026-12-23 and w22/126 was promoted)
+**Worker:** worker22 **Goal:** the service Metrics page's charts no longer wait on Loki's slowest reads, and its request and latency charts answer quickly at every range, 7 days included, for the busiest services. **Status:** done (t001, t002, t003, t006, t007 done in `e65ee82b85`; t004 and t005 done on production 2026-12-22; t008 done 2026-12-28, citing w22/m1206/t004 for point 2 and w22/132's reading, carried by w22/m1222, for point 3's CPU and memory charts)
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~5h50m**.
 
@@ -21,7 +21,7 @@ Total: **8 tasks, ~5h50m**.
 
 1. Tests: the Loki-backed chart reads are never batched with the CPU or memory reads; an unfiltered read has no JSON stage; two polls a few seconds apart send the same query; step-aligned windows give the same values as today for the same buckets.
 2. On production, for the busiest request-log service: a 12-hour requests or latency read takes at most 1.5 s (before: 6.8 s), and a 7-day read at most 10 s and never times out (before: over 60 s).
-3. Over 7 days after the pin, the `metrics` operation's p95 is at most 1 s (before: 2.88 s), and the CPU and memory charts render within 0.5 s of the page opening.
+3. Over 7 days after the pin, the `metrics` operation's p95 is at most 1 s (before: 2.88 s), and the CPU and memory charts render within 0.5 s of the page opening. _The CPU and memory bar was amended on 2026-12-28 by the user's decision for w22/m1222 point 1: within 0.5 s of the chart reads leaving on a hard load, and of their sections appearing on an in-app navigation. See the closing below._
 
 ## Progress (2026-12-15)
 
@@ -145,6 +145,28 @@ Total: **8 tasks, ~5h50m**.
   - **In-app navigations from Events (5).** CPU and Memory drew 0.372 to 0.484 s after their sections.
   - Nothing was shed, and every answer was 200.
 - **Which bar.** On 2026-12-28 the user decided that a hard load's bar is measured from the chart reads leaving, for w22/132, w22/m1223 point 3 and w22/m1222 point 1, the items that carried this point's CPU and memory charts. Under that bar point 3's CPU and memory charts hold. Measured from the sections appearing, as the 2026-12-22 reading above measured them, a hard load is 0.03 to 0.17 s over 0.5 s, while an in-app navigation holds either way.
+
+## Closing (2026-12-28, `/loopx w22`): every point of the definition of done holds
+
+- **Affected:** t008. **Source:** verified evidence. Point 3's bar for the CPU and memory charts is the user's 2026-12-28 decision.
+- **The gate held.**
+  - The date gate 2026-12-28T14:00Z had passed (read at 14:48Z).
+  - Production's pin `b7bae1633e48` (commit `3a3f8c5341`, 2026-12-28T08:34Z) carries `e65ee82b85`.
+  - [w22/m1206](../../done/m1206/README.md) closed in `54051a1131`, and [w22/m1222](../../done/m1222/README.md) has closed too.
+- **Point 1: holds.**
+  - On 2026-12-28, at `d77fb00dd5`, t007's tests passed here: `TestLokiRequestReadsPlan`, `TestLokiRequestReadPollsRepeatTheWholeBucketQuery`, `TestLokiRequestReadJoinsItsCallsSeries`, `TestLokiRequestReadFailsWithAnyCall`, `TestLokiRequestQueryFor`, the `MetricsWithQuantiles` tests and the dashboard's `metrics-cards-batching.test.tsx`.
+  - `TestLokiRequestReadsMatchOneClippedReadOnLoki` needs a pinned Loki. It passed in the integration jobs of backend-test run 52293831431 on `bd25ab8c0c`, where a missing dependency fails the test instead of skipping it. `lokisource.go` and its tests have not changed since.
+- **Point 2: holds.** This cites [w22/m1206/t004's reading](../../done/m1206/README.md#unblock-record-2026-12-28t1426z-loopx-w22-the-series-cover-7-days-and-the-7-day-pair-answers-within-703-s), taken on pin `b7bae1633e48` on 2026-12-28 from 14:30Z to 14:39Z. It used bex-api's recorded read path, round trip included, with Loki's results cache cold.
+  - **12 hours.** The busiest request-log service's requests and p90 pair answered within 0.58 s together cold (bound: 1.5 s; before: 6.8 s).
+  - **7 days.** Its pair answered within 5.73 s at the dashboard's 86,400 s step, within 7.03 s in the day's worst minute, and within 0.83 s at 5,040 s (bound: 10 s; before: over 60 s).
+  - No read failed or timed out.
+- **Point 3: holds.**
+  - **The `metrics` p95.** Over the 4.9 days that can be read of the 7 after the pin, it is 0.237 s and the p99 0.435 s, with no call over 1 s ([the 2026-12-22 reading](#t004-step-2-the-metrics-operation-over-the-7-days-from-2026-12-15t0928z)).
+  - **The bar for the CPU and memory charts.** It is the one the user set on 2026-12-28 for w22/m1222 point 1, which [that record](../../done/m1222/README.md#unblock-record-2026-12-28-unblock-w22-point-1s-hard-load-bar-is-measured-from-the-reads-leaving-and-point-3-covers-the-percentage-reads-only) applies to this point too: within 0.5 s of the chart reads leaving on a hard load, and of their sections appearing on an in-app navigation.
+  - **The charts against it.** [w22/132's reading](../../done/132.md#reading-on-production-2026-12-28-loopx-w22-pin-af22c9386f59-both-bars-hold-on-all-10-runs) was taken on pin `af22c9386f59` from 08:26Z to 08:30Z. On 5 hard loads, CPU and Memory drew 0.39 to 0.47 s after the reads left. On 5 in-app navigations from Events, they drew 0.37 to 0.48 s after their sections. Nothing was shed.
+  - **Not timed again on `b7bae1633e48`.** No commit between the two pins touches `dashboard/src/features/metrics`, `lego/backend/internal/metrics` or `dashboard/src/router.tsx`.
+- **Verdict: closed.** t008 is done, and the milestone moves to `.pm/w22/done/m1176/`.
+- **Left outside this definition of done:** [w22/150](../../150.md). Each day-step read still scans its two edge days in Loki.
 
 ## Source + Goal linkage
 
