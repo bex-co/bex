@@ -299,6 +299,10 @@ const ptDatabases: Record<string, string> = {
   "databases.recoveryCreateExport": "Criar exportação",
   "databases.recoveryBackups": "Backups",
   "databases.recoveryNoBackups": "Nenhum backup ainda.",
+  "databases.recoveryBackupStatusPending": "Pendente",
+  "databases.recoveryBackupStatusRunning": "Em execução",
+  "databases.recoveryBackupStatusCompleted": "Concluído",
+  "databases.recoveryBackupStatusFailed": "Falhou",
   "databases.recoveryExportScope":
     "Uma exportação contém somente o banco de dados {database}. Outros bancos de dados criados nesta instância não são incluídos.",
   "databases.recoveryExports": "Exportações",

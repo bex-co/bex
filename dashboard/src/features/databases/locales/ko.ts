@@ -294,6 +294,10 @@ const koDatabases: Record<string, string> = {
   "databases.recoveryCreateExport": "내보내기 생성",
   "databases.recoveryBackups": "백업",
   "databases.recoveryNoBackups": "아직 백업이 없습니다.",
+  "databases.recoveryBackupStatusPending": "대기 중",
+  "databases.recoveryBackupStatusRunning": "실행 중",
+  "databases.recoveryBackupStatusCompleted": "완료됨",
+  "databases.recoveryBackupStatusFailed": "실패",
   "databases.recoveryExportScope":
     "내보내기에는 {database} 데이터베이스만 포함됩니다. 이 인스턴스에 생성된 다른 데이터베이스는 포함되지 않습니다.",
   "databases.recoveryExports": "내보내기",

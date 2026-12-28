@@ -298,6 +298,10 @@ const jaDatabases: Record<string, string> = {
   "databases.recoveryCreateExport": "エクスポートを作成",
   "databases.recoveryBackups": "バックアップ",
   "databases.recoveryNoBackups": "バックアップはまだありません。",
+  "databases.recoveryBackupStatusPending": "保留中",
+  "databases.recoveryBackupStatusRunning": "実行中",
+  "databases.recoveryBackupStatusCompleted": "完了",
+  "databases.recoveryBackupStatusFailed": "失敗",
   "databases.recoveryExportScope":
     "エクスポートに含まれるのはデータベース {database} のみです。このインスタンスで作成した他のデータベースは含まれません。",
   "databases.recoveryExports": "エクスポート",

@@ -990,6 +990,22 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "No backups yet.",
     description: "Recovery panel empty backup list",
   },
+  "databases.recoveryBackupStatusPending": {
+    message: "Pending",
+    description: "Postgres backup status",
+  },
+  "databases.recoveryBackupStatusRunning": {
+    message: "Running",
+    description: "Postgres backup status",
+  },
+  "databases.recoveryBackupStatusCompleted": {
+    message: "Completed",
+    description: "Postgres backup status",
+  },
+  "databases.recoveryBackupStatusFailed": {
+    message: "Failed",
+    description: "Postgres backup status",
+  },
   "databases.recoveryExportScope": {
     message:
       "An export contains the database {database} only. Other databases created in this instance are not included.",

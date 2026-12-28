@@ -299,6 +299,10 @@ const esDatabases: Record<string, string> = {
   "databases.recoveryCreateExport": "Crear exportación",
   "databases.recoveryBackups": "Copias de seguridad",
   "databases.recoveryNoBackups": "Aún no hay copias de seguridad.",
+  "databases.recoveryBackupStatusPending": "Pendiente",
+  "databases.recoveryBackupStatusRunning": "En ejecución",
+  "databases.recoveryBackupStatusCompleted": "Completada",
+  "databases.recoveryBackupStatusFailed": "Fallida",
   "databases.recoveryExportScope":
     "Una exportación contiene solo la base de datos {database}. Las demás bases de datos creadas en esta instancia no se incluyen.",
   "databases.recoveryExports": "Exportaciones",

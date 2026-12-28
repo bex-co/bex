@@ -298,6 +298,10 @@ const deDatabases: Record<string, string> = {
   "databases.recoveryCreateExport": "Export erstellen",
   "databases.recoveryBackups": "Backups",
   "databases.recoveryNoBackups": "Noch keine Backups.",
+  "databases.recoveryBackupStatusPending": "Ausstehend",
+  "databases.recoveryBackupStatusRunning": "Läuft",
+  "databases.recoveryBackupStatusCompleted": "Abgeschlossen",
+  "databases.recoveryBackupStatusFailed": "Fehlgeschlagen",
   "databases.recoveryExportScope":
     "Ein Export enthält nur die Datenbank {database}. Andere in dieser Instanz erstellte Datenbanken sind nicht enthalten.",
   "databases.recoveryExports": "Exporte",

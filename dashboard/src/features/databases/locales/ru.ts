@@ -289,6 +289,10 @@ const ruDatabases: Record<string, string> = {
   "databases.recoveryCreateExport": "Создать экспорт",
   "databases.recoveryBackups": "Резервные копии",
   "databases.recoveryNoBackups": "Резервных копий пока нет.",
+  "databases.recoveryBackupStatusPending": "Ожидает",
+  "databases.recoveryBackupStatusRunning": "Выполняется",
+  "databases.recoveryBackupStatusCompleted": "Завершена",
+  "databases.recoveryBackupStatusFailed": "Не удалась",
   "databases.recoveryExportScope":
     "Экспорт содержит только базу данных {database}. Другие базы данных, созданные в этом инстансе, не включаются.",
   "databases.recoveryExports": "Экспорты",

@@ -540,6 +540,21 @@ function retentionHint(
     : kept;
 }
 
+function backupStatusLabel(status: string, t: Translate): string {
+  switch (status) {
+    case "pending":
+      return t("databases.recoveryBackupStatusPending");
+    case "running":
+      return t("databases.recoveryBackupStatusRunning");
+    case "completed":
+      return t("databases.recoveryBackupStatusCompleted");
+    case "failed":
+      return t("databases.recoveryBackupStatusFailed");
+    default:
+      return status;
+  }
+}
+
 function exportStatusLabel(status: string, t: Translate): string {
   switch (status) {
     case "created":
@@ -595,6 +610,7 @@ function BackupList({
   items: BackupItem[];
   emptyText: string;
 }) {
+  const { t } = useTranslations();
   return (
     <div className="space-y-2">
       <h4 className="text-sm font-medium">{title}</h4>
@@ -615,7 +631,9 @@ function BackupList({
                   value={b.createdAt}
                   className="text-xs text-muted-foreground"
                 />
-                <Badge variant="outline">{b.status}</Badge>
+                <Badge variant="outline">
+                  {backupStatusLabel(b.status, t)}
+                </Badge>
               </div>
             </li>
           ))}

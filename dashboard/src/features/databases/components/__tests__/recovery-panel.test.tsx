@@ -11,6 +11,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RecoveryPanel } from "@/features/databases/components/recovery-panel";
 import { formatDateTime } from "@/common/lib/format";
+import i18n from "@/i18n/init";
 import { toLocalInput } from "@/features/databases/lib/restore-time";
 import type {
   BackupItem,
@@ -581,10 +582,44 @@ describe("RecoveryPanel backups", () => {
     expect(id).toHaveClass("truncate");
     // At 390 the age shrank to one character per line ("3", "5", "m"), and
     // the row's height followed the age's length; the loading row could not.
-    const status = screen.getByText("completed");
+    const status = screen.getByText("Completed");
     expect(status.parentElement).toHaveClass("shrink-0");
     expect(status.parentElement?.querySelector("time")).not.toBeNull();
   });
+
+  // bex-api answers one of four words (postgres.backupStatus).
+  it.each([
+    { lng: "en", labels: ["Pending", "Running", "Completed", "Failed"] },
+    { lng: "zh", labels: ["等待中", "进行中", "已完成", "失败"] },
+  ])(
+    "names each backup's state in the page's language, $lng (w3-routine/295)",
+    async ({ lng, labels }) => {
+      const statuses = ["pending", "running", "completed", "failed", "paused"];
+      state.info = {
+        ...windowInfo(),
+        backups: statuses.map((status) => ({
+          id: `backup-${status}`,
+          status,
+          createdAt: "2026-07-14T11:25:00Z",
+        })),
+      };
+      await i18n.changeLanguage(lng);
+      try {
+        render(<RecoveryPanel id="dpg-source" />);
+        const badges = statuses.map(
+          (status) =>
+            screen
+              .getByText(`backup-${status}`)
+              .closest("li")
+              ?.querySelector('[data-slot="badge"]')?.textContent,
+        );
+        // A state this build does not know is shown as bex-api words it.
+        expect(badges).toEqual([...labels, "paused"]);
+      } finally {
+        await act(() => i18n.changeLanguage("en"));
+      }
+    },
+  );
 });
 
 describe("RecoveryPanel logical exports", () => {

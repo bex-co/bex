@@ -270,6 +270,10 @@ const zhDatabases: Record<string, string> = {
   "databases.recoveryCreateExport": "创建导出",
   "databases.recoveryBackups": "备份",
   "databases.recoveryNoBackups": "尚无备份。",
+  "databases.recoveryBackupStatusPending": "等待中",
+  "databases.recoveryBackupStatusRunning": "进行中",
+  "databases.recoveryBackupStatusCompleted": "已完成",
+  "databases.recoveryBackupStatusFailed": "失败",
   "databases.recoveryExportScope":
     "导出只包含数据库 {database}。在此实例中创建的其他数据库不包含在内。",
   "databases.recoveryExports": "导出",
