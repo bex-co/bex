@@ -87,13 +87,15 @@ Rebase before the gate, so its one slow run tests your change on the newest `mai
 git pull --rebase origin main
 ```
 
+Git refuses this while a tracked file has an uncommitted edit. If the edit is yours, commit it. If it is a teammate's, run `bash scripts/rebase-keep.sh` instead, here and in Step 6: it rebases your commits without touching an uncommitted file, or refuses and changes nothing. Never use `--autostash`: it can leave the teammate's edits in the stash, and the gate then refuses to start until `git stash pop` puts them back.
+
 If the pull/rebase has conflicts, resolve them yourself and continue landing:
 
 1. Inspect `git status`, the unmerged-file list (`git diff --name-only --diff-filter=U`), each combined diff, and relevant surrounding code/history. For difficult cases, inspect both index stages (`git show :2:<path>` and `git show :3:<path>`) and the commits being replayed.
 2. Infer the intent of both sides and produce the smallest coherent merge that preserves both whenever possible. Follow current repository conventions and update dependent code, tests, generated outputs, or documentation when the combined result requires it. An add/add conflict under `.pm/wN/mN/` is two milestones that took one number, never one milestone to merge: keep main's, and give yours `python3 scripts/pm-next-free.py --worker wN`'s number, with its task ids, workstream line and links.
 3. Do not resolve wholesale with `--ours`, `--theirs`, `--strategy=ours`, or by blindly choosing the newer side. Use a side-specific version only when inspection shows that it is the complete intended result for that file.
 4. Remove all conflict markers, run the most relevant formatting, generation, and tests that are practical, and review the resolved diff for accidental loss.
-5. Stage only the resolved paths explicitly, run `git rebase --continue` (with a non-interactive editor if needed), and repeat until the rebase completes. If an autostash is restored with conflicts after the rebase, resolve and validate those conflicts with the same care, but do not run `git rebase --continue` when no rebase is active.
+5. Stage only the resolved paths explicitly, run `git rebase --continue` (with a non-interactive editor if needed), and repeat until the rebase completes.
 
 Exhaust repository evidence and reasonable repairs before escalating. Escalate only under the stop conditions listed at the top of this skill: competing resolutions would materially change behavior and the intended choice cannot be inferred safely, or resolution requires unavailable credentials/external state. If you escalate, leave the worktree and rebase state intact, name the exact files and the competing semantics, and ask one narrow decision question — never a generic "what should I do?" Do not abort the rebase unless the user directs it.
 
