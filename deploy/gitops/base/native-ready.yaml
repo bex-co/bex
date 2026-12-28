@@ -15,8 +15,8 @@
 # which makes the copy again whenever what it holds changes: a moved runtime
 # pin, a new BuildKit, a new default. Nothing here is edited by hand.
 #
-# About 6.5 GB of a build node's disk (80 GB on bex-tenant-burst). A build that
-# starts from the copy writes 5 to 6.5 GB less of its own.
+# About 8 GB of a build node's disk (80 GB on bex-tenant-burst). A build that
+# starts from the copy writes 4.5 to 7 GB less of its own.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
