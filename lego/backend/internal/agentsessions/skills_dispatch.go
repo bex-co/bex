@@ -184,6 +184,8 @@ func deliveredDocument(row store.AgentSkill, inv store.TurnSkill, invoked bool) 
 // replacing any value it had. Unparsable extra is dropped, as renderSkill
 // would drop it.
 func withFrontmatterKey(extra, key, value, tag string) string {
+	skillYAML.Lock()
+	defer skillYAML.Unlock()
 	mapping := &yaml.Node{Kind: yaml.MappingNode}
 	var doc yaml.Node
 	if extra != "" && yaml.Unmarshal([]byte(extra), &doc) == nil && len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
@@ -199,7 +201,7 @@ func withFrontmatterKey(extra, key, value, tag string) string {
 	if !replaced {
 		mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, scalar)
 	}
-	encoded, err := encodeYAML(mapping)
+	encoded, err := encodeYAML(mapping, 0)
 	if err != nil {
 		return ""
 	}

@@ -55,6 +55,7 @@ Limits follow the Agent Skills format where it sets one:
 - `name`: `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 64 characters.
 - `description`: one line of 1–1024 characters, with no control characters or Unicode line or paragraph separators. The agent reads it in the overlay index on every turn.
 - `body`: at most 64 KiB.
+- A `content` document's frontmatter: at most 32 KiB, of which the keys other than `name`, `description` and `triggers` take at most 16 KiB as bex stores them.
 - At most 100 skills per workspace.
 - At most 1 MiB of enabled skills per workspace, so one dispatch delivers at most about that. A skill counts its field bytes (name, description, body, other frontmatter) plus 64 bytes for its frontmatter scaffolding, and the sum is checked in SQL in the same transaction as the write, under a per-workspace advisory lock, so concurrent creates or enables cannot pass it together. A create, update or enable past it is refused. The dispatch re-checks the rendered documents as a guard.
 

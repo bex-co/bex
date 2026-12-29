@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -45,6 +46,10 @@ const (
 	maxSkillDescriptionLen = 1024
 	maxSkillBodyBytes      = 64 << 10
 	maxSkillExtraBytes     = 16 << 10
+	// maxSkillFrontmatterBytes bounds the YAML parseSkill decodes. It is above
+	// the frontmatter of any skill validateSkill accepts as renderSkill writes
+	// it: the extra keys and a description of escaped emoji, under 27 KiB.
+	maxSkillFrontmatterBytes = 32 << 10
 	// maxEnabledSkillBytes bounds what one dispatch delivers: the sum of the
 	// enabled skills' rendered documents.
 	maxEnabledSkillBytes  = 1 << 20
@@ -150,6 +155,14 @@ func errSkillConflict(msg string) error {
 
 func errSkillTriggers() error {
 	return skillInvalid("triggers", `triggers are ["user","model"] or ["user"]`)
+}
+
+func errSkillBody() error {
+	return skillInvalid("body", fmt.Sprintf("a skill body is 1 B to %d KiB of text", maxSkillBodyBytes>>10))
+}
+
+func errSkillExtra() error {
+	return skillInvalid("content", fmt.Sprintf("a skill's other frontmatter is at most %d KiB", maxSkillExtraBytes>>10))
 }
 
 func errEnabledSkillBytes() error {
@@ -450,10 +463,10 @@ func validateSkill(row *store.AgentSkill) error {
 		return skillInvalid("description", fmt.Sprintf("a skill description is one line of 1 to %d characters", maxSkillDescriptionLen))
 	}
 	if strings.TrimSpace(row.Body) == "" || len(row.Body) > maxSkillBodyBytes || !validSkillText(row.Body) {
-		return skillInvalid("body", fmt.Sprintf("a skill body is 1 B to %d KiB of text", maxSkillBodyBytes>>10))
+		return errSkillBody()
 	}
 	if len(row.Extra) > maxSkillExtraBytes {
-		return skillInvalid("content", fmt.Sprintf("a skill's other frontmatter is at most %d KiB", maxSkillExtraBytes>>10))
+		return errSkillExtra()
 	}
 	triggers, err := normalizeTriggers(row.Triggers)
 	if err != nil {
@@ -568,8 +581,13 @@ type skillDocument struct {
 
 const frontmatterFence = "---"
 
+// skillYAML admits one skill at a time to the YAML decoder and encoder: a few
+// milliseconds each, and the memory of one however many are read or written.
+var skillYAML sync.Mutex
+
 // parseSkill reads a SKILL.md: a `---` fenced YAML frontmatter mapping, then
-// the body.
+// the body. Each part's size is checked before the YAML is decoded, and the
+// extra keys are encoded only up to their own limit.
 func parseSkill(content string) (skillDocument, error) {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	rest, ok := strings.CutPrefix(content, frontmatterFence+"\n")
@@ -584,6 +602,14 @@ func parseSkill(content string) (skillDocument, error) {
 	} else {
 		return skillDocument{}, skillInvalid("content", "the SKILL.md frontmatter has no closing ---")
 	}
+	if len(body) > maxSkillBodyBytes {
+		return skillDocument{}, errSkillBody()
+	}
+	if len(front) > maxSkillFrontmatterBytes {
+		return skillDocument{}, skillInvalid("content", fmt.Sprintf("the SKILL.md frontmatter is at most %d KiB", maxSkillFrontmatterBytes>>10))
+	}
+	skillYAML.Lock()
+	defer skillYAML.Unlock()
 	var node yaml.Node
 	if err := yaml.Unmarshal([]byte(front), &node); err != nil {
 		return skillDocument{}, skillInvalid("content", "the SKILL.md frontmatter is not valid YAML")
@@ -620,7 +646,10 @@ func parseSkill(content string) (skillDocument, error) {
 		}
 	}
 	if len(extra.Content) > 0 {
-		encoded, err := encodeYAML(extra)
+		encoded, err := encodeYAML(extra, maxSkillExtraBytes)
+		if errors.Is(err, errYAMLTooLong) {
+			return skillDocument{}, errSkillExtra()
+		}
 		if err != nil {
 			return skillDocument{}, skillInvalid("content", "the SKILL.md frontmatter is not valid YAML")
 		}
@@ -633,6 +662,8 @@ func parseSkill(content string) (skillDocument, error) {
 // stored one: the delivered copy of an invoked skill has its arguments
 // substituted.
 func renderSkill(row store.AgentSkill, body string) string {
+	skillYAML.Lock()
+	defer skillYAML.Unlock()
 	front := &yaml.Node{Kind: yaml.MappingNode}
 	add := func(key string, value *yaml.Node) {
 		front.Content = append(front.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, value)
@@ -652,22 +683,49 @@ func renderSkill(row store.AgentSkill, body string) string {
 			front.Content = append(front.Content, extra.Content[0].Content...)
 		}
 	}
-	encoded, _ := encodeYAML(front)
+	encoded, _ := encodeYAML(front, 0)
 	if body == "" {
 		body = row.Body
 	}
 	return frontmatterFence + "\n" + encoded + frontmatterFence + "\n" + body
 }
 
-func encodeYAML(node *yaml.Node) (string, error) {
-	var buf bytes.Buffer
+// errYAMLTooLong is encodeYAML's answer once a document passes its limit.
+var errYAMLTooLong = errors.New("the YAML is longer than its limit")
+
+// encodeYAML writes node as YAML of at most limit bytes, or of any length when
+// limit is 0. It stops at the limit instead of building the rest.
+func encodeYAML(node *yaml.Node, limit int) (string, error) {
+	buf := boundedBuffer{limit: limit}
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(node); err != nil {
+	err := enc.Encode(node)
+	if err == nil {
+		err = enc.Close()
+	}
+	// The encoder keeps only the text of a write error, so the buffer says
+	// whether the limit was the reason.
+	if buf.full {
+		return "", errYAMLTooLong
+	}
+	if err != nil {
 		return "", err
 	}
-	if err := enc.Close(); err != nil {
-		return "", err
+	return buf.text.String(), nil
+}
+
+// boundedBuffer refuses the write that would take it past limit bytes (0 for
+// no limit).
+type boundedBuffer struct {
+	text  bytes.Buffer
+	limit int
+	full  bool
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if b.limit > 0 && b.text.Len()+len(p) > b.limit {
+		b.full = true
+		return 0, errYAMLTooLong
 	}
-	return buf.String(), nil
+	return b.text.Write(p)
 }
