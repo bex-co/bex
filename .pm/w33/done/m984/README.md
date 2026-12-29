@@ -32,7 +32,7 @@ The stretch is measured from `Checking out commit` to `==> Running build command
 
 Recorded by `/loopx w33` from verified evidence; no user decision was taken. It affects t008 alone.
 
-- **The gate cleared.** Production's pin `d5e57e0cee5b` (`20f7753815`, 06:43Z) carries `5472cb4996` and `29cd95f6c6` (`git merge-base --is-ancestor`), and the running controller has that pin's operator image. It carries [w33/m1200](../../blocked/m1200/README.md)'s `dafa907a9f` as well.
+- **The gate cleared.** Production's pin `d5e57e0cee5b` (`20f7753815`, 06:43Z) carries `5472cb4996` and `29cd95f6c6` (`git merge-base --is-ancestor`), and the running controller has that pin's operator image. It carries [w33/m1200](../m1200/README.md)'s `dafa907a9f` as well.
 - **Every build node holds the copy the operator gives builds.** Read at 07:13Z, before anything was created: `native-ready` is 3 of 3 ready on its current template, and each of the three build nodes lists `bex-cnb-run@sha256:7e9f59ee…`, the digest that DaemonSet names. Each copy's marker names the BuildKit image the operator builds with, and each holds the same list of toolchains (`bex-toolchains`). The nodes carry t009's labels: all three `build`, `bex-tenant-lg`'s alone `build-large`.
 - **Next:** t008's walk, then the closeout.
 
@@ -96,7 +96,7 @@ With the bex CLI built from `main` and the QA user in `bex-canary`, pin `84d77a0
 - **Why Node missed: its source.** `examples/hello-node` builds from the whole bex checkout. In the second `--clear-cache` build's pod, BuildKit used its full 2 CPUs for about 12 s with almost no disk wait while it received the 39,000 files one by one, and then took 6 to 7 s to copy them into the layer. Python's phase, with a few files, took 2.4 s.
 - **A cached build** also waited 7 to 8 s for a download of 1.0 to 1.1 GB, most of it layers that the copy holds.
 - **Fixtures,** both free, so $0 at list price: `qa-m984-node-2358` (`srv-dcpfffimshms73cui850`, (disposable), 15 minutes) and `qa-m984-py-0003` (`srv-dcpfjtdp5p5c73c8gg60`, (disposable), 6 minutes). Both were deleted and answer `404`. The control `hello-go` answers `200`.
-- **What came of it:** [t009](done/t009.md) fixes the placement and copies the source once. The cached download is [w33/m1200](../../blocked/m1200/README.md).
+- **What came of it:** [t009](done/t009.md) fixes the placement and copies the source once. The cached download is [w33/m1200](../m1200/README.md).
 
 ## On production so far (2026-12-28)
 

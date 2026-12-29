@@ -606,7 +606,9 @@ A cached native build fetched its App's whole layer cache before BuildKit starte
 | Node, first build after the copy changed | 23.1 (9) | 21.6 (8) | 13.3 (0) |
 | Node, no copy after a build that had it | 39.7 (9) | 58.9 (2) | 61.9 (0) |
 
-Single runs moved by up to 5 s with other work on the host. [w33/m1200](../.pm/w33/blocked/m1200/README.md#t001-a-go-on-direction-2-2026-12-29) has the method, the bytes and every shape.
+Single runs moved by up to 5 s with other work on the host. [w33/m1200](../.pm/w33/done/m1200/README.md#t001-a-go-on-direction-2-2026-12-29) has the method, the bytes and every shape.
+
+**On production (2026-12-29, pin `d5e57e0cee5b`)** the cached builds in [the table above](#d3-amendment-w33m984--a-native-build-starts-from-a-ready-copy) have this change: 16.2 and 18.2 s for Node and 11.4 s for Python, after downloads of 4.3 KB and 8.0 MB. None of that walk's nine builds exported a layer cache. The same Node service with `NODE_VERSION=20`, which the copy does not hold, still exports its layout, in 5.3 and 7.5 s, and fetches it, 1.1 GB in 6 s. It took 45.9 s to its command on its first deploy and 26.1 s on its second.
 
 **Rejected**
 

@@ -1,6 +1,6 @@
 # w33 · m1200 — A cached native build downloads its service's own cache, not the platform layers its node already holds
 
-**Worker:** worker33 **Goal:** a cached native build stops fetching about 1 GB of base, runtime and tool layers that the [ready copy](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w33m984--a-native-build-starts-from-a-ready-copy) on its node holds unpacked. That is 7 to 8 s of every cached native build, between the checkout and the build command. **Status:** blocked (t001 to t007 done; t008 walks production once its pin carries `dafa907a9f`)
+**Worker:** worker33 **Goal:** a cached native build stops fetching about 1 GB of base, runtime and tool layers that the [ready copy](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w33m984--a-native-build-starts-from-a-ready-copy) on its node holds unpacked. That is 7 to 8 s of every cached native build, between the checkout and the build command. **Status:** done (2026-12-29)
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
-| [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t007 |
+| [t008](done/t008.md) | Closeout: production walk with the bex CLI — **DONE** | 45m | t007 |
 
 Total: **8 tasks, about 8h05m**. Estimates are not measured.
 
@@ -51,11 +51,11 @@ Total: **8 tasks, about 8h05m**. Estimates are not measured.
 - **The switch cools no cache made here.** `identity.BuildCacheRoot` gives the same root under either key.
 - **w22/m1174's last walk may need another fixture.** It reads that `Build successful` comes before the cache's export ends. t001 picked direction 2, so a native build whose toolchain the copy holds exports no layer cache, and `Build successful` has nothing to come before. That walk needs a runtime the copy does not hold: Ruby, or Node with `NODE_VERSION=20`.
 
-[w33/m867](../m867/README.md) (the `$XDG_CACHE_HOME` archive's compression) is a separate object and is not touched here.
+[w33/m867](../../blocked/m867/README.md) (the `$XDG_CACHE_HOME` archive's compression) is a separate object and is not touched here.
 
 ## Triage (2026-12-29, `/loopx w33`, `main` at `59d18cdcd0`)
 
-The premise of [w33/047](../../done/047.md) holds, and none of its directions has been tried.
+The premise of [w33/047](../047.md) holds, and none of its directions has been tried.
 
 - **The whole layout is fetched.** `cache-restore` runs `aws s3 sync` over the App's `layer-cache/` prefix (`s3CacheRestoreLayer`, `lego/operator/internal/build/s3cache.go`), and the export is `mode=max` (`cacheExport`, `solves.go`), so it carries every toolchain layer.
 - **What the layer cache is still good for is small** when the build starts from the copy. Every release runs its build command (`nativeReleaseRevision`, `native.go`), so the layer cache serves the toolchain steps and an unchanged source copy, and nothing after them.
@@ -65,6 +65,43 @@ The premise of [w33/047](../../done/047.md) holds, and none of its directions ha
   2. _No layer cache for a toolchain the copy holds._ The hash exists: `BEX_DEPS_KEY` is the Dockerfile up to its source copy (`xdgSeed`), and `TestTheReadyCopyHoldsTheToolchainARealBuildRuns` holds the copy's shapes to what builds run, byte for byte. But a build that exports nothing leaves the stored layout where it is (`saveLayer` answers `skipped`), so the old gigabyte would be fetched again on every build until something removes it. If the service has no archive either, the log loses its `Downloading cache...` line.
   3. _Download beside the clone._ It fetches the same gigabyte, so on its own it cannot meet definition of done 2. It is an addition at most. `cache-check` holds back the download so that a bad ref fails without paying for it, and keeps the store's credential away from `git`.
 - **More than an hour, over more than one task:** a measured choice, a change to the save, one to the restore, the lost-cache cases, a budget test and a production walk.
+
+## Production walk (2026-12-29): closed
+
+**Every point of the definition of done holds.** All on pin `d5e57e0cee5b`, in `bex-canary`, with the bex CLI built from `main` and the QA user. Two walks share the work: [w33/m984's second](../m984/README.md#second-production-walk-2026-12-29-every-budget-met) (07:14Z to 07:27Z) had already run both services of definition of done 2 on this pin, so this milestone's own (07:33Z to 07:38Z) ran only what was missing, a runtime the copy does not hold.
+
+| second deploy | from | checkout to command | the log's cache line | layer cache exported |
+| --- | --- | --- | --- | --- |
+| Node, source changed, `dep-dcplsc3l746c738q4010` | w33/m984's walk | **16.2 s** (20 s allowed) | `Downloaded 4.3KB in 1s. Extraction took 0s.` | none |
+| Python, same source, `dep-dcpluh4i8drs73an9150` | w33/m984's walk | **11.4 s** (20 s allowed) | `Downloaded 8.0MB in 1s. Extraction took 2s.` | none |
+| Node 20, source changed, `dep-dcpm5fki8drs73an9250` | this walk | 26.1 s (no budget) | `Downloaded 1.1GB in 6s. Extraction took 0s.` | 7.5 s, 1.1 GB stored |
+
+- **Node, a third time.** The same service's next cached deploy (`dep-dcplvi3l746c738q40m0`, w33/m984's walk) took 18.2 s and downloaded 4.3 KB too.
+- **Where and how they ran.** All on `bex-tenant-lg`'s node. BuildKit ended before the push began in each, the order production has while its builds hold the bucket-wide cache key. In seconds after the pod's creation: Node 27 to 49, then 49 to 54; Python 11 to 24, then 25 to 28; Node 20 35 to 68, then 69 to 74.
+- **The operator's `build prepare seconds` lines.** The Node and Python builds: `"ready": true`, 0 s pulled, 0 s unpacked. Node 20: `"ready": true` as well, since the copy still serves the base and the tools, with 26.1 s pulling and 24.2 s unpacking (the two overlap) on the first deploy, and 0.2 s and 2.5 s on the second.
+- **No layer cache, seen from the operator too.** Its `build export seconds` line carries no `cacheSeconds` for any of w33/m984's nine builds, and 5.3 and 7.5 s for the two Node 20 ones.
+- **Node 20 is as it was before this milestone.** Its first deploy (`dep-dcpm4ejl746c738q41ig`) took 45.9 s, stored the whole layout, 1.1 GB, and went live. The second fetched it all and went live, and the service answered `200`.
+- **The two losses were not seen on production.** All 27 native builds from 2026-12-28 23:33Z, when the operator first used the copy, to 07:37Z started from it, 18 of them the three walks' fixtures. No copy has replaced another since the pin that carries this change. Both losses stay as [t007](done/t007.md) tested them.
+- **Fixtures,** all free, so $0 at list price. This walk's: `qa-20261229-m1200-node20` (`srv-dcpm4ejl746c738q41i0`, (disposable), 5 minutes), deleted, answers `404`. w33/m984's three answer `404` too, read again at 07:38Z. The control `hello-go` answers `200`.
+
+| definition of done | evidence |
+| --- | --- |
+| 1 | [t001's table and its go](#t001-a-go-on-direction-2-2026-12-29) |
+| 2 | the first two rows above, from w33/m984's walk |
+| 3 | `TestAnyLostLayerCacheBuildsClean` and the others in [t007](done/t007.md)'s table, each seen to fail with its guard out |
+| 4 | the tests that point names, `TestBuildJobShape` and `TestPurgeJobSatisfiesBuildJobShapePolicy` pass on `main` at `39618bca55` |
+| 5 | `TestEveryOtherBuildRefusesAnIndexWithoutItsLayers` passes there too; t001 has how often the loss happens |
+| 6 | ADR060 D3 and `live-deploy-following.md`, now with production's figures |
+
+**The fixture [w22/m1174](#ordered-with-w22m1174)'s walk needs:** Node with `NODE_VERSION=20`, as above. It is recorded there.
+
+## Unblock record (2026-12-29)
+
+Recorded by `/loopx w33` from verified evidence; no user decision was taken. It affects t008 alone.
+
+- **The gate cleared.** Production's pin `d5e57e0cee5b` (`20f7753815`, 06:43Z) carries `dafa907a9f` (`git merge-base --is-ancestor`), and the operator's pod started after it.
+- **Every build node holds the copy with its list.** Read at 07:32Z: `native-ready` is 3 of 3 ready on its current template, with the copy `native-ready-image.yml` made from the push of `dafa907a9f` (`684b18cd1e`). `/native-ready/bex-toolchains` names the same five toolchains on each node, and they are the five, and the key, that `go run ./cmd/native-ready` makes from `main`. The seven shapes it is made for come to five, because `>=20` and Node 24 resolve to the default's toolchain today.
+- **Next:** t008.
 
 ## Parked (2026-12-29)
 
@@ -115,7 +152,7 @@ Seconds from `Checking out commit` to `Running build command`, with cache-restor
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w33/047](../../done/047.md), found by [w33/m984](../m984/README.md) (w33/m984/t008's production walk, 2026-12-29).
+- **Source:** promoted from [w33/047](../047.md), found by [w33/m984](../m984/README.md) (w33/m984/t008's production walk, 2026-12-29).
 - **Goal linkage:** Render parity ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). Nine public Render logs reach the build command 0.7 to 16.7 s after the checkout. bex's cached Node build took 34.7 s, and 7 to 8 s of that was this download.
 - **Expected outcome:** every cached native build that starts from the copy reaches its command about 7 s sooner, and stores and fetches about 1 GB less.
 - **Why now:** a cached deploy is what a customer sees every day, and it is the shape w33/m984 is expected to miss still: its next walk is expected to read about 25 s against 20 s until this ships.
