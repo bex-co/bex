@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -595,10 +596,57 @@ type mcpWorkspaceGate struct {
 // fmt.Errorf("tool '%s' not found: %w", name, ErrToolNotFound), before any
 // tool middleware runs. The go-sdk's own `unknown tool "<name>"` is not that
 // sentence, so an agent matching Render's text missed it (w37/013).
-// /mcp/cloud-agents keeps its own sentence for a tool outside its toolset
-// (mcpToolsetMiddleware).
+// /mcp/cloud-agents answers Devin's instead (mcpUnknownCloudAgentsTool).
 func mcpToolNotFound(name string) error {
 	return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("tool '%s' not found: tool not found", name)}
+}
+
+// mcpUnknownCloudAgentsTool is how /mcp/cloud-agents answers a call to a tool
+// outside its toolset, as Devin's MCP server answers a tool it does not serve
+// (ADR047: Devin is a coding-agent surface's reference; ADR094 D1). That server
+// is FastMCP, whose call_tool turns the unknown tool into a tool result with
+// isError and the text "Unknown tool: " and the name as Python's repr writes
+// it, not into a JSON-RPC error (mcp.deepwiki.com, the same server as
+// mcp.devin.ai, read 2026-12-29; w37/082).
+func mcpUnknownCloudAgentsTool(name string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Unknown tool: " + pythonRepr(name)}}}
+}
+
+// pythonRepr is Python's repr of s: in single quotes, or in double quotes when
+// s holds a single quote and no double one; the quote and the backslash
+// escaped, tab, newline and carriage return as \t, \n and \r, and every other
+// character Python's isprintable refuses (Go's unicode.IsPrint refuses the
+// same categories) as \xhh, \uhhhh or \Uhhhhhhhh.
+func pythonRepr(s string) string {
+	quote := '\''
+	if strings.ContainsRune(s, '\'') && !strings.ContainsRune(s, '"') {
+		quote = '"'
+	}
+	var b strings.Builder
+	b.WriteRune(quote)
+	for _, r := range s {
+		switch {
+		case r == quote, r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		case r < 0x100:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r < 0x10000:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			fmt.Fprintf(&b, `\U%08x`, r)
+		}
+	}
+	b.WriteRune(quote)
+	return b.String()
 }
 
 // mcpToolInfo records the per-tool metadata mcpBindCallWorkspace and
@@ -1487,10 +1535,7 @@ func mcpToolsetMiddleware(allowed map[string]struct{}) mcp.Middleware {
 			case "tools/call":
 				if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
 					if _, in := allowed[call.Params.Name]; !in {
-						return nil, &jsonrpc.Error{
-							Code:    jsonrpc.CodeInvalidParams,
-							Message: fmt.Sprintf("unknown tool %q on this endpoint", call.Params.Name),
-						}
+						return mcpUnknownCloudAgentsTool(call.Params.Name), nil
 					}
 				}
 			}

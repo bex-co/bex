@@ -859,15 +859,23 @@ func echoServer() *mcp.Server {
 func TestMCPKeysInAnotherCaseAreReadAsMCPGos(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	for path, e := range mcpServedEndpoints(srv) {
+		// The tool mcp-go reads is refused in mcp-go's words on /mcp and in
+		// Devin's on /mcp/cloud-agents (w37/082).
+		refused := func(id, name string) string {
+			if path == cloudAgentsMountPath {
+				return `{"jsonrpc":"2.0","id":` + id + `,"result":{"content":[{"type":"text","text":"Unknown tool: '` + name + `'"}],"isError":true}}`
+			}
+			return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32602,"message":"tool '` + name + `' not found: tool not found"}}`
+		}
 		for _, c := range []struct{ name, body, want string }{
 			{"keys in capitals", `{"JSONRPC":"2.0","ID":1,"METHOD":"tools/list","PARAMS":{}}`, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{`},
 			{"a ping in capitals", `{"Jsonrpc":"2.0","Id":"p","Method":"ping"}`, `{"jsonrpc":"2.0","id":"p","result":{}}` + "\n"},
 			{"a call in capitals", `{"jsonrpc":"2.0","id":2,"method":"tools/call","Params":{"NAME":"` + e.tool + `","ARGUMENTS":{}}}`, `{"jsonrpc":"2.0","id":2,"result":{"content":`},
 			{"a name twice, the last in capitals", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"no_such","NAME":"` + e.tool + `"}}`, `{"jsonrpc":"2.0","id":3,"result":{"content":`},
-			{"a name twice, the last exact", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"NAME":"` + e.tool + `","name":"no_such"}}`, `{"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"`},
+			{"a name twice, the last exact", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"NAME":"` + e.tool + `","name":"no_such"}}`, refused("4", "no_such")},
 			{"params twice", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"no_such"},"PARAMS":{"name":"` + e.tool + `"}}`, `{"jsonrpc":"2.0","id":5,"result":{"content":`},
 			{"a method twice", `{"jsonrpc":"2.0","id":6,"method":"tools/list","METHOD":"ping"}`, `{"jsonrpc":"2.0","id":6,"result":{}}` + "\n"},
-			{"no call params", `{"jsonrpc":"2.0","id":7,"method":"tools/call"}`, `{"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"`},
+			{"no call params", `{"jsonrpc":"2.0","id":7,"method":"tools/call"}`, refused("7", "")},
 			{"a version in capitals", `{"jsonrpc":"2.0","id":8,"method":"initialize","params":{"PROTOCOLVERSION":"2024-11-05"}}`, `{"jsonrpc":"2.0","id":8,"result":{"protocolVersion":"2024-11-05",`},
 			{"no version", `{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"capabilities":{}}}`, `{"jsonrpc":"2.0","id":9,"result":{"protocolVersion":"2025-03-26",`},
 			{"no params", `{"jsonrpc":"2.0","id":10,"method":"initialize"}`, `{"jsonrpc":"2.0","id":10,"result":{"protocolVersion":"2025-03-26",`},
@@ -939,7 +947,11 @@ func TestMCPServedAnswersAreMCPGos(t *testing.T) {
 				t.Errorf("%s tools/list from cursor %s = %.120q, want tools alone", path, cursor, rec.Body.String())
 			}
 		}
-		want := `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"`
+		// /mcp/cloud-agents refuses a tool in Devin's words (w37/082).
+		want := map[string]string{
+			"/mcp":               `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"`,
+			cloudAgentsMountPath: `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Unknown tool: '`,
+		}[path]
 		if rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"<a&b>"}}`, nil); !strings.HasPrefix(rec.Body.String(), want) ||
 			!strings.Contains(rec.Body.String(), `\u003ca\u0026b\u003e`) || strings.ContainsAny(rec.Body.String(), "<&>") {
 			t.Errorf("%s an unknown tool <a&b> = %q, want its name escaped as mcp-go's encoder escapes it", path, rec.Body.String())
