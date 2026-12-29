@@ -45,10 +45,12 @@ import (
 // takes at most a quarter of each, so one workspace's uploads cannot fill an
 // edge pod for the others. A body that would pass its workspace's share or
 // the pod's room goes on to the app with what is held and the rest as it
-// arrives, framed as it was sent, as every body did before the hold. A
-// client that goes silent is cut by the entrypoint's readGapTimeout (bex's
-// net/http) and one that goes away fails the read; either way the request
-// reaches no app and gets no answer.
+// arrives, framed as it was sent, as every body did before the hold, up to the
+// largest body: an unsized one past it gets the 413 (overflowWriter). Room
+// comes back as the proxy reads what is held (heldBody). A client that goes
+// silent is cut by the entrypoint's readGapTimeout (bex's net/http) and one
+// that goes away fails the read; either way the request reaches no app and
+// gets no answer.
 const (
 	// maxHeldBody is the most of one body held in memory.
 	maxHeldBody = 8 << 20
@@ -167,19 +169,54 @@ func holdEnv(name string, fallback int64) int64 {
 	return fallback
 }
 
-// heldBody is the room one request holds, given back once it is answered.
+// heldBody is the room one request holds. Each held part's comes back once
+// the proxy has read it, however long the answer then takes, and what is left
+// once the request is answered.
 type heldBody struct {
-	workspace    string
+	workspace string
+	// mu guards what follows once the request passes on: the proxy's
+	// transport reads the parts on a goroutine of its own, which can outlive
+	// the answer.
+	mu           sync.Mutex
 	memory, disk int64
 	file         *os.File
 }
 
-func (b *heldBody) release() {
-	if b.file != nil {
-		_ = b.file.Close()
+// give returns up to memory bytes of b's memory and, with disk, its file and
+// the room that takes: never more than b still holds.
+func (b *heldBody) give(memory int64, disk bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if memory > b.memory {
+		memory = b.memory
 	}
-	holdMemory.give(b.workspace, b.memory)
-	holdDisk.give(b.workspace, b.disk)
+	b.memory -= memory
+	holdMemory.give(b.workspace, memory)
+	if disk && b.file != nil {
+		_ = b.file.Close()
+		b.file = nil
+		holdDisk.give(b.workspace, b.disk)
+	}
+}
+
+// release returns all b still holds.
+func (b *heldBody) release() { b.give(maxHeldBody, true) }
+
+// partRead follows a held part in the body the proxy reads: it gives the
+// part's room back and adds no byte, so the interpreter runs once a part. One
+// serves every part in memory, each but the last a holdStep long: Yaegi
+// v0.16.1, which production's edge runs this in, reads every literal a loop
+// appends to a []io.Reader as the last one, and panics on a Read whose
+// parameter has no name.
+type partRead struct {
+	body   *heldBody
+	memory int64
+	disk   bool
+}
+
+func (p *partRead) Read(_ []byte) (int, error) {
+	p.body.give(p.memory, p.disk)
+	return 0, io.EOF
 }
 
 // discardBody reads body to its end and discards it, holding none of it,
@@ -203,11 +240,13 @@ func discardBody(body io.Reader) {
 // once the edge has held the body (3.2 s after the header, for a body sent
 // 3 s after it, w8-routine/525). It reports false when it answered r
 // itself, for a body past holdLimit.maxBody or one that did not arrive;
-// otherwise it returns what gives the room back once r is answered.
-func holdBody(w http.ResponseWriter, r *http.Request, workspace string) (release func(), ok bool) {
+// otherwise it returns the writer r is answered through, w but for an unsized
+// body that passes on before it is whole (overflowWriter), and what gives
+// back the room still held once r is answered.
+func holdBody(w http.ResponseWriter, r *http.Request, workspace string) (answer http.ResponseWriter, release func(), ok bool) {
 	delete(r.Header, "Expect")
 	if r.Body == nil || r.ContentLength == 0 {
-		return func() {}, true
+		return w, func() {}, true
 	}
 	noHTTP2Continue(r)
 	l := holdLimit
@@ -216,12 +255,13 @@ func holdBody(w http.ResponseWriter, r *http.Request, workspace string) (release
 	if r.ContentLength > l.maxBody {
 		if _, err := io.CopyN(io.Discard, r.Body, l.maxBody+1); err != nil {
 			unarrived(w, r)
-			return nil, false
+			return nil, nil, false
 		}
 		tooLarge(w, r)
-		return nil, false
+		return nil, nil, false
 	}
 	b := &heldBody{workspace: workspace}
+	read := &partRead{body: b, memory: holdStep}
 	var parts []io.Reader
 	var held int64
 	ended := false
@@ -240,13 +280,13 @@ func holdBody(w http.ResponseWriter, r *http.Request, workspace string) (release
 		n, err := fill(r.Body, buf)
 		holdMemory.give(workspace, size-int64(n))
 		b.memory += int64(n)
-		parts = append(parts, bytes.NewReader(buf[:n]))
+		parts = append(parts, bytes.NewReader(buf[:n]), read)
 		held += int64(n)
 		ended = err == io.EOF
 		if err != nil && !ended {
 			b.release()
 			unarrived(w, r)
-			return nil, false
+			return nil, nil, false
 		}
 	}
 	if !ended {
@@ -254,19 +294,94 @@ func holdBody(w http.ResponseWriter, r *http.Request, workspace string) (release
 		parts, held, ended, answered = holdOnDisk(w, r, b, parts, held)
 		if answered {
 			b.release()
-			return nil, false
+			return nil, nil, false
 		}
 	}
+	answer = w
 	if ended {
 		r.ContentLength = held
 		r.TransferEncoding = nil
-		r.Body = io.NopCloser(io.MultiReader(parts...))
 	} else {
 		holdOverflows.Add(1)
-		r.Body = io.NopCloser(io.MultiReader(append(parts, r.Body)...))
+		if r.ContentLength < 0 {
+			rest := &unsizedRest{body: r.Body}
+			parts = append(parts, io.LimitReader(r.Body, l.maxBody-held), rest)
+			answer = &overflowWriter{
+				ResponseWriter: w, rc: http.NewResponseController(w), r: r, header: w.Header().Clone(), rest: rest,
+			}
+		} else { // the length r declares is at most l.maxBody
+			parts = append(parts, r.Body)
+		}
 	}
+	r.Body = io.NopCloser(io.MultiReader(parts...))
 	r.Header.Set("X-Request-Start", strconv.FormatInt(time.Now().UnixMicro(), 10))
-	return b.release, true
+	return answer, b.release, true
+}
+
+// unsizedRest follows an unsized body's bytes up to holdLimit.maxBody in what
+// the proxy reads: it ends the body when it ends there, and fails at a byte
+// more, so the app never reads such a body as whole.
+type unsizedRest struct {
+	body io.Reader
+	past atomic.Bool
+}
+
+func (u *unsizedRest) Read(_ []byte) (int, error) {
+	n, err := fill(u.body, make([]byte, 1))
+	if n > 0 {
+		u.past.Store(true)
+		return 0, &http.MaxBytesError{Limit: holdLimit.maxBody}
+	}
+	return 0, err
+}
+
+// overflowWriter is the answer to an unsized body that passes on before it is
+// whole. When it proves larger than the edge passes on (unsizedRest), the
+// proxy answers the round trip that fails with its 502, and tooLarge's 413
+// goes out in that one's place with the header it has when the edge refuses
+// the body itself. An answer the app has already started gets no 502: it ends
+// short, as the proxy ends any answer whose app goes away.
+//
+// The compiled handlers behind it see it without Flush, as they do
+// originServerWriter, so it flushes what they write as they write it.
+type overflowWriter struct {
+	http.ResponseWriter
+	rc      *http.ResponseController
+	r       *http.Request
+	header  http.Header // the answer's before the route's other handlers
+	rest    *unsizedRest
+	refused bool
+}
+
+func (w *overflowWriter) WriteHeader(code int) {
+	if w.refused {
+		return
+	}
+	if code == http.StatusBadGateway && w.rest.past.Load() {
+		w.refused = true
+		h := w.Header()
+		for name := range h {
+			delete(h, name)
+		}
+		for name, values := range w.header {
+			h[name] = values
+		}
+		tooLarge(w.ResponseWriter, w.r)
+		return
+	}
+	w.ResponseWriter.WriteHeader(code)
+	if code >= http.StatusOK { // a flush after an interim answer would write a 200
+		_ = w.rc.Flush()
+	}
+}
+
+func (w *overflowWriter) Write(b []byte) (int, error) {
+	if w.refused {
+		return len(b), nil
+	}
+	n, err := w.ResponseWriter.Write(b)
+	_ = w.rc.Flush()
+	return n, err
 }
 
 // holdOnDisk holds the rest of r's body in a file on the scratch volume,
@@ -321,7 +436,7 @@ func holdOnDisk(w http.ResponseWriter, r *http.Request, b *heldBody, parts []io.
 			w.WriteHeader(http.StatusBadGateway)
 			return nil, 0, false, true
 		}
-		parts = append(parts, io.LimitReader(file, onDisk))
+		parts = append(parts, io.LimitReader(file, onDisk), &partRead{body: b, disk: true})
 	}
 	return parts, held, ended, false
 }

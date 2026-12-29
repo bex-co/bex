@@ -869,7 +869,7 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor == 1 && r.ProtoMinor == 0 && !hasToken(r.Header.Get("Connection"), "upgrade") {
 			keepAlive(w, r)
 		}
-		release, ok := holdBody(w, r, h.workspace)
+		answer, release, ok := holdBody(w, r, h.workspace)
 		if !ok {
 			return
 		}
@@ -877,7 +877,7 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h.workspace != "" {
 			w.Header()[edgeWorkspaceKey] = []string{h.workspace}
 		}
-		h.next.ServeHTTP(w, r)
+		h.next.ServeHTTP(answer, r)
 		return
 	}
 	h.redirect(w, r, host)

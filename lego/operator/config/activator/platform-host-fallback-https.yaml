@@ -11,6 +11,11 @@
 # operator's BEX_HTTPS_REDIRECT switch does not govern it. Synced a wave ahead
 # of the Ingress that names it, because Traefik disables a router whose
 # middleware is missing.
+#
+# The workspace names the share of the edge pod's room a request body held on
+# this route takes (the plugin's hold.go), as an App's redirect names the App's
+# workspace. No workspace is behind this route, so the name is its own, apart
+# from the sandbox ports' (config/sandbox-ports/ingressroute.yaml).
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -23,3 +28,4 @@ spec:
     bexClientIPHeaders:
       httpsRedirect: true
       platformFallback: true
+      workspace: platform-host-fallback

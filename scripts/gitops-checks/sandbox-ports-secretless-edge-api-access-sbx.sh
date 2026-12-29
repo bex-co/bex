@@ -63,8 +63,8 @@ for render in "$tmp/bex-operator-prod.yaml" "$tmp/bex-operator-default.yaml"; do
   # The edge answers with the request's Rndr-Id itself, on all but its 404
   # (w9/163), so the route must drop the entrypoint's and exist before it.
   sp_rndr="$(yq -N -o=json -I=0 'select(.kind == "Middleware" and .metadata.name == "bex-sandbox-ports-rndr-id") | {"plugin": .spec.plugin, "wave": .metadata.annotations["argocd.argoproj.io/sync-wave"]}' "$render" | jq -cS .)"
-  [ "$sp_rndr" = '{"plugin":{"bexClientIPHeaders":{"dropRndrID":true,"httpsRedirect":true}},"wave":"-1"}' ] || {
-    echo "FAIL: bex-sandbox-ports-rndr-id Middleware in $render_name is '$sp_rndr', want httpsRedirect with dropRndrID at sync wave -1" >&2
+  [ "$sp_rndr" = '{"plugin":{"bexClientIPHeaders":{"dropRndrID":true,"httpsRedirect":true,"workspace":"sandbox-ports"}},"wave":"-1"}' ] || {
+    echo "FAIL: bex-sandbox-ports-rndr-id Middleware in $render_name is '$sp_rndr', want httpsRedirect with dropRndrID and the workspace sandbox-ports, its own share of the edge's room for held bodies, at sync wave -1" >&2
     fail=1
   }
   sp_resolve="$(yq -N -o=json -I=0 'select(.kind == "Deployment" and .metadata.name == "bex-api")' "$render" | jq -cS '

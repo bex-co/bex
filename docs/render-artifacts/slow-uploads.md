@@ -75,7 +75,7 @@ Measured on 2026-12-26 for [w37/m1148](../../.pm/w37/blocked/m1148/README.md)'s 
 | 5,242,880,001 B | Cloudflare's `413 Payload Too Large`, 0.37 s after the last byte, then `close_notify` | never |
 | 5 GiB (twice) | the same `413`, once the client had sent about 5,000 MiB | never |
 
-Render documents no limit, and Cloudflare's documents up to 5 GB on its Enterprise plan. The `413` comes only once the limit has been read, whatever length the client declared. It is 167 bytes of `text/html; charset=UTF-8` with `Connection: close`, Cloudflare's never-cache headers and a `cf-ray`, and no `rndr-id`.
+Render documents no limit, and Cloudflare's documents up to 5 GB on its Enterprise plan. The `413` comes only once the limit has been read, whatever length the client declared. It is 167 bytes of `text/html; charset=UTF-8` with `Connection: close`, Cloudflare's never-cache headers and a `cf-ray`, and no `rndr-id`. The table's bodies all declared their length. A chunked body past the limit was not measured: a smaller one reaches the origin with a `Content-Length` ([below](#framing-headers-and-http2)), so Render's edge holds it whole too, and bex gives it the same limit and the same answer.
 
 ### Framing, headers and HTTP/2
 

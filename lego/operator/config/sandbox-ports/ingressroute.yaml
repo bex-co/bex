@@ -60,7 +60,9 @@ spec:
 # edge answers. The edge puts the request's back on every answer but its own
 # 404, which carries none on Render (w9/163): only it can tell that 404 from an
 # app's. Synced a wave ahead of the route, because Traefik disables a router
-# whose middleware is missing.
+# whose middleware is missing. The workspace names the route's own share of the
+# edge pod's room for held request bodies, apart from the platform-host
+# fallback's (config/activator/platform-host-fallback-https.yaml).
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -73,3 +75,4 @@ spec:
     bexClientIPHeaders:
       httpsRedirect: true
       dropRndrID: true
+      workspace: sandbox-ports

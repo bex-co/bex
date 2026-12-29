@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	networkingv1 "k8s.io/api/networking/v1"
@@ -79,10 +80,54 @@ func TestPlatformHostFallbackRouteIsTheLowestPriorityCatchAll(t *testing.T) {
 // platformFallbackRedirectSpec is the unknown-host fallback's redirect
 // (platform-host-fallback-https.yaml): httpsRedirectSpec's, whose
 // passed-through 404 also reads cf-cache-status DYNAMIC with no rndr-id, as
-// Render's no-such-service answer does (w4/m703).
+// Render's no-such-service answer does (w4/m703). The bodies it holds take a
+// share of their own.
 var platformFallbackRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
-	"bexClientIPHeaders": map[string]any{"httpsRedirect": true, "platformFallback": true},
+	"bexClientIPHeaders": map[string]any{"httpsRedirect": true, "platformFallback": true, "workspace": "platform-host-fallback"},
 }}
+
+// The two shared routes that lead to no workspace, the unknown-host fallback
+// and the sandbox ports, hold request bodies in the edge pod's room each under
+// a name of its own, so uploads on one leave the other its share.
+func TestSharedRoutesHoldBodiesUnderNamesOfTheirOwn(t *testing.T) {
+	names := map[string]string{}
+	for _, file := range []string{
+		filepath.Join("activator", "platform-host-fallback-https.yaml"),
+		filepath.Join("sandbox-ports", "ingressroute.yaml"),
+	} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "config", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for doc := range strings.SplitSeq(string(raw), "\n---\n") {
+			var mw struct {
+				Kind string `json:"kind"`
+				Spec struct {
+					Plugin map[string]struct {
+						HTTPSRedirect bool   `json:"httpsRedirect"`
+						Workspace     string `json:"workspace"`
+					} `json:"plugin"`
+				} `json:"spec"`
+			}
+			if err := yaml.Unmarshal([]byte(doc), &mw); err != nil {
+				t.Fatal(err)
+			}
+			config := mw.Spec.Plugin[clientIPHeadersPluginKey]
+			if mw.Kind != "Middleware" || !config.HTTPSRedirect {
+				continue
+			}
+			found++
+			if other, taken := names[config.Workspace]; config.Workspace == "" || taken {
+				t.Errorf("%s holds bodies under %q, as %q does; want a name of its own", file, config.Workspace, other)
+			}
+			names[config.Workspace] = file
+		}
+		if found != 1 {
+			t.Errorf("%s has %d redirect Middlewares, want 1", file, found)
+		}
+	}
+}
 
 func readYAML(t *testing.T, path string, into any) {
 	t.Helper()

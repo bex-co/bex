@@ -63,7 +63,7 @@ GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B85"
 
 
 def dynamic_config(port):
-    """The file provider's routes: both entrypoints, through a tenant route's redirect instance, to the app."""
+    """The file provider's route: through the middlewares a web service's route has, in their order, to the app."""
     return f"""
 http:
   middlewares:
@@ -76,11 +76,21 @@ http:
         bexClientIPHeaders:
           httpsRedirect: true
           workspace: {WORKSPACE}
+    compress:
+      compress:
+        encodings: [gzip]
+        includedContentTypes: [text/html, text/plain]
+        minResponseBodyBytes: 48
+    origin-server:
+      plugin:
+        bexClientIPHeaders:
+          originServer: true
+          noDeploy: true
   routers:
     websecure:
       rule: PathPrefix(`/`)
       entryPoints: [websecure]
-      middlewares: [tenant]
+      middlewares: [tenant, compress, origin-server]
       service: backend
       tls: {{}}
   services:
@@ -107,20 +117,49 @@ class App(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         seen = {"at": time.monotonic(), "path": self.path, "length": self.headers.get("Content-Length"),
                 "coding": self.headers.get("Transfer-Encoding"), "expect": self.headers.get("Expect")}
-        want, got = int(self.headers.get("Content-Length") or 0), 0
+        chunked = seen["coding"] == "chunked"
+        got, whole = self.read_chunked() if chunked else self.read_exactly(int(seen["length"] or 0))
+        seen["bytes"], seen["whole"] = got, whole
+        self.server.seen.append(seen)
+        if chunked and not whole:
+            self.close_connection = True
+            return
+        if self.path == "/slow":
+            time.sleep(2 * GAP)
+        self.reply(b"got=%d" % got)
+
+    def read_exactly(self, want):
+        """Read want bytes of the body: (bytes read, whether all came)."""
+        got = 0
         while got < want:
             chunk = self.rfile.read1(min(want - got, MIB))
             if not chunk:
                 break
             got += len(chunk)
-        seen["bytes"] = got
-        self.server.seen.append(seen)
-        if self.path == "/slow":
-            time.sleep(2 * GAP)
-        self.reply(b"got=%d" % got)
+        return got, got == want
+
+    def read_chunked(self):
+        """Read a chunked body: (bytes read, whether its last chunk came)."""
+        total = 0
+        try:
+            while True:
+                line = self.rfile.readline()
+                if not line.endswith(b"\r\n"):
+                    return total, False
+                size = int(line.split(b";")[0], 16)
+                got, whole = self.read_exactly(size)
+                total += got
+                if not whole or self.rfile.read(2) != b"\r\n":
+                    return total, False
+                if not size:
+                    return total, True
+        except OSError:
+            return total, False
 
     def reply(self, body):
         self.send_response(200)
+        # A type the edge does not compress, so the answer keeps its length.
+        self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -476,6 +515,59 @@ class EdgeUploadTest(unittest.TestCase):
         self.assertIn(b"<center><h1>413 Payload Too Large</h1></center>", body)
         self.assertEqual(self.uploads("/too-large"), [])
 
+    def test_an_unsized_body_past_the_largest_gets_the_same_413(self):
+        # Past the workspace's share it goes on as it arrives, so the app has
+        # part of it by the time it proves too large, and never the whole.
+        def chunks(size):
+            return b"".join(b"%x\r\n" % n + b"u" * n + b"\r\n" for n in [MIB] * (size // MIB) + [size % MIB] if n) + b"0\r\n\r\n"
+
+        port = self.ports["8443"]
+        answer, _, _, _ = send(port, [head("/unsized-largest", "Transfer-Encoding: chunked"), chunks(MAX_BODY)], 0, answer_wait=30)
+        self.assertIn(b"got=%d" % MAX_BODY, answer)
+        (seen,) = self.uploads("/unsized-largest")
+        self.assertEqual((seen["coding"], seen["whole"]), ("chunked", True), "want it passed on as it arrives")
+
+        declared, _, _, _ = send(port, [head("/declared", f"Content-Length: {MAX_BODY + 1}"), b"t" * (MAX_BODY + 1)], 0, answer_wait=30)
+        answer, _, _, _ = send(port, [head("/unsized", "Transfer-Encoding: chunked"), chunks(MAX_BODY + 1)], 0, answer_wait=30)
+
+        def shape(answer):
+            """The answer but for its date and its ray."""
+            return [line for line in answer.split(b"\r\n") if not line.lower().startswith((b"date:", b"cf-ray:"))]
+
+        self.assertTrue(answer.startswith(b"HTTP/1.1 413 Payload Too Large\r\n"), answer[:200])
+        self.assertEqual(shape(answer), shape(declared))
+        deadline = time.monotonic() + 10
+        while not self.uploads("/unsized") and time.monotonic() < deadline:
+            time.sleep(0.05)
+        (seen,) = self.uploads("/unsized")
+        self.assertFalse(seen["whole"], "the app read a body past the largest as whole")
+
+    def metrics(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.ports['9102']}/metrics", timeout=5) as response:
+            return response.read().decode()
+
+    def held(self):
+        """The bytes of bodies the edge holds now, in memory and on disk."""
+        return sum(int(line.split()[-1]) for line in self.metrics().splitlines() if line.startswith("bex_edge_hold_bytes{"))
+
+    def test_a_held_bodys_room_is_free_once_the_app_has_it(self):
+        size = 12 * MIB  # past memory, so both rooms
+        sock = tls(self.ports["8443"], ["http/1.1"])
+        try:
+            sock.sendall(head("/slow", f"Content-Length: {size}") + b"r" * size)
+            deadline = time.monotonic() + 10
+            while not any(s["bytes"] == size for s in self.uploads("/slow")) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            # The app has read it and answers only two gaps later.
+            deadline = time.monotonic() + GAP
+            while (held := self.held()) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            answer, _, _ = wait(sock, 4 * GAP)
+        finally:
+            sock.close()
+        self.assertEqual(held, 0, "the edge held room for a body the app has read")
+        self.assertIn(b"got=%d" % size, answer)
+
     def test_the_wait_for_the_answer_and_a_websocket_keep_no_gap(self):
         answer, _, _, _ = send(self.ports["8443"], [head("/slow", "Content-Length: 2") + b"ok"], 0, answer_wait=4 * GAP)
         self.assertIn(b"got=2", answer)
@@ -542,8 +634,7 @@ class EdgeUploadTest(unittest.TestCase):
         self.assertEqual(self.uploads("/h2-loop") + self.uploads("/h2-foo"), [])
 
     def test_the_hold_reports_its_room(self):
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.ports['9102']}/metrics", timeout=5) as response:
-            metrics = response.read().decode()
+        metrics = self.metrics()
         self.assertIn(f'bex_edge_hold_limit_bytes{{store="disk"}} {POD_DISK}', metrics)
         self.assertIn('bex_edge_hold_bytes{store="memory"} ', metrics)
         self.assertIn("bex_edge_hold_overflows_total ", metrics)

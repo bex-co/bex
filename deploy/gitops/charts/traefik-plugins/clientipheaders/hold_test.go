@@ -23,6 +23,8 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,8 +79,8 @@ func holdRooms(t *testing.T, memory, disk, share, maxBody int64) {
 	t.Cleanup(func() { holdMemory, holdDisk, holdLimit = savedMemory, savedDisk, savedLimit })
 }
 
-// holdEdge is a tenant route's redirect instance for workspace, in front of
-// a reverse proxy to app.
+// holdEdge is a web service's route: the redirect instance for workspace, then
+// the origin-server one, in front of a reverse proxy to app.
 func holdEdge(t *testing.T, app http.Handler, workspace string) *httptest.Server {
 	t.Helper()
 	backend := httptest.NewServer(app)
@@ -97,7 +99,11 @@ func holdEdge(t *testing.T, app http.Handler, workspace string) *httptest.Server
 		}
 		proxy.ServeHTTP(w, r)
 	})
-	h, err := New(context.Background(), next, &Config{HTTPSRedirect: true, Workspace: workspace}, "https")
+	origin, err := New(context.Background(), next, &Config{OriginServer: true}, "origin-server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(context.Background(), origin, &Config{HTTPSRedirect: true, Workspace: workspace}, "https")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +198,7 @@ func TestHoldHasNo100WrittenOverHTTP2(t *testing.T) {
 	r.Body = &orderBody{r: strings.NewReader("abc"), events: &events}
 	r.ContentLength = 3
 	r = r.WithContext(context.WithValue(r.Context(), noContinueKey, func() { events = append(events, "no-100") }))
-	release, ok := holdBody(httptest.NewRecorder(), r, "tea-test")
+	_, release, ok := holdBody(httptest.NewRecorder(), r, "tea-test")
 	if !ok {
 		t.Fatal("the hold answered the request")
 	}
@@ -295,6 +301,213 @@ func TestHoldSharesThePodsRoom(t *testing.T) {
 	status, _, last = holdSend(t, other, 200*time.Millisecond, holdHead("Content-Length: 1200")+a[:600], b[:600])
 	if seen = app.requests(); status != "200 OK" || len(seen) != 2 || seen[1].at.Before(last) || seen[1].body != a[:600]+b[:600] {
 		t.Errorf("another workspace's body: %q, the app saw %d requests; want it held whole", status, len(seen))
+	}
+}
+
+// An unsized body that passes on before it is whole is held to the largest
+// too: at the largest it reaches the app whole, and past it the client gets
+// the answer a declared length gets, over HTTP/1.1 and HTTP/2, while the app
+// never reads the body as whole.
+func TestHoldRefusesAnUnsizedBodyPastTheLargestOnceItPassedOn(t *testing.T) {
+	// A share of 2 KiB on disk, below the largest body, as in production.
+	holdRooms(t, 1<<10, 8<<10, 4, 6000)
+	cut := make(chan error, 8)
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, err := io.Copy(io.Discard, r.Body)
+		cut <- err
+		_, _ = io.WriteString(w, "got="+strconv.FormatInt(n, 10))
+	})
+	edge := holdEdge(t, app, "tea-test")
+	client := edge.Client()
+	h2 := httptest.NewUnstartedServer(edge.Config.Handler)
+	h2.EnableHTTP2 = true
+	h2.StartTLS()
+	t.Cleanup(h2.Close)
+	post := func(url string, client *http.Client, size int, sized bool) (*http.Response, string) {
+		t.Helper()
+		body := io.Reader(strings.NewReader(strings.Repeat("a", size)))
+		if !sized {
+			body = io.MultiReader(body) // no length the client can name
+		}
+		r, err := http.NewRequest(http.MethodPost, url, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Host = "probe.onbex.co"
+		r.Header.Set("X-Forwarded-Proto", "https")
+		r.Header.Set("Cf-Ray", "0123456789abcdef-FRA")
+		res, err := client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		answer, _ := io.ReadAll(res.Body)
+		return res, string(answer)
+	}
+	for _, server := range []struct {
+		url    string
+		client *http.Client
+	}{{edge.URL, client}, {h2.URL, h2.Client()}} {
+		overflows, refusals := holdOverflows.Load(), holdRefusals.Load()
+		res, answer := post(server.url, server.client, 6000, false)
+		if res.StatusCode != http.StatusOK || answer != "got=6000" {
+			t.Errorf("%s: a body of the largest: %q %q", res.Proto, res.Status, answer)
+		}
+		if err := <-cut; err != nil {
+			t.Errorf("%s: the app read a body of the largest with %v", res.Proto, err)
+		}
+		if got := holdOverflows.Load(); got != overflows+1 {
+			t.Fatalf("%s: overflows %d; want one more than %d: the body must pass on before it is whole", res.Proto, got, overflows)
+		}
+		want, wantBody := post(server.url, server.client, 6001, true)
+		for _, size := range []int{6001, 20000} {
+			res, answer = post(server.url, server.client, size, false)
+			if res.StatusCode != http.StatusRequestEntityTooLarge || answer != tooLargeBody || answer != wantBody {
+				t.Errorf("%s: %d B: %q %q; want Cloudflare's 413 page", res.Proto, size, res.Status, answer)
+			}
+			want.Header.Del("Date")
+			res.Header.Del("Date")
+			if !reflect.DeepEqual(res.Header, want.Header) || res.Close != want.Close {
+				t.Errorf("%s: %d B: header %v; want a declared length's %v", res.Proto, size, res.Header, want.Header)
+			}
+			if err := <-cut; err == nil {
+				t.Errorf("%s: %d B: the app read the body as whole", res.Proto, size)
+			}
+		}
+		if got := holdRefusals.Load(); got != refusals+3 {
+			t.Errorf("%s: refusals %d; want three more than %d", res.Proto, got, refusals)
+		}
+	}
+	holdIdle(t)
+}
+
+// An app that ends its connection with no answer while an unsized body is on
+// its way to it is answered as for any other request.
+func TestHoldAnswersAnAppThatGoesAwayDuringAnUnsizedBody(t *testing.T) {
+	holdRooms(t, 1<<10, 8<<10, 4, 6000)
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			_ = conn.Close()
+		}
+	})
+	edge := holdEdge(t, app, "tea-test")
+	body := strings.Repeat("a", 5000)
+	status, _, _ := holdSend(t, edge, 0, holdHead("Transfer-Encoding: chunked")+"1388\r\n"+body+"\r\n0\r\n\r\n")
+	if status != "502 Bad Gateway" {
+		t.Errorf("answer %q; want the proxy's 502", status)
+	}
+	holdIdle(t)
+}
+
+// An app that starts its answer before an unsized body proves too large keeps
+// it, its head and each piece flushed as the app sends them, and the stream
+// then ends short.
+func TestHoldKeepsAnAnswerStartedBeforeTheBodyPassedTheLargest(t *testing.T) {
+	holdRooms(t, 1<<10, 8<<10, 4, 6000)
+	headRead := make(chan struct{})
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = http.NewResponseController(w).EnableFullDuplex()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-headRead
+		_, _ = io.WriteString(w, "data: started\n\n")
+		w.(http.Flusher).Flush()
+		_, _ = io.Copy(io.Discard, r.Body)
+	})
+	edge := holdEdge(t, app, "tea-test")
+	conn, err := net.Dial("tcp", edge.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	chunk := func(n int) string { return strconv.FormatInt(int64(n), 16) + "\r\n" + strings.Repeat("a", n) + "\r\n" }
+	_, _ = io.WriteString(conn, holdHead("Transfer-Encoding: chunked")+chunk(3000))
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	close(headRead)
+	if err != nil {
+		t.Fatalf("no answer while the body is still on its way: %v", err)
+	}
+	piece := make([]byte, len("data: started\n\n"))
+	if _, err := io.ReadFull(res.Body, piece); err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("%q, first piece %q, %v", res.Status, piece, err)
+	}
+	_, _ = io.WriteString(conn, chunk(4000)+"0\r\n\r\n")
+	if rest, err := io.ReadAll(res.Body); err == nil || len(rest) != 0 {
+		t.Errorf("after the largest the stream read %q, %v; want it cut short", rest, err)
+	}
+}
+
+// The room of a held body comes back once the proxy has read it, in memory,
+// each part of it, and on disk, while the app is still answering.
+func TestHoldGivesRoomBackAsTheBodyIsRead(t *testing.T) {
+	const size = 3*holdStep + 1000
+	for _, tc := range []struct {
+		name   string
+		memory int64
+	}{{"in memory", 1 << 20}, {"on disk", 1 << 10}, {"in both", 2 * holdStep}} {
+		t.Run(tc.name, func(t *testing.T) {
+			holdRooms(t, tc.memory, 2<<20, 1, 1<<20)
+			read, end := make(chan struct{}), make(chan struct{})
+			app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: open\n\n")
+				w.(http.Flusher).Flush()
+				close(read)
+				<-end
+			})
+			edge := holdEdge(t, app, "tea-test")
+			done := make(chan string)
+			go func() {
+				status, _, _ := holdSend(t, edge, 0, holdHead("Content-Length: "+strconv.Itoa(size))+strings.Repeat("a", size))
+				done <- status
+			}()
+			<-read
+			for deadline := time.Now().Add(2 * time.Second); holdMemory.held()+holdDisk.held() != 0 && time.Now().Before(deadline); {
+				time.Sleep(5 * time.Millisecond)
+			}
+			holdIdle(t)
+			close(end)
+			if status := <-done; status != "200 OK" {
+				t.Errorf("answer %q", status)
+			}
+			holdIdle(t)
+		})
+	}
+}
+
+// A body gives back no more than it took, however often its parts and its
+// request end and in whatever order, so another body's room is never freed.
+func TestHoldNeverFreesAnotherBodysRoom(t *testing.T) {
+	holdRooms(t, 1<<20, 1<<20, 1, 1<<20)
+	holdMemory.take("tea-test", 1000, 1) // another body's
+	holdDisk.take("tea-test", 1000, 1)
+	for _, releaseFirst := range []bool{false, true} {
+		file, err := os.CreateTemp(t.TempDir(), "body-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		holdMemory.take("tea-test", 300, 1)
+		holdDisk.take("tea-test", 700, 1)
+		b := &heldBody{workspace: "tea-test", memory: 300, disk: 700, file: file}
+		var parts []io.Reader // as holdBody hands them on
+		parts = append(parts, &partRead{body: b, memory: 200}, &partRead{body: b, disk: true})
+		if releaseFirst {
+			b.release()
+		}
+		for i := 0; i < 2; i++ { // Yaegi v0.16.1 cannot read "range 2"
+			if n, err := io.MultiReader(parts...).Read(make([]byte, 8)); n != 0 || err != io.EOF {
+				t.Errorf("a part's end read %d B, %v", n, err)
+			}
+		}
+		b.release()
+		b.release()
+		if m, d := holdMemory.held(), holdDisk.held(); m != 1000 || d != 1000 {
+			t.Errorf("release first %v: %d B in memory and %d B on disk held; want the other body's 1000 and 1000", releaseFirst, m, d)
+		}
 	}
 }
 
