@@ -57,11 +57,14 @@ const (
 	// maxHeldBodies is the most of all bodies an edge pod holds in memory at
 	// once.
 	maxHeldBodies = 256 << 20
-	// holdStep is the most of a body the edge makes room for in memory at a
-	// time, so a body takes memory only as it arrives.
-	holdStep = 64 << 10
-	// holdDiskStep is the same on disk.
-	holdDiskStep = 1 << 20
+	// holdFirstStep and holdStep are the least and the most of a body the edge
+	// makes room for in memory at a time (holdNext), so a body takes memory
+	// only as it arrives.
+	holdFirstStep = 4 << 10
+	holdStep      = 64 << 10
+	// holdDiskFirstStep and holdDiskStep are the same on disk.
+	holdDiskFirstStep = 64 << 10
+	holdDiskStep      = 1 << 20
 	// holdMaxBody is the largest body Render's edge passes on: 5000 MiB
 	// passed and one byte more got the 413 (captured 2026-12-26).
 	holdMaxBody = 5000 << 20
@@ -202,20 +205,39 @@ func (b *heldBody) give(memory int64, disk bool) {
 // release returns all b still holds.
 func (b *heldBody) release() { b.give(maxHeldBody, true) }
 
+// holdNext is the room the edge makes for a body's next bytes once held of it
+// are here: as much again, but at least first and at most most. So the room a
+// body takes follows what has arrived of it.
+func holdNext(held, first, most int64) int64 {
+	if held < first {
+		return first
+	}
+	if held > most {
+		return most
+	}
+	return held
+}
+
 // partRead follows a held part in the body the proxy reads: it gives the
 // part's room back and adds no byte, so the interpreter runs once a part. One
-// serves every part in memory, each but the last a holdStep long: Yaegi
-// v0.16.1, which production's edge runs this in, reads every literal a loop
-// appends to a []io.Reader as the last one, and panics on a Read whose
-// parameter has no name.
+// serves every part in memory, each but the last as long as holdNext made it
+// after the parts before, which are read: Yaegi v0.16.1, which production's
+// edge runs this in, reads every literal a loop appends to a []io.Reader as
+// the last one, and panics on a Read whose parameter has no name.
 type partRead struct {
-	body   *heldBody
-	memory int64
-	disk   bool
+	body *heldBody
+	read int64 // the length of the parts in memory already read
+	disk bool
 }
 
 func (p *partRead) Read(_ []byte) (int, error) {
-	p.body.give(p.memory, p.disk)
+	if p.disk {
+		p.body.give(0, true)
+		return 0, io.EOF
+	}
+	part := holdNext(p.read, holdFirstStep, holdStep)
+	p.read += part
+	p.body.give(part, false)
 	return 0, io.EOF
 }
 
@@ -261,12 +283,12 @@ func holdBody(w http.ResponseWriter, r *http.Request, workspace string) (answer 
 		return nil, nil, false
 	}
 	b := &heldBody{workspace: workspace}
-	read := &partRead{body: b, memory: holdStep}
+	read := &partRead{body: b}
 	var parts []io.Reader
 	var held int64
 	ended := false
 	for !ended && held < maxHeldBody {
-		size := int64(holdStep)
+		size := holdNext(held, holdFirstStep, holdStep)
 		if r.ContentLength >= 0 && r.ContentLength-held < size {
 			size = r.ContentLength - held + 1 // the rest, and a byte to read its end
 		}
@@ -402,7 +424,7 @@ func holdOnDisk(w http.ResponseWriter, r *http.Request, b *heldBody, parts []io.
 	var onDisk int64
 	ended := false
 	for !ended {
-		size := int64(holdDiskStep)
+		size := holdNext(held, holdDiskFirstStep, holdDiskStep)
 		if r.ContentLength >= 0 && r.ContentLength-held < size {
 			size = r.ContentLength - held + 1
 		}

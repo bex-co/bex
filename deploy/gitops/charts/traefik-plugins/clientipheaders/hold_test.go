@@ -440,6 +440,169 @@ func TestHoldKeepsAnAnswerStartedBeforeTheBodyPassedTheLargest(t *testing.T) {
 	}
 }
 
+// stalledBody is a body whose client has sent some bytes and keeps the rest
+// to itself until end is closed, when the body ends.
+type stalledBody struct {
+	sent int
+	end  chan struct{}
+}
+
+func (b *stalledBody) Read(p []byte) (int, error) {
+	if b.sent == 0 {
+		<-b.end
+		return 0, io.EOF
+	}
+	n := len(p)
+	if n > b.sent {
+		n = b.sent
+	}
+	b.sent -= n
+	return n, nil
+}
+
+func (b *stalledBody) Close() error { return nil }
+
+// holdUnsized holds a body of no declared length for workspace, and returns
+// the request that passes on and what gives its room back.
+func holdUnsized(workspace string, body io.ReadCloser) (*http.Request, func(), bool) {
+	r := httptest.NewRequest(http.MethodPost, "https://probe.onbex.co/upload", nil)
+	r.Body = body
+	r.ContentLength = -1
+	_, release, ok := holdBody(httptest.NewRecorder(), r, workspace)
+	return r, release, ok
+}
+
+// holdSettles waits until the pod holds want bytes in memory and on disk.
+func holdSettles(t *testing.T, memory, disk int64) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); holdMemory.held() != memory || holdDisk.held() != disk; {
+		if time.Now().After(deadline) {
+			t.Fatalf("the pod holds %d B in memory and %d B on disk; want %d and %d", holdMemory.held(), holdDisk.held(), memory, disk)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// The room a body on its way takes follows the bytes that have arrived: what
+// is held, and as much again for what comes next, between the first step and
+// the largest, in memory and on disk.
+func TestHoldMakesRoomAsABodyArrives(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		room         int64
+		sent         int
+		memory, disk int64
+	}{
+		{"a byte", maxHeldBodies, 1, 4 << 10, 0},
+		{"the first step", maxHeldBodies, 4 << 10, 8 << 10, 0},
+		{"20 KiB", maxHeldBodies, 20 << 10, 32 << 10, 0},
+		{"1 MiB", maxHeldBodies, 1 << 20, 1<<20 + 64<<10, 0},
+		{"past memory", maxHeldBodies, maxHeldBody, maxHeldBody, 1 << 20},
+		{"a byte, on disk", 1, 1, 0, 64 << 10},
+		{"200 KiB, on disk", 1, 200 << 10, 0, 256 << 10},
+		{"3 MiB, on disk", 1, 3 << 20, 0, 4 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			holdRooms(t, tc.room, holdPodDisk, 1, holdMaxBody)
+			body := &stalledBody{sent: tc.sent, end: make(chan struct{})}
+			done := make(chan int64)
+			go func() {
+				r, release, _ := holdUnsized("tea-test", body)
+				release()
+				done <- r.ContentLength
+			}()
+			holdSettles(t, tc.memory, tc.disk)
+			close(body.end)
+			if length := <-done; length != int64(tc.sent) {
+				t.Errorf("the body passed on with length %d; want %d, held whole", length, tc.sent)
+			}
+			holdIdle(t)
+		})
+	}
+}
+
+// At production's limits, bodies that have only started to arrive leave an
+// edge pod's disk alone and most of its memory free, so each workspace's next
+// upload is still held whole.
+func TestHoldKeepsRoomBesideStartedBodies(t *testing.T) {
+	holdRooms(t, maxHeldBodies, holdPodDisk, holdShare, holdMaxBody)
+	const each = 1536
+	workspaces := []string{"tea-a", "tea-b", "tea-c", "tea-d"}
+	end := make(chan struct{})
+	var started sync.WaitGroup
+	for _, workspace := range workspaces {
+		for i := 0; i < each; i++ {
+			started.Add(1)
+			go func(workspace string) {
+				defer started.Done()
+				if _, release, ok := holdUnsized(workspace, &stalledBody{sent: 1, end: end}); ok {
+					release()
+				}
+			}(workspace)
+		}
+	}
+	holdSettles(t, 24<<20, 0)
+	for _, workspace := range workspaces {
+		const size = 9 << 20 // past what memory holds of one body
+		r, release, ok := holdUnsized(workspace, &countedBody{left: size})
+		if !ok || r.ContentLength != size {
+			t.Errorf("%s's next upload passed on with length %d, %v; want it held whole", workspace, r.ContentLength, ok)
+		}
+		if ok {
+			release()
+		}
+	}
+	close(end)
+	started.Wait()
+	holdIdle(t)
+}
+
+// At production's largest body, one of no declared length that passes on
+// before it is whole reaches its end at the app at 5,000 MiB, and fails there
+// when it is longer.
+func TestHoldCapsAnUnsizedBodyAtProductionsLargest(t *testing.T) {
+	holdRooms(t, 1<<10, 4<<20, holdShare, holdMaxBody)
+	for _, size := range []int64{holdMaxBody, holdMaxBody + 1<<20} {
+		r, release, ok := holdUnsized("tea-test", &countedBody{left: size})
+		if !ok || r.ContentLength != -1 {
+			t.Fatalf("%d B: passed on %v with length %d; want it on its way", size, ok, r.ContentLength)
+		}
+		n, err := io.Copy(io.Discard, r.Body)
+		release()
+		if n != 5000<<20 || (err == nil) != (size == holdMaxBody) {
+			t.Errorf("%d B: the app reads %d B, %v; want 5,000 MiB, whole only when that is all of it", size, n, err)
+		}
+	}
+	holdIdle(t)
+}
+
+// Each held part's room comes back as the proxy reads past it, no sooner.
+func TestHoldGivesBackEachPartAsItIsRead(t *testing.T) {
+	holdRooms(t, 1<<20, 1<<20, 1, 1<<20)
+	const size = 200 << 10
+	r, release, ok := holdUnsized("tea-test", io.NopCloser(strings.NewReader(strings.Repeat("a", size))))
+	if !ok || r.ContentLength != size {
+		t.Fatalf("held %v, length %d", ok, r.ContentLength)
+	}
+	// Parts of 4, 4, 8, 16, 32, 64 and 64 KiB, and the last 8.
+	read := int64(0)
+	for _, part := range []int64{4 << 10, 4 << 10, 8 << 10, 16 << 10, 32 << 10, 64 << 10, 64 << 10} {
+		if _, err := io.CopyN(io.Discard, r.Body, part); err != nil {
+			t.Fatal(err)
+		}
+		read += part
+		if held := holdMemory.held(); held < size-read || held > size-read+part {
+			t.Errorf("after %d B of %d the pod holds %d B", read, size, held)
+		}
+	}
+	if n, err := io.Copy(io.Discard, r.Body); err != nil || n != size-read {
+		t.Errorf("the last part read %d B, %v; want %d", n, err, size-read)
+	}
+	holdIdle(t)
+	release()
+	holdIdle(t)
+}
+
 // The room of a held body comes back once the proxy has read it, in memory,
 // each part of it, and on disk, while the app is still answering.
 func TestHoldGivesRoomBackAsTheBodyIsRead(t *testing.T) {
@@ -490,11 +653,11 @@ func TestHoldNeverFreesAnotherBodysRoom(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		holdMemory.take("tea-test", 300, 1)
+		holdMemory.take("tea-test", holdFirstStep+100, 1)
 		holdDisk.take("tea-test", 700, 1)
-		b := &heldBody{workspace: "tea-test", memory: 300, disk: 700, file: file}
+		b := &heldBody{workspace: "tea-test", memory: holdFirstStep + 100, disk: 700, file: file}
 		var parts []io.Reader // as holdBody hands them on
-		parts = append(parts, &partRead{body: b, memory: 200}, &partRead{body: b, disk: true})
+		parts = append(parts, &partRead{body: b}, &partRead{body: b, disk: true})
 		if releaseFirst {
 			b.release()
 		}

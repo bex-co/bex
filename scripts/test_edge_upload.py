@@ -568,6 +568,22 @@ class EdgeUploadTest(unittest.TestCase):
         self.assertEqual(held, 0, "the edge held room for a body the app has read")
         self.assertIn(b"got=%d" % size, answer)
 
+    def test_a_started_body_takes_room_as_it_arrives(self):
+        bodies, room = 20, 4096  # hold.go's holdFirstStep
+        socks = []
+        try:
+            for _ in range(bodies):
+                socks.append(tls(self.ports["8443"], ["http/1.1"]))
+                socks[-1].sendall(head("/started", f"Content-Length: {12 * MIB}") + b"s")
+            deadline = time.monotonic() + GAP / 2
+            while (held := self.held()) != bodies * room and time.monotonic() < deadline:
+                time.sleep(0.02)
+        finally:
+            for sock in socks:
+                sock.close()
+        self.assertEqual(held, bodies * room, "a body's first byte takes the first step of the edge's room")
+        self.assertEqual(self.uploads("/started"), [])
+
     def test_the_wait_for_the_answer_and_a_websocket_keep_no_gap(self):
         answer, _, _, _ = send(self.ports["8443"], [head("/slow", "Content-Length: 2") + b"ok"], 0, answer_wait=4 * GAP)
         self.assertIn(b"got=2", answer)
