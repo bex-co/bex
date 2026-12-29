@@ -266,14 +266,15 @@ image:
   # ends an answer that has started, as if whole, and a WebSocket, once the
   # app sends nothing for the default ServersTransport's responseGapTimeout,
   # as Render's edge does (w37/071), and an answer with no-transform goes
-  # uncompressed where Render's edge encodes none (w8-routine/555)
+  # uncompressed where Render's edge encodes none (w8-routine/555), and "*"
+  # in an Accept-Encoding names no coding, as there (w8-routine/557)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.44-f0680c652520. The chart uses the version before
+  # traefik-3.7.17-bex.45-c7c532455c75. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:02a104e0bfc270a7319bc18e374056546e2337c2c8452b3f8450b5f9372a02bc
+  tag: v3.7.17@sha256:093f4a985514f3010a81818fb11bbd05c33a71d25ee8ffb0a4f650b31cc3e69f
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

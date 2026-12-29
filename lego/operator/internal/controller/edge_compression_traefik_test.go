@@ -42,7 +42,7 @@ import (
 // edgeTraefikImage is the Traefik the deployed chart runs: the `image` pin in
 // deploy/gitops/base/values/traefik.values.yaml (w8/m145), bex's own build
 // since w8-routine/m993.
-const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:02a104e0bfc270a7319bc18e374056546e2337c2c8452b3f8450b5f9372a02bc"
+const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:093f4a985514f3010a81818fb11bbd05c33a71d25ee8ffb0a4f650b31cc3e69f"
 
 // edgeTraefikRunImage is the image the actual-proxy gates run:
 // edgeTraefikImage, or BEX_TRAEFIK_IMAGE, as scripts/test_edge_websocket.py
@@ -139,6 +139,7 @@ func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 		{name: "a browser offer gets gzip", path: "/text", acceptEncoding: "gzip, deflate, br, zstd", wantStatus: 200, wantEncoding: "gzip", want: text},
 		{name: "zstd only is identity", path: "/text", acceptEncoding: "zstd", wantStatus: 200, want: text},
 		{name: "no offer is identity", path: "/text", wantStatus: 200, want: text},
+		{name: "any coding names none", path: "/text", acceptEncoding: "*", wantStatus: 200, want: text},
 		{name: "refused coding is identity", path: "/text", acceptEncoding: "gzip;q=0, br;q=0", wantStatus: 200, want: text},
 		{name: "strong ETag kept off a web service's route", path: "/etag", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", wantETag: `"v1"`, want: text},
 		{name: "no-transform untouched", path: "/no-transform", acceptEncoding: "gzip", wantStatus: 200, wantETag: `"v1"`, want: text},

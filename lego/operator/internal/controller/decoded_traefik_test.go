@@ -48,11 +48,13 @@ import (
 // came. A browser, which takes Brotli, reads gzip where Render's edge writes
 // br, and a client that takes br alone the bytes (ADR018 § Deploys,
 // difference (3)). Under no-transform the edge decodes as ever and encodes
-// for no client, a browser among them (w8-routine/555). Over HTTPS on HTTP/1.1
-// and HTTP/2. bex.28 fails it: the edge decoded only the gzip its forwarder
-// asked for itself and passed every other coding on. So does bex.36, which
-// passed every br body on to a client that takes br, and bex.43, which gzipped
-// under no-transform. Opt-in: needs Docker.
+// for no client, a browser among them (w8-routine/555). "*" names no coding,
+// so a client that sends it alone reads as one that names none
+// (w8-routine/557). Over HTTPS on HTTP/1.1 and HTTP/2. bex.28 fails it: the
+// edge decoded only the gzip its forwarder asked for itself and passed every
+// other coding on. So does bex.36, which passed every br body on to a client
+// that takes br, bex.43, which gzipped under no-transform, and bex.44, which
+// passed gzip and br on to "*". Opt-in: needs Docker.
 func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read what the deployed Traefik build decodes")
@@ -92,16 +94,23 @@ func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 		{"GET", "/gzip", "br", "", decoded, framedChunked},
 		{"GET", "/gzip", "gzip;q=0", "", decoded, framedChunked},
 		{"GET", "/gzip", "gzip", "gzip", asItCame, framedLength},
+		{"GET", "/gzip", "*", "", decoded, framedChunked},
+		{"GET", "/gzip", "br;q=0, *", "", decoded, framedChunked},
+		{"GET", "/gzip", "gzip, *", "gzip", asItCame, framedLength},
+		{"GET", "/br", "*", "", decoded, framedChunked},
 		{"HEAD", "/gzip", "", "", none, framedNone},
 		{"HEAD", "/gzip", "gzip", "gzip", none, framedLength},
 		{"HEAD", "/br", "br", "br", none, framedLength},
 		{"HEAD", "/deflate", "", "", none, framedNone},
 		{"HEAD", "/deflate", "gzip", "gzip", none, framedNone},
+		{"HEAD", "/gzip", "*", "", none, framedNone},
+		{"HEAD", "/deflate", "*", "", none, framedNone},
 		{"HEAD", "/png-deflate", "gzip", "", none, framedNone},
 		{"GET", "/png-deflate", "gzip", "", decoded, framedChunked},
 		{"GET", "/untyped-deflate", "gzip", "", decoded, framedChunked},
 		{"GET", "/fake?ce=deflate", "", "", asItCame, framedLength},
 		{"GET", "/fake?ce=deflate", "gzip", "deflate", asItCame, framedLength},
+		{"GET", "/fake?ce=deflate", "*", "", asItCame, framedLength},
 		{"GET", "/fake?ce=gzip", "", "", asItCame, framedLength},
 		{"GET", "/fake?ce=gzip", "gzip", "gzip", asItCame, framedLength},
 		{"GET", "/fake?ce=gzip", browser, "gzip", asItCame, framedLength},
