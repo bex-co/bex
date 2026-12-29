@@ -160,7 +160,7 @@ bex-api sends each `usage_hourly` row to Stripe once, about two days after its h
 - Hours from S − 48 h on were never sent by the old cluster, except `agent_model_cost_microusd`, which it sent until about S − 1 h. Compare that meter in Stripe first when its rows in the recovered database reach past the floor.
 - Hours before P belong to the previous invoice. Once it is final, Stripe adds a late event to no invoice, so sending them bills nothing and only makes the meter summary wrong. While it is still a draft (up to 72 hours after P with the [grace rule](stripe-billing-setup.md#invoice-finalization-grace-rule)), S − 48 h alone decides.
 - The 48 h is the export seal ([ADR040 §3](../ADR040-billing-metronome.md)). If bex-api sends sooner than that by the time you read this, use its shortest delay instead.
-- If S is unknown, use the hour the new bex-api started, and treat everything from R on as possibly sent.
+- If S is unknown, read it from the old cluster's Prometheus data: the last increase of `bex_billing_operations_total{operation="meter_event",result="accepted"}`. Without that data, use the hour the new bex-api started, and treat everything from R on as possibly sent.
 
 The floor is also where a new Subscription starts (`BackdateStartDate`), so it sets the day new customers are billed on. A floor equal to P keeps them on everyone else's day; any other floor gives workspaces that join later a billing day of their own.
 
@@ -191,7 +191,7 @@ WHERE t.id = u.workspace_id AND NOT t.billing_excluded
 COMMIT;
 ```
 
-Example, 2026-12-18: the database came back as of 2026-12-15 09:24 UTC, the old cluster was still serving on 2026-12-17 at 06:33 UTC, and the floor was set to the rebuild, 2026-12-18 08:00 UTC. Of 12,689 rows below it, 592 worth $0.58 in all lay in the open period; the rest were zero, or in a closed period and probably sent already (w9-routine/165).
+Example, 2026-12-18: the database came back as of 2026-12-15 09:24 UTC, the old cluster was still serving on 2026-12-17 at 06:33 UTC, and the floor was set to the rebuild, 2026-12-18 08:00 UTC. Of 12,689 rows below it, 592 worth $0.58 in all lay in the open period; the rest were zero, or in a closed period. The old cluster's metrics later showed S as 2026-12-17 22:30 UTC, so it had sent every hour up to 2026-12-15 22:00, and P, 2026-12-16 00:00, was the right floor (w9-routine/165).
 
 ## A backup, or an installation, older than 2026-12-14
 
