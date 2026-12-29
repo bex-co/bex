@@ -27,7 +27,7 @@ resources:
   - coredns.yaml # kube-system/coredns Corefile: kubeadm's default plus the rewrite that resolves a slug starting with a digit (w22/068, docs/ADR041 D2)
   - tenant-headroom.yaml # negative-priority placeholder holding one standard slot warm, so rollout surge never mints a node the autoscaler then evicts it from (docs/ADR004-app-deployment.md § Rollout headroom)
   - cert-manager.yaml # automated Let's Encrypt TLS
-  - cert-manager-issuers.yaml # letsencrypt-staging + -prod ClusterIssuers (after cert-manager)
+  - cert-manager-issuers.yaml # the Let's Encrypt ClusterIssuers (after cert-manager)
   - cnpg-operator.yaml # CloudNativePG operator (Postgres)
   - barman-cloud-plugin.yaml # supported CNPG-I object-store backup/restore plugin
   - barman-cloud-objectstores.yaml # prod backup transports; local overlay excludes (no S3 creds)

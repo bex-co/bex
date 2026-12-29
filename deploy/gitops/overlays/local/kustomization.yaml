@@ -472,9 +472,8 @@ patches:
   # hosts, api/dashboard/ssh/auth/oauth.bex.co) whose DNS points at production,
   # so ACME here can only fail, and cert-manager's HTTP-01 self-check polls the
   # production URL every ~10s while the cluster runs; a developer machine kept
-  # a production free service awake that way. Both ClusterIssuers keep their
-  # names, so every consumer still gets a TLS Secret, but they sign it
-  # themselves. scripts/gitops-validate.sh renders and checks the result.
+  # a production free service awake that way. Every ClusterIssuer keeps its
+  # name, so every consumer still gets a TLS Secret, but signs it itself. scripts/gitops-validate.sh renders and checks the result.
   - patch: |-
       apiVersion: argoproj.io/v1alpha1
       kind: Application

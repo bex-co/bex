@@ -131,7 +131,7 @@ fi
 # is consumed by the onbex-dns01 Issuer alone; nothing else may reference it.
 stray_token_refs="$(git grep -lF 'cloudflare-dns-token' -- deploy lego scripts .github \
   | grep -vxF -e deploy/gitops/charts/onbex-default-tls/issuer.yaml \
-    -e scripts/ops/onbex-dns01-token-secret.sh -e scripts/ops/onbex-dns01-token-secret.test.sh \
+    -e scripts/ops/onbex-dns01-token-secret.sh -e scripts/ops/dns01-token-secret.test.sh \
     -e scripts/gitops-checks/production-onbex-co-wildcard-default-tls.sh -e .github/workflows/ssh-edge-liveness.yml || true)"
 if [ -n "$stray_token_refs" ]; then
   echo "FAIL: traefik/cloudflare-dns-token is referenced outside the onbex DNS-01 renewal path (docs/ADR093 D3): $stray_token_refs" >&2

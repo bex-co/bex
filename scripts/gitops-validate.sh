@@ -197,6 +197,7 @@ independent bash scripts/gitops-checks/monitoring-admits-its-callers.sh
 independent bash scripts/gitops-checks/sandbox-snapshot-jobs-admission-knows-its-nodes.sh
 independent bash scripts/gitops-checks/argocd-install-needs-no-patch.sh
 independent bash scripts/gitops-checks/kpack-controller-holds-only-build-rights.sh
+independent bash scripts/gitops-checks/wildcard-domains-use-their-own-dns01-zone.sh
 for i in "${!independent_pids[@]}"; do
   rc=0
   wait "${independent_pids[$i]}" || rc=$?

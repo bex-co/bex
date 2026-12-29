@@ -22,8 +22,8 @@ render_issuers() {
     | sort | paste -sd, -
 }
 for want in \
-  "local letsencrypt-prod|acme=false|selfSigned=true,letsencrypt-staging|acme=false|selfSigned=true" \
-  "prod letsencrypt-prod|acme=true|selfSigned=false,letsencrypt-staging|acme=true|selfSigned=false"; do
+  "local letsencrypt-dns01-delegated|acme=false|selfSigned=true,letsencrypt-prod|acme=false|selfSigned=true,letsencrypt-staging|acme=false|selfSigned=true" \
+  "prod letsencrypt-dns01-delegated|acme=true|selfSigned=false,letsencrypt-prod|acme=true|selfSigned=false,letsencrypt-staging|acme=true|selfSigned=false"; do
   overlay="${want%% *}"
   got="$(render_issuers "$overlay")" || got="the issuer chart did not render with the $overlay patches"
   if [ "$got" != "${want#* }" ]; then

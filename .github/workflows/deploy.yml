@@ -868,6 +868,13 @@ jobs:
           BEX_CLOUDFLARE_DNS_TOKEN: ${{ secrets.BEX_CLOUDFLARE_DNS_TOKEN }}
         run: bash scripts/ops/onbex-dns01-token-secret.sh --validate-only
 
+      # The same for the ACME delegation zone's token (docs/ADR005 § Wildcard
+      # domains).
+      - name: validate ACME delegation DNS-01 token
+        env:
+          BEX_ACME_DELEGATION_DNS_TOKEN: ${{ secrets.BEX_ACME_DELEGATION_DNS_TOKEN }}
+        run: bash scripts/ops/acme-delegation-token-secret.sh --validate-only
+
       # helm/oras read the ambient docker credential store; the chart mirror
       # below pushes to GHCR, so this job needs its own registry login.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1137,6 +1144,14 @@ jobs:
         env:
           BEX_CLOUDFLARE_DNS_TOKEN: ${{ secrets.BEX_CLOUDFLARE_DNS_TOKEN }}
         run: bash scripts/ops/onbex-dns01-token-secret.sh
+
+      # The letsencrypt-dns01-delegated ClusterIssuer writes wildcard custom
+      # domains' challenges with this one (docs/ADR005 § Wildcard domains).
+      - name: install ACME delegation DNS-01 token
+        if: ${{ env.SUPERSEDED != 'true' }}
+        env:
+          BEX_ACME_DELEGATION_DNS_TOKEN: ${{ secrets.BEX_ACME_DELEGATION_DNS_TOKEN }}
+        run: bash scripts/ops/acme-delegation-token-secret.sh
 
       # Bootstrap the Git-owned Issuer, Certificate and TLSStore right after
       # the token. Argo adopts the same manifests below, but waiting for a newly

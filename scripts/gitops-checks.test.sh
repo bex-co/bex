@@ -250,20 +250,35 @@ refuses $rights "> cluster-wide /secrets: get" \
   "$(grant bex-operator-day-to-day "" secrets get) | (select(.kind == \"ClusterRole\" and .metadata.name == \"bex-operator-day-to-day\") | .metadata.labels) = {\"servicebinding.io/controller\": \"true\"}" prod-apps
 refuses $rights "no render holds ClusterRole cluster-admin" \
   '(select(.kind == "ClusterRoleBinding" and .metadata.name == "bex-operator-day-to-day")) |= (.subjects = [{"kind": "Group", "name": "system:serviceaccounts"}] | .roleRef.name = "cluster-admin")' prod-apps
-# refuses_workflow MESSAGE SED_EDIT: the same check with deploy.yml changed by SED_EDIT.
+# refuses_workflow CHECK MESSAGE SED_EDIT: CHECK with deploy.yml changed by SED_EDIT.
 refuses_workflow() {
-  sed "$2" .github/workflows/deploy.yml >"$tmp/deploy.yml"
-  ! cmp -s .github/workflows/deploy.yml "$tmp/deploy.yml" || fail "the edit for $argocd changed nothing: $2"
-  if DEPLOY_WORKFLOW="$tmp/deploy.yml" GITOPS_RENDERS="$tmp/good" bash "scripts/gitops-checks/$argocd.sh" >"$tmp/out" 2>&1; then
-    fail "$argocd passes a deploy.yml with: $2"
+  sed "$3" .github/workflows/deploy.yml >"$tmp/deploy.yml"
+  ! cmp -s .github/workflows/deploy.yml "$tmp/deploy.yml" || fail "the edit for $1 changed nothing: $3"
+  if DEPLOY_WORKFLOW="$tmp/deploy.yml" GITOPS_RENDERS="$tmp/good" bash "scripts/gitops-checks/$1.sh" >"$tmp/out" 2>&1; then
+    fail "$1 passes a deploy.yml with: $3"
   fi
-  grep -qF "$1" "$tmp/out" || fail "$argocd did not say '$1': $(cat "$tmp/out")"
+  grep -qF "$2" "$tmp/out" || fail "$1 did not say '$2': $(cat "$tmp/out")"
 }
-refuses_workflow "patches a workload's scheduling after the apply" \
-  '/-f "$argo_manifest"/a\          kubectl -n argocd patch deployment "$d" --type strategic -p "$SCHED"'
-refuses_workflow "patches a workload's scheduling after the apply" \
-  '/-f "$argo_manifest"/a\          kubectl -n argocd patch statefulset argocd-application-controller --type strategic -p "$SCHED"'
-refuses_workflow "no longer applies the render" 's|bash scripts/ops/argocd-manifest.sh >|curl -o |'
+refuses_workflow $argocd "patches a workload's scheduling after the apply" \
+  $'/-f "$argo_manifest"/a\\\n          kubectl -n argocd patch deployment "$d" --type strategic -p "$SCHED"'
+refuses_workflow $argocd "patches a workload's scheduling after the apply" \
+  $'/-f "$argo_manifest"/a\\\n          kubectl -n argocd patch statefulset argocd-application-controller --type strategic -p "$SCHED"'
+refuses_workflow $argocd "no longer applies the render" 's|bash scripts/ops/argocd-manifest.sh >|curl -o |'
+delegated=wildcard-domains-use-their-own-dns01-zone
+delegated_solver='(select(.kind == "ClusterIssuer" and .metadata.name == "letsencrypt-dns01-delegated") | .spec.acme.solvers[0])'
+for edit in \
+  "del($delegated_solver.dns01.cnameStrategy)" \
+  "$delegated_solver.dns01.cloudflare.apiTokenSecretRef.name = \"onbex-token\"" \
+  "$delegated_solver.selector.dnsZones = [\"onbex.co\"]"; do
+  refuses $delegated "ClusterIssuer letsencrypt-dns01-delegated solves with" "$edit" argo-sources
+done
+refuses $delegated "renders no ClusterIssuer letsencrypt-dns01-delegated" \
+  'select(.metadata.name != "letsencrypt-dns01-delegated")' argo-sources
+for edit in \
+  '/acme-delegation-token-secret.sh --validate-only$/d' \
+  's/secrets.BEX_ACME_DELEGATION_DNS_TOKEN/secrets.BEX_CLOUDFLARE_DNS_TOKEN/'; do
+  refuses_workflow $delegated "must check the ACME delegation token before the write-back and install it after" "$edit"
+done
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"

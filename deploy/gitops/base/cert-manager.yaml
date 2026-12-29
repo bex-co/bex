@@ -1,7 +1,7 @@
 # cert-manager — automated TLS for the edge. Issues + renews Let's Encrypt certs
-# (stored durably as Secrets) for the Ingresses the bex operator creates. The two
-# ClusterIssuers (staging + prod) live in cert-manager-issuers.yaml (sync-wave 2,
-# after these CRDs exist).
+# (stored durably as Secrets) for the Ingresses the bex operator creates. The
+# ClusterIssuers live in cert-manager-issuers.yaml (sync-wave 2, after these CRDs
+# exist).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
