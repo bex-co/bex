@@ -424,11 +424,31 @@ func (s *conformSandboxStore) SandboxGroupMembers(context.Context, string) (map[
 }
 
 type conformSandboxAdmission struct {
-	s *conformSandboxStore
+	s  *conformSandboxStore
+	ws string
 }
 
 func (a conformSandboxAdmission) Members(context.Context) (map[string]store.SandboxGroupMember, error) {
 	return maps.Clone(a.s.members), nil
+}
+
+// The store lock is held across fn by WithSandboxAdmission, so these read
+// the maps directly, as Members and Bind do.
+func (a conformSandboxAdmission) EnsureDefault(context.Context, int) (store.SandboxGroup, error) {
+	for _, g := range a.s.groups {
+		if g.WorkspaceID == a.ws && g.IsDefault {
+			return g, nil
+		}
+	}
+	return store.SandboxGroup{}, store.ErrNotFound
+}
+
+func (a conformSandboxAdmission) Group(_ context.Context, id string) (store.SandboxGroup, error) {
+	g, ok := a.s.groups[id]
+	if !ok || g.WorkspaceID != a.ws {
+		return store.SandboxGroup{}, store.ErrNotFound
+	}
+	return g, nil
 }
 
 func (a conformSandboxAdmission) Bind(_ context.Context, sandboxID, groupID string, lease time.Time) error {
@@ -437,10 +457,10 @@ func (a conformSandboxAdmission) Bind(_ context.Context, sandboxID, groupID stri
 	return nil
 }
 
-func (s *conformSandboxStore) WithSandboxAdmission(_ context.Context, _ string, fn func(store.SandboxAdmission) error) error {
+func (s *conformSandboxStore) WithSandboxAdmission(_ context.Context, ws string, fn func(store.SandboxAdmission) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return fn(conformSandboxAdmission{s: s})
+	return fn(conformSandboxAdmission{s: s, ws: ws})
 }
 func (s *conformSandboxStore) SetSandboxSlotLease(context.Context, string, string, *time.Time) error {
 	return nil

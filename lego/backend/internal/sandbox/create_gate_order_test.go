@@ -230,8 +230,8 @@ func TestPaymentRefusedBuildCreateMeetsNoBuildLookup(t *testing.T) {
 
 // The snapshot sibling of the build cells above (#569's fix, applied to
 // restoreSource): a malformed snapshotId or snapshotName is pure validation,
-// so it answers before resolveGroup ensures the workspace's default group or
-// loads a named one — a refused create changes nothing, and the malformed
+// so it answers before group resolution ensures the workspace's default
+// group or loads a named one — a refused create changes nothing, and the malformed
 // reference is never masked by a group answer.
 func TestMalformedSnapshotCreateMeetsNoGroup(t *testing.T) {
 	wired := func(t *testing.T) (*Service, *sandboxRejectingPaymentGate, *countingGroupStore) {
