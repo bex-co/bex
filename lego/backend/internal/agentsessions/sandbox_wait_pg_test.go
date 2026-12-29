@@ -238,9 +238,15 @@ func TestARecoveryTickDuringTheWaitDoesNotAbandonIt(t *testing.T) {
 
 func TestTheBoundPassingFailsWithThePoolFullCause(t *testing.T) {
 	e := waitEnv(t)
-	sandboxWaitBound = 300 * time.Millisecond
+	sandboxWaitBound = time.Hour
 	e.lc.createErr = startFailure(sandbox.StartCausePoolFull)
-	e.lc.onCreate = func(sandbox.AgentSessionSandbox) { time.Sleep(100 * time.Millisecond) }
+	// The bound passes during the second create, by the test's step and not
+	// the clock: a slow first create and its writes cannot spend it alone.
+	e.lc.onCreate = func(sandbox.AgentSessionSandbox) {
+		if e.lc.createAttempts == 2 {
+			sandboxWaitBound = 0
+		}
+	}
 	created := e.create(t, "")
 	row := e.row(t, created.ID)
 	if row.Phase != PhaseFailed || row.FailureReasonCode != sandbox.CodeSandboxStartFailed || row.FailureCause != string(sandbox.StartCausePoolFull) {
@@ -249,8 +255,8 @@ func TestTheBoundPassingFailsWithThePoolFullCause(t *testing.T) {
 	if !strings.HasPrefix(row.FailureReason, "No sandbox machine had room for this session for ") || row.SandboxWaitSince != nil {
 		t.Fatalf("failure reason = %q (waiting since %v), want how long it waited and the wait cleared", row.FailureReason, row.SandboxWaitSince)
 	}
-	if e.lc.createAttempts < 2 {
-		t.Fatalf("creates = %d, want the dispatch to have waited and created again", e.lc.createAttempts)
+	if e.lc.createAttempts != 2 {
+		t.Fatalf("creates = %d, want 2: the dispatch waits and creates again, and gives up after the create the bound passed in", e.lc.createAttempts)
 	}
 	view, _ := viewOf(row)
 	if view.FailureCause != "pool_full" || view.WaitingFor != "" {
