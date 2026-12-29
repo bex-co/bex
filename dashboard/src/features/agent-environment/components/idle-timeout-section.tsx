@@ -40,17 +40,15 @@ export function IdleTimeoutSection({
   const inputId = `${useId()}-idle-timeout`;
   const helpId = `${inputId}-help`;
   const errorId = `${inputId}-error`;
-  const [draft, setDraft] = useState(() => String(saved.idleTimeoutMinutes));
-  const [base, setBase] = useState(saved);
-  if (base !== saved) {
-    setBase(saved);
-    setDraft(String(saved.idleTimeoutMinutes));
-  }
+  // null follows the saved timeout, so an untouched field shows a newer copy,
+  // while a typed timeout stays through a save elsewhere on the card.
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? String(saved.idleTimeoutMinutes);
   const [busy, setBusy] = useState(false);
   const [errorKey, setErrorKey] = useState<string | null>(null);
 
-  const value = parseIdleTimeout(draft);
-  const invalid = draft.trim() !== "" && value == null;
+  const value = parseIdleTimeout(text);
+  const invalid = text.trim() !== "" && value == null;
   const shownError = invalid ? "agentEnvironment.idleTimeoutInvalid" : errorKey;
 
   async function save(minutes: number) {
@@ -58,6 +56,7 @@ export function IdleTimeoutSection({
     setBusy(true);
     try {
       await update({ idleTimeoutMinutes: minutes });
+      setDraft(null);
       toast.success(t("agentEnvironment.idleTimeoutSaved", { minutes }));
     } catch (err) {
       setErrorKey(idleTimeoutErrorKey(err));
@@ -84,7 +83,7 @@ export function IdleTimeoutSection({
             min={IDLE_TIMEOUT_MIN}
             max={IDLE_TIMEOUT_MAX}
             step={1}
-            value={draft}
+            value={text}
             onChange={(e) => {
               setDraft(e.target.value);
               setErrorKey(null);

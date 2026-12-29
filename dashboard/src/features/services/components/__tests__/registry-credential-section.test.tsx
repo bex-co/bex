@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -64,7 +65,10 @@ vi.mock(
   }),
 );
 
-const setRegistryCredential = vi.fn(async () => true);
+const setRegistryCredential =
+  vi.fn<
+    (serviceId: string, registryCredentialId: string) => Promise<boolean>
+  >();
 vi.mock("@/features/services/hooks/use-registry-credential", () => ({
   useRegistryCredential: () => ({ setRegistryCredential, busy: false }),
 }));
@@ -432,5 +436,80 @@ describe("RegistryCredentialRow", () => {
     await user.click(screen.getByRole("button", { name: "Save credential" }));
 
     expect(setRegistryCredential).toHaveBeenCalledWith("srv-web", "");
+  });
+
+  // w22/161: the row follows the saved credential until someone picks one,
+  // as a 25 s poll or a save elsewhere on the page brings a newer service.
+  describe("against a newer saved service", () => {
+    /** Renders the row; `refetch` hands it a newer copy of the service. */
+    async function renderRow(saved: string | null) {
+      let setService!: (service: {
+        registryCredentialId: string | null;
+      }) => void;
+      function Page() {
+        const [service, set] = useState({ registryCredentialId: saved });
+        setService = set;
+        return (
+          <RegistryCredentialRow
+            serviceId="srv-web"
+            registryCredentialId={service.registryCredentialId}
+          />
+        );
+      }
+      renderInRouter(<Page />);
+      const combobox = await screen.findByRole("combobox", {
+        name: "Registry Credential",
+      });
+      return {
+        user: userEvent.setup(),
+        combobox,
+        saveButton: () =>
+          screen.getByRole("button", { name: "Save credential" }),
+        refetch: (id: string | null) =>
+          act(() => setService({ registryCredentialId: id })),
+      };
+    }
+
+    it("shows another person's change in an untouched row, with Save off", async () => {
+      const { combobox, saveButton, refetch } = await renderRow("rgc-private");
+      refetch("rgc-backup");
+      expect(combobox).toHaveTextContent("Backup GHCR (ghcr.io)");
+      expect(saveButton()).toBeDisabled();
+      refetch(null);
+      expect(combobox).toHaveTextContent("No credential — public image");
+      expect(saveButton()).toBeDisabled();
+    });
+
+    it("keeps a picked credential, no credential included, through a refetch", async () => {
+      const { user, combobox, saveButton, refetch } =
+        await renderRow("rgc-private");
+      await user.click(combobox);
+      await user.click(
+        screen.getByRole("option", { name: "No credential — public image" }),
+      );
+      refetch("rgc-private");
+      expect(combobox).toHaveTextContent("No credential — public image");
+      expect(saveButton()).toBeEnabled();
+      await user.click(saveButton());
+      expect(setRegistryCredential).toHaveBeenCalledWith("srv-web", "");
+    });
+
+    it("shows the stored credential after a save, then follows newer copies", async () => {
+      const { user, combobox, saveButton, refetch } =
+        await renderRow("rgc-private");
+      // The mutation's answer lands in the Apollo cache before it resolves.
+      setRegistryCredential.mockImplementationOnce(async (_service, id) => {
+        refetch(id);
+        return true;
+      });
+      await user.click(combobox);
+      await user.click(screen.getByRole("option", { name: /Backup GHCR/ }));
+      await user.click(saveButton());
+      expect(combobox).toHaveTextContent("Backup GHCR (ghcr.io)");
+      expect(saveButton()).toBeDisabled();
+      refetch("rgc-private");
+      expect(combobox).toHaveTextContent("Private GHCR (ghcr.io)");
+      expect(saveButton()).toBeDisabled();
+    });
   });
 });

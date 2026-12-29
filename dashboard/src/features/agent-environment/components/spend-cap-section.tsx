@@ -60,12 +60,11 @@ export function SpendCapSection({
   const { t, i18n } = useTranslations();
   const inputId = `${useId()}-spend-cap`;
   const usd = (value: number) => money(value, i18n.language);
-  const [draft, setDraft] = useState(() => capDraft(saved, billingDenied));
-  const [base, setBase] = useState(saved);
-  if (base !== saved) {
-    setBase(saved);
-    setDraft(capDraft(saved, billingDenied));
-  }
+  // null follows the saved cap, so an untouched field shows a newer copy,
+  // while a typed cap stays through a save elsewhere on the card.
+  const [draft, setDraft] = useState<string | null>(null);
+  const savedText = capDraft(saved, billingDenied);
+  const text = draft ?? savedText;
   const [busy, setBusy] = useState<"save" | "reset" | null>(null);
   const [errorKey, setErrorKey] = useState<string | null>(null);
 
@@ -96,9 +95,9 @@ export function SpendCapSection({
   }
   const maxUsd = saved.agentModelMaxSpendCapUsd;
   const planUsd = saved.agentModelPlanSpendCapUsd;
-  const value = parseSpendCap(draft, maxUsd);
-  const invalid = draft.trim() !== "" && value == null;
-  const unchanged = draft === capDraft(saved, billingDenied);
+  const value = parseSpendCap(text, maxUsd);
+  const invalid = text.trim() !== "" && value == null;
+  const unchanged = text === savedText;
   const shownError = invalid ? "agentEnvironment.spendCapInvalid" : errorKey;
   const helpId = `${inputId}-help`;
   const errorId = `${inputId}-error`;
@@ -108,6 +107,7 @@ export function SpendCapSection({
     setBusy(input.resetAgentModelMonthlySpendCap ? "reset" : "save");
     try {
       await update(input);
+      setDraft(null);
       toast.success(t(doneKey));
     } catch (err) {
       setErrorKey(
@@ -205,7 +205,7 @@ export function SpendCapSection({
             min={0.01}
             step={0.01}
             max={maxUsd ?? undefined}
-            value={draft}
+            value={text}
             onChange={(e) => {
               setDraft(e.target.value);
               setErrorKey(null);

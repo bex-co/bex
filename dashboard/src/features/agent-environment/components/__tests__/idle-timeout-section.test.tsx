@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
+import { AgentNetworkTier } from "@/graphql/definitions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { agentEnvironment } from "@/test/mocks/agent-environment";
@@ -35,8 +36,24 @@ function setup(env: AgentEnvironmentView) {
     update,
     saving: false,
   };
-  render(<AgentEnvironmentCard ownerId="tea-1" />);
-  return { update, user: userEvent.setup() };
+  const view = render(<AgentEnvironmentCard ownerId="tea-1" />);
+  // A newer server copy, as a refetch or another admin's change brings it.
+  const rerender = (next: AgentEnvironmentView) => {
+    hook.current = { ...hook.current, environment: next };
+    view.rerender(<AgentEnvironmentCard ownerId="tea-1" />);
+  };
+  return { update, user: userEvent.setup(), rerender };
+}
+
+// A save's answer reaches the card through the Apollo cache, as in the app.
+function setupWithCache(env: AgentEnvironmentView) {
+  const harness = setup(env);
+  harness.update.mockImplementation(async (input) => {
+    const next = { ...hook.current.environment!, ...input };
+    harness.rerender(next);
+    return next;
+  });
+  return harness;
 }
 
 const field = () => screen.getByRole("spinbutton", { name: "Minutes" });
@@ -113,6 +130,45 @@ describe("Settings → Agents idle timeout", () => {
     await user.click(saveTimeout());
     expect(screen.getByRole("alert")).toHaveTextContent(text);
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  // w22/161: the field follows the saved timeout until someone types in it,
+  // and what they typed outlives a save of anything else on the card.
+  it("shows a newer saved timeout in an untouched field, with Save off", () => {
+    const { rerender } = setup(ENTERPRISE);
+    rerender({ ...ENTERPRISE, idleTimeoutMinutes: 45 });
+    expect(field()).toHaveValue(45);
+    expect(saveTimeout()).toBeDisabled();
+  });
+
+  it("keeps a typed timeout through the card's Save and the spend cap's", async () => {
+    const { user, update } = setupWithCache(ENTERPRISE);
+    await user.clear(field());
+    await user.type(field(), "30");
+    await user.click(screen.getByRole("radio", { name: /Full internet/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenCalledWith({ networkTier: AgentNetworkTier.Full });
+    expect(field()).toHaveValue(30);
+    expect(saveTimeout()).toBeEnabled();
+    await user.type(screen.getByLabelText("Monthly spend cap (USD)"), "50");
+    await user.click(screen.getByRole("button", { name: "Save cap" }));
+    expect(update).toHaveBeenLastCalledWith({
+      agentModelMonthlySpendCapUsd: 50,
+    });
+    expect(field()).toHaveValue(30);
+    expect(saveTimeout()).toBeEnabled();
+  });
+
+  it("shows the stored timeout after a save, then follows newer copies", async () => {
+    const { user, rerender } = setupWithCache(ENTERPRISE);
+    await user.clear(field());
+    await user.type(field(), "30");
+    await user.click(saveTimeout());
+    expect(field()).toHaveValue(30);
+    expect(saveTimeout()).toBeDisabled();
+    rerender({ ...ENTERPRISE, idleTimeoutMinutes: 45 });
+    expect(field()).toHaveValue(45);
+    expect(saveTimeout()).toBeDisabled();
   });
 
   it("shows a member the timeout with the field disabled", () => {

@@ -29,9 +29,12 @@ export function RegistryCredentialRow({
 }: RegistryCredentialRowProps) {
   const { t } = useTranslations();
   const current = registryCredentialId ?? "";
-  const [draft, setDraft] = useState(current);
+  // null follows the saved credential, so a poll that brings another
+  // person's change shows it. "" (no credential) is a real choice.
+  const [draft, setDraft] = useState<string | null>(null);
+  const value = draft ?? current;
   const { setRegistryCredential, busy } = useRegistryCredential();
-  const changed = draft !== current;
+  const changed = value !== current;
   useUnsavedFieldWarning(
     changed && !busy,
     t("services.createRegistryCredentialLabel"),
@@ -41,8 +44,10 @@ export function RegistryCredentialRow({
     useCapabilityGate("canCreate");
 
   async function save() {
-    const ok = await setRegistryCredential(serviceId, draft);
-    if (ok) onChanged?.();
+    const ok = await setRegistryCredential(serviceId, value);
+    if (!ok) return;
+    setDraft(null);
+    onChanged?.();
   }
 
   return (
@@ -53,7 +58,7 @@ export function RegistryCredentialRow({
     >
       <RegistryCredentialSelect
         id="service-registry-credential"
-        value={draft}
+        value={value}
         onValueChange={setDraft}
         description={t("services.createRegistryCredentialDescription")}
         disabled={busy || createDenied}

@@ -783,6 +783,56 @@ describe("AgentEnvironmentCard", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("at most $200.00");
     });
 
+    // w22/161: the cap field follows the saved cap until someone types in it,
+    // and what they typed outlives a save of anything else on the card.
+    it("shows a newer saved cap in an untouched field, with Save off", () => {
+      const { rerender } = setup(SPEND);
+      expect(capField()).toHaveValue(20);
+      rerender({ ...SPEND, agentModelSpendCapOverrideUsd: 80 });
+      expect(capField()).toHaveValue(80);
+      expect(saveCap()).toBeDisabled();
+    });
+
+    it("keeps a typed cap through the card's own Save", async () => {
+      const { user, update } = setupWithCache(SPEND);
+      await user.clear(capField());
+      await user.type(capField(), "50");
+      await user.click(radio(/Full internet/));
+      await user.click(save());
+      expect(update).toHaveBeenCalledWith({
+        networkTier: AgentNetworkTier.Full,
+      });
+      expect(capField()).toHaveValue(50);
+      expect(saveCap()).toBeEnabled();
+      await user.click(saveCap());
+      expect(update).toHaveBeenLastCalledWith({
+        agentModelMonthlySpendCapUsd: 50,
+      });
+    });
+
+    it("shows the stored cap after a save, then follows newer copies", async () => {
+      const { user, update, rerender } = setupWithCache(SPEND);
+      update.mockImplementationOnce(async (input) => {
+        const next = {
+          ...SPEND,
+          agentModelSpendCapOverrideUsd:
+            input.agentModelMonthlySpendCapUsd ?? null,
+        };
+        rerender(next);
+        return next;
+      });
+      await user.clear(capField());
+      // Typed as 050, stored as 50: the field shows what was stored.
+      await user.type(capField(), "050");
+      await user.click(saveCap());
+      expect(update).toHaveBeenCalledWith({ agentModelMonthlySpendCapUsd: 50 });
+      expect(capField()).toHaveDisplayValue("50");
+      expect(saveCap()).toBeDisabled();
+      rerender({ ...SPEND, agentModelSpendCapOverrideUsd: 80 });
+      expect(capField()).toHaveValue(80);
+      expect(saveCap()).toBeDisabled();
+    });
+
     it("shows non-admins the spend with every cap control disabled", () => {
       vi.mocked(useCapabilities).mockReturnValue(
         mockCapabilities({ role: "DEVELOPER", canManage: false }),
