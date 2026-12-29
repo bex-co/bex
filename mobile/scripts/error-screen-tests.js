@@ -62,6 +62,7 @@ const screen = {
 
 const storage = new Map();
 let locale = "en";
+const WINDOW = { width: 390, height: 844, fontScale: 1 };
 const adapters = {
   "react-native": {
     Platform,
@@ -81,10 +82,14 @@ const adapters = {
     Pressable: "Pressable",
     ActivityIndicator: "ActivityIndicator",
     ScrollView: "ScrollView",
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+    useWindowDimensions: () => WINDOW,
+    Dimensions: { get: () => WINDOW },
     useColorScheme: () => "light",
   },
-  "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+  "react-native-safe-area-context": {
+    SafeAreaView: "SafeAreaView",
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  },
   "react-native-svg": {
     __esModule: true,
     default: "Svg",

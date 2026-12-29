@@ -288,6 +288,7 @@ export const Picker: React.FC<PickerProps> = ({
           <ScreenToolbar
             title={title}
             textActions
+            inSheet
             left={
               <TouchableOpacity
                 testID="picker-cancel"

@@ -10,6 +10,7 @@ import {
 } from "@/common/theme";
 import { AppDrawerButton } from "@/components/app-drawer";
 import { useLargeText } from "@/common/hooks/window-fit";
+import { useWindowControls } from "@/common/hooks/use-window-controls";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 
@@ -30,16 +31,23 @@ export function TopBar({
   const title = selected?.name || t("drawer.workspaces");
   const [rightWidth, setRightWidth] = useState(0);
   const largeText = useLargeText();
+  const controls = useWindowControls().left;
   // A large name can take a second line. The spinner keeps its place beside it,
   // so that a refresh does not move the page.
   const spinner = refreshing || largeText;
   const inset =
     2 * gutter +
+    controls +
     (MENU_BUTTON + space.sm) +
     (spinner ? SPINNER + space.sm : 0) +
     (right ? rightWidth + space.sm : 0);
   return (
-    <View style={[styles.bar, { borderBottomColor: theme.border }]}>
+    <View
+      style={[
+        styles.bar,
+        { borderBottomColor: theme.border, paddingLeft: gutter + controls },
+      ]}
+    >
       <AppDrawerButton />
       <Label
         accessibilityRole="header"

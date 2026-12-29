@@ -24,7 +24,11 @@ const routes = [];
 const storage = new Map();
 const networkListeners = new Set();
 const ADA = { status: "ready", user: { name: "Ada", email: "" } };
-/** The window, and how much of its sides a notch or a bar covers, or of its foot a bar. */
+/**
+ * The window, and how much of its sides a notch or a bar covers, or of its foot
+ * a bar. `corner` is where a page is clear of what lies in the top left corner
+ * too: beside it, or below it.
+ */
 const UPRIGHT = { width: 390, height: 844, left: 0, right: 0, bottom: 0 };
 const TURNED = { width: 844, height: 390, left: 47, right: 0, bottom: 0 };
 const phoneListeners = new Set();
@@ -120,6 +124,8 @@ const adapters = {
       const { width, height } = usePhone();
       return { width, height, fontScale: world.fontScale };
     },
+    // An iPad's window can be smaller than its `screen`.
+    Dimensions: { get: () => world.phone.screen ?? world.phone },
     // React Native's own takes each touch that nothing in it wants.
     Modal: ({ visible = true, ...props }) =>
       visible
@@ -165,9 +171,12 @@ const adapters = {
   "react-native-safe-area-context": {
     SafeAreaView: "SafeAreaView",
     SafeAreaProvider: "SafeAreaProvider",
-    useSafeAreaInsets: () => {
-      const { left, right, bottom } = usePhone();
-      return { top: 0, right, bottom, left };
+    useSafeAreaInsets: ({ cornerAdaptation } = {}) => {
+      const { top = 0, left, right, bottom, corner } = usePhone();
+      const insets = { top, right, bottom, left };
+      if (cornerAdaptation === "horizontal") insets.left = corner?.left ?? left;
+      if (cornerAdaptation === "vertical") insets.top = corner?.top ?? top;
+      return insets;
     },
   },
   // Draws with Animated, which has no part in what these tests check.

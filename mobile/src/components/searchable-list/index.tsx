@@ -12,6 +12,7 @@ import { Modal } from "@/components/modal";
 import { Text } from "@/components/text";
 import { TextInput } from "@/components/text-input";
 import { Icon } from "@/components/icon";
+import { useWindowControls } from "@/common/hooks/use-window-controls";
 import { useShortWindow } from "@/common/hooks/window-fit";
 import { useTheme } from "@/common/theme";
 import { ColorTheme } from "@/types/theme-props";
@@ -54,6 +55,7 @@ export function SearchableListModal({
   const theme = useTheme().colorTheme;
   const styles = getStyles(theme);
   const insets = useSafeAreaInsets();
+  const controls = useWindowControls().top;
   const shortWindow = useShortWindow();
   const [query, setQuery] = useState("");
 
@@ -77,7 +79,11 @@ export function SearchableListModal({
         style={styles.overlay}
       >
         <Pressable
-          style={styles.backdrop}
+          style={[
+            styles.backdrop,
+            // A keyboard over the window leaves the list the most of what is left.
+            controls > 0 && { minHeight: insets.top + controls },
+          ]}
           onPress={onCancel}
           accessibilityRole="button"
           accessibilityLabel={cancelLabel}
@@ -93,6 +99,7 @@ export function SearchableListModal({
           ]}
         >
           <ScreenToolbar
+            inSheet
             title={title}
             left={
               <Pressable

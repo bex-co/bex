@@ -25,6 +25,13 @@
     "bundle:android": "expo export --platform android --output-dir dist/android",
     "bump": "node ./scripts/bump-version.js"
   },
+  "expo": {
+    "install": {
+      "exclude": [
+        "react-native-safe-area-context"
+      ]
+    }
+  },
   "dependencies": {
     "@apollo/client": "^4.2.9",
     "@callstack/react-theme-provider": "^3.0.9",
@@ -56,7 +63,7 @@
     "react-error-boundary": "^6.0.0",
     "react-native": "0.86.3",
     "react-native-gesture-handler": "~2.32.0",
-    "react-native-safe-area-context": "5.7.0",
+    "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.26.0",
     "react-native-svg": "15.15.4",
     "rxjs": "^7.8.2"

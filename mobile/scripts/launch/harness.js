@@ -157,6 +157,7 @@ const InFront = React.createContext(true);
 const useIsFocused = () => React.useContext(InFront);
 const urlListeners = new Set();
 const linkingReaders = new Set();
+const WINDOW = { width: 390, height: 844 };
 const adapters = {
   "react-native": {
     Platform,
@@ -174,7 +175,8 @@ const adapters = {
     ActivityIndicator: "ActivityIndicator",
     ScrollView: "ScrollView",
     RefreshControl: "RefreshControl",
-    useWindowDimensions: () => ({ width: 390, height: 844 }),
+    useWindowDimensions: () => WINDOW,
+    Dimensions: { get: () => WINDOW },
     AppState,
     AccessibilityInfo: { announceForAccessibility: () => undefined },
     PanResponder: { create: () => ({ panHandlers: {} }) },
@@ -198,6 +200,7 @@ const adapters = {
   "react-native-safe-area-context": {
     SafeAreaView: "SafeAreaView",
     SafeAreaProvider: "SafeAreaProvider",
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   },
   // Around everything: their work has no part in what these tests check.
   "react-native-gesture-handler": {

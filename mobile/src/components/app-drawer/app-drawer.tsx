@@ -27,6 +27,7 @@ import { useThemeStyle } from "@/common/hooks/use-theme-style";
 import { useReducedMotion } from "@/common/hooks/use-reduced-motion";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useLargeText, useShortWindow } from "@/common/hooks/window-fit";
+import { useWindowControls } from "@/common/hooks/use-window-controls";
 import { hasActiveHorizontalSwipeOwnerTouch } from "@/common/horizontal-swipe-owner";
 import { SettingsModal } from "@/features/preferences/settings-modal";
 import type { ColorTheme } from "@/types/theme-props";
@@ -110,6 +111,7 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
   const { t } = useTranslations();
   const { width: windowWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const controls = useWindowControls().left;
   const drawerWidth = drawerWidthFor(windowWidth, insets.left);
   const reducedMotion = useReducedMotion();
 
@@ -290,7 +292,7 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
   }, [progress, drawerWidth]);
 
   const brand = (
-    <View style={styles.brandRow}>
+    <View style={[styles.brandRow, { paddingLeft: gutter + controls }]}>
       <Image
         source={require("@/assets/images/logo.png")}
         style={styles.brandMark}

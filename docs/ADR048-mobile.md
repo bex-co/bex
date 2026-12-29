@@ -173,7 +173,9 @@ w11/m9 makes workspace and account context reachable from every authenticated ta
 | Android, three-button navigation | opens the drawer | opens the drawer |
 | Android, gesture navigation | goes back: the system owns the edge | goes back: the system owns the edge |
 
-The edge is the first 32 points. From iOS 26 on, the iPhone goes back from anywhere on a page that has a Back button. The menu button on every tab screen opens the drawer without a swipe, and with Android's gesture navigation it is the only way. The Android rows are read from the code (`app-drawer.tsx`; the app reserves no edge from the system), not seen on a device.
+The edge is the first 32 points. From iOS 26 on, the iPhone goes back from anywhere on a page that has a Back button. The menu button on every tab screen opens the drawer without a swipe, and with Android's gesture navigation it is the only way. So it is in an iPad's window: iPadOS resizes the window by a drag from its left edge, and the app loses the touch (w42-routine/092). The Android rows are read from the code (`app-drawer.tsx`; the app reserves no edge from the system), not seen on a device.
+
+**The controls of an iPad's window** lie over its top left corner, and iPadOS keeps every touch there for itself. Each header's first button, and the logo of the menu, start beside them (`useWindowControls`, w42-routine/092). A sheet from the bottom ends below them, and so does a full-screen message. The room comes from UIKit, never from a number of our own, and is zero in full screen, on an iPhone and on Android.
 
 **Any other sideways swipe on a page** does nothing (w42-routine/023): it does not open the drawer, and it does not open the row or press the button it crosses. A list that scrolls sideways, such as the log filters, keeps its swipes. Up to 24 points is still a tap.
 

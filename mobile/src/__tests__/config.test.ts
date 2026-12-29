@@ -23,6 +23,21 @@ describe("mobile configuration", () => {
     expect(packageJson.version).toBe(appConfig.expo.version);
   });
 
+  it("leaves a library out of Expo's version check only while Expo names an older one", () => {
+    // react-native-safe-area-context tells where the controls of an iPad's
+    // window are since 5.11 (w42-routine/092), and Expo 57 names 5.7.
+    const { exclude } = packageJson.expo.install;
+    expect(exclude).toEqual(["react-native-safe-area-context"]);
+    const named = JSON.parse(
+      fs.readFileSync("node_modules/expo/bundledNativeModules.json", "utf8"),
+    );
+    for (const name of exclude)
+      expect(Object.entries(packageJson.dependencies)).not.toContainEqual([
+        name,
+        named[name],
+      ]);
+  });
+
   it("claims only the verified production invite URLs", () => {
     expect(appConfig.expo.ios.associatedDomains).toEqual([
       "applinks:dashboard.bex.co",

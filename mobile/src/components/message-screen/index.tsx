@@ -6,6 +6,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useWindowControls } from "@/common/hooks/use-window-controls";
 import { Label } from "@/components/label";
 import { gutter, space, useTheme } from "@/common/theme";
 
@@ -18,11 +19,15 @@ const MAX_WIDTH = 560;
  */
 export function MessageScreen({ children }: { children: ReactNode }) {
   const theme = useTheme().colorTheme;
+  const controls = useWindowControls().top;
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
       <ScrollView
         alwaysBounceVertical={false}
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[
+          styles.container,
+          { paddingVertical: controls },
+        ]}
         indicatorStyle={theme.isDark ? "white" : "default"}
       >
         <View accessibilityRole="summary" style={styles.content}>

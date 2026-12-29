@@ -1,6 +1,7 @@
 import { StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useWindowControls } from "@/common/hooks/use-window-controls";
 import {
   fontSizes,
   fontWeights,
@@ -26,12 +27,15 @@ export function ChooseWorkspaceScreen({
   const theme = useTheme().colorTheme;
   const { t } = useTranslations();
   const { lost } = useWorkspace();
+  const controls = useWindowControls().top;
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
       <WorkspaceList
         onSelected={() => undefined}
         above={
-          <View style={styles.above}>
+          <View
+            style={[styles.above, { paddingTop: Math.max(space.xl, controls) }]}
+          >
             <Label
               accessibilityRole="header"
               inset={2 * gutter}
@@ -67,7 +71,7 @@ export function ChooseWorkspaceScreen({
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  above: { paddingHorizontal: gutter, paddingTop: space.xl, gap: space.sm },
+  above: { paddingHorizontal: gutter, gap: space.sm },
   title: {
     fontSize: fontSizes.display,
     fontWeight: fontWeights.medium,
