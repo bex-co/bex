@@ -50,6 +50,7 @@ rules:
   resources:
   - challenges
   verbs:
+  - delete
   - get
   - list
   - watch

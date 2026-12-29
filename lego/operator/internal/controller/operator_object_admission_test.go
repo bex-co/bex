@@ -386,6 +386,12 @@ var _ = Describe("Operator object admission", func() {
 			})
 		}
 
+		for _, namespace := range []string{"bex-system", "auth", "default"} {
+			challenge := testChallenge(namespace, "platform", time.Now(), true)
+			create(challenge)
+			denied(objects, "Challenge delete in "+namespace, deleted(challenge))
+		}
+
 		apiService := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "kubernetes", Namespace: "default"}}
 		denied(services, "API server Service update", changed(apiService, label))
 		denied(services, "API server Service delete", deleted(apiService))
@@ -455,6 +461,23 @@ var _ = Describe("Operator object admission", func() {
 		}
 		Expect(databases.deleteLastTenantBackupStore(ctx, database)).To(Succeed())
 		expectGone(projected)
+
+		By("giving a workspace's challenge's slot to one that waits")
+		held, waiting := testChallenge(workspace, "held", time.Now(), true), testChallenge(workspace, "waiting", time.Now(), false)
+		for _, challenge := range []*unstructured.Unstructured{held, waiting} {
+			status := challenge.Object["status"]
+			create(challenge)
+			challenge.Object["status"] = status
+			Expect(admin.Status().Update(ctx, challenge)).To(Succeed())
+		}
+		turns := &ChallengeTurns{Client: operator}
+		Expect(turns.pass(ctx, time.Now())).To(Succeed())
+		Expect(admin.Get(ctx, client.ObjectKeyFromObject(held), held)).To(Succeed())
+		Expect(turns.pass(ctx, time.Now().Add(challengeTurn+time.Minute))).To(Succeed())
+		for challenge, given := range map[*unstructured.Unstructured]bool{held: true, waiting: false} {
+			Expect(admin.Get(ctx, client.ObjectKeyFromObject(challenge), challenge)).To(Succeed())
+			Expect(challenge.GetDeletionTimestamp() != nil).To(Equal(given), challenge.GetName())
+		}
 
 		for _, namespace := range []string{"default", workspace} {
 			By("serving, following and dropping a pooled database's direct host in " + namespace)

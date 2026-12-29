@@ -364,6 +364,12 @@ func main() {
 	controller.RegisterAppPlacementMetrics(uncachedClient)
 
 	setupDatastoreReconcilers(mgr, uncachedClient, appsNamespace, datastoreKeys)
+	// ACME challenges take turns at cert-manager's slots (docs/ADR005). In a
+	// cluster without cert-manager it finds none.
+	if err := mgr.Add(&controller.ChallengeTurns{Client: mgr.GetClient()}); err != nil {
+		setupLog.Error(err, "Failed to add runnable", "runnable", "challenge-turns")
+		os.Exit(1)
+	}
 	// Argo CD reads each SNI proxy DaemonSet Healthy once every node runs a
 	// Ready new pod, while the old ones still drain (w6/m518).
 	if err := (&controller.SNIProxyRolloutReconciler{
