@@ -119,12 +119,15 @@ import (
 // holds it. It then makes sure /root exists, Render's fallback, and keeps
 // creating baseHome and the caller's own HOME.
 //
-// A /tmp that holds only tmpKeep is made 1777, as gVisor's own tmpfs on an
-// empty /tmp was (w4/m819): on an image without /tmp, gVisor creates it 0755
-// for the template's mount, which a non-root process cannot write.
+// An empty /tmp, or one that holds only tmpKeep, is made 1777, and a missing
+// one is created so, as gVisor's own tmpfs on such a /tmp was (w4/m819).
+// Without that tmpfs gVisor creates /tmp only for a mount under it, and then
+// 0755, which a non-root process cannot write (w4/m1209). A /tmp that holds
+// anything else keeps its mode, as on Linux.
 const baseEntrypoint = sandboxdir.Decide + `decide_start_dir ` + sandboxdir.Record + ` "${1:-}"
 if [ ! -e /bin/bash ] && [ -x /usr/local/bin/bash ]; then ln -s /usr/local/bin/bash /bin/bash; fi
-if [ "$(ls -A /tmp 2>/dev/null)" = ` + tmpKeep + ` ]; then chmod 1777 /tmp 2>/dev/null; fi
+mkdir /tmp 2>/dev/null
+case "$(ls -A /tmp 2>/dev/null)" in ''|` + tmpKeep + `) chmod 1777 /tmp 2>/dev/null ;; esac
 mkdir -p -- /root ` + baseHome + ` "${HOME:-/root}"
 exec sleep infinity`
 

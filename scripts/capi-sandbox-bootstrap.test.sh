@@ -88,6 +88,10 @@ run_case good x86_64 ok no
   || fail "runsc, the shim and runsc's helpers were not installed"
 grep -q 'net-raw = "true"' "$out_dir/etc/runsc-docker.toml" && ! grep -q net-raw "$out_dir/etc/runsc.toml" \
   || fail "only the runsc-docker handler may set net-raw"
+for handler in runsc runsc-docker; do
+  grep -qx '  internal-tmpfs = "false"' "$out_dir/etc/$handler.toml" \
+    || fail "$handler.toml must keep gVisor's own tmpfs off /tmp (w4/m1209)"
+done
 
 run_case download_fails x86_64 fail no
 [ "$status" -ne 0 ] && ! grep -q JOINED "$out_dir/out" || fail "a failed download must stop before the join"

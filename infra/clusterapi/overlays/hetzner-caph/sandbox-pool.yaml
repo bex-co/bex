@@ -287,27 +287,28 @@ spec:
       # (2026-12-14) is backported onto it: without it a container on Docker's
       # bridge downloads at a few KB/s, because gVisor drops the packets the
       # node's network card merged.
+      # w4/m1209: bex.2 adds the internal-tmpfs key both handlers set below.
       # Source: github.com/bex-co/gvisor branch bex/release-20261102.0 (the
       # tag plus the changes above); the binaries are built with `go build`
       # from that source's go-branch tree, as the notes of
-      # release-20261102.0-bex.1 say, and two clean builds gave these bytes.
+      # release-20261102.0-bex.2 say, and two clean builds gave these bytes.
       # A release is eight files since 2026-11: runsc runs its sentry and other
       # helpers from gvisor-bin/ beside it. They ship as one archive, so one
       # pinned digest covers all of them; gvisor-bin/SHA512SUMS inside it is
       # what the gate below checks the installed files against.
       # .github/workflows/sandbox-runsc-pty.yml runs a PTY probe,
-      # sandbox-runsc-sfs.yml a shared-filesystem probe and
-      # sandbox-runsc-docker.yml Docker 27, 28 and 29 under the binaries this
-      # item installs, so a gVisor change that loses any of these turns red
-      # before the pool rolls onto it.
+      # sandbox-runsc-sfs.yml a shared-filesystem probe, sandbox-runsc-tmp.yml
+      # a /tmp probe and sandbox-runsc-docker.yml Docker 27, 28 and 29 under
+      # the binaries this item installs, so a gVisor change that loses any of
+      # these turns red before the pool rolls onto it.
       # x86_64 is the only architecture this pool runs (cpx and cx). The
       # download retries a few times; the gate after the containerd config
       # below is what makes a wrong arch, a failed download or a digest
       # mismatch fatal (w9/074).
       # When changing the gVisor build, take the archive's digest from the
       # build, never from the release page, and update it here in one commit.
-      - ARCH=$(uname -m); GVURL="https://github.com/bex-co/gvisor/releases/download/release-20261102.0-bex.1";
-        GVISOR_SHA512=3f3681e5ef3ad3cd4195fccc6608c2e4ab19311f489e74c1f65b39a9f21d054768a4bfc842c229ecfd476379340062ec41ed9a9163a84e172917f8d5283cd3d3;
+      - ARCH=$(uname -m); GVURL="https://github.com/bex-co/gvisor/releases/download/release-20261102.0-bex.2";
+        GVISOR_SHA512=f0fb4884ce3efb7c6943e48382bea3c70ba429a63457f7cfa8a38426d8e002e8f2e1f44965cf9af7ae9ba16b814b3efd20a6613dc30d18aebbb8a29b54dba470;
         for attempt in 1 2 3 4 5; do cd /tmp && rm -f gvisor-x86_64.tar.gz &&
         wget -q -T 60 "${GVURL}/gvisor-x86_64.tar.gz" && break;
         sleep $((attempt * 10)); done;
@@ -319,13 +320,17 @@ spec:
       # snapshot commit Job captures a pristine rootfs and pause/resume loses
       # all work. overlay2=none writes through the gofer to the real rw layer —
       # slower FS I/O, correct hibernation.
-      - printf '[runsc_config]\n  overlay2 = "none"\n' > /etc/containerd/runsc.toml
+      # internal-tmpfs=false (w4/m1209, ADR104 D4): gVisor otherwise mounts a
+      # tmpfs of its own on an empty or missing /tmp. It lives in the sentry's
+      # memory, so the same commit loses /tmp, which Render keeps. Both handlers
+      # set it, and a node on a runsc without the key loses /tmp in snapshots.
+      - printf '[runsc_config]\n  overlay2 = "none"\n  internal-tmpfs = "false"\n' > /etc/containerd/runsc.toml
       # w9-routine/m1116 (ADR104 D6): the Docker sandbox class. A nested dockerd
       # needs raw sockets (net-raw) and, for Docker 28, writes to packet sockets
       # (allow-packet-socket-write). Both widen only what a sandbox may send;
       # Cilium drops what it forges at the pod's own device. They belong to this
       # handler alone: the runsc handler above keeps refusing every raw socket.
-      - printf '[runsc_config]\n  overlay2 = "none"\n  net-raw = "true"\n  allow-packet-socket-write = "true"\n' > /etc/containerd/runsc-docker.toml
+      - printf '[runsc_config]\n  overlay2 = "none"\n  internal-tmpfs = "false"\n  net-raw = "true"\n  allow-packet-socket-write = "true"\n' > /etc/containerd/runsc-docker.toml
       - printf '\n[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.runsc]\n  runtime_type
         = '"'"'io.containerd.runsc.v1'"'"'\n[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.runsc.options]\n  TypeUrl
         = '"'"'io.containerd.runsc.v1.options'"'"'\n  ConfigPath = '"'"'/etc/containerd/runsc.toml'"'"'\n'

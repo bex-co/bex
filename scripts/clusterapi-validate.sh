@@ -1416,18 +1416,20 @@ if [ "$(printf '%s\n' "$gvisor_release" | grep -c .)" -ne 1 ]; then
   fail=1
 fi
 # w9-routine/m1116 (ADR104 D6): raw sockets are the Docker handler's alone. The
-# default handler keeps refusing them, and both keep the host rootfs overlay
-# that pause and snapshots commit (ADR042 D5).
+# default handler keeps refusing them. Both keep the host rootfs overlay that
+# pause and snapshots commit (ADR042 D5), and both keep gVisor's own tmpfs off
+# /tmp, which that commit would miss (w4/m1209, ADR104 D4).
 default_runsc="$(grep -F '> /etc/containerd/runsc.toml' <<<"$sandbox_prek" || true)"
 docker_runsc="$(grep -F '> /etc/containerd/runsc-docker.toml' <<<"$sandbox_prek" || true)"
 if [ "$(grep -c . <<<"$default_runsc")" -ne 1 ] || ! grep -Fq 'overlay2 = "none"' <<<"$default_runsc" \
-  || grep -Eq 'net-raw|packet-socket' <<<"$default_runsc"; then
-  echo "FAIL: the sandbox pool's default runsc handler must write overlay2 = \"none\" and no raw or packet socket flag" >&2
+  || ! grep -Fq 'internal-tmpfs = "false"' <<<"$default_runsc" || grep -Eq 'net-raw|packet-socket' <<<"$default_runsc"; then
+  echo "FAIL: the sandbox pool's default runsc handler must write overlay2 = \"none\", internal-tmpfs = \"false\" and no raw or packet socket flag" >&2
   fail=1
 fi
 if [ "$(grep -c . <<<"$docker_runsc")" -ne 1 ] || ! grep -Fq 'overlay2 = "none"' <<<"$docker_runsc" \
-  || ! grep -Fq 'net-raw = "true"' <<<"$docker_runsc" || ! grep -Fq 'allow-packet-socket-write = "true"' <<<"$docker_runsc"; then
-  echo "FAIL: the sandbox pool's runsc-docker handler must write overlay2 = \"none\", net-raw and allow-packet-socket-write" >&2
+  || ! grep -Fq 'internal-tmpfs = "false"' <<<"$docker_runsc" || ! grep -Fq 'net-raw = "true"' <<<"$docker_runsc" \
+  || ! grep -Fq 'allow-packet-socket-write = "true"' <<<"$docker_runsc"; then
+  echo "FAIL: the sandbox pool's runsc-docker handler must write overlay2 = \"none\", internal-tmpfs = \"false\", net-raw and allow-packet-socket-write" >&2
   fail=1
 fi
 

@@ -342,22 +342,26 @@ func TestBaseEntrypointRecordsTheStartingDirectoryOnce(t *testing.T) {
 	}
 }
 
-// w4/m819: gVisor's tmpfs on an empty /tmp was 1777. With the template's
-// mount there, gVisor creates a missing /tmp 0755 instead, so the entrypoint
-// makes a /tmp that holds only that mount 1777, and leaves any other /tmp as
-// the image or the sandbox's own commands left it.
-func TestBaseEntrypointMakesATmpHoldingOnlyTheMountWritableByAll(t *testing.T) {
+// w4/m819, w4/m1209: gVisor's tmpfs on an empty or missing /tmp was 1777.
+// Without it the entrypoint makes such a /tmp, and one that holds only the
+// template's mount, writable by all, and leaves any other /tmp as the image or
+// the sandbox's own commands left it.
+func TestBaseEntrypointMakesAMissingOrEmptyTmpWritableByAll(t *testing.T) {
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("no /bin/sh on this host")
 	}
+	const writableByAll = 0o777 | os.ModeSticky
 	for _, tc := range []struct {
 		name    string
+		missing bool
 		entries []string
 		want    os.FileMode
 	}{
-		{"made by gVisor for the mount", []string{tmpKeep}, 0o777 | os.ModeSticky},
-		{"holding files from an earlier boot", []string{tmpKeep, "a.txt"}, 0o755},
-		{"empty, with no mount in it", nil, 0o755},
+		{name: "missing", missing: true, want: writableByAll},
+		{name: "empty", want: writableByAll},
+		{name: "holding only the mount", entries: []string{tmpKeep}, want: writableByAll},
+		{name: "holding a file", entries: []string{"a.txt"}, want: 0o755},
+		{name: "holding the mount and a file", entries: []string{tmpKeep, "a.txt"}, want: 0o755},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, err := filepath.EvalSymlinks(t.TempDir())
@@ -365,16 +369,18 @@ func TestBaseEntrypointMakesATmpHoldingOnlyTheMountWritableByAll(t *testing.T) {
 				t.Fatal(err)
 			}
 			tmp := filepath.Join(root, "tmp")
-			if err := os.Mkdir(tmp, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range tc.entries {
-				if err := os.Mkdir(filepath.Join(tmp, name), 0o755); err != nil {
+			if !tc.missing {
+				if err := os.Mkdir(tmp, 0o755); err != nil {
 					t.Fatal(err)
 				}
-			}
-			if err := os.Chmod(tmp, 0o755); err != nil {
-				t.Fatal(err)
+				for _, name := range tc.entries {
+					if err := os.Mkdir(filepath.Join(tmp, name), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Chmod(tmp, 0o755); err != nil {
+					t.Fatal(err)
+				}
 			}
 			runBaseEntrypoint(t, root, "/")
 			info, err := os.Stat(tmp)

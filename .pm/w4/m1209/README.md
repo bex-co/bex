@@ -1,12 +1,12 @@
 # w4 · m1209 — A sandbox's `/tmp` holds no bex entry, as Render's does not
 
-**Worker:** worker4 **Goal:** in a new bex sandbox `ls -A /tmp` prints nothing, `/tmp` can be removed and made again, and files in it still survive a filesystem snapshot and a suspension, as on Render. The pool's gVisor stops mounting its own tmpfs on `/tmp` on a config key, so the read-only `/tmp/.bex-keep` mount goes. **Status:** todo
+**Worker:** worker4 **Goal:** in a new bex sandbox `ls -A /tmp` prints nothing, `/tmp` can be removed and made again, and files in it still survive a filesystem snapshot and a suspension, as on Render. The pool's gVisor stops mounting its own tmpfs on `/tmp` on a config key, so the read-only `/tmp/.bex-keep` mount goes. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | bex-co/gvisor publishes `release-20261102.0-bex.2`, whose runsc leaves `/tmp` alone under `--internal-tmpfs=false` | 1h | — |
+| [t001](done/t001.md) | bex-co/gvisor publishes `release-20261102.0-bex.2`, whose runsc leaves `/tmp` alone under `--internal-tmpfs=false` — **DONE** | 1h | — |
 | [t002](t002.md) | git pins that release and the key for both handlers, CI proves it, and the base entrypoint makes a missing or empty `/tmp` writable by all | 1h | t001 |
 | [t003](t003.md) | The production sandbox node runs the new runsc: one replacement, new node first, no customer's session ended | 1h | t002 |
 | [t004](t004.md) | The templates lose the `/tmp/.bex-keep` mount, a check refuses any mount under `/tmp`, and the ADRs say so | 45m | t002, t003 |
@@ -39,7 +39,7 @@ Total: **9 tasks, ~5h15m**, plus two waits for a production deploy (t004 and t00
 ## Triage (2026-12-29, `/loopx w4`, `main` at `1d73bc81ed`)
 
 - **The premise holds.** `sandbox-pool.yaml` pins `release-20261102.0-bex.1`, whose `runsc` has no such key, and both handlers set only `overlay2` (the Docker handler its two socket keys too). Both BatchSandbox templates still mount `/tmp/.bex-keep`.
-- **The patch had to be remade.** The one in [w4/806](../done/806.md) is refused as corrupt: its hunk headers do not match its lines. t001 has it again, made on the fork's current branch tip `77d2e830bc0b`, where `git apply --check` accepts it. It is the same three edits.
+- **The patch had to be remade.** The one in [w4/806](../done/806.md) is refused as corrupt: its hunk headers do not match its lines. [t001](done/t001.md) has it again, made on the fork's current branch tip `77d2e830bc0b`, where `git apply --check` accepts it. It is the same three edits.
 - **Every sandbox made since 2026-12-25 runs on `runsc-docker`** ([w9-routine/m1116](../../w9-routine/done/m1116/README.md)), so the key has to be in both `runsc.toml` and `runsc-docker.toml`, and the `/tmp` check has to run with both handlers' flags. It reads only `overlay2` today.
 - **More places name the mount than the note lists:**
   - `lego/backend/internal/sandbox/sharedfs_mount.go` (`runtimeMounts`) and its test refuse a shared filesystem mounted there;

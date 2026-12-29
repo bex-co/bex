@@ -565,6 +565,12 @@ d="$(fixture gvisor-docker-flag-lost)"
 sed -i.bak 's|allow-packet-socket-write = "true"|allow-packet-socket-write = "false"|' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
 assert "the Docker handler without packet-socket writes (Docker 28)" 1 "$d" "runsc-docker handler must write"
 
+for case in "runsc.toml default runsc" "runsc-docker.toml runsc-docker"; do
+  d="$(fixture "gvisor-tmpfs-${case%% *}")"
+  sed -i.bak "\\#> /etc/containerd/${case%% *}#s|internal-tmpfs = \"false\"|internal-tmpfs = \"true\"|" "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
+  assert "gVisor's own tmpfs back on /tmp in ${case%% *} (w4/m1209)" 1 "$d" "${case#* } handler must write"
+done
+
 d="$(fixture gvisor-arch-fail-open)"
 sed -i.bak 's|test "$ARCH" = x86_64 \&\& ||' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
 assert "gVisor non-x86_64 bootstrap no longer fails closed" 1 "$d" "fail closed on a non-x86_64 architecture"
