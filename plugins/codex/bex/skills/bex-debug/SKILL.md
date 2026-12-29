@@ -47,7 +47,7 @@ When the failure involves deploy state, rollout, health checks, restart, rollbac
 list_services()
 ```
 
-If MCP isn't configured, ask whether to set it up (preferred) or continue with CLI. Then proceed.
+If MCP isn't configured, continue with the CLI, which reads logs and deploy status. Offer to set MCP up when the diagnosis needs metrics or a structured database query.
 
 Look for services with failed status. Get details:
 

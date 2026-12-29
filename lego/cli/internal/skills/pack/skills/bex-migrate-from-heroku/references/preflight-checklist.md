@@ -6,7 +6,7 @@ Before creating any resources, validate the migration plan and present it to the
 
 1. **Runtime supported?** If buildpack maps to `docker`, warn user they need a Dockerfile
 2. **Worker dynos?** Flag these — can be defined in a Blueprint (`type: worker`, minimum plan `starter`), but cannot be created via MCP tools directly
-3. **Release phase?** If Procfile has `release:`, suggest appending to build command
+3. **Release phase?** If Procfile has `release:`, plan it as the web service's `preDeployCommand` (paid plans; on Free, append it to the build command)
 4. **Static site?** Check for static buildpack, `static.json`, or SPA framework deps — use `create_static_site` instead of `create_web_service`. See detection rules in the [buildpack mapping](buildpack-mapping.md).
 5. **Third-party add-ons?** List any add-ons without direct bex equivalents (e.g., Papertrail, SendGrid) — user needs to find alternatives and update env vars
 6. **Multiple process types?** If Procfile has >1 entry, each becomes a separate bex service (except `release:`)

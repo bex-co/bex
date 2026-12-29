@@ -267,7 +267,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_env_vars",
 		Title:       "Replace environment variables",
-		Description: "Replace a service's whole environment-variable set (Render's replace semantics) and return the new set; the service is deployed to pick up the change.",
+		Description: "Replace a service's whole environment-variable set and return the new set: every variable missing from envVars is removed. To add or change some variables and keep the rest, use update_environment_variables or set_env_var. The service is deployed to pick up the change.",
 		InputSchema: mcputil.InputSchema[setEnvVarsArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, mcputil.Scoped(s.envScope, func(in setEnvVarsArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvVarsArgs) (*mcp.CallToolResult, envVarsResult, error) {
 		writes := make([]EnvVarView, 0, len(in.EnvVars))

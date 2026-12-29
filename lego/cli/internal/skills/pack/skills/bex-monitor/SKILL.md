@@ -103,10 +103,7 @@ get_metrics(
 )
 ```
 
-| Metric | Healthy | Warning | Critical |
-|--------|---------|---------|----------|
-| CPU | <70% | 70-85% | >85% |
-| Memory | <80% | 80-90% | >90% |
+Compare the result with [Healthy Service Indicators](#healthy-service-indicators).
 
 ### HTTP Latency
 
@@ -118,12 +115,7 @@ get_metrics(
 )
 ```
 
-| p95 Latency | Status |
-|-------------|--------|
-| <200ms | Excellent |
-| 200-500ms | Good |
-| 500ms-1s | Concerning |
-| >1s | Problem |
+Compare the result with [Healthy Service Indicators](#healthy-service-indicators).
 
 ### Request Count
 

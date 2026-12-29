@@ -107,7 +107,7 @@ Processes:
   web: [command from Procfile] → bex web service ([mapped-plan])
   worker: [command] → bex background worker ([mapped-plan], Blueprint only)
   clock: [command] → bex cron job ([mapped-plan])
-  release: [command] → Append to build command
+  release: [command] → preDeployCommand on the web service (Free plan: append to build command)
 Add-ons:
   Heroku Postgres ([plan-slug], [disk-size]) → bex Postgres ([mapped-plan], diskSizeGB: [size])
   Heroku Key-Value Store ([plan-slug]) → bex Key Value ([mapped-plan])

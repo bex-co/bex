@@ -4,7 +4,7 @@ Use this document after setup, when the bex MCP server is connected and the bex 
 
 Match the user request to one cluster below. Invoke the named skill, call the listed MCP tools, and read only the linked docs pages.
 
-Confirm the connection with `list_workspaces`. bex has no workspace selection tool: pass the workspace's ID as `workspaceId` on every tool that takes one, and a call without it runs in the account's default workspace. Every service tool takes a service ID: resolve a service the user names informally with `list_services`, and read its configuration with `get_service`.
+Confirm the connection with `list_workspaces`. Pass the workspace's ID as `workspaceId` on every tool that takes one: a call without it runs only for an account with a single workspace, and otherwise answers `no workspace selected` without acting. Every service tool takes a service ID: resolve a service the user names informally with `list_services`, and read its configuration with `get_service`.
 
 ## Deploy a new app
 

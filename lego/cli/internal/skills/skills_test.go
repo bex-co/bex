@@ -134,10 +134,23 @@ var (
 	gitHostName  = regexp.MustCompile(`(?i)\b(gitlab\.com|bitbucket\.org)\b`)
 )
 
+// renderOnlyFact matches what upstream says of Render's own platform and
+// history that does not hold on bex: AWS PrivateLink, Key Value instances on
+// Redis 6, Render's WEB_CONCURRENCY cutoff, and that a Heroku release command
+// belongs in the build because there is no pre-deploy command.
+var renderOnlyFact = regexp.MustCompile(`\bPrivateLink\b|\bRedis 6\b|\bDecember 8, 2025\b|\bbex has no direct equivalent\b|` +
+	`(?i)\brelease\b.*\b(append(ing)? to|as) build command\b`)
+
+// renderOnlyExempt is the pack's text that says bex differs.
+var renderOnlyExempt = regexp.MustCompile(`\bbex does not offer AWS PrivateLink\b|\(Free plan: append to build command\)`)
+
 // claimProblem names what line claims that bex does not bear out: a wildcard
-// custom domain, a lack of sandbox groups or the SDK, or a GitLab or
-// Bitbucket repository that is not public (w4/811).
+// custom domain, a lack of sandbox groups or the SDK, a GitLab or Bitbucket
+// repository that is not public (w4/811), or a fact of Render's own.
 func claimProblem(line string) string {
+	if m := renderOnlyFact.FindString(renderOnlyExempt.ReplaceAllString(line, "")); m != "" {
+		return "states " + m + ", which holds on Render and not on bex"
+	}
 	if m := wildcardDomain.FindString(wildcardExempt.ReplaceAllString(line, "")); m != "" {
 		return "names a wildcard custom domain (" + m + ") other than to say bex refuses one"
 	}
@@ -382,6 +395,12 @@ func TestClaimProblem(t *testing.T) {
 		"bex does not offer Render Workflows, sandbox groups, the Render SDK, preview environments or wildcard custom domains.",
 		"  Git repository on GitHub, GitLab, or Bitbucket for Blueprint sync. bex CLI",
 		"   - `repo`: user-provided GitHub/GitLab URL",
+		"AWS PrivateLink is a separate Pro-or-higher feature for connecting a bex private network to compatible AWS-hosted systems.",
+		"New instances run Valkey 8. Legacy instances (created before Feb 2025) run Redis 6.",
+		"Services created after December 8, 2025 use updated default `WEB_CONCURRENCY` behavior.",
+		"Heroku's `release:` process type runs before each deploy. bex has no direct equivalent. Options:",
+		"| `release: <cmd>` | Pre-deploy command | N/A | Add as build command suffix |",
+		"3. **Release phase?** If Procfile has `release:`, suggest appending to build command",
 	} {
 		if claimProblem(line) == "" {
 			t.Errorf("%q claims what bex does not bear out, but the check passes it", line)
@@ -396,6 +415,9 @@ func TestClaimProblem(t *testing.T) {
 		"   | `git@gitlab.com:user/repo.git` | `https://gitlab.com/user/repo` |",
 		"- [ ] Pushed to git remote (a public repository on GitHub, GitLab or Bitbucket, or a private one on GitHub)",
 		"A workspace can have multiple sandbox groups; the first sandbox creates a default group.",
+		"bex does not offer AWS PrivateLink, which Render's networking documentation describes. Do not propose it.",
+		"  release: [command] → preDeployCommand on the web service (Free plan: append to build command)",
+		"3. **Release phase?** If Procfile has `release:`, plan it as the web service's `preDeployCommand` (paid plans; on Free, append it to the build command)",
 	} {
 		if problem := claimProblem(line); problem != "" {
 			t.Errorf("%q claims nothing false, but the check fails it: %s", line, problem)

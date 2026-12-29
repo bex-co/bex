@@ -40,7 +40,7 @@ Before configuring or troubleshooting an internal Key Value connection, read `re
 
 ### Valkey 8 (not Redis)
 
-New instances run **Valkey 8**, an open-source Redis fork. It is a drop-in replacement for Redis—existing Redis client libraries work without changes. Legacy instances (created before Feb 2025) run Redis 6.
+New instances run **Valkey 8**, an open-source Redis fork. It is a drop-in replacement for Redis—existing Redis client libraries work without changes.
 
 ### Connection URLs
 
@@ -162,7 +162,7 @@ See `references/connection-examples.md` for client code in Node.js (ioredis, nod
 | `references/compute-plans.md` | Current Plan IDs, specifications, availability, and Key Value plan changes |
 | `references/private-networking.md` | Current private-network scope, internal addressing, isolation, and troubleshooting |
 | `references/connection-examples.md` | Client code for Node.js, Python, Ruby, Go |
-| `references/troubleshooting.md` | Auth errors, connection refused, memory full, migration from Redis 6 |
+| `references/troubleshooting.md` | Auth errors, connection refused, memory full |
 
 ## Related Skills
 

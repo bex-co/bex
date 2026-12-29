@@ -92,7 +92,7 @@ Call the MCP tool `list_workspaces`.
 
 A successful response from `list_workspaces` is the definition of done. If the call fails, go to the troubleshooting section below.
 
-If more than one workspace is returned, ask the human which workspace to use. bex has no workspace selection tool: pass that workspace's ID as `workspaceId` on every tool call that takes one. A call without `workspaceId` runs in the account's default workspace.
+If more than one workspace is returned, ask the human which workspace to use. Then pass that workspace's ID as `workspaceId` on every tool call that takes one. A call without `workspaceId` runs only for an account with a single workspace; otherwise it answers `no workspace selected` without acting.
 
 If **Skills supported** is **Yes**, verify them too. List the concrete **Skills directory** from the Setup contract when one exists. For a plugin-managed directory, verify that the plugin is enabled and that bex skills appear in a new session instead of guessing a filesystem path.
 

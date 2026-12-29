@@ -21,5 +21,5 @@ Use a service's normal internal hostname for ordinary service-to-service traffic
 
 When a private-network connection fails, verify the workspace, region, project-environment isolation settings, whether the destination service type accepts inbound traffic, the internal hostname or URL, protocol, port, listening interface, current deploy health, and DNS resolution. Do not substitute a public URL or expose a private service merely to bypass a private-network configuration problem.
 
-AWS PrivateLink is a separate Pro-or-higher feature for connecting a bex private network to compatible AWS-hosted systems. Fetch its current documentation before proposing or configuring it; do not treat ordinary bex service-to-service networking and PrivateLink as interchangeable.
+bex does not offer AWS PrivateLink, which Render's networking documentation describes. Do not propose it.
 <!-- /shared:private-networking -->

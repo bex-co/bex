@@ -110,6 +110,11 @@ var filePatches = map[string][]rule{
 	// MCP server nor bex's has; the rest of the skill names them right
 	// (w36/042, TestPackNamesOnlyServedTools).
 	"render-debug/SKILL.md": {
+		// The access workflow the skill sends the agent to already falls back to
+		// the CLI, so a missing MCP server is no reason to stop and ask.
+		r(`If MCP isn't configured, ask whether to set it up \(preferred\) or continue with CLI\. Then proceed\.`,
+			"If MCP isn't configured, continue with the CLI, which reads logs and deploy status. "+
+				"Offer to set MCP up when the diagnosis needs metrics or a structured database query."),
 		r("`list_postgres`", "`list_postgres_instances`"),
 		r("`query_postgres`", "`query_render_postgres`"),
 	},
@@ -123,7 +128,13 @@ var filePatches = map[string][]rule{
 		r(`(?m)^\*\*Get runtime logs \(after service starts\):\*\*$`, rolloutLogs+"\n\n**Get runtime logs (after service starts):**"),
 	},
 	"render-debug/references/troubleshooting.md": {r(`--type deploy\b`, "--type build")},
-	"render-monitor/SKILL.md":                    {r(`--type deploy\b`, "--type build")},
+	"render-monitor/SKILL.md": {
+		r(`--type deploy\b`, "--type build"),
+		// Upstream gives CPU, memory and latency two sets of thresholds that
+		// disagree. The pack keeps the one table that covers them all.
+		r(`(?s)\| Metric \| Healthy \| Warning \| Critical \|\n.*?\n(\n### HTTP Latency\n)`, healthyIndicators+"\n$1"),
+		r(`(?s)\| p95 Latency \| Status \|\n.*?\n(\n### Request Count\n)`, healthyIndicators+"\n$1"),
+	},
 	// Upstream's transfer line, "SCP with SSH or Magic-Wormhole", holds on
 	// bex as written: scp and sftp reach a paid service (w6/m996), and every
 	// native runtime has wormhole (w6/m549).
@@ -171,6 +182,8 @@ var filePatches = map[string][]rule{
 		r(`min/max, mistakes, previews \|`, "min/max, mistakes |"),
 	},
 	"render-networking/SKILL.md": {
+		// bex has no AWS PrivateLink (ADR018 metrics, w7/071).
+		r(` or \*\*AWS PrivateLink\*\* for private egress/ingress patterns`, ""),
 		r(`Background workers, cron jobs, and workflow runs can initiate`, "Background workers and cron jobs can initiate"),
 	},
 	"render-sandboxes/SKILL.md":                                 sandboxesSkill,
@@ -278,12 +291,37 @@ var filePatches = map[string][]rule{
 	"render-env-vars/references/wiring-reference.md": {
 		r(`service structure, previews, and validation`, "service structure and validation"),
 	},
+	// Render's own history: its older instances run Redis 6. Every bex Key Value
+	// has run Valkey (keyvalue_types.go DefaultKeyValueVersion, ADR021).
+	"render-keyvalue/SKILL.md": {
+		r(` Legacy instances \(created before Feb 2025\) run Redis 6\.`, ""),
+		r(`memory full, migration from Redis 6 \|`, "memory full |"),
+	},
+	"render-keyvalue/references/troubleshooting.md": {
+		r(`(?s)## Legacy Redis 6 instances\n.*?\n(## Cannot downgrade a compute plan)`, "$1"),
+	},
+	// bex's own cutoff and rule (web_concurrency.go), not Render's December 2025.
+	"render-env-vars/references/platform-variables.md": {
+		r("Services created after December 8, 2025 use updated default `WEB_CONCURRENCY` behavior compared with older services\\.",
+			"Web and private services created on or after October 21, 2026 (UTC) get a default `WEB_CONCURRENCY` at runtime: the plan's CPU count, rounded up. "+
+				"Older services and other service types get none, and a value the service sets always wins."),
+	},
+	// bex runs a pre-deploy command as Render does, on paid services only
+	// (settings_check.go checkPreDeployPlan), so a Heroku release phase has a
+	// direct equivalent.
+	"render-migrate-from-heroku/references/buildpack-mapping.md": {
+		r("(?m)^\\| `release: <cmd>` \\|[^\n]*$",
+			"| `release: <cmd>` | Pre-deploy command | `preDeployCommand` on a paid service | not used: see [Release Phase](#release-phase) |"),
+		r(`(?s)bex has no direct equivalent\. Options:\n1\. .*?\n(\n## Static Site Detection)`, releasePhase+"\n$1"),
+	},
 	"render-migrate-from-heroku/SKILL.md": {
+		r(`release: \[command\] → Append to build command`, "release: [command] → preDeployCommand on the web service (Free plan: append to build command)"),
 		r("`repo`: user-provided GitHub/GitLab URL", "`repo`: the user's repository URL ("+gitRepoHosts+")"),
 		r("\\*\\*IMPORTANT: Always use the `projects`/`environments` pattern\\.\\*\\* The YAML must start with a `projects:` key — never use flat top-level `services:` or `databases:` keys\\.",
 			"Use the `projects`/`environments` pattern: start the YAML with a `projects:` key, not flat top-level `services:` or `databases:` keys."),
 	},
 	"render-migrate-from-heroku/references/preflight-checklist.md": {
+		r("If Procfile has `release:`, suggest appending to build command", "If Procfile has `release:`, plan it as the web service's `preDeployCommand` (paid plans; on Free, append it to the build command)"),
 		r(`guide the user to create a GitHub/GitLab/Bitbucket repo,`, "guide the user to create a repository ("+gitRepoHosts+"),"),
 	},
 	"render-migrate-from-heroku/references/blueprint-example.md": {
@@ -368,6 +406,8 @@ var referencePatches = map[string][]rule{
 		r(`(?m)^- Workflow tasks select a compute plan [^\n]*\n`, ""),
 	},
 	"references/private-networking.md": {
+		r(`(?m)^AWS PrivateLink is a separate Pro-or-higher feature [^\n]*$`,
+			"bex does not offer AWS PrivateLink, which Render's networking documentation describes. Do not propose it."),
 		r(`Workflows, background workers, and cron jobs can initiate`, "Background workers and cron jobs can initiate"),
 	},
 	"references/deployments.md": {
@@ -379,6 +419,15 @@ var referencePatches = map[string][]rule{
 		r(`is not included in preview environments, `, ""),
 	},
 }
+
+// healthyIndicators points at the monitor skill's one table of thresholds.
+const healthyIndicators = "Compare the result with [Healthy Service Indicators](#healthy-service-indicators)."
+
+// releasePhase is where a Heroku release command goes on bex.
+const releasePhase = "On bex that is the pre-deploy command: set `preDeployCommand` to the release command on one service, normally the web service. " +
+	"It runs after the build and before the new version takes traffic, and a failure stops the deploy and leaves the previous version live.\n\n" +
+	"It needs a paid web service, private service or background worker. On a Free web service, append the command to the build command instead, " +
+	"and tell the user that it then runs during the build, before the new version is known to start."
 
 // approvalSyncID names bex's optional approve_blueprint syncId (w5/m384) in
 // upstream's shared Blueprint lifecycle: approval still applies the newest

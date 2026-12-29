@@ -446,6 +446,17 @@ func agentSetupProblems(docs map[string]string, f agentSetupFacts) []string {
 	if want := "~/.pi/agent/git/github.com/" + piRepository + "/" + f.piSkills + "/"; pi["Skills directory"] != want {
 		report("/agents/pi.md", "Skills directory %q, but `pi install` loads skills from %s", pi["Skills directory"], want)
 	}
+	// What the server answers a call that names no workspace, from a caller
+	// with several: it refuses, and never picks a default one.
+	refusal, _, _ := strings.Cut(errNoWorkspace.Error(), ".")
+	for _, p := range []string{"/agents.md", "/agents/tasks.md"} {
+		if !strings.Contains(docs[p], "`"+refusal+"`") {
+			report(p, "does not say that a call without workspaceId can answer `%s`", refusal)
+		}
+		if strings.Contains(docs[p], "default workspace") {
+			report(p, "names a default workspace, which the MCP server does not have for a caller with several")
+		}
+	}
 	return problems
 }
 
@@ -526,6 +537,8 @@ func TestAgentSetupContractCheckCatchesDrift(t *testing.T) {
 		{"a file the repository lacks", "/agents/opencode.md", "/main/docs/ADR025-connect-an-agent.md", "/main/docs/connect-an-agent.md", "docs/connect-an-agent.md, which bex-co/bex does not have"},
 		{"a fallback config the installer does not write", "/agents/opencode.md", `"oauth":false`, `"oauth":true`, "differs from the installer's mcp.bex"},
 		{"an installer run without the MCP server", "/agents/opencode.md", "bash -s -- --enable-mcp`\n- MCP provided by", "bash`\n- MCP provided by", "does not pass --enable-mcp"},
+		{"another workspace refusal", "/agents.md", "`no workspace selected`", "`workspace required`", "does not say that a call without workspaceId"},
+		{"a default workspace", "/agents/tasks.md", "a call without it runs only for an account with a single workspace", "a call without it runs in the account's default workspace", "names a default workspace"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

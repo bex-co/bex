@@ -56,12 +56,6 @@ Get the authenticated URL from Dashboard > Connect menu.
 
 **Fix:** Upgrade to a paid plan for `appendfsync everysec` persistence.
 
-## Legacy Redis 6 instances
-
-Instances created before February 2025 run Redis 6. They continue to operate but do not receive version updates. New instances run Valkey 8.
-
-No action is required unless you need Valkey 8-specific features. Migration to a new instance requires creating a new Key Value and updating connection strings.
-
 ## Cannot downgrade a compute plan
 
 Compute-plan changes are **upgrade-only**. You cannot move to a smaller plan. If you need less capacity, create a new smaller instance and migrate your data.

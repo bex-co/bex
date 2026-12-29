@@ -4,7 +4,7 @@ Read [environment-variables.md](environment-variables.md) and fetch the current 
 
 ## Worker concurrency
 
-Services created after December 8, 2025 use updated default `WEB_CONCURRENCY` behavior compared with older services. When debugging unexpected worker counts, compare the service creation date, explicit `WEB_CONCURRENCY` overrides, and the currently documented concurrency and CPU variables.
+Web and private services created on or after October 21, 2026 (UTC) get a default `WEB_CONCURRENCY` at runtime: the plan's CPU count, rounded up. Older services and other service types get none, and a value the service sets always wins. When debugging unexpected worker counts, compare the service creation date, explicit `WEB_CONCURRENCY` overrides, and the currently documented concurrency and CPU variables.
 
 Treat platform-provided concurrency values as starting points. Tune worker counts with both CPU and memory constraints in mind, and validate them under representative load.
 

@@ -28,7 +28,7 @@ bex’s **private network** lets services talk to each other without exposing tr
 - **Service discovery** across multiple instances (custom load balancing, mesh-style setups)
 - **Port limits**, reserved ports, or **multi-port** web services (public vs private)
 - **Free-tier** web services and **who can send vs receive** private traffic
-- **Environment isolation** (with a Pro workspace or higher) or **AWS PrivateLink** for private egress/ingress patterns
+- **Environment isolation** (with a Pro workspace or higher)
 
 Before designing, configuring, or troubleshooting private connectivity, read `references/private-networking.md`. For architecture examples and Blueprint patterns, see `references/communication-patterns.md`.
 

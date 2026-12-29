@@ -543,3 +543,21 @@ func TestPackNamesOnlyServedTools(t *testing.T) {
 		}
 	}
 }
+
+// The monitor skill gives one set of thresholds: upstream has a second one for
+// CPU, memory and latency that calls other values critical.
+func TestMonitorSkillGivesOneSetOfThresholds(t *testing.T) {
+	skill, err := os.ReadFile("../pack/skills/bex-monitor/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(skill), "| Healthy | Warning | Critical |"); n != 1 {
+		t.Errorf("%d threshold tables, want the one under Healthy Service Indicators", n)
+	}
+	if n := strings.Count(string(skill), healthyIndicators); n != 2 {
+		t.Errorf("%d references to the table, want one for CPU and memory and one for latency", n)
+	}
+	if !strings.Contains(string(skill), "### Healthy Service Indicators\n") {
+		t.Error("the section the references link to is gone")
+	}
+}

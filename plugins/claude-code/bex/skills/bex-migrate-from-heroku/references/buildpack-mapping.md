@@ -83,7 +83,7 @@ Heroku Procfiles define process types. Extract these to map to bex services.
 | `web: <cmd>` | Web Service | `create_web_service` | `<cmd>` |
 | `worker: <cmd>` | Background Worker | Blueprint `type: worker` | `<cmd>` (MCP cannot create workers) |
 | `clock: <cmd>` | Cron Job | `create_cron_job` | `<cmd>` (ask user for schedule) |
-| `release: <cmd>` | Pre-deploy command | N/A | Add as build command suffix |
+| `release: <cmd>` | Pre-deploy command | `preDeployCommand` on a paid service | not used: see [Release Phase](#release-phase) |
 
 ### Common Procfile Patterns
 
@@ -139,10 +139,9 @@ Heroku sets `$PORT` dynamically. bex also sets `PORT` (default 10000). Most Proc
 
 ### Release Phase
 
-Heroku's `release:` process type runs before each deploy. bex has no direct equivalent. Options:
-1. Append to build command: `pip install -r requirements.txt && python manage.py migrate`
-2. Use bex's pre-deploy command feature (if available for the service type)
-3. Flag for the user to handle manually
+Heroku's `release:` process type runs before each deploy. On bex that is the pre-deploy command: set `preDeployCommand` to the release command on one service, normally the web service. It runs after the build and before the new version takes traffic, and a failure stops the deploy and leaves the previous version live.
+
+It needs a paid web service, private service or background worker. On a Free web service, append the command to the build command instead, and tell the user that it then runs during the build, before the new version is known to start.
 
 ## Static Site Detection
 
