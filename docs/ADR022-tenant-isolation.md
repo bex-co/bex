@@ -242,6 +242,7 @@ Defense-in-depth: even if the tenant-side policy regresses, platform namespaces 
 | `bex-registry` | zot :5000 | apps namespace tenant pods (build Jobs allowed via label) |
 | `secrets` | OpenBao :8200 | apps namespace (tenant pods) |
 | `monitoring` | Prometheus :9090 | apps namespace (tenant pods) |
+| `traefik` (production) | the edge's metrics :9100–:9102, and :9103/UDP between its pods | every pod but the Prometheus server, and every pod but the edge's; :8000, :8443 and :2222 stay open to anyone ([`edge-ingress.yaml`](../deploy/gitops/overlays/prod/edge-ingress.yaml)) |
 
 Each namespace gets an ingress NetworkPolicy that allows the known-legitimate callers and implicitly blocks everything else (including tenant apps pods) by virtue of `policyTypes: [Ingress]`.
 

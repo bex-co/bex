@@ -133,13 +133,9 @@ ports:
     proxyProtocol:
       trustedIPs:
         - 10.10.0.7/32
-  # postgres entrypoint removed (w1/m29): the bex-pg-sni-proxy DaemonSet now
-  # owns :5432 through a dedicated NodePort behind the Terraform listener (see
-  # pg-sni-proxy-lb.yaml below).
-  postgres:
-    port: 5432
-    expose:
-      default: false  # remove :5432 from the Hetzner LB; the proxy LB service adds it back
+  # No postgres entrypoint (w1/m29): the bex-pg-sni-proxy DaemonSet owns :5432,
+  # behind a NodePort of its own. A new entrypoint needs a rule in
+  # ../edge-ingress.yaml, or nothing reaches it.
 service:
   spec:
     type: NodePort

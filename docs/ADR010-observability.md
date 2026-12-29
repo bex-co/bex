@@ -479,7 +479,7 @@ Keep the existing PVC, WAL, three-day retention, scrape jobs and rules. Before c
 
 - **A new reader adds its name to the job's rule**, and `scripts/obs-scrape-keep-check.sh` fails one that does not: any `traefik_*` or `container_*` metric named in a rule, dashboard, source file or runbook, and any query that selects one of these jobs (`process_start_time_seconds{job="traefik"}`, which dates the HTTP egress counters).
 - **For a mean response time, use the buckets.** `_sum` over `_count` finds nothing now.
-- **A name that is not kept can still be read live**, without history: `kubectl get --raw /api/v1/nodes/<node>/proxy/metrics/cadvisor`, or port 9100 of a Traefik pod.
+- **A name that is not kept can still be read live**, without history: `kubectl get --raw /api/v1/nodes/<node>/proxy/metrics/cadvisor`, or port 9100 of a Traefik pod through `kubectl port-forward` (in production its network policy admits only the Prometheus server there).
 - **Checked before it shipped:** Prometheus 3.13.5, given production's own Traefik page and two nodes' cAdvisor pages, stored the kept metrics with the same labels and values under the old rules and the new.
 - **Measured on production, 2026-12-24.** The rules went live on 2026-12-23 at 17:07 UTC. "Before" is the 24 hours to that minute, and "after" is the 24 hours to 2026-12-24 23:07. Averages, unless it says otherwise:
 

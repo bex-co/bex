@@ -259,6 +259,40 @@ refuses $store "missing: bex-system/bex-s3gw" \
 refuses $store "extra:   bex-system/bex-kv-sni-proxy" "($kv | .spec.template.metadata.labels.\"app.bex.co/component\") = \"s3gw\""
 refuses $store "missing: bex-system/bex-kv-sni-proxy" \
   "($kv | .spec.template.spec.containers[0].env) += [{\"name\": \"STORE\", \"value\": \"http://openbao.secrets.svc:8200\"}]"
+callers=edge-admits-its-callers
+rules="the network policies in traefik are not edge-ingress"
+edge_ingress='(select(.kind == "NetworkPolicy" and .metadata.name == "edge-ingress") | .spec)'
+# A yq edit of the policy's spec, and the line the check then names.
+while IFS='~' read -r edit message; do
+  refuses $callers "$rules" "$edge_ingress |= ($edit)" prod-apps
+  grep -qF -- "$message" "$tmp/out" || fail "$callers did not name '$message': $(cat "$tmp/out")"
+done <<'CASES'
+.ingress[0].from = [{"ipBlock": {"cidr": "10.10.0.7/32"}}]~extra:   {"ipBlock":{"cidr":"10.10.0.7/32"}} -> TCP/8443
+del(.ingress[0].ports[1])~missing: anyone -> TCP/8443
+del(.ingress[0].ports[2])~missing: anyone -> TCP/2222
+del(.ingress[0].ports)~extra:   anyone -> every port
+.ingress[0].ports[0].endPort = 9102~extra:   anyone -> TCP/8000-9102
+.ingress[0].ports[0].protocol = "UDP"~extra:   anyone -> UDP/8000
+.ingress[0].ports += [{"port": 9101}]~extra:   anyone -> TCP/9101
+del(.ingress[1].from)~extra:   anyone -> TCP/9100
+del(.ingress[1].from[0].podSelector)~extra:   {"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}} -> TCP/9102
+.ingress[1].from += [{"podSelector": {}}]~extra:   {"podSelector":{}} -> TCP/9100
+del(.ingress[1].ports[2])~"kubernetes.io/metadata.name":"monitoring"}},"podSelector":{"matchLabels":{"app.kubernetes.io/component":"server","app.kubernetes.io/name":"prometheus"}}} -> TCP/9102
+del(.ingress)~missing: anyone -> TCP/8000
+del(.ingress[2])~missing: {"podSelector":{"matchLabels":{"app.kubernetes.io/name":"traefik"}}} -> UDP/9103
+del(.ingress[2].from)~extra:   anyone -> UDP/9103
+.podSelector = {}~extra:   NetworkPolicy edge-ingress {} ["Ingress"]
+.policyTypes = ["Ingress", "Egress"]~extra:   NetworkPolicy edge-ingress {"matchLabels":{"app.kubernetes.io/name":"traefik"}} ["Ingress","Egress"]
+CASES
+refuses $callers "$rules" 'select(.metadata.name != "edge-ingress")' prod-apps
+refuses $callers "$rules" '(select(.kind == "CiliumNetworkPolicy" and .metadata.name == "cert-manager-egress") | .metadata.namespace) = "traefik"' prod-apps
+edge_ports='(select(.kind == "ArgoChartValues" and .metadata.name == "traefik") | .spec.values.ports)'
+refuses $callers "missing: anyone -> TCP/8444" "$edge_ports.websecure.port = 8444" argo-sources
+refuses $callers '"traefik"}}} -> TCP/9104' \
+  '(select(.kind == "ArgoChartValues" and .metadata.name == "traefik") | .spec.values.extraObjects) += [{"kind": "Service", "spec": {"ports": [{"port": 9104}]}}]' argo-sources
+refuses $callers "neither the load balancer nor Prometheus connects to: postgres on 5432" "$edge_ports.postgres.port = 5432" argo-sources
+refuses $callers "}} -> TCP/9103" \
+  '(select(.kind == "ArgoChartValues" and .metadata.name == "prometheus") | .spec.values.serverFiles."prometheus.yml".scrape_configs[] | select(.job_name == "traefik-request-hold") | .relabel_configs[] | select(.target_label == "__address__") | .replacement) = "${1}:9103"' argo-sources
 snapshots=sandbox-snapshot-jobs-admission-knows-its-nodes
 snapshot_jobs='select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-sandbox-snapshot-jobs")'
 refuses $snapshots "the controller runs as system:serviceaccount:opensandbox-system:opensandbox-controller-manager" \

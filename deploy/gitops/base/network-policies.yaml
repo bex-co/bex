@@ -7,7 +7,9 @@
 # Each policy sets policyTypes: [Ingress] so the namespace gets default-deny
 # ingress and ONLY the listed sources can reach it. Legitimate callers are
 # enumerated per namespace; the tenant apps namespace (default / BEX_CP_APPS_NAMESPACE)
-# is implicitly blocked because it is not in any allow list.
+# is implicitly blocked because it is not in any allow list. Production's edge has
+# its own (overlays/prod/edge-ingress.yaml); base's runs on the host network,
+# which no NetworkPolicy selects.
 #
 # Tenant-controlled build/publish execution runs only in the dedicated
 # bex-build namespace; pre-deploy Jobs run co-located with their App (ADR043 D8).

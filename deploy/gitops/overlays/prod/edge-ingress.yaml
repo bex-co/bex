@@ -1,0 +1,53 @@
+# What may open a connection to an edge pod (docs/ADR022-tenant-isolation.md
+# § Platform-side lockdown):
+#
+#   - 8000, 8443 and 2222, the entrypoints behind the load balancer: anyone. No
+#     "from", because the load balancer and its health checks come from outside
+#     the cluster, where no namespace or pod selector matches them.
+#   - 9100 (Traefik's metrics), 9101 (the WebSocket meter) and 9102 (the
+#     request hold): the Prometheus server alone, which also reads a draining
+#     pod's last counters there (traefik-patches/0010 and 0012).
+#   - 9103 over UDP, where the edge's pods share the static-site paths they have
+#     redirected (the traefik-peers Service): those pods alone.
+#
+# The kubelet's probes on 8080 come from the pod's own node, which Cilium always
+# admits. A port-forward reaches every port the same way.
+#
+# Production only: these are the ports of overlays/prod/values/traefik.values.yaml,
+# and base's edge runs on the host network, which no NetworkPolicy selects.
+# scripts/gitops-checks/edge-admits-its-callers.sh holds the policy to the
+# edge's entrypoints and Services and to Prometheus's scrape jobs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: edge-ingress
+  namespace: traefik
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: traefik
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - { protocol: TCP, port: 8000 }
+        - { protocol: TCP, port: 8443 }
+        - { protocol: TCP, port: 2222 }
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              app.kubernetes.io/component: server
+      ports:
+        - { protocol: TCP, port: 9100 }
+        - { protocol: TCP, port: 9101 }
+        - { protocol: TCP, port: 9102 }
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - { protocol: UDP, port: 9103 }
