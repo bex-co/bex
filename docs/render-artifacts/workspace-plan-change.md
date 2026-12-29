@@ -48,7 +48,7 @@ Two captures:
 | HIPAA enabled | Cannot downgrade HIPAA-enabled workspace | … | Contact support |
 | No Git credential and private repositories | Need Git credentials to change plan. | … | Add Git credential |
 
-Every fix link opens in a new tab. bex has no rule for SAML/SCIM (a non-goal), HIPAA or Git credentials, and its custom domains never hit a hard limit. bex also refuses a downgrade that leaves inbound IP rules (ADR115 D6); Render warns of them on its confirmation ("IP allow lists must be removed before downgrading." / "Remove all IP allow list configurations from your workspace, environments, and services before changing your plan."). bex draws that one as a blocker in the same layout, with Render's words for it and a link to Workspace Settings' Inbound IP rules.
+Every fix link opens in a new tab. bex has no rule for SAML/SCIM or HIPAA (non-goals) or Git credentials, and its custom domains never hit a hard limit. bex also refuses a downgrade that leaves inbound IP rules (ADR115 D6); Render warns of them on its confirmation ("IP allow lists must be removed before downgrading." / "Remove all IP allow list configurations from your workspace, environments, and services before changing your plan."). bex draws that one as a blocker in the same layout, with Render's words for it and a link to Workspace Settings' Inbound IP rules.
 
 ### Preview (`BillingUpdatePlanPreview`) and Choose custom domains
 

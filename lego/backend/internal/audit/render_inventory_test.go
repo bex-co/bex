@@ -115,8 +115,8 @@ var renderWorkspaceEvents = map[string]renderWorkspaceEvent{
 	// Compliance documents.
 	"DocumentDownloadEvent":  {notYet: "compliance documents disposition in w4/746"},
 	"SignNDAEvent":           {notYet: "compliance documents disposition in w4/746"},
-	"CreatePrivateLinkEvent": {notYet: "AWS PrivateLink disposition in w7/071"},
-	"DeletePrivateLinkEvent": {notYet: "AWS PrivateLink disposition in w7/071"},
+	"CreatePrivateLinkEvent": {nonGoal: "AWS private links (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
+	"DeletePrivateLinkEvent": {nonGoal: "AWS private links (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
 	// Added to Render's enum on 2026-12-14 (round 14, w2/m1156), given a verb
 	// or a non-goal by w2/138.
 	"CreateSandboxEvent":           {verbs: []string{"sandbox.Create"}},

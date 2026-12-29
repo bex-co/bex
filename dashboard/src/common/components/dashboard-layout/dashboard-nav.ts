@@ -30,7 +30,7 @@ import type { SidebarNavGroup, SidebarNavItem } from "./sidebar-nav-groups";
 // § Sidebar navigation): an unlabeled top group (Projects/Blueprints/Environment
 // Groups/...), then **Integrations** (Observability, Webhooks, Notifications, in Render's
 // order), **Networking** (Network Access — w3/155;
-// Private Links waits on w7/071, Dedicated IPs is a DO_NOT_DO non-goal), and
+// Private Links and Dedicated IPs are DO_NOT_DO non-goals), and
 // **Workspace** (Billing — ADR023 — plus Settings).
 export const NAV_GROUPS: SidebarNavGroup[] = [
   {

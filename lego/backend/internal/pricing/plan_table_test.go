@@ -75,9 +75,8 @@ type planDisposition struct {
 	// kind is one of: same (identical on every plan, in Render and in bex),
 	// gate (a core.PlanFeature), limit, meter (included then metered),
 	// retention, nonGoal (DO_NOT_DO or an ADR018 non-goal row), gap (an open
-	// ADR018 gap or board item), followUp (a plan difference not yet applied,
-	// filed on the board), commercial (a contract or support term, not a
-	// product surface).
+	// ADR018 gap or board item), commercial (a contract or support term, not
+	// a product surface).
 	kind string
 	// ref is where bex records it.
 	ref string
@@ -203,7 +202,6 @@ func unlimitedAtZero(n int) int64 {
 
 func nonGoal(ref string) planDisposition    { return planDisposition{kind: "nonGoal", ref: ref} }
 func gap(ref string) planDisposition        { return planDisposition{kind: "gap", ref: ref} }
-func followUp(ref string) planDisposition   { return planDisposition{kind: "followUp", ref: ref} }
 func commercial(ref string) planDisposition { return planDisposition{kind: "commercial", ref: ref} }
 
 // increased checks a features-by-plan "Increased …" line: bex's number is
@@ -260,10 +258,6 @@ func pitrRetentionDays(plan string) int64 {
 // discretion, which bex does not apply (core.concurrentSandboxes).
 func concurrentSandboxes(plan string) int64 { return int64(core.ConcurrentSandboxes(plan)) }
 
-// The board item a followUp names for rows bex does not apply yet, filed by
-// w7/m429 t005.
-const followUpHIPAALinks = "w7/071 (HIPAA-enabled workspaces and AWS private links have no recorded disposition)"
-
 // The ADR018 row and board item a gap names for Render's compliance documents,
 // which Render's dashboard serves on its Compliance and Documents page (w4/746).
 const gapComplianceDocuments = "ADR018 Compliance and Documents page, w4/746 (the user decides which documents bex offers)"
@@ -314,8 +308,8 @@ var planDispositions = map[string]planDisposition{
 	"pricing: WebSockets":                      same("ADR018"),
 	"pricing: Service discovery":               same("ADR043"),
 	"pricing: Dedicated IPs":                   nonGoal("DO_NOT_DO: dedicated outbound IPs; ADR018 Dedicated outbound IPs"),
-	"pricing: AWS private links":               followUp(followUpHIPAALinks),
-	"pricing: Private link outbound bandwidth": followUp(followUpHIPAALinks),
+	"pricing: AWS private links":               nonGoal("DO_NOT_DO: AWS private links; ADR018 AWS private links"),
+	"pricing: Private link outbound bandwidth": nonGoal("DO_NOT_DO: AWS private links; ADR018 AWS private links"),
 	// Protection
 	"pricing: Automatic DDoS mitigation":     same("ADR018"),
 	"pricing: Firewall":                      same("ADR018"),
@@ -369,7 +363,7 @@ var planDispositions = map[string]planDisposition{
 	"pricing: SOC 2 Type II":             gap(gapComplianceDocuments),
 	"pricing: ISO 27001":                 gap(gapComplianceDocuments),
 	"pricing: SOC 2 & ISO documentation": gap(gapComplianceDocuments),
-	"pricing: HIPAA BAA":                 followUp(followUpHIPAALinks),
+	"pricing: HIPAA BAA":                 nonGoal("DO_NOT_DO: HIPAA-enabled workspaces; ADR018 HIPAA-enabled workspaces"),
 	// Support
 	"pricing: Email":                                      gap(gapHelpAndSupport),
 	"pricing: Chat":                                       gap(gapHelpAndSupport),
@@ -385,7 +379,7 @@ var planDispositions = map[string]planDisposition{
 	"features: Performance build pipeline":    gap("ADR018 Performance pipeline tier, w6/m310"),
 	"features: Dedicated outbound IPs":        nonGoal("DO_NOT_DO: dedicated outbound IPs"),
 	"features: Network-isolated environments": minimumGate(core.FeatureNetworkIsolation),
-	"features: Private links":                 followUp(followUpHIPAALinks),
+	"features: Private links":                 nonGoal("DO_NOT_DO: AWS private links; ADR018 AWS private links"),
 	"features: Expanded inbound IP rules":     minimumGate(core.FeatureInboundIPRules),
 	"features: HTTP request logs":             minimumGate(core.FeatureRequestLogs),
 	"features: Response latency metrics":      minimumGate(core.FeatureLatencyMetrics),
@@ -416,7 +410,7 @@ var planDispositions = map[string]planDisposition{
 			}
 		}
 	}},
-	"features: HIPAA-enabled workspaces": followUp(followUpHIPAALinks),
+	"features: HIPAA-enabled workspaces": nonGoal("DO_NOT_DO: HIPAA-enabled workspaces; ADR018 HIPAA-enabled workspaces"),
 	"features: Unlimited workspace members": increased("store.LimitsFor MaxMembers", func(p string) int64 {
 		return unlimitedTop(store.LimitsFor(p).MaxMembers)
 	}),
@@ -647,12 +641,12 @@ func TestEveryRenderPlanRowHasADisposition(t *testing.T) {
 	}
 	missing, stale := undispositioned(rows, planDispositions)
 	for _, key := range missing {
-		t.Errorf("Render plan row %q has no disposition in bex: add a gate, limit, meter, retention, non-goal or filed follow-up", key)
+		t.Errorf("Render plan row %q has no disposition in bex: add a gate, limit, meter, retention, non-goal or gap with its board item", key)
 	}
 	for _, key := range stale {
 		t.Errorf("disposition %q names a row Render's captured tables no longer have", key)
 	}
-	kinds := []string{"same", "gate", "limit", "meter", "retention", "nonGoal", "gap", "followUp", "commercial"}
+	kinds := []string{"same", "gate", "limit", "meter", "retention", "nonGoal", "gap", "commercial"}
 	for _, row := range rows {
 		d, ok := planDispositions[row.key]
 		if !ok {

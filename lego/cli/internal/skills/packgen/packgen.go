@@ -190,7 +190,7 @@ var filePatches = map[string][]rule{
 		r(`min/max, mistakes, previews \|`, "min/max, mistakes |"),
 	},
 	"render-networking/SKILL.md": {
-		// bex has no AWS PrivateLink (ADR018 metrics, w7/071).
+		// bex has no AWS PrivateLink (a non-goal: ADR018 AWS private links).
 		r(` or \*\*AWS PrivateLink\*\* for private egress/ingress patterns`, ""),
 		r(`Background workers, cron jobs, and workflow runs can initiate`, "Background workers and cron jobs can initiate"),
 	},

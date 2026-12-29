@@ -356,12 +356,12 @@ Render's External URL warning in the same editor ("This variable references an E
 
 | Operation | Kind | Disposition | Pointer |
 | --- | --- | --- | --- |
-| `arnPrincipal` | query | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
+| `arnPrincipal` | query | non-goal | ADR018 § Platform events & integrations: AWS private links (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `certificate` | query | matched | ADR018 § Custom domains: Certificates from Let's Encrypt and Google Trust Services |
 | `createCustomDomainClaimMutation` | mutation | flagged | `custom_domain_txt_verification`: Render's claim of a domain already added to another workspace, by a DNS TXT record; bex refuses such a domain as Render does with the flag off |
 | `createCustomDomainsMutation` | mutation | matched | ADR018 § Custom domains: Custom domains (list · add · get · delete) |
 | `createDedicatedStaticIP` | mutation | non-goal | ADR018 § Platform events & integrations: Dedicated outbound IPs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
-| `createPrivateLink` | mutation | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
+| `createPrivateLink` | mutation | non-goal | ADR018 § Platform events & integrations: AWS private links (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `customDomainClaims` | query | flagged | `custom_domain_txt_verification`: Render's claim of a domain already added to another workspace, by a DNS TXT record; bex refuses such a domain as Render does with the flag off |
 | `customDomainCountsByService` | query | matched | ADR018 § Custom domains: Custom Domains section: plan allowance, Additional Charges and add eligibility (w4/m967) |
 | `customDomainCreateEligibility` | query | matched | ADR018 § Custom domains: Custom Domains section: plan allowance, Additional Charges and add eligibility (w4/m967) |
@@ -374,20 +374,20 @@ Render's External URL warning in the same editor ("This variable references an E
 | `deleteCustomDomainClaimMutation` | mutation | flagged | `custom_domain_txt_verification`: Render's claim of a domain already added to another workspace, by a DNS TXT record; bex refuses such a domain as Render does with the flag off |
 | `deleteCustomDomainMutation` | mutation | matched | ADR018 § Custom domains: Custom domains (list · add · get · delete) |
 | `deleteDedicatedStaticIP` | mutation | non-goal | ADR018 § Platform events & integrations: Dedicated outbound IPs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
-| `deletePrivateLink` | mutation | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
+| `deletePrivateLink` | mutation | non-goal | ADR018 § Platform events & integrations: AWS private links (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `minimalDedicatedStaticIP` | query | non-goal | ADR018 § Platform events & integrations: Dedicated outbound IPs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `minimalDedicatedStaticIPsForOwner` | query | non-goal | ADR018 § Platform events & integrations: Dedicated outbound IPs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
-| `minimalPrivateLink` | query | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
-| `minimalPrivateLinks` | query | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
-| `privateLink` | query | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
-| `privateLinks` | query | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
-| `privateLinkSelfServeMax` | query | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
-| `privateLinkStatus` | query | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
+| `minimalPrivateLink` | query | non-goal | ADR018 § Platform events & integrations: AWS private links (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
+| `minimalPrivateLinks` | query | non-goal | ADR018 § Platform events & integrations: AWS private links (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
+| `privateLink` | query | non-goal | ADR018 § Platform events & integrations: AWS private links (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
+| `privateLinks` | query | non-goal | ADR018 § Platform events & integrations: AWS private links (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
+| `privateLinkSelfServeMax` | query | non-goal | ADR018 § Platform events & integrations: AWS private links (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
+| `privateLinkStatus` | query | non-goal | ADR018 § Platform events & integrations: AWS private links (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `refreshCustomDomainStatusMutation` | mutation | matched | ADR018 § Custom domains: Verify / DNS instructions |
-| `regionFromEndpointServiceName` | query | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
+| `regionFromEndpointServiceName` | query | non-goal | ADR018 § Platform events & integrations: AWS private links (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `serviceDedicatedStaticIPAssignmentsForOwner` | query | non-goal | ADR018 § Platform events & integrations: Dedicated outbound IPs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `updateDedicatedStaticIP` | mutation | non-goal | ADR018 § Platform events & integrations: Dedicated outbound IPs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
-| `updatePrivateLink` | mutation | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
+| `updatePrivateLink` | mutation | non-goal | ADR018 § Platform events & integrations: AWS private links (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `verifyCustomDomainClaimMutation` | mutation | flagged | `custom_domain_txt_verification`: Render's claim of a domain already added to another workspace, by a DNS TXT record; bex refuses such a domain as Render does with the flag off |
 
 ### Managed Postgres
@@ -896,11 +896,11 @@ The credential operations are enabled by Render’s `sandbox_brokered_credential
 | `connectStripeAccountMutation` | mutation | n/a | Render's SQL Insights Stripe App, which synced a Stripe account's data into a Render Postgres database. Render retired it: render.com/docs/stripe redirects to the docs index (by 2026-01-28), its Stripe App Marketplace page sends visitors to the Marketplace home, and Render's listing there is now its Stripe Projects app, which has no access to Stripe data. The connect page only completes a connection that app started, so a new customer cannot reach it (`w1/150`) |
 | `customerInfo` | query | matched | ADR018 § Billing & invoicing: Billing page: plan, payment method, accrued charges, included usage |
 | `disconnectStripeAccountMutation` | mutation | n/a | Render's SQL Insights Stripe App, which synced a Stripe account's data into a Render Postgres database. Render retired it: render.com/docs/stripe redirects to the docs index (by 2026-01-28), its Stripe App Marketplace page sends visitors to the Marketplace home, and Render's listing there is now its Stripe Projects app, which has no access to Stripe data. The connect page only completes a connection that app started, so a new customer cannot reach it (`w1/150`) |
-| `EnableHIPAA` | mutation | gap | Render's HIPAA-enabled workspaces have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
+| `EnableHIPAA` | mutation | non-goal | ADR018 § Identity, workspaces & account: HIPAA-enabled workspaces (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `enablePricingFY2027` | mutation | n/a | Render's own FY2027 price-list migration opt-in; bex prices are ADR030's |
-| `GetBAALink` | mutation | gap | Render's HIPAA-enabled workspaces have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
+| `GetBAALink` | mutation | non-goal | ADR018 § Identity, workspaces & account: HIPAA-enabled workspaces (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `hasStripeConnection` | query | n/a | Render's SQL Insights Stripe App, which synced a Stripe account's data into a Render Postgres database. Render retired it: render.com/docs/stripe redirects to the docs index (by 2026-01-28), its Stripe App Marketplace page sends visitors to the Marketplace home, and Render's listing there is now its Stripe Projects app, which has no access to Stripe data. The connect page only completes a connection that app started, so a new customer cannot reach it (`w1/150`) |
-| `HIPAAStartBAAFlow` | mutation | gap | Render's HIPAA-enabled workspaces have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
+| `HIPAAStartBAAFlow` | mutation | non-goal | ADR018 § Identity, workspaces & account: HIPAA-enabled workspaces (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `includedUsageOwner` | query | matched | ADR018 § Billing & invoicing: Billing page: plan, payment method, accrued charges, included usage |
 | `invoice` | query | matched | ADR018 § Billing & invoicing: Invoices for past months: list, PDF, Pay Now |
 | `invoicesForOwner` | query | matched | ADR018 § Billing & invoicing: Invoices for past months: list, PDF, Pay Now |
