@@ -133,7 +133,7 @@ var _ = Describe("The operator records a release's pre-deploy run (w32/m572)", f
 		Expect(pd.Native).To(BeFalse(), "an image runs the command in place of its program")
 		Expect(pd.LaunchedAt).NotTo(BeNil())
 		Expect(pd.LaunchedAt.Time).To(BeTemporally(">=", before.Truncate(time.Microsecond)))
-		Expect(pd.StartedAt).To(Equal(pd.LaunchedAt.UTC().Format(time.RFC3339)), "the launch is the step's start, below the second")
+		Expect(pd.StartedAt).To(Equal(stepTime(pd.LaunchedAt.Time)), "the launch is the step's start, to the microsecond (w37/069)")
 		Expect(pd.ContainerStartedAt).To(BeNil(), "no container has started")
 		Expect(pd.SettledAt).To(BeNil())
 		Expect(pd.ExitCode).To(BeNil())
