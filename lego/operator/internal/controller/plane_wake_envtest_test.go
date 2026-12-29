@@ -53,8 +53,8 @@ import (
 // only that one and the build's. Its one worker would otherwise also serve the
 // Apps the suite's other specs left in "default". On a failing CI run 25 of
 // them were still deleting, and each pass of their finalizer waited on a failed
-// lookup of this spec's registry host: a round of them outlasted wake, so the
-// spec passed or failed by which specs the seed had run before it.
+// lookup of the registry host this spec named then: a round of them outlasted
+// wake, so the spec passed or failed by which specs the seed had run before it.
 var _ = Describe("A static site's build and publish wake its App when they end (w37/m1139)", func() {
 	const (
 		ns      = "m1139-apps"
@@ -88,7 +88,11 @@ var _ = Describe("A static site's build and publish wake its App when they end (
 		Expect(err).NotTo(HaveOccurred())
 		Expect((&AppReconciler{
 			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), AppsNamespace: ns,
-			Mode: ModeKubernetes, Registry: "zot.test:5000", BuildNamespace: buildNS,
+			Mode: ModeKubernetes, BuildNamespace: buildNS,
+			// A port nothing listens on: the pass that creates the publish
+			// Job first asks the registry for the image's digest, and a
+			// name's failed lookup took up to 0.7 s of wake on one host.
+			Registry:   "127.0.0.1:1",
 			BaseDomain: "onbex.co", ClusterIssuer: "letsencrypt-prod",
 			StaticStore:         publish.Store{Bucket: "bex-static", Endpoint: "https://s3.example.com", Secret: "static-s3-wake"},
 			StaticServerService: "bex-static-server", StaticServerPort: 8080,
