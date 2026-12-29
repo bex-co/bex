@@ -39,8 +39,12 @@ const VENDOR_CHUNKS = [
     priority: 4,
   },
   {
+    // Only the Radix modules the entry reaches: every page loads this whole
+    // chunk before hydration. The others (the slider, cmdk's and Ory's own
+    // copies) stay in the chunks of the lazy routes that use them.
     name: "vendor-radix",
-    test: /[/\\]node_modules[/\\]@radix-ui[/\\]/,
+    test: (id: string) =>
+      /[/\\]node_modules[/\\]@radix-ui[/\\]/.test(id) && entryGraph.has(id),
     priority: 3,
   },
   {

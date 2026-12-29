@@ -625,29 +625,33 @@ test("each Ory route loads at most 200 KiB gz6 of JS beyond the eager chunks", (
 });
 
 test("client entry excludes lazy libraries, inlined CSS, and excess GraphQL operations", () => {
-  const { manifest, entry } = readClientManifest();
+  const { manifest, entryKey, entry } = readClientManifest();
   const entryCode = readAsset(entry.file);
+  const eagerFiles = staticJsFiles(manifest, [entryKey]);
   const jsFiles = assetsWith(".js");
   const cssFiles = assetsWith(".css");
 
   // Each signature must match some lazy chunk (so the probe matches minified
-  // output) and never the entry chunk.
+  // output) and never the entry chunk or a vendor chunk it loads.
   const lazyOnlySignatures = [
     ["cronstrue", /Every second|Every minute|At %s/],
     ["@tanstack/react-virtual", /estimateSize|measureElement|getTotalSize/],
     ["react-hook-form", /shouldUseNativeValidation|reValidateMode/],
     ["cmdk", /cmdk-root|cmdk-input|cmdk-list/],
+    ["@radix-ui/react-slider", /SliderThumb/],
   ];
   for (const [label, pattern] of lazyOnlySignatures) {
     assert.ok(
       jsFiles.some((file) => pattern.test(readAsset(file))),
       `expected at least one built JS chunk to match ${label} signature (non-vacuous check)`,
     );
-    assert.doesNotMatch(
-      entryCode,
-      pattern,
-      `client entry ${entry.file} must not contain ${label}`,
-    );
+    for (const file of eagerFiles) {
+      assert.doesNotMatch(
+        readAsset(file),
+        pattern,
+        `eager chunk ${file} must not contain ${label}`,
+      );
+    }
   }
 
   // Stylesheets are emitted .css assets, never strings inside the entry.
