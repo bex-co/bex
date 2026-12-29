@@ -48,7 +48,8 @@ import (
 //     and a static site have none;
 //   - filters/path finds no cron job, as no Postgres: `not found`, and
 //     `not found: <id>` beside the project or environment that holds it;
-//   - filters/path reads `resource` alone when both it and `service` are sent.
+//   - filters/path reads one of `resource` and `service` alone when both are
+//     sent, the one the query starts to name later (w6/482).
 //
 // The account has no Key Value, which bex answers as a Postgres.
 func TestRenderMetricsReadsOfAResourceWithNoSeries(t *testing.T) {
@@ -261,9 +262,9 @@ func TestRenderMetricsReadsOfAResourceWithNoSeries(t *testing.T) {
 	answers("filters/path?project="+prj, paths)
 	answers("filters/path?project="+prj+"&resource="+web, paths)
 
-	// Beside a resource it reads no service: one of nothing, one the caller
-	// may read and one they may not answer the same bytes, and the log store
-	// is read for the resource alone.
+	// It reads no service named before a resource: one of nothing, one the
+	// caller may read and one they may not answer the same bytes, and the log
+	// store is read for the resource alone.
 	mu.Lock()
 	asked = nil
 	mu.Unlock()
@@ -283,8 +284,8 @@ func TestRenderMetricsReadsOfAResourceWithNoSeries(t *testing.T) {
 	}
 	mu.Unlock()
 	keyID := core.Identity{Subject: key, ClientID: key, Method: core.MethodOAuth2}
-	if status, _ := restAs(t, srv, keyID, http.MethodGet, "/v1/metrics/filters/path?resource="+other+"&service="+web, ""); status != http.StatusForbidden {
-		t.Errorf("an API key's read of another workspace's resource beside a service of its own = %d, want 403", status)
+	if status, _ := restAs(t, srv, keyID, http.MethodGet, "/v1/metrics/filters/path?service="+web+"&resource="+other, ""); status != http.StatusForbidden {
+		t.Errorf("an API key's read of another workspace's resource after a service of its own = %d, want 403", status)
 	}
 	// Every other read takes both.
 	refuses("cpu?service="+nowhere+"&resource="+web, http.StatusNotFound, "not found: "+nowhere)

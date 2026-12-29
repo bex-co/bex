@@ -211,18 +211,23 @@ func (s *Service) bandwidthSources(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	return s.bandwidthSourceSeries(r.Context(), q, agg, now, bandwidthAnswerScope(scopeReq, v), resolved)
+	scopeReq, resolved = bandwidthAnswer(scopeReq, resolved, v)
+	return s.bandwidthSourceSeries(r.Context(), q, agg, now, scopeReq, resolved)
 }
 
-// bandwidthAnswerScope is scope as bandwidth and bandwidth-sources answer it
-// once every resource it names is found: beside a `service`, Render answers no
-// `resource`, whichever came first and whether or not they name one resource
-// (read live 2026-12-28, w6/459). metricScopeFromQuery puts them last.
-func bandwidthAnswerScope(scope savedsearch.ScopeRequest, v url.Values) savedsearch.ScopeRequest {
-	if v.Has("service") {
-		scope.Resources = scope.Resources[len(v["resource"]):]
+// bandwidthAnswer is scope and what it resolved to as bandwidth and
+// bandwidth-sources answer them, once every resource scope names is found:
+// named alone beside a `service`, Render answers no `resource`, whichever came
+// first and whether or not they name one resource (read live 2026-12-28,
+// w6/459), and judges none, a Postgres or cron job included. Beside a project
+// or environment it answers each value of both (read live 2026-12-29, w6/482).
+// metricScopeFromQuery puts the `service` values last.
+func bandwidthAnswer(scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope, v url.Values) (savedsearch.ScopeRequest, savedsearch.ResolvedScope) {
+	if !bothNamedAlone(resolved, v) {
+		return scope, resolved
 	}
-	return scope
+	scope.Resources = scope.Resources[len(v["resource"]):]
+	return scope, keepNamed(resolved, v["service"])
 }
 
 // hourlyRead is the stepped read under Render's hourly points (w8/414). It
@@ -308,7 +313,8 @@ func (s *Service) bandwidth(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	return s.bandwidthSeries(r.Context(), q, agg, bandwidthAnswerScope(scopeReq, v), resolved)
+	scopeReq, resolved = bandwidthAnswer(scopeReq, resolved, v)
+	return s.bandwidthSeries(r.Context(), q, agg, scopeReq, resolved)
 }
 
 // bandwidthNotAService is Render's /metrics/bandwidth answer to a resource the
@@ -316,8 +322,9 @@ func (s *Service) bandwidth(r *http.Request) (any, error) {
 // among the ids and after the window is judged. The read looks every id up as
 // a service, so a Postgres or Key Value is "not found: service: <id>" (read
 // live 2026-12-22, w6/318), and a cron job, which it does not find at all,
-// "not found: <id>" (read live 2026-12-22, w6/330). An id that exists nowhere
-// keeps its own 404, which authorization answers first.
+// "not found: <id>" (read live 2026-12-22, w6/330), as either is beside the
+// project that holds it (read live 2026-12-29, w6/482). An id that exists
+// nowhere keeps its own 404, which authorization answers first.
 type bandwidthNotAService struct {
 	id        string
 	datastore bool
@@ -342,7 +349,7 @@ func (s *Service) bandwidthOfAService(ctx context.Context, resolved savedsearch.
 	var typ string
 	switch {
 	case core.IsDatastoreResource(res):
-		return bandwidthNotAService{id: res, datastore: true}
+		return bandwidthNotAService{id: res, datastore: !resolved.Scoped}
 	case ids.Is(ids.CronJob, res):
 		typ = appv1alpha1.TypeCronJob
 	case resolved.Scoped:

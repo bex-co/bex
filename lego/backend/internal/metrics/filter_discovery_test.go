@@ -402,7 +402,7 @@ func TestMultiResourceCrossFilteredHTTPAndAuthz(t *testing.T) {
 
 	// 2. Cross-filter by STATUS_CODE=5xx narrows hosts identically on REST and GraphQL without calling Prometheus.
 	promCalls = 0
-	rec = serveREST(svc, "/v1/metrics/filters/http?resource=web&service=api&statusCode=5xx")
+	rec = serveREST(svc, "/v1/metrics/filters/http?service=web&service=api&statusCode=5xx")
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &restOut) != nil {
 		t.Fatalf("cross-filtered REST = %d %s", rec.Code, rec.Body)
 	}

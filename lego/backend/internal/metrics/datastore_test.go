@@ -663,8 +663,8 @@ func TestRESTMultiResourceDatastoreMetrics(t *testing.T) {
 		return out
 	}
 
-	// Mixed dpg- + srv- + red- on disk-usage (using deprecated service= alias too).
-	rec := serveREST(svc, "/v1/metrics/disk-usage?resource="+pgA+"&resource="+kvC+"&service="+srv)
+	// Mixed dpg- + srv- + red- on disk-usage, by the deprecated service= alias.
+	rec := serveREST(svc, "/v1/metrics/disk-usage?service="+pgA+"&service="+kvC+"&service="+srv)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("multi disk-usage => %d %s", rec.Code, rec.Body)
 	}

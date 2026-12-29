@@ -134,12 +134,12 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 }
 
 // metricScopeFromQuery is Render's resource/project/environment/region scope,
-// with `service` an alias of `resource`, each id trimmed
-// (ScopeRequest.Trimmed, w37/m923) and the region as restMetricRegion reads
-// it. A blank resource stays, as "": Render reads a present-but-empty
-// `resource=` as a resource that exists nowhere and answers 404 `not found: `
-// (read live 2026-12-23, w6/348), which openMetricRead answers before any
-// lookup could take the empty id to a 500 (w4/370).
+// with `service` an alias of `resource` (namedByBoth is what a read of both
+// answers), each id trimmed (ScopeRequest.Trimmed, w37/m923) and the region as
+// restMetricRegion reads it. A blank resource stays, as "": Render reads a
+// present-but-empty `resource=` as a resource that exists nowhere and answers
+// 404 `not found: ` (read live 2026-12-23, w6/348), which openMetricRead
+// answers before any lookup could take the empty id to a 500 (w4/370).
 func metricScopeFromQuery(v url.Values) savedsearch.ScopeRequest {
 	scope := savedsearch.ScopeRequest{
 		Project:     v.Get("project"),
@@ -150,6 +150,36 @@ func metricScopeFromQuery(v url.Values) savedsearch.ScopeRequest {
 		scope.Resources = append(scope.Resources, strings.TrimSpace(resource))
 	}
 	return scope
+}
+
+// namedByBoth is resolved, every resource of which is found, as Render's REST
+// /metrics reads answer one named by both `resource` and `service`. Named
+// alone, the two narrow each other: the read is of what both name, `[]` when
+// nothing is. Beside a project or environment they add up, as
+// metricScopeFromQuery joins them (read live 2026-12-29, w6/482). bandwidth and
+// bandwidth-sources (bandwidthAnswer) and pathFilters keep rules of their own.
+func namedByBoth(resolved savedsearch.ResolvedScope, v url.Values) savedsearch.ResolvedScope {
+	if !bothNamedAlone(resolved, v) {
+		return resolved
+	}
+	return keepNamed(keepNamed(resolved, v["resource"]), v["service"])
+}
+
+// bothNamedAlone reports whether a read names resources by both `resource` and
+// `service`, and no project or environment.
+func bothNamedAlone(resolved savedsearch.ResolvedScope, v url.Values) bool {
+	return !resolved.Scoped && v.Has("resource") && v.Has("service")
+}
+
+// keepNamed is resolved, a read of resources named alone, with those that
+// names, the values of one parameter, name.
+func keepNamed(resolved savedsearch.ResolvedScope, names []string) savedsearch.ResolvedScope {
+	named := make(map[string]bool, len(names))
+	for _, name := range names {
+		named[resolved.Named[strings.TrimSpace(name)]] = true
+	}
+	resolved.IDs = slices.DeleteFunc(slices.Clone(resolved.IDs), func(id string) bool { return !named[id] })
+	return resolved
 }
 
 // instanceScope is scope as a REST read that takes `instance` reads it: one
@@ -305,7 +335,7 @@ func (s *Service) restFilterValues(r *http.Request, httpOnly bool, q MetricsFilt
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	return s.filterValues(r.Context(), q, scopeReq, resolved)
+	return s.filterValues(r.Context(), q, scopeReq, namedByBoth(resolved, v))
 }
 
 // applicationFilters is Render's "List queryable instance values". It takes
@@ -365,11 +395,13 @@ func (s *Service) pathFilters(r *http.Request) (any, error) {
 	// at all, here alone among the /metrics reads (read live 2026-12-24,
 	// w6/384).
 	//
-	// Beside a `resource`, a blank one included, Render reads no `service`
-	// here, alone among the /metrics reads: one of nothing, or of a workspace
-	// the caller is not in, changes no answer (read live 2026-12-27, w6/455).
-	if v.Has("resource") {
-		v.Del("service")
+	// Of `resource` and `service`, Render reads one alone here, beside a
+	// project too: 117 of 129 reads answered the one the query starts to name
+	// later, and the rest the other (read live 2026-12-29, w6/482). bex always
+	// reads the later. The other is not looked up, so one of nothing, or of a
+	// workspace the caller is not in, changes no answer (w6/455).
+	if order := core.NamesInQueryOrder(r.URL.RawQuery, []string{"resource", "service"}); len(order) == 2 {
+		v.Del(order[0])
 	}
 	scopeReq := metricScopeFromQuery(v)
 	if scopeReq.RegionErr != nil {
@@ -428,7 +460,7 @@ func (s *Service) metricQuery(r *http.Request, metric string, agg restAggregatio
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	series, err := s.metricSeries(r.Context(), q, agg, scopeReq, resolved)
+	series, err := s.metricSeries(r.Context(), q, agg, scopeReq, namedByBoth(resolved, v))
 	if err != nil {
 		return nil, err
 	}
@@ -518,7 +550,7 @@ func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch
 	if err != nil {
 		return nil, restNotFound(err)
 	}
-	series, err := s.datastoreSeries(r.Context(), base, agg, scopeReq, resolved, metricFor, instances)
+	series, err := s.datastoreSeries(r.Context(), base, agg, scopeReq, namedByBoth(resolved, v), metricFor, instances)
 	if err != nil {
 		return nil, err
 	}

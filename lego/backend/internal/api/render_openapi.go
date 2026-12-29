@@ -569,14 +569,16 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// parity audit.
 	// Render's live disk-capacity, disk-usage and active-connections take
 	// `instance`, which their document does not declare, as cpu takes it
-	// (read 2026-12-24, w6/358; metrics.instanceTaken).
+	// (read 2026-12-24, w6/358; metrics.instanceTaken). Its live
+	// active-connections and replication-lag take `service` too, as every other
+	// /metrics read does (read 2026-12-29, w6/482).
 	//
 	// Every /metrics read of Render's but the three filter reads takes
 	// `aggregationMethod`, which only cpu's document declares, with methods
 	// of its own (read live 2026-12-24, w6/m1168; metrics.restAggregations).
 	"get-disk-capacity":      {"kind": {}, "instance": {}, "aggregationMethod": {}},
 	"get-disk-usage":         {"instance": {}, "aggregationMethod": {}},
-	"get-active-connections": {"instance": {}, "aggregationMethod": {}},
+	"get-active-connections": {"service": {}, "instance": {}, "aggregationMethod": {}},
 
 	// Bex's replica-percentage surface (w5/m89's aggregateAllMethod +
 	// w5/m90's percentage) on the eight App-metrics operations sharing
@@ -612,7 +614,7 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// whatever it says (read 2026-12-24, w6/388).
 	"get-bandwidth":         {"percentage": {}, "aggregateAllMethod": {}, "instance": {}, "aggregationMethod": {}, "resolutionSeconds": {}},
 	"get-bandwidth-sources": {"instance": {}, "aggregationMethod": {}, "resolutionSeconds": {}},
-	"get-replication-lag":   {"instance": {}, "aggregationMethod": {}},
+	"get-replication-lag":   {"service": {}, "instance": {}, "aggregationMethod": {}},
 	// Render's live filters/application takes `instance`, which its document
 	// does not declare, and lists only the instances it names (read
 	// 2026-12-22, w6/336).
@@ -783,7 +785,7 @@ func (c *renderOpenAPIContract) judgeListTimeFilters(operationID string, route *
 	names := renderTimeFilterNames(route)
 	query := r.URL.Query()
 	if times == core.FilterFieldTimes {
-		for _, name := range queryOrder(r.URL.RawQuery, names) {
+		for _, name := range core.NamesInQueryOrder(r.URL.RawQuery, names) {
 			value, _, err := core.FilterSingleValue(query, name)
 			if err != nil {
 				return r, err
@@ -803,22 +805,6 @@ func (c *renderOpenAPIContract) judgeListTimeFilters(operationID string, route *
 		}
 	}
 	return r, nil
-}
-
-// queryOrder is names in the order rawQuery first names each, the ones it
-// does not name left out. A pair url.ParseQuery drops, for a `;` or an escape
-// that does not unescape, names nothing.
-func queryOrder(rawQuery string, names []string) []string {
-	var out []string
-	for pair := range strings.SplitSeq(rawQuery, "&") {
-		read, _ := url.ParseQuery(pair)
-		for name := range read {
-			if slices.Contains(names, name) && !slices.Contains(out, name) {
-				out = append(out, name)
-			}
-		}
-	}
-	return out
 }
 
 // admitAggregationMethod leaves cpu's aggregationMethod to its handler, as

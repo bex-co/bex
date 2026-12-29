@@ -113,14 +113,12 @@ func (s *Service) openMetricRead(ctx context.Context, read metricRead) (savedsea
 
 // namedFilterTargets authorizes each resource a filters/application,
 // filters/http or metricsFilters read names alone, as the filter discovery
-// reads it (authorizeFilterTargets).
+// reads it (authorizeFilterTarget).
 func (s *Service) namedFilterTargets(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, string, error) {
-	targets, err := s.authorizeFilterTargets(core.WithAuditVerb(ctx, AuditVerbMetricsFilters), resolved.IDs)
-	if err != nil {
-		return nil, "", err
-	}
-	workspace, err := oneWorkspace(targetWorkspaces(targets), errResourcesOfTwoWorkspaces)
-	return resolved.IDs, workspace, err
+	return resolveNamed(core.WithAuditVerb(ctx, AuditVerbMetricsFilters), resolved.IDs, func(ctx context.Context, name string) (string, string, error) {
+		target, err := s.authorizeFilterTarget(ctx, name)
+		return target.resourceID, target.tenant, err
+	})
 }
 
 // namedPathFilterTargets authorizes each service a filters/path read names

@@ -218,8 +218,7 @@ func TestRenderMetricsResourceCapCountsAfterLookup(t *testing.T) {
 // read-only: its running web service named 101 and 200 times answers cpu (400
 // times too) and http-latency as named once. bandwidth and bandwidth-sources
 // answer the series of each value named, in order, a repeat's again, beside an
-// environment too, and of each `service` alone where both are named. bex reads
-// the store once for each resource either way.
+// environment too. bex reads the store once for each resource either way.
 func TestRenderMetricsReadsAResourceOnceHoweverOftenNamed(t *testing.T) {
 	const (
 		ws  = "tea-cli"
@@ -298,11 +297,6 @@ func TestRenderMetricsReadsAResourceOnceHoweverOftenNamed(t *testing.T) {
 			}
 			if got, gotReads := read(path, named...); !reflect.DeepEqual(got, want) || gotReads != wantReads {
 				t.Errorf("%s of %d values from %v = %d series after %d reads, want each value's in order, %d after %d", path, len(named), named[:3], len(got), gotReads, len(want), wantReads)
-			}
-		}
-		for _, resource := range []string{web, other} {
-			if got, _ := read(path+"service="+web+"&", resource); !reflect.DeepEqual(got, ofWeb) {
-				t.Errorf("%s of service web and a resource = %v, want web's series once", path, got)
 			}
 		}
 	}

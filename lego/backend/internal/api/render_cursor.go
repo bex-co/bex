@@ -251,7 +251,7 @@ func renderTimeFilterNames(route *routers.Route) []string {
 // 3339 time.
 func renderUnparsedTimes(route *routers.Route, rawQuery string) []string {
 	query, _ := url.ParseQuery(rawQuery)
-	return slices.DeleteFunc(queryOrder(rawQuery, renderTimeFilterNames(route)), func(name string) bool {
+	return slices.DeleteFunc(core.NamesInQueryOrder(rawQuery, renderTimeFilterNames(route)), func(name string) bool {
 		_, err := time.Parse(time.RFC3339, core.LastListedPiece(query[name]))
 		return err == nil
 	})

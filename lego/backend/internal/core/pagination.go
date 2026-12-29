@@ -63,6 +63,22 @@ func ListedValues(query url.Values, name string) []string {
 	return values
 }
 
+// NamesInQueryOrder is names in the order rawQuery first names each, the ones it
+// does not name left out. A pair url.ParseQuery drops, for a `;` or an escape
+// that does not unescape, names nothing.
+func NamesInQueryOrder(rawQuery string, names []string) []string {
+	var out []string
+	for pair := range strings.SplitSeq(rawQuery, "&") {
+		read, _ := url.ParseQuery(pair)
+		for name := range read {
+			if slices.Contains(names, name) && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
 // PieceComma stands, in a query the REST gate has decoded, for a comma inside
 // one piece of a filter's value: one that arrived escaped twice, which
 // Render's filter parser takes as part of the piece (`suspended=a%252Cb`
