@@ -438,17 +438,17 @@ func TestBrokerGuardrailsAndScrubbing(t *testing.T) {
 	}
 
 	// Concurrency limit -> 429.
-	broker.Limits = sshgateway.NewSessionLimiter(1, 1)
-	ok, _ := broker.Limits.Acquire("10.244.1.10")
-	if !ok {
-		t.Fatal("failed to pre-acquire limiter slot")
+	broker.Limits = ConnLimits{Total: 1, PerWorkspace: 1, PerPod: 1}
+	release, full := broker.proxyConns.acquire(broker.Limits, "tea-other", "10.244.1.11")
+	if release == nil {
+		t.Fatalf("failed to take the only place: %s", full)
 	}
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodConnect, "https://api.example.com:443", nil)
 	req.Host = "api.example.com:443"
 	req.RemoteAddr = "10.244.1.10:55555"
 	broker.Handler().ServeHTTP(rec, req)
-	broker.Limits.Release("10.244.1.10")
+	release()
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("concurrency exceeded = %d, want 429", rec.Code)
 	}

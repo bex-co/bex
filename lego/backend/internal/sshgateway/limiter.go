@@ -53,19 +53,12 @@ func NewSessionLimiter(maxSessions, maxPerIdentity int) *SessionLimiter {
 // Acquire reserves one session slot for subject. On refusal the second return
 // names the exhausted scope: "global" or "identity".
 func (l *SessionLimiter) Acquire(subject string) (bool, string) {
-	return l.AcquireUpTo(subject, l.maxPerIdentity)
-}
-
-// AcquireUpTo is Acquire with subject's own per-identity cap, for a caller
-// whose identities have different caps (the credential broker's sandboxes, by
-// their networkPolicy). Release returns the slot as for Acquire.
-func (l *SessionLimiter) AcquireUpTo(subject string, maxPerIdentity int) (bool, string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.global >= l.maxSessions {
 		return false, "global"
 	}
-	if l.perIdentity[subject] >= maxPerIdentity {
+	if l.perIdentity[subject] >= l.maxPerIdentity {
 		return false, "identity"
 	}
 	l.global++

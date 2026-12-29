@@ -451,7 +451,7 @@ func TestTransparentCapsArePerPodWithinTheReplicas(t *testing.T) {
 	allowAll := sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll}
 	h := newTransparentHarness(t, allowAll, nil, func(b *Broker) {
 		b.TransparentPodCaps = TransparentPodCaps{AllowAll: 2}
-		b.TransparentLimits = sshgateway.NewSessionLimiter(3, 2)
+		b.TransparentLimits = ConnLimits{Total: 3}
 	})
 	for range 2 {
 		if status, body, _, _ := h.connect(t, "-:443", envoyHeaders(transparentDst)); status != http.StatusOK {

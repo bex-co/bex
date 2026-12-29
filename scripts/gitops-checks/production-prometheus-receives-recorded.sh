@@ -523,23 +523,25 @@ sandbox-tcp-443||false|1|envoy.filters.network.tcp_proxy|bex-system/bex-ssh-gate
       [.name, .lb_policy,
        (.circuit_breakers.thresholds[0] | [.max_connections, .max_pending_requests, .max_requests] | map(tostring) | join(","))] | join("|")' \
     "$BROKER")"
-  [ "$cluster_shape" = "bex-system/bex-ssh-gateway:8087|MAGLEV|16384,16384,16384" ] \
-    || { echo "FAIL: the sandbox-credential-broker cluster drifted (MAGLEV, 16384 connections a node): '$cluster_shape'" >&2; fail=1; }
+  [ "$cluster_shape" = "bex-system/bex-ssh-gateway:8087|MAGLEV|24576,24576,24576" ] \
+    || { echo "FAIL: the sandbox-credential-broker cluster drifted (MAGLEV, 24576 connections a node, both gateway replicas' 12288): '$cluster_shape'" >&2; fail=1; }
   # A sandbox holds Render's per-sandbox connections on its 443 (4,096 under
   # allow-all, 1,024 under allow-list, render.com/docs/outbound-connections),
-  # a replica two allow-all sandboxes at theirs, and its memory limit carries
-  # them at 90 KiB a passthrough tunnel beside the 768Mi the rest of the
-  # gateway is sized to (ADR122 D6 item 8 Caps, w8-routine/m987).
+  # a replica two allow-all sandboxes of one workspace at theirs beside another
+  # workspace's, and its memory limit carries them at 90 KiB a passthrough
+  # tunnel beside the 768Mi the rest of the gateway is sized to (ADR122 D6
+  # item 8 Caps, w8-routine/m987).
   GATEWAY="lego/operator/config/ssh/deployment.yaml"
   transparent_sizing="$(yq -N -o=json -I=0 'select(.kind == "Deployment" and .metadata.name == "ssh-gateway")' "$GATEWAY" | jq -r '
     .spec.template.spec.containers[0] as $c |
     def env($n): [$c.env[]? | select(.name == $n) | .value] | first;
-    [env("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS"), env("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_ALLOW_ALL"),
+    [env("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS"), env("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_PER_WORKSPACE"),
+     env("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_ALLOW_ALL"),
      env("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_ALLOW_LIST"), (env("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_PER_POD") // "unset")] as $caps |
     ($c.resources.limits.memory // "") as $mem |
     if ($mem | test("^[0-9]+Mi$")) | not then "limits.memory=\($mem) must be set in Mi"
-    elif ($caps | join(",")) != "8192,4096,1024,unset" then "transparent caps \($caps | join(",")), want 8192,4096,1024 and no _PER_POD"
-    elif ($mem | rtrimstr("Mi") | tonumber) < 768 + (8192 * 90 / 1024 | ceil) then "8192 transparent connections need \(768 + (8192 * 90 / 1024 | ceil))Mi, the limit is \($mem)"
+    elif ($caps | join(",")) != "12288,8192,4096,1024,unset" then "transparent caps \($caps | join(",")), want 12288,8192,4096,1024 and no _PER_POD"
+    elif ($mem | rtrimstr("Mi") | tonumber) < 768 + (12288 * 90 / 1024 | ceil) then "12288 transparent connections need \(768 + (12288 * 90 / 1024 | ceil))Mi, the limit is \($mem)"
     else "ok" end')"
   [ "$transparent_sizing" = "ok" ] \
     || { echo "FAIL: $GATEWAY: $transparent_sizing" >&2; fail=1; }

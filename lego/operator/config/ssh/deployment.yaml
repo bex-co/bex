@@ -58,17 +58,17 @@ spec:
           imagePullPolicy: Always
           command: ["/ssh-gateway"]
           env:
-            # Ramps the GC before the 1536Mi cgroup limit below: live exec drain
+            # Ramps the GC before the 2048Mi cgroup limit below: live exec drain
             # buffers (128Mi) and archive indexes (64Mi) let GOGC=100 alone grow
             # the heap near it (w32/025), and every held exec stream keeps about
             # 0.24–0.30 MiB of heap over WebSockets (w22/036, down from 1.4 MiB
             # over SPDY): 100 SSH sessions, 400 caller streams, 32 platform
             # streams and 100 detached streams at their bounds hold about
             # 382 MiB live alongside those buffers. The broker's transparent
-            # entry at its 8,192 connections holds about 720 MiB more, 90 KiB a
-            # passthrough tunnel (w8-routine/m987, ADR122 D6 item 8 Caps).
+            # entry at its 12,288 connections holds about 1,080 MiB more, 90 KiB
+            # a passthrough tunnel (w8-routine/m987, ADR122 D6 item 8 Caps).
             - name: GOMEMLIMIT
-              value: 1400MiB
+              value: 1750MiB
             - name: BEX_SSH_ADDR
               value: ":2222"
             - name: BEX_SSH_METRICS_ADDR
@@ -244,7 +244,10 @@ spec:
               value: /var/run/bex-sandbox-broker-ca/tls.key
             - name: BEX_SANDBOX_BROKER_API_URL
               value: http://bex-api.bex-system.svc:8091/v1/sandbox-credential-broker/lookup
+            # Each replica's tunnels in all, one workspace's and one sandbox's.
             - name: BEX_SANDBOX_BROKER_MAX_CONNS
+              value: "512"
+            - name: BEX_SANDBOX_BROKER_MAX_CONNS_PER_WORKSPACE
               value: "256"
             - name: BEX_SANDBOX_BROKER_MAX_CONNS_PER_POD
               value: "32"
@@ -256,11 +259,14 @@ spec:
             # identity; no sandbox policy admits the port. A sandbox holds
             # Render's 4,096 connections under allow-all and 1,024 under
             # allow-list (render.com/docs/outbound-connections); Envoy hashes
-            # each sandbox to one replica, which holds two allow-all
-            # sandboxes at their bound (w8-routine/m987, ADR122 D6 item 8).
+            # each sandbox to one replica, where a workspace holds two
+            # allow-all sandboxes at their bound (w8-routine/m987) and the
+            # others keep room for one more (ADR122 D6 item 8, Caps).
             - name: BEX_SANDBOX_BROKER_TRANSPARENT_ADDR
               value: ":8087"
             - name: BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS
+              value: "12288"
+            - name: BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_PER_WORKSPACE
               value: "8192"
             - name: BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_ALLOW_ALL
               value: "4096"
@@ -344,9 +350,9 @@ spec:
               cpu: 500m
               # 128Mi of it is the exec drain buffer (BEX_SSH_DRAIN_BUFFER_TOTAL,
               # w6/099), 256Mi was added for the sandbox stream pools
-              # (w22/m623), and 768Mi for the broker's 8,192 transparent
+              # (w22/m623), and 1280Mi for the broker's 12,288 transparent
               # connections (w8-routine/m987).
-              memory: 1536Mi
+              memory: 2048Mi
           volumeMounts:
             - name: host-key
               mountPath: /var/run/bex-ssh-host-key

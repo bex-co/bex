@@ -300,22 +300,9 @@ type fakeTenantLister []store.Tenant
 
 func (f fakeTenantLister) ListTenants(context.Context) ([]store.Tenant, error) { return f, nil }
 
-func TestBuildSandboxBrokerConfig(t *testing.T) {
-	metrics := sshgateway.NewMetrics(prometheus.NewRegistry())
-	k8s := fake.NewSimpleClientset()
-	nodes := &sshgateway.KubeNodeAddrs{Client: k8s}
-	tenants := fakeTenantLister{{ID: "tea-1"}}
-
-	// 1. Completely unconfigured -> skipped cleanly with no error.
-	envMap := func(m map[string]string) func(string) string {
-		return func(k string) string { return m[k] }
-	}
-	broker, addr, err := buildSandboxBroker(envMap(nil), "", k8s, nodes, tenants, metrics)
-	if err != nil || broker != nil || addr != "" {
-		t.Fatalf("unconfigured = (%v, %q, %v), want (nil, \"\", nil)", broker, addr, err)
-	}
-
-	// Write a valid test Broker CA keypair.
+// writeBrokerCA writes a Broker CA keypair and returns the two files' paths.
+func writeBrokerCA(t *testing.T) (certPath, keyPath string) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -339,14 +326,33 @@ func TestBuildSandboxBrokerConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	certPath := filepath.Join(dir, "ca.crt")
-	keyPath := filepath.Join(dir, "ca.key")
+	certPath = filepath.Join(dir, "ca.crt")
+	keyPath = filepath.Join(dir, "ca.key")
 	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return certPath, keyPath
+}
+
+func TestBuildSandboxBrokerConfig(t *testing.T) {
+	metrics := sshgateway.NewMetrics(prometheus.NewRegistry())
+	k8s := fake.NewSimpleClientset()
+	nodes := &sshgateway.KubeNodeAddrs{Client: k8s}
+	tenants := fakeTenantLister{{ID: "tea-1"}}
+
+	// 1. Completely unconfigured -> skipped cleanly with no error.
+	envMap := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+	broker, addr, err := buildSandboxBroker(envMap(nil), "", k8s, nodes, tenants, metrics)
+	if err != nil || broker != nil || addr != "" {
+		t.Fatalf("unconfigured = (%v, %q, %v), want (nil, \"\", nil)", broker, addr, err)
+	}
+
+	certPath, keyPath := writeBrokerCA(t)
 
 	// 2. Partial configs fail closed.
 	partials := []struct {
@@ -387,8 +393,14 @@ func TestBuildSandboxBrokerConfig(t *testing.T) {
 	}
 	// The transparent entry (w4/m1208) places its peers by CiliumNode and
 	// has caps of its own, above the proxy's 32 a Pod.
-	if broker.Interceptors == nil || broker.TransparentLimits == nil {
-		t.Fatalf("valid config left the transparent entry unwired: interceptors=%v limits=%v", broker.Interceptors, broker.TransparentLimits)
+	if broker.Interceptors == nil {
+		t.Fatal("valid config left the transparent entry unwired")
+	}
+	if want := (sandboxbroker.ConnLimits{Total: 12288, PerWorkspace: 8192}); broker.TransparentLimits != want {
+		t.Fatalf("transparent limits = %+v, want %+v", broker.TransparentLimits, want)
+	}
+	if want := (sandboxbroker.ConnLimits{Total: 512, PerWorkspace: 256, PerPod: 32}); broker.Limits != want {
+		t.Fatalf("proxy limits = %+v, want %+v", broker.Limits, want)
 	}
 	// A sandbox's own cap is Render's for its networkPolicy (w8-routine/m987).
 	if want := (sandboxbroker.TransparentPodCaps{AllowAll: 4096, AllowList: 1024}); broker.TransparentPodCaps != want {

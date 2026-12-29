@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"runtime"
 	"strings"
@@ -38,9 +39,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
+	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/agentattach"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/agentcred"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/modelproxy"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/sandboxbroker"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/webshell"
@@ -399,6 +402,143 @@ func TestAgentListenersServeASecondSource(t *testing.T) {
 	}
 }
 
+// brokerPods places sandbox Pods by address: the third number is the
+// workspace, the last one the Pod.
+type brokerPods struct{}
+
+func (brokerPods) ResolveSandboxPod(_ context.Context, ip string) (sandboxbroker.SandboxPod, error) {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return sandboxbroker.SandboxPod{}, err
+	}
+	workspace := fmt.Sprintf("tea-%d", addr.As4()[2])
+	return sandboxbroker.SandboxPod{
+		Namespace: workspace + "-sandbox", Workspace: workspace, Name: ip, UID: ip,
+		SandboxID: "sbx-" + ip, GroupID: "sbg-" + workspace, NodeName: "node-a",
+	}, nil
+}
+
+// brokerAllowAll answers every sandbox an allow-all policy and no credential.
+type brokerAllowAll struct{}
+
+func (brokerAllowAll) Lookup(context.Context, sandbox.BrokerLookupRequest) (sandbox.BrokerLookupResponse, error) {
+	return sandbox.BrokerLookupResponse{NetworkPolicy: sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll}}, nil
+}
+
+// brokerNode places every peer on the node the Pods run on.
+type brokerNode struct{}
+
+func (brokerNode) NodeForAddr(context.Context, netip.Addr) (string, bool, error) {
+	return "node-a", true, nil
+}
+
+// testSandboxBroker is a broker whose every tunnel stays open.
+func testSandboxBroker(t *testing.T) *sandboxbroker.Broker {
+	t.Helper()
+	certPath, keyPath := writeBrokerCA(t)
+	ca, err := sandboxbroker.LoadCA(certPath, keyPath, sandboxbroker.CAOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &sandboxbroker.Broker{
+		Pods: brokerPods{}, API: brokerAllowAll{}, CA: ca, Nodes: gatewaytest.StaticNodes{},
+		Interceptors: brokerNode{}, Metrics: sshgateway.NewMetrics(prometheus.NewRegistry()),
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			upstream, held := net.Pipe()
+			t.Cleanup(func() { _ = held.Close() })
+			return upstream, nil
+		},
+	}
+}
+
+// openTunnel asks for a tunnel on conn and returns the status it is answered
+// with, or an error when the listener closed the connection instead.
+func openTunnel(conn net.Conn, headers string) (int, error) {
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.WriteString(conn, "CONNECT 93.184.216.34:443 HTTP/1.1\r\nHost: 93.184.216.34:443\r\n"+headers+"\r\n"); err != nil {
+		return 0, err
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		return 0, err
+	}
+	return response.StatusCode, nil
+}
+
+// On the broker's proxy entry, with its own limits, the sandboxes of one
+// workspace hold every connection they can, tunnels and idle ones alike, and
+// another workspace's sandbox still opens all of its tunnels.
+func TestSandboxBrokerProxyServesASecondWorkspace(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("dialing from 127.0.1.1 needs Linux's loopback range")
+	}
+	for _, name := range []string{"BEX_SANDBOX_BROKER_MAX_PREAUTH_CONNS", "BEX_SANDBOX_BROKER_MAX_PREAUTH_CONNS_PER_SOURCE"} {
+		t.Setenv(name, "")
+	}
+	const entry = "sandbox credential broker"
+	aux := serveNamedAux(t, entry, testSandboxBroker(t).Handler())
+	_, perSource := auxListenerCaps(entry)
+	const perPod, perWorkspace = sandboxbroker.DefaultMaxConnsPerPod, sandboxbroker.DefaultMaxConnsPerWorkspace
+	pods, tunnels := 2*perWorkspace/perPod, 0
+	for pod := range pods {
+		ip := fmt.Sprintf("127.0.1.%d", pod+1)
+		for range perSource - perPod {
+			dialFrom(t, ip, aux.addr())
+		}
+		for range perPod {
+			if status, err := openTunnel(dialFrom(t, ip, aux.addr()), ""); err != nil {
+				t.Fatalf("sandbox %d of %d: %v", pod+1, pods, err)
+			} else if status == http.StatusOK {
+				tunnels++
+			}
+		}
+	}
+	if tunnels != perWorkspace {
+		t.Errorf("one workspace opened %d tunnels, want its %d", tunnels, perWorkspace)
+	}
+	for i := range perPod {
+		if status, err := openTunnel(dialFrom(t, "127.0.2.1", aux.addr()), ""); err != nil || status != http.StatusOK {
+			t.Fatalf("tunnel %d of a second workspace: status %d, %v; want 200", i+1, status, err)
+		}
+	}
+}
+
+// The transparent entry does the same for the connections of a node's proxy,
+// one source for every sandbox. A refused connection keeps no place of the
+// listener.
+func TestSandboxBrokerTransparentServesASecondWorkspace(t *testing.T) {
+	const entry, perPod, perWorkspace, total = "sandbox credential broker transparent", 8, 16, 24
+	t.Setenv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_PREAUTH_CONNS", "")
+	t.Setenv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS", fmt.Sprint(total))
+	broker := testSandboxBroker(t)
+	broker.TransparentLimits = sandboxbroker.ConnLimits{Total: total, PerWorkspace: perWorkspace}
+	broker.TransparentPodCaps = sandboxbroker.TransparentPodCaps{AllowAll: perPod}
+	aux := serveNamedAux(t, entry, broker.TransparentHandler())
+	open := func(pod string) map[int]int {
+		t.Helper()
+		statuses := map[int]int{}
+		for range perPod {
+			status, err := openTunnel(dialFrom(t, "127.0.0.1", aux.addr()),
+				"X-Bex-Sandbox-Addr: "+pod+":40000\r\nX-Bex-Original-Dst: 93.184.216.34:443\r\n")
+			if err != nil {
+				t.Fatalf("%s: %v", pod, err)
+			}
+			statuses[status]++
+		}
+		return statuses
+	}
+	for pod, want := range []int{http.StatusOK, http.StatusOK, http.StatusTooManyRequests, http.StatusTooManyRequests} {
+		if got := open(fmt.Sprintf("10.244.1.%d", pod+1)); got[want] != perPod {
+			t.Errorf("sandbox %d of the first workspace: %v, want %d times %d", pod+1, got, perPod, want)
+		}
+	}
+	aux.waitHeld(t, perWorkspace)
+	if got := open("10.244.2.1"); got[http.StatusOK] != perPod {
+		t.Errorf("a second workspace's sandbox: %v, want %d times 200", got, perPod)
+	}
+	aux.waitHeld(t, total)
+}
+
 // The edge pools the connections a listener leaves open. A request it
 // forwarded and the listener answered holds no place afterwards.
 func TestEdgeListenersKeepNoPlaceForAnAnsweredRequest(t *testing.T) {
@@ -635,15 +775,17 @@ func TestAnAdmittedConnectionGivesItsPlaceBackOnce(t *testing.T) {
 // The listeners whose clients send small headers refuse large ones, so a place
 // never holds more than the bound.
 func TestListenersBoundARequestsHeaders(t *testing.T) {
-	muxes := map[string]*http.ServeMux{
-		"agent git proxy":   newCredentialMux(&agentcred.Broker{}),
-		"agent model proxy": agentModelMux(),
+	handlers := map[string]http.Handler{
+		"agent git proxy":                       newCredentialMux(&agentcred.Broker{}),
+		"agent model proxy":                     agentModelMux(),
+		"sandbox credential broker":             (&sandboxbroker.Broker{}).Handler(),
+		"sandbox credential broker transparent": (&sandboxbroker.Broker{}).TransparentHandler(),
 	}
 	for name, route := range edgeRoutes() {
-		muxes[name] = route.mux
+		handlers[name] = route.mux
 	}
-	for name, mux := range muxes {
-		aux := serveNamedAux(t, name, mux)
+	for name, handler := range handlers {
+		aux := serveNamedAux(t, name, handler)
 		for size, want := range map[int]int{32 << 10: http.StatusOK, 80 << 10: http.StatusRequestHeaderFieldsTooLarge} {
 			request := strings.Replace(healthRequest, "\r\n\r\n", "\r\nX-Large: "+strings.Repeat("a", size)+"\r\n\r\n", 1)
 			status, err := answer(dialFrom(t, "127.0.0.1", aux.addr()), request)

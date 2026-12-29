@@ -247,8 +247,9 @@ Each auxiliary HTTP listener holds a fixed number of TCP connections on a replic
 
 - **The Web Shell (`:8080`) and agent attach (`:8083`)** have 512 places each. The source they see is an edge pod, which its visitors share, so there is no smaller share for one source. Each connection carries one request (HTTP keep-alive is off), and its place is free as soon as the request is answered. An open shell or conversation stream keeps its place until it ends.
 - **Agent Git (`:8082`) and the model proxy (`:8084`)** have 512 places each, 32 for one sandbox ([ADR047](ADR047-cloud-coding-agent-sessions.md#w36043--a-session-that-reaches-a-limit-of-the-model-proxy-says-so-and-the-limits-measured-2026-12-24)).
-- **These four** answer `431` to a request with more than 64 KiB of headers.
-- **`SSHGatewayListenerFull`** warns once a listener has refused for want of places for ten minutes. Its description says what each port carries and how to find the full one.
+- **The sandbox credential broker (`:8086`, `:8087`)** counts its connections itself, by sandbox and by workspace, once it knows whose they are ([ADR122 D6 item 8](ADR122-sandbox-credential-brokering.md#d6--pod-bound-outbound-https-broker-data-plane-w2m534m535), Caps). Its listeners' places sit above those counts: 64 for one sandbox and 16,384 in all on `:8086`, and 12,352 on `:8087`, whose one source is a node's Envoy.
+- **These six** answer `431` to a request with more than 64 KiB of headers.
+- **`SSHGatewayListenerFull`** warns once a listener, or the broker behind one, has refused for want of places for ten minutes. Its description says what each port carries and how to find the full one.
 
 ## Threat model
 

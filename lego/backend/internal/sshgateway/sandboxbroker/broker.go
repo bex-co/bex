@@ -43,23 +43,10 @@ import (
 )
 
 const (
-	defaultMaxConns       = 256
-	defaultMaxConnsPerPod = 32
-	// The transparent entry carries every TCP 443 connection of every group
-	// sandbox, where the proxy carries only proxy clients' (ADR122 D6 item 8,
-	// Caps). A sandbox Pod holds Render's "Max concurrent connections per
-	// sandbox" (render.com/docs/outbound-connections): 4,096 under allow-all
-	// and 1,024 "across all allowed hostnames" under allow-list. Envoy sends
-	// all of one sandbox's connections to one replica, so these are the
-	// sandbox's own bounds, and a replica holds two allow-all sandboxes at
-	// theirs (w8-routine/m987).
-	DefaultTransparentMaxConns          = 8192
-	DefaultTransparentMaxConnsAllowAll  = 4096
-	DefaultTransparentMaxConnsAllowList = 1024
-	defaultIdleTimeout                  = 5 * time.Minute
-	defaultDialTimeout                  = 10 * time.Second
-	defaultTLSHandshakeTimeout          = 10 * time.Second
-	defaultMaxResponseHeaderBytes       = 1 << 20
+	defaultIdleTimeout            = 5 * time.Minute
+	defaultDialTimeout            = 10 * time.Second
+	defaultTLSHandshakeTimeout    = 10 * time.Second
+	defaultMaxResponseHeaderBytes = 1 << 20
 	// serverFirstGrace is how long a transparent connection Envoy read no
 	// host for waits for its client's first bytes before the broker dials its
 	// destination anyway, so that a server that speaks first is heard
@@ -120,17 +107,17 @@ type Broker struct {
 	// Nodes lists the cluster's node addresses, which the broker never dials.
 	Nodes   sshgateway.NodeAddrs
 	Metrics *sshgateway.Metrics
-	Limits  *sshgateway.SessionLimiter
+	// Limits bound the proxy entry's connections in this replica.
+	Limits ConnLimits
 
 	// Interceptors names the node a transparent connection's peer is the
 	// Cilium proxy of; nil leaves the transparent entry unavailable.
 	Interceptors Interceptors
-	// TransparentLimits caps the transparent entry's connections in this
+	// TransparentLimits bound the transparent entry's connections in this
 	// replica, apart from Limits: every connection a group sandbox makes on
 	// TCP 443 crosses it, not only a proxy client's. A sandbox Pod's own cap
-	// is TransparentPodCaps' for its networkPolicy, not the limiter's
-	// per-identity one.
-	TransparentLimits *sshgateway.SessionLimiter
+	// is TransparentPodCaps' for its networkPolicy, whatever PerPod says.
+	TransparentLimits ConnLimits
 	// TransparentPodCaps are a sandbox Pod's concurrent transparent
 	// connections by its networkPolicy; a zero cap uses Render's
 	// (DefaultTransparentMaxConnsAllowAll, DefaultTransparentMaxConnsAllowList).
@@ -161,11 +148,7 @@ type Broker struct {
 	// Logf overrides log.Printf for secret-free operational logging.
 	Logf func(format string, args ...any)
 
-	limitsOnce sync.Once
-	limits     *sshgateway.SessionLimiter
-
-	transparentLimitsOnce sync.Once
-	transparentLimits     *sshgateway.SessionLimiter
+	proxyConns, transparentConns connCounter
 }
 
 // Enabled reports whether all required broker dependencies are wired.
@@ -209,22 +192,21 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	limiter := b.limiter()
-	if ok, scope := limiter.Acquire(sourceIP); !ok {
-		b.Metrics.LimitRejected("sandbox_broker_" + scope)
-		b.Metrics.SandboxBrokerRequest(entryProxy, outcomeDenied)
-		http.Error(w, "too many concurrent broker connections", http.StatusTooManyRequests)
-		return
-	}
-	defer limiter.Release(sourceIP)
-
-	// Authenticate strictly by direct source Pod IP + immutable labels.
+	// Authenticate strictly by direct source Pod IP + immutable labels. The
+	// Pod also says which workspace the connection counts against; until it is
+	// read, the listener's bound for one source holds.
 	pod, err := b.Pods.ResolveSandboxPod(r.Context(), sourceIP)
 	if err != nil {
 		b.Metrics.SandboxBrokerRequest(entryProxy, outcomeDenied)
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	limits := b.Limits.or(ConnLimits{DefaultMaxConns, DefaultMaxConnsPerWorkspace, DefaultMaxConnsPerPod})
+	release, ok := b.admit(w, entryProxy, &b.proxyConns, limits, pod, sourceIP)
+	if !ok {
+		return
+	}
+	defer release()
 
 	rawHost, rawPort, err := net.SplitHostPort(r.Host)
 	if err != nil {
@@ -320,13 +302,13 @@ func (b *Broker) serveTransparent(w http.ResponseWriter, r *http.Request) {
 	}
 	// The sandbox's cap is Render's for its networkPolicy. Envoy hashes a
 	// sandbox's connections to one replica, so this replica holds all of them.
-	limiter := b.transparentLimiter()
-	if ok, scope := limiter.AcquireUpTo(sourceIP, b.TransparentPodCaps.forPolicy(lookup.NetworkPolicy)); !ok {
-		b.Metrics.LimitRejected("sandbox_broker_transparent_" + scope)
-		deny(http.StatusTooManyRequests, "too many concurrent broker connections")
+	limits := b.TransparentLimits.or(ConnLimits{Total: DefaultTransparentMaxConns, PerWorkspace: DefaultTransparentMaxConnsPerWorkspace})
+	limits.PerPod = b.TransparentPodCaps.forPolicy(lookup.NetworkPolicy)
+	release, ok := b.admit(w, entryTransparent, &b.transparentConns, limits, pod, sourceIP)
+	if !ok {
 		return
 	}
-	defer limiter.Release(sourceIP)
+	defer release()
 
 	// A connection that names no usable host is a connection to the address
 	// itself, as a literal-IP CONNECT is.
@@ -336,21 +318,21 @@ func (b *Broker) serveTransparent(w http.ResponseWriter, r *http.Request) {
 	b.forward(w, r, entryTransparent, lookupReq, lookup, rawHost, 443, originalDst)
 }
 
-// TransparentPodCaps bound a sandbox Pod's concurrent connections through the
-// transparent entry by its networkPolicy, as Render bounds a sandbox's
-// outbound connections ("Max concurrent connections per sandbox",
-// render.com/docs/outbound-connections). A deny-all sandbox, which Render
-// gives none, is refused by its policy whatever its cap.
-type TransparentPodCaps struct {
-	AllowAll, AllowList int
-}
-
-// forPolicy is the cap of a sandbox under policy.
-func (c TransparentPodCaps) forPolicy(policy sandbox.NetworkPolicy) int {
-	if policy.Default == sandbox.NetworkPolicyAllowAll {
-		return cmp.Or(c.AllowAll, DefaultTransparentMaxConnsAllowAll)
+// admit counts a verified sandbox's connection against its entry's limits and
+// returns its release, or answers the CONNECT itself when one has no room.
+func (b *Broker) admit(w http.ResponseWriter, entry string, conns *connCounter, limits ConnLimits, pod SandboxPod, podIP string) (release func(), ok bool) {
+	release, full := conns.acquire(limits, pod.Workspace, podIP)
+	if release != nil {
+		return release, true
 	}
-	return cmp.Or(c.AllowList, DefaultTransparentMaxConnsAllowList)
+	scope := "sandbox_broker_"
+	if entry == entryTransparent {
+		scope = "sandbox_broker_transparent_"
+	}
+	b.Metrics.LimitRejected(scope + full)
+	b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
+	http.Error(w, "too many concurrent broker connections", http.StatusTooManyRequests)
+	return nil, false
 }
 
 // connectRequest answers what every entry answers alike: the health check, an
@@ -850,7 +832,7 @@ func (b *Broker) upstreamTransport(connectHost string, checkedAddr netip.AddrPor
 		// An h2 connection multiplexes many streams; against an HTTP/1.1
 		// upstream each would dial its own connection. Cap them at what one
 		// Pod may open to the broker, the bound before h2.
-		MaxConnsPerHost:        defaultMaxConnsPerPod,
+		MaxConnsPerHost:        DefaultMaxConnsPerPod,
 		MaxResponseHeaderBytes: defaultMaxResponseHeaderBytes,
 	}
 }
@@ -1434,26 +1416,6 @@ func (b *Broker) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error
 	}
 	var dialer net.Dialer
 	return dialer.DialContext(ctx, "tcp", addr.String())
-}
-
-func (b *Broker) limiter() *sshgateway.SessionLimiter {
-	if b.Limits != nil {
-		return b.Limits
-	}
-	b.limitsOnce.Do(func() {
-		b.limits = sshgateway.NewSessionLimiter(defaultMaxConns, defaultMaxConnsPerPod)
-	})
-	return b.limits
-}
-
-func (b *Broker) transparentLimiter() *sshgateway.SessionLimiter {
-	if b.TransparentLimits != nil {
-		return b.TransparentLimits
-	}
-	b.transparentLimitsOnce.Do(func() {
-		b.transparentLimits = sshgateway.NewSessionLimiter(DefaultTransparentMaxConns, DefaultTransparentMaxConnsAllowAll)
-	})
-	return b.transparentLimits
 }
 
 func (b *Broker) idleTimeout() time.Duration {
