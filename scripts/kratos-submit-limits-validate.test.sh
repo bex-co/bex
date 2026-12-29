@@ -3,7 +3,8 @@
 # shape it refuses is silent in production until someone guesses passwords or
 # fills an inbox: a submit routed around its budget, a budget keyed on a
 # header the caller writes, an entrypoint left unbudgeted, a web route that
-# forwards to Kratos (w7/107), or a 429 the browser cannot read.
+# forwards to Kratos (w7/107), a 429 the browser cannot read, or the path the
+# public host does not serve answered again.
 #
 # Method: copy the chart and the values it is checked against into a fixture,
 # point the validator at them with CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES /
@@ -154,15 +155,15 @@ assert "the redirect removed" 1 "$d" "kratos-submit-https is"
 # One entrypoint left out: the origin serves Kratos on plain HTTP too.
 d="$(fixture no-web)"
 edit "$d" chart/ingressroute.yaml 'del(select(.metadata.name == "kratos-submits-http"))'
-assert "no web entrypoint" 1 "$d" "the submit IngressRoutes are"
+assert "no web entrypoint" 1 "$d" "the chart's IngressRoutes are"
 
 d="$(fixture websecure-no-tls)"
 edit "$d" chart/ingressroute.yaml 'del(select(.metadata.name == "kratos-submits").spec.tls)'
-assert "websecure without Kratos's certificate" 1 "$d" "the submit IngressRoutes are"
+assert "websecure without Kratos's certificate" 1 "$d" "the chart's IngressRoutes are"
 
 d="$(fixture websecure-cert)"
 edit "$d" chart/ingressroute.yaml '(select(.metadata.name == "kratos-submits").spec.tls.secretName) = "other-tls"'
-assert "websecure on another certificate" 1 "$d" "the submit IngressRoutes are"
+assert "websecure on another certificate" 1 "$d" "the chart's IngressRoutes are"
 
 # ── RED: budgets ─────────────────────────────────────────────────────────────
 sel='select(.metadata.name == "kratos-login-submits")'
@@ -227,6 +228,48 @@ assert "Kratos allowing an origin the edge does not" 1 "$d" "kratos-submit-cors 
 d="$(fixture cors-credentials)"
 edit "$d" chart/middleware.yaml "del($sel | .spec.headers.accessControlAllowCredentials)"
 assert "CORS without credentials" 1 "$d" "kratos-submit-cors is"
+
+# ── RED: the path the public host does not serve ─────────────────────────────
+for route in kratos-token-exchange kratos-token-exchange-http; do
+  sel="select(.metadata.name == \"$route\")"
+
+  # Kratos's own Ingress would serve the path on that entrypoint.
+  d="$(fixture "$route-gone")"
+  edit "$d" chart/ingressroute.yaml "del($sel)"
+  assert "$route removed" 1 "$d" "the chart's IngressRoutes are"
+
+  # One spelling of the path only.
+  d="$(fixture "$route-exact")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) = \"Host(\`auth.bex.co\`) && Path(\`/sessions/token-exchange\`)\""
+  assert "$route on the exact path" 1 "$d" "$route routes are"
+
+  d="$(fixture "$route-method")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= . + \" && Method(\`GET\`)\""
+  assert "$route on one method" 1 "$d" "$route routes are"
+
+  d="$(fixture "$route-open")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) = []"
+  assert "$route without the refusal" 1 "$d" "$route routes are"
+
+  d="$(fixture "$route-forwards")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].services) = [{\"name\": \"kratos-public\", \"port\": \"http\"}]"
+  assert "$route forwarded to Kratos" 1 "$d" "$route routes are"
+done
+
+sel='select(.metadata.name == "kratos-token-exchange-refused")'
+
+d="$(fixture refusal-wide)"
+edit "$d" chart/middleware.yaml "($sel | .spec.ipAllowList.sourceRange) = [\"0.0.0.0/0\"]"
+assert "a refusal that admits every address" 1 "$d" "kratos-token-exchange-refused is"
+
+# With an ipStrategy the check reads X-Forwarded-For, which a caller writes.
+d="$(fixture refusal-xff)"
+edit "$d" chart/middleware.yaml "($sel | .spec.ipAllowList.ipStrategy.depth) = 1"
+assert "a refusal keyed on X-Forwarded-For" 1 "$d" "kratos-token-exchange-refused is"
+
+d="$(fixture refusal-no-wave)"
+edit "$d" chart/middleware.yaml "del($sel | .metadata.annotations)"
+assert "the refusal without its sync wave" 1 "$d" "kratos-token-exchange-refused is"
 
 # ── RED: delivery ────────────────────────────────────────────────────────────
 d="$(fixture undelivered)"

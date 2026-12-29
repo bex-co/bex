@@ -93,3 +93,42 @@ spec:
       services:
         - name: noop@internal
           kind: TraefikService
+---
+# bex signs in through Kratos's browser flows and Hydra, so auth.bex.co does
+# not serve /sessions/token-exchange, which only Kratos's native flows end on:
+# the edge answers 403 on both entrypoints, whatever the method. Traefik folds
+# //, . and .. segments and decodes an escaped letter before it matches a rule,
+# but keeps %2F, so the regexp takes that for a slash too. It has no end
+# anchor: a trailing slash or a longer path matches as well. The service is
+# noop@internal, so no request that matches is forwarded to Kratos.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kratos-token-exchange
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`auth.bex.co`) && PathRegexp(`(?i)^(/|%2f)+sessions(/|%2f)+token-exchange`)
+      middlewares:
+        - name: kratos-token-exchange-refused
+      services:
+        - name: noop@internal
+          kind: TraefikService
+  tls:
+    secretName: kratos-public-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kratos-token-exchange-http
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`auth.bex.co`) && PathRegexp(`(?i)^(/|%2f)+sessions(/|%2f)+token-exchange`)
+      middlewares:
+        - name: kratos-token-exchange-refused
+      services:
+        - name: noop@internal
+          kind: TraefikService

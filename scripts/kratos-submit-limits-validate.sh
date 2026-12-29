@@ -17,11 +17,15 @@
 #      budget, delivered a sync wave ahead of the routes;
 #   3. send the CORS origins Kratos itself allows, so the dashboard can read
 #      the edge's 429;
-#   4. be delivered by the kratos Application.
+#   4. be delivered by the kratos Application;
+#   5. refuse /sessions/token-exchange, in every spelling of the path, on both
+#      entrypoints: bex signs in through browser flows and Hydra, so the
+#      public host does not serve where Kratos's native flows end.
 #
 # A budget on any other route, a forged-header key, a missing entrypoint, a
 # web route that forwards to Kratos or a route left unbudgeted is silent
-# until someone guesses a password or bombs an inbox, so each fails here.
+# until someone guesses a password or bombs an inbox, and so is a refusal that
+# is gone, so each fails here.
 # Called by scripts/gitops-validate.sh;
 # scripts/kratos-submit-limits-validate.test.sh drives it against mutated
 # copies via CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES / KRATOS_APP.
@@ -64,9 +68,9 @@ routes_of() {
 }
 
 ingressroutes="$(yq -N 'select(.kind == "IngressRoute") | .metadata.name + "|" + (.spec.entryPoints | join(",")) + "|" + (.spec.tls.secretName // "no-tls")' <<<"$render" | sort)"
-want_ingressroutes="kratos-submits-http|web|no-tls"$'\n'"kratos-submits|websecure|$cert"
+want_ingressroutes="kratos-submits-http|web|no-tls"$'\n'"kratos-submits|websecure|$cert"$'\n'"kratos-token-exchange-http|web|no-tls"$'\n'"kratos-token-exchange|websecure|$cert"
 [ "$ingressroutes" = "$want_ingressroutes" ] \
-  || bad "the submit IngressRoutes are '$(tr '\n' ' ' <<<"$ingressroutes")' (want '$(tr '\n' ' ' <<<"$want_ingressroutes")': websecure on Kratos's certificate and web, which Kratos's own Ingress also serves)"
+  || bad "the chart's IngressRoutes are '$(tr '\n' ' ' <<<"$ingressroutes")' (want '$(tr '\n' ' ' <<<"$want_ingressroutes")': websecure on Kratos's certificate and web, which Kratos's own Ingress also serves)"
 
 got="$(routes_of kratos-submits)"
 [ "$got" = "$want_routes" ] \
@@ -120,7 +124,21 @@ kratos_paths="$(yq -N '.spec.sources[].path // ""' "$KRATOS_APP")"
 grep -qx "$CHART_DIR" <<<"$kratos_paths" \
   || bad "the kratos Application ($KRATOS_APP) does not deliver $CHART_DIR"
 
+# --- 5. the path the public host does not serve -----------------------------
+want_exchange="Host(\`$host\`) && PathRegexp(\`(?i)^(/|%2f)+sessions(/|%2f)+token-exchange\`)|kratos-token-exchange-refused|noop@internal:TraefikService"
+for route in kratos-token-exchange kratos-token-exchange-http; do
+  got="$(routes_of "$route")"
+  [ "$got" = "$want_exchange" ] \
+    || bad "$route routes are:"$'\n'"$got"$'\n'"want every method and every spelling of /sessions/token-exchange refused, and never forwarded to Kratos:"$'\n'"$want_exchange"
+done
+refused="$(object Middleware kratos-token-exchange-refused | yq -N '[((.spec // {}) | keys | join(",")),
+   ((.spec.ipAllowList // {}) | keys | join(",")), ((.spec.ipAllowList.sourceRange // []) | join(",")),
+   .metadata.annotations."argocd.argoproj.io/sync-wave"] | join("|")')"
+[ "$refused" = "ipAllowList|sourceRange|127.0.0.1/32|-1" ] \
+  || bad "kratos-token-exchange-refused is '$refused' (want an ipAllowList of 127.0.0.1/32 alone, which no edge client connects from, at sync wave -1)"
+
 if [ "$fail" -eq 0 ]; then
+  echo "  /sessions/token-exchange: refused"
   for flow in "${FLOWS[@]}"; do
     object Middleware "kratos-$flow-submits" | yq -N ".spec.rateLimit |
       \"  $flow: \" + (.burst | tostring) + \" at once, then \" + (.average | tostring) + \" per \" + .period"

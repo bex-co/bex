@@ -2,7 +2,8 @@
 # docs/ADR012-auth.md §8h): plain manifests delivered by the kratos Application
 # itself (../../base/kratos.yaml), a sync wave ahead of the IngressRoutes that
 # reference them. Traefik's stock RateLimit middleware is the whole mechanism
-# (.pm/DO_NOT_DO.md #AUTH-UPSTREAM). Checked by
+# (.pm/DO_NOT_DO.md #AUTH-UPSTREAM). Beside them, the refusal of the one Kratos
+# path auth.bex.co does not serve, /sessions/token-exchange. Checked by
 # scripts/kratos-submit-limits-validate.sh.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
