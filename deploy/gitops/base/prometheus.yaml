@@ -1603,6 +1603,7 @@ spec:
                       or label_replace(vector(1), "name", "kubelet-csr-approver", "", "")
                       or label_replace(vector(1), "name", "log-shipper", "", "")
                       or label_replace(vector(1), "name", "loki", "", "")
+                      or label_replace(vector(1), "name", "loki-backup", "", "")
                       or label_replace(vector(1), "name", "metrics-server", "", "")
                       or label_replace(vector(1), "name", "onbex-default-tls", "", "")
                       or label_replace(vector(1), "name", "openbao", "", "")

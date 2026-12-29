@@ -1,6 +1,6 @@
 # Platform data-backup policy
 
-**Why this exists:** bex has six platform stores plus tenant datastores holding state that is not recoverable from git alone: etcd, OpenBao, the control-plane database, the three auth databases, tenant Postgres, and managed Key Value. High availability protects a database from a node failure, not correlated storage loss. This document is the consolidated policy and restore runbook — the single place to check when something is on fire.
+**Why this exists:** bex has seven platform stores plus tenant datastores holding state that is not recoverable from git alone: etcd, OpenBao, the control-plane database, the three auth databases, the log store, tenant Postgres, and managed Key Value. High availability protects a database from a node failure, not correlated storage loss. This document is the consolidated policy and restore runbook — the single place to check when something is on fire.
 
 > Encryption-at-rest and per-store credential scoping for everything below are specified in [ADR050-encrypted-platform-backups.md](ADR050-encrypted-platform-backups.md); it modifies this policy without restating it.
 
@@ -14,6 +14,7 @@
 | **bex-db** | Workspaces, members, audit log, usage, API keys, deploy history | Barman Cloud plugin → ObjectStore `bex-system/bex-db` → `bex-db/` in `bex-tfstate` + continuous WAL | 04:00 UTC daily (full base backup via plugin `ScheduledBackup`); WAL archiving is continuous | 7 days of base backups + WAL (ObjectStore retention) | `scripts/ops/restore-postgres.sh` → new recovery Cluster | 2026-08-25 (production scripted restore, verification drill) |
 | **kratos-db** | User identities, credentials, verification/recovery state | Barman Cloud plugin → ObjectStore `auth/auth-dbs`, server `kratos-db-pg18` → `auth-dbs/kratos-db-pg18/` + continuous WAL | 04:15 UTC daily base backup; WAL continuous | 7 days of base backups + WAL | `scripts/ops/restore-postgres.sh` → new recovery Cluster | 2026-08-25 (production scripted aggregate restore, verification drill) |
 | **hydra-db** | OAuth clients, grants, consent, access/refresh-token state | Barman Cloud plugin → ObjectStore `auth/auth-dbs`, server `hydra-db-pg18` → `auth-dbs/hydra-db-pg18/` + continuous WAL | 04:30 UTC daily base backup; WAL continuous | 7 days of base backups + WAL | `scripts/ops/restore-postgres.sh`, same parameter shape as Kratos | 2026-07-31 (production backup + WAL verification, w7/m67) |
+| **log store** (Loki) | Every workspace's application, request, build and datastore log lines, for the 30 days Scale reads ([ADR010](ADR010-observability.md#durability--retention)) | CronJob `monitoring/loki-backup` → `loki-logs/` in `bex-tfstate`: the files Loki wrote since the last run. **Suspended until its writer is minted** ([setup](#log-store)) | every 2 hours, at 20 past | 30 days, by the age of the lines | `scripts/ops/restore-loki.sh` → a new cluster's running Loki, or a local directory | 2026-12-28 (local cluster, 12,120 lines; [drill](#log-store-restore--2026-12-28-local-cluster)), not yet from production's bucket |
 | **openfga-db** | Authorization stores, models, and tuples | Barman Cloud plugin → ObjectStore `auth/auth-dbs`, server `openfga-db-pg18` → `auth-dbs/openfga-db-pg18/` + continuous WAL | 04:45 UTC daily base backup; WAL continuous | 7 days of base backups + WAL | `scripts/ops/restore-postgres.sh`, same parameter shape as Kratos | 2026-07-31 (production backup + WAL verification, w7/m67) |
 
 The platform stores and paid KeyValue backups use the same Wasabi/Hetzner Object Storage bucket (`bex-tfstate`) under separate store/server prefixes. Credentials come from out-of-band Secrets (never in git), following the same pattern as `etcd-backup-s3` / `openbao-backup-s3`. Free KeyValue instances are deliberately PVC-only and have no off-cluster recovery point.
@@ -143,13 +144,32 @@ All three settings are required. With any unset, the operator adds no backup Cro
 kubectl -n default get cronjob -l app.bex.co/component=keyvalue-backup
 ```
 
+### Log store
+
+`loki-backup` needs the Secret `monitoring/loki-backup-s3`, whose keys only Wasabi's root key can make ([ADR019](ADR019-infra-credentials.md)), and the age public key in `monitoring/bex-backup-age`, which production has in Git. Unlike the other backups it never uploads unencrypted: these are customers' log lines, so without the key its Job fails.
+
+```sh
+bash scripts/backup-s3-credentials.sh provision loki   # with the root key; then move the reader's lines into .env
+bash scripts/backup-s3-credentials.sh verify loki
+kubectl -n monitoring create job --from=cronjob/loki-backup loki-backup-first
+```
+
+Then remove `suspend: true` from `deploy/gitops/charts/loki-backup/cronjob.yaml`. It is there so that `BackupCronJobStale` does not page every day for a backup that cannot run yet.
+
+**How a run works.** `pack.py` in the chart says it in full. In short:
+
+- **What it takes.** Loki never changes a file under its name: a chunk is named after its stream, its times and its checksum, and an index file after when it was made. So a run takes the files written since the last run that finished, about 445 chunks and 7 MB, and packs them by the hour of their newest line, because nine in ten are under 20 KB.
+- **Why a copy taken while Loki writes can be read.** Loki writes a chunk before the index file that names it, and Loki's search passes over a chunk it does not find. A chunk written in the last minute waits for the next run, because Loki writes in place. An index file does not wait, since the one it replaced is gone; its own checksum shows whether it is whole.
+- **When an object goes.** When its hour began 30 days ago, whichever cluster wrote it. Loki removes a chunk two hours after its newest line is 30 days old, so no line stays in the bucket longer than in Loki.
+- **What it asks of the node.** The pack step may use one CPU and 256 MiB beside Loki. A first run over a 30-day store (160,030 files, 2.4 GB, 720 objects) took it 75 seconds in a local container with those limits. One run stages at most 4 GiB on the node's disk, which had 34 GB free on 2026-12-28, and a larger backlog takes more runs.
+
 ## Restore runbooks
 
 The four `scripts/ops/restore-*.sh` programs are the executable recovery truth; the prose here explains why each step exists. They share one contract:
 
 - `DRY_RUN=1` may read the backup inventory, download and integrity-check a snapshot, inspect a local throwaway, and render the intended Kubernetes objects, but it never mutates Kubernetes or object storage.
 - Kubernetes recovery targets must be new namespaces named `restore-*`. A real run requires `--confirm <that-exact-namespace>`; teardown verifies the namespace carries `bex.co/restore-target=true` before deleting it and waits for its absence.
-- No script has an in-place/live restore mode. Production cutover is a separate, human-reviewed incident step after the recovered target is verified.
+- No script has an in-place/live restore mode, except the [log store's](#log-store-restore), which adds files to a running Loki and replaces none. Production cutover is a separate, human-reviewed incident step after the recovered target is verified.
 - Credential values come from environment, gitignored `.env`, or copied Secret streams; they never appear in output or argv. Verification query/path/key results are suppressed.
 - A script change must re-earn a live drill record. CI supplies the complementary hermetic gate: ShellCheck plus PATH-shimmed `DRY_RUN`, corrupt-input, latest-selection, and bad-parameter tests.
 
@@ -245,9 +265,29 @@ scripts/ops/restore-keyvalue.sh \
 
 KeyValue backups are snapshots, not PITR. Valkey prefers an existing AOF over `dump.rdb`; the script's fresh-volume rule is therefore a safety invariant, not cleanup advice. [ADR021](ADR021-keyvalue-management.md) owns the mechanism details.
 
+### Log store restore
+
+A new cluster's Loki starts at once and takes in new lines, so the restore adds the old files beside them, through a pod on Loki's node:
+
+```sh
+scripts/ops/restore-loki.sh --pod monitoring/loki-0   # into a cluster's running Loki, which it restarts
+scripts/ops/restore-loki.sh /tmp/loki-drill           # into a directory, for a throwaway Loki
+```
+
+It needs the reader's lines in `.env` (or `TF_STATE_*`) and `AGE_BACKUP_PRIVATE_KEY`. It replaces and deletes nothing in the target, so a run that was cut off can be run again. It names every object it could not restore and then exits 1. The step in a rebuild is [control-plane-restore.md § 7](runbooks/control-plane-restore.md#7-logs-put-the-last-30-days-back).
+
 > **CNPG 1.31+ readiness:** PASS. The active Clusters, ScheduledBackups, on-demand Backup example, and recovery examples use the Barman Cloud plugin. The 2026-07-28 production drill restored tenant and control-plane data at explicit PITR targets, and the 2026-07-31 production drill restored Kratos from its new auth archive. The historical 2026-07-14 drill below used CNPG's former fields; do not copy that record as a current manifest.
 
 ## Drill records
+
+### Log store restore — 2026-12-28 (local cluster)
+
+A private kind cluster ran production's Loki chart (3.6.7) and values, with shorter flush and compaction times, and the backup CronJob itself against MinIO holding the two Wasabi policies.
+
+- **Backup.** The first run copied 244 files in 8 objects, the second none, the third the 60 that were new. The writer could not read an object back.
+- **Restore.** 12,120 lines in five batches, from 150 hours to 36 minutes old, were read and hashed with their streams and times. Loki's claim was deleted, and every range answered nothing. `restore-loki.sh --pod` put 430 files back in a few seconds, and every range answered the same lines as before. In another round, lines the new store had taken in before the restore stayed.
+- **Loki has to be restarted.** A Loki that was running during the restore still answered nothing for the old days minutes later, so the script restarts it.
+- **Not covered:** production's own bucket, and `AGE_BACKUP_PRIVATE_KEY`.
 
 ### Paid KeyValue protection restored — 2026-08-26 through 2026-09-01 (w8-routine/m30, production)
 
@@ -354,7 +394,7 @@ Fresh plugin backups and explicit point-in-time restores passed for both a dispo
 
 ## Alerting
 
-- **`BackupCronJobStale`** (prometheus.yaml `bex` group): fires if active `etcd-backup`, `openbao-backup`, `kvbak-*`, or `dskbak-*` (tenant disks, added by w3-routine/m174) CronJobs have no success in >26h, including never-successful CronJobs older than 26h. Deliberately suspended KeyValue CronJobs are excluded. Severity: critical.
+- **`BackupCronJobStale`** (prometheus.yaml `bex` group): fires if active `etcd-backup`, `openbao-backup`, `loki-backup`, `kvbak-*`, or `dskbak-*` (tenant disks, added by w3-routine/m174) CronJobs have no success in >26h, including never-successful CronJobs older than 26h. Suspended CronJobs are excluded: a KeyValue's by choice, and `loki-backup` until its writer exists. Severity: critical.
 - **`PlatformDatabaseBackupStale`** (prometheus.yaml `bex` group): one alert instance per `bex-db`, `kratos-db`, `hydra-db`, or `openfga-db` if its Barman Cloud plugin-backed WAL archiver (`cnpg_pg_stat_archiver_last_archived_time` from the primary-only `cnpg-platform-db` scrape) has not archived in >26h. The scrape stamps namespace and cluster labels from Kubernetes discovery. Debugging starts with `pg_stat_archiver`, the cluster's ObjectStore, the `barman-cloud` deployment and instance-sidecar logs; credential presence is checked without printing Secret data. Severity: critical.
 - **`PlatformDatabaseBackupTargetMissing`**: an expected platform database has no successfully scraped primary for 10m. Severity: warning.
 - **`PlatformDatabaseBackupTelemetryMissing`**: a primary scrape succeeds but its archiver timestamp is missing for 10m. Severity: warning.
@@ -414,6 +454,7 @@ What bex actually promises per store — internal engineering objectives, not cu
 | **tenant Postgres** | ≤ ~5 min of unarchived WAL (CNPG `archive_timeout`); **PITR within 30 d** | continuous WAL + daily base backup | ≤ 1 h to a verified recovery Cluster | minutes — explicit-PITR marker restore (2026-07-28), scripted PostgreSQL 16 restore (2026-07-31) |
 | **bex-db** | ≤ ~5 min of unarchived WAL; **PITR within 7 d** | continuous WAL + 04:00 UTC base backup | ≤ 1 h to a verified recovery Cluster | minutes — PITR restore with schema/row verification (2026-07-28), scripted marker restore (2026-07-31) |
 | **auth DBs** (kratos/hydra/openfga) | ≤ ~5 min of unarchived WAL; **PITR within 7 d** | continuous WAL + 04:15/04:30/04:45 UTC base backups | ≤ 1 h to a verified recovery Cluster | 62 s to a Ready recovery Cluster (Kratos, 2026-07-31) |
+| **log store** (Loki) | ≤ ~4.5 h, once the CronJob is no longer suspended; until then everything on a lost volume | every 2 hours, plus the 2 h Loki may keep a chunk in memory and 15 min for its index | ≤ 1 h into a running Loki | seconds for 430 files (2026-12-28, local) |
 
 The nightly-snapshot RPOs hold when last night's job succeeded; `BackupCronJobStale` and `PlatformDatabaseBackupStale` detect reported backup/WAL ages above 26h. These thresholds require a working monitoring and notification path, so they are not unconditional detection bounds. The WAL-based RPOs assume archiving is healthy; the two platform-database absence warnings separately report when that evidence is unavailable.
 

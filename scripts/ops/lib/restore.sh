@@ -91,10 +91,12 @@ restore_aws() {
     "$image" "$@"
 }
 
+# restore_aws_download <uri> <destination> [--recursive] — with --recursive, the
+# URI is a prefix and the destination an existing directory.
 restore_aws_download() {
   local uri="$1" destination="$2" parent name image
   if command -v aws >/dev/null 2>&1; then
-    command aws "${RESTORE_S3_ARGS[@]}" s3 cp --only-show-errors "$uri" "$destination"
+    command aws "${RESTORE_S3_ARGS[@]}" s3 cp --only-show-errors "${@:3}" "$uri" "$destination"
     return
   fi
   restore_require_command docker
@@ -107,7 +109,7 @@ restore_aws_download() {
     -e AWS_DEFAULT_REGION -e AWS_REGION -e AWS_EC2_METADATA_DISABLED=true \
     -v "$parent:/restore" \
     "$image" \
-    "${RESTORE_S3_ARGS[@]}" s3 cp --only-show-errors "$uri" "/restore/$name"
+    "${RESTORE_S3_ARGS[@]}" s3 cp --only-show-errors "${@:3}" "$uri" "/restore/$name"
 }
 
 restore_parse_s3_uri() {

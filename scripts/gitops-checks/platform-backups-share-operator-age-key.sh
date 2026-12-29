@@ -20,6 +20,7 @@ readers="$(yq -o=json -I=0 'select(.kind == "CronJob")' "$(gitops_render argo-so
     any(.envFrom[]?; .configMapRef.name == "bex-backup-age")))
   | "\(.metadata.namespace)/\(.metadata.name)"' | sort)"
 want_readers="kube-system/etcd-backup
+monitoring/loki-backup
 monitoring/prometheus-backup
 secrets/openbao-backup"
 if [ "$readers" != "$want_readers" ]; then
@@ -28,7 +29,7 @@ if [ "$readers" != "$want_readers" ]; then
   fail=1
 fi
 
-want="$(sed "s|/.*| $key|" <<<"$want_readers")"
+want="$(sed "s|/.*| $key|" <<<"$want_readers" | sort -u)"
 got="$(yq -N 'select(.kind == "ConfigMap" and .metadata.name == "bex-backup-age") | .metadata.namespace + " " + .data.AGE_PUBLIC_KEY' \
   "$(gitops_render prod-apps)" | sort)"
 if [ "$got" != "$want" ]; then

@@ -193,6 +193,33 @@ COMMIT;
 
 Example, 2026-12-18: the database came back as of 2026-12-15 09:24 UTC, the old cluster was still serving on 2026-12-17 at 06:33 UTC, and the floor was set to the rebuild, 2026-12-18 08:00 UTC. Of 12,689 rows below it, 592 worth $0.58 in all lay in the open period; the rest were zero, or in a closed period. The old cluster's metrics later showed S as 2026-12-17 22:30 UTC, so it had sent every hour up to 2026-12-15 22:00, and P, 2026-12-16 00:00, was the right floor (w9-routine/165).
 
+## 7. Logs: put the last 30 days back
+
+A new cluster's Loki starts empty, so every workspace reads only what was logged since the rebuild. This step is independent of the others, and there is no hurry: Loki takes in new lines meanwhile, and the restore adds the old ones beside them. It works from the backup described in [ADR031 § Log store restore](../ADR031-platform-data-backup.md#log-store-restore).
+
+1. Once `monitoring/loki-0` runs, with `KUBECONFIG` on the new cluster, and the log store's reader key and `AGE_BACKUP_PRIVATE_KEY` in `.env`:
+
+   ```bash
+   bash scripts/ops/restore-loki.sh --pod monitoring/loki-0
+   ```
+
+   It restarts Loki when it is done, for about a minute, and exits 1 if an object could not be restored, naming it. Run it again to try those again. The last hours before the old cluster stopped are missing: up to four and a half.
+
+2. Check in the dashboard that a service which existed before the rebuild shows log lines from before it.
+
+3. Protect the new volumes. A new volume has no delete protection, and its PersistentVolume's reclaim policy is `Delete`, so removing the claim would destroy the logs, or the metrics, with it:
+
+   ```bash
+   for claim in storage-loki-0 prometheus-server; do
+     hcloud volume list -l "pvc-namespace=monitoring,pvc-name=$claim" -o noheader -o columns=id,name,server,protection
+   done
+   hcloud volume enable-protection <id> delete   # for each volume of the new cluster
+   ```
+
+   A planned removal lifts it first, with `hcloud volume disable-protection <id> delete`.
+
+4. The new cluster needs its own `monitoring/loki-backup-s3` before its backups run ([ADR031 § Log store](../ADR031-platform-data-backup.md#log-store)). It carries on in the same bucket: what the old cluster wrote stays until it is 30 days old.
+
 ## A backup, or an installation, older than 2026-12-14
 
 bex-api once moved old data to its current shape in passes that ran at every start. The finished ones were deleted by `w27/m1140` (commit `53700fc778`) when production had nothing left for them, and the backups `bex-db` keeps (7 days) are all newer. Two cases still need them: restoring a database backup taken before 2026-12-14, and upgrading a self-hosted bex that last ran a build older than that.

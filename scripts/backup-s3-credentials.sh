@@ -28,6 +28,7 @@
 #   tenant-postgres postgres           <apps-ns>/bex-db-backup-s3     aws-only
 #   auth-dbs        auth-dbs           auth/auth-dbs-backup-s3        aws-only
 #   prometheus      prometheus-blocks  monitoring/prometheus-backup-s3 endpoint+aws
+#   loki            loki-logs          monitoring/loki-backup-s3      endpoint+aws
 #
 # Decision (per-store, not shared): bex-db and tenant-postgres get DISTINCT writer
 # identities even though their in-cluster Secrets share the name bex-db-backup-s3
@@ -98,7 +99,7 @@ STATE_ACCESS="${TF_STATE_ACCESS_KEY:-}"
 
 # Store registry. Each entry: prefix | writer-secret-namespace | writer-secret-name | shape
 # shape=endpoint => the writer Secret also carries S3_ENDPOINT/S3_BUCKET/AWS_DEFAULT_REGION
-#                    (the etcd, OpenBao and Prometheus CronJobs read those via envFrom);
+#                    (the etcd, OpenBao, Prometheus and Loki CronJobs read those via envFrom);
 #                    aws => AWS keys only.
 declare -A STORE_PREFIX=(
   [etcd]=etcd-snapshots
@@ -108,6 +109,7 @@ declare -A STORE_PREFIX=(
   [tenant-postgres]=postgres
   [auth-dbs]=auth-dbs
   [prometheus]=prometheus-blocks
+  [loki]=loki-logs
 )
 declare -A STORE_SECRET_NS=(
   [etcd]=kube-system
@@ -117,6 +119,7 @@ declare -A STORE_SECRET_NS=(
   [tenant-postgres]="$APPS_NAMESPACE"
   [auth-dbs]=auth
   [prometheus]=monitoring
+  [loki]=monitoring
 )
 declare -A STORE_SECRET_NAME=(
   [etcd]=etcd-backup-s3
@@ -126,6 +129,7 @@ declare -A STORE_SECRET_NAME=(
   [tenant-postgres]=bex-db-backup-s3
   [auth-dbs]=auth-dbs-backup-s3
   [prometheus]=prometheus-backup-s3
+  [loki]=loki-backup-s3
 )
 declare -A STORE_SHAPE=(
   [etcd]=endpoint
@@ -135,8 +139,9 @@ declare -A STORE_SHAPE=(
   [tenant-postgres]=aws
   [auth-dbs]=aws
   [prometheus]=endpoint
+  [loki]=endpoint
 )
-ALL_STORES=(etcd openbao keyvalue bex-db tenant-postgres auth-dbs prometheus)
+ALL_STORES=(etcd openbao keyvalue bex-db tenant-postgres auth-dbs prometheus loki)
 
 require_nonempty() {
   local name="$1" value="$2"
@@ -598,7 +603,7 @@ verify_tenant_store() (
     expect_denied "$store get" credential_s3 "$access" "$secret" s3api head-object \
       --bucket "$BUCKET" --key "$probe" || return
   fi
-  for outside in bex-db auth-dbs etcd-snapshots openbao-snapshots postgres keyvalue prometheus-blocks; do
+  for outside in bex-db auth-dbs etcd-snapshots openbao-snapshots postgres keyvalue prometheus-blocks loki-logs; do
     [ "$prefix" != "$outside" ] || continue
     expect_denied "$store reading $outside" credential_s3 "$access" "$secret" s3api head-object \
       --bucket "$BUCKET" --key "$outside/${probe#*/}" || return

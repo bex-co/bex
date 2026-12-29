@@ -74,12 +74,12 @@ esac
 EOF_STUB
 chmod +x "$STUBS"/bin/*
 
-# run <command> [store] [ENV=VALUE ...]: sets $rc and $out, $calls, the kubectl
+# run <command> [store ...] [ENV=VALUE ...]: sets $rc and $out, $calls, the kubectl
 # calls and any key minted, and $written, the Secret document sent.
 run() {
   local args=("$1")
   shift
-  if [ "$#" -gt 0 ] && [[ "$1" != *=* ]]; then args+=("$1"); shift; fi
+  while [ "$#" -gt 0 ] && [[ "$1" != *=* ]]; do args+=("$1"); shift; done
   : >"$STUBS/calls"
   : >"$STUBS/written"
   rm -rf "$STUBS/state"
@@ -131,6 +131,16 @@ if [ "$rc" = 0 ] && [ "$(jq -r '.metadata.namespace + "/" + .metadata.name' <<<"
   pass "the prometheus store installs its writer in monitoring, with the endpoint the CronJob reads, and records a reader"
 else
   fail "provision prometheus (exit $rc) wrote '$(jq -c '.metadata' <<<"$written")': $out"
+fi
+
+run provision prometheus loki
+if [ "$rc" = 0 ] && [ "$(jq -r '.metadata.namespace + "/" + .metadata.name' <<<"$written")" = monitoring/loki-backup-s3 ] &&
+   [ "$(jq -r '.stringData | [.S3_ENDPOINT, .S3_BUCKET, .AWS_DEFAULT_REGION] | join(" ")' <<<"$written")" = "https://s3.example.test bex-tfstate r" ] &&
+   [ "$(grep -cx 'create -f -' <<<"$calls")" = 2 ] &&
+   [ "$(sed -n 's/^\(BEX_BACKUP_READER_[A-Z]*\)_ACCESS_KEY_ID=.*/\1/p' "$STUBS/readers" | paste -sd ' ' -)" = "BEX_BACKUP_READER_PROMETHEUS BEX_BACKUP_READER_LOKI" ]; then
+  pass "the metrics and the log store are provisioned in one run, which records both readers"
+else
+  fail "provision prometheus loki (exit $rc) wrote '$(jq -c '.metadata' <<<"$written")' and the readers $(cut -d= -f1 "$STUBS/readers" | paste -sd ' ' -): $out"
 fi
 
 run revoke-legacy STUB_INSTALLED=active

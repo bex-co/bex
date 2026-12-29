@@ -1,0 +1,173 @@
+# The log store's files → S3-compatible object storage, every 2 hours
+# (docs/ADR031-platform-data-backup.md).
+#
+# Why: Render keeps a workspace's logs for 7, 14 or 30 days by plan, and bex
+# serves the same windows from one Loki whose files live only on its volume. The
+# 2026-12-18 rebuild started it empty. With this, a rebuild or a lost volume
+# costs at most the last four and a half hours: two between runs, two that Loki
+# may keep a chunk in memory, and its index's 15 minutes.
+# Restore: scripts/ops/restore-loki.sh.
+#
+# Wiring, the same as prometheus-backup's but for what is marked:
+#  - Runs on the node that holds loki-0 (required pod affinity) and mounts its
+#    ReadWriteOnce claim beside it. Only the pack step mounts it, read-only.
+#  - No fsGroup: kubelet would change the ownership of Loki's files. Loki writes
+#    them world-readable, so uid 65534 reads them as they are.
+#  - pack.py decides what to upload and what to delete, and packs the files into
+#    the EmptyDir; s3.sh deletes and uploads. Their rules are in their own
+#    comments, and scripts/test_loki_backup.py tests them.
+#  - NOT the same: the key is required. These are customers' log lines, so a
+#    cluster without bex-backup-age in this namespace backs up nothing, and its
+#    Job fails, where the other backups would upload them unencrypted.
+#  - NOT the same: the pack step reads kube-root-ca.crt, which Kubernetes keeps
+#    in every namespace, to tell this cluster's runs from another's.
+#  - At 20 past each even hour; prometheus-backup, whose volume is usually on
+#    the same node, runs at 20 past each odd one.
+#  - Credentials come from the `loki-backup-s3` Secret (NOT in git), the `loki`
+#    store of scripts/backup-s3-credentials.sh: a writer that cannot read what
+#    it wrote.
+#  - aws-cli pinned < 2.23: newer CLIs send CRC64 checksums many S3-compatibles
+#    reject (same quirk as etcd-backup + skip_s3_checksum in versions.tf).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: loki-backup
+  namespace: monitoring
+spec:
+  schedule: "20 */2 * * *"
+  # Until loki-backup-s3 exists no run can succeed, and BackupCronJobStale would
+  # page every day for it; it passes over a suspended CronJob. Once the Secret
+  # is there, run it by hand (kubectl create job --from=cronjob/loki-backup),
+  # and remove this line when that has succeeded.
+  suspend: true
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  successfulJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      # A run uploads about 10 MB in five objects. A first one stages at most
+      # pack.py's 4 GiB, an object for each hour of the 30 days, and an upload
+      # takes about a second to start.
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
+          nodeSelector:
+            bex.co/pool: platform
+          tolerations:
+            - key: bex.co/platform
+              operator: Equal
+              value: "true"
+              effect: NoSchedule
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: loki
+                      app.kubernetes.io/component: single-binary
+          initContainers:
+            - name: list
+              image: amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2
+              command: ["/bin/bash", "/scripts/s3.sh", "list", "/work"]
+              env:
+                - { name: HOME, value: /work }
+              envFrom:
+                - secretRef:
+                    name: loki-backup-s3
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: work, mountPath: /work }
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+            - name: pack
+              image: python:3.12.15-slim-trixie@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2
+              command: ["python3", "-I", "/scripts/pack.py", "--data", "/data", "--cluster-ca", "/cluster/ca.crt", "--remote", "/work/remote.txt", "--out", "/work"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests: { cpu: 100m, memory: 64Mi }
+                limits: { cpu: "1", memory: 256Mi }
+              volumeMounts:
+                - { name: work, mountPath: /work }
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: cluster, mountPath: /cluster, readOnly: true }
+                - { name: data, mountPath: /data, readOnly: true }
+            # ADR050 Tier A: client-side age encryption between pack and upload,
+            # as in the other backups, but never skipped. It fetches one pinned
+            # release artifact and verifies its SHA-256 before running it
+            # (w1/m66 F16); a mismatch fails the Job.
+            - name: encrypt
+              image: alpine:3.21@sha256:48b0309ca019d89d40f670aa1bc06e426dc0931948452e8491e3d65087abc07d
+              command: ["/bin/sh", "-ceu"]
+              env:
+                - name: AGE_VERSION
+                  value: "1.3.1"
+                - name: AGE_SHA256 # age-v1.3.1-linux-amd64.tar.gz, reviewed + pinned here
+                  value: "bdc69c09cbdd6cf8b1f333d372a1f58247b3a33146406333e30c0f26e8f51377"
+              args:
+                - |
+                  : "${AGE_PUBLIC_KEY:?bex-backup-age has no AGE_PUBLIC_KEY}"
+                  cd /work
+                  wget -q -O age.tgz \
+                    "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+                  echo "${AGE_SHA256}  age.tgz" | sha256sum -c -
+                  tar xzf age.tgz age/age
+                  for f in /work/packs/*.tar.gz; do
+                    [ -e "$f" ] || continue
+                    ./age/age -r "$AGE_PUBLIC_KEY" -o "$f.age" "$f"
+                    rm -f "$f"
+                  done
+              envFrom:
+                - configMapRef:
+                    name: bex-backup-age
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: work, mountPath: /work }
+          containers:
+            - name: upload
+              image: amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2
+              command: ["/bin/bash", "/scripts/s3.sh", "upload", "/work"]
+              env:
+                - { name: HOME, value: /work }
+              envFrom:
+                - secretRef:
+                    name: loki-backup-s3
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: work, mountPath: /work }
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+          volumes:
+            - name: work
+              emptyDir: { sizeLimit: 8Gi }
+            - name: scripts
+              configMap:
+                name: loki-backup-scripts
+            - name: cluster
+              configMap:
+                name: kube-root-ca.crt
+                items:
+                  - { key: ca.crt, path: ca.crt }
+            # The claim itself is not read-only, only the pack step's mount
+            # of it: a read-only claim makes the CSI node-publish read-only
+            # too, which the disk backups found the kernel can refuse while
+            # another pod holds the volume (ADR082 D5).
+            - name: data
+              persistentVolumeClaim:
+                claimName: storage-loki-0

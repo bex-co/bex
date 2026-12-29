@@ -1,6 +1,6 @@
 # Platform backup age-key rotation
 
-This is the rotation procedure for ADR050 Tier A: etcd, OpenBao, Prometheus, and paid KeyValue backups. It does not rotate S3 credentials, OpenBao unseal keys, Barman/Postgres SSE, or the separate disk-snapshot age keypair (ADR082). The private identities stay in operator `.env` / GitHub Actions custody; only public recipients enter Git or the cluster.
+This is the rotation procedure for ADR050 Tier A: etcd, OpenBao, Prometheus, Loki, and paid KeyValue backups. It does not rotate S3 credentials, OpenBao unseal keys, Barman/Postgres SSE, or the separate disk-snapshot age keypair (ADR082). The private identities stay in operator `.env` / GitHub Actions custody; only public recipients enter Git or the cluster.
 
 ## Rotation contract
 
@@ -40,7 +40,7 @@ The enabled surfaces are:
 | --- | --- |
 | etcd | `kube-system/bex-backup-age` ConfigMap, `AGE_PUBLIC_KEY`, committed in `deploy/gitops/overlays/prod/backup-age-key.yaml` |
 | OpenBao | `secrets/bex-backup-age`, in the same file |
-| Prometheus | `monitoring/bex-backup-age`, in the same file |
+| Prometheus and Loki | `monitoring/bex-backup-age`, in the same file |
 | paid KeyValue | operator `BEX_BACKUP_AGE_PUBLIC_KEY`, committed in `lego/operator/config/prod/kustomization.yaml` |
 
 Change all four in Git, in one commit. Do not edit the ConfigMaps with `kubectl`: Argo CD puts back what Git holds. Load the new **public** recipient from its custodied file and replace the old one in both files:
@@ -75,7 +75,7 @@ Record the rollout revision, successful object URIs/timestamps, reader identitie
 
 ADR031 currently retains **seven snapshots per Tier A prefix**, not a guaranteed seven-day lifetime. Failed, suspended, or inactive writers may leave old objects indefinitely; copied archives or retained object versions can extend that further. Postgres's 30-day retention belongs to Tier B and does not determine this key's retirement date.
 
-List every etcd/OpenBao/Prometheus/KeyValue backup prefix with the reader credential. Prometheus's blocks expire by age, not by count. Confirm every old-recipient object has expired, or retain its key as long as that object is intentionally retained. Include offline copies and any retained versions in the custody inventory. Do not delete old backups just to meet a rotation date. A calendar wait without an inventory is insufficient.
+List every etcd/OpenBao/Prometheus/Loki/KeyValue backup prefix with the reader credential. Prometheus's blocks and Loki's log files expire by age, not by count. Confirm every old-recipient object has expired, or retain its key as long as that object is intentionally retained. Include offline copies and any retained versions in the custody inventory. Do not delete old backups just to meet a rotation date. A calendar wait without an inventory is insufficient.
 
 Only after the inventory and new-key-only restore drill pass:
 

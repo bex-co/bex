@@ -88,6 +88,9 @@ tests:
       - &healthy_loki
         series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="loki",sync_status="Synced",health_status="Healthy"}'
         values: "1x40"
+      - &healthy_loki_backup
+        series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="loki-backup",sync_status="Synced",health_status="Healthy"}'
+        values: "1x40"
       - &healthy_metrics_server
         series: 'argocd_app_info{job="argocd-applications",namespace="argocd",name="metrics-server",sync_status="Synced",health_status="Healthy"}'
         values: "1x40"
@@ -175,6 +178,7 @@ tests:
       - *healthy_kubelet_csr_approver
       - *healthy_log_shipper
       - *healthy_loki
+      - *healthy_loki_backup
       - *healthy_metrics_server
       - *healthy_onbex_default_tls
       - *healthy_openbao
@@ -304,6 +308,7 @@ tests:
       - *healthy_kubelet_csr_approver
       - *healthy_log_shipper
       - *healthy_loki
+      - *healthy_loki_backup
       - *healthy_metrics_server
       - *healthy_onbex_default_tls
       - *healthy_openbao
@@ -359,6 +364,7 @@ tests:
       - *healthy_kubelet_csr_approver
       - *healthy_log_shipper
       - *healthy_loki
+      - *healthy_loki_backup
       - *healthy_metrics_server
       - *healthy_onbex_default_tls
       - *healthy_openbao
@@ -451,6 +457,7 @@ tests:
       - *healthy_kratos
       - *healthy_kubelet_csr_approver
       - *healthy_log_shipper
+      - *healthy_loki_backup
       - *healthy_metrics_server
       - *healthy_onbex_default_tls
       - *healthy_openbao

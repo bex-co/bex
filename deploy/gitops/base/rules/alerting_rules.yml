@@ -1707,26 +1707,27 @@ groups:
       # run that succeeds uploads every one it missed, so a stalled backup
       # loses history only if the volume is also lost before that run. A
       # tighter threshold would page for a node drain or a Prometheus rollout,
-      # which leave its pod Pending on the server's node for a while.
+      # which leave its pod Pending on the server's node for a while. The same
+      # holds for loki-backup and Loki's 30 days.
       - alert: BackupCronJobStale
         expr: |
           (
-            (time() - kube_cronjob_status_last_successful_time{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|kvbak-.*|dskbak-.*"}) > (26 * 3600)
+            (time() - kube_cronjob_status_last_successful_time{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|loki-backup|kvbak-.*|dskbak-.*"}) > (26 * 3600)
             or
             (
-              (time() - kube_cronjob_created{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|kvbak-.*|dskbak-.*"}) > (26 * 3600)
+              (time() - kube_cronjob_created{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|loki-backup|kvbak-.*|dskbak-.*"}) > (26 * 3600)
               unless on(namespace, cronjob)
-                kube_cronjob_status_last_successful_time{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|kvbak-.*|dskbak-.*"}
+                kube_cronjob_status_last_successful_time{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|loki-backup|kvbak-.*|dskbak-.*"}
             )
           )
           and on(namespace, cronjob)
-            (kube_cronjob_spec_suspend{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|kvbak-.*|dskbak-.*"} == 0)
+            (kube_cronjob_spec_suspend{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|loki-backup|kvbak-.*|dskbak-.*"} == 0)
         for: 0m
         labels:
           severity: critical
         annotations:
           summary: "Backup {{ $labels.namespace }}/{{ $labels.cronjob }} has not succeeded in >26h"
-          description: "The {{ $labels.cronjob }} backup has not succeeded in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n {{ $labels.namespace }} get cronjob {{ $labels.cronjob }}; kubectl -n {{ $labels.namespace }} get jobs -l batch.kubernetes.io/cronjob-name={{ $labels.cronjob }}. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md (prometheus-backup and the rest)"
+          description: "The {{ $labels.cronjob }} backup has not succeeded in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n {{ $labels.namespace }} get cronjob {{ $labels.cronjob }}; kubectl -n {{ $labels.namespace }} get jobs -l batch.kubernetes.io/cronjob-name={{ $labels.cronjob }}. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md (prometheus-backup, loki-backup and the rest)"
 
       # A running service's disk backup can only run on the node holding its
       # single-attach volume (ADR082 D5), so a full node or a stuck mount keeps
