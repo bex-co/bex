@@ -107,12 +107,36 @@ func RangeSatisfiable(header string, size int64) bool {
 	return start < size
 }
 
+// copySourceTries is how often a copy is judged and sent while its source keeps changing.
+const copySourceTries = 3
+
+// copyJudged copies the version of a source that was judged, for CopyObject and
+// UploadPartCopy: it reads the source with a HEAD, checks cond (the x-amz-copy-source-if-*
+// conditions, which `aws s3 cp` sends to be sure the source did not change under a multipart
+// copy) and hands what the HEAD said to copyOf, which gates that size and copies that ETag.
+// When the source has changed by then, the new one is judged from the start, so the caller
+// gets S3's answer for the object the key holds now. One that changes every time is
+// ErrCopySourceChanged.
+func copyJudged(ctx context.Context, st Store, srcKey string, cond GetOptions, copyOf func(src ObjectInfo) (CopyResult, error)) (CopyResult, error) {
+	for range copySourceTries {
+		src, err := st.Head(ctx, srcKey)
+		if err != nil {
+			return CopyResult{}, err
+		}
+		if cond.ConditionStatus(src.ETag, src.LastModified) != 0 {
+			return CopyResult{}, ErrPreconditionFailed
+		}
+		if res, err := copyOf(src); !errors.Is(err, ErrCopySourceChanged) {
+			return res, err
+		}
+	}
+	return CopyResult{}, ErrCopySourceChanged
+}
+
 // CopyObject copies an object to another key, inside Wasabi (ADR112 D3): both buckets
 // are bex buckets of the workspace in one region and the source is at most 5 GiB. It
-// reads the source's size with a HEAD, gates the write by it, and copies with the
-// source's headers kept (replace nil) or replaced, if the source meets cond (the
-// x-amz-copy-source-if-* conditions, which `aws s3 cp` sends to be sure the source did not
-// change under a multipart copy). It returns the source's metadata.
+// gates the write by the source's size and copies with the source's headers kept
+// (replace nil) or replaced, if the source meets cond (copyJudged).
 func (s *Service) CopyObject(ctx context.Context, workspaceID string, src store.ObjectBucket, srcKey string, dst store.ObjectBucket, dstKey string, replace *ObjectHeaders, cond GetOptions) (CopyResult, error) {
 	if src.Region != dst.Region {
 		return CopyResult{}, ErrCopyAcrossRegions
@@ -125,35 +149,30 @@ func (s *Service) CopyObject(ctx context.Context, workspaceID string, src store.
 	if err != nil {
 		return CopyResult{}, err
 	}
-	info, err := st.Head(ctx, srcWasabi)
-	if err != nil {
-		return CopyResult{}, err
-	}
-	if cond.ConditionStatus(info.ETag, info.LastModified) != 0 {
-		return CopyResult{}, ErrPreconditionFailed
-	}
-	if err := CheckObjectSize(info.Size, MaxObjectBytesPresigned); err != nil {
-		return CopyResult{}, err
-	}
-	releaseGate, err := s.GateAndReserve(ctx, workspaceID, Region(dst.Region), info.Size)
-	if err != nil {
-		return CopyResult{}, err
-	}
-	defer releaseGate()
-	if err := s.repo.CheckObjectBucketWritable(ctx, workspaceID, dst.ID); err != nil {
-		return CopyResult{}, bucketWriteError(err)
-	}
 	ctx, cancel := context.WithTimeout(ctx, s.streamDeadline)
 	defer cancel()
-	res, err := st.Copy(ctx, srcWasabi, dstWasabi, replace)
-	if err != nil {
-		return CopyResult{}, err
-	}
-	s.RecordWrite(ctx, workspaceID, Region(dst.Region), info.Size)
-	if err := s.confirmOrDiscard(ctx, workspaceID, dst, st, dstWasabi, dstKey, "copy"); err != nil {
-		return CopyResult{}, err
-	}
-	return res, nil
+	return copyJudged(ctx, st, srcWasabi, cond, func(src ObjectInfo) (CopyResult, error) {
+		if err := CheckObjectSize(src.Size, MaxObjectBytesPresigned); err != nil {
+			return CopyResult{}, err
+		}
+		releaseGate, err := s.GateAndReserve(ctx, workspaceID, Region(dst.Region), src.Size)
+		if err != nil {
+			return CopyResult{}, err
+		}
+		defer releaseGate()
+		if err := s.repo.CheckObjectBucketWritable(ctx, workspaceID, dst.ID); err != nil {
+			return CopyResult{}, bucketWriteError(err)
+		}
+		res, err := st.Copy(ctx, src, dstWasabi, replace)
+		if err != nil {
+			return CopyResult{}, err
+		}
+		s.RecordWrite(ctx, workspaceID, Region(dst.Region), src.Size)
+		if err := s.confirmOrDiscard(ctx, workspaceID, dst, st, dstWasabi, dstKey, "copy"); err != nil {
+			return CopyResult{}, err
+		}
+		return res, nil
+	})
 }
 
 // DeleteFailure is a key a batch delete could not remove.

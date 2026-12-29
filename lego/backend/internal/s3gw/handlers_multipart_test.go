@@ -506,10 +506,11 @@ func TestAPartCopyTakesARangeOfASourceInsideWasabiAndNeedsTheSourceRead(t *testi
 	if rec, doc := copyPart(1, fmt.Sprintf("bytes=%d-%d", len(data), len(data)+9)); rec.Code != 416 {
 		t.Errorf("a range past the source's end = %d %q, want 416", rec.Code, doc.Code)
 	}
-	// S3 defines the range only as bytes=first-last or bytes=first-: a suffix range, several ranges
-	// and garbage are refused instead of being read some other way (a suffix would have counted
-	// one byte too many against the quota).
-	for _, bad := range []string{"bytes=-5", "bytes=0-1,3-4", "bytes=abc", "bytes=5-2", "0-5", "bytes=-"} {
+	// S3 defines the range only as bytes=first-last or bytes=first-, in digits: a suffix range,
+	// several ranges, a sign and garbage are refused instead of being read some other way (a
+	// suffix would have counted one byte too many against the quota).
+	for _, bad := range []string{"bytes=-5", "bytes=0-1,3-4", "bytes=abc", "bytes=5-2", "0-5", "bytes=-", "bytes=+0-+5242879", "bytes=+0-", "bytes=0-+5",
+		"bytes=0--5", "bytes=0x0-5", "bytes=0-5\u00a0", "bytes=0-9223372036854775808"} {
 		if rec, doc := copyPart(1, bad); rec.Code != 400 || doc.Code != "InvalidArgument" {
 			t.Errorf("a part copy with the range %q = %d %q, want 400 InvalidArgument", bad, rec.Code, doc.Code)
 		}

@@ -20,7 +20,8 @@ limitations under the License.
 // real AWS client and real presigned URLs against it.
 //
 // It evaluates Range and the four conditional headers of a GET or HEAD as S3
-// does (206, 304, 412 and 416), which the public gateway hands through. It does
+// does (206, 304, 412 and 416), which the public gateway hands through, and the
+// x-amz-copy-source-if-match of a copy, which bex sends with every one. It does
 // not check signatures. It does refuse a chunked PUT against a URL
 // that signs a Content-Length, which is what Wasabi does (ADR112 § Not
 // verified, settled 2026-11-15); it does not compare a declared length with the
@@ -71,6 +72,8 @@ type Server struct {
 	nextID   int
 	requests []Request
 	down     bool
+	// beforeCopy runs before each copy is served (SetBeforeCopy).
+	beforeCopy func()
 	// rangeQuirk makes a Range past the end answer 200 with the whole object, as
 	// Wasabi does on a presigned GET (ADR112 § Not verified, 2026-11-16), instead of
 	// S3's 416.
@@ -100,6 +103,14 @@ func (s *Server) SetDown(down bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.down = down
+}
+
+// SetBeforeCopy runs f before each CopyObject and UploadPartCopy is served, so a test
+// can change the source after bex read it. nil stops it.
+func (s *Server) SetBeforeCopy(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.beforeCopy = f
 }
 
 // Put seeds or replaces an object.
@@ -175,7 +186,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	bucket, key, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	s.mu.Lock()
 	s.requests = append(s.requests, Request{Method: r.Method, Bucket: bucket, Key: key, Query: r.URL.Query(), Header: r.Header.Clone()})
+	beforeCopy := s.beforeCopy
 	s.mu.Unlock()
+	if beforeCopy != nil && r.Header.Get("X-Amz-Copy-Source") != "" {
+		beforeCopy()
+	}
 	// A body is read before the lock is taken: a slow upload must not stop the
 	// fake serving everything else, which is what real streaming tests need.
 	var body []byte
@@ -261,19 +276,33 @@ func entityHeaders(from http.Header) http.Header {
 	return header
 }
 
-// copyObject serves CopyObject: the source is "<bucket>/<key>" in x-amz-copy-source,
-// and the metadata directive says whether the destination keeps the source's headers
-// (COPY, the default) or takes the request's (REPLACE). A missing source is 404.
-func (s *Server) copyObject(w http.ResponseWriter, r *http.Request, bucket, key string) {
+// copySource is the source of a CopyObject or an UploadPartCopy, "<bucket>/<key>" in
+// x-amz-copy-source. A missing one is 404, and one whose ETag is not the
+// x-amz-copy-source-if-match is 412; it has then answered the request.
+func (s *Server) copySource(w http.ResponseWriter, r *http.Request) (*Object, bool) {
 	raw, err := url.PathUnescape(r.Header.Get("X-Amz-Copy-Source"))
 	if err != nil {
 		s.fail(w, r, http.StatusBadRequest, "InvalidArgument", "x-amz-copy-source")
-		return
+		return nil, false
 	}
 	srcBucket, srcKey, _ := strings.Cut(strings.TrimPrefix(raw, "/"), "/")
 	src, ok := s.buckets[srcBucket][srcKey]
 	if !ok {
 		s.fail(w, r, http.StatusNotFound, "NoSuchKey", "the copy source does not exist")
+		return nil, false
+	}
+	if m := r.Header.Get("X-Amz-Copy-Source-If-Match"); m != "" && m != "*" && strings.Trim(m, `"`) != strings.Trim(src.ETag, `"`) {
+		s.fail(w, r, http.StatusPreconditionFailed, "PreconditionFailed", "the copy source does not have this ETag")
+		return nil, false
+	}
+	return src, true
+}
+
+// copyObject serves CopyObject: the metadata directive says whether the destination
+// keeps the source's headers (COPY, the default) or takes the request's (REPLACE).
+func (s *Server) copyObject(w http.ResponseWriter, r *http.Request, bucket, key string) {
+	src, ok := s.copySource(w, r)
+	if !ok {
 		return
 	}
 	header := src.Header.Clone()
@@ -547,6 +576,16 @@ func (s *Server) UploadParts(uploadID string) []int {
 	return numbers
 }
 
+// PartSize is the size of a part an open upload holds, 0 for one it does not.
+func (s *Server) PartSize(uploadID string, n int) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u, ok := s.uploads[uploadID]; ok && u.parts[n] != nil {
+		return int64(len(u.parts[n].body))
+	}
+	return 0
+}
+
 func (s *Server) createUpload(w http.ResponseWriter, r *http.Request, bucket, key string) {
 	s.nextID++
 	id := fmt.Sprintf("fake-upload-%d", s.nextID)
@@ -599,15 +638,8 @@ func (s *Server) uploadPart(w http.ResponseWriter, r *http.Request, bucket, key 
 // uploadPartCopy serves UploadPartCopy: the whole source, or the bytes of its
 // x-amz-copy-source-range.
 func (s *Server) uploadPartCopy(w http.ResponseWriter, r *http.Request, u *upload, n int) {
-	raw, err := url.PathUnescape(r.Header.Get("X-Amz-Copy-Source"))
-	if err != nil {
-		s.fail(w, r, http.StatusBadRequest, "InvalidArgument", "x-amz-copy-source")
-		return
-	}
-	srcBucket, srcKey, _ := strings.Cut(strings.TrimPrefix(raw, "/"), "/")
-	src, ok := s.buckets[srcBucket][srcKey]
+	src, ok := s.copySource(w, r)
 	if !ok {
-		s.fail(w, r, http.StatusNotFound, "NoSuchKey", "the copy source does not exist")
 		return
 	}
 	body := src.Body

@@ -42,6 +42,9 @@ var ErrObjectNotFound = errors.New("object not found")
 // workspace's, bucket's or key's.
 var ErrNoSuchUpload = errors.New("no such multipart upload")
 
+// ErrCopySourceChanged is a copy whose source is no longer the version it was judged by.
+var ErrCopySourceChanged = errors.New("the copy source changed")
+
 // CompletedPart is one part of a CompleteMultipart: its number and the ETag its upload
 // answered with.
 type CompletedPart struct {
@@ -156,10 +159,12 @@ type Store interface {
 	// with the whole object, which is detected from the answer, ADR112 § Not
 	// verified).
 	GetObjectWith(ctx context.Context, key string, opts GetOptions) (ObjectBody, error)
-	// Copy copies one object to another key of the same bucket inside Wasabi. A
-	// nil headers keeps the source's entity headers and metadata (the COPY
-	// directive); otherwise they are replaced (REPLACE).
-	Copy(ctx context.Context, srcKey, dstKey string, headers *ObjectHeaders) (CopyResult, error)
+	// Copy copies one object to another key of the same bucket inside Wasabi. src is
+	// what Head said of the source: only that version, by its ETag, is copied, and
+	// ErrCopySourceChanged says the key holds another one now. A nil headers keeps the
+	// source's entity headers and metadata (the COPY directive); otherwise they are
+	// replaced (REPLACE).
+	Copy(ctx context.Context, src ObjectInfo, dstKey string, headers *ObjectHeaders) (CopyResult, error)
 	// List returns up to limit objects under prefix whose keys sort after
 	// startAfter.
 	List(ctx context.Context, prefix, startAfter string, limit int) (ListPage, error)
@@ -174,9 +179,9 @@ type Store interface {
 	// UploadPartStream streams size bytes from body as part number of the upload through a
 	// presigned UploadPart URL that signs the length, and returns the part's ETag.
 	UploadPartStream(ctx context.Context, key, uploadID string, part int, size int64, body io.Reader) (etag string, err error)
-	// UploadPartCopy copies srcKey, or the byte range of it ("bytes=a-b", "" for all),
-	// into a part of the upload.
-	UploadPartCopy(ctx context.Context, srcKey, dstKey, uploadID string, part int, byteRange string) (CopyResult, error)
+	// UploadPartCopy copies src, or the byte range of it ("bytes=a-b", "" for all), into
+	// a part of the upload. Only the version src describes is copied, as for Copy.
+	UploadPartCopy(ctx context.Context, src ObjectInfo, dstKey, uploadID string, part int, byteRange string) (CopyResult, error)
 	// CompleteMultipart assembles the upload from the listed parts and returns the
 	// object's ETag. ErrNoSuchUpload is an upload Wasabi no longer holds.
 	CompleteMultipart(ctx context.Context, key, uploadID string, parts []CompletedPart) (etag string, err error)
@@ -386,19 +391,39 @@ func (w *wasabiStore) UploadPartStream(ctx context.Context, key, uploadID string
 	return etag, err
 }
 
-func (w *wasabiStore) UploadPartCopy(ctx context.Context, srcKey, dstKey, uploadID string, part int, byteRange string) (CopyResult, error) {
-	in := &s3.UploadPartCopyInput{
-		Bucket: aws.String(w.bucket), Key: aws.String(dstKey), UploadId: aws.String(uploadID), PartNumber: aws.Int32(int32(part)),
-		CopySource: aws.String(w.bucket + "/" + url.PathEscape(srcKey)), CopySourceRange: nonEmpty(byteRange),
+// copySource is the x-amz-copy-source and the x-amz-copy-source-if-match that name src. A
+// source without an ETag cannot be told from the next object at its key, so it is not copied.
+func (w *wasabiStore) copySource(src ObjectInfo) (source, ifMatch *string, err error) {
+	if src.ETag == "" {
+		return nil, nil, fmt.Errorf("copy %s: the store gave no ETag for it", src.Key)
 	}
-	out, err := w.client.UploadPartCopy(ctx, in)
+	return aws.String(w.bucket + "/" + url.PathEscape(src.Key)), aws.String(src.ETag), nil
+}
+
+// copyError is the store error for a failed Copy or UploadPartCopy.
+func copyError(err error) error {
 	switch {
 	case isNoSuchUpload(err):
-		return CopyResult{}, ErrNoSuchUpload
+		return ErrNoSuchUpload
 	case isNotFound(err):
-		return CopyResult{}, ErrObjectNotFound
-	case err != nil:
+		return ErrObjectNotFound
+	case isPreconditionFailed(err):
+		return ErrCopySourceChanged // the ETag is the only condition bex sends
+	}
+	return err
+}
+
+func (w *wasabiStore) UploadPartCopy(ctx context.Context, src ObjectInfo, dstKey, uploadID string, part int, byteRange string) (CopyResult, error) {
+	source, ifMatch, err := w.copySource(src)
+	if err != nil {
 		return CopyResult{}, err
+	}
+	out, err := w.client.UploadPartCopy(ctx, &s3.UploadPartCopyInput{
+		Bucket: aws.String(w.bucket), Key: aws.String(dstKey), UploadId: aws.String(uploadID), PartNumber: aws.Int32(int32(part)),
+		CopySource: source, CopySourceIfMatch: ifMatch, CopySourceRange: nonEmpty(byteRange),
+	})
+	if err != nil {
+		return CopyResult{}, copyError(err)
 	}
 	res := CopyResult{}
 	if out.CopyPartResult != nil {
@@ -489,11 +514,12 @@ func (w *wasabiStore) GetObjectWith(ctx context.Context, key string, opts GetOpt
 	return body, nil
 }
 
-func (w *wasabiStore) Copy(ctx context.Context, srcKey, dstKey string, h *ObjectHeaders) (CopyResult, error) {
-	in := &s3.CopyObjectInput{
-		Bucket: aws.String(w.bucket), Key: aws.String(dstKey),
-		CopySource: aws.String(w.bucket + "/" + url.PathEscape(srcKey)),
+func (w *wasabiStore) Copy(ctx context.Context, src ObjectInfo, dstKey string, h *ObjectHeaders) (CopyResult, error) {
+	source, ifMatch, err := w.copySource(src)
+	if err != nil {
+		return CopyResult{}, err
 	}
+	in := &s3.CopyObjectInput{Bucket: aws.String(w.bucket), Key: aws.String(dstKey), CopySource: source, CopySourceIfMatch: ifMatch}
 	if h != nil {
 		in.MetadataDirective = types.MetadataDirectiveReplace
 		in.Metadata = h.Metadata
@@ -507,10 +533,7 @@ func (w *wasabiStore) Copy(ctx context.Context, srcKey, dstKey string, h *Object
 	}
 	out, err := w.client.CopyObject(ctx, in)
 	if err != nil {
-		if isNotFound(err) {
-			return CopyResult{}, ErrObjectNotFound
-		}
-		return CopyResult{}, err
+		return CopyResult{}, copyError(err)
 	}
 	res := CopyResult{}
 	if out.CopyObjectResult != nil {
@@ -612,8 +635,17 @@ func (w *wasabiStore) DeletePrefix(ctx context.Context, prefix string) (int, err
 	}
 }
 
-// isNotFound recognises S3's missing-key and missing-object answers, which a
-// HEAD reports with no body as a bare 404.
+// isPreconditionFailed recognises a condition that did not hold by its code as well as its
+// status: a store may fail a copy inside a 200 body, which the SDK reports as a 500.
+func isPreconditionFailed(err error) bool {
+	var re *awshttp.ResponseError
+	if errors.As(err, &re) && re.HTTPStatusCode() == http.StatusPreconditionFailed {
+		return true
+	}
+	var apiErr interface{ ErrorCode() string }
+	return errors.As(err, &apiErr) && apiErr.ErrorCode() == "PreconditionFailed"
+}
+
 // isNoSuchUpload reports a multipart upload Wasabi does not hold.
 func isNoSuchUpload(err error) bool {
 	var nsu *types.NoSuchUpload
@@ -624,6 +656,8 @@ func isNoSuchUpload(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchUpload"
 }
 
+// isNotFound recognises S3's missing-key and missing-object answers, which a
+// HEAD reports with no body as a bare 404.
 func isNotFound(err error) bool {
 	var nf *types.NotFound
 	if errors.As(err, &nf) {

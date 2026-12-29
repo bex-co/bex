@@ -265,40 +265,30 @@ func (s *Service) UploadPartCopy(ctx context.Context, workspaceID string, src st
 	if err != nil {
 		return CopyResult{}, err
 	}
-	info, err := st.Head(ctx, srcWasabi)
-	if err != nil {
-		return CopyResult{}, err
-	}
-	if opts.Conditions.ConditionStatus(info.ETag, info.LastModified) != 0 {
-		return CopyResult{}, ErrPreconditionFailed
-	}
-	size := info.Size
-	if opts.Range != "" {
-		if size, err = copyRangeLength(opts.Range, info.Size); err != nil {
-			return CopyResult{}, err
-		}
-	}
-	if err := s.checkPart(ctx, repo, u, part, size); err != nil {
-		return CopyResult{}, err
-	}
-	releaseGate, err := s.GateAndReserve(ctx, workspaceID, Region(dst.Region), size)
-	if err != nil {
-		return CopyResult{}, err
-	}
-	defer releaseGate()
-	if err := s.repo.CheckObjectBucketWritable(ctx, workspaceID, dst.ID); err != nil {
-		return CopyResult{}, bucketWriteError(err)
-	}
 	ctx, cancel := context.WithTimeout(ctx, s.streamDeadline)
 	defer cancel()
-	res, err := st.UploadPartCopy(ctx, srcWasabi, dstWasabi, u.WasabiUploadID, part, opts.Range)
-	if errors.Is(err, ErrNoSuchUpload) {
-		return CopyResult{}, ErrNoSuchUpload
-	}
-	if err != nil {
-		return CopyResult{}, err
-	}
-	return res, s.recordPart(ctx, repo, u.ID, part, size, res.ETag)
+	return copyJudged(ctx, st, srcWasabi, opts.Conditions, func(src ObjectInfo) (CopyResult, error) {
+		size, err := copyRangeLength(opts.Range, src.Size)
+		if err != nil {
+			return CopyResult{}, err
+		}
+		if err := s.checkPart(ctx, repo, u, part, size); err != nil {
+			return CopyResult{}, err
+		}
+		releaseGate, err := s.GateAndReserve(ctx, workspaceID, Region(dst.Region), size)
+		if err != nil {
+			return CopyResult{}, err
+		}
+		defer releaseGate()
+		if err := s.repo.CheckObjectBucketWritable(ctx, workspaceID, dst.ID); err != nil {
+			return CopyResult{}, bucketWriteError(err)
+		}
+		res, err := st.UploadPartCopy(ctx, src, dstWasabi, u.WasabiUploadID, part, opts.Range)
+		if err != nil {
+			return CopyResult{}, err
+		}
+		return res, s.recordPart(ctx, repo, u.ID, part, size, res.ETag)
+	})
 }
 
 // ErrInvalidCopyRange is an x-amz-copy-source-range that is not bytes=first-last or bytes=first-,
@@ -306,25 +296,29 @@ func (s *Service) UploadPartCopy(ctx context.Context, workspaceID string, src st
 var ErrInvalidCopyRange = errors.New("x-amz-copy-source-range must be bytes=first-last")
 
 // copyRangeLength is the bytes of an object of size bytes that an x-amz-copy-source-range takes:
-// bytes=first-last, or bytes=first- to the end. A range that starts past the end is
-// ErrRangeNotSatisfiable.
+// bytes=first-last, bytes=first- to the end, or "" for all of it. A range that starts past the
+// end is ErrRangeNotSatisfiable. The header goes to the store as it came, so both ends are digits
+// and nothing else: what is counted here is what the store reads in it.
 func copyRangeLength(header string, size int64) (int64, error) {
-	spec, ok := strings.CutPrefix(strings.TrimSpace(header), "bytes=")
+	if header == "" {
+		return size, nil
+	}
+	spec, ok := strings.CutPrefix(header, "bytes=")
 	from, to, found := strings.Cut(spec, "-")
-	if !ok || !found || from == "" || strings.Contains(spec, ",") {
+	if !ok || !found {
 		return 0, ErrInvalidCopyRange
 	}
-	start, err := strconv.ParseInt(from, 10, 64)
-	if err != nil || start < 0 {
+	first, err := strconv.ParseUint(from, 10, 63) // unlike ParseInt, it takes no sign
+	if err != nil {
 		return 0, ErrInvalidCopyRange
 	}
-	end := size - 1
+	start, end := int64(first), size-1
 	if to != "" {
-		last, err := strconv.ParseInt(to, 10, 64)
-		if err != nil || last < start {
+		last, err := strconv.ParseUint(to, 10, 63)
+		if err != nil || last < first {
 			return 0, ErrInvalidCopyRange
 		}
-		end = min(last, size-1)
+		end = min(int64(last), end)
 	}
 	if start >= size {
 		return 0, ErrRangeNotSatisfiable

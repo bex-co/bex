@@ -97,6 +97,8 @@ func serviceError(w http.ResponseWriter, err error) *Error {
 		return newError(http.StatusBadRequest, "EntityTooSmall", "Your proposed upload is smaller than the minimum allowed size: every part but the last must be at least 5 MiB.")
 	case errors.Is(err, objectstorage.ErrNoParts):
 		return errMalformedXML("The XML you provided was not well-formed or did not validate against our published schema: a CompleteMultipartUpload lists at least one part.")
+	case errors.Is(err, objectstorage.ErrCopySourceChanged):
+		return errSlowDown("The copy source was overwritten each time it was about to be copied; retry shortly.")
 	case errors.Is(err, objectstorage.ErrCopyAcrossRegions):
 		return errNotImplemented("Copying between regions is not implemented")
 	case errors.Is(err, objectstorage.ErrInvalidCopyRange):

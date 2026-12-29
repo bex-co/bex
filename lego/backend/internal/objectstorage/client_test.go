@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -127,6 +128,72 @@ func TestHead(t *testing.T) {
 	}
 	if _, err := store.Head(context.Background(), "tea-x/obk-y/missing"); !errors.Is(err, objectstorage.ErrObjectNotFound) {
 		t.Fatalf("Head of a missing key = %v, want ErrObjectNotFound", err)
+	}
+}
+
+// copies are the store's two copies of src to other keys.
+func copies(store objectstorage.Store, src objectstorage.ObjectInfo, uploadID string) map[string]func() (objectstorage.CopyResult, error) {
+	return map[string]func() (objectstorage.CopyResult, error){
+		"Copy": func() (objectstorage.CopyResult, error) {
+			return store.Copy(context.Background(), src, "tea-x/obk-y/copy", nil)
+		},
+		"UploadPartCopy": func() (objectstorage.CopyResult, error) {
+			return store.UploadPartCopy(context.Background(), src, "tea-x/obk-y/parts", uploadID, 1, "")
+		},
+	}
+}
+
+func TestACopyTakesTheVersionHeadDescribed(t *testing.T) {
+	store, fake := newTestStore(t)
+	ctx := context.Background()
+	fake.Put(testBucket, "tea-x/obk-y/a", []byte("12345"))
+	src, err := store.Head(ctx, "tea-x/obk-y/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload, err := store.CreateMultipart(ctx, "tea-x/obk-y/parts", objectstorage.ObjectHeaders{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, copyOf := range copies(store, src, upload) {
+		if res, err := copyOf(); err != nil || res.ETag != src.ETag {
+			t.Errorf("%s = %+v, %v, want the source's ETag %s", name, res, err, src.ETag)
+		}
+		reqs := fake.Requests()
+		if got := reqs[len(reqs)-1].Header.Get("X-Amz-Copy-Source-If-Match"); got != src.ETag {
+			t.Errorf("%s names the version %q, want %q", name, got, src.ETag)
+		}
+	}
+	fake.Put(testBucket, "tea-x/obk-y/a", []byte("another"))
+	for name, copyOf := range copies(store, src, upload) {
+		if _, err := copyOf(); !errors.Is(err, objectstorage.ErrCopySourceChanged) {
+			t.Errorf("%s of a version that is gone = %v, want ErrCopySourceChanged", name, err)
+		}
+	}
+	// Without an ETag there is no version to name, so nothing is sent.
+	src.ETag = ""
+	sent := len(fake.Requests())
+	for name, copyOf := range copies(store, src, upload) {
+		if _, err := copyOf(); err == nil || errors.Is(err, objectstorage.ErrCopySourceChanged) {
+			t.Errorf("%s of a source without an ETag = %v, want an error of its own", name, err)
+		}
+	}
+	if got := len(fake.Requests()); got != sent {
+		t.Errorf("%d requests were sent for a source without an ETag", got-sent)
+	}
+}
+
+func TestACopyRefusedInsideA200IsRecognised(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>PreconditionFailed</Code><Message>changed</Message></Error>`)
+	}))
+	t.Cleanup(srv.Close)
+	store := objectstorage.NewStore(objectstorage.Config{Endpoint: srv.URL, Region: "us-west-1", Bucket: testBucket, AccessKey: "a", SecretKey: "s", MaxAttempts: 1})
+	for name, copyOf := range copies(store, objectstorage.ObjectInfo{Key: "tea-x/obk-y/a", ETag: `"e"`}, "u") {
+		if _, err := copyOf(); !errors.Is(err, objectstorage.ErrCopySourceChanged) {
+			t.Errorf("%s = %v, want ErrCopySourceChanged", name, err)
+		}
 	}
 }
 
