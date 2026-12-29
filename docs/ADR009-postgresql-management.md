@@ -268,11 +268,17 @@ Until 2026-12-28 both containers had 512 Mi, sized from 4,096 idle passthrough c
 | peak of the proxy's cgroup | `pg-sni-proxy` | `kv-sni-proxy`, regional endpoint |
 | --- | --- | --- |
 | 4,096 streams, each quiet after one 64 KiB reply | 393 MiB | 812 MiB |
-| 1,500 streams whose clients have paused in the middle of a long reply | 713 MiB | 1,650 MiB, 1,327 MiB of it in sockets |
+| 1,500 streams whose clients have paused in the middle of a long reply | 422 MiB, 310 MiB of it in sockets | 637 MiB, 320 MiB of it in sockets |
 | **memory limit**, and `GOMEMLIMIT` | 1.5 Gi, 700 MiB | 2 Gi, 900 MiB |
 
 - **What sizes the limit.** The Go heap keeps to `GOMEMLIMIT`, and socket memory is charged to the container on top of it. On a platform node the kernel holds the TCP sockets of all pods together to `net.ipv4.tcp_mem`'s 182,736 pages, 714 MiB (read 2026-12-28). So each limit covers its `GOMEMLIMIT`, those 714 MiB and about 35 MiB of other kernel memory. Only the limits rose: the requests stay 32 Mi, so no node is added.
 - **What waits for a paused client.** A client may stop reading for as long as it likes, as a paused cursor does, so neither proxy has a write or idle deadline (w6/149). The relay sets `TCP_NOTSENT_LOWAT` to 32 KiB on both of a stream's sockets (`sniproxy.CopyBidirectional`), so what a paused client has not taken stays with its sender. It is no cap on the send buffer, which still grows with what is in flight. At 50 ms, on the 100m CPU limit, one download or upload ran at 41–50 MiB/s with it and 44–50 MiB/s without. A pod already at its CPU limit moves less: eight downloads at once ran at about 105 MiB/s in all, against 130.
+- **What the store sends ahead of a paused client.** The kernel grows the receive buffer towards the store with what the relay reads, to 6 MiB, and never shrinks it. So a process's store-side buffers grow by 128 MiB at most, all together, and by 64 MiB for the stores of one workspace (`sniproxy.storeBuffers`, `lego/types/sockbuf`). Within that the kernel sizes each buffer as it would anyway.
+  - **Who gets it.** One step of growth takes at most a quarter of what is left, so a few large transfers do not leave the next ones nothing. When a stream needs more, connections that have had nothing to read for a second give theirs back. With nothing left, a stream keeps the 128 KiB it started with.
+  - **Memory.** One workspace at its 2,048 connections on a replica, each paused after 1 MiB, holds 441 MiB of sockets on `kv-sni-proxy` and 445 MiB on `pg-sni-proxy`. The kernel starts to shrink a platform node's sockets at 476 MiB.
+  - **Speed.** One download and one upload run as before on all three paths, with the client at 1 ms or 50 ms and the store at 1 ms, as between production's nodes (medians of 8, 100m CPU). A Postgres download ran at 258 MiB/s at 1 ms, against 256, and at 40 at 50 ms, against 39. Many large downloads at once from one workspace, with the pod at its CPU limit, move about 5% less in all: 270 MiB/s against 286 for eight, and 257 against 272 for 32.
+  - **With nothing left.** A stream runs at about 35 MiB/s with its client at 1 ms and 30 at 50 ms. The first large reply on a connection that gave its share back takes about 0.2 s longer.
+  - **Why no fixed buffer.** With the largest one the nodes let a program ask for (`net.core.rmem_max`, 212,992 bytes), a Postgres download at 1 ms fell from about 290 MiB/s to 123.
 
 ### Managed PgBouncer settings (w6/m458, 2026-11-17)
 

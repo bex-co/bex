@@ -383,7 +383,7 @@ func TestCopyBidirectionalIdleTimeoutTearsDown(t *testing.T) {
 	start := time.Now()
 	done := make(chan struct{})
 	go func() {
-		CopyBidirectional(proxyClient, proxyBackend, meter, "dpg-one", "postgres", idle, 0)
+		CopyBidirectional(proxyClient, proxyBackend, meter, "tea-one", "dpg-one", "postgres", idle, 0)
 		close(done)
 	}()
 	select {
@@ -412,7 +412,7 @@ func TestCopyBidirectionalMaxLifetimeTearsDown(t *testing.T) {
 	start := time.Now()
 	done := make(chan struct{})
 	go func() {
-		CopyBidirectional(proxyClient, proxyBackend, meter, "kv-one", "key_value", 0, 80*time.Millisecond)
+		CopyBidirectional(proxyClient, proxyBackend, meter, "tea-one", "kv-one", "key_value", 0, 80*time.Millisecond)
 		close(done)
 	}()
 	select {
@@ -579,7 +579,7 @@ func relay(client, backend net.Conn, idle, maxLifetime time.Duration) <-chan str
 	meter := NewByteMeter(prometheus.NewRegistry(), "activity_test", "key_value")
 	done := make(chan struct{})
 	go func() {
-		CopyBidirectional(client, backend, meter, "red-one", "key_value", idle, maxLifetime)
+		CopyBidirectional(client, backend, meter, "tea-one", "red-one", "key_value", idle, maxLifetime)
 		close(done)
 	}()
 	return done

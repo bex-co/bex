@@ -250,6 +250,7 @@ var proxyBexPackages = []string{
 	"github.com/bex-co/bex/lego/types/env",
 	"github.com/bex-co/bex/lego/types/netutil",
 	"github.com/bex-co/bex/lego/types/proxyproto",
+	"github.com/bex-co/bex/lego/types/sockbuf",
 	"github.com/bex-co/bex/lego/types/tiers/connlimit",
 }
 

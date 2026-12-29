@@ -28,7 +28,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"golang.org/x/sys/unix"
+
+	"github.com/bex-co/bex/lego/types/sockbuf"
 )
 
 type ByteMeter struct {
@@ -165,16 +166,18 @@ func (m *ByteMeter) AwaitFinalScrape(wait time.Duration) bool {
 // however busy. A non-positive value disables that bound, and both proxies
 // disable both by default (StreamBounds, w6/149). Either direction ending
 // closes both conns so the peer copy unblocks — no leaked goroutine. A side
-// that pauses holds back the other's sender (boundUnsent) and loses nothing,
-// however long the pause.
+// that pauses holds back the other's sender (sockbuf) and loses nothing, however
+// long the pause.
 func CopyBidirectional(
 	client, backend net.Conn,
 	meter *ByteMeter,
-	resourceID, resourceKind string,
+	workspace, resourceID, resourceKind string,
 	idle, maxLifetime time.Duration,
 ) {
-	boundUnsent(client)
-	boundUnsent(backend)
+	sockbuf.BoundUnsent(client)
+	sockbuf.BoundUnsent(backend)
+	store := storeBuffers.Conn(backend, workspace)
+	defer store.Release()
 	bounds := newStreamBounds(idle, maxLifetime)
 	var once sync.Once
 	closeBoth := func() {
@@ -191,7 +194,7 @@ func CopyBidirectional(
 		done <- struct{}{}
 	}()
 	go func() {
-		copyStream(client, backend, bounds, func(bytes int64) {
+		copyStream(client, store, bounds, func(bytes int64) {
 			meter.Add(resourceID, resourceKind, bytes)
 		})
 		closeBoth()
@@ -201,33 +204,13 @@ func CopyBidirectional(
 	<-done
 }
 
-// maxUnsent is about how many bytes a relayed stream leaves waiting in the
-// pod's kernel memory for a peer that has paused; the rest stays with its
-// sender (docs/ADR009-postgresql-management.md § Memory for what a proxy
-// admits). It is no cap on the send buffer, which still grows with what is in
-// flight, so a distant client keeps its throughput.
-const maxUnsent = 32 * 1024
-
-// boundUnsent applies maxUnsent to the TCP socket under conn, through the TLS
-// and replay layers a regional stream puts over it. A conn with no TCP socket,
-// such as a test's pipe, is left as it is.
-func boundUnsent(conn net.Conn) {
-	for {
-		switch c := conn.(type) {
-		case *net.TCPConn:
-			if raw, err := c.SyscallConn(); err == nil {
-				_ = raw.Control(func(fd uintptr) {
-					_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, maxUnsent)
-				})
-			}
-			return
-		case interface{ NetConn() net.Conn }:
-			conn = c.NetConn()
-		default:
-			return
-		}
-	}
-}
+// storeBuffers is how much the receive buffers towards the stores may grow by
+// in this process, all together, and half of it for the stores of one
+// workspace, so that one at its connection cap stays under what the kernel gives
+// a node's sockets (docs/ADR009-postgresql-management.md § Memory for what a
+// proxy admits). A stream that finds nothing left keeps the 128 KiB it starts
+// with.
+var storeBuffers = sockbuf.NewBudget(128<<20, 64<<20)
 
 // streamBounds is one relayed stream's idle and lifetime bounds. Both
 // directions share it, so the stream is idle only when neither has read a byte

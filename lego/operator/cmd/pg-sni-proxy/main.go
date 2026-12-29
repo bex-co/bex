@@ -526,5 +526,5 @@ func handleConn(
 	// the client and CNPG — the proxy never sees the plaintext. No idle or
 	// lifetime bound by default (w6/149): the stream ends when the client, the
 	// edge load balancer or PostgreSQL ends it.
-	sniproxy.CopyBidirectional(conn, back, meter, route.Metered, "postgres", idle, maxLifetime)
+	sniproxy.CopyBidirectional(conn, back, meter, route.Workspace, route.Metered, "postgres", idle, maxLifetime)
 }

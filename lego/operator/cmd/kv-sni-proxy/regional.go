@@ -262,7 +262,8 @@ func handleRegionalConn(
 	}
 
 	clientConn := &replayConn{Conn: tlsServer, r: cmdReader}
-	sniproxy.CopyBidirectional(clientConn, backend, meter, route.ResourceID, "key_value", idle, maxLifetime)
+	sniproxy.CopyBidirectional(clientConn, backend, meter,
+		route.Workspace, route.ResourceID, "key_value", idle, maxLifetime)
 }
 
 // answerAllowListRefusals answers subsequent commands sent on an already

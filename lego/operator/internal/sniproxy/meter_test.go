@@ -17,7 +17,6 @@ limitations under the License.
 package sniproxy
 
 import (
-	"crypto/tls"
 	"io"
 	"net"
 	"net/http"
@@ -30,6 +29,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"golang.org/x/sys/unix"
+
+	"github.com/bex-co/bex/lego/types/sockbuf"
 )
 
 func TestCopyBidirectionalCountsOnlyBackendToClient(t *testing.T) {
@@ -39,7 +40,7 @@ func TestCopyBidirectionalCountsOnlyBackendToClient(t *testing.T) {
 	proxyBackend, backend := net.Pipe()
 	done := make(chan struct{})
 	go func() {
-		CopyBidirectional(proxyClient, proxyBackend, meter, "dpg-one", "postgres", 0, 0)
+		CopyBidirectional(proxyClient, proxyBackend, meter, "tea-one", "dpg-one", "postgres", 0, 0)
 		close(done)
 	}()
 
@@ -137,7 +138,7 @@ func TestAnOpenStreamsBytesAreCountedAsTheyReachTheClient(t *testing.T) {
 	proxyBackend, backend := tcpPair(t)
 	done := make(chan struct{})
 	go func() {
-		CopyBidirectional(proxyClient, proxyBackend, meter, "red-one", "key_value", 0, 0)
+		CopyBidirectional(proxyClient, proxyBackend, meter, "tea-one", "red-one", "key_value", 0, 0)
 		close(done)
 	}()
 	counted := func() float64 {
@@ -232,24 +233,46 @@ func TestAwaitFinalScrapeReturnsJustAfterAScrapeReadTheLastBytes(t *testing.T) {
 }
 
 // TestARelayBoundsWhatWaitsForAPeer: while a stream runs, both of its sockets
-// leave at most maxUnsent waiting for a peer that has stopped reading, also
-// under TLS.
+// leave at most sockbuf.MaxUnsent waiting for a peer that has stopped reading.
 func TestARelayBoundsWhatWaitsForAPeer(t *testing.T) {
 	client, proxyClient := tcpPair(t)
 	proxyBackend, backend := tcpPair(t)
 	relay(proxyClient, proxyBackend, 0, 0)
 	echoThrough(t, client, backend)
 	for side, conn := range map[string]net.Conn{"client": proxyClient, "backend": proxyBackend} {
-		if got := unsentLimit(t, conn); got != maxUnsent {
-			t.Errorf("the %s's socket leaves up to %d bytes waiting, want %d", side, got, maxUnsent)
+		if got := socketOption(t, conn, unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT); got != sockbuf.MaxUnsent {
+			t.Errorf("the %s's socket leaves up to %d bytes waiting, want %d", side, got, sockbuf.MaxUnsent)
 		}
 	}
+}
 
-	_, wrapped := tcpPair(t)
-	boundUnsent(tls.Client(wrapped, &tls.Config{ServerName: "red-one.kv.bex.co"}))
-	if got := unsentLimit(t, wrapped); got != maxUnsent {
-		t.Errorf("a TLS stream's socket leaves up to %d bytes waiting, want %d", got, maxUnsent)
+// TestARelayCountsItsStoreSideBuffer: a stream's receive buffer towards its
+// store grows only within storeBuffers, and every byte arrives without it.
+func TestARelayCountsItsStoreSideBuffer(t *testing.T) {
+	before := storeBuffers
+	t.Cleanup(func() { storeBuffers = before })
+	storeBuffers = sockbuf.NewBudget(0, 0)
+
+	client, proxyClient := tcpPair(t)
+	proxyBackend, backend := tcpPair(t)
+	start := socketOption(t, proxyBackend, unix.SOL_SOCKET, unix.SO_RCVBUF)
+	done := relay(proxyClient, proxyBackend, 0, 0)
+	const size = 32 << 20
+	go func() { _, _ = backend.Write(make([]byte, size)) }()
+	_ = client.SetReadDeadline(time.Now().Add(30 * time.Second))
+	// A client that takes its time lets the store fill the buffer, which is what
+	// the kernel grows it for.
+	for got := 0; got < size; got += size / 32 {
+		time.Sleep(4 * time.Millisecond)
+		if _, err := io.CopyN(io.Discard, client, size/32); err != nil {
+			t.Fatalf("after %d of %d bytes: %v", got, size, err)
+		}
 	}
+	if got := socketOption(t, proxyBackend, unix.SOL_SOCKET, unix.SO_RCVBUF); got != start {
+		t.Errorf("the buffer towards the store went from %d to %d bytes with no budget", start, got)
+	}
+	_ = client.Close()
+	<-done
 }
 
 // echoThrough passes one message each way over a relayed stream.
@@ -266,8 +289,8 @@ func echoThrough(t *testing.T, client, backend net.Conn) {
 	}
 }
 
-// unsentLimit reads the bound boundUnsent sets on conn's socket.
-func unsentLimit(t *testing.T, conn net.Conn) int {
+// socketOption reads one integer option of conn's TCP socket.
+func socketOption(t *testing.T, conn net.Conn, level, name int) int {
 	t.Helper()
 	raw, err := conn.(*net.TCPConn).SyscallConn()
 	if err != nil {
@@ -276,7 +299,7 @@ func unsentLimit(t *testing.T, conn net.Conn) int {
 	var value int
 	var optErr error
 	if err := raw.Control(func(fd uintptr) {
-		value, optErr = unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT)
+		value, optErr = unix.GetsockoptInt(int(fd), level, name)
 	}); err != nil {
 		t.Fatal(err)
 	}

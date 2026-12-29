@@ -401,7 +401,7 @@ func handleConn(
 	}
 	// No idle or lifetime bound by default (w6/149): the stream ends when the
 	// client, the edge load balancer or Valkey ends it.
-	sniproxy.CopyBidirectional(conn, backend, meter, route.ResourceID, "key_value", idle, maxLifetime)
+	sniproxy.CopyBidirectional(conn, backend, meter, route.Workspace, route.ResourceID, "key_value", idle, maxLifetime)
 }
 
 // refuseAllowList relays a client the store's allow list refuses to the

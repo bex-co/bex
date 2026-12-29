@@ -94,7 +94,7 @@ func startDrainHarness(t *testing.T, drain Drain) *drainHarness {
 			return
 		}
 		defer func() { _ = backend.Close() }()
-		CopyBidirectional(conn, backend, meter, "store", "key_value", 0, 0)
+		CopyBidirectional(conn, backend, meter, "tea-one", "store", "key_value", 0, 0)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	h := &drainHarness{
