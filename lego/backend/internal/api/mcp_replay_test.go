@@ -1,0 +1,394 @@
+//go:build goexperiment.jsonv2
+
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	mcpgo "github.com/mark3labs/mcp-go/mcp"
+	mcpgoserver "github.com/mark3labs/mcp-go/server"
+)
+
+// The replay (w37/m1153): each POST a session sends for a method bex serves
+// goes to mark3labs/mcp-go v1.4.0, served with the transport options of
+// render-oss/render-mcp-server (cmd/server.go newStreamableHTTPServer, read at
+// bb083ca), and to bex's /mcp and /mcp/cloud-agents, each in a session its
+// initialize opened. The answers must agree in status, content type, session
+// header and bytes, apart from what a result holds, which the tools pin.
+//
+// Render builds its server with Go 1.27 (its Dockerfile's golang:1.27), whose
+// encoding/json runs on json/v2, and mcp-go's refusals are encoding/json's
+// words, so the replay holds only under that encoding/json. bex-api's image
+// builds with Go 1.26, where the pinned tests in mcp_session_test.go hold the
+// same answers as literals.
+
+// renderMCPGoVersion is the mcp-go render-mcp-server's go.mod names, at
+// bb083ca as at 7466ded.
+const renderMCPGoVersion = "v1.4.0"
+
+// mcpGoReplayServer is mcp-go serving what render-mcp-server's transport
+// does, with the instructions given, if any, and three tools: list_workspaces
+// and list_agent_sessions, which answer text, and tick, which reports one
+// progress step first when the call asks for progress.
+func mcpGoReplayServer(instructions string) http.Handler {
+	s := mcpgoserver.NewMCPServer("render-mcp-server", "dev",
+		mcpgoserver.WithInstructions(instructions), mcpgoserver.WithHooks(new(mcpgoserver.Hooks)))
+	for _, name := range []string{"list_workspaces", "list_agent_sessions"} {
+		s.AddTool(mcpgo.NewTool(name), func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+			return mcpgo.NewToolResultText("[]"), nil
+		})
+	}
+	s.AddTool(mcpgo.NewTool("tick"), func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+		if meta := req.Params.Meta; meta != nil && meta.ProgressToken != nil {
+			_ = mcpgoserver.ServerFromContext(ctx).SendNotificationToClient(ctx, "notifications/progress",
+				map[string]any{"progressToken": meta.ProgressToken, "progress": 1, "message": "step"})
+		}
+		return mcpgo.NewToolResultText("done"), nil
+	})
+	return mcpgoserver.NewStreamableHTTPServer(s,
+		mcpgoserver.WithStreamableHTTPProtocolVersions(mcpgo.LegacyProtocolVersions()...),
+		mcpgoserver.WithSessionIdleTTL(30*time.Minute))
+}
+
+// mcpReplayRow is one POST of the replay.
+type mcpReplayRow struct {
+	name, body string
+	header     map[string]string
+}
+
+// mcpReplayAnswer is what the replay compares of an answer.
+type mcpReplayAnswer struct {
+	status            int
+	contentType, body string
+	session           bool
+}
+
+// mcpReplayInitialize opens a session and returns its id.
+const mcpReplayInitialize = `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+
+func replayPost(t *testing.T, h http.Handler, session string, row mcpReplayRow) mcpReplayAnswer {
+	t.Helper()
+	header := map[string]string{mcpSessionHeader: session}
+	for k, v := range row.header {
+		header[k] = v
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, mcpPost(row.body, header))
+	body := rec.Body.Bytes()
+	// bex compresses where mcp-go does not: the bytes inside are compared.
+	if rec.Header().Get("Content-Encoding") == "gzip" {
+		body = gunzipOne(t, body)
+	}
+	return mcpReplayAnswer{
+		status:      rec.Code,
+		contentType: rec.Header().Get("Content-Type"),
+		body:        replayShape(body),
+		session:     validMCPSessionID(rec.Header().Get(mcpSessionHeader)),
+	}
+}
+
+// replayShape is an answer's bytes with each result's content replaced by
+// the names of its members, in their order, and a protocolVersion's value,
+// and a notification's params by their names, sorted: on each line of an
+// event stream too.
+func replayShape(body []byte) string {
+	var out []byte
+	for _, line := range bytes.SplitAfter(body, []byte("\n")) {
+		if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
+			out = append(append(out, "data: "...), replayMessageShape(data)...)
+			continue
+		}
+		out = append(out, replayMessageShape(line)...)
+	}
+	return string(out)
+}
+
+func replayMessageShape(message []byte) []byte {
+	var envelope struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+		Result json.RawMessage `json:"result"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(message), &envelope) != nil {
+		return message
+	}
+	value, sorted := envelope.Result, false
+	if envelope.Method != "" {
+		value, sorted = envelope.Params, true
+	}
+	names, ok := replayMembers(value)
+	if !ok {
+		return message
+	}
+	if sorted {
+		slices.Sort(names)
+	}
+	shape, _ := json.Marshal("members: " + strings.Join(names, ","))
+	if slices.Contains(names, "content") {
+		shape = []byte(`"a tool's result"`)
+	}
+	return bytes.Replace(message, value, shape, 1)
+}
+
+// replayMembers are an object's member names in their order, with a
+// protocolVersion's value.
+func replayMembers(object json.RawMessage) ([]string, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(object))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, false
+	}
+	var names []string
+	for decoder.More() {
+		key, _ := decoder.Token()
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			return nil, false
+		}
+		name := key.(string)
+		if name == "protocolVersion" {
+			name += "=" + string(value)
+		}
+		names = append(names, name)
+	}
+	return names, true
+}
+
+// mcpReplayRows are the rows of w37/m1153/t001: ids, keys in another case,
+// params mcp-go's request types cannot hold, and the answer to each method.
+func mcpReplayRows() []mcpReplayRow {
+	calls := map[string]string{
+		"initialize": `"params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}`,
+		"ping":       `"params":{}`,
+		"tools/list": `"params":{}`,
+		"tools/call": `"params":{"name":"list_workspaces","arguments":{}}`,
+	}
+	methods := []string{"initialize", "ping", "tools/list", "tools/call"}
+	var rows []mcpReplayRow
+	add := func(name, body string, header ...string) {
+		row := mcpReplayRow{name: name, body: body, header: map[string]string{}}
+		for i := 0; i+1 < len(header); i += 2 {
+			row.header[header[i]] = header[i+1]
+		}
+		rows = append(rows, row)
+	}
+	for _, method := range methods {
+		message := func(id, params string) string {
+			return `{"jsonrpc":"2.0","id":` + id + `,"method":"` + method + `",` + params + `}`
+		}
+		add(method, message("1", calls[method]))
+		add(method+" gzip", message("1", calls[method]), "Accept-Encoding", "gzip")
+		for _, id := range []string{`"a"`, `"a<&>"`, `"\u0061"`, `7`, `-3`, `9007199254740993`, `9223372036854775807`, `1e3`, `-0`, `1.0`,
+			`{}`, `{"b":1,"a":2.50}`, `[1]`, `[]`, `true`, `false`, `1.5`, `1.50`, `-2.25`, `12345678901234567890123`, `1e400`, `1e-400`, `0.1e1`} {
+			add(method+" id "+id, message(id, calls[method]))
+		}
+		for _, params := range []string{`[1]`, `[]`, `"x"`, `1`, `true`, `null`, `{}`} {
+			add(method+" params "+params, message("1", `"params":`+params))
+		}
+		add(method+" no params", message("1", `"x":1`))
+		with := func(member string) string {
+			if calls[method] == `"params":{}` {
+				return `"params":{` + member + `}`
+			}
+			return strings.Replace(calls[method], `"params":{`, `"params":{`+member+`,`, 1)
+		}
+		for _, member := range []string{`"_meta":{"progressToken":"p"}`, `"_meta":1`, `"_meta":[]`, `"_meta":null`, `"_META":{"progressToken":"p"}`,
+			`"_meta":{"PROGRESSTOKEN":"p"}`, `"x":1`, `"_meta":{"a":1},"_meta":{"b":2}`} {
+			add(method+" with "+member, message("1", with(member)))
+		}
+		add(method+" a string id in markup", message(`"<a>"`, with(`"_meta":{"progressToken":"p"}`)))
+		upper := strings.NewReplacer(`"jsonrpc"`, `"JSONRPC"`, `"id"`, `"ID"`, `"method"`, `"METHOD"`, `"params"`, `"PARAMS"`)
+		add(method+" keys in capitals", upper.Replace(message("1", calls[method])))
+		add(method+" params in capitals", strings.Replace(message("1", calls[method]), `"params"`, `"Params"`, 1))
+		add(method+" two params", message("1", `"params":[1],`+strings.Replace(calls[method], `"params"`, `"PARAMS"`, 1)))
+	}
+	initialize := func(params string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"initialize","params":` + params + `}`
+	}
+	for _, params := range []string{
+		`{"protocolVersion":1}`, `{"protocolVersion":null}`, `{"PROTOCOLVERSION":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"0"}}`,
+		`{"protocolVersion":"2025-06-18","CAPABILITIES":[],"clientInfo":{"name":"t","version":"0"}}`,
+		`{"capabilities":[]}`, `{"capabilities":"x"}`, `{"capabilities":{"roots":1}}`, `{"capabilities":{"roots":{"listChanged":1}}}`,
+		`{"capabilities":{"experimental":1}}`, `{"capabilities":{"extensions":[]}}`, `{"capabilities":{"sampling":1}}`, `{"capabilities":{"elicitation":"x"}}`,
+		`{"capabilities":{"tasks":1}}`, `{"clientInfo":"x"}`, `{"clientInfo":{"name":1}}`, `{"clientInfo":{"version":true}}`, `{"clientInfo":{"icons":1}}`,
+		`{"clientInfo":{"icons":[1]}}`, `{"clientInfo":{"icons":[{"src":1}]}}`, `{"clientInfo":{"NAME":"t","VERSION":"0"}}`, `{"protocolVersion":"2025-06-18"}`,
+		`{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}`, `{"protocolVersion":"1999-01-01","capabilities":{},"clientInfo":{"name":"t","version":"0"}}`,
+	} {
+		add("initialize "+params, initialize(params))
+	}
+	list := func(params string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":` + params + `}`
+	}
+	for _, params := range []string{`{"cursor":1}`, `{"cursor":null}`, `{"cursor":""}`, `{"cursor":"x"}`, `{"cursor":"bGlzdF93b3Jrc3BhY2Vz"}`, `{"CURSOR":1}`, `{"Cursor":"x"}`,
+		`{"cursor":"x","CURSOR":1}`, `{"CURSOR":1,"cursor":"x"}`} {
+		add("tools/list "+params, list(params))
+	}
+	call := func(params string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":` + params + `}`
+	}
+	for _, params := range []string{
+		`{"name":1}`, `{"name":null}`, `{"name":"list_workspaces","arguments":"x"}`, `{"name":"list_workspaces","arguments":[1]}`, `{"name":"list_workspaces","arguments":1}`,
+		`{"name":"list_workspaces","arguments":null}`, `{"name":"list_workspaces"}`, `{"NAME":"list_workspaces","ARGUMENTS":{}}`, `{"Name":"list_workspaces"}`,
+		`{"name":"no_such","NAME":"list_workspaces"}`, `{"NAME":"list_workspaces","name":"no_such"}`, `{"name":"no_such"}`, `{"name":""}`, `{}`,
+		`{"name":"list_workspaces","task":1}`, `{"name":"list_workspaces","task":{"ttl":"x"}}`, `{"name":"list_workspaces","task":{"ttl":1.5}}`,
+		`{"name":"list_workspaces","inputResponses":1}`, `{"name":"list_workspaces","requestState":1}`, `{"name":"list_workspaces","_meta":"x"}`,
+		`{"name":"list_workspaces","_meta":{"progressToken":null}}`, `{"name":"list_workspaces","arguments":{"NAME":"x"}}`,
+	} {
+		add("tools/call "+params, call(params))
+	}
+	for _, token := range []string{`"p"`, `7`, `{"a":1}`} {
+		add("tick with progress "+token, call(`{"name":"tick","arguments":{},"_meta":{"progressToken":`+token+`}}`))
+		add("tick with progress "+token+" and an odd id", strings.Replace(call(`{"name":"tick","arguments":{},"_meta":{"progressToken":`+token+`}}`), `"id":1`, `"id":{"x":[1.50]}`, 1))
+	}
+	add("tick", call(`{"name":"tick","arguments":{}}`))
+	for _, params := range []string{
+		`{"name":"list_workspaces","task":{"ttl":5}}`, `{"name":"list_workspaces","task":{}}`, `{"name":"list_workspaces","task":{"ttl":1.0}}`,
+		`{"name":"list_workspaces","task":{"ttl":1e3}}`, `{"name":"list_workspaces","task":{"ttl":-0}}`, `{"name":"list_workspaces","task":{"ttl":9223372036854775808}}`,
+		`{"name":"list_workspaces","inputResponses":{"a":1}}`, `{"name":"list_workspaces","requestState":"s"}`,
+		`{"name":1,"_meta":"x"}`, `{"_meta":"x","name":1}`, `{"name":"<x>"}`, `{"name":"a\u2028b"}`, `{"argument\u017f":{},"name":"list_workspaces"}`,
+	} {
+		add("tools/call "+params, call(params))
+	}
+	for _, params := range []string{`{"cursor":1,"_meta":"x"}`, `{"_meta":"x","cursor":1}`} {
+		add("tools/list "+params, list(params))
+	}
+	for _, params := range []string{`{"protocolVersion":1,"capabilities":[]}`, `{"capabilities":{"roots":{}},"CAPABILITIES":{"sampling":1}}`,
+		`{"capabilities":{"roots":{}},"capabilities":[]}`, `{"protocolVersion":"2025-06-18","protocolVersion":null}`, `{"protocolversion":"2025-06-18"}`,
+		`{"protocol_version":"2025-06-18"}`, `{"_meta":{"progressToken":"p"},"protocolVersion":"2025-06-18"}`} {
+		add("initialize "+params, initialize(params))
+	}
+	// Each field of mcp-go's request types, given each kind of value.
+	for method, paths := range map[string][]string{
+		"initialize": {"protocolVersion", "capabilities", "capabilities.extensions", "capabilities.experimental", "capabilities.roots",
+			"capabilities.roots.listChanged", "capabilities.sampling", "capabilities.sampling.context", "capabilities.sampling.tools",
+			"capabilities.elicitation", "capabilities.elicitation.form", "capabilities.elicitation.url", "capabilities.tasks",
+			"capabilities.tasks.list", "capabilities.tasks.cancel", "capabilities.tasks.requests", "capabilities.tasks.requests.tools",
+			"capabilities.tasks.requests.tools.call", "capabilities.tasks.requests.sampling", "capabilities.tasks.requests.sampling.createMessage",
+			"capabilities.tasks.requests.elicitation", "capabilities.tasks.requests.elicitation.create", "clientInfo", "clientInfo.name",
+			"clientInfo.version", "clientInfo.title", "clientInfo.description", "clientInfo.websiteUrl", "clientInfo.icons", "clientInfo.icons.0",
+			"clientInfo.icons.0.src", "clientInfo.icons.0.mimeType", "clientInfo.icons.0.sizes", "clientInfo.icons.0.sizes.0", "clientInfo.icons.0.theme"},
+		"ping":       {"_meta"},
+		"tools/list": {"cursor", "_meta"},
+		"tools/call": {"name", "arguments", "_meta", "task", "task.ttl", "inputResponses", "inputResponses.a", "requestState"},
+	} {
+		for _, path := range paths {
+			for _, value := range []string{`1`, `1.5`, `"x"`, `true`, `[]`, `[1]`, `{}`, `null`} {
+				nested := value
+				tokens := strings.Split(path, ".")
+				for i := len(tokens) - 1; i >= 0; i-- {
+					if tokens[i] == "0" {
+						nested = "[" + nested + "]"
+					} else {
+						nested = `{"` + tokens[i] + `":` + nested + `}`
+					}
+				}
+				add(method+" "+path+"="+value, `{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":`+nested+`}`)
+			}
+		}
+	}
+	return rows
+}
+
+// mcpReplayLeft are the rows where bex still answers otherwise, each with the
+// item that owns it. A row named here that comes to agree fails the replay,
+// so the list stays true.
+var mcpReplayLeft = map[string]string{
+	// A tools/list cursor is mcp-go's base64 of a tool name: bex's go-sdk
+	// reads its own (w37/081).
+	`tools/list {"cursor":"x"}`:                    "w37/081",
+	`tools/list {"cursor":"bGlzdF93b3Jrc3BhY2Vz"}`: "w37/081",
+	`tools/list {"Cursor":"x"}`:                    "w37/081",
+	`tools/list cursor="x"`:                        "w37/081",
+}
+
+// mcpCloudAgentsUnknownTool is how /mcp/cloud-agents refuses a tool it does
+// not serve, where mcp-go answers "tool 'x' not found: tool not found"
+// (w37/082).
+const mcpCloudAgentsUnknownTool = `on this endpoint"}}`
+
+// TestMCPServedMethodsReplayMCPGo replays every row on mcp-go and on bex's two
+// endpoints, each in a session of its own, and fails on each row where they
+// differ. /mcp/cloud-agents serves no instructions and calls
+// list_agent_sessions where /mcp calls list_workspaces, and its mcp-go does
+// the same.
+func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == "github.com/mark3labs/mcp-go" && dep.Version != renderMCPGoVersion {
+				t.Fatalf("the replay serves mcp-go %s, where render-mcp-server's go.mod names %s: move both together", dep.Version, renderMCPGoVersion)
+			}
+		}
+	}
+	srv, _, _, _ := soleWorkspaceServer(t)
+	type endpoint struct {
+		ours, theirs http.Handler
+		tool         string
+	}
+	endpoints := map[string]endpoint{
+		"/mcp":               {srv.mcpHTTPHandler(), mcpGoReplayServer("instructions"), "list_workspaces"},
+		cloudAgentsMountPath: {srv.mcpToolsetHTTPHandler(ToolsetCloudAgents), mcpGoReplayServer(""), "list_agent_sessions"},
+		"tick":               {mcpStreamableHandler(sync.OnceValue(progressServer), mcpEndpoint{path: "/mcp"}), mcpGoReplayServer(""), "tick"},
+	}
+	open := func(h http.Handler) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, mcpPost(mcpReplayInitialize, map[string]string{mcpSessionHeader: ""}))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("initialize = %d %s", rec.Code, rec.Body.String())
+		}
+		return rec.Header().Get(mcpSessionHeader)
+	}
+	rows := 0
+	for _, row := range mcpReplayRows() {
+		paths := []string{"/mcp", cloudAgentsMountPath}
+		if strings.HasPrefix(row.name, "tick") {
+			paths = []string{"tick"}
+		}
+		for _, path := range paths {
+			e := endpoints[path]
+			sent := row
+			sent.body = strings.ReplaceAll(row.body, `"list_workspaces"`, `"`+e.tool+`"`)
+			rows++
+			// A session of mcp-go's keeps state across requests: once a request
+			// sends a notification, every later answer in it is an event stream.
+			want := replayPost(t, e.theirs, open(e.theirs), sent)
+			got := replayPost(t, e.ours, open(e.ours), sent)
+			owner, left := mcpReplayLeft[row.name]
+			if path == cloudAgentsMountPath && strings.HasSuffix(got.body, mcpCloudAgentsUnknownTool+"\n") {
+				continue // w37/082
+			}
+			switch {
+			case left && got == want:
+				t.Errorf("%s %s now answers as mcp-go does: take it out of what %s owns", path, row.name, owner)
+			case !left && got != want:
+				t.Errorf("%s %s: %s\n  bex:    %d %s session=%t %q\n  mcp-go: %d %s session=%t %q", path, row.name, sent.body,
+					got.status, got.contentType, got.session, got.body, want.status, want.contentType, want.session, want.body)
+			}
+		}
+	}
+	t.Logf("replayed %d rows", rows)
+}

@@ -48,10 +48,11 @@ import (
 // text/event-stream only when the handling sends a notification first
 // (mcp-go v1.4.0, server/streamable_http.go, at the commit the tools pin
 // names). The Go SDK fixes one of the two per handler, so two handlers share
-// the one server. A request that asks for progress (a progressToken in its
-// _meta) keeps the event stream: progress lines from wait_agent_sessions are
-// the only notifications bex sends while handling a call. Every other request
-// is answered as JSON.
+// the one server. A tools/call that asks for progress (a progressToken in its
+// _meta) goes to the event stream: progress lines from wait_agent_sessions are
+// the only notifications bex sends while handling a call. mcpGoAnswerWriter
+// answers it as JSON when its answer comes before any notification, as
+// mcp-go does. Every other request is answered as JSON.
 //
 // The SDK's event stream answered tools/list's 700 KB uncompressed: withGzip
 // never compresses text/event-stream, and the SDK's no-transform kept
@@ -99,17 +100,19 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		r, ok := at.session(w, r, body)
+		r, served, ok := at.session(w, r, body)
 		if !ok {
 			return
 		}
 		answer, handler := &mcpAnswerWriter{ResponseWriter: w}, single
-		if mcpAsksForProgress(body) {
+		if served.progress {
 			handler = stream
 		}
 		ctx, page := withMCPListingPage(r.Context())
 		listing := &mcpListingWriter{ResponseWriter: answer, page: page, gzip: clientAcceptsGzip(r)}
-		handler.ServeHTTP(mcpCacheControlWriter{listing}, r.WithContext(ctx))
+		goAnswer := &mcpGoAnswerWriter{ResponseWriter: mcpCacheControlWriter{listing}, served: served, hold: served.progress}
+		handler.ServeHTTP(goAnswer, r.WithContext(ctx))
+		goAnswer.finish()
 		answer.rethrow()
 	})
 }
@@ -479,27 +482,6 @@ type errReader struct{ err error }
 
 func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 
-// mcpAsksForProgress reports whether a POSTed JSON-RPC message carries
-// params._meta.progressToken. A body that does not parse does not, and a batch
-// never reaches it: session answers both with mcp-go's parse error.
-func mcpAsksForProgress(body []byte) bool {
-	if !bytes.Contains(body, []byte(`"progressToken"`)) {
-		return false
-	}
-	var message struct {
-		Params struct {
-			Meta struct {
-				ProgressToken json.RawMessage `json:"progressToken"`
-			} `json:"_meta"`
-		} `json:"params"`
-	}
-	if json.Unmarshal(body, &message) != nil {
-		return false
-	}
-	token := bytes.TrimSpace(message.Params.Meta.ProgressToken)
-	return len(token) > 0 && !bytes.Equal(token, []byte("null"))
-}
-
 // mcpAnswerWriter keeps a panic in writing an MCP answer to its own request
 // (w36/029). The SDK writes from the goroutine that handled the message, past
 // every MCP middleware, and the write runs bex's own wrappers there (the held
@@ -601,3 +583,156 @@ func (w mcpCacheControlWriter) Write(b []byte) (int, error) {
 
 // Unwrap lets http.ResponseController reach the writer underneath.
 func (w mcpCacheControlWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// mcpGoAnswerWriter writes the go-sdk's answer to a request for a method bex
+// serves as mark3labs/mcp-go v1.4.0's handlePost writes its own for Render's
+// server (server/streamable_http.go), the event stream's lines included
+// (w37/m1153):
+//
+//   - the request's id as mcp-go writes it back, in place of the stand-in the
+//     go-sdk answered (serveAsMCPGo);
+//   - encoded as mcp-go's json.Encoder encodes it, with <, >, & and the line
+//     and paragraph separators escaped, and a JSON answer ending with its
+//     newline;
+//   - a tools/list result without the ttlMs and cacheScope the go-sdk adds to
+//     every list result: mcp-go adds caching hints only in 2026-07-28
+//     (server/response.go decorateResponse), which bex does not serve;
+//   - an event stream only once a notification comes before the answer: with
+//     hold set, the go-sdk's stream waits for its first event, and an answer
+//     that comes first is written as JSON instead.
+//
+// The go-sdk writes each answer and each event in one Write.
+type mcpGoAnswerWriter struct {
+	http.ResponseWriter
+	served mcpServed
+	hold   bool
+	status int // the status a held stream was given
+}
+
+func (w *mcpGoAnswerWriter) WriteHeader(code int) {
+	if w.hold {
+		w.status = code
+		return
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *mcpGoAnswerWriter) Write(b []byte) (int, error) {
+	n := len(b)
+	if w.hold {
+		w.hold = false
+		if message, ok := bytes.CutPrefix(b, []byte("event: message\ndata: ")); ok && bytes.HasPrefix(message, []byte(`{"jsonrpc":"2.0","id":`)) {
+			h := w.Header()
+			h.Set("Content-Type", "application/json")
+			h.Del("Connection")
+			h.Del("X-Accel-Buffering")
+			b = bytes.TrimSuffix(message, []byte("\n\n"))
+		}
+		if w.status != 0 {
+			w.ResponseWriter.WriteHeader(w.status)
+		}
+	}
+	if _, err := w.ResponseWriter.Write(w.served.mcpGoBytes(b, w.Header().Get("Content-Type"))); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// FlushError is the flush http.ResponseController, and so the SDK, uses. A
+// held stream has sent nothing yet.
+func (w *mcpGoAnswerWriter) FlushError() error {
+	if w.hold {
+		return nil
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+// finish sends a held stream's status when the go-sdk wrote no event.
+func (w *mcpGoAnswerWriter) finish() {
+	if w.hold && w.status != 0 {
+		w.hold = false
+		w.ResponseWriter.WriteHeader(w.status)
+	}
+}
+
+// Unwrap lets http.ResponseController reach the writer underneath.
+func (w *mcpGoAnswerWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// mcpGoEscaper escapes what encoding/json's encoder escapes in a string and
+// the go-sdk's does not. None of these is JSON syntax, so each sits in a
+// string.
+var mcpGoEscaper = strings.NewReplacer("<", `\u003c`, ">", `\u003e`, "&", `\u0026`, "\u2028", `\u2028`, "\u2029", `\u2029`)
+
+// mcpGoBytes is what mcp-go writes for b, one JSON answer or one event of a
+// stream the go-sdk wrote for the request.
+func (s mcpServed) mcpGoBytes(b []byte, contentType string) []byte {
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	if s.method == "" || (mediaType != "application/json" && mediaType != "text/event-stream") {
+		return b
+	}
+	if s.standIn != "" {
+		at := bytes.Index(b, []byte(`{"jsonrpc":"2.0","id":`+s.standIn))
+		if at >= 0 {
+			at += len(`{"jsonrpc":"2.0","id":`)
+			b = slices.Concat(b[:at], s.id, b[at+len(s.standIn):])
+		}
+	}
+	if bytes.ContainsAny(b, "<>&\u2028\u2029") {
+		b = []byte(mcpGoEscaper.Replace(string(b)))
+	}
+	if mediaType != "application/json" {
+		return b
+	}
+	switch s.method {
+	case "tools/list":
+		b = dropMCPCacheable(b)
+	case "initialize":
+		b = orderMCPGoInitializeResult(b)
+	}
+	return append(b[:len(b):len(b)], '\n')
+}
+
+// mcpGoInitializeResult is the order of mcp-go's mcp.InitializeResult
+// members, where the go-sdk's are sorted.
+var mcpGoInitializeResult = []string{"_meta", "protocolVersion", "capabilities", "serverInfo", "instructions"}
+
+// orderMCPGoInitializeResult writes an initialize answer's result members in
+// mcp-go's order.
+func orderMCPGoInitializeResult(answer []byte) []byte {
+	members, ok := mcpObjectMembers(answer)
+	if !ok {
+		return answer
+	}
+	rank := func(m mcpGoMember) int {
+		if i := slices.Index(mcpGoInitializeResult, m.key); i >= 0 {
+			return i
+		}
+		return len(mcpGoInitializeResult)
+	}
+	for i, member := range members {
+		if result, ok := mcpObjectMembers(member.value); member.key == "result" && ok {
+			slices.SortStableFunc(result, func(a, b mcpGoMember) int { return rank(a) - rank(b) })
+			members[i].value = mcpObject(result)
+		}
+	}
+	return mcpObject(members)
+}
+
+// dropMCPCacheable takes out the ttlMs and cacheScope the go-sdk writes first
+// in a list result (mcp.Cacheable), "result":{"ttlMs":0,"cacheScope":"public",.
+func dropMCPCacheable(b []byte) []byte {
+	const result, ttl, scope = `"result":{`, `"ttlMs":`, `,"cacheScope":"`
+	at := bytes.Index(b, []byte(result+ttl))
+	if at < 0 {
+		return b
+	}
+	start := at + len(result)
+	rest := b[start+len(ttl):]
+	rest, ok := bytes.CutPrefix(bytes.TrimLeft(rest, "-0123456789"), []byte(scope))
+	end := bytes.IndexByte(rest, '"')
+	if !ok || end < 0 {
+		return b
+	}
+	rest = bytes.TrimPrefix(rest[end+1:], []byte(","))
+	return slices.Concat(b[:start], rest)
+}

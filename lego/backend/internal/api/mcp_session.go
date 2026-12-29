@@ -17,11 +17,14 @@ limitations under the License.
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -105,55 +108,65 @@ func mcpSessionFrom(ctx context.Context) string {
 // client to initialize. A missing id is counted
 // (bex_api_mcp_sessionless_requests_total), so production says who meets
 // that answer. An initialize, and any message in a session, then meets what
-// mcp-go's dispatcher refuses before the go-sdk sees it (answerUnserved). It
-// reports false when it has answered the request, and otherwise returns the
-// request as the go-sdk handler is to see it (mcpGoSDKRequest).
-func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byte) (*http.Request, bool) {
+// mcp-go's dispatcher refuses before the go-sdk sees it (answerUnserved), and
+// a request for a method bex serves what its request type refuses
+// (serveAsMCPGo). It reports false when it has answered the request, and
+// otherwise returns the request as the go-sdk handler is to see it
+// (mcpGoSDKRequest) and how its answer is to be written.
+func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byte) (*http.Request, mcpServed, bool) {
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
 		http.Error(w, "Invalid content type: must be 'application/json'", http.StatusBadRequest)
-		return r, false
+		return r, mcpServed{}, false
 	}
 	var message mcpMessage
 	if json.Unmarshal(body, &message) != nil {
 		writeMCPGoError(w, http.StatusBadRequest, nil, jsonrpc.CodeParseError, "request body is not valid json", nil)
-		return r, false
+		return r, mcpServed{}, false
 	}
 	version, metaVersion := r.Header.Get(mcpProtocolVersionHeader), message.protocolVersion()
 	if version >= mcpSessionlessProtocol || metaVersion >= mcpSessionlessProtocol {
 		answerSessionlessProtocol(w, r, message, version, metaVersion)
-		return r, false
+		return r, mcpServed{}, false
 	}
 	id := r.Header.Get(mcpSessionHeader)
 	initialize := message.Method == "initialize"
 	switch {
 	case !initialize && mcpUnknownProtocolVersion(version):
 		http.Error(w, "Unsupported protocol version: "+version, http.StatusBadRequest)
-		return r, false
+		return r, mcpServed{}, false
 	case message.isResponse():
 		at.answerClientResponse(w, id, message)
-		return r, false
+		return r, mcpServed{}, false
 	case initialize:
 		issued := newMCPSessionID()
 		if message.answerUnserved(w, issued) {
-			return r, false
+			return r, mcpServed{}, false
+		}
+		served, ok := message.serveAsMCPGo(w, body, issued)
+		if !ok {
+			return r, mcpServed{}, false
 		}
 		w.Header().Set(mcpSessionHeader, issued)
-		r = mcpGoSDKRequest(r.Context(), r)
+		r = mcpGoSDKRequest(r.Context(), r, served.body)
 		if mcpUnknownProtocolVersion(version) {
 			r.Header.Del(mcpProtocolVersionHeader)
 		}
-		return r, true
+		return r, served, true
 	case !validMCPSessionID(id):
 		if id == "" {
 			at.metrics.observeSessionlessMCP(at.path, message.Method, r.Header.Get("User-Agent"))
 		}
 		http.Error(w, "Invalid session ID", http.StatusNotFound)
-		return r, false
+		return r, mcpServed{}, false
 	}
 	if message.answerUnserved(w, "") {
-		return r, false
+		return r, mcpServed{}, false
 	}
-	return mcpGoSDKRequest(withMCPSession(r.Context(), id), r), true
+	served, ok := message.serveAsMCPGo(w, body, "")
+	if !ok {
+		return r, mcpServed{}, false
+	}
+	return mcpGoSDKRequest(withMCPSession(r.Context(), id), r, served.body), served, true
 }
 
 // answerSessionlessProtocol answers a message in the 2026-07-28 protocol as
@@ -204,15 +217,109 @@ func answerSessionlessProtocol(w http.ResponseWriter, r *http.Request, message m
 }
 
 // mcpGoSDKRequest is r in ctx for the go-sdk handler, with a copy of its
-// header the go-sdk takes. mcp-go never reads Accept, which the go-sdk
-// refuses without both application/json and text/event-stream, and before
-// 2026-07-28 it ignores a POST's Last-Event-ID, which the go-sdk refuses.
-func mcpGoSDKRequest(ctx context.Context, r *http.Request) *http.Request {
+// header the go-sdk takes, and body, when set, in place of the one sent.
+// mcp-go never reads Accept, which the go-sdk refuses without both
+// application/json and text/event-stream, and before 2026-07-28 it ignores a
+// POST's Last-Event-ID, which the go-sdk refuses.
+func mcpGoSDKRequest(ctx context.Context, r *http.Request, body []byte) *http.Request {
 	r = r.WithContext(ctx)
 	r.Header = r.Header.Clone()
 	r.Header.Set("Accept", "application/json, text/event-stream")
 	r.Header.Del("Last-Event-ID")
+	if body != nil {
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		r.Header.Del("Content-Length")
+	}
 	return r
+}
+
+// mcpServed is how bex hands a request for a method it serves to the go-sdk,
+// and writes the go-sdk's answer, so it reads and answers as mcp-go v1.4.0's
+// dispatcher does for Render's server (w37/m1153). The zero value is a
+// notification's, which the go-sdk reads as it was sent.
+type mcpServed struct {
+	method string
+	// body, when set, is the message the go-sdk is to read instead of the
+	// one sent: the request as mcp-go read it, its members under their own
+	// names, with standIn for an id the go-sdk does not keep.
+	body []byte
+	// standIn is the id the go-sdk answers in place of id, the request's id
+	// as mcp-go writes it back; "" when the go-sdk keeps the request's id.
+	standIn string
+	id      []byte
+	// progress reports a tools/call that asks for progress, which bex answers
+	// on an event stream once a notification comes before its answer.
+	progress bool
+}
+
+// serveAsMCPGo reads a request for a method bex serves as mcp-go's
+// dispatcher reads it into the method's request type (readMCPGo). One the
+// type cannot hold is answered as HandleMessage answers it: HTTP 200, -32600
+// "unparsable <method> request: <encoding/json's words>", with the id as
+// mcp-go writes it back and, for an initialize, the session it opens.
+// Otherwise it reports how the go-sdk is to read it:
+//
+//   - an id mcp-go writes back as the go-sdk would not (an object, an array,
+//     a boolean, a fraction, an integer past int64, a string with characters
+//     mcp-go's encoder escapes) becomes a stand-in only this request carries,
+//     which mcpGoAnswerWriter writes back as mcp-go's id. In the stateless
+//     handler each POST is a connection of its own, so no other message can
+//     name the request by its id;
+//   - a message the go-sdk reads otherwise than mcp-go (keys in another
+//     case, a key twice, members mcp-go does not read, no protocol version
+//     or params where mcp-go assumes them) is written anew from what mcp-go
+//     read.
+//
+// A notification, which has no request type, is the go-sdk's as it was sent.
+func (m mcpMessage) serveAsMCPGo(w http.ResponseWriter, body []byte, session string) (mcpServed, bool) {
+	id, _ := m.dispatchedID()
+	if id == nil || !slices.Contains(mcpRequestMethods, m.Method) {
+		return mcpServed{}, true
+	}
+	read := readMCPGo(m.Method, body)
+	if read.fault != "" {
+		if session != "" {
+			w.Header().Set(mcpSessionHeader, session)
+		}
+		writeMCPGoError(w, http.StatusOK, id, jsonrpc.CodeInvalidRequest, "unparsable "+m.Method+" request: "+read.fault, nil)
+		return mcpServed{}, false
+	}
+	served := mcpServed{method: m.Method, progress: read.progress}
+	sent := bytes.TrimSpace(m.ID)
+	if !mcpGoSDKKeepsID(id) {
+		served.id, _ = json.Marshal(id)
+		served.standIn = `"` + mcpStandInIDPrefix + uuid.NewString() + `"`
+		sent = []byte(served.standIn)
+	}
+	if !read.canonical || served.standIn != "" {
+		method, _ := json.Marshal(m.Method)
+		served.body = slices.Concat([]byte(`{"jsonrpc":"2.0","id":`), sent, []byte(`,"method":`), method, []byte(`,"params":`), read.params, []byte(`}`))
+	}
+	return served, true
+}
+
+// mcpStandInIDPrefix begins the id bex hands the go-sdk for one it does not
+// keep.
+const mcpStandInIDPrefix = "bex-mcp-go-id-"
+
+// mcpGoSDKKeepsID reports an id, as dispatchedID reads it, that the go-sdk
+// answers with the bytes mcp-go writes back: an integer int64 holds, or a
+// string of printable ASCII that no encoder escapes. The go-sdk writes a
+// fraction as an integer, saturates one past int64 and refuses the rest,
+// and its encoder does not escape <, > and &, as mcp-go's json.Encoder does.
+func mcpGoSDKKeepsID(id any) bool {
+	switch id := id.(type) {
+	case int64:
+		return true
+	case string:
+		for _, c := range []byte(id) {
+			if c < 0x20 || c > 0x7e || strings.IndexByte(`"\<>&`, c) >= 0 {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // answerClientResponse answers a client's JSON-RPC response as mcp-go

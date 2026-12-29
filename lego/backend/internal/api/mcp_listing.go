@@ -36,7 +36,7 @@ import (
 // event framing and every error stay the SDK's.
 
 // mcpEncodedListing is every tool a server lists, encoded as the SDK encodes a
-// result.
+// result and escaped as mcp-go's encoder escapes it.
 type mcpEncodedListing struct {
 	tools  []*mcp.Tool
 	json   []byte // the array's elements, without its brackets
@@ -57,7 +57,9 @@ func encodeMCPListing(tools []*mcp.Tool) (*mcpEncodedListing, error) {
 		if err != nil {
 			return nil, err
 		}
-		l.json = append(l.json, encoded...)
+		// As mcp-go's encoder writes it (mcpGoBytes), which the SDK's answer
+		// around it gets too.
+		l.json = append(l.json, mcpGoEscaper.Replace(string(encoded))...)
 	}
 	return l, nil
 }

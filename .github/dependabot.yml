@@ -233,6 +233,11 @@ updates:
       # flags of every usage and help page (w6/324). It moves with the pin
       # (lego/cli/UPSTREAM_RENDER_CLI.md), never ahead of it.
       - dependency-name: "github.com/spf13/pflag"
+      # render-oss/render-mcp-server's go.mod owns mark3labs/mcp-go: the MCP
+      # replay test serves the mcp-go Render's server runs and holds bex's
+      # answers to it (lego/backend/internal/api/mcp_replay_test.go,
+      # w37/m1153). It moves with that pin, never ahead of it.
+      - dependency-name: "github.com/mark3labs/mcp-go"
     groups:
       go:
         patterns:

@@ -67,9 +67,10 @@ func mcpListAfter(t *testing.T, tool string) string {
 	return base64.URLEncoding.EncodeToString(b.Bytes())
 }
 
-// Every tools/list answer is, to the byte, the one the SDK encodes itself: on
-// both endpoints, as JSON, compressed and as an event stream, from any cursor
-// on, and whatever id the request carries.
+// Every tools/list answer is, to the byte, the one the SDK encodes itself as
+// mcp-go writes it (mcpGoBytes, which TestMCPServedAnswersAreMCPGos pins): on
+// both endpoints, plain and compressed, with a progress token or none, from
+// any cursor on, and whatever id the request carries.
 func TestMCPListingIsTheSDKsAnswer(t *testing.T) {
 	srv := fullyWiredServer()
 	for path, server := range map[string]*mcp.Server{
@@ -78,7 +79,6 @@ func TestMCPListingIsTheSDKsAnswer(t *testing.T) {
 	} {
 		get := func(*http.Request) *mcp.Server { return server }
 		sdkJSON := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-		sdkStream := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, StreamKeepAlive: -1})
 		h := withGzip(mcpStreamableHandler(func() *mcp.Server { return server }, mcpEndpoint{path: path}))
 		same := func(name string, got, want []byte) {
 			t.Helper()
@@ -102,21 +102,17 @@ func TestMCPListingIsTheSDKsAnswer(t *testing.T) {
 			"from a cursor of none": `"cursor":"none"`,
 		} {
 			for _, id := range []string{`1`, `"\"tools\":[]"`, `"` + strings.Repeat("i", 70000) + `"`} {
-				body := `{"jsonrpc":"2.0","id":` + id + `,"method":"tools/list","params":{` + params + `}}`
-				want := postMCP(t, sdkJSON, body, nil).Body.Bytes()
-				same(name, postMCP(t, h, body, nil).Body.Bytes(), want)
-				zipped := postMCP(t, h, body, map[string]string{"Accept-Encoding": "gzip"})
-				if encoding := zipped.Header().Get("Content-Encoding"); encoding != "gzip" {
-					t.Fatalf("%s %s: Content-Encoding %q, want gzip", path, name, encoding)
+				for _, meta := range []string{``, `"_meta":{"progressToken":"p"},`} {
+					body := `{"jsonrpc":"2.0","id":` + id + `,"method":"tools/list","params":{` + meta + params + `}}`
+					want := mcpServed{method: "tools/list"}.mcpGoBytes(postMCP(t, sdkJSON, body, nil).Body.Bytes(), "application/json")
+					same(name, postMCP(t, h, body, nil).Body.Bytes(), want)
+					zipped := postMCP(t, h, body, map[string]string{"Accept-Encoding": "gzip"})
+					if encoding := zipped.Header().Get("Content-Encoding"); encoding != "gzip" {
+						t.Fatalf("%s %s: Content-Encoding %q, want gzip", path, name, encoding)
+					}
+					same(name+", compressed", gunzipOne(t, zipped.Body.Bytes()), want)
 				}
-				same(name+", compressed", gunzipOne(t, zipped.Body.Bytes()), want)
 			}
-			body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"progressToken":"p"},` + params + `}}`
-			stream := postMCP(t, h, body, map[string]string{"Accept-Encoding": "gzip"})
-			if kind, encoding := stream.Header().Get("Content-Type"), stream.Header().Get("Content-Encoding"); kind != "text/event-stream" || encoding != "" {
-				t.Errorf("%s %s with a progress token = %q, Content-Encoding %q, want a plain event stream", path, name, kind, encoding)
-			}
-			same(name+", as an event stream", stream.Body.Bytes(), postMCP(t, sdkStream, body, nil).Body.Bytes())
 		}
 	}
 }

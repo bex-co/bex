@@ -1,21 +1,21 @@
 # w37 · m1153 — A request bex serves is read, and answered, as mcp-go's dispatcher reads and answers it for Render's MCP server
 
-**Worker:** worker37 **Goal:** the four methods bex serves on `/mcp` and `/mcp/cloud-agents` (`initialize`, `ping`, `tools/list`, `tools/call`) read each id, key and params as mark3labs/mcp-go v1.4.0's dispatcher reads them for `render-oss/render-mcp-server`, and answer with its status, id, code, message and bytes. **Status:** todo
+**Worker:** worker37 **Goal:** the four methods bex serves on `/mcp` and `/mcp/cloud-agents` (`initialize`, `ping`, `tools/list`, `tools/call`) read each id, key and params as mark3labs/mcp-go v1.4.0's dispatcher reads them for `render-oss/render-mcp-server`, and answer with its status, id, code, message and bytes. **Status:** todo (t001–t006 and t008–t010 done; t007 waits for production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Rebuild w37/065's replay in a session and record the rows that differ | 45m | — |
-| [t002](t002.md) | An id the go-sdk cannot keep is served, and answered with mcp-go's id | 1h15m | t001 |
-| [t003](t003.md) | Params mcp-go cannot read answer its `-32600` `unparsable <method> request: …` | 1h | t001 |
-| [t004](t004.md) | Keys in another case are read as mcp-go's encoding/json reads them | 45m | t003 |
-| [t005](t005.md) | Every served answer ends with mcp-go's newline, and `tools/list`'s result carries `tools` alone | 45m | t001 |
-| [t006](t006.md) | The replay shows no served row left, and Claude Code, Codex and OpenCode still connect, list and call | 45m | t002, t003, t004, t005 |
+| [t001](done/t001.md) | Rebuild w37/065's replay in a session and record the rows that differ — **DONE** | 45m | — |
+| [t002](done/t002.md) | An id the go-sdk cannot keep is served, and answered with mcp-go's id — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | Params mcp-go cannot read answer its `-32600` `unparsable <method> request: …` — **DONE** | 1h | t001 |
+| [t004](done/t004.md) | Keys in another case are read as mcp-go's encoding/json reads them — **DONE** | 45m | t003 |
+| [t005](done/t005.md) | Every served answer ends with mcp-go's newline, and `tools/list`'s result carries `tools` alone — **DONE** | 45m | t001 |
+| [t006](done/t006.md) | The replay shows no served row left, and Claude Code, Codex and OpenCode still connect, list and call — **DONE** | 45m | t002, t003, t004, t005 |
 | [t007](t007.md) | Live check on production as the QA user | 30m | t006 |
-| [t008](t008.md) | Render parity | 30m | t007 |
-| [t009](t009.md) | Simplify | 20m | t008 |
-| [t010](t010.md) | Test coverage | 30m | t008 |
+| [t008](done/t008.md) | Render parity — **DONE** | 30m | t007 |
+| [t009](done/t009.md) | Simplify — **DONE** | 20m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008 |
 | [t011](t011.md) | Closeout | 10m | t010 |
 
 Total: **11 tasks, ~7h15m**.

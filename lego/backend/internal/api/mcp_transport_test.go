@@ -203,7 +203,7 @@ func TestMCPProgressCallKeepsEventStream(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
 		t.Fatalf("progress call Content-Type = %q, want text/event-stream", ct)
 	}
-	if rec.Header().Get("Content-Encoding") != "" || !strings.Contains(rec.Header().Get("Cache-Control"), "no-transform") || rec.Header().Values("X-Accel-Buffering") != nil {
+	if rec.Header().Get("Content-Encoding") != "" || rec.Header().Get("Cache-Control") != "no-store, no-transform" || rec.Header().Values("X-Accel-Buffering") != nil {
 		t.Fatalf("event stream headers changed: %v", rec.Header())
 	}
 	body := rec.Body.String()
@@ -264,18 +264,27 @@ func TestMCPRoutingAgreesWithTheNotifier(t *testing.T) {
 	}
 }
 
-func TestMCPAsksForProgress(t *testing.T) {
+// A call asks for progress as mcp-go reads its params into mcp.Meta: _meta
+// in any case, progressToken by its exact name, and a token that is not null.
+// Only a tools/call can be answered with progress.
+func TestMCPReadsAProgressTokenAsMCPGo(t *testing.T) {
 	for body, want := range map[string]bool{
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":"a"}}}`:  true,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":7}}}`:    true,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":null}}}`: false,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{}}}`:                     false,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`:                                          false,
-		`{"jsonrpc":`: false,
-		``:            false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":"a"}}}`:   true,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":7}}}`:     true,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_META":{"progressToken":7}}}`:     true,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","PARAMS":{"name":"x","_meta":{"progressToken":7}}}`:     true,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":null}}}`:  false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"PROGRESSTOKEN":7}}}`:     false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{}}}`:                      false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","arguments":{"progressToken":7}}}`: false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"progressToken":7}}}`:                false,
 	} {
-		if got := mcpAsksForProgress([]byte(body)); got != want {
-			t.Errorf("mcpAsksForProgress(%s) = %v, want %v", body, got, want)
+		var message mcpMessage
+		if err := json.Unmarshal([]byte(body), &message); err != nil {
+			t.Fatal(err)
+		}
+		if got := readMCPGo(message.Method, []byte(body)).progress; got != want {
+			t.Errorf("readMCPGo(%s).progress = %v, want %v", body, got, want)
 		}
 	}
 }
@@ -330,7 +339,7 @@ func TestMCPUncodedErrorAnswersInternalError(t *testing.T) {
 	})
 	h := mcpStreamableHandler(func() *mcp.Server { return srv }, mcpEndpoint{path: "/mcp"})
 	rec := postMCP(t, h, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"tick","arguments":{}}}`, nil)
-	want := `{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"the store is unreachable"}}`
+	want := `{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"the store is unreachable"}}` + "\n"
 	if rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Fatalf("uncoded error = %d %q, want 200 %q", rec.Code, rec.Body.String(), want)
 	}
@@ -549,10 +558,12 @@ func TestMCPOptionsAnswersAsRendersServer(t *testing.T) {
 }
 
 // An MCP answer can carry environment values, keys and query results, so it
-// keeps the API's Cache-Control: no-store on both endpoints, as one JSON body
-// and as an event stream (w4/522, w37/m1144). The JSON body carries no
-// no-transform, which would keep the edge from decoding gzip for a client that
-// never offered it (w4/779); the stream keeps it, so no proxy holds it back.
+// keeps the API's Cache-Control: no-store on both endpoints (w4/522,
+// w37/m1144). The JSON body carries no no-transform, which would keep the
+// edge from decoding gzip for a client that never offered it (w4/779), with a
+// progress token too when no notification comes before the answer, as mcp-go
+// answers it (w37/m1153). An event stream keeps no-transform, so no proxy
+// holds it back (TestMCPProgressCallKeepsEventStream).
 func TestMCPAnswersAreNoStore(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
 	srv.HydraAdminURL = fakeHydraURL(t)
@@ -560,7 +571,7 @@ func TestMCPAnswersAreNoStore(t *testing.T) {
 	for _, path := range mcpEndpointPaths {
 		for _, tc := range []struct{ name, meta, contentType, cacheControl string }{
 			{"json", ``, "application/json", "no-store"},
-			{"event stream", `,"_meta":{"progressToken":"p1"}`, "text/event-stream", "no-store, no-transform"},
+			{"json with a progress token", `,"_meta":{"progressToken":"p1"}`, "application/json", "no-store"},
 		} {
 			for _, method := range []string{"tools/list", "tools/call"} {
 				params := `{"name":"list_workspaces","arguments":{}` + tc.meta + `}`

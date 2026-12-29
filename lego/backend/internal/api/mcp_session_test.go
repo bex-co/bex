@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -695,6 +696,253 @@ func TestMCPUnreadableMessagesAnswerMCPGos(t *testing.T) {
 			if rec := postMCP(t, h, c.body, map[string]string{mcpSessionHeader: ""}); rec.Code != http.StatusNotFound || rec.Body.String() != "Invalid session ID\n" {
 				t.Errorf("%s %s with no session = %d %q, want mcp-go's 404 first", path, c.name, rec.Code, rec.Body.String())
 			}
+		}
+	}
+}
+
+// mcpServedEndpoints are bex's two MCP endpoints, each with a tool it serves.
+func mcpServedEndpoints(srv *Server) map[string]struct {
+	h    http.Handler
+	tool string
+} {
+	return map[string]struct {
+		h    http.Handler
+		tool string
+	}{
+		"/mcp":               {srv.mcpHTTPHandler(), "list_workspaces"},
+		cloudAgentsMountPath: {srv.mcpToolsetHTTPHandler(ToolsetCloudAgents), "list_agent_sessions"},
+	}
+}
+
+// mcpServedMessage is a request for method with id, params as given, or the
+// params the method's request needs.
+func mcpServedMessage(method, id, tool string) string {
+	params := map[string]string{
+		"initialize": `{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}`,
+		"ping":       `{}`,
+		"tools/list": `{}`,
+		"tools/call": `{"name":"` + tool + `","arguments":{}}`,
+	}[method]
+	return `{"jsonrpc":"2.0","id":` + id + `,"method":"` + method + `","params":` + params + `}`
+}
+
+// A request for a method bex serves whose id the go-sdk cannot keep (an
+// object, an array, a boolean, a fraction, an integer past int64, a string
+// with characters mcp-go's encoder escapes) is served, and answered with the
+// id as mark3labs/mcp-go v1.4.0 writes it back for Render's server: an
+// object's keys sorted, 1.50 as 1.5, an integer past int64 as sent, < as
+// \u003c (w37/m1153, replayed by TestMCPServedMethodsReplayMCPGo). The go-sdk
+// refused the first three with its 400 "malformed payload", and answered 1
+// for 1.5 and 9223372036854775807 for an integer past int64. An id it keeps
+// is answered as before, on an event stream too.
+func TestMCPServedIDsAreMCPGos(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	for path, e := range mcpServedEndpoints(srv) {
+		for _, method := range mcpRequestMethods {
+			for id, want := range map[string]string{
+				`{}`: `{}`, `{"b":1,"a":2.50}`: `{"a":2.50,"b":1}`, `[1]`: `[1]`, `[]`: `[]`, `true`: `true`, `false`: `false`,
+				`1.5`: `1.5`, `1.50`: `1.5`, `-2.25`: `-2.25`, `12345678901234567890123`: `12345678901234567890123`, `1e400`: `1e400`,
+				`"a<&>"`: `"a\u003c\u0026\u003e"`, `"\u2028"`: `"\u2028"`,
+				`7`: `7`, `"a"`: `"a"`, `"\u0061"`: `"a"`, `9223372036854775807`: `9223372036854775807`, `1e3`: `1000`, `-0`: `0`, `1.0`: `1`,
+			} {
+				rec := postMCP(t, e.h, mcpServedMessage(method, id, e.tool), nil)
+				body := rec.Body.String()
+				if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" ||
+					!strings.HasPrefix(body, `{"jsonrpc":"2.0","id":`+want+`,"result":`) || !strings.HasSuffix(body, "}\n") {
+					t.Errorf("%s %s with id %s = %d %s %.160q, want mcp-go's 200 with id %s", path, method, id, rec.Code, rec.Header().Get("Content-Type"), body, want)
+				}
+			}
+		}
+	}
+	// An event stream carries mcp-go's id in its answer, and its progress
+	// notification, which names no request, as it was.
+	h := mcpStreamableHandler(sync.OnceValue(progressServer), mcpEndpoint{path: "/mcp"})
+	for id, want := range map[string]string{`{"x":[1.50]}`: `{"x":[1.50]}`, `1.5`: `1.5`, `"<"`: `"\u003c"`, `7`: `7`} {
+		rec := postMCP(t, h, `{"jsonrpc":"2.0","id":`+id+`,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":"p1"}}}`, nil)
+		wantBody := "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"p1\",\"message\":\"step\",\"progress\":1}}\n\n" +
+			"event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":" + want + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}\n\n"
+		if rec.Header().Get("Content-Type") != "text/event-stream" || rec.Body.String() != wantBody {
+			t.Errorf("a call with progress and id %s = %s %q, want mcp-go's stream %q", id, rec.Header().Get("Content-Type"), rec.Body.String(), wantBody)
+		}
+	}
+}
+
+// A request for a method bex serves whose message mcp-go v1.4.0's request
+// type cannot hold answers as its dispatcher answers it for Render's server:
+// HTTP 200, -32600 "unparsable <method> request: <encoding/json's words>",
+// in the words of the Go 1.27 Render builds with, with the id as mcp-go
+// writes it back and, for an initialize, the session it opens (w37/m1153).
+// The go-sdk answered -32602 "handling '<method>': invalid params: …", or code
+// 0. A params object mcp-go reads is served as before.
+func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	unparsable := func(method, id, words string) string {
+		return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32600,"message":"unparsable ` + method + ` request: json: cannot unmarshal ` + words + `"}}` + "\n"
+	}
+	types := map[string]string{"initialize": "Go struct field InitializeRequest.params of type mcp.InitializeParams", "ping": "Go struct field PingRequest.params of type mcp.RequestParams",
+		"tools/list": "Go struct field ListToolsRequest.params of type mcp.PaginatedParams", "tools/call": "Go value of type mcp.params"}
+	for path, e := range mcpServedEndpoints(srv) {
+		type row struct{ method, params, id, words string }
+		var rows []row
+		for method, into := range types {
+			for params, kind := range map[string]string{`[1]`: "array", `[]`: "array", `"x"`: "string", `1`: "number", `true`: "bool"} {
+				rows = append(rows, row{method, params, "1", kind + " into " + into})
+			}
+			if method != "initialize" {
+				rows = append(rows, row{method, `{"_meta":"x"}`, "1", "string into Go value of type map[string]interface {}"})
+			}
+		}
+		rows = append(rows,
+			row{"tools/call", `{"name":1}`, `1.50`, "number into Go struct field params.name of type string"},
+			row{"tools/call", `{"NAME":true}`, `{}`, "bool into Go struct field params.NAME of type string"},
+			row{"tools/call", `{"name":1,"_meta":"x"}`, "1", "number into Go struct field params.name of type string"},
+			row{"tools/call", `{"_meta":"x","name":1}`, "1", "string into Go value of type map[string]interface {}"},
+			row{"tools/call", `{"name":"x","task":1}`, "1", "number into Go struct field params.task of type mcp.TaskParams"},
+			row{"tools/call", `{"name":"x","task":{"ttl":1.5}}`, "1", "number 1.5 into Go struct field params.task.ttl of type int64"},
+			row{"tools/call", `{"name":"x","task":{"ttl":"1"}}`, "1", "string into Go struct field params.task.ttl of type int64"},
+			row{"tools/call", `{"name":"x","inputResponses":[]}`, "1", "array into Go struct field params.inputResponses of type mcp.InputResponses"},
+			row{"tools/call", `{"name":"x","requestState":{}}`, "1", "object into Go struct field params.requestState of type string"},
+			row{"tools/list", `{"cursor":1}`, `"<"`, "number into Go struct field ListToolsRequest.params.cursor of type mcp.Cursor"},
+			row{"tools/list", `{"CURSOR":1,"cursor":"x"}`, "1", "number into Go struct field ListToolsRequest.params.CURSOR of type mcp.Cursor"},
+			row{"initialize", `{"protocolVersion":1}`, "1", "number into Go struct field InitializeRequest.params.protocolVersion of type string"},
+			row{"initialize", `{"CAPABILITIES":[]}`, "1", "array into Go struct field InitializeRequest.params.CAPABILITIES of type mcp.ClientCapabilities"},
+			row{"initialize", `{"capabilities":{"roots":1}}`, "1", `number into Go struct field InitializeRequest.params.capabilities.roots of type struct { ListChanged bool \"json:\\\"listChanged,omitempty\\\"\" }`},
+			row{"initialize", `{"capabilities":{"tasks":{"requests":{"tools":{"call":1}}}}}`, "1", "number into Go struct field InitializeRequest.params.capabilities.tasks.requests.tools.call of type struct {}"},
+			row{"initialize", `{"capabilities":{"experimental":[]}}`, "1", "array into Go struct field InitializeRequest.params.capabilities.experimental of type map[string]interface {}"},
+			row{"initialize", `{"clientInfo":{"icons":[1]}}`, "1", "number into InitializeRequest.params.clientInfo.icons.0 of type mcp.Icon"},
+			row{"initialize", `{"clientInfo":{"icons":[{"sizes":[1]}]}}`, "1", "number into InitializeRequest.params.clientInfo.icons.0.sizes.0 of type string"},
+			row{"initialize", `{"clientInfo":{"name":1},"protocolVersion":[]}`, "1", "number into Go struct field InitializeRequest.params.clientInfo.name of type string"},
+		)
+		for _, c := range rows {
+			body := `{"jsonrpc":"2.0","id":` + c.id + `,"method":"` + c.method + `","params":` + c.params + `}`
+			id := map[string]string{"1": "1", `1.50`: "1.5", `{}`: "{}", `"<"`: `"\u003c"`}[c.id]
+			rec := postMCP(t, e.h, body, nil)
+			if want := unparsable(c.method, id, c.words); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want {
+				t.Errorf("%s %s = %d %s %q, want mcp-go's 200 %q", path, body, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
+			}
+			if issued := rec.Header().Get(mcpSessionHeader); validMCPSessionID(issued) != (c.method == "initialize") {
+				t.Errorf("%s %s issued session %q, want one only for an initialize", path, body, issued)
+			}
+		}
+		// What mcp-go reads is served: a call of the tool, whatever its
+		// arguments, the tool answering them.
+		for _, params := range []string{`{"name":"` + e.tool + `","arguments":"x"}`, `{"name":"` + e.tool + `","task":{"ttl":5},"requestState":"s","inputResponses":{"a":1}}`,
+			`{"name":"` + e.tool + `","_meta":null,"x":[]}`} {
+			rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`, nil)
+			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), `{"jsonrpc":"2.0","id":1,"result":{"content":`) {
+				t.Errorf("%s tools/call %s = %d %.200q, want the tool's result", path, params, rec.Code, rec.Body.String())
+			}
+		}
+	}
+}
+
+// echoServer has one tool, echo, that answers the arguments it was called
+// with, as they were sent.
+func echoServer() *mcp.Server {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "0"}, &mcp.ServerOptions{SupportedProtocolVersions: mcpProtocolVersions})
+	srv.AddTool(&mcp.Tool{Name: "echo", InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(req.Params.Arguments)}}}, nil
+	})
+	return srv
+}
+
+// A request for a method bex serves whose keys are spelled in another case,
+// at the top or in params, or twice, is served as mcp-go v1.4.0's
+// encoding/json reads it for Render's server: a member matches its field in
+// any case, its exact name first, and the last of two wins (w37/m1153). The
+// go-sdk read keys case-sensitively, so it refused the first with its 400
+// "invalid message version tag" and called no tool for the second. A tool's
+// arguments keep their own names, as render-mcp-server's tools read them by
+// their exact names. An initialize that names no protocol version is answered
+// in 2025-03-26, as mcp-go assumes, where the go-sdk answered its latest or
+// refused missing params.
+func TestMCPKeysInAnotherCaseAreReadAsMCPGos(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	for path, e := range mcpServedEndpoints(srv) {
+		for _, c := range []struct{ name, body, want string }{
+			{"keys in capitals", `{"JSONRPC":"2.0","ID":1,"METHOD":"tools/list","PARAMS":{}}`, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{`},
+			{"a ping in capitals", `{"Jsonrpc":"2.0","Id":"p","Method":"ping"}`, `{"jsonrpc":"2.0","id":"p","result":{}}` + "\n"},
+			{"a call in capitals", `{"jsonrpc":"2.0","id":2,"method":"tools/call","Params":{"NAME":"` + e.tool + `","ARGUMENTS":{}}}`, `{"jsonrpc":"2.0","id":2,"result":{"content":`},
+			{"a name twice, the last in capitals", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"no_such","NAME":"` + e.tool + `"}}`, `{"jsonrpc":"2.0","id":3,"result":{"content":`},
+			{"a name twice, the last exact", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"NAME":"` + e.tool + `","name":"no_such"}}`, `{"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"`},
+			{"params twice", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"no_such"},"PARAMS":{"name":"` + e.tool + `"}}`, `{"jsonrpc":"2.0","id":5,"result":{"content":`},
+			{"a method twice", `{"jsonrpc":"2.0","id":6,"method":"tools/list","METHOD":"ping"}`, `{"jsonrpc":"2.0","id":6,"result":{}}` + "\n"},
+			{"no call params", `{"jsonrpc":"2.0","id":7,"method":"tools/call"}`, `{"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"`},
+			{"a version in capitals", `{"jsonrpc":"2.0","id":8,"method":"initialize","params":{"PROTOCOLVERSION":"2024-11-05"}}`, `{"jsonrpc":"2.0","id":8,"result":{"protocolVersion":"2024-11-05",`},
+			{"no version", `{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"capabilities":{}}}`, `{"jsonrpc":"2.0","id":9,"result":{"protocolVersion":"2025-03-26",`},
+			{"no params", `{"jsonrpc":"2.0","id":10,"method":"initialize"}`, `{"jsonrpc":"2.0","id":10,"result":{"protocolVersion":"2025-03-26",`},
+			{"an initialize _meta mcp-go does not read", `{"jsonrpc":"2.0","id":11,"method":"initialize","params":{"_meta":1,"protocolVersion":"2025-06-18"}}`, `{"jsonrpc":"2.0","id":11,"result":{"protocolVersion":"2025-06-18",`},
+		} {
+			rec := postMCP(t, e.h, c.body, nil)
+			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), c.want) || !strings.HasSuffix(rec.Body.String(), "}\n") {
+				t.Errorf("%s %s = %d %.200q, want mcp-go's %q…", path, c.name, rec.Code, rec.Body.String(), c.want)
+			}
+		}
+	}
+	h := mcpStreamableHandler(sync.OnceValue(echoServer), mcpEndpoint{path: "/mcp"})
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"NAME":"echo","ARGUMENTS":{"Key":"v","key":"w","NAME":1}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"x":1},"ARGUMENTS":{"Key":"v","key":"w","NAME":1}}}`,
+	} {
+		want := `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"Key\":\"v\",\"key\":\"w\",\"NAME\":1}"}]}}` + "\n"
+		if rec := postMCP(t, h, body, nil); rec.Body.String() != want {
+			t.Errorf("%s = %q, want the arguments as sent %q", body, rec.Body.String(), want)
+		}
+	}
+}
+
+// Every JSON answer to a method bex serves is written as mcp-go v1.4.0's
+// json.Encoder writes it for Render's server (server/streamable_http.go): it
+// ends with a newline, escapes <, > and &, an initialize's result names its
+// members in mcp-go's order, and tools/list's result carries tools alone, with
+// no ttlMs or cacheScope, which mcp-go adds only in 2026-07-28, plain and
+// compressed, from any cursor (w37/m1153). A call that asks for progress is
+// answered as JSON when no notification comes first, and as mcp-go's event
+// stream when one does (TestMCPProgressCallKeepsEventStream).
+func TestMCPServedAnswersAreMCPGos(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	for path, e := range mcpServedEndpoints(srv) {
+		h := withGzip(e.h)
+		for _, method := range mcpRequestMethods {
+			for _, header := range []map[string]string{nil, {"Accept-Encoding": "gzip"}} {
+				rec := postMCP(t, h, mcpServedMessage(method, "1", e.tool), header)
+				body := rec.Body.Bytes()
+				if header != nil {
+					body = gunzipOne(t, body)
+				}
+				if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || !bytes.HasSuffix(body, []byte("}\n")) || bytes.Count(body, []byte("\n")) != 1 {
+					t.Errorf("%s %s (%v) = %d %s %.120q…%q, want one JSON answer ending in mcp-go's newline", path, method, header, rec.Code, rec.Header().Get("Content-Type"), body, body[max(len(body)-20, 0):])
+				}
+				prefix := map[string]string{
+					"initialize": `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{`,
+					"ping":       `{"jsonrpc":"2.0","id":1,"result":{}}`,
+					"tools/list": `{"jsonrpc":"2.0","id":1,"result":{"tools":[{`,
+					"tools/call": `{"jsonrpc":"2.0","id":1,"result":{"content":[`,
+				}[method]
+				if !bytes.HasPrefix(body, []byte(prefix)) || bytes.Contains(body, []byte(`"ttlMs"`)) || bytes.Contains(body, []byte(`"cacheScope"`)) {
+					t.Errorf("%s %s (%v) = %.200q, want mcp-go's %q…, with no ttlMs or cacheScope", path, method, header, body, prefix)
+				}
+				if method == "initialize" && !bytes.Contains(body, []byte(`},"serverInfo":{`)) {
+					t.Errorf("%s initialize = %.300q, want serverInfo after capabilities, as mcp-go orders them", path, body)
+				}
+			}
+			if method == "tools/call" {
+				rec := postMCP(t, e.h, strings.Replace(mcpServedMessage(method, "1", e.tool), `"arguments":{}`, `"arguments":{},"_meta":{"progressToken":"p"}`, 1), nil)
+				if rec.Header().Get("Content-Type") != "application/json" || !strings.HasSuffix(rec.Body.String(), "}\n") {
+					t.Errorf("%s a call with a progress token and no notification = %s %.120q, want mcp-go's JSON", path, rec.Header().Get("Content-Type"), rec.Body.String())
+				}
+			}
+		}
+		for _, cursor := range []string{`""`, `null`} {
+			rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":`+cursor+`}}`, nil)
+			if !strings.HasPrefix(rec.Body.String(), `{"jsonrpc":"2.0","id":1,"result":{"tools":[{`) {
+				t.Errorf("%s tools/list from cursor %s = %.120q, want tools alone", path, cursor, rec.Body.String())
+			}
+		}
+		want := `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"`
+		if rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"<a&b>"}}`, nil); !strings.HasPrefix(rec.Body.String(), want) ||
+			!strings.Contains(rec.Body.String(), `\u003ca\u0026b\u003e`) || strings.ContainsAny(rec.Body.String(), "<&>") {
+			t.Errorf("%s an unknown tool <a&b> = %q, want its name escaped as mcp-go's encoder escapes it", path, rec.Body.String())
 		}
 	}
 }

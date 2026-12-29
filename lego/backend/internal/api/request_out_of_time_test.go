@@ -386,10 +386,12 @@ func (stalledSelection) MCPSessionWorkspace(ctx context.Context, _, _ string, _ 
 
 // An MCP call that stalls, in its tool or in the workspace gate in front of
 // it, is answered with the REQUEST_TIMEOUT tool result on both endpoints, as
-// one JSON body and as an event stream, and logged with its tool's name. The
-// go-sdk stops waiting for a call's answer when the HTTP request's context
-// ends, so a call with as long as its request was answered 200 with an empty
-// body (w34-routine/613).
+// one JSON body whether or not it asks for progress, and logged with its
+// tool's name. A call that asks for progress goes to the go-sdk's event
+// stream, and no notification comes before its answer, so it is answered as
+// JSON, as mcp-go answers it (w37/m1153). The go-sdk stops waiting for a
+// call's answer when the HTTP request's context ends, so a call with as long
+// as its request was answered 200 with an empty body (w34-routine/613).
 func TestAStalledMCPCallIsAnsweredBeforeItsRequestEnds(t *testing.T) {
 	logged := captureLog(t)
 	stalledApps := fake.NewClientBuilder().WithScheme(testScheme()).WithInterceptorFuncs(interceptor.Funcs{
@@ -431,8 +433,8 @@ func TestAStalledMCPCallIsAnsweredBeforeItsRequestEnds(t *testing.T) {
 			ts     *httptest.Server
 		}{{"tool", tool}, {"workspace gate", gate}} {
 			for path, name := range map[string]string{"/mcp": "list_services", cloudAgentsMountPath: "list_agent_sessions"} {
-				for contentType, meta := range map[string]string{"application/json": "", "text/event-stream": `,"_meta":{"progressToken":"p1"}`} {
-					t.Run(at.stalls+" "+path+" "+contentType, func(t *testing.T) {
+				for asks, meta := range map[string]string{"no progress": "", "progress": `,"_meta":{"progressToken":"p1"}`} {
+					t.Run(at.stalls+" "+path+" "+asks, func(t *testing.T) {
 						t.Parallel()
 						ctx, cancel := context.WithTimeout(context.Background(), budget+5*time.Second)
 						defer cancel()
@@ -455,12 +457,8 @@ func TestAStalledMCPCallIsAnsweredBeforeItsRequestEnds(t *testing.T) {
 						defer func() { _ = resp.Body.Close() }()
 						body, err := io.ReadAll(resp.Body)
 						took := time.Since(start)
-						if err != nil || resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != contentType {
-							t.Fatalf("answer %d %q (%v)", resp.StatusCode, resp.Header.Get("Content-Type"), err)
-						}
-						if contentType == "text/event-stream" {
-							_, data, _ := strings.Cut(string(body), "data: ")
-							body = []byte(data)
+						if err != nil || resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" {
+							t.Fatalf("answer %d %q (%v), want application/json", resp.StatusCode, resp.Header.Get("Content-Type"), err)
 						}
 						var answer struct {
 							ID     int
