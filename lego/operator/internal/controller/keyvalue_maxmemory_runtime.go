@@ -22,7 +22,6 @@ import (
 	"net"
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/redis/go-redis/v9"
 	appsv1 "k8s.io/api/apps/v1"
@@ -179,9 +178,9 @@ func setValkeyMaxmemoryAtPod(ctx context.Context, pod *corev1.Pod, platform *cor
 }
 
 // withPlatformValkey runs fn against pod's Valkey as kvPlatformUser, within
-// the 8-second budget every runtime switch gets.
+// the budget every runtime switch gets.
 func withPlatformValkey[T any](ctx context.Context, pod *corev1.Pod, platform *corev1.Secret, fn func(context.Context, *redis.Client) (T, error)) (T, error) {
-	timeout, cancel := context.WithTimeout(ctx, 8*time.Second)
+	timeout, cancel := context.WithTimeout(ctx, kvRuntimeDialTimeout)
 	defer cancel()
 	c := platformValkeyClient(net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(kvPort)), platform)
 	defer func() { _ = c.Close() }()

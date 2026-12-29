@@ -389,6 +389,9 @@ type KeyValueReconciler struct {
 	// switchTLS turns a running store's TLS listener on or off; nil is
 	// switchValkeyTLSAtPod. Tests substitute it.
 	switchTLS func(ctx context.Context, pod *corev1.Pod, platform *corev1.Secret, on bool) error
+	// servedTLS reads the certificate, DER-encoded, that a running store's TLS
+	// listener presents; nil is valkeyServedCertificateAtPod. Tests substitute it.
+	servedTLS func(ctx context.Context, pod *corev1.Pod) ([]byte, error)
 	// setMaxmemory sets a running store's memory budget and eviction policy;
 	// nil is setValkeyMaxmemoryAtPod. Tests substitute it.
 	setMaxmemory func(ctx context.Context, pod *corev1.Pod, platform *corev1.Secret, maxmemory, policy string) error

@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -60,6 +61,77 @@ func TestValkeyRuntimeTLSSwitch(t *testing.T) {
 	for _, major := range []string{"7", "8"} {
 		t.Run(major, func(t *testing.T) { testValkeyRuntimeTLSSwitch(t, major) })
 	}
+}
+
+// TestValkeyRuntimeTLSRenewal replaces the certificate files under a running
+// listener on both pinned images (BEX_TEST_VALKEY=1, w4/882), once opened by
+// CONFIG SET and once opened as the process started, which is what an older
+// store's static listener does. The server goes on presenting the previous
+// certificate until the operator's switch runs again, then presents the new
+// one in the same process, with the client connected before it still served.
+// Neither the operator's handshakes nor the switch write to the server's log,
+// which the customer reads.
+func TestValkeyRuntimeTLSRenewal(t *testing.T) {
+	if os.Getenv("BEX_TEST_VALKEY") != "1" {
+		t.Skip("set BEX_TEST_VALKEY=1 to run pinned Valkey Docker TLS renewal tests")
+	}
+	for _, major := range []string{"7", "8"} {
+		t.Run(major, func(t *testing.T) {
+			e := startTLSSwitchEngine(t, major)
+			e.projectCertificate()
+			e.switchTo("enable", true, true, false)
+			e.renewUnderOpenListener("a listener opened at runtime")
+			e.restart()
+			e.renewUnderOpenListener("a listener opened at the start")
+		})
+	}
+}
+
+func (e *tlsSwitchEngine) renewUnderOpenListener(step string) {
+	e.t.Helper()
+	process, previous := e.runID(), e.servedCertificate()
+	if err := e.tenant.Set(e.ctx, "kept", "yes", 0).Err(); err != nil {
+		e.t.Fatal(err)
+	}
+	client := e.tlsClient()
+	defer func() { _ = client.Close() }()
+	open := client.Conn()
+	defer func() { _ = open.Close() }()
+	id, err := open.ClientID(e.ctx).Result()
+	if err != nil {
+		e.t.Fatalf("%s: %v", step, err)
+	}
+	log := e.serverLog()
+
+	e.projectCertificate()
+	if !bytes.Equal(e.servedCertificate(), previous) {
+		e.t.Fatalf("%s: Valkey reread its certificate files by itself, so nothing need tell it to", step)
+	}
+	e.switchTo(step, true, true, false)
+	if bytes.Equal(e.servedCertificate(), previous) {
+		e.t.Fatalf("%s: the switch left the previous certificate served", step)
+	}
+	if got := e.serverLog(); got != log {
+		e.t.Fatalf("%s: the renewal wrote to the customer's log:\n%s", step, strings.TrimPrefix(got, log))
+	}
+	if again, err := open.ClientID(e.ctx).Result(); err != nil || again != id {
+		e.t.Fatalf("%s: the open connection was client %d, now %d, %v", step, id, again, err)
+	}
+	// expectTLSPort trusts only the certificate just projected.
+	e.expectTLSPort(step, "6380")
+	e.expectKey(step)
+	if e.runID() != process {
+		e.t.Fatalf("%s: the renewal restarted the process", step)
+	}
+}
+
+func (e *tlsSwitchEngine) servedCertificate() []byte {
+	e.t.Helper()
+	served, err := valkeyServedCertificate(e.ctx, e.tlsAddr)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return served
 }
 
 // tlsSwitchEngine is one pinned Valkey container started with the pod's own
@@ -172,13 +244,18 @@ func (e *tlsSwitchEngine) expectTLSPort(step, want string) {
 	if got["tls-port"] != want {
 		e.t.Fatalf("%s: tls-port = %q, want %q", step, got["tls-port"], want)
 	}
-	c := redis.NewClient(&redis.Options{Addr: e.tlsAddr, Password: fixturePassword, Protocol: 2, MaxRetries: -1,
-		DialTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second,
-		TLSConfig: &tls.Config{RootCAs: e.roots, ServerName: "tls-engine.kv.example.test", MinVersion: tls.VersionTLS12}})
+	c := e.tlsClient()
 	defer func() { _ = c.Close() }()
 	if err := c.Ping(e.ctx).Err(); (err == nil) != (want != "0") {
 		e.t.Fatalf("%s: TLS PING = %v with tls-port %s", step, err, want)
 	}
+}
+
+// tlsClient is a customer's client: it trusts only the projected certificate.
+func (e *tlsSwitchEngine) tlsClient() *redis.Client {
+	return redis.NewClient(&redis.Options{Addr: e.tlsAddr, Password: fixturePassword, Protocol: 2, MaxRetries: -1,
+		DialTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second,
+		TLSConfig: &tls.Config{RootCAs: e.roots, ServerName: "tls-engine.kv.example.test", MinVersion: tls.VersionTLS12}})
 }
 
 func (e *tlsSwitchEngine) expectKey(step string) {
@@ -204,11 +281,16 @@ func (e *tlsSwitchEngine) switchTo(step string, on, wantListening, wantErr bool)
 // certificateErrors counts the lines about its certificate in the server's log.
 func (e *tlsSwitchEngine) certificateErrors() int {
 	e.t.Helper()
+	return strings.Count(e.serverLog(), "Failed to load certificate")
+}
+
+func (e *tlsSwitchEngine) serverLog() string {
+	e.t.Helper()
 	out, err := exec.Command("docker", "logs", e.id).CombinedOutput()
 	if err != nil {
 		e.t.Fatalf("docker logs: %v\n%s", err, out)
 	}
-	return strings.Count(string(out), "Failed to load certificate")
+	return string(out)
 }
 
 // projectCertificate stands in for the kubelet writing the Secret's files.

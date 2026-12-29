@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -98,9 +99,13 @@ type runtimeTLSFixture struct {
 	spec     *appsv1.StatefulSetSpec
 
 	listening bool     // the server's TLS listener is open
+	files     []byte   // the certificate projected into the pod
+	served    []byte   // the certificate the server last read from there
 	switchErr error    // what a switch fails with
+	servedErr error    // what a handshake with the listener fails with
 	nudges    []string // each annotKVTLSSwitch written to the pod
 	nudgeErr  error    // what the API server refuses that write with
+	slowNode  bool     // that write brings no files
 }
 
 func newRuntimeTLSFixture(t *testing.T) *runtimeTLSFixture {
@@ -125,6 +130,9 @@ func newRuntimeTLSFixture(t *testing.T) *runtimeTLSFixture {
 					return f.nudgeErr
 				}
 				f.nudges = append(f.nudges, obj.GetAnnotations()[annotKVTLSSwitch])
+				if !f.slowNode {
+					f.projectCertificate()
+				}
 			}
 			return c.Patch(ctx, obj, patch, opts...)
 		},
@@ -143,9 +151,15 @@ func newRuntimeTLSFixture(t *testing.T) *runtimeTLSFixture {
 			dialed(pod, platform)
 			f.calls = append(f.calls, on)
 			if f.switchErr == nil {
-				f.listening = on
+				f.listening, f.served = on, f.files
 			}
 			return f.switchErr
+		},
+		servedTLS: func(_ context.Context, pod *corev1.Pod) ([]byte, error) {
+			if pod.Status.PodIP != "10.0.0.7" || !f.listening {
+				t.Fatalf("a handshake with pod %q, listening %v", pod.Status.PodIP, f.listening)
+			}
+			return f.served, f.servedErr
 		}}
 	return f
 }
@@ -212,17 +226,38 @@ func (f *runtimeTLSFixture) issueCertificate() {
 	if err := f.cl.Create(f.ctx, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: keyValueTLSName(f.kv), Namespace: "default", Labels: map[string]string{execution.LabelKeyValueUID: string(f.kv.UID)}},
 		Type:       corev1.SecretTypeTLS,
-		Data:       map[string][]byte{corev1.TLSCertKey: []byte("cert"), corev1.TLSPrivateKeyKey: []byte("key")},
+		Data:       newCertificateData(f.t),
 	}); err != nil {
 		f.t.Fatal(err)
 	}
+}
+
+func newCertificateData(t *testing.T) map[string][]byte {
+	certPEM, keyPEM := selfSignedValkeyCertificate(t)
+	return map[string][]byte{corev1.TLSCertKey: certPEM, corev1.TLSPrivateKeyKey: keyPEM}
+}
+
+// projectCertificate stands in for the kubelet writing the Secret's files.
+func (f *runtimeTLSFixture) projectCertificate() {
+	f.t.Helper()
+	f.files = f.issued()
+}
+
+// issued is the certificate the Secret holds, as a handshake presents it.
+func (f *runtimeTLSFixture) issued() []byte {
+	f.t.Helper()
+	chain, err := certificateChain(f.certificateSecret())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return chain[0].Raw
 }
 
 // renewCertificate stands in for cert-manager writing the Secret again.
 func (f *runtimeTLSFixture) renewCertificate() {
 	f.t.Helper()
 	secret := f.certificateSecret()
-	secret.Data[corev1.TLSCertKey] = append(secret.Data[corev1.TLSCertKey], '+')
+	secret.Data = newCertificateData(f.t)
 	if err := f.cl.Update(f.ctx, secret); err != nil {
 		f.t.Fatal(err)
 	}
@@ -368,11 +403,8 @@ func TestKeyValueTLSListenerOpensOnceTheCertificateIsProjected(t *testing.T) {
 		f.reconcileTwice()
 		f.expect("after the wait", 1, []bool{true}, true)
 
-		f.renewCertificate()
-		f.reconcileTwice()
-		f.expect("a renewal under an open listener", 1, []bool{true}, true)
-
 		f.setPublic(false)
+		f.renewCertificate()
 		f.setPublic(true)
 		f.expect("reopening with a certificate the pod was not asked for", 2, []bool{true, false}, false)
 		time.Sleep(kvTLSProjectionWait)
@@ -390,9 +422,119 @@ func TestKeyValueTLSListenerOpensOnceTheCertificateIsProjected(t *testing.T) {
 func TestKeyValueTLSListenerAlreadyOpenAsksForNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := publicTLSFixture(t)
-		f.listening = true
+		f.startListening()
 		f.reconcileTwice()
 		f.expect("a pod that started listening", 0, nil, true)
+	})
+}
+
+// startListening stands in for a server started with the certificate mounted.
+func (f *runtimeTLSFixture) startListening() {
+	f.t.Helper()
+	f.projectCertificate()
+	f.listening, f.served = true, f.files
+}
+
+// staticTLSFixture is an older store whose template runs the static listener,
+// serving its first certificate.
+func staticTLSFixture(t *testing.T) *runtimeTLSFixture {
+	f := newRuntimeTLSFixture(t)
+	f.reconcileTwice()
+	f.setPublic(true)
+	useStaticTLSLayout(t, f.cl, f.kv, true)
+	f.issueCertificate()
+	f.startListening()
+	f.startPod()
+	if f.kv.Status.TLSRuntimeSwitch {
+		t.Fatalf("the store left its static layout: %+v", f.kv.Status)
+	}
+	return f
+}
+
+// listeningTLSFixture is a store with the runtime switch, serving its first
+// certificate.
+func listeningTLSFixture(t *testing.T) *runtimeTLSFixture {
+	f := publicTLSFixture(t)
+	f.startListening()
+	f.reconcileTwice()
+	return f
+}
+
+// w4/882: Valkey never rereads its certificate files by itself, so a store
+// that ran longer than its certificate presented an expired one. A renewal
+// has the kubelet project the new files, then has the server read them, with
+// the listener open and the pod template untouched throughout.
+func TestKeyValueServesItsRenewedCertificate(t *testing.T) {
+	for name, fixture := range map[string]func(*testing.T) *runtimeTLSFixture{
+		"runtime switch":  listeningTLSFixture,
+		"static listener": staticTLSFixture,
+		"static listener kept while private": func(t *testing.T) *runtimeTLSFixture {
+			f := staticTLSFixture(t)
+			f.setPublic(false)
+			return f
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := fixture(t)
+				f.expect("the first certificate", 0, nil, true)
+				if f.result.RequeueAfter <= kvRuntimePendingRequeue {
+					t.Fatalf("a settled store is polled every %v", f.result.RequeueAfter)
+				}
+
+				f.renewCertificate()
+				f.reconcileTwice()
+				f.expect("the renewal's first passes", 1, nil, true)
+				if f.result.RequeueAfter > kvRuntimePendingRequeue {
+					t.Fatalf("a pending renewal requeues after %v", f.result.RequeueAfter)
+				}
+				time.Sleep(kvTLSProjectionWait)
+				f.reconcileTwice()
+				f.expect("after the wait", 1, []bool{true}, true)
+				if !bytes.Equal(f.served, f.issued()) {
+					t.Fatal("the listener still presents the previous certificate")
+				}
+				if f.result.RequeueAfter <= kvRuntimePendingRequeue {
+					t.Fatalf("a renewed store is polled every %v", f.result.RequeueAfter)
+				}
+			})
+		})
+	}
+}
+
+// A server told to read files the kubelet has not replaced yet accepts the
+// previous ones again, so its answer alone does not end the renewal.
+func TestKeyValueRenewalWaitsForASlowNode(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := listeningTLSFixture(t)
+		f.renewCertificate()
+		f.slowNode = true
+		f.reconcileTwice()
+		time.Sleep(kvTLSProjectionWait)
+		f.reconcileTwice()
+		f.expect("files not replaced yet", 2, []bool{true}, true)
+		f.projectCertificate()
+		time.Sleep(kvTLSRefusedRetry)
+		f.reconcileTwice()
+		f.expect("the retry", 2, []bool{true, true}, true)
+		if !bytes.Equal(f.served, f.issued()) {
+			t.Fatal("the listener still presents the previous certificate")
+		}
+	})
+}
+
+// A listener that cannot be asked for its certificate keeps serving, and its
+// pod is asked for nothing: what it presents is unknown, not outdated.
+func TestKeyValueRenewalNeedsTheServedCertificate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := listeningTLSFixture(t)
+		f.renewCertificate()
+		f.servedErr = errors.New("dial tcp 10.0.0.7:6380: i/o timeout")
+		f.reconcileTwice()
+		f.expect("an unreachable listener", 0, nil, true)
+		f.servedErr = nil
+		f.reconcileTwice()
+		f.expect("once it answers", 1, nil, true)
 	})
 }
 
@@ -438,6 +580,7 @@ func TestKeyValueTLSListenerOpensWithoutTheAnnotation(t *testing.T) {
 		f.reconcileTwice()
 		f.expect("a denied annotation", 0, []bool{true, true}, false)
 		f.switchErr = nil
+		f.projectCertificate()
 		f.reconcileTwice()
 		f.expect("once the files are there", 0, []bool{true, true, true}, true)
 	})
