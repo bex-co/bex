@@ -1886,6 +1886,15 @@ class BoardTest(RemoteFixture):
         self.run_guard("start", "w2")  # a new run reviews every blocked item once
         self.assertEqual(self.board()["blocked"]["review"], ["113.md", "m3"])
 
+    def test_blocked_items_are_listed_again_once_a_day(self) -> None:
+        self.assertEqual(self.board()["blocked"]["review"], ["113.md", "m3"])
+        state = self.repo / ".git" / "loopx" / "board-w2.state"
+        for age, review in ((23 * 3600, []), (24 * 3600, ["113.md", "m3"]), (0, [])):
+            facts = json.loads(state.read_text())
+            facts["listed_at"] -= age
+            state.write_text(json.dumps(facts))
+            self.assertEqual(self.board()["blocked"]["review"], review, age)
+
     def test_a_due_routine_is_next_only_when_nothing_is_ready(self) -> None:
         self.write(".pm/w2/routine/README.md", "| name | command | every |\n| --- | --- | --- |\n| cli-qa | `/qa-find-bugs-cli w2` | 30m |\n")
         self.push("a routine")

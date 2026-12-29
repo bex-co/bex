@@ -264,6 +264,10 @@ STALE_SECONDS = 26 * 3600.0
 WAIT_MIN = 120.0
 WAIT_MAX = 1800.0
 WAIT_GIVE_UP = 24 * 3600.0
+# How often `board` lists every parked item again. A gate only production or an
+# upstream project clears, such as a node replacement, changes no file. No
+# longer than WAIT_GIVE_UP, so the `board` call after an idle exit lists them.
+REVIEW_AGAIN = 24 * 3600.0
 # Fetch may fail this long in a row (a sleeping laptop, a flaky network) before
 # the listener gives up; it keeps backing off normally meanwhile.
 WAIT_FETCH_GIVE_UP = 2 * 3600.0
@@ -1815,7 +1819,7 @@ def local_blocked(workstream: str) -> dict[str, str]:
 
 def blocked_review(workstream: str, limits: Limits, ready: list[str]) -> tuple[list[str], int, int]:
     """Blocked items whose content changed since `board` last listed them, the count of the rest,
-    and the count of those LIMITS leave out.
+    and the count of those LIMITS leave out. Every REVIEW_AGAIN, all of them count as changed.
 
     An item in READY is listed there instead, and counted in neither of the
     first two. One left out stays unlisted, for a run that takes it.
@@ -1823,10 +1827,13 @@ def blocked_review(workstream: str, limits: Limits, ready: list[str]) -> tuple[l
     parked = local_blocked(workstream) if is_private(workstream) else committed_blocked(workstream)
     current = {name: sha for name, sha in parked.items() if limits.take(name)}
     path = board_state_path(workstream)
-    seen = read_json(path).get("blocked")
-    seen = seen if isinstance(seen, dict) else {}
+    state = read_json(path)
+    seen, listed_at = state.get("blocked"), state.get("listed_at")
+    if not isinstance(seen, dict) or not isinstance(listed_at, (int, float)) or time.time() - listed_at >= REVIEW_AGAIN:
+        seen, listed_at = {}, time.time()
     review = sorted((name for name, sha in current.items() if seen.get(name) != sha and name not in ready), key=natural)
-    write_json(path, {"blocked": {name: sha for name, sha in seen.items() if name in parked} | current})
+    blocked = {name: sha for name, sha in seen.items() if name in parked} | current
+    write_json(path, {"blocked": blocked, "listed_at": listed_at})
     unchanged = sum(1 for name in current if name not in ready) - len(review)
     return review, unchanged, len(parked) - len(current)
 
