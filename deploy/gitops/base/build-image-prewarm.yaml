@@ -37,6 +37,15 @@ spec:
       labels:
         app: build-image-prewarm
     spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The image names no user, so without this the loop below runs as root.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65535
+        runAsGroup: 65535
+        seccompProfile:
+          type: RuntimeDefault
       nodeSelector:
         bex.co/pool: tenant
       # ADR060 D8 (2026-08-15) tainted bex-tenant-lg / bex-tenant-burst with
@@ -72,3 +81,6 @@ spec:
               memory: 32Mi
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

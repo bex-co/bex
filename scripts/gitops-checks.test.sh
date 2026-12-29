@@ -127,6 +127,17 @@ refuses $host "RoleBinding opensandbox-snapshot/opensandbox-snapshot-jobs lets o
 refuses $host "RoleBinding bex-system/bex-operator-backup-minter lets bex-system/bex-controller-manager create Pods where Pod Security admits privileged Pods" \
   '(select(.kind == "RoleBinding" and .metadata.name == "bex-operator-backup-minter") | .roleRef) = {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "edit"}' prod-apps
 refuses $host "the policy's refusedPods is not a literal of quoted strings" "$(variable refusedPods '"params.pods"')" prod-apps
+hardened=gitops-pods-are-hardened
+prewarm='select(.kind == "DaemonSet" and .metadata.name == "build-image-prewarm")'
+for edit in "del($prewarm | .spec.template.spec.securityContext.runAsNonRoot)" \
+  "($prewarm | .spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem) = false" \
+  "del($prewarm | .spec.template.spec.automountServiceAccountToken)"; do
+  refuses $hardened "extra:   bex-system/build-image-prewarm" "$edit" prod-apps
+done
+refuses $hardened "extra:   bex-system/coredns" \
+  '(select(.kind == "Deployment" and .metadata.name == "coredns") | .metadata.namespace) = "bex-system"' prod-apps
+refuses $hardened "missing: kube-system/seccomp-profiles" \
+  'del(select(.kind == "DaemonSet" and .metadata.name == "seccomp-profiles"))' prod-apps
 refuses client-side-applied-objects-fit-annotation "ConfigMap monitoring/prometheus-alerting-rules is" \
   'del(select(.kind == "ConfigMap" and .metadata.name == "prometheus-alerting-rules") | .metadata.annotations)' prod-apps
 edge=edge-pods-memory-is-bounded

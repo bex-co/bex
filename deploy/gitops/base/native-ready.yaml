@@ -44,6 +44,14 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      # The copy's files that this pod reads are world-readable
+      # (scripts/lib/native_ready.py), so it needs no root.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65535
+        runAsGroup: 65535
+        seccompProfile:
+          type: RuntimeDefault
       # Only the build pools' Machines have this label (infra/clusterapi). A
       # taint alone cannot place a pod, and the serving nodes have no use for
       # the copy.
@@ -76,8 +84,6 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-            seccompProfile:
-              type: RuntimeDefault
           volumeMounts:
             - name: native-ready
               mountPath: /native-ready
