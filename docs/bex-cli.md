@@ -21,9 +21,11 @@ Both channels consume the `bex-cli/v*` GitHub releases: when such a tag is publi
 ```bash
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.sigstore.json \
-  --certificate-identity-regexp 'github.com/bex-co/bex/.github/workflows/cli-release.yml' \
+  --certificate-identity-regexp '^https://github\.com/bex-co/bex/\.github/workflows/cli-release\.yml@refs/tags/bex-cli/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+Then check the archive you downloaded: `sha256sum --ignore-missing -c checksums.txt` (macOS: `shasum -a 256 --ignore-missing -c checksums.txt`).
 
 For a checkout, build the same binary locally:
 

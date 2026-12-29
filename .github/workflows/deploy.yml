@@ -565,7 +565,7 @@ jobs:
       # legs ride the digest build-push-action just emitted, so a tag can never be
       # re-pointed under a signature. Verify a pulled image with:
       #   cosign verify \
-      #     --certificate-identity-regexp 'https://github.com/bex-co/bex/.github' \
+      #     --certificate-identity 'https://github.com/bex-co/bex/.github/workflows/deploy.yml@refs/heads/main' \
       #     --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
       #     ghcr.io/bex-co/bex-operator@sha256:<digest>
       # CNB tenant images (in-cluster BuildKit → internal Zot) are deferred: no OIDC

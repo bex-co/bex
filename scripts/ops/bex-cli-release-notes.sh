@@ -194,9 +194,11 @@ cat <<EOF
 \`\`\`bash
 cosign verify-blob checksums.txt \\
   --bundle checksums.txt.sigstore.json \\
-  --certificate-identity-regexp 'github.com/bex-co/bex/.github/workflows/cli-release.yml' \\
+  --certificate-identity "https://github.com/bex-co/bex/.github/workflows/cli-release.yml@refs/tags/bex-cli/v${VERSION}" \\
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 \`\`\`
+
+Then check the archive you downloaded: \`sha256sum --ignore-missing -c checksums.txt\` (macOS: \`shasum -a 256 --ignore-missing -c checksums.txt\`).
 
 **Full changelog**: ${compare_url}
 EOF

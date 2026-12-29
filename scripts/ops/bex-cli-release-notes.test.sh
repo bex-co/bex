@@ -51,8 +51,8 @@ check() {
   out="$(cd "$tmp/repo" && VERSION=0.2.1 bash scripts/ops/bex-cli-release-notes.sh "$@" 2>&1)"
   got=$?
   set -e
-  if [ "$got" -ne "$want" ] || ! grep -qF "$needle" <<<"$out" ||
-    { [ -n "$absent" ] && grep -qF "$absent" <<<"$out"; }; then
+  if [ "$got" -ne "$want" ] || ! grep -qF -- "$needle" <<<"$out" ||
+    { [ -n "$absent" ] && grep -qF -- "$absent" <<<"$out"; }; then
     echo "FAIL: $label — exit $got (want $want): $out" >&2
     fails=$((fails + 1))
   else
@@ -70,6 +70,9 @@ check "the wrong-prefix tag never moves the base" 0 "bex-cli/v0.2.0...bex-cli/v0
 check "internal CLI churn is counted, not bulleted" 0 "internal" "touch up help text" HEAD
 check "install and upgrade guidance is present" 0 "bex upgrade" "" HEAD
 check "the verify command is present" 0 "cosign verify-blob" "" HEAD
+check "the verify command pins this release's exact identity" 0 \
+  '--certificate-identity "https://github.com/bex-co/bex/.github/workflows/cli-release.yml@refs/tags/bex-cli/v0.2.1"' \
+  "--certificate-identity-regexp" HEAD
 check "tap mode keeps the bex subject" 0 "bex 0.2.1" "" --tap HEAD
 check "tap mode is plain text" 0 "What's new:" "#" --tap HEAD
 
@@ -160,6 +163,30 @@ if [ "$shallow_rc" -eq 0 ] || ! grep -qF "shallow clone" <<<"$shallow_out"; then
 else
   echo "ok: a shallow clone fails"
 fi
+
+# docs/bex-cli.md names no version, so its verify command carries
+# install-bex.sh's identity policy, byte for byte.
+identity_pattern() { sed -n "s/.*--certificate-identity-regexp '\([^']*\)'.*/\1/p" "$1"; }
+docs="$here/../../docs/bex-cli.md"
+installer_pattern="$(identity_pattern "$here/../install-bex.sh")"
+docs_pattern="$(identity_pattern "$docs")"
+if [ -n "$installer_pattern" ] && [ "$docs_pattern" = "$installer_pattern" ]; then
+  echo "ok: docs/bex-cli.md verifies with the installer's identity policy"
+else
+  echo "FAIL: docs/bex-cli.md verifies with '$docs_pattern', install-bex.sh with '$installer_pattern'" >&2
+  fails=$((fails + 1))
+fi
+# The signature covers checksums.txt alone, so both texts go on to the archive.
+# macOS has its own form: its sha256sum passes when no listed file is there.
+for archive_check in "sha256sum --ignore-missing -c checksums.txt" "shasum -a 256 --ignore-missing -c checksums.txt"; do
+  check "the notes print $archive_check" 0 "$archive_check" "" HEAD
+  if grep -qF "$archive_check" "$docs"; then
+    echo "ok: docs/bex-cli.md prints $archive_check"
+  else
+    echo "FAIL: docs/bex-cli.md does not print $archive_check" >&2
+    fails=$((fails + 1))
+  fi
+done
 
 [ "$fails" -eq 0 ] || exit 1
 echo "PASS: bex-cli-release-notes"

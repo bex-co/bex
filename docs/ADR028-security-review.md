@@ -52,12 +52,12 @@ No CRITICAL or HIGH vulnerabilities were found. The two HIGH-severity **rows** a
 
 ```bash
 cosign verify \
-  --certificate-identity-regexp 'https://github.com/bex-co/bex/.github' \
+  --certificate-identity 'https://github.com/bex-co/bex/.github/workflows/deploy.yml@refs/heads/main' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   ghcr.io/bex-co/bex-operator@sha256:<digest>
 cosign verify-attestation \
   --type spdxjson \
-  --certificate-identity-regexp 'https://github.com/bex-co/bex/.github' \
+  --certificate-identity 'https://github.com/bex-co/bex/.github/workflows/deploy.yml@refs/heads/main' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   ghcr.io/bex-co/bex-operator@sha256:<digest>   # the in-toto SBOM attestation
 ```
