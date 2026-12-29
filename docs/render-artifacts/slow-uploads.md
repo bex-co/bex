@@ -253,15 +253,19 @@ Walked twice for [w37/071](../../.pm/w37/blocked/071.md) with a Free web service
 
 ## A connection with no request on it (w8-routine/567)
 
-**Captured:** 2026-12-29 23:11–23:19 UTC on `httpbin.onrender.com` (a web service), `wc3v.onrender.com` (a static site), `api.render.com` and `dashboard.render.com`, each connection its own, left alone after one answer. The clients are written by hand: HTTP/1.1 and HTTP/2 frames over TLS, with Python's `ssl` told to report an end with no TLS close, and HTTP/1.1 and HTTP/1.0 with `Connection: keep-alive` to port 80, whose answer is the `301` to HTTPS.
+**Captured:** 2026-12-29 23:11–23:31 UTC on `httpbin.onrender.com` (a web service), `wc3v.onrender.com` (a static site), `render.com`, `api.render.com` and `dashboard.render.com`, each connection its own, left alone after one answer. The clients are written by hand: HTTP/1.1 and HTTP/2 frames over TLS, with Python's `ssl` told to report an end with no TLS close, and HTTP/1.1 and HTTP/1.0 with `Connection: keep-alive` to port 80, whose answer is the `301` to HTTPS.
 
 | Connection | Render's edge |
 | --- | --- |
-| HTTP/1.1 over TLS, to all four hosts | a TLS close 399.9–400.1 s after the answer |
-| HTTP/2, to `httpbin.onrender.com` and `api.render.com` | `GOAWAY` (`NO_ERROR`) at 400.0–400.1 s, and the end with it, with no TLS close |
+| HTTP/1.1 over TLS, to all of them but `render.com` | a TLS close 399.3–400.1 s after the answer |
+| HTTP/2, to all five | `GOAWAY` (`NO_ERROR`) at 398.8–400.1 s, and the end with it, with no TLS close |
 | HTTP/2 that sent its preface and `SETTINGS` and no request | the same at 400.4 s |
-| HTTP/1.1 and HTTP/1.0 on port 80, to a web service and a static site | the end at 399.99–400.02 s |
-| a second request 300 s after the first, over HTTP/1.1, HTTP/2 and on port 80, and one after 390 s over HTTP/1.1 | served on the same connection |
+| HTTP/1.1 and HTTP/1.0 on port 80, to a web service and a static site | the end at 399.99–400.02 s on nine connections; a tenth had read none at 439 s |
+| a second request 300 s after the first, over HTTP/1.1, HTTP/2 and on port 80, and one after 390 s over HTTP/1.1 | served on the same connection, which ends 400 s after the second answer |
+| HTTP/2, one frame from the client 150 s after the answer: `PING`, `SETTINGS`, `WINDOW_UPDATE`, `PRIORITY` or one of an unknown type | the end 400 s after that frame, at 550.1 s |
+| HTTP/2, a `PING` every 60 s | still open at 800 s |
 | nothing sent after the handshake, or to port 80 | the end at 15.0 s ([§ How a cut ends](#how-a-cut-ends-w8-routine543)) |
 
-**bex ended** each of those at 180 s on production (`sbx-00000000000000000000--8080.onbex.co`, the same minutes): HTTP/1.1 over TLS and on port 80 at 179.96–180.00 s, and HTTP/2, with no request too, with the same `GOAWAY` at 180.0–180.3 s. That was Traefik's default. `api.bex.co` and `dashboard.bex.co`, which are behind Cloudflare, read 400.1–400.4 s, as Render's own do. **bex's edge** now waits 400 s too: `respondingTimeouts.idleTimeout` on both entrypoints ([ADR022 § An idle connection](../ADR022-tenant-isolation.md#an-idle-connection-w8-routine567-2026-12-29)). After an HTTP/2 connection's `GOAWAY` bex ends it a second later, with a TLS close, where Render ends it at once with none; the client has been told by then not to use it.
+**bex ended** each of those at 180 s on production (`sbx-00000000000000000000--8080.onbex.co`, the same minutes): HTTP/1.1 over TLS and on port 80 at 179.96–180.00 s, and HTTP/2, with no request too, with the same `GOAWAY` at 180.0–180.3 s. That was Traefik's default. `api.bex.co` and `dashboard.bex.co`, which are behind Cloudflare, read 400.1–400.4 s, as Render's own do. **bex's edge** now waits 400 s too: `respondingTimeouts.idleTimeout` on both entrypoints ([ADR022 § An idle connection](../ADR022-tenant-isolation.md#an-idle-connection-w8-routine567-2026-12-29)). After an HTTP/2 connection's `GOAWAY` bex ends it a second later, with a TLS close, where Render ends it at once with none; the client has been told by then not to use it. bex counts the 400 s from the last answer whatever frames the client sends after it ([w8-routine/570](../../.pm/w8-routine/570.md)).
+
+**Walked on production** on 2026-12-29 23:29–23:36 UTC, once Argo had rolled the tenant Traefik onto `f5dd1e32b8`'s values (a connection opened at 23:27:20 UTC, three minutes after the push, was the first to outlast 180 s), beside `httpbin.onrender.com` in the same minutes: four connections over HTTP/1.1, one over HTTP/1.0 that asked for keep-alive and three on port 80 ended 400.0–400.1 s after the answer, five over HTTP/2 read `GOAWAY` at 400.0–400.1 s and one with no request at 400.4 s, and Render's four read 400.0–400.1 s. A second request was served on the same connection 300 s after the first over HTTP/1.1, HTTP/2 and on port 80, and 390 s after it over HTTP/1.1. A connection that sent nothing still ended at 15.2 s.
