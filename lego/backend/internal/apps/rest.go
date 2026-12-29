@@ -1464,6 +1464,10 @@ func (s *Service) patchService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, dryRun := r.PathValue("id"), core.DryRunRequested(r, req.DryRun)
+	if err := s.judgePatchRepo(r.Context(), id, dryRun, req); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	patch, err := req.servicePatch(r.Context())
 	if err != nil {
 		core.WriteErr(w, s.refuseServicePatch(r.Context(), id, dryRun, err))
@@ -1490,6 +1494,41 @@ func (s *Service) patchService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	core.WriteJSON(w, http.StatusOK, s.restService(r.Context(), app))
+}
+
+// repo is the repository the body names, nil for none: one of a host of
+// repoHosts sent without a scheme is its https URL, as on a create.
+func (req patchServiceRequest) repo() *string {
+	if req.Repo == nil {
+		return nil
+	}
+	return ptr.To(withRepoScheme(strings.TrimSpace(*req.Repo)))
+}
+
+// judgePatchRepo is Render's service update's answer to a repo its create does
+// not take (createSource.repoIsRefused), in the create's words: judged after a
+// plan it does not know, and before the name and the branch (read live
+// 2026-12-29, w7/126). The repo a read of the service answers is no change,
+// so one built from another host can still be edited (w7/125). Beside an image
+// the patch keeps bex's refusal of the two together.
+func (s *Service) judgePatchRepo(ctx context.Context, id string, dryRun bool, req patchServiceRequest) error {
+	repo := req.repo()
+	if req.Image != nil || !(createSource{repo: repo}).repoIsRefused() {
+		return nil
+	}
+	if req.ServiceDetails != nil && req.ServiceDetails.Plan.Set {
+		if _, err := normalizeTierOrPlan(req.ServiceDetails.Plan.Value); err != nil {
+			return nil // the plan's own refusal answers
+		}
+	}
+	a, err := s.authorizeRefusedPatch(ctx, id, dryRun)
+	if err != nil {
+		return err
+	}
+	if *repo != "" && *repo == store.RedactRepoURL(a.Spec.Repo) {
+		return nil
+	}
+	return resourcemeta.ServiceCreateRepoInvalid(*repo)
 }
 
 // servicePatch is the body's whole wire-to-ServicePatch step: its refusals,
@@ -1531,7 +1570,7 @@ func (req patchServiceRequest) toServicePatch(f patchFields, maintenanceMode *Ma
 		// REST-only (divergence): Render's PATCH source object. MCP's
 		// update_service carries branch/registryCredentialId but has no
 		// repo/image/imageOwnerId argument.
-		Repo:                 req.Repo,
+		Repo:                 req.repo(),
 		Image:                f.image,
 		ImageOwnerID:         f.imageOwnerID,
 		Branch:               req.Branch,
@@ -1752,9 +1791,9 @@ func (c createSource) refusal() error {
 // repoIsRefused reports whether the repo sent is anything but the https URL of
 // a repository on one of repoHosts: an empty one, an SSH URL, another host's,
 // or a page of a Git host that is no repository. Render answers them all alike
-// (read live 2026-12-29, w7/116). Only a new service is judged so (w7/125):
-// one already built from another host keeps deploying, and an update, GraphQL
-// and Blueprints keep taking what bex can clone.
+// (read live 2026-12-29, w7/116), on an update too (judgePatchRepo). A service
+// already built from another host keeps deploying (w7/125), and GraphQL, MCP's
+// update_service and Blueprints keep taking what bex can clone.
 func (c createSource) repoIsRefused() bool {
 	if c.repo == nil {
 		return false

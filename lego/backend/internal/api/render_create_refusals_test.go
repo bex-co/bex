@@ -27,6 +27,8 @@ import (
 	"strings"
 	"testing"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -48,6 +50,7 @@ const (
 	readW6439   = "read w6/439 2026-12-27"
 	readW7M1100 = "read w7/m1100 2026-12-28" // Render's MCP server's source, no call
 	readW7116   = "read w7/116 2026-12-29"
+	readW7126   = "read w7/126 2026-12-29"
 
 	inferredW6M1169 = "inferred w6/m1169 2026-12-25"
 	inferredW6M1173 = "inferred w6/m1173 2026-12-27"
@@ -63,6 +66,7 @@ const (
 	bexRuleW7116   = "bex's rule w7/116 2026-12-29"
 	bexRuleW7123   = "bex's rule w7/123 2026-12-29"
 	bexRuleW7125   = "bex's rule w7/125 2026-12-29"
+	bexRuleW7126   = "bex's rule w7/126 2026-12-29"
 )
 
 var refusalSource = regexp.MustCompile(`^(read|inferred|bex's rule) w\d+/m?\d+ \d{4}-\d{2}-\d{2}$`)
@@ -87,14 +91,20 @@ type renderCreateRefusal struct {
 // server and checks the answer.
 func checkRenderCreateRefusals(t *testing.T, h http.Handler, path string, refusals []renderCreateRefusal) {
 	t.Helper()
+	checkRenderRefusals(t, h, http.MethodPost, path, refusals)
+}
+
+// checkRenderRefusals is checkRenderCreateRefusals for any method.
+func checkRenderRefusals(t *testing.T, h http.Handler, method, path string, refusals []renderCreateRefusal) {
+	t.Helper()
 	for _, tc := range refusals {
 		checkRefusalSource(t, tc.body, tc.source)
-		w := do(t, h, http.MethodPost, path, testToken, tc.body)
+		w := do(t, h, method, path, testToken, tc.body)
 		var refused struct{ Message string }
 		_ = json.Unmarshal(w.Body.Bytes(), &refused)
 		status := cmp.Or(tc.status, http.StatusBadRequest)
 		if w.Code != status || refused.Message != tc.want {
-			t.Errorf("POST %s %s = %d %s, want %d %q", path, tc.body, w.Code, strings.TrimSpace(w.Body.String()), status, tc.want)
+			t.Errorf("%s %s %s = %d %s, want %d %q", method, path, tc.body, w.Code, strings.TrimSpace(w.Body.String()), status, tc.want)
 		}
 	}
 }
@@ -396,6 +406,70 @@ func TestRenderServiceCreatesAnswerANameInUseInRendersWords(t *testing.T) {
 	var services appv1alpha1.AppList
 	if err := base.Client.List(context.Background(), &services); err != nil || len(services.Items) != 3 {
 		t.Fatalf("the refused calls left %d services (%v), want the two there were and the one the secret file's refusal leaves", len(services.Items), err)
+	}
+}
+
+// TestRenderServiceUpdateAnswersItsRefusalsInRendersWords is Render's live
+// read of `PATCH /v1/services/{id}` with a repo it does not take (2026-12-29,
+// w7/126) through the composed server: the create's sentence, before the name
+// and the branch, with nothing saved. A service already built from another host
+// still takes its own repo, and GraphQL keeps bex's words. A rename to a name
+// in use is TestPGRenderNamesAreKeptAsTyped's.
+func TestRenderServiceUpdateAnswersItsRefusalsInRendersWords(t *testing.T) {
+	const (
+		stored  = "https://github.com/acme/app"
+		other   = "https://codeberg.org/acme/app"
+		formats = ". Accepted formats are: https://github.com/{namespace}/{repository}, https://gitlab.com/{namespace}/{repository}, https://bitbucket.org/{namespace}/{repository}, or https://cursor.com/codebase/{namespace}/{repository}. You may pass in a branch in the branch field."
+		badRepo = "passed in repository URL is invalid or unfetchable"
+		page    = `"repo":"https://github.com/acme"`
+	)
+	service := func(name, repo string) *appv1alpha1.App {
+		a := sampleApp(core.CRName("tea-cli", name))
+		a.Namespace = "tea-cli"
+		a.Labels = map[string]string{core.LabelTenant: "tea-cli", core.LabelServiceName: name}
+		a.Spec.Repo, a.Spec.Branch, a.Spec.Image = repo, "main", ""
+		return a
+	}
+	web, old := service("web", stored), service("old", other)
+	base := &core.Base{Client: fakeClient(web, old), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"}}
+	h, srv := serverWith(t, base, Deps{APIKeys: newFakeKeyStore(), Region: "fsn1"})
+	srv.Apps.GitHub = nil // no test repository is read over the network
+
+	checkRenderRefusals(t, h, http.MethodPatch, "/v1/services/"+web.Name, []renderCreateRefusal{
+		{body: `{` + page + `}`, want: badRepo + formats, source: readW7126},
+		{body: `{"repo":"https://github.com/acme/app/tree/main"}`, want: badRepo + formats, source: readW7126},
+		{body: `{"repo":""}`, want: badRepo + ": " + formats, source: readW7126},
+		{body: `{"repo":"not-a-url"}`, want: badRepo + ": https://not-a-url" + formats, source: readW7126},
+		{body: `{"repo":"` + other + `"}`, want: badRepo + formats, source: readW7126},
+		{body: `{"repo":"git@github.com:acme/app.git"}`, want: badRepo + formats, source: readW7126},
+		{body: `{` + page + `,"name":"old"}`, want: badRepo + formats, source: readW7126},
+		{body: `{` + page + `,"name":""}`, want: badRepo + formats, source: readW7126},
+		{body: `{` + page + `,"branch":"no-such-branch"}`, want: badRepo + formats, source: readW7126},
+		{body: `{` + page + `,"dryRun":true}`, want: badRepo + formats, source: bexRuleW7126},
+	})
+	// Render judges the plan first, so its refusal is not the repo's.
+	if w := do(t, h, http.MethodPatch, "/v1/services/"+web.Name, testToken, `{`+page+`,"serviceDetails":{"plan":"nope"}}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "plan") || strings.Contains(w.Body.String(), badRepo) {
+		t.Errorf("PATCH of a page beside an unknown plan = %d %s, want the plan's refusal", w.Code, strings.TrimSpace(w.Body.String()))
+	}
+	if w := do(t, h, http.MethodPatch, "/v1/services/srv-absent", testToken, `{`+page+`}`); w.Code != http.StatusNotFound {
+		t.Errorf("PATCH of a page on a service that is not there = %d %s, want 404", w.Code, strings.TrimSpace(w.Body.String()))
+	}
+	checkGraphQLRefusals(t, h, map[string]string{
+		`setRepo(id: "` + web.Name + `", repo: "not-a-url")`: store.RepoRule,
+	})
+
+	for _, tc := range []struct{ service, body, repo string }{
+		{web.Name, `{"repo":"github.com/acme/app"}`, stored},
+		{old.Name, `{"repo":"` + other + `","branch":"release"}`, other},
+	} {
+		w := do(t, h, http.MethodPatch, "/v1/services/"+tc.service, testToken, tc.body)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"repo":"`+tc.repo+`"`) {
+			t.Errorf("PATCH %s = %d %s, want it saved with %s", tc.body, w.Code, strings.TrimSpace(w.Body.String()), tc.repo)
+		}
+	}
+	var after appv1alpha1.App
+	if err := base.Client.Get(context.Background(), client.ObjectKeyFromObject(web), &after); err != nil || after.Spec.Repo != stored || after.Spec.Branch != "main" || after.Spec.DisplayName != web.Spec.DisplayName {
+		t.Errorf("the refused updates left repo %q, branch %q, name %q (%v)", after.Spec.Repo, after.Spec.Branch, after.Spec.DisplayName, err)
 	}
 }
 

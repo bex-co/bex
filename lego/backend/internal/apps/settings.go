@@ -904,16 +904,23 @@ func (s *Service) ApplyServicePatch(ctx context.Context, id string, p ServicePat
 // authz refusal (with its denied audit row) and a service that does not exist
 // is not found, whatever the arguments.
 func (s *Service) refuseServicePatch(ctx context.Context, id string, dryRun bool, refusal error) error {
+	if _, err := s.authorizeRefusedPatch(ctx, id, dryRun); err != nil {
+		return err
+	}
+	return refusal
+}
+
+// authorizeRefusedPatch reads service id for an adapter that refuses a patch
+// of it before ApplyServicePatch runs, authorized as the patch would be. Only
+// a denial leaves an audit row.
+func (s *Service) authorizeRefusedPatch(ctx context.Context, id string, dryRun bool) (*appv1alpha1.App, error) {
 	verb, rel := "apps.ApplyServicePatch", core.RelCanCreate
 	if dryRun {
 		verb, rel = "apps.ApplyServicePatchDryRun", core.RelCanView
 	} else {
 		ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	}
-	if _, err := s.AuthorizeAppAs(ctx, verb, rel, id); err != nil {
-		return err
-	}
-	return refusal
+	return s.AuthorizeAppAs(ctx, verb, rel, id)
 }
 
 func (s *Service) publishServicePatch(ctx context.Context, id string, p ServicePatch, read *appv1alpha1.App) (AppView, error) {

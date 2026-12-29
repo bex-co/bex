@@ -108,7 +108,7 @@ func ServiceCreateRepoRequired(using string) error {
 // live 2026-12-27 and 2026-12-29, w6/436, w7/116). An empty one, one that is
 // no URL, an SSH URL, another host's, and a page of a Git host that is no
 // repository all answer it. Render reads a value with no scheme as an https
-// URL.
+// URL. Its service update answers a repo so too (read live 2026-12-29, w7/126).
 func ServiceCreateRepoInvalid(repo string) error {
 	refusal := "passed in repository URL is invalid or unfetchable"
 	switch {
