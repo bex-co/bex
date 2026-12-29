@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,6 +147,40 @@ func TestKeyValueWithAFailedCertificateIsAvailable(t *testing.T) {
 	}
 	if kv.Status.Phase != appv1alpha1.KVPhaseReady {
 		t.Fatalf("failed certificate: phase %s, want ready", kv.Status.Phase)
+	}
+}
+
+// The health pass returns every childHealthRequeue: only a pass that changed
+// the store's status logs "keyvalue reconciled" (w37/076).
+func TestKeyValueReconciledLogsOnlyAChangedStatus(t *testing.T) {
+	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-log", Namespace: "default", Generation: 1}}
+	r, sts := readyKeyValueFixture(t, kv)
+	var log capturedLog
+	ctx := log.into(context.Background())
+	for _, step := range []struct {
+		name      string
+		suspended bool
+		lines     int
+	}{
+		{"becomes ready", false, 1},
+		{"a repeat pass", false, 0},
+		{"suspends", true, 1},
+		{"a repeat pass while suspended", true, 0},
+		{"resumes", false, 1},
+		{"a repeat pass after resuming", false, 0},
+	} {
+		before := strings.Count(log.String(), `"keyvalue reconciled"`)
+		kv.Spec.Suspended = step.suspended
+		result, err := r.updateKeyValueReadiness(ctx, kv, sts, 1, "sha256:rev")
+		if err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if got := strings.Count(log.String(), `"keyvalue reconciled"`) - before; got != step.lines {
+			t.Fatalf("%s: logged %d lines, want %d:\n%s", step.name, got, step.lines, log.String())
+		}
+		if result.RequeueAfter != childHealthRequeue {
+			t.Fatalf("%s: requeue = %v, want the %v health pass", step.name, result.RequeueAfter, childHealthRequeue)
+		}
 	}
 }
 

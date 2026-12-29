@@ -302,7 +302,11 @@ func (r *AppReconciler) diskBackupCronJobSpec(app *appv1alpha1.App) batchv1.Cron
 		StartingDeadlineSeconds: ptr.To(int64(appv1alpha1.DiskBackupStartingDeadline / time.Second)),
 		// A second run while one is still uploading would read the volume twice
 		// and race the retention sweep.
-		ConcurrencyPolicy:          batchv1.ForbidConcurrent,
+		ConcurrencyPolicy: batchv1.ForbidConcurrent,
+		// The API server stores false when this is unset, and CreateOrUpdate
+		// then finds a difference on every pass (w37/076). A suspended service
+		// keeps its nightly snapshot: its volume is what it keeps.
+		Suspend:                    new(false),
 		FailedJobsHistoryLimit:     new(int32(3)),
 		SuccessfulJobsHistoryLimit: new(int32(3)),
 		JobTemplate: batchv1.JobTemplateSpec{

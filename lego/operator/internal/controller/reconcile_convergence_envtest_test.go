@@ -27,6 +27,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -168,6 +169,13 @@ var convergenceKinds = []schema.GroupVersionKind{
 	{Group: "traefik.io", Version: "v1alpha1", Kind: "Middleware"},
 }
 
+// convergenceDiskSnapshots is a configured snapshot store, so a disk-bearing
+// App reconciles its nightly backup CronJob.
+var convergenceDiskSnapshots = DiskSnapshotStore{
+	Endpoint: "https://s3.example.invalid", Bucket: "bex-disk-snapshots", Prefix: "disks",
+	S3Secret: "bex-disk-snapshot-s3", AgePublicKey: "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsxfa9d",
+}
+
 // ownedResourceVersions maps "Kind/name" to resourceVersion for every object in
 // ns that owner controls.
 func ownedResourceVersions(ctx context.Context, owner client.Object, ns string) map[string]string {
@@ -269,9 +277,10 @@ var _ = Describe("Reconcile convergence (w7/m84)", func() {
 
 	It("writes nothing on a redundant App reconcile, for every workload shape", func() {
 		for _, tc := range []struct {
-			name string
-			spec appv1alpha1.AppSpec
-			owns []string
+			name      string
+			spec      appv1alpha1.AppSpec
+			owns      []string
+			snapshots bool
 		}{
 			{name: "converge-web", owns: []string{"Deployment", "Service"}, spec: appv1alpha1.AppSpec{
 				Image: "ghcr.io/example/web:v1", Port: 3000, HealthCheckPath: "/healthz",
@@ -306,11 +315,20 @@ var _ = Describe("Reconcile convergence (w7/m84)", func() {
 				Image: "ghcr.io/example/cron:v1", Type: appv1alpha1.TypeCronJob,
 				Schedule: "*/5 * * * *", Suspended: true,
 			}},
+			// A disk brings its nightly snapshot CronJob, whose spec once left
+			// Suspend for the API server to default (w37/076).
+			{name: "converge-disk", owns: []string{"Deployment", "Service", "CronJob"}, snapshots: true, spec: appv1alpha1.AppSpec{
+				Image: "ghcr.io/example/disk:v1", Port: 3000, Tier: "starter",
+				Disk: &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 10},
+			}},
 		} {
 			rec := &writeRecorder{Client: k8sClient, recordStatus: tc.spec.Type == appv1alpha1.TypeCronJob}
 			r := &AppReconciler{
 				Client: rec, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes,
 				BaseDomain: "example.test", ClusterIssuer: "letsencrypt-staging",
+			}
+			if tc.snapshots {
+				r.DiskSnapshots, r.BackupHelperImage = convergenceDiskSnapshots, "ghcr.io/bex-co/bex:test"
 			}
 			nn := types.NamespacedName{Name: tc.name, Namespace: namespace}
 			app := &appv1alpha1.App{
@@ -328,6 +346,116 @@ var _ = Describe("Reconcile convergence (w7/m84)", func() {
 			Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
 			deleteOwner(ctx, app, run)
 		}
+	})
+
+	// The skipped write must never hide a real change (w37/076): each change
+	// below rewrites the disk's backup CronJob on the next pass, and the pass
+	// after that writes nothing again.
+	It("rewrites a disk's backup CronJob on each real change, and only then", func() {
+		const name = "converge-disk-changes"
+		owns := []string{"Deployment", "Service", "CronJob"}
+		rec := &writeRecorder{Client: k8sClient}
+		r := &AppReconciler{
+			Client: rec, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes,
+			DiskSnapshots: convergenceDiskSnapshots, BackupHelperImage: "ghcr.io/bex-co/bex:test",
+		}
+		nn := types.NamespacedName{Name: name, Namespace: namespace}
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec: appv1alpha1.AppSpec{
+				Image: "ghcr.io/example/disk:v1", Port: 3000, Tier: "starter",
+				Disk: &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 10},
+			},
+		}
+		Expect(k8sClient.Create(ctx, app)).To(Succeed())
+		run := func() (ctrl.Result, error) {
+			return r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+		}
+		cronKey := types.NamespacedName{Name: diskBackupName(name), Namespace: namespace}
+		stored := func() *batchv1.CronJob {
+			GinkgoHelper()
+			cron := &batchv1.CronJob{}
+			Expect(k8sClient.Get(ctx, cronKey, cron)).To(Succeed())
+			return cron
+		}
+		snapshot := func(cron *batchv1.CronJob) *corev1.Container {
+			return &cron.Spec.JobTemplate.Spec.Template.Spec.Containers[0]
+		}
+		env := func(cron *batchv1.CronJob, key string) string {
+			for _, e := range snapshot(cron).Env {
+				if e.Name == key {
+					return e.Value
+				}
+			}
+			return ""
+		}
+		// drift edits the stored CronJob the way a person or another controller
+		// would; editApp is the owner changing the service.
+		drift := func(edit func(*batchv1.CronJob)) func() {
+			return func() {
+				cron := stored()
+				edit(cron)
+				Expect(k8sClient.Update(ctx, cron)).To(Succeed())
+			}
+		}
+		editApp := func(edit func(*appv1alpha1.App)) func() {
+			return func() {
+				Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+				edit(app)
+				Expect(k8sClient.Update(ctx, app)).To(Succeed())
+			}
+		}
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		Expect(divergence(ctx, rec, run, app, owns...)).To(BeEmpty())
+		schedule := stored().Spec.Schedule
+
+		for _, tc := range []struct {
+			change string
+			apply  func()
+			check  func(*batchv1.CronJob)
+		}{
+			{"the backup image", func() { r.BackupHelperImage = "ghcr.io/bex-co/bex:next" }, func(cron *batchv1.CronJob) {
+				Expect(snapshot(cron).Image).To(Equal("ghcr.io/bex-co/bex:next"))
+			}},
+			{"the disk's size", editApp(func(app *appv1alpha1.App) { app.Spec.Disk.SizeGB = 20 }), func(cron *batchv1.CronJob) {
+				Expect(env(cron, "BEX_DISK_SIZE_GB")).To(Equal("20"))
+			}},
+			{"the service suspended", editApp(func(app *appv1alpha1.App) { app.Spec.Suspended = true }), func(cron *batchv1.CronJob) {
+				// No pod to sit beside: the snapshot only prefers its node.
+				affinity := cron.Spec.JobTemplate.Spec.Template.Spec.Affinity.PodAffinity
+				Expect(affinity.RequiredDuringSchedulingIgnoredDuringExecution).To(BeEmpty())
+				Expect(affinity.PreferredDuringSchedulingIgnoredDuringExecution).To(HaveLen(1))
+				Expect(cron.Spec.Suspend).To(HaveValue(BeFalse()), "a suspended service keeps its nightly snapshot")
+			}},
+			{"a schedule edited in place", drift(func(cron *batchv1.CronJob) { cron.Spec.Schedule = "0 0 * * *" }), func(cron *batchv1.CronJob) {
+				Expect(cron.Spec.Schedule).To(Equal(schedule))
+			}},
+			{"a retention edited in place", drift(func(cron *batchv1.CronJob) {
+				vars := snapshot(cron).Env
+				for i := range vars {
+					if vars[i].Name == "BEX_DISK_SNAPSHOT_RETAIN" {
+						vars[i].Value = "1"
+					}
+				}
+			}), func(cron *batchv1.CronJob) {
+				Expect(env(cron, "BEX_DISK_SNAPSHOT_RETAIN")).To(Equal("7"))
+			}},
+			{"a CronJob suspended in place", drift(func(cron *batchv1.CronJob) { cron.Spec.Suspend = new(true) }), func(cron *batchv1.CronJob) {
+				Expect(cron.Spec.Suspend).To(HaveValue(BeFalse()))
+			}},
+		} {
+			tc.apply()
+			rec.reset()
+			_, err := run()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(rec.sorted()).To(ContainElement("update CronJob/"+cronKey.Name), "%s must rewrite the backup CronJob", tc.change)
+			tc.check(stored())
+			Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+			Expect(divergence(ctx, rec, run, app, owns...)).To(BeEmpty(), "after %s, a repeat pass must write nothing", tc.change)
+		}
+
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		deleteOwner(ctx, app, run)
 	})
 
 	It("writes nothing on a redundant KeyValue reconcile, with and without backups", func() {

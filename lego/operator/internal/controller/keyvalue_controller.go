@@ -1355,10 +1355,15 @@ func (r *KeyValueReconciler) updateKeyValueReadiness(
 			Type: appv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: reason,
 			Message: message, ObservedGeneration: kv.Generation,
 		})
-		if err := updateStatusIfChanged(ctx, r.Client, kv); err != nil {
-			return ctrl.Result{}, err
+		// The health pass comes back every childHealthRequeue whether or not
+		// anything changed, so only a pass that wrote a changed status logs,
+		// as markRunning does for an App (w37/076).
+		if !statusUnchanged(ctx, r.Client, kv) {
+			if err := r.Status().Update(ctx, kv); err != nil {
+				return ctrl.Result{}, err
+			}
+			logf.FromContext(ctx).Info("keyvalue reconciled", "name", kv.Name, "host", kv.Status.Host, "suspended", kv.Spec.Suspended)
 		}
-		logf.FromContext(ctx).Info("keyvalue reconciled", "name", kv.Name, "host", kv.Status.Host, "suspended", kv.Spec.Suspended)
 		return ctrl.Result{RequeueAfter: childHealthRequeue}, nil
 	}
 
