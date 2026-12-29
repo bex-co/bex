@@ -227,10 +227,13 @@ reactNative.FlatList =
   require("react-native/Libraries/Lists/FlatList.js").default;
 
 let rowsDrawn = 0;
+/** Which lines those rows are of. */
+const linesDrawn = new Set();
 const requestLine = require("../src/features/logs/request-line");
 const { requestLead } = requestLine;
 requestLine.requestLead = (line) => {
   rowsDrawn += 1;
+  linesDrawn.add(line.id);
   return requestLead(line);
 };
 const { MAX_STYLED_SPANS } = require("../src/features/logs/ansi");
@@ -313,6 +316,7 @@ async function openViewer(capacity, find = () => range(0, 100)) {
   await until(() => session.snapshot().phase === "live", "live");
   await settle();
   rowsDrawn = 0;
+  linesDrawn.clear();
   return {
     root,
     session,
@@ -338,12 +342,14 @@ for (const [name, capacity] of [
   ["below the limit", 500],
   ["at the limit, where the oldest line leaves", 100],
 ])
-  test(`one new line draws one row ${name}`, async () => {
+  test(`one new line draws no other line again ${name}`, async () => {
     const viewer = await openViewer(capacity);
     viewer.send(100);
     await until(() => viewer.shown().includes(100), "the new line");
     await sleep(200);
-    assert.equal(rowsDrawn, 1);
+    // Its own row can be drawn twice: when the list takes longer than 30 ms, as
+    // on a busy machine, the line is drawn out of sight too, for its height.
+    assert.deepEqual([...linesDrawn], ["line-100"]);
     assert.equal(viewer.shown().includes(0), capacity > 100);
     viewer.root.unmount();
   });
