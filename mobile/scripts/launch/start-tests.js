@@ -209,7 +209,7 @@ test("a cold start still reaches the unavailable, denied and offline states", as
   await launched(async (a) => {
     const screen = await a.finish();
     assert.match(screen, /Try again/);
-    assert.match(screen, /Sign out/);
+    assert.match(screen, /Log out/);
   });
 });
 test("a workspace switch keeps its own loading screen until access is known", async () => {
