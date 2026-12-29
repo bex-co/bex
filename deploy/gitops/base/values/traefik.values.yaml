@@ -126,13 +126,14 @@ securityContext:
 # held body included, has been sent, and ends with the answer's header.
 #
 # Once an answer has started, Render's edge waits 6,000 s at most between two
-# reads from the app: an answer that then sends nothing that long ends where
-# it is, and one that keeps sending is not cut, however long it lasts
-# (w37/071). The default ServersTransport's responseGapTimeout, which bex's
-# Traefik build adds (deploy/traefik traefik-patches/0017), bounds each wait
-# for an answer's next bytes the same way on every route. Only the wait for
-# the app counts, so an upload, a stream that keeps sending, a long download
-# to a slow client and a WebSocket keep no bound from either.
+# reads from the app: an answer that then sends nothing that long ends as if
+# whole, and a WebSocket whose app sends nothing that long closes, while
+# either keeps going as long as the app keeps sending (w37/071). The default
+# ServersTransport's responseGapTimeout, which bex's Traefik build adds
+# (deploy/traefik traefik-patches/0017), bounds each wait for an app's next
+# bytes the same way on every route. Only the wait for the app counts, so an
+# upload, a stream that keeps sending and a long download to a slow client
+# keep no bound from either.
 additionalArguments:
   - --entryPoints.web.transport.respondingTimeouts.readHeaderTimeout=15s
   - --entryPoints.web.transport.respondingTimeouts.readGapTimeout=15s
@@ -260,15 +261,16 @@ image:
   # bytes, gzipped where it takes gzip (w8-routine/550), and a stream with
   # no type reads no Vary, and its header at once and its body as the app
   # wrote it when its first piece lags (w8-routine/552), and its transport
-  # ends an answer that has started and then sends nothing for the default
-  # ServersTransport's responseGapTimeout, as Render's edge does (w37/071)
+  # ends an answer that has started, as if whole, and a WebSocket, once the
+  # app sends nothing for the default ServersTransport's responseGapTimeout,
+  # as Render's edge does (w37/071)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.41-a60b8a052de4. The chart uses the version before
+  # traefik-3.7.17-bex.42-31510effba67. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:600cd851ce4cdedb2c254a0298efbd9e50a1bdd0a4fac1d780983a5d2af3acc0
+  tag: v3.7.17@sha256:e87ffe361043aa3c2e81d960a8ba9c5e69e632e4f8b283347f371945ab37a8be
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

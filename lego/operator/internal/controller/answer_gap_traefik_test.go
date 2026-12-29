@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/tls"
 	"fmt"
@@ -46,14 +47,16 @@ const answerGap = 2 * time.Second
 // bex's Traefik build, with the entrypoints, the default ServersTransport's
 // two waits and a web service's chain as in production, the waits scaled
 // down: an answer whose header and first bytes came and that then sends
-// nothing ends answerGap after its last byte, over HTTP/1.1 with its chunked
-// body unfinished and over HTTP/2 with its stream reset, and the app's
-// connection closes then; an answer that keeps sending, a pause shorter than
-// the gap between each two pieces, is passed on whole however long it lasts;
-// an app that never answers still gets the 524 at the wait for the header;
-// and a WebSocket silent past the gap keeps no bound. With the gap at 0 the
-// silent answers stay open and it fails, and bex.39 refuses the flag.
-// Opt-in: needs Docker.
+// nothing ends answerGap after its last byte as Render's edge ends it, as if
+// whole, over HTTP/1.1 with its chunked body's end and the connection kept
+// and over HTTP/2 with END_STREAM, and the app's connection closes then; an
+// answer that keeps sending, a pause shorter than the gap between each two
+// pieces, is passed on whole however long it lasts; an app that never
+// answers still gets the 524 at the wait for the header; and a WebSocket
+// whose app sends nothing for the gap closes with a TLS close, whatever the
+// client sends, while one whose app keeps sending is kept. With the gap at
+// 0 the silent answers and the WebSocket stay open and it fails, and bex.39
+// refuses the flag. Opt-in: needs Docker.
 func TestAnswerGapOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the answer gap of the deployed Traefik build")
@@ -94,24 +97,30 @@ func TestAnswerGapOnTheDeployedTraefik(t *testing.T) {
 	}
 	t.Run("the HTTP/1.1 end", func(t *testing.T) { checkSilentAnswerH1End(t, tlsBase) })
 	t.Run("the HTTP/2 end", func(t *testing.T) { checkSilentAnswerH2End(t, tlsBase) })
-	t.Run("a WebSocket", func(t *testing.T) { checkWebSocketKeepsNoWait(t, tlsBase) })
+	t.Run("a WebSocket its app leaves silent", func(t *testing.T) { checkSilentWebSocketEnds(t, tlsBase, origin) })
+	t.Run("a WebSocket its app keeps sending on", func(t *testing.T) { checkSendingWebSocketKept(t, tlsBase) })
 }
 
 // answerGapOrigin is the app behind the edge. /stall?id=&n= sends its header
 // and n pieces, one every half gap, then nothing, and records when its
 // connection ended; /drip sends a piece every half gap for three gaps and
-// ends; every other path is answerWaitOrigin's.
+// ends; /ws?id= answers an upgrade, then reads what the client sends and
+// sends nothing, and records when its connection ended; /wsdrip answers an
+// upgrade and sends a byte every half gap for three gaps; every other path
+// is answerWaitOrigin's.
 type answerGapOrigin struct {
+	t     *testing.T
 	wait  http.Handler
 	mu    sync.Mutex
 	ended map[string]time.Time
 }
 
 func newAnswerGapOrigin(t *testing.T) *answerGapOrigin {
-	return &answerGapOrigin{wait: answerWaitOrigin(t), ended: map[string]time.Time{}}
+	return &answerGapOrigin{t: t, wait: answerWaitOrigin(t), ended: map[string]time.Time{}}
 }
 
 func (o *answerGapOrigin) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+	id := req.URL.Query().Get("id")
 	switch req.URL.Path {
 	case "/stall", "/drip":
 		n, _ := strconv.Atoi(req.URL.Query().Get("n"))
@@ -133,14 +142,39 @@ func (o *answerGapOrigin) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		}
 		select {
 		case <-req.Context().Done():
-			o.mu.Lock()
-			o.ended[req.URL.Query().Get("id")] = time.Now()
-			o.mu.Unlock()
+			o.end(id)
 		case <-time.After(5 * answerGap):
+		}
+	case "/ws", "/wsdrip":
+		conn, buf, err := http.NewResponseController(rw).Hijack()
+		if err != nil {
+			o.t.Errorf("hijack: %v", err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(5 * answerGap))
+		_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+		_ = buf.Flush()
+		if req.URL.Path == "/wsdrip" {
+			for range 6 {
+				time.Sleep(answerGap / 2)
+				_, _ = buf.WriteString("s")
+				_ = buf.Flush()
+			}
+			return
+		}
+		if _, err := io.Copy(io.Discard, buf); err == nil {
+			o.end(id)
 		}
 	default:
 		o.wait.ServeHTTP(rw, req)
 	}
+}
+
+func (o *answerGapOrigin) end(id string) {
+	o.mu.Lock()
+	o.ended[id] = time.Now()
+	o.mu.Unlock()
 }
 
 // endedAt is when the app saw the connection of request id end.
@@ -157,6 +191,18 @@ func (o *answerGapOrigin) endedAt(id string) (time.Time, bool) {
 	}
 }
 
+// checkAppEnded: the app saw request id's connection end want after start.
+func checkAppEnded(t *testing.T, origin *answerGapOrigin, id string, start time.Time, want time.Duration) {
+	t.Helper()
+	at, ok := origin.endedAt(id)
+	if !ok {
+		t.Fatalf("the app's connection stayed open")
+	}
+	if d := at.Sub(start); d < want-200*time.Millisecond || d > want+1500*time.Millisecond {
+		t.Errorf("the app's connection ended after %v, want %v", d, want)
+	}
+}
+
 // pieces is what /stall and /drip send before they stop or end.
 func pieces(n int) string {
 	var b strings.Builder
@@ -166,13 +212,17 @@ func pieces(n int) string {
 	return b.String()
 }
 
+// answerGapID names one request to the origin.
+func answerGapID(t *testing.T) string {
+	return fmt.Sprintf("%s-%d", strings.ReplaceAll(t.Name(), "/", "-"), time.Now().UnixNano())
+}
+
 // checkSilentAnswerEnds: an answer that sends its header and n pieces, one
-// every half gap, and then nothing, ends a gap after its last piece, with
-// every piece passed on and the body unfinished; the app's connection
-// closes then too.
+// every half gap, and then nothing, ends a gap after its last piece as if
+// whole, with every piece passed on; the app's connection closes then.
 func checkSilentAnswerEnds(t *testing.T, rt http.RoundTripper, tlsBase string, origin *answerGapOrigin, n int) {
 	t.Helper()
-	id := fmt.Sprintf("%s-%d-%d", strings.ReplaceAll(t.Name(), "/", "-"), n, time.Now().UnixNano())
+	id := answerGapID(t)
 	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/stall?id=%s&n=%d", tlsBase, id, n), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -187,19 +237,13 @@ func checkSilentAnswerEnds(t *testing.T, rt http.RoundTripper, tlsBase string, o
 	body, err := io.ReadAll(resp.Body)
 	took := time.Since(start)
 	want := time.Duration(n-1)*answerGap/2 + answerGap
-	if resp.StatusCode != http.StatusOK || string(body) != pieces(n) || err == nil {
-		t.Errorf("got %d %q, error %v; want 200, the %d pieces, then the body cut", resp.StatusCode, body, err, n)
+	if resp.StatusCode != http.StatusOK || string(body) != pieces(n) || err != nil {
+		t.Errorf("got %d %q, error %v; want 200, the %d pieces, then the body's end", resp.StatusCode, body, err, n)
 	}
 	if took < want || took > want+1500*time.Millisecond {
 		t.Errorf("the answer ended after %v, want a gap after its last piece, %v", took, want)
 	}
-	at, ok := origin.endedAt(id)
-	if !ok {
-		t.Fatalf("the app's connection stayed open")
-	}
-	if d := at.Sub(start); d < want-200*time.Millisecond || d > want+1500*time.Millisecond {
-		t.Errorf("the app's connection ended after %v, want %v", d, want)
-	}
+	checkAppEnded(t, origin, id, start, want)
 }
 
 // checkSendingAnswerKept: an answer whose pieces come a half gap apart for
@@ -212,10 +256,9 @@ func checkSendingAnswerKept(t *testing.T, rt http.RoundTripper, tlsBase string) 
 	}
 }
 
-// checkSilentAnswerH1End reads how a cut HTTP/1.1 answer ends over TLS: its
-// pieces, no chunked body's end, and then the connection's end, which
-// Render's edge closes with a TLS close.
-func checkSilentAnswerH1End(t *testing.T, tlsBase string) {
+// edgeTLS12 dials the edge over TLS 1.2, whose alerts its records show, and
+// returns the connection and what it read.
+func edgeTLS12(t *testing.T, tlsBase string) (*tls.Conn, *recordingConn) {
 	t.Helper()
 	tcp, err := net.Dial("tcp", strings.TrimPrefix(tlsBase, "https://"))
 	if err != nil {
@@ -223,27 +266,49 @@ func checkSilentAnswerH1End(t *testing.T, tlsBase string) {
 	}
 	raw := &recordingConn{Conn: tcp}
 	conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, MaxVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
-	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(4 * answerGap))
+	t.Cleanup(func() { _ = conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(6 * answerGap))
+	return conn, raw
+}
+
+// checkSilentAnswerH1End reads how a cut HTTP/1.1 answer ends over TLS:
+// its piece, then the chunked body's end a gap later, with no TLS close,
+// and the connection serves the next request, as Render's edge keeps it.
+func checkSilentAnswerH1End(t *testing.T, tlsBase string) {
+	t.Helper()
+	conn, raw := edgeTLS12(t, tlsBase)
+	br := bufio.NewReader(conn)
 	start := time.Now()
 	_, _ = io.WriteString(conn, "GET /stall?id=h1-end&n=1 HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n")
-	answer, err := io.ReadAll(conn)
-	took := time.Since(start)
-	head, chunked, _ := bytes.Cut(answer, []byte("\r\n\r\n"))
-	if err != nil || !bytes.HasPrefix(head, []byte("HTTP/1.1 200 OK")) || !bytes.Contains(head, []byte("Transfer-Encoding: chunked")) ||
-		!bytes.Contains(chunked, []byte("piece 0\n")) || bytes.Contains(chunked, []byte("\r\n0\r\n")) {
-		t.Errorf("read %q (%v), want a 200, chunked, its piece and no end of its body", answer, err)
+	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !raw.alerted() {
-		t.Errorf("the connection ended with no TLS close, want Render's edge's TLS close")
+	body, err := io.ReadAll(resp.Body)
+	took := time.Since(start)
+	if err != nil || string(body) != pieces(1) || !slices.Equal(resp.TransferEncoding, []string{"chunked"}) || resp.Close {
+		t.Errorf("read %q (%v), chunked %v, close %v; want its piece and the chunked body's end on a kept connection",
+			body, err, resp.TransferEncoding, resp.Close)
 	}
 	if took < answerGap || took > answerGap+1500*time.Millisecond {
-		t.Errorf("the connection ended after %v, want the gap of %v", took, answerGap)
+		t.Errorf("the answer ended after %v, want the gap of %v", took, answerGap)
+	}
+	if raw.alerted() {
+		t.Errorf("the connection got a TLS close, want it kept")
+	}
+	_, _ = io.WriteString(conn, "GET /drip HTTP/1.1\r\nHost: probe.onbex.co\r\nConnection: close\r\n\r\n")
+	next, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
+	if err != nil {
+		t.Fatalf("the next request on the connection: %v", err)
+	}
+	if body, err := io.ReadAll(next.Body); err != nil || string(body) != pieces(6) {
+		t.Errorf("the next request on the connection: %d %q (%v), want 200 and its 6 pieces", next.StatusCode, body, err)
 	}
 }
 
-// checkSilentAnswerH2End reads how a cut HTTP/2 answer ends: its stream is
-// reset, and the connection serves the next stream.
+// checkSilentAnswerH2End reads how a cut HTTP/2 answer ends: its stream
+// ends with END_STREAM a gap after its piece, and the connection serves
+// the next stream.
 func checkSilentAnswerH2End(t *testing.T, tlsBase string) {
 	t.Helper()
 	conn, err := tls.Dial("tcp", strings.TrimPrefix(tlsBase, "https://"),
@@ -266,55 +331,98 @@ func checkSilentAnswerH2End(t *testing.T, tlsBase string) {
 			t.Fatal(err)
 		}
 	}
+	// readStream reads frames until stream ends, and returns its data.
+	readStream := func(stream uint32) []byte {
+		var data []byte
+		for {
+			f, err := fr.ReadFrame()
+			if err != nil {
+				t.Fatalf("stream %d: %v after %q", stream, err, data)
+			}
+			switch f := f.(type) {
+			case *http2.SettingsFrame:
+				if !f.IsAck() {
+					_ = fr.WriteSettingsAck()
+				}
+			case *http2.DataFrame:
+				if f.StreamID == stream {
+					data = append(data, f.Data()...)
+					if f.StreamEnded() {
+						return data
+					}
+				}
+			case *http2.RSTStreamFrame:
+				t.Fatalf("stream %d reset with %v after %q, want it ended", f.StreamID, f.ErrCode, data)
+			case *http2.GoAwayFrame:
+				t.Fatalf("GOAWAY %v after %q, want the stream ended alone", f.ErrCode, data)
+			}
+		}
+	}
 	_ = fr.WriteSettings()
 	start := time.Now()
 	request(1, "/stall?id=h2-end&n=1")
-	var data []byte
-	for {
-		f, err := fr.ReadFrame()
-		if err != nil {
-			t.Fatalf("stream 1: %v after %q", err, data)
-		}
-		switch f := f.(type) {
-		case *http2.SettingsFrame:
-			if !f.IsAck() {
-				_ = fr.WriteSettingsAck()
-			}
-			continue
-		case *http2.DataFrame:
-			data = append(data, f.Data()...)
-			if f.StreamEnded() {
-				t.Fatalf("stream 1 ended with %q, want it reset", data)
-			}
-			continue
-		case *http2.MetaHeadersFrame, *http2.WindowUpdateFrame, *http2.PingFrame:
-			continue
-		case *http2.RSTStreamFrame:
-			took := time.Since(start)
-			if f.StreamID != 1 || f.ErrCode != http2.ErrCodeInternal || string(data) != "piece 0\n" {
-				t.Errorf("stream %d reset with %v after %q, want stream 1 reset with INTERNAL_ERROR after its piece", f.StreamID, f.ErrCode, data)
-			}
-			if took < answerGap || took > answerGap+1500*time.Millisecond {
-				t.Errorf("the stream was reset after %v, want the gap of %v", took, answerGap)
-			}
-		case *http2.GoAwayFrame:
-			t.Fatalf("GOAWAY %v, want the stream reset alone", f.ErrCode)
-		default:
-			continue
-		}
-		break
+	if data := readStream(1); string(data) != pieces(1) {
+		t.Errorf("stream 1 ended with %q, want its piece", data)
+	}
+	if took := time.Since(start); took < answerGap || took > answerGap+1500*time.Millisecond {
+		t.Errorf("the stream ended after %v, want the gap of %v", took, answerGap)
 	}
 	request(3, "/drip")
-	for {
-		f, err := fr.ReadFrame()
-		if err != nil {
-			t.Fatalf("the next stream on the connection: %v", err)
+	if data := readStream(3); string(data) != pieces(6) {
+		t.Errorf("the next stream on the connection ended with %q, want its 6 pieces", data)
+	}
+}
+
+// edgeUpgrade sends a WebSocket upgrade for path over TLS 1.2 and returns
+// the connection once its 101 has come.
+func edgeUpgrade(t *testing.T, tlsBase, path string) (*tls.Conn, *recordingConn, *bufio.Reader, time.Time) {
+	t.Helper()
+	conn, raw := edgeTLS12(t, tlsBase)
+	start := time.Now()
+	_, _ = io.WriteString(conn, "GET "+path+" HTTP/1.1\r\nHost: probe.onbex.co\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"+
+		"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade: %v %v, want 101", resp, err)
+	}
+	return conn, raw, br, start
+}
+
+// checkSilentWebSocketEnds: a WebSocket whose app sends nothing after its
+// 101 closes a gap later with a TLS close and no frame, as Render's edge
+// ends one, though the client sends every third of a gap; the app's
+// connection closes then too.
+func checkSilentWebSocketEnds(t *testing.T, tlsBase string, origin *answerGapOrigin) {
+	t.Helper()
+	id := answerGapID(t)
+	conn, raw, br, start := edgeUpgrade(t, tlsBase, "/ws?id="+id)
+	go func() {
+		for range 6 {
+			if _, err := conn.Write([]byte("client")); err != nil {
+				return
+			}
+			time.Sleep(answerGap / 3)
 		}
-		if d, ok := f.(*http2.DataFrame); ok && d.StreamID == 3 && d.StreamEnded() {
-			return
-		}
-		if g, ok := f.(*http2.GoAwayFrame); ok {
-			t.Fatalf("GOAWAY %v before the next stream ended", g.ErrCode)
-		}
+	}()
+	got, err := io.ReadAll(br)
+	took := time.Since(start)
+	if len(got) != 0 || !raw.alerted() {
+		t.Errorf("read %q (%v), TLS close %v; want no byte, then a TLS close", got, err, raw.alerted())
+	}
+	if took < answerGap || took > answerGap+1500*time.Millisecond {
+		t.Errorf("the WebSocket closed after %v, want the gap of %v", took, answerGap)
+	}
+	checkAppEnded(t, origin, id, start, answerGap)
+}
+
+// checkSendingWebSocketKept: a WebSocket whose app sends a byte every half
+// gap for three gaps is kept.
+func checkSendingWebSocketKept(t *testing.T, tlsBase string) {
+	t.Helper()
+	_, _, br, _ := edgeUpgrade(t, tlsBase, "/wsdrip")
+	got := make([]byte, 6)
+	if _, err := io.ReadFull(br, got); err != nil || string(got) != "ssssss" {
+		t.Errorf("read %q (%v), want every byte the app sent", got, err)
 	}
 }
