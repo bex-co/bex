@@ -796,6 +796,31 @@ func TestSteerRedispatchesFreshSandboxOnSameBranch(t *testing.T) {
 	}
 }
 
+// The next turn clears the session's failure, so Steer hands it to the fresh
+// agent, which would read the failed turn's cut-short reply as a finished one.
+func TestSteerTellsTheAgentWhatTheLastTurnFailedWith(t *testing.T) {
+	const reason = "The turn was stopped at its 4h time limit"
+	for phase, want := range map[string]string{PhaseFailed: reason, PhaseCompleted: ""} {
+		t.Run(phase, func(t *testing.T) {
+			svc, st, lc, id := steerableFixture(t)
+			row := st.rows[id]
+			row.Phase, row.FailureReason = phase, reason
+			st.rows[id] = row
+			appendTextParts(t, st, id, 1, "half a")
+			if _, err := svc.Steer(caller("alice"), SteerRequest{SessionID: id, Prompt: "continue"}); err != nil {
+				t.Fatal(err)
+			}
+			var extract []continuityTurn
+			if err := json.Unmarshal([]byte(lc.driverEnv[continuityContextEnv]), &extract); err != nil {
+				t.Fatalf("continuity context = %q: %v", lc.driverEnv[continuityContextEnv], err)
+			}
+			if len(extract) != 1 || extract[0].Reply != "half a" || extract[0].Failure != want {
+				t.Fatalf("extract = %+v, want turn 1 with failure %q", extract, want)
+			}
+		})
+	}
+}
+
 func TestSteerRejectsCanceledAndInFlightSessions(t *testing.T) {
 	svc, st, _, id := steerableFixture(t)
 

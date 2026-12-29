@@ -319,6 +319,23 @@ test("a fork's review reads one fetched commit and is offered nothing else", () 
   );
 });
 
+// The driver stops the agent when its turn ends, so a tool's promise to wake it
+// afterwards does not hold here. claude-agent-acp 0.94.0 ends the turn while a
+// background command or a Monitor watch still runs; it waits for a sub-agent.
+test("every overlay says that background work cannot wake an ended turn", () => {
+  const scratch = { ...repoContext, deliver: false, repoUrl: "", branch: "" };
+  for (const context of [
+    repoContext,
+    scratch,
+    { ...repoContext, reviewPrNumber: 7 },
+  ]) {
+    assert.match(
+      platformOverlay(context),
+      /a command or a watch you left running in the background cannot wake you or report back/,
+    );
+  }
+});
+
 test("a repo-less session gets the scratch overlay without Git delivery", () => {
   const text = platformOverlay({
     ...repoContext,

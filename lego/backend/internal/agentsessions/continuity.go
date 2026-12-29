@@ -37,7 +37,9 @@ import (
 //
 //   - BEX_AGENT_CONTEXT_JSON — prior conversation extract (ladder rung 2):
 //     [{"turn":N,"prompt":"…","reply":"…"}, …] oldest→newest, with
-//     "interrupted":true on a turn a person stopped. The driver prepends a bounded preamble unless ACP session/load succeeded (rung 1).
+//     "interrupted":true on a turn a person stopped and "failure" on the last
+//     turn when it failed. The driver prepends a bounded preamble unless ACP
+//     session/load succeeded (rung 1).
 //   - BEX_AGENT_ORIGINAL_TASK — the session's task (rung 3), injected when
 //     prior turns exist but none ever produced agent output (setup-phase
 //     failures): "try again" must retry the task, not interrogate a blank
@@ -54,6 +56,9 @@ const (
 	// continuityMaxReplyBytes bounds one turn's assistant-reply extract; the
 	// tail carries the conclusion, so keep the end, not the start.
 	continuityMaxReplyBytes = 8 << 10
+	// continuityMaxFailureChars bounds what the last turn failed with, which
+	// can carry a provider's own text.
+	continuityMaxFailureChars = 500
 	// continuityTranscriptReadBytes/Rows bound the store read.
 	continuityTranscriptReadBytes = 4 << 20
 	continuityTranscriptReadRows  = 5000
@@ -66,6 +71,9 @@ type continuityTurn struct {
 	Reply  string `json:"reply,omitempty"`
 	// Interrupted says a person stopped the turn, so its reply is cut short.
 	Interrupted bool `json:"interrupted,omitempty"`
+	// Failure is what the turn failed with, so its reply is cut short or
+	// missing. Only the last turn's is known: the next one clears it.
+	Failure string `json:"failure,omitempty"`
 }
 
 // clippedReplyMarker opens a reply whose start was left out, so the agent does
@@ -89,7 +97,9 @@ func replyTail(reply string) string {
 // dispatch of a session with prior turns and stamps it into env. Best-effort
 // by design: a store error degrades to no priming (logged) rather than
 // blocking the dispatch — a cold turn is bad, a stuck session is worse.
-func (s *Service) continuityEnv(ctx context.Context, env map[string]string, record store.AgentSession, task string) {
+// previousFailure is what the turn before this one failed with, "" when it
+// did not fail.
+func (s *Service) continuityEnv(ctx context.Context, env map[string]string, record store.AgentSession, task, previousFailure string) {
 	turns, err := s.Store.AgentSessionTurns(ctx, record.ID)
 	if err != nil {
 		log.Printf("agent-session continuity: turns read failed (session=%s): %v", record.ID, err)
@@ -122,6 +132,9 @@ func (s *Service) continuityEnv(ctx context.Context, env map[string]string, reco
 	used := 2 // enclosing []
 	for i := len(prior) - 1; i >= 0; i-- {
 		entry := continuityTurn{Turn: prior[i].Turn, Prompt: prior[i].Prompt, Reply: replies[prior[i].Turn], Interrupted: prior[i].Interrupted}
+		if entry.Turn == record.Turns-1 {
+			entry.Failure = agenttranscript.ClipHeadTail(previousFailure, continuityMaxFailureChars)
+		}
 		element, err := json.Marshal(entry)
 		// The newest exchange always goes: a prompt too long for the cap by
 		// itself (a pasted log, a batch of review comments) is shortened, by

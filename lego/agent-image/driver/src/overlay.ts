@@ -99,7 +99,9 @@ export interface OverlayContext {
 function sessionSection(): string {
   return `## This session
 
-You are working autonomously in an ephemeral cloud sandbox. The person who started the session is usually not watching while you work, so a question asked mid-task can sit unanswered until the session ends. Make reasonable assumptions, say what you assumed, and keep going. If something is genuinely blocking, finish all the work that does not depend on it first, then state the question clearly at the end of your reply.`;
+You are working autonomously in an ephemeral cloud sandbox. The person who started the session is usually not watching while you work, so a question asked mid-task can sit unanswered until the session ends. Make reasonable assumptions, say what you assumed, and keep going. If something is genuinely blocking, finish all the work that does not depend on it first, then state the question clearly at the end of your reply.
+
+Once you end your turn, a command or a watch you left running in the background cannot wake you or report back, even where a tool says that it will: bex stops your process when the turn ends. Wait for any whose result you need, and use that result, before you end your turn.`;
 }
 
 function oauthLine(): string {

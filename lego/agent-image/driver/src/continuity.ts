@@ -43,6 +43,9 @@ interface ContextTurn {
   reply?: string;
   // A person stopped the turn, so its reply is cut short.
   interrupted?: boolean;
+  // What the turn failed with, when it did not end on its own: a limit, a
+  // refusal, a provider outage, a sandbox that never started.
+  failure?: string;
 }
 
 // preambleBudgetBytes bounds the rendered rung-2 preamble measured in UTF-8
@@ -65,7 +68,7 @@ function parseContext(contextJson: string): ContextTurn[] {
   const turns: ContextTurn[] = [];
   for (const item of parsed) {
     if (item === null || typeof item !== "object") continue;
-    const { turn, prompt, reply, interrupted } = item as Record<
+    const { turn, prompt, reply, interrupted, failure } = item as Record<
       string,
       unknown
     >;
@@ -75,6 +78,7 @@ function parseContext(contextJson: string): ContextTurn[] {
       prompt,
       reply: typeof reply === "string" ? reply : undefined,
       interrupted: interrupted === true,
+      failure: typeof failure === "string" ? failure : undefined,
     });
   }
   return turns;
@@ -120,6 +124,11 @@ function renderExchange(entry: ContextTurn): string {
   if (entry.interrupted) {
     lines.push(
       `[turn ${entry.turn}] The user stopped this turn before it finished.`,
+    );
+  }
+  if (entry.failure?.trim()) {
+    lines.push(
+      `[turn ${entry.turn}] This turn failed before it finished: ${entry.failure.trim()}`,
     );
   }
   return lines.join("\n\n");

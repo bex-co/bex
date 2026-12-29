@@ -64,7 +64,7 @@ func TestContinuityEnvBuildsTranscriptExtract(t *testing.T) {
 	appendTextParts(t, f, record.ID, 2, "reply two")
 
 	env := map[string]string{}
-	s.continuityEnv(context.Background(), env, record, "the task")
+	s.continuityEnv(context.Background(), env, record, "the task", "")
 	if env[continuityTaskEnv] != "" {
 		t.Fatalf("rung 3 fired with a real conversation present: %q", env[continuityTaskEnv])
 	}
@@ -89,7 +89,7 @@ func TestContinuityEnvBuildsTranscriptExtract(t *testing.T) {
 func TestContinuityEnvRedeliversTaskWhenAgentNeverRan(t *testing.T) {
 	s, _, record := continuityFixture(t, 2)
 	env := map[string]string{}
-	s.continuityEnv(context.Background(), env, record, "fix the translation")
+	s.continuityEnv(context.Background(), env, record, "fix the translation", "")
 	if env[continuityContextEnv] != "" {
 		t.Fatalf("context injected with no transcript: %q", env[continuityContextEnv])
 	}
@@ -102,7 +102,7 @@ func TestContinuityEnvRedeliversTaskWhenAgentNeverRan(t *testing.T) {
 func TestContinuityEnvSkipsFirstTurn(t *testing.T) {
 	s, _, record := continuityFixture(t, 1)
 	env := map[string]string{}
-	s.continuityEnv(context.Background(), env, record, "task")
+	s.continuityEnv(context.Background(), env, record, "task", "")
 	if len(env) != 0 {
 		t.Fatalf("first turn must not be primed: %v", env)
 	}
@@ -117,7 +117,7 @@ func TestContinuityEnvTrimsOldestUnderCap(t *testing.T) {
 		appendTextParts(t, f, record.ID, turn, big)
 	}
 	env := map[string]string{}
-	s.continuityEnv(context.Background(), env, record, "task")
+	s.continuityEnv(context.Background(), env, record, "task", "")
 	serialized := env[continuityContextEnv]
 	if serialized == "" {
 		t.Fatal("no context injected")
@@ -143,7 +143,7 @@ func TestContinuityReplyKeepsTail(t *testing.T) {
 	s, f, record := continuityFixture(t, 2)
 	appendTextParts(t, f, record.ID, 1, strings.Repeat("a", continuityMaxReplyBytes), "THE-END")
 	env := map[string]string{}
-	s.continuityEnv(context.Background(), env, record, "task")
+	s.continuityEnv(context.Background(), env, record, "task", "")
 	var extract []continuityTurn
 	if err := json.Unmarshal([]byte(env[continuityContextEnv]), &extract); err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestContinuityEnvShortensANewestPromptOverTheCap(t *testing.T) {
 			f.turns[record.ID][2] = turn
 			appendTextParts(t, f, record.ID, 2, "the last reply")
 			env := map[string]string{}
-			s.continuityEnv(context.Background(), env, record, "task")
+			s.continuityEnv(context.Background(), env, record, "task", "")
 			if n := len(env[continuityContextEnv]); n == 0 || n > continuityMaxSerializedBytes {
 				t.Fatalf("extract is %d bytes, want 1 to %d", n, continuityMaxSerializedBytes)
 			}
@@ -200,12 +200,29 @@ func TestContinuityEnvMarksAnInterruptedTurn(t *testing.T) {
 	f.turns[record.ID][2] = turn
 	appendTextParts(t, f, record.ID, 1, "done")
 	env := map[string]string{}
-	s.continuityEnv(context.Background(), env, record, "task")
+	s.continuityEnv(context.Background(), env, record, "task", "")
 	var extract []continuityTurn
 	if err := json.Unmarshal([]byte(env[continuityContextEnv]), &extract); err != nil {
 		t.Fatal(err)
 	}
 	if len(extract) != 2 || extract[0].Interrupted || !extract[1].Interrupted {
 		t.Fatalf("extract = %+v, want turn 2 alone interrupted", extract)
+	}
+}
+
+// The agent is told what the last turn failed with: the session's own record
+// of it is cleared when this turn begins, and the reply reads as a whole one.
+func TestContinuityEnvSaysWhatTheLastTurnFailedWith(t *testing.T) {
+	s, f, record := continuityFixture(t, 3)
+	appendTextParts(t, f, record.ID, 1, "done")
+	appendTextParts(t, f, record.ID, 2, "half a")
+	env := map[string]string{}
+	s.continuityEnv(context.Background(), env, record, "task", "The turn was stopped at its 4h time limit")
+	var extract []continuityTurn
+	if err := json.Unmarshal([]byte(env[continuityContextEnv]), &extract); err != nil {
+		t.Fatal(err)
+	}
+	if len(extract) != 2 || extract[0].Failure != "" || extract[1].Failure != "The turn was stopped at its 4h time limit" {
+		t.Fatalf("extract = %+v, want turn 2 alone failed", extract)
 	}
 }

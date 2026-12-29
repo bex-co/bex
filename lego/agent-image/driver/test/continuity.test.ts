@@ -47,6 +47,22 @@ test("renderPreamble says which turn the user stopped", () => {
   assert.doesNotMatch(preamble, /\[turn 1\] The user stopped/);
 });
 
+test("renderPreamble says which turn failed, and on what", () => {
+  const failure = "The turn was stopped at its 4h time limit";
+  const preamble = renderPreamble(
+    JSON.stringify([
+      { turn: 1, prompt: "one", reply: "first" },
+      { turn: 2, prompt: "two", reply: "half a", failure },
+    ]),
+  );
+  assert.ok(
+    preamble.includes(
+      `assistant:\nhalf a\n\n[turn 2] This turn failed before it finished: ${failure}`,
+    ),
+  );
+  assert.doesNotMatch(preamble, /\[turn 1\] This turn failed/);
+});
+
 test("renderPreamble trims oldest exchanges first under the byte budget", () => {
   const big = JSON.stringify([
     { turn: 1, prompt: "OLD ".repeat(200), reply: "old reply" },

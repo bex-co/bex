@@ -928,6 +928,9 @@ type dispatchSpec struct {
 	// continuityEnv (its transcript read stays OFF the accept path) can
 	// re-deliver it on the rung-3 shape (w5/m84).
 	task string
+	// previousFailure is what the turn before this one failed with. The begin
+	// clears it from the session, and the fresh agent has no other word of it.
+	previousFailure string
 	// retained is the stopped turn's retained image this dispatch has claimed
 	// and boots its sandbox from (ADR047 D12); nil starts a fresh sandbox.
 	retained *store.AgentRetainedImage
@@ -2425,6 +2428,10 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 		return View{}, err
 	}
 	previousSandboxID := record.SandboxID
+	previousFailure := ""
+	if record.Phase == PhaseFailed {
+		previousFailure = record.FailureReason
+	}
 	attachmentCaller := core.SubjectFrom(ctx)
 	if req.queuedMessageID == "" {
 		if attachmentCaller, err = s.actingSubject(ctx, false); err != nil {
@@ -2469,6 +2476,7 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 		turn:              record.Turns,
 		previousSandboxID: previousSandboxID,
 		task:              config.Task,
+		previousFailure:   previousFailure,
 	}
 	// Accept fast: tear the previous turn's sandbox down and re-dispatch a fresh
 	// one in the background. In phase 1 a new prompt can't ride the old sandbox
@@ -2630,7 +2638,7 @@ func (s *Service) runSteerDispatch(ctx context.Context, record store.AgentSessio
 	// A redispatch crosses a sandbox-generation boundary: prime the blank agent
 	// from the durable transcript (ADR047 D3 ladder, w5/m84). Off the accept path
 	// by design — the transcript read is background work.
-	s.continuityEnv(ctx, spec.env, record, spec.task)
+	s.continuityEnv(ctx, spec.env, record, spec.task, spec.previousFailure)
 	if spec.previousSandboxID != "" {
 		d := store.AgentDispatch{SessionID: record.ID, WorkspaceID: record.WorkspaceID, Turn: spec.turn, PreviousSandboxID: spec.previousSandboxID}
 		if err := s.Sandbox.CleanupAgentDispatches(ctx, []store.AgentDispatch{d}); err != nil {

@@ -253,6 +253,8 @@ _Amended 2026-12-24 (w36/039): what holds today, checked in the code, against th
 - **After a stop, a loaded conversation knows less about the stop than the excerpt does.** Claude Code loads it with its tool calls, but without the reply that was cut off, and with no word that a person stopped it.
 - **A turn that failed with `model_request_size` must never be loaded:** its way out is a new conversation (w36/043).
 
+_Amended 2026-12-29:_ the excerpt also says what the last turn failed with (a limit, a refusal, the provider, a sandbox that did not start), in the words of its `failureReason`, cut to 500 characters. A turn that ends on a limit tells the user to send a message to continue (w36/040), and the fresh agent used to read that turn's cut-short reply as a finished one. Only the last turn's failure is told: a session keeps one, and the next turn clears it.
+
 Whether to bring rung 1 back for kept disks, and what the measuring runs would cost, is the user's decision in `w36/039`.
 
 ### D4 — Delivery: draft PR + evidence
