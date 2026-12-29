@@ -27,6 +27,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -296,6 +297,152 @@ func TestBuildSourceEnvAndGroupScopedKeyParity(t *testing.T) {
 			t.Errorf("bdsKey on GQL %s(srv) = %v, want %v denial", tc.field, out, tc.wantSvc)
 		}
 	}
+}
+
+// TestBuildSourceSecretsInAChangesAnswer: a scoped key that may change a build
+// source and view its environment reads a value in the answer to the change, as
+// it does in a query. A key that may not view it is refused before the change.
+func TestBuildSourceSecretsInAChangesAnswer(t *testing.T) {
+	srv, grants, bdsID, srvID := buildSourceScopeTestServer(t)
+	for path, body := range map[string]string{
+		"/env-vars/K":         `{"value":"held-value"}`,
+		"/secret-files/a.txt": `{"content":"held-value"}`,
+	} {
+		if status, got := restAs(t, srv, sessionOf("member"), http.MethodPut, "/v1/build-sources/"+bdsID+path, body); status >= 300 {
+			t.Fatalf("PUT %s = %d %v", path, status, got)
+		}
+	}
+	holding, lacking, both := keyOf("key-build-source-env"), keyOf("key-services-env"), keyOf("key-both-env")
+	grants.set(holding.Subject, grantOf("build_sources:read_write", "build_source_env:read"))
+	grants.set(lacking.Subject, grantOf("build_sources:read_write", "services:read_write", "services_env:read"))
+	grants.set(both.Subject, grantOf("build_sources:read_write", "build_source_env:read", "services:read_write", "services_env:read"))
+	// saved is every service and build source with its name.
+	saved := func() string {
+		t.Helper()
+		var apps appv1alpha1.AppList
+		if err := srv.Apps.Client.List(t.Context(), &apps); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, a := range apps.Items {
+			out = append(out, a.Name+"="+a.Spec.DisplayName)
+		}
+		slices.Sort(out)
+		return strings.Join(out, " ")
+	}
+
+	n := 0
+	for _, secret := range []string{`envVar(key: "K") { value }`, `secretFile(name: "a.txt") { content }`} {
+		update := `updateBuildSource(id: "` + bdsID + `", name: "%s")`
+		for name, tc := range map[string]struct {
+			doc    string
+			reveal bool // the target holds the secret
+		}{
+			"update":                 {`mutation { ` + update + ` { id ` + secret + ` } }`, true},
+			"update, named fragment": {`mutation { ` + update + ` { ...S } } fragment S on BuildSource { ` + secret + ` }`, true},
+			"create":                 {`mutation { createBuildSource(ownerId: "tea-a", name: "%s", git: {repoUrl: "https://github.com/acme/repo", runtime: "docker"}) { id ` + secret + ` } }`, false},
+		} {
+			t.Run(name+" "+secret, func(t *testing.T) {
+				n++
+				doc := fmt.Sprintf(tc.doc, fmt.Sprintf("name-%d", n))
+				before := saved()
+				out := graphqlDo(t, srv, lacking, doc)
+				if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{string(core.KeyBuildSourcesEnv)}) {
+					t.Errorf("key without build_source_env: %v, want a refusal naming %s", out, core.KeyBuildSourcesEnv)
+				}
+				if after := saved(); out["data"] != nil || after != before {
+					t.Errorf("refused document answered %v and left %q, want %q", out["data"], after, before)
+				}
+				out = graphqlDo(t, srv, holding, doc)
+				if graphqlCode(out) == core.KeyPermissionDeniedCode || saved() == before {
+					t.Errorf("key with build_source_env: %v, want the change made", out)
+				}
+				if held := strings.Contains(fmt.Sprint(out["data"]), "held-value"); held != tc.reveal {
+					t.Errorf("key with build_source_env: %v holds the value = %v, want %v", out, held, tc.reveal)
+				}
+			})
+		}
+	}
+
+	// A document with a secret of each kind needs both permissions.
+	doc := `mutation { updateBuildSource(id: "` + bdsID + `", name: "mixed") { envVar(key: "K") { value } } suspendService(id: "` + srvID + `") { envVar(key: "K") { value } } }`
+	if out := graphqlDo(t, srv, lacking, doc); !slices.Equal(graphqlRequiredGrants(out), []string{string(core.KeyBuildSourcesEnv)}) {
+		t.Errorf("services_env key on both kinds = %v, want a refusal naming %s", out, core.KeyBuildSourcesEnv)
+	}
+	if out := graphqlDo(t, srv, both, doc); graphqlCode(out) == core.KeyPermissionDeniedCode {
+		t.Errorf("key with both permissions on both kinds: %v", out)
+	}
+}
+
+// TestNestedSecretsAskTheirOwnersPermission walks the schema: wherever a root
+// field's answer can reach a nested secret, a scoped key needs the permission of
+// the type that holds it.
+func TestNestedSecretsAskTheirOwnersPermission(t *testing.T) {
+	srv, _, _, _ := buildSourceScopeTestServer(t)
+	// The envelopes are charged by the root field's serviceId instead.
+	wantByOwner := map[string][]core.KeyAction{
+		"Service":              {core.KeyServicesEnv},
+		"BuildSource":          {core.KeyBuildSourcesEnv},
+		"EnvVarWithCursor":     nil,
+		"SecretFileWithCursor": nil,
+	}
+	seen := map[string]bool{}
+	for kind, root := range map[string]*graphql.Object{"query": srv.schema.QueryType(), "mutation": srv.schema.MutationType()} {
+		for name, field := range root.Fields() {
+			for path, owner := range nestedSecretPaths(field.Type) {
+				seen[kind+" "+owner] = true
+				want, known := wantByOwner[owner]
+				if !known {
+					t.Errorf("%s %s reaches %s in type %s: say here which permission reads it", kind, name, path, owner)
+					continue
+				}
+				doc := kind + " { " + name + " { " + strings.ReplaceAll(path, ".", " { ") + " { id }" + strings.Repeat(" }", strings.Count(path, ".")+2)
+				fragments, ops, ok := parseGraphQLDocument(doc)
+				if !ok {
+					t.Fatalf("parse %s", doc)
+				}
+				var got []core.KeyAction
+				for _, c := range graphqlKeyGrantChecksFrom(&srv.schema, fragments, ops, "", nil) {
+					if c.op == graphQLSensitiveNestedOp || c.op == graphQLBuildSourceSensitiveNestedOp {
+						got = append(got, c.action.key...)
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%s asks a scoped key for %v, want %v of type %s", doc, got, want, owner)
+				}
+			}
+		}
+	}
+	for _, want := range []string{"query Service", "mutation Service", "query BuildSource", "mutation BuildSource", "query EnvVarWithCursor", "query SecretFileWithCursor"} {
+		if !seen[want] {
+			t.Errorf("the walk found no nested secret for %q", want)
+		}
+	}
+}
+
+// nestedSecretPaths maps a dotted path to each graphQLSensitiveNestedFields
+// field of each object type reachable from t, the shortest one, to that type.
+func nestedSecretPaths(t graphql.Type) map[string]string {
+	type step struct {
+		t    graphql.Type
+		path string
+	}
+	out, read := map[string]string{}, map[string]bool{}
+	for queue := []step{{t, ""}}; len(queue) > 0; queue = queue[1:] {
+		object, ok := graphql.GetNamed(queue[0].t).(*graphql.Object)
+		if !ok || read[object.Name()] {
+			continue
+		}
+		read[object.Name()] = true
+		for name, field := range object.Fields() {
+			path := strings.TrimPrefix(queue[0].path+"."+name, ".")
+			if _, secret := graphQLSensitiveNestedFields[name]; secret {
+				out[path] = object.Name()
+			}
+			queue = append(queue, step{field.Type, path})
+		}
+	}
+	return out
 }
 
 // TestKeyGrantCheckReadsAServiceIDAsItsResolverDoes: the dispatch gate asks for

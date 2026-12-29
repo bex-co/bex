@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/graphql-go/graphql"
 	"github.com/graphql-go/graphql/language/ast"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
@@ -366,7 +367,7 @@ func (s *Server) requireGraphQLScopeFrom(ctx context.Context, fragments map[stri
 		// grant: a batch cannot slip a refused field past a permitted one.
 		// Operations whose serviceId targets a bds-… build source require buildsources.* grants
 		// (w36/m835 t003, w34-routine/051).
-		checks := graphqlKeyGrantChecksFrom(fragments, ops, operationName, variables)
+		checks := graphqlKeyGrantChecksFrom(&s.schema, fragments, ops, operationName, variables)
 		return s.requireKeyGrantChecks(ctx, checks)
 	}
 	if id.CapabilityExempt() {
@@ -400,14 +401,10 @@ func (s *Server) requireGraphQLScopeFrom(ctx context.Context, fragments map[stri
 func (s *Server) declaredGraphQLOperations(fragments map[string]*ast.FragmentDefinition, ops []*ast.OperationDefinition) []*ast.OperationDefinition {
 	var out []*ast.OperationDefinition
 	for i, op := range ops {
-		root := s.schema.QueryType()
-		if op.Operation == gqlTypeMutation {
-			root = s.schema.MutationType()
-		}
-		if root == nil || op.SelectionSet == nil {
+		rootFields := graphQLRootFields(&s.schema, op)
+		if rootFields == nil || op.SelectionSet == nil {
 			continue
 		}
-		rootFields := root.Fields()
 		var fields []*ast.Field
 		collectGraphQLTopLevelFields(op.SelectionSet, fragments, map[string]bool{}, &fields)
 		declared := make([]ast.Selection, 0, len(fields))
@@ -433,12 +430,33 @@ func (s *Server) declaredGraphQLOperations(fragments map[string]*ast.FragmentDef
 	return out
 }
 
-func graphqlKeyGrantChecksFrom(fragments map[string]*ast.FragmentDefinition, ops []*ast.OperationDefinition, operationName string, variables map[string]any) []keyGrantCheck {
+// graphQLRootFields are the fields op's root type declares, nil when the
+// schema lacks that type.
+func graphQLRootFields(schema *graphql.Schema, op *ast.OperationDefinition) graphql.FieldDefinitionMap {
+	root := schema.QueryType()
+	if op.Operation == gqlTypeMutation {
+		root = schema.MutationType()
+	}
+	if root == nil {
+		return nil
+	}
+	return root.Fields()
+}
+
+// graphQLReturnsBuildSource reports whether a root field answers with a build
+// source or a list of them. The secrets nested under such a field are the build
+// source's, and a service's under any other.
+func graphQLReturnsBuildSource(field *graphql.FieldDefinition) bool {
+	return field != nil && graphql.GetNamed(field.Type).String() == "BuildSource"
+}
+
+func graphqlKeyGrantChecksFrom(schema *graphql.Schema, fragments map[string]*ast.FragmentDefinition, ops []*ast.OperationDefinition, operationName string, variables map[string]any) []keyGrantCheck {
 	var checks []keyGrantCheck
 	var needsServiceNested, needsBuildSourceNested, needsGitNested bool
 	for _, op := range selectedGraphQLOperations(ops, operationName) {
 		defaults := graphqlVarDefaultStrings(op)
 		kind := graphQLOperationKind(op)
+		rootFields := graphQLRootFields(schema, op)
 		var fields []*ast.Field
 		collectGraphQLTopLevelFields(op.SelectionSet, fragments, map[string]bool{}, &fields)
 		for _, f := range fields {
@@ -448,7 +466,7 @@ func graphqlKeyGrantChecksFrom(fragments map[string]*ast.FragmentDefinition, ops
 			// whose root op already enforces the target-kind env-view grant;
 			// skip nested escalation so a bds- target is not also charged services.env.view.
 			if f.Name.Value != "envVars" && f.Name.Value != "secretFiles" && walkGraphQLNested(f.SelectionSet, graphQLSensitiveNestedFields, fragments, map[string]bool{}, 0) {
-				if f.Name.Value == "buildSource" || f.Name.Value == "buildSources" {
+				if graphQLReturnsBuildSource(rootFields[f.Name.Value]) {
 					needsBuildSourceNested = true
 				} else {
 					needsServiceNested = true
