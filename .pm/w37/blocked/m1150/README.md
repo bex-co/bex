@@ -1,6 +1,6 @@
 # w37 · m1150 — A tenant or sandbox server joining or leaving cuts no edge connection
 
-**Worker:** worker37 **Goal:** the edge load balancer `bex-traefik` targets only the servers that can run an edge pod, the platform pool's, so a tenant, build or sandbox server coming or going leaves its target set alone. Today every such change reloads the load balancer, and 300 s later every connection older than the change is closed, on all three edge pods at once: 53 times in the 7 days to 2026-12-28. **Status:** blocked (t001, t002, t004 and t005 done; t003's live walk waits for a server change)
+**Worker:** worker37 **Goal:** the edge load balancer `bex-traefik` targets only the servers that can run an edge pod, the platform pool's, so a tenant, build or sandbox server coming or going leaves its target set alone. Today every such change reloads the load balancer, and 300 s later every connection older than the change is closed, on all three edge pods at once: 53 times in the 7 days to 2026-12-28. **Status:** blocked (t001, t002, t004 and t005 done; t003's live walk waits for a server change, none in the walks of 2026-12-28 and 2026-12-29)
 
 ## Tasks (in order)
 
@@ -80,3 +80,28 @@ Read from Hetzner's API (the load balancer, its actions, its `open_connections` 
 - **What waits.** The second part of the definition of done, [t003](t003.md)'s walk. A walk from 13:25Z to 16:41Z saw no server created or deleted. The tenant pools now hold fixed sizes, except `bex-tenant-0-overflow` (0 to 3), `bex-tenant-xl` (0 to 4) and `bex-tenant-xxl` (0 to 2), and the autoscaler reported no activity. A change now comes from an autoscaler step, a MachineHealthCheck remediation or a template change on `main`. None of those was due.
 - **Gate.** `date gate: 2026-12-29T00:00Z`, which only spaces the retry. Then the walk t003 names, held until 300 s after one non-platform server's creation and one's deletion. A worker may wait for them, or use a pool change already due on `main`. Then w37/m1150/t006.
 
+
+## Unblocked 2026-12-29: the date gate passed, and no server change is due
+
+- **Affected:** w37/m1150/t003 and w37/m1150/t006.
+- **Source:** verified evidence, read-only, 00:10Z to 00:30Z. The date gate, 2026-12-29T00:00Z, has passed.
+- **Finding.**
+  - `bex-traefik`'s one target, `caph-cluster-bex=owned,machine_type=worker,bex.co/edge=true`, lists 181476546, 181476561 and 181476562, each healthy on all five listeners: the definition of done's first part still holds.
+  - The project holds the same 20 servers as the walk of 2026-12-28. Hetzner's newest server action is the deletion of 183342948 at 2026-12-28T09:38:57Z, before the cutover. The autoscaler logged no scale-up or scale-down in its pod's whole log (since 2026-12-27T23:38Z), and every pool it may shrink sits at its minimum.
+  - `app-cluster.yml` applied the Cluster API overlay four times after the walk (21:35Z, 22:15Z, 22:34Z and 23:52Z on 2026-12-28) and rolled no pool: every MachineDeployment still names the same templates, and an edit inside a template reaches only new Machines.
+  - The `cx-return` CronJob (06:17Z daily) probes with a server that carries only `bex.co/stock-probe`, in neither selector, and the pool it may move, `bex-tenant-0-overflow`, has 0 replicas. No open item plans a tenant, build or sandbox roll: w33/041's templates were applied with no restart, and w4/806, w21/m616 and w4/m717 wait for the user.
+- **Remaining gate:** a non-platform server change, which now comes only from the cluster's own autoscaling or remediation. The worker holds the walk's connections and waits for one for a few hours, creating and deleting no server itself. If none comes, the item parks again with a checkable gate.
+- **Next:** [t003](t003.md)'s walk, then w37/m1150/t006.
+
+## Parked again 2026-12-29: no server changed in the walk's 3 h 50 min
+
+- **What holds.** The edge still targets only the three `bex-platform` servers, each healthy on all five listeners. A walk from 00:18:50Z to 04:09:02Z held WebSockets, `/drip` and `/hang` through the edge, and `open_connections` never reset ([t003](t003.md#progress)).
+- **What waits.** No non-platform server was created or deleted during the walk, so the definition of done's second part is still unchecked. Since `bex-tenant-0` was fixed at eight servers on 2026-12-27, the cluster's own lasting non-platform changes have been two:
+  - the sandbox server's replacement at 04:40Z and 04:44Z on 2026-12-28, for a template change on `main`;
+  - one server that lived from 09:21:14Z to 09:38:57Z on 2026-12-28.
+- **When changes come.** The one server since then that no roll made came in the European morning, and so did four servers on 2026-12-23, each created and deleted again between 05:33Z and 09:21Z. Other changes in the ten days of actions Hetzner lists came at all hours.
+- **The edge rolled three times during the walk.** Argo rolled it at 02:20Z, 03:06Z and 03:22Z, each time for an edge change on `main`. Every roll ended its old pods' connections ([w37/m1149](../m1149/README.md)'s cut). A change's check counts only connections opened after the edge's newest roll.
+- **Gate.** `date gate: 2026-12-29T08:00Z`, so the next walk covers the European morning. A worker then does three things:
+  1. Reads Hetzner's server actions since 2026-12-29T04:09Z. Any non-platform creation or deletion since then settles the metric half if `open_connections` shows no reset at it.
+  2. Walks as t003 names, from 08:00Z for a few hours, creating and deleting no server itself.
+  3. Closes with w37/m1150/t006 once a creation and a deletion have both been held, or parks again with the next morning's date gate if no server changes.
