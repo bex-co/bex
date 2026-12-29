@@ -3,7 +3,9 @@ const {
   world,
   TURNED,
   UPRIGHT,
+  accessData,
   adapters,
+  appState,
   capabilityData,
   composerText,
   cronRun,
@@ -160,6 +162,41 @@ test("at the largest text size a label has its own line, and its longest word fi
         await app.close();
       }
     }
+  }
+});
+test("at the largest text size the workspace chooser keeps its words whole", async () => {
+  const {
+    ChooseWorkspaceScreen,
+  } = require("../../src/features/workspaces/choose-workspace-screen");
+  const f = await fixture();
+  try {
+    await f.reply("MobileWorkspaces", workspaceData(["tea-a", "tea-b"]));
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await appState("background");
+    await appState("active");
+    await f.reply("MobileWorkspaceAccess", accessData(undefined, ["tea-b"]));
+    world.fontScale = 3.571;
+    for (const language of Object.keys(translations)) {
+      world.locale = language;
+      await f.update(() =>
+        h(ChooseWorkspaceScreen, { onSignOut: () => undefined }),
+      );
+      const { container } = f.root;
+      for (const text of [
+        translate("workspace.choose"),
+        translate("workspace.lost", { name: "tea-a" }),
+        translate("auth.signOut"),
+      ]) {
+        const { lines, size, longest } = drawn(container, text);
+        assert.equal(lines, undefined, text);
+        assert.ok(size > 16, `${text}: ${size}`);
+        // Of 390 points the screen leaves 358. These three break anywhere.
+        if (!["ja", "ko", "zh"].includes(language))
+          assert.ok(longest <= 358, `${text}: ${longest}`);
+      }
+    }
+  } finally {
+    await f.close();
   }
 });
 test("at the largest text size a full-screen message keeps its words whole, on lines that stay together", async (t) => {

@@ -36,6 +36,11 @@ type WorkspaceContextValue = {
   status: "loading" | "ready" | "choose" | "empty" | "error";
   workspaces: MobileWorkspace[];
   selected: MobileWorkspace | null;
+  /**
+   * The workspace that was open and is no longer in the list, until another is
+   * chosen. Why it is gone is not known: a removal and a deletion look alike.
+   */
+  lost: MobileWorkspace | null;
   switching: boolean;
   offline: boolean;
   switchWorkspace: (workspaceId: string) => Promise<void>;
@@ -123,6 +128,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const sessionId = auth.status === "signedIn" ? auth.session.sessionId : null;
   const [workspaces, setWorkspaces] = useState<MobileWorkspace[]>([]);
   const [selected, setSelected] = useState<MobileWorkspace | null>(null);
+  const [lost, setLost] = useState<MobileWorkspace | null>(null);
   const [status, setStatus] =
     useState<WorkspaceContextValue["status"]>("loading");
   const [switching, setSwitching] = useState(false);
@@ -158,6 +164,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           ? null
           : chooseWorkspace(available, persisted);
         if (removed) {
+          setLost(selectedRef.current);
           selectedRef.current = null;
           setSelected(null);
           setSwitching(true);
@@ -169,6 +176,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         selectedRef.current = next;
         access.current = read.access;
         setWorkspaces(available);
+        // The person may be let in again before they choose.
+        setLost((gone) =>
+          available.some((workspace) => workspace.id === gone?.id)
+            ? null
+            : gone,
+        );
         setSelected(next);
         setStatus(next ? "ready" : available.length ? "choose" : "empty");
         setSwitching(false);
@@ -247,6 +260,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         await resetWorkspaceBoundary(next.id);
         if (version !== revision.current) return;
         setSelected(next);
+        setLost(null);
         setStatus("ready");
         await AsyncStorage.setItem(
           workspaceSelectionKey(sessionId),
@@ -274,6 +288,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       status,
       workspaces,
       selected,
+      lost,
       switching,
       offline: network === "offline",
       switchWorkspace,
@@ -282,6 +297,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       retry,
     }),
     [
+      lost,
       network,
       retry,
       selected,

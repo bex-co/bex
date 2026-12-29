@@ -16,8 +16,7 @@ import {
 } from "@/features/capabilities/capabilities-provider";
 import { ReceivedInvites } from "@/features/invites/received-invites";
 import { NotificationsProvider } from "@/features/notifications/notifications-provider";
-import { WorkspaceList } from "@/components/app-drawer/workspace-list";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ChooseWorkspaceScreen } from "@/features/workspaces/choose-workspace-screen";
 
 // Deep links to a detail still get a tab screen to return to.
 export const unstable_settings = { initialRouteName: "(tabs)" };
@@ -44,9 +43,9 @@ function WorkspaceStack() {
   // Once a workspace's screens are up, a lost connection must not take them,
   // and the link that opened them, away.
   const shown = useRef<string | null>(null);
-  // A failed or empty workspace load is otherwise a dead end (no drawer behind
-  // the gate), so both offer sign-out — the only way to mint a fresh token when
-  // the current session lacks capability scope (w11 auth contract).
+  // There is no drawer behind these screens, so each offers sign-out. After a
+  // failed or empty load it is also the only way to mint a fresh token when the
+  // current session lacks capability scope (w11 auth contract).
   const signOutAction = () => void signOut().catch(() => undefined);
   if (switching) switched.current = true;
   if (
@@ -92,11 +91,7 @@ function WorkspaceStack() {
     );
   }
   if (status === "choose") {
-    return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
-        <WorkspaceList onSelected={() => undefined} />
-      </SafeAreaView>
-    );
+    return <ChooseWorkspaceScreen onSignOut={signOutAction} />;
   }
   shown.current = selected?.id ?? null;
   return (

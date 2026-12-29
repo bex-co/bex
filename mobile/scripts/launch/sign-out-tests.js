@@ -88,7 +88,7 @@ test("a sign-out ends the grant, whether or not bex-api takes the access token",
     await launched(async (a) => {
       await a.finish();
       if (answer === "expired") t.mock.timers.setTime(Date.now() + 900_000);
-      await a.press("Sign out");
+      await a.press("Log out");
       assert.equal(await a.finish(), "redirect /sign-in");
       assert.deepEqual(revocations(a), expected, `${answer}`);
       assert.ok(!world.auth.state.unrevoked, `${answer}`);

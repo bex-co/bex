@@ -748,6 +748,7 @@ export const ko = {
   workspace: {
     current: "워크스페이스",
     choose: "워크스페이스 선택",
+    lost: "이 계정은 더 이상 %{name}에 접근할 수 없습니다.",
     switchLabel: "워크스페이스 전환. 현재 워크스페이스: %{name}",
     confirm: "전환",
     cancel: "취소",

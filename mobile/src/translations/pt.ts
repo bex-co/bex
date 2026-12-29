@@ -767,6 +767,7 @@ export const pt = {
   workspace: {
     current: "Workspace",
     choose: "Escolher workspace",
+    lost: "Esta conta não tem mais acesso a %{name}.",
     switchLabel: "Trocar de workspace. Workspace atual: %{name}",
     confirm: "Trocar",
     cancel: "Cancelar",

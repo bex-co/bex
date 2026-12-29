@@ -704,6 +704,7 @@ export const zh = {
   workspace: {
     current: "工作区",
     choose: "选择工作区",
+    lost: "此账户无法再访问 %{name}。",
     switchLabel: "切换工作区。当前工作区：%{name}",
     confirm: "切换",
     cancel: "取消",

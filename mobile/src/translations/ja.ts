@@ -761,6 +761,7 @@ export const ja = {
   workspace: {
     current: "ワークスペース",
     choose: "ワークスペースを選択",
+    lost: "このアカウントは %{name} にアクセスできなくなりました。",
     switchLabel: "ワークスペースを切り替え。現在のワークスペース: %{name}",
     confirm: "切り替える",
     cancel: "キャンセル",

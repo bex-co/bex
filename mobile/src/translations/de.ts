@@ -782,6 +782,7 @@ export const de = {
   workspace: {
     current: "Workspace",
     choose: "Workspace auswählen",
+    lost: "Dieses Konto hat keinen Zugriff mehr auf %{name}.",
     switchLabel: "Workspace wechseln. Aktueller Workspace: %{name}",
     confirm: "Wechseln",
     cancel: "Abbrechen",

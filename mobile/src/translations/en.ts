@@ -688,7 +688,7 @@ export const en = {
     retry: "Try again",
     signOutUnconfirmed:
       "This device is signed out, but bex could not tell the server. It tries again when you reconnect. If you close the app before that, revoke bex mobile under Settings → Connected agents on dashboard.bex.co.",
-    signOut: "Sign out",
+    signOut: "Log out",
   },
   invite: {
     title: "Workspace invitation",
@@ -754,6 +754,7 @@ export const en = {
   workspace: {
     current: "Workspace",
     choose: "Choose workspace",
+    lost: "This account no longer has access to %{name}.",
     switchLabel: "Switch workspace. Current workspace: %{name}",
     confirm: "Switch",
     cancel: "Cancel",

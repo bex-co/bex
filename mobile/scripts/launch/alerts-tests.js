@@ -63,7 +63,7 @@ test("sign-out from the workspace error screen ends alerts too", async () => {
   await launched(async (a) => {
     await a.finish();
     a.requests.length = 0;
-    await a.press("Sign out");
+    await a.press("Log out");
     await a.finish();
     assert.deepEqual(names(a), [
       "MobileRevokeNotificationDeviceSession",

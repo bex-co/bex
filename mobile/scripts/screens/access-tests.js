@@ -1,5 +1,6 @@
 // Access checks: membership, the grants of the open workspace, and the polls that check them again.
 const {
+  world,
   accessData,
   announcements,
   appState,
@@ -9,6 +10,7 @@ const {
   connection,
   everyGrant,
   fixture,
+  healthyAnswers,
   inboxData,
   inputs,
   leaveAndReturn,
@@ -17,6 +19,7 @@ const {
   notificationReceived,
   openApp,
   openComposer,
+  openLayout,
   openLogs,
   operations,
   pendingReads,
@@ -26,6 +29,7 @@ const {
   restartOption,
   restricted,
   routes,
+  serviceRow,
   storage,
   taskInput,
   translate,
@@ -453,6 +457,63 @@ test("membership removal requires explicit selection from verified remaining wor
     assert.equal(f.observed.access.allows("can_view"), true);
   } finally {
     await f.close();
+  }
+});
+test("a removal with a page open says which workspace is gone, over the list and a way to log out", async () => {
+  let signOuts = 0;
+  world.auth = { signOut: async () => (signOuts += 1) };
+  const named = (ids) => ({
+    workspaces: workspaceData(ids).workspaces.map((row) => ({
+      ...row,
+      name: { "tea-a": "acme-production", "tea-b": "Side project" }[row.id],
+    })),
+  });
+  const answers = {
+    ...healthyAnswers(),
+    MobileWorkspaces: () => named(["tea-a", "tea-b"]),
+    MobileServiceSupervision: () => serviceRow({ displayName: "Open page" }),
+  };
+  const app = await openLayout(answers);
+  const returnWith = async (ids) => {
+    answers.MobileWorkspaceAccess = () => ({
+      ...named(ids),
+      ...everyGrant(),
+    });
+    await appState("background");
+    await appState("active");
+    await app.answer();
+  };
+  const sentence = () =>
+    translate("workspace.lost", { name: "acme-production" });
+  const row = () => button(app.root, "Side project, Admin · Free");
+  try {
+    await app.link("/services/srv-a");
+    await app.answer();
+    assert.match(app.text(), /Open page/);
+
+    await returnWith(["tea-b"]);
+    assert.doesNotMatch(app.text(), /Open page/);
+    assert.equal(app.selected(), undefined);
+    assert.match(
+      app.text(),
+      /Choose workspace .*This account no longer has access to acme-production\. .*Side project/,
+    );
+    await React.act(async () => button(app.root, "Log out").props.onPress());
+    assert.equal(signOuts, 1);
+
+    // Let in again before the choice: the list has it, and nothing is said.
+    await returnWith(["tea-a", "tea-b"]);
+    assert.ok(row());
+    assert.ok(!app.text().includes(sentence()));
+    assert.ok(app.text().includes(translate("workspace.choose")));
+
+    await React.act(async () => row().props.onPress());
+    await app.answer();
+    assert.equal(app.selected(), "tea-b");
+    assert.match(app.text(), /Tabs/);
+    assert.ok(!app.text().includes(translate("workspace.choose")));
+  } finally {
+    await app.close();
   }
 });
 /** Opens tea-a of two workspaces, then returns to the app. */
