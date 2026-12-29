@@ -624,7 +624,7 @@ spec:
                   # its name here: scripts/obs-scrape-keep-check.sh fails one
                   # that is missing.
                   - source_labels: [__name__]
-                    regex: traefik_router_(request_duration_seconds_bucket|requests_total|responses_bytes_total)|traefik_service_(request_duration_seconds_bucket|requests_total)|process_start_time_seconds|bex_edge_drained
+                    regex: traefik_router_(request_duration_seconds_bucket|requests_total|responses_bytes_total)|traefik_service_(request_duration_seconds_bucket|requests_total)|process_start_time_seconds|bex_edge_(drained|codec_(bytes|limit_bytes|fallbacks_total))
                     action: keep
               - job_name: traefik-websocket-meter
                 scrape_interval: 15s

@@ -52,8 +52,15 @@ var (
 	countryTimeout = 5 * time.Minute
 )
 
-// maxCountryTable bounds the decompressed table (32 MB in 2026-11).
-const maxCountryTable = 256 << 20
+// A table past either bound is refused whole, and the one already loaded
+// stays: maxCountryTable bytes decompressed (32 MB in 2026-11) and
+// maxCountryRanges ranges, the gaps between them included (733,000 then).
+// They bound what a load can take of an edge pod's memory (its limit is in
+// overlays/prod/values/traefik.values.yaml). Variables only for the tests.
+var (
+	maxCountryTable  int64 = 64 << 20
+	maxCountryRanges       = 2000000
+)
 
 // unknownCountry is Cloudflare's code for an address it cannot place.
 const unknownCountry = "XX"
@@ -163,7 +170,13 @@ func fetchCountries(url string) (*countryTable, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseCountries(io.LimitReader(z, maxCountryTable))
+	// One byte past the bound tells a table that ends there from one cut there.
+	body := &io.LimitedReader{R: z, N: maxCountryTable + 1}
+	t, err := parseCountries(body)
+	if body.N == 0 {
+		return nil, fmt.Errorf("the table is larger than %d bytes", maxCountryTable)
+	}
+	return t, err
 }
 
 // parseCountries reads DB-IP's CSV, one "start,end,code" range per line,
@@ -184,6 +197,9 @@ func parseCountries(r io.Reader) (*countryTable, error) {
 	var full4, full6 bool
 	sc := bufio.NewScanner(r)
 	for line := 1; sc.Scan(); line++ {
+		if len(t.v4)+len(t.v6hi) >= maxCountryRanges {
+			return nil, fmt.Errorf("line %d: more than %d ranges", line, maxCountryRanges)
+		}
 		fields := strings.Split(sc.Text(), ",")
 		if len(fields) != 3 {
 			return nil, fmt.Errorf("line %d: want start,end,country", line)

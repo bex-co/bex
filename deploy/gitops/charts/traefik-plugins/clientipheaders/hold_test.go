@@ -294,6 +294,52 @@ func TestHoldPassesOnWithoutTheVolume(t *testing.T) {
 	holdIdle(t)
 }
 
+// A tenant route names its workspace to the handlers behind it on the
+// answer's header, under a key no server writes: neither protocol's client
+// reads it, and the app's request never carries it. A route that names no
+// workspace adds no key.
+func TestTheRouteNamesItsWorkspaceOnTheAnswerOnly(t *testing.T) {
+	for _, workspace := range []string{"tea-a", ""} {
+		var named []string
+		var asked http.Header
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			named = w.Header()[edgeWorkspaceKey]
+			asked = r.Header.Clone()
+			_, _ = io.WriteString(w, "app")
+		})
+		h, err := New(context.Background(), next, &Config{HTTPSRedirect: true, Workspace: workspace}, "https")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, major := range []int{1, 2} {
+			edge := httptest.NewUnstartedServer(h)
+			edge.EnableHTTP2 = major == 2
+			edge.StartTLS()
+			t.Cleanup(edge.Close)
+			r, err := http.NewRequest(http.MethodGet, edge.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Host = "probe.onbex.co" // a host with a port is redirected
+			res, err := edge.Client().Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			if got := strings.Join(named, ","); got != workspace || res.ProtoMajor != major {
+				t.Errorf("%q over %s: the handler behind the route reads %q", workspace, res.Proto, got)
+			}
+			for _, header := range []http.Header{asked, res.Header} {
+				for name := range header {
+					if strings.HasPrefix(strings.ToLower(name), "edge") {
+						t.Errorf("%q over %s: the key leaves the edge as %q", workspace, res.Proto, name)
+					}
+				}
+			}
+		}
+	}
+}
+
 // A workspace holds at most its share of a room, and what it gives back is
 // free for the others.
 func TestHoldPoolShares(t *testing.T) {

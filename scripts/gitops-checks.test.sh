@@ -129,6 +129,13 @@ refuses $host "RoleBinding bex-system/bex-operator-backup-minter lets bex-system
 refuses $host "the policy's refusedPods is not a literal of quoted strings" "$(variable refusedPods '"params.pods"')" prod-apps
 refuses client-side-applied-objects-fit-annotation "ConfigMap monitoring/prometheus-alerting-rules is" \
   'del(select(.kind == "ConfigMap" and .metadata.name == "prometheus-alerting-rules") | .metadata.annotations)' prod-apps
+edge=edge-pods-memory-is-bounded
+edge_resources='(select(.kind == "ArgoChartValues" and .metadata.name == "traefik") | .spec.values.resources)'
+refuses $edge "edge pods have no memory limit" "$edge_resources = {}" argo-sources
+refuses $edge "edge pods have a memory limit of 512Mi" "$edge_resources.limits.memory = \"512Mi\"" argo-sources
+refuses $edge "edge pods have a memory limit of 4Gi" "$edge_resources.limits.memory = \"4Gi\"" argo-sources
+refuses $edge "edge pods do not request both CPU and memory" "del($edge_resources.requests.memory)" argo-sources
+refuses $edge "edge pods have a CPU limit" "$edge_resources.limits.cpu = \"1\"" argo-sources
 tier=edge-cache-tier-boundary
 # ccnp_edit NAME EDIT: the yq edit that changes CiliumClusterwideNetworkPolicy NAME's spec so.
 ccnp_edit() {

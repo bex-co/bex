@@ -4716,6 +4716,49 @@ dashboards:
                  "legendFormat": "{{pod}}"
                 }
               ]
+            },
+            {
+             "id": 45,
+             "type": "timeseries",
+             "title": "Edge memory",
+             "description": "Each edge pod's RSS as a share of its memory limit, against EdgeMemoryNearLimit's 80% line, and what its gzip writers and its brotli and zstd decoders hold of their budget (deploy/traefik/traefik-patches/0013).",
+             "gridPos": { "h": 8, "w": 12, "x": 0, "y": 228 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "percentunit", "min": 0, "max": 1 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max by (pod) (container_memory_rss{namespace=\"traefik\", container=\"traefik\"} / on (namespace, pod, container) group_left () kube_pod_container_resource_limits{namespace=\"traefik\", container=\"traefik\", resource=\"memory\"})",
+                 "legendFormat": "{{pod}} memory"
+                },
+                {
+                 "refId": "B",
+                 "expr": "max by (pod) (bex_edge_codec_bytes / on (pod) bex_edge_codec_limit_bytes)",
+                 "legendFormat": "{{pod}} codec budget"
+                }
+              ]
+            },
+            {
+             "id": 46,
+             "type": "timeseries",
+             "title": "Edge answers with a lighter codec or none",
+             "description": "Answers over 30m whose codec found no room in its budget, a workspace's share or the pod's: gzipped by the light writer, sent plain, or passed on in the app's own coding (deploy/traefik/traefik-patches/0013). Render's edge has no such budget.",
+             "gridPos": { "h": 8, "w": 12, "x": 12, "y": 228 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (pod, to) (increase(bex_edge_codec_fallbacks_total[30m]))",
+                 "legendFormat": "{{pod}} {{to}}"
+                }
+              ]
             }
           ]
         }

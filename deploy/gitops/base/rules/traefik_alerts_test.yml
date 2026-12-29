@@ -1,4 +1,4 @@
-# promtool unit tests for the Traefik edge's 5xx ratio.
+# promtool unit tests for the Traefik edge's 5xx ratio and memory.
 # Run: promtool test rules traefik_alerts_test.yml (alerting_rules.yml alongside).
 rule_files:
   - alerting_rules.yml
@@ -36,3 +36,32 @@ tests:
             exp_annotations:
               summary: "Traefik is serving >5% 5xx responses"
               description: "Over 5% of edge requests have been 5xx for >10m (with meaningful traffic). Debug: kubectl -n traefik logs deploy/traefik; check upstream service health and recent deploys."
+
+  # EdgeMemoryNearLimit: a pod whose RSS is past 80% of its limit for 5m fires,
+  # one at 50% does not, however much page cache its working set counts.
+  - name: edge memory near its limit
+    interval: 1m
+    input_series:
+      - series: 'container_memory_rss{namespace="traefik", pod="traefik-a", container="traefik", node="cp-1"}'
+        values: "500000000x4 1400000000x15"
+      - series: 'container_memory_rss{namespace="traefik", pod="traefik-b", container="traefik", node="cp-2"}'
+        values: "800000000x20"
+      - series: 'container_memory_working_set_bytes{namespace="traefik", pod="traefik-b", container="traefik", node="cp-2"}'
+        values: "1500000000x20"
+      - series: 'kube_pod_container_resource_limits{namespace="traefik", pod="traefik-a", container="traefik", node="cp-1", resource="memory", unit="byte"}'
+        values: "1610612736x20"
+      - series: 'kube_pod_container_resource_limits{namespace="traefik", pod="traefik-b", container="traefik", node="cp-2", resource="memory", unit="byte"}'
+        values: "1610612736x20"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: EdgeMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: EdgeMemoryNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              pod: traefik-a
+            exp_annotations:
+              summary: "An edge pod's memory is over 80% of its limit"
+              description: "Edge pod traefik-a has held more than 80% of its memory limit for 5m. At the limit it restarts, and its connections end. Debug: kubectl -n traefik get pods -o wide; bex_edge_codec_bytes and bex_edge_hold_bytes{store=\"memory\"} by pod; the limit and what it holds are in deploy/gitops/overlays/prod/values/traefik.values.yaml."

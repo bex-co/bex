@@ -32,6 +32,22 @@ deployment:
   # own close with a margin, or the kubelet kills a draining edge pod mid-session
   # (w6/164).
   terminationGracePeriodSeconds: 3720
+# What an edge pod may take of its platform node, which OpenBao, the control
+# plane's databases and bex-api share. At the memory limit Traefik alone
+# restarts, in place, and its neighbours keep theirs. The limit holds the 370 MiB
+# an edge pod used at its peak in the week to 2026-12-28 (266 MiB of it RSS, the
+# rest page cache), the 256 MiB of request bodies the edge plugin's hold.go
+# keeps in memory, the 256 MiB the build's codecs hold (deploy/traefik/
+# traefik-patches/0013) and room for connections and garbage; the chart sets
+# GOMEMLIMIT to 90% of it. EdgeMemoryNearLimit fires at 80%. The request stays
+# small, since a roll puts a second pod on every node and an old one drains for
+# up to an hour. No CPU limit: it would throttle every tenant's requests.
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1536Mi
 # Behind the LB the edge rolls; base's Recreate is only for the single hostNetwork
 # edge (w4/338). Every new pod starts at once, beside the old one on its node
 # (w38/002): rolled one by one, an old pod's minute could end before its node's

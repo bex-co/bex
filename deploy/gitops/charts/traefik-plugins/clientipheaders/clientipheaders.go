@@ -222,7 +222,8 @@ type Config struct {
 	// behind it.
 	RedirectHosts map[string]string `json:"redirectHosts,omitempty"`
 	// Workspace, with HTTPSRedirect, is the workspace whose share of the
-	// edge pod's room a body held on this route takes (hold.go, w37/m1148).
+	// edge pod's room a body held on this route takes (hold.go, w37/m1148),
+	// and of its codecs' memory an answer takes (edgeWorkspaceKey).
 	// A route that names none shares one share with every other such route;
 	// a plugin from before this field ignores it.
 	Workspace string `json:"workspace,omitempty"`
@@ -423,6 +424,14 @@ func edgeRefusal(w http.ResponseWriter, r *http.Request, ray string, looped bool
 // on: Date, Content-Type, its length and Connection first, its other fields
 // by name, and cf-cache-status, Server and CF-RAY last.
 const edgeOrderKey = "Edge Order"
+
+// edgeWorkspaceKey is the key under which a tenant route names its workspace
+// on the answer's header before the app answers, so that bex's Traefik build
+// takes the memory its gzip and its decoders hold for the answer from that
+// workspace's share (its patch 0013). Like edgeOrderKey it holds a space: no
+// client or app can send it, and no server writes it, a build from before
+// the patch included.
+const edgeWorkspaceKey = "Edge Workspace"
 
 // The orders of Cloudflare's own answers that read otherwise, as Render's
 // hosts wrote them (captured 2026-12-26): its front's pages, PURGE's 400, the
@@ -779,7 +788,8 @@ type httpsRedirect struct {
 	// canonical maps a redirecting host, in lower case, to the host its
 	// HTTPS requests go on to.
 	canonical map[string]string
-	// workspace takes the room a held body needs (holdBody).
+	// workspace takes the room a held body needs (holdBody) and the memory
+	// an answer's codecs hold (edgeWorkspaceKey).
 	workspace string
 }
 
@@ -829,6 +839,9 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer release()
+		if h.workspace != "" {
+			w.Header()[edgeWorkspaceKey] = []string{h.workspace}
+		}
 		h.next.ServeHTTP(w, r)
 		return
 	}

@@ -3695,6 +3695,21 @@ groups:
         annotations:
           summary: "Traefik is serving >5% 5xx responses"
           description: "Over 5% of edge requests have been 5xx for >10m (with meaningful traffic). Debug: kubectl -n traefik logs deploy/traefik; check upstream service health and recent deploys."
+      # RSS, not the working set: the page cache of the bodies the edge plugin
+      # holds on disk counts in the latter, and the kernel takes it back.
+      - alert: EdgeMemoryNearLimit
+        expr: |
+          max by (pod) (
+            container_memory_rss{namespace="traefik", container="traefik"}
+            / on (namespace, pod, container) group_left ()
+            kube_pod_container_resource_limits{namespace="traefik", container="traefik", resource="memory"}
+          ) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "An edge pod's memory is over 80% of its limit"
+          description: "Edge pod {{ $labels.pod }} has held more than 80% of its memory limit for 5m. At the limit it restarts, and its connections end. Debug: kubectl -n traefik get pods -o wide; bex_edge_codec_bytes and bex_edge_hold_bytes{store=\"memory\"} by pod; the limit and what it holds are in deploy/gitops/overlays/prod/values/traefik.values.yaml."
       # The edge holds a request body until it is whole, as Render's edge does,
       # in memory and on each edge pod's 3Gi scratch volume (w37/m1148, the
       # edge plugin's hold.go). The plugin keeps under 2 GiB on the volume, so

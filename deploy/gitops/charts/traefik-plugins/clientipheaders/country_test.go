@@ -112,6 +112,43 @@ func TestCountryTableRefusesABrokenFile(t *testing.T) {
 	}
 }
 
+// A table past either bound, or one cut at the byte bound on a line's end,
+// where what is left of it reads as a whole table, is refused, and the one
+// loaded stays.
+func TestCountryTableIsBounded(t *testing.T) {
+	server := httptest.NewServer(&countryServer{months: map[string]bool{"2026-11": true}})
+	t.Cleanup(server.Close)
+	savedURL, savedTable, savedRanges := countryTableURL, maxCountryTable, maxCountryRanges
+	countryTableURL = server.URL + "/dbip-country-lite-%s.csv.gz"
+	t.Cleanup(func() {
+		countryTableURL, maxCountryTable, maxCountryRanges = savedURL, savedTable, savedRanges
+		setCountries(nil)
+	})
+	whole, lastLine := int64(len(fixtureCountries)), int64(strings.LastIndex(fixtureCountries[:len(fixtureCountries)-1], "\n")+1)
+	// The fixture's rows are 13 ranges, and its gap a 14th.
+	for name, tc := range map[string]struct {
+		bytes  int64
+		ranges int
+		loads  bool
+	}{
+		"at both bounds":           {whole, 14, true},
+		"one range past its bound": {whole, 13, false},
+		"one byte past its bound":  {whole - 1, 14, false},
+		"cut after a line":         {lastLine, 14, false},
+	} {
+		loaded := &countryTable{month: "2026-10"}
+		setCountries(loaded)
+		maxCountryTable, maxCountryRanges = tc.bytes, tc.ranges
+		err := refreshCountriesOnce(time.Date(2026, time.November, 2, 0, 0, 0, 0, time.UTC))
+		if tc.loads != (err == nil && currentCountries().month == "2026-11") {
+			t.Errorf("%s: err %v, table %s, want loaded %v", name, err, currentCountries().month, tc.loads)
+		}
+		if !tc.loads && currentCountries() != loaded {
+			t.Errorf("%s: the loaded table was replaced", name)
+		}
+	}
+}
+
 // countryServer serves fixtureCountries gzipped for the given months and 404
 // for any other, counting requests.
 type countryServer struct {
