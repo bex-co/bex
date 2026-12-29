@@ -117,6 +117,8 @@ const allowedGraphqlOperations: Record<string, string> = {
     "query|id|datastoreMetrics,field,labels,time,unit,value,values",
   MobileKeyValueLifecycle:
     "query|id|id,inMemory,keyValue,name,ownerId,plan,region,status,suspended,updatedAt,version",
+  // The plans' names alone: their sizes and prices are the dashboard's.
+  MobileKeyValuePlans: "query||id,keyValueInstanceTypes,name",
   MobileMarkPushNotificationRead:
     "mutation|id,ownerId|markPushNotificationRead",
   MobileMetricSnapshot:
@@ -129,6 +131,7 @@ const allowedGraphqlOperations: Record<string, string> = {
     "query|id|datastoreMetrics,field,labels,time,unit,value,values",
   MobilePostgresLifecycle:
     "query|id|database,id,name,ownerId,plan,region,status,suspended,updatedAt,version",
+  MobilePostgresPlans: "query||databaseInstanceTypes,id,name",
   MobilePostgresSizes:
     "query|id|database,databaseSizes,name,schema,sizePretty,tables",
   MobilePostgresTableScans:

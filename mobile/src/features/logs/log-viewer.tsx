@@ -1,4 +1,11 @@
-import { Fragment, memo, useEffect, useMemo, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { FlatList, Pressable, StyleSheet, View } from "react-native";
 import { Text } from "@/components/text";
 import { TextInput } from "@/components/text-input";
@@ -12,6 +19,7 @@ import {
   space,
   useTheme,
 } from "@/common/theme";
+import type { OnMissing } from "@/features/resources/missing-resource";
 import type { ColorTheme } from "@/types/theme-props";
 import { ansiSpanStyle, needsAnsiParse, parseAnsi } from "./ansi";
 import { LogList } from "./log-list";
@@ -36,6 +44,7 @@ export function LogViewer({
   offered = logTypes(null),
   requests = true,
   instances = true,
+  onMissing,
 }: {
   resource: string;
   session: LogSession;
@@ -46,6 +55,8 @@ export function LogViewer({
   requests?: boolean;
   /** Whether its lines name an instance. */
   instances?: boolean;
+  /** Told once bex-api has no such service, also one deleted while in view. */
+  onMissing?: OnMissing;
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
@@ -83,6 +94,10 @@ export function LogViewer({
     [resource, selectedType, searched, fields],
   );
   const state = useLogSession(session, filters);
+  const missing = state.error?.code === "not_found";
+  useLayoutEffect(() => {
+    if (missing) onMissing?.(resource);
+  }, [missing, onMissing, resource]);
   const example = fields.includes("path") ? "path:/orders*" : "level:error";
   const noMatch = () => {
     const parts = [

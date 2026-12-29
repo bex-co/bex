@@ -129,6 +129,9 @@ export const en = {
 
     title: "Activity",
     body: "Choose a service to inspect deploys, events, metrics, and read-only live logs.",
+    bodyWithoutLogs:
+      "Choose a service to inspect deploys, events, and metrics.",
+    bodyState: "Choose a service to see its current state.",
     timelineTitle: "Deploys and events",
     deploy: "Deploy",
     rollbackTo: "Rollback to %{deploy}",
@@ -180,8 +183,8 @@ export const en = {
   },
   cron: {
     title: "Cron run history",
-    description:
-      "Recent runs and timing from the server. Run now replaces any currently active run.",
+    description: "Recent runs and timing from the server.",
+    replacesRun: " Run now replaces any currently active run.",
     runNow: "Run now",
     endsRun: "The run in progress, %{run}, will be canceled.",
     cancelCurrent: "Cancel current run",

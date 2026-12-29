@@ -63,6 +63,7 @@ import {
 } from "./cron-history";
 
 const PAGE_SIZE = 10;
+const RUN_KEY = "cron:run";
 const runCronNow = defineSafeAction("run-cron-job", "service");
 const cancelCronRun = defineSafeAction("cancel-cron-run", "cron-run");
 
@@ -393,7 +394,7 @@ export const CronRunsCard = forwardRef<
   ) {
     if (presentAction(runDecision).kind !== "hidden") {
       actionOptions.push({
-        key: "cron:run",
+        key: RUN_KEY,
         definition: runCronNow,
         target: { kind: "service", id: serviceId, label: serviceLabel },
         label: t("cron.runNow"),
@@ -449,9 +450,12 @@ export const CronRunsCard = forwardRef<
     <DashboardCard title={t("cron.title")}>
       <Text style={[styles.description, { color: theme.mutedForeground }]}>
         {t("cron.description")}
+        {canOperate && actionOptions.some(({ key }) => key === RUN_KEY)
+          ? t("cron.replacesRun")
+          : null}
       </Text>
 
-      {isLifecycleSuspended(suspended) ? (
+      {canOperate && isLifecycleSuspended(suspended) ? (
         <Text style={[styles.notice, { color: theme.warning }]}>
           {t("cron.suspended")}
         </Text>

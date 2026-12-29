@@ -12,6 +12,13 @@ query MobilePostgresLifecycle($id: String!) {
   }
 }
 
+query MobilePostgresPlans {
+  plans: databaseInstanceTypes {
+    id
+    name
+  }
+}
+
 mutation MobileSuspendPostgres($id: String!, $confirm: String) {
   suspendDatabase(id: $id, confirm: $confirm) {
     id

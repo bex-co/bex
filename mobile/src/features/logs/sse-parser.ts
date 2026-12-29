@@ -108,7 +108,12 @@ export class SSEParser {
   }
 }
 
-export function classifyLogError(status: number, message: string): LogApiError {
+/** `id`: what bex-api calls the refusal, in the body of its answer. */
+export function classifyLogError(
+  status: number,
+  message: string,
+  id?: unknown,
+): LogApiError {
   const lower = message.toLowerCase();
   if (
     lower.includes("durable log store") ||
@@ -119,6 +124,9 @@ export function classifyLogError(status: number, message: string): LogApiError {
   if (status === 400) return new LogApiError("invalid_filter", message, status);
   if (status === 401) return new LogApiError("unauthorized", message, status);
   if (status === 403) return new LogApiError("forbidden", message, status);
+  // bex-api's own word for it: a 404 of a proxy in front of it passes.
+  if (status === 404 && id === "not_found")
+    return new LogApiError("not_found", message, status);
   if (status === 503) return new LogApiError("unavailable", message, status);
   if (status === 0) return new LogApiError("network", message, status);
   return new LogApiError("unknown", message, status);

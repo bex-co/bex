@@ -158,6 +158,8 @@ const queries = {
   service: only(SERVICE, service),
   database: only(DATABASE, database),
   keyValue: only(KEY_VALUE, keyValue),
+  databaseInstanceTypes: () => [{ id: "basic-256mb", name: "Basic 256MB" }],
+  keyValueInstanceTypes: () => [{ id: "starter", name: "Starter" }],
   usage: () => ({
     period: new Date().toISOString().slice(0, 7),
     coverage: { state: "complete", through: ago(10), degradedSources: [] },

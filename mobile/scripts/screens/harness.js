@@ -813,8 +813,24 @@ const cronRun = (number, status = "successful") => ({
 });
 /** The background work of the app itself, whichever screen is in view. */
 const APP_READS = ["MobileViewerCapabilities", "MobileNotificationInbox"];
+/** Some plans of bex-api's catalog, each kind's under its own type. */
+const planCatalog = (typename, names) => () => ({
+  plans: Object.entries(names).map(([id, name]) => ({
+    __typename: typename,
+    id,
+    name,
+  })),
+});
 /** What a healthy server says to each operation. */
 const healthyAnswers = () => ({
+  MobilePostgresPlans: planCatalog("DatabaseInstanceType", {
+    free: "Free",
+    "basic-256mb": "Basic 256MB",
+  }),
+  MobileKeyValuePlans: planCatalog("KeyValueInstanceType", {
+    free: "Free",
+    pro_plus: "Pro Plus",
+  }),
   MobileWorkspaces: () => workspaceData(),
   MobileViewerCapabilities: everyGrant,
   MobileWorkspaceAccess: () => ({ ...workspaceData(), ...everyGrant() }),

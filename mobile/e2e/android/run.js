@@ -53,6 +53,7 @@ const journeys = {
   postgres: async () => {
     await tapAt(await reach(/^fixture-postgres, /));
     await see("PostgreSQL 18");
+    await see("Basic 256MB");
     await reach("Database responded");
     await reach("42 MB");
     await back();
@@ -60,6 +61,7 @@ const journeys = {
   "key-value": async () => {
     await tapAt(await reach(/^fixture-cache, /));
     await see("Valkey 8");
+    await see("Starter");
     await reach("Key Value insights");
     await reach(/^Memory used: .*observations$/);
     await back();

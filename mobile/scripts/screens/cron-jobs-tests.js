@@ -10,16 +10,19 @@ const {
   deployRows,
   disabled,
   eventRow,
+  grantsWith,
   lifecycleRows,
   lines,
   lost,
   minuteOf,
   modals,
+  pageText,
   openApp,
   openService,
   pendingReads,
   press,
   replyNotification,
+  serviceRow,
   timedOut,
   translate,
   translations,
@@ -233,6 +236,59 @@ test("Run now names the run it ends, as long as that one is in progress", async 
     assert.ok(!ends(2), "only Run now says it");
   } finally {
     await app.close();
+  }
+});
+test("a cron job's page speaks of Run now only where the button is", async (t) => {
+  const runNow = translate("cron.runNow");
+  for (const [who, grants, actions, shown] of [
+    ["an Admin", {}, undefined, true],
+    [
+      "a Viewer",
+      { can_operate: "denied", can_create: "denied" },
+      undefined,
+      false,
+    ],
+    ["an Admin whose actions cannot be read", {}, lost, false],
+  ]) {
+    for (const suspended of ["not_suspended", "suspended"]) {
+      const app = await openApp(t, {
+        changes: {
+          MobileViewerCapabilities: () => grantsWith(grants),
+          MobileServiceSupervision: () =>
+            serviceRow({ type: "cron_job", suspended }),
+          ...(actions && { MobileServerActions: actions }),
+        },
+      });
+      const about = `${who}, ${suspended}`;
+      try {
+        await app.push("service");
+        await app.run(1);
+        const page = pageText(app);
+        assert.ok(
+          page.includes("Recent runs and timing from the server."),
+          about,
+        );
+        assert.equal(Boolean(action(app.f, runNow)), shown, about);
+        assert.equal(
+          page
+            .replace(/\s+/g, " ")
+            .includes(
+              "from the server. Run now replaces any currently active run.",
+            ),
+          shown,
+          about,
+        );
+        // The reason it cannot run now is for those who could run it.
+        assert.equal(
+          page.includes(translate("cron.suspended")),
+          suspended === "suspended" && !grants.can_operate,
+          about,
+        );
+        if (grants.can_operate) assert.ok(!page.includes(runNow), about);
+      } finally {
+        await app.close();
+      }
+    }
   }
 });
 test("a service's page has one way to its logs, and names only the types it has", async () => {

@@ -454,7 +454,7 @@ function oldestFirst(
 
 /** Asking again gets the same answer. */
 function isRefusal(error: LogApiError): boolean {
-  return error.code === "invalid_filter" || error.code === "forbidden";
+  return ["invalid_filter", "forbidden", "not_found"].includes(error.code);
 }
 
 function asLogError(error: unknown): LogApiError {

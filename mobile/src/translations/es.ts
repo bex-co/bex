@@ -132,6 +132,9 @@ export const es = {
     explore: "Explorar la actividad del servicio",
     title: "Actividad",
     body: "Elige un servicio para inspeccionar despliegues, eventos, métricas y logs en vivo de solo lectura.",
+    bodyWithoutLogs:
+      "Elige un servicio para inspeccionar despliegues, eventos y métricas.",
+    bodyState: "Elige un servicio para ver su estado actual.",
     timelineTitle: "Despliegues y eventos",
     deploy: "Despliegue",
     rollbackTo: "Reversión a %{deploy}",
@@ -183,8 +186,8 @@ export const es = {
   },
   cron: {
     title: "Historial de ejecuciones de cron",
-    description:
-      "Ejecuciones recientes y sus tiempos, según el servidor. Ejecutar ahora reemplaza cualquier ejecución activa.",
+    description: "Ejecuciones recientes y sus tiempos, según el servidor.",
+    replacesRun: " Ejecutar ahora reemplaza cualquier ejecución activa.",
     runNow: "Ejecutar ahora",
     endsRun: "Se cancelará la ejecución en curso, %{run}.",
     cancelCurrent: "Cancelar ejecución actual",

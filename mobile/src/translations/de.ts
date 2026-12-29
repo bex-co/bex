@@ -132,6 +132,9 @@ export const de = {
     explore: "Service-Aktivität erkunden",
     title: "Aktivität",
     body: "Wähle einen Service, um Deployments, Ereignisse, Metriken und schreibgeschützte Live-Logs einzusehen.",
+    bodyWithoutLogs:
+      "Wähle einen Service, um Deployments, Ereignisse und Metriken einzusehen.",
+    bodyState: "Wähle einen Service, um seinen aktuellen Zustand zu sehen.",
     timelineTitle: "Deployments und Ereignisse",
     deploy: "Deployment",
     rollbackTo: "Rollback auf %{deploy}",
@@ -183,8 +186,8 @@ export const de = {
   },
   cron: {
     title: "Cron-Ausführungsverlauf",
-    description:
-      "Letzte Ausführungen und Zeiten vom Server. Jetzt ausführen ersetzt jede aktuell aktive Ausführung.",
+    description: "Letzte Ausführungen und Zeiten vom Server.",
+    replacesRun: " Jetzt ausführen ersetzt jede aktuell aktive Ausführung.",
     runNow: "Jetzt ausführen",
     endsRun: "Die laufende Ausführung %{run} wird abgebrochen.",
     cancelCurrent: "Aktuelle Ausführung abbrechen",

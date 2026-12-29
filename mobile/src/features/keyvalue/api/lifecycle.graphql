@@ -13,6 +13,13 @@ query MobileKeyValueLifecycle($id: String!) {
   }
 }
 
+query MobileKeyValuePlans {
+  plans: keyValueInstanceTypes {
+    id
+    name
+  }
+}
+
 mutation MobileSuspendKeyValue($id: String!, $confirm: String) {
   suspendKeyValue(id: $id, confirm: $confirm) {
     id

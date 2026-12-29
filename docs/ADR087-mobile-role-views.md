@@ -91,7 +91,7 @@ If Sessions becomes inaccessible while open, clear its content, remove its histo
 
 ### Detail sections and actions
 
-**Show** means both render and request the permitted data. **Allow** still requires a supported resource, current state, successful preconditions, and confirmation where applicable. **Hide** means no control, preview, count, or associated query.
+**Show** means both render and request the permitted data. **Allow** still requires a supported resource, current state, successful preconditions, and confirmation where applicable. **Hide** means no control, preview, count, or associated query, and no sentence that sends the caller there (w42-routine/087): Activity's introduction names what the role can open, and a cron job's page speaks of **Run now** only beside the button.
 
 | Content/action | Viewer | Contributor | Developer | Admin | Billing | Governing rule |
 | --- | --- | --- | --- | --- | --- | --- |

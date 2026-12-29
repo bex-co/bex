@@ -16,10 +16,12 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   MobileKeyValueLifecycleDocument,
+  MobileKeyValuePlansDocument,
   MobileResumeKeyValueDocument,
   MobileSuspendKeyValueDocument,
 } from "@/generated-graphql";
 import { DatastoreDetailLayout } from "@/features/resources/datastore-detail-layout";
+import { usePlanName } from "@/features/resources/use-plan-name";
 import {
   MissingResourceBoundary,
   useWorkspaceItem,
@@ -226,6 +228,9 @@ function KeyValueDetail({
     query,
     attempt: async ({ reason }) => void (await refreshPage(reason === "focus")),
   });
+  const plan = usePlanName(MobileKeyValuePlansDocument, keyValue?.plan, {
+    skip: !owned,
+  });
   const status = resource
     ? resource.suspended === "suspended"
       ? "suspended"
@@ -242,7 +247,7 @@ function KeyValueDetail({
       }
       status={status}
       details={[
-        { label: t("datastores.plan"), value: keyValue?.plan },
+        { label: t("datastores.plan"), value: plan },
         { label: t("datastores.region"), value: keyValue?.region },
         { label: t("datastores.id"), value: keyValue?.id, mono: true },
       ]}

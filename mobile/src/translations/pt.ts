@@ -130,6 +130,9 @@ export const pt = {
     explore: "Explorar a atividade do serviço",
     title: "Atividade",
     body: "Escolha um serviço para inspecionar deploys, eventos, métricas e logs ao vivo somente leitura.",
+    bodyWithoutLogs:
+      "Escolha um serviço para inspecionar deploys, eventos e métricas.",
+    bodyState: "Escolha um serviço para ver seu estado atual.",
     timelineTitle: "Deploys e eventos",
     deploy: "Deploy",
     rollbackTo: "Rollback para %{deploy}",
@@ -181,8 +184,9 @@ export const pt = {
   },
   cron: {
     title: "Histórico de execuções do cron",
-    description:
-      "Execuções recentes e tempos informados pelo servidor. Executar agora substitui qualquer execução atualmente ativa.",
+    description: "Execuções recentes e tempos informados pelo servidor.",
+    replacesRun:
+      " Executar agora substitui qualquer execução atualmente ativa.",
     runNow: "Executar agora",
     endsRun: "A execução em andamento, %{run}, será cancelada.",
     cancelCurrent: "Cancelar execução atual",

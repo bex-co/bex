@@ -6,6 +6,8 @@ const {
   capabilityData,
   datastoreAnswers,
   fixture,
+  healthyAnswers,
+  lines,
   lost,
   mockPollClock,
   oneSample,
@@ -378,6 +380,57 @@ test("a suspended database keeps its disk figures, and its connections only whil
     assert.equal(app.notices(), 1);
   } finally {
     await app.close();
+  }
+});
+test("a datastore's plan has the name the dashboard shows, and its id only where the catalog has none", async (t) => {
+  for (const [page, kind, id, name] of [
+    ["database", "Postgres", "basic-256mb", "Basic 256MB"],
+    ["keyValue", "KeyValue", "pro_plus", "Pro Plus"],
+  ]) {
+    const lifecycle = `Mobile${kind}Lifecycle`;
+    const catalog = `Mobile${kind}Plans`;
+    const answers = datastoreAnswers();
+    const onPlan = (plan) => () => ({
+      [page]: { ...answers[lifecycle]()[page], plan },
+    });
+    const app = await openApp(t, {
+      changes: { ...answers, [lifecycle]: onPlan(id), [catalog]: lost },
+    });
+    const { f } = app;
+    /** What stands beside "Plan". */
+    const plan = () => {
+      const shown = lines(f.root.container);
+      return shown[shown.lastIndexOf(translate("datastores.plan")) + 1];
+    };
+    const reads = () => app.asked().filter((read) => read === catalog).length;
+    try {
+      await app.push(page);
+      // The page is read, the catalog is not: neither the id nor a guess.
+      await replyNotification(f, lifecycle, onPlan(id)());
+      assert.equal(plan(), "—", kind);
+      await app.run(1);
+      assert.equal(plan(), id, "the catalog cannot be read");
+
+      const healthy = healthyAnswers()[catalog];
+      await untilRead(t, f, catalog);
+      assert.equal(plan(), id, "it is read again");
+      app.answers[catalog] = healthy;
+      await app.answer();
+      assert.equal(plan(), name);
+
+      app.asked();
+      app.answers[lifecycle] = onPlan("plan-of-tomorrow");
+      await app.run(65);
+      assert.equal(plan(), "plan-of-tomorrow");
+      app.answers[lifecycle] = onPlan(id);
+      await app.back();
+      await app.push(page);
+      await app.run(1);
+      assert.equal(plan(), name);
+      assert.equal(reads(), 0, "one answer is enough");
+    } finally {
+      await app.close();
+    }
   }
 });
 test("a store in memory says that it has no disk, and any other keeps its storage row", async (t) => {

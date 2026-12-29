@@ -127,6 +127,8 @@ export const ko = {
     explore: "서비스 활동 살펴보기",
     title: "활동",
     body: "서비스를 선택하여 배포, 이벤트, 메트릭, 읽기 전용 실시간 로그를 확인하세요.",
+    bodyWithoutLogs: "서비스를 선택하여 배포, 이벤트, 메트릭을 확인하세요.",
+    bodyState: "서비스를 선택하여 현재 상태를 확인하세요.",
     timelineTitle: "배포 및 이벤트",
     deploy: "배포",
     rollbackTo: "%{deploy}(으)로 롤백",
@@ -177,8 +179,8 @@ export const ko = {
   },
   cron: {
     title: "Cron 실행 기록",
-    description:
-      "서버에서 가져온 최근 실행 내역과 시간입니다. 지금 실행하면 현재 진행 중인 실행이 대체됩니다.",
+    description: "서버에서 가져온 최근 실행 내역과 시간입니다.",
+    replacesRun: " 지금 실행하면 현재 진행 중인 실행이 대체됩니다.",
     runNow: "지금 실행",
     endsRun: "진행 중인 실행(%{run})이 취소됩니다.",
     cancelCurrent: "현재 실행 취소",

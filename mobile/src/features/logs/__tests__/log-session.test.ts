@@ -494,10 +494,12 @@ describe("LogSession", () => {
   });
 
   it("says that a build's stream was refused or lost, as for other lines", async () => {
-    const refused = await building();
-    refused.refuse("invalid_filter");
-    expect(refused.phases.at(-1)).toBe("error: invalid_filter");
-    expect(refused.waiting.size).toBe(0);
+    for (const code of ["invalid_filter", "not_found"] as const) {
+      const refused = await building();
+      refused.refuse(code);
+      expect(refused.phases.at(-1)).toBe(`error: ${code}`);
+      expect(refused.waiting.size).toBe(0);
+    }
 
     const { phases, after, refuse, open } = await building();
     await after(4_000);

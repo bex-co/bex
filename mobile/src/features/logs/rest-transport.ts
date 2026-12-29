@@ -29,13 +29,13 @@ export type LogCredentials = {
 
 type FetchLike = typeof fetch;
 
-function responseMessage(body: unknown, fallback: string): string {
-  if (typeof body !== "object" || body === null) return fallback;
-  const message = (body as { message?: unknown }).message;
-  const error = (body as { error?: unknown }).error;
-  if (typeof message === "string") return message;
-  if (typeof error === "string") return error;
-  return fallback;
+/** What an answer that is not a 2xx says went wrong. */
+function refusal(status: number, body: unknown, fallback: string): LogApiError {
+  const { message, error, id } = (
+    typeof body === "object" && body !== null ? body : {}
+  ) as { message?: unknown; error?: unknown; id?: unknown };
+  const said = [message, error].find((text) => typeof text === "string");
+  return classifyLogError(status, said ?? fallback, id);
 }
 
 // Cumulative byte budget for one live-tail XHR (codex round-9 #11): React
@@ -109,9 +109,10 @@ export class RestLogTransport implements LogTransport {
       body = undefined;
     }
     if (!response.ok) {
-      throw classifyLogError(
+      throw refusal(
         response.status,
-        responseMessage(body, `Log history failed (${response.status}).`),
+        body,
+        `Log history failed (${response.status}).`,
       );
     }
     return body as LogHistoryPage;
@@ -225,12 +226,7 @@ function openXHRStream(
     if (terminal) return;
     terminal = true;
     if (xhr.status < 200 || xhr.status >= 300) {
-      callbacks.onError(
-        classifyLogError(
-          xhr.status,
-          responseMessageFromText(xhr.responseText, xhr.status),
-        ),
-      );
+      callbacks.onError(refusalFromText(xhr.status, xhr.responseText));
     } else {
       callbacks.onClose();
     }
@@ -239,10 +235,11 @@ function openXHRStream(
   return { close };
 }
 
-function responseMessageFromText(text: string, status: number): string {
+function refusalFromText(status: number, text: string): LogApiError {
+  const fallback = `Log stream failed (${status}).`;
   try {
-    return responseMessage(JSON.parse(text), `Log stream failed (${status}).`);
+    return refusal(status, JSON.parse(text), fallback);
   } catch {
-    return text || `Log stream failed (${status}).`;
+    return classifyLogError(status, text || fallback);
   }
 }

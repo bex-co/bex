@@ -47,6 +47,7 @@ export type LogHistoryPage = {
 export type LogFailureCode =
   | "unauthorized"
   | "forbidden"
+  | "not_found"
   | "store_unavailable"
   | "unavailable"
   | "invalid_filter"

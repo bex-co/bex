@@ -47,10 +47,12 @@ export const OPERATION_ACCESS: Readonly<
   MobileServerActions: "can_view",
   MobileDeployActions: "can_view",
   MobilePostgresLifecycle: "can_view",
+  MobilePostgresPlans: "can_view",
   MobilePostgresSizes: "can_view",
   MobilePostgresTableScans: "can_view",
   MobileDatabaseActions: "can_view",
   MobileKeyValueLifecycle: "can_view",
+  MobileKeyValuePlans: "can_view",
   MobileKeyValueActions: "can_view",
 
   MobileDeployHistory: "can_view_activity",

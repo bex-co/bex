@@ -13,6 +13,7 @@ const {
   leaveAndReturn,
   lines,
   lost,
+  mockPollClock,
   openLayout,
   openLogs,
   press,
@@ -629,5 +630,121 @@ test("a service's logs carry its name, and offer no filter that its type leaves 
     }
   } finally {
     globalThis.fetch = realFetch;
+  }
+});
+/** The live streams of the page, each ended by hand. */
+class Stream {
+  static opened = [];
+  responseText = "";
+  open() {}
+  setRequestHeader() {}
+  send() {
+    Stream.opened.push(this);
+  }
+  abort() {
+    this.onload = undefined;
+  }
+  end(status, responseText = "") {
+    return React.act(async () => {
+      Object.assign(this, { status, responseText });
+      this.onload?.();
+    });
+  }
+}
+test("the logs of a service that was deleted say so after one retry, and a lost connection still reconnects", async (t) => {
+  mockPollClock(t);
+  const realFetch = globalThis.fetch;
+  const gone = JSON.stringify({
+    id: "not_found",
+    message: "not found: service: srv-a",
+  });
+  let history;
+  globalThis.fetch = async () => history();
+  globalThis.XMLHttpRequest = Stream;
+  const empty = () =>
+    new Response(JSON.stringify({ logs: [], hasMore: false }));
+  const deleted = () => new Response(gone, { status: 404 });
+  const wait = (ms) => React.act(async () => t.mock.timers.tick(ms));
+  const opened = async () => {
+    history = empty;
+    Stream.opened = [];
+    const layout = await openLayout({
+      ...healthyAnswers(),
+      MobileServiceSupervision: () => serviceRow(),
+    });
+    await layout.link("/services/srv-a/logs");
+    await layout.answer();
+    await wait(1);
+    assert.equal(Stream.opened.length, 1);
+    return {
+      ...layout,
+      says: (key) => layout.text().includes(translate(key)),
+    };
+  };
+  const assertMissing = (page) => {
+    assert.ok(page.says("service.notFoundTitle"), page.text());
+    assert.ok(page.says("common.backToStatus"));
+    assert.ok(!page.says("logs.title"));
+  };
+  try {
+    // bex-api ends the stream of a deleted service, and refuses the next one.
+    const followed = await opened();
+    try {
+      await Stream.opened[0].end(200);
+      assert.ok(followed.says("logs.phase.reconnecting"));
+      await wait(1_000);
+      await Stream.opened[1].end(404, gone);
+      assertMissing(followed);
+      await wait(60_000);
+      assert.equal(Stream.opened.length, 2, "nothing asks again");
+    } finally {
+      await followed.close();
+    }
+
+    // Pre-deploy has no stream: its reads go on, and one of them says it.
+    const read = await opened();
+    try {
+      await press(read, translate("logs.type.predeploy"));
+      assert.ok(read.says("logs.phase.polling"));
+      history = deleted;
+      await wait(5_000);
+      assertMissing(read);
+    } finally {
+      await read.close();
+    }
+
+    // Deleted before the page's first read of its lines.
+    const late = await opened();
+    try {
+      history = deleted;
+      await press(late, translate("logs.type.all"));
+      assertMissing(late);
+    } finally {
+      await late.close();
+    }
+
+    // Neither a lost connection nor a proxy's own 404 is an answer.
+    const cut = await opened();
+    try {
+      for (const [attempt, [status, body]] of [
+        [0],
+        [404, "404 page not found"],
+        [404, '{"message":"not found"}'],
+      ].entries()) {
+        await Stream.opened.at(-1).end(status, body);
+        assert.ok(cut.says("logs.phase.reconnecting"), cut.text());
+        assert.ok(cut.says("logs.unavailable"));
+        assert.ok(!cut.says("service.notFoundTitle"));
+        await wait(1_000 * 2 ** attempt);
+        assert.equal(Stream.opened.length, attempt + 2);
+      }
+      assert.ok(cut.says("logs.phase.live"));
+      assert.ok(!cut.says("logs.unavailable"));
+    } finally {
+      await cut.close();
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    delete globalThis.XMLHttpRequest;
   }
 });

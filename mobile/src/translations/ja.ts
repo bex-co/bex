@@ -128,6 +128,9 @@ export const ja = {
     explore: "サービスのアクティビティを見る",
     title: "アクティビティ",
     body: "サービスを選択して、デプロイ、イベント、メトリクス、読み取り専用のライブログを確認します。",
+    bodyWithoutLogs:
+      "サービスを選択して、デプロイ、イベント、メトリクスを確認します。",
+    bodyState: "サービスを選択して、現在の状態を確認します。",
     timelineTitle: "デプロイとイベント",
     deploy: "デプロイ",
     rollbackTo: "%{deploy} へのロールバック",
@@ -179,8 +182,8 @@ export const ja = {
   },
   cron: {
     title: "Cron 実行履歴",
-    description:
-      "サーバーから取得した最近の実行とタイミングです。「今すぐ実行」は、現在実行中の実行を置き換えます。",
+    description: "サーバーから取得した最近の実行とタイミングです。",
+    replacesRun: "「今すぐ実行」は、現在実行中の実行を置き換えます。",
     runNow: "今すぐ実行",
     endsRun: "進行中の実行 %{run} はキャンセルされます。",
     cancelCurrent: "現在の実行をキャンセル",

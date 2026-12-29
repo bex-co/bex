@@ -127,6 +127,7 @@ function ServiceLogs({
             offered={offered}
             requests={hasRequestLines(shown?.type, plan)}
             instances={shown?.type !== "cron_job"}
+            onMissing={onMissing}
           />
         </KeyboardAvoidingView>
       ) : query.loading ? (

@@ -111,6 +111,8 @@ export function ResourceStatusScreen({
   // The usage glance is billing details (w9/m620): shown, and requested,
   // only once the capability read allows can_view_billing (ADR087 Hide).
   const billing = useHeldAccess("can_view_billing");
+  const seesActivity = useHeldAccess("can_view_activity").open;
+  const seesLogs = useHeldAccess("can_view_logs").open;
   const showUsage = !activityOnly && billing.open;
   const [usageFailed, setUsageFailed] = useState(false);
   const usageEveryMs = usageFailed ? USAGE_RETRY_MS : USAGE_POLL_MS;
@@ -245,6 +247,15 @@ export function ResourceStatusScreen({
     Boolean(search.trim()) || (!activityOnly && filter !== "all");
   const initialLoading = loading && !error && !data;
   const errorText = t(data ? "resources.partialError" : "resources.loadError");
+  // Activity names only what the caller's role can open on a service's page.
+  const [titleKey, bodyKey] = !activityOnly
+    ? ["status.overview", "status.body"]
+    : !seesActivity
+      ? ["resources.filters.service", "activity.bodyState"]
+      : [
+          "activity.explore",
+          seesLogs ? "activity.body" : "activity.bodyWithoutLogs",
+        ];
   const usageCopy = useMemo<UsageGlanceCopy>(
     () => ({
       title: t("usageGlance.title"),
@@ -295,13 +306,13 @@ export function ResourceStatusScreen({
             inset={2 * gutter}
             style={[styles.sectionTitle, { color: theme.foreground }]}
           >
-            {t(activityOnly ? "activity.explore" : "status.overview")}
+            {t(titleKey)}
           </Label>
           <Label
             inset={2 * gutter}
             style={[styles.activityHint, { color: theme.mutedForeground }]}
           >
-            {t(activityOnly ? "activity.body" : "status.body")}
+            {t(bodyKey)}
           </Label>
         </View>
         {!activityOnly ? (

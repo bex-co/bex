@@ -13,6 +13,7 @@ const {
   minuteOf,
   openApp,
   openService,
+  pageText,
   press,
   refuse,
   replyNotification,
@@ -165,6 +166,47 @@ test("nothing earlier means no button to load it, and a failed page keeps it", a
     assert.equal(a.hasMore(), false);
   } finally {
     await a.f.close();
+  }
+});
+test("Activity names only what the person's role can open", async (t) => {
+  for (const [role, denied, title, body] of [
+    [
+      "Admin",
+      [],
+      "Explore service activity",
+      "Choose a service to inspect deploys, events, metrics, and read-only live logs.",
+    ],
+    [
+      "Viewer",
+      ["can_view_logs", "can_operate", "can_create", "can_view_billing"],
+      "Explore service activity",
+      "Choose a service to inspect deploys, events, and metrics.",
+    ],
+    [
+      "Billing",
+      ["can_view_logs", "can_operate", "can_create", "can_view_activity"],
+      "Services",
+      "Choose a service to see its current state.",
+    ],
+  ]) {
+    const app = await openApp(t, {
+      changes: {
+        MobileViewerCapabilities: () =>
+          grantsWith(
+            Object.fromEntries(denied.map((name) => [name, "denied"])),
+          ),
+      },
+    });
+    try {
+      await app.tab("activity");
+      await app.run(1);
+      const page = pageText(app).trim();
+      assert.ok(page.startsWith(`${title} ${body}`), `${role}: ${page}`);
+      await app.tab("index");
+      assert.ok(treeText(app.f.root).includes(translate("status.body")), role);
+    } finally {
+      await app.close();
+    }
   }
 });
 test("a failed deploy and its event say why in the person's language, and a rollback's row says that it is one", async () => {

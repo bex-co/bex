@@ -16,11 +16,13 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   MobilePostgresLifecycleDocument,
+  MobilePostgresPlansDocument,
   MobileRestartPostgresDocument,
   MobileResumePostgresDocument,
   MobileSuspendPostgresDocument,
 } from "@/generated-graphql";
 import { DatastoreDetailLayout } from "@/features/resources/datastore-detail-layout";
+import { usePlanName } from "@/features/resources/use-plan-name";
 import {
   MissingResourceBoundary,
   useWorkspaceItem,
@@ -235,6 +237,9 @@ function PostgresDetail({
     query,
     attempt: async () => void (await refreshPage()),
   });
+  const plan = usePlanName(MobilePostgresPlansDocument, database?.plan, {
+    skip: !owned,
+  });
   const status = resource
     ? resource.suspended === "suspended"
       ? "suspended"
@@ -251,7 +256,7 @@ function PostgresDetail({
       }
       status={status}
       details={[
-        { label: t("datastores.plan"), value: database?.plan },
+        { label: t("datastores.plan"), value: plan },
         { label: t("datastores.region"), value: database?.region },
         { label: t("datastores.id"), value: database?.id, mono: true },
       ]}

@@ -128,6 +128,8 @@ export const zh = {
 
     title: "动态",
     body: "选择服务以查看部署、事件、指标和只读实时日志。",
+    bodyWithoutLogs: "选择服务以查看部署、事件和指标。",
+    bodyState: "选择服务以查看其当前状态。",
     timelineTitle: "部署和事件",
     deploy: "部署",
     rollbackTo: "回滚至 %{deploy}",
@@ -176,8 +178,8 @@ export const zh = {
   },
   cron: {
     title: "定时任务运行记录",
-    description:
-      "服务器返回的近期运行及时间信息。立即运行会替换当前进行中的运行。",
+    description: "服务器返回的近期运行及时间信息。",
+    replacesRun: "立即运行会替换当前进行中的运行。",
     runNow: "立即运行",
     endsRun: "进行中的运行 %{run} 将被取消。",
     cancelCurrent: "取消当前运行",
