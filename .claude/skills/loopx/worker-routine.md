@@ -25,5 +25,5 @@ result: found|empty|failed
 commits: <short SHA, comma-separated; - if none>
 followups:
 - <one line per follow-up: problem, evidence, paths, testable end state; or - if none>
-notes: <at most two lines: skipped candidates and why, flakes, stash name>
+notes: <item ids filed or moved, skipped candidates and why, flakes, stash name: one clause each; - if none>
 ```

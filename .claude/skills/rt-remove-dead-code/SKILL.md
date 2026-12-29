@@ -36,7 +36,7 @@ Before deleting anything:
 
 ## Phase 4 — Delete
 
-Remove confirmed-dead symbols and files together with their now-orphaned tests and imports; for a script, also its entries in `scripts/manual-scripts.txt`, `scripts/run_tests.py` and scripts.yml's shellcheck list. Re-run both analyzers; repeat until the output is clean or every remaining hit has a one-line skip reason.
+Remove confirmed-dead symbols and files together with their now-orphaned tests and imports; for a script, also its entries in `scripts/manual-scripts.txt`, `scripts/run_tests.py` and scripts.yml's shellcheck list. Re-run the Phase 2 analyzers for what you touched; repeat until the output is clean or every remaining hit has a one-line skip reason.
 
 ## Phase 5 — Verify and report
 

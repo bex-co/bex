@@ -14,7 +14,7 @@ Parse `$ARGUMENTS`:
 - `wN` — the workstream findings are filed to. **Default `w28-routine`.**
 - `DRY_RUN=1` — walk, clean up and report; write nothing to `.pm/` and do not `/land`.
 
-Read [`../qa-find-bugs/SKILL.md`](../qa-find-bugs/SKILL.md) first. Its Phase 0 (preflight), Phases 3 to 7 (triage, root cause, dedupe, `/pm`, `/land`) and non-negotiables hold here, with `<wN>` as the target. Its Phase 1 does not: never sign in as the QA user.
+Read [`../qa-find-bugs/SKILL.md`](../qa-find-bugs/SKILL.md) first. Its Phase 0 (preflight), Phases 3 to 7 (triage, root cause, dedupe, `/pm`, `/land`) and non-negotiables hold here, with `<wN>` as the target. Its Phase 1 does not: never sign in as the QA user. **Commit or push only with an explicit `/land`/`$land`**, or when a `/loopx` routine runs this skill; otherwise leave the filing uncommitted and say so.
 
 ## The accounts
 
