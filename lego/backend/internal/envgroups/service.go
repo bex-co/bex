@@ -1817,9 +1817,9 @@ func (s *Service) deferServedBuild(ctx context.Context, a *appv1alpha1.App, trig
 // (deferServedBuild, or the workspace's Override policy) runs what that deploy
 // runs, as the service's own save does (rollout.Tracker.SelectSavedBuild). A
 // source build checks out the commit the
-// release pins (spec.buildCommit), so no other code ships. Under Override a
-// rollback or an image deploy in progress is none to run: this release cancels
-// it, and the live build reruns (w6/445).
+// release pins (spec.buildCommit), so no other code ships. Under Override this
+// release cancels a rollback in progress and runs the build it was bringing
+// back (w7/127); over an image deploy it reruns the live build (w6/445).
 func (s *Service) selectSavedBuild(ctx context.Context, a *appv1alpha1.App) error {
 	if err := s.Rollout.SelectSavedBuild(ctx, a); !errors.Is(err, rollout.ErrNoLiveBuild) {
 		return err

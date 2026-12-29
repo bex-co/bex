@@ -186,10 +186,11 @@ func runsImage(d *store.Deploy, image string) bool {
 
 // overrides reports whether a's workspace has Render's Override policy, where a
 // new deploy cancels the one in progress ("Immediately cancel the in-progress
-// deploy and start the new one", render.com/docs/deploys). The build a
-// rollback, an image deploy or a Restart in progress selected then never
-// serves, so a save there runs what one made after its cancel runs: the build
-// that was live (w6/445).
+// deploy and start the new one", render.com/docs/deploys). A save that cancels a
+// rollback runs the build it was bringing back, as Render's API does (w7/127,
+// docs/render-artifacts/save-behind-a-push.md). The build an image deploy or a
+// Restart in progress selected never serves, so a save there runs the build
+// that was live (w6/445). rollingRelease tells them apart.
 func overrides(a *appv1alpha1.App) bool {
 	return a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] == appv1alpha1.OverlappingDeployPolicyOverride
 }

@@ -501,9 +501,9 @@ func onlyGroup(t *testing.T, svc *Service) string {
 // release it takes the place of runs, never the older build live now: behind a
 // push or a settings change already written to the App, and behind a standard
 // deploy under the workspace's Override policy. Once only a waiting deploy is
-// left, nothing is in flight and the live build reruns. So it does under
-// Override behind a rollback or an image deploy, which the group's deploy
-// cancels (w6/445).
+// left, nothing is in flight and the live build reruns. Under Override the
+// group's deploy cancels the one in progress: it runs a rollback's build
+// (w7/127), and the live one behind an image deploy (w6/445).
 func TestAGroupReleaseRunsWhatTheDeployItReplacesRuns(t *testing.T) {
 	const ahead = "docker.io/library/busybox:1.38"
 	written := store.Deploy{ID: "dep-written", Status: store.DeployQueued, OverlapPending: true, Generation: 3}
@@ -513,6 +513,7 @@ func TestAGroupReleaseRunsWhatTheDeployItReplacesRuns(t *testing.T) {
 		selected string // by the release in force
 		rows     []store.Deploy
 		override bool
+		rollback bool // the deploy ahead is a rollback
 		idle     bool // the deploy ahead has ended
 		want     string
 	}{
@@ -522,7 +523,8 @@ func TestAGroupReleaseRunsWhatTheDeployItReplacesRuns(t *testing.T) {
 		{name: "Override, an imageUrl deploy", app: managedApp("web"), selected: ahead, rows: []store.Deploy{servedBuild}, override: true, want: servedBuild.ResolvedImage},
 		{name: "Override, a deploy of the saved image", app: managedApp("web"), rows: []store.Deploy{servedBuild}, override: true},
 		{name: "Override, a push", app: repoApp("web", true), rows: []store.Deploy{servedBuild}, override: true},
-		{name: "Override, a rollback of a repository", app: repoApp("web", true), selected: ahead, rows: []store.Deploy{servedBuild}, override: true, want: servedBuild.ResolvedImage},
+		{name: "Override, a rollback of a repository", app: repoApp("web", true), selected: ahead, rows: []store.Deploy{servedBuild}, override: true, rollback: true, want: ahead},
+		{name: "Override, a rollback of an image", app: managedApp("web"), selected: ahead, rows: []store.Deploy{servedBuild}, override: true, rollback: true, want: ahead},
 		{name: "only a waiting deploy left", app: managedApp("web"), selected: ahead, idle: true, want: servedBuild.ResolvedImage,
 			rows: []store.Deploy{{ID: "dep-row", Status: store.DeployQueued, OverlapPending: true, Deferred: true}, servedBuild}},
 	} {
@@ -534,6 +536,9 @@ func TestAGroupReleaseRunsWhatTheDeployItReplacesRuns(t *testing.T) {
 				if err := svc.Client.Update(testCtx(), a); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if tc.rollback {
+				history.deployHistory.rows[0].Trigger, history.deployHistory.rows[0].RollbackOf = store.TriggerRollback, "dep-earlier"
 			}
 			if tc.idle {
 				history.deployHistory.rows[0].Status = store.DeployUpdateFailed

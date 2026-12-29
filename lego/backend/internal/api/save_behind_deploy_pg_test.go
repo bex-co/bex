@@ -508,6 +508,8 @@ const (
 	saveEnv     = "an environment save"
 	saveGroup   = "a group's variable"
 	saveLink    = "a linked group"
+	saveMCP     = "an environment save over MCP"
+	saveVar     = "a variable set over MCP"
 
 	tableRepo = `"repo":"https://github.com/acme/web","branch":"main","autoDeploy":"no",`
 )
@@ -680,6 +682,14 @@ func (r *saveRig) save(t *testing.T, c *saveCell) store.Deploy {
 		c.group = r.group(t, fmt.Sprintf("%s-link-%d", c.name, r.saves), []string{})
 	}
 	r.saves++
+	if c.save == saveVar {
+		callTool[any](t, r.session, "set_env_var", map[string]any{"serviceId": c.id, "key": "B", "value": strconv.Itoa(r.saves)})
+		return c.deploys(t)[0]
+	}
+	if c.save == saveMCP {
+		callTool[any](t, r.session, "patch_service_environment", map[string]any{"serviceId": c.id, "saveMode": "deploy", "envVars": []map[string]any{{"key": "B", "value": strconv.Itoa(r.saves)}}})
+		return c.deploys(t)[0]
+	}
 	gql(t, r.h, "mutation { "+strings.NewReplacer("$id", strconv.Quote(c.id), "$group", strconv.Quote(c.group), "$n", strconv.Itoa(r.saves)).Replace(c.mutation)+" }")
 	return c.deploys(t)[0]
 }
@@ -827,13 +837,15 @@ func TestPGASaveAfterAStandardDeployThatNeverServed(t *testing.T) {
 	}
 }
 
-// w6/445: under the Override policy a save replaces a rollback in progress and
-// does not wait for it. Render cancels that rollback, so its build never
-// serves: every save runs the build that was live, as a save after a canceled
-// rollback does (w34-routine/647), and its deploy names that build. A setting
-// that has to build builds the live build's commit, and nothing else builds,
-// whether or not the operator had adopted the rollback. An image deploy in
-// progress is replaced the same way.
+// w7/127: under the Override policy a save cancels a rollback in progress, does
+// not wait for it, and runs the build it was bringing back with the saved
+// change, as Render's API was read to do
+// (docs/render-artifacts/save-behind-a-push.md). Its deploy names that build. A
+// setting that has to build builds that build's commit, and nothing else
+// builds, whether or not the operator had adopted the rollback. A second save,
+// which cancels the first one's deploy, runs it too, and so does a setting that
+// builds once that is live. An image deploy in progress is canceled as well,
+// and the build that was live runs (w6/445).
 func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
 	const rollback, imageURL = "a rollback", "an imageUrl deploy"
 	for _, service := range tableServices {
@@ -854,8 +866,11 @@ func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
 			}
 			r.build(t, 1)
 			var cells []cell
-			for _, save := range tableSaves {
+			for _, save := range append(slices.Clone(tableSaves), tableSave{saveMCP, "over MCP"}, tableSave{saveVar, "over MCP"}) {
 				for _, behind := range behinds {
+					if save.name == saveVar && behind == imageURL {
+						continue // it pulls the saved image, as a standard deploy does
+					}
 					for _, adopted := range []bool{false, true} {
 						if c, ok := r.cell(t, save); ok {
 							cells = append(cells, cell{c, behind, adopted})
@@ -888,18 +903,34 @@ func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
 					if !service.image {
 						c.autoDeployOn(t)
 					}
-					saved := r.save(t, &c.saveCell)
-					if saved.ID == ahead.ID || saved.Deferred {
-						t.Fatalf("the save's deploy = %+v, want one of its own that does not wait", saved)
+					n := 2
+					if c.behind == rollback {
+						n = 1
 					}
-					if d := c.deploy(t, ahead.ID); d.Status != store.DeployCanceled {
-						t.Errorf("the deploy ahead is %s, want it canceled", d.Status)
+					want := r.image(c.name, n)
+					if c.save == saveBuilds || (c.save == saveVar && !service.image && !service.linked) {
+						want = "builds " + r.commit(n)
 					}
-					want := r.image(c.name, 2)
-					if c.save == saveBuilds {
-						want = "builds " + r.commit(2)
+					var saved store.Deploy
+					for range 2 { // the second save cancels the first one's deploy
+						saved = r.save(t, &c.saveCell)
+						if saved.ID == ahead.ID || saved.Deferred {
+							t.Fatalf("the save's deploy = %+v, want one of its own that does not wait", saved)
+						}
+						if d := c.deploy(t, ahead.ID); d.Status != store.DeployCanceled {
+							t.Errorf("the deploy ahead is %s, want it canceled", d.Status)
+						}
+						if got := c.runs(c.app(t, c.id)); got != want {
+							t.Errorf("the save runs %s, want %s", got, want)
+						}
+						ahead = saved
 					}
-					r.ran(t, c.saveCell, saved, 2, want)
+					r.ran(t, c.saveCell, saved, n, want)
+					if building := r.mutation(tableSaveNamed(saveBuilds)); building != "" && c.behind == rollback {
+						c.adopt(t, r.image(c.name, n))
+						c.save, c.mutation = saveBuilds, building
+						r.ran(t, c.saveCell, r.save(t, &c.saveCell), n, "builds "+r.commit(n))
+					}
 				})
 			}
 		})

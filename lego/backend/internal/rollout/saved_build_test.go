@@ -130,6 +130,21 @@ func overriding(tweak func(*appv1alpha1.App)) func(*appv1alpha1.App) {
 	}
 }
 
+// selecting makes a's release in force select image.
+func selecting(image string) func(*appv1alpha1.App) {
+	return func(a *appv1alpha1.App) { a.Spec.ReleaseConfig.Image = image }
+}
+
+// tookOver is the history of a save that canceled a rollback in progress and
+// ran its build, now in status.
+func tookOver(status string) []store.Deploy {
+	return []store.Deploy{
+		{ID: "dep-save", Status: status, Trigger: store.TriggerConfigChange, Generation: 4, Commit: goodCommit, CommitMessage: "good", Image: goodImage, ResolvedImage: goodImage},
+		as(rolledBack, inStatus(store.DeployCanceled), func(d *store.Deploy) { d.Generation, d.CancelReason = 3, "Superseded by dep-save" }),
+		as(badDeploy, inStatus(store.DeployLive)), goodDeploy,
+	}
+}
+
 // holding marks a save held for the next deploy, made by edit.
 func holding(edit func(*appv1alpha1.AppSpec)) func(*appv1alpha1.App) {
 	return func(a *appv1alpha1.App) {
@@ -223,17 +238,44 @@ func TestASavedSettingBuildsTheCommitTheServiceRuns(t *testing.T) {
 				a.Annotations[appv1alpha1.AnnotationReleaseGeneration], a.Status.ReleaseGeneration = "5", 5
 			}},
 
-		// Under Override the release cancels the rollback in progress, so it
-		// runs what one saved after that cancel runs (w6/445).
-		{name: "Override, a start command while the rollback rolls out", tweak: overriding(nil), rows: rollingBack, save: "start command", reruns: badImage, pin: badCommit, row: badCommit},
-		{name: "Override, a setting that builds nothing before the operator takes the rollback up", rows: rollingBack, save: "shutdown delay", reruns: badImage, pin: badCommit, row: badCommit,
+		// Under Override the release cancels the rollback in progress and runs
+		// the build it was bringing back (w7/127).
+		{name: "Override, a start command while the rollback rolls out", tweak: overriding(nil), rows: rollingBack, save: "start command", reruns: goodImage, pin: badCommit, row: goodCommit},
+		{name: "Override, a setting that builds nothing while the rollback rolls out", tweak: overriding(nil), rows: rollingBack, save: "shutdown delay", reruns: goodImage, pin: badCommit, row: goodCommit},
+		{name: "Override, a build command while the rollback rolls out", tweak: overriding(nil), rows: rollingBack, save: "build command", pin: goodCommit, row: goodCommit},
+		{name: "Override, a setting that builds nothing before the operator takes the rollback up", rows: rollingBack, save: "shutdown delay", reruns: goodImage, pin: badCommit, row: goodCommit,
 			tweak: overriding(func(a *appv1alpha1.App) { a.Status.ReleaseGeneration, a.Status.SelectedReleaseGeneration = 3, 0 })},
-		{name: "Override, a save held over the rollback, which builds", rows: rollingBack, save: "shutdown delay", pin: badCommit, row: badCommit,
+		{name: "Override, a save held over the rollback, which builds", rows: rollingBack, save: "shutdown delay", pin: goodCommit, row: goodCommit,
 			tweak: overriding(holding(func(s *appv1alpha1.AppSpec) { s.HealthCheckPath = "/up" }))},
-		{name: "Override, a static site's build command while the rollback rolls out", tweak: overriding(staticSite), rows: rollingBack, save: "build command", pin: badCommit, row: badCommit},
-		{name: "Override, a static site's environment while the rollback rolls out", tweak: overriding(staticSite), rows: rollingBack, trigger: store.TriggerConfigChange, save: "root directory", pin: badCommit, row: badCommit},
-		{name: "Override, a setting that builds nothing while a second rollback rolls out", tweak: overriding(nil), rows: secondRollback, save: "shutdown delay", reruns: rebasedImage, pin: badCommit, row: goodCommit},
-		{name: "Override, a build command while a second rollback rolls out", tweak: overriding(nil), rows: secondRollback, save: "build command", pin: goodCommit, row: goodCommit},
+		{name: "Override, a start command over a held runtime change, which the rollback's build cannot run", rows: rollingBack, save: "start command", pin: goodCommit, row: goodCommit,
+			tweak: overriding(holding(func(s *appv1alpha1.AppSpec) { s.Runtime = "python" }))},
+		{name: "Override, a static site's build command while the rollback rolls out", tweak: overriding(staticSite), rows: rollingBack, save: "build command", pin: goodCommit, row: goodCommit},
+		{name: "Override, a static site's environment while the rollback rolls out", tweak: overriding(staticSite), rows: rollingBack, trigger: store.TriggerConfigChange, save: "root directory", pin: goodCommit, row: goodCommit},
+		{name: "Override, a setting that builds nothing while a second rollback rolls out", tweak: overriding(selecting(badImage)), rows: secondRollback, save: "shutdown delay", reruns: badImage, pin: badCommit, row: badCommit},
+		{name: "Override, a build command while a second rollback rolls out", tweak: overriding(selecting(badImage)), rows: secondRollback, save: "build command", pin: badCommit, row: badCommit},
+
+		// So does a save that cancels the one that took the rollback over, and
+		// one made once that save is live.
+		{name: "Override, a setting that builds nothing over a save that took the rollback over", tweak: overriding(nil), rows: tookOver(store.DeployUpdateInProgress), save: "shutdown delay", reruns: goodImage, pin: badCommit, row: goodCommit},
+		{name: "Override, a start command over a save that took the rollback over", tweak: overriding(nil), rows: tookOver(store.DeployUpdateInProgress), save: "start command", reruns: goodImage, pin: badCommit, row: goodCommit},
+		{name: "Override, a build command over a save that took the rollback over", tweak: overriding(nil), rows: tookOver(store.DeployUpdateInProgress), save: "build command", pin: goodCommit, row: goodCommit},
+		{name: "Override, a build command after a save that took the rollback over", tweak: overriding(nil), rows: tookOver(store.DeployLive), save: "build command", pin: goodCommit, row: goodCommit},
+
+		// A rollback the customer canceled is not kept, nor is one whose save
+		// failed or was canceled, nor one a Restart of the live build ended.
+		{name: "Override, a setting that builds nothing after a canceled rollback", tweak: overriding(nil), save: "shutdown delay", reruns: badImage, pin: badCommit, row: badCommit,
+			rows: []store.Deploy{as(rolledBack, inStatus(store.DeployCanceled)), badLive, goodDeploy}},
+		{name: "Override, a build command after a canceled rollback", tweak: overriding(nil), save: "build command", pin: badCommit, row: badCommit,
+			rows: []store.Deploy{as(rolledBack, inStatus(store.DeployCanceled)), badLive, goodDeploy}},
+		{name: "Override, a build command after a save that took the rollback over failed", tweak: overriding(nil), rows: tookOver(store.DeployUpdateFailed), save: "build command", pin: badCommit, row: badCommit},
+		{name: "Override, a build command after a save that took the rollback over was canceled", tweak: overriding(nil), rows: tookOver(store.DeployCanceled), save: "build command", pin: badCommit, row: badCommit},
+		{name: "Override, a setting that builds nothing after a save that took the rollback over was canceled", tweak: overriding(nil), rows: tookOver(store.DeployCanceled), save: "shutdown delay", reruns: badImage, pin: badCommit, row: badCommit},
+		{name: "Override, a setting that builds nothing behind a Restart that ended the rollback", tweak: overriding(selecting(badImage)), save: "shutdown delay", reruns: badImage, pin: badCommit, row: badCommit,
+			rows: []store.Deploy{as(rolledBack, inStatus(store.DeployUpdateInProgress), func(d *store.Deploy) {
+				d.ID, d.Trigger, d.RollbackOf, d.Commit = "dep-restart", store.TriggerRestart, "", badCommit
+			}), as(rolledBack, inStatus(store.DeployCanceled), func(d *store.Deploy) {
+				d.Generation, d.CancelReason = 3, "Canceled by restart dep-restart, which runs the live build"
+			}), badLive, goodDeploy}},
 		{name: "Override, a start command behind a standard deploy, whose code ships", tweak: overriding(nil), save: "start command", pin: badCommit, row: badCommit,
 			rows: []store.Deploy{later(store.TriggerManual, store.DeployBuildInProgress, badCommit), as(goodDeploy, inStatus(store.DeployLive))}},
 

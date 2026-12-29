@@ -64,7 +64,7 @@ type sequenceDeploy struct {
 func (d *sequenceDeploy) shipsCode() bool { return d != nil && d.kind == stepDeploy }
 
 // saveSequenceModel is what a service runs, as w34-routine/649, w6/m1170,
-// w6/445 and w7/m1097 say it should, after each step of a sequence of deploys, rollbacks,
+// w6/445, w7/m1097 and w7/127 say it should, after each step of a sequence of deploys, rollbacks,
 // cancels and saves. Build n is commit n, and a prebuilt image's digest n, pulled from
 // tag 1.n by a standard deploy or 2.n by an imageUrl deploy.
 type saveSequenceModel struct {
@@ -152,8 +152,9 @@ func sequenceBuild(s string) int {
 // rollbacks, Restarts, imageUrl deploys, cancels, failures, deploys going live
 // and saves of every kind but a group link, on every kind of service, under
 // each Overlapping Deploy Policy. Behind a rollback or an imageUrl deploy in
-// flight a save waits, and under Override it cancels that deploy, so the model
-// needs no rule of its own there. It waits behind a push too, and runs what one
+// flight a save waits, and under Override it cancels that deploy: it runs the
+// build that was live, or the one the rollback was bringing back, which then
+// stands as if the rollback had gone live. It waits behind a push too, and runs what one
 // made once the push has ended runs: not the push's code when it was canceled. A push can wait behind any deploy, adopted or
 // not, and a save that takes its place ships it. After every save the build the played operator runs and the
 // build its deploy names are the model's, after every step servingImage is,
@@ -248,12 +249,13 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 	named := map[string]string{} // what each save's deploy is to be named by
 	// saveRan checks d, the deploy of save, which has its release: it runs and
 	// names the build the model says, and then goes live.
-	// ships is the build of the push whose place it took, 0 for none.
-	saveRan := func(save string, d store.Deploy, ships int) {
+	// ships is the build of the push whose place it took, 0 for none, and as is
+	// that deploy's kind: a push, or a rollback under Override.
+	saveRan := func(save string, d store.Deploy, ships int, as string) {
 		t.Helper()
 		want, kind := m.runs(save), save
 		if ships != 0 {
-			want, kind = ships, stepDeploy
+			want, kind = ships, as
 		}
 		if runs := c.runs(c.app(t, c.id)); sequenceBuild(runs) != want {
 			fatal("%s runs %s, want build %d", save, runs, want)
@@ -323,7 +325,7 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 				goes(waiting)
 				rolls()
 			} else {
-				saveRan(waiting.kind, waiting.deploy, waiting.build)
+				saveRan(waiting.kind, waiting.deploy, waiting.build, stepDeploy)
 			}
 		}
 	}
@@ -466,12 +468,14 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 			m.live = want
 			m.history = append(m.history, &sequenceDeploy{deploy: d, kind: stepDeploy, build: want, ended: store.DeployLive})
 		default: // a save
-			before, ships := c.deploys(t)[0], 0
+			before, ships, as := c.deploys(t)[0], 0, stepDeploy
 			switch {
 			case m.waiting != nil:
 				ships = m.waiting.build
 			case m.ahead.shipsCode() && policy == store.OverlapOverride:
 				ships = m.ahead.build // under Wait, how the push ends decides
+			case m.ahead != nil && m.ahead.kind == stepRollback && policy == store.OverlapOverride:
+				ships, as = m.ahead.build, stepRollback
 			}
 			c.save, c.mutation = step, r.mutation(tableSaveNamed(step))
 			saved := r.save(t, &c)
@@ -483,7 +487,7 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 					fatal("%s opened %+v and left the deploy in flight %s, want that one canceled", step, saved, d.Status)
 				}
 				m.ahead.ended, m.ahead = store.DeployCanceled, nil
-				saveRan(step, saved, ships)
+				saveRan(step, saved, ships, as)
 			case m.ahead != nil && saved.Status != store.DeployQueued:
 				fatal("the deploy of %s = %+v, want it waiting for the deploy in flight", step, saved)
 			case m.ahead != nil:
@@ -495,7 +499,7 @@ func runSaveSequence(t *testing.T, r *earlierWork, policy string, seed uint64) {
 			case saved.Deferred:
 				fatal("the deploy of %s = %+v waits, with nothing in flight", step, saved)
 			default:
-				saveRan(step, saved, 0)
+				saveRan(step, saved, 0, "")
 			}
 		}
 		// servingImage names the live build when it is not the saved image's.

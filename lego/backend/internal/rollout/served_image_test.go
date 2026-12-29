@@ -204,11 +204,13 @@ func TestSelectServedBuild(t *testing.T) {
 // flight. A live or finished one is not, nor one that only waits at the row
 // level or for its build source's build, and with no history nothing is known
 // to be. Only a written release behind another deploy waits (releaseWaits).
-// Under Override a new release ends the deploy in progress: one that selected
-// another build is none to come after, and a standard deploy's code still ships.
+// Under Override a new release ends the deploy in progress: an image deploy or a
+// Restart is none to come after, and a rollback's build or a standard deploy's
+// code still ships.
 func TestDeployInFlight(t *testing.T) {
 	live := store.Deploy{Status: store.DeployLive, ResolvedImage: servedBuild}
 	building := store.Deploy{Status: store.DeployBuildInProgress, Generation: 4}
+	rollback := store.Deploy{Status: store.DeployUpdateInProgress, Generation: 4, RollbackOf: "dep-good"}
 	written := store.Deploy{Status: store.DeployQueued, OverlapPending: true, Generation: 5}
 	row := store.Deploy{Status: store.DeployQueued, OverlapPending: true, Deferred: true}
 	rollsBack := func(a *appv1alpha1.App) {
@@ -232,8 +234,10 @@ func TestDeployInFlight(t *testing.T) {
 		{name: "that row, next once it ended", rows: []store.Deploy{live, row}},
 		{name: "a deploy awaiting its source's build", rows: []store.Deploy{live, {Status: store.DeployQueued, AwaitingBuild: true}}},
 		{name: "Override, a build in progress", rows: []store.Deploy{live, building}, tweak: overriding(nil), want: true},
-		{name: "Override, a rollback in progress", rows: []store.Deploy{live, building}, tweak: overriding(rollsBack)},
-		{name: "a rollback in progress", rows: []store.Deploy{live, building}, tweak: rollsBack, want: true},
+		{name: "Override, a rollback in progress", rows: []store.Deploy{live, rollback}, tweak: overriding(rollsBack), want: true},
+		{name: "Override, a rollback that has ended", rows: []store.Deploy{live, as(rollback, inStatus(store.DeployCanceled))}, tweak: overriding(rollsBack)},
+		{name: "Override, an image deploy in progress", rows: []store.Deploy{live, building}, tweak: overriding(rollsBack)},
+		{name: "a rollback in progress", rows: []store.Deploy{live, rollback}, tweak: rollsBack, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tr, a := &Tracker{Store: &liveStore{live: tc.rows}}, sourceApp()
@@ -309,6 +313,7 @@ func canceledImage(image string) func(*appv1alpha1.App) {
 func TestASettingsReleaseKeepsTheSelectedImage(t *testing.T) {
 	override := &appv1alpha1.ReleaseConfigReference{Generation: 4, Image: overrideTag}
 	restart := &appv1alpha1.ReleaseConfigReference{Generation: 4, SourceGeneration: 3, Image: overrideDgst, PreserveGroupValues: true}
+	rollingRollback := store.Deploy{Status: store.DeployUpdateInProgress, Trigger: store.TriggerRollback, RollbackOf: "dep-earlier", Generation: 4, Image: savedTag}
 	liveOverride := store.Deploy{Status: store.DeployLive, Generation: 4, Image: overrideTag, ResolvedImage: overrideDgst}
 	liveSaved3 := store.Deploy{Status: store.DeployLive, Generation: 3, Image: savedTag, ResolvedImage: savedDigest}
 	// w41/006: a rollback's row names its target's tag and runs the older
@@ -373,6 +378,17 @@ func TestASettingsReleaseKeepsTheSelectedImage(t *testing.T) {
 		{name: "a suspended service", ref: override, serving: 4, rows: []store.Deploy{liveOverride},
 			tweak: func(a *appv1alpha1.App) { a.Spec.Suspended = true }},
 		{name: "an environment write selects its own", ref: override, serving: 4, rows: []store.Deploy{liveOverride},
+			trigger: store.TriggerConfigChange, wantRow: savedTag},
+
+		// w7/127: under Override a save, one variable set included, runs the
+		// build of the rollback it cancels.
+		{name: "Override, a rollback is still rolling", ref: rollback, serving: 3, rows: []store.Deploy{rollingRollback, liveSaved3},
+			tweak: overriding(nil), want: earlierDgst, wantRow: earlierDgst},
+		{name: "Override, a variable set while a rollback is still rolling", ref: rollback, serving: 3, rows: []store.Deploy{rollingRollback, liveSaved3},
+			tweak: overriding(nil), trigger: store.TriggerConfigChange, want: earlierDgst, wantRow: earlierDgst},
+		{name: "Override, a variable set after a canceled rollback", ref: rollback, serving: 3, rows: []store.Deploy{as(rollingRollback, inStatus(store.DeployCanceled)), liveSaved3},
+			tweak: overriding(nil), trigger: store.TriggerConfigChange, wantRow: savedTag},
+		{name: "a variable set while a rollback is still rolling", ref: rollback, serving: 3, rows: []store.Deploy{rollingRollback, liveSaved3},
 			trigger: store.TriggerConfigChange, wantRow: savedTag},
 
 		// w6/m1170: a standard deploy of a new saved image that was canceled

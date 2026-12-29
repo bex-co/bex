@@ -82,11 +82,19 @@ func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, be
 	if err != nil {
 		return err
 	}
-	if overrides(a) { // this release cancels the rollback in progress
-		rows = slices.DeleteFunc(rows, func(d store.Deploy) bool { return d.RollbackOf != "" && store.IsOpenDeployStatus(d.Status) })
+	if overrides(a) { // this release cancels a rollback that still waits, and takes over one in progress
+		rows = slices.DeleteFunc(rows, func(d store.Deploy) bool {
+			return d.RollbackOf != "" && store.IsOpenDeployStatus(d.Status) && !inProgress(d)
+		})
 	}
 	if change == store.SavedChangeStarts {
-		if image := rerunnableBuild(rows, a, held); image != "" {
+		image := rerunnableBuild(rows, a, held)
+		if overrides(a) && before.selected != nil {
+			if d := rollingRelease(rows, a, before.selected); d != nil && runsUnderRuntime(rows, before.selected.Image, a, held) {
+				image, before.ran = before.selected.Image, d
+			}
+		}
+		if image != "" {
 			before.builds = false
 			SelectReleaseImage(a, image)
 			return nil
@@ -111,7 +119,9 @@ func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, be
 // and that is the last image a release selected, however its deploy ended. A
 // selection that serves is left to it, and so is one that still rolls out when
 // the change did not wait for it (waitsForOutcome), which runs the live build
-// too. One that this release ends (overrides) never goes live either.
+// too. Under Override this release ends the one that rolls out: it selects the
+// build of a rollback it takes over, which the operator may not have adopted
+// yet, and the live build otherwise (rollingRelease).
 //
 // A standard deploy in force selected nothing, and its build is the artifact
 // the operator has, or the commit spec.buildCommit pins: when it was canceled,
@@ -125,10 +135,15 @@ func (t *Tracker) rerunLiveBuild(ctx context.Context, before *Snapshot, a *appv1
 		return nil
 	}
 	ran, rolling, err := t.selectedRelease(ctx, lister, appID, a, before.selected)
-	if err != nil || ran == nil || rolling || ran.Generation == before.selected.Generation {
+	takesOver := rolling && overrides(a) && before.selected.Image != ""
+	if err != nil || ran == nil || (ran.Generation == before.selected.Generation && !takesOver) {
 		return err
 	}
-	SelectReleaseImage(a, ran.ResolvedImage)
+	image := ran.ResolvedImage
+	if takesOver {
+		image = before.selected.Image
+	}
+	SelectReleaseImage(a, image)
 	before.ran = ran
 	return nil
 }
@@ -153,11 +168,18 @@ func rerunnableBuild(rows []store.Deploy, a *appv1alpha1.App, held bool) string 
 			return ""
 		}
 	}
-	runtime := builtRuntime(rows, image)
-	if (runtime == "" && held) || (runtime != "" && runtime != core.EffectiveRuntime(a.Spec, a.Spec.Type)) {
+	if !runsUnderRuntime(rows, image, a, held) {
 		return ""
 	}
 	return image
+}
+
+// runsUnderRuntime reports whether image, a build in rows, was made for a's
+// runtime. One whose runtime rows do not name is taken to be, unless a held
+// save may have changed it.
+func runsUnderRuntime(rows []store.Deploy, image string, a *appv1alpha1.App, held bool) bool {
+	runtime := builtRuntime(rows, image)
+	return (runtime == "" && !held) || runtime == core.EffectiveRuntime(a.Spec, a.Spec.Type)
 }
 
 // builtRuntime is the runtime image was built for, as the deploy that built it
@@ -185,10 +207,10 @@ func deployIndex(rows []store.Deploy, id string) int {
 
 // savedCommit is the commit a build of a's saved settings checks out: the one
 // of the last standard deploy, which spec.buildCommit pins, so a setting
-// corrected after a failed deploy builds that deploy's code. A rollback that
-// did not fail since then replaces it with its target's. It leaves the pin on
-// the commit it was meant to undo, and the service runs the target's until the
-// next standard deploy. The zero CommitInfo is a commit no deploy named, and
+// corrected after a failed deploy builds that deploy's code. A rollback since
+// then that stands (rollbackStands) replaces it with its target's. It leaves
+// the pin on the commit it was meant to undo, and the service runs the target's
+// until the next standard deploy. The zero CommitInfo is a commit no deploy named, and
 // nil a history that does not say: both leave the pin alone.
 func savedCommit(rows []store.Deploy, a *appv1alpha1.App) *store.CommitInfo {
 	pin, repo := a.Spec.BuildCommit, a.Spec.Repo
@@ -201,7 +223,7 @@ func savedCommit(rows []store.Deploy, a *appv1alpha1.App) *store.CommitInfo {
 		switch {
 		case d.RollbackOf != "":
 			commit = rollbackCommit(rows, d, repo)
-			if commit.Hash != "" && !store.DeployFailureStatus(d.Status) && d.Status != store.DeployCanceled {
+			if commit.Hash != "" && rollbackStands(rows, d, commit.Hash) {
 				return &commit
 			}
 		case d.Generation <= 0, carriesCode(d, pin):
@@ -218,12 +240,25 @@ func savedCommit(rows []store.Deploy, a *appv1alpha1.App) *store.CommitInfo {
 	return canceled
 }
 
+// rollbackStands reports whether rollback d, to commit, neither failed nor was
+// canceled. One canceled by a deploy that shipped commit in its place, as a save
+// under Override does, stands as long as that deploy does (w7/127).
+func rollbackStands(rows []store.Deploy, d store.Deploy, commit string) bool {
+	for d.Status == store.DeployCanceled {
+		i := deployIndex(rows, store.SupersedingDeployID(d.CancelReason))
+		if i < 0 || rows[i].Commit != commit {
+			return false
+		}
+		d, rows = rows[i], rows[:i] // the newest first, so this ends
+	}
+	return !store.DeployFailureStatus(d.Status)
+}
+
 // carriesCode reports that d ran the code of the deploy before it: a Restart,
 // a rerun of a stored build (which records its image), or a saved change, but
 // not one that names the pinned commit, which "Save, rebuild, and deploy" does.
 func carriesCode(d store.Deploy, pin string) bool {
-	saved := d.Trigger == store.TriggerSettingsChange || d.Trigger == store.TriggerConfigChange
-	return d.Trigger == store.TriggerRestart || d.Image != "" || (saved && d.Commit != pin)
+	return d.Trigger == store.TriggerRestart || d.Image != "" || (isSavedChange(d) && d.Commit != pin)
 }
 
 // rollbackCommit is the commit rollback d of a service built from repo runs. A

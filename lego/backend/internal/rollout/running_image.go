@@ -153,7 +153,7 @@ func (t *Tracker) deployedImage(ctx context.Context, a *appv1alpha1.App, d store
 // keepsImage reports that d ran the image already running, which its row then
 // names by digest.
 func keepsImage(d store.Deploy) bool {
-	return d.Trigger == store.TriggerRestart || d.Trigger == store.TriggerSettingsChange || d.Trigger == store.TriggerConfigChange
+	return d.Trigger == store.TriggerRestart || isSavedChange(d)
 }
 
 // replacedDeploy is the deploy a standard deploy of a, such as a Blueprint

@@ -77,8 +77,9 @@ func (t *Tracker) SelectServedImage(ctx context.Context, a *appv1alpha1.App) err
 // the next standard deploy (w41/014), and the selected image itself while that
 // release is still rolling, so a plan change behind an override in flight runs
 // after it on the same image. A selected release that ended without serving, or
-// that this one ends (overrides), leaves the live deploy's digest, as
-// SelectServedImage would. before.ran is the deploy whose image it is.
+// that this one ends and does not take over (rollingRelease), leaves the live
+// deploy's digest, as SelectServedImage would. before.ran is the deploy whose
+// image it is.
 //
 // A standard deploy in force selected nothing, and neither does this write, so
 // a saved change held for the next deploy (w8/m135), a new image included,
@@ -88,6 +89,10 @@ func (t *Tracker) SelectServedImage(ctx context.Context, a *appv1alpha1.App) err
 // or still rolls out, a write that changes the image or link itself, a link
 // held for the next deploy (linkHeld), a save-only, held or suspended write
 // (nothing rolls), and unknown history.
+//
+// An environment write that selected nothing itself, such as one variable or
+// file set, pulls the saved image or link as a standard deploy does. Under
+// Override it too runs the build of a rollback it cancels (rollingRelease).
 //
 // A change that waited (Snapshot.runs) reruns the build serving now, on any
 // service (SelectServedBuild), or ships the code of the deploy it waited for
@@ -106,11 +111,15 @@ func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before 
 		}
 		return err
 	}
-	if trigger != store.TriggerSettingsChange || before.saveOnly || before.held || !(runsPrebuiltImage(a) || runsLinkedBuild(a)) || a.Spec.Suspended ||
+	pulls := trigger == store.TriggerConfigChange && !rerunsArtifact(*before, a)
+	if (trigger != store.TriggerSettingsChange && !pulls) || before.saveOnly || before.held || !(runsPrebuiltImage(a) || runsLinkedBuild(a)) || a.Spec.Suspended ||
 		changesArtifactSource(before.spec, a.Spec) || !appv1alpha1.SpecRollsRelease(before.spec, a.Spec) {
 		return nil
 	}
 	ref := before.selected
+	if pulls && (ref == nil || !overrides(a)) {
+		return nil
+	}
 	if ref == nil {
 		return t.keepLiveBuild(ctx, before, a)
 	}
@@ -127,6 +136,9 @@ func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before 
 	ran, rolling, err := t.selectedRelease(ctx, lister, appID, a, ref)
 	if err != nil {
 		return err
+	}
+	if pulls && !rolling {
+		return nil
 	}
 	if store.SameImageRef(ref.Image, a.Spec.Image) && (rolling || (ran != nil && ran.Generation == ref.Generation)) {
 		return nil
@@ -176,22 +188,43 @@ func (t *Tracker) keepLiveBuild(ctx context.Context, before *Snapshot, a *appv1a
 // selectedRelease is the deploy whose image a runs while its release in force
 // selects one (ref): that release's own deploy, rolling while it is open, else
 // the live one, nil when there is none. Under Override the release being
-// written ends the one that rolls out, so that is the live one too (overrides).
+// written ends the one that rolls out, so that is the live one too, except
+// for a release a save takes over (rollingRelease).
 func (t *Tracker) selectedRelease(ctx context.Context, lister DeployLister, appID string, a *appv1alpha1.App, ref *appv1alpha1.ReleaseConfigReference) (ran *store.Deploy, rolling bool, err error) {
 	live, err := t.ServedRelease(ctx, a)
-	if err != nil || overrides(a) || (live != nil && live.Generation == ref.Generation) {
+	if err != nil || (live != nil && live.Generation == ref.Generation) {
 		return live, false, err
 	}
 	open, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses()})
 	if err != nil {
 		return nil, false, err
 	}
-	for i, d := range open {
-		if d.Generation == ref.Generation {
-			return &open[i], true, nil
-		}
+	if d := rollingRelease(open, a, ref); d != nil {
+		return d, true, nil
 	}
 	return live, false, nil
+}
+
+// rollingRelease is the open deploy among rows whose release selects ref, when
+// a release written to a now runs that deploy's build or waits for it, else
+// nil. Under Override the new release cancels it, and takes over only a
+// rollback in progress, or a saved change in progress, which can have taken one
+// over itself: the rollback is what the customer asked for last (w7/127). An
+// image deploy or a Restart it cancels leaves the live build (w6/445).
+func rollingRelease(rows []store.Deploy, a *appv1alpha1.App, ref *appv1alpha1.ReleaseConfigReference) *store.Deploy {
+	i := slices.IndexFunc(rows, func(d store.Deploy) bool {
+		return d.Generation == ref.Generation && store.IsOpenDeployStatus(d.Status)
+	})
+	if i < 0 || (overrides(a) && (!inProgress(rows[i]) || (rows[i].RollbackOf == "" && !isSavedChange(rows[i])))) {
+		return nil
+	}
+	return &rows[i]
+}
+
+// isSavedChange reports whether d deployed a saved setting, environment or
+// environment group.
+func isSavedChange(d store.Deploy) bool {
+	return d.Trigger == store.TriggerSettingsChange || d.Trigger == store.TriggerConfigChange
 }
 
 // changesArtifactSource reports whether a write from before to after changes
@@ -334,12 +367,18 @@ func (t *Tracker) SelectSavedBuild(ctx context.Context, a *appv1alpha1.App) erro
 // deploy that is executing, or one already written to a that waits. Rerunning
 // the build serving now would then roll the older build back over that deploy's
 // (w4/667). A deploy that only waits at the row level has released nothing,
-// and the new one replaces it. So it does, under Override, a rollback, an image
-// deploy or a Restart in progress, whose build then never serves (overrides).
-// Unknown history reports none.
+// and the new one replaces it. So it does, under Override, an image deploy or a
+// Restart in progress, whose build then never serves, but not a rollback, whose
+// build the new release takes over (rollingRelease). Unknown history reports
+// none.
 func (t *Tracker) deployInFlight(ctx context.Context, a *appv1alpha1.App) (bool, error) {
-	if overrides(a) && selectionInForce(a) != nil {
-		return false, nil
+	if ref := selectionInForce(a); overrides(a) && ref != nil {
+		lister, appID := t.history(a)
+		if lister == nil {
+			return false, nil
+		}
+		_, rolling, err := t.selectedRelease(ctx, lister, appID, a, ref)
+		return rolling, err
 	}
 	executing, released, err := t.deploysAhead(ctx, a)
 	return executing || released, err
