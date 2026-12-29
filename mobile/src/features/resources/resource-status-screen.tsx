@@ -5,12 +5,12 @@ import {
   ActivityIndicator,
   Pressable,
   StyleSheet,
-  TextInput,
   useWindowDimensions,
   View,
 } from "react-native";
 import { CARD_INSET, Label, NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
+import { TextInput } from "@/components/text-input";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/button";
@@ -69,8 +69,11 @@ const USAGE_RETRY_MS = 60_000;
 const FRESHNESS_ICON = 14;
 const ICON = 36;
 const CHEVRON = 18;
-/** The widest a state gets beside its resource, with the chevron after it. */
-const STATUS_COLUMN = 140;
+/**
+ * The widest a state gets beside its resource, with the chevron after it: room
+ * for the longest word of a state in any language, which is Russian.
+ */
+const STATUS_COLUMN = 152;
 // A count grows to twice its size at most, which leaves its word room beside it.
 const COUNT_SCALE = 2;
 

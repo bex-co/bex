@@ -9,12 +9,12 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
 import { Text } from "@/components/text";
+import { TextInput } from "@/components/text-input";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/button";

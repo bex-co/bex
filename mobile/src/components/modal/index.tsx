@@ -5,20 +5,19 @@ import {
   PanResponder,
   Platform,
   StyleSheet,
-  TextInput,
   View,
   type GestureResponderEvent,
   type ModalProps,
 } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { isSwipe } from "@/components/app-drawer/app-drawer-gestures";
+import { focusedField } from "@/components/text-input";
 
 const styles = StyleSheet.create({ outside: { position: "absolute" } });
 const keepMove = (event: GestureResponderEvent) => {
   event.stopPropagation();
   return false;
 };
-const focusedField = () => TextInput.State.currentlyFocusedInput();
 const createSwipeTaker = () =>
   PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) => isSwipe(gesture),

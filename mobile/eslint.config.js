@@ -71,6 +71,12 @@ module.exports = defineConfig([
               message:
                 'Import Modal from "@/components/modal": React Native\'s own turns the app to portrait on an iPhone.',
             },
+            {
+              name: "react-native",
+              importNames: ["TextInput"],
+              message:
+                'Import TextInput from "@/components/text-input": React Native\'s own can keep a text size that is gone on an iPhone.',
+            },
           ],
         },
       ],

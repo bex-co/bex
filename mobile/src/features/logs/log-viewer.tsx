@@ -1,6 +1,7 @@
 import { Fragment, memo, useEffect, useMemo, useState } from "react";
-import { FlatList, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { FlatList, Pressable, StyleSheet, View } from "react-native";
 import { Text } from "@/components/text";
+import { TextInput } from "@/components/text-input";
 import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {

@@ -400,7 +400,12 @@ test("every state on Sessions keeps its words whole, and at the largest text siz
       }
     }
 });
-test("at the largest text size Status shows each type and state whole", async (t) => {
+/** The states' words with many narrow letters, by their width in points,
+ * measured in the iPhone's font at a state's size, 13. */
+const MEASURED = { Wiederherstellung: 110.7 };
+/** Chinese, Japanese and Korean, which a line can break after any letter. */
+const BREAKS_ANYWHERE = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}]/u;
+test("Status shows each type and state whole, and at the largest text size below its resource", async (t) => {
   t.after(() => (world.fontScale = 1));
   const { serviceType: types, status: states } = translations.en.vocabulary;
   const [service] = statusAnswer().services;
@@ -410,8 +415,9 @@ test("at the largest text size Status shows each type and state whole", async (t
     displayName: id,
     ...changes,
   });
-  for (const language of ["en", "de", "pt", "ru"])
-    for (const scale of [1.235, 3.571]) {
+  for (const language of Object.keys(translations))
+    // Just below the size at which texts go below each other, and above it.
+    for (const scale of [1, 1.235, 3.571]) {
       world.fontScale = scale;
       const app = await openApp(t, {
         changes: {
@@ -428,25 +434,68 @@ test("at the largest text size Status shows each type and state whole", async (t
         world.locale = language;
         await app.run(31);
         const large = scale > 1.3;
-        for (const [kind, words, room] of [
-          ["serviceType", types, 248],
-          // Less the dot and its gap.
-          ["status", states, 236],
-        ])
-          for (const word of Object.keys(words)) {
-            const text = translate(`vocabulary.${kind}.${word}`);
-            const what = `${text} at ${scale}`;
-            const { lines, longest } = drawn(rowOf(app, word), text);
-            assert.equal(lines, large ? undefined : 1, what);
-            if (large) assert.ok(longest <= room, `${what}: ${longest}`);
-          }
-        // Beside the name a long state does not grow until it is cut.
-        if (language === "de" && !large)
-          assert.equal(drawn(rowOf(app, "failed"), "Fehlgeschlagen").size, 13);
+        const what = (text) => `${text} at ${scale}`;
+        for (const type of Object.keys(types)) {
+          const text = translate(`vocabulary.serviceType.${type}`);
+          const { lines, longest } = drawn(rowOf(app, type), text);
+          assert.equal(lines, large ? undefined : 1, what(text));
+          if (large && !BREAKS_ANYWHERE.test(text))
+            assert.ok(longest <= 248, `${what(text)}: ${longest}`);
+        }
+        for (const state of Object.keys(states)) {
+          const text = translate(`vocabulary.status.${state}`);
+          const line = rowOf(app, state);
+          const { lines, longest, size } = drawn(line, text);
+          assert.equal(lines, undefined, what(text));
+          if (BREAKS_ANYWHERE.test(text)) continue;
+          const [word] = text.split(/[ -]/).filter((it) => MEASURED[it]);
+          const widest = word ? (MEASURED[word] * size) / 13 : longest;
+          // The column less its chevron, the dot and their gaps.
+          const column = line.queryAll((node) => styleOf(node).maxWidth)[0];
+          const room = large ? 236 : styleOf(column).maxWidth - 34;
+          assert.ok(widest <= room, `${what(text)}: ${widest}`);
+        }
       } finally {
         await app.close();
       }
     }
+});
+test("a change of the text size reaches every input field, also one that is out of sight", async (t) => {
+  t.after(() => (world.fontScale = 1));
+  const app = await openApp(t);
+  const search = () =>
+    app.f.root.container.queryAll(
+      (node) => node.props.testID === "resource-search",
+    );
+  try {
+    await React.act(async () => search()[0].props.onChangeText("web"));
+    // Status stays mounted below it.
+    await app.tab("activity");
+    await app.run(1);
+    const fields = search();
+    assert.equal(fields.length, 2);
+    // On iOS a field takes the phone's text size anew when one of its text's
+    // properties changes, whatever its color did in between.
+    const limits = [];
+    for (const scale of [1, 3.571, 3.143, 0.823]) {
+      world.fontScale = scale;
+      await turn({ ...UPRIGHT });
+      const now = search();
+      const [limit, other] = now.map((it) => it.props.maxFontSizeMultiplier);
+      assert.equal(limit, other);
+      // It limits no text size, nor the next one before this one is drawn.
+      assert.ok(limit > 3.571, `${limit}`);
+      // React Native takes two that are closer for the same.
+      for (const earlier of limits)
+        assert.ok(Math.abs(limit - earlier) > 0.005, `${limit} ${earlier}`);
+      limits.push(limit);
+      // A new field would lose its cursor and close the keyboard.
+      assert.ok(now.every((field, index) => field === fields[index]));
+      assert.equal(now[0].props.value, "web");
+    }
+  } finally {
+    await app.close();
+  }
 });
 test("the header shows the workspace's whole name at the largest text size, beside New too", async (t) => {
   t.after(() => (world.fontScale = 1));

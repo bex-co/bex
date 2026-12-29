@@ -5,12 +5,12 @@ import {
   KeyboardAvoidingView,
   Pressable,
   StyleSheet,
-  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Modal } from "@/components/modal";
 import { Text } from "@/components/text";
+import { TextInput } from "@/components/text-input";
 import { Icon } from "@/components/icon";
 import { useShortWindow } from "@/common/hooks/window-fit";
 import { useTheme } from "@/common/theme";
