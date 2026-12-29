@@ -211,8 +211,8 @@ export function useRecovery(id: string) {
   }, [createExportMut, id, refetchExports, t]);
 
   // Mints this export's fresh 15-minute URL and hands it to the browser. Every
-  // press is its own request (network-only), so it is one recorded download and
-  // a URL that has expired is never reused from the cache.
+  // press is its own request (`no-cache`), so it is one recorded download, a URL
+  // that has expired is never reused, and no export's URL enters Apollo's cache.
   const downloadExport = useCallback(
     async (item: ExportItem) => {
       setDownloadingExportId(item.id);
@@ -220,7 +220,7 @@ export function useRecovery(id: string) {
         const { data } = await client.query({
           query: DatabaseExportLinksDocument,
           variables: { id },
-          fetchPolicy: "network-only",
+          fetchPolicy: "no-cache",
           errorPolicy: "none",
         });
         const url = data?.databaseExports?.find((e) => e?.id === item.id)?.url;

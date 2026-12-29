@@ -85,12 +85,16 @@ export function useWorkspaceCreationBilling(
   const policyQuery = useQuery(WorkspaceCreationPolicyDocument, {
     variables: { plan },
   });
+  // An attempt carries its card setup's client secret, so both operations that
+  // return one use `no-cache`: it lives in this hook's state only.
   const resumeQuery = useQuery(WorkspaceCreationAttemptDocument, {
     variables: { id: resumeAttemptId ?? "" },
     skip: !resumeAttemptId,
-    fetchPolicy: "network-only",
+    fetchPolicy: "no-cache",
   });
-  const [prepareMutation] = useMutation(PrepareWorkspaceCreationDocument);
+  const [prepareMutation] = useMutation(PrepareWorkspaceCreationDocument, {
+    fetchPolicy: "no-cache",
+  });
   const [finalizeMutation] = useMutation(FinalizeWorkspaceCreationDocument);
   const [cancelMutation] = useMutation(CancelWorkspaceCreationDocument);
   const [renameMutation] = useMutation(RenameWorkspaceDocument);

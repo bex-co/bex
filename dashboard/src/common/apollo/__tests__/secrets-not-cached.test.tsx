@@ -8,6 +8,10 @@ import type { Session } from "@ory/client-fetch";
 import { fakeBexApi, settle, type Answers } from "@/test/fake-bex-api";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { fetchConnectionInfo as fetchDatabaseInfo } from "@/features/databases/hooks/use-connection-info";
+import {
+  useRecovery,
+  type ExportItem,
+} from "@/features/databases/hooks/use-recovery";
 import { fetchConnectionInfo as fetchKeyValueInfo } from "@/features/keyvalue/hooks/use-connection-info";
 import { readDatastoreUrl } from "@/features/services/hooks/use-datastore-url";
 import { useRevealEnvVar } from "@/features/services/hooks/use-env-vars";
@@ -25,6 +29,7 @@ import { useCreateApiKey } from "@/features/api-keys/hooks/use-create-api-key";
 import { useCreateWebhook } from "@/features/webhooks/hooks/use-create-webhook";
 import { useWebhookSigningSecret } from "@/features/webhooks/hooks/use-webhook-signing-secret";
 import { useWebhook } from "@/features/webhooks/hooks/use-webhook";
+import { useWorkspaceCreationBilling } from "@/features/workspaces/hooks/use-workspace-creation-billing";
 import { Route as WebhookRoute } from "@/routes/webhook.$webhookId";
 
 // A secret lives only in the component that shows it.
@@ -36,6 +41,8 @@ vi.mock("@/features/capabilities/hooks/use-capabilities", () => ({
   useCapabilities: () => mockCapabilities(),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const openDownloadURL = vi.hoisted(() => vi.fn());
+vi.mock("@/common/lib/download-file", () => ({ openDownloadURL }));
 
 const SECRET = "s3cret-value";
 const ROTATED = "s3cret-rotated";
@@ -244,6 +251,72 @@ describe("a secret is never written to the Apollo cache", () => {
       wrapper,
     });
     await waitFor(() => expect(result.current.secret).toBe(SECRET));
+    expect(cached(client)).not.toContain(SECRET);
+  });
+
+  it("DatabaseExportLinks", async () => {
+    const { client, names, wrapper } = setup({
+      DatabaseRecoveryInfo: {},
+      DatabaseExportLinks: {
+        databaseExports: [
+          { __typename: "DatabaseExport", id: "exp-1", url: SECRET },
+          { __typename: "DatabaseExport", id: "exp-2", url: ROTATED },
+        ],
+      },
+    });
+    const { result } = renderHook(() => useRecovery("dpg-1"), { wrapper });
+    await act(() =>
+      result.current.downloadExport({
+        id: "exp-1",
+        filename: "dump.dir.tar.gz",
+      } as ExportItem),
+    );
+    expect(names()).toContain("DatabaseExportLinks");
+    expect(openDownloadURL).toHaveBeenCalledWith(SECRET, "dump.dir.tar.gz");
+    expect(cached(client)).not.toContain(SECRET);
+    expect(cached(client)).not.toContain(ROTATED);
+  });
+
+  const attempt = {
+    __typename: "WorkspaceCreationAttempt",
+    id: "wca-1",
+    plan: "pro",
+    state: "setup_pending",
+    clientSecret: SECRET,
+  };
+
+  it("WorkspaceCreationAttempt", async () => {
+    const { client, names, wrapper } = setup({
+      WorkspaceCreationPolicy: {},
+      WorkspaceCreationAttempt: { workspaceCreationAttempt: attempt },
+    });
+    const { result } = renderHook(
+      () => useWorkspaceCreationBilling("pro", "wca-1"),
+      { wrapper },
+    );
+    await waitFor(() =>
+      expect(result.current.attempt?.clientSecret).toBe(SECRET),
+    );
+    await settle();
+    expect(names().toSorted()).toEqual([
+      "WorkspaceCreationAttempt",
+      "WorkspaceCreationPolicy",
+    ]);
+    expect(cached(client)).not.toContain(SECRET);
+  });
+
+  it("PrepareWorkspaceCreation", async () => {
+    const { client, wrapper } = setup({
+      WorkspaceCreationPolicy: {},
+      PrepareWorkspaceCreation: { prepareWorkspaceCreation: attempt },
+    });
+    const { result } = renderHook(() => useWorkspaceCreationBilling("pro"), {
+      wrapper,
+    });
+    await act(async () => {
+      await result.current.prepare("acme", "billing@example.com", true);
+    });
+    expect(result.current.attempt?.clientSecret).toBe(SECRET);
     expect(cached(client)).not.toContain(SECRET);
   });
 });

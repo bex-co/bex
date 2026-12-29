@@ -21,6 +21,8 @@ export function useFreshDownload(id: string, initiallyFailed = false) {
       const res = await client.query({
         query: AgentAttachmentDocument,
         variables: { id },
+        // Not `no-cache`: the fresh link also renews the cached one that this
+        // attachment's thumbnail shows.
         fetchPolicy: "network-only",
       });
       const url = res.data?.agentAttachment?.downloadUrl;

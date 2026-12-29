@@ -344,7 +344,7 @@ describe("useRecovery export downloads (w21/105)", () => {
     expect(clientQuery.mock.calls[0]?.[0]).toMatchObject({
       query: DatabaseExportLinksDocument,
       variables: { id: "dpg-source" },
-      fetchPolicy: "network-only",
+      fetchPolicy: "no-cache",
     });
     expect(openDownloadURL).toHaveBeenCalledWith(
       "https://objects.example.com/signed",
