@@ -603,12 +603,11 @@ func (s *Service) createEnvGroupAuthorized(ctx context.Context, req CreateEnvGro
 	if !ok {
 		return EnvGroupView{}, core.ErrForbidden
 	}
+	// The named environment answers before the contents (Render's live
+	// order), and the contents — pure validation — answer before the quota
+	// gate: an invalid variable or secret file gets its own field refusal,
+	// not the gate's.
 	if err := s.validateEnvironment(ctx, req.EnvironmentID, workspace); err != nil {
-		return EnvGroupView{}, err
-	}
-	// Round-11 #3: per-workspace create quota, checked before the id is minted
-	// or any state written — an abuse bound, not a transaction.
-	if err := s.envGroupQuota(ctx, workspace); err != nil {
 		return EnvGroupView{}, err
 	}
 	env, err := prepareCreateEnv(req.EnvVars)
@@ -617,6 +616,11 @@ func (s *Service) createEnvGroupAuthorized(ctx context.Context, req CreateEnvGro
 	}
 	files, err := prepareCreateFiles(req.SecretFiles)
 	if err != nil {
+		return EnvGroupView{}, err
+	}
+	// Round-11 #3: per-workspace create quota, checked before the id is minted
+	// or any state written — an abuse bound, not a transaction.
+	if err := s.envGroupQuota(ctx, workspace); err != nil {
 		return EnvGroupView{}, err
 	}
 	services, links, err := s.prepareCreateServices(ctx, req.ServiceIDs, workspace, req.EnvironmentID)
@@ -2335,10 +2339,9 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		if !ok {
 			return nil, core.ErrForbidden
 		}
+		// As in createEnvGroupAuthorized: the named environment answers
+		// before the declared variables, and they before the quota.
 		if err := s.validateEnvironment(ctx, entry.EnvironmentID, workspace); err != nil {
-			return nil, err
-		}
-		if err := s.envGroupQuota(ctx, workspace); err != nil {
 			return nil, err
 		}
 		inputs := make([]CreateEnvVarInput, 0, len(literals)+len(generates))
@@ -2350,6 +2353,9 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		}
 		env, err := prepareCreateEnv(inputs)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.envGroupQuota(ctx, workspace); err != nil {
 			return nil, err
 		}
 		now := s.nowTime()
