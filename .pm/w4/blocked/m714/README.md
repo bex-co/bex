@@ -1,6 +1,6 @@
 # w4 · m714 — Managed Postgres, Key Value and registry image volumes are encrypted at rest, as Render's are
 
-**Worker:** worker4 **Goal:** every Postgres instance (primary, HA standby, read replica), every persistent Key Value instance and the registry that holds every service's OCI images keep their data on a LUKS-encrypted volume with its own passphrase, new ones from the start and existing ones after a migration, and ADR018 says so, as Render promises AES-256 at rest for all three. **Status:** blocked (t001–t003 done, t005 and t006 abandoned on 2026-12-27; t004 has only its cutover left, which waits for the quiet hour: see § Parked for the quiet hour 2026-12-28)
+**Worker:** worker4 **Goal:** every Postgres instance (primary, HA standby, read replica), every persistent Key Value instance and the registry that holds every service's OCI images keep their data on a LUKS-encrypted volume with its own passphrase, new ones from the start and existing ones after a migration, and ADR018 says so, as Render promises AES-256 at rest for all three. **Status:** blocked (t001–t004, t007, t009 and t010 done, t005 and t006 abandoned; t008 has only the delete of the registry's old plain volume left, which needs the user's agreement: see § Cut over and parked 2026-12-29)
 
 ## Tasks (in order)
 
@@ -9,13 +9,13 @@
 | [t001](done/t001.md) | An encrypted StorageClass and a per-volume passphrase for datastore volumes — **DONE** | 1h | — |
 | [t002](done/t002.md) | A new Postgres's volumes are encrypted: primary, standby, read replicas, restores — **DONE** | 1h15m | t001 |
 | [t003](done/t003.md) | A new Key Value's volume is encrypted — **DONE** | 45m | t001 |
-| [t004](t004.md) | The registry's images move to an encrypted volume | 1h15m | t001 |
+| [t004](done/t004.md) | The registry's images move to an encrypted volume — **DONE** | 1h15m | t001 |
 | [t005](done/t005.md) | Existing Postgres volumes move to the encrypted class, one switchover each (since w6/m729: the bounded Postgres class) — **ABANDONED** (2026-12-27: no such volume is left) | 1h30m | t002 |
 | [t006](done/t006.md) | Existing Key Value volumes move to the encrypted class — **ABANDONED** (2026-12-27: no such volume is left) | 1h | t003 |
-| [t007](t007.md) | ADR018, ADR009, ADR021 and ADR082 state encryption at rest | 30m | t002, t003, t004 |
+| [t007](done/t007.md) | ADR018, ADR009, ADR021 and ADR082 state encryption at rest — **DONE** | 30m | t002, t003, t004 |
 | [t008](t008.md) | Live: on production, every datastore and registry volume is encrypted | 40m | t004, t007 |
-| [t009](t009.md) | Simplify | 15m | t008 |
-| [t010](t010.md) | Test coverage | 30m | t008, t009 |
+| [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008, t009 |
 | [t011](t011.md) | Closeout | 10m | t010 |
 
 Total: **11 tasks, about 8h50m**.
@@ -128,3 +128,18 @@ Total: **11 tasks, about 8h50m**.
 - **Next worker, between 13:00 and 14:00 UTC only:** [runbook](../../../../docs/runbooks/registry-volume-encryption.md) step 4 (copy pod, one more online `rsync`, every go/no-go check, the cutover), then step 5. Resumed outside that hour, or with the checks still failing at 14:00 UTC: do not cut over; park again with the next day's `date gate: …T13:00Z`. If the pause passes five minutes, roll back and give the user the measurement, as the 2026-12-27 record asks.
 - **The old volume** stays until every other check of t008 has passed; t008 step 3 is its delete. Nothing else is deleted.
 - **Then:** the image half of t007 (ADR018 § Other datastores & storage to ✅, docs-pages), drop `/spec/volumeClaimTemplates/0/spec/storageClassName` from `zot.yaml`'s `ignoreDifferences` once the StatefulSet is recreated, and t008–t011. For t010, `scripts/ops/volume-secrets.test.sh` already covers a passphrase rewritten, replaced or minted twice, and `scripts/gitops-checks/datastore-luks-class-contract.sh` the class and the Secret's name drifting (each refused when mutated).
+
+## Unblocked for the quiet hour 2026-12-29 (`/loopx w4`)
+
+- **Affected:** t004's cutover, then t007–t011. **Source:** verified evidence: the gate `date gate: 2026-12-29T13:00Z` passed, and the user's 2026-12-27 decision (§ 解阻记录 2026-12-27) stands: one short pause, this one volume.
+- **Checked at 13:01 UTC:** the preparation is as § Parked for the quiet hour describes. `zot-volume-copy` is bound to `pvc-89eb68c7-be83-4baa-9788-23c57ce7f95a` on `hcloud-volumes-luks`, `Retain`, with the Secret `zot-pvc-zot-0-luks`; the live claim is still on the plain volume, `Delete`; Zot had not restarted.
+- **Next:** the runbook's step 4 between 13:00 and 14:00 UTC, every go/no-go check first, then step 5 and the open tasks.
+
+## Cut over and parked 2026-12-29 (`/loopx w4`)
+
+- **The registry's images are on an encrypted volume** since 13:23:50 UTC, after a pause of 31 seconds. [t004](done/t004.md) has the evidence: the LUKS mapping, every earlier tag at its digest, a pull and a push.
+- **Done with it:** t007, t009, t010, and t008's steps 1–2.
+- **Gate (the user, `/unblock w4`):** agree to delete the registry's old plain volume, or say how long to keep it.
+  - It is a full copy of every service's images up to the move, unencrypted, on a detached 200 GiB Hetzner volume that is billed until it goes.
+  - Deleting it cannot be undone. Rolling the registry back to it would lose every image pushed since the move, so its use as a way back shrinks with each deploy.
+- **Next worker, once the user agrees:** t008 step 3 (the delete, then the ADR018 row to ✅ and the docs-pages clause), then t011.

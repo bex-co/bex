@@ -99,7 +99,7 @@ Render promises "minimum AES-256 encryption at rest for database systems and OCI
 
 - **The passphrase** is Secret `bex-registry/zot-pvc-zot-0-luks`, 32 random bytes that `scripts/ops/registry-volume-secret.sh` mints once, in the deploy, before Zot first starts. Nothing rewrites it, since a new one would lock every image away. Without it Zot waits in `ContainerCreating`; it never falls back to a plain volume.
 - **It lives only in etcd,** as every volume's passphrase does, so it comes back with an etcd restore ([control-plane-restore](runbooks/control-plane-restore.md)). A cluster built anew mints a new one for a new, empty volume.
-- **A volume made before this** cannot be encrypted in place. It moves by [registry-volume-encryption](runbooks/registry-volume-encryption.md): a copy while Zot serves, then a pause of about a minute. Argo CD ignores the class in the StatefulSet's immutable claim template until then.
+- **A volume made before this** cannot be encrypted in place. It moves by [registry-volume-encryption](runbooks/registry-volume-encryption.md): a copy while Zot serves, then a short pause. Production's moved on 2026-12-29 with Zot down for 31 seconds. The StatefulSet's claim template is immutable, so the runbook also recreates the StatefulSet; until it has, Argo CD shows Zot out of sync.
 - **The mock cluster** has no hcloud driver, so it drops the class and Zot takes `local-path`.
 - `scripts/gitops-checks/datastore-luks-class-contract.sh` holds the class, the claim's name and the Secret's name together.
 

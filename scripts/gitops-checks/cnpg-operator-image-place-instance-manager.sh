@@ -83,6 +83,9 @@ if [ -f "$ZOT" ]; then
     grep -qxF "$pointer" <<<"$zot_ignores" \
       || { echo "FAIL: zot ignoreDifferences is missing $pointer (prevents StatefulSet PVC normalization drift)" >&2; fail=1; }
   done
+  if grep -q '/storageClassName$' <<<"$zot_ignores"; then
+    echo "FAIL: zot ignoreDifferences must not ignore the claim template's storageClassName (it would hide a registry volume off the LUKS class, w4/m714)" >&2; fail=1
+  fi
 fi
 
 # For each multi-source base Application with vendored values (kratos, hydra,

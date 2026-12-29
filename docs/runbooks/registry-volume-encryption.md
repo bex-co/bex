@@ -1,10 +1,10 @@
 # Runbook: move the registry's images onto an encrypted volume
 
-**Status:** written 2026-12-28 for [w4/m714/t004](../../.pm/w4/README.md). Steps 1–3 have run on production; step 4 (the cutover) has not.
+**Status:** written 2026-12-28 for [w4/m714/t004](../../.pm/w4/README.md). Steps 1–5 have run on production, the cutover on 2026-12-29 at 13:23 UTC with Zot down for 31 seconds. Step 6 has not: the old volume waits for the owner's agreement.
 
 A registry installed today starts encrypted: `deploy/gitops/base/zot.yaml` names the LUKS class, and the deploy mints the passphrase first ([ADR130 D6](../ADR130-registry-storage-ownership-and-capacity.md)). This runbook is for a registry whose claim `zot-pvc-zot-0` is still on a plain class. A claim's class is immutable and the CSI driver encrypts only a new volume, so the images are copied onto a new one, and the claim is made again on it under the same name.
 
-**What it costs:** Zot is down for the cutover, about a minute (measured below). Running services keep running. An instance that starts in that time waits for its image, and a build that pushes in it retries. Everything before the cutover runs with Zot serving.
+**What it costs:** Zot is down for the cutover, 31 seconds on production (measured below). Running services keep running. An instance that starts in that time waits for its image, and a build that pushes in it retries. Everything before the cutover runs with Zot serving.
 
 **What it keeps:** the old volume, whole, until you delete it in step 6.
 
@@ -135,7 +135,9 @@ kubectl delete storageclass zot-volume-seed
 
 Read it again if this is run months later: deploys by hour from `deploys.created_at`, pushes from Zot's access log in Loki (`{type="platform",service="zot"} |= "/manifests/" |= "\"method\":\"PUT\""`).
 
-Start the copy pod again (step 2) and run the same `rsync` once more while Zot serves, so the last one has almost nothing to do.
+Start the copy pod again (step 2) and run the same `rsync` once more while Zot serves, so the last one has almost nothing to do. Start it at the top of the hour: on production it moved 16.3 GB in 265 s, nine hours after the first copy, and one sandbox snapshot pushed meanwhile was another 7 GB. Repeat it until a run moves next to nothing.
+
+A platform deploy that is already building holds the checks below for up to half an hour. Push nothing to `main` yourself while you wait, since each push starts a run.
 
 **Go only if all of these hold,** and check them again right before the block below. Otherwise wait, and if the hour ends, stop until the next day:
 
@@ -200,7 +202,7 @@ kubectl -n $ns rollout status statefulset/zot --timeout=180s
 date -u
 ```
 
-Production's parts, measured on 2026-12-29 at 03:28–03:49 UTC with 56.7 GiB in 5,903 files: the first copy took 974 s at 60 MiB/s, with Zot serving; a last `rsync` with 34 MB to move took 1 s and the comparison 3 s; the rebind (step 3) 14 s; attaching the volume 17 s. Zot's own last start took 25 s from pod to ready, its attach included. That makes about a minute.
+Production's pause, on 2026-12-29 with 43 GiB in 4,300 files, was 31 s from the scale-down (13:23:19 UTC) to Zot ready (13:23:50): Zot stopped in 3 s, the last `rsync` and the comparison took 4 s, the pod and claim swap 7 s, and Zot's start with the volume's attach 17 s. The first copy, that morning, had taken 974 s at 60 MiB/s with Zot serving.
 
 **If the pause passes five minutes,** roll back: the approval covers a short one, and `ZotRegistryNotReady` pages at five.
 

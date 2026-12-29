@@ -103,9 +103,8 @@ spec:
   # defaults Kubernetes adds to the embedded PVC template. Ignoring the whole
   # requests map also prevents an empty-map diff after storage is removed by
   # Argo's normalizer, while a recreated StatefulSet still starts at the desired
-  # size above. The class is ignored for the same reason: a StatefulSet made
-  # before the volume was encrypted keeps its template until the runbook above
-  # recreates it.
+  # size above. The class is compared: a StatefulSet that names another one, or
+  # none, is out of sync until the runbook above recreates it.
   ignoreDifferences:
     - group: apps
       kind: StatefulSet
@@ -115,7 +114,6 @@ spec:
         - /spec/volumeClaimTemplates/0/apiVersion
         - /spec/volumeClaimTemplates/0/kind
         - /spec/volumeClaimTemplates/0/spec/resources/requests
-        - /spec/volumeClaimTemplates/0/spec/storageClassName
   syncPolicy:
     automated: { prune: true, selfHeal: true }
     syncOptions: [CreateNamespace=true, RespectIgnoreDifferences=true]
