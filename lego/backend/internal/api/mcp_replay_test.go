@@ -76,10 +76,12 @@ func mcpGoReplayServer(instructions string) http.Handler {
 		mcpgoserver.WithSessionIdleTTL(30*time.Minute))
 }
 
-// mcpReplayRow is one POST of the replay.
+// mcpReplayRow is one POST of the replay, sent after the session's DELETE
+// when deleted is set.
 type mcpReplayRow struct {
 	name, body string
 	header     map[string]string
+	deleted    bool
 }
 
 // mcpReplayAnswer is what the replay compares of an answer.
@@ -311,6 +313,18 @@ func mcpReplayRows() []mcpReplayRow {
 			}
 		}
 	}
+	// A client's response in the session its initialize opened, in one this
+	// instance never issued, in none, and after the session's DELETE
+	// (w37/073). Neither server sent a request, so none is pending.
+	elsewhere := newMCPSessionID()
+	for _, body := range []string{`{"jsonrpc":"2.0","id":1,"result":{"a":1}}`, `{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":"x"}}`,
+		`{"jsonrpc":"2.0","id":null,"result":{"a":1}}`, `{"id":7,"result":false}`, `{"jsonrpc":"2.0","id":"a","result":{"a":1}}`, `{"jsonrpc":"2.0","id":1,"result":{}}`} {
+		add("response "+body, body)
+		add("response "+body+" in a session never issued", body, mcpSessionHeader, elsewhere)
+		add("response "+body+" with no session", body, mcpSessionHeader, "")
+		add("response "+body+" after its DELETE", body)
+		rows[len(rows)-1].deleted = true
+	}
 	return rows
 }
 
@@ -354,13 +368,23 @@ func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 		cloudAgentsMountPath: {srv.mcpToolsetHTTPHandler(ToolsetCloudAgents), mcpGoReplayServer(""), "list_agent_sessions"},
 		"tick":               {mcpStreamableHandler(sync.OnceValue(progressServer), mcpEndpoint{path: "/mcp"}), mcpGoReplayServer(""), "tick"},
 	}
-	open := func(h http.Handler) string {
+	open := func(h http.Handler, deleted bool) string {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, mcpPost(mcpReplayInitialize, map[string]string{mcpSessionHeader: ""}))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("initialize = %d %s", rec.Code, rec.Body.String())
 		}
-		return rec.Header().Get(mcpSessionHeader)
+		session := rec.Header().Get(mcpSessionHeader)
+		if deleted {
+			del := httptest.NewRequest(http.MethodDelete, "/mcp", nil)
+			del.Header.Set(mcpSessionHeader, session)
+			del.Header.Set(mcpProtocolVersionHeader, "2025-06-18")
+			rec = httptest.NewRecorder()
+			if h.ServeHTTP(rec, del); rec.Code != http.StatusOK {
+				t.Fatalf("DELETE = %d %s", rec.Code, rec.Body.String())
+			}
+		}
+		return session
 	}
 	rows := 0
 	for _, row := range mcpReplayRows() {
@@ -375,8 +399,8 @@ func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 			rows++
 			// A session of mcp-go's keeps state across requests: once a request
 			// sends a notification, every later answer in it is an event stream.
-			want := replayPost(t, e.theirs, open(e.theirs), sent)
-			got := replayPost(t, e.ours, open(e.ours), sent)
+			want := replayPost(t, e.theirs, open(e.theirs, row.deleted), sent)
+			got := replayPost(t, e.ours, open(e.ours, row.deleted), sent)
 			owner, left := mcpReplayLeft[row.name]
 			if path == cloudAgentsMountPath && strings.HasSuffix(got.body, mcpCloudAgentsUnknownTool+"\n") {
 				continue // w37/082

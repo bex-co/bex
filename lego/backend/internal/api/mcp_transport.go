@@ -31,7 +31,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -66,7 +65,9 @@ import (
 //
 // Each POST asks server for the server, so mounting the handler builds none.
 func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handler {
-	at.listening = new(sync.Map)
+	if at.active == nil {
+		at.active = newMCPActiveSessions(time.Now)
+	}
 	if at.listens == nil {
 		at.listens = new(core.StreamLeases)
 	}
@@ -120,8 +121,8 @@ func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handle
 // mcpEndpoint is one streamable-HTTP MCP mount: the path it is served at,
 // the metrics that count its sessionless POSTs (nil counts nothing), the
 // channel whose close ends its held GET streams (nil holds them until the
-// client leaves), and the session ids this process holds such a stream for,
-// which mcpStreamableHandler makes.
+// client leaves), and the sessions this process keeps among its active ones
+// (nil: mcpStreamableHandler makes them, on the wall clock).
 //
 // Each held GET stream also holds a lease of listenCaps (zero:
 // DefaultMCPListenCaps) in listens, which every mount of a Server shares (nil:
@@ -132,7 +133,7 @@ type mcpEndpoint struct {
 	path        string
 	metrics     *OriginMetrics
 	goingAway   <-chan struct{}
-	listening   *sync.Map
+	active      *mcpActiveSessions
 	listens     *core.StreamLeases
 	listenCaps  core.StreamCaps
 	listenStore core.StreamLeaseStore
@@ -175,10 +176,8 @@ var mcpEndpointPaths = []string{"/mcp", cloudAgentsMountPath}
 // tail. At shutdown the stream ends, and the client opens it again on another
 // replica.
 //
-// While the first GET of a session id is held, that session is one mcp-go
-// keeps among its active sessions, until that GET ends or a DELETE of the
-// session, as mcp-go's activeSessions does on one instance of Render's
-// server. Only answerClientResponse reads it.
+// A GET keeps its session among the active ones while it is held, and a
+// DELETE lets go of the session (mcpActiveSessions).
 func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 	switch version := r.Header.Get(mcpProtocolVersionHeader); {
 	case version >= mcpSessionlessProtocol:
@@ -191,7 +190,7 @@ func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.Header.Get(mcpSessionHeader)
 	if r.Method == http.MethodDelete {
-		at.listening.Delete(id)
+		at.active.end(id)
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -209,9 +208,7 @@ func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	// Without an id, mcp-go makes up one no client knows.
 	if id != "" {
-		if _, held := at.listening.LoadOrStore(id, struct{}{}); !held {
-			defer at.listening.Delete(id)
-		}
+		defer at.active.listen(id)()
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})

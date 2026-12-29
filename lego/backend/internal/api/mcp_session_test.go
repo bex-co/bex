@@ -1036,18 +1036,30 @@ func TestMCPBatchAnswersMCPGosParseError(t *testing.T) {
 
 // A client's response that is not empty answers a request the server sent,
 // and bex sends none, so it is refused as mcp-go v1.4.0's
-// handleSamplingResponse refuses it for Render's server (w37/052): with no
-// session id, one in another format, or an id that is no integer, and then,
-// in a session, 404 unless this replica holds a GET stream for the session,
-// as mcp-go holds the session among its active ones, and 400 for the request
-// it never sent while it does. Its DELETE or the stream's end lets go of it.
+// handleSamplingResponse refuses it for Render's server (w37/052, w37/073):
+// with no session id, one in another format, or an id that is no integer,
+// and then, in a session, 404 unless this replica keeps the session among
+// its active ones, as mcp-go keeps activeSessions on one instance, and 400
+// for the request it never sent while it does. The initialize that issued
+// the session's id keeps it, a refused one included, until its DELETE or 30
+// minutes without a request. A GET held for a session this replica did not
+// open keeps it until the GET ends; a GET in one it opened lets go of nothing.
 func TestMCPClientResponseAnswersMCPGos(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	result, failure := `{"jsonrpc":"2.0","id":5,"result":{"a":1}}`, `{"jsonrpc":"2.0","id":5,"error":{"code":1,"message":"x"}}`
 	noActive := "No active session found for the given session ID\n"
+	noPending := "No pending sampling request found for the given request ID\n"
+	var minutes atomic.Int64
+	start := time.Now()
+	clock := func() time.Time { return start.Add(time.Duration(minutes.Load()) * time.Minute) }
+	mount := func(path string, server func() *mcp.Server) http.Handler {
+		at := srv.mcpEndpoint(path)
+		at.active = newMCPActiveSessions(clock)
+		return mcpStreamableHandler(server, at)
+	}
 	for path, h := range map[string]http.Handler{
-		"/mcp":               srv.mcpHTTPHandler(),
-		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
+		"/mcp":               mount("/mcp", srv.MCPServer),
+		cloudAgentsMountPath: mount(cloudAgentsMountPath, func() *mcp.Server { return srv.MCPToolsetServer(ToolsetCloudAgents) }),
 	} {
 		session := newMCPSessionID()
 		want := func(when, body, session string, code int, words string) {
@@ -1065,10 +1077,10 @@ func TestMCPClientResponseAnswersMCPGos(t *testing.T) {
 			want("", `{"jsonrpc":"2.0","id":`+id+`,"result":{"a":1}}`, session, http.StatusBadRequest, "Invalid request ID in sampling response\n")
 		}
 		for _, body := range []string{result, failure, `{"jsonrpc":"2.0","id":null,"result":{"a":1}}`} {
-			want("with no stream held", body, session, http.StatusNotFound, noActive)
+			want("never opened here", body, session, http.StatusNotFound, noActive)
 		}
 
-		listen := func() (leave func()) {
+		listen := func(session string) (leave func()) {
 			ctx, cancel := context.WithCancel(t.Context())
 			req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 			req.Header.Set(mcpSessionHeader, session)
@@ -1081,20 +1093,70 @@ func TestMCPClientResponseAnswersMCPGos(t *testing.T) {
 			<-opened
 			return func() { cancel(); <-ended }
 		}
-		leave := listen()
+		del := func(session string) {
+			req := httptest.NewRequest(http.MethodDelete, path, nil)
+			req.Header.Set(mcpSessionHeader, session)
+			h.ServeHTTP(httptest.NewRecorder(), req)
+		}
+		leave := listen(session)
 		for _, body := range []string{result, failure} {
-			want("with its stream held", body, session, http.StatusBadRequest, "No pending sampling request found for the given request ID\n")
+			want("with its stream held", body, session, http.StatusBadRequest, noPending)
 		}
 		want("held for another", result, newMCPSessionID(), http.StatusNotFound, noActive)
 		leave()
 		want("after its stream ended", result, session, http.StatusNotFound, noActive)
-
-		leave = listen()
-		del := httptest.NewRequest(http.MethodDelete, path, nil)
-		del.Header.Set(mcpSessionHeader, session)
-		h.ServeHTTP(httptest.NewRecorder(), del)
+		leave = listen(session)
+		del(session)
 		want("after its DELETE", result, session, http.StatusNotFound, noActive)
 		leave()
+		leave = listen(session)
+		minutes.Add(30)
+		want("with its stream held 30 idle minutes", result, session, http.StatusNotFound, noActive)
+		leave()
+
+		initialize := func(body string) string {
+			t.Helper()
+			rec := postMCP(t, h, body, map[string]string{mcpSessionHeader: ""})
+			if rec.Code != http.StatusOK || !validMCPSessionID(rec.Header().Get(mcpSessionHeader)) {
+				t.Fatalf("%s %s = %d %q, want a session", path, body, rec.Code, rec.Body.String())
+			}
+			return rec.Header().Get(mcpSessionHeader)
+		}
+		const params = `"params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+		opened := initialize(`{"jsonrpc":"2.0","id":1,"method":"initialize",` + params)
+		for _, body := range []string{result, failure, `{"jsonrpc":"2.0","id":null,"result":{"a":1}}`, `{"id":7,"result":false}`} {
+			want("opened by its initialize", body, opened, http.StatusBadRequest, noPending)
+		}
+		leave = listen(opened)
+		leave()
+		want("after a stream in it ended", result, opened, http.StatusBadRequest, noPending)
+		refused := initialize(`{"jsonrpc":"1.0","id":1,"method":"initialize",` + params)
+		want("opened by a refused initialize", result, refused, http.StatusBadRequest, noPending)
+		for _, body := range []string{`{"jsonrpc":"2.0","method":"initialize",` + params, `{"jsonrpc":"2.0","id":1,"method":"initialize","result":{"a":1}}`} {
+			if rec := postMCP(t, h, body, map[string]string{mcpSessionHeader: ""}); rec.Code != http.StatusAccepted || rec.Header().Get(mcpSessionHeader) != "" {
+				t.Errorf("%s %s = %d with session %q, want 202 and none", path, body, rec.Code, rec.Header().Get(mcpSessionHeader))
+			}
+		}
+
+		ping := func(session string) {
+			t.Helper()
+			if rec := postMCP(t, h, `{"jsonrpc":"2.0","id":2,"method":"ping"}`, map[string]string{mcpSessionHeader: session}); rec.Code != http.StatusOK {
+				t.Fatalf("%s ping = %d %q", path, rec.Code, rec.Body.String())
+			}
+		}
+		minutes.Add(29)
+		ping(opened)
+		minutes.Add(29)
+		want("29 minutes after a request in it", result, opened, http.StatusBadRequest, noPending)
+		want("58 minutes after a refused initialize", result, refused, http.StatusNotFound, noActive)
+		minutes.Add(1)
+		want("30 idle minutes after a request in it", result, opened, http.StatusNotFound, noActive)
+		ping(opened)
+		want("after a request once it idled out", result, opened, http.StatusNotFound, noActive)
+
+		opened = initialize(`{"jsonrpc":"2.0","id":1,"method":"initialize",` + params)
+		del(opened)
+		want("after the DELETE of a session its initialize opened", result, opened, http.StatusNotFound, noActive)
 	}
 }
 

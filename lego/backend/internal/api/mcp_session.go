@@ -102,10 +102,12 @@ func mcpSessionFrom(ctx context.Context) string {
 //     whatever its header names, so the go-sdk does not see that header;
 //   - a client's JSON-RPC response (answerClientResponse).
 //
-// Then an initialize gets a new id in the Mcp-Session-Id response header, and
-// every other request and notification must carry one in mcp-go's format, to
-// any replica, or answers mcp-go's 404 "Invalid session ID", which tells the
-// client to initialize. A missing id is counted
+// Then an initialize gets a new id in the Mcp-Session-Id response header,
+// which keeps the session among this replica's active ones once it is sent,
+// and every other request and notification must carry one in mcp-go's format,
+// to any replica, or answers mcp-go's 404 "Invalid session ID", which tells
+// the client to initialize. One that does keeps its session active. A missing
+// id is counted
 // (bex_api_mcp_sessionless_requests_total), so production says who meets
 // that answer. An initialize, and any message in a session, then meets what
 // mcp-go's dispatcher refuses before the go-sdk sees it (answerUnserved), and
@@ -139,6 +141,12 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 		return r, mcpServed{}, false
 	case initialize:
 		issued := newMCPSessionID()
+		// mcp-go keeps the session once it answers with the session's id.
+		defer func() {
+			if w.Header().Get(mcpSessionHeader) == issued {
+				at.active.open(issued)
+			}
+		}()
 		if message.answerUnserved(w, issued) {
 			return r, mcpServed{}, false
 		}
@@ -159,6 +167,7 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 		http.Error(w, "Invalid session ID", http.StatusNotFound)
 		return r, mcpServed{}, false
 	}
+	at.active.touch(id)
 	if message.answerUnserved(w, "") {
 		return r, mcpServed{}, false
 	}
@@ -328,8 +337,8 @@ func mcpGoSDKKeepsID(id any) bool {
 // with 202 (isJSONEmpty). Any other answers a request the server
 // sent, and bex sends none, so it is refused in the first of mcp-go's words
 // that applies: no session id, one in another format, an id that is no
-// integer, no GET stream held for the session on this replica, and then no
-// such request.
+// integer, a session this replica does not keep among its active ones
+// (mcpActiveSessions), and then no such request.
 func (at mcpEndpoint) answerClientResponse(w http.ResponseWriter, session string, message mcpMessage) {
 	var requestID int64
 	switch {
@@ -341,13 +350,111 @@ func (at mcpEndpoint) answerClientResponse(w http.ResponseWriter, session string
 		http.Error(w, "Invalid session ID", http.StatusNotFound)
 	case json.Unmarshal(message.ID, &requestID) != nil:
 		http.Error(w, "Invalid request ID in sampling response", http.StatusBadRequest)
+	case !at.active.has(session):
+		http.Error(w, "No active session found for the given session ID", http.StatusNotFound)
 	default:
-		if _, listening := at.listening.Load(session); !listening {
-			http.Error(w, "No active session found for the given session ID", http.StatusNotFound)
-			return
-		}
 		http.Error(w, "No pending sampling request found for the given request ID", http.StatusBadRequest)
 	}
+}
+
+// mcpSessionIdleTTL is how long render-mcp-server keeps an idle session's
+// transport state (cmd/server.go, WithSessionIdleTTL).
+const mcpSessionIdleTTL = 30 * time.Minute
+
+// mcpActiveSessionsMax bounds the sessions one mount keeps active, so a
+// caller who opens session after session cannot grow a replica's memory
+// without end; past it a new session is not kept. 100,000 is about 10 MiB.
+const mcpActiveSessionsMax = 100_000
+
+// mcpActiveSessions are the sessions one MCP mount of this process keeps
+// among its active ones, as mark3labs/mcp-go v1.4.0 keeps activeSessions on
+// one instance of Render's server (server/streamable_http.go), each with when
+// it was last active (sessionLastActive). Only answerClientResponse asks
+// (w37/052, w37/073).
+//
+//   - The initialize that issues a session's id opens it (handlePost, :1033).
+//   - A GET held for a session that is not active keeps it active until the
+//     GET ends (handleGet).
+//   - A DELETE of the session ends it (handleDelete).
+//   - Every other POST in the session, and a GET's start, make it active
+//     again (touchSession).
+//   - It is gone once idle for mcpSessionIdleTTL, the earliest that mcp-go's
+//     sweeper, which runs every half of it, takes it out
+//     (sweepExpiredSessions).
+//
+// Another replica keeps its own, as each instance of Render's server does.
+type mcpActiveSessions struct {
+	now      func() time.Time
+	mu       sync.Mutex
+	lastSeen map[string]time.Time
+	swept    time.Time
+}
+
+func newMCPActiveSessions(now func() time.Time) *mcpActiveSessions {
+	return &mcpActiveSessions{now: now, lastSeen: map[string]time.Time{}}
+}
+
+// held reports whether id is active at now, and forgets it once it is not.
+// The caller holds mu.
+func (s *mcpActiveSessions) held(id string, now time.Time) bool {
+	seen, ok := s.lastSeen[id]
+	if ok && now.Sub(seen) >= mcpSessionIdleTTL {
+		delete(s.lastSeen, id)
+		return false
+	}
+	return ok
+}
+
+// open keeps a session its initialize issued, and takes out the idle ones
+// every half of mcpSessionIdleTTL, as mcp-go's sweeper does.
+func (s *mcpActiveSessions) open(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	if now.Sub(s.swept) >= mcpSessionIdleTTL/2 {
+		s.swept = now
+		for id := range s.lastSeen {
+			s.held(id, now)
+		}
+	}
+	if len(s.lastSeen) < mcpActiveSessionsMax {
+		s.lastSeen[id] = now
+	}
+}
+
+// listen keeps id active while a GET is held for it, and returns what lets
+// go of it when the GET ends: nothing when it was active already.
+func (s *mcpActiveSessions) listen(id string) (end func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	held := s.held(id, now)
+	s.lastSeen[id] = now
+	if held {
+		return func() {}
+	}
+	return func() { s.end(id) }
+}
+
+// touch makes an active session active again.
+func (s *mcpActiveSessions) touch(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now := s.now(); s.held(id, now) {
+		s.lastSeen[id] = now
+	}
+}
+
+func (s *mcpActiveSessions) has(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held(id, s.now())
+}
+
+func (s *mcpActiveSessions) end(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.lastSeen, id)
 }
 
 // mcpMetaProtocolVersion is the _meta key a 2026-07-28 message names its
