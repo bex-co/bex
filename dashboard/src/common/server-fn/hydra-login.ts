@@ -81,6 +81,8 @@ function authorizeAllowsSession(
 
   for (const raw of params.getAll("max_age")) {
     if (!/^\d+$/.test(raw) || authenticatedAt === undefined) return false;
+    // Zero is prompt=login by another name: no sign-in is recent enough.
+    if (Number(raw) === 0) return false;
     if (authenticatedAt + Number(raw) * 1000 < now) return false;
   }
   return true;

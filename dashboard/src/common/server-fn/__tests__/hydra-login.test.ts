@@ -153,6 +153,26 @@ describe("sessionLoginAccept", () => {
     it.each([
       ["older than max_age", "max_age=60", {}],
       ["max_age=0", "max_age=0", {}],
+      [
+        "max_age=0 at the instant of sign-in",
+        "max_age=0",
+        { authenticated_at: new Date(NOW) },
+      ],
+      [
+        "max_age=0 with a sign-in time ahead of this clock",
+        "max_age=0",
+        { authenticated_at: new Date(NOW + 500) },
+      ],
+      [
+        "max_age=00 at the instant of sign-in",
+        "max_age=00",
+        { authenticated_at: new Date(NOW) },
+      ],
+      [
+        "max_age=00 with a sign-in time ahead of this clock",
+        "max_age=00",
+        { authenticated_at: new Date(NOW + 500) },
+      ],
       ["a malformed max_age", "max_age=soon", {}],
       ["a negative max_age", "max_age=-1", {}],
       [
