@@ -49,8 +49,10 @@ unlocking it or answering the dialog is the user's to do.
 
 With QA_ANDROID_SERIAL=emulator-PORT, type goes to that Android emulator instead,
 through adb, so on a locked Mac too. It first turns off the emulator's setting
-that shows each letter of a password for a moment. read needs the same variable.
-Every other command stays with the iOS simulator.
+that shows each letter of a password for a moment. A text field must have the
+focus. type then compares the field with the text: it clears a field that has
+only a part and types once more, and says "typed" only when all of it is there.
+read needs the same variable. Every other command stays with the iOS simulator.
 
 Exit 0 when done, 1 when the simulator or a tool failed, 2 for usage.
 """
@@ -337,28 +339,81 @@ def adb(serial, *args, **kwargs):
     return result.stdout
 
 
+def screen_of(serial, tries=1):
+    """Each element on the emulator's screen."""
+    for _ in range(tries):
+        # Chrome tells uiautomator a password in plain text. exec-out with /dev/tty leaves no file that holds it.
+        dump = adb(serial, "exec-out", "uiautomator", "dump", "/dev/tty").decode(errors="replace")
+        xml, end, _ = dump.partition("</hierarchy>")
+        if end:
+            return ElementTree.fromstring(xml + end).iter("node")
+    raise Failure("uiautomator cannot read a screen that keeps changing, as a busy live log does; "
+                  "try again or take a screenshot")
+
+
+def focused_field(serial, before=None):
+    """The text field that has the focus on the emulator, which must be the same one as before."""
+    field = next((node for node in screen_of(serial, tries=3) if node.get("focused") == "true"
+                  and node.get("class").endswith(("EditText", "AutoCompleteTextView"))), None)
+    if before is None:
+        if field is None:
+            raise Failure("no text field on the screen has the focus; nothing was typed")
+    elif field is None or any(field.get(name) != before.get(name)
+                              for name in ("package", "resource-id", "class", "password")):
+        raise Failure("the focus left the field, so a part of the text may be somewhere else")
+    return field
+
+
+def held_by(field):
+    """What the field holds. An empty field of an Android app says its hint."""
+    return "" if field.get("text") == field.get("hint") else field.get("text")
+
+
+def emptied(serial, field):
+    """The field, seen empty: letters typed while it still empties can get lost."""
+    for _ in range(3):
+        if not held_by(field):
+            return field
+        adb(serial, "shell", input=b"input keycombination 113 29 && input keyevent 67\n")  # Control-A, Delete
+        field = focused_field(serial, field)
+    if held_by(field):
+        raise Failure("the field still holds something after three tries to clear it")
+    return field
+
+
 def type_on_android(serial, text, clear):
-    """Type text into the emulator's focused field."""
+    """Type text into the emulator's focused field and see that it arrived. No message says what the field holds."""
     key_events(text)  # refuses what a US keyboard cannot type
     steps = ["settings put system show_password 0"]
-    if clear:
-        steps.append("input keycombination 113 29 && input keyevent 67")  # Control-A, Delete
-    # `input text` turns %s into a space, so a real %s goes in two parts.
-    for part in text.replace("%s", "%\0s").split("\0"):
-        steps.append(f"input text {shlex.quote(part)}")
-    # On stdin, so argv holds no typed text.
-    adb(serial, "shell", input=(" && ".join(steps) + "\n").encode())
+    # Android drops the keys that wait 10 s after their `input` began, and a busy emulator takes up to half a second for
+    # each: hence short parts. `input text` turns %s into a space, so a real %s goes in two parts.
+    for piece in text.replace("%s", "%\0s").split("\0"):
+        steps += [f"input text {shlex.quote(piece[at:at + 8])}" for at in range(0, len(piece), 8)]
+    field = focused_field(serial)
+    for _ in range(2):
+        if clear:
+            field = emptied(serial, field)
+        before = held_by(field)
+        # On stdin, so argv holds no typed text.
+        adb(serial, "shell", input=(" && ".join(steps) + "\n").encode(), timeout=60 + len(text))
+        try:
+            # The same field, so that a second try cannot put a password where it shows.
+            field = focused_field(serial, field)
+            if set(field.get("text")) == {"\u2022"} or text == field.get("hint"):
+                raise Failure("the field shows only dots, or a hint that says the same")
+        except Failure as failure:
+            raise Failure(f"could not check what arrived: {failure}") from None
+        if any(field.get("text") == before[:at] + text + before[at:] for at in range(len(before) + 1)):
+            return
+        if before:
+            break  # what the field held is not ours to clear
+        clear = True
+    raise Failure("only a part of the text arrived, or the field changed it")
 
 
 def read_android(serial):
     """Print what the emulator's screen says: each element that says something or has the focus, with its middle."""
-    # Chrome tells uiautomator a password in plain text. exec-out with /dev/tty leaves no file that holds it.
-    dump = adb(serial, "exec-out", "uiautomator", "dump", "/dev/tty").decode(errors="replace")
-    xml, end, _ = dump.partition("</hierarchy>")
-    if not end:
-        raise Failure("uiautomator cannot read a screen that keeps changing, as a busy live log does; "
-                      "try again or take a screenshot")
-    for node in ElementTree.fromstring(xml + end).iter("node"):
+    for node in screen_of(serial):
         text = node.get("text") and ("(hidden)" if node.get("password") == "true" else node.get("text"))
         said = " / ".join(dict.fromkeys(filter(None, (text, node.get("content-desc"), node.get("hint")))))
         # On one line, and without the letters of an icon font.

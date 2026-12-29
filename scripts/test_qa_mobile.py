@@ -131,27 +131,57 @@ for line in sys.stdin:
         result = {}
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
 '''
-# An emulator whose shell is sh, with a finger and settings that note what they are asked. The helper passes it no FAKE.
+# An emulator whose shell is sh, with a finger and settings that note what they are asked, and one text field on the
+# screen, which field.json holds, unless the file screen does. The helper passes it no FAKE.
 ADB = r'''#!/usr/bin/env python3
 import json, os, pathlib, subprocess, sys
+from xml.etree import ElementTree
 here = pathlib.Path(sys.argv[0]).resolve().parent.parent
-if sys.argv[3:] == ["exec-out", "uiautomator", "dump", "/dev/tty"]:
-    line = ""
-else:
-    assert sys.argv[3:] == ["shell"], sys.argv
-    line = sys.stdin.read()
-(here / "adb.json").write_text(json.dumps({"argv": sys.argv[1:], "names": list(os.environ)}))
+looks = sys.argv[3:] == ["exec-out", "uiautomator", "dump", "/dev/tty"]
+assert looks or sys.argv[3:] == ["shell"], sys.argv
+line = "" if looks else sys.stdin.read()
+with open(here / "adb", "a") as calls:
+    calls.write(json.dumps({"argv": sys.argv[1:], "names": list(os.environ)}) + "\n")
 if (here / "offline").exists():
-    sys.exit(f"adb: device offline, sh: {line or (here / 'screen').read_text()}")
-if not line:
+    sys.exit(f"adb: device offline, sh: {line or (here / 'field.json').read_text()}")
+if not looks:
+    path = f"{here / 'android'}:{os.environ['PATH']}"
+    sys.exit(subprocess.run(["sh"], input=line, text=True, env={**os.environ, "PATH": path}).returncode)
+if (here / "screen").exists():
     sys.exit(print((here / "screen").read_text()))
-path = f"{here / 'android'}:{os.environ['PATH']}"
-sys.exit(subprocess.run(["sh"], input=line, text=True, env={**os.environ, "PATH": path}).returncode)
+field = json.loads((here / "field.json").read_text())
+if field["busy"]:
+    field["busy"] -= 1
+    (here / "field.json").write_text(json.dumps(field))
+    sys.exit(print("ERROR: could not get idle state."))
+shown = "\u2022" * len(field["text"]) if field["dots"] else field["text"]
+screen = ElementTree.Element("hierarchy")
+# In Chrome the page around the field can have the focus too.
+for name, text, focused in (("widget.FrameLayout", "Web View", True), ("widget.EditText", shown, field["focused"])):
+    ElementTree.SubElement(screen, "node", {
+        "class": f"android.{name}", "text": text or field["hint"], "hint": field["hint"], "package": "com.example",
+        "resource-id": field["id"], "password": field["password"], "focused": str(focused).lower()})
+print(ElementTree.tostring(screen, encoding="unicode") + "UI hierchary dumped to: /dev/tty")
 '''
 ANDROID = r'''#!/usr/bin/env python3
 import json, pathlib, sys
-with open(pathlib.Path(sys.argv[0]).resolve().parent.parent / "steps", "a") as steps:
-    steps.write(json.dumps([pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]) + "\n")
+here = pathlib.Path(sys.argv[0]).resolve().parent.parent
+step = [pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]
+with open(here / "steps", "a") as steps:
+    steps.write(json.dumps(step) + "\n")
+field = json.loads((here / "field.json").read_text())
+if step[:2] == ["input", "keyevent"]:
+    # Delete, which takes one letter when it overtakes Control-A.
+    field["text"] = field["text"][:-1] if field["overtaken"] else ""
+    field["overtaken"] = max(0, field["overtaken"] - 1)
+elif step[:2] == ["input", "text"]:
+    # A letter that the emulator swallows is lost for each number in swallows, counted from the first one typed.
+    for letter in step[2].replace("%s", " "):
+        field["typed"] += 1
+        if field["typed"] not in field["swallows"]:
+            field["text"] += letter
+    field.update(field["then"])
+(here / "field.json").write_text(json.dumps(field))
 '''
 
 # Plays the helper's osascript script on a clock of its own and prints when each letter goes down, and into which window.
@@ -205,6 +235,19 @@ class QAMobileTest(unittest.TestCase):
             stub.write_text(body)
             stub.chmod(0o755)
         self.boot(PHONE)
+        self.field()
+
+    def field(self, **state):
+        """Put this field on the emulator's screen, with nothing asked of the emulator so far."""
+        (self.root / "steps").write_text("")
+        (self.root / "field.json").write_text(json.dumps({
+            "text": "", "hint": "Password", "id": "password", "password": "true", "focused": True, "dots": False,
+            "busy": 0, "overtaken": 0, "typed": 0, "swallows": [], "then": {}, **state}))
+
+    def steps(self, *kind):
+        """What the emulator was asked to do, or only its steps of this kind."""
+        steps = [json.loads(line) for line in (self.root / "steps").read_text().splitlines()]
+        return [step for step in steps if step[:len(kind)] == list(kind)]
 
     def boot(self, *phones):
         (self.root / "devices.json").write_text(json.dumps({"devices": {
@@ -217,6 +260,9 @@ class QAMobileTest(unittest.TestCase):
 
     def helper(self, *args, **env):
         return self.run_command(sys.executable, "scripts/qa-mobile.py", *args, **env)
+
+    def android(self, *args):
+        return self.helper(*args, QA_ANDROID_SERIAL="emulator-5588")
 
     def recorded(self, name):
         return json.loads((self.root / f"{name}.json").read_text())
@@ -250,19 +296,83 @@ class QAMobileTest(unittest.TestCase):
     def test_type_field_types_into_the_named_emulator_of_a_locked_mac_without_showing_it(self):
         (self.root / "locked").touch()
         for password in (PASSWORD, "a%sb% s%%s%", "'$(id)`id`$HOME'\\;&|<>*", "-d 5"):
-            (self.root / "steps").unlink(missing_ok=True)
+            self.field(text="an old one", overtaken=2)
             result = self.type_field(password)
             self.assertEqual((result.returncode, result.stdout), (0, "emulator-5588\ntyped\n"), result.stderr)
-            sent = self.recorded("adb")
-            self.assertEqual(sent["argv"], ["-s", "emulator-5588", "shell"])
+            self.assertEqual(self.recorded("field")["text"], password)
+            before = [["input", "keycombination", "113", "29"], ["input", "keyevent", "67"]] * 3 + [
+                ["settings", "put", "system", "show_password", "0"]]
+            self.assertEqual(self.steps()[:len(before)], before)
+            self.assertEqual({tuple(step[:2]) for step in self.steps()[len(before):]}, {("input", "text")})
+        for call in map(json.loads, (self.root / "adb").read_text().splitlines()):
+            self.assertIn(call["argv"], (["-s", "emulator-5588", "shell"],
+                                         ["-s", "emulator-5588", "exec-out", "uiautomator", "dump", "/dev/tty"]))
             # An adb that starts its server leaves it running with this environment.
-            self.assertFalse([name for name in sent["names"] if name.startswith("QA_")])
-            steps = [json.loads(line) for line in (self.root / "steps").read_text().splitlines()]
-            self.assertEqual(steps[:3], [["settings", "put", "system", "show_password", "0"],
-                                         ["input", "keycombination", "113", "29"], ["input", "keyevent", "67"]])
-            self.assertEqual({tuple(step[:2]) for step in steps[3:]}, {("input", "text")})
-            self.assertEqual("".join(text.replace("%s", " ") for _, _, text in steps[3:]), password)
+            self.assertFalse([name for name in call["names"] if name.startswith("QA_")])
         self.assertFalse((self.root / "osascript.json").exists())
+
+    def test_a_busy_emulator_gets_the_text_in_parts_that_arrive_before_android_drops_them(self):
+        text = "Rewrite the billing page so that every invoice shows its currency"
+        self.assertEqual(self.android("type", text).returncode, 0)
+        self.assertLessEqual(max(len(step[2]) for step in self.steps("input", "text")), 8)
+
+    def assert_failed_in_silence(self, result, reason, *secrets):
+        """It gives this reason, does not say "typed", and tells neither the text nor how long it is."""
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+        self.assertIn(reason, result.stderr)
+        self.assertNotRegex(result.stderr, r"\d")
+        for secret in secrets:
+            self.assertNotIn(secret, result.stderr)
+
+    def test_a_field_that_swallows_a_part_is_cleared_and_filled_once_more(self):
+        for swallows in ([1], [2, 3], [6]):
+            self.field(text="old", swallows=swallows)
+            result = self.type_field("s3cret")
+            self.assertEqual((result.returncode, result.stdout), (0, "emulator-5588\ntyped\n"), result.stderr)
+            self.assertEqual(self.recorded("field")["text"], "s3cret")
+
+    def test_a_text_that_never_arrives_whole_is_not_typed_and_no_output_has_it(self):
+        for password in ("true", "false"):
+            self.field(password=password, swallows=[1, 12])  # the first letter, and then the last one
+            result = self.type_field("s3cret")
+            self.assert_failed_in_silence(result, "only a part of the text arrived", "3cret", "s3cre")
+            self.assertEqual(len(self.steps("input", "text")), 2)
+
+    def test_what_cannot_be_checked_is_not_typed(self):
+        for state, reason in (({"dots": True}, "only dots"), ({"hint": "s3cret"}, "a hint that says the same"),
+                              ({"then": {"busy": 3}}, "a screen that keeps changing"),
+                              ({"then": {"focused": False}}, "the focus left the field")):
+            self.field(**state)
+            result = self.type_field("s3cret")
+            self.assert_failed_in_silence(result, "could not check what arrived", "s3cret")
+            self.assertIn(reason, result.stderr)
+        # A screen that comes to rest is checked.
+        self.field(then={"busy": 0}, busy=2)
+        self.assertEqual(self.type_field("s3cret").returncode, 0)
+
+    def test_a_password_is_not_typed_again_into_another_field(self):
+        for other in ({"password": "false"}, {"id": "email"}):
+            self.field(swallows=[1], then=other)
+            self.assert_failed_in_silence(self.type_field("s3cret"), "the focus left the field", "3cret")
+            self.assertEqual(len(self.steps("input", "text")), 1)
+
+    def test_nothing_is_typed_without_a_focused_field_or_into_one_that_does_not_clear(self):
+        for state, reason in (({"focused": False}, "no text field on the screen has the focus; nothing was typed"),
+                              ({"text": "a former one", "overtaken": 9}, "still holds something")):
+            self.field(**state)
+            self.assert_failed_in_silence(self.type_field("s3cret"), reason, "s3cret", "former")
+            self.assertEqual(self.steps("input", "text"), [])
+
+    def test_without_clear_the_text_joins_what_the_field_holds(self):
+        self.field(text="old, ")
+        self.assertEqual(self.android("type", "new").returncode, 0)
+        self.assertEqual(self.recorded("field")["text"], "old, new")
+        self.field(text="old, ", swallows=[1])
+        self.assert_failed_in_silence(self.android("type", "new"), "only a part of the text arrived", "old", "ew")
+        self.assertEqual(self.recorded("field")["text"], "old, ew")
+        self.field(swallows=[1])
+        self.assertEqual(self.android("type", "new").returncode, 0)
+        self.assertEqual(self.recorded("field")["text"], "new")
 
     def test_nothing_is_typed_into_a_real_phone_or_if_a_us_keyboard_cannot_type_it(self):
         for serial, password in (("R5CT1234567", PASSWORD), ("", PASSWORD), ("emulator-5588", "pässword")):
@@ -271,13 +381,13 @@ class QAMobileTest(unittest.TestCase):
             self.assertIn("nothing was", result.stderr)
             self.assertNotIn(password, result.stdout + result.stderr)
             self.assertNotIn("typed\n", result.stdout)
-        self.assertFalse((self.root / "adb.json").exists())
+        self.assertFalse((self.root / "adb").exists())
         self.assertFalse((self.root / "osascript.json").exists())
 
     def test_a_failure_of_adb_is_named_without_its_message(self):
         (self.root / "offline").touch()
-        (self.root / "screen").write_text("s3cret")
-        for result in (self.type_field("s3cret"), self.helper("read", QA_ANDROID_SERIAL="emulator-5588")):
+        self.field(text="s3cret")
+        for result in (self.type_field("s3cret"), self.android("read")):
             self.assertEqual((result.returncode, result.stdout), (1, ""))
             self.assertIn("adb failed on emulator-5588", result.stderr)
             self.assertNotIn("s3cret", result.stderr)
@@ -294,12 +404,12 @@ class QAMobileTest(unittest.TestCase):
         (self.root / "screen").write_text(
             "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">"
             + "".join(node.format(*values) for values in nodes) + "</hierarchy>UI hierchary dumped to: /dev/tty")
-        result = self.helper("read", QA_ANDROID_SERIAL="emulator-5588")
+        result = self.android("read")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
             "50 20 Deploy > latest", "603 226 (hidden) / Password [focused]", "950 226 Show password"])
         (self.root / "screen").write_text("ERROR: could not get idle state.")
-        busy = self.helper("read", QA_ANDROID_SERIAL="emulator-5588")
+        busy = self.android("read")
         self.assertEqual((busy.returncode, busy.stdout), (1, ""))
         self.assertIn("a screen that keeps changing", busy.stderr)
         self.assertIn("must name an emulator", self.helper("read").stderr)
