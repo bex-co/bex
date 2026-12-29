@@ -60,6 +60,9 @@ on:
       - "scripts/ops/lib/psql_uri.py"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/migration_order_guard.py"
+      # They run the agent driver's tests.
+      - "scripts/agent-driver-tests.sh"
+      - "scripts/envtest_procs.py"
       # They split the suite into this workflow's jobs.
       - "scripts/backend_gate.py"
       - "scripts/backend_test_seconds.json"
@@ -140,6 +143,9 @@ on:
       - "scripts/ops/lib/psql_uri.py"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/migration_order_guard.py"
+      # They run the agent driver's tests.
+      - "scripts/agent-driver-tests.sh"
+      - "scripts/envtest_procs.py"
       # They split the suite into this workflow's jobs.
       - "scripts/backend_gate.py"
       - "scripts/backend_test_seconds.json"
@@ -282,15 +288,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: lego/agent-image/driver/package-lock.json
+      # Some tests run the pinned agents themselves, against a model server of
+      # their own (w36/047, w36/048). Ship gate 36 runs the same script.
       - name: test agent session driver (ACP spawn, streams, resume gate, overlay, delivery check, bex MCP)
-        working-directory: lego/agent-image/driver
-        # Some tests run the pinned agents themselves, against a model server
-        # of their own (w36/047, w36/048). None needs DeepSeek Harness (1.3 GB).
-        run: |
-          npm ci --ignore-scripts
-          mapfile -t agents < <(node -p "require('../../backend/internal/agentsession/agent-profiles.json').profiles.filter((p) => p.id !== 'deepseek').map((p) => p.npmPackage).join('\n')")
-          npm install --prefix "$RUNNER_TEMP/agents" --ignore-scripts --no-audit --no-fund "${agents[@]}"
-          BEX_TEST_AGENT_BIN="$RUNNER_TEMP/agents/node_modules/.bin" npm test
+        run: bash scripts/agent-driver-tests.sh
       # Fill the module cache first, with retries: a single proxy.golang.org
       # fetch failure otherwise fails the suite (operator run 42069264215).
       - name: download Go modules (with retries)

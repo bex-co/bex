@@ -15,10 +15,9 @@
  */
 
 // What the tests that run a pinned adapter itself share: where the adapters
-// are, and a model server that answers each of them "done". CI installs the
-// adapters (backend-test.yml); locally:
-//   npm install --prefix /tmp/agents --ignore-scripts <agent-profiles.json's npmPackage values>
-//   BEX_TEST_AGENT_BIN=/tmp/agents/node_modules/.bin npm test
+// are, and a model server that answers each of them "done".
+// scripts/agent-driver-tests.sh installs the adapters and runs every test, in
+// CI and in the ship gate.
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -26,6 +25,12 @@ import { loadConfig, type AgentDriverConfig } from "../src/config.js";
 
 const bin = process.env.BEX_TEST_AGENT_BIN;
 export const skipPinned = !bin && "BEX_TEST_AGENT_BIN is unset";
+
+// An adapter inherits this process's environment. In a shell inside Claude
+// Code that holds settings of the session around it, which make the pinned
+// Claude Code do other than in CI and in a sandbox (w6/489).
+for (const name of Object.keys(process.env))
+  if (name.startsWith("CLAUDE")) delete process.env[name];
 
 // profileConfig is the profile's own config, as a sandbox's environment gives it.
 export function profileConfig(
@@ -133,7 +138,9 @@ export interface Refusal {
   text: string;
 }
 
-// fakeModel answers "done", or refuses the first `times` requests.
+// fakeModel answers "done", or refuses the first `times` requests. Claude Code
+// also checks its connection with HEAD /api/hello, which is no model call: it
+// is answered, and neither kept nor refused.
 export async function fakeModel(
   t: { after(cleanup: () => void): void },
   refusal?: Refusal,
@@ -141,6 +148,10 @@ export async function fakeModel(
 ): Promise<{ url: string; requests: string[] }> {
   const requests: string[] = [];
   const server = createServer((request, response) => {
+    if (request.method === "HEAD") {
+      response.end();
+      return;
+    }
     let body = "";
     request.on("data", (chunk) => (body += chunk));
     request.on("end", () => {

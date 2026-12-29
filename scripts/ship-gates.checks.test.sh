@@ -247,6 +247,70 @@ for changed in deploy/gitops/charts/traefik-plugins/clientipheaders/.traefik.yml
   grep -qF "failed suites: edge" "$tmp/err" || fail "$changed: the failed suite was not named: $(cat "$tmp/err")"
   git -C "$repo" reset -q --hard HEAD~1
 done
+# Gate 36 (w6/489): a push that changes the agent driver, the agents it is
+# tested with or the script that tests it runs the driver's tests once, on the
+# tree at HEAD, with every pinned agent but DeepSeek's installed; any other
+# push, one of the driver's markdown included, runs none.
+driver_gate() { rm -f "$tmp/driver.log" "$tmp/driver.work" && PATH="$tmp/driverstub:$PATH" cli_gate "$@"; }
+driver_ran="lego/agent-image/driver BIN= ci --ignore-scripts --no-audit --no-fund
+lego/agent-image/driver BIN= install --prefix PREFIX @stub/claude@1.0.0 @stub/codex@3.0.0 --ignore-scripts --no-audit --no-fund
+lego/agent-image/driver BIN=set test"
+for changed in lego/agent-image/driver/src/acp.ts lego/agent-image/driver/test/pinned-agents.ts \
+  lego/backend/internal/agentsession/agent-profiles.json scripts/agent-driver-tests.sh; do
+  mkdir -p "$(dirname "$repo/$changed")"
+  echo >>"$repo/$changed"
+  commit "change $changed"
+  driver_gate HEAD~1 || fail "$changed: a push whose driver tests pass failed the gate: $(cat "$tmp/err")"
+  [ "$(cat "$tmp/driver.log" 2>/dev/null)" = "$driver_ran" ] || fail "$changed: the driver's tests did not run once with the pinned agents: $(cat "$tmp/driver.log" 2>/dev/null)"
+  [ ! -e "$(cat "$tmp/driver.work")" ] || fail "$changed: the installed agents were left behind"
+  git -C "$repo" reset -q --hard HEAD~1
+done
+for changed in lego/agent-image/Dockerfile lego/agent-image/driver/NOTES.md lego/backend/internal/agentsession/profiles.txt; do
+  echo "# not the driver's" >>"$repo/$changed"
+  commit "change $changed"
+  driver_gate HEAD~1 || fail "$changed: a push beside the driver failed the gate: $(cat "$tmp/err")"
+  [ ! -e "$tmp/driver.log" ] || fail "$changed: a push that does not change the driver ran its tests: $(cat "$tmp/driver.log")"
+  git -C "$repo" reset -q --hard HEAD~1
+done
+# A failing test blocks and is named. So does a host that cannot install the
+# agents or has too old a Node, with what to do and no test run without them.
+echo "export {}" >"$repo/lego/agent-image/driver/index.ts"
+commit "a driver change"
+driver_refused() { # <flag> <what the refusal says>...
+  local flag=$1 want
+  shift
+  touch "$tmp/$flag"
+  if driver_gate HEAD~1; then fail "$flag: the driver push passed the gate"; fi
+  rm "$tmp/$flag"
+  for want in "failed suites: driver (exit 1)" "$@"; do
+    grep -qF "$want" "$tmp/err" || fail "$flag: the refusal does not say '$want': $(cat "$tmp/err")"
+  done
+}
+driver_refused driver-fails "not ok 2 - a driver test that fails on purpose"
+[ ! -e "$(cat "$tmp/driver.work")" ] || fail "a failed run left the installed agents behind"
+driver_refused npm-fails "npm error code ETARGET" "npm could not install the pinned agents (@stub/claude@1.0.0 @stub/codex@3.0.0)" "npm ping"
+driver_refused node-old "need Node 22 or later and npm on PATH (node here: v20.9.0), so none ran"
+[ ! -e "$tmp/driver.log" ] || fail "an old Node ran npm: $(cat "$tmp/driver.log")"
+# A run past its limit is stopped and says so. A stopped gate leaves no agent
+# running, though the driver gives each its own process group, and no installed
+# agents.
+if BEX_AGENT_DRIVER_TESTS_TIMEOUT=0 driver_gate HEAD~1; then fail "driver tests past their limit passed the gate"; fi
+grep -q "agent-driver-tests: still running after .*; stopped: npm ci" "$tmp/err" || fail "the limit was not named: $(cat "$tmp/err")"
+touch "$tmp/driver-blocks"
+driver_gate HEAD~1 &
+driver_wrapper=$!
+for _ in $(seq 1 600); do [ ! -s "$tmp/driver.agent" ] || break; /bin/sleep 0.1; done
+[ -s "$tmp/driver.agent" ] || { kill -TERM "$driver_wrapper"; fail "the driver's tests did not start: $(cat "$tmp/err")"; }
+kill -TERM "$(cat "$tmp/tree.lock/pid")"
+if wait "$driver_wrapper"; then fail "a stopped gate passed"; fi
+driver_agent=$(cat "$tmp/driver.agent")
+case "$(ps -o stat= -p "$driver_agent" || true)" in
+  "" | Z*) ;;
+  *) kill -KILL "$driver_agent"; fail "a stopped gate left an agent of the driver's tests running" ;;
+esac
+[ ! -e "$(cat "$tmp/driver.work")" ] || fail "a stopped gate left the installed agents behind"
+rm "$tmp/driver-blocks"
+git -C "$repo" reset -q --hard HEAD~1
 # Gate 32: an alert this push leaves without a panel blocks and is named. One
 # the merge base already had without only warns, and does not hide a new one.
 rules="$repo/deploy/gitops/base/rules/alerting_rules.yml"

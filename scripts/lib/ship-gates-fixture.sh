@@ -192,6 +192,36 @@ cat >"$repo/scripts/edge-tests.sh" <<STUB
 echo "ran \$PWD \$BEX_EDGE_TESTS_TIMEOUT" >>"$tmp/edge.log"
 [ ! -e "$tmp/edge-fails" ] || { echo "edge-tests: failed: TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik" >&2; exit 1; }
 STUB
+# Gate 36 runs the real script on stand-ins for npm and Node: npm logs what it
+# was asked, fails the agents' install or a test on demand, and hangs in a test
+# that started an agent in a process group of its own.
+cp "$root/scripts/agent-driver-tests.sh" "$repo/scripts/"
+mkdir -p "$repo/lego/agent-image/driver" "$repo/lego/backend/internal/agentsession" "$tmp/driverstub"
+echo '{}' >"$repo/lego/agent-image/driver/package.json"
+echo '{"profiles":[{"id":"claude","npmPackage":"@stub/claude@1.0.0"},{"id":"deepseek","npmPackage":"@stub/dsh@2.0.0"},{"id":"codex","npmPackage":"@stub/codex@3.0.0"}]}' \
+  >"$repo/lego/backend/internal/agentsession/agent-profiles.json"
+printf '#!/bin/sh\n[ ! -e "%s/node-old" ] || { echo v20.9.0; exit 0; }\necho v22.17.1\n' "$tmp" >"$tmp/driverstub/node"
+cat >"$tmp/driverstub/npm" <<STUB
+#!/bin/sh
+prefix=none
+[ "\$1 \$2" != "install --prefix" ] || prefix=\$3
+echo "\${PWD#$tmp/tree/} BIN=\${BEX_TEST_AGENT_BIN:+set} \$(echo "\$*" | sed "s|\$prefix|PREFIX|")" >>"$tmp/driver.log"
+case "\$1" in
+  install)
+    [ ! -e "$tmp/npm-fails" ] || { echo "npm error code ETARGET" >&2; exit 1; }
+    mkdir -p "\$prefix/node_modules/.bin"
+    dirname "\$prefix" >"$tmp/driver.work" ;;
+  test)
+    [ -d "\$BEX_TEST_AGENT_BIN" ] || exit 1
+    if [ -e "$tmp/driver-blocks" ]; then
+      python3 -c 'import os; os.setpgid(0, 0); print(os.getpid(), flush=True); os.execvp("sleep", ["sleep", "300"])' >"$tmp/driver.agent" &
+      while :; do /bin/sleep 0.1; done
+    fi
+    echo "ok 1 - a driver test"
+    [ ! -e "$tmp/driver-fails" ] || { echo "not ok 2 - a driver test that fails on purpose"; exit 1; } ;;
+esac
+STUB
+chmod +x "$tmp/driverstub/node" "$tmp/driverstub/npm"
 # Gate 31's check (scripts/obs-coverage-check.sh), on rules and dashboards that
 # are plain lists of names here: fails, as it does, naming each alert that no
 # dashboard draws.

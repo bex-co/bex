@@ -235,8 +235,15 @@
 #      main by itself and rolls the edge within minutes, so CI after the push
 #      is too late, and nothing ran the Go tests (w37/075). test (edge) runs
 #      them after the push and before each deploy.
+#  36. The push changes the agent driver (lego/agent-image/driver, markdown
+#      excluded), the agents agent-profiles.json pins or the script that runs
+#      the driver's tests, and one of those tests fails
+#      (scripts/agent-driver-tests.sh, which test (backend) runs too, three
+#      to seven minutes beside the suites). Blocks, also when npm cannot
+#      install the pinned agents: a test that failed only in CI stopped a
+#      production deploy, and nothing here ran the driver's tests (w6/489).
 #
-# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27, 30, 31, 32, 33, 34 and 35 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27, 30, 31, 32, 33, 34, 35 and 36 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -750,6 +757,9 @@ traefik_plugins_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/c
 edge_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/base/values/traefik.values.yaml \
   deploy/gitops/charts/traefik-plugins 'lego/operator/internal/controller/*_traefik_test.go' \
   'scripts/test_edge_*.py' scripts/edge-tests.sh)
+# Gate 36: the agent driver, the agents it is tested with, and what tests it.
+driver_changed=$(git diff --name-only "$base"...HEAD -- lego/agent-image/driver \
+  lego/backend/internal/agentsession/agent-profiles.json scripts/agent-driver-tests.sh ':(exclude)*.md')
 # Gate 31: what scripts/obs-coverage-check.sh reads, and the check.
 alert_panel_inputs=(deploy/gitops/base/rules/alerting_rules.yml deploy/gitops/base/values/grafana.values.yaml
   scripts/obs-coverage-check.sh)
@@ -828,6 +838,7 @@ go_lint_pid=""
 scripts_pid=""
 gitops_pid=""
 edge_pid=""
+driver_pid=""
 interrupted=0
 on_signal() {
   local sig=$1 code=$2 pid
@@ -837,8 +848,8 @@ on_signal() {
     [ -z "$pid" ] || kill "-$sig" "$pid" 2>/dev/null || true
   done
   # A background subshell ignores SIGINT, and the operator tests, Go lint and
-  # gates 32, 34 and 35 stop on TERM.
-  for pid in "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid" "$edge_pid"; do
+  # gates 32, 34, 35 and 36 stop on TERM.
+  for pid in "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid" "$edge_pid" "$driver_pid"; do
     [ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null || true
   done
   exit "$code"
@@ -847,7 +858,7 @@ release_tree() {
   # Keep the detached candidate and its lock until any still-running suite
   # has finished using them, including on an interrupted check.
   local pid deps_state=""
-  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid" "$edge_pid"; do
+  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid" "$edge_pid" "$driver_pid"; do
     [ -z "$pid" ] || wait "$pid" || true
   done
   # Backstop teardown for backend-test-deps (e.g. if run_backend_checks was
@@ -1166,7 +1177,7 @@ own_reused=0 own_passed_head=""
 if own_change_passed; then
   own_reused=1
   analytics_changed="" cli_changed="" native_changed="" backend_changed="" dashboard_changed="" mobile_changed="" operator_changed=""
-  gitops_changed="" edge_changed=""
+  gitops_changed="" edge_changed="" driver_changed=""
   # Gate 26 skips with the suites, except golangci-lint on a module whose rules
   # <base>'s newer commits changed.
   [ -z "$go_lint_plan" ] || go_lint_plan=$(python3 -B scripts/go_lint_gate.py --relint "$own_passed_head" HEAD <<<"$go_lint_plan")
@@ -1819,11 +1830,16 @@ if [ -n "$edge_changed" ]; then
   BEX_EDGE_TESTS_TIMEOUT=$step_timeout bash scripts/edge-tests.sh &
   edge_pid=$!
 fi
+if [ -n "$driver_changed" ]; then
+  require_disk_space
+  bash scripts/agent-driver-tests.sh &
+  driver_pid=$!
+fi
 # Every suite runs to its end, so the output ends with whichever took longest,
 # often one that passed: the last line names the ones that failed.
 suite_status=0
 failed_suites=""
-for suite in analytics cli native backend dashboard mobile operator go_lint scripts gitops edge; do
+for suite in analytics cli native backend dashboard mobile operator go_lint scripts gitops edge driver; do
   pid="${suite}_pid"
   [ -z "${!pid}" ] || wait "${!pid}" || {
     suite_status=$?
@@ -1841,6 +1857,7 @@ go_lint_pid=""
 scripts_pid=""
 gitops_pid=""
 edge_pid=""
+driver_pid=""
 if [ "$suite_status" -ne 0 ]; then
   echo "ship-gates: failed suites: $failed_suites" >&2
   exit "$suite_status"

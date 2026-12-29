@@ -48,6 +48,24 @@ const refusals = {
   },
 } satisfies Record<string, Refusal>;
 
+test("Claude Code's connection check is no model call of the tests' model server", async (t) => {
+  const { url, requests } = await fakeModel(t, refusals.model_concurrency, 1);
+  const check = await fetch(`${url}/api/hello`, { method: "HEAD" });
+  assert.equal(check.status, 200);
+  const call = { method: "POST", body: "{}" };
+  assert.equal((await fetch(`${url}/v1/messages`, call)).status, 503);
+  assert.equal((await fetch(`${url}/v1/messages`, call)).status, 200);
+  assert.deepEqual(requests, ["{}", "{}"]);
+});
+
+test("the pinned adapters get no setting of a Claude Code session around the tests", async (t) => {
+  const name = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
+  t.after(() => delete process.env[name]);
+  process.env[name] = "1";
+  await import("./pinned-agents.js?again");
+  assert.equal(process.env[name], undefined);
+});
+
 for (const profile of ["claude", "codex", "gemini"]) {
   // prompt runs one prompt of the adapter while the proxy refuses its calls,
   // the first `times` of them or all.
