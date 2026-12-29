@@ -46,6 +46,8 @@ TARGET_NS="bex-m59-probe-${SUFFIX}"
 SOURCE_POD="m59-source-${SUFFIX}"
 REGISTRY_POD="m59-registry-${SUFFIX}"
 METADATA_POD="m59-metadata-${SUFFIX}"
+# On its node's network, which admission gives no Pod of $BUILD_NS (tenant-pod-admission.yaml).
+METADATA_NS="kube-system"
 POLICY="m59-same-workspace-${SUFFIX}"
 WS_A="tea-m59-allow-${SUFFIX}"
 WS_B="tea-m59-deny-${SUFFIX}"
@@ -123,7 +125,7 @@ EOF
 }
 
 cleanup() {
-  kubectl delete pod "$METADATA_POD" -n "$BUILD_NS" --ignore-not-found --wait=true >/dev/null 2>&1 || true
+  kubectl delete pod "$METADATA_POD" -n "$METADATA_NS" --ignore-not-found --wait=true >/dev/null 2>&1 || true
   kubectl delete pod "$SOURCE_POD" "$REGISTRY_POD" -n "$BUILD_NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   kubectl delete networkpolicy "$POLICY" -n "$BUILD_NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   kubectl delete namespace "$TARGET_NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -298,7 +300,7 @@ if [ "$METADATA_FIXTURE" = 1 ]; then
   kubectl apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: $METADATA_POD, namespace: $BUILD_NS}
+metadata: {name: $METADATA_POD, namespace: $METADATA_NS}
 spec:
   nodeName: $PROOF_NODE
   hostNetwork: true
@@ -324,7 +326,7 @@ spec:
         capabilities: {drop: ["ALL"], add: ["NET_ADMIN", "NET_BIND_SERVICE"]}
         seccompProfile: {type: RuntimeDefault}
 EOF
-  kubectl wait --for=condition=Ready pod/"$METADATA_POD" -n "$BUILD_NS" --timeout=90s >/dev/null
+  kubectl wait --for=condition=Ready pod/"$METADATA_POD" -n "$METADATA_NS" --timeout=90s >/dev/null
 fi
 
 allow_nc "control-same-workspace-target-is-live" "$TARGET_NS" control same."$TARGET_NS".svc 8080
@@ -340,8 +342,8 @@ if [ "$METADATA_FIXTURE" = 1 ]; then
   # The host-network fixture sits outside the execution Cilium/NetworkPolicy
   # selection and therefore supplies non-vacuous controls for real API/node
   # listeners that other tenant-node policies may also deny to ordinary pods.
-  allow_nc "control-api-target-is-live" "$BUILD_NS" "$METADATA_POD" kubernetes.default.svc 443
-  allow_nc "control-kubelet-target-is-live" "$BUILD_NS" "$METADATA_POD" "$NODE_IP" 10250
+  allow_nc "control-api-target-is-live" "$METADATA_NS" "$METADATA_POD" kubernetes.default.svc 443
+  allow_nc "control-kubelet-target-is-live" "$METADATA_NS" "$METADATA_POD" "$NODE_IP" 10250
 else
   fail "control-api-target-is-live (requires disposable metadata fixture)"
   fail "control-kubelet-target-is-live (requires disposable metadata fixture)"

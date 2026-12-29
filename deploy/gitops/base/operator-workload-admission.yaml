@@ -12,7 +12,7 @@
 # a generator that needs a new one adds it here in the same commit. The objects
 # CloudNativePG and kpack build Pods from (Clusters, Poolers, Images) are held to
 # the same limits, and an EndpointSlice to PgBouncer Pods of its own namespace.
-# tenant-pod-admission.yaml holds the Pods themselves.
+# tenant-pod-admission.yaml and build-pod-admission.yaml hold the Pods themselves.
 #
 # codex round-9 #13 extends the grammar to the fields the generators already
 # set, so a compromised controller cannot regress them: no direct nodeName
@@ -840,8 +840,8 @@ spec:
 # sign) is restricted: no escalation, ALL capabilities dropped, effective
 # RuntimeDefault seccomp, adding nothing but the DAC_OVERRIDE a static site's
 # publish reads files with (siteReaders). Fail-closed on purpose: a legitimate
-# template change (new volume type, new capability) must update this policy in
-# the same commit.
+# template change (new volume type, new capability) must update this policy, and
+# build-pod-admission.yaml for the Pod itself, in the same commit.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

@@ -58,9 +58,12 @@ trap cleanup EXIT
 
 # A build-labeled pod is inside the bex-registry allow-list (network-policies.yaml)
 # — exactly the position a tenant build pod is in. Auth must still refuse it
-# without a credential.
-kubectl run "$PROBE" -n "$NS" --image="$PROBE_IMAGE" --restart=Never \
-  --overrides='{"metadata":{"labels":{"app.bex.co/component":"build"}},"spec":{"automountServiceAccountToken":false}}' \
+# without a credential. Admission holds it to a build pod's limits
+# (deploy/gitops/base/build-pod-admission.yaml).
+kubectl run "$PROBE" -n "$NS" --image="$PROBE_IMAGE" --restart=Never --override-type=strategic \
+  --overrides='{"metadata":{"labels":{"app.bex.co/component":"build"}},"spec":{"automountServiceAccountToken":false,"hostUsers":false,
+    "containers":[{"name":"'"$PROBE"'","securityContext":{"allowPrivilegeEscalation":false,
+      "capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}}]}}' \
   --command -- sleep 600 >/dev/null
 kubectl wait --for=condition=Ready pod/"$PROBE" -n "$NS" --timeout=120s >/dev/null \
   || fail "probe pod $PROBE never became Ready (image pull? netpol?)"

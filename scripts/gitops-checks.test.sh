@@ -369,7 +369,7 @@ refuses $rights "must bind bex-kpack-build-pods with Deny,Audit, not 'bex-kpack-
 refuses $rights "must bind bex-kpack-build-pods with Deny,Audit, not ''" \
   'del(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-kpack-build-pods"))' prod-apps
 tenant_pods=tenant-pods-stay-on-tenant-pools
-for binding in bex-tenant-pods bex-tenant-pods-shared; do
+for binding in bex-tenant-pods bex-tenant-pods-shared bex-build-pods; do
   tenant_binding="select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"$binding\")"
   refuses $tenant_pods "< $binding Audit" "del($tenant_binding)" prod-apps
   refuses $tenant_pods "> $binding Audit null" "del($tenant_binding | .spec.matchResources.namespaceSelector)" prod-apps

@@ -15,7 +15,8 @@
 #     node selector or affinity says.
 #
 # Pod Security `baseline` already refuses most of the first rule in the
-# workspace and legacy namespaces; bex-build enforces `privileged`, for BuildKit.
+# workspace and legacy namespaces; bex-build enforces `privileged`, for BuildKit,
+# and build-pod-admission.yaml holds what else a build's Pod may do.
 #
 # A Pod that needs more belongs in another namespace: `kubectl debug node/…`
 # takes `-n kube-system`. Another pool for tenant Pods adds its taint here and in

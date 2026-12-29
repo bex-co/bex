@@ -1,0 +1,126 @@
+# Every Pod of bex-build keeps the limits of a build's Job, whoever creates it.
+#
+# bex-build-job-shape (operator-workload-admission.yaml) judges the Job's
+# template. The Pod made from it is changed once more on its way in, by mutating
+# webhooks, and policies run after those, so this one judges the Pod that will
+# run, and a container added to it later (pods/ephemeralcontainers):
+#
+#   - it runs in a Pod user namespace, which confines BuildKit's capabilities
+#     and root itself, or as non-root with no capability added (kpack's Pods);
+#   - `buildkit` alone holds more than a restricted container, no more than
+#     build.go gives it, and only in that user namespace;
+#   - it mounts what a build mounts, and no ServiceAccount token.
+#
+# tenant-pod-admission.yaml keeps the same Pods off their node and on the tenant
+# pools, and kpack-build-pod-admission.yaml holds kpack's to a narrower shape.
+# `kubectl debug` on one takes `--profile=restricted`.
+#
+# A build step that needs another volume or capability changes this policy and
+# bex-build-job-shape in the same commit:
+# lego/operator/internal/controller/build_pod_admission_test.go admits every Pod
+# a build, a publish and kpack create.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-build-pods
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+  variables:
+    # Every container: containers, init and ephemeral. dyn() joins their types.
+    - name: containers
+      expression: >-
+        dyn(object.spec.containers) + dyn(object.spec.?initContainers.orValue([])) +
+        dyn(object.spec.?ephemeralContainers.orValue([]))
+    - name: volumes
+      expression: object.spec.?volumes.orValue([])
+    - name: userNamespace
+      expression: "!object.spec.?hostUsers.orValue(true)"
+    # The next two mirror bex-build-job-shape's variables of the same names.
+    - name: crownSecrets
+      expression: "['bex-kubeconfig', 'bex-ca', 'bex-etcd', 'bex-proxy', 'bex-sa']"
+    - name: buildkitCaps
+      expression: "['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'MKNOD', 'NET_ADMIN', 'NET_BIND_SERVICE', 'NET_RAW', 'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_ADMIN', 'SYS_CHROOT']"
+  validations:
+    - expression: >-
+        variables.userNamespace ||
+        (object.spec.?securityContext.?runAsNonRoot.orValue(false) &&
+         variables.containers.all(c,
+           c.?securityContext.?runAsNonRoot.orValue(true) &&
+           c.?securityContext.?capabilities.?add.orValue([]).size() == 0))
+      reason: Forbidden
+      message: >-
+        a Pod of bex-build runs in a Pod user namespace (hostUsers=false), unless
+        every container of it is non-root and adds no capability
+    # A publish's extract and upload read files they did not write, whatever
+    # their owner and mode (internal/publish readAnyFile): DAC_OVERRIDE alone.
+    - expression: >-
+        variables.containers.all(c,
+          !c.?securityContext.?privileged.orValue(false) &&
+          c.?securityContext.?procMount.orValue('Default') != 'Unmasked' &&
+          (c.name == 'buildkit' && variables.userNamespace ?
+            c.?securityContext.?capabilities.?add.orValue([]).all(cap, cap in variables.buildkitCaps) :
+            (c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+             c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
+             (c.?securityContext.?capabilities.?add.orValue([]).size() == 0 ||
+              (c.name in ['extract', 'upload'] && c.securityContext.capabilities.add == ['DAC_OVERRIDE'])) &&
+             c.?securityContext.?seccompProfile.?type.orValue(
+               object.spec.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault')))
+      reason: Forbidden
+      message: >-
+        in a Pod of bex-build only the buildkit container may be powerful, within
+        its pinned capability set and a Pod user namespace; every other container
+        is restricted, with allowPrivilegeEscalation set to false, ALL
+        capabilities dropped and RuntimeDefault seccomp
+    # A ServiceAccount's token arrives as a projected volume, so its automount
+    # needs no rule of its own.
+    - expression: >-
+        object.spec.?serviceAccountName.orValue('default').matches('^(default|bex-kpack-.+)$') &&
+        variables.volumes.all(v,
+          has(v.emptyDir) || has(v.image) ||
+          (has(v.secret) && !(v.secret.secretName in variables.crownSecrets)) ||
+          (has(v.projected) && v.projected.?sources.orValue([]).all(s,
+            has(s.secret) && !(s.secret.name in variables.crownSecrets))))
+      reason: Forbidden
+      message: >-
+        a Pod of bex-build runs as the default or a bex-kpack- ServiceAccount,
+        with no token, and mounts only emptyDir, a non-crown Secret, a projected
+        volume whose every source is a non-crown Secret, or the native builds'
+        ready copy
+    - expression: >-
+        variables.volumes.filter(v, has(v.image)).all(v,
+          v.name == 'native-ready' &&
+          v.image.?reference.orValue('').matches('^ghcr[.]io/bex-co/bex-cnb-run@sha256:[0-9a-f]{64}$')) &&
+        variables.containers.all(c,
+          c.?volumeMounts.orValue([]).all(m, m.name != 'native-ready' ||
+            (c.name == 'buildkit' && m.?readOnly.orValue(false))))
+      reason: Forbidden
+      message: >-
+        the only image a Pod of bex-build may mount as a volume is the native
+        builds' ready copy, ghcr.io/bex-co/bex-cnb-run by digest, read-only and in
+        the buildkit container alone
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-build-pods
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-build-pods
+  validationActions: [Deny, Audit]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: bex-build

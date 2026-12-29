@@ -213,68 +213,79 @@ func buildPods(workspace string) []*corev1.Pod {
 	return pods
 }
 
+// podChange is what a mutation makes of a Pod.
+type podChange = func(*corev1.Pod)
+
+// podAdmissionServer is an API server of its own that holds the objects of
+// files (under deploy/; of the build boundary, its Namespace alone) and sends
+// each new Pod to bex's two mutating webhooks, as they are deployed. While
+// instead holds a change, the webhooks answer that in place of their own.
+func podAdmissionServer(files ...string) (admin client.Client, instead *atomic.Pointer[podChange]) {
+	GinkgoHelper()
+	var hooks *admissionregistrationv1.MutatingWebhookConfiguration
+	for _, object := range yamlObjects("../../config/webhook/manifests.yaml") {
+		if object.GetKind() == "MutatingWebhookConfiguration" {
+			hooks = &admissionregistrationv1.MutatingWebhookConfiguration{}
+			Expect(runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, hooks)).To(Succeed())
+		}
+	}
+	Expect(hooks).NotTo(BeNil())
+	env := &envtest.Environment{BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir(),
+		WebhookInstallOptions: envtest.WebhookInstallOptions{MutatingWebhooks: []*admissionregistrationv1.MutatingWebhookConfiguration{hooks}}}
+	DeferCleanup(env.Stop)
+	config, err := env.Start()
+	Expect(err).NotTo(HaveOccurred())
+	config.QPS = -1 // hundreds of dry runs against its own API server
+	admin, err = client.New(config, client.Options{Scheme: k8sClient.Scheme()})
+	Expect(err).NotTo(HaveOccurred())
+
+	instead = &atomic.Pointer[podChange]{}
+	mutate := func(own admission.Handler) admission.Handler {
+		return admission.HandlerFunc(func(ctx context.Context, req admission.Request) admission.Response {
+			change := instead.Load()
+			if change == nil {
+				return own.Handle(ctx, req)
+			}
+			var pod corev1.Pod
+			if err := json.Unmarshal(req.Object.Raw, &pod); err != nil {
+				return admission.Errored(http.StatusBadRequest, err)
+			}
+			(*change)(&pod)
+			raw, err := json.Marshal(&pod)
+			if err != nil {
+				return admission.Errored(http.StatusInternalServerError, err)
+			}
+			return admission.PatchResponseFromRaw(req.Object.Raw, raw)
+		})
+	}
+	served := env.WebhookInstallOptions
+	server := ctrlwebhook.NewServer(ctrlwebhook.Options{Host: served.LocalServingHost, Port: served.LocalServingPort, CertDir: served.LocalServingCertDir})
+	server.Register(webhook.InstanceIDPath, &admission.Webhook{Handler: mutate(webhook.InstanceIDStamper{})})
+	server.Register(webhook.DatadogAgentPath, &admission.Webhook{Handler: mutate(webhook.DatadogAgentInjector{})})
+	serving, stop := context.WithCancel(ctx)
+	stopped := make(chan error, 1)
+	go func() { stopped <- server.Start(serving) }()
+	DeferCleanup(func() {
+		stop()
+		Eventually(stopped, 30*time.Second).Should(Receive(BeNil()))
+	})
+
+	for _, path := range files {
+		for _, object := range yamlObjects(filepath.Join("../../../../deploy", path)) {
+			if path == "gitops/base/build-boundary.yaml" && object.GetKind() != "Namespace" {
+				continue
+			}
+			Expect(admin.Create(ctx, object)).To(Succeed(), object.GetName())
+		}
+	}
+	return admin, instead
+}
+
 var _ = Describe("Tenant Pod admission", func() {
 	It("keeps each Pod of a workspace, a build and the legacy namespace off its node and on the tenant pools, as mutation left it", func() {
-		const root, workspace = "../../../../deploy/", "tea-00000000000000000000"
-		// The two webhooks that mutate Pods, as they are deployed.
-		var hooks *admissionregistrationv1.MutatingWebhookConfiguration
-		for _, object := range yamlObjects("../../config/webhook/manifests.yaml") {
-			if object.GetKind() == "MutatingWebhookConfiguration" {
-				hooks = &admissionregistrationv1.MutatingWebhookConfiguration{}
-				Expect(runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, hooks)).To(Succeed())
-			}
-		}
-		Expect(hooks).NotTo(BeNil())
-		env := &envtest.Environment{BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir(),
-			WebhookInstallOptions: envtest.WebhookInstallOptions{MutatingWebhooks: []*admissionregistrationv1.MutatingWebhookConfiguration{hooks}}}
-		DeferCleanup(env.Stop)
-		config, err := env.Start()
-		Expect(err).NotTo(HaveOccurred())
-		config.QPS = -1 // hundreds of dry runs against its own API server
-		admin, err := client.New(config, client.Options{Scheme: k8sClient.Scheme()})
-		Expect(err).NotTo(HaveOccurred())
-
-		// bex's own mutations, and in their place whatever change holds.
-		type change = func(*corev1.Pod)
-		var instead atomic.Pointer[change]
-		mutate := func(own admission.Handler) admission.Handler {
-			return admission.HandlerFunc(func(ctx context.Context, req admission.Request) admission.Response {
-				change := instead.Load()
-				if change == nil {
-					return own.Handle(ctx, req)
-				}
-				var pod corev1.Pod
-				if err := json.Unmarshal(req.Object.Raw, &pod); err != nil {
-					return admission.Errored(http.StatusBadRequest, err)
-				}
-				(*change)(&pod)
-				raw, err := json.Marshal(&pod)
-				if err != nil {
-					return admission.Errored(http.StatusInternalServerError, err)
-				}
-				return admission.PatchResponseFromRaw(req.Object.Raw, raw)
-			})
-		}
-		served := env.WebhookInstallOptions
-		server := ctrlwebhook.NewServer(ctrlwebhook.Options{Host: served.LocalServingHost, Port: served.LocalServingPort, CertDir: served.LocalServingCertDir})
-		server.Register(webhook.InstanceIDPath, &admission.Webhook{Handler: mutate(webhook.InstanceIDStamper{})})
-		server.Register(webhook.DatadogAgentPath, &admission.Webhook{Handler: mutate(webhook.DatadogAgentInjector{})})
-		serving, stop := context.WithCancel(ctx)
-		stopped := make(chan error, 1)
-		go func() { stopped <- server.Start(serving) }()
-		DeferCleanup(func() {
-			stop()
-			Eventually(stopped, 30*time.Second).Should(Receive(BeNil()))
-		})
-
-		for _, path := range []string{"gitops/base/tenant-pod-admission.yaml", "gitops/base/datastore-priority.yaml", "gitops/base/build-boundary.yaml", "opensandbox/gvisor-runtimeclass.yaml"} {
-			for _, object := range yamlObjects(filepath.Join(root, path)) {
-				if path == "gitops/base/build-boundary.yaml" && object.GetKind() != "Namespace" {
-					continue
-				}
-				Expect(admin.Create(ctx, object)).To(Succeed(), object.GetName())
-			}
-		}
+		const workspace = "tea-00000000000000000000"
+		admin, instead := podAdmissionServer("gitops/base/tenant-pod-admission.yaml", "gitops/base/datastore-priority.yaml",
+			"gitops/base/build-boundary.yaml", "opensandbox/gvisor-runtimeclass.yaml")
 		// No Pod Security here, so that every refusal below is the policy's.
 		for name, regime := range map[string]string{workspace: "hosting", workspace + "-sandbox": "sandbox", "bex-system": ""} {
 			Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{"app.bex.co/regime": regime}}})).To(Succeed())
@@ -288,7 +299,7 @@ var _ = Describe("Tenant Pod admission", func() {
 		// rule that refuses it.
 		changes := map[string]struct {
 			rule   string
-			change change
+			change podChange
 		}{
 			"the node's network":   {podHostRule, func(p *corev1.Pod) { p.Spec.HostNetwork, p.Spec.HostUsers = true, nil }},
 			"the node's processes": {podHostRule, func(p *corev1.Pod) { p.Spec.HostPID, p.Spec.HostUsers = true, nil }},
