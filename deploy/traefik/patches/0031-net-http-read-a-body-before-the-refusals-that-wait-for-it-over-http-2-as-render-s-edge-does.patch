@@ -1,0 +1,361 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 00:10:20 -0800
+Subject: [PATCH 31/31] net/http: read a body before the refusals that wait for it
+ over HTTP/2, as Render's edge does
+
+Render's edge, Cloudflare, gives error 1000, the empty 400 to too many
+header fields and the 520 of a cut-short escape over HTTP/2 as over
+HTTP/1.1, once the whole of the request's body has arrived: within 0.15 s
+of the END_STREAM sent 1.5 s after the HEADERS, and 0.03 s to 0.28 s after
+the last byte of 16 MiB sent over 4 s. When the body stops coming the
+stream ends 15 s later with RST_STREAM PROTOCOL_ERROR and no answer, and
+the connection serves on. PURGE's 400 and its front's pages come at once
+(read on httpbin.onrender.com and wc3v.onrender.com, 2026-12-29, bex
+w8-routine/553, docs/render-artifacts/edge-headers.md). edgeReadBody read
+the body for HTTP/1 alone (patch 0019), so over HTTP/2 each came at once,
+and the stream was reset with the rest of the body unsent.
+
+edgeReadBody now reads an HTTP/2 body too. ReadGapTimeout's timer resets
+the stream of one that stops coming, and nothing of the answer is sent.
+
+That edge writes no 100 Continue over HTTP/2, whatever the request: to
+"Expect: 100-continue" its own answers and an app's came as they do with
+none, on three hosts. The server writes one on a body's first read, so the
+refusals would now have had one. A request that asks for one now carries,
+under "Edge No Continue" in its context, a function that has none written:
+edgeReadBody calls it, and so can bex's edge plugin, for its own refusals
+and for an app's request on a tenant's host. A Handler that does not call
+it, such as the one in front of bex's S3 API, whose clients wait for the
+100 before they send an object, has it written as before.
+---
+ src/net/http/edgeheld_test.go                 |  60 +++++++
+ src/net/http/edgerefusal.go                   |  21 ++-
+ src/net/http/internal/http2/server.go         |   8 +-
+ src/net/http/internal/http2/server_test.go    | 147 ++++++++++++++++++
+ .../http/internal/httpcommon/edgeanswer.go    |   8 +
+ 5 files changed, 235 insertions(+), 9 deletions(-)
+
+diff --git a/src/net/http/edgeheld_test.go b/src/net/http/edgeheld_test.go
+index 14785f8a..67c5f2ec 100644
+--- a/src/net/http/edgeheld_test.go
++++ b/src/net/http/edgeheld_test.go
+@@ -7,9 +7,11 @@ package http_test
+ import (
+ 	"io"
+ 	. "net/http"
++	"net/url"
+ 	"strconv"
+ 	"strings"
+ 	"testing"
++	"time"
+ )
+ 
+ // Render's edge, Cloudflare, gives the answers that wait for a request's
+@@ -63,3 +65,61 @@ func TestEdgeRefusalsReadTheWholeBody(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// Over HTTP/2 too the refusals that wait for the body come only after the
++// last byte of 9 MiB (bex w8-routine/553).
++func TestEdgeRefusalsReadTheWholeHTTP2Body(t *testing.T) {
++	run(t, testEdgeRefusalsReadTheWholeHTTP2Body, []testMode{http2Mode})
++}
++func testEdgeRefusalsReadTheWholeHTTP2Body(t *testing.T, mode testMode) {
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
++		t.Errorf("the Handler served %q", r.RequestURI)
++	}))
++	many := Header{}
++	for i := range 257 {
++		many.Set("X-F"+strconv.Itoa(i), "v")
++	}
++	for _, row := range []struct {
++		what   string
++		header Header
++		status int
++	}{
++		{"a CDN-Loop past 16", Header{"Cdn-Loop": {"cloudflare; loops=16"}}, 403},
++		{"257 header fields", many, 400},
++		{"a cut-short escape", Header{}, 520},
++	} {
++		u, err := url.Parse(cst.ts.URL)
++		if err != nil {
++			t.Fatal(err)
++		}
++		u.Opaque = "/%e"
++		const size = 9 << 20
++		pr, pw := io.Pipe()
++		answered := make(chan int, 1)
++		go func() {
++			res, err := cst.c.Do(&Request{Method: "POST", URL: u, Host: u.Host, Header: row.header, Body: pr, ContentLength: size})
++			pr.Close() // an early answer leaves the writer below waiting
++			if err != nil {
++				t.Errorf("%s: %v", row.what, err)
++				answered <- 0
++				return
++			}
++			res.Body.Close()
++			answered <- res.StatusCode
++		}()
++		if _, err := pw.Write(make([]byte, size-1)); err != nil {
++			t.Errorf("%s: answered before the last of 9 MiB was sent: %v", row.what, err)
++		}
++		select {
++		case status := <-answered:
++			t.Errorf("%s: %d before the last byte", row.what, status)
++			continue
++		case <-time.After(edgeBodyPause):
++		}
++		pw.Write([]byte("a"))
++		pw.Close()
++		if status := <-answered; status != row.status {
++			t.Errorf("%s: %d, want %d", row.what, status, row.status)
++		}
++	}
++}
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index ad3005cc..b3853146 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -99,7 +99,8 @@ const (
+ // request, as Cloudflare ends it after PURGE's 400. Error 1000, too many
+ // header fields and the 520 come once
+ // the body has arrived, on a kept connection: they read it first, as
+-// Cloudflare does, over HTTP/1.1 and HTTP/1.0 alike (bex w8-routine/533).
++// Cloudflare does, over HTTP/1.1 and HTTP/1.0 alike (bex w8-routine/533),
++// and over HTTP/2 (bex w8-routine/553).
+ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	h := w.Header()
+ 	h.Set("Server", "cloudflare")
+@@ -192,18 +193,22 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ // past the largest body bex's edge plugin holds for an app, 5000 MiB as
+ // Render's edge passes on, as the plugin reads one before such an answer of
+ // its own (its discardBody). A body past it is answered once that much has
+-// come, and the connection then ends.
++// come, and the connection, or the HTTP/2 stream, then ends.
+ var edgeHeldBody int64 = 5000<<20 + 1
+ 
+ // edgeReadBody reads and discards r's body to its end, up to edgeHeldBody,
+-// before an HTTP/1 answer Cloudflare gives only once the whole body has
+-// arrived, after the last byte of 16 MiB as of 3 bytes (bex w8-routine/533,
+-// w8-routine/545). A client that waits for "100 Continue" reads it first,
+-// as Cloudflare writes it.
++// before an answer Cloudflare gives only once the whole body has arrived,
++// after the last byte of 16 MiB as of 3 bytes, over HTTP/1 and HTTP/2 alike
++// (bex w8-routine/533, w8-routine/545, w8-routine/553). An HTTP/1.1 client
++// that waits for "100 Continue" reads it first, as Cloudflare writes it, and
++// an HTTP/2 one reads none. When the body stops coming, the server ends the
++// connection or resets the stream (ReadGapTimeout), and nothing of the answer
++// is sent.
+ func edgeReadBody(r *Request) {
+-	if r.ProtoMajor == 1 {
+-		io.Copy(io.Discard, io.LimitReader(r.Body, edgeHeldBody))
++	if none, ok := r.Context().Value(httpcommon.EdgeNoContinueKey).(func()); ok {
++		none()
+ 	}
++	io.Copy(io.Discard, io.LimitReader(r.Body, edgeHeldBody))
+ }
+ 
+ // The header of Cloudflare's own answers that differ from the order it
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index f2270048..2ab1a843 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -2216,12 +2216,18 @@ func (sc *serverConn) newWriterAndRequestNoBody(st *stream, rp httpcommon.Server
+ 		stream:        st,
+ 		needsContinue: res.NeedsContinue,
+ 	}
++	ctx := st.ctx
++	if res.NeedsContinue {
++		// bex: a Handler that answers as Render's edge does over HTTP/2
++		// has no 100 Continue written (w8-routine/553).
++		ctx = context.WithValue(ctx, httpcommon.EdgeNoContinueKey, func() { st.reqBody.needsContinue = false })
++	}
+ 	rw := sc.newResponseWriter(st)
+ 	// bex: read before the Handler runs, for the order of the answer's
+ 	// header (w8-routine/536).
+ 	rw.rws.edgePassesOn = httpcommon.EdgePassesOn(rp.Method, rp.Header)
+ 	rw.rws.req = ServerRequest{
+-		Context:    st.ctx,
++		Context:    ctx,
+ 		Method:     rp.Method,
+ 		URL:        res.URL,
+ 		RemoteAddr: sc.remoteAddrStr,
+diff --git a/src/net/http/internal/http2/server_test.go b/src/net/http/internal/http2/server_test.go
+index 0e90bb68..d8b22548 100644
+--- a/src/net/http/internal/http2/server_test.go
++++ b/src/net/http/internal/http2/server_test.go
+@@ -5339,6 +5339,153 @@ func testServerAnswersUnparsedPath(t *testing.T) {
+ 	}
+ }
+ 
++// Render's edge, Cloudflare, gives error 1000, the empty 400 to too many
++// header fields and the 520 of a cut-short escape once the request's body has
++// arrived, over HTTP/2 as over HTTP/1.1, writes no 100 Continue to a client
++// that asks for one, and resets the stream with PROTOCOL_ERROR, with no
++// answer, when the body stops coming; PURGE's 400 and its front's 400 page
++// come at once. The connection's next stream is served after each (bex,
++// w8-routine/553).
++func TestServerRefusalsWaitForTheBody(t *testing.T) {
++	synctest.Test(t, testServerRefusalsWaitForTheBody)
++}
++func testServerRefusalsWaitForTheBody(t *testing.T) {
++	const gap = 15 * time.Second
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path != "/next" {
++			t.Errorf("the Handler served %q", r.RequestURI)
++		}
++	}, func(s *http.Server) { s.ReadGapTimeout = gap })
++	st.greet()
++	loop := []string{"cdn-loop", "cloudflare; loops=16"}
++	var fields []string
++	for i := range 257 {
++		fields = append(fields, "x-f"+strconv.Itoa(i), "v")
++	}
++	id := uint32(1)
++	request := func(method, path string, end bool, header ...string) {
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeader(append([]string{":method", method, ":path", path}, header...)...),
++			EndStream:     end,
++			EndHeaders:    true,
++		})
++	}
++	next := func() {
++		id += 2
++		request("GET", "/next", true)
++		st.wantHeaders(wantHeader{streamID: id, endStream: true, header: http.Header{":status": {"200"}}})
++		id += 2
++	}
++	for _, tt := range []struct {
++		name, method, path string
++		header             []string
++		status, body       string
++		waits              bool
++	}{
++		{"error 1000", "POST", "/%e", loop, "403", "error code: 1000\n", true},
++		{"257 header fields", "POST", "/%e", fields, "400", "", true},
++		{"a cut-short escape", "POST", "/%e", nil, "520", "error code: 520\n", true},
++		{"PURGE", "PURGE", "/%e", nil, "400", "", false},
++		{"a bad escape", "POST", "/%zz", nil, "400", "", false},
++	} {
++		for _, expect := range []bool{false, true} {
++			header := tt.header
++			if expect {
++				header = append([]string{"expect", "100-continue"}, header...)
++			}
++			t.Logf("%s, Expect %v", tt.name, expect)
++			answer := func() {
++				t.Helper()
++				if tt.body == "" && tt.waits {
++					st.wantHeaders(wantHeader{streamID: id, endStream: true, header: http.Header{":status": {tt.status}}})
++					return
++				}
++				st.wantHeaders(wantHeader{streamID: id, header: http.Header{":status": {tt.status}}})
++				if tt.waits {
++					st.wantData(wantData{streamID: id, endStream: true, data: []byte(tt.body)})
++				} else {
++					st.wantData(wantData{streamID: id, endStream: true, size: 155})
++				}
++			}
++			if !tt.waits {
++				request(tt.method, tt.path, false, header...)
++				answer()
++				st.wantRSTStream(id, ErrCodeNo)
++				next()
++				continue
++			}
++			// None of the body, then part of it, then its end.
++			request(tt.method, tt.path, false, header...)
++			st.wantIdle()
++			st.writeData(id, false, []byte("ab"))
++			st.wantIdle()
++			st.advance(gap - time.Second)
++			st.wantIdle()
++			st.writeData(id, true, []byte("c"))
++			answer()
++			next()
++			// A body that stops coming: no answer, the stream reset.
++			for _, sent := range []string{"", "ab"} {
++				request(tt.method, tt.path, false, header...)
++				if sent != "" {
++					st.writeData(id, false, []byte(sent))
++				}
++				st.advance(gap - time.Second)
++				st.wantIdle()
++				st.advance(time.Second)
++				st.wantRSTStream(id, ErrCodeProtocol)
++				st.wantIdle()
++				next()
++			}
++		}
++	}
++}
++
++// Render's edge writes no 100 Continue over HTTP/2, ahead of an app's answer
++// either. A Handler that calls the function the server gives a request that
++// asks for one, under "Edge No Continue" in its context, reads the body with
++// none written; another Handler's first read writes it, as Go's server does
++// (bex, w8-routine/553).
++func TestServerWritesNo100ContinueWhenToldNotTo(t *testing.T) {
++	synctest.Test(t, testServerWritesNo100ContinueWhenToldNotTo)
++}
++func testServerWritesNo100ContinueWhenToldNotTo(t *testing.T) {
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		none, ok := r.Context().Value("Edge No Continue").(func())
++		if asks := r.URL.Path != "/plain"; ok != asks {
++			t.Errorf("%s: the function given: %v, want %v", r.URL.Path, ok, asks)
++		}
++		if r.URL.Path == "/none" && ok {
++			none()
++		}
++		io.Copy(io.Discard, r.Body)
++	})
++	st.greet()
++	for i, tt := range []struct {
++		path      string
++		header    []string
++		continued bool
++	}{
++		{"/none", []string{"expect", "100-continue"}, false},
++		{"/writes", []string{"expect", "100-continue"}, true},
++		{"/plain", nil, false},
++	} {
++		id := uint32(2*i + 1)
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeader(append([]string{":method", "POST", ":path", tt.path}, tt.header...)...),
++			EndHeaders:    true,
++		})
++		if tt.continued {
++			st.wantHeaders(wantHeader{streamID: id, header: http.Header{":status": {"100"}}})
++		}
++		st.wantIdle()
++		st.writeData(id, true, []byte("abc"))
++		st.wantHeaders(wantHeader{streamID: id, endStream: true, header: http.Header{":status": {"200"}}})
++	}
++}
++
+ func TestServerPathInitialSlashes(t *testing.T) {
+ 	synctest.Test(t, testServerPathInitialSlashes)
+ }
+diff --git a/src/net/http/internal/httpcommon/edgeanswer.go b/src/net/http/internal/httpcommon/edgeanswer.go
+index 5b86d2d1..8df25912 100644
+--- a/src/net/http/internal/httpcommon/edgeanswer.go
++++ b/src/net/http/internal/httpcommon/edgeanswer.go
+@@ -25,6 +25,14 @@ type EdgeAnswer struct {
+ 	OriginTimeout bool
+ }
+ 
++// EdgeNoContinueKey is the context key of the func() the HTTP/2 server gives
++// a request that asks for 100 Continue. A Handler that calls it before it
++// reads the body has none written: Render's edge, Cloudflare, writes none over
++// HTTP/2, ahead of its own answers or of an app's (bex w8-routine/553). The
++// key is a plain string, so bex's edge plugin, which Traefik interprets, can
++// name it.
++const EdgeNoContinueKey = "Edge No Continue"
++
+ // EdgeOriginErrorCode and EdgeOriginErrorBody are Cloudflare's error 520:
+ // the answer it gives when it cannot read what Render's proxy sent.
+ const (

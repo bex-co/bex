@@ -243,6 +243,15 @@
 # with cf-cache-status after the app's fields and then Cloudflare's
 # Content-Encoding, over HTTP/1.x and HTTP/2 (w8-routine/552).
 #
+# patches/0031-net-http-read-a-body-before-the-refusals-that-wait-for-it-over-http-2-as-render-s-edge-does.patch
+# reads a request's body before error 1000, too many header fields and the
+# 520 of a cut-short escape over HTTP/2 too, as Render's edge does, where
+# each came at once and the stream was reset; a body that stops coming has
+# its stream reset by patch 0015's gap, with no answer. An HTTP/2 request
+# that asks for 100 Continue carries a function that has none written, as
+# that edge writes none, which these refusals and the edge plugin call; a
+# Handler that does not call it keeps Go's 100 (w8-routine/553).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
