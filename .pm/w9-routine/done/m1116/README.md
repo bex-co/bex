@@ -48,7 +48,7 @@
   - Devin parity for agent sessions ([ADR047](../../../../docs/ADR047-cloud-coding-agent-sessions.md)).
 - **Expected outcome:** customers' agents run their whole stack in a sandbox, as Render's launch post shows. bex's own routine sessions run the backend's database tests instead of skipping them.
 - **Why now:** Render and Devin both lead with it, and bex refuses it outright.
-  - [w6/m331](../../../w6/m331/README.md) has put a Kata node (`bm-bex-3121194`) in the cluster behind a trial taint. Its README names Docker as waiting on the same node-pool choice.
+  - [w6/m331](../../../w6/done/m331/README.md) has put a Kata node (`bm-bex-3121194`) in the cluster behind a trial taint. Its README names Docker as waiting on the same node-pool choice.
   - Row 63 has read "Nothing is built or filed until the user chooses" since 2026-11-16. That parks parity work on a decision, which [AGENTS.md](../../../../AGENTS.md) forbids.
 - **Decision state, recorded honestly:**
   - **Filing schedules the work; it signs nothing off.** `/pmx` filed this; the user did not sign off ADR104 D6's choice.
@@ -67,7 +67,7 @@
   - t001: the OpenSandbox server's `[kubernetes.sandbox_docker]` adds Docker's capabilities and a `/var/lib/docker` emptyDir to the sandbox container.
   - t002: a sandbox namespace may enforce Pod Security `privileged` under the `bex-sandbox-pods` baseline floor, which admits `SYS_ADMIN` and `NET_ADMIN` only on the Docker RuntimeClass. bex-api's `BEX_SANDBOX_POD_SECURITY` picks the level.
   - Both are recorded in [ADR104 D6](../../../../docs/ADR104-sandbox-render-parity.md#d6-building-option-1-the-servers-sandbox-container-and-the-admission-regime-w9-routinem1116-2026-12-14).
-- **Gate (t003, the user's, through w6/m331).** t003 picks the route from [w6/m331](../../../w6/m331/README.md) t009's go or no-go, and m331 is parked on two of the user's decisions:
+- **Gate (t003, the user's, through w6/m331).** t003 picks the route from [w6/m331](../../../w6/done/m331/README.md) t009's go or no-go, and m331 is parked on two of the user's decisions:
   1. How packets over 1,400 bytes from Cloud nodes to the AX42-1's vSwitch are handled.
   2. Whether the measured 1.97× replay continues the Kata trial to t007 or ends it at t009's no-go.
 - **Why no other task can go first.** Each of t004 to t009 depends on t003, so nothing else in this milestone can start before that gate clears.
@@ -81,7 +81,7 @@
 - **Authorized:** one replacement of the production sandbox node, new node first. The old node drains only after every isolation check has passed on the new one. The user accepts that sandboxes still running on the old node then end.
 - **Not authorized:** a node that stays and adds a monthly cost, or anything about the AX42-1.
 - **What a customer gets:** `dockerd`, `docker build` and Compose work with no option, as Render ([sandboxes](https://render.com/sandboxes)) and Devin offer. A download from a container on the default bridge network is clearly slower than on the host network (24 to 31 s against 0 to 1 s in the spike). Say so in the docs.
-- **Why not wait:** read on production 2026-12-23, `bm-bex-3121194` is not a node and no bare-metal host exists; the 2026-12-18 rebuild did not bring it back. So the Kata route has no node to run on. Its future is [w6/m331](../../../w6/m331/README.md)'s own decision (`/unblock w6`), and a later move to Kata can replace the class without a customer noticing.
+- **Why not wait:** read on production 2026-12-23, `bm-bex-3121194` is not a node and no bare-metal host exists; the 2026-12-18 rebuild did not bring it back. So the Kata route has no node to run on. Its future is [w6/m331](../../../w6/done/m331/README.md)'s own decision (`/unblock w6`), and a later move to Kata can replace the class without a customer noticing.
 - **If an isolation check fails** on the bex node, turn nothing on, put the pool back and park with the failing check. That is a new decision for the user.
 
 ## Roll plan 2026-12-24 (w9-routine/m1116/t003 steps 4 to 6, written before the roll)

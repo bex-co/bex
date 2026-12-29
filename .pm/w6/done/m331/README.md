@@ -1,6 +1,6 @@
 # w6 · m331 — Agent sandboxes run on a Hetzner bare-metal node under Kata
 
-**Worker:** worker6 **Goal:** sandboxes run in microVMs on one Hetzner dedicated AX42-1 (ordered 2026-11-12; the planned EX44 was out of stock), so a build inside a sandbox runs at close to native speed and the scheduled routines finish, with the gVisor cloud node as overflow. **Status:** todo — no-go, decided 2026-12-28 (§ Decision record 2026-12-28). t001 to t003, t005 and t006 done, t004, t007, t008, t010 and t011 abandoned; t009's removal is next.
+**Worker:** worker6 **Goal:** sandboxes run in microVMs on one Hetzner dedicated AX42-1 (ordered 2026-11-12; the planned EX44 was out of stock), so a build inside a sandbox runs at close to native speed and the scheduled routines finish, with the gVisor cloud node as overflow. **Status:** done (2026-12-28: closed with a no-go; the bare-metal code is removed, and production was read after the change. t004, t007, t008, t010 and t011 abandoned)
 
 ## Tasks (in order)
 
@@ -14,12 +14,12 @@
 | t006 | [Measure gVisor against each Kata backend and pick the VMM](done/t006.md) — **DONE** | 3h | t001, t005 |
 | t007 | [One `sandbox` RuntimeClass whose handler each node maps to its runtime](done/t007.md) — **ABANDONED** | 3h | t006 |
 | t008 | [ADR042 sandbox controls and node exposure hold under Kata](done/t008.md) — **ABANDONED** | 3h | t007 |
-| t009 | [Record the no-go in ADR105 and remove the bare-metal code](t009.md) | 2h | t006 |
+| t009 | [Record the no-go in ADR105 and remove the bare-metal code](done/t009.md) — **DONE** | 2h | t006 |
 | t010 | [Sandboxes prefer the AX42-1 and overflow to the cloud node](done/t010.md) — **ABANDONED** | 3h | t009 |
 | t011 | [Production verification and ADR amendments](done/t011.md) — **ABANDONED** | 1h | t010 |
-| t012 | [Simplify](t012.md) | 15m | t009 |
-| t013 | [Test coverage](t013.md) | 30m | t012 |
-| t014 | [Closeout](t014.md) | 10m | t013 |
+| t012 | [Simplify](done/t012.md) — **DONE** | 15m | t009 |
+| t013 | [Test coverage](done/t013.md) — **DONE** | 30m | t012 |
+| t014 | [Closeout](done/t014.md) — **DONE** | 10m | t013 |
 
 ## Definition of done
 
@@ -33,7 +33,7 @@ The last line is the one that applies since the no-go of 2026-12-28, with ADR105
 
 ## Source + Goal linkage
 
-- **Source:** [ADR105](../../../docs/ADR105-agent-sandbox-hetzner-bare-metal.md) (proposed 2026-11-11), written after all eight scheduled `rt-*` routines failed that day and a probe inside session `ags-dbqdl84o6rds73e87pj0` measured the gVisor cost. Revised the same day: the board now covers joining a dedicated server to a Cloud-network cluster, a runtime seam OpenSandbox can actually use, and a repeatable gate measure.
+- **Source:** [ADR105](../../../../docs/ADR105-agent-sandbox-hetzner-bare-metal.md) (proposed 2026-11-11), written after all eight scheduled `rt-*` routines failed that day and a probe inside session `ags-dbqdl84o6rds73e87pj0` measured the gVisor cost. Revised the same day: the board now covers joining a dedicated server to a Cloud-network cluster, a runtime seam OpenSandbox can actually use, and a repeatable gate measure.
 - **Goal linkage:** ADR008 pillar 5 (hosted agent sandboxes, re-opened 2026-07-27) and Render parity: Render runs each sandbox in its own Firecracker microVM. ADR042 D3 chose Kata first and fell back to gVisor only because the cloud nodes have no `/dev/kvm`.
 - **Expected outcome:** process start and small-file I/O inside a sandbox drop from tens of milliseconds to near native, routines complete well inside the turn bound, and compute billed per run falls.
 - **Why now:** the turn bound was raised from 30 minutes to 4 hours on 2026-11-11 as a stopgap. The slowness it hides is still there, and every agent session pays for it. `w22/blocked/m312` (Docker in a sandbox) also waits on the same node-pool choice.
@@ -85,9 +85,15 @@ The last line is the one that applies since the no-go of 2026-12-28, with ADR105
 - **Choice:** the trial ends. bex keeps gVisor on its Cloud sandbox node, removes the bare-metal code, and changes no MTU.
 - **Rationale:**
   - The gate asked for twice as fast, and the chosen VMM reached 1.97. runsc on the same server reached 1.96, so the gain was the server's cores, not Kata's.
-  - What the trial was for has been met another way: the scheduled routines finish, and Docker runs in a sandbox on gVisor ([w9-routine/m1116](../../w9-routine/done/m1116/README.md)).
+  - What the trial was for has been met another way: the scheduled routines finish, and Docker runs in a sandbox on gVisor ([w9-routine/m1116](../../../w9-routine/done/m1116/README.md)).
   - Production has no bare-metal node, host object or `CiliumNodeConfig`, and its private network has no vSwitch subnet. Going on would repeat t002 to t006 first.
 - **Render:** runs each sandbox in a microVM, and gVisor is the weaker boundary (ADR042). This decision does not settle that. A microVM boundary comes back only as an item of its own, with its own capacity and cost.
 - **Abandoned:** t004, t007, t008, t010 and t011, each with its reason.
 - **Remaining gate, the account owner's, and it holds up no task:** check in Hetzner Robot whether server 3121194 and vSwitch 88064 are cancelled, and cancel them if not. The board holds no record that they were. They may still be billed. t009 records the answer when it is given.
 - **Next (worker):** t009, then t012 to t014.
+
+## Closed 2026-12-28 (`/loopx w6`)
+
+- **Definition of done:** its last line holds. ADR105 is rejected with the measured comparison, the manifest, scripts, checks and Robot settings are gone from the repository (`0eb7f7c950`), and production has no bare-metal node or object left ([t009](done/t009.md#after-the-run-2026-12-28-step-5)).
+- **Unchanged:** the Cloud sandbox pool, gVisor, Cilium's MTU, and every node.
+- **Still the account owner's:** whether server 3121194 and vSwitch 88064 are cancelled in Hetzner Robot. They may still be billed. The answer goes in t009.
