@@ -480,7 +480,7 @@ Render's edge, Cloudflare, asks the app for `gzip, br` whatever the client named
 | `=gzip` to `gzip`, `gzip, br` or a browser's | as it came, `Content-Encoding: gzip`, its length and its `ETag`: Cloudflare does not look at a gzip body the client takes |
 | `HEAD` of `=br` to `br` or a browser's | the app's `Content-Encoding: br` |
 | `/gzip` and gunicorn's `/brotli` to `*` | decoded, chunked: `*` names no coding |
-| `=gzip` with `Cache-Control: no-transform` to no `Accept-Encoding`, `=br` with it to `gzip` | the bytes with their length and no `Content-Encoding`: the app's coding still goes, and `no-transform` keeps Cloudflare from gzipping them |
+| the same under `Cache-Control: no-transform` | [§ An answer with `no-transform`](#an-answer-with-no-transform-w8-routine555): the app's coding still goes, and Cloudflare encodes nothing again |
 | `HEAD /html` to `gzip`, a type Render's proxy compresses that the app did not encode | no `Content-Encoding` |
 
 Every such answer to a `GET` reads `vary: accept-encoding` ([§ An answer's `Vary`](#an-answers-vary-w8-routine522)), and a `HEAD`'s none. A decoded answer reads as one Cloudflare decodes ([§ The order of an answer's header](#the-order-of-an-answers-header-w8-routine526)): its `cf-cache-status` among the app's fields over HTTP/1.1, then its own `vary` and `Content-Encoding`. A `HEAD`'s `Content-Encoding: gzip` follows `cf-cache-status`, over HTTP/1.1 and HTTP/2. Where `vary` and `cf-cache-status` sit moved between reads of one shape, as w8-routine/528 read. No public Render app was found sending a body that is `zstd` indeed, and none answers a `206` it encoded: go-httpbin answers a `Range` on `/deflate` with its `200`.
@@ -540,6 +540,25 @@ A `GET` with a `Range` is the exception to what Cloudflare asks Render's proxy f
 **bex answers** as Render's edge does since the tenant edge runs the build's `bex.36` index, whose Traefik patch `traefik-patches/0014` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) has `varyWriter` rewrite both on an answer whose length it takes out because Render's edge decodes it, and pass a `GET` with a `Range` on as the second table says, and whose Go patch `0029` writes the weakened `ETag` in Cloudflare's place. This closes the signed-off difference (2) of [ADR018 § Deploys](../ADR018/deploys.md). `TestETagOnTheDeployedTraefik` pins it on a web service's chain over HTTPS on HTTP/1.1 and HTTP/2, and `TestHeaderOrderOnTheDeployedTraefik` its order. **Walked on production** on 2026-12-29 ([w8-routine/548](../../.pm/w8-routine/done/548.md)): a disposable Free web service of the `mccutchen/go-httpbin:2.26.0` image in `bex-canary`, read beside `go-httpbin.onrender.com` in the same minute, 22 shapes over HTTP/1.1 and HTTP/2 each, read Render's status, `ETag`, `Accept-Ranges`, `Vary`, `Content-Encoding` and framing in 8 of 44 rows on `bex.34` (01:45 UTC) and in 37 once Argo rolled the tenant Traefik onto `bex.36` (02:20–02:21 UTC); 6 of the 7 left are Render's Brotli, and 1 a `HEAD` to `gzip`, whose `Content-Encoding: gzip` Render named in 6 of 32 reads and bex does not. A static site's files carry the tags its origin, bex's static server, gives them ([ADR029](../ADR029-static-sites.md)). This difference stays:
 
 - A browser reads bex's gzip under the app's strong `ETag` and its `Accept-Ranges`, where Render's reads Brotli under them, and a `206` to a client that takes gzip or Brotli reads the app's bytes, where Render's proxy encodes the part (signed-off difference (3) of [ADR018 § Deploys](../ADR018/deploys.md)).
+
+## An answer with `no-transform` (w8-routine/555)
+
+**Captured:** 2026-12-29 10:36–10:42 UTC on `go-httpbin.onrender.com`, `curl` 8.5.0 over HTTP/1.1 and HTTP/2, `/response-headers` with a `Cache-Control` that lists `no-transform`, alone and beside an `ETag`, `Accept-Ranges`, a `Content-Type` and a `Content-Encoding`, 3 to 8 reads of each shape. Every read of a shape agreed on its status, coding, framing, `vary`, `ETag` and `Accept-Ranges`.
+
+Under `no-transform` Cloudflare encodes nothing, and decodes what it always decodes. Render's proxy does not look at the field:
+
+| The answer under `no-transform` | Render |
+| --- | --- |
+| of a type Render's proxy compresses, to a client that takes gzip and no Brotli (`gzip`, `gzip, zstd`, `gzip, br;q=0`, `gzip, *`), to a `GET`, a `POST` and a `PUT`, a `POST` with a `Range` too | the app's bytes with no `Content-Encoding`, and all else as to a client that names no coding: chunked over HTTP/1.1, `vary: Accept-Encoding`, a strong `ETag` weak and no `Accept-Ranges` |
+| the same to `br`, a browser's `gzip, deflate, br, zstd` and `gzip;q=1, br;q=0.1`, a `HEAD`'s and a `POST`'s too | Render's proxy's Brotli as it came, as with no `no-transform` |
+| the same to a `GET` with a `Range` the app ignores | what Render's proxy encoded for the client, as with no `no-transform`: gzip to `gzip`, Brotli to a browser's |
+| one the app encoded that Cloudflare would encode again (a body that does not decode, named `br` or `zstd` to any client, or `gzip` or `deflate` to `br`), a `Range` or none | the app's bytes with their length, their `ETag` and `Accept-Ranges`, and no `Content-Encoding`, to a browser too |
+| one the app encoded that Cloudflare passes on (`gzip` or `deflate` named, to `gzip` or a browser's) | as it came |
+| the `HEAD` of one the app encoded that names Cloudflare's gzip or Brotli otherwise (`deflate` to `gzip` or a browser's, `br` or `zstd` to `gzip`) | no `Content-Encoding` and no length |
+
+Its header reads in the order an answer to a client that names no coding does ([§ The order of an answer's header](#the-order-of-an-answers-header-w8-routine526)). Cloudflare reads the directive between commas, on any `Cache-Control` line, in any case and with a value or none: `NO-TRANSFORM`, `no-transform=1`, `no-transform =1` and `max-age=0 , no-transform , a` count, and so does the member inside a quoted string of `ext="a, no-transform, b"`. `"no-transform"`, `ext="a, no-transform"`, `no-transform;a`, `no-transform a`, `a=no-transform` and `xno-transform` do not. No public Render app sends `no-transform` on a stream with no type, which Cloudflare encodes itself, or on a body that is `deflate`, `br` or `zstd` indeed.
+
+**bex answered** with its gzip to every client that takes gzip, `no-transform` or not, which was the signed-off difference (1) of [ADR018 § Deploys](../ADR018/deploys.md), and named gzip on the `HEAD` of an answer the app encoded.
 
 ## A request the edge cannot read (w8-routine/516)
 

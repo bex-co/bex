@@ -1,0 +1,319 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 02:50:00 -0800
+Subject: [PATCH 19/19] middlewares/compress: leave an answer with no-transform
+ as Render's edge does
+
+Cloudflare, in front of Render's proxy, encodes no answer whose
+Cache-Control lists no-transform, and still decodes one. A client that
+takes gzip and no Brotli reads such an answer uncompressed, with the
+Vary, the framing, the weak ETag and no Accept-Ranges it has with no
+coding named, and an answer the app encoded that Cloudflare would encode
+again reads decoded to every client, a browser among them, its HEAD's
+with no Content-Encoding. Render's proxy does not look at the field: a
+client that takes Brotli reads the proxy's, and a GET with a Range the
+gzip or Brotli the proxy gave the client itself
+(go-httpbin.onrender.com's /response-headers, 2026-12-29 10:36-10:42
+UTC, bex w8-routine/555, docs/render-artifacts/edge-headers.md). The
+gzip handler gzipped every one.
+
+gzipStatusWriter now has the gzip handler pass on as it came an answer
+whose coding Cloudflare would give it when its Cache-Control lists
+no-transform, and varyWriter gives such a HEAD's no gzip. A browser's
+gzip, which stands for Render's proxy's Brotli on bex, stays. Cloudflare
+reads the directive between commas, one inside a quoted string among
+them, in any case and with a value or none, and so does noTransform.
+---
+ pkg/middlewares/compress/notransform.go      |  40 ++++
+ pkg/middlewares/compress/notransform_test.go | 193 +++++++++++++++++++
+ pkg/middlewares/compress/status.go           |   7 +-
+ pkg/middlewares/compress/vary.go             |   5 +-
+ 4 files changed, 241 insertions(+), 4 deletions(-)
+ create mode 100644 pkg/middlewares/compress/notransform.go
+ create mode 100644 pkg/middlewares/compress/notransform_test.go
+
+diff --git a/pkg/middlewares/compress/notransform.go b/pkg/middlewares/compress/notransform.go
+new file mode 100644
+index 00000000..6962a0a8
+--- /dev/null
++++ b/pkg/middlewares/compress/notransform.go
+@@ -0,0 +1,40 @@
++package compress
++
++import (
++	"net/http"
++	"strings"
++)
++
++// bex (w8-routine/555): Cloudflare, in front of Render's proxy, encodes no
++// answer whose Cache-Control lists no-transform, and still decodes one: a
++// client that takes gzip and no Brotli reads the app's bytes, framed and
++// varied as one that names no coding does, and an answer the app encoded that
++// Cloudflare would encode again reads decoded to every client, a browser
++// among them, its HEAD's with no Content-Encoding. Render's proxy does not
++// look at the field: a client that takes Brotli reads the proxy's, and a GET
++// with a Range the coding the proxy gave the client itself
++// (go-httpbin.onrender.com's /response-headers, 2026-12-29).
++
++// cloudflareEncodes reports whether the coding a client reads on h is one
++// Cloudflare gives it, not Render's proxy: that of an answer the app encoded,
++// of a stream the proxy left as the app wrote it, and of any other to a
++// client that does not take the proxy's Brotli.
++func (w *varyWriter) cloudflareEncodes(h http.Header) bool {
++	return len(h[edgeEncodedKey]) > 0 || len(h[edgeSniffedKey]) > 0 ||
++		!w.asClient && !takesCoding(w.acceptEncoding, brotliName)
++}
++
++// noTransform reports whether the Cache-Control of h lists no-transform, as
++// Cloudflare reads the field: on any of its lines, in any case, with a value
++// or none, between commas, one inside a quoted string among them.
++func noTransform(h http.Header) bool {
++	for _, v := range h["Cache-Control"] {
++		for member := range strings.SplitSeq(v, ",") {
++			name, _, _ := strings.Cut(member, "=")
++			if strings.EqualFold(strings.Trim(name, " \t"), "no-transform") {
++				return true
++			}
++		}
++	}
++	return false
++}
+diff --git a/pkg/middlewares/compress/notransform_test.go b/pkg/middlewares/compress/notransform_test.go
+new file mode 100644
+index 00000000..df56d9f9
+--- /dev/null
++++ b/pkg/middlewares/compress/notransform_test.go
+@@ -0,0 +1,193 @@
++package compress
++
++import (
++	"cmp"
++	"compress/gzip"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strconv"
++	"strings"
++	"testing"
++
++	"github.com/klauspost/compress/gzhttp"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/testhelpers"
++)
++
++// TestNoTransformAsRenderEdge pins an answer behind a bex web service's
++// compress middleware whose Cache-Control lists no-transform to the one
++// go-httpbin.onrender.com gave on 2026-12-29 (bex w8-routine/555): the app's
++// bytes to a client that takes gzip and no Brotli, with the Vary, the framing,
++// the weak ETag and no Accept-Ranges it has with no coding named, as Cloudflare
++// still decodes Render's proxy's Brotli. A client that takes Brotli, and a GET
++// with a Range, read the proxy's coding on Render and the gzip that stands for
++// it on bex. An answer the app encoded, which Cloudflare alone would encode
++// again, reads uncompressed to every client.
++func TestNoTransformAsRenderEdge(t *testing.T) {
++	const (
++		strong  = `"v"`
++		weak    = `W/"v"`
++		browser = "gzip, deflate, br, zstd"
++	)
++	body := strings.Repeat(`{"probe": "bex no-transform"}`+"\n", 20)
++	testCases := []struct {
++		desc, method, acceptEncoding string
++		ranged                       bool
++		// transform leaves no-transform out.
++		transform   bool
++		status      int
++		contentType string
++		// appCoding marks the answer as one the app encoded, and
++		// passedCoding is the Content-Encoding the proxy left of it; decoded,
++		// whether the proxy took its length out.
++		appCoding, passedCoding string
++		decoded                 bool
++		// stream has the app send no type and no length.
++		stream bool
++
++		wantEncoding string
++		wantETag     string
++		wantVary     string
++		wantFraming  string
++	}{
++		{desc: "to gzip", acceptEncoding: "gzip", wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "to gzip, without it", transform: true, acceptEncoding: "gzip", wantEncoding: gzipName, wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "to no coding", wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "to gzip, br refused", acceptEncoding: "gzip, br;q=0", wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "to gzip and zstd", acceptEncoding: "gzip, zstd", wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "to any coding", acceptEncoding: "*", wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "to a browser", acceptEncoding: browser, wantEncoding: gzipName, wantETag: strong, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "to br", acceptEncoding: "br", wantETag: strong, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "a 404 to gzip", acceptEncoding: "gzip", status: http.StatusNotFound, wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "a POST to gzip", method: http.MethodPost, acceptEncoding: "gzip", wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "a POST with a Range to gzip", method: http.MethodPost, ranged: true, acceptEncoding: "gzip", wantETag: weak, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "a HEAD to gzip", method: http.MethodHead, acceptEncoding: "gzip", wantETag: weak, wantVary: acceptEncoding, wantFraming: framedNone},
++		{desc: "a Range the app ignores, to gzip", ranged: true, acceptEncoding: "gzip", wantEncoding: gzipName, wantETag: strong, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "an image to gzip", acceptEncoding: "gzip", contentType: "image/png", wantETag: strong, wantFraming: framedLength},
++
++		{desc: "the app's coding, a body that did not decode, to gzip", acceptEncoding: "gzip", appCoding: "br", wantETag: strong, wantVary: cloudflareVary, wantFraming: framedLength},
++		{desc: "the app's coding, a body that did not decode, to a browser", acceptEncoding: browser, appCoding: "br", wantETag: strong, wantVary: cloudflareVary, wantFraming: framedLength},
++		{desc: "the app's coding, a body that did not decode, for a Range", ranged: true, acceptEncoding: "gzip", appCoding: "br", wantETag: strong, wantVary: cloudflareVary, wantFraming: framedLength},
++		{desc: "the app's coding, decoded, to gzip", acceptEncoding: "gzip", appCoding: "deflate", decoded: true, wantETag: weak, wantVary: cloudflareVary, wantFraming: framedChunked},
++		{desc: "the app's coding, decoded, to a browser", acceptEncoding: browser, appCoding: "deflate", decoded: true, wantETag: weak, wantVary: cloudflareVary, wantFraming: framedChunked},
++		{desc: "the app's gzip, to gzip", acceptEncoding: "gzip", appCoding: "gzip", passedCoding: "gzip", wantEncoding: gzipName, wantETag: strong, wantVary: cloudflareVary, wantFraming: framedLength},
++		{desc: "a HEAD of the app's coding, decoded, to gzip", method: http.MethodHead, acceptEncoding: "gzip", appCoding: "deflate", decoded: true, wantETag: weak, wantFraming: framedNone},
++		{desc: "a HEAD of the app's coding, decoded, to gzip, without it", transform: true, method: http.MethodHead, acceptEncoding: "gzip", appCoding: "deflate", decoded: true, wantEncoding: gzipName, wantETag: weak, wantFraming: framedNone},
++		{desc: "a HEAD of the app's coding, decoded, to a browser", method: http.MethodHead, acceptEncoding: browser, appCoding: "deflate", decoded: true, wantETag: weak, wantFraming: framedNone},
++
++		// Cloudflare encodes a stream with no type itself.
++		{desc: "a stream with no type, to gzip", stream: true, acceptEncoding: "gzip", wantETag: strong, wantFraming: framedChunked},
++		{desc: "a stream with no type, to a browser", stream: true, acceptEncoding: browser, wantETag: strong, wantFraming: framedChunked},
++		{desc: "a stream with no type, to a browser, without it", transform: true, stream: true, acceptEncoding: browser, wantEncoding: gzipName, wantETag: weak, wantFraming: framedChunked},
++	}
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			t.Parallel()
++
++			next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++				h := rw.Header()
++				if !test.stream {
++					h.Set(contentType, cmp.Or(test.contentType, "application/json; charset=utf-8"))
++				}
++				h.Set("Accept-Ranges", "bytes")
++				h.Set("ETag", strong)
++				if !test.transform {
++					h.Set("Cache-Control", "public, no-transform")
++				}
++				if test.appCoding != "" {
++					h[edgeEncodedKey] = []string{test.appCoding}
++				}
++				if test.passedCoding != "" {
++					h.Set(contentEncoding, test.passedCoding)
++				}
++				if !test.decoded && !test.stream {
++					h.Set(contentLength, strconv.Itoa(len(body)))
++				}
++				rw.WriteHeader(cmp.Or(test.status, http.StatusOK))
++				_, _ = io.WriteString(rw, body)
++				if test.decoded || test.stream {
++					// The proxy flushes what it decodes, and a stream, as it comes.
++					require.NoError(t, http.NewResponseController(rw).Flush())
++				}
++			})
++			edge := httptest.NewServer(frameEdge(t, next, func(*http.Request) bool { return false }))
++			t.Cleanup(edge.Close)
++
++			req := testhelpers.MustNewRequest(cmp.Or(test.method, http.MethodGet), edge.URL, nil)
++			if test.acceptEncoding != "" {
++				req.Header.Set(acceptEncoding, test.acceptEncoding)
++			}
++			if test.ranged {
++				req.Header.Set("Range", "bytes=0-9")
++			}
++			rt := &http.Transport{DisableCompression: true}
++			t.Cleanup(rt.CloseIdleConnections)
++			resp, err := rt.RoundTrip(req)
++			require.NoError(t, err)
++
++			assert.Equal(t, test.wantEncoding, resp.Header.Get(contentEncoding))
++			assert.Equal(t, test.wantETag, resp.Header.Get("ETag"))
++			assert.Equal(t, test.wantETag == strong, resp.Header.Get("Accept-Ranges") == "bytes", "Accept-Ranges beside its ETag")
++			assert.Equal(t, test.wantVary, strings.Join(resp.Header.Values(vary), "|"))
++			assert.NotContains(t, resp.Header, gzhttp.HeaderNoCompression)
++			got, err := io.ReadAll(resp.Body)
++			require.NoError(t, err)
++			resp.Body = io.NopCloser(strings.NewReader(string(got)))
++			assert.Equal(t, test.wantFraming, framing(t, resp))
++			if test.method == http.MethodHead {
++				return
++			}
++			if test.wantEncoding == gzipName && test.passedCoding == "" {
++				zr, err := gzip.NewReader(strings.NewReader(string(got)))
++				require.NoError(t, err)
++				got, err = io.ReadAll(zr)
++				require.NoError(t, err)
++			}
++			assert.Equal(t, body, string(got), "the app's bytes")
++		})
++	}
++}
++
++// TestNoTransformDirective pins how Cloudflare reads the directive, each value
++// read on go-httpbin.onrender.com's /response-headers to gzip on 2026-12-29:
++// an answer whose value reads true came uncompressed.
++func TestNoTransformDirective(t *testing.T) {
++	for value, want := range map[string]bool{
++		"no-transform":                 true,
++		"NO-TRANSFORM":                 true,
++		"public, no-transform":         true,
++		"no-cache,no-transform":        true,
++		"max-age=0 , no-transform , a": true,
++		"a,\tno-transform\t,b":         true,
++		",,no-transform":               true,
++		"no-transform=1":               true,
++		"no-transform =1":              true,
++		"no-transform=":                true,
++		`no-transform="a"`:             true,
++		`ext="a, b", no-transform`:     true,
++		`ext="a, no-transform, b"`:     true,
++		`ext="a, no-transform`:         true,
++		`a", no-transform`:             true,
++		"":                             false,
++		"public":                       false,
++		"xno-transform":                false,
++		"no-transformx":                false,
++		`"no-transform"`:               false,
++		`ext="no-transform"`:           false,
++		`ext="a, no-transform"`:        false,
++		`ext="a\", no-transform", b`:   false,
++		"a=no-transform":               false,
++		"a;no-transform":               false,
++		"no-transform;a":               false,
++		"no-transform a":               false,
++		"no-cache no-transform":        false,
++		"no- transform":                false,
++	} {
++		assert.Equal(t, want, noTransform(http.Header{"Cache-Control": {value}}), "Cache-Control: %s", value)
++	}
++	assert.True(t, noTransform(http.Header{"Cache-Control": {"no-cache", "no-transform"}}), "a second field line")
++	assert.True(t, noTransform(http.Header{"Cache-Control": {"no-transform", "no-cache"}}), "a first field line")
++	assert.False(t, noTransform(http.Header{}), "no Cache-Control")
++}
+diff --git a/pkg/middlewares/compress/status.go b/pkg/middlewares/compress/status.go
+index 92cc1f54..cef729a3 100644
+--- a/pkg/middlewares/compress/status.go
++++ b/pkg/middlewares/compress/status.go
+@@ -70,14 +70,17 @@ func gzippedStatus(code int) bool {
+ // decide marks an answer with code that Render's edge does not gzip, once.
+ // Nor does it gzip an answer the app encoded and the proxy decoded that has
+ // no type: Render's proxy types no encoded body, and Cloudflare gzips by the
+-// type (bex w8-routine/540), where the gzip handler would sniff it.
++// type (bex w8-routine/540), where the gzip handler would sniff it. Nor one
++// Cloudflare would encode itself whose Cache-Control lists no-transform (bex
++// w8-routine/555, notransform.go).
+ func (w *gzipStatusWriter) decide(code int) {
+ 	if w.decided {
+ 		return
+ 	}
+ 	w.decided = true
+ 	h := w.Header()
+-	if !gzippedStatus(code) || len(h[edgeEncodedKey]) > 0 && len(h[contentType]) == 0 {
++	if !gzippedStatus(code) || len(h[edgeEncodedKey]) > 0 && len(h[contentType]) == 0 ||
++		noTransform(h) && w.answer != nil && w.answer.cloudflareEncodes(h) {
+ 		h[gzhttp.HeaderNoCompression] = []string{"1"}
+ 	}
+ }
+diff --git a/pkg/middlewares/compress/vary.go b/pkg/middlewares/compress/vary.go
+index 3ad9a6ce..dbf5c059 100644
+--- a/pkg/middlewares/compress/vary.go
++++ b/pkg/middlewares/compress/vary.go
+@@ -114,8 +114,9 @@ func (w *varyWriter) vary(code int) {
+ 		}
+ 		// bex (w8-routine/540): Cloudflare names the gzip it would give
+ 		// the body of a HEAD's answer it decodes, the proxy having taken
+-		// the app's coding out, to a client that takes gzip.
+-		if w.headGzip && h.Get(contentEncoding) == "" && gzippedStatus(code) && w.typeCompressed(h) {
++		// the app's coding out, to a client that takes gzip, but not under
++		// no-transform (bex w8-routine/555, notransform.go).
++		if w.headGzip && h.Get(contentEncoding) == "" && gzippedStatus(code) && w.typeCompressed(h) && !noTransform(h) {
+ 			h.Set(contentEncoding, gzipName)
+ 		}
+ 	} else if len(h[edgeSniffedKey]) == 0 && w.varies(h) && w.proxyEncodes() {

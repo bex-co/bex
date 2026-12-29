@@ -400,6 +400,14 @@
 # writes, for the Accept-Ranges and the ETag it drops, for Go's server to
 # place cf-cache-status by (patches/0032, w8-routine/554).
 #
+# traefik-patches/0019-middlewares-compress-leave-an-answer-with-no-transform-as-render-s-edge-does.patch
+# has the compress middleware leave an answer whose Cache-Control lists
+# no-transform uncompressed where Render's edge, Cloudflare, would encode it:
+# for a client that takes gzip and no Brotli, and one the app encoded and the
+# proxy decoded for every client; a client that takes Brotli and a GET with a
+# Range still read the gzip that stands for Render's proxy's coding, which does
+# not look at the field (w8-routine/555).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
