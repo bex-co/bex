@@ -195,13 +195,6 @@ type ImageStore interface {
 	FailGroupSandboxBuilds(ctx context.Context, workspaceID, groupID, reason string) error
 }
 
-// ImageDeleter deletes an imported image, or a sandbox's snapshot images,
-// from the registry; *RegistryReaper implements it.
-type ImageDeleter interface {
-	DeleteImportedImage(ctx context.Context, workspaceID, buildID string) error
-	DeleteImages(ctx context.Context, workspaceID, ref string) error
-}
-
 // Images imports sandbox images into the sandbox registry. nil on the Service
 // answers every image verb 503.
 type Images struct {
@@ -233,7 +226,7 @@ type Images struct {
 	SourceTransport http.RoundTripper
 	// Reaper deletes a deleted group's images from the registry (w2/m359);
 	// nil leaves them, as a deployment without the reaper credential does.
-	Reaper ImageDeleter
+	Reaper *RegistryReaper
 
 	// uploadChunk is the most one request writes to the sandbox registry (0:
 	// defaultUploadChunk). Tests shrink it.

@@ -404,7 +404,7 @@ func TestSetRequireTwoFactor_EnablingSendsTheDaysRemindersOnce(t *testing.T) {
 	if _, err := f.svc.SendTwoFactorReminders(ctx, f.workspace); !isCoded(err, core.ErrTooManyRequests, core.CodeWorkspaceTwoFactorReminderLimit) {
 		t.Fatalf("send after enabling = %v, want the day's limit", err)
 	}
-	f.svc.GoogleLogin = f.svc.LoginAssessor.(*twofactor.Gate)
+	f.svc.GoogleLogin = f.svc.LoginAssessor
 	if _, err := f.svc.SetRequireGoogleLogin(asGoogle("admin-1"), f.workspace, true); err != nil {
 		t.Fatal(err)
 	}

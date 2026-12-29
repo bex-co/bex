@@ -199,14 +199,6 @@ type SnapshotStore interface {
 	EndSandboxStorage(ctx context.Context, workspaceID, objectID string, at time.Time) error
 }
 
-// SnapshotReaper deletes a snapshot's image, and the tag a capture's commit
-// left in its source sandbox's repository, from the registry;
-// *RegistryReaper implements it.
-type SnapshotReaper interface {
-	DeleteSnapshotImage(ctx context.Context, workspaceID, snapshotID string) error
-	DeleteCommitTag(ctx context.Context, workspaceID, ref, tag string) error
-}
-
 // Snapshots keeps sandbox snapshots. nil on the Service answers every
 // snapshot verb 503. The copy into a snapshot's repository uses the Service's
 // Images (the sandbox registry and the importer's credential).
@@ -214,7 +206,7 @@ type Snapshots struct {
 	Store SnapshotStore
 	// Reaper deletes snapshot images from the registry; nil leaves them, as a
 	// deployment without the reaper credential does.
-	Reaper SnapshotReaper
+	Reaper *RegistryReaper
 	// MaxBytes caps one snapshot's compressed size (0: defaultMaxSnapshotBytes).
 	MaxBytes int64
 	// Limits bound captures: a requester's per minute, a workspace's in

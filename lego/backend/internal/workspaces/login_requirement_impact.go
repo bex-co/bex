@@ -47,17 +47,6 @@ const (
 	LoginRequirementGoogleLogin = "GOOGLE_LOGIN"
 )
 
-// LoginAssessor is the enforcement gate's assessment of a member and their
-// keys outside a request, and the workspace's current requirements through the
-// gate's own cache. *twofactor.Gate satisfies it. An error means a lookup
-// could not answer.
-type LoginAssessor interface {
-	Required(ctx context.Context, workspaceID string) (core.LoginRequirements, error)
-	AssessMember(ctx context.Context, required core.LoginRequirements, subject string) (bool, error)
-	AssessAPIKey(ctx context.Context, required core.LoginRequirements, creator string, signIn core.SignIn) (bool, error)
-	AssessSSHKey(ctx context.Context, required core.LoginRequirements, subject string, signIn core.SignIn) (bool, error)
-}
-
 // LoginImpactKeys reads the credentials a requirement holds: the API keys
 // bound to some workspaces and some people's SSH keys. The composition root
 // adapts the Hydra client list, the key bindings and the ssh_keys table onto

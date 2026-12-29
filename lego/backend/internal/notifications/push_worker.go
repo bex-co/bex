@@ -143,9 +143,6 @@ type PushReceiptChecker interface {
 }
 
 type PushEvidence struct{ Operation, Result, ErrorCode string }
-type PushEvidenceRecorder interface {
-	RecordPushEvidence(context.Context, PushEvidence)
-}
 
 // ErrPushSenderFailed is deliberately detail-free so a provider error can
 // never reflect a device token into worker logs.
@@ -160,7 +157,7 @@ type PushWorker struct {
 	Sender       PushSender
 	Receipts     PushReceiptChecker
 	Metrics      *PushMetrics
-	Evidence     PushEvidenceRecorder
+	Evidence     *PushEvidenceLogger
 	Clock        func() time.Time
 	PollInterval time.Duration
 	// Tick is an optional test scheduler. Production leaves it nil and Run owns

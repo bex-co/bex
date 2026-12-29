@@ -2476,7 +2476,7 @@ func startDeliveryWorkers(ctx context.Context, cfg *Config, srv *api.Server, st 
 		cl = n.Base.Client
 	}
 	pushWorker := &notifications.PushWorker{
-		Store: st, Metrics: pushMetrics, Evidence: notifications.PushEvidenceLogger{},
+		Store: st, Metrics: pushMetrics, Evidence: &notifications.PushEvidenceLogger{},
 		// A service's notification level (its override, else the workspace
 		// policy) applies to its pushes too (w3/m271).
 		Owners: notifications.StoredOwnerPolicy(st), Policy: notifications.AppNotificationPolicy(cl),

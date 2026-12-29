@@ -101,6 +101,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sshkeys"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/tenancy"
+	"github.com/bex-co/bex/lego/backend/internal/twofactor"
 	"github.com/bex-co/bex/lego/backend/internal/usage"
 	"github.com/bex-co/bex/lego/backend/internal/webhooks"
 	"github.com/bex-co/bex/lego/backend/internal/workspaces"
@@ -890,11 +891,11 @@ type Deps struct {
 	// GoogleLogin is the Google-login setting's lock-out guard (w7/m465):
 	// twofactor.Gate's own check for the acting admin. Nil when the gate
 	// cannot look up Google accounts, which refuses turning the setting on.
-	GoogleLogin workspaces.GoogleLoginChecker
+	GoogleLogin *twofactor.Gate
 	// LoginAssessor is the gate's assessment behind the enable confirmation of
 	// a login requirement (w7/m471): twofactor.Gate. Nil answers that read
 	// with "could not check".
-	LoginAssessor workspaces.LoginAssessor
+	LoginAssessor *twofactor.Gate
 	// TwoFactorReminders keeps each workspace's last day of 2FA reminders
 	// (w1/m647): *store.PGStore. Nil (or a nil Mailer) leaves Send reminders
 	// answering WORKSPACE_2FA_REMINDERS_UNAVAILABLE.

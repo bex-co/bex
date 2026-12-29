@@ -44,6 +44,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/backend/internal/twofactor"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -171,12 +172,12 @@ type Service struct {
 	// requirement right now (*twofactor.Gate). Nil when the deployment cannot
 	// look up Google accounts, which refuses turning the setting on (409
 	// WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE, WORKSPACE_LOGIN_METHOD_UNAVAILABLE).
-	GoogleLogin GoogleLoginChecker
+	GoogleLogin *twofactor.Gate
 	// LoginAssessor and LoginImpactKeys answer who turning a login
 	// requirement on would block (w7/m471): the gate's assessment of each
 	// member and key (*twofactor.Gate), and the API keys and SSH keys to
 	// assess. Either nil answers that read with core.ErrAuthzUnavailable.
-	LoginAssessor   LoginAssessor
+	LoginAssessor   *twofactor.Gate
 	LoginImpactKeys LoginImpactKeys
 	// Mailer and Reminders send the 2FA reminders (w1/m647): the email, and
 	// the day of each workspace's last batch (*store.PGStore), which allows
@@ -187,14 +188,6 @@ type Service struct {
 	Mailer       Mailer
 	Reminders    TwoFactorReminderDays
 	DashboardURL string
-}
-
-// GoogleLoginChecker is the login gate's own check of one caller's sign-in,
-// run without a workspace (twofactor.Gate.SignedInWith): whether it is one of
-// methods, Google with the Google account of their email included. An error
-// means the answer could not be established.
-type GoogleLoginChecker interface {
-	SignedInWith(ctx context.Context, id core.Identity, methods core.LoginMethods) (bool, error)
 }
 
 // MemberMutator is the members service's role change and removal, keyed by
