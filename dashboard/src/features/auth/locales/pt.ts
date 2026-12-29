@@ -140,7 +140,7 @@ const ptAuth: Record<string, string> = {
   "auth.consentScopeSensitive":
     "Ler segredos e strings de conexão (variáveis de ambiente, URLs de banco de dados, arquivos)",
   "auth.consentScopeCloudAgents":
-    "Executar agentes de programação na nuvem em seu nome (inicia tarefas que consomem computação e crédito de modelo, e podem enviar uma branch)",
+    "Executar agentes de programação na nuvem em seu nome (inicia tarefas que consomem computação e crédito de modelo e usam os segredos do agente do workspace, e podem enviar uma branch)",
   "auth.consentScopeApiCompat":
     "Acesso total ao plano de controle (compatibilidade legada com clientes da plataforma)",
   "auth.consentAudienceTitle": "Onde o token funciona",

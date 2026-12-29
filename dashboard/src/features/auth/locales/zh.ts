@@ -119,7 +119,7 @@ const zhAuth: Record<string, string> = {
   "auth.consentScopeSensitive":
     "读取密钥与连接字符串（环境变量、数据库 URL、文件）",
   "auth.consentScopeCloudAgents":
-    "代表你运行云端编码代理（启动会消耗算力与模型额度的任务，并可推送分支）",
+    "代表你运行云端编码代理（启动会消耗算力与模型额度、使用工作区智能体密钥的任务，并可推送分支）",
   "auth.consentScopeApiCompat": "完整控制面访问（平台客户端兼容别名）",
   "auth.consentAudienceTitle": "令牌的适用范围",
   "auth.consentRememberHint": "同意后将记住一小时——此后该 agent 会再次询问。",

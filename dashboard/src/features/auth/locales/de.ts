@@ -140,7 +140,7 @@ const deAuth: Record<string, string> = {
   "auth.consentScopeSensitive":
     "Secrets und Verbindungs-Strings lesen (Umgebungsvariablen, Datenbank-URLs, Dateien)",
   "auth.consentScopeCloudAgents":
-    "Cloud-Coding-Agents in deinem Namen ausführen (startet Aufgaben, die Rechenleistung und Modellguthaben verbrauchen und einen Branch pushen können)",
+    "Cloud-Coding-Agents in deinem Namen ausführen (startet Aufgaben, die Rechenleistung und Modellguthaben verbrauchen, die Agent-Secrets des Workspace verwenden und einen Branch pushen können)",
   "auth.consentScopeApiCompat":
     "Voller Zugriff auf die Control Plane (Kompatibilität mit älteren Plattform-Clients)",
   "auth.consentAudienceTitle": "Wo das Token funktioniert",

@@ -467,7 +467,7 @@ const enAuth: Record<string, TranslationEntry> = {
   },
   "auth.consentScopeCloudAgents": {
     message:
-      "Run cloud coding agents on your behalf (starts tasks that use compute and model credit, and can push a branch)",
+      "Run cloud coding agents on your behalf (starts tasks that use compute, model credit and the workspace's agent secrets, and can push a branch)",
     description: "Human description of the bex.cloud_agents OAuth capability",
   },
   "auth.consentScopeApiCompat": {

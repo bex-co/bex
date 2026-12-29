@@ -132,7 +132,7 @@ const koAuth: Record<string, string> = {
   "auth.consentScopeSensitive":
     "시크릿과 연결 문자열 읽기 (환경 변수, 데이터베이스 URL, 파일)",
   "auth.consentScopeCloudAgents":
-    "회원님을 대신하여 클라우드 코딩 에이전트 실행 (컴퓨팅과 모델 크레딧을 사용하는 작업을 시작하고 브랜치를 푸시할 수 있음)",
+    "회원님을 대신하여 클라우드 코딩 에이전트 실행 (컴퓨팅, 모델 크레딧과 워크스페이스의 에이전트 시크릿을 사용하는 작업을 시작하고 브랜치를 푸시할 수 있음)",
   "auth.consentScopeApiCompat":
     "전체 컨트롤 플레인 접근 (레거시 platform-client 호환)",
   "auth.consentAudienceTitle": "토큰이 작동하는 위치",

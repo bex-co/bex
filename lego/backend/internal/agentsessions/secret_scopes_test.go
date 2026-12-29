@@ -29,6 +29,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -443,6 +444,39 @@ func TestDispatchAppliesScopedSecretsWithoutNames(t *testing.T) {
 	}
 	if len(got.SecretNames) != 0 {
 		t.Fatalf("scoped secrets were frozen into secretNames: %v", got.SecretNames)
+	}
+}
+
+// A session that an app approved for bex.cloud_agents alone starts gets the
+// workspace's agent secrets as any session does: every workspace-scoped one,
+// every one scoped to its repository, and an explicit one it names (user
+// decision 2026-12-29; ADR094 D9). Asking for bex.sensitive here would lock
+// the agents that sign in with that scope out of every workspace with a
+// workspace-scoped secret, so instead the consent page's line for the scope
+// says that its agents use them. The token is marked as the MCP seam marks a
+// call to the cloud-agents toolset (api.mcpMarkCloudAgentsToolset); unmarked,
+// it may not start a session at all.
+func TestACloudAgentsTokensSessionGetsTheWorkspaceAgentSecrets(t *testing.T) {
+	svc, st, lc, _, _ := scopedSessionFixture(t)
+	token := core.Identity{Subject: "alice", Method: core.MethodOAuth2, Human: true, ClientID: "claude", CanonicalScopes: core.ScopeCloudAgents}
+	if _, err := svc.Create(core.WithIdentity(context.Background(), token), createInput()); !core.IsInsufficientScope(err) {
+		t.Fatalf("an unmarked bex.cloud_agents create = %v, want insufficient_token_scope", err)
+	}
+	token.CloudAgentsToolset = true
+	in := createInput()
+	in.SecretNames = []string{"ONLY_NAMED"}
+	view, err := svc.Create(core.WithIdentity(context.Background(), token), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"ORG_TOKEN": "org-value", "REPO_TOKEN": "repo-value", "ONLY_NAMED": "named-value"} {
+		if lc.driverEnv[name] != value {
+			t.Errorf("%s is not in the session's env", name)
+		}
+	}
+	want := []store.AppliedSecret{{Name: "ONLY_NAMED", Source: "explicit"}, {Name: "ORG_TOKEN", Source: "workspace"}, {Name: "REPO_TOKEN", Source: "repo"}}
+	if !slices.Equal(st.rows[view.ID].AppliedSecrets, want) {
+		t.Fatalf("applied = %v, want %v", st.rows[view.ID].AppliedSecrets, want)
 	}
 }
 

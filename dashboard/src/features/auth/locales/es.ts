@@ -141,7 +141,7 @@ const esAuth: Record<string, string> = {
   "auth.consentScopeSensitive":
     "Leer secretos y cadenas de conexión (variables de entorno, URL de bases de datos, archivos)",
   "auth.consentScopeCloudAgents":
-    "Ejecutar agentes de programación en la nube en tu nombre (inicia tareas que consumen cómputo y crédito de modelo, y puede enviar una rama)",
+    "Ejecutar agentes de programación en la nube en tu nombre (inicia tareas que consumen cómputo y crédito de modelo y usan los secretos de agente del espacio de trabajo, y puede enviar una rama)",
   "auth.consentScopeApiCompat":
     "Acceso completo al plano de control (compatibilidad con clientes de plataforma heredados)",
   "auth.consentAudienceTitle": "Dónde funciona el token",

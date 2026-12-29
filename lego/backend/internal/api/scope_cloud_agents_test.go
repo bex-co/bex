@@ -19,7 +19,11 @@ func oauthID(scopes string) core.Identity {
 
 // bex.cloud_agents covers the cloud-agents MCP toolset and nothing else
 // (ADR094 D9): a token holding only that scope can run agents but cannot touch
-// services, env vars or secrets, and bex.read/bex.write behave as before.
+// services or their env vars and secret files, nor write an agent secret, and
+// bex.read/bex.write behave as before. It does list the agent secrets' names,
+// and a session it starts gets the workspace's agent secrets as any session
+// does (user decision 2026-12-29; the consent page says so):
+// agentsessions.TestACloudAgentsTokensSessionGetsTheWorkspaceAgentSecrets.
 func TestCloudAgentsScopeCoversOnlyTheToolset(t *testing.T) {
 	srv := &Server{}
 	cases := []struct {
@@ -35,6 +39,8 @@ func TestCloudAgentsScopeCoversOnlyTheToolset(t *testing.T) {
 		{"list repos", core.ScopeCloudAgents, "MCP list_repos", true},
 		{"delete service", core.ScopeCloudAgents, "MCP delete_service", false},
 		{"set env var", core.ScopeCloudAgents, "MCP set_env_var", false},
+		{"list agent secret names", core.ScopeCloudAgents, "MCP list_agent_secrets", true},
+		{"set agent secret is admin", core.ScopeCloudAgents, "MCP set_agent_secret", false},
 		{"archive agent stays off the toolset", core.ScopeCloudAgents, "MCP archive_agent_session", false},
 		{"update agent environment is admin", core.ScopeCloudAgents, "MCP update_agent_environment", false},
 		{"REST is not covered", core.ScopeCloudAgents, "REST POST /v1/agent-sessions", false},
