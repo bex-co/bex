@@ -166,7 +166,7 @@ Total: **8 tasks, ~5h50m**.
   - **The charts against it.** [w22/132's reading](../../done/132.md#reading-on-production-2026-12-28-loopx-w22-pin-af22c9386f59-both-bars-hold-on-all-10-runs) was taken on pin `af22c9386f59` from 08:26Z to 08:30Z. On 5 hard loads, CPU and Memory drew 0.39 to 0.47 s after the reads left. On 5 in-app navigations from Events, they drew 0.37 to 0.48 s after their sections. Nothing was shed.
   - **Not timed again on `b7bae1633e48`.** No commit between the two pins touches `dashboard/src/features/metrics`, `lego/backend/internal/metrics` or `dashboard/src/router.tsx`.
 - **Verdict: closed.** t008 is done, and the milestone moves to `.pm/w22/done/m1176/`.
-- **Left outside this definition of done:** [w22/150](../../150.md). Each day-step read still scans its two edge days in Loki.
+- **Left outside this definition of done:** [w22/150](../150.md). Each day-step read still scans its two edge days in Loki.
 
 ## Source + Goal linkage
 
