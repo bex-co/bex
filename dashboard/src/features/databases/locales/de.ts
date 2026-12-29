@@ -377,7 +377,8 @@ const deDatabases: Record<string, string> = {
     "Wiederherstellung fehlgeschlagen. Bitte versuche es erneut.",
   "databases.credentialsTitle": "Zugangsdaten-Rotation",
   "databases.credentialsDescription":
-    "Erstelle neue Standard-Zugangsdaten und lösche die alten, sobald du so weit bist.",
+    "Erstelle neue {credentials} und lösche die alten, sobald du so weit bist.",
+  "databases.credentialsDescriptionLink": "Standard-Zugangsdaten",
   "databases.credentialsUnusableTitle": "Zugangsdaten",
   "databases.credentialsUntilReady":
     "Erst verfügbar, wenn die Datenbank bereit ist",

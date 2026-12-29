@@ -373,7 +373,8 @@ const ruDatabases: Record<string, string> = {
     "Не удалось выполнить восстановление. Попробуйте ещё раз.",
   "databases.credentialsTitle": "Ротация учётных данных",
   "databases.credentialsDescription":
-    "Создайте новые учётные данные по умолчанию и удалите старые, когда будете готовы.",
+    "Создайте новые {credentials} и удалите старые, когда будете готовы.",
+  "databases.credentialsDescriptionLink": "учётные данные по умолчанию",
   "databases.credentialsUnusableTitle": "Учётные данные",
   "databases.credentialsUntilReady": "Недоступно, пока база данных не готова",
   "databases.credentialsUnread":

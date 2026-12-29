@@ -331,7 +331,9 @@ const zhDatabases: Record<string, string> = {
   "databases.recoveryRestoreError": "无法恢复，请重试。",
   // --- Access control panel ---
   "databases.credentialsTitle": "凭据轮换",
-  "databases.credentialsDescription": "新建默认凭据，准备就绪后再删除旧凭据。",
+  "databases.credentialsDescription":
+    "新建{credentials}，准备就绪后再删除旧凭据。",
+  "databases.credentialsDescriptionLink": "默认凭据",
   "databases.credentialsUnusableTitle": "凭据",
   "databases.credentialsUntilReady": "数据库就绪后才可使用",
   "databases.credentialsUnread": "抱歉，无法加载这些凭据。请刷新页面后重试。",

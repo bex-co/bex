@@ -22,6 +22,7 @@ import { Input } from "@/common/components/ui/input";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { DATASTORE_DOCS_HREF } from "@/common/lib/datastore-plan";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { DatabaseCredentialsTable } from "@/features/databases/components/database-credentials-table";
@@ -44,6 +45,9 @@ export interface DatabaseCredentialsCardProps {
   /** Called after a credential rotation, to re-read the page (w5/m1056). */
   onChanged: () => void;
 }
+
+/** bex's docs on credentials, where Render's description links its own. */
+const CREDENTIALS_DOCS_HREF = `${DATASTORE_DOCS_HREF.database}#credentials`;
 
 type Credentials = ReturnType<typeof useDatabaseCredentials>;
 
@@ -115,7 +119,21 @@ function CredentialRotationCard({
       <CardHeader>
         <CardTitle>{t("databases.credentialsTitle")}</CardTitle>
         <CardDescription>
-          {t("databases.credentialsDescription")}
+          {withNodes(
+            {
+              credentials: (
+                <a
+                  href={CREDENTIALS_DOCS_HREF}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-foreground underline underline-offset-2"
+                >
+                  {t("databases.credentialsDescriptionLink")}
+                </a>
+              ),
+            },
+            (values) => t("databases.credentialsDescription", values),
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2">

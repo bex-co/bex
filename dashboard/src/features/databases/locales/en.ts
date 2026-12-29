@@ -1240,10 +1240,14 @@ const enDatabases: Record<string, TranslationEntry> = {
       "Title of the Info page's credentials card, Render's own (w6/m1096)",
   },
   "databases.credentialsDescription": {
-    message:
-      "Create new default credentials and delete the old ones when ready.",
+    message: "Create new {credentials} and delete the old ones when ready.",
     description:
-      "Description of the Info page's Credential Rotation card, Render's own (w6/m1096)",
+      "Description of the Info page's Credential Rotation card, Render's own (w6/m1096); {credentials} is databases.credentialsDescriptionLink",
+  },
+  "databases.credentialsDescriptionLink": {
+    message: "default credentials",
+    description:
+      "The {credentials} of databases.credentialsDescription, linking bex's docs on credentials, as Render's links its own (w6/449)",
   },
   "databases.credentialsUnusableTitle": {
     message: "Credentials",

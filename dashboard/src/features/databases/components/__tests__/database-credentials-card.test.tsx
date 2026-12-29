@@ -112,11 +112,16 @@ describe("DatabaseCredentialsCard", () => {
     expect(
       screen.getByRole("heading", { level: 2, name: "Credential Rotation" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Create new default credentials and delete the old ones when ready.",
-      ),
-    ).toBeInTheDocument();
+    // w6/449: Render's description links its credentials docs.
+    const docs = screen.getByRole("link", { name: "default credentials" });
+    expect(docs).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/postgres#credentials",
+    );
+    expect(docs).toHaveAttribute("target", "_blank");
+    expect(docs.parentElement).toHaveTextContent(
+      /^Create new default credentials and delete the old ones when ready\.$/,
+    );
     expect(screen.getAllByRole("heading")).toHaveLength(1);
     expect(screen.queryByText(/allowlist|Inbound IP/i)).toBeNull();
     expect(

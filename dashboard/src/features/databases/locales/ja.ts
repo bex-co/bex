@@ -374,7 +374,8 @@ const jaDatabases: Record<string, string> = {
     "復元できませんでした。もう一度お試しください。",
   "databases.credentialsTitle": "認証情報のローテーション",
   "databases.credentialsDescription":
-    "新しいデフォルトの認証情報を作成し、準備ができたら古いものを削除します。",
+    "新しい{credentials}を作成し、準備ができたら古いものを削除します。",
+  "databases.credentialsDescriptionLink": "デフォルトの認証情報",
   "databases.credentialsUnusableTitle": "認証情報",
   "databases.credentialsUntilReady":
     "データベースの準備ができるまで利用できません",

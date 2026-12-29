@@ -379,7 +379,8 @@ const esDatabases: Record<string, string> = {
   "databases.recoveryRestoreError": "No se pudo restaurar. Inténtalo de nuevo.",
   "databases.credentialsTitle": "Rotación de credenciales",
   "databases.credentialsDescription":
-    "Crea nuevas credenciales predeterminadas y elimina las antiguas cuando estés listo.",
+    "Crea nuevas {credentials} y elimina las antiguas cuando estés listo.",
+  "databases.credentialsDescriptionLink": "credenciales predeterminadas",
   "databases.credentialsUnusableTitle": "Credenciales",
   "databases.credentialsUntilReady":
     "No disponible hasta que la base de datos esté lista",

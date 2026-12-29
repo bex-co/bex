@@ -381,7 +381,8 @@ const ptDatabases: Record<string, string> = {
     "Não foi possível restaurar. Tente novamente.",
   "databases.credentialsTitle": "Rotação de credenciais",
   "databases.credentialsDescription":
-    "Crie novas credenciais padrão e exclua as antigas quando estiver pronto.",
+    "Crie novas {credentials} e exclua as antigas quando estiver pronto.",
+  "databases.credentialsDescriptionLink": "credenciais padrão",
   "databases.credentialsUnusableTitle": "Credenciais",
   "databases.credentialsUntilReady":
     "Indisponível até que o banco de dados esteja pronto",

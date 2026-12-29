@@ -369,7 +369,8 @@ const koDatabases: Record<string, string> = {
   "databases.recoveryRestoreError": "복원하지 못했습니다. 다시 시도하세요.",
   "databases.credentialsTitle": "자격 증명 교체",
   "databases.credentialsDescription":
-    "새 기본 자격 증명을 만들고, 준비되면 이전 자격 증명을 삭제하세요.",
+    "새 {credentials}을 만들고, 준비되면 이전 자격 증명을 삭제하세요.",
+  "databases.credentialsDescriptionLink": "기본 자격 증명",
   "databases.credentialsUnusableTitle": "자격 증명",
   "databases.credentialsUntilReady":
     "데이터베이스가 준비될 때까지 사용할 수 없습니다",
