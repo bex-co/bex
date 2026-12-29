@@ -144,8 +144,10 @@ check "the only target hands over from nothing" 0 "only target, so nothing hands
 
 fixtures
 poll 1 "$(target "$broad" "${platform[@]}")" "$(target "$narrow" "${platform[@]}")"
+# The script counts whole seconds, so a wait of 1 is over when the clock ticks
+# during the first request, before any retry: 3 leaves a slow runner two.
 check "an API refusal is retried, then fails" 1 "could not read load balancer 7: curl: (22) The requested URL returned error: 401" - HCLOUD_TOKEN="$token" CURL_FAIL=401 \
-  BEX_EDGE_TARGET_WAIT_SECONDS=1 BEX_EDGE_TARGET_POLL_SECONDS=1
+  BEX_EDGE_TARGET_WAIT_SECONDS=3 BEX_EDGE_TARGET_POLL_SECONDS=1
 [ "$(wc -l < "$work/curl.log")" -ge 2 ] || {
   echo "FAIL [retry]: a refusal was not retried" >&2
   fails=$((fails + 1))
