@@ -63,6 +63,16 @@ MAX_PAGES = 50
 # accepts; Render's default is the last hour, which often holds none.
 EVENTS_WINDOW = datetime.timedelta(hours=719)
 
+
+class ZuluTime(datetime.datetime):
+    """A UTC time the SDK writes with a Z. It sends start_time.isoformat(),
+    which ends in +00:00, and Render's events list refuses every offset (read
+    live 2026-12-27, w6/430), so bex does too."""
+
+    def isoformat(self, sep="T", timespec="auto"):
+        return super().isoformat(sep, timespec).replace("+00:00", "Z")
+
+
 # Every read of the 19 hosting tags that bex serves, in the order printed.
 # NOT_SERVED names the rest; test_hosting.py checks the two cover every read.
 OPERATIONS = [
@@ -507,7 +517,7 @@ class Walk:
             self.call("services.retrieve_secret_file", service_id=service, env_var_key=name)
         self.items("services.list_instances", service_id=service)
         self.call("services.retrieve_service_outbound_ips", service_id=service)
-        since = datetime.datetime.now(datetime.timezone.utc) - EVENTS_WINDOW
+        since = ZuluTime.now(datetime.timezone.utc) - EVENTS_WINDOW
         for event in first(self.list("services.list_events", service_id=service, start_time=since)):
             self.call("events.retrieve_event", event_id=event)
         for deploy in first(self.list("deploys.list_deploys", service_id=service)):

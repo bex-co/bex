@@ -98,6 +98,9 @@ from render.public_api.models import (
     ServiceEventType,
 )
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # hosting.py; python -I leaves the script's directory off sys.path
+from hosting import ZuluTime  # noqa: E402
+
 failures = 0
 created = []
 groups = []
@@ -1375,7 +1378,7 @@ def service_events():
     on a page raises ValueError and fails the page; bex lists Render's types
     unless includeBexEvents=true, which the raw read uses to show what the
     default left out."""
-    since = datetime.datetime.now(datetime.timezone.utc) - EVENTS_WINDOW
+    since = ZuluTime.now(datetime.timezone.utc) - EVENTS_WINDOW
     services, rows, hidden = workspace_services(), 0, set()
     for service_id in services:
         cursor = None

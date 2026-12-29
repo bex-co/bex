@@ -117,6 +117,16 @@ class ParseFailures(unittest.TestCase):
         )
 
 
+class EventsWindow(unittest.TestCase):
+    def test_the_events_read_sends_its_start_with_a_z(self):
+        # Render's events list, and so bex's, refuses the +00:00 a plain
+        # datetime is sent with (w6/430).
+        w, answers = walk({f"/v1/services/{SERVICE['id']}/events": (200, [])})
+        w.service(SERVICE["id"])
+        [read] = [r for r in answers.requests if r.url.path.endswith("/events")]
+        self.assertRegex(read.url.params["startTime"], r"^\d{4}-\d\d-\d\dT[\d:.]+Z$")
+
+
 class RendersOwnRefusals(unittest.TestCase):
     """w6/319: Render refuses its parameter-override reads in an ordinary
     workspace; the same refusal from bex passes, and nothing else does."""
