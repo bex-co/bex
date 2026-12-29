@@ -82,7 +82,9 @@ func TestMCPCredentialRotation(t *testing.T) {
 // default says what lets the new one apply. On a running database that is a few
 // seconds; a suspended one applies it only after a resume, so "retry in a few
 // seconds" there had an agent retry for as long as it stayed suspended. Every
-// surface answers the one sentence as a conflict, and deletes nothing.
+// surface answers the one sentence as a conflict, and deletes nothing. Render's
+// credential verbs answer a suspended database's bare 404 ahead of it (w6/472),
+// so there only the native users verbs say it.
 func TestDeletingACredentialDuringARotationSaysWhatAppliesTheNewDefault(t *testing.T) {
 	failed := func(d *appv1alpha1.Database) { d.Status.Phase = appv1alpha1.DBPhaseFailed }
 	full := map[string]string{appv1alpha1.AnnotationStorageFullSince: "2026-12-24T00:00:00Z"}
@@ -138,16 +140,29 @@ func TestDeletingACredentialDuringARotationSaysWhatAppliesTheNewDefault(t *testi
 			tc.set(db)
 			svc, cl := newService(db)
 			ctx := context.Background()
+			native := "conflict: " + tc.want
+			credential, credentialMCP, credentialStatus := native, native, http.StatusConflict
+			if db.Spec.Suspended {
+				credential, credentialMCP, credentialStatus = "not found", "NOT_FOUND: not found", http.StatusNotFound
+			}
 
 			// The owner's delete takes its own path (retireOwner).
-			for _, path := range []string{"credentials/old_default", "credentials/shop_owner", "users/old_default"} {
-				w := serveREST(svc, http.MethodDelete, "/v1/postgres/dpg-pending/"+path, "")
+			for _, tc := range []struct {
+				path   string
+				status int
+				want   string
+			}{
+				{"credentials/old_default", credentialStatus, credential},
+				{"credentials/shop_owner", credentialStatus, credential},
+				{"users/old_default", http.StatusConflict, native},
+			} {
+				w := serveREST(svc, http.MethodDelete, "/v1/postgres/dpg-pending/"+tc.path, "")
 				var body struct{ Message string }
 				if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-					t.Fatalf("REST DELETE %s body %s: %v", path, w.Body, err)
+					t.Fatalf("REST DELETE %s body %s: %v", tc.path, w.Body, err)
 				}
-				if w.Code != http.StatusConflict || body.Message != "conflict: "+tc.want {
-					t.Errorf("REST DELETE %s = %d %q, want 409 %q", path, w.Code, body.Message, "conflict: "+tc.want)
+				if w.Code != tc.status || body.Message != tc.want {
+					t.Errorf("REST DELETE %s = %d %q, want %d %q", tc.path, w.Code, body.Message, tc.status, tc.want)
 				}
 			}
 
@@ -155,30 +170,34 @@ func TestDeletingACredentialDuringARotationSaysWhatAppliesTheNewDefault(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, mutation := range []string{
-				`deleteDatabaseCredential(id: "dpg-pending", username: "old_default") { username }`,
-				`deleteDatabaseCredential(id: "dpg-pending", username: "shop_owner") { username }`,
-				`deleteDatabaseUser(id: "dpg-pending", name: "old_default")`,
+			for _, tc := range []struct{ mutation, want string }{
+				{`deleteDatabaseCredential(id: "dpg-pending", username: "old_default") { username }`, credential},
+				{`deleteDatabaseCredential(id: "dpg-pending", username: "shop_owner") { username }`, credential},
+				{`deleteDatabaseUser(id: "dpg-pending", name: "old_default")`, native},
 			} {
-				res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: "mutation { " + mutation + " }"})
-				if len(res.Errors) != 1 || res.Errors[0].Message != "conflict: "+tc.want {
-					t.Errorf("GraphQL %s errors = %v, want %q", mutation, res.Errors, "conflict: "+tc.want)
+				res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: "mutation { " + tc.mutation + " }"})
+				if len(res.Errors) != 1 || res.Errors[0].Message != tc.want {
+					t.Errorf("GraphQL %s errors = %v, want %q", tc.mutation, res.Errors, tc.want)
 				}
 			}
 
 			cs, cleanup := pgMCPSession(t, svc)
 			defer cleanup()
-			for _, call := range []*mcp.CallToolParams{
-				{Name: "delete_postgres_credential", Arguments: map[string]any{"postgresId": "dpg-pending", "username": "old_default"}},
-				{Name: "delete_postgres_credential", Arguments: map[string]any{"postgresId": "dpg-pending", "username": "shop_owner"}},
-				{Name: "delete_postgres_user", Arguments: map[string]any{"postgresId": "dpg-pending", "name": "old_default"}},
+			for _, tc := range []struct {
+				tool string
+				args map[string]any
+				want string
+			}{
+				{"delete_postgres_credential", map[string]any{"postgresId": "dpg-pending", "username": "old_default"}, credentialMCP},
+				{"delete_postgres_credential", map[string]any{"postgresId": "dpg-pending", "username": "shop_owner"}, credentialMCP},
+				{"delete_postgres_user", map[string]any{"postgresId": "dpg-pending", "name": "old_default"}, native},
 			} {
-				res, err := cs.CallTool(ctx, call)
+				res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
 				if err != nil || !res.IsError {
-					t.Fatalf("MCP %s: err=%v res=%+v, want a tool error", call.Name, err, res)
+					t.Fatalf("MCP %s: err=%v res=%+v, want a tool error", tc.tool, err, res)
 				}
-				if text := res.Content[0].(*mcp.TextContent).Text; text != "conflict: "+tc.want {
-					t.Errorf("MCP %s %v = %q, want %q", call.Name, call.Arguments, text, "conflict: "+tc.want)
+				if text := res.Content[0].(*mcp.TextContent).Text; text != tc.want {
+					t.Errorf("MCP %s %v = %q, want %q", tc.tool, tc.args, text, tc.want)
 				}
 			}
 
@@ -305,31 +324,15 @@ func TestCredentialListCarriesCreatedAtAndOpenConnections(t *testing.T) {
 // rather than claim 0 for a login that may be in use, and the list still
 // answers.
 func TestCredentialListOmitsOpenConnectionsWhenTheDatabaseCannotAnswer(t *testing.T) {
-	for name, tc := range map[string]struct {
-		suspended bool
-		queryErr  error
-	}{
-		"suspended":         {suspended: true},
-		"query fails":       {queryErr: errors.New("dial tcp: connection refused")},
-		"no answer in time": {queryErr: context.DeadlineExceeded},
+	for name, queryErr := range map[string]error{
+		"query fails":       errors.New("dial tcp: connection refused"),
+		"no answer in time": context.DeadlineExceeded,
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc, cl := newService()
 			seedDatabase(t, cl, "dpg-down")
-			if tc.suspended {
-				var db appv1alpha1.Database
-				if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "dpg-down"}, &db); err != nil {
-					t.Fatal(err)
-				}
-				db.Spec.Suspended = true
-				if err := cl.Update(context.Background(), &db); err != nil {
-					t.Fatal(err)
-				}
-			}
-			dials := 0
 			svc.queryExecutor = func(context.Context, string, string, queryLimits, bool) (QueryResult, error) {
-				dials++
-				return QueryResult{}, tc.queryErr
+				return QueryResult{}, queryErr
 			}
 			list, err := svc.ListCredentials(context.Background(), "dpg-down")
 			if err != nil || len(list) != 1 {
@@ -337,9 +340,6 @@ func TestCredentialListOmitsOpenConnectionsWhenTheDatabaseCannotAnswer(t *testin
 			}
 			if body, _ := json.Marshal(list); strings.Contains(string(body), "openConnections") {
 				t.Fatalf("credentials = %s, want openConnections left out", body)
-			}
-			if tc.suspended && dials != 0 {
-				t.Fatalf("a suspended database was dialed %d times", dials)
 			}
 		})
 	}

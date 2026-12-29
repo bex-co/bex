@@ -23,6 +23,7 @@ const deleteCredential = vi.fn();
 let credentials: DatabaseCredentialView[] = [];
 let credentialsPending = false;
 let credentialsUnread = false;
+let credentialsUntilReady = false;
 let creatingCredential = false;
 let deletingCredential = false;
 
@@ -33,6 +34,7 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
       credentials,
       credentialsPending,
       credentialsUnread,
+      credentialsUntilReady,
       creatingCredential,
       deletingCredential,
       createCredential,
@@ -51,6 +53,7 @@ beforeEach(() => {
   credentials = [];
   credentialsPending = false;
   credentialsUnread = false;
+  credentialsUntilReady = false;
   creatingCredential = false;
   deletingCredential = false;
 });
@@ -719,15 +722,40 @@ describe("DatabaseCredentialsCard while it cannot be used", () => {
     expect(deleteCredential).not.toHaveBeenCalled();
   });
 
-  it("asks for the decision on this database's credentials", () => {
+  // The decision names a suspension (w6/472), so a resume asks for it again.
+  it("asks for the decision on this database's credentials, by its suspension", () => {
     const gate = vi.fn(() => ({ reason: undefined, refused: false }));
     vi.mocked(useAdminOnlyGates).mockReturnValue(gate);
-    renderPanel();
+    const { rerender } = renderPanel({ suspended: "suspended" });
     expect(useAdminOnlyGates).toHaveBeenLastCalledWith(
       "database",
       "dpg-source",
+      true,
+    );
+    rerender(card());
+    expect(useAdminOnlyGates).toHaveBeenLastCalledWith(
+      "database",
+      "dpg-source",
+      false,
     );
     expect(gate).toHaveBeenLastCalledWith("manage_credentials");
+  });
+
+  // w6/472: the list is not found once the database is suspended, which the
+  // page's own read of the database can say up to a poll later.
+  it("is the notice, not a failed read, once the list says the database is suspended", () => {
+    credentialsUnread = true;
+    credentialsUntilReady = true;
+    renderPanel();
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Credentials" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent(
+      /^Unavailable until database is ready$/,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   // A list nobody could read is unknown, not empty. Render keeps the button.

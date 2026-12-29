@@ -168,6 +168,7 @@ describe("DatabaseNetworkingCard permission", () => {
     expect(useAdminOnlyGates).toHaveBeenLastCalledWith(
       "database",
       "dpg-source",
+      undefined,
     );
     expect(gate).toHaveBeenLastCalledWith("update_ip_allow_list");
     expect(screen.getByDisplayValue("203.0.113.0/24")).toBeEnabled();

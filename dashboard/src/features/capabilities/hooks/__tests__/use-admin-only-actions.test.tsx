@@ -189,9 +189,9 @@ describe("useAdminOnlyGates", () => {
       data: { databaseActions: [decision] },
     });
   const gate = () =>
-    renderHook(() => useAdminOnlyGates("database", "dpg-1")).result.current(
-      "manage_credentials",
-    );
+    renderHook(() =>
+      useAdminOnlyGates("database", "dpg-1", true),
+    ).result.current("manage_credentials");
   const unsettled = (status: "checking" | "unavailable") => ({
     status,
     refresh: async () => undefined,
@@ -200,7 +200,7 @@ describe("useAdminOnlyGates", () => {
   it("is refused by a denied decision, and allowed by an allowed one", () => {
     projection.state = ready("dpg-1", [DENIED]);
     expect(gate()).toEqual({ reason: ADMIN_ONLY, refused: true });
-    expect(projection.asked).toContainEqual(["database", "dpg-1"]);
+    expect(projection.asked).toContainEqual(["database", "dpg-1", true]);
 
     projection.state = ready("dpg-1", [row("allowed")]);
     expect(gate()).toEqual({ reason: undefined, refused: false });

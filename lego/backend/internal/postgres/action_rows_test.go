@@ -183,6 +183,8 @@ func TestDatabaseActionRowsSayWhatTheVerbsDo(t *testing.T) {
 			{Action: core.ActionViewConnectionInfo, Refusal: "not found",
 				States: []string{"being created", "recovering", "recovery failed", "recovery failed, suspended, billing enforced"},
 				Why:    "the row speaks for the caller's permission; the credentials are not written yet, or never will be after a failed recovery, and the verb answers not found, which the dashboard's Reveal explains"},
+			{Action: core.ActionManageCredentials, Precondition: core.PrecondSuspended, Refusal: "not found",
+				Why: "the verbs answer a suspended database with Render's bare not found (w6/472), which names no reason; the row says why"},
 		},
 	}
 	for _, st := range databaseStates() {

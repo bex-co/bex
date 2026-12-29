@@ -63,15 +63,17 @@ export interface AdminOnlyGate {
  * decision is checked, a refusal the Apollo cache holds from the last answer
  * stands in, so a refused member reads the same on the first paint and through
  * each re-check. A check that failed holds the buttons and refuses nothing.
+ * A new `state` asks again, as for `useAdminOnlyActions`.
  */
 export function useAdminOnlyGates(
   kind: AdminOnlyResource,
   id: string,
+  state?: boolean | string,
 ): (action: ResourceActionId) => AdminOnlyGate {
   const { t } = useTranslations();
   const client = useApolloClient();
   const { currentWorkspaceId } = useWorkspace();
-  const projection = useAdminOnlyProjection(kind, id);
+  const projection = useAdminOnlyProjection(kind, id, state);
 
   function snapshot() {
     if (projection.status === "ready") return projection.snapshot;

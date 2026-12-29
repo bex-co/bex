@@ -419,6 +419,43 @@ func TestOptimisticLockPostgresMutationsRetryAndMapExhaustedConflicts(t *testing
 		}
 	})
 
+	// w6/472: no new default waits for the resume of a database suspended
+	// while the create was writing it.
+	t.Run("concurrent suspend during retry returns not found and cleans up Secret", func(t *testing.T) {
+		db := conflictTestDB("dpg-suspendrace")
+		svc, baseCl := newService(db)
+		svc.Client = &conflictPatchClient{
+			Client:    baseCl,
+			failFirst: 1,
+			onConflict: func(ctx context.Context, cl client.Client, _ int) {
+				var cur appv1alpha1.Database
+				if err := cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: db.Name}, &cur); err != nil {
+					t.Errorf("get in onConflict: %v", err)
+					return
+				}
+				cur.Spec.Suspended = true
+				if err := cl.Update(ctx, &cur); err != nil {
+					t.Errorf("update in onConflict: %v", err)
+				}
+			},
+		}
+		if _, err := svc.CreateCredential(ctx, db.Name, "racer"); !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("CreateCredential after a concurrent suspend = %v, want ErrNotFound", err)
+		}
+		if got := getDatabase(t, baseCl, db.Name); got.Spec.DefaultUser == "racer" {
+			t.Fatal("the refused credential became the default")
+		}
+		var secs corev1.SecretList
+		if err := baseCl.List(ctx, &secs, client.InNamespace("default")); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range secs.Items {
+			if string(s.Data["username"]) == "racer" {
+				t.Fatalf("the refused create left Secret %s", s.Name)
+			}
+		}
+	})
+
 	t.Run("concurrent logicalReplication mutation during retry returns core.ErrConflict", func(t *testing.T) {
 		db := conflictTestDB("dpg-lrrace")
 		svc, baseCl := newService(db)

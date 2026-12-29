@@ -35,7 +35,7 @@ import {
   reservedRoleMessageKey,
   reservedRoleOwner,
 } from "@/features/databases/lib/identifiers";
-import { isAvailable } from "@/features/databases/lib/status";
+import { isAvailable, isSuspended } from "@/features/databases/lib/status";
 import { NoPermissionCard } from "@/features/capabilities/components/no-permission-card";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import type { DatabaseDetailView } from "@/features/databases/types";
@@ -64,28 +64,20 @@ export function DatabaseCredentialsCard({
   onChanged,
 }: DatabaseCredentialsCardProps) {
   const { t } = useTranslations();
-  const gate = useDatabaseCardGate(database.id, "manage_credentials");
-  const title = t("databases.credentialsUnusableTitle");
+  const gate = useDatabaseCardGate(
+    database.id,
+    "manage_credentials",
+    isSuspended(database),
+  );
 
-  if (!isAvailable(database)) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>{title}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Alert role="note">
-            <Info aria-hidden="true" />
-            <AlertDescription className="text-foreground">
-              {t("databases.credentialsUntilReady")}
-            </AlertDescription>
-          </Alert>
-        </CardContent>
-      </Card>
-    );
-  }
+  if (!isAvailable(database)) return <CredentialsUntilReadyCard />;
   if (gate.refused) {
-    return <NoPermissionCard title={title} reason={gate.reason} />;
+    return (
+      <NoPermissionCard
+        title={t("databases.credentialsUnusableTitle")}
+        reason={gate.reason}
+      />
+    );
   }
   return (
     <CredentialRotationCard
@@ -93,6 +85,26 @@ export function DatabaseCredentialsCard({
       onChanged={onChanged}
       disabledReason={gate.reason}
     />
+  );
+}
+
+/** Render's card in place of the credentials until the database is ready. */
+function CredentialsUntilReadyCard() {
+  const { t } = useTranslations();
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("databases.credentialsUnusableTitle")}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <Alert role="note">
+          <Info aria-hidden="true" />
+          <AlertDescription className="text-foreground">
+            {t("databases.credentialsUntilReady")}
+          </AlertDescription>
+        </Alert>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -114,6 +126,8 @@ function CredentialRotationCard({
   const [doomed, setDoomed] = useState("");
   const [confirming, setConfirming] = useState(false);
 
+  // Suspended since the page last read the database: not a failed read.
+  if (access.credentialsUntilReady) return <CredentialsUntilReadyCard />;
   return (
     <Card>
       <CardHeader>

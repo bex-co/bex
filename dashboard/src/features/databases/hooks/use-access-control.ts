@@ -18,7 +18,10 @@ import {
 } from "@/common/lib/polling";
 import { useAllowListRead } from "@/common/hooks/use-allow-list-read";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
+import {
+  hasGraphQLErrorCode,
+  isNotFoundError,
+} from "@/common/lib/graphql-error";
 import { UNTIL_DISMISSED } from "@/common/lib/outcome-unknown-toast";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 import {
@@ -236,6 +239,11 @@ export function useDatabaseCredentials(id: string) {
     credentialsPending: credentialsQuery.loading && !credentialsRead,
     /** No read has answered: the list is unknown, not empty. */
     credentialsUnread: !credentialsQuery.loading && !credentialsRead,
+    /**
+     * bex-api answers a suspended database's list with Render's bare not
+     * found (w6/472), before the page's own read may say it is suspended.
+     */
+    credentialsUntilReady: isNotFoundError(credentialsQuery.error),
     creatingCredential,
     deletingCredential,
     createCredential,

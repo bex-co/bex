@@ -627,16 +627,16 @@ func (s *Service) registerCredentialsMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_credentials",
 		Title:       "List Postgres credentials",
-		Description: "List a managed Postgres database's credentials (the owner, unless its login was retired, and every added login), marking which one is the default that connection info and Blueprint references use, with each one's createdAt and openConnections (its sessions now; left out when the database cannot be queried). Delete an old credential once its openConnections reads 0.",
+		Description: "List a managed Postgres database's credentials (the owner, unless its login was retired, and every added login), marking which one is the default that connection info and Blueprint references use, with each one's createdAt and openConnections (its sessions now; left out when the database cannot be queried). Delete an old credential once its openConnections reads 0. A suspended database answers not found: resume it first.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, credentialsResult, error) {
 		v, err := s.ListCredentials(ctx, in.PostgresID)
 		return nil, credentialsResult{Credentials: v}, err
 	})
 	addCredentialTool(srv, "create_postgres_credential", "Create Postgres credential",
-		"Rotate a managed Postgres database's credentials: add a login that becomes the default. Connection info then returns its password, and Blueprint fromDatabase references move to it on their next sync; earlier credentials keep working until deleted. On a suspended database the new default applies once it is resumed: until then connection info keeps the previous one.",
+		"Rotate a managed Postgres database's credentials: add a login that becomes the default. Connection info then returns its password, and Blueprint fromDatabase references move to it on their next sync; earlier credentials keep working until deleted. A suspended database answers not found: resume it first.",
 		s.CreateCredential)
 	addCredentialTool(srv, "delete_postgres_credential", "Delete Postgres credential",
-		"Delete a managed Postgres credential that is not the default (add a new credential first). Deleting the original owner revokes its login; it keeps owning the database's objects.",
+		"Delete a managed Postgres credential that is not the default (add a new credential first). Deleting the original owner revokes its login; it keeps owning the database's objects. A suspended database answers not found: resume it first.",
 		s.DeleteCredential)
 }
 

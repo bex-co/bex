@@ -8,6 +8,7 @@ import { bypassesBatch } from "@/common/apollo/batch-split";
 import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
 import { useDatabaseCredentials } from "@/features/databases/hooks/use-access-control";
 import { fakeBexApi, type Answers } from "@/test/fake-bex-api";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -32,7 +33,7 @@ const count = (username: string, openConnections: number | null) => ({
   openConnections,
 });
 
-let answers: Record<string, Answers | "fail" | "refuse">;
+let answers: Record<string, Answers | "fail" | "refuse" | Error>;
 
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -190,6 +191,35 @@ describe("useDatabaseCredentials open connections", () => {
     ]);
     expect(failed.result.current.credentialsUnread).toBe(false);
     expect(result.current.credentialsUnread).toBe(false);
+  });
+
+  // w6/472: Render's bare not found, whether it was read before or not.
+  it("waits for the database while a suspended one's list is not found", async () => {
+    const read = answers.DatabaseCredentials!;
+    answers.DatabaseCredentials = codedGraphQLError("NOT_FOUND");
+    answers[COUNT] = codedGraphQLError("NOT_FOUND");
+    const { result, counts } = visit();
+    await tick(COUNT_MS + 10);
+    expect(result.current.credentialsUntilReady).toBe(true);
+
+    answers.DatabaseCredentials = read;
+    await tick(RESOURCE_POLL_INTERVAL_MS);
+    expect(result.current.credentialsUntilReady).toBe(false);
+    expect(counts()).toEqual([
+      ["old", null],
+      ["rotated", null],
+    ]);
+
+    answers.DatabaseCredentials = codedGraphQLError("NOT_FOUND");
+    await tick(RESOURCE_POLL_INTERVAL_MS);
+    expect(result.current.credentialsUntilReady).toBe(true);
+
+    // Any other failure is a failed read.
+    answers.DatabaseCredentials = "refuse";
+    const refused = visit();
+    await tick(10);
+    expect(refused.result.current.credentialsUntilReady).toBe(false);
+    expect(refused.result.current.credentialsUnread).toBe(true);
   });
 
   it("forgets the old counts when the count after a delete fails", async () => {

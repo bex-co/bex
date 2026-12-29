@@ -129,8 +129,21 @@ type PostgresCredentialView struct {
 	Default   bool   `json:"default"`
 	CreatedAt string `json:"createdAt,omitempty"`
 	// OpenConnections is left out, never 0, when the database cannot be
-	// queried (suspended, creating, unreachable), and on a write's answer.
+	// queried (creating, unreachable), and on a write's answer.
 	OpenConnections *int `json:"openConnections,omitempty"`
+}
+
+// refuseSuspendedCredentials is Render's answer to creating, listing and
+// deleting a credential while the database is suspended (w6/472, read live
+// 2026-12-28): its bare 404 `not found`. Callers authorize first, so whoever
+// may not see the database or manage its credentials reads the same refusal as
+// while it runs. The native users verbs keep answering, so an owner can still
+// end an added login before the resume (DeleteUser).
+func refuseSuspendedCredentials(d *appv1alpha1.Database) error {
+	if d.Spec.Suspended {
+		return core.ErrNotFound
+	}
+	return nil
 }
 
 // ListCredentials includes the CNPG owner (unless its login was retired) and
@@ -148,6 +161,9 @@ func (s *Service) ListCredentials(ctx context.Context, name string) ([]PostgresC
 		return nil, err
 	}
 	d := target.db
+	if err := refuseSuspendedCredentials(d); err != nil {
+		return nil, err
+	}
 	views := s.credentialViews(ctx, d)
 	if target.isReplica() || openConnectionsWithheld(ctx) {
 		return views, nil
@@ -330,6 +346,11 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 	if err := RefuseRecoveryFailed(d); err != nil {
 		return CreateUserResult{}, nil, err
 	}
+	if asDefault {
+		if err := refuseSuspendedCredentials(d); err != nil {
+			return CreateUserResult{}, nil, err
+		}
+	}
 	if err := validateCredentialUsername(field, role); err != nil {
 		return CreateUserResult{}, nil, err
 	}
@@ -380,6 +401,12 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 		}
 		if err := RefuseRecoveryFailed(cur); err != nil {
 			return false, err
+		}
+		if asDefault {
+			// A suspend that won the write: no new default waits for a resume.
+			if err := refuseSuspendedCredentials(cur); err != nil {
+				return false, err
+			}
 		}
 		if err := checkPostgresUserAvailable(cur, role); err != nil {
 			return false, err
@@ -523,6 +550,9 @@ func (s *Service) DeleteCredential(ctx context.Context, name, username string) (
 	if err != nil {
 		return nil, err
 	}
+	if err := refuseSuspendedCredentials(d); err != nil {
+		return nil, err
+	}
 	if owner := d.Spec.EffectiveDatabaseUser(d.Name); username == owner {
 		err = s.retireOwner(ctx, d, owner)
 	} else {
@@ -573,7 +603,9 @@ func errDefaultCredential(role string) error {
 // has its login in PostgreSQL: seconds on a running database, never on one that
 // is not running, so there the refusal names the way out instead of a retry
 // (w34-routine/598). A Ready database that reads config_restart is running: it
-// has a write the operator has not observed.
+// has a write the operator has not observed. On a suspended one only DeleteUser
+// gets here (refuseSuspendedCredentials), behind a rotation the suspend
+// overtook, which the operator applies at the resume.
 func errRotationInProgress(d *appv1alpha1.Database) error {
 	status := dbStatus(d)
 	state := map[string]string{

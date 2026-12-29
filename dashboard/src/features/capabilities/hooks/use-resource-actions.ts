@@ -205,7 +205,7 @@ export function useDeployActions(
 export function useAdminOnlyProjection(
   kind: keyof typeof ADMIN_ONLY_PROJECTION,
   id: string | null,
-  state?: string,
+  state?: boolean | string,
 ): ResourceActionsState {
   return useProjection(ADMIN_ONLY_PROJECTION[kind], id, state);
 }
