@@ -7,8 +7,6 @@ const { setTimeout: sleep } = require("node:timers/promises");
 const { promisify } = require("node:util");
 
 const PACKAGE = "co.bex.mobile";
-// A debug build's own notice of a console warning or error, over the tab bar.
-const CONSOLE_NOTICE = /^Open debugger to view warnings\.$|^!, /;
 
 // Never the Sync kind: the fixture API answers the app from this same process.
 async function run(encoding, args) {
@@ -73,13 +71,7 @@ async function look() {
   } catch {
     return null;
   }
-  const nodes = parseNodes(lastXml);
-  const notice = nodes.find(matches(CONSOLE_NOTICE));
-  if (!notice) return nodes;
-  console.log(`note ${notice.labels.join(" ")}`);
-  const { width } = await screen();
-  await tapAt({ x: Math.round(width * 0.92), y: notice.y });
-  return null;
+  return parseNodes(lastXml);
 }
 
 async function screen() {

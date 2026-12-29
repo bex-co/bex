@@ -43,6 +43,8 @@ Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-fi
 
    The variable is what `eas.json` gives a release. Without it **Alerts** says "Push is not configured for this build.", which is then the build's fault and not a bug.
 
+   When a check needs a debug build, start its Metro with `EXPO_PUBLIC_BEX_NO_DEVTOOLS=1 yarn start`. Without the variable, the app's notice of a console warning covers the bottom of the page, and a tap on it opens a window on the user's Mac.
+
    Reuse an installed build only when no commit has touched `mobile/` since it was built. Expo Go is not valid: it does not own the OAuth redirect. A stale binary's missing module or old behavior is not a bug. Customers run the last released version, so record it too (`git tag -l 'bex-mobile/v*'`): a bug fixed on `main` since is release lag.
 
 4. **Driver.** `npm ci --prefix tools/expo-mcp --ignore-scripts` once, then, from the repo root:
@@ -59,7 +61,7 @@ Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-fi
 
    A screenshot has one pixel per point, so a position read off it is the position to tap. Look at a fresh screenshot before every tap on a point: a wrong guess can land on a destructive control. A touch goes to whatever is in front, the browser sheet and system alerts included, and lands on the point in the screenshot when the device is turned too. `tap --id` needs the view on screen: `drag` to it first. A `tap` or `drag` takes about 7 s; the first one after an Xcode or driver update also builds their UI test. One that takes over a minute could not start that test: it restarts the simulator's test daemon and tries once more by itself, or exits 1 when another test is using the daemon. `call` can wait 60 s at a time for a screen whose animations never end. `type` and `key` bring Simulator.app to the front and stop when another app takes it: run it again, do not fight the user for the screen. They need the terminal's Accessibility permission, and Simulator.app with a window of the device: Xcode 27's DeviceHub is not supported. When they say that there is no window, this opens it: `osascript -e 'tell application "System Events" to click menu item "iPhone 17e" of menu 1 of menu item "Open Simulator" of menu 1 of menu bar item "File" of menu bar 1 of process "Simulator"'`. When they say that the hardware keyboard is off, this turns it on, and the same command turns it off again at the end: `osascript -e 'tell application "Simulator" to activate' -e 'delay 1' -e 'tell application "System Events" to click menu item "Connect Hardware Keyboard" of menu 1 of menu item "Keyboard" of menu 1 of menu bar item "I/O" of menu bar 1 of process "Simulator"'`. The device whose window is in front is the one it changes.
 
-   App logs: `xcrun simctl spawn <udid> log show --last 2m --predicate 'process == "bex"'`. `call collect_app_logs` reads the JavaScript console and needs a development build with Metro (`yarn start`).
+   App logs: `xcrun simctl spawn <udid> log show --last 2m --predicate 'process == "bex"'`. `call collect_app_logs` reads the JavaScript console and needs a debug build with Metro (step 3).
 
 Keep screenshots, named `qa-<yyyymmdd>-<nonce>-<journey>-<n>.png`, under the gitignored `.playwright-mcp/`.
 
@@ -139,7 +141,7 @@ Everything here goes over adb, so a locked Mac or an open password dialog does n
 
    It is ready, after about a minute, when `adb -s "$QA_ANDROID_SERIAL" shell getprop sys.boot_completed` says `1`.
 
-2. **Build.** A release build, with a `TMPDIR` of its own: from the shared bundler cache a build once took another build's sign-in address.
+2. **Build.** A release build, with a `TMPDIR` of its own: from the shared bundler cache a build once took another build's sign-in address. For a debug build, start Metro as § 0 step 3 says.
 
    ```sh
    cd mobile && yarn install --frozen-lockfile &&

@@ -183,6 +183,8 @@ async function main([apk, evidence = "tmp/android-evidence"]) {
       ...process.env,
       CI: "1",
       EXPO_OFFLINE: "1",
+      // Otherwise a notice of a console warning covers the tab bar.
+      EXPO_PUBLIC_BEX_NO_DEVTOOLS: "1",
       EXPO_PUBLIC_BEX_API_URL: ORIGIN,
       EXPO_PUBLIC_BEX_DASHBOARD_URL: ORIGIN,
       EXPO_PUBLIC_BEX_OAUTH_ISSUER: ORIGIN,

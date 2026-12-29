@@ -23,6 +23,7 @@ const routes = [];
 const Platform = { OS: "ios", select: (values) => values.ios };
 const passThrough = ({ children }) => children;
 let route = "services/[serviceId]/logs";
+let noticesOff = 0;
 
 /** An error as Hermes throws one from a release build. */
 function hermesError(message = MESSAGE, frames = [], name = "TypeError") {
@@ -64,6 +65,7 @@ let locale = "en";
 const adapters = {
   "react-native": {
     Platform,
+    LogBox: { ignoreAllLogs: () => void (noticesOff += 1) },
     Appearance: {
       getColorScheme: () => "light",
       addChangeListener: () => ({ remove: () => undefined }),
@@ -435,6 +437,24 @@ test("a report names each different error once, and ten in a launch", async () =
   }
   await next.reportCrash("script", hermesError());
   assert.equal(requests.length, 11);
+});
+
+test("only a test run of a development build leaves out React Native's notices", () => {
+  const noticesLeftOut = (dev, variable) => {
+    globalThis.__DEV__ = dev;
+    if (variable) process.env.EXPO_PUBLIC_BEX_NO_DEVTOOLS = variable;
+    noticesOff = 0;
+    try {
+      launch();
+      return noticesOff === 1;
+    } finally {
+      globalThis.__DEV__ = false;
+      delete process.env.EXPO_PUBLIC_BEX_NO_DEVTOOLS;
+    }
+  };
+  assert.equal(noticesLeftOut(true, "1"), true);
+  assert.equal(noticesLeftOut(true), false);
+  assert.equal(noticesLeftOut(false, "1"), false);
 });
 
 test("the class and the route pass the receiver's patterns", async () => {

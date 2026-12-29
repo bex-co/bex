@@ -54,6 +54,13 @@ yarn bundle:ios
 yarn bundle:android
 ```
 
+**Metro for a test run.** Start it with `EXPO_PUBLIC_BEX_NO_DEVTOOLS=1 yarn start`
+when a script or an agent drives the app. A debug build otherwise puts a notice
+over the bottom of the page after a console warning, and a tap on it opens React
+Native DevTools, a window on the computer that runs Metro. With the variable
+there are no such notices, and nothing in the app opens DevTools, the developer
+menu included. Warnings and errors are still in Metro's log.
+
 Releases are cut with `yarn bump` and a `bex-mobile/vX.Y.Z` tag; see
 [Release](#release) below.
 
