@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Supply-chain + runtime guard for bex's GitHub Actions (w7/m65, m1/m59, m62):
 #
+#  0. One workflow shape: the checks below read a workflow line by line, so one
+#     written in a form they cannot read fails first.
 #  1. Every third-party `uses:` ref is pinned to a full 40-hex commit SHA, so a
 #     retagged/compromised upstream release (the 2025 tj-actions/changed-files
 #     attack vector) can never change what runs in CI. `.github/dependabot.yml`
@@ -85,6 +87,85 @@ collect_workflow_files() {
     find "$WORKFLOWS_DIR" -name '*.yml' 2>/dev/null | LC_ALL=C sort
   fi
 }
+
+# 0. One workflow shape. Every check here, and scripts/lib/public_log_check.py,
+# reads a workflow line by line, without a YAML library. The same workflow in
+# another valid form (a flow map, a quoted key, a deeper indent, a wrapped value)
+# would pass them unread, so this refuses each such form and names the one to
+# write. The text of a block scalar (`run: |`) is a string and is skipped.
+unread_shapes() {
+  python3 - "$WORKFLOWS_DIR" <<'PY'
+import pathlib, re, sys
+
+NAME = r"[A-Za-z0-9_-]+"
+SCOPES = r"permissions:(?: (?:\{\}|read-all|write-all))?(?: +#.*)?"
+# What a line directly under each of these is, and how to write it.
+FORMS = {
+    "file": (rf"(?:on|jobs):|{SCOPES}|(?!(?:on|jobs|permissions):){NAME}:(?: .*)?",
+             "a top-level key as a plain `name:` at the start of its line"),
+    "on": (rf"{NAME}:|workflow_(?:dispatch|call): \{{\}}",
+           "`on:` alone on its line, each trigger under it as a bare `name:` two spaces in, and a trigger's own"
+           " lines deeper (`workflow_dispatch: {}` and `workflow_call: {}` may be empty maps)"),
+    "jobs": (rf"{NAME}:", "`jobs:` alone on its line, and each job under it as a bare `name:` two spaces in"),
+    "job": (rf"{SCOPES}|(?!permissions:){NAME}:(?: .*)?",
+            "a job's key as a plain `name:` four spaces in, and the key's own lines deeper"),
+    "permissions": (rf"{NAME}: (?:read|write|none)(?: +#.*)?",
+                    "`permissions:` alone on its line (or with `{}`, `read-all` or `write-all`), and each scope"
+                    " under it two spaces deeper, as `scope: read`, `scope: write` or `scope: none`"),
+}
+ENTRY = r"(?:- +)*"
+# What no line may hold, whatever it is under: the last matches one that starts
+# neither a key nor a list item, so it continues the value above it.
+REFUSED = (
+    (rf"""{ENTRY}(?:(?:{NAME}: +)?(?:[\[{{].*?)?["']{NAME}["']\s*|{NAME} +):""", "the key as a plain `name:`, without quotes"),
+    (rf"{ENTRY}(?:{NAME}: +)?[&*]\w", "the value out, without a YAML anchor or alias"),
+    (rf"(?!{ENTRY}{NAME}:(?: |$)|- )", "the value on its key's line, or in a `|` or `>-` block"),
+)
+SCALAR = re.compile(rf"( *{ENTRY})(?:{NAME}:|-) +[|>][-+0-9]*(?: +#.*)?")
+
+for path in sorted(pathlib.Path(sys.argv[1]).rglob("*.y*ml")):
+    if path.suffix == ".yaml":
+        print(f"{path}: name it {path.stem}.yml, the extension the checks read")
+        continue
+    scalar = None  # the indent of the key whose block scalar this is
+    parents = [["file", -2, False]]  # its form, its indent, and whether a line under it was read
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.rstrip()
+        text = line.lstrip(" ")
+        indent = len(line) - len(text)
+        if not text or (scalar is not None and indent > scalar):
+            continue
+        scalar = None
+        if text.startswith("#"):
+            continue
+        opened = SCALAR.fullmatch(line)
+        if opened:
+            scalar = len(opened[1])
+        while indent <= parents[-1][1]:
+            parents.pop()
+        parent, above, read = parents[-1]
+        parents[-1][2] = True
+        write = next((form for shape, form in REFUSED if re.match(shape, text)), None)
+        if indent == above + 2:
+            key = text.split(":")[0]
+            if not re.fullmatch(FORMS[parent][0], text):
+                write = write or FORMS.get(key, FORMS[parent])[1]
+            elif parent == "jobs":
+                parents.append(["job", indent, False])
+            elif key in ("on", "jobs", "permissions"):
+                parents.append([key, indent, False])
+        elif not read:
+            write = write or FORMS[parent][1]
+        if write:
+            print(f"{path}:{number}: write {write}")
+PY
+}
+shape_problems="$(unread_shapes)"
+if [ -n "$shape_problems" ]; then
+  echo "FAIL: a workflow is written in a form the checks below cannot read (check 0):" >&2
+  printf '%s\n' "$shape_problems" >&2
+  exit 1
+fi
 
 # 1. SHA-pin enforcement: every third-party ref must be a full 40-hex commit SHA.
 unpinned="$(third_party_refs | grep -vE '@[0-9a-f]{40}$' || true)"
@@ -520,11 +601,6 @@ secretless_build_violations() {
         if (has_disallowed_secret($0)) header_secret = 1
       }
       /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
-      # Fail closed when an image build appears before any recognized job
-      # header — a reformatted/annotated job key must not exempt its job.
-      in_jobs && job == "" && /docker\/build-push-action/ {
-        print file ": docker/build-push-action outside a recognized job header — use the plain two-space `name:` job key form"
-      }
       in_jobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
         check_job()
         job = $1
@@ -609,11 +685,9 @@ production_secret_violations() {
       { line = $0; sub(/^[[:space:]]*#.*/, "", line) }
       /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
       !in_jobs { header = header "\n" line; next }
-      # A job header may carry a trailing comment; missing it would charge
-      # the secrets of this job to the environment of the previous one.
-      /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ {
+      /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
         check_job()
-        job = $1; sub(/:.*$/, "", job); block = ""; env = ""; env_block = 0
+        job = $1; sub(/:$/, "", job); block = ""; env = ""; env_block = 0
         next
       }
       /^    environment:/ {
@@ -942,7 +1016,7 @@ fi
 capped_push_queues=""
 for wf in $(collect_workflow_files); do
   if awk '/^[^[:space:]#]/ { top = $1 }
-      top == "on:" && /^(  push:|on:.*[^_[:alnum:]]push([^_[:alnum:]]|$))/ { push = 1 }
+      top == "on:" && /^  push:/ { push = 1 }
       top == "concurrency:" && /^  queue:[[:space:]]*max([[:space:]]|$)/ { queue = 1 }
       END { exit !(push && queue) }' "$wf"; then
     capped_push_queues="$capped_push_queues $wf"

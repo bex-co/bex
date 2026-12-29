@@ -20,15 +20,15 @@ trap 'rm -rf "$tmp"' EXIT
 PINNED='azure/setup-kubectl@829323503d1be3d00ca8346e5391ca0b07a9ab0d # v5.1.0'
 SHA40='3d3c42e5aac5ba805825da76410c181273ba90b1' # the 40-hex commit for v7.0.1
 
-# assert <label> <want-rc> <workflow-body> [expected-stderr-substring]
-# Writes the body to a fresh fixture dir, runs the validator over it via
-# WORKFLOWS_DIR (absolute — the script cd's to repo root), checks the exit code,
-# and (when given) that stderr names the offending ref.
+# assert <label> <want-rc> <workflow-body> [expected-stderr-substring] [file name]
+# Writes the body to a fresh fixture dir (as ci.yml by default), runs the
+# validator over it via WORKFLOWS_DIR (absolute — the script cd's to repo root),
+# checks the exit code, and (when given) that stderr names the offending ref.
 assert() {
   local label="$1" want="$2" body="$3" needle="${4:-}"
   local dir="$tmp/wf-$RANDOM-$RANDOM"
   mkdir -p "$dir"
-  printf '%s\n' "$body" >"$dir/ci.yml"
+  printf '%s\n' "$body" >"$dir/${5:-ci.yml}"
   set +e
   local err; err="$(WORKFLOWS_DIR="$dir" "$SCRIPT" 2>&1 >/dev/null)"
   local got=$?
@@ -43,6 +43,46 @@ assert() {
 }
 
 body() { printf 'jobs:\n  x:\n    steps:\n%s' "$1"; }
+
+# --- check 0: every workflow has the shape the other checks read -------------
+JOBS="$(body "      - uses: $PINNED")"
+ON_FORM='write `on:` alone on its line, each trigger under it as a bare `name:`'
+JOBS_FORM='write `jobs:` alone on its line, and each job under it as a bare `name:`'
+SCOPES_FORM='write `permissions:` alone on its line'
+# RED: the extension, and each form of `on:` other than a block of bare names.
+assert "a .yaml file fails" 1 $'on:\n  push:\n'"$JOBS" "ci.yaml: name it ci.yml" ci.yaml
+assert "a list of triggers fails" 1 $'on: [push, pull_request]\n'"$JOBS" "ci.yml:1: $ON_FORM"
+assert "a scalar trigger fails" 1 $'on: push\n'"$JOBS" "ci.yml:1: $ON_FORM"
+assert "a flow map of triggers fails" 1 $'on: {push: {branches: [main]}}\n'"$JOBS" "ci.yml:1: $ON_FORM"
+assert "a quoted on: fails" 1 $'"on":\n  - push\n'"$JOBS" "ci.yml:1: write the key as a plain"
+assert "a trigger with an empty map fails" 1 $'on:\n  push: {}\n'"$JOBS" "ci.yml:2: $ON_FORM"
+assert "a trigger with a comment fails" 1 $'on:\n  push: # note\n'"$JOBS" "ci.yml:2: $ON_FORM"
+assert "triggers four spaces in fail" 1 $'on:\n    push:\n'"$JOBS" "ci.yml:2: $ON_FORM"
+# RED: a job key that is not a bare name, after one that is.
+assert "a job key with a comment fails" 1 "$JOBS"$'\n  y: # note\n    steps:\n      - run: echo ok' "ci.yml:5: $JOBS_FORM"
+assert "a quoted job key fails" 1 "$JOBS"$'\n  "y":\n    steps:\n      - run: echo ok' "ci.yml:5: write the key as a plain"
+assert "jobs four spaces in fail" 1 $'jobs:\n    x:\n        steps:\n          - run: echo ok' "ci.yml:2: $JOBS_FORM"
+# RED: permissions other than one `scope: level` a line, on the workflow or a job.
+assert "a flow map of permissions fails" 1 $'permissions: {contents: read}\n'"$JOBS" "ci.yml:1: $SCOPES_FORM"
+assert "a job's flow map of permissions fails" 1 $'jobs:\n  x:\n    permissions: {contents: read}' "ci.yml:3: $SCOPES_FORM"
+assert "permissions four spaces in fail" 1 $'permissions:\n    contents: read\n'"$JOBS" "ci.yml:2: $SCOPES_FORM"
+assert "a quoted permission level fails" 1 $'permissions:\n  contents: "read"\n'"$JOBS" "ci.yml:2: $SCOPES_FORM"
+# RED: a step's action under a quoted key, in a flow map or not; a value on the
+# lines below its key, where a formatter moves a long one; and a YAML alias.
+assert "a quoted uses: fails" 1 "$(body "      - \"uses\": $PINNED")" "ci.yml:4: write the key as a plain"
+assert "a quoted uses: in a flow map fails" 1 "$(body "      - {\"uses\": ${PINNED% #*}}")" "ci.yml:4: write the key as a plain"
+assert "a uses: with its action on the next line fails" 1 "$(body "      - uses:
+          $PINNED")" "ci.yml:5: write the value on its key's line"
+assert "a condition wrapped onto a second line fails" 1 $'jobs:\n  x:\n    if: a\n      && b\n    steps:\n      - run: echo ok' \
+  "ci.yml:4: write the value on its key's line"
+assert "a YAML anchor fails" 1 $'jobs:\n  x:\n    steps: &steps\n      - run: echo ok\n  y:\n    steps: *steps' \
+  "ci.yml:3: write the value out, without a YAML anchor or alias"
+# GREEN: the empty maps in use, comments beside permissions, and a script or a
+# string that holds any of the text above.
+assert "the plain form passes" 0 "$(printf '%s\n' '# note' 'on:' '  push:' '    branches: ["main"]' '  schedule:' '    - cron: "7 5 * * 1"' \
+  '  workflow_dispatch: {}' '  workflow_call: {}' 'permissions: {}' 'jobs:' '  # note' '  x:' '    permissions: # note' \
+  '      contents: read # note' '    steps:' '      - run: |' "          cat >f <<'X'" '          "uses": *a' '          {"on": 1}' \
+  '          X' "      - run: echo '{\"uses\": 1}'" "      - uses: $PINNED")"
 
 # GREEN: a 40-hex-pinned ref passes.
 assert "pinned ref passes" 0 "$(body "      - uses: $PINNED")"
@@ -84,11 +124,10 @@ assert "sign-image.sh passes" 0 "$(body "      # cosign sign is not called direc
       - run: cosign verify --certificate-identity-regexp x \"\$REF\"")"
 
 # RED: a push workflow that queues its runs with `queue: max`: at 100 pending
-# runs GitHub fails the next push's (check 14), in either form of `on:`.
+# runs GitHub fails the next push's (check 14).
 # GREEN: `queue: max` where no push starts the run, or on one job.
 queue_body() { printf '%s\nconcurrency:\n  group: g\n  queue: max\n%s' "$1" "$(body "      - uses: $PINNED")"; }
 assert "push workflow with queue: max fails" 1 "$(queue_body $'on:\n  push:')" "check 14"
-assert "inline push trigger with queue: max fails" 1 "$(queue_body 'on: [pull_request, push]')" "check 14"
 assert "dispatched workflow with queue: max passes" 0 "$(queue_body $'on:\n  workflow_dispatch:')"
 assert "job-level queue: max passes" 0 "$(printf 'on:\n  push:\njobs:\n  x:\n    concurrency:\n      group: g\n      queue: max\n    steps:\n      - uses: %s' "$PINNED")"
 
@@ -174,10 +213,6 @@ assert "bracket-form secret in image-build job fails" 1 "$(job_body "$ARM" "    
       - env:
           TOKEN: \${{ secrets['HCLOUD_TOKEN'] }}
         run: ./deploy")" "image-build job must reference no secret beyond the registry-push GITHUB_TOKEN"
-# RED: a job key with a trailing comment defeats the job-header parser; an
-# image build must then fail closed rather than silently skip classification.
-assert "annotated job key with image build fails" 1 "$(printf 'jobs:\n  x: # image build\n    runs-on: %s\n    steps:\n      - uses: %s' "$ARM" "$BUILD_PUSH")" \
-  "outside a recognized job header"
 # GREEN: deploy-class secrets remain legal in a non-build job: the secretless
 # rule keys on the image build.
 assert "deploy secret in non-build job passes" 0 "$(job_body "$ARM" "      - env:
@@ -640,8 +675,8 @@ assert "workflow-level production secret fails" 1 "$(printf 'env:\n  T: ${{ secr
 ' PROD_TOKEN)")" "above jobs:"
 # GREEN: a commented-out reference is not a read.
 assert "commented production secret ignored" 0 "$(printf 'jobs:\n  x:\n    runs-on: ubuntu-24.04-arm\n    steps:\n      # T: ${{ secrets.PROD_TOKEN }}\n      - run: echo ok')"
-# RED: a commented job header must not hand its secrets to the previous job's environment.
-assert "commented job header does not inherit the previous environment" 1 "$(printf 'jobs:\n  a:\n    runs-on: ubuntu-24.04-arm\n    environment: production-deploy\n    steps:\n      - run: echo ok\n  b: # probe\n    runs-on: ubuntu-24.04-arm\n    steps:\n      - run: echo ok\n        env:\n          T: ${{ secrets.PROD_TOKEN }}')" \
+# RED: a job reads its secrets in its own environment, not the previous job's.
+assert "a job does not inherit the previous job's environment" 1 "$(printf 'jobs:\n  a:\n    runs-on: ubuntu-24.04-arm\n    environment: production-deploy\n    steps:\n      - run: echo ok\n  b:\n    runs-on: ubuntu-24.04-arm\n    steps:\n      - run: echo ok\n        env:\n          T: ${{ secrets.PROD_TOKEN }}')" \
   "b: reads production secret PROD_TOKEN outside a production environment"
 # GREEN: mapping form with a trailing comment on `environment:`.
 assert "commented mapping-form environment passes" 0 "$(prod_job '    environment: # gate
