@@ -34,8 +34,15 @@ import type {
   RevocableGrant,
 } from "./types";
 
-const AUTHORIZATION_MAX_AGE_MS = 10 * 60 * 1000;
+/**
+ * How long the answer of a sign-in is taken. Hydra ends one half an hour after
+ * the browser asked for it (`ttl.login_consent_request`, the default), which a
+ * browser that opens for the first time does a few minutes after the app.
+ */
+const AUTHORIZATION_MAX_AGE_MS = 35 * 60 * 1000;
 const REVOKE_LIMIT_MS = 8_000;
+/** Refusals that both observers of a callback report: a replay would hide them. */
+const FINAL_REFUSALS = ["cancelled", "expired"];
 /** How long a callback's second observer still gets the first one's answer. */
 const CONVERGENCE_MS = 30_000;
 
@@ -324,12 +331,17 @@ export class ExpoOAuthTransport implements OAuthTransport {
       result.type,
       "error" in result ? result.error : undefined,
     );
+    // Android: the app is in front again, and no more is known. The page may be
+    // closed, or be the small window that Chrome's Minimize makes of it, whose
+    // answer still comes by its link. Until then the next sign-in, a Log out or
+    // the time above ends this one.
+    if (result.type === "dismiss") throw new AuthFailure("cancelled");
     if (resultFailure) {
       const refuse = async () => {
         await this.clearPendingIfStateMatches(request.state);
         throw new AuthFailure(resultFailure);
       };
-      return "url" in result && resultFailure === "cancelled"
+      return "url" in result && FINAL_REFUSALS.includes(resultFailure)
         ? this.converge(result.url, refuse)
         : refuse();
     }
@@ -348,7 +360,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
    * code agree: the observers may differ in other parameters and their order.
    * A failed attempt leaves the memo, and an unrelated callback has an entry of
    * its own, so neither replaces an exchange in progress. The person's own Deny
-   * stays: both observers must report it, not a replay. The memo is
+   * stays, and so does a sign-in that took too long. The memo is
    * authorization-scoped, NOT session-scoped: authorize() clears it at the
    * start of a new login and reset() clears it at every terminal session
    * boundary (sign-out, forced clear), so a replayed deep link after logout
@@ -384,7 +396,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
       },
       (error: unknown) => {
         if (
-          authFailureCode(error) !== "cancelled" &&
+          !FINAL_REFUSALS.includes(authFailureCode(error)) &&
           this.completions.get(callback) === completion
         )
           this.completions.delete(callback);

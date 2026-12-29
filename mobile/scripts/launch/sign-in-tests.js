@@ -106,8 +106,14 @@ test("Deny returns to the plain sign-in screen, and every other refusal still sa
   const refusal = (error, description) =>
     `${new URLSearchParams({ error, error_description: description })}`;
   const deny = refusal("access_denied", "The user denied the request");
-  const { signInTitle, signInBody, signInError, signInAction, retry } =
-    translations.auth;
+  const {
+    signInTitle,
+    signInBody,
+    signInError,
+    signInExpired,
+    signInAction,
+    retry,
+  } = translations.auth;
   const plain = `${signInTitle} ${signInBody} ${signInAction}`;
   const failed = `${signInTitle} ${signInError} ${signInAction}`;
   const cases = [
@@ -121,6 +127,13 @@ test("Deny returns to the plain sign-in screen, and every other refusal still sa
     ],
     ["error=access_denied", failed],
     [refusal("server_error", "The user denied the request"), failed],
+    [
+      refusal(
+        "request_unauthorized",
+        "The login request has expired, please try again.",
+      ),
+      `${signInTitle} ${signInExpired} ${signInAction}`,
+    ],
   ];
 
   // The sheet hands the answer to the screen that asked.
@@ -184,15 +197,15 @@ test("Deny returns to the plain sign-in screen, and every other refusal still sa
         closeSheet();
         await settle();
         const denied = screen === plain;
+        const shown = `${screen.slice(0, -signInAction.length)}${retry}`;
         if (order !== "new process")
           assert.equal((await asked) === "cancelled", denied, name);
-        assert.equal(a.screen().includes(signInError), !denied, name);
         assert.deepEqual(
           routes.splice(0),
           !denied ? [] : order === "new process" ? ["/sign-in"] : ["back"],
           name,
         );
-        if (!denied) assert.ok(a.screen().endsWith(retry), name);
+        if (!denied) assert.equal(a.screen(), shown, name);
         assert.equal(a.count("/token"), 0);
       });
     }
@@ -390,6 +403,99 @@ async function killedInTheBrowser() {
 }
 const complete = (callback) =>
   outcomeOf(() => world.auth.completeSignIn(callback));
+/** A sign-in whose page the person leaves, with this told to the app. */
+async function leftPage(a, how) {
+  world.server.prompt = async () => how;
+  const { result } = await beginSignIn();
+  await a.finish();
+  world.server.prompt = undefined;
+  assert.equal(await result, "cancelled");
+  assert.equal(world.auth.state.status, "signedOut");
+  return world.server.callback;
+}
+test("on Android, a page that was made small still signs in, once and only its own sign-in", async () => {
+  const signedOut = async (check) => {
+    seed({ workspace: null });
+    secure.delete(SESSION_KEY);
+    await launched(async (a) => {
+      await a.finish();
+      const answered = async (callback) => {
+        const { result } = await complete(callback);
+        await a.finish();
+        return result;
+      };
+      await check(a, answered);
+    });
+  };
+  await signedOut(async (a, answered) => {
+    const callback = await leftPage(a, "dismiss");
+    for (const wrong of ["state=other", ""])
+      assert.equal(
+        await answered(callback.replace(/state=.*/, wrong)),
+        "replay",
+      );
+    assert.equal(a.count("/token"), 0);
+    assert.equal(await answered(callback), "signed in");
+    assert.ok(!secure.has(PENDING_KEY));
+    await signOut();
+    await a.finish();
+    assert.equal(await answered(callback), "replay");
+    assert.equal(a.count("/token"), 1);
+  });
+  // Deny ends it.
+  await signedOut(async (a, answered) => {
+    const callback = await leftPage(a, "dismiss");
+    const deny = new URLSearchParams({
+      error: "access_denied",
+      error_description: "The user denied the request",
+    });
+    assert.equal(
+      await answered(callback.replace("code=c", `${deny}`)),
+      "cancelled",
+    );
+    assert.equal(await answered(callback), "replay");
+    assert.equal(a.count("/token"), 0);
+  });
+  // The next sign-in takes its place.
+  await signedOut(async (a, answered) => {
+    const before = await leftPage(a, "dismiss");
+    const callback = await leftPage(a, "dismiss");
+    assert.equal(await answered(before), "replay");
+    assert.equal(a.count("/token"), 0);
+    assert.equal(await answered(callback), "signed in");
+  });
+  // An iPhone says that the person closed the page.
+  await signedOut(async (a, answered) => {
+    const callback = await leftPage(a, "cancel");
+    assert.ok(!secure.has(PENDING_KEY));
+    assert.equal(await answered(callback), "replay");
+    assert.equal(a.count("/token"), 0);
+  });
+});
+test("an answer is taken for as long as Hydra gives one, and a later one says that it took too long", async (t) => {
+  mockClock(t);
+  const minute = 60_000;
+  for (const [minutes, outcome] of [
+    [31, "signed in"],
+    [36, "expired"],
+  ]) {
+    const callback = await killedInTheBrowser();
+    world.server["/token"] = refusing(world.server["/token"]);
+    await launched(async (a) => {
+      await a.finish();
+      assert.equal(world.auth.state.status, "signedOut");
+      t.mock.timers.setTime(Date.now() + minutes * minute);
+      const seen = [await complete(callback), await complete(callback)];
+      await a.finish();
+      for (const { result } of seen) assert.equal(await result, outcome);
+      assert.ok(!secure.has(PENDING_KEY));
+      assert.equal(
+        a.requests.filter(isExchange).length,
+        outcome === "expired" ? 0 : 1,
+      );
+    });
+  }
+});
 test("signing out while a callback is being completed stays signed out", async (t) => {
   mockClock(t);
   t.after(resetRoute);

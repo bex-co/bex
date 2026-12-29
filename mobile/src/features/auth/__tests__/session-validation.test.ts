@@ -89,6 +89,7 @@ describe("native auth response validation", () => {
       ["access_denied", "Something new", "unavailable"],
       ["access_denied", undefined, "unavailable"],
       ["server_error", USER_DENIED_DESCRIPTION, "unavailable"],
+      ["request_unauthorized", undefined, "expired"],
     ] as const) {
       expect(authResponseFailure("error", { code: error, description })).toBe(
         failure,
@@ -190,6 +191,15 @@ describe("native auth response validation", () => {
     expect(
       validatePendingOAuthCallback(
         `${pending.redirectUri}?code=late&state=${pending.state}`,
+        pending,
+        1_101,
+        1_000,
+      ),
+    ).toEqual({ ok: false, failure: "expired", consumePending: true });
+    // Another sign-in's answer is no reason to say that this one took too long.
+    expect(
+      validatePendingOAuthCallback(
+        `${pending.redirectUri}?code=late&state=wrong`,
         pending,
         1_101,
         1_000,

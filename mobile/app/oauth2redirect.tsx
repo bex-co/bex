@@ -4,7 +4,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { AuthStateScreen } from "@/features/auth/auth-screen";
 import { useAuth } from "@/features/auth/auth-provider";
 import { mobileConfig } from "@/features/auth/config";
-import { authFailureCode } from "@/features/auth/errors";
+import { signInFailureKey } from "@/features/auth/errors";
 
 const CALLBACK_KEYS = [
   "code",
@@ -27,7 +27,7 @@ export default function OAuthRedirect() {
   const { state, completeSignIn } = useAuth();
   const linkingURL = useLinkingURL();
   const handled = useRef<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   /** Back to the screen that asked, which may be an invitation. */
   const leave = useCallback(
     (start: "/(app)" | "/sign-in") => {
@@ -58,12 +58,13 @@ export default function OAuthRedirect() {
     if (state.status === "loading" || state.status === "signedIn") return;
     if (handled.current === redirectUrl) return;
     handled.current = redirectUrl;
-    setFailed(false);
+    setFailure(null);
     completeSignIn(redirectUrl).catch((error) => {
       // A refused address must not hide the callback that came after it.
       if (handled.current !== redirectUrl) return;
-      if (authFailureCode(error) !== "cancelled") return setFailed(true);
-      leave("/sign-in");
+      const reason = signInFailureKey(error);
+      if (reason) setFailure(reason);
+      else leave("/sign-in");
     });
   }, [completeSignIn, leave, redirectUrl, state.status]);
   // Once this screen is left, its answer moves nobody, and the platform forgets
@@ -85,11 +86,11 @@ export default function OAuthRedirect() {
     }, [leave, signedIn]),
   );
 
-  if (failed && !signedIn) {
+  if (failure && !signedIn) {
     return (
       <AuthStateScreen
         titleKey="auth.signInTitle"
-        bodyKey="auth.signInError"
+        bodyKey={failure}
         actionKey="auth.retry"
         onAction={() => leave("/sign-in")}
       />

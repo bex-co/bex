@@ -916,6 +916,8 @@ export const ja = {
     signInAction: "安全に続行",
     signInError:
       "ログインが完了しませんでした。接続を確認して、もう一度お試しください。",
+    signInExpired:
+      "時間がかかりすぎたため、このログインは終了しました。登録したばかりの場合、アカウントはすでに作成されています。そのアカウントでログインしてください。",
     callbackTitle: "ログインを完了しています",
     callbackBody: "セッションを保護して、bex を開いています。",
     expiredTitle: "セッションには接続が必要です",

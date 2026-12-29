@@ -4,7 +4,7 @@
 // What a test changes lives on `world`, which every test starts fresh, as
 // ../harness.js does the rest.
 const assert = require("node:assert/strict");
-const { createHash } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const ts = require("typescript");
@@ -145,7 +145,9 @@ class AuthRequest {
     world.server.browserTask = createTask;
     const answer = world.server.refusal ?? "code=c";
     world.server.callback = `co.bex.mobile:/oauth2redirect?${answer}&state=${this.state}`;
-    await world.server.prompt?.();
+    // How the browser was left: "cancel" on iOS; "dismiss" on Android.
+    const left = await world.server.prompt?.();
+    if (left) return { type: left };
     const {
       AuthRequest: Real,
     } = require("expo-auth-session/build/AuthRequest");
@@ -255,7 +257,7 @@ const adapters = {
     CryptoDigestAlgorithm: { SHA256: "SHA-256" },
     digestStringAsync: async (_, value) =>
       createHash("sha256").update(value).digest("hex"),
-    getRandomBytes: (length) => new Uint8Array(length),
+    getRandomBytes: randomBytes,
   },
   "expo-web-browser": { maybeCompleteAuthSession: () => undefined },
   "expo-modules-core": {

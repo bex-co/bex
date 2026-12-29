@@ -2,6 +2,8 @@ export type AuthFailureCode =
   | "cancelled"
   | "configuration"
   | "discovery"
+  /** The person took longer than the server or the app waits. */
+  | "expired"
   | "invalid_grant"
   | "invalid_redirect"
   | "invalid_response"
@@ -31,4 +33,11 @@ export function authFailureCode(error: unknown): AuthFailureCode {
     return "offline";
   }
   return "unavailable";
+}
+
+/** What a sign-in screen says about a failure; null for the person's cancel. */
+export function signInFailureKey(error: unknown): string | null {
+  const code = authFailureCode(error);
+  if (code === "cancelled") return null;
+  return code === "expired" ? "auth.signInExpired" : "auth.signInError";
 }

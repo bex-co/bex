@@ -909,6 +909,8 @@ export const en = {
     signInAction: "Continue securely",
     signInError:
       "Sign-in did not complete. Check your connection and try again.",
+    signInExpired:
+      "This sign-in took too long and has ended. If you just signed up, your account is there. Sign in with it now.",
     callbackTitle: "Finishing sign-in",
     callbackBody: "Securing your session and opening bex.",
     expiredTitle: "Session needs a connection",

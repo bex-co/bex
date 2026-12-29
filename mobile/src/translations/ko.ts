@@ -904,6 +904,8 @@ export const ko = {
     signInAction: "안전하게 계속",
     signInError:
       "로그인을 완료하지 못했습니다. 연결 상태를 확인하고 다시 시도하세요.",
+    signInExpired:
+      "시간이 너무 오래 걸려 이 로그인이 종료되었습니다. 방금 가입했다면 계정은 이미 만들어져 있습니다. 그 계정으로 로그인하세요.",
     callbackTitle: "로그인 마무리 중",
     callbackBody: "세션을 보호하고 bex를 여는 중입니다.",
     expiredTitle: "세션에 연결이 필요합니다",

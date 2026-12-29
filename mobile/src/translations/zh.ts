@@ -846,6 +846,8 @@ export const zh = {
     signInBody: "请在系统浏览器中继续。应用无法查看你的密码或多因素认证响应。",
     signInAction: "安全地继续",
     signInError: "登录未完成。请检查网络连接后重试。",
+    signInExpired:
+      "这次登录耗时过长，已经结束。如果你刚刚注册，账户已经创建好了，现在用它登录即可。",
     callbackTitle: "正在完成登录",
     callbackBody: "正在安全保存会话并打开 bex。",
     expiredTitle: "会话需要网络连接",

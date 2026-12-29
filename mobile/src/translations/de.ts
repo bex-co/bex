@@ -936,6 +936,8 @@ export const de = {
     signInAction: "Sicher fortfahren",
     signInError:
       "Die Anmeldung wurde nicht abgeschlossen. Prüfe deine Verbindung und versuche es erneut.",
+    signInExpired:
+      "Diese Anmeldung hat zu lange gedauert und wurde beendet. Wenn du dich gerade registriert hast, besteht dein Konto bereits. Melde dich jetzt damit an.",
     callbackTitle: "Anmeldung wird abgeschlossen",
     callbackBody: "Deine Sitzung wird gesichert und bex wird geöffnet.",
     expiredTitle: "Sitzung braucht eine Verbindung",

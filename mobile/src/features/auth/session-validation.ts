@@ -58,12 +58,14 @@ export const USER_DENIED_DESCRIPTION = "The user denied the request";
 /**
  * Only the person's own Deny is a cancel. bex refuses with the same code for
  * other reasons, such as an email that is not verified, and those need a
- * message: so does a refusal that does not say why.
+ * message: so does a refusal that does not say why. `request_unauthorized` is
+ * how Hydra ends a sign-in that took longer than its half an hour.
  */
 function refusal(
   error: string | undefined,
   description: string | null | undefined,
-): "cancelled" | "unavailable" {
+): "cancelled" | "expired" | "unavailable" {
+  if (error === "request_unauthorized") return "expired";
   return error === "access_denied" && description === USER_DENIED_DESCRIPTION
     ? "cancelled"
     : "unavailable";
@@ -72,7 +74,7 @@ function refusal(
 export function authResponseFailure(
   type: string,
   error?: { code?: string; description?: string } | null,
-): "cancelled" | "replay" | "unavailable" | null {
+): "cancelled" | "expired" | "replay" | "unavailable" | null {
   if (type === "success") return null;
   if (type === "cancel" || type === "dismiss") return "cancelled";
   if (error?.code === "state_mismatch") return "replay";
@@ -156,14 +158,13 @@ export function validatePendingOAuthCallback(
       consumePending: false,
     };
   }
-  if (pending.createdAt > now || now - pending.createdAt > maxAgeMs) {
-    return { ok: false, failure: "replay", consumePending: true };
-  }
+  const expired = pending.createdAt > now || now - pending.createdAt > maxAgeMs;
   const callback = new URL(redirectUrl);
   const returnedState = callback.searchParams.get("state");
   if (!returnedState || returnedState !== pending.state) {
-    return { ok: false, failure: "replay", consumePending: false };
+    return { ok: false, failure: "replay", consumePending: expired };
   }
+  if (expired) return { ok: false, failure: "expired", consumePending: true };
   const oauthError = callback.searchParams.get("error");
   if (oauthError) {
     return {

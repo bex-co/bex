@@ -935,6 +935,8 @@ export const es = {
     signInAction: "Continuar de forma segura",
     signInError:
       "El inicio de sesión no se completó. Comprueba tu conexión e inténtalo de nuevo.",
+    signInExpired:
+      "Este inicio de sesión tardó demasiado y ha terminado. Si acabas de registrarte, tu cuenta ya existe. Inicia sesión con ella ahora.",
     callbackTitle: "Finalizando el inicio de sesión",
     callbackBody: "Protegiendo tu sesión y abriendo bex.",
     expiredTitle: "La sesión necesita conexión",

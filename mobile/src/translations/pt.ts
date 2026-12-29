@@ -923,6 +923,8 @@ export const pt = {
     signInAction: "Continuar com segurança",
     signInError:
       "O login não foi concluído. Verifique sua conexão e tente novamente.",
+    signInExpired:
+      "Este login demorou demais e foi encerrado. Se você acabou de se cadastrar, sua conta já existe. Entre com ela agora.",
     callbackTitle: "Concluindo o login",
     callbackBody: "Protegendo sua sessão e abrindo o bex.",
     expiredTitle: "A sessão precisa de uma conexão",
