@@ -565,7 +565,20 @@ The Node service builds from the whole bex checkout, 345 MB in 39,029 files, and
 | Python, cached | 17.6 | 4.0 | 20 |
 | Python, `--clear-cache` | 12.7 | 2.5 | 15 |
 
-A cached build also downloads 1.0 to 1.1 GB, 7 to 8 s, most of it the platform's own layers, which the ready copy holds already ([amended below](#d3-amendment-w33m1200--a-build-the-ready-copy-serves-keeps-no-layer-cache)). [w33/m984](../.pm/w33/blocked/m984/README.md) records whether production meets the budget with these changes.
+A cached build also downloaded 1.0 to 1.1 GB, 7 to 8 s, most of it the platform's own layers, which the ready copy holds already ([amended below](#d3-amendment-w33m1200--a-build-the-ready-copy-serves-keeps-no-layer-cache)).
+
+**Production meets the budget since (2026-12-29, pin `d5e57e0cee5b`),** with the source copied once, the builds on the build nodes and no platform layers to download. Nine builds in `bex-canary`, one at a time, all on `bex-tenant-lg`'s node and all from the copy:
+
+| Build | seconds | of them in the buildkit phase | budget |
+| --- | --- | --- | --- |
+| Node, first (two services) | 19.2, 16.3 | 9.9, 9.6 | 20 |
+| Node, cached, source changed (two) | 16.2, 18.2 | 9.6, 9.7 | 20 |
+| Node, `--clear-cache` (two) | 17.5, 18.1 | 9.5, 9.4 | 20 |
+| Python, first | 8.8 | 2.3 | 15 |
+| Python, cached | 11.4 | 3.9 | 20 |
+| Python, `--clear-cache` | 11.2 | 2.3 | 15 |
+
+The cached rows measure this amendment and the next one together. Node's slowest build had 0.8 s to spare. No build ran on a `bex-tenant-burst` node, so their speed is not measured. [w33/m984](../.pm/w33/done/m984/README.md) has each build.
 
 #### D3 amendment (w33/m1200) — a build the ready copy serves keeps no layer cache
 
