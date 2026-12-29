@@ -3080,6 +3080,9 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 		// reachable, and never counts as a call.
 		srv.AddReceivingMiddleware(mcpToolsetMiddleware(toolset))
 	}
+	// Outside the toolset, whose tool Devin's server does not look up for
+	// such arguments, and every gate, which meets the call as the tool does.
+	srv.AddReceivingMiddleware(mcpUnreadArguments(toolset != nil))
 	// Outside the toolset: a cursor names a place among the tools this server
 	// lists.
 	srv.AddReceivingMiddleware(mcpGoListCursor)

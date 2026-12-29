@@ -408,3 +408,66 @@ func TestAddToolAnswersARefusalInPlaceOfTheHandler(t *testing.T) {
 		t.Fatalf("checks ran without a refusal: %v", checks)
 	}
 }
+
+// A call whose arguments were no object (WithUnreadArguments) reaches the
+// handler of a read-only tool and of one Render serves, as Render's tools run
+// it with no arguments, and never a write's that only bex serves: that one
+// answers "invalid arguments" (w37/083). A refusal on the context still
+// answers first, as for any call.
+func TestAddToolRunsOnlyAReadOrRendersToolOnUnreadArguments(t *testing.T) {
+	ran := map[string]int{}
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0.0.1"}, nil)
+	for _, name := range []string{"leave_thing", "list_things", "suspend_service"} {
+		mcputil.AddTool(srv, &mcp.Tool{Name: name}, func(context.Context, *mcp.CallToolRequest, args) (*mcp.CallToolResult, any, error) {
+			ran[name]++
+			return mcputil.RenderPlainText("ran")
+		})
+	}
+	var unread, refuse bool
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if unread {
+				ctx = mcputil.WithUnreadArguments(ctx)
+			}
+			if refuse {
+				ctx = mcputil.WithRefusal(ctx, errors.New("no workspace selected"))
+			}
+			return next(ctx, method, req)
+		}
+	})
+	ct, st := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "c", Version: "0"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	call := func(name string) string {
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	for _, tc := range []struct {
+		unread, refuse bool
+		want           map[string]string
+	}{
+		{false, false, map[string]string{"leave_thing": "ran", "list_things": "ran", "suspend_service": "ran"}},
+		{true, false, map[string]string{"leave_thing": "invalid arguments", "list_things": "ran", "suspend_service": "ran"}},
+		{true, true, map[string]string{"leave_thing": "no workspace selected", "list_things": "no workspace selected", "suspend_service": "no workspace selected"}},
+	} {
+		unread, refuse = tc.unread, tc.refuse
+		clear(ran)
+		for name, want := range tc.want {
+			if got := call(name); got != want {
+				t.Errorf("unread=%t refused=%t %s = %q, want %q", unread, refuse, name, got, want)
+			}
+			if handled := want == "ran"; (ran[name] == 1) != handled {
+				t.Errorf("unread=%t refused=%t %s ran %d times, want the handler run %t", unread, refuse, name, ran[name], handled)
+			}
+		}
+	}
+}

@@ -22,6 +22,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -56,12 +57,25 @@ const renderMCPGoVersion = "v1.4.0"
 // mcpGoReplayServer is mcp-go serving what render-mcp-server's transport
 // does, with the instructions given, if any, and a tool of each name given,
 // which answers text. tick reports one progress step first when the call asks
-// for progress.
+// for progress. get_service and trigger_deploy first read the argument they
+// need as Render's handlers do (render-mcp-server 7466ded): mcp-go's
+// RequireString (pkg/service/tools.go) and validate.RequiredToolParam
+// (pkg/deploy/tools.go), each through GetArguments.
 func mcpGoReplayServer(instructions string, tools []string) http.Handler {
 	s := mcpgoserver.NewMCPServer("render-mcp-server", "dev",
 		mcpgoserver.WithInstructions(instructions), mcpgoserver.WithHooks(new(mcpgoserver.Hooks)))
 	for _, name := range tools {
 		s.AddTool(mcpgo.NewTool(name), func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+			switch name {
+			case "get_service":
+				if _, err := req.RequireString("serviceId"); err != nil {
+					return mcpgo.NewToolResultError(err.Error()), nil
+				}
+			case "trigger_deploy":
+				if _, ok := req.GetArguments()["serviceId"]; !ok {
+					return mcpgo.NewToolResultError("required parameter not present: serviceId"), nil
+				}
+			}
 			if name != "tick" {
 				return mcpgo.NewToolResultText("[]"), nil
 			}
@@ -77,21 +91,39 @@ func mcpGoReplayServer(instructions string, tools []string) http.Handler {
 		mcpgoserver.WithSessionIdleTTL(30*time.Minute))
 }
 
-// mcpGoAsDevin serves h, with mcp-go's refusal of a tool it does not serve
-// answered as Devin's MCP server answers one, which /mcp/cloud-agents follows
-// (mcpUnknownCloudAgentsTool, w37/082): a tool result with the refusal's id,
-// naming the tool mcp-go read, on each line of an event stream too.
+// mcpGoAsDevin serves h, with two of mcp-go's answers given as Devin's MCP
+// server gives them, which /mcp/cloud-agents follows, on each line of an event
+// stream too. A tool it does not serve is a tool result with the refusal's id,
+// naming the tool mcp-go read (mcpUnknownCloudAgentsTool, w37/082). A
+// tools/call mcp-go reads whose arguments are no object is refused -32602
+// "Invalid request parameters" with data "", before the tool is looked up
+// (mcpUnreadArguments, w37/083).
 func mcpGoAsDevin(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var sent struct {
+			Method string
+			Params struct{ Arguments json.RawMessage }
+		}
+		_ = json.Unmarshal(body, &sent)
+		args := bytes.TrimSpace(sent.Params.Arguments)
+		unread := sent.Method == "tools/call" && !mcpJSONNull(args) && args[0] != '{'
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
+		answer := func(message []byte) []byte {
+			if unread {
+				return devinUnreadArgumentsAnswer(message)
+			}
+			return devinUnknownToolAnswer(message)
+		}
 		var out []byte
 		for _, line := range bytes.SplitAfter(rec.Body.Bytes(), []byte("\n")) {
 			if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
-				out = append(append(out, "data: "...), devinUnknownToolAnswer(data)...)
+				out = append(append(out, "data: "...), answer(data)...)
 				continue
 			}
-			out = append(out, devinUnknownToolAnswer(line)...)
+			out = append(out, answer(line)...)
 		}
 		maps.Copy(w.Header(), rec.Header())
 		w.Header().Del("Content-Length")
@@ -120,12 +152,31 @@ func devinUnknownToolAnswer(message []byte) []byte {
 	return []byte(`{"jsonrpc":"2.0","id":` + string(refusal.ID) + `,"result":` + string(result) + "}\n")
 }
 
+// devinUnreadArgumentsAnswer is Devin's refusal of arguments that are no
+// object in place of mcp-go's answer to the call, which ran the tool or
+// refused an unknown one; mcp-go's refusal of a request it could not read
+// stays.
+func devinUnreadArgumentsAnswer(message []byte) []byte {
+	var answer struct {
+		ID    json.RawMessage `json:"id"`
+		Error *struct {
+			Code int `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(message, &answer) != nil || answer.ID == nil || answer.Error != nil && answer.Error.Code == mcpgo.INVALID_REQUEST {
+		return message
+	}
+	return []byte(`{"jsonrpc":"2.0","id":` + string(answer.ID) + `,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}` + "\n")
+}
+
 // mcpReplayRow is one POST of the replay, sent after the session's DELETE
-// when deleted is set.
+// when deleted is set. A row in words calls the tools it names on each
+// endpoint, and compares a tool's error in its words.
 type mcpReplayRow struct {
 	name, body string
 	header     map[string]string
 	deleted    bool
+	words      bool
 }
 
 // mcpReplayAnswer is what the replay compares of an answer.
@@ -154,7 +205,7 @@ func replayPost(t *testing.T, h http.Handler, session string, row mcpReplayRow) 
 	return mcpReplayAnswer{
 		status:      rec.Code,
 		contentType: rec.Header().Get("Content-Type"),
-		body:        replayShape(body),
+		body:        replayShape(body, row.words),
 		session:     validMCPSessionID(rec.Header().Get(mcpSessionHeader)),
 	}
 }
@@ -162,20 +213,20 @@ func replayPost(t *testing.T, h http.Handler, session string, row mcpReplayRow) 
 // replayShape is an answer's bytes with each result's content replaced by
 // the names of its members, in their order, and a protocolVersion's value,
 // and a notification's params by their names, sorted: on each line of an
-// event stream too.
-func replayShape(body []byte) string {
+// event stream too. A tool's error keeps its words in a row in words.
+func replayShape(body []byte, words bool) string {
 	var out []byte
 	for _, line := range bytes.SplitAfter(body, []byte("\n")) {
 		if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
-			out = append(append(out, "data: "...), replayMessageShape(data)...)
+			out = append(append(out, "data: "...), replayMessageShape(data, words)...)
 			continue
 		}
-		out = append(out, replayMessageShape(line)...)
+		out = append(out, replayMessageShape(line, words)...)
 	}
 	return string(out)
 }
 
-func replayMessageShape(message []byte) []byte {
+func replayMessageShape(message []byte, words bool) []byte {
 	var envelope struct {
 		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
@@ -198,14 +249,15 @@ func replayMessageShape(message []byte) []byte {
 	shape, _ := json.Marshal("members: " + strings.Join(names, ","))
 	if slices.Contains(names, "content") {
 		shape = []byte(`"a tool's result"`)
-		// Devin's refusal of a tool not served is compared in its words.
+		// Devin's refusal of a tool not served is compared in its words, and
+		// in a row in words any tool's error.
 		var result struct {
 			IsError bool `json:"isError"`
 			Content []struct {
 				Text string `json:"text"`
 			} `json:"content"`
 		}
-		if json.Unmarshal(value, &result) == nil && result.IsError && len(result.Content) == 1 && strings.HasPrefix(result.Content[0].Text, "Unknown tool: ") {
+		if json.Unmarshal(value, &result) == nil && result.IsError && len(result.Content) == 1 && (words || strings.HasPrefix(result.Content[0].Text, "Unknown tool: ")) {
 			shape, _ = json.Marshal(result.Content[0].Text)
 		}
 	}
@@ -344,6 +396,23 @@ func mcpReplayRows() []mcpReplayRow {
 	} {
 		add("tools/call "+params, call(params))
 	}
+	// Arguments that are no object (w37/083), to a tool that needs none and to
+	// two that need serviceId, a read and a write, in words: Render's tools
+	// read them as none, and Devin's server refuses them.
+	for _, tool := range []string{"list_workspaces", "get_service", "trigger_deploy"} {
+		start := len(rows)
+		for _, args := range []string{`"x"`, `""`, `"{\"serviceId\":\"srv-x\"}"`, `[1]`, `[]`, `[{"serviceId":"srv-x"}]`, `1`, `1.5`, `-0`, `true`, `false`, `null`, `{}`} {
+			add("tools/call "+tool+" arguments "+args, call(`{"name":"`+tool+`","arguments":`+args+`}`))
+		}
+		add("tools/call "+tool+" with no arguments", call(`{"name":"`+tool+`"}`))
+		add("tools/call "+tool+" ARGUMENTS \"x\"", call(`{"name":"`+tool+`","ARGUMENTS":"x"}`))
+		add("tools/call "+tool+" arguments {} then \"x\"", call(`{"name":"`+tool+`","arguments":{},"arguments":"x"}`))
+		add("tools/call "+tool+" arguments \"x\" then {}", call(`{"name":"`+tool+`","arguments":"x","arguments":{}}`))
+		add("tools/call "+tool+" arguments \"x\" and an odd id", strings.Replace(call(`{"name":"`+tool+`","arguments":"x"}`), `"id":1`, `"id":{"x":[1.50]}`, 1))
+		for i := range rows[start:] {
+			rows[start+i].words = true
+		}
+	}
 	for _, params := range []string{`{"cursor":1,"_meta":"x"}`, `{"_meta":"x","cursor":1}`} {
 		add("tools/list "+params, list(params))
 	}
@@ -419,8 +488,9 @@ var mcpReplayLeft = map[string]string{}
 // TestMCPServedMethodsReplayMCPGo replays every row on mcp-go and on bex's two
 // endpoints, each in a session of its own, and fails on each row where they
 // differ. /mcp/cloud-agents serves no instructions, calls list_agent_sessions
-// where /mcp calls list_workspaces and refuses a tool outside its toolset in
-// Devin's words, and its mcp-go does the same.
+// where /mcp calls list_workspaces but in a row in words, and refuses a tool
+// outside its toolset and arguments that are no object in Devin's words, and
+// its mcp-go does the same.
 func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, dep := range info.Deps {
@@ -478,7 +548,9 @@ func TestMCPServedMethodsReplayMCPGo(t *testing.T) {
 		for _, path := range paths {
 			e := endpoints[path]
 			sent := row
-			sent.body = strings.ReplaceAll(row.body, `"list_workspaces"`, `"`+e.tool+`"`)
+			if !row.words {
+				sent.body = strings.ReplaceAll(row.body, `"list_workspaces"`, `"`+e.tool+`"`)
+			}
 			rows++
 			// A session of mcp-go's keeps state across requests: once a request
 			// sends a notification, every later answer in it is an event stream.

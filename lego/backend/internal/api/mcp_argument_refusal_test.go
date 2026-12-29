@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -54,6 +55,9 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"off-enum", "create_blueprint", map[string]any{"repoUrl": repo, "existingResources": "keep"}, "existingResources must be adopt or create_new"},
 		{"mistyped bool", "create_blueprint", map[string]any{"repoUrl": repo, "autoSync": "yes"}, "parameter autoSync is not of expected type: bool"},
 		{"null", "get_service", map[string]any{"serviceId": nil}, "parameter serviceId is not of expected type: string"},
+		// get_service's handler reads serviceId with mcp-go's RequireString
+		// (pkg/service/tools.go), once ScopeTools has read it with pkg/validate.
+		{"missing", "get_service", map[string]any{}, `required argument "serviceId" not found`},
 		// A JSON number is a float64 to mcp-go, and a bex union type still
 		// refuses what Render's reader refuses.
 		{"number as string", "list_deploys", map[string]any{"serviceId": "web", "limit": "5"}, "parameter limit is not of expected type: float64"},
@@ -646,4 +650,117 @@ func TestMCPCreateRefusalsLeaveRESTAndGraphQLUnchanged(t *testing.T) {
 func toString(v any) string {
 	s, _ := v.(string)
 	return s
+}
+
+// A tools/call whose arguments are a JSON value but no object (w37/083). On
+// /mcp it is read as one with no arguments, as Render's tools read it: run
+// in-process at render-mcp-server 7466ded, every tool answered "x", [1], 1,
+// true and a JSON object written as a string as it answers {}. A tool that
+// needs an argument refuses it as missing, in Render's words on a tool Render
+// serves, and a read runs.
+// A write tool that needs none still answers "invalid arguments", as every
+// tool did before. /mcp/cloud-agents refuses it as Devin's MCP server does,
+// -32602 before it looks the tool up (mcp.deepwiki.com, 2026-12-29).
+func TestMCPArgumentsThatAreNoObject(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	endpoints := mcpServedEndpoints(srv)
+	call := func(path, params string) string {
+		return postMCP(t, endpoints[path].h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`, nil).Body.String()
+	}
+	toolError := func(text string) string {
+		encoded, _ := json.Marshal(text)
+		return `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":` + string(encoded) + `}],"isError":true}}` + "\n"
+	}
+	const devin = `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}` + "\n"
+	ran := call("/mcp", `{"name":"list_workspaces","arguments":{}}`)
+	if !strings.HasPrefix(ran, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"[`) || strings.Contains(ran, `"isError"`) {
+		t.Fatalf("list_workspaces {} = %q, want the workspaces", ran)
+	}
+	answers := map[string]string{
+		"list_workspaces": ran,
+		"get_service":     toolError(`required argument "serviceId" not found`),
+		"trigger_deploy":  toolError("required parameter not present: serviceId"),
+		// A write only bex serves refuses it as missing in the go-sdk's words.
+		"delete_service": toolError(`validating "arguments": validating root: required: missing properties: ["serviceId"]`),
+		"no_such":        `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"tool 'no_such' not found: tool not found"}}` + "\n",
+	}
+	for _, tool := range []string{"leave_workspace", "remove_payment_method", "disconnect_slack_notifications", "update_billing_info"} {
+		answers[tool] = toolError("invalid arguments")
+	}
+	for _, args := range []string{`"x"`, `""`, `"{\"serviceId\":\"srv-d4f1rst0000000000000\"}"`, `[1]`, `[]`, `[{"serviceId":"srv-d4f1rst0000000000000"}]`, `1`, `1.5`, `-0`, `true`, `false`} {
+		for tool, want := range answers {
+			for _, params := range []string{
+				`{"name":"` + tool + `","arguments":` + args + `}`,
+				// Keys in another case, and the last of two, as mcp-go reads them.
+				`{"NAME":"` + tool + `","ARGUMENTS":` + args + `}`,
+				`{"name":"` + tool + `","arguments":{},"arguments":` + args + `}`,
+			} {
+				if got := call("/mcp", params); got != want {
+					t.Errorf("/mcp %s = %q, want %q", params, got, want)
+				}
+			}
+		}
+		for _, tool := range []string{"list_agent_sessions", "create_agent_session", "list_workspaces", "get_service", "no_such", ""} {
+			params := `{"name":"` + tool + `","arguments":` + args + `}`
+			if got := call(cloudAgentsMountPath, params); got != devin {
+				t.Errorf("%s %s = %q, want Devin's %q", cloudAgentsMountPath, params, got, devin)
+			}
+		}
+	}
+	// null and {} are no arguments to Devin too, and the last of two wins.
+	for _, params := range []string{`{"name":"list_workspaces","arguments":null}`, `{"name":"list_workspaces"}`, `{"name":"list_workspaces","arguments":"x","arguments":{}}`} {
+		if got := call("/mcp", params); got != ran {
+			t.Errorf("/mcp %s = %q, want what {} answers", params, got)
+		}
+		if got := call(cloudAgentsMountPath, params); !strings.HasPrefix(got, `{"jsonrpc":"2.0","id":1,"result":{"content":[`) {
+			t.Errorf("%s %s = %q, want the tool's result", cloudAgentsMountPath, params, got)
+		}
+	}
+	if got, want := call(cloudAgentsMountPath, `{"name":"get_service","arguments":{}}`), `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Unknown tool: 'get_service'"}],"isError":true}}`+"\n"; got != want {
+		t.Errorf("%s get_service {} = %q, want Devin's unknown tool %q", cloudAgentsMountPath, got, want)
+	}
+	// An id the go-sdk cannot keep is answered as mcp-go writes it back.
+	if got := postMCP(t, endpoints[cloudAgentsMountPath].h, `{"jsonrpc":"2.0","id":{"b":1,"a":"<"},"method":"tools/call","params":{"name":"list_workspaces","arguments":"x"}}`, nil).Body.String(); got != strings.Replace(devin, `"id":1`, `"id":{"a":"\u003c","b":1}`, 1) {
+		t.Errorf("%s with an object id = %q", cloudAgentsMountPath, got)
+	}
+}
+
+// The gates meet a call whose arguments are no object as they meet {}
+// (w37/083): a caller with several workspaces is asked which one, and a token
+// that may only read is refused a write, before a write tool that needs no
+// argument would answer "invalid arguments".
+func TestMCPArgumentsThatAreNoObjectMeetEveryGate(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	for _, tc := range []struct {
+		name  string
+		id    core.Identity
+		tools []string
+	}{
+		{"several workspaces", core.Identity{Subject: "person", Method: "session", Human: true},
+			[]string{"list_services", "trigger_deploy", "get_service", "leave_workspace", "remove_payment_method", "disconnect_slack_notifications", "update_notification_settings"}},
+		{"read only", core.Identity{Subject: "solo", ClientID: "claude", Method: "oauth2", Human: true, CanonicalScopes: core.ScopeRead},
+			[]string{"leave_workspace", "disconnect_slack_notifications", "update_notification_settings", "trigger_deploy"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cs := mcpSessionIdentity(t, srv, tc.id)
+			answer := func(tool string, args any) string {
+				res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+				if err != nil {
+					return "error: " + err.Error()
+				}
+				return fmt.Sprintf("isError=%t %s", res.IsError, mcpText(res))
+			}
+			for _, tool := range tc.tools {
+				want := answer(tool, map[string]any{})
+				if strings.Contains(want, "invalid arguments") || !strings.HasPrefix(want, "isError=true") {
+					t.Fatalf("%s {} = %s, want a gate's refusal", tool, want)
+				}
+				for _, args := range []any{"x", []any{1}, 1, true} {
+					if got := answer(tool, args); got != want {
+						t.Errorf("%s %v = %s, want what {} answers: %s", tool, args, got, want)
+					}
+				}
+			}
+		})
+	}
 }

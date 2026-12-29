@@ -52,7 +52,8 @@ import (
 // A call whose context carries a refusal (WithRefusal) never reaches h: it
 // answers the first error of beforeWorkspace, the tool's own checks of the
 // arguments Render's handler reads before the workspace, and otherwise the
-// refusal itself.
+// refusal itself. A call whose arguments were no object (WithUnreadArguments)
+// reaches h only for a read-only tool or one Render serves.
 func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out], beforeWorkspace ...func(In) error) {
 	annotate(t)
 	built := t.InputSchema != nil
@@ -63,6 +64,8 @@ func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, O
 	if rt := reflect.TypeFor[Out](); t.OutputSchema == nil && rt.Kind() != reflect.Pointer && rt != reflect.TypeFor[any]() {
 		t.OutputSchema = outputSchema(t.Name, rt)
 	}
+	_, renderServes := renderOpenTops()[t.Name] // an entry for each tool the Render pin lists
+	runsUnread := t.Annotations.ReadOnlyHint || renderServes
 	mcp.AddTool(s, t, func( //nolint:forbidigo // the seam itself: it wraps the handler, then delegates
 		ctx context.Context, req *mcp.CallToolRequest, in In) (res *mcp.CallToolResult, out Out, err error) {
 		// Transport-boundary panic isolation. REST (api.OriginMetrics' middleware)
@@ -89,6 +92,10 @@ func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, O
 			}
 			return nil, out, refusal
 		}
+		if !runsUnread && unreadArguments(ctx) {
+			// The words the go-sdk's refusal of such arguments was redacted to.
+			return nil, out, core.MCPError(core.BadRequestSentence("invalid arguments"))
+		}
 		ctx, cancel := context.WithTimeout(ctx, core.MCPCallBudget)
 		defer cancel()
 		res, out, err = h(ctx, req, in)
@@ -111,6 +118,23 @@ func WithRefusal(ctx context.Context, refusal error) context.Context {
 func Refusal(ctx context.Context) error {
 	refusal, _ := ctx.Value(refusalKey{}).(error)
 	return refusal
+}
+
+type unreadArgumentsKey struct{}
+
+// WithUnreadArguments marks ctx as a tool call whose arguments were a JSON
+// value but no object, which the tool is handed as {}: Render's tools read such
+// a value as no arguments (w37/083). Each check before the handler meets the
+// call as it meets {}. A write tool Render does not serve, whose schema let {}
+// through, still does not run (AddTool): the client sent something, and
+// whatever it named, a workspace among them, the call cannot read it.
+func WithUnreadArguments(ctx context.Context) context.Context {
+	return context.WithValue(ctx, unreadArgumentsKey{}, true)
+}
+
+func unreadArguments(ctx context.Context) bool {
+	unread, _ := ctx.Value(unreadArgumentsKey{}).(bool)
+	return unread
 }
 
 type namedWorkspaceKey struct{}

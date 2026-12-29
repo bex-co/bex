@@ -426,6 +426,11 @@ func renderMissingArgument(tool, arg string) string {
 	if tool == "update_environment_variables" && arg == "envVars" {
 		return "Environment variables are required" // pkg/service/tools.go updateEnvVars
 	}
+	if tool == "get_service" {
+		// Its handler reads serviceId with mcp-go's RequireString, not
+		// pkg/validate (pkg/service/tools.go at 7466ded, w37/083).
+		return fmt.Sprintf("required argument %q not found", arg)
+	}
 	return renderParameterError(tool, arg, "required parameter not present: "+arg)
 }
 

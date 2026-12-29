@@ -1543,3 +1543,38 @@ func mcpToolsetMiddleware(allowed map[string]struct{}) mcp.Middleware {
 		}
 	}
 }
+
+// mcpUnreadArguments answers a tools/call whose arguments are a JSON value but
+// no object: a string, a number, a boolean or an array (w37/083). null is no
+// arguments already, to both SDKs.
+//
+// mcp-go v1.4.0 hands Render's tools such a value as it was sent
+// (CallToolParams.UnmarshalJSON, mcp/tools.go), and they read it with
+// GetArguments, which gives no arguments (render-mcp-server 7466ded
+// pkg/validate/params.go). So on /mcp the call is handed {}, marked
+// (mcputil.WithUnreadArguments), and every gate and the tool meet it as they
+// meet {}: a tool that needs an argument refuses it as missing, in Render's
+// words. A write tool that needs none still refuses it (mcputil.AddTool).
+//
+// Devin's MCP server refuses such a call before it looks the tool up, as the
+// Python SDK's request validation refuses it: -32602 "Invalid request
+// parameters" with data "" (mcp.deepwiki.com, the server mcp.devin.ai runs,
+// read 2026-12-29). /mcp/cloud-agents does, as a coding-agent surface follows
+// Devin (ADR047), so its middleware sits outside the toolset's.
+func mcpUnreadArguments(devin bool) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			call, ok := req.(*mcp.CallToolRequest)
+			if !ok || call.Params == nil {
+				return next(ctx, method, req)
+			}
+			switch args := bytes.TrimSpace(call.Params.Arguments); {
+			case mcpJSONNull(args) || args[0] == '{':
+				return next(ctx, method, req)
+			case devin:
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "Invalid request parameters", Data: json.RawMessage(`""`)}
+			}
+			return next(mcputil.WithUnreadArguments(ctx), method, withMCPArguments(call, json.RawMessage(`{}`)))
+		}
+	}
+}

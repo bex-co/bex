@@ -825,12 +825,17 @@ func TestMCPUnparsableParamsAnswerMCPGos(t *testing.T) {
 			}
 		}
 		// What mcp-go reads is served: a call of the tool, whatever its
-		// arguments, the tool answering them.
+		// arguments, the tool answering them. /mcp/cloud-agents refuses
+		// arguments that are no object as Devin does (w37/083).
 		for _, params := range []string{`{"name":"` + e.tool + `","arguments":"x"}`, `{"name":"` + e.tool + `","task":{"ttl":5},"requestState":"s","inputResponses":{"a":1}}`,
 			`{"name":"` + e.tool + `","_meta":null,"x":[]}`} {
 			rec := postMCP(t, e.h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`, nil)
-			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), `{"jsonrpc":"2.0","id":1,"result":{"content":`) {
-				t.Errorf("%s tools/call %s = %d %.200q, want the tool's result", path, params, rec.Code, rec.Body.String())
+			want := `{"jsonrpc":"2.0","id":1,"result":{"content":`
+			if path == cloudAgentsMountPath && strings.Contains(params, `"arguments":"x"`) {
+				want = `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid request parameters","data":""}}` + "\n"
+			}
+			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), want) {
+				t.Errorf("%s tools/call %s = %d %.200q, want %q", path, params, rec.Code, rec.Body.String(), want)
 			}
 		}
 	}
