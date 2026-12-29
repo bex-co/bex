@@ -9,6 +9,7 @@ import {
   RotateCw,
 } from "lucide-react";
 import { shownName } from "@/common/lib/utils/shown-name";
+import { cn } from "@/common/lib/utils/utils";
 import { Button } from "@/common/components/ui/button";
 import { Badge } from "@/common/components/ui/badge";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
@@ -20,26 +21,21 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/common/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
-import {
-  PanelCenteredState,
-  PanelTableSkeleton,
-} from "@/common/components/panel-states";
+import { PanelCenteredState } from "@/common/components/panel-states";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { LocalDateTime } from "@/common/components/local-time";
 import { useLocalDateTime } from "@/common/hooks/use-local-date";
 import { config } from "@/config/config";
 import { RelativeAge } from "@/common/components/relative-time";
+import {
+  WebhookDeliveriesFrame,
+  WebhookDeliveriesTable,
+  WebhookDeliveryCells,
+  WebhookDeliveryEvidence,
+} from "@/features/webhooks/components/webhook-deliveries-table";
 import { useWebhookDeliveries } from "@/features/webhooks/hooks/use-webhook-deliveries";
 import { useResendWebhookDelivery } from "@/features/webhooks/hooks/use-resend-webhook-delivery";
 import { eventLabelKey } from "@/features/webhooks/event-catalog";
@@ -203,7 +199,7 @@ export function WebhookDeliveriesCard({
             body={t("webhooks.historyErrorBody")}
           />
         ) : loading ? (
-          <PanelTableSkeleton />
+          <WebhookDeliveriesFrame />
         ) : deliveries.length === 0 && filtered ? (
           // A status tab or date range narrowed an existing history to nothing:
           // that is not "no deliveries yet", and the fix is not a deploy
@@ -232,36 +228,21 @@ export function WebhookDeliveriesCard({
           />
         ) : (
           <div className="space-y-3">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("webhooks.colEvent")}</TableHead>
-                  <TableHead>{t("webhooks.colService")}</TableHead>
-                  <TableHead>{t("webhooks.colStatus")}</TableHead>
-                  <TableHead>{t("webhooks.colAttempts")}</TableHead>
-                  <TableHead>{t("webhooks.colResponse")}</TableHead>
-                  <TableHead>{t("webhooks.colWhen")}</TableHead>
-                  <TableHead>
-                    <span className="sr-only">{t("webhooks.colActions")}</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {deliveries.map((d) => (
-                  <DeliveryRow
-                    key={d.id}
-                    delivery={d}
-                    serviceIndex={serviceIndex}
-                    ownerId={currentWorkspaceId}
-                    eventLinked={eventLinked}
-                    endpointEnabled={endpointEnabled}
-                    canResend={canResend}
-                    resending={resendingAttemptId === d.id}
-                    onResend={handleResend}
-                  />
-                ))}
-              </TableBody>
-            </Table>
+            <WebhookDeliveriesTable>
+              {deliveries.map((d) => (
+                <DeliveryRow
+                  key={d.id}
+                  delivery={d}
+                  serviceIndex={serviceIndex}
+                  ownerId={currentWorkspaceId}
+                  eventLinked={eventLinked}
+                  endpointEnabled={endpointEnabled}
+                  canResend={canResend}
+                  resending={resendingAttemptId === d.id}
+                  onResend={handleResend}
+                />
+              ))}
+            </WebhookDeliveriesTable>
             {hasMore ? (
               <Button
                 variant="outline"
@@ -292,6 +273,9 @@ function statusVariant(
       return "secondary";
   }
 }
+
+/** A service's name or id: cut short in the table, whole once it stacks. */
+const SERVICE_LINE_CLASS = "block truncate @max-3xl:whitespace-normal";
 
 /**
  * A delivery's subject: the name this very attempt recorded, linked to the
@@ -330,7 +314,7 @@ function DeliveryServiceCell({
     // No recorded name (an attempt from before the payload carried one): the
     // id is the only label there is, so it is the primary text.
     return (
-      <span className="block truncate font-mono text-sm">
+      <span className={cn(SERVICE_LINE_CLASS, "font-mono text-sm")}>
         {delivery.serviceId}
       </span>
     );
@@ -346,12 +330,15 @@ function DeliveryServiceCell({
               : "/services/$serviceId"
           }
           params={{ serviceId: delivery.serviceId }}
-          className="block truncate underline-offset-2 hover:underline"
+          className={cn(
+            SERVICE_LINE_CLASS,
+            "underline-offset-2 hover:underline",
+          )}
         >
           {name}
         </Link>
       ) : (
-        <span className="block truncate">
+        <span className={SERVICE_LINE_CLASS}>
           {name}
           {deleted ? (
             <span className="text-muted-foreground ml-1 text-xs">
@@ -361,7 +348,12 @@ function DeliveryServiceCell({
         </span>
       )}
       {delivery.serviceId && delivery.serviceId !== name ? (
-        <span className="text-muted-foreground block truncate font-mono text-xs">
+        <span
+          className={cn(
+            SERVICE_LINE_CLASS,
+            "text-muted-foreground font-mono text-xs",
+          )}
+        >
           {delivery.serviceId}
         </span>
       ) : null}
@@ -393,6 +385,7 @@ function DeliveryRow({
   const [resendOpen, setResendOpen] = useState(false);
   const labelKey = eventLabelKey(delivery.eventType);
   const eventLabel = labelKey ? t(labelKey) : delivery.eventType;
+  const evidenceId = `webhook-attempt-${delivery.id}`;
   const evidence =
     delivery.requestBody || delivery.responseBody || delivery.transportError;
   const nextAttemptAt = useLocalDateTime(delivery.nextAttemptAt);
@@ -420,59 +413,57 @@ function DeliveryRow({
 
   return (
     <Fragment>
-      <TableRow>
-        <TableCell className="text-sm">
-          {eventURL ? (
+      <WebhookDeliveryCells
+        event={
+          eventURL ? (
             <a
               href={eventURL}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
+              className="inline-flex max-w-full items-center gap-1 underline-offset-2 hover:underline"
               aria-label={t("webhooks.openSourceEvent", {
                 label: eventLabel,
                 id: delivery.eventId,
               })}
             >
-              {eventLabel}
-              <ExternalLink className="size-3" aria-hidden="true" />
+              <span className="min-w-0">{eventLabel}</span>
+              <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
             </a>
           ) : (
             eventLabel
-          )}
-        </TableCell>
-        <TableCell className="max-w-[10rem] text-sm">
+          )
+        }
+        service={
           <DeliveryServiceCell
             delivery={delivery}
             serviceIndex={serviceIndex}
           />
-        </TableCell>
-        <TableCell>
+        }
+        status={
           <Badge variant={statusVariant(delivery.status)}>
             {t(`webhooks.status.${delivery.status}`)}
           </Badge>
-        </TableCell>
-        <TableCell className="text-sm tabular-nums">
-          {delivery.attemptNumber}
-        </TableCell>
-        <TableCell className="text-sm">
-          {evidence ? (
+        }
+        attempt={delivery.attemptNumber}
+        response={
+          evidence ? (
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 px-2"
+              className="h-7 px-2 @max-3xl:-ml-2 @max-3xl:h-auto @max-3xl:min-h-7 @max-3xl:text-left @max-3xl:whitespace-normal"
               onClick={() => setExpanded((value) => !value)}
               aria-expanded={expanded}
-              aria-controls={`webhook-attempt-${delivery.id}`}
+              aria-controls={evidenceId}
             >
               {resultSummary}
               {expanded ? <ChevronUp /> : <ChevronDown />}
             </Button>
           ) : (
             resultSummary
-          )}
-        </TableCell>
-        <TableCell className="text-muted-foreground text-sm whitespace-nowrap">
-          {delivery.sentAt ? (
+          )
+        }
+        when={
+          delivery.sentAt ? (
             <time dateTime={delivery.sentAt} className="flex flex-col">
               <RelativeAge value={delivery.sentAt} as="span" />
               <LocalDateTime
@@ -484,10 +475,10 @@ function DeliveryRow({
             </time>
           ) : (
             "—"
-          )}
-        </TableCell>
-        <TableCell className="text-right">
-          {canResend && delivery.status === "failed" ? (
+          )
+        }
+        actions={
+          canResend && delivery.status === "failed" ? (
             <ConfirmDialog
               open={resendOpen}
               onOpenChange={setResendOpen}
@@ -511,54 +502,47 @@ function DeliveryRow({
               pending={resending}
               onConfirm={() => void confirmResend()}
             />
-          ) : null}
-        </TableCell>
-      </TableRow>
+          ) : null
+        }
+      />
       {expanded ? (
-        <TableRow>
-          <TableCell colSpan={7}>
-            <div
-              id={`webhook-attempt-${delivery.id}`}
-              className="grid gap-4 @2xl:grid-cols-2"
-            >
-              <EvidencePanel
-                title={t("webhooks.requestPayload")}
-                body={delivery.requestBody}
-                empty={t("webhooks.noRequestEvidence")}
-              />
-              <EvidencePanel
-                title={t("webhooks.endpointResponse")}
-                body={delivery.responseBody}
-                error={delivery.transportError}
-                empty={t("webhooks.noResponseEvidence")}
-              />
-              <div className="text-muted-foreground space-y-1 text-xs md:col-span-2">
-                <p>
-                  {t("webhooks.attemptIdentity", {
-                    attemptId: delivery.id,
-                    eventId: delivery.eventId,
-                  })}
-                </p>
-                <p>
-                  {t("webhooks.parentDeliveryStatus", {
-                    status: t(`webhooks.status.${delivery.parentStatus}`),
-                  })}
-                </p>
-                {delivery.nextAttemptAt ? (
-                  <p>
-                    {/* A disabled endpoint is sent nothing: its retry keeps a
-                        time that passes unused, so no time is shown. */}
-                    {endpointEnabled
-                      ? t("webhooks.retryScheduled", {
-                          date: nextAttemptAt ?? delivery.nextAttemptAt,
-                        })
-                      : t("webhooks.retryPaused")}
-                  </p>
-                ) : null}
-              </div>
-            </div>
-          </TableCell>
-        </TableRow>
+        <WebhookDeliveryEvidence id={evidenceId}>
+          <EvidencePanel
+            title={t("webhooks.requestPayload")}
+            body={delivery.requestBody}
+            empty={t("webhooks.noRequestEvidence")}
+          />
+          <EvidencePanel
+            title={t("webhooks.endpointResponse")}
+            body={delivery.responseBody}
+            error={delivery.transportError}
+            empty={t("webhooks.noResponseEvidence")}
+          />
+          <div className="text-muted-foreground space-y-1 text-xs @2xl:col-span-2">
+            <p>
+              {t("webhooks.attemptIdentity", {
+                attemptId: delivery.id,
+                eventId: delivery.eventId,
+              })}
+            </p>
+            <p>
+              {t("webhooks.parentDeliveryStatus", {
+                status: t(`webhooks.status.${delivery.parentStatus}`),
+              })}
+            </p>
+            {delivery.nextAttemptAt ? (
+              <p>
+                {/* A disabled endpoint is sent nothing: its retry keeps a
+                    time that passes unused, so no time is shown. */}
+                {endpointEnabled
+                  ? t("webhooks.retryScheduled", {
+                      date: nextAttemptAt ?? delivery.nextAttemptAt,
+                    })
+                  : t("webhooks.retryPaused")}
+              </p>
+            ) : null}
+          </div>
+        </WebhookDeliveryEvidence>
       ) : null}
     </Fragment>
   );

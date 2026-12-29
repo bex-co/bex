@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { serverRendered } from "@/test/hydration";
 import userEvent from "@testing-library/user-event";
 import {
@@ -16,11 +16,12 @@ import type { WebhookEndpointView } from "@/features/webhooks/types";
 const setEnabled = vi.fn();
 let canManage = true;
 let endpoints: WebhookEndpointView[] = [];
+let loading = false;
 
 vi.mock("@/features/webhooks/hooks/use-webhooks", () => ({
   useWebhooks: () => ({
     endpoints,
-    loading: false,
+    loading,
     error: undefined,
     refetch: vi.fn(),
   }),
@@ -102,6 +103,7 @@ function renderPanel() {
 
 beforeEach(() => {
   canManage = true;
+  loading = false;
   workspacePlan = "pro";
   endpoints = [
     endpoint("whk-success", "payments", {
@@ -213,6 +215,56 @@ describe("WebhooksPanel", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryAllByRole("switch")).toHaveLength(0);
     expect(screen.getAllByText("Enabled").length).toBeGreaterThan(0);
+  });
+});
+
+// w3-routine/318: at a phone's width the five columns ran off the screen, so
+// the last delivery and the Enabled switch were out of sight. The fit itself
+// is a browser measurement; this pins what stacks, and that nothing is cut.
+describe("WebhooksPanel in a card too narrow for its table", () => {
+  it("reads each webhook as a block, with its latest delivery and switch named", async () => {
+    renderPanel();
+    const row = (await screen.findByText("payments")).closest("tr")!;
+    const table = row.closest("table")!;
+    expect(table).toHaveClass("@max-2xl:block", "@max-2xl:[&_tr]:flex");
+    expect(table.closest(".\\@container")).not.toBeNull();
+
+    const [endpointCell, , latest, enabled] = within(row).getAllByRole("cell");
+    expect(endpointCell).toHaveClass("@max-2xl:max-w-none");
+    expect(
+      within(row).getByText("https://payments.example.test/hook"),
+    ).toHaveClass("@max-2xl:break-all", "@max-2xl:whitespace-normal");
+    for (const [cell, label] of [
+      [latest, "Latest delivery"],
+      [enabled, "Enabled"],
+    ] as const) {
+      expect(cell).toHaveClass("@max-2xl:basis-full");
+      expect(within(cell).getByText(label)).toHaveClass("@2xl:hidden");
+    }
+    expect(within(enabled).getByRole("switch")).toBeInTheDocument();
+    // The longest event labels are wider than a phone's card.
+    expect(within(row).getByText("Deploy Started")).toHaveClass(
+      "max-sm:max-w-full",
+      "max-sm:whitespace-normal",
+    );
+  });
+
+  it("loads in the ready list's own table", async () => {
+    const ready = renderPanel();
+    const table = (await screen.findByText("payments")).closest("table")!;
+    const cells = (root: ParentNode) =>
+      [...root.querySelector("tbody tr")!.children].map((td) => td.className);
+    const [readyTable, readyCells] = [table.className, cells(table)];
+    ready.unmount();
+
+    endpoints = [];
+    loading = true;
+    const { container } = renderPanel();
+    await waitFor(() =>
+      expect(container.querySelector("table")).not.toBeNull(),
+    );
+    expect(container.querySelector("table")!.className).toBe(readyTable);
+    expect(cells(container)).toEqual(readyCells);
   });
 });
 

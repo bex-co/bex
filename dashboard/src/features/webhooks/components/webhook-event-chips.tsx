@@ -27,7 +27,12 @@ export function WebhookEventChips({
       {shown.map((eventType) => {
         const labelKey = eventLabelKey(eventType);
         return (
-          <Badge key={eventType} variant="secondary">
+          // A long label, such as Spanish's 367 px one, wraps on a phone.
+          <Badge
+            key={eventType}
+            variant="secondary"
+            className="max-sm:max-w-full max-sm:whitespace-normal"
+          >
             {labelKey ? t(labelKey) : eventType}
           </Badge>
         );

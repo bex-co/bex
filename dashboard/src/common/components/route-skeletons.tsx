@@ -16,7 +16,8 @@ import {
   type BlueprintResourceTables,
   type BlueprintResourcesShape,
 } from "@/features/blueprints/lib/resource-tables";
-import { WebhooksTableHeader } from "@/features/webhooks/components/webhooks-table-header";
+import { WebhookDeliveriesFrame } from "@/features/webhooks/components/webhook-deliveries-table";
+import { WebhooksListFrame } from "@/features/webhooks/components/webhooks-table";
 import {
   WebhookCreatedByLine,
   WebhookCreatorFrame,
@@ -61,7 +62,6 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Webhook,
 } from "lucide-react";
 import { PushNotificationEvent } from "@/graphql/definitions";
 import {
@@ -77,14 +77,10 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { useTranslations } from "@/common/hooks/use-translations";
-import {
-  PanelCenteredState,
-  PanelCenteredStateSkeleton,
-} from "@/common/components/panel-states";
+import { PanelCenteredStateSkeleton } from "@/common/components/panel-states";
 import { useWorkspace } from "@/features/workspaces/context";
 import { useGettingStartedDismissal } from "@/features/onboarding/hooks/use-getting-started-dismissal";
 import { useOverviewShape } from "@/features/onboarding/hooks/use-overview-shape";
-import { proFeaturesPlan } from "@/features/workspaces/types";
 import {
   CreateActionBarSkeleton,
   CreateField,
@@ -309,34 +305,16 @@ export function TableRowsSkeleton({
 }
 
 function TableCardSkeleton({
-  rows = 3,
-  columns = 4,
-  controls = false,
-  description = false,
-  action = true,
+  rows,
+  columns,
 }: {
-  rows?: number;
-  columns?: number;
-  controls?: boolean;
-  description?: boolean;
-  action?: boolean;
+  rows: number;
+  columns: number;
 }) {
   return (
     <Card>
-      <CardHeader className="space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="space-y-2">
-            <Skeleton className="h-5 w-40" />
-            {description ? <Skeleton className="h-4 w-64 max-w-full" /> : null}
-          </div>
-          {action ? <Skeleton className="h-8 w-24" /> : null}
-        </div>
-        {controls ? (
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Skeleton className="h-9 min-w-0 flex-1" />
-            <Skeleton className="h-9 w-full sm:w-44" />
-          </div>
-        ) : null}
+      <CardHeader>
+        <Skeleton className="h-5 w-40" />
       </CardHeader>
       <CardContent>
         <TableRowsSkeleton rows={rows} columns={columns} />
@@ -913,7 +891,7 @@ export function BlueprintsListPageSkeleton() {
 }
 
 export function BlueprintsTableSkeleton() {
-  return <TableCardSkeleton rows={3} columns={5} action={false} />;
+  return <TableCardSkeleton rows={3} columns={5} />;
 }
 
 /**
@@ -1549,71 +1527,13 @@ export function WebhooksListPageSkeleton() {
   return (
     <PageFrame pending="webhooks-list" header={<WebhooksPageHeader pending />}>
       <Region name="webhooks-card">
-        <WebhooksCardPreview />
+        <Card inert aria-busy="true">
+          <CardContent>
+            <WebhooksListFrame />
+          </CardContent>
+        </Card>
       </Region>
     </PageFrame>
-  );
-}
-
-/**
- * The ready WebhooksPanel's own card body, inert: the search field and its
- * help, then the five-column table — so the swap moves no search or table
- * (w4/m220 a832). A workspace known to be below Pro always settles to the
- * panel's plan gate, so it previews that instead (w4/432).
- */
-function WebhooksCardPreview() {
-  const { t } = useTranslations();
-  const { currentWorkspace } = useWorkspace();
-  if (currentWorkspace && !proFeaturesPlan(currentWorkspace.plan)) {
-    return (
-      <Card inert aria-busy="true">
-        <CardContent>
-          <PanelCenteredState
-            icon={<Webhook />}
-            title={t("webhooks.emptyTitle")}
-            body={t("webhooks.planGate")}
-          />
-        </CardContent>
-      </Card>
-    );
-  }
-  return (
-    <Card inert aria-busy="true">
-      <CardContent>
-        <div className="space-y-4">
-          <div className="max-w-md space-y-1.5">
-            <Skeleton className="h-9 w-full" />
-            <ReservedHelp className="text-xs">
-              {t("webhooks.searchEndpointsHelp")}
-            </ReservedHelp>
-          </div>
-          <Table>
-            <WebhooksTableHeader />
-            <TableBody>
-              {Array.from({ length: 3 }, (_, row) => (
-                <TableRow key={row}>
-                  <TableCell>
-                    <Skeleton className="h-5 w-40" />
-                  </TableCell>
-                  <TableCell>
-                    <Skeleton className="h-5 w-16" />
-                  </TableCell>
-                  <TableCell>
-                    <Skeleton className="h-5 w-20" />
-                  </TableCell>
-                  <TableCell>
-                    <Skeleton className="h-5 w-9 rounded-full" />
-                  </TableCell>
-                  <TableCell>
-                    <Skeleton className="ml-auto size-8" />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </CardContent>
-    </Card>
   );
 }
 
@@ -2984,11 +2904,40 @@ export function StaticEdgeRulesEditorSkeleton() {
   );
 }
 
+/** Mirrors `WebhookDeliveriesCard`: its heading and Refresh, the status tabs,
+ *  the two date fields and the deliveries table. */
 export function WebhookActivitySkeleton() {
+  const { t } = useTranslations();
   return (
     <PendingFrame route="webhook-activity">
       <Region name="deliveries">
-        <TableCardSkeleton rows={3} columns={7} controls description />
+        <Card>
+          <CardHeader>
+            <CardTitle className="relative w-fit">
+              <ReservedText>{t("webhooks.recentDeliveries")}</ReservedText>
+            </CardTitle>
+            <CardDescription className="relative">
+              <ReservedText>{t("webhooks.recentDeliveriesHint")}</ReservedText>
+            </CardDescription>
+            <CardAction>
+              <Skeleton className="size-9" />
+            </CardAction>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <Skeleton className="h-9 w-48" />
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(["webhooks.sentAfter", "webhooks.sentBefore"] as const).map(
+                (label) => (
+                  <div key={label} className="space-y-1">
+                    <ReservedLabel>{t(label)}</ReservedLabel>
+                    <Skeleton className="h-9 w-full" />
+                  </div>
+                ),
+              )}
+            </div>
+            <WebhookDeliveriesFrame />
+          </CardContent>
+        </Card>
       </Region>
     </PendingFrame>
   );
@@ -3004,15 +2953,9 @@ function ReservedLabel({ children }: { children: React.ReactNode }) {
 }
 
 /** A ready muted help paragraph, wrapping as its translated copy does. */
-function ReservedHelp({
-  children,
-  className = "text-sm",
-}: {
-  children: React.ReactNode;
-  className?: string;
-}) {
+function ReservedHelp({ children }: { children: React.ReactNode }) {
   return (
-    <div className={cn("relative text-muted-foreground", className)}>
+    <div className="text-muted-foreground relative text-sm">
       <ReservedText>{children}</ReservedText>
     </div>
   );

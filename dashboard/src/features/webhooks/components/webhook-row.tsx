@@ -1,12 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
-import { TableRow, TableCell } from "@/common/components/ui/table";
 import { Button } from "@/common/components/ui/button";
 import { Badge } from "@/common/components/ui/badge";
 import { Switch } from "@/common/components/ui/switch";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { WebhookLatestBadge } from "@/features/webhooks/components/webhook-latest-badge";
 import { WebhookEventChips } from "@/features/webhooks/components/webhook-event-chips";
+import { WebhooksTableRow } from "@/features/webhooks/components/webhooks-table";
 import { disabledReasonText } from "@/features/webhooks/lib/disabled-reason";
 import type { WebhookEndpointView } from "@/features/webhooks/types";
 import { RelativeAge } from "@/common/components/relative-time";
@@ -38,26 +38,24 @@ export function WebhookRow({
   const exactLatest = useLocalDateTime(entry.latestSentAt);
 
   return (
-    <TableRow>
-      <TableCell className="max-w-[14rem]">
+    <WebhooksTableRow
+      endpoint={
         <Link
           to="/webhook/$webhookId"
           params={{ webhookId: entry.id }}
           className="block"
         >
-          <div className="truncate font-medium hover:underline">
+          <div className="truncate font-medium hover:underline @max-2xl:whitespace-normal">
             {entry.name}
           </div>
-          <div className="text-muted-foreground truncate font-mono text-xs">
+          <div className="text-muted-foreground truncate font-mono text-xs @max-2xl:break-all @max-2xl:whitespace-normal">
             {entry.url}
           </div>
         </Link>
-      </TableCell>
-      <TableCell className="max-w-[14rem]">
-        <WebhookEventChips eventTypes={entry.eventTypes} preview={3} />
-      </TableCell>
-      <TableCell className="whitespace-nowrap">
-        <div className="flex flex-col items-start gap-1">
+      }
+      events={<WebhookEventChips eventTypes={entry.eventTypes} preview={3} />}
+      latest={
+        <>
           <WebhookLatestBadge entry={entry} />
           {entry.latestSentAt ? (
             <time
@@ -73,10 +71,10 @@ export function WebhookRow({
               />
             </time>
           ) : null}
-        </div>
-      </TableCell>
-      <TableCell className="whitespace-nowrap">
-        <div className="flex items-center gap-2">
+        </>
+      }
+      enabled={
+        <>
           {canManage ? (
             <Switch
               checked={entry.enabled}
@@ -93,15 +91,15 @@ export function WebhookRow({
           )}
           {!entry.enabled && disabledReason ? (
             <span
-              className="text-muted-foreground max-w-[10rem] truncate text-xs"
+              className="text-muted-foreground max-w-[10rem] truncate text-xs @max-2xl:max-w-none @max-2xl:whitespace-normal"
               title={disabledReason}
             >
               {disabledReason}
             </span>
           ) : null}
-        </div>
-      </TableCell>
-      <TableCell className="text-right whitespace-nowrap">
+        </>
+      }
+      actions={
         <Button size="icon" variant="ghost" asChild>
           <Link
             to="/webhook/$webhookId"
@@ -111,7 +109,7 @@ export function WebhookRow({
             <ChevronRight />
           </Link>
         </Button>
-      </TableCell>
-    </TableRow>
+      }
+    />
   );
 }

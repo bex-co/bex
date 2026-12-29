@@ -3,11 +3,7 @@ import { AlertTriangle, ShieldAlert, Webhook } from "lucide-react";
 import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
-import { Table, TableBody } from "@/common/components/ui/table";
-import {
-  PanelCenteredState,
-  PanelTableSkeleton,
-} from "@/common/components/panel-states";
+import { PanelCenteredState } from "@/common/components/panel-states";
 import { isForbiddenError } from "@/common/lib/graphql-error";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
@@ -15,7 +11,10 @@ import { useWebhooks } from "@/features/webhooks/hooks/use-webhooks";
 import { useSetWebhookEnabled } from "@/features/webhooks/hooks/use-set-webhook-enabled";
 import { CreateWebhookButton } from "@/features/webhooks/components/webhooks-page-header";
 import { WebhookRow } from "@/features/webhooks/components/webhook-row";
-import { WebhooksTableHeader } from "@/features/webhooks/components/webhooks-table-header";
+import {
+  WebhooksListFrame,
+  WebhooksTable,
+} from "@/features/webhooks/components/webhooks-table";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -89,7 +88,7 @@ export function WebhooksPanel() {
             )}
           />
         ) : initialLoading ? (
-          <PanelTableSkeleton />
+          <WebhooksListFrame />
         ) : endpoints.length === 0 ? (
           <PanelCenteredState
             icon={<Webhook />}
@@ -139,23 +138,20 @@ export function WebhooksPanel() {
                 {t("webhooks.searchEndpointsEmpty")}
               </p>
             ) : (
-              <Table>
-                <WebhooksTableHeader />
-                <TableBody>
-                  {filteredEndpoints.map((entry) => (
-                    // No refetch on toggle: the mutation's selection set
-                    // (id/enabled/disabledReason) updates the normalized Apollo
-                    // cache row in place; only create/delete change membership.
-                    <WebhookRow
-                      key={entry.id}
-                      entry={entry}
-                      onToggle={setEnabled}
-                      toggling={toggling === entry.id}
-                      canManage={canManage}
-                    />
-                  ))}
-                </TableBody>
-              </Table>
+              <WebhooksTable>
+                {filteredEndpoints.map((entry) => (
+                  // No refetch on toggle: the mutation's selection set
+                  // (id/enabled/disabledReason) updates the normalized Apollo
+                  // cache row in place; only create/delete change membership.
+                  <WebhookRow
+                    key={entry.id}
+                    entry={entry}
+                    onToggle={setEnabled}
+                    toggling={toggling === entry.id}
+                    canManage={canManage}
+                  />
+                ))}
+              </WebhooksTable>
             )}
           </div>
         )}

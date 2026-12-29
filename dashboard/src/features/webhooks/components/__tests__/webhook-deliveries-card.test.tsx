@@ -7,6 +7,7 @@ import { WebhookDeliveriesCard } from "@/features/webhooks/components/webhook-de
 import type { WebhookDeliveryView } from "@/features/webhooks/types";
 import type { ServiceView } from "@/features/services/types";
 import { hydrateAcrossBoundary } from "@/test/hydration";
+import { tableHeaders } from "@/test/table";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   billingCapabilities,
@@ -67,6 +68,7 @@ const loadMore = vi.fn();
 const refresh = vi.fn();
 const resend = vi.fn();
 let hasMore = false;
+let deliveriesLoading = false;
 // The member's role, and the capabilities the read confirms for it.
 const ROLE_CAPABILITIES = {
   admin: mockCapabilities,
@@ -140,6 +142,7 @@ describe("WebhookDeliveriesCard", () => {
     liveServices = [liveService];
     servicesLoading = false;
     hasMore = false;
+    deliveriesLoading = false;
     loadMore.mockReset();
     refresh.mockReset();
     refresh.mockResolvedValue(undefined);
@@ -150,7 +153,7 @@ describe("WebhookDeliveriesCard", () => {
         deliveries: filter.status
           ? deliveries.filter((delivery) => delivery.status === filter.status)
           : deliveries,
-        loading: false,
+        loading: deliveriesLoading,
         loadingMore: false,
         error: undefined,
         hasMore,
@@ -181,6 +184,63 @@ describe("WebhookDeliveriesCard", () => {
     expect(screen.getByText("upstream unavailable")).toBeInTheDocument();
     expect(screen.getByText("endpoint answered 502")).toBeInTheDocument();
     expect(screen.getByText(/Next automatic attempt:/)).toBeInTheDocument();
+  });
+
+  // w3-routine/318: the evidence was as wide as the table, so a phone cut its
+  // lines at the screen's edge until the table was scrolled.
+  it("holds an opened attempt's evidence to the card's width, not the table's", async () => {
+    const user = userEvent.setup();
+    render(<WebhookDeliveriesCard endpointId="whk-1" endpointEnabled={true} />);
+    const toggle = screen.getByRole("button", { name: /HTTP 502/ });
+    await user.click(toggle);
+
+    const evidence = document.getElementById(
+      toggle.getAttribute("aria-controls")!,
+    )!;
+    expect(within(evidence).getByText("Request payload")).toBeInTheDocument();
+    // As wide as the container around the table, and held there on a scroll.
+    expect(evidence).toHaveClass("sticky", "w-[calc(100cqi-1rem)]");
+    expect(evidence.closest("table")!.closest(".\\@container")).not.toBeNull();
+    // It adds nothing to the columns' widths.
+    expect(evidence.parentElement).toHaveClass("contain-inline-size");
+  });
+
+  it("reads each attempt as a block in a card too narrow for the table", () => {
+    render(<WebhookDeliveriesCard endpointId="whk-1" endpointEnabled={true} />);
+    const row = screen.getByText("Build Ended").closest("tr")!;
+    expect(row.closest("table")).toHaveClass(
+      "@max-3xl:block",
+      "@max-3xl:[&_tr]:flex",
+    );
+    const [, service, , attempt, response, when] =
+      within(row).getAllByRole("cell");
+    for (const [cell, label] of [
+      [service, "Service"],
+      [attempt, "Attempt"],
+      [response, "Response"],
+      [when, "When"],
+    ] as const) {
+      expect(cell).toHaveClass("@max-3xl:basis-full");
+      expect(within(cell).getByText(label)).toHaveClass("@3xl:hidden");
+    }
+  });
+
+  it("loads in the ready card's own table", () => {
+    const cells = (root: ParentNode) =>
+      [...root.querySelector("tbody tr")!.children].map((td) => td.className);
+    const ready = render(
+      <WebhookDeliveriesCard endpointId="whk-1" endpointEnabled={true} />,
+    );
+    const heads = tableHeaders(ready.container);
+    const readyCells = cells(ready.container);
+    ready.unmount();
+
+    deliveriesLoading = true;
+    const { container } = render(
+      <WebhookDeliveriesCard endpointId="whk-1" endpointEnabled={true} />,
+    );
+    expect(tableHeaders(container)).toEqual(heads);
+    expect(cells(container)).toEqual(readyCells);
   });
 
   // w3-routine/308: the sender skips a disabled endpoint, so its pending retry
