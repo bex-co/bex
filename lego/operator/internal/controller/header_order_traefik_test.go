@@ -75,7 +75,10 @@ import (
 // so too, and cf-cache-status in the app's ETag's (w8-routine/558), which
 // bex.45 fails. An image whose app lists Accept-Encoding in a Vary of its own,
 // which Cloudflare passes on as it came, reads as any other (w8-routine/562),
-// which bex.49 fails.
+// which bex.49 fails. In an answer the app encoded and named no length for, a
+// HEAD's cf-cache-status reads in the place of the Accept-Ranges Cloudflare
+// dropped, and a chunked one's vary in the place after cf-cache-status's
+// (w8-routine/563), which bex.50 fails.
 // Opt-in: needs Docker.
 func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -170,6 +173,16 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "Server", "x-render-origin-server", "cf-cache-status", "Content-Encoding", "CF-RAY"})},
 		{"HEAD of an ETag Cloudflare drops on an app's br", tlsBase, request("HEAD /tagged-unquoted?br HTTP/1.1", "Accept-Encoding: gzip\r\n"),
 			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"content-disposition", "cf-cache-status", "content-language", "expires", "rndr-id", "Server", "x-render-origin-server", "Content-Encoding", "CF-RAY"})},
+		// the same with Accept-Ranges to a HEAD, and with no length of the
+		// app's, to a HEAD and chunked (w8-routine/563).
+		{"HEAD of an ETag and Accept-Ranges on an app's br", tlsBase, request("HEAD /tagged?br HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "Server", "x-render-origin-server", "cf-cache-status", "Content-Encoding", "CF-RAY"})},
+		{"HEAD of an ETag and Accept-Ranges on an app's br with no length", tlsBase, request("HEAD /tagged?br&unsized HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat([]string{"Date", "Content-Type", "Connection", "cf-cache-status"}, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "Server", "x-render-origin-server", "Content-Encoding", "CF-RAY"})},
+		{"an ETag Cloudflare weakens on an app's chunked br", tlsBase, request("GET /tagged?br&unsized HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat(chunked, []string{"etag"}, acao, []string{"content-disposition", "cf-cache-status", "content-language", "vary", "expires", "rndr-id", "Server", "x-render-origin-server", "Content-Encoding", "CF-RAY"})},
+		{"a weak ETag on an app's chunked br", tlsBase, request("GET /tagged-weak?br&unsized HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat(chunked, []string{"vary"}, acao, []string{"content-disposition", "cf-cache-status", "content-language", "etag", "expires", "rndr-id", "Server", "x-render-origin-server", "Content-Encoding", "CF-RAY"})},
 		{"a 204", tlsBase, request("GET /204 HTTP/1.1", ""),
 			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"Content-Encoding", "rndr-id", "Server", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
 		{"a stream", tlsBase, request("GET /stream HTTP/1.1", ""),
@@ -245,7 +258,7 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 // a GET's answer: date, content-type and content-length first, the app's
 // fields by name, server among them, and cf-cache-status and cf-ray last,
 // cf-cache-status ahead of the content-encoding Cloudflare writes where it
-// gzips Render's proxy's Brotli again for a GET and of the vary it adds to
+// gzips Render's proxy's Brotli again for a GET, after the vary it adds to
 // an answer the app encoded where it decodes that, and among the app's
 // fields for a POST's, as over HTTP/1.1; Cloudflare's own answers in the
 // orders they read over HTTP/1.1. bex.24 fails it: every answer read in Go's
@@ -258,7 +271,11 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 // cf-cache-status in the place of the app's ETag, or else of the Accept-Ranges
 // it dropped (w8-routine/558), which bex.45 fails. A POST's image whose app
 // lists Accept-Encoding in a Vary of its own reads cf-cache-status after the
-// app's fields (w8-routine/562), which bex.49 fails.
+// app's fields (w8-routine/562), which bex.49 fails. The vary Cloudflare adds
+// to an answer the app encoded comes ahead of cf-cache-status where both follow
+// the app's fields, and a HEAD's cf-cache-status reads in the place of the
+// Accept-Ranges Cloudflare dropped where the app named a length
+// (w8-routine/563), which bex.50 fails.
 // Opt-in: needs Docker.
 func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -343,6 +360,14 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat([]string{":status"}, typed, []string{"cf-cache-status"}, acao, []string{"content-disposition", "content-language", "etag", "expires", "rndr-id", "server", "x-render-origin-server", "vary", "content-encoding", "cf-ray"})},
 		{"a POST of an ETag Cloudflare weakens on an app's br", "POST", "/tagged?br", []string{"accept-encoding", "gzip"},
 			slices.Concat([]string{":status"}, typed, []string{"etag"}, acao, []string{"content-disposition", "cf-cache-status", "content-language", "expires", "rndr-id", "server", "x-render-origin-server", "vary", "content-encoding", "cf-ray"})},
+		// the same to a HEAD, with a length of the app's and with none, and
+		// chunked (w8-routine/563).
+		{"HEAD of an ETag Cloudflare weakens on an app's br", "HEAD", "/tagged?br", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, typed, []string{"cf-cache-status"}, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "server", "x-render-origin-server", "content-encoding", "cf-ray"})},
+		{"HEAD of an ETag Cloudflare weakens on an app's br with no length", "HEAD", "/tagged?br&unsized", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, typed, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "server", "x-render-origin-server", "cf-cache-status", "content-encoding", "cf-ray"})},
+		{"an ETag Cloudflare drops on an app's chunked br", "GET", "/tagged-unquoted?br&unsized", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, typed, []string{"vary"}, acao, []string{"content-disposition", "content-language", "cf-cache-status", "expires", "rndr-id", "server", "x-render-origin-server", "content-encoding", "cf-ray"})},
 		{"a stream", "GET", "/stream", nil,
 			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
 		// httpbin.onrender.com's /stream/chars/20/10 (w8-routine/552).
@@ -355,13 +380,13 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		{"an ETag Cloudflare weakens on a stream with no type of the app's", "GET", "/untyped-stream?tagged", []string{"accept-encoding", "gzip"},
 			slices.Concat([]string{":status"}, typed, []string{"etag"}, acao, []string{"content-disposition", "content-language", "expires", "rndr-id", "server", "x-render-origin-server", "cf-cache-status", "content-encoding", "cf-ray"})},
 		// go-httpbin.onrender.com's /gzip: passed on as it came to a client
-		// that takes gzip, Cloudflare's vary after the app's fields, and
-		// decoded for one that names no encoding, cf-cache-status ahead of
-		// that vary.
+		// that takes gzip and decoded for one that names no encoding, each
+		// with Cloudflare's vary after the app's fields and cf-cache-status
+		// after that (w8-routine/563).
 		{"an app's gzip", "GET", "/gzip", []string{"accept-encoding", "gzip"},
 			slices.Concat([]string{":status"}, sized, acao, []string{"content-encoding", "rndr-id", "server", "x-render-origin-server", "vary", "cf-cache-status", "cf-ray"})},
 		{"an app's gzip, decoded", "GET", "/gzip", nil,
-			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "vary", "cf-ray"})},
+			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "vary", "cf-cache-status", "cf-ray"})},
 		{"a POST of an app's gzip, decoded", "POST", "/gzip", nil,
 			slices.Concat([]string{":status"}, typed, acao, []string{"cf-cache-status", "rndr-id", "server", "x-render-origin-server", "vary", "cf-ray"})},
 		{"an app's gzip with its own Vary", "GET", "/gzip-vary", []string{"accept-encoding", "gzip"},
@@ -370,7 +395,7 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		// decoded and gzipped again, as an answer Cloudflare decodes, and the
 		// HEAD's content-encoding after cf-cache-status too.
 		{"an app's deflate, gzipped again", "GET", "/deflate", []string{"accept-encoding", "gzip"},
-			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "vary", "content-encoding", "cf-ray"})},
+			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "vary", "cf-cache-status", "content-encoding", "cf-ray"})},
 		{"HEAD of an app's deflate", "HEAD", "/deflate", []string{"accept-encoding", "gzip"},
 			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "content-encoding", "cf-ray"})},
 		{"TRACE", "TRACE", "/", nil, front},
@@ -532,6 +557,11 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 			h["x-API-key"] = []string{"v"}
 		case "/tagged", "/tagged-weak", "/tagged-unquoted":
 			h.Set("Content-Type", "application/json; charset=utf-8")
+			if req.URL.Query().Has("unsized") {
+				// The header goes out first: chunked, and with no length to
+				// a HEAD.
+				rw.(http.Flusher).Flush()
+			}
 		case "/gzip", "/gzip-vary":
 			// go-httpbin's /gzip encodes whatever the request named.
 			h.Set("Content-Type", "application/json; charset=utf-8")
