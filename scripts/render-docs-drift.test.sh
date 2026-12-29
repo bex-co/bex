@@ -283,6 +283,44 @@ check "a changed page quotes the old paragraph from the restored artifact" 1 "  
 check "a changed page quotes the new paragraph from the restored artifact" 1 "    + Beta keeps logs for 30 days." \
   env RENDER_DOCS_CACHE="$restored" RENDER_DOCS_URL="file://$changed" RENDER_DOCS_LEDGER="$ledger" "$script"
 
+# A restored file counts only when its text has the hash it is named by. Any
+# other file is neither printed nor kept for the next run, and the page's change
+# is still reported.
+mislabeled_src="$sandbox/mislabeled-src"
+cp -R "$artifact_src" "$mislabeled_src"
+printf '# Beta Page\n\nBeta text no fetch returned.\n' >"$mislabeled_src/$(hash_of beta).md"
+mislabeled="$sandbox/restored-mislabeled"
+check "restore copies an artifact with a file its name does not match" 0 "restored 3 page(s) from main run 300" \
+  env PATH="$fake_bin:$PATH" GITHUB_REPOSITORY="bex-co/bex" GITHUB_RUN_ID="999" \
+    FAKE_GH_API_BODY="$api_body" FAKE_GH_SRC="$mislabeled_src" FAKE_GH_LOG="$gh_log" \
+    "$script" restore "$mislabeled"
+mislabeled_out="$(RENDER_DOCS_CACHE="$mislabeled" run_with "$changed" "$ledger" 2>&1)" || true
+check "text that does not have its file's hash is not printed" 1 "" grep -F "Beta text no fetch returned." <<<"$mislabeled_out"
+check "the page's change is still reported" 0 "" grep -F "https://render.com/docs/beta hash $(hash_of beta) -> $new_beta" <<<"$mislabeled_out"
+check "the page counts as having no earlier fetch" 0 "" grep -F "the cache had no earlier fetch of 1 changed page(s)" <<<"$mislabeled_out"
+check "text that does not have its file's hash is not kept" 1 "" test -e "$mislabeled/$(hash_of beta).md"
+check "text that has its file's hash is kept" 0 "" test -f "$mislabeled/$(hash_of alpha).md"
+
+undecodable="$sandbox/undecodable"
+cp -R "$artifact_src" "$undecodable"
+printf '\377\n' >"$undecodable/$(hash_of beta).md"
+check "a file that is not UTF-8 counts as no earlier fetch" 1 "the cache had no earlier fetch of 1 changed page(s)" \
+  env RENDER_DOCS_CACHE="$undecodable" RENDER_DOCS_URL="file://$changed" RENDER_DOCS_LEDGER="$ledger" "$script"
+check "a file that is not UTF-8 is not kept" 1 "" test -e "$undecodable/$(hash_of beta).md"
+
+# A lone carriage return inside a line is part of the page's text, so it must
+# survive the cache for the text to keep its hash.
+cr_docs="$sandbox/cr-docs"
+cp -R "$docs" "$cr_docs"
+printf '# Beta Page\n\nBeta retries\ra deploy twice.\n\nBeta keeps logs for 7 days.\n' >"$cr_docs/beta.md"
+cr_beta="$(run_with "$cr_docs" /dev/null hashes beta | cut -f2)"
+cr_ledger="$(ledger_with carriage-return "s#$(hash_of beta)#$cr_beta#")"
+cr_cache="$sandbox/cr-cache"
+check "a page with a carriage return inside a line is cached" 0 "match their ledger rows" \
+  env RENDER_DOCS_CACHE="$cr_cache" RENDER_DOCS_URL="file://$cr_docs" RENDER_DOCS_LEDGER="$cr_ledger" "$script"
+check "its earlier text is quoted once the page changes" 1 "    - Beta keeps logs for 7 days." \
+  env RENDER_DOCS_CACHE="$cr_cache" RENDER_DOCS_URL="file://$changed" RENDER_DOCS_LEDGER="$cr_ledger" "$script"
+
 empty_api="$sandbox/artifacts-empty.json"
 cat >"$empty_api" <<'EOF'
 {"total_count": 1, "artifacts": [{"id": 10, "name": "render-docs", "expired": true, "created_at": "2026-09-01T00:00:00Z", "workflow_run": {"id": 100, "head_branch": "main"}}]}

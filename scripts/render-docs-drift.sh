@@ -20,7 +20,8 @@
 #
 # RENDER_DOCS_CACHE names a directory that keeps each page's normalized text
 # under its hash; with it, a changed page's failure quotes the paragraphs that
-# changed since the fetch its row recorded. In CI, `restore` fetches the newest
+# changed since the fetch its row recorded. A file there counts only when its
+# text has the hash it is named by. In CI, `restore` fetches the newest
 # non-expired `render-docs` workflow artifact from `main` (90-day retention, no
 # cache-size eviction; w3/184), and the job uploads the updated directory back
 # as an artifact. The page text never enters git: the ledger holds a hash per

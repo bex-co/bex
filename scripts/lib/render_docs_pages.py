@@ -23,6 +23,7 @@ new hash from the failure (or from `hashes`).
 With a cache directory, `check` keeps each normalized page under its hash
 (`<cache>/<hash>.md`), and for a changed page whose recorded hash it kept, prints
 the paragraphs that changed. Only the pages the ledger or this fetch names stay.
+A file whose text does not have the hash it is named by is neither printed nor kept.
 `validate` applies the row rules alone, without the network.
 
 The two topic bundles (`sandboxes/all`, `workflows/all`) concatenate pages the
@@ -209,23 +210,29 @@ def changed_paragraphs(old: str, new: str) -> list[str]:
 
 
 def cached(cache: str | None, hash_: str) -> str | None:
-    """The page text an earlier run kept under hash_, if any."""
+    """The page text an earlier run kept under hash_, if any.
+
+    The directory comes from outside this run, so a file counts only when its
+    text has the hash it is named by. newline="" keeps a lone carriage return
+    as it is, which that hash depends on."""
     if not cache:
         return None
     try:
-        with open(os.path.join(cache, hash_ + ".md"), encoding="utf-8") as handle:
-            return handle.read()
-    except FileNotFoundError:
+        with open(os.path.join(cache, hash_ + ".md"), encoding="utf-8", newline="") as handle:
+            text = handle.read()
+    except (FileNotFoundError, UnicodeDecodeError):
         return None
+    return text if digest(text) == hash_ else None
 
 
 def update_cache(cache: str, texts: dict[str, str], keep: set[str]) -> None:
+    """Add texts, then drop every page not in keep or that cached() refuses."""
     os.makedirs(cache, exist_ok=True)
     for text in texts.values():
-        with open(os.path.join(cache, digest(text) + ".md"), "w", encoding="utf-8") as handle:
+        with open(os.path.join(cache, digest(text) + ".md"), "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
     for name in os.listdir(cache):
-        if name.endswith(".md") and name[:-3] not in keep:
+        if name.endswith(".md") and (name[:-3] not in keep or cached(cache, name[:-3]) is None):
             os.remove(os.path.join(cache, name))
 
 

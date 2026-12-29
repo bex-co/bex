@@ -208,10 +208,13 @@ class Measure(unittest.TestCase):
 
         def fake_gh(*args):
             if args[0] == "run":
-                # Out of order on purpose, plus a branch run that must be ignored.
-                return [{"databaseId": 1, "headSha": self.deployed, "headBranch": "main", "status": "completed", "conclusion": "success", "createdAt": "2026-11-02T08:00:00Z"},
-                        {"databaseId": 3, "headSha": newer, "headBranch": "topic", "status": "in_progress", "conclusion": None, "createdAt": "2026-11-02T11:00:00Z"},
-                        {"databaseId": 2, "headSha": newer, "headBranch": "main", "status": "completed", "conclusion": "cancelled", "createdAt": "2026-11-02T10:00:00Z"}]
+                # Out of order on purpose, plus a branch run and a pull request
+                # from a branch called main, neither of which is main's.
+                self.assertIn("event", args[-1].split(","))
+                return [{"databaseId": 1, "headSha": self.deployed, "headBranch": "main", "event": "push", "status": "completed", "conclusion": "success", "createdAt": "2026-11-02T08:00:00Z"},
+                        {"databaseId": 3, "headSha": newer, "headBranch": "topic", "event": "workflow_dispatch", "status": "in_progress", "conclusion": None, "createdAt": "2026-11-02T11:00:00Z"},
+                        {"databaseId": 4, "headSha": newer, "headBranch": "main", "event": "pull_request", "status": "in_progress", "conclusion": None, "createdAt": "2026-11-02T11:30:00Z"},
+                        {"databaseId": 2, "headSha": newer, "headBranch": "main", "event": "workflow_dispatch", "status": "completed", "conclusion": "cancelled", "createdAt": "2026-11-02T10:00:00Z"}]
             return {"jobs": []}
 
         with mock.patch.object(dl, "gh_json", side_effect=fake_gh):

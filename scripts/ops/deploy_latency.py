@@ -93,6 +93,9 @@ def parse_time(value: str) -> dt.datetime:
 
 
 FAILED = {"failure", "timed_out", "startup_failure"}
+# The events deploy.yml runs main on. A run of any other event is not main's,
+# whatever its branch is called.
+DEPLOY_EVENTS = {"push", "schedule", "workflow_dispatch"}
 
 
 def classify(runs: list[dict], jobs, now: dt.datetime) -> tuple[str, int, str]:
@@ -226,8 +229,9 @@ def measure(repo: pathlib.Path, now: dt.datetime | None = None) -> Wait:
     # newest runs (as in ci-red-streak.sh), and the listing order is not a
     # contract, so filter and sort here.
     runs = gh_json("run", "list", "--workflow=deploy.yml", "--limit", "60",
-                   "--json", "databaseId,headSha,headBranch,status,conclusion,createdAt") or []
-    runs = sorted((r for r in runs if r.get("headBranch") == "main"), key=lambda r: r["createdAt"], reverse=True)
+                   "--json", "databaseId,headSha,headBranch,event,status,conclusion,createdAt") or []
+    runs = sorted((r for r in runs if r.get("headBranch") == "main" and r.get("event") in DEPLOY_EVENTS),
+                  key=lambda r: r["createdAt"], reverse=True)
     carrying = [r for r in runs if r["headSha"] in carrier_shas]
     state, run_id, detail = classify(carrying, RunJobs(), now)
     return Wait(state, oldest[:12], subject, round((now - committed).total_seconds() / 3600, 1), run_id, detail)
