@@ -670,7 +670,7 @@ Port 80's hop spells the field `Location` and a pair's hop on, over HTTPS, `loca
 
 A static site's `HEAD` `301` names the `Content-Length` of its `GET`'s body when the path is new to Cloudflare, and none once a `GET` or a `HEAD` of it has been answered, whatever the query and at either of Render's two addresses; 240 seconds later it still named none. A web service's names none.
 
-**bex answered** every redirect in the first row's order, `Location` spelled so on both hops. **bex answers** in Render's order since the edge plugin's `redirectOrder` lists it by method, protocol and scheme, a `PUT`'s over HTTP/1.1 with `Vary` first. `TestStaticSiteHeaderOrderOnTheDeployedTraefik` pins port 80's on bex's build and `TestHostRedirectOnTheDeployedTraefik` the hop on. A static site's `HEAD` `301` names no length on bex ([w8-routine/556](../../.pm/w8-routine/556.md)).
+**bex answered** every redirect in the first row's order, `Location` spelled so on both hops. **bex answers** in Render's order since the edge plugin's `redirectOrder` lists it by method, protocol and scheme, a `PUT`'s over HTTP/1.1 with `Vary` first. `TestStaticSiteHeaderOrderOnTheDeployedTraefik` pins port 80's on bex's build and `TestHostRedirectOnTheDeployedTraefik` the hop on. **Walked on production** on 2026-12-29 at 03:23 UTC ([w8-routine/549](../../.pm/w8-routine/done/549.md)): port 80 of a disposable Free static site read Render's order on 10 of 10 shapes beside `vue.onrender.com`, where 5 of 10 did before `f53222b868` rolled. No app on production has a www/apex pair, so the hop on was not read there. A static site's `HEAD` `301` names no length on bex ([w8-routine/556](../../.pm/w8-routine/556.md)).
 
 ### Over HTTP/2 (w8-routine/536)
 
