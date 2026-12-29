@@ -1020,6 +1020,13 @@ Why the digest exists (2026-09-11): before it every warning repeated every 4h ex
 
 **Ownership rule.** An alert firing for more than three days must have either a fix in flight or a silence whose comment names its `.pm` note; the daily digest is the audit that keeps an unowned warning visible without making it noise. The never-issued-certificate lesson generalizes: an alert that fires on a state nobody can act on is not "a warning we tolerate", it is a bug in the rule, fixed at the rule — with a `promtool` test for the exact input that fooled it — and never muted at the inbox. Two more rules were re-shaped the same day for the same reason: `EgressMeterTargetMissing`'s expected-node count now means "nodes the meter DaemonSet can schedule on" (it named one pool taint and fired continuously once a sandbox pool and a build-only node existed), and `BillingWebhookDrift` no longer counts a single unsigned POST to the public webhook endpoint as drift (thirteen scanner hits in three days had each paged on-call for 15 minutes); a signature-reject _burst_ is the new `BillingWebhookSignatureRejects` warning.
 
+**Held open is not firing (w9-routine/188).** `scripts/alerts-unowned.sh`, which the daily `alert-triage` routine runs, prints every alert that has fired for 24 hours and that nobody owns, and each becomes a board note ([ADR130](ADR130-registry-storage-ownership-and-capacity.md) D5). A rule with `keep_firing_for: 25h` passes that mark after one short failure, so the script asks Prometheus whether the condition still holds: `/api/v1/rules` gives an alert that is only held open a `keepFiringSince`. What happens then follows from the rule's own `for`:
+
+- **A rule with a `for` reports a condition.** Its end settles it, so a held alert is left out: a refused server, a failed scale-up (`HetznerServerCreateRefused`, `ClusterAutoscalerScaleUpFailed`).
+- **A rule with no `for` reports an event.** One is enough to need an owner, so a held alert is still listed: a panic, a wrong lock order, a refused operator request (`BexApiPanic`, `BexApiLockOrderWrong`, `BexOperatorRequestRefused`).
+
+Give a rule that is held for a day a `for` only when its end settles it; `scripts/alerts-unowned.test.sh` names the five and fails when one joins or changes sides. An alert that Prometheus does not list is still printed, and a Prometheus that cannot be read is exit 2, never "ended".
+
 `scripts/alerts-verify.sh` preserves the `null` and `platform-digest` receivers when it swaps the email receivers for its capture webhook, so its throwaway Alertmanager still loads the committed route.
 
 ### The receiver secret (out-of-band, never in git)

@@ -16,6 +16,15 @@
 #                 matches substrings, so an item naming FooBarHigh owns FooBar;
 #   3. allowlist: its alertname is owned by design (the table below).
 #
+# An instance no one owns is left out when its condition has ended and only the
+# rule's `keep_firing_for` still holds it open (w9-routine/188): a refusal that
+# lasted three hours stays in Alertmanager for 25 hours more, for the morning
+# digest, and is not a warning that fires for a day. Prometheus says so itself:
+# GET /api/v1/rules gives a held alert a `keepFiringSince`, and takes it away
+# when the condition is true again. A rule with no `for` reports an event, not a
+# condition (BexApiPanic: one panic is a bug to fix), so its held alert is still
+# listed. So is an alert Prometheus does not list, whose condition is unknown.
+#
 # Output (stdout), one line per alertname with an unowned instance, sorted:
 #   <alertname> severity=<s|-> instances=<n> since=<earliest startsAt>
 #     labels=<k=v,... of the earliest instance, minus alertname/severity|-> runbook=<ref|->
@@ -23,10 +32,10 @@
 # scripts/ops/lib/public_log.py, so no tenant id, node name or IP reaches it.
 # Stderr carries one summary line.
 #
-# Alertmanager is read through `kubectl port-forward`, never the API server's
-# service proxy: the apiserver dials Pods from the control-plane host network,
-# which `monitoring`'s deny-tenant-ingress refuses, so proxied reads time out
-# (#99; scripts/ops/alerting-heartbeat.sh).
+# Alertmanager and Prometheus are read through `kubectl port-forward`, never the
+# API server's service proxy: the apiserver dials Pods from the control-plane
+# host network, which `monitoring`'s deny-tenant-ingress refuses, so proxied
+# reads time out (#99; scripts/ops/alerting-heartbeat.sh).
 #
 # Exit: 0 read everything (whether or not anything is unowned) · 2 unreadable
 # input (UNREADABLE: no kubeconfig, port-forward or HTTP failure, a fixture
@@ -38,7 +47,8 @@
 #                                     `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`
 #   BEX_ALERTS_UNOWNED_MIN_AGE_HOURS  hours an alert must have fired to count (default 24)
 #   BEX_ALERTS_FIXTURE_DIR            self-test: read alerts.json and silences.json
-#                                     (Alertmanager v2 API shapes) from here instead
+#                                     (Alertmanager v2 API shapes) and rules.json
+#                                     (Prometheus's /api/v1/rules) from here instead
 #                                     of the cluster
 #   BEX_ALERTS_NOW                    tests only: "now" as RFC3339 (default: current UTC time)
 #   BEX_ALERTS_PM_ROOT                tests only: search this directory's .pm/ on disk
@@ -56,10 +66,13 @@ NOW="${BEX_ALERTS_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 PM_ROOT="${BEX_ALERTS_PM_ROOT:-}"
 AM_SVC="svc/prometheus-alertmanager"
 AM_PORT=9093
+PROM_SVC="svc/prometheus-server"
+PROM_PORT=80
 # Inhibited alerts are left out: the alert inhibiting each one is listed itself,
 # and whoever owns that alert owns what it inhibits.
 ALERTS_PATH="/api/v2/alerts?active=true&silenced=true&inhibited=false&unprocessed=false"
 SILENCES_PATH="/api/v2/silences"
+RULES_PATH="/api/v1/rules?type=alert"
 
 # Alerts owned by design: firing is their normal state, or their owner is not
 # the platform. A row here needs a reason a reviewer can check.
@@ -110,7 +123,7 @@ trap cleanup EXIT
 jq -n --arg t "$NOW" "$JQ_DEFS"' $t | epoch' >/dev/null 2>&1 \
   || unusable "BEX_ALERTS_NOW must be an RFC3339 time, got '$NOW'"
 
-am_url=""
+am_url="" prom_url=""
 if [ -z "$FIXTURES" ]; then
   if [ -z "${KUBECONFIG:-}" ] || [ ! -r "$KUBECONFIG" ]; then
     unreadable "no readable kubeconfig: set KUBECONFIG to production's (bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>)"
@@ -118,30 +131,39 @@ if [ -z "$FIXTURES" ]; then
   PF_TIMEOUT=20 pf_start kubectl -n monitoring --request-timeout=20s -- "$AM_SVC" "$AM_PORT" \
     || unreadable "Alertmanager port-forward failed: $pf_error"
   am_url="http://$pf_addr"
+  PF_TIMEOUT=20 pf_start kubectl -n monitoring --request-timeout=20s -- "$PROM_SVC" "$PROM_PORT" \
+    || unreadable "Prometheus port-forward failed: $pf_error"
+  prom_url="http://$pf_addr"
 fi
 
-# read_json <api-path> <file> — Alertmanager's answer (or the fixture file) in
-# $work/<file>. Anything but one JSON array is unreadable.
+# read_json <source> <base-url> <api-path> <file> <jq-test> <expected> — the
+# source's answer (or the fixture file) in $work/<file>. Anything but one JSON
+# value that passes the jq test is unreadable: it is not <expected>.
 read_json() {
-  local dest="$work/$2"
+  local dest="$work/$4"
   if [ -n "$FIXTURES" ]; then
-    cp "$FIXTURES/$2" "$dest" 2>/dev/null || unreadable "$2 is missing from BEX_ALERTS_FIXTURE_DIR"
+    cp "$FIXTURES/$4" "$dest" 2>/dev/null || unreadable "$4 is missing from BEX_ALERTS_FIXTURE_DIR"
   else
-    curl -sS --fail --max-time 20 "$am_url$1" >"$dest" 2>"$work/curl.err" \
-      || unreadable "GET ${1%%\?*} from Alertmanager failed: $(head -1 "$work/curl.err")"
+    curl -sS --fail --max-time 20 "$2$3" >"$dest" 2>"$work/curl.err" \
+      || unreadable "GET ${3%%\?*} from $1 failed: $(head -1 "$work/curl.err")"
   fi
-  jq -se 'length == 1 and (.[0] | type == "array")' "$dest" >/dev/null 2>&1 \
-    || unreadable "$2 is not one JSON array (Alertmanager v2 API output)"
+  jq -se "length == 1 and (.[0] | $5)" "$dest" >/dev/null 2>&1 || unreadable "$4 is not $6"
 }
-read_json "$ALERTS_PATH" alerts.json
-read_json "$SILENCES_PATH" silences.json
+array="one JSON array (Alertmanager v2 API output)"
+read_json Alertmanager "$am_url" "$ALERTS_PATH" alerts.json 'type == "array"' "$array"
+read_json Alertmanager "$am_url" "$SILENCES_PATH" silences.json 'type == "array"' "$array"
+read_json Prometheus "$prom_url" "$RULES_PATH" rules.json \
+  '.status == "success" and ([.data.groups[].rules[]] | length > 0)' "Prometheus's alerting rules (/api/v1/rules output)"
 
-# Classify every firing instance by the silence and allowlist rules; the board
-# rule needs pm-search, so it runs below on what is still unowned.
+# Classify every firing instance by the silence and allowlist rules, and what is
+# left by whether it is only held open; the board rule needs pm-search, so it
+# runs below on what is still unowned. An alert is matched by its whole label
+# set, which Prometheus sends to Alertmanager unchanged.
 allow_json="$(allowlist | awk '{ print $1 }' | jq -R . | jq -sc .)"
-jq -n --slurpfile a "$work/alerts.json" --slurpfile s "$work/silences.json" \
+jq -n --slurpfile a "$work/alerts.json" --slurpfile s "$work/silences.json" --slurpfile r "$work/rules.json" \
   --argjson allow "$allow_json" --arg now "$NOW" --argjson minh "$MIN_AGE_HOURS" "$JQ_DEFS"'
   ($now | epoch) as $now
+  | [$r[0].data.groups[].rules[] | select(.duration > 0) | .alerts[] | select(.keepFiringSince) | .labels] as $ended
   | ($s[0] | map({key: (.id | tostring), value: .}) | from_entries) as $silence
   | [$a[0][]
       | select(.status.state == "active" or .status.state == "suppressed")
@@ -166,6 +188,7 @@ jq -n --slurpfile a "$work/alerts.json" --slurpfile s "$work/silences.json" \
                   elif any((.status.silencedBy // [])[];
                            ($silence[tostring] // {}) | .status.state == "active" and (.comment // "" | tostring | pmid))
                   then "silence"
+                  elif .labels as $l | any($ended[]; . == $l) then "ended"
                   else "unowned" end)}]}
 ' >"$work/classified.json" 2>"$work/jq.err" \
   || unreadable "alerts.json or silences.json is not Alertmanager v2 API output: $(head -1 "$work/jq.err")"
@@ -203,5 +226,5 @@ jq -r --arg h "$MIN_AGE_HOURS" '
   .considered as $c
   | ([$c[] | select(.owner == "unowned") | .name] | unique | length) as $names
   | def count($o): [$c[] | select(.owner == $o)] | length;
-  "alerts-unowned: \($c | length) firing for \($h)h+: \(count("silence")) owned by a silence, \(count("board")) by a board item, \(count("allowlist")) allowlisted, \(count("unowned")) unowned (\($names) line(s)); \(.firing - ($c | length)) firing under \($h)h not considered"
+  "alerts-unowned: \($c | length) firing for \($h)h+: \(count("silence")) owned by a silence, \(count("board")) by a board item, \(count("allowlist")) allowlisted, \(count("ended")) ended and only held open, \(count("unowned")) unowned (\($names) line(s)); \(.firing - ($c | length)) firing under \($h)h not considered"
 ' "$work/owned.json" >&2
