@@ -241,7 +241,9 @@ image:
   # (w8-routine/548) and a stream the edge typed by its first piece
   # (w8-routine/552) read in Cloudflare's order, and the cf-cache-status of an
   # answer Render's edge decodes reads in the place of the field it took out,
-  # over HTTP/2 the Accept-Ranges (w8-routine/554);
+  # over HTTP/2 the Accept-Ranges (w8-routine/554), as its weak ETag and the
+  # vary that edge adds do, by the fields it took out of an answer the app
+  # encoded and of a stream too (w8-routine/558);
   # and with Traefik's proxy patched, so an app's answer the edge cannot pass
   # on gets Render's proxy's empty 502, and its connection wrappers give the
   # socket, and its compress middleware, so an answer's Vary is the one
@@ -270,11 +272,11 @@ image:
   # in an Accept-Encoding names no coding, as there (w8-routine/557)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.45-c7c532455c75. The chart uses the version before
+  # traefik-3.7.17-bex.46-e5a9a0a08fed. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:093f4a985514f3010a81818fb11bbd05c33a71d25ee8ffb0a4f650b31cc3e69f
+  tag: v3.7.17@sha256:83d68925b61f5774d576cbd001438e5e1e6da4181669311b5a385047bdc39133
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
