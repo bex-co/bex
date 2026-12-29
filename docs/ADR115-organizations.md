@@ -107,4 +107,4 @@ Render's org Members page opens **View details** on a member: their workspaces w
 
 - A Scale or Enterprise team runs unlimited workspaces under one org and one plan, with Render's org roles and audit log. The pricing table's `Workspaces`, `Organization user roles` and `Org-level audit logs` rows get a checked disposition (`plan_table_test.go`).
 - `admin from org` is gone from the model; no code ever wrote the tuple it read.
-- SSO, SCIM and domain capture stay out (`.pm/DO_NOT_DO.md`). Enterprise seat-based billing is a follow-up; org-level login settings shipped as D10 (w7/m466).
+- SSO, SCIM and domain capture stay out (`.pm/DO_NOT_DO.md`). Enterprise seat-based billing is not sold (user decision 2026-12-28), so no seat is counted or exempted; org-level login settings shipped as D10 (w7/m466).
