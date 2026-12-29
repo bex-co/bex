@@ -281,6 +281,12 @@
 # closed stream with no frame, the connection not idle while it comes. An
 # app's early answer and the 413 keep the reset (w8-routine/561).
 #
+# patches/0036-net-http-read-which-answers-render-s-edge-decodes-from-the-edge-s-mark.patch
+# reads the answers Render's edge decodes, whose cf-cache-status sits among
+# the app's fields, from the mark traefik-patches/0022 gives them, where any
+# answer whose Vary lists Accept-Encoding read as one, an image whose app sends
+# that Vary itself among them (w8-routine/562).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -440,6 +446,11 @@
 # a client that takes gzip too, where the gzip handler held it for the first
 # piece: one it does not gzip as the app wrote it, an event stream's among
 # them, and one it gzips with its Content-Encoding (w8-routine/560).
+#
+# traefik-patches/0022-middlewares-compress-mark-an-answer-whose-body-render-s-edge-decodes.patch
+# has the compress middleware mark an answer whose body Render's edge decodes,
+# by its type and what the request named, under a key no server writes, for
+# Go's server (patches/0036, w8-routine/562).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.

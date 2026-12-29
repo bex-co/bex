@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 11:16:11 -0800
+Subject: [PATCH 22/22] middlewares/compress: mark an answer whose body
+ Render's edge decodes
+
+Render's proxy compresses an answer by its type, and its edge, Cloudflare,
+decodes that body for a client that does not take Brotli and writes its
+cf-cache-status in the place of the Content-Encoding it took out. Go's
+server told such an answer by its Vary, which an app may send itself on an
+image the proxy passes on as it came (bex w8-routine/562).
+
+varyWriter knows which answers those are, and marks each under "Edge
+Decoded", a key no server writes, for Go's server (patches/0036). One with a
+Content-Range is marked and keeps its length, as before:
+go-httpbin.onrender.com's /response-headers of JSON with one reads
+cf-cache-status where Cloudflare decodes the body (2026-12-29 19:10 UTC).
+---
+ pkg/middlewares/compress/etag.go       |  4 +-
+ pkg/middlewares/compress/frame.go      | 19 ++++++--
+ pkg/middlewares/compress/frame_test.go | 60 +++++++++++++++++++++++++-
+ 3 files changed, 76 insertions(+), 7 deletions(-)
+
+diff --git a/pkg/middlewares/compress/etag.go b/pkg/middlewares/compress/etag.go
+index 1ca3c712..d8eddff6 100644
+--- a/pkg/middlewares/compress/etag.go
++++ b/pkg/middlewares/compress/etag.go
+@@ -58,8 +58,8 @@ func (w *varyWriter) proxyEncodes() bool {
+ 
+ // decodesProxy reports whether Cloudflare decodes the Brotli Render's proxy
+ // gave an answer whose Vary lists the type's Accept-Encoding when listed.
+-func (w *varyWriter) decodesProxy(h http.Header, listed bool) bool {
+-	return listed && !w.asClient && len(h["Content-Range"]) == 0 && !takesCoding(w.acceptEncoding, brotliName)
++func (w *varyWriter) decodesProxy(listed bool) bool {
++	return listed && !w.asClient && !takesCoding(w.acceptEncoding, brotliName)
+ }
+ 
+ // decodedApp reports whether an answer the app encoded, which the proxy
+diff --git a/pkg/middlewares/compress/frame.go b/pkg/middlewares/compress/frame.go
+index 660a3ebc..899337b9 100644
+--- a/pkg/middlewares/compress/frame.go
++++ b/pkg/middlewares/compress/frame.go
+@@ -37,6 +37,15 @@ import (
+ // suspended service's (deploy/gitops/charts/traefik-plugins/clientipheaders).
+ const rndrID = "Rndr-Id"
+ 
++// edgeDecodedKey is the key under which frame marks an answer whose Brotli,
++// Render's proxy's, Cloudflare decodes for the client: Go's server writes
++// cf-cache-status in the place of the Content-Encoding Cloudflare took out
++// (patches/0036, bex w8-routine/562), which it cannot tell by a Vary, since an
++// app may list Accept-Encoding on an answer the proxy passes on as it came,
++// such as an image. It holds a space, so no client or app can send it and Go's
++// server writes it to none.
++const edgeDecodedKey = "Edge Decoded"
++
+ // frame leaves the length out of an answer with code, the header h as it
+ // stands, whose Vary lists the type's Accept-Encoding when listed, where
+ // Render's edge passes it on with none.
+@@ -48,7 +57,12 @@ func (w *varyWriter) frame(h http.Header, code int, listed bool) {
+ 	// whatever the method or the status, nor the app's strong ETag and
+ 	// Accept-Ranges, but on a 204, whose coding it leaves (bex
+ 	// w8-routine/548, etag.go).
+-	decoded := w.decodesProxy(h, listed)
++	decoded := w.decodesProxy(listed)
++	if decoded {
++		h[edgeDecodedKey] = []string{"1"}
++		// A partial answer keeps its length and both fields.
++		decoded = len(h["Content-Range"]) == 0
++	}
+ 	// A stream the proxy left as the app wrote it, which Cloudflare gzips
+ 	// itself (bex w8-routine/552).
+ 	gzipped := len(h[edgeSniffedKey]) > 0 && h.Get(contentEncoding) != ""
+@@ -81,8 +95,7 @@ func bodyAllowed(code int) bool {
+ 
+ // takesCoding reports whether a request's Accept-Encoding values name coding
+ // with a weight above zero. For Brotli ("br") Render's edge then passes its
+-// proxy's body on as it came, as bex's Go reads them (patches/0017,
+-// EdgeTakesBrotli).
++// proxy's body on as it came.
+ func takesCoding(values []string, coding string) bool {
+ 	for _, v := range values {
+ 		for member := range strings.SplitSeq(v, ",") {
+diff --git a/pkg/middlewares/compress/frame_test.go b/pkg/middlewares/compress/frame_test.go
+index ae6bc130..c5a1d9d6 100644
+--- a/pkg/middlewares/compress/frame_test.go
++++ b/pkg/middlewares/compress/frame_test.go
+@@ -7,6 +7,7 @@ import (
+ 	"compress/gzip"
+ 	"crypto/tls"
+ 	"io"
++	"maps"
+ 	"net"
+ 	"net/http"
+ 	"net/http/httptest"
+@@ -323,8 +324,63 @@ func TestFrameBehindTheProxy(t *testing.T) {
+ 	}
+ }
+ 
+-// TestTakesBrotli reads an Accept-Encoding as bex's Go reads it
+-// (patches/0017, edgeTakesBrotli).
++// TestDecodedMark pins the answers varyWriter marks for Go's server as ones
++// whose Brotli, Render's proxy's, Cloudflare decodes, whose cf-cache-status
++// go-httpbin.onrender.com read in the Content-Encoding's place on 2026-12-29,
++// and the ones it does not, which read it after the app's fields: an image and a
++// byte stream whose app lists Accept-Encoding in its Vary itself among them (bex
++// w8-routine/562).
++func TestDecodedMark(t *testing.T) {
++	const jsonType = "application/json; charset=utf-8"
++	testCases := []struct {
++		desc, method, acceptEncoding string
++		contentType                  string
++		header                       http.Header
++		ranged, suspended            bool
++		want                         bool
++	}{
++		{desc: "JSON", contentType: jsonType, want: true},
++		{desc: "JSON to gzip", acceptEncoding: "gzip", contentType: jsonType, want: true},
++		{desc: "JSON with the app's Vary", contentType: jsonType, header: http.Header{vary: {acceptEncoding}}, want: true},
++		{desc: "JSON to br", acceptEncoding: "br", contentType: jsonType},
++		{desc: "JSON to br at no weight", acceptEncoding: "gzip, br;q=0", contentType: jsonType, want: true},
++		{desc: "JSON to a GET with a Range", ranged: true, contentType: jsonType},
++		{desc: "JSON to a GET with a Range, to gzip", ranged: true, acceptEncoding: "gzip", contentType: jsonType},
++		{desc: "JSON to a POST with a Range", method: http.MethodPost, ranged: true, contentType: jsonType, want: true},
++		{desc: "JSON with a Content-Range", contentType: jsonType, header: http.Header{"Content-Range": {"bytes 0-9/99"}}, want: true},
++		{desc: "an image", contentType: "image/png"},
++		{desc: "an image with the app's Vary", contentType: "image/png", header: http.Header{vary: {acceptEncoding}}},
++		{desc: "an image with the app's Vary, to gzip", acceptEncoding: "gzip", contentType: "image/png", header: http.Header{vary: {acceptEncoding}}},
++		{desc: "a byte stream with the app's Vary, to a POST", method: http.MethodPost, contentType: "application/octet-stream", header: http.Header{vary: {acceptEncoding}}},
++		{desc: "an answer the app encoded", contentType: jsonType, header: http.Header{edgeEncodedKey: {gzipName}, contentEncoding: {gzipName}}},
++		{desc: "a suspended service's page", contentType: "text/html", suspended: true},
++	}
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			t.Parallel()
++
++			next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++				h := rw.Header()
++				maps.Copy(h, test.header)
++				h.Set(contentType, test.contentType)
++				_, _ = io.WriteString(rw, strings.Repeat("bex decoded probe line\n", 20))
++			})
++			req := testhelpers.MustNewRequest(cmp.Or(test.method, http.MethodGet), "http://probe/", nil)
++			if test.acceptEncoding != "" {
++				req.Header.Set(acceptEncoding, test.acceptEncoding)
++			}
++			if test.ranged {
++				req.Header.Set("Range", "bytes=0-9")
++			}
++			rw := httptest.NewRecorder()
++			frameEdge(t, next, func(*http.Request) bool { return test.suspended }).ServeHTTP(rw, req)
++			assert.Equal(t, test.want, len(rw.Header()[edgeDecodedKey]) > 0)
++		})
++	}
++}
++
++// TestTakesBrotli pins the Accept-Encodings to which Render's edge passes its
++// proxy's Brotli on as it came.
+ func TestTakesBrotli(t *testing.T) {
+ 	for values, want := range map[string]bool{
+ 		"":                        false,
