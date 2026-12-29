@@ -176,6 +176,16 @@ class ProbeSteps(unittest.TestCase):
         self.assertEqual(returned, 1, log)
         self.assert_public(log, "the log")
 
+    def test_the_fixture_audit_lists_a_workspace_by_the_sweeps_own_predicate(self):
+        sweep = (ROOT / "scripts/ops/verify-sandbox-isolation-live.sh").read_text()
+        where, = re.findall(r"^SELECT t\.id.*?\nWHERE (.*?)\nORDER BY", sweep, re.M | re.S)
+        # The audit follows a run, so it takes the sweep's predicate without its age limit.
+        aged = "  AND t.created_at < now() - make_interval(secs => :stale)\n"
+        audit = next(s for s in steps("isolation-matrix", "isolation-matrix")
+                     if s.get("name") == "Audit for leftover fixtures")["run"]
+        arms = [" ".join(arm.split()) for arm in re.findall(r"FROM tenants\b(.*?)UNION ALL", audit, re.S)]
+        self.assertEqual(arms, ["t WHERE " + " ".join(where.replace(aged, "").split())])
+
     def test_the_canarys_outputs_reach_later_steps_as_text(self):
         every = steps("ssh-edge-liveness", "tenant-view-liveness")
         later = [s for s in every if s.get("if") == "steps.probe.outputs.down == 'true'"]

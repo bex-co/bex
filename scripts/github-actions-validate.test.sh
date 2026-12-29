@@ -309,6 +309,9 @@ assert "the admin.conf fetch makes a job production" 1 "$(body "      - env:
 assert "-o before the resource still reads nodes" 1 "$(prod_job "      - run: kubectl -n bex-system get -o name nodes")" '`kubectl get`'
 assert "-o before the verb still describes pods" 1 "$(prod_job "      - run: kubectl -o yaml -n auth describe pods")" '`kubectl describe`'
 assert "a platform component's logs fail (they carry what tenants sent)" 1 "$(prod_job "      - run: kubectl -n bex-system logs deploy/bex-api --tail=30")" '`kubectl logs`'
+assert "a command run in a platform pod fails" 1 "$(prod_job "      - run: |
+          kubectl -n bex-system exec -i \"\$primary\" -c postgres -- \\
+            psql -At -d bex -c \"SELECT 1\"")" 'ci.yml:7: job x: `kubectl exec`'
 assert "stdout sent to stderr still reaches the log" 1 "$(prod_job "      - run: kubectl get pods -A >&2")" '`kubectl get`'
 assert "a --public-log script called without it fails" 1 "$(prod_job "      - run: bash scripts/ops/cluster-diagnose.sh \"\$SID\"")" \
   'scripts/ops/cluster-diagnose.sh supports --public-log'
@@ -325,6 +328,9 @@ assert "redacted, captured, redirected and platform reads pass" 0 "$(prod_job " 
           kubectl -n auth describe deploy openfga | tail -20
           kubectl -n bex-system logs deploy/bex-api --tail=30 | python3 scripts/ops/lib/public_log.py
           kubectl get pods -A 2>&1 | python3 scripts/ops/lib/public_log.py
+          kubectl -n bex-system exec deploy/bex-api -c api -- /api version | python3 scripts/ops/lib/public_log.py
+          kubectl -n bex-system exec deploy/bex-api -c api -- /api version >\"\$RUNNER_TEMP/version\"
+          v=\"\$(kubectl -n bex-system exec deploy/bex-api -c api -- /api version)\"
           kubectl apply -f manifest.yaml
           bash scripts/ops/cluster-diagnose.sh \"\$SID\" --public-log")"
 assert "a reviewed public-log comment passes" 0 "$(prod_job "      - run: |

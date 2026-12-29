@@ -4,13 +4,13 @@
 This repository is public, so every Actions log is too (w5/m501, ADR019
 §Decision 5). In a job that holds production credentials (a production-*
 environment, or the admin.conf fetch), a kubectl read (get, describe, logs,
-top, events, wait) whose output reaches the log fails unless it
+exec, top, events, wait) whose output reaches the log fails unless it
   - is captured ($(...), <(...), backticks) or redirected to a file,
   - ends its pipeline in scripts/ops/lib/public_log.py, or in grep -q, wc, a
     `while read` loop or a redirect,
   - reads one platform namespace by literal -n, with no -A, no -o wide, and
-    neither nodes, Machines, `describe pod` nor logs (they name nodes and
-    addresses, or carry whatever tenants sent), or
+    neither nodes, Machines, `describe pod`, logs nor exec (they name nodes
+    and addresses, or carry whatever tenants sent or stored), or
   - sits under a reviewed `# public-log: <reason>` comment.
 A script that offers --public-log is called with it. Scripts a job runs are
 reviewed, not parsed: their output goes through public_log.py.
@@ -26,7 +26,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "ops" / "lib"))
 from public_log import COMPONENT_NAMESPACES  # noqa: E402
 
-READ_VERBS = {"get", "describe", "logs", "top", "events", "wait"}
+READ_VERBS = {"get", "describe", "logs", "exec", "top", "events", "wait"}
 # Options that take the next word as their value.
 VALUE_OPTS = {
     "-n", "--namespace", "--context", "--kubeconfig", "--request-timeout", "--as",
@@ -137,7 +137,7 @@ def parse(args: list[str]) -> dict:
 def platform_scoped(cmd: dict) -> bool:
     if cmd["all"] or cmd["wide"] or cmd["ns"] not in COMPONENT_NAMESPACES:
         return False
-    if cmd["verb"] == "logs":
+    if cmd["verb"] in ("logs", "exec"):
         return False
     resource = cmd["resource"] or ""
     if NODE_RESOURCES.match(resource):
