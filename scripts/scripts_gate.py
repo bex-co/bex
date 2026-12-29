@@ -19,8 +19,9 @@ mostly a script left in or missing from scripts/manual-scripts.txt, an unpinned 
 a changed script. ship-gates.sh runs this for a push that runs scripts.yml, from its tree at HEAD:
 
   - scripts.yml's static checks (CHECKS) that the tree's scripts.yml runs, at once:
-    github-actions-validate.sh only when the push changes .github/ or scripts/, the image digest-pin
-    guard on the changed files alone, the CSI pin when its file exists;
+    github-actions-validate.sh only when the push changes .github/ or scripts/, the image build context
+    guard when it changes lego/ or the guard, the image digest-pin guard on the changed files alone, the
+    CSI pin when its file exists;
   - the fast tests the push can break (run_tests.py --changed), with no GOFLAGS, KUBECONFIG or
     BEX_SHIP_GATES_* of the gate's. The slowest are left to CI, each named with its command, but for
     run_tests.py's BY_READS: clusterapi-validate.test.sh runs here too when the push changes it, its
@@ -60,7 +61,8 @@ import run_tests  # noqa: E402
 
 WORKFLOW = ".github/workflows/scripts.yml"
 # scripts.yml's static checks by its step names, each with the file it runs and its command, run from the
-# tree's root as the steps run them; plan() adds the CSI pin, the Actions guard, ShellCheck and the image pin guard.
+# tree's root as the steps run them; plan() adds the CSI pin, the Actions guard, the image build
+# context guard, ShellCheck and the image pin guard.
 CHECKS = [
     ("Every script has a caller or a review date", "scripts/script_callers.py",
      ["python3", "-B", "scripts/script_callers.py"]),
@@ -114,6 +116,9 @@ def plan(paths: list[str], tracked: set[str], repo: pathlib.Path, tests: bool) -
     if any(path.startswith((".github/", "scripts/")) for path in paths):
         found.append(Job("GitHub Actions SHA-pin + inventory guard", "scripts/github-actions-validate.sh",
                          ["bash", "scripts/github-actions-validate.sh"]))
+    if any(path.startswith(("lego/", "scripts/image_context_guard.py")) for path in paths):
+        found.append(Job("Image build context holds every embedded file", "scripts/image_context_guard.py",
+                         ["python3", "-B", "scripts/image_context_guard.py"]))
     # The one check that takes half a minute, on what it alone reads.
     if any(path.endswith(".sh") or path in (".shellcheckrc", "scripts/githooks/pre-push") for path in paths):
         found.append(Job("Production script shellcheck", "scripts/shellcheck-validate.sh",

@@ -47,7 +47,7 @@ CHECK_FILES = {"scripts/script_callers.py": "python3", "scripts/run_tests.py": "
                "scripts/platform-deprecations-validate.sh": "bash", "scripts/ci-schedule-drift.sh": "bash",
                "scripts/build-toolchain-freshness.sh": "bash", "scripts/github-actions-validate.sh": "bash",
                "scripts/image-pin-validate.sh": "bash", "scripts/shellcheck-validate.sh": "bash",
-               "scripts/ops/install-hcloud-csi.sh": "bash"}
+               "scripts/ops/install-hcloud-csi.sh": "bash", "scripts/image_context_guard.py": "python3"}
 
 
 class Gate(unittest.TestCase):
@@ -103,7 +103,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(code, 0, err)
         log = self.ran()
         for path in CHECK_FILES:
-            if path != "scripts/ops/install-hcloud-csi.sh":
+            if path not in ("scripts/ops/install-hcloud-csi.sh", "scripts/image_context_guard.py"):
                 self.assertIn(f"{os.path.basename(path)} ", log)
         self.assertIn(f"skill-layout-validate.sh  {self.repo}", log)
         # The pin guard reads only the changed files, given on stdin.
@@ -121,6 +121,21 @@ class Gate(unittest.TestCase):
         self.assertNotIn("github-actions-validate.sh", self.ran())
         self.assertNotIn("shellcheck-validate.sh", self.ran())
         self.assertIn("install-hcloud-csi.sh validate-pin", self.ran())
+
+    def test_the_image_context_guard_runs_for_a_push_that_changes_what_the_images_build_from(self):
+        self.write("deploy/x.yaml", "a: b\n")
+        self.commit("no Go module")
+        code, err = self.gate()
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("image_context_guard.py", self.ran())
+        self.write("lego/backend/internal/x/texts.json", "{}\n")
+        self.write("findings/image_context_guard.py", "lego/backend/internal/x/x.go:37 embeds texts.json\n")
+        self.commit("an embedded file .dockerignore leaves out")
+        code, err = self.gate()
+        self.assertEqual(code, 1, err)
+        self.assertIn("Image build context holds every embedded file fails, and passes at the merge base: fix it and "
+                      "amend (run it with: python3 -B scripts/image_context_guard.py)", err)
+        self.assertIn("lego/backend/internal/x/x.go:37 embeds texts.json", err)
 
     def test_a_check_the_push_breaks_refuses_it_naming_the_new_line(self):
         self.write("findings/skill-layout-validate.sh", "FAIL: skill x has no description\n")
@@ -304,9 +319,9 @@ class RealTree(unittest.TestCase):
         workflow = (HERE.parent / scripts_gate.WORKFLOW).read_text()
         steps = {line.split("- name:", 1)[1].strip().strip("\"'") for line in workflow.splitlines()
                  if line.strip().startswith("- name:")}
-        jobs, _ = scripts_gate.plan(["scripts/x.sh"], set(), HERE.parent, tests=False)
+        jobs, _ = scripts_gate.plan(["scripts/x.sh", "lego/x.go"], set(), HERE.parent, tests=False)
         here = {job.name for job in jobs}
-        self.assertEqual(len(here), len(scripts_gate.CHECKS) + 4, "a check scripts.yml no longer runs")
+        self.assertEqual(len(here), len(scripts_gate.CHECKS) + 5, "a check scripts.yml no longer runs")
         self.assertEqual(steps - here - scripts_gate.NOT_HERE.keys(), set(), "a step neither runs here nor is placed")
         self.assertEqual((here | scripts_gate.NOT_HERE.keys()) - steps, set(), "a check or placement names no step")
 

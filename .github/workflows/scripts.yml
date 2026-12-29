@@ -208,6 +208,10 @@ jobs:
             lego/operator/go.sum
             lego/types/go.sum
             lego/backend/go.sum
+      # lego/.dockerignore names each file a //go:embed needs, and one it misses
+      # fails only the image build: eleven fixes from 2026-07 to 2026-12.
+      - name: Image build context holds every embedded file
+        run: python3 -B scripts/image_context_guard.py
       - name: Install ShellCheck
         env:
           GH_TOKEN: ${{ github.token }}
