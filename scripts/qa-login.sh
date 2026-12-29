@@ -50,7 +50,8 @@
 # untouched), keep it waiting, and pass the URL it prints; it saves its token
 # once this prints. Never print the URL or its code.
 #
-# Reads QA_EMAIL/QA_PASSWORD from the environment, .env, or muse.env, completes the
+# Reads QA_EMAIL/QA_PASSWORD from the environment, .env, or muse.env (only those
+# two names, and a file that other users can read is refused), completes the
 # Kratos password login against $KRATOS_PUB, and writes OUT: a Playwright
 # storage-state file (cookies only, mode 600) that /qa-find-bugs restores with
 # the browser_set_storage_state MCP tool. Credentials go to curl by file, never
@@ -217,16 +218,25 @@ sys.stdout.write(value)
 ' "$LOGIN_CHALLENGE")"
 fi
 
+# Precedence: environment, then .env, then muse.env (both gitignored by *.env).
+# Each value is read in a subshell, so nothing else in those files reaches this
+# script's children.
 load_qa_env() {
-  # Precedence: environment, then .env, then muse.env (both gitignored by *.env).
-  local f
-  for f in .env muse.env; do
+  local f name value missing=()
+  for name in QA_EMAIL QA_PASSWORD; do
+    [ -n "${!name:-}" ] || missing+=("$name")
+  done
+  for f in ./.env ./muse.env; do
     [ -n "${QA_EMAIL:-}" ] && [ -n "${QA_PASSWORD:-}" ] && break
     [ -f "$f" ] || continue
-    set -a
-    # shellcheck disable=SC1090
-    . "./$f"
-    set +a
+    . scripts/ops/lib/env-file.sh
+    for name in "${missing[@]}"; do
+      value="$(bex_load_env "$f" >/dev/null && printf '%s' "${!name:-}")" || {
+        echo "error: could not load $f" >&2
+        exit 1
+      }
+      [ -z "$value" ] || printf -v "$name" '%s' "$value"
+    done
   done
   [ -n "${QA_EMAIL:-}" ] && [ -n "${QA_PASSWORD:-}" ] || {
     echo "error: QA_EMAIL/QA_PASSWORD are unset or empty — fill them in .env or muse.env (names live in .env.example)" >&2

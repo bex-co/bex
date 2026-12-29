@@ -677,7 +677,7 @@ verify_store() {
   raccess="$(eval "printf '%s' \"\${BEX_BACKUP_READER_${up}_ACCESS_KEY_ID:-}\"")"
   rsecret="$(eval "printf '%s' \"\${BEX_BACKUP_READER_${up}_SECRET_ACCESS_KEY:-}\"")"
   [ -n "$raccess" ] && [ -n "$rsecret" ] || {
-    echo "error: reader credential for $store not in env; source $READER_FILE (or .env) first" >&2; exit 1; }
+    echo "error: reader credential for $store not in env; load $READER_FILE (or .env) with bex_load_env (scripts/ops/lib/env-file.sh) first" >&2; exit 1; }
 
   probe="s3://$BUCKET/$prefix/.bex-security-probe/$(date -u +%Y%m%dT%H%M%SZ)-$$"
   printf 'backup credential matrix (%s, prefix %s)\n' "$store" "$prefix"

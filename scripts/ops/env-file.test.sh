@@ -35,8 +35,81 @@ got="$(bex_load_env "$f" && bash -c 'printf %s "${BEX_LOAD_PROBE:-}"')"
 if [ "$got" = loaded ]; then echo "ok: bex_load_env exports loaded assignments"; else echo "FAIL: bex_load_env did not export (got '$got')" >&2; fails=$((fails + 1)); fi
 
 # No script loads .env except through bex_load_env.
-direct="$(cd "$here/../.." && grep -nE '(^|[;&|[:space:]])(\.|source)[[:space:]]+("?\./\.env"?|"\$repo_root/\.env"|"\$env_file"|"\$ENV_FILE")([[:space:];]|$)' scripts/*.sh scripts/lib/*.sh scripts/ops/*.sh scripts/ops/lib/*.sh | grep -v '^scripts/ops/lib/env-file.sh:' || true)"
-if [ -z "$direct" ]; then echo "ok: every .env load goes through bex_load_env"; else
-  echo "FAIL: .env sourced directly (use bex_load_env from scripts/ops/lib/env-file.sh):" >&2; printf '  %s\n' "$direct" >&2; fails=$((fails + 1)); fi
+#
+# direct_loads FILE...: "<file> <argument>" for each `.` or `source` that starts
+# a command and is given a variable or a name with .env in it. A path that ends
+# in a fixed name (. "$here/lib/port-forward.sh") is a library.
+direct_loads() {
+  python3 - "$@" <<'PY'
+import re, sys
+load = re.compile(r"""(?:^|[;&|(){!'"`]|\b(?:then|do|else|if|while|until|command|builtin)\s)\s*(?:\.|source)\s+
+                      ((?:<\([^)]*\)|"[^"]*"|'[^']*'|[^\s"';&|()<>])+)""", re.VERBOSE)
+for path in sys.argv[1:]:
+    for line in open(path, encoding="utf-8"):
+        if line.lstrip().startswith("#"):
+            continue
+        for word in load.findall(line):
+            if ".env" in word or re.search(r"\$[\w{@*]", word.rsplit("/", 1)[-1]):
+                print(path, word)
+PY
+}
+
+# The check sees each spelling of a load, and passes a library.
+cat >"$tmp/loads.sh" <<'EOF'
+. "./$f"
+  source ./.env
+set -a; . .env; set +a
+[ -f "$x" ] && . "$repo_root/.env"
+if . "${file}"; then . '.env'; fi
+bash -c 'set -a; . "$1"' _ .env
+. scripts/ops/lib/env-file.sh && source "$ENVDIR/ports.env"
+source <(grep QA_ .env)
+EOF
+cat >"$tmp/libraries.sh" <<'EOF'
+# . "./$f" in a comment
+. "$here/lib/env-file.sh" && bex_load_env ./.env
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/curl-auth.sh"
+jq '. + $payload | if . == $x then . else . end' "$f.env"
+EOF
+cat >"$tmp/want" <<'EOF'
+loads.sh "./$f"
+loads.sh ./.env
+loads.sh .env
+loads.sh "$repo_root/.env"
+loads.sh "${file}"
+loads.sh '.env'
+loads.sh "$1"
+loads.sh "$ENVDIR/ports.env"
+loads.sh <(grep QA_ .env)
+EOF
+if (cd "$tmp" && direct_loads loads.sh libraries.sh | diff want - >&2); then echo "ok: the check sees each spelling of a direct load"; else
+  echo "FAIL: the check misses a direct load, or takes a library for one (above)" >&2; fails=$((fails + 1)); fi
+
+# Reviewed: an env file of a local harness or of the run itself, or a snippet
+# that a test runs. None is .env.
+reviewed=(
+  'scripts/cli-compat.sh "$CLI_KEY_ENV"'
+  'scripts/dev-env.sh "$AGENTDIR/github-app.env"'
+  'scripts/dev-env.sh "$ENVDIR/override.env"'
+  'scripts/dev-env.test.sh "$envs/$n"'
+  'scripts/gitops-checks.test.sh "$2"'
+  'scripts/gitops-checks.test.sh "$check"'
+  'scripts/ops/lib/port-forward.test.sh "$1"'
+  'scripts/ops/lib/verify-drop-record.test.sh "$1"'
+  'scripts/s3-contract.sh "$state/server.env"'
+  'scripts/ssh-verify.sh "$tmp/agent.env"'
+  'scripts/verify-bootstrap-secret.test.sh "$1"'
+)
+cd "$here/../.."
+scripts=()
+while IFS= read -r f; do
+  case "$f" in scripts/ops/lib/env-file.sh | scripts/ops/env-file.test.sh) continue ;; esac
+  [ ! -f "$f" ] || scripts+=("$f")
+done < <(git ls-files 'scripts/*.sh' scripts/githooks)
+direct_loads "${scripts[@]}" | LC_ALL=C sort -u >"$tmp/direct"
+if printf '%s\n' "${reviewed[@]}" | diff - "$tmp/direct" >"$tmp/diff"; then echo "ok: every .env load goes through bex_load_env"; else
+  echo "FAIL: the files that scripts source directly differ from the reviewed list above:" >&2
+  sed -n 's/^> /  new, use bex_load_env from scripts\/ops\/lib\/env-file.sh for .env: /p; s/^< /  gone, drop it from the list: /p' "$tmp/diff" >&2
+  fails=$((fails + 1)); fi
 
 [ "$fails" -eq 0 ] && echo "PASS: env-file.sh" || { echo "FAIL: $fails case(s)" >&2; exit 1; }

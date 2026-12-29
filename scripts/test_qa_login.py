@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import stat
 import subprocess
@@ -75,7 +76,9 @@ else:
     assert "--data-binary" not in options, "redirect forwarded password body"
 assert os.environ["QA_PASSWORD"] not in " ".join(args), "password in argv"
 assert os.environ["QA_EMAIL"] not in " ".join(args), "email in argv"
-calls.append({"url": url, "argv": args})
+calls.append({"url": url, "argv": args, "names": sorted(os.environ)})
+if step.get("password"):
+    calls[-1]["submitted"] = [body["identifier"], body["password"]]
 log.write_text(json.dumps(calls))
 if "-c" in options:
     jar = Path(options["-c"])
@@ -158,9 +161,10 @@ class QALoginTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        (self.root / "scripts").mkdir()
         (self.root / "bin").mkdir()
-        shutil.copyfile(SCRIPT, self.root / "scripts/qa-login.sh")
+        (self.root / "scripts/ops/lib").mkdir(parents=True)
+        for script in ("qa-login.sh", "ops/lib/env-file.sh"):
+            shutil.copyfile(SCRIPT.parent / script, self.root / "scripts" / script)
         self.mock = self.root / "bin/curl"
         self.mock.write_text(MOCK_CURL)
         self.mock.chmod(0o755)
@@ -202,6 +206,47 @@ class QALoginTest(unittest.TestCase):
         for path in (state, jar):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         return state, jar
+
+    def write_env_file(self, name, mode=0o600, **values):
+        path = self.root / name
+        path.write_text("".join(f"{key}={shlex.quote(value)}\n" for key, value in values.items()))
+        path.chmod(mode)
+
+    def test_a_login_takes_only_the_two_qa_values_from_the_env_file(self):
+        del self.env["QA_EMAIL"], self.env["QA_PASSWORD"]
+        others = {"HCLOUD_TOKEN": "h", "BAO_ROOT_TOKEN": "b"}
+        for name in others:
+            self.env.pop(name, None)
+        self.write_env_file(".env", QA_EMAIL=EMAIL, QA_PASSWORD=PASSWORD, **others)
+        self.run_login([flow(), submit(), whoami()])
+        for call in json.loads((self.root / "calls.json").read_text()):
+            self.assertEqual({"QA_EMAIL", "QA_PASSWORD", *others} & set(call["names"]), {"QA_EMAIL", "QA_PASSWORD"})
+
+    def test_an_env_file_that_others_can_read_is_refused_before_any_request(self):
+        del self.env["QA_EMAIL"], self.env["QA_PASSWORD"]
+        for name in (".env", "muse.env"):
+            with self.subTest(name):
+                self.write_env_file(name, 0o644, QA_EMAIL=EMAIL, QA_PASSWORD=PASSWORD)
+                result = self.run_login([], ok=False)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"chmod 600 ./{name}", result.stderr)
+                (self.root / name).unlink()
+
+    def test_the_environment_wins_over_the_env_file_and_that_over_muse_env(self):
+        def values(email, password):
+            return {"QA_EMAIL": email, "QA_PASSWORD": password}
+        ours, other, blank = values(EMAIL, PASSWORD), values("other@example.test", "other"), values("", "")
+        for environment, env_file, muse in (
+                (ours, other, other), ({"QA_EMAIL": EMAIL}, values("other@example.test", PASSWORD), other),
+                ({}, ours, other), (blank, blank, ours), ({}, values("other@example.test", ""), ours)):
+            with self.subTest(environment=environment, env_file=env_file, muse=muse):
+                self.env = {**{k: v for k, v in self.env.items() if k not in ours}, **environment}
+                self.write_env_file(".env", **env_file)
+                self.write_env_file("muse.env", **muse)
+                self.run_login([flow(), submit(), whoami()])
+                calls = json.loads((self.root / "calls.json").read_text())
+                self.assertEqual(calls[1]["submitted"], [EMAIL, PASSWORD])
+                (self.root / "calls.json").unlink()  # the mock replays steps by call count
 
     def test_ordinary_login_preserves_state_and_jar(self):
         result = self.run_login([flow(), submit(), whoami()], "custom/state.json")
