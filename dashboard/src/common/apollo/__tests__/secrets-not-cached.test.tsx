@@ -298,7 +298,7 @@ describe("a secret is never written to the Apollo cache", () => {
       expect(result.current.attempt?.clientSecret).toBe(SECRET),
     );
     await settle();
-    expect(names().toSorted()).toEqual([
+    expect(names().sort()).toEqual([
       "WorkspaceCreationAttempt",
       "WorkspaceCreationPolicy",
     ]);
