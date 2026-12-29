@@ -427,6 +427,12 @@
 # for a client that names none of its coding, "*" or not, and a HEAD's then
 # names no gzip (w8-routine/557).
 #
+# traefik-patches/0021-middlewares-compress-send-a-header-flushed-before-its-body-at-once-as-render-s-edge-does.patch
+# has the compress middleware send a header flushed before its body at once to
+# a client that takes gzip too, where the gzip handler held it for the first
+# piece: one it does not gzip as the app wrote it, an event stream's among
+# them, and one it gzips with its Content-Encoding (w8-routine/560).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #

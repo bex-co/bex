@@ -1,0 +1,448 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 08:40:00 -0800
+Subject: [PATCH 21/21] middlewares/compress: send a header flushed before its
+ body at once, as Render's edge does
+
+Render's edge sends the header of an event stream at once to every client,
+15 seconds ahead of agent-scraper-mcp.onrender.com's first event and at
+least 6 ahead of tracemind-mcp.onrender.com's (2026-12-29 16:12-16:22 UTC,
+bex w8-routine/560, docs/render-artifacts/edge-headers.md). Render's proxy
+names its Brotli as the header of a type it compresses is written, and
+flushes the two ahead of the first piece: 38 of 120 Brotli bodies of a typed
+stream on go-httpbin.onrender.com and httpbin-1.onrender.com start with the
+empty block of such a flush. gzhttp ignores a flush with nothing written, so
+a client that takes gzip read the header of a stream the app types only with
+its first piece, however late, where a client that names no coding read it
+at once.
+
+gzipStatusWriter now sends such a header at once, whatever its type. One the
+edge does not gzip, by its type, its status, its length or its
+Cache-Control, goes as the app wrote it, and its body after it. One the edge
+gzips names gzip, and gzipStatusWriter gzips the body itself as it comes, in
+the gzip handler's place, whose writer starts only with a body. The room the
+writer takes of the codec budget is taken as the header goes out, since the
+header names the coding. A write of no byte no longer reaches the gzip
+handler, which would take the mark of an answer to pass on out of it.
+---
+ pkg/middlewares/compress/budget_test.go |  89 ++++++++++++++++---
+ pkg/middlewares/compress/sniff_test.go  | 113 +++++++++++++++++++++---
+ pkg/middlewares/compress/status.go      |  94 ++++++++++++++++----
+ 3 files changed, 251 insertions(+), 45 deletions(-)
+
+diff --git a/pkg/middlewares/compress/budget_test.go b/pkg/middlewares/compress/budget_test.go
+index 8ac5a99a..acdb1fa3 100644
+--- a/pkg/middlewares/compress/budget_test.go
++++ b/pkg/middlewares/compress/budget_test.go
+@@ -164,7 +164,8 @@ func gzipOnce(t *testing.T, level int, body []byte) []byte {
+ 
+ // bex: an answer takes room only when the middleware may gzip it: not for a
+ // type it passes on, a body shorter than it gzips, a status Render's edge
+-// does not gzip, an answer with no body yet or one the app encoded.
++// does not gzip or one the app encoded. One whose header goes out ahead of
++// its body takes its room then, with the coding it names (w8-routine/560).
+ func TestWhatTakesRoom(t *testing.T) {
+ 	long, short := page(8<<10), page(40)
+ 	testCases := []struct {
+@@ -182,7 +183,9 @@ func TestWhatTakesRoom(t *testing.T) {
+ 		{desc: "a short page with its length", body: short, sized: true},
+ 		{desc: "a 500", status: http.StatusInternalServerError, body: long},
+ 		{desc: "a page the app encoded", contentEncoding: brotliName, body: long},
+-		{desc: "a stream that has sent nothing"},
++		{desc: "a page that has sent nothing", takes: true},
++		{desc: "an event stream that has sent nothing", contentType: "text/event-stream"},
++		{desc: "a 500 that has sent nothing", status: http.StatusInternalServerError},
+ 	}
+ 	for _, test := range testCases {
+ 		t.Run(test.desc, func(t *testing.T) {
+@@ -214,19 +217,77 @@ func TestWhatTakesRoom(t *testing.T) {
+ 	}
+ }
+ 
++// bex: a header that goes out ahead of its body names gzip only while its
++// workspace's share of the budget has room for a writer: past half of it the
++// light one's, and past the whole it names none and the body goes as the app
++// wrote it. What the header took is given back once the answer ends
++// (w8-routine/560).
++func TestAHeaderAheadOfItsBodyStaysUnderTheBudget(t *testing.T) {
++	body := page(64 << 10)
++	edge := budgetEdge(t, http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++		rw.Header().Set(contentType, "text/html")
++		assert.NoError(t, http.NewResponseController(rw).Flush())
++		_, _ = rw.Write(body)
++	}))
++	process := codecbudget.Process
++	used, share := process.Used(), process.Limit()/4
++	others := process.For(codecbudget.WithWorkspace(t.Context(), "tea-ahead"))
++	defer others.Release()
++	for _, test := range []struct {
++		desc         string
++		held         int64
++		mark         codecbudget.Mark
++		fell         codecbudget.Fallback
++		wantEncoding string
++	}{
++		{desc: "with room", wantEncoding: gzipName},
++		{desc: "past half of the share", held: share / 2, mark: codecbudget.Half, fell: codecbudget.Light, wantEncoding: gzipName},
++		{desc: "past the share", held: share, mark: codecbudget.Whole, fell: codecbudget.Plain},
++	} {
++		if test.held > 0 {
++			require.True(t, others.Hold(test.held, test.mark), test.desc)
++		}
++		before := process.FellBack(test.fell)
++		req := testhelpers.MustNewRequest(http.MethodGet, edge.URL, nil)
++		req.Header.Set(acceptEncoding, gzipName)
++		req.Header.Set("X-Workspace", "tea-ahead")
++		resp, err := edge.Client().Do(req)
++		require.NoError(t, err)
++		got, err := io.ReadAll(resp.Body)
++		require.NoError(t, err)
++		require.NoError(t, resp.Body.Close())
++		assert.Equal(t, test.wantEncoding, resp.Header.Get(contentEncoding), test.desc)
++		assert.Equal(t, []string{acceptEncoding}, resp.Header.Values(vary), test.desc)
++		if test.wantEncoding != "" {
++			got = gunzip(t, got)
++		}
++		assert.True(t, bytes.Equal(body, got), test.desc)
++		if test.held > 0 {
++			assert.EqualValues(t, 1, process.FellBack(test.fell)-before, test.desc)
++		}
++	}
++	others.Release()
++	assert.Eventually(t, func() bool { return process.Used() == used }, 10*time.Second, 10*time.Millisecond)
++}
++
+ // bex: a handler that panics, as the proxy does when a client goes away
+ // partway through an answer, gives back what its writer held.
+ func TestAPanicGivesTheRoomBack(t *testing.T) {
+-	used := codecbudget.Process.Used()
+-	handler, err := New(t.Context(), http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+-		rw.Header().Set(contentType, "text/html")
+-		_, _ = rw.Write(page(8 << 10))
+-		assert.Greater(t, codecbudget.Process.Used(), used)
+-		panic(http.ErrAbortHandler)
+-	}), dynamic.Compress{Encodings: []string{gzipName}}, "test")
+-	require.NoError(t, err)
+-	req := testhelpers.MustNewRequest(http.MethodGet, "http://probe.onbex.co", nil)
+-	req.Header.Set(acceptEncoding, gzipName)
+-	assert.PanicsWithValue(t, http.ErrAbortHandler, func() { handler.ServeHTTP(httptest.NewRecorder(), req) })
+-	assert.Equal(t, used, codecbudget.Process.Used())
++	for _, ahead := range []bool{false, true} {
++		used := codecbudget.Process.Used()
++		handler, err := New(t.Context(), http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++			rw.Header().Set(contentType, "text/html")
++			if ahead {
++				assert.NoError(t, http.NewResponseController(rw).Flush())
++			}
++			_, _ = rw.Write(page(8 << 10))
++			assert.Greater(t, codecbudget.Process.Used(), used)
++			panic(http.ErrAbortHandler)
++		}), dynamic.Compress{Encodings: []string{gzipName}}, "test")
++		require.NoError(t, err)
++		req := testhelpers.MustNewRequest(http.MethodGet, "http://probe.onbex.co", nil)
++		req.Header.Set(acceptEncoding, gzipName)
++		assert.PanicsWithValue(t, http.ErrAbortHandler, func() { handler.ServeHTTP(httptest.NewRecorder(), req) })
++		assert.Equal(t, used, codecbudget.Process.Used(), "header ahead of the body: %v", ahead)
++	}
+ }
+diff --git a/pkg/middlewares/compress/sniff_test.go b/pkg/middlewares/compress/sniff_test.go
+index fd831f71..ab99facd 100644
+--- a/pkg/middlewares/compress/sniff_test.go
++++ b/pkg/middlewares/compress/sniff_test.go
+@@ -294,19 +294,37 @@ func TestSniffedStreamAsRenderEdge(t *testing.T) {
+ 	}
+ }
+ 
+-// TestLaggingStreamHeader pins the header of a stream with no type whose
+-// first piece has not come when the proxy flushes it: Render's proxy, Go's
+-// httputil.ReverseProxy, sends it at once with no type, and Cloudflare
+-// encodes no answer with none, so it reaches a client that takes gzip before
+-// the piece, with no Vary, and the body as the app wrote it (bex
+-// w8-routine/552). A header the edge does not gzip by its status goes the
+-// same way, and one no body follows ends whole.
++// TestLaggingStreamHeader pins the header of an answer whose first piece has
++// not come when the proxy flushes it, which reaches a client that takes gzip
++// before the piece, as it does one that names no coding.
++//
++// With no type, Render's proxy, Go's httputil.ReverseProxy, sends it at once
++// with none, and Cloudflare encodes no answer with none, so it has no Vary and
++// the body goes as the app wrote it (bex w8-routine/552). An event stream's,
++// a type Render's edge does not encode, comes at once to every client
++// (agent-scraper-mcp.onrender.com and tracemind-mcp.onrender.com, 2026-12-29,
++// bex w8-routine/560), and any other the edge does not gzip, by its type, its
++// status, its length or its Cache-Control, goes the same way. One the edge
++// gzips names gzip before its body, as Render's proxy names its Brotli, and
++// each piece that follows is gzipped as it comes, a short one and none at all
++// too.
+ func TestLaggingStreamHeader(t *testing.T) {
+ 	text := strings.Repeat("bex lagging probe line\n", 20)
++	const jsonType = "application/json"
++	varied := []string{acceptEncoding}
+ 	for _, test := range []struct {
+ 		desc, body, acceptEncoding string
+ 		status                     int
+ 		implicit                   bool
++		contentType, cacheControl  string
++		sized, decoded             bool
++		// emptyWrite has the app write no byte before the flush.
++		emptyWrite bool
++
++		wantEncoding string
++		wantVary     []string
++		// wantLength is whether the app's length reaches the client.
++		wantLength bool
+ 	}{
+ 		{desc: "to gzip", body: text, acceptEncoding: "gzip", status: http.StatusOK},
+ 		{desc: "to a browser", body: text, acceptEncoding: "gzip, deflate, br, zstd", status: http.StatusOK},
+@@ -314,15 +332,56 @@ func TestLaggingStreamHeader(t *testing.T) {
+ 		{desc: "a 418", body: text, acceptEncoding: "gzip", status: http.StatusTeapot},
+ 		{desc: "with no WriteHeader", body: text, acceptEncoding: "gzip", status: http.StatusOK, implicit: true},
+ 		{desc: "with no body", acceptEncoding: "gzip", status: http.StatusOK},
++
++		{desc: "an event stream, to gzip", contentType: "text/event-stream", body: text, acceptEncoding: "gzip", status: http.StatusOK},
++		{desc: "an event stream, to a browser", contentType: "text/event-stream", body: text, acceptEncoding: "gzip, deflate, br, zstd", status: http.StatusOK},
++		{desc: "an event stream, to no coding", contentType: "text/event-stream", body: text, status: http.StatusOK},
++		{desc: "a byte stream", contentType: "application/octet-stream", body: text, acceptEncoding: "gzip", status: http.StatusOK},
++		{desc: "an image with its length", contentType: "image/png", sized: true, body: text, acceptEncoding: "gzip", status: http.StatusOK, wantLength: true},
++
++		{desc: "JSON, to gzip", contentType: jsonType, body: text, acceptEncoding: "gzip", status: http.StatusOK, wantEncoding: gzipName, wantVary: varied},
++		{desc: "JSON, to a browser", contentType: jsonType, body: text, acceptEncoding: "gzip, deflate, br, zstd", status: http.StatusOK, wantEncoding: gzipName, wantVary: varied},
++		{desc: "JSON, to no coding", contentType: jsonType, body: text, status: http.StatusOK, wantVary: varied},
++		{desc: "JSON with no WriteHeader", contentType: jsonType, body: text, acceptEncoding: "gzip", status: http.StatusOK, implicit: true, wantEncoding: gzipName, wantVary: varied},
++		{desc: "a short JSON", contentType: jsonType, body: "[1,\n2]\n", acceptEncoding: "gzip", status: http.StatusOK, wantEncoding: gzipName, wantVary: varied},
++		{desc: "a JSON with no body", contentType: jsonType, acceptEncoding: "gzip", status: http.StatusOK, wantEncoding: gzipName, wantVary: varied},
++		{desc: "a JSON with its length", contentType: jsonType, sized: true, body: text, acceptEncoding: "gzip", status: http.StatusOK, wantEncoding: gzipName, wantVary: varied},
++		{desc: "a JSON with its length, to a browser", contentType: jsonType, sized: true, body: text, acceptEncoding: "gzip, deflate, br, zstd", status: http.StatusOK, wantEncoding: gzipName, wantVary: varied},
++		{desc: "a short JSON with its length", contentType: jsonType, sized: true, body: "[1,\n2]\n", acceptEncoding: "gzip", status: http.StatusOK, wantVary: varied},
++		{desc: "a JSON 500", contentType: jsonType, body: text, acceptEncoding: "gzip", status: http.StatusInternalServerError, wantVary: varied},
++		{desc: "a JSON under no-transform", contentType: jsonType, cacheControl: "no-transform", body: text, acceptEncoding: "gzip", status: http.StatusOK, wantVary: varied},
++		{desc: "a JSON 500 after an empty write", contentType: jsonType, emptyWrite: true, body: text, acceptEncoding: "gzip", status: http.StatusInternalServerError, wantVary: varied},
++		{desc: "a JSON with its length after an empty write", contentType: jsonType, sized: true, emptyWrite: true, body: text, acceptEncoding: "gzip", status: http.StatusOK, wantEncoding: gzipName, wantVary: varied},
++		{desc: "a type that does not parse", contentType: "application/json;;", body: text, acceptEncoding: "gzip", status: http.StatusOK},
++		{desc: "a JSON the app encoded and the proxy decoded", contentType: jsonType, decoded: true, body: text, acceptEncoding: "gzip", status: http.StatusOK, wantEncoding: gzipName, wantVary: []string{cloudflareVary}},
+ 	} {
+ 		t.Run(test.desc, func(t *testing.T) {
+ 			t.Parallel()
+ 
+-			headerRead := make(chan struct{})
++			// The body goes in two pieces, the second once the client has
++			// read the first.
++			first := test.body[:len(test.body)/2]
++			headerRead, firstRead := make(chan struct{}), make(chan struct{})
+ 			next := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++				h := rw.Header()
++				if test.contentType != "" {
++					h.Set(contentType, test.contentType)
++				}
++				if test.cacheControl != "" {
++					h.Set("Cache-Control", test.cacheControl)
++				}
++				if test.sized {
++					h.Set(contentLength, strconv.Itoa(len(test.body)))
++				}
++				if test.decoded {
++					h[edgeEncodedKey] = []string{brotliName}
++				}
+ 				if !test.implicit {
+ 					rw.WriteHeader(test.status)
+ 				}
++				if test.emptyWrite {
++					_, _ = rw.Write(nil)
++				}
+ 				// Twice, as a proxy that flushes on a timer may.
+ 				assert.NoError(t, http.NewResponseController(rw).Flush())
+ 				assert.NoError(t, http.NewResponseController(rw).Flush())
+@@ -331,7 +390,14 @@ func TestLaggingStreamHeader(t *testing.T) {
+ 				case <-req.Context().Done():
+ 					return
+ 				}
+-				_, _ = io.WriteString(rw, test.body)
++				_, _ = io.WriteString(rw, first)
++				assert.NoError(t, http.NewResponseController(rw).Flush())
++				select {
++				case <-firstRead:
++				case <-req.Context().Done():
++					return
++				}
++				_, _ = io.WriteString(rw, test.body[len(first):])
+ 			})
+ 			edge := httptest.NewServer(frameEdge(t, next, func(*http.Request) bool { return false }))
+ 			t.Cleanup(edge.Close)
+@@ -348,13 +414,34 @@ func TestLaggingStreamHeader(t *testing.T) {
+ 			close(headerRead)
+ 
+ 			assert.Equal(t, test.status, resp.StatusCode)
+-			assert.Equal(t, []string{"chunked"}, resp.TransferEncoding)
+-			for _, key := range []string{contentType, vary, contentEncoding, gzhttp.HeaderNoCompression, edgeSniffedKey} {
++			assert.Equal(t, typeValues(test.contentType), resp.Header.Values(contentType))
++			assert.Equal(t, test.wantVary, resp.Header.Values(vary))
++			assert.Equal(t, test.wantEncoding, resp.Header.Get(contentEncoding))
++			if test.wantLength {
++				assert.EqualValues(t, len(test.body), resp.ContentLength)
++			} else {
++				assert.Equal(t, []string{"chunked"}, resp.TransferEncoding)
++			}
++			for _, key := range []string{gzhttp.HeaderNoCompression, edgeSniffedKey} {
+ 				assert.Empty(t, resp.Header[key], key)
+ 			}
+-			got, err := io.ReadAll(resp.Body)
++
++			var body io.Reader = resp.Body
++			if test.wantEncoding != "" && test.body != "" {
++				body, err = gzip.NewReader(resp.Body)
++				require.NoError(t, err)
++			}
++			begun := make([]byte, len(first))
++			_, err = io.ReadFull(body, begun)
++			require.NoError(t, err, "the first piece waits for the second")
++			close(firstRead)
++			if test.wantEncoding != "" && test.body == "" {
++				body, err = gzip.NewReader(resp.Body)
++				require.NoError(t, err)
++			}
++			rest, err := io.ReadAll(body)
+ 			require.NoError(t, err)
+-			assert.Equal(t, test.body, string(got))
++			assert.Equal(t, test.body, string(begun)+string(rest))
+ 		})
+ 	}
+ }
+diff --git a/pkg/middlewares/compress/status.go b/pkg/middlewares/compress/status.go
+index cef729a3..1afe047a 100644
+--- a/pkg/middlewares/compress/status.go
++++ b/pkg/middlewares/compress/status.go
+@@ -6,6 +6,8 @@ import (
+ 	"net/http"
+ 
+ 	"github.com/klauspost/compress/gzhttp"
++	"github.com/klauspost/compress/gzhttp/writer"
++	"github.com/klauspost/compress/gzip"
+ )
+ 
+ // bex (w8-routine/529): Render's edge, Cloudflare, gzips an answer only when
+@@ -33,9 +35,15 @@ type gzipStatusWriter struct {
+ 	// out ahead of it.
+ 	begun bool
+ 
++	// ahead gzips the body of an answer whose header went out ahead of it
++	// with Content-Encoding: gzip, in the gzip handler's place, which then
++	// passes on what it is given. Nil on any other answer.
++	ahead writer.GzipWriter
++
+ 	// answer is the writer behind the gzip handler, whose charge the gzip
+-	// writer's memory goes to, taken once, at the first byte of body
+-	// (budget.go). minSize is the shortest body the handler gzips.
++	// writer's memory goes to, taken once, at the first byte of body or as
++	// the header goes out ahead of it (budget.go). minSize is the shortest
++	// body the handler gzips.
+ 	answer  *varyWriter
+ 	minSize int
+ 	charged bool
+@@ -58,7 +66,10 @@ func gzipStatuses(next http.Handler, minSize int) http.Handler {
+ 			return
+ 		}
+ 		answer, _ := gw.ResponseWriter.(*varyWriter)
+-		next.ServeHTTP(&gzipStatusWriter{ResponseWriter: rw, answer: answer, minSize: minSize}, req)
++		w := &gzipStatusWriter{ResponseWriter: rw, answer: answer, minSize: minSize}
++		// As the gzip handler ends its own writer, a panic's answer too.
++		defer w.close()
++		next.ServeHTTP(w, req)
+ 	})
+ }
+ 
+@@ -95,33 +106,80 @@ func (w *gzipStatusWriter) WriteHeader(code int) {
+ 
+ func (w *gzipStatusWriter) Write(p []byte) (int, error) {
+ 	w.decide(http.StatusOK)
+-	if len(p) > 0 {
+-		w.begun = true
+-		w.charge()
++	if len(p) == 0 {
++		// No body yet: the gzip handler would take the mark out, or name a
++		// coding it then does not write.
++		return 0, nil
++	}
++	w.begun = true
++	w.charge()
++	if w.ahead != nil {
++		return w.ahead.Write(p)
+ 	}
+ 	return w.ResponseWriter.Write(p)
+ }
+ 
+-// FlushError has the gzip handler send a header flushed with no type before
+-// any body, a stream's whose first piece lags, at once, and the body that
+-// follows as it comes, where the handler would hold the header for the body
+-// and gzip that by its own sniff: Render's proxy, Go's
+-// httputil.ReverseProxy, flushes a stream's header with no type when the
+-// first piece is not there yet, and Cloudflare compresses no answer with
+-// none (bex w8-routine/552).
++// FlushError sends a header flushed before any body, a stream's whose first
++// piece lags, at once, where the gzip handler would hold it for that piece.
+ func (w *gzipStatusWriter) FlushError() error {
+ 	w.decide(http.StatusOK)
+-	if h := w.Header(); !w.begun && h.Get(contentType) == "" {
+-		w.begun = true
+-		h[gzhttp.HeaderNoCompression] = []string{"1"}
+-		// An empty write has the handler pass the answer on as it is.
+-		if _, err := w.ResponseWriter.Write(nil); err != nil {
++	if !w.begun {
++		if err := w.sendHeader(); err != nil {
++			return err
++		}
++	} else if w.ahead != nil {
++		if err := w.ahead.Flush(); err != nil {
+ 			return err
+ 		}
+ 	}
+ 	return http.NewResponseController(w.ResponseWriter).Flush()
+ }
+ 
++// sendHeader has the header go out before any body has come, with the coding
++// the body will have.
++//
++// A header with no type names none, and the body follows as it comes, where
++// the gzip handler would gzip it by its own sniff: Render's proxy, Go's
++// httputil.ReverseProxy, flushes a stream's header with no type when the
++// first piece is not there yet, and Cloudflare compresses no answer with none
++// (bex w8-routine/552). Nor does one of a type the edge does not gzip, an
++// event stream's among them: Render's edge sends an event stream's header at
++// once to every client, 15 seconds ahead of agent-scraper-mcp.onrender.com's
++// first event (2026-12-29, bex w8-routine/560).
++//
++// A header of a type the edge gzips names gzip, and the body is gzipped as it
++// comes, whatever its length. Render's proxy names its Brotli as the header
++// is written and flushes the two together: 38 of 120 Brotli bodies of
++// go-httpbin.onrender.com's and httpbin-1.onrender.com's /stream/2 start with
++// the empty block of a flush ahead of the first piece (bex w8-routine/560).
++func (w *gzipStatusWriter) sendHeader() error {
++	w.begun = true
++	h := w.Header()
++	if w.answer != nil && w.answer.typeCompressed(h) {
++		w.charge()
++		if w.mayGzip() {
++			h.Set(contentEncoding, gzipName)
++			h.Del(contentLength)
++			w.ahead = budgetedGzip.New(w.answer, gzip.DefaultCompression)
++		}
++	}
++	if w.ahead == nil {
++		h[gzhttp.HeaderNoCompression] = []string{"1"}
++	}
++	// An empty write has the gzip handler pass the answer on as it is, one
++	// marked so or one that names a coding.
++	_, err := w.ResponseWriter.Write(nil)
++	return err
++}
++
++// close ends the body sendHeader has gzipped.
++func (w *gzipStatusWriter) close() {
++	if w.ahead != nil {
++		_ = w.ahead.Close()
++		w.ahead = nil
++	}
++}
++
+ func (w *gzipStatusWriter) Flush() {
+ 	_ = w.FlushError()
+ }
