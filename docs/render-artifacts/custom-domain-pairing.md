@@ -88,9 +88,23 @@ Before w4/m966 the redirecting half was Traefik's `redirectRegex` with `permanen
 
 The two matrices match, including a static site's `PUT` `307`, which alone adds `vary: accept-encoding`, with or without a body (w4/845).
 
-### bex on production (2026-12-11, w4/846)
+### bex on production (2026-12-29, w4/846)
 
-Read only, on production pin `e1dcd4c3be0e`. Both Traefik pods mount `bex-client-ip-headers-plugin-47t944mfbf`, the plugin ConfigMap `traefik.values.yaml` names, which carries `redirectHosts`. No App on production has a www/apex pair: none carries `spec.hostRedirects`, and no Middleware carries `app.bex.co/host-redirect-owner`. So there is no redirecting half to probe yet. The matrix above runs against the first verified pair, on a domain bex owns.
+A pair bex owns, `bexdns.com` (canonical) and `www.bexdns.com` (redirecting), on a Free web service in `bex-canary`, deleted afterwards with its DNS records. The three edge pods ran the tenant edge build's `bex.42` index and mounted the plugin ConfigMap `traefik.values.yaml` names, `bex-client-ip-headers-plugin-dbdbk2ggdg`. The redirect Ingress chained the inbound IP allowlist, then `<app>-host-redirects` alone, with no `redirectRegex`. Both hosts verified about two minutes after their records were published, and each had a Let's Encrypt certificate of its own within 40 seconds more.
+
+The probes above went to `www.bexdns.com` and, within the same minute, to Render's apex-canonical pair:
+
+| Request to `www.bexdns.com` | bex on production |
+| --- | --- |
+| `GET`/`HEAD http://` | `301` to `https://www.bexdns.com/…`, Go's body on `GET`, `Content-Type: text/html; charset=utf-8`, `DYNAMIC`, a `cf-ray`, `server: cloudflare`, no `rndr-id` |
+| `POST`/`PUT`/`OPTIONS`/`DELETE http://` | `307` to the same host, `Content-Length: 0`, no `Content-Type`, `DYNAMIC` |
+| `GET`/`HEAD https://` | `301` to `https://bexdns.com/…`, the same answer; also over HTTP/1.1 |
+| `POST`/`PUT`/`OPTIONS`/`DELETE https://` | `307` to the canonical host, `content-length: 0`, no `content-type`, `DYNAMIC` |
+| `Host: WWW.BexDNS.COM` | `http`: `301` to `https://www.bexdns.com/…`; `https`: `301` to the canonical host, with `:443` too |
+| `Host: …:443` (https), `Host: …:80` (http) | the port is dropped; the same hops |
+| `/a%2Fb/c;d?x=%zz&y=1+2&&z` | kept byte for byte |
+
+Every answer has Render's status, body, fields and field order. The one difference is Render's `alt-svc: h3=":443"; ma=86400`, a signed-off one ([ADR018 deploys](../ADR018/deploys.md), w8-routine/211). Followed from `http://www.bexdns.com`, the two hops end at the app's `200` on `bexdns.com` with the path and query intact. A static site's pair was not probed on production; `TestHostRedirectOnTheDeployedTraefik` covers it.
 
 ## What Render does
 
