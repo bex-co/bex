@@ -1,7 +1,8 @@
 # OpenSandbox's execd image with bex's exec helper (w22/m790, ADR104 D7), no
 # running execd (w22/m957), a bootstrap.sh that reads no environment variable
-# (w22/m1088), the program that puts Docker's data back (w9-routine/m1196) and
-# the wrapper that starts Docker in a customer's own image (w9-routine/169).
+# (w22/m1088), the program that puts Docker's data back (w9-routine/m1196),
+# the wrapper that starts Docker in a customer's own image (w9-routine/169) and
+# the public CA certificates for an image without any (w3-routine/310).
 #
 # Every sandbox pod's execd-installer init container copies execd and
 # bootstrap.sh out of `execd_image` into /opt/opensandbox, and with bex's
@@ -31,6 +32,13 @@
 # where Docker is still to be installed (w9-routine/179), so it is in the
 # sandbox's snapshots, and it holds no setting: the wrapper reads the version and
 # the network each time Docker starts.
+#
+# bex-ca-roots.crt is Debian's bundle of Mozilla's public CAs, as the builder's
+# image has it. In a sandbox from an image with no CA bundle, such as debian or
+# ubuntu, the TLS variables would otherwise name a file with the credential
+# broker's certificate alone, and pip would refuse every public host
+# (internal/sandbox brokerCABootstrapScript). The roots are renewed with the
+# builder's digest: bump it, and pin the image that comes of it.
 #
 # execd itself is replaced by a script that exits at once. OpenSandbox's
 # bootstrap.sh starts `$EXECD &` before the user's command, and execd listens
@@ -80,6 +88,7 @@ FROM opensandbox/execd:v1.0.16@sha256:af7b55c861926c1304371c4578007fbaa424538219
 COPY --from=builder --chmod=0755 /workspace/bex-exec /bex-exec
 COPY --from=builder --chmod=0755 /workspace/bex-docker-restore /bex-docker-restore
 COPY --chmod=0755 agent-image/docker/dockerd /bex-dockerd
+COPY --from=builder --chmod=0644 /etc/ssl/certs/ca-certificates.crt /bex-ca-roots.crt
 COPY --from=builder --chmod=0755 /workspace/execd /execd
 COPY --chmod=0755 <<'EOF' /bootstrap.sh
 #!/bin/sh

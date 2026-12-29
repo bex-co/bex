@@ -46,10 +46,15 @@ const (
 	// NODE_EXTRA_CA_CERTS).
 	SandboxBrokerCACertFile = "/etc/bex/sandbox-broker-ca.crt"
 
-	// SandboxBrokerCABundleFile is the combined system public CAs + Sandbox
-	// Broker CA bundle materialized inside allow-all and allow-list
-	// /v1/sandboxes Pods (used by every CA variable but NODE_EXTRA_CA_CERTS).
+	// SandboxBrokerCABundleFile is the combined public CAs + Sandbox Broker CA
+	// bundle materialized inside allow-all and allow-list /v1/sandboxes Pods
+	// (used by every CA variable but NODE_EXTRA_CA_CERTS).
 	SandboxBrokerCABundleFile = "/etc/bex/sandbox-broker-ca-bundle.crt"
+
+	// suppliedRootsFile holds the public CAs bex supplies to an image with none
+	// of its own, such as debian or ubuntu (w3-routine/310). The execd-installer
+	// init container copies it into every sandbox Pod (deploy/opensandbox).
+	suppliedRootsFile = "/opt/opensandbox/bex-ca-roots.crt"
 
 	defaultBrokerCACacheTTL = 5 * time.Minute
 	maxBrokerCAPEMBytes     = 64 * 1024
@@ -325,6 +330,14 @@ func brokerCAEnv() map[string]string {
 // system bundle files so tools that ignore SSL_CERT_FILE also trust both public
 // CAs and the Sandbox Broker CA.
 //
+// The bundle's public CAs are the image's own: its system bundle, else
+// certifi's. An image with neither gets suppliedRootsFile, since Render's page
+// asks an image for no CA bundle (w3-routine/310). Those are read from the Pod at
+// each boot and never saved as the image's: a sandbox restored from a snapshot
+// gets its own Pod's, and one that has installed ca-certificates since gets the
+// image's from its next resume. A Pod without that file, from an execd image
+// before it, gets the broker's certificate alone.
+//
 // It needs no program beyond /bin/sh, mkdir and cat, which Render requires of
 // every image (render.com/docs/sandboxes-creating § Image requirements, read
 // 2026-12-29; w3-routine/m765): a copy is cat into a redirection. A new file
@@ -342,6 +355,7 @@ umask 022
 _bex_cert=%s
 _bex_bundle=%s
 _bex_orig=/etc/bex/system-ca-bundle.orig.crt
+_bex_roots=%s
 _bex_sys_cas="/etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem"
 _bex_put() {
   if command -v mv >/dev/null 2>&1; then cat >"$1.tmp" && mv -f "$1.tmp" "$1"; else cat >"$1"; fi
@@ -364,7 +378,8 @@ if [ ! -s "$_bex_orig" ]; then
     fi
   fi
 fi
-{ if [ -s "$_bex_orig" ]; then cat "$_bex_orig"; echo; fi; cat "$_bex_cert"; } | _bex_put "$_bex_bundle"
+if [ -s "$_bex_orig" ]; then _bex_roots="$_bex_orig"; fi
+{ if [ -s "$_bex_roots" ]; then cat "$_bex_roots"; echo; fi; cat "$_bex_cert"; } | _bex_put "$_bex_bundle"
 for _bex_ca in $_bex_sys_cas; do
   if [ -f "$_bex_ca" ] && [ ! -L "$_bex_ca" ] && [ -w "$_bex_ca" ]; then
     cat "$_bex_bundle" >"$_bex_ca"
@@ -373,6 +388,7 @@ done
 )`,
 		SandboxBrokerCACertFile,
 		SandboxBrokerCABundleFile,
+		suppliedRootsFile,
 		trimmed,
 	)
 }

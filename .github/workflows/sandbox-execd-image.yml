@@ -6,7 +6,8 @@ name: sandbox execd image (build + verify)
 # hands each command to it, so a command costs the sandbox about a quarter of
 # the CPU the shell wrapper does under gVisor. bex-docker-restore, which puts
 # Docker's data back after a resume, comes the same way (w9-routine/m1196), as
-# does the wrapper that starts Docker in a customer's own image (w9-routine/169).
+# does the wrapper that starts Docker in a customer's own image (w9-routine/169)
+# and the public CAs for an image without any (w3-routine/310).
 #
 # This workflow publishes; it never pins. Pinning the published digest as
 # `execd_image` in deploy/opensandbox/sandbox-cluster.toml (and the pins

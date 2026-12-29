@@ -6,7 +6,8 @@
 # entrypoint whatever the caller's env holds and forwards TERM (w22/m1088), and
 # bex-docker-restore puts Docker's data back before it (w9-routine/m1196). An
 # image with Docker in it, or installed in it later, gets a dockerd that needs no
-# option (w9-routine/169, w9-routine/179).
+# option (w9-routine/169, w9-routine/179). bex-ca-roots.crt holds the public CAs
+# for an image without any (w3-routine/310).
 # sandbox-execd-image.yml runs it in the pushed digest on each platform:
 #
 #   docker run --rm -i --entrypoint /bin/sh <ref> -s < deploy/opensandbox/execd-check.sh
@@ -22,6 +23,11 @@ cd /
 [ -x ./bex-exec ] || fail "bex-exec is not in the working directory, executable"
 size=$(wc -c <./bex-exec)
 [ "$size" -lt 3145728 ] || fail "bex-exec is $size bytes, want under 3 MiB"
+
+# The installer copies the file as it is, and the broker's CA script puts it in
+# the bundle the TLS variables name. Debian's held 148 on 2026-12-29.
+roots=$(grep -c -e '-----BEGIN CERTIFICATE-----' ./bex-ca-roots.crt) || :
+[ "${roots:-0}" -ge 100 ] || fail "bex-ca-roots.crt holds ${roots:-no} certificates, want 100 or more"
 
 # The v1 contract: the command runs under /bin/sh here (no bash), in $HOME
 # for want of a starting-directory record, with its own exit code.
@@ -209,4 +215,4 @@ mv /usr/local/sbin "$work/sbin" && : >/usr/local/sbin
 rm /usr/local/sbin && mv "$work/sbin" /usr/local/sbin
 rm -r /opt/opensandbox /var/lib/docker /usr/bin/dockerd "$work"
 
-echo "execd image OK: execd listens on nothing, bootstrap.sh reads no env and forwards TERM, bex-exec ($size bytes), bex-docker-restore ($docker_size bytes), dockerd in a customer's image starts with no option"
+echo "execd image OK: execd listens on nothing, bootstrap.sh reads no env and forwards TERM, bex-exec ($size bytes), bex-docker-restore ($docker_size bytes), dockerd in a customer's image starts with no option, $roots public CAs"

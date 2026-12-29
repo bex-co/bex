@@ -473,82 +473,154 @@ func TestBrokerCABootstrapScriptExecution(t *testing.T) {
 	verifyPool(filepath.Join(minimalRoot, "etc", "bex", "sandbox-broker-ca-bundle.crt"), "api.example.com", broker1Leaf, true)
 }
 
+// testCA is a certificate of its own, as PEM with no newline at its end.
+func testCA(t *testing.T, cn string) string {
+	t.Helper()
+	now := time.Now().UTC()
+	caPEM, _, _, _ := generateTestCA(t, cn, true, now.Add(-time.Hour), now.Add(24*time.Hour))
+	return strings.TrimRight(string(caPEM), "\n")
+}
+
+// bootCAScript runs the CA script as a sandbox with root as its filesystem
+// would, with the programs in path alone.
+func bootCAScript(t *testing.T, root, path, caPEM string) {
+	t.Helper()
+	script := brokerCABootstrapScript([]byte(caPEM))
+	for _, dir := range []string{"/etc/bex", "/etc/ssl", "/etc/pki", "/opt/opensandbox"} {
+		script = strings.ReplaceAll(script, dir, root+dir)
+	}
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Env = []string{"PATH=" + path}
+	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatalf("CA script = %v, output %q; want it to run quietly with Render's six utilities", err, out)
+	}
+}
+
+// etcFiles returns the files under root's /etc, by their path from root.
+func etcFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	_ = filepath.WalkDir(filepath.Join(root, "etc"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(root, p)
+			got[rel] = readTestFile(t, p)
+		}
+		return nil
+	})
+	return got
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // w3-routine/m765: the CA script needs no program beyond Render's six utilities. In
 // an image with only those it leaves both files, the image's public CAs and
 // the broker's in the bundle and in the image's own bundle, at the first boot
-// and again at a resume, where the broker's CA may have rotated. An image
-// with no bundle of its own gets the broker's certificate alone.
+// and again at a resume, where the broker's CA may have rotated. The roots bex
+// supplies stay out of an image with a bundle of its own.
 func TestBrokerCAScriptNeedsOnlyRendersUtilities(t *testing.T) {
 	needSh(t)
-	now := time.Now().UTC()
-	publicPEM, _, _, _ := generateTestCA(t, "public-root-ca", true, now.Add(-time.Hour), now.Add(24*time.Hour))
-	broker1, _, _, _ := generateTestCA(t, "broker-ca-v1", true, now.Add(-time.Hour), now.Add(24*time.Hour))
-	broker2, _, _, _ := generateTestCA(t, "broker-ca-v2", true, now.Add(-time.Hour), now.Add(24*time.Hour))
-	trim := func(pem []byte) string { return string(bytes.TrimRight(pem, "\n")) }
+	public, broker1, broker2 := testCA(t, "public-root-ca"), testCA(t, "broker-ca-v1"), testCA(t, "broker-ca-v2")
 	path := sandboxtest.MinimalPath(t)
-
-	boot := func(root string, caPEM []byte) {
-		t.Helper()
-		script := brokerCABootstrapScript(caPEM)
-		for _, dir := range []string{"bex", "ssl", "pki"} {
-			script = strings.ReplaceAll(script, "/etc/"+dir, filepath.Join(root, "etc", dir))
-		}
-		cmd := exec.Command("/bin/sh", "-c", script)
-		cmd.Env = []string{"PATH=" + path}
-		if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
-			t.Fatalf("CA script = %v, output %q; want it to run quietly with Render's six utilities", err, out)
-		}
-	}
-	files := func(root string) map[string]string {
-		t.Helper()
-		got := map[string]string{}
-		_ = filepath.WalkDir(filepath.Join(root, "etc"), func(p string, d os.DirEntry, err error) error {
-			if err == nil && !d.IsDir() {
-				rel, _ := filepath.Rel(root, p)
-				got[rel] = readTestFile(t, p)
-			}
-			return nil
-		})
-		return got
-	}
 
 	// An Alpine-shaped image: its bundle is a file, with no newline at its
 	// end, and /etc/ssl/cert.pem links to it.
 	root := t.TempDir()
+	writeTestFile(t, root+suppliedRootsFile, testCA(t, "supplied-root-ca")+"\n")
 	system := filepath.Join(root, "etc", "ssl", "certs", "ca-certificates.crt")
-	if err := os.MkdirAll(filepath.Dir(system), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(system, []byte(trim(publicPEM)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, system, public)
 	if err := os.Symlink(system, filepath.Join(root, "etc", "ssl", "cert.pem")); err != nil {
 		t.Fatal(err)
 	}
-	for _, broker := range [][]byte{broker1, broker1, broker2} { // create, resume, resume after a rotation
-		boot(root, broker)
-		bundle := trim(publicPEM) + "\n" + trim(broker) + "\n"
+	for _, broker := range []string{broker1, broker1, broker2} { // create, resume, resume after a rotation
+		bootCAScript(t, root, path, broker)
+		bundle := public + "\n" + broker + "\n"
 		want := map[string]string{
-			"etc/bex/sandbox-broker-ca.crt":        trim(broker) + "\n",
+			"etc/bex/sandbox-broker-ca.crt":        broker + "\n",
 			"etc/bex/sandbox-broker-ca-bundle.crt": bundle,
-			"etc/bex/system-ca-bundle.orig.crt":    trim(publicPEM),
+			"etc/bex/system-ca-bundle.orig.crt":    public,
 			"etc/ssl/certs/ca-certificates.crt":    bundle,
 			"etc/ssl/cert.pem":                     bundle, // the link, still a link
 		}
-		sameFiles(t, files(root), want)
+		sameFiles(t, etcFiles(t, root), want)
 	}
 	if target, err := os.Readlink(filepath.Join(root, "etc", "ssl", "cert.pem")); err != nil || target != system {
 		t.Fatalf("/etc/ssl/cert.pem = %q, %v; want the image's link left as it was", target, err)
 	}
 
-	// No bundle in the image, and no python3 on PATH for certifi.
-	bare := t.TempDir()
-	boot(bare, broker1)
-	boot(bare, broker1)
-	sameFiles(t, files(bare), map[string]string{
-		"etc/bex/sandbox-broker-ca.crt":        trim(broker1) + "\n",
-		"etc/bex/sandbox-broker-ca-bundle.crt": trim(broker1) + "\n",
+}
+
+// w3-routine/310: an image with no CA bundle, such as debian or ubuntu, gets
+// the public roots bex supplies, so the TLS variables name a bundle that
+// trusts public hosts.
+func TestBrokerCAScriptSuppliesPublicRootsToAnImageWithNone(t *testing.T) {
+	needSh(t)
+	supplied, renewed, own := testCA(t, "supplied-root-ca"), testCA(t, "renewed-root-ca"), testCA(t, "own-root-ca")
+	broker1, broker2 := testCA(t, "broker-ca-v1"), testCA(t, "broker-ca-v2")
+	path := sandboxtest.MinimalPath(t)
+
+	root := t.TempDir()
+	boot := func(roots, broker, wantRoots string) {
+		t.Helper()
+		writeTestFile(t, root+suppliedRootsFile, roots+"\n") // as each new Pod's installer does
+		bootCAScript(t, root, path, broker)
+		got := etcFiles(t, root)
+		if got["etc/bex/sandbox-broker-ca.crt"] != broker+"\n" {
+			t.Errorf("the broker's certificate alone = %q", got["etc/bex/sandbox-broker-ca.crt"])
+		}
+		// Blank lines between certificates mean nothing to a reader.
+		if bundle := strings.ReplaceAll(got["etc/bex/sandbox-broker-ca-bundle.crt"], "\n\n", "\n"); bundle != wantRoots+"\n"+broker+"\n" {
+			t.Errorf("bundle = %q\nwant %q, then %q", bundle, wantRoots, broker)
+		}
+	}
+	boot(supplied, broker1, supplied)
+	boot(supplied, broker1, supplied) // a resume adds nothing twice
+	boot(renewed, broker2, renewed)   // and a restore from its snapshot takes its own Pod's
+	if got := etcFiles(t, root); len(got) != 2 {
+		t.Fatalf("files = %v; want the two CA files alone: bex's roots are not the image's", slices.Sorted(maps.Keys(got)))
+	}
+
+	// ca-certificates installed since: the image's own roots, from the next resume.
+	writeTestFile(t, filepath.Join(root, "etc", "ssl", "certs", "ca-certificates.crt"), own+"\n")
+	boot(renewed, broker2, own)
+	boot(renewed, broker2, own)
+
+	// Python's certifi is the image's own too.
+	root, path = t.TempDir(), sandboxtest.MinimalPath(t)
+	certifi := filepath.Join(root, "certifi.pem")
+	writeTestFile(t, certifi, own+"\n")
+	sandboxtest.AddProgram(t, path, "python3", "echo '"+certifi+"'")
+	boot(supplied, broker1, own)
+
+	// A Pod from an execd image without the file: the broker's certificate alone.
+	root = t.TempDir()
+	bootCAScript(t, root, sandboxtest.MinimalPath(t), broker1)
+	bootCAScript(t, root, sandboxtest.MinimalPath(t), broker1)
+	sameFiles(t, etcFiles(t, root), map[string]string{
+		"etc/bex/sandbox-broker-ca.crt":        broker1 + "\n",
+		"etc/bex/sandbox-broker-ca-bundle.crt": broker1 + "\n",
 	})
+}
+
+// The roots reach every sandbox Pod through the execd image and the installer
+// step that copies them out of it. Both name the file the CA script reads.
+func TestSuppliedRootsArriveWhereTheCAScriptReadsThem(t *testing.T) {
+	name := filepath.Base(suppliedRootsFile)
+	for file, want := range map[string]string{
+		"../../../../deploy/opensandbox/execd.Dockerfile":                           " /etc/ssl/certs/ca-certificates.crt /" + name + "\n",
+		"../../../../deploy/opensandbox/patches/server-execd-installer-bex-exec.py": "(cp ./" + name + " " + suppliedRootsFile + " ",
+	} {
+		if got := readTestFile(t, file); !strings.Contains(got, want) {
+			t.Errorf("%s does not hold %q", file, want)
+		}
+	}
 }
 
 // sameFiles fails unless got holds exactly want's files with want's contents.
