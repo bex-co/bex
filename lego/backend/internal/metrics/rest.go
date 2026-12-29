@@ -997,11 +997,11 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
 	}
 	if method := v.Get("aggregateAllMethod"); method != "" {
-		replica, aggMax, parseErr := parseReplicaAggregate(method)
+		replica, parseErr := parseReplicaAggregate(method)
 		if parseErr != nil {
 			return savedsearch.ScopeRequest{}, MetricQuery{}, parseErr
 		}
-		q.ReplicaAggregate, q.AggregateMax = replica, aggMax
+		q.ReplicaAggregate = replica
 	}
 
 	return metricScopeFromQuery(v), q, nil

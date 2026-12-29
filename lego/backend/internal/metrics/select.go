@@ -206,21 +206,15 @@ func checkInstanceIDs(instances, resources []string) error {
 	return nil
 }
 
-// parseReplicaAggregate maps aggregateAllMethod onto ReplicaAggregate and the
-// legacy AggregateMax flag. Unknown methods error instead of being ignored.
-// Empty method leaves both unset (raw per-instance series).
-func parseReplicaAggregate(method string) (replica string, aggregateMax bool, err error) {
+// parseReplicaAggregate maps aggregateAllMethod onto ReplicaAggregate.
+// Unknown methods error instead of being ignored. Empty method leaves it unset
+// (raw per-instance series).
+func parseReplicaAggregate(method string) (string, error) {
 	switch method {
-	case "":
-		return "", false, nil
-	case replicaAggregateMin, replicaAggregateAvg:
-		return method, false, nil
-	case replicaAggregateMax:
-		// Preserve AggregateMax for existing limit callers; ReplicaAggregate
-		// drives per-timestamp MAX when series carry instance labels.
-		return replicaAggregateMax, true, nil
+	case "", replicaAggregateMin, replicaAggregateAvg, replicaAggregateMax:
+		return method, nil
 	default:
-		return "", false, fmt.Errorf("%w: aggregateAllMethod must be MIN, MAX, or AVG", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: aggregateAllMethod must be MIN, MAX, or AVG", core.ErrBadRequest)
 	}
 }
 
@@ -356,7 +350,9 @@ func aggregateReplicasAtTimestamps(app, method string, series []MetricSeries) []
 }
 
 // applyInstanceSelection runs after metric dispatch: optional INSTANCE filter,
-// then replica MIN/MAX/AVG or the legacy latest-point AggregateMax collapse.
+// then replica MIN/MAX/AVG. A read whose series have no instance, as requests,
+// latency, bandwidth and the instance count do, answers them as they are,
+// one value per step, whichever method it names (w22/154).
 //
 // Pipeline order (w5/m90): selection precedes aggregation, and normalization
 // precedes aggregation — a percentage read arrives here already normalized per
@@ -386,9 +382,6 @@ func applyInstanceSelection(q MetricQuery, series []MetricSeries, live []ids.Ins
 	}
 	if q.ReplicaAggregate != "" && seriesHaveInstanceLabels(series) {
 		return aggregateReplicasAtTimestamps(q.App, q.ReplicaAggregate, series), nil
-	}
-	if q.AggregateMax {
-		return aggregateMaxSeries(q.App, series), nil
 	}
 	return series, nil
 }

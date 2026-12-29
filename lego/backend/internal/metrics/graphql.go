@@ -1001,11 +1001,11 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 	}
 	q.Quantiles = parameterQuantiles(input)
 	if method, _ := input["aggregateAllMethod"].(string); method != "" {
-		replica, aggMax, parseErr := parseReplicaAggregate(method)
+		replica, parseErr := parseReplicaAggregate(method)
 		if parseErr != nil {
 			return gqlMetricsQuery{}, parseErr
 		}
-		q.ReplicaAggregate, q.AggregateMax = replica, aggMax
+		q.ReplicaAggregate = replica
 	}
 	method, _ := input["aggregationMethod"].(string)
 	if err := gqlAggregation(method, &q); err != nil {

@@ -231,8 +231,7 @@ type MetricQuery struct {
 	Instances []string
 	// ReplicaAggregate is MIN|MAX|AVG (or SUM, GraphQL's aggregationMethod
 	// only) across selected replicas at each timestamp. Empty keeps raw
-	// per-instance series. Distinct from
-	// AggregateMax (legacy latest-point collapse used by limit callers).
+	// per-instance series.
 	ReplicaAggregate string
 	// AggregationMethod is REST's aggregationMethod as sent (MCP's
 	// cpuUsageAggregationMethod on a cpu read): what a REST read refuses and
@@ -241,10 +240,6 @@ type MetricQuery struct {
 	// aggregationMethod is Render's dashboard's instead, a ReplicaAggregate
 	// (w2/m852).
 	AggregationMethod string
-	// AggregateMax collapses a per-instance series (cpu_limit/memory_limit) down
-	// to one series holding the max value across instances — Render's dashboard
-	// GraphQL requests this via aggregateAllMethod:"MAX" (captured live).
-	AggregateMax bool
 	// BandwidthSource narrows a bandwidth read to one egress source ("http",
 	// "websocket" or "nat"); "" is every source summed (bandwidth_sources.go).
 	BandwidthSource string
@@ -943,7 +938,7 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 		return series, nil
 	}
 	var live []ids.InstanceCandidate
-	if len(q.Instances) > 0 || q.ReplicaAggregate != "" || q.AggregateMax {
+	if len(q.Instances) > 0 || q.ReplicaAggregate != "" {
 		if instanceFilterSupported(q.Metric) {
 			pods, podErr := s.OwnAppPods(ctx, app)
 			if podErr != nil {
@@ -1175,9 +1170,6 @@ func (s *Service) bucketQuantiles(ctx context.Context, q MetricQuery, quants []f
 		for _, g := range groups {
 			series = append(series, g.percentile(quant))
 		}
-		if q.AggregateMax && len(series) > 0 {
-			series = aggregateMaxSeries(series[0].Labels[LabelResource], series)
-		}
 		for _, ser := range series {
 			out = append(out, QuantileSeries{MetricSeries: tagQuantile(ser, quant), Quantile: quant, HasQuantile: true})
 		}
@@ -1219,32 +1211,6 @@ func tagQuantile(ser MetricSeries, quant float64) MetricSeries {
 	labels["quantile"] = strconv.FormatFloat(quant, 'g', -1, 64)
 	ser.Labels = labels
 	return ser
-}
-
-// aggregateMaxSeries collapses a per-instance series list to a single series
-// holding the max of each input series' latest point.
-func aggregateMaxSeries(app string, series []MetricSeries) []MetricSeries {
-	if len(series) == 0 {
-		return series
-	}
-	unit := series[0].Unit
-	var maxVal float64
-	var maxTs string
-	for _, s := range series {
-		if len(s.Points) == 0 {
-			continue
-		}
-		p := s.Points[len(s.Points)-1]
-		if p.Value > maxVal {
-			maxVal = p.Value
-			maxTs = p.Timestamp
-		}
-	}
-	return []MetricSeries{{
-		Labels: map[string]string{"resource": app},
-		Unit:   unit,
-		Points: []MetricPoint{{Timestamp: maxTs, Value: maxVal}},
-	}}
 }
 
 // resourceMetric returns one series per replica (labels instance + resource) of

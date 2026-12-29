@@ -80,7 +80,7 @@ type getMetricsArgs struct {
 	Instance []string `json:"instance,omitempty" jsonschema:"public service or Key Value instance ids to keep (srv-…-<slug>, crn-…-<slug> or red-…-<slug>); a Postgres's instance is refused, as its series name none; omit for all"`
 	// AggregateAllMethod is a bex extension mirroring Render GraphQL
 	// aggregateAllMethod: MIN|MAX|AVG across selected replicas at each timestamp.
-	AggregateAllMethod string `json:"aggregateAllMethod,omitempty" jsonschema:"MIN|MAX|AVG across selected replicas at each timestamp, on every per-instance metric type, keeping the resource label (cpuUsageAggregationMethod collapses the cpu series alone, with no labels)"`
+	AggregateAllMethod string `json:"aggregateAllMethod,omitempty" jsonschema:"MIN|MAX|AVG across selected replicas at each timestamp, on every per-instance metric type, keeping the resource label; any other metric type answers its series as they are, one value per step (cpuUsageAggregationMethod collapses the cpu series alone, with no labels)"`
 }
 
 // renderMetricsResponse is Render's MCP get_metrics answer
@@ -430,7 +430,7 @@ func (a getMetricsArgs) read() (mcpReadScope, MetricQuery, error) {
 		return mcpReadScope{}, MetricQuery{}, err
 	}
 	if a.AggregateAllMethod != "" {
-		if q.ReplicaAggregate, q.AggregateMax, err = parseReplicaAggregate(a.AggregateAllMethod); err != nil {
+		if q.ReplicaAggregate, err = parseReplicaAggregate(a.AggregateAllMethod); err != nil {
 			return mcpReadScope{}, MetricQuery{}, err
 		}
 	}

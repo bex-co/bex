@@ -46,7 +46,7 @@ type plainRead struct {
 // that names no breakdown. One that asks for bex's own collapse
 // (aggregateAllMethod) still collapses the service's total.
 func (q MetricQuery) isPlainRequestRead() bool {
-	return q.restAnswer && q.GroupBy == "" && !q.AggregateMax && q.ReplicaAggregate == "" &&
+	return q.restAnswer && q.GroupBy == "" && q.ReplicaAggregate == "" &&
 		(q.Metric == MetricHTTPRequests || q.Metric == MetricHTTPLatency)
 }
 

@@ -278,8 +278,8 @@ func TestLimitAndInstanceCountNeedNoResourceSource(t *testing.T) {
 	if memLim[0].Unit != unitBytes || memLim[0].Points[0].Value != float64(1<<30) {
 		t.Errorf("memory_limit should be 1Gi bytes, got %+v", memLim[0])
 	}
-	// AggregateMax collapses to one label-less series.
-	agg, _ := svc.Metrics(context.Background(), MetricQuery{App: "web", Metric: MetricCPULimit, AggregateMax: true})
+	// aggregateAllMethod MAX collapses the instances to one series.
+	agg, _ := svc.Metrics(context.Background(), MetricQuery{App: "web", Metric: MetricCPULimit, ReplicaAggregate: replicaAggregateMax})
 	if len(agg) != 1 || agg[0].Points[0].Value != 1 {
 		t.Fatalf("aggregateMax => one series value 1, got %+v", agg)
 	}

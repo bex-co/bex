@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -165,16 +166,73 @@ func TestInstanceIDCostsTheSameBesideAnyNumberOfResources(t *testing.T) {
 }
 
 func TestParseReplicaAggregate(t *testing.T) {
-	r, max, err := parseReplicaAggregate("MAX")
-	if err != nil || r != replicaAggregateMax || !max {
-		t.Fatalf("MAX = %q %v %v", r, max, err)
+	for _, method := range []string{"", replicaAggregateMin, replicaAggregateMax, replicaAggregateAvg} {
+		if r, err := parseReplicaAggregate(method); err != nil || r != method {
+			t.Fatalf("%q = %q %v", method, r, err)
+		}
 	}
-	r, max, err = parseReplicaAggregate("MIN")
-	if err != nil || r != replicaAggregateMin || max {
-		t.Fatalf("MIN = %q %v %v", r, max, err)
-	}
-	if _, _, err := parseReplicaAggregate("MEDIAN"); !errors.Is(err, core.ErrBadRequest) {
+	if _, err := parseReplicaAggregate("MEDIAN"); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("unknown = %v", err)
+	}
+}
+
+// A request or latency read has no instance to aggregate, so every
+// aggregateAllMethod answers its series as they are, one value per step, on
+// REST, GraphQL and MCP alike. MAX had answered only the latest point
+// (w22/154).
+func TestReplicaAggregateKeepsEveryStepOfARequestRead(t *testing.T) {
+	end := fixedClock()
+	at := func(minutes int) string { return end.Add(-time.Duration(minutes) * time.Minute).Format(time.RFC3339) }
+	want := []float64{7, 3, 5}
+	svc := func() *Service {
+		s := newService(nil, nil, sampleApp("web"), podFor("web", webInst))
+		s.RequestMetrics = func(context.Context, RequestMetricsRequest) ([]MetricSeries, error) {
+			return []MetricSeries{{Labels: map[string]string{}, Unit: unitCount, Points: []MetricPoint{
+				{Timestamp: at(30), Value: want[0]}, {Timestamp: at(20), Value: want[1]}, {Timestamp: at(10), Value: want[2]},
+			}}}, nil
+		}
+		return s
+	}
+	schema, err := gqlSchema(svc())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := mcpSession(t, svc())
+	reads := []struct{ rest, gql, mcp string }{
+		{"http-requests?resource=web", "HTTP_REQUESTS", MetricHTTPRequests},
+		{"http-latency?resource=web&quantile=0.9", "HTTP_LATENCY", MetricHTTPLatency},
+	}
+	for _, method := range []string{replicaAggregateMax, replicaAggregateMin, replicaAggregateAvg} {
+		for _, read := range reads {
+			got := map[string][]float64{}
+			rec := serveREST(svc(), "/v1/metrics/"+read.rest+"&aggregateAllMethod="+method)
+			if rec.Code != 200 {
+				t.Fatalf("REST %s %s = %d %s", read.rest, method, rec.Code, rec.Body)
+			}
+			got["REST"] = restValueList(t, rec.Body.Bytes())
+			res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
+				RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]}], name:"` + read.gql + `", aggregateAllMethod:"` + method + `"}) { series { values { value } } } }`})
+			if len(res.Errors) > 0 {
+				t.Fatalf("GraphQL %s %s: %v", read.gql, method, res.Errors)
+			}
+			got["GraphQL"] = gqlValueList(t, res.Data)
+			mcpRes, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
+				"resourceId": "web", "metricTypes": []string{read.mcp}, "aggregateAllMethod": method,
+			}})
+			if err != nil {
+				t.Fatalf("MCP %s %s: %v", read.mcp, method, err)
+			}
+			for _, ser := range decodeGetMetrics(t, mcpRes).series() {
+				for _, v := range ser.Values {
+					got["MCP"] = append(got["MCP"], v.Value)
+				}
+			}
+			for surface, values := range got {
+				if !slices.Equal(values, want) {
+					t.Errorf("%s %s with aggregateAllMethod %s = %v, want every step %v", surface, read.gql, method, values, want)
+				}
+			}
+		}
 	}
 }
 

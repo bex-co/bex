@@ -35,7 +35,8 @@ export interface UseMetricsOptions {
   quantiles?: number[];
   /**
    * aggregateAllMethod: MAX — collapses a per-instance series (cpu_limit/
-   * memory_limit) into one series holding the max across instances. Kept for
+   * memory_limit) into one series holding the max across instances at each
+   * timestamp, the same as aggregateMethod "MAX". Kept for
    * Render-shaped callers; the Application Metrics card no longer uses it
    * (w5/m90 reads per-instance limits to tell a uniform limit from mixed
    * ones, and server-side percentages instead of dividing client-side).
@@ -51,9 +52,10 @@ export interface UseMetricsOptions {
   percentage?: boolean;
   /**
    * Replica aggregate across selected instances at each timestamp (w5/m89):
-   * MIN | MAX | AVG. Distinct from aggregateMax (latest-point limit collapse)
-   * and from REST aggregationMethod and MCP cpuUsageAggregationMethod, which
-   * collapse every resource's series into one (w6/m1168).
+   * MIN | MAX | AVG. A read with no per-instance series (requests, latency)
+   * answers its series unchanged under every method (w22/154). Distinct from
+   * REST aggregationMethod and MCP cpuUsageAggregationMethod, which collapse
+   * every resource's series into one (w6/m1168).
    */
   aggregateMethod?: "MIN" | "MAX" | "AVG";
   /** Public instance ids (m87) to keep; omit for all instances (w5/m89). */

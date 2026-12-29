@@ -261,18 +261,20 @@ func TestLatencyAnswerPointsBound(t *testing.T) {
 	}
 }
 
-// aggregateAllMethod MAX collapses each percentile's series, as it does one
-// percentile's.
-func TestManyQuantilesCollapseEachPercentile(t *testing.T) {
+// A latency series has no instance to aggregate, so aggregateAllMethod keeps
+// each percentile's series and every step of it, as it does one percentile's
+// (w22/154).
+func TestManyQuantilesKeepEachPercentilesSteps(t *testing.T) {
 	svc, _ := bucketService(t, 2, "200", "500")
 	quantiles := spreadQuantiles(20)
-	out, err := svc.MetricsWithQuantiles(context.Background(), MetricQuery{App: "web", Metric: MetricHTTPLatency, GroupBy: groupByStatus, AggregateMax: true, Quantiles: quantiles})
-	if err != nil || len(out) != len(quantiles) {
-		t.Fatalf("%d series, %v; want one for each of %d percentiles", len(out), err, len(quantiles))
+	out, err := svc.MetricsWithQuantiles(context.Background(), MetricQuery{App: "web", Metric: MetricHTTPLatency, GroupBy: groupByStatus, ReplicaAggregate: replicaAggregateMax, Quantiles: quantiles})
+	if err != nil || len(out) != 2*len(quantiles) {
+		t.Fatalf("%d series, %v; want one for each status code of %d percentiles", len(out), err, len(quantiles))
 	}
 	for i, ser := range out {
-		if ser.Quantile != quantiles[i] || ser.Labels[LabelResource] != "web" || len(ser.Points) != 1 || !nearly(ser.Points[0].Value, twoLinePercentile(quantiles[i])) {
-			t.Errorf("series %d = %+v, want p%g's largest", i, ser, quantiles[i]*100)
+		quantile := quantiles[i/2]
+		if ser.Quantile != quantile || len(ser.Points) != 2 || !nearly(ser.Points[0].Value, twoLinePercentile(quantile)) || !nearly(ser.Points[1].Value, twoLinePercentile(quantile)) {
+			t.Errorf("series %d = %+v, want p%g at both steps", i, ser, quantile*100)
 		}
 	}
 }
