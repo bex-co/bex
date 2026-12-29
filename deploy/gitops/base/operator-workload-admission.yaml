@@ -10,8 +10,9 @@
 # one. Of the kinds matched here, the operator writes only Jobs, kpack objects
 # and NetworkPolicies there. Volume kinds and toleration keys are allowlists, so
 # a generator that needs a new one adds it here in the same commit. The objects
-# CloudNativePG builds Pods from (Clusters, Poolers) are held to the same
-# limits, and an EndpointSlice to PgBouncer Pods of its own namespace.
+# CloudNativePG and kpack build Pods from (Clusters, Poolers, Images) are held to
+# the same limits, and an EndpointSlice to PgBouncer Pods of its own namespace.
+# tenant-pod-admission.yaml holds the Pods themselves.
 #
 # codex round-9 #13 extends the grammar to the fields the generators already
 # set, so a compromised controller cannot regress them: no direct nodeName
@@ -260,13 +261,15 @@ spec:
     # Placement grammar: a toleration names one of the three tenant pools'
     # taints. An empty-key Exists toleration tolerates every taint, and every
     # other key belongs to nodes no operator-authored workload runs on. The two
-    # rules below hold each key to its exact shape and workloads.
+    # rules below hold each key to its exact shape and workloads. A RuntimeClass
+    # brings a node selector and tolerations of its own, so none is named.
     - expression: >-
         request.operation == 'DELETE' ||
-        (!has(variables.pod.tolerations) || variables.pod.tolerations.all(t,
-          t.?key.orValue('') in ['bex.co/serving-pool', 'bex.co/build-only', 'bex.co/overflow']))
+        (!has(variables.pod.runtimeClassName) &&
+         (!has(variables.pod.tolerations) || variables.pod.tolerations.all(t,
+           t.?key.orValue('') in ['bex.co/serving-pool', 'bex.co/build-only', 'bex.co/overflow'])))
       reason: Forbidden
-      message: operator-authored workloads may tolerate only the taints of the serving, build-only and overflow pools, never every taint, the control plane's or the platform's
+      message: operator-authored workloads may tolerate only the taints of the serving, build-only and overflow pools, never every taint, the control plane's or the platform's, and may name no runtime class
     # A host port publishes a container on its node's address, past every
     # Service and NetworkPolicy; no operator-authored workload needs one.
     - expression: >-
@@ -596,16 +599,29 @@ spec:
         request.resource.resource != 'poolers' || request.operation == 'DELETE' ||
         (dyn(object).spec.?serviceAccountName.orValue('') == '' &&
          dyn(object).spec.?template.?spec.orValue({}).all(k, k in ['containers', 'priorityClassName']) &&
+         dyn(object).spec.?template.?spec.?priorityClassName.orValue('') in ['', 'bex-datastore'] &&
          dyn(object).spec.?template.?spec.?containers.orValue([]).all(c, c.name == 'pgbouncer' && c.all(k, k in ['name', 'command', 'resources'])))
       reason: Forbidden
-      message: a Pooler may choose no ServiceAccount, and its Pod template may set only the PgBouncer container's command and resources and the priority class
+      message: a Pooler may choose no ServiceAccount, and its Pod template may set only the PgBouncer container's command and resources and the priority class bex-datastore
     - expression: >-
         request.resource.resource != 'clusters' || request.operation == 'DELETE' ||
         (!('cnpg.io/podPatch' in dyn(object).metadata.?annotations.orValue({})) &&
          ['projectedVolumeTemplate', 'podSecurityContext', 'securityContext', 'seccompProfile', 'serviceAccountName', 'serviceAccountTemplate', 'schedulerName', 'env', 'envFrom', 'ephemeralVolumeSource', 'tablespaces'].all(k, !(k in dyn(object).spec)) &&
-         ['tolerations', 'nodeSelector', 'nodeAffinity'].all(k, !(k in dyn(object).spec.?affinity.orValue({}))))
+         ['tolerations', 'nodeSelector', 'nodeAffinity'].all(k, !(k in dyn(object).spec.?affinity.orValue({}))) &&
+         dyn(object).spec.?priorityClassName.orValue('') in ['', 'bex-datastore'])
       reason: Forbidden
-      message: a Cluster may not patch its Pods, place them on chosen nodes or change their security context, identity or volumes
+      message: a Cluster may not patch its Pods, place them on chosen nodes, change their security context, identity or volumes, or name a priority class but bex-datastore
+    # kpack builds a Pod from an Image under its own identity, so the placement
+    # KpackImage writes is judged here: the tenant pool by the default
+    # scheduler, with a cache in the registry and nothing bound to the build.
+    - expression: >-
+        request.resource.resource != 'images' || request.operation == 'DELETE' ||
+        (dyn(object).spec.?build.?nodeSelector.orValue({}) == {'bex.co/pool': 'tenant'} &&
+         dyn(object).spec.?build.?tolerations.orValue([]).all(t, t.?key.orValue('') == 'bex.co/build-only') &&
+         ['affinity', 'runtimeClassName', 'schedulerName', 'services', 'cnbBindings'].all(k, !(k in dyn(object).spec.?build.orValue({}))) &&
+         !dyn(object).spec.?cache.?volume.hasValue())
+      reason: Forbidden
+      message: a kpack Image may place its builds only on the tenant pool, tolerating only the build-only pool's taint, with no affinity, runtime class, scheduler, service binding or volume cache
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -753,10 +769,11 @@ spec:
       reason: Forbidden
       message: day-to-day-authored workloads may mount only emptyDir, Secret, ConfigMap, projected, downward API, PersistentVolumeClaim and image volumes, and may mount no CSI volume but managed-oidc.csi.bex.co's, and that one read-only
     - expression: >-
+        !has(variables.pod.runtimeClassName) &&
         (!has(variables.pod.tolerations) || variables.pod.tolerations.all(t,
           t.?key.orValue('') in ['bex.co/serving-pool', 'bex.co/build-only', 'bex.co/overflow']))
       reason: Forbidden
-      message: day-to-day-authored workloads may tolerate only the taints of the serving, build-only and overflow pools, never every taint, the control plane's or the platform's
+      message: day-to-day-authored workloads may tolerate only the taints of the serving, build-only and overflow pools, never every taint, the control plane's or the platform's, and may name no runtime class
     # A host port publishes a container on its node's address, past every
     # Service and NetworkPolicy; no operator-authored workload needs one.
     - expression: >-
@@ -875,7 +892,7 @@ spec:
         !variables.pod.?hostNetwork.orValue(false) &&
         !variables.pod.?hostPID.orValue(false) &&
         !variables.pod.?hostIPC.orValue(false) &&
-        !has(variables.pod.nodeName) &&
+        !has(variables.pod.nodeName) && !has(variables.pod.runtimeClassName) &&
         (!has(variables.pod.tolerations) || variables.pod.tolerations.all(t,
           t.?key.orValue('') in ['bex.co/serving-pool', 'bex.co/build-only', 'bex.co/overflow'])) &&
         has(variables.pod.volumes) && variables.pod.volumes.all(v,
@@ -883,7 +900,7 @@ spec:
           (!has(v.secret) || !(v.secret.secretName in variables.crownSecrets)) &&
           (!has(v.projected) || v.projected.?sources.orValue([]).all(s, has(s.secret) && !(s.secret.name in variables.crownSecrets))))
       reason: Forbidden
-      message: bex-build Jobs may not join host namespaces, pin a node, tolerate any taint but the serving, build-only and overflow pools', or use any volume but emptyDir, a non-crown Secret, a projected volume whose every source is a non-crown Secret, or the native builds' ready copy
+      message: bex-build Jobs may not join host namespaces, pin a node, name a runtime class, tolerate any taint but the serving, build-only and overflow pools', or use any volume but emptyDir, a non-crown Secret, a projected volume whose every source is a non-crown Secret, or the native builds' ready copy
     # The ready copy (w33/m984, build.nativeReadyImage): one read-only image
     # volume, bex's own public package by digest, in the buildkit container
     # alone. Any wider rule would let a build Job mount any image a node can

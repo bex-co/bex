@@ -45,8 +45,9 @@ const (
 	serviceNamespaceRule = "the bex operator may mutate Services only in canonical tenant hosting or legacy bootstrap namespaces"
 	objectNamespaceRule  = "the bex operator may mutate managed objects only in canonical tenant hosting or legacy bootstrap namespaces, and only kpack objects and NetworkPolicies in bex-build"
 	pooledSliceRule      = "a PgBouncer EndpointSlice may list only Pods of its own namespace on port 5432"
-	poolerTemplateRule   = "a Pooler may choose no ServiceAccount, and its Pod template may set only the PgBouncer container's command and resources and the priority class"
-	clusterPodRule       = "a Cluster may not patch its Pods, place them on chosen nodes or change their security context, identity or volumes"
+	poolerTemplateRule   = "a Pooler may choose no ServiceAccount, and its Pod template may set only the PgBouncer container's command and resources and the priority class bex-datastore"
+	clusterPodRule       = "a Cluster may not patch its Pods, place them on chosen nodes, change their security context, identity or volumes, or name a priority class but bex-datastore"
+	imagePlacementRule   = "a kpack Image may place its builds only on the tenant pool, tolerating only the build-only pool's taint, with no affinity, runtime class, scheduler, service binding or volume cache"
 )
 
 // operatorRefusal is the message of the admission rule that refused a write,
@@ -63,7 +64,7 @@ func operatorRefusal(err error) string {
 }
 
 var _ = Describe("Operator datastore and build object admission", func() {
-	It("holds CloudNativePG's Pods, PgBouncer's endpoints and bex-build to what the operator writes", func() {
+	It("holds CloudNativePG's and kpack's Pods, PgBouncer's endpoints and bex-build to what the operator writes", func() {
 		const workspace = "tea-00000000000000000000"
 		admin, operator := operatorAdmissionServer(
 			filepath.Join("testdata", "postgresql.cnpg.io_poolers.yaml"),
@@ -136,6 +137,40 @@ var _ = Describe("Operator datastore and build object admission", func() {
 		Expect(operator.Update(ctx, egress)).To(Succeed())
 		for _, o := range []client.Object{image, egress} {
 			Expect(operator.Delete(ctx, o)).To(Succeed(), "%T", o)
+		}
+
+		By("placing kpack's builds only where the operator's Image does")
+		buildOnly := map[string]any{"key": "bex.co/build-only", "operator": "Exists"}
+		for name, change := range map[string]struct {
+			value any
+			path  []string
+		}{
+			"no node selector":                   {map[string]any{}, []string{"build", "nodeSelector"}},
+			"another pool":                       {map[string]any{"bex.co/pool": "platform"}, []string{"build", "nodeSelector"}},
+			"a second node label":                {map[string]any{"bex.co/pool": "tenant", "kubernetes.io/hostname": "node-1"}, []string{"build", "nodeSelector"}},
+			"a toleration of every taint":        {[]any{map[string]any{"operator": "Exists"}}, []string{"build", "tolerations"}},
+			"a second toleration":                {[]any{buildOnly, map[string]any{"key": "bex.co/sandbox", "operator": "Exists"}}, []string{"build", "tolerations"}},
+			"an affinity":                        {map[string]any{}, []string{"build", "affinity"}},
+			"a runtime class":                    {"gvisor", []string{"build", "runtimeClassName"}},
+			"a scheduler":                        {"other", []string{"build", "schedulerName"}},
+			"a service binding":                  {[]any{map[string]any{"kind": "Secret", "name": "s"}}, []string{"build", "services"}},
+			"a CNB binding":                      {[]any{map[string]any{"name": "b"}}, []string{"build", "cnbBindings"}},
+			"a volume cache":                     {map[string]any{"volume": map[string]any{"size": "1Gi"}}, []string{"cache"}},
+			"a volume cache beside the registry": {map[string]any{"size": "1Gi"}, []string{"cache", "volume"}},
+			"no build section":                   {nil, []string{"build"}},
+		} {
+			bad := kpackAdmissionImage()
+			path := append([]string{"spec"}, change.path...)
+			if change.value == nil {
+				unstructured.RemoveNestedField(bad.Object, path...)
+			} else {
+				Expect(unstructured.SetNestedField(bad.Object, change.value, path...)).To(Succeed(), name)
+			}
+			refused["an Image with "+name] = refusal{create(bad), imagePlacementRule}
+			// One an administrator stored is deleted whatever it holds.
+			bad.SetName("stored")
+			Expect(admin.Create(ctx, bad)).To(Succeed(), name)
+			Expect(operator.Delete(ctx, bad)).To(Succeed(), name)
 		}
 
 		By("listing only PgBouncer Pods of the slice's namespace on their port")
@@ -237,6 +272,7 @@ var _ = Describe("Operator datastore and build object admission", func() {
 		for _, field := range []string{"tolerations", "nodeSelector", "nodeAffinity"} {
 			forge(cluster, "a Cluster with affinity."+field, clusterPodRule, set("x", "spec", "affinity", field))
 		}
+		forge(cluster, "a Cluster with another priority class", clusterPodRule, set("system-node-critical", "spec", "priorityClassName"))
 		patchedPods := func(o *unstructured.Unstructured) { o.SetAnnotations(map[string]string{"cnpg.io/podPatch": "[]"}) }
 		forge(cluster, "a Cluster with a Pod patch", clusterPodRule, patchedPods)
 
@@ -247,6 +283,7 @@ var _ = Describe("Operator datastore and build object admission", func() {
 			"volumes":            []any{map[string]any{"name": "v", "nfs": map[string]any{"server": "nfs.example.test", "path": "/"}}},
 			"initContainers":     []any{map[string]any{"name": "init"}},
 			"serviceAccountName": "other", "securityContext": map[string]any{"runAsUser": int64(0)},
+			"priorityClassName": "system-node-critical",
 		} {
 			forge(pooler, "a Pooler template with "+field, poolerTemplateRule, set(value, "spec", "template", "spec", field))
 		}

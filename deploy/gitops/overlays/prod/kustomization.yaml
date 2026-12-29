@@ -154,3 +154,18 @@ patches:
       - op: add
         path: /spec/sources/0/helm/valueFiles/-
         value: $values/deploy/gitops/overlays/prod/values/traefik.values.yaml
+  # bex-tenant-pods (base) only records on production, without refusing, until
+  # its rules have met every Pod production creates. By 2027-01-15, and after at
+  # least seven days in which no API server counted a failed check of it
+  # (apiserver_validating_admission_policy_check_total, which each server keeps
+  # for itself and loses on a restart), delete this patch: production then binds
+  # both with Deny, as every other cluster does.
+  - target:
+      group: admissionregistration.k8s.io
+      version: v1
+      kind: ValidatingAdmissionPolicyBinding
+      name: bex-tenant-pods.*
+    patch: |-
+      - op: replace
+        path: /spec/validationActions
+        value: [Audit]

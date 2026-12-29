@@ -1033,8 +1033,8 @@ func admissionPlainVolumes() []corev1.Volume {
 // an operator-authored workload is meant to have (w21/m409): a projected volume
 // that sources a crown Secret, a toleration of the platform taint, and a host
 // port. Beside them, a projected ServiceAccount token, which the disabled
-// automount does not cover, and a volume kind or a toleration no generator
-// writes. Every operator-authored policy refuses them.
+// automount does not cover, and a volume kind, a toleration or a runtime class
+// no generator writes. Every operator-authored policy refuses them.
 func admissionPrivilegePaths() []admissionMutation {
 	projected := func(sources ...corev1.VolumeProjection) func(*corev1.PodTemplateSpec) {
 		return func(p *corev1.PodTemplateSpec) { admissionProject(p, sources...) }
@@ -1060,6 +1060,7 @@ func admissionPrivilegePaths() []admissionMutation {
 		{"sandbox-toleration", tolerated(corev1.Toleration{Key: "bex.co/sandbox", Operator: corev1.TolerationOpExists})},
 		{"control-plane-toleration", tolerated(corev1.Toleration{Key: "node-role.kubernetes.io/control-plane", Operator: corev1.TolerationOpExists})},
 		{"every-toleration", tolerated(corev1.Toleration{Operator: corev1.TolerationOpExists})},
+		{"runtime-class", func(p *corev1.PodTemplateSpec) { p.Spec.RuntimeClassName = new("gvisor") }},
 		{"host-port", func(p *corev1.PodTemplateSpec) {
 			p.Spec.Containers[0].Ports = append(p.Spec.Containers[0].Ports, corev1.ContainerPort{ContainerPort: 8081, HostPort: 8081})
 		}},

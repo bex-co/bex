@@ -270,6 +270,12 @@ refuses $rights "must bind bex-kpack-build-pods with Deny,Audit, not 'bex-kpack-
   '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-kpack-build-pods") | .spec.validationActions) = ["Audit"]' prod-apps
 refuses $rights "must bind bex-kpack-build-pods with Deny,Audit, not ''" \
   'del(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-kpack-build-pods"))' prod-apps
+tenant_pods=tenant-pods-stay-on-tenant-pools
+for binding in bex-tenant-pods bex-tenant-pods-shared; do
+  tenant_binding="select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"$binding\")"
+  refuses $tenant_pods "< $binding Audit" "del($tenant_binding)" prod-apps
+  refuses $tenant_pods "> $binding Audit null" "del($tenant_binding | .spec.matchResources.namespaceSelector)" prod-apps
+done
 backup_key=platform-backups-share-operator-age-key
 for ns in kube-system secrets monitoring; do
   key_map="select(.kind == \"ConfigMap\" and .metadata.name == \"bex-backup-age\" and .metadata.namespace == \"$ns\")"
