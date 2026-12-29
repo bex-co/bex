@@ -106,6 +106,13 @@ jobs:
     if: needs.changes.outputs.deploy == 'true' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/opensandbox-controller-test.yml
 
+  # The operator writes the tenant routes' middleware chain, which the edge's
+  # tests load into the pinned Traefik image (w37/075).
+  test-edge:
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/edge-test.yml
+
   # --- secret scanning: gitleaks over the commits being deployed (w7/002) ---
   # The backstop for a [skip ci] push, which starts no secret-scan.yml run
   # (ADR019 §6): a finding is listed on the tracking issue but never blocks the
@@ -832,7 +839,7 @@ jobs:
       contents: write
       packages: write
     # Every test suite must pass before a pin; the build no longer waits for them.
-    needs: [build, test-backend, test-operator, test-dashboard, test-opensandbox-controller]
+    needs: [build, test-backend, test-operator, test-dashboard, test-opensandbox-controller, test-edge]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     environment: production-deploy

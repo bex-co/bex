@@ -225,8 +225,18 @@
 #      gate here read (w7/m1099). A failure the merge base has too, a missing
 #      tool and a network failure only warn; gitops.yml runs everything after
 #      the push.
+#  35. The push changes what Argo CD rolls the edge from (the Traefik image pin
+#      and settings in deploy/gitops/base/values/traefik.values.yaml, an edge
+#      plugin under deploy/gitops/charts/traefik-plugins) or the edge's tests,
+#      and one of those tests fails or does not run on the pinned image
+#      (scripts/edge-tests.sh: the operator's Test…OnTheDeployedTraefik
+#      functions and scripts/test_edge_*.py in Docker, about two minutes beside
+#      the suites). Blocks, also when Docker cannot run them: Argo CD syncs
+#      main by itself and rolls the edge within minutes, so CI after the push
+#      is too late, and nothing ran the Go tests (w37/075). test (edge) runs
+#      them after the push and before each deploy.
 #
-# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27, 30, 31, 32, 33 and 34 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27, 30, 31, 32, 33, 34 and 35 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -736,6 +746,10 @@ gitops_changed=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workfl
 # Gate 30: the edge plugins, the values that mount their ConfigMaps and the guard.
 traefik_plugins_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/charts/traefik-plugins \
   deploy/gitops/base/values/traefik.values.yaml scripts/traefik-plugin-configmap-guard.sh)
+# Gate 35: what Argo CD rolls the edge from, and the edge's tests.
+edge_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/base/values/traefik.values.yaml \
+  deploy/gitops/charts/traefik-plugins 'lego/operator/internal/controller/*_traefik_test.go' \
+  'scripts/test_edge_*.py' scripts/edge-tests.sh)
 # Gate 31: what scripts/obs-coverage-check.sh reads, and the check.
 alert_panel_inputs=(deploy/gitops/base/rules/alerting_rules.yml deploy/gitops/base/values/grafana.values.yaml
   scripts/obs-coverage-check.sh)
@@ -813,6 +827,7 @@ operator_pid=""
 go_lint_pid=""
 scripts_pid=""
 gitops_pid=""
+edge_pid=""
 interrupted=0
 on_signal() {
   local sig=$1 code=$2 pid
@@ -822,8 +837,8 @@ on_signal() {
     [ -z "$pid" ] || kill "-$sig" "$pid" 2>/dev/null || true
   done
   # A background subshell ignores SIGINT, and the operator tests, Go lint and
-  # gates 32 and 34 stop on TERM.
-  for pid in "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid"; do
+  # gates 32, 34 and 35 stop on TERM.
+  for pid in "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid" "$edge_pid"; do
     [ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null || true
   done
   exit "$code"
@@ -832,7 +847,7 @@ release_tree() {
   # Keep the detached candidate and its lock until any still-running suite
   # has finished using them, including on an interrupted check.
   local pid deps_state=""
-  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid"; do
+  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid" "$scripts_pid" "$gitops_pid" "$edge_pid"; do
     [ -z "$pid" ] || wait "$pid" || true
   done
   # Backstop teardown for backend-test-deps (e.g. if run_backend_checks was
@@ -1151,7 +1166,7 @@ own_reused=0 own_passed_head=""
 if own_change_passed; then
   own_reused=1
   analytics_changed="" cli_changed="" native_changed="" backend_changed="" dashboard_changed="" mobile_changed="" operator_changed=""
-  gitops_changed=""
+  gitops_changed="" edge_changed=""
   # Gate 26 skips with the suites, except golangci-lint on a module whose rules
   # <base>'s newer commits changed.
   [ -z "$go_lint_plan" ] || go_lint_plan=$(python3 -B scripts/go_lint_gate.py --relint "$own_passed_head" HEAD <<<"$go_lint_plan")
@@ -1799,11 +1814,16 @@ if [ -n "$gitops_changed" ]; then
   python3 -B scripts/gitops_gate.py --timeout "$step_timeout" "$base" <<<"$all_changed" &
   gitops_pid=$!
 fi
+if [ -n "$edge_changed" ]; then
+  require_disk_space
+  BEX_EDGE_TESTS_TIMEOUT=$step_timeout bash scripts/edge-tests.sh &
+  edge_pid=$!
+fi
 # Every suite runs to its end, so the output ends with whichever took longest,
 # often one that passed: the last line names the ones that failed.
 suite_status=0
 failed_suites=""
-for suite in analytics cli native backend dashboard mobile operator go_lint scripts gitops; do
+for suite in analytics cli native backend dashboard mobile operator go_lint scripts gitops edge; do
   pid="${suite}_pid"
   [ -z "${!pid}" ] || wait "${!pid}" || {
     suite_status=$?
@@ -1820,6 +1840,7 @@ operator_pid=""
 go_lint_pid=""
 scripts_pid=""
 gitops_pid=""
+edge_pid=""
 if [ "$suite_status" -ne 0 ]; then
   echo "ship-gates: failed suites: $failed_suites" >&2
   exit "$suite_status"

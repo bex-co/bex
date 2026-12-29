@@ -185,6 +185,13 @@ echo "ran \$PWD" >>"$tmp/traefik.log"
 [ ! -e "$tmp/traefik-stale" ] || { echo "ship-gates: traefik.values.yaml mounts ConfigMap 'bex-client-ip-headers-plugin-old' for volume bex-client-ip-headers-plugin, but deploy/gitops/charts/traefik-plugins now generates 'bex-client-ip-headers-plugin-new'" >&2; exit 1; }
 exit 0
 STUB
+# Gate 35's edge tests, which need Docker and are run for real by test (edge):
+# log where they ran and the time limit, and fail, as they do, on demand.
+cat >"$repo/scripts/edge-tests.sh" <<STUB
+#!/bin/sh
+echo "ran \$PWD \$BEX_EDGE_TESTS_TIMEOUT" >>"$tmp/edge.log"
+[ ! -e "$tmp/edge-fails" ] || { echo "edge-tests: failed: TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik" >&2; exit 1; }
+STUB
 # Gate 31's check (scripts/obs-coverage-check.sh), on rules and dashboards that
 # are plain lists of names here: fails, as it does, naming each alert that no
 # dashboard draws.

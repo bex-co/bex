@@ -127,6 +127,8 @@ SUITES = {
         "docs/ADR011-etcd-backup-restore.md": "named in a failure message about the etcd image",
         "docs/ADR079-security-review-round18.md": "named in env-file.sh's permission error",
     }, runs=True),
+    # The tests of the deployed edge: scripts/edge-tests.sh and what it runs.
+    ".github/workflows/edge-test.yml": Suite(("deploy/gitops/charts/traefik-plugins",), (), {}, runs=True),
     ".github/workflows/scripts.yml": Suite(("scripts",), (), {
         "README.md": "a grep --exclude pattern and fixture file names, not the root README",
         "LICENSE": "a file name inside test_install_trivy.py's fake release archive",

@@ -1,0 +1,103 @@
+name: test (edge)
+
+# The tests of the tenant edge (scripts/edge-tests.sh, w37/075): the
+# operator's Test…OnTheDeployedTraefik functions and scripts/test_edge_*.py,
+# on the Traefik image deploy/gitops/base/values/traefik.values.yaml pins,
+# with the plugins it mounts. Argo CD rolls the edge from main by itself, so
+# ship gate 35 runs them before a push that changes the pin, a plugin or these
+# tests. This runs them after such a push on a clean runner, and deploy.yml
+# calls it before it deploys an operator, whose middleware chain they load.
+# Only those paths start it: an operator push waits for the deploy's call.
+on:
+  pull_request:
+    paths:
+      - "deploy/gitops/base/values/traefik.values.yaml"
+      - "deploy/gitops/charts/traefik-plugins/**"
+      - "lego/operator/internal/controller/*_traefik_test.go"
+      - "scripts/edge-tests.sh"
+      - "scripts/test_edge_*.py"
+      - "scripts/docker_isolated.py"
+      - "scripts/lib/docker-pull.sh"
+      - "scripts/lib/helm-isolated.sh"
+      # What the job's setup reads: the Go and module versions, the yq fetch.
+      - "lego/operator/go.mod"
+      - "lego/operator/go.sum"
+      - "lego/types/go.sum"
+      - "scripts/ci-fetch-verified.sh"
+      - ".github/workflows/edge-test.yml"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/gitops/base/values/traefik.values.yaml"
+      - "deploy/gitops/charts/traefik-plugins/**"
+      - "lego/operator/internal/controller/*_traefik_test.go"
+      - "scripts/edge-tests.sh"
+      - "scripts/test_edge_*.py"
+      - "scripts/docker_isolated.py"
+      - "scripts/lib/docker-pull.sh"
+      - "scripts/lib/helm-isolated.sh"
+      # What the job's setup reads: the Go and module versions, the yq fetch.
+      - "lego/operator/go.mod"
+      - "lego/operator/go.sum"
+      - "lego/types/go.sum"
+      - "scripts/ci-fetch-verified.sh"
+      - ".github/workflows/edge-test.yml"
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+# A PR's newer push cancels its superseded run; each main push runs to the
+# end, so every edge push gets its own verdict. Inside deploy.yml's
+# workflow_call the group is the caller's run id: deploy runs never cancel
+# each other's gates.
+concurrency:
+  group: edge-test-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  edge:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      # Only on this workflow's own runs, as in operator-test.yml.
+      - name: trigger paths cover the files the tests read
+        if: github.workflow == 'test (edge)'
+        run: python3 -B scripts/ci_test_inputs.py .github/workflows/edge-test.yml
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/operator/go.mod
+          cache-dependency-path: |
+            lego/operator/go.sum
+            lego/types/go.sum
+      - name: install yq # the version gitops.yml pins; the tests read the image pin with it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="$RUNNER_TEMP/yq"
+          bash scripts/ci-fetch-verified.sh https://github.com/mikefarah/yq/releases/download/v4.44.6/yq_linux_arm64 \
+            9477ac3cc447b6c083986129e35af8122eb2b938fe55c9c3e40436fb966e5813 "$archive"
+          install -m755 -D "$archive" "$RUNNER_TEMP/bin/yq"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: download Go modules (with retries)
+        working-directory: lego/operator
+        run: |
+          for i in 1 2 3; do
+            go mod download && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "go mod download attempt $i failed, retrying in $((i * 15))s..."; sleep $((i * 15))
+          done
+      - name: the edge's tests on the pinned Traefik image
+        run: bash scripts/edge-tests.sh

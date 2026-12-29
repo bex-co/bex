@@ -346,17 +346,16 @@ func runEdgeTraefik(t *testing.T, originPort int, cfg edgeTraefikConfig) (base, 
 	if err := os.WriteFile(filepath.Join(dir, "dynamic.yml"), dynamic, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	port := freePort(t)
 	name := fmt.Sprintf("bex-%s-it-%d", cfg.label, os.Getpid())
+	// Docker picks each host port as it binds it: a port picked here first
+	// could be taken by a test beside this one before the bind.
 	args := make([]string, 0, 16+len(cfg.dockerArgs)+len(cfg.traefikArgs))
 	args = append(args, "run", "-d", "--rm", "--name", name, "--add-host", "host.docker.internal:host-gateway",
-		"-p", fmt.Sprintf("%d:8000", port), "-v", dir+":/dynamic:ro")
+		"-p", "127.0.0.1::8000", "-v", dir+":/dynamic:ro")
 	traefikArgs := []string{"--entrypoints.web.address=:8000"}
 	if cfg.tls {
-		tlsPort := freePort(t)
-		args = append(args, "-p", fmt.Sprintf("%d:8443", tlsPort))
+		args = append(args, "-p", "127.0.0.1::8443")
 		traefikArgs = append(traefikArgs, "--entrypoints.websecure.address=:8443")
-		tlsBase = fmt.Sprintf("https://127.0.0.1:%d", tlsPort)
 	}
 	args = append(args, cfg.dockerArgs...)
 	args = append(args, edgeTraefikRunImage(), "--providers.file.filename=/dynamic/dynamic.yml",
@@ -369,9 +368,22 @@ func runEdgeTraefik(t *testing.T, originPort int, cfg edgeTraefikConfig) (base, 
 		t.Fatalf("docker run: %v\n%s", err, out)
 	}
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
-	base = fmt.Sprintf("http://127.0.0.1:%d", port)
+	base = "http://" + publishedAddr(t, name, "8000")
+	if cfg.tls {
+		tlsBase = "https://" + publishedAddr(t, name, "8443")
+	}
 	waitForRoute(t, name, base+cfg.readyPath, cmp.Or(cfg.readyStatus, http.StatusOK))
 	return base, tlsBase
+}
+
+// publishedAddr is the host address Docker bound for the container's port.
+func publishedAddr(t *testing.T, container, port string) string {
+	t.Helper()
+	out, err := exec.Command("docker", "port", container, port+"/tcp").Output()
+	if err != nil {
+		t.Fatalf("docker port %s %s: %v", container, port, err)
+	}
+	return strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
 }
 
 func freePort(t *testing.T) int {

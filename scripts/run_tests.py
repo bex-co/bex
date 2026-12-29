@@ -82,14 +82,15 @@ ELSEWHERE = {
     "scripts/gitops-hardening-guard.test.sh": ".github/workflows/gitops.yml",
     "scripts/gitops-validate-locale.test.sh": ".github/workflows/gitops.yml",
     "scripts/test_cli_analytics.py": ".github/workflows/gitops.yml",
-    "scripts/test_edge_upload.py": ".github/workflows/gitops.yml",
-    "scripts/test_edge_web_service.py": ".github/workflows/gitops.yml",
-    "scripts/test_edge_websocket.py": ".github/workflows/gitops.yml",
     "scripts/test_log_delivery.py": ".github/workflows/gitops.yml",
     "scripts/test_log_shipper.py": ".github/workflows/gitops.yml",
     "scripts/test_product_analytics.py": ".github/workflows/gitops.yml",
     "scripts/test_rule_test_inventory.py": ".github/workflows/gitops.yml",
     "scripts/traefik-plugin-configmap-guard.test.sh": ".github/workflows/gitops.yml",
+    # The pinned Traefik image's tests, with the operator's (edge-test.yml, ship gate 35).
+    "scripts/test_edge_upload.py": "scripts/edge-tests.sh",
+    "scripts/test_edge_web_service.py": "scripts/edge-tests.sh",
+    "scripts/test_edge_websocket.py": "scripts/edge-tests.sh",
     # references.yml runs on every push, with the board checked out.
     "scripts/adr018-owners.test.sh": ".github/workflows/references.yml",
     "scripts/docs-links-validate.test.sh": ".github/workflows/references.yml",

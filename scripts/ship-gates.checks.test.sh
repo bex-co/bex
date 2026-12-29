@@ -223,11 +223,30 @@ for changed in deploy/gitops/charts/traefik-plugins/clientipheaders/.traefik.yml
 done
 echo '# not an edge plugin' >"$repo/deploy/gitops/charts/other/kustomization.yaml"
 commit "another chart"
-rm -f "$tmp/traefik.log"
+rm -f "$tmp/traefik.log" "$tmp/edge.log"
 gate HEAD~1 || fail "a push of another chart failed the gate: $(cat "$tmp/err")"
 [ ! -e "$tmp/traefik.log" ] || fail "a push that touches no edge plugin ran the guard: $(cat "$tmp/traefik.log")"
 [ ! -e "$tmp/panels.log" ] || fail "a push that touches no alert rule or dashboard ran the panel check"
+[ ! -e "$tmp/edge.log" ] || fail "a push that touches nothing Argo CD rolls the edge from ran the edge tests: $(cat "$tmp/edge.log")"
 git -C "$repo" reset -q --hard HEAD~1
+# Gate 35 (w37/075): a push that changes the edge's image pin, a plugin or the
+# edge's tests runs them once, on the tree at HEAD and within the step limit,
+# and their failure blocks with its message.
+mkdir -p "$repo/deploy/gitops/charts/traefik-plugins/clientipheaders" "$repo/deploy/gitops/base/values"
+for changed in deploy/gitops/charts/traefik-plugins/clientipheaders/.traefik.yml deploy/gitops/base/values/traefik.values.yaml \
+  scripts/test_edge_probe.py scripts/edge-tests.sh; do
+  echo "# an edge change to $changed" >>"$repo/$changed"
+  commit "change $changed"
+  rm -f "$tmp/edge.log"
+  BEX_SHIP_GATES_STEP_TIMEOUT=600 gate HEAD~1 || fail "$changed: a push whose edge tests pass failed the gate: $(cat "$tmp/err")"
+  [ "$(cat "$tmp/edge.log" 2>/dev/null)" = "ran $tmp/tree 600" ] || fail "$changed: the edge tests did not run once on the tree at HEAD: $(cat "$tmp/edge.log" 2>/dev/null)"
+  touch "$tmp/edge-fails"
+  if gate HEAD~1; then fail "$changed: a push whose edge tests fail passed the gate"; fi
+  rm "$tmp/edge-fails"
+  grep -qF "edge-tests: failed: TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik" "$tmp/err" || fail "$changed: the edge tests' failure was not shown: $(cat "$tmp/err")"
+  grep -qF "failed suites: edge" "$tmp/err" || fail "$changed: the failed suite was not named: $(cat "$tmp/err")"
+  git -C "$repo" reset -q --hard HEAD~1
+done
 # Gate 32: an alert this push leaves without a panel blocks and is named. One
 # the merge base already had without only warns, and does not hide a new one.
 rules="$repo/deploy/gitops/base/rules/alerting_rules.yml"
