@@ -156,6 +156,35 @@ bex's entrypoint plugin answers each row in the same order (`edgeRefusal` in `cl
 
 **Walked on production** on 2026-12-25 04:15–04:20 UTC, pin `4bfa55e7c815`, on a disposable Free static site and web service in `bex-canary`, with Render's `wc3v.onrender.com` and `httpbin.onrender.com` read in the same minutes ([w8-routine/498](../../.pm/w8-routine/blocked/498.md)). Every row above answered as Render's, over HTTP/2, HTTP/1.1 and `http://`. The four differences still hold on bex's own Traefik build (§ A request target Go cannot parse, below), whose patches do not touch these rows. Two more showed up. Render's HTTP/1.1 refusals that keep the connection carry `Connection: keep-alive`, as all its answers do ([w8-routine/508](../../.pm/w8-routine/done/508.md)). And a bex web service's request log listed each refused request with a request id its answer never carried, where Render's answers carry no `rndr-id`. Since [w8-routine/509](../../.pm/w8-routine/done/509.md) the plugin marks each refusal on the request the access log records, and the log shipper drops the marked lines, so no request log lists one ([ADR010 § Log labels](../ADR010-observability.md#log-labels-and-the-cardinality-budget)).
 
+## A path's escapes, dot segments and repeated slashes (w6/481)
+
+**Captured:** 2026-12-29 about 17:50 UTC, with `curl --path-as-is` over HTTP/2 and HTTP/1.1, on `go-httpbin.onrender.com`, whose `/anything` answers the URL it read. Every answer carries an `rndr-id`.
+
+**Render hands a web service the path as the client sent it**, but for the refusals of [§ Methods, dot segments and header fields](#methods-dot-segments-and-header-fields-cloudflare-answers-itself-w8-routine498). bex's edge cleans it first: Traefik's entrypoint decodes an escaped letter, digit, `-`, `.`, `_` or `~` and writes every other escape in upper case (`normalizePath`), then merges repeated slashes and resolves `.` and `..` segments (`sanitizePath`), before it routes. No patch of bex's build touches either function.
+
+| The client sends | The app reads on Render | The app reads on bex |
+| --- | --- | --- |
+| `/anything/s%72v%2Dx%7Ey%2ez` | as sent | `/anything/srv-x~y.z` |
+| `/anything/a%2fb%2Fc%2a%2A%20` | as sent | `/anything/a%2Fb%2Fc%2A%2A%20` |
+| `/anything/a%252fb%2572` | as sent | as sent |
+| `/anything/a/%2e%2e/b` | as sent | `/anything/b` |
+| `/anything/a/../b`, `/anything/a/./b` | not cleaned: the app's own Go router answers its `301` to the cleaned path | `/anything/b`, `/anything/a/b` |
+| `/anything//a//b`, `/anything/https://example.com/x` | not cleaned: the same `301` | `/anything/a/b`, `/anything/https:/example.com/x` |
+
+bex's column follows from the two functions and was read on a local `traefik:v3.7.17` in front of an app that echoes its URL, with paths of the same shapes. Where a Render host serves `/a/../b` as the cleaned path (above), the service behind it cleaned it.
+
+**What the cleaning protects.** An Express app with `app.use('/private', requireSignIn)` ahead of `express.static`, whose folder holds `private/a.txt`, read the same day with no proxy in front and behind that Traefik:
+
+| Path | As sent, as Render's edge hands it on | Behind Traefik |
+| --- | --- | --- |
+| `/private/a.txt` | `401` | `401` |
+| `/%70rivate/a.txt`, `/privat%65/a.txt` | `200`, the file | `401` |
+| `//private/a.txt`, `/./private/a.txt`, `/x/../private/a.txt`, `/x/%2e%2e/private/a.txt` | `200`, the file | `401` |
+
+Express matches the guard on the path as sent, and the static handler decodes and resolves it. Render leaves that to the app. Handing paths on as sent would open the same gap in every app on bex that has it, so the difference waits for the user ([w6/481](../../.pm/w6/blocked/481.md)).
+
+**`api.bex.co`.** Cloudflare, in front of it, hands the path on as sent: on the same zone, `https://bex.co/nope-x/%2e%2e/y` and `/nope-x//y` reach that site's origin uncleaned, which answers each with a `301` to the clean path. Cloudflare's URL normalization, where it applies to the origin, resolves dot segments and unescapes the same characters in one step, so it is off there. Only Traefik makes bex-api read `/v1/services/s%72v-<id>` as `srv-<id>`.
+
 ## A request target Go cannot parse, and `*` (w8-routine/m993)
 
 **Captured:** 2026-12-24 23:12–23:18 UTC, with `curl` 8.5.0 and `--path-as-is` over HTTP/2 and HTTP/1.1, on `wc3v.onrender.com` and `create-react-app.onrender.com` (static sites), `httpbin.onrender.com` (a web service) and `api.render.com`. Every host answered every row alike, and no answer below carries an `rndr-id`, so none reached a service. The commands: `curl -g --path-as-is --http2 https://<host>/%zz`, the same with `--http1.1` and over `http://`, `-X HEAD`/`-X POST`/`-X TRACE` for the order, and `--request-target` for `*` and the absolute form.
