@@ -307,9 +307,9 @@
       "id": "native-rust",
       "kind": "native-base",
       "upstream": "docker.io/library/rust:1-bookworm",
-      "committed": "rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d",
-      "resolved_at": "2026-12-28T20:00:00Z",
-      "source": "Docker Hub reviewed 2026-12-28 (w37/m1151): official rust:1-bookworm rebuilt on Debian bookworm root @1797552000, same suite as before; RUST_VERSION=1.100.1 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "rust:1-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19",
+      "resolved_at": "2026-12-29T03:58:31Z",
+      "source": "Rust 1.101.0 (was 1.100.1), static.rust-lang.org's stable channel, applied 2026-12-29 by rust-line-bump.yml (w3/m638): official rust:1-bookworm carries RUST_VERSION=1.101.0 on the linux/amd64 and linux/arm64 image configs",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
