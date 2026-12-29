@@ -212,6 +212,12 @@ type Service struct {
 	// (w5/m929). The zero MonthUsage (no row) reads as allowance left on
 	// that path. nil (store off) reads as allowance left, as before.
 	EgressBytesForWorkspace func(ctx context.Context, workspaceID string, monthStart, now time.Time) (store.MonthUsage, error)
+	// BandwidthSweeperWired says the included-bandwidth sweeper runs (Stripe
+	// billing and the payment gate present, its own wiring conditions): a
+	// service born into a spent month is born suspended with the sweeper's
+	// hold (stampBandwidthHoldAtBirth). Unwired, nothing lifts that hold, so
+	// no newborn takes it — the sweeper suspends no existing service either.
+	BandwidthSweeperWired bool
 	// BuildSecondsForWorkspace reads one workspace's month-to-date build
 	// seconds and whether it can buy more, the meter the build-minutes
 	// sweeper reads (store.PGStore.BuildSecondsForWorkspace). A create whose
@@ -3438,6 +3444,12 @@ func (s *Service) createNamed(ctx context.Context, req CreateRequest, desired ap
 		stampEnvironmentMembership(preview, environment)
 		// As the create's own answer reports it (materializeNewApp).
 		preview.Status.EnvPort = provisionalEnvPort(a, seed)
+		// The preview carries the birth hold the real create stamps, so
+		// the two answers agree on suspended — unless billing is hidden
+		// from this preview's caller, as every meter-reading gate is.
+		if !core.BillingHiddenFromPreview(ctx) {
+			s.stampBandwidthHoldAtBirth(ctx, preview, tenantID)
+		}
 		return s.view(preview), nil
 	}
 	v, err := s.materializeNewApp(ctx, req, a, tenantID, environment, seed)
@@ -4204,6 +4216,21 @@ func (s *Service) materializeNewAppLocked(ctx context.Context, req CreateRequest
 	// stack apply seeds the assessment from its shared listing (adding no
 	// read); every other caller lists the tenant here.
 	s.stampInheritedBuildMinutesStop(ctx, a, tenantID, req.buildMinutesStop)
+	// A service born into a workspace the included-bandwidth sweeper has
+	// spun down this month is born suspended with the sweeper's hold, as
+	// every existing service of the workspace is: without it the newborn's
+	// first deploy runs and serves traffic until the next sweep. The store
+	// row owns spec.suspended (the projector carries it onto the CR), so a
+	// stamped hold lands on the row too, before writeInitialApp completes
+	// its pending release — as suspendForBilling writes both. Carriers are
+	// never stamped (stampBandwidthHoldAtBirth). The suspender_added fact
+	// the sweeper's hold records is recorded after the write lands, below.
+	bornBandwidthHeld := s.stampBandwidthHoldAtBirth(ctx, a, tenantID)
+	if bornBandwidthHeld && createdRowID != "" {
+		if err := s.Store.SetAppSuspended(ctx, createdRowID, true); err != nil {
+			return AppView{}, rollbackStoreRow(err)
+		}
+	}
 	// Every other deploy-opening path stamps this; create was the one that left
 	// the operator to infer the release from whatever metadata generation it
 	// read first — so a write racing its first reconcile made it report a
@@ -4219,6 +4246,11 @@ func (s *Service) materializeNewAppLocked(ctx context.Context, req CreateRequest
 		return cause, createdRowID == ""
 	}); err != nil {
 		return AppView{}, err
+	}
+	if bornBandwidthHeld {
+		// The birth hold's suspender_added, as the sweeper's hold records
+		// one (suspendForBilling): recorded only once the create landed.
+		s.recordPlatformSuspenders(ctx, a, nil)
 	}
 	if s.Kick != nil {
 		s.Kick()

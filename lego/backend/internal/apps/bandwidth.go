@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -63,6 +64,34 @@ func (s *Service) requireBandwidthAvailable(ctx context.Context, a *appv1alpha1.
 		return err
 	}
 	return refuse(month)
+}
+
+// stampBandwidthHoldAtBirth suspends a new App with this month's bandwidth
+// hold when the meter the bandwidth sweeper reads says its workspace is
+// spun down — at least its plan's included egress used and it cannot pay,
+// the sweeper's own predicate — so a service born into a spun-down month
+// never runs before the sweeper's next pass holds it, as an existing
+// service is held. Delete-and-recreate must not repeat the interval
+// without limit. Only while the sweeper runs (BandwidthSweeperWired):
+// unwired, nothing would lift the hold. Never a build source carrier: the
+// sweeper's List drops carriers, so nothing would lift a carrier's hold
+// (#700). A failed meter read logs and stamps nothing: a create is never
+// refused over the hold, and the sweeper holds the App on its next pass.
+// Reports whether the hold was stamped.
+func (s *Service) stampBandwidthHoldAtBirth(ctx context.Context, a *appv1alpha1.App, tenantID string) bool {
+	if !s.BandwidthSweeperWired || core.IsBuildSource(a) {
+		return false
+	}
+	month, err := s.spentBandwidthMonth(ctx, tenantID)
+	if err != nil {
+		log.Printf("apps: bandwidth hold at birth: %v (the sweeper stamps it)", err)
+		return false
+	}
+	if month == "" {
+		return false
+	}
+	a.HoldSuspension(core.AnnotBandwidthSuspended, month, s.Now())
+	return true
 }
 
 // spentBandwidthMonth is this UTC month ("2006-01") when the meter the
