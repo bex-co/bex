@@ -2131,7 +2131,7 @@ func (s *Service) list(ctx context.Context, rules bool, gate agentSessionGate) (
 			return nil, err
 		}
 	}
-	if out, err = s.withCreating(ctx, ws, out); err != nil {
+	if out, err = s.withCreating(ctx, ws, out, gate); err != nil {
 		return nil, err
 	}
 	named, err := s.withNames(ctx, ws, out)

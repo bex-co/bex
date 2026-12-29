@@ -516,8 +516,9 @@ func (s *Service) creatingView(ctx context.Context, ws string, r *store.SandboxR
 }
 
 // withCreating adds to a list the sandboxes the caller may see whose create
-// answered and that OpenSandbox does not list yet.
-func (s *Service) withCreating(ctx context.Context, ws string, live []Sandbox) ([]Sandbox, error) {
+// answered and that OpenSandbox does not list yet, less any agent session's
+// that gate hides, as creatingView does for one.
+func (s *Service) withCreating(ctx context.Context, ws string, live []Sandbox, gate agentSessionGate) ([]Sandbox, error) {
 	if s.Records == nil {
 		return live, nil
 	}
@@ -535,6 +536,11 @@ func (s *Service) withCreating(ctx context.Context, ws string, live []Sandbox) (
 			continue
 		}
 		if ok, err := visible(r.Owner); err != nil {
+			return nil, err
+		} else if !ok {
+			continue
+		}
+		if ok, err := gate.sees(r.AgentSessionID); err != nil {
 			return nil, err
 		} else if !ok {
 			continue

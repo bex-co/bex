@@ -19,6 +19,7 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -917,6 +918,26 @@ func TestExecutionsResolveUnlistedCreatingSandboxAcrossSurfaces(t *testing.T) {
 		t.Fatal("StopExecution with agents:read only succeeded, want api_key_permission_denied")
 	} else {
 		deniedForAgentsManage(t, err)
+	}
+
+	// A list applies the same gate to a creating record: without agents:read it
+	// is left out, with it it is listed, and a grant that cannot be read
+	// refuses the list.
+	for _, tc := range []struct {
+		key, id string
+		want    bool
+	}{{"key-1", sessionBoxID, false}, {"key-ro", roBoxID, true}} {
+		boxes, err := f.svc.listFiltered(keyCtx(tc.key), nil, "", "")
+		if err != nil {
+			t.Fatalf("list as %s: %v", tc.key, err)
+		}
+		if got := slices.ContainsFunc(boxes, func(box Sandbox) bool { return box.ID == tc.id }); got != tc.want {
+			t.Errorf("list as %s holds its creating agent-session sandbox = %v, want %v", tc.key, got, tc.want)
+		}
+	}
+	f.svc.Base.KeyGrants = staticAPIKeyGrants{}
+	if _, err := f.svc.listFiltered(keyCtx("key-1"), nil, "", ""); !errors.Is(err, core.ErrAuthzUnavailable) {
+		t.Errorf("list with an unreadable grant = %v, want ErrAuthzUnavailable", err)
 	}
 }
 
