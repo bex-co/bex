@@ -2,9 +2,8 @@ import type { ApolloClient } from "@apollo/client";
 import {
   NotificationWebPushSubscriptionsDocument,
   PushNotificationSettingsDocument,
-  RegisterNotificationWebPushSubscriptionDocument,
-  UnregisterNotificationWebPushSubscriptionDocument,
 } from "@/graphql/definitions";
+import { createDeferredMutation } from "@/common/apollo/deferred-mutation";
 import type { SignIn } from "@/common/hooks/use-account-id";
 import { isForbiddenError } from "@/common/lib/graphql-error";
 import { DEFAULT_LANGUAGE } from "@/i18n";
@@ -52,6 +51,23 @@ const PENDING_KEY = "bex.webpush.pending";
 
 /** How long a sign-out waits for the browser to drop its push subscription. */
 export const DROP_BROWSER_PUSH_TIMEOUT_MS = 2000;
+
+const registerSubscription = createDeferredMutation(() =>
+  import("@/graphql/documents/RegisterNotificationWebPushSubscriptionDocument").then(
+    (m) => m.RegisterNotificationWebPushSubscriptionDocument,
+  ),
+);
+const unregisterSubscription = createDeferredMutation(() =>
+  import("@/graphql/documents/UnregisterNotificationWebPushSubscriptionDocument").then(
+    (m) => m.UnregisterNotificationWebPushSubscriptionDocument,
+  ),
+);
+
+/** For a page about to offer turning alerts on or off here. */
+export function preloadBrowserPush(): void {
+  registerSubscription.preload();
+  unregisterSubscription.preload();
+}
 
 export function browserSupportsPush(): boolean {
   return (
@@ -216,8 +232,7 @@ async function registerBrowser(
   if (!endpoint || !keys?.p256dh || !keys.auth) {
     throw new Error("the browser gave an incomplete push subscription");
   }
-  await client.mutate({
-    mutation: RegisterNotificationWebPushSubscriptionDocument,
+  await registerSubscription.send(client, {
     variables: {
       ownerId: workspace || null,
       browserId: browserId(),
@@ -297,8 +312,7 @@ export async function unsubscribeBrowserPush(
   // Server first: if it fails (e.g. a dropped connection) the browser
   // subscription is still intact and a retry finishes the job, instead of
   // leaving the server delivering to a subscription the browser dropped.
-  await client.mutate({
-    mutation: UnregisterNotificationWebPushSubscriptionDocument,
+  await unregisterSubscription.send(client, {
     variables: { ownerId: workspace, browserId: browserId() },
   });
   let others = chosenWorkspaces(account).filter((id) => id !== workspace);
@@ -387,6 +401,7 @@ async function matchPushToSignIn(
   }
   // Asked once: the person turns alerts on again, or leaves them off.
   forgetLocal(CHOICE_PREFIX + account);
+  registerSubscription.preload();
   return { vapidPublicKey, workspaces };
 }
 

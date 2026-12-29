@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useApolloClient, useMutation } from "@apollo/client/react";
+import { useApolloClient } from "@apollo/client/react";
 import { useNavigate } from "@tanstack/react-router";
 import {
-  AcceptOrganizationInviteDocument,
-  AcceptWorkspaceInviteDocument,
   OrganizationsDocument,
   WorkspacesDocument,
 } from "@/graphql/definitions";
@@ -14,6 +12,10 @@ import {
   classifyInviteRedemptionError,
   joinErrorOf,
 } from "@/features/team/hooks/invite-redemption-error";
+import {
+  acceptOrganizationInvite,
+  acceptWorkspaceInvite,
+} from "@/features/team/lib/accept-invite";
 import {
   type InviteDialogInvite,
   type InviteJoinError,
@@ -43,8 +45,6 @@ export function PendingInviteDialog({
   const email = useViewerEmail();
   const { workspaces, setCurrentWorkspaceId } = useWorkspace();
   const { signOut, signingOut } = useSignOut();
-  const [acceptWorkspace] = useMutation(AcceptWorkspaceInviteDocument);
-  const [acceptOrganization] = useMutation(AcceptOrganizationInviteDocument);
   const [closed, setClosed] = useState(false);
   // The invite the person joined, kept for the joined dialog whatever the
   // lists say afterwards.
@@ -54,6 +54,11 @@ export function PendingInviteDialog({
   const [opening, setOpening] = useState(false);
 
   const invite = joined ?? pending;
+  const { kind } = pending;
+  useEffect(() => {
+    if (kind === "organization") acceptOrganizationInvite.preload();
+    else acceptWorkspaceInvite.preload();
+  }, [kind]);
 
   // Go to workspace selects it only once the switcher lists it; selecting
   // sooner lets the provider fall back to the personal workspace.
@@ -97,7 +102,7 @@ export function PendingInviteDialog({
     setError(null);
     try {
       if (invite.kind === "organization") {
-        const result = await acceptOrganization({
+        const result = await acceptOrganizationInvite.send(client, {
           variables: { inviteId: invite.id },
         });
         if (result.data?.acceptOrganizationInvite?.joined === false) {
@@ -105,7 +110,10 @@ export function PendingInviteDialog({
           dismiss();
           return;
         }
-      } else await acceptWorkspace({ variables: { inviteId: invite.id } });
+      } else
+        await acceptWorkspaceInvite.send(client, {
+          variables: { inviteId: invite.id },
+        });
     } catch (err) {
       // Joined meanwhile (another tab, the emailed link): Render treats an
       // existing membership as joined.

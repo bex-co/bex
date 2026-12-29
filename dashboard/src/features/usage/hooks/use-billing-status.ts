@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useQuery } from "@apollo/client/react";
 import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { skipPollWhenHidden } from "@/common/lib/polling";
@@ -12,6 +13,7 @@ import {
 } from "./use-billing-confirm-poll";
 import { useBillingOnboarding } from "./use-billing-onboarding";
 import { useCardWait } from "./use-card-wait";
+import { createCheckoutSession } from "../lib/billing-sessions";
 
 export interface UseBillingStatusResult {
   /**
@@ -63,9 +65,15 @@ export function useBillingStatus(): UseBillingStatusResult {
   const cardWait = useCardWait({
     paymentMethodLockedUntil: readiness?.paymentMethodLockedUntil ?? "",
   });
-  const status = readiness?.billingStatus ?? null;
+  const answer = readiness?.billingStatus ?? null;
+  const status = answer === BillingStatus.Unknown ? null : answer;
+  // Add card comes with a status that refuses the upgrade.
+  const offersCard = status !== null && status !== BillingStatus.Active;
+  useEffect(() => {
+    if (offersCard) createCheckoutSession.preload();
+  }, [offersCard]);
   return {
-    status: status === BillingStatus.Unknown ? null : status,
+    status,
     addCard: () => {
       confirm.startConfirming();
       void checkout.openCheckout();

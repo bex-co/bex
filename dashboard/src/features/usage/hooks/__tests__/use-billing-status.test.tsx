@@ -8,6 +8,7 @@ import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities"
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { BillingStatus } from "@/graphql/schema-types";
 import { useBillingOnboarding } from "../use-billing-onboarding";
+import { createCheckoutSession } from "../../lib/billing-sessions";
 import { useBillingStatus } from "../use-billing-status";
 
 vi.unmock("@/features/usage/hooks/use-billing-status");
@@ -112,6 +113,18 @@ describe("useBillingStatus (w37/068)", () => {
       }),
     );
     await waitFor(() => expect(result.current.addCardReason).toMatch(/2027/));
+  });
+
+  it("loads what Add card sends only where a card is asked for", async () => {
+    const preload = vi.spyOn(createCheckoutSession, "preload");
+    const paid = read(answer({ billingStatus: BillingStatus.Active }));
+    await waitFor(() =>
+      expect(paid.result.current.status).toBe(BillingStatus.Active),
+    );
+    expect(preload).not.toHaveBeenCalled();
+    read(answer({}));
+    await waitFor(() => expect(preload).toHaveBeenCalledOnce());
+    preload.mockRestore();
   });
 
   it("opens Checkout in a new tab and reads again until the card binds", async () => {

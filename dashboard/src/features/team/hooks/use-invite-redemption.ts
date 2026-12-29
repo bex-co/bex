@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
+import { useApolloClient, useQuery } from "@apollo/client/react";
 import {
-  AcceptWorkspaceInviteDocument,
   WorkspaceInvitePreviewDocument,
   WorkspacesDocument,
   ViewerCapabilitiesDocument,
@@ -12,6 +11,7 @@ import {
   classifyInviteRedemptionError,
   joinErrorOf,
 } from "./invite-redemption-error";
+import { acceptWorkspaceInvite } from "../lib/accept-invite";
 
 /** The emailed link's workspace invite (w10/m1115), for Render's dialog over
  * the dashboard home. Acceptance is always an explicit action: Join, which
@@ -22,7 +22,8 @@ import {
 export function useInviteRedemption(token: string, onOpened: () => void) {
   const client = useApolloClient();
   const { workspaces, setCurrentWorkspaceId } = useWorkspace();
-  const [acceptMut] = useMutation(AcceptWorkspaceInviteDocument);
+  // Beside the preview read, before Join shows.
+  useEffect(() => acceptWorkspaceInvite.preload(), []);
   const preview = useQuery(WorkspaceInvitePreviewDocument, {
     variables: { token },
     fetchPolicy: "no-cache",
@@ -81,7 +82,9 @@ export function useInviteRedemption(token: string, onOpened: () => void) {
 
   async function acceptInvitation(workspaceId: string) {
     try {
-      const result = await acceptMut({ variables: { token } });
+      const result = await acceptWorkspaceInvite.send(client, {
+        variables: { token },
+      });
       const joined = result.data?.acceptWorkspaceInvite?.workspaceId;
       if (!joined) throw new Error("Missing invitation result");
       setCommittedWorkspace(joined);

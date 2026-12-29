@@ -1,6 +1,7 @@
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AcceptWorkspaceInviteDocument } from "@/graphql/definitions";
 import { INVITE_TOKEN_STORAGE_KEY } from "@/common/lib/invite-token";
 
 const mocks = vi.hoisted(() => ({
@@ -30,9 +31,8 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 vi.mock("@apollo/client/react", () => ({
-  useMutation: () => [mocks.mutate],
   useQuery: () => ({ ...mocks.preview, refetch: mocks.previewRefetch }),
-  useApolloClient: () => ({ query: mocks.query }),
+  useApolloClient: () => ({ query: mocks.query, mutate: mocks.mutate }),
 }));
 vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({
@@ -85,7 +85,10 @@ describe("invitation redemption", () => {
     const opened = vi.fn();
     const { result } = renderHook(() => useInviteRedemption(TOKEN, opened));
     await act(() => result.current.accept());
-    expect(mocks.mutate).toHaveBeenCalledWith({ variables: { token: TOKEN } });
+    expect(mocks.mutate).toHaveBeenCalledWith({
+      mutation: AcceptWorkspaceInviteDocument,
+      variables: { token: TOKEN },
+    });
     expect(result.current.joined).toBe(true);
     expect(result.current.errorKey).toBeNull();
     // Render's joined dialog: nothing is selected until Go to workspace.
@@ -262,7 +265,7 @@ describe("invitation redemption", () => {
       void result.current.accept();
     });
     expect(result.current.busy).toBe(true);
-    expect(mocks.mutate).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(mocks.mutate).toHaveBeenCalledOnce());
     await act(async () => {
       finish({
         data: { acceptWorkspaceInvite: { workspaceId: "tea-target" } },

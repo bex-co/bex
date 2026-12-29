@@ -6,6 +6,7 @@ import {
   browserPushSubscription,
   browserSupportsPush,
   choseBrowserPush,
+  preloadBrowserPush,
   serverListsThisBrowser,
   subscribeBrowserPush,
   syncBrowserPush,
@@ -32,6 +33,7 @@ async function probeWebPushStatus(
   if (!browserSupportsPush()) return "unsupported";
   if (!serverAvailable || !vapidPublicKey) return "unconfigured";
   if (Notification.permission === "denied") return "denied";
+  preloadBrowserPush();
   // A sign-in may still be resuming alerts, or dropping another account's.
   await syncBrowserPush(client, signIn);
   if (!(await browserPushSubscription())) return "prompt";

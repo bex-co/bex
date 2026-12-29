@@ -18,14 +18,16 @@ const mocks = vi.hoisted(() => ({
   workspaces: [{ id: "tea-personal" }] as { id: string }[],
 }));
 vi.mock("@apollo/client/react", () => ({
-  useMutation: (doc: unknown) => [
-    doc === AcceptWorkspaceInviteDocument
-      ? mocks.acceptWorkspace
-      : doc === AcceptOrganizationInviteDocument
-        ? mocks.acceptOrganization
-        : vi.fn(),
-  ],
-  useApolloClient: () => ({ query: mocks.query }),
+  useApolloClient: () => ({
+    query: mocks.query,
+    mutate: ({ mutation, ...options }: { mutation: unknown }) => {
+      if (mutation === AcceptWorkspaceInviteDocument)
+        return mocks.acceptWorkspace(options);
+      if (mutation === AcceptOrganizationInviteDocument)
+        return mocks.acceptOrganization(options);
+      throw new Error("an unexpected mutation");
+    },
+  }),
 }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => mocks.navigate,
@@ -42,6 +44,7 @@ vi.mock("@/features/workspaces/context/hooks", () => ({
     setCurrentWorkspaceId: mocks.select,
   }),
 }));
+import { acceptWorkspaceInvite } from "@/features/team/lib/accept-invite";
 import { PendingInviteDialog } from "../pending-invite-dialog";
 import type { InviteDialogInvite } from "../invite-dialog-content";
 import {
@@ -179,6 +182,26 @@ describe("pending invite dialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "We’re sorry. We weren’t able to add you to this team. Try again?",
     );
+  });
+
+  it("says so and offers Join again when what Join sends will not load", async () => {
+    const preload = vi.spyOn(acceptWorkspaceInvite, "preload");
+    const send = vi
+      .spyOn(acceptWorkspaceInvite, "send")
+      .mockRejectedValueOnce(
+        new TypeError("Failed to fetch dynamically imported module"),
+      );
+    renderDialog();
+    const join = await screen.findByRole("button", { name: "Join workspace" });
+    expect(preload).toHaveBeenCalledOnce();
+    await userEvent.click(join);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "We’re sorry. We weren’t able to add you to this team. Try again?",
+    );
+    await userEvent.click(join);
+    expect(mocks.acceptWorkspace).toHaveBeenCalledOnce();
+    preload.mockRestore();
+    send.mockRestore();
   });
 
   it("Dismiss invite hides that invite in this browser only and ends its turn", async () => {

@@ -12,22 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useCallback, useMemo, useState } from "react";
-import { useMutation, useQuery } from "@apollo/client/react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useApolloClient, useQuery } from "@apollo/client/react";
 import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
 } from "@/common/lib/polling";
 import { toast } from "sonner";
-import {
-  BillingReadinessDocument,
-  CreateBillingCheckoutSessionDocument,
-  CreateBillingPortalSessionDocument,
-} from "@/graphql/definitions";
+import { BillingReadinessDocument } from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { PaymentMethodRejection } from "@/graphql/schema-types";
+import {
+  createCheckoutSession,
+  createPortalSession,
+} from "../lib/billing-sessions";
 
 export interface BillingTaxReadiness {
   configured: boolean;
@@ -128,6 +128,7 @@ export function useBillingOnboarding({
   checkoutTarget = "same-tab",
   returnPath = DEFAULT_BILLING_RETURN_PATH,
 }: UseBillingOnboardingOptions = {}): UseBillingOnboardingResult {
+  const client = useApolloClient();
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
@@ -141,12 +142,12 @@ export function useBillingOnboarding({
       errorPolicy: "none",
     }),
   );
-  const [createCheckout] = useMutation(CreateBillingCheckoutSessionDocument, {
-    fetchPolicy: "no-cache",
-  });
-  const [createPortal] = useMutation(CreateBillingPortalSessionDocument, {
-    fetchPolicy: "no-cache",
-  });
+  // Beside the readiness read, before the buttons that send them show.
+  useEffect(() => {
+    if (!active) return;
+    createCheckoutSession.preload();
+    createPortalSession.preload();
+  }, [active]);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [portalBusy, setPortalBusy] = useState(false);
 
@@ -206,7 +207,8 @@ export function useBillingOnboarding({
     if (checkoutWindow) checkoutWindow.opener = null;
     setCheckoutBusy(true);
     try {
-      const result = await createCheckout({
+      const result = await createCheckoutSession.send(client, {
+        fetchPolicy: "no-cache",
         variables: {
           workspaceId: currentWorkspaceId,
           successUrl: billingReturnURL(returnPath, "success"),
@@ -231,13 +233,14 @@ export function useBillingOnboarding({
       toast.error(t("usage.billingCheckoutError"));
       setCheckoutBusy(false);
     }
-  }, [checkoutTarget, createCheckout, currentWorkspaceId, returnPath, t]);
+  }, [checkoutTarget, client, currentWorkspaceId, returnPath, t]);
 
   const openPortal = useCallback(async () => {
     if (!currentWorkspaceId) return;
     setPortalBusy(true);
     try {
-      const result = await createPortal({
+      const result = await createPortalSession.send(client, {
+        fetchPolicy: "no-cache",
         variables: {
           workspaceId: currentWorkspaceId,
           returnUrl: billingReturnURL(returnPath),
@@ -251,7 +254,7 @@ export function useBillingOnboarding({
       toast.error(t("usage.billingPortalError"));
       setPortalBusy(false);
     }
-  }, [createPortal, currentWorkspaceId, returnPath, t]);
+  }, [client, currentWorkspaceId, returnPath, t]);
 
   return {
     readiness,

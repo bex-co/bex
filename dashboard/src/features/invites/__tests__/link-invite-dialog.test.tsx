@@ -37,12 +37,13 @@ vi.mock("@apollo/client/react", () => ({
         : { data: undefined, loading: false, error: undefined }),
     refetch: mocks.refetch,
   }),
-  useMutation: (doc: unknown) => [
-    doc === AcceptWorkspaceInviteDocument
-      ? mocks.acceptWorkspace
-      : mocks.acceptOrganization,
-  ],
-  useApolloClient: () => ({ query: mocks.query }),
+  useApolloClient: () => ({
+    query: mocks.query,
+    mutate: ({ mutation, ...options }: { mutation: unknown }) =>
+      mutation === AcceptWorkspaceInviteDocument
+        ? mocks.acceptWorkspace(options)
+        : mocks.acceptOrganization(options),
+  }),
 }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => mocks.navigate,

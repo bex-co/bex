@@ -1,7 +1,6 @@
-import { useRef, useState } from "react";
-import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
+import { useEffect, useRef, useState } from "react";
+import { useApolloClient, useQuery } from "@apollo/client/react";
 import {
-  AcceptOrganizationInviteDocument,
   OrganizationInvitePreviewDocument,
   OrganizationsDocument,
 } from "@/graphql/definitions";
@@ -10,6 +9,7 @@ import {
   classifyInviteRedemptionError,
   joinErrorOf,
 } from "@/features/team/hooks/invite-redemption-error";
+import { acceptOrganizationInvite } from "@/features/team/lib/accept-invite";
 
 /**
  * An organization invite's emailed link (w7/083), shown in Render's dialog
@@ -27,7 +27,8 @@ export function useOrganizationInviteRedemption(
   onAlreadyMember: (inviteId: string) => void,
 ) {
   const client = useApolloClient();
-  const [acceptMut] = useMutation(AcceptOrganizationInviteDocument);
+  // Beside the preview read, before Join shows.
+  useEffect(() => acceptOrganizationInvite.preload(), []);
   const preview = useQuery(OrganizationInvitePreviewDocument, {
     variables: { token },
     fetchPolicy: "no-cache",
@@ -62,7 +63,9 @@ export function useOrganizationInviteRedemption(
 
   async function acceptInvitation(organizationId: string, inviteId: string) {
     try {
-      const result = await acceptMut({ variables: { token } });
+      const result = await acceptOrganizationInvite.send(client, {
+        variables: { token },
+      });
       const accepted = result.data?.acceptOrganizationInvite;
       if (!accepted?.organizationId)
         throw new Error("Missing invitation result");

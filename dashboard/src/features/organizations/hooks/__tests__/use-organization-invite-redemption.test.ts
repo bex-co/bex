@@ -1,6 +1,7 @@
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AcceptOrganizationInviteDocument } from "@/graphql/definitions";
 import { INVITE_TOKEN_STORAGE_KEY } from "@/common/lib/invite-token";
 
 const mocks = vi.hoisted(() => ({
@@ -22,9 +23,8 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 vi.mock("@apollo/client/react", () => ({
-  useMutation: () => [mocks.mutate],
   useQuery: () => ({ ...mocks.preview, refetch: mocks.previewRefetch }),
-  useApolloClient: () => ({ query: mocks.query }),
+  useApolloClient: () => ({ query: mocks.query, mutate: mocks.mutate }),
 }));
 import { useOrganizationInviteRedemption } from "../use-organization-invite-redemption";
 
@@ -72,7 +72,10 @@ describe("organization invitation redemption", () => {
     const opened = vi.fn();
     const { result } = redemption(opened);
     await act(() => result.current.accept());
-    expect(mocks.mutate).toHaveBeenCalledWith({ variables: { token: TOKEN } });
+    expect(mocks.mutate).toHaveBeenCalledWith({
+      mutation: AcceptOrganizationInviteDocument,
+      variables: { token: TOKEN },
+    });
     expect(result.current.joined).toBe(true);
     expect(opened).not.toHaveBeenCalled();
     await act(() => result.current.open());
