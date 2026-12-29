@@ -172,7 +172,7 @@ func TestADatastoresLinesCarryItsNameAndItsID(t *testing.T) {
 			defer cancel()
 			f.Sync(ctx)
 			t.Cleanup(f.Stop)
-			f.tick(ctx, "tea-a", t0.Add(-time.Second))
+			f.tick(ctx, "tea-a", f.readFrom(t0.Add(-time.Second)))
 			var got []string
 			if providerOf(tc.endpoint) == nil {
 				got = r.wait(t, len(tc.want))

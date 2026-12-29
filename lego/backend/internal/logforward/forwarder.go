@@ -18,8 +18,11 @@ package logforward
 
 import (
 	"context"
+	"hash/maphash"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,11 +48,15 @@ type Config struct {
 	// SyncEvery is how often settings, tokens and resources are re-read
 	// (ADR129 D6).
 	SyncEvery time.Duration
-	// Lag leaves lines Loki has not yet indexed out of a read, so a line is
-	// not skipped by a cursor that has already passed it.
-	Lag time.Duration
+	// Lags are how far behind the present each read of the same lines stays,
+	// shortest first. A line reaches Loki some time after it was written: about
+	// a second as a rule, 10 s for the end of a 6,000-line burst on production
+	// (w6/m1002), longer while a node's log shipper restarts. A later read
+	// sends what an earlier one came too soon for, and no line twice
+	// (ADR129 D5a).
+	Lags []time.Duration
 	// PageLimit and MaxPages bound one read: PageLimit lines a request, at
-	// most MaxPages requests a tick. The rest waits for the next tick.
+	// most MaxPages requests a read each tick. The rest waits for the next tick.
 	PageLimit, MaxPages int
 	Sender              Options
 }
@@ -61,8 +68,8 @@ func (c Config) withDefaults() Config {
 	if c.SyncEvery <= 0 {
 		c.SyncEvery = 30 * time.Second
 	}
-	if c.Lag <= 0 {
-		c.Lag = 2 * time.Second
+	if len(c.Lags) == 0 {
+		c.Lags = []time.Duration{2 * time.Second, 15 * time.Second, 2 * time.Minute}
 	}
 	if c.PageLimit <= 0 {
 		c.PageLimit = 5000
@@ -275,12 +282,37 @@ func (f *Forwarder) token(ctx context.Context, ws, resourceID string, live map[s
 	return live[path]
 }
 
+// reader is how far one workspace's lines have been read: a cursor for each of
+// Config.Lags, and the lines already settled since the last of them.
+type reader struct {
+	cursors []time.Time
+	settled map[entryKey]struct{}
+}
+
+// readFrom is a reader that has read nothing from start on.
+func (f *Forwarder) readFrom(start time.Time) *reader {
+	return &reader{cursors: slices.Repeat([]time.Time{start}, len(f.Config.Lags)), settled: map[entryKey]struct{}{}}
+}
+
+// entryKey tells one line from another as Loki does, which keeps a line once
+// for each time and stream.
+type entryKey struct {
+	at  int64
+	sum uint64
+}
+
+var entrySeed = maphash.MakeSeed()
+
+func (e Entry) key() entryKey {
+	return entryKey{at: e.Time.UnixNano(), sum: maphash.Comparable(entrySeed, [3]string{e.Labels["pod"], e.Labels["container"], e.Line})}
+}
+
 // poll reads one workspace's lines from the present on, until cancelled. A
 // forwarder that starts or a workspace that begins streaming resumes from now:
 // lines written before are not replayed (ADR129 D5).
 func (f *Forwarder) poll(ctx context.Context, ws string) {
 	defer f.wg.Done()
-	cursor := f.now()
+	r := f.readFrom(f.now())
 	t := time.NewTicker(f.Config.Interval)
 	defer t.Stop()
 	for {
@@ -288,53 +320,78 @@ func (f *Forwarder) poll(ctx context.Context, ws string) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			cursor = f.tick(ctx, ws, cursor)
+			f.tick(ctx, ws, r)
 		}
 	}
 }
 
-// tick reads [cursor, now - lag) and returns the new cursor.
-func (f *Forwarder) tick(ctx context.Context, ws string, cursor time.Time) time.Time {
-	end := f.now().Add(-f.Config.Lag)
-	for range f.Config.MaxPages {
-		if !end.After(cursor) {
-			return cursor
+// tick moves each of r's reads up to its lag behind the present.
+func (f *Forwarder) tick(ctx context.Context, ws string, r *reader) {
+	now := f.now()
+	for i, lag := range f.Config.Lags {
+		if !f.read(ctx, ws, r, i, now.Add(-lag)) {
+			return
 		}
-		entries, err := f.Source.Query(ctx, ws, cursor, end, f.Config.PageLimit)
+	}
+	// No read goes back past the furthest behind.
+	oldest := slices.MinFunc(r.cursors, time.Time.Compare).UnixNano()
+	maps.DeleteFunc(r.settled, func(k entryKey, _ struct{}) bool { return k.at < oldest })
+}
+
+// read routes the lines r's i-th read finds before end that no read has settled
+// yet, and moves its cursor past them. A line of a resource the directory does
+// not know is left for the next read, by when a new service is listed. It
+// reports whether Loki answered.
+func (f *Forwarder) read(ctx context.Context, ws string, r *reader, i int, end time.Time) bool {
+	last := i == len(r.cursors)-1
+	for range f.Config.MaxPages {
+		if !end.After(r.cursors[i]) {
+			return true
+		}
+		entries, err := f.Source.Query(ctx, ws, r.cursors[i], end, f.Config.PageLimit)
 		if err != nil {
 			if ctx.Err() == nil {
 				f.Metrics.sourceError("loki")
 				log.Printf("log-forwarder: read loki for %s: %v", ws, err)
 			}
-			return cursor
+			return false
 		}
 		for _, e := range entries {
-			f.route(ws, e)
+			k := e.key()
+			if _, done := r.settled[k]; done {
+				continue
+			}
+			if f.route(ws, e) {
+				r.settled[k] = struct{}{}
+			} else if last {
+				f.Metrics.unroutedLine()
+			}
 		}
 		if len(entries) < f.Config.PageLimit {
-			return end
+			r.cursors[i] = end
+			return true
 		}
-		cursor = entries[len(entries)-1].Time.Add(time.Nanosecond)
+		r.cursors[i] = entries[len(entries)-1].Time.Add(time.Nanosecond)
 	}
-	return cursor
+	return true
 }
 
 // route sends one line to its destination, or nowhere: a resource the
 // directory does not know has no setting to apply, a dropped resource sends
 // nothing, and a workspace with no default sends only what an override sends.
-// A read replica with no override of its own follows its Postgres's.
-func (f *Forwarder) route(ws string, e Entry) {
+// A read replica with no override of its own follows its Postgres's. It
+// reports whether the directory knew the resource.
+func (f *Forwarder) route(ws string, e Entry) bool {
 	f.mu.RLock()
 	p, dir := f.plan[ws], f.dir
 	if p == nil {
 		f.mu.RUnlock()
-		return
+		return true
 	}
 	res, ok := dir.resource(ws, e.Labels)
 	if !ok {
 		f.mu.RUnlock()
-		f.Metrics.unroutedLine()
-		return
+		return false
 	}
 	spec := p.def
 	o, has := p.overrides[res.ID]
@@ -344,18 +401,18 @@ func (f *Forwarder) route(ws string, e Entry) {
 	if has {
 		if o.drop {
 			f.mu.RUnlock()
-			return
+			return true
 		}
 		spec = &o.spec
 	}
 	if spec == nil {
 		f.mu.RUnlock()
-		return
+		return true
 	}
 	sender := f.senders[spec.key()]
 	f.mu.RUnlock()
 	if sender == nil {
-		return
+		return true
 	}
 	line := Line{
 		Time: e.Time, Level: e.Labels["level"], Slug: res.Slug, Type: res.Type,
@@ -366,6 +423,7 @@ func (f *Forwarder) route(ws string, e Entry) {
 		line.Deploy, line.Build = refs.Deploy, refs.Build
 	}
 	sender.Enqueue(Encode(*spec, line))
+	return true
 }
 
 // instanceOf is a pod's instance: its name after the last dash, or "0".

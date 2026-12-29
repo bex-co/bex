@@ -497,7 +497,7 @@ func TestForwarderSendsAWorkspaceToDatadogAndSkipsAnUnknownHTTPSURL(t *testing.T
 	f.Sync(ctx)
 	t.Cleanup(f.Stop)
 	for _, ws := range []string{"tea-a", "tea-b"} {
-		f.tick(ctx, ws, t0.Add(-time.Second))
+		f.tick(ctx, ws, f.readFrom(t0.Add(-time.Second)))
 	}
 	got := in.wait(t, 1)
 	if len(got) != 1 || got[0].header.Get("DD-API-KEY") != "dd-key" || !strings.Contains(got[0].body, `"message":"a-web"`) || !strings.Contains(got[0].body, `"service":"srv-web"`) {

@@ -128,7 +128,7 @@ func TestAReplicasOverrideAppliesToItsLinesOnly(t *testing.T) {
 			defer cancel()
 			f.Sync(ctx)
 			t.Cleanup(f.Stop)
-			f.tick(ctx, "tea-a", t0.Add(-time.Second))
+			f.tick(ctx, "tea-a", f.readFrom(t0.Add(-time.Second)))
 			for _, r := range []struct {
 				name string
 				rec  *receiver

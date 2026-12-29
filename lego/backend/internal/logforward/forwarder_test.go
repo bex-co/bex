@@ -28,11 +28,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -275,7 +277,7 @@ func newForwarder(ca testCA, settings *fakeSettings, tokens fakeTokens, dir Dire
 	return &Forwarder{
 		Settings: settings, Tokens: tokens, Resources: fakeLister(dir), Source: src,
 		Dial: dialerTo(ca, addrs), Metrics: NewMetrics(reg),
-		Config: Config{Interval: time.Hour, SyncEvery: time.Hour, Lag: time.Second, Sender: Options{Buffer: 50, MinBackoff: time.Millisecond, MaxBackoff: 5 * time.Millisecond}},
+		Config: Config{Interval: time.Hour, SyncEvery: time.Hour, Lags: []time.Duration{time.Second}, Sender: Options{Buffer: 50, MinBackoff: time.Millisecond, MaxBackoff: 5 * time.Millisecond}},
 		Now:    func() time.Time { return t0.Add(10 * time.Second) },
 	}
 }
@@ -307,7 +309,7 @@ func TestEachWorkspaceReachesItsOwnReceiverOnly(t *testing.T) {
 	f.Sync(ctx)
 	t.Cleanup(f.Stop)
 	for _, ws := range []string{"tea-a", "tea-b"} {
-		f.tick(ctx, ws, t0.Add(-time.Second))
+		f.tick(ctx, ws, f.readFrom(t0.Add(-time.Second)))
 	}
 
 	gotA := ra.wait(t, 1)
@@ -337,12 +339,12 @@ func TestSettingsChangesApplyOnTheNextSyncWithoutARestart(t *testing.T) {
 	defer cancel()
 	f.Sync(ctx)
 	t.Cleanup(f.Stop)
-	f.tick(ctx, "tea-a", t0.Add(-time.Second))
+	f.tick(ctx, "tea-a", f.readFrom(t0.Add(-time.Second)))
 	ra.wait(t, 2)
 
 	settings.set(store.LogStreamSetting{WorkspaceID: "tea-a", Setting: "send", Endpoint: "b.example.com:6514"})
 	f.Sync(ctx)
-	f.tick(ctx, "tea-a", t0.Add(-time.Second))
+	f.tick(ctx, "tea-a", f.readFrom(t0.Add(-time.Second)))
 	rb.wait(t, 2)
 
 	settings.set()
@@ -376,8 +378,8 @@ func TestAStalledReceiverCostsOnlyItsOwnBuffer(t *testing.T) {
 	defer cancel()
 	f.Sync(ctx)
 	t.Cleanup(f.Stop)
-	f.tick(ctx, "tea-a", t0.Add(-time.Second))
-	f.tick(ctx, "tea-b", t0.Add(-time.Second))
+	f.tick(ctx, "tea-a", f.readFrom(t0.Add(-time.Second)))
+	f.tick(ctx, "tea-b", f.readFrom(t0.Add(-time.Second)))
 
 	if got := fast.wait(t, 20); len(got) != 20 {
 		t.Fatalf("the healthy receiver got %d lines, want 20", len(got))
@@ -451,17 +453,132 @@ func TestResumesFromNowAndNeverReplaysAnEarlierLine(t *testing.T) {
 	defer cancel()
 	f.Sync(ctx)
 	t.Cleanup(f.Stop)
-	cursor := f.tick(ctx, "tea-a", t0.Add(10*time.Second))
+	r := f.readFrom(t0.Add(10 * time.Second))
+	f.tick(ctx, "tea-a", r)
 	got := ra.wait(t, 1)
 	if len(got) != 1 || !strings.HasSuffix(got[0], "new") {
 		t.Fatalf("got %q, want only the new line", got)
 	}
-	if again := f.tick(ctx, "tea-a", cursor); !again.Equal(cursor) {
-		t.Errorf("a tick with nothing new moved the cursor to %v from %v", again, cursor)
+	cursor := r.cursors[0]
+	if f.tick(ctx, "tea-a", r); !r.cursors[0].Equal(cursor) {
+		t.Errorf("a tick with nothing new moved the cursor to %v from %v", r.cursors[0], cursor)
 	}
 	time.Sleep(30 * time.Millisecond)
 	if n := len(ra.lines()); n != 1 {
 		t.Errorf("a line was delivered twice: %d lines", n)
+	}
+}
+
+// lateSource answers as Loki does while its shipper is behind: a line can be
+// read only once it has arrived, however old its own time is.
+type lateSource struct {
+	now     func() time.Time
+	entries []Entry
+	arrives []time.Time
+}
+
+func (l lateSource) Query(ctx context.Context, ws string, start, end time.Time, limit int) ([]Entry, error) {
+	var here []Entry
+	for i, e := range l.entries {
+		if !l.arrives[i].After(l.now()) {
+			here = append(here, e)
+		}
+	}
+	return fakeSource{ws: here}.Query(ctx, ws, start, end, limit)
+}
+
+// A burst reaches Loki over many seconds with the times it was written at:
+// 6,000 lines took 10.3 s on production, and the forwarder, which read each
+// moment once, two seconds later, sent 2,730 of them and counted no loss
+// (w6/m1002, 2026-12-29).
+func TestALineThatReachesLokiLateIsSentOnce(t *testing.T) {
+	ca := newTestCert(t)
+	ra := newReceiver(t, ca, false)
+	settings := &fakeSettings{}
+	settings.set(store.LogStreamSetting{WorkspaceID: "tea-a", Setting: "send", Endpoint: "a.example.com:6514"})
+	dir := Directory{"tea-a": {"app/web": {ID: "srv-web", Slug: "web", Type: "web"}}}
+	var clock atomic.Int64
+	now := func() time.Time { return t0.Add(time.Duration(clock.Load())) }
+	src := lateSource{now: now}
+	want := map[string]bool{}
+	add := func(msg string, wrote, arrives time.Duration) {
+		src.entries = append(src.entries, appLine(t0.Add(wrote), "web", "info", msg))
+		src.arrives = append(src.arrives, t0.Add(arrives))
+		want[msg] = true
+	}
+	// Forty lines written within 40 ms arrive over 10 s, and one written
+	// while the shipper restarted arrives 100 s later.
+	for i := range 40 {
+		add(fmt.Sprintf("burst-%02d", i), time.Duration(i)*time.Millisecond, time.Duration(i+1)*250*time.Millisecond)
+	}
+	add("restart", time.Second, 101*time.Second)
+	f := newForwarder(ca, settings, nil, dir, src, map[string]string{"a.example.com:6514": ra.ln.Addr().String()}, prometheus.NewRegistry())
+	f.Config.Lags, f.Now = nil, now
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.Sync(ctx)
+	t.Cleanup(f.Stop)
+
+	r := f.readFrom(t0)
+	step := func(until time.Duration) {
+		for now().Before(t0.Add(until)) {
+			clock.Add(int64(5 * time.Second))
+			f.tick(ctx, "tea-a", r)
+		}
+	}
+	step(20 * time.Second)
+	if n := len(ra.wait(t, 40)); n != 40 {
+		t.Fatalf("%d of the burst's 40 lines were sent 20 s after it", n)
+	}
+	step(3 * time.Minute)
+	got := map[string]bool{}
+	for _, l := range ra.wait(t, len(want)) {
+		got[l[strings.LastIndexByte(l, ' ')+1:]] = true
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("sent %d of %d lines", len(got), len(want))
+	}
+	time.Sleep(30 * time.Millisecond)
+	if n := len(ra.lines()); n != len(want) {
+		t.Errorf("%d lines were sent for %d written", n, len(want))
+	}
+	if len(r.settled) != 0 {
+		t.Errorf("%d lines are remembered after the last read has passed them", len(r.settled))
+	}
+}
+
+// A new service's first lines can be read before the directory lists it.
+func TestANewServicesFirstLinesAreSentOnceItIsListed(t *testing.T) {
+	ca := newTestCert(t)
+	ra := newReceiver(t, ca, false)
+	settings := &fakeSettings{}
+	settings.set(store.LogStreamSetting{WorkspaceID: "tea-a", Setting: "send", Endpoint: "a.example.com:6514"})
+	dir := Directory{"tea-a": {}}
+	reg := prometheus.NewRegistry()
+	f := newForwarder(ca, settings, nil, dir, fakeSource{"tea-a": {appLine(t0, "web", "info", "first"), appLine(t0, "gone", "info", "never")}},
+		map[string]string{"a.example.com:6514": ra.ln.Addr().String()}, reg)
+	f.Config.Lags = []time.Duration{time.Second, 11 * time.Second}
+	var clock atomic.Int64
+	clock.Store(int64(10 * time.Second))
+	f.Now = func() time.Time { return t0.Add(time.Duration(clock.Load())) }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.Sync(ctx)
+	t.Cleanup(f.Stop)
+
+	r := f.readFrom(t0.Add(-time.Second))
+	f.tick(ctx, "tea-a", r)
+	if n := counter(t, reg, "bex_log_forwarder_lines_unrouted_total"); n != 0 {
+		t.Errorf("%v lines were given up before the last read", n)
+	}
+	dir["tea-a"]["app/web"] = Resource{ID: "srv-web", Slug: "web", Type: "web"}
+	clock.Store(int64(15 * time.Second))
+	f.tick(ctx, "tea-a", r)
+	if got := ra.wait(t, 1); len(got) != 1 || !strings.HasSuffix(got[0], "first") {
+		t.Errorf("got %q, want the new service's first line", got)
+	}
+	if n := counter(t, reg, "bex_log_forwarder_lines_unrouted_total"); n != 1 {
+		t.Errorf("%v lines are counted as unrouted, want the 1 no resource owns", n)
 	}
 }
 

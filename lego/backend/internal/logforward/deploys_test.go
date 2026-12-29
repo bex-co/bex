@@ -141,7 +141,7 @@ func TestDatadogLinesCarryTheirPodsDeployThroughTheForwarder(t *testing.T) {
 	defer cancel()
 	f.Sync(ctx)
 	t.Cleanup(f.Stop)
-	f.tick(ctx, "tea-a", t0.Add(-time.Second))
+	f.tick(ctx, "tea-a", f.readFrom(t0.Add(-time.Second)))
 	want := map[string]string{
 		"from-old":    "deploy:dep-old,level:info",
 		"from-new":    "deploy:dep-new,build:bld-new,level:error",

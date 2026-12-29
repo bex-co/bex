@@ -27,6 +27,8 @@ bex already holds the data per workspace: Alloy ships every pod's lines into Lok
 
 **D5. Delivery is at-most-once with a bounded buffer.** Each destination has one TLS connection and a bounded in-memory buffer. A destination that is down or slow loses the oldest lines past the buffer, counted by `bex_log_forwarder_lines_dropped_total`, and no other destination waits on it. After a restart the forwarder resumes from the present: lines written while it was down are not replayed. Render documents no replay either.
 
+**D5a. A line that reaches Loki late is still sent (w6/m1002, 2026-12-29).** A line can be read in Loki some time after it was written: about a second later as a rule, and much later in a burst, because a node's log shipper handles about 600 lines a second. On production, 1,500 lines a service wrote at once took 3.1 s to become readable and 6,000 took 10.3 s. The forwarder read each moment once, 2 seconds behind the present, so it sent 2,730 of those 6,000 and counted no loss. It now reads each moment three times, 2 seconds, 15 seconds and 2 minutes behind (`logforward.Config.Lags`), and sends a line once. A line found late arrives after newer ones, with its own timestamp; one that takes over 2 minutes to reach Loki is not sent. The later reads also send a new service's first lines, which can be in Loki before the forwarder has listed the service.
+
 **D6. Setting changes apply within a minute.** The forwarder re-reads the settings every 30 seconds, without a restart.
 
 **D7. The `preview` setting is stored and read back but has no effect.** PR previews are a signed-off divergence ([`.pm/DO_NOT_DO.md`](../.pm/DO_NOT_DO.md)), so no preview instance exists whose lines it could send or drop. The field is required on the owner `PUT`, as in Render's schema.
@@ -114,6 +116,17 @@ after (generation 2, the old pod gone)
 Two things differ from production because of dev-2's minimal shipper, not the forwarder. It stamps `level=unknown` on every App line, where production's parses the line's level and defaults to `info`, so `level:` reads `unknown` here. Its API tailer also shipped the kubelet's `unable to retrieve container logs …` answer once the old container ended, tagged with the old deploy; production tails App pods' files, which hold only container output. The service, its workspace, the stream and the Kratos identity were dev-2's own `(disposable)` fixtures, each deleted afterwards and checked gone (`404`).
 
 Not verified against Render: Render's published examples are all there is, so the Datadog `service` is the resource id as in its example (not the service name, which Datadog users may expect), Loggly's tag is `render`, and a line's level is the lower-cased level label with `info` when it has none. A live Datadog account was not available (w6/m1005 t004).
+
+## Walked on production without a receiver (w6/m1002/t006, 2026-12-29)
+
+Production ran pin `84d77a001cb5`. No other workspace had a stream, so the forwarder's own counters, all zero at the start, count this walk alone. Its web service, worker and static site were `(disposable)` fixtures in `bex-canary`, each deleted the same hour and checked gone (`404`), and the workspace's settings read as before afterwards.
+
+- **The planned receiver cannot sit behind the edge.** It was to take an exact `HostSNI` TCP route for one `*.onbex.co` name on port 443. Traefik gives a connection to an HTTPS router whose host rule matches before it looks at any TCP route, whatever their priorities (`pkg/server/router/tcp/router.go`, v3.7.17), and `bex-platform-host-fallback` is such a router for `*.onbex.co`. The route loaded, and the connection still got the HTTP server's 400. The same release run locally shows both halves: with a `Host("*.onbex.co")` router present the exact TCP route gets nothing, without it the route gets the connection. So what a receiver must read is **not verified** on production: the RFC 5424 bytes, the level mapping, the token's place, a Postgres's HOSTNAME and PROCID, and that no other workspace's line arrives.
+- **The forwarder reaches a public address of bex's own from inside the cluster.** A `send` override to the edge's port 443 counted 20 lines sent for 20 written, over TLS checked against the system roots.
+- **A destination that is down keeps its lines up to the bound and holds up no other.** With `send` to a closed port, 13,016 lines queued: 3,016 were counted as `overflow` and exactly 10,000 were in the queue when the override was deleted (`closed`). The other destination was sent its line every 5 seconds throughout.
+- **`drop` and a static site send nothing.** Under a workspace default, 200 lines of a dropped web service, 18 of a dropped worker and 50 requests to a static site added nothing; the 28 lines another service wrote were all counted.
+- **The 6,000-line cap comes first.** Of 9,000 lines written at once Loki kept 6,000. The forwarder sent fewer still, the loss D5a ends.
+- **No read returns a token:** the owner and resource `GET`, the override list, GraphQL (`hasToken` alone) and the audit log held neither made-up token. A setting took effect within 35 seconds.
 
 ## Not verified against Render
 
