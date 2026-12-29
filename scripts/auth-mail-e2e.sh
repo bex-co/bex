@@ -51,10 +51,11 @@ echo "  ✓ mailpit and kratos up, the courier watching"
 echo "-> 3/5 recovery: reset a forgotten password end-to-end via the emailed code..."
 echo "-> 4/5 sign-up starts from the emailed code; an older unverified address is confirmed by one..."
 echo "-> 5/5 negatives: bad code rejected; unknown email sends no mail (anti-enum)..."
-python3 - "$KRATOS_PUB" "$KRATOS_ADM" "$MAILPIT_API" "$KRATOS_HOOK_PORT" <<'PY'
+hook_host="$(stub_host)"
+python3 - "$KRATOS_PUB" "$KRATOS_ADM" "$MAILPIT_API" "$hook_host" "$KRATOS_HOOK_PORT" <<'PY'
 import http.cookiejar, http.server, json, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
-kratos_pub, kratos_adm, mailpit, hook_port = sys.argv[1:5]
+kratos_pub, kratos_adm, mailpit, hook_host, hook_port = sys.argv[1:6]
 
 # bex-api's side of the two sign-up hooks (lego/backend/internal/settingsguard/
 # signup.go, whose own tests pin its answers): a refusal, whatever the request.
@@ -74,7 +75,7 @@ class Hook(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-hooks = http.server.ThreadingHTTPServer(('0.0.0.0', int(hook_port)), Hook)
+hooks = http.server.ThreadingHTTPServer((hook_host, int(hook_port)), Hook)
 threading.Thread(target=hooks.serve_forever, daemon=True).start()
 
 # One cookie jar for the whole run: browser recovery/verification flows set the

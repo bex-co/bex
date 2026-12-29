@@ -48,10 +48,10 @@
 # (in-memory). Requires: docker, curl, python3, yq (mikefarah v4).
 #
 # Usage: scripts/auth-oidc-e2e.sh
-# Env:   E2E_HOST_GATEWAY  the address Kratos reaches the host's guard stub at
-#        (default host-gateway). Kratos refuses 0.0.0.0/8, where OrbStack's
-#        host-gateway points, so there set it to the host's LAN address
-#        (macOS: E2E_HOST_GATEWAY="$(ipconfig getifaddr en0)").
+# Env:   E2E_HOST_GATEWAY  the host's address that the guard stub listens on and
+#        Kratos reaches it at (default host-gateway). Kratos refuses 0.0.0.0/8,
+#        where OrbStack's host-gateway points, so there set it to the host's LAN
+#        address (macOS: E2E_HOST_GATEWAY="$(ipconfig getifaddr en0)").
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=ops/lib/kratos-oidc-fragment.sh
@@ -184,7 +184,7 @@ MAPPER="base64://$unsure" yq -i '.selfservice.methods.oidc.config.providers |= .
 docker rm -f "$KRATOS" >/dev/null 2>&1 || true
 # Kratos owns the shared netns and publishes its own ports AND Dex's :5556.
 docker run -d --name "$KRATOS" \
-  -p 4433:4433 -p 4434:4434 -p 5556:5556 \
+  -p 127.0.0.1:4433:4433 -p 127.0.0.1:4434:4434 -p 127.0.0.1:5556:5556 \
   --add-host "host.docker.internal:${E2E_HOST_GATEWAY:-host-gateway}" \
   -v "$TMP:/etc/config/kratos" \
   "$KRATOS_IMAGE" serve --dev --watch-courier=false \
@@ -234,7 +234,7 @@ echo "-> 3/6 settings guard stub (stands in for bex-api's /internal/kratos/setti
 # Kratos sent and what it did with each answer.
 cat >"$TMP/guard.py" <<'GUARD'
 import http.server, json, os, sys, urllib.request
-port, tmp, kratos_adm = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+host, port, tmp, kratos_adm = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 class Guard(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
@@ -280,13 +280,14 @@ class Guard(http.server.BaseHTTPRequestHandler):
         self.wfile.write(out)
     def log_message(self, *args):
         pass
-http.server.HTTPServer(('0.0.0.0', port), Guard).serve_forever()
+http.server.HTTPServer((host, port), Guard).serve_forever()
 GUARD
 echo allow >"$TMP/guard-mode"
-python3 -I "$TMP/guard.py" "$GUARD_PORT" "$TMP" "$KRATOS_ADM" &
+guard_host="$(stub_host)"
+python3 -I "$TMP/guard.py" "$guard_host" "$GUARD_PORT" "$TMP" "$KRATOS_ADM" &
 GUARD_PID=$!
 sleep 1
-echo "  ✓ guard stub listening on :$GUARD_PORT"
+echo "  ✓ guard stub listening on $guard_host:$GUARD_PORT"
 
 echo "-> 4/6 drive the whole browser flow (one cookie jar end-to-end)..."
 # The entire dance runs in ONE python process holding ONE cookie jar: Kratos's

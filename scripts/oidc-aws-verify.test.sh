@@ -51,10 +51,16 @@ cat >"$tmp/bin/docker" <<'EOF'
 case "$1" in
   run)
     echo "$*" >>"$TEST_DIR/docker-runs"
+    n=$(wc -l <"$TEST_DIR/docker-runs" | tr -d ' ')
     for a in "$@"; do
-      case "$a" in MINIO_IDENTITY_OPENID_CLIENT_ID=*) echo "${a#*=}" >"$TEST_DIR/audience-$(wc -l <"$TEST_DIR/docker-runs" | tr -d ' ')" ;; esac
+      case "$a" in
+        MINIO_IDENTITY_OPENID_CLIENT_ID=*) echo "${a#*=}" >"$TEST_DIR/audience-900$n" ;;
+        # In the host's network the server listens on this port itself.
+        127.0.0.1:[0-9]*) mv "$TEST_DIR/audience-900$n" "$TEST_DIR/audience-${a#127.0.0.1:}" ;;
+      esac
     done
     echo container ;;
+  info) echo "${TEST_ENGINE:-Docker Desktop}" ;;
   logs) echo "INFO: IAM Roles: arn:minio:iam:::role/abc" ;;
   port)
     n=$(wc -l <"$TEST_DIR/docker-runs" | tr -d ' ')
@@ -74,8 +80,8 @@ while [ "$#" -gt 0 ]; do
     *) url=$1; shift ;;
   esac
 done
-n=${url#http://127.0.0.1:900}; n=${n%/}
-audience=$(cat "$TEST_DIR/audience-$n")
+port=${url#http://127.0.0.1:}
+audience=$(cat "$TEST_DIR/audience-${port%/}")
 claimed=$(cut -d. -f2 <<<"$token" | tr '_-' '/+')
 while [ $((${#claimed} % 4)) -ne 0 ]; do claimed="$claimed="; done
 claimed=$(base64 -d <<<"$claimed" | jq -r .aud)
@@ -84,6 +90,10 @@ if [ "$audience" = "$claimed" ] || [ "$TEST_MODE" = cross ]; then
 else
   echo "<Error><Code>InvalidParameterValue</Code><Message>Token audience mismatch</Message></Error>"
 fi
+EOF
+cat >"$tmp/bin/uname" <<'EOF'
+#!/usr/bin/env bash
+if [ -n "${TEST_OS:-}" ]; then echo "$TEST_OS"; else exec /usr/bin/uname "$@"; fi
 EOF
 chmod +x "$tmp/bin/"*
 
@@ -118,11 +128,21 @@ check "a writable token file fails" fails_with writable "can write its token fil
 check "a token for another audience fails" fails_with aud "claims are not Render's"
 check "an STS for another audience accepting the token fails" fails_with cross "another audience accepted"
 check "a token that is never replaced fails" fails_with stale "still holds iat 1000"
+# devn <os> <engine>: a dev-N issuer, checked from such a machine. The export is
+# the issuer the stubbed token names.
 devn() {
-  OIDC_ISSUER_BASE=http://oidc.localhost:54020 run healthy http://oidc.localhost:54020 &&
-    grep -q -- '--add-host oidc.localhost:host-gateway' "$tmp/docker-runs"
+  OIDC_ISSUER_BASE=http://oidc.localhost:54020 TEST_OS=$1 TEST_ENGINE=$2 run healthy http://oidc.localhost:54020
 }
-check "a dev-N issuer reaches bex-api through the docker host" devn
+through_docker_host() {
+  devn "$@" && grep -q -- '--add-host oidc.localhost:host-gateway -p 127.0.0.1::9000 ' "$tmp/docker-runs"
+}
+in_host_network() {
+  devn "$@" && grep -q -- '--network host --add-host oidc.localhost:127.0.0.1 ' "$tmp/docker-runs" &&
+    grep -qE -- ' server --address 127\.0\.0\.1:[0-9]+ ' "$tmp/docker-runs" && ! grep -q -- ' -p ' "$tmp/docker-runs"
+}
+check "a dev-N issuer reaches bex-api through the docker host on a Mac" through_docker_host Darwin "Docker Desktop"
+check "  and under Docker Desktop on Linux" through_docker_host Linux "Docker Desktop"
+check "a Linux engine's relying party shares the host's network, on its loopback" in_host_network Linux "Ubuntu 24.04.3 LTS"
 check "a malformed service id is a usage error" bash -c "! bash '$script' '$ws' web 2>/dev/null"
 
 if [ "$failures" -gt 0 ]; then

@@ -221,7 +221,7 @@ echo "-> 1/13 hydra (in-memory, login/consent -> dashboard :$DASH_PORT)..."
 docker network create "$NET" >/dev/null 2>&1 || true
 docker rm -f "$HYDRA" >/dev/null 2>&1 || true
 docker run -d --name "$HYDRA" --network "$NET" --network-alias hydra \
-  -p 4444:4444 -p 4445:4445 \
+  -p 127.0.0.1:4444:4444 -p 127.0.0.1:4445:4445 \
   -e DSN=memory \
   -e URLS_SELF_ISSUER=$ISSUER \
   -e URLS_LOGIN="$DASH/auth/login" \
@@ -305,7 +305,7 @@ secrets:
 YAML
 docker rm -f "$KRATOS" >/dev/null 2>&1 || true
 docker run -d --name "$KRATOS" --network "$NET" --network-alias kratos \
-  -p "$KRATOS_PUB_PORT:4433" -p "$KRATOS_ADM_PORT:4434" \
+  -p "127.0.0.1:$KRATOS_PUB_PORT:4433" -p "127.0.0.1:$KRATOS_ADM_PORT:4434" \
   -v "$TMP:/etc/config/kratos" \
   oryd/kratos:v1.3.1 serve -c /etc/config/kratos/kratos.yaml --dev --watch-courier=false >/dev/null
 wait_http "$KRATOS_PUB/health/ready"
@@ -314,7 +314,7 @@ echo "-> 3/13 openfga (in-memory) + authz model + bootstrap tuple..."
 docker rm -f "$OPENFGA" >/dev/null 2>&1 || true
 docker run -d --name "$OPENFGA" --network "$NET" --network-alias openfga \
   -e OPENFGA_DATASTORE_ENGINE=memory \
-  -p "$FGA_PORT:8080" \
+  -p "127.0.0.1:$FGA_PORT:8080" \
   "$OPENFGA_IMAGE" run >/dev/null
 wait_http "$FGA_URL/healthz"
 
@@ -381,10 +381,10 @@ CP_DB_URI="$(bex_throwaway_postgres "$DB")"
 launch "$TMP/bexapi.log" . env BEX_HYDRA_ADMIN_URL="$HYDRA_ADM" BEX_KRATOS_URL="$KRATOS_PUB" \
   BEX_KRATOS_ADMIN_URL="$KRATOS_ADM" \
   BEX_OAUTH_ISSUER="$ISSUER" BEX_OAUTH_RESOURCE="$RESOURCE" \
-  BEX_API_ADDR=":$API_PORT" \
+  BEX_API_ADDR="127.0.0.1:$API_PORT" \
   BEX_OPS_WORKSPACE="$OPS_WORKSPACE" BEX_OPS_ROLE_TOKEN="$OPS_TOKEN" \
   BEX_CP_DB_URI="$CP_DB_URI" BEX_CP_TOKEN="$CP_TOKEN" BEX_CP_IDENTITY="$CP_IDENTITY" \
-  BEX_CP_ADDR=":$CP_PORT" \
+  BEX_CP_ADDR="127.0.0.1:$CP_PORT" \
   BEX_OPENFGA_URL="$FGA_URL" \
   "$TMP/bex-api"
 API_PGID="$LAUNCHED"

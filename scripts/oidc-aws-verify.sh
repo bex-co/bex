@@ -25,7 +25,7 @@
 # Exits 0 only when every check passes. Environment:
 #   OIDC_ISSUER_BASE      the issuer origin (default https://oidc.bex.co; dev-N:
 #                         http://oidc.localhost:<bex-api port>, reached from the
-#                         container through the docker host)
+#                         container as scripts/lib/oidc-sts.sh says)
 #   APP_NAMESPACE         the service's namespace (default: the workspace id)
 #   OIDC_STS_IMAGE        the MinIO image (scripts/lib/oidc-sts.sh)
 #   OIDC_LEGACY_FILE_NAMES 1 checks a release recorded with the old filenames

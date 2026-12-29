@@ -521,4 +521,11 @@ function createServer({ origin, onProblem = () => undefined }) {
   });
 }
 
-module.exports = { createApi, createServer, LIVE_LOG, NEWEST_LOG, SCHEMA };
+/** createServer's, listening on this machine alone (port 0: any free one). */
+async function startServer(port, options) {
+  const server = createServer(options);
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return server;
+}
+
+module.exports = { createApi, startServer, LIVE_LOG, NEWEST_LOG, SCHEMA };

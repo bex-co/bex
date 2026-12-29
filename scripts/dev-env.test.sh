@@ -104,6 +104,57 @@ assert "bex-api answers the per-N dashboard's origin" \
 assert "bex-api trusts the same clients of bex's own as in production" \
   "[ \"\$(sed -n 's/^ *BEX_OAUTH_PLATFORM_CLIENTS=\"\(.*\)\"\$/\1/p' scripts/dev-env.sh)\" = \"\$(yq -r '.. | select(.name? == \"BEX_OAUTH_PLATFORM_CLIENTS\") | .value' lego/operator/config/api/deployment.yaml)\" ]"
 
+echo "==> what start_api gives bex-api, in each shape of a dev-N"
+# The real start_api, with the process it starts replaced by a stand-in that
+# notes its environment. The staged GitHub App is synthetic.
+api_env() { # AGENT(on|off) STAGED(yes|no) [NAME=value...] -> the environment in $tmp/api-env, the output in $tmp/api-out
+  local leg="$1" staged="$2"
+  shift 2
+  rm -rf "$tmp/api"
+  mkdir -p "$tmp/api/.agent" "$tmp/api/.pids" "$tmp/api/logs"
+  echo local-key >"$tmp/api/.github-app-dev.pem"
+  [ "$leg" = off ] || touch "$tmp/api/.agent/enabled"
+  if [ "$staged" = yes ]; then
+    printf 'BEX_GITHUB_APP_%s\n' ID=4242 SLUG=staged CLIENT_ID=staged-client CLIENT_SECRET=staged-value >"$tmp/api/.agent/github-app.env"
+    echo staged-key >"$tmp/api/.agent/github-app.pem"
+  fi
+  (
+    # shellcheck disable=SC1090 # the derived values written above
+    . "$envs/10"
+    # shellcheck disable=SC2034 # read by start_api
+    N=10 ENVDIR="$tmp/api" AGENTDIR="$tmp/api/.agent"
+    # shellcheck disable=SC2163 # NAME=value words
+    [ $# -eq 0 ] || export "$@"
+    eval "$(sed -n '/^agent_enabled()/p; /^start_api()/,/^}/p' scripts/dev-env.sh)"
+    # shellcheck disable=SC2329 # called by start_api
+    {
+      kill_if_running() { :; }
+      kill_dev_api_processes() { :; }
+      kubectl() { :; }
+      sleep() { :; }
+      hostDsn() { echo postgres://stub; }
+      agent_secret() { echo "secret-$1"; }
+      nohup() { printf '%s\n' "$@" >"$tmp/api-env"; command sleep 1; }
+    }
+    start_api
+    wait
+  ) >"$tmp/api-out" 2>&1
+}
+for shape in "off no" "off no DEV_OPENFGA_URL=http://localhost:1" "on no"; do
+  # shellcheck disable=SC2086 # the words of a shape are api_env's arguments
+  api_env $shape
+  assert "both listeners answer this machine only ($shape)" \
+    "[ \"\$(grep -E '^BEX_(API|CP)_ADDR=' '$tmp/api-env')\" = \"\$(printf 'BEX_%s_ADDR=127.0.0.1:%s\n' API $(value_of 10 BEX_API_PORT) CP $(value_of 10 BEX_CP_PORT))\" ]"
+done
+app_of() { sed -nE 's/^BEX_GITHUB_APP_(ID|SLUG|PRIVATE_KEY)=//p' "$tmp/api-env" | tr '\n' ' '; }
+api_env off yes
+assert "a staged GitHub App is not loaded while the agent leg is off" "[ '$(app_of)' = '1 dev-local local-key ' ]"
+assert "  and start_api says so" "grep -q 'is not used: the agent leg is off' '$tmp/api-out'"
+api_env on yes
+assert "the agent leg loads the staged GitHub App" "[ '$(app_of)' = '4242 staged staged-key ' ]"
+api_env off no
+assert "nothing is said when no App is staged" "! grep -q 'is not used' '$tmp/api-out'"
+
 echo "==> what up writes in a new dev-N directory is never committable"
 # dev-1 to dev-10 carry a .gitignore of their own; a directory up creates does not.
 for f in .kubeconfig .pids/bex-api.pid logs/bex-api.log bin/bex-api .agent/ssh_host_ed25519_key \
@@ -166,6 +217,43 @@ assert "reverse-hop bridge uses the derived host IPv4" \
   "grep -q 'upstream = (\"__HOST_DOCKER_IPV4__\", __BEX_CP_PORT__)' scripts/dev-env/agent/host-api.yaml"
 assert "reverse-hop bridge is control-plane host-networked" \
   "grep -q 'hostNetwork: true' scripts/dev-env/agent/host-api.yaml"
+# The real check through the real bridge: the exec into the cluster becomes a
+# local python, and the host's API a file server whose /healthz comes and goes.
+eval "$(sed -n '/^agent_reverse_hop_answers()/,/^}/p' scripts/dev-env.sh)"
+read -r hop_port up_port < <(python3 -c '
+import socket
+held = [socket.create_server(("127.0.0.1", 0)) for _ in range(2)]
+print(*(s.getsockname()[1] for s in held))')
+# shellcheck disable=SC1090,SC2034 # the derived values written above; read by render
+(. "$envs/10" && HOST_DOCKER_IPV4=127.0.0.1 BEX_CP_PORT="$up_port" AGENT_HOST_API_PORT="$hop_port" &&
+  render scripts/dev-env/agent/host-api.yaml) |
+  yq -r 'select(.kind == "ConfigMap") | .data["proxy.py"]' | sed 's/"0\.0\.0\.0"/"127.0.0.1"/' >"$tmp/bridge.py"
+mkdir "$tmp/hop"
+touch "$tmp/hop/healthz"
+python3 -I "$tmp/bridge.py" 2>/dev/null &
+bridge_pid=$!
+hop_answers() (
+  # shellcheck disable=SC2034 # read by agent_reverse_hop_answers
+  AGENT_HOST_API_HOST=127.0.0.1 AGENT_HOST_API_PORT="$hop_port"
+  # shellcheck disable=SC2329 # called by agent_reverse_hop_answers
+  kubectl() {
+    while [ "$1" != -- ]; do shift; done
+    shift 2
+    python3 "$@"
+  }
+  agent_reverse_hop_answers
+)
+opens() { python3 -c "import socket; socket.create_connection(('127.0.0.1', $1), 3).close()" 2>/dev/null; }
+settles() { local _; for _ in $(seq 1 100); do ! "$@" || return 0; sleep 0.1; done; return 1; }
+assert "the bridge accepts a connection while the host's bex-api is down" "settles opens $hop_port"
+assert "  and the reverse-hop check fails then" "! hop_answers"
+python3 -I -m http.server --bind 127.0.0.1 --directory "$tmp/hop" "$up_port" >/dev/null 2>&1 &
+upstream_pid=$!
+assert "the reverse-hop check passes once bex-api answers" "settles hop_answers"
+rm "$tmp/hop/healthz"
+assert "the reverse-hop check fails on an answer that is not 200" "! hop_answers"
+kill "$bridge_pid" "$upstream_pid"
+wait "$bridge_pid" "$upstream_pid" 2>/dev/null || true
 assert "OpenSandbox uses the in-cluster reverse-hop Service" \
   "grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__' scripts/dev-env/agent/sandbox-local.toml"
 assert "OpenSandbox is handed the tenant-lookup bearer, never the control-plane token" \
@@ -874,6 +962,31 @@ assert "a StorageClass read that fails is not a missing class" \
   "printf '%s\n' \"\$status_block\" | grep -A1 'if ! classes=' | grep -q 'could not be read'"
 assert "the cluster verdict is the inventory's first check" \
   "printf '%s\n' \"\$status_block\" | awk '/no \"\\\$CLUSTER_PROBLEM\"/{c=NR} /default StorageClass present/{d=NR} END{exit !(c && d && c<d)}'"
+
+# With nothing answering, each check fails on its own line and none ends the
+# script before the ones after it. AGENTDIR and the process list are empty.
+eval "$(sed -n '/^cmd_status()/,/^}/p' scripts/dev-env.sh)"
+: >"$tmp/status.kubeconfig"
+set +e
+# shellcheck disable=SC1091,SC2034,SC2329 # derived values and stubs, both for cmd_status
+(
+  set -euo pipefail
+  . "$envs/10"
+  KUBECONFIG_FILE="$tmp/status.kubeconfig" AGENTDIR="$tmp/no-agentdir"
+  curl() { case "$*" in *'%{http_code}'*) printf 000 ;; esac; return 7; }
+  kubectl() { return 1; }
+  cnpg_deployment() { echo cnpg-controller-manager; }
+  status_cluster() { CLUSTER_PROBLEM="cluster API not answering"; }
+  pid_files() { :; }
+  agent_enabled() { :; }
+  agent_reverse_hop_answers() { return 1; }
+  cmd_status
+) >"$tmp/status-out" 2>&1
+set -e
+assert "status reports the reverse hop when nothing answers" \
+  "grep -qF '[FAIL] OpenSandbox gets no healthy answer from host bex-api' '$tmp/status-out'"
+assert "  and reaches its verdict, counting every check" \
+  "[ \"\$(tail -1 '$tmp/status-out')\" = \"verification inventory: \$(grep -c '\[FAIL\]' '$tmp/status-out') check(s) FAILED\" ]"
 
 echo
 if [ "$fails" -eq 0 ]; then

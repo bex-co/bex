@@ -8,6 +8,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { connect } from "node:net";
+import { networkInterfaces } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { TranscriptStreamStore } from "../../src/features/agent-sessions/lib/transcript-stream-store";
@@ -66,6 +68,28 @@ const WORKSPACE_MEMBERS_QUERY = `
     }
   }
 `;
+
+describe("local-bex.mjs listener", () => {
+  const opens = (host) =>
+    new Promise((resolve) => {
+      const socket = connect({ host, port: PORT, timeout: 3000 });
+      const end = (answer) => {
+        socket.destroy();
+        resolve(answer);
+      };
+      socket.on("connect", () => end(true));
+      socket.on("error", () => end(false));
+      socket.on("timeout", () => end(false));
+    });
+  const own = Object.values(networkInterfaces())
+    .flat()
+    .find(({ family, internal }) => family === "IPv4" && !internal)?.address;
+
+  it.skipIf(!own)("answers this machine only", async () => {
+    expect(await opens("127.0.0.1")).toBe(true);
+    expect(await opens(own)).toBe(false);
+  });
+});
 
 describe("local-bex.mjs GitHub connections", () => {
   it("answers the plural connection query used by create source pickers", async () => {

@@ -13,6 +13,11 @@
 #   oidc_start_sts <issuer> <audience>      # sets sts_port and sts_arn
 #   oidc_exchange <port> <role arn> <token> # prints the redacted response
 #
+# A dev-N issuer (localhost or *.localhost) is bex-api on this machine's
+# loopback. Docker Desktop and OrbStack lead host-gateway there; a Linux
+# engine's leads to its bridge, so on native Linux the relying party runs in the
+# host's network, which needs a rootful engine and python3.
+#
 # OIDC_STS_IMAGE overrides the MinIO image (default: the one the local
 # cluster pins, scripts/mock-cluster.sh).
 
@@ -24,18 +29,28 @@ isolate_docker
 oidc_sts_image=${OIDC_STS_IMAGE:-docker.io/bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20}
 oidc_sts_containers=()
 oidc_sts_args=()
+oidc_sts_host_network=0
 oidc_sts_tmp=""
 
 # oidc_sts_init <issuer base> <scratch dir> prepares the relying party for
-# an issuer at base. A dev-N issuer is bex-api on this machine: the container
-# reaches it through the docker host under the issuer's own name.
+# an issuer at base. The container reaches a dev-N issuer under its own name.
 oidc_sts_init() {
   local host=${1#*://}
   host=${host%%[:/]*}
   oidc_sts_tmp=$2
   oidc_sts_containers=()
   oidc_sts_args=()
-  case "$host" in localhost | *.localhost) oidc_sts_args+=(--add-host "$host:host-gateway") ;; esac
+  oidc_sts_host_network=0
+  case "$host" in
+    localhost | *.localhost)
+      if [ "$(uname -s)" = Linux ] && [ "$(docker info -f '{{.OperatingSystem}}')" != "Docker Desktop" ]; then
+        oidc_sts_host_network=1
+        oidc_sts_args+=(--network host --add-host "$host:127.0.0.1")
+      else
+        oidc_sts_args+=(--add-host "$host:host-gateway")
+      fi
+      ;;
+  esac
 }
 
 # oidc_sts_cleanup removes every relying party this shell started.
@@ -67,19 +82,26 @@ oidc_claims() {
 # audience and sets sts_port and sts_arn. It must run in the caller's shell,
 # not a subshell, so oidc_sts_cleanup removes it.
 oidc_start_sts() {
-  local name="bex-oidc-sts-$$-${#oidc_sts_containers[@]}" port arn=""
+  local name="bex-oidc-sts-$$-${#oidc_sts_containers[@]}" port="" arn="" listen=:9000 net=(-p 127.0.0.1::9000)
+  if [ "$oidc_sts_host_network" = 1 ]; then
+    port=$(python3 -c 'import socket; print(socket.create_server(("127.0.0.1", 0)).getsockname()[1])')
+    listen=127.0.0.1:$port
+    net=()
+  fi
   oidc_sts_containers+=("$name")
-  docker run -d --name "$name" "${oidc_sts_args[@]+"${oidc_sts_args[@]}"}" -p 127.0.0.1::9000 --entrypoint minio \
+  # No console: it would take a port of its own on every address.
+  docker run -d --name "$name" "${oidc_sts_args[@]+"${oidc_sts_args[@]}"}" "${net[@]+"${net[@]}"}" --entrypoint minio \
+    -e MINIO_BROWSER=off \
     -e MINIO_ROOT_USER=oidcverify -e "MINIO_ROOT_PASSWORD=$(openssl rand -hex 16)" \
     -e "MINIO_IDENTITY_OPENID_CONFIG_URL=$1/.well-known/openid-configuration" \
     -e "MINIO_IDENTITY_OPENID_CLIENT_ID=$2" -e MINIO_IDENTITY_OPENID_ROLE_POLICY=readonly \
-    "$oidc_sts_image" server /tmp/data >/dev/null
+    "$oidc_sts_image" server --address "$listen" /tmp/data >/dev/null
   for _ in $(seq 1 60); do
     arn=$(docker logs "$name" 2>&1 | grep -o 'arn:minio:iam:::role/[A-Za-z0-9_-]*' | head -1 || true)
     [ -z "$arn" ] || break
     sleep 1
   done
-  port=$(docker port "$name" 9000 | head -1 | sed 's/.*://')
+  [ -n "$port" ] || port=$(docker port "$name" 9000 | head -1 | sed 's/.*://')
   [ -n "$arn" ] && [ -n "$port" ] || {
     echo "FAIL: the MinIO STS did not load $1: $(docker logs "$name" 2>&1 | tail -3)" >&2
     exit 1

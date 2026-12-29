@@ -5,7 +5,7 @@
 const { spawn } = require("node:child_process");
 const { mkdirSync, openSync } = require("node:fs");
 const path = require("node:path");
-const { createServer, LIVE_LOG, NEWEST_LOG } = require("../fixtures/server");
+const { startServer, LIVE_LOG, NEWEST_LOG } = require("../fixtures/server");
 const device = require("./device");
 
 const { back, reach, see, tap, tapAt, tapTab } = device;
@@ -170,11 +170,11 @@ async function main([apk, evidence = "tmp/android-evidence"]) {
   if (!apk) throw new Error("usage: run.js <debug.apk> [evidence directory]");
   mkdirSync(evidence, { recursive: true });
 
-  const server = createServer({
+  // The emulator reaches it through `adb reverse`, below.
+  const server = await startServer(PORT, {
     origin: ORIGIN,
     onProblem: (problem) => problems.push(problem),
   });
-  await new Promise((resolve) => server.listen(PORT, resolve));
 
   const log = openSync(path.join(evidence, "metro.log"), "w");
   const metro = spawn("yarn", ["expo", "start", "--port", `${METRO_PORT}`], {

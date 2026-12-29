@@ -728,6 +728,15 @@ agent_resolve_host_docker() {
   }
 }
 
+# agent_reverse_hop_answers — does the host's control-plane API answer 200 from
+# inside the cluster? A connection alone proves nothing: the bridge accepts one
+# before it dials the host (scripts/dev-env/agent/host-api.yaml).
+agent_reverse_hop_answers() {
+  kubectl -n opensandbox-system exec deploy/opensandbox-server -- \
+    python -c "import urllib.request; urllib.request.urlopen('http://$AGENT_HOST_API_HOST:$AGENT_HOST_API_PORT/healthz', timeout=5)" \
+    >/dev/null 2>&1
+}
+
 # start_api — the single definition of how this environment runs bex-api. Both
 # `up` and `agent-up` call it; agent-up only adds variables, so there is one
 # place where the process environment is described.
@@ -741,8 +750,10 @@ start_api() {
   # is a single-member local workspace.
   local -a env_args=(
     KUBECONFIG="$PWD/$KUBECONFIG_FILE"
-    BEX_API_ADDR=":$BEX_API_PORT"
-    BEX_CP_ADDR=":$BEX_CP_PORT"
+    # This machine only. Docker Desktop's host.docker.internal leads here too, so
+    # containers and cluster nodes still reach both.
+    BEX_API_ADDR="127.0.0.1:$BEX_API_PORT"
+    BEX_CP_ADDR="127.0.0.1:$BEX_CP_PORT"
     BEX_API_NAMESPACE="$DEV_NS"
     BEX_API_CORS_ORIGIN="http://localhost:$DASHBOARD_PORT"
     BEX_KRATOS_URL="http://localhost:$KRATOS_PUBLIC_PORT"
@@ -856,11 +867,14 @@ start_api() {
     env_args+=(BEX_CP_INSECURE="1" BEX_ALLOW_INSECURE_AUTHZ="1")
   fi
 
-  # GitHub App. `agent-up` can stage the real credentials (clone + draft PR need
-  # installation tokens the throwaway identity cannot mint); otherwise the
-  # locally minted key is enough for wireGitHubApp to construct the client,
-  # which is all the ANONYMOUS public-repo blueprint fetch needs.
-  if [ -f "$AGENTDIR/github-app.env" ] && [ -f "$AGENTDIR/github-app.pem" ]; then
+  # GitHub App. The agent leg uses the real credentials staged in $AGENTDIR
+  # (clone + draft PR need installation tokens the throwaway identity cannot
+  # mint); otherwise the locally minted key is enough for wireGitHubApp to
+  # construct the client, which is all the ANONYMOUS public-repo blueprint fetch
+  # needs. `agent-down` keeps the staged files, so they alone switch nothing on.
+  local staged_app=0
+  if [ -f "$AGENTDIR/github-app.env" ] && [ -f "$AGENTDIR/github-app.pem" ]; then staged_app=1; fi
+  if [ "$staged_app" -eq 1 ] && agent_enabled; then
     # shellcheck disable=SC1091
     source "$AGENTDIR/github-app.env"
     local github_var
@@ -879,6 +893,9 @@ start_api() {
       BEX_GITHUB_APP_PRIVATE_KEY="$(cat "$AGENTDIR/github-app.pem")"
     )
   else
+    if [ "$staged_app" -eq 1 ]; then
+      echo "    the GitHub App staged in $AGENTDIR is not used: the agent leg is off ('agent-up' uses it)"
+    fi
     env_args+=(
       BEX_GITHUB_APP_ID="1"
       BEX_GITHUB_APP_SLUG="dev-local"
@@ -1205,7 +1222,7 @@ cmd_status() {
       no "no default StorageClass — CNPG DBs + Loki PVCs cannot bind (reprovision the cluster)"
     fi
     local cnpg_avail loki_ready
-    cnpg_avail="$(kubectl -n cnpg-system get deploy "$(cnpg_deployment)" -o jsonpath='{.status.availableReplicas}' 2>/dev/null)"
+    cnpg_avail="$(kubectl -n cnpg-system get deploy "$(cnpg_deployment)" -o jsonpath='{.status.availableReplicas}' 2>/dev/null || true)"
     if kubectl get crd clusters.postgresql.cnpg.io >/dev/null 2>&1 && [ "${cnpg_avail:-0}" -ge 1 ]; then
       ok "CNPG operator ready"
     else
@@ -1217,7 +1234,7 @@ cmd_status() {
       no "no hcloud-volumes StorageClass — paid Postgres and Key Value PVCs stay Pending (run 'up')"
     fi
     if [ "${DEV_ENV_OBSERVABILITY:-1}" = "1" ]; then
-      loki_ready="$(kubectl -n monitoring get statefulset loki -o jsonpath='{.status.readyReplicas}' 2>/dev/null)"
+      loki_ready="$(kubectl -n monitoring get statefulset loki -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
       if [ "${loki_ready:-0}" -ge 1 ]; then
         ok "Loki ready"
       else
@@ -1234,7 +1251,7 @@ cmd_status() {
       # means the disk-usage sweeper would see no disk at all.
       volume_series="$(curl -fsS "http://localhost:$PROM_PORT/api/v1/query" \
         --data-urlencode "query=count(kubelet_volume_stats_used_bytes{namespace=\"$DEV_AUTH_NS\"})" 2>/dev/null |
-        sed -n 's/.*"value":\[[^,]*,"\([0-9]*\)"\].*/\1/p')"
+        sed -n 's/.*"value":\[[^,]*,"\([0-9]*\)"\].*/\1/p' || true)"
       if [ "${volume_series:-0}" -ge 1 ]; then
         ok "kubelet_volume_stats_used_bytes reports $volume_series $DEV_AUTH_NS volume(s) (disk-usage sweeper input)"
       else
@@ -1244,7 +1261,7 @@ cmd_status() {
   fi
 
   local api_code
-  api_code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$BEX_API_PORT/healthz" 2>/dev/null)"
+  api_code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$BEX_API_PORT/healthz" 2>/dev/null || true)"
   if [ "$api_code" = "200" ]; then
     ok "bex-api reachable (:$BEX_API_PORT)"
   else
@@ -1282,12 +1299,10 @@ cmd_status() {
       no "agent-session CRDs missing (re-run agent-up)"
     fi
 
-    if kubectl -n opensandbox-system exec deploy/opensandbox-server -- \
-      python -c "import socket; s=socket.create_connection(('$AGENT_HOST_API_HOST',$AGENT_HOST_API_PORT),3); s.close()" \
-      >/dev/null 2>&1; then
+    if agent_reverse_hop_answers; then
       ok "OpenSandbox reverse hop reaches host bex-api via Service (:$AGENT_HOST_API_PORT -> :$BEX_CP_PORT)"
     else
-      no "OpenSandbox cannot reach host bex-api through kube-system/bex-dev-host-api"
+      no "OpenSandbox gets no healthy answer from host bex-api through kube-system/bex-dev-host-api"
     fi
 
     gateway_ready="$(kubectl -n bex-system get deploy bex-ssh-gateway \

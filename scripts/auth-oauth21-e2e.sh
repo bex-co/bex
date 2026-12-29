@@ -311,7 +311,7 @@ yq -e .hydra.config "$HYDRA_VALUES" >"$TMP/hydra/hydra.yaml"
 docker network create "$NET" >/dev/null 2>&1 || true
 docker rm -f "$HYDRA" >/dev/null 2>&1 || true
 docker run -d --name "$HYDRA" --network "$NET" --network-alias hydra \
-  -p 4444:4444 -p 4445:4445 \
+  -p 127.0.0.1:4444:4444 -p 127.0.0.1:4445:4445 \
   -v "$TMP/hydra:/etc/config/hydra" \
   -e DSN=memory \
   -e URLS_SELF_ISSUER=$ISSUER \
@@ -372,7 +372,7 @@ YAML
 # differently from v1.3.1, the earlier pin (see kratos_login, w7/073).
 docker rm -f "$KRATOS" >/dev/null 2>&1 || true
 docker run -d --name "$KRATOS" --network "$NET" --network-alias kratos \
-  -p 4433:4433 -p 4434:4434 \
+  -p 127.0.0.1:4433:4433 -p 127.0.0.1:4434:4434 \
   -v "$TMP/kratos:/etc/config/kratos" \
   "$KRATOS_IMAGE" serve -c /etc/config/kratos/kratos.yaml --dev --watch-courier=false >/dev/null
 wait_http "$KRATOS_PUB/health/ready"
@@ -391,7 +391,7 @@ else
     start_kube_api
   fi
   docker rm -f "$DB" >/dev/null 2>&1 || true
-  docker run -d --name "$DB" -e POSTGRES_PASSWORD=pw -p "$DB_PORT:5432" "$DB_IMAGE" >/dev/null
+  docker run -d --name "$DB" -e POSTGRES_PASSWORD=pw -p "127.0.0.1:$DB_PORT:5432" "$DB_IMAGE" >/dev/null
   # Built meanwhile, so the readiness wait below times the start, not a compile.
   (cd lego/backend && go build -o "$TMP/bex-api" ./cmd/api)
   for _ in $(seq 1 30); do docker exec "$DB" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 1; done
@@ -405,8 +405,8 @@ else
     BEX_KRATOS_ADMIN_URL="$KRATOS_ADM" BEX_OAUTH_ISSUER="$ISSUER" BEX_OAUTH_RESOURCE="$RESOURCE"
     BEX_OAUTH_REQUIRE_AUDIENCE=1 BEX_OAUTH_PLATFORM_CLIENTS=429024F5E608930E2A65EF92591A25CC
     BEX_CP_DB_URI="postgres://postgres:pw@127.0.0.1:$DB_PORT/postgres?sslmode=disable"
-    BEX_CP_ADDR=":$CP_PORT" BEX_CP_TOKEN="e2e-cp-$(openssl rand -hex 16)" BEX_OPS_ROLE_TOKEN="$OPS_TOKEN"
-    BEX_ALLOW_INSECURE_AUTHZ=1 BEX_API_ADDR=":$API_PORT")
+    BEX_CP_ADDR="127.0.0.1:$CP_PORT" BEX_CP_TOKEN="e2e-cp-$(openssl rand -hex 16)" BEX_OPS_ROLE_TOKEN="$OPS_TOKEN"
+    BEX_ALLOW_INSECURE_AUTHZ=1 BEX_API_ADDR="127.0.0.1:$API_PORT")
   launch "$TMP/bex-api.log" lego/backend env "${API_ENV[@]}" "$TMP/bex-api"
   API_PGID="$LAUNCHED"
   wait_http "http://localhost:$API_PORT/healthz" 60
@@ -428,7 +428,7 @@ else
   # verified before any accept, trusted clients included.
   # OAUTH_PLATFORM_CLIENTS names bex's own apps for the consent page, as in
   # dashboard/deploy/deployment.yaml.
-  launch "$TMP/dashboard.log" "$TMP/dashboard" env NODE_ENV=production PORT="$DASH_PORT" \
+  launch "$TMP/dashboard.log" "$TMP/dashboard" env NODE_ENV=production HOST=127.0.0.1 PORT="$DASH_PORT" \
     HYDRA_ADMIN_URL="$HYDRA_ADM" HYDRA_PUBLIC_URL="$ISSUER" \
     OAUTH_PLATFORM_CLIENTS=429024F5E608930E2A65EF92591A25CC,bex-mobile,bex-desktop \
     BEX_IDENTITY_CLAIMS_URL="http://localhost:$CP_PORT/internal/identity-claims" BEX_OPS_ROLE_TOKEN="$OPS_TOKEN" \

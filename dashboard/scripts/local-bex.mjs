@@ -5263,7 +5263,7 @@ const server = createServer((req, res) => {
   json(res, 404, { error: "not found" });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, "127.0.0.1", () => {
   console.log(`local-bex (dev stub) listening on http://localhost:${PORT}`);
   console.log(`  GraphQL:  POST http://localhost:${PORT}/graphql`);
   console.log(`  Live tail: GET http://localhost:${PORT}/v1/logs/subscribe`);

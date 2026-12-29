@@ -8,7 +8,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { parse } = require("graphql");
 const authorizeRequest = require("../../src/features/auth/authorize-request.json");
-const { createApi, createServer, NEWEST_LOG, SCHEMA } = require("./server");
+const { createApi, startServer, NEWEST_LOG, SCHEMA } = require("./server");
 
 const src = path.join(__dirname, "../../src");
 const queries = readdirSync(src, { recursive: true })
@@ -65,13 +65,19 @@ test("an answer that no longer fits the schema fails", async () => {
   assert.match(added.errors[0].message, /fixture has no Service\.slug/);
 });
 
+test("the fixture listens on this machine alone", async () => {
+  const server = await startServer(0, { origin: "http://localhost:4010" });
+  const { address } = server.address();
+  server.close();
+  assert.equal(address, "127.0.0.1");
+});
+
 async function withServer(run) {
   const problems = [];
-  const server = createServer({
+  const server = await startServer(0, {
     origin: "http://localhost:4010",
     onProblem: (problem) => problems.push(problem),
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     await run(`http://127.0.0.1:${server.address().port}`, problems);
   } finally {

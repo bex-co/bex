@@ -52,6 +52,19 @@ pull_images() { # image...
   done
 }
 
+# stub_host: the one address a stub on the host listens on, so that Kratos reaches
+# it as host.docker.internal and nothing outside this machine does. Docker
+# Desktop leads that name to the Mac's loopback; a Linux engine, to its bridge.
+stub_host() {
+  if [ -n "${E2E_HOST_GATEWAY:-}" ]; then
+    echo "$E2E_HOST_GATEWAY"
+  elif [ "$(uname -s)" = Darwin ]; then
+    echo 127.0.0.1
+  else
+    docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'
+  fi
+}
+
 # production PATH: a value of production's Kratos config, as one line of JSON.
 production() {
   yq -e -o=json -I=0 ".kratos.config.$1" deploy/gitops/base/values/kratos.values.yaml |
@@ -135,7 +148,7 @@ YAML
   # so localhost:1025 is Mailpit from the host and from Kratos's courier alike.
   # MP_SMTP_AUTH_ACCEPT_ANY takes the courier with or without credentials.
   docker run -d --name "$1-mailpit" \
-    -p 8025:8025 -p 4433:4433 -p 4434:4434 \
+    -p 127.0.0.1:8025:8025 -p 127.0.0.1:4433:4433 -p 127.0.0.1:4434:4434 \
     --add-host "host.docker.internal:${E2E_HOST_GATEWAY:-host-gateway}" \
     -e MP_SMTP_AUTH_ACCEPT_ANY=1 -e MP_SMTP_AUTH_ALLOW_INSECURE=1 \
     "$MAILPIT_IMAGE" >/dev/null
