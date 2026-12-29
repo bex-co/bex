@@ -6,13 +6,50 @@
 
 - An abuse report names a sandbox URL: phishing, malware, a proxy for other traffic, anything the acceptable-use policy forbids.
 - `SandboxWorkspaceEgressHigh` fires and the URL share is the growing part: `bex:sandbox_workspace_port_bytes:increase1h{namespace="<ws>-sandbox"}` is most of `bex:sandbox_workspace_egress_bytes:increase1h` (the "Sandbox egress per workspace" panel draws both).
-- `SandboxPortsEdgeAtCapacity` fires and one workspace holds the edge's slots: `topk(5, sum by (namespace) (bex_sandbox_ports_open_requests))`.
+- `SandboxPortsEdgeAtCapacity` pages: work through [The edge is full](#the-edge-is-full) first, because the workspace whose URLs hold the slots may not be the one filling them.
 
 The namespace is `<workspace id>-sandbox`, so the workspace is its prefix. To find the sandbox: `kubectl -n <ws>-sandbox get batchsandboxes,pods -o wide`; the Pods carry `bex.co/sandbox-id`.
+
+## The edge is full
+
+`SandboxPortsEdgeAtCapacity` pages when an edge replica has refused requests past its ceiling for five minutes. Each replica holds at most `BEX_SANDBOX_PORTS_MAX_OPEN` open requests and WebSockets (4096) and answers new ones with `503` and `Retry-After: 5`, whichever workspace they are for, while what is open keeps serving. Slots free only as their requests end, so this needs a person.
+
+1. **Which replicas.** `sum by (pod) (bex_sandbox_ports_open_requests)` against `bex_sandbox_ports_open_requests_limit`, drawn on bex-api + gateways as "Sandbox URL open requests per edge replica".
+2. **Whose URLs hold the slots.** `topk(5, sum by (namespace) (bex_sandbox_ports_open_requests))`. The namespace is that of the sandbox the URL belongs to, so it names the URL's **owner**, not whoever opened the requests. A request that waits for its sandbox to wake (up to 20 s) takes a slot before it is counted here.
+3. **Who opened them.** The edge records no visitor's address. Traefik writes each request's access line, with the client's address in `request_True-Client-Ip`, when the request ends, so a request or WebSocket that is still open has no line yet. The log shipper drops the lines of sandbox hosts, so they are in Traefik's own output only, not in Loki. The addresses and hosts of the requests that lasted over a minute in the last 30 minutes:
+
+   ```bash
+   kubectl -n traefik logs -l app.kubernetes.io/name=traefik --tail=-1 --since=30m \
+     | grep -F '"RequestHost":"sbx-' \
+     | jq -r 'select(.Duration > 60e9) | [."request_True-Client-Ip", .RequestHost] | @tsv' \
+     | sort | uniq -c | sort -rn | head -20
+   ```
+
+4. **Decide.**
+
+   - **Legitimate load:** many addresses on the owner's own app (a launch, a busy WebSocket app). Add replicas in the base Deployment (`lego/operator/config/sandbox-ports/deployment.yaml`). Raising the ceiling needs memory too: `scripts/gitops-validate.sh` keeps the memory limit at 160 KiB a slot or more.
+   - **The owner's doing:** the owner's sandbox calls its own URL (its requests then come from inside bex, a node's address in `kubectl get nodes -o wide` or a Pod's, not from the internet), or the URL serves abuse. [Hold](#hold-one-sandbox-or-a-workspace) that sandbox, or the workspace when its sandboxes keep changing. That ends their open requests and frees the slots.
+   - **A visitor on someone else's URL:** an address that holds slots on the URLs of more than one workspace is a visitor, whoever owns them. An address on one workspace's URLs alone may be its owner or a visitor; when the evidence does not show the owner at fault, treat it as a visitor. bex has no control that refuses one address, so the hold is the only way to free the slots, and it lands on the owner: every visitor of the held URLs gets "taken offline by the platform", and the owner's audit log records `sandbox.HoldPublicURLs`. The visitor can start again on another URL. Hold anyway while the edge refuses every workspace's visitors, since one owner offline for minutes costs less than every owner refused:
+
+     - Hold the sandbox, never the workspace, with a reason that says the owner is not at fault.
+     - Release it once Traefik's lines show nothing new from the visitor's address on that host for 10 minutes. The held URL answers at once, so the visitor's retries hold no slot but still leave lines:
+
+       ```bash
+       kubectl -n traefik logs -l app.kubernetes.io/name=traefik --tail=-1 --since=10m \
+         | grep -F '"RequestHost":"sbx-<id>--' \
+         | jq -r '."request_True-Client-Ip"' | sort | uniq -c | sort -rn
+       ```
+
+     - If the edge fills again on another URL, do the same there.
+     - Tell the owner which URL was offline, from when to when and why, that nothing in their sandbox was touched, and that their audit log shows the hold and its release.
+
+Checked on dev-22 (2026-12-29): both Traefik commands ran against the mock cluster's Traefik, which has production's access-log fields, after one request to a made-up `sbx-` host, and printed its address and host. The Prometheus queries were not rerun there: dev-22's Prometheus scrapes no edge. The series exist on the mock cluster's edge Pods' `/metrics`.
 
 ## Hold one sandbox, or a workspace
 
 bex-api serves the verb on its control plane; the in-pod CLI calls it with the pod's own token. A reason is required: it is what the next operator reads.
+
+**A hold takes the URL's owner offline:** every visitor of the held URLs gets the platform's `503`, not only the one causing trouble, and the owner's audit log records it. When the edge is full, read [The edge is full](#the-edge-is-full) first.
 
 ```bash
 kubectl -n bex-system exec deploy/bex-api -- /api sandbox-port-hold hold \
@@ -44,4 +81,3 @@ A release removes exactly the hold it names: releasing a sandbox leaves a worksp
 
 - **The sandbox itself is the abuse** (mining, attacks, outbound spam): a hold stops only inbound URLs. Stop the sandbox through the owner's `/v1/sandboxes` API, or `kubectl -n <ws>-sandbox delete batchsandbox <name>`, as `SandboxWorkspaceEgressHigh`'s description says.
 - **Every sandbox URL at once** (an incident on the edge itself): the edge's replica count is the switch. Argo CD syncs production with `selfHeal`, so `kubectl scale` is reverted within seconds; add a `replicas: 0` patch for `bex-sandbox-ports` to `lego/operator/config/prod/kustomization.yaml`, shaped like objectgw's ([objectgw kill switch](objectgw-kill-switch.md)), and merge. Every sandbox URL then answers Traefik's own `503 no available server`, as objectgw's hosts do; nothing else changes. Restore by removing the patch.
-- **The edge is full** (`SandboxPortsEdgeAtCapacity`): each replica holds at most `BEX_SANDBOX_PORTS_MAX_OPEN` open requests and WebSockets (4096) and answers new ones with `503` and `Retry-After: 5`, whichever workspace they are for. If one workspace holds the slots, hold it: that ends its open requests and frees them. If the load is legitimate, add replicas in the base Deployment (`lego/operator/config/sandbox-ports/deployment.yaml`). Raising the ceiling needs memory too: `scripts/gitops-validate.sh` keeps the memory limit at 160 KiB a slot or more.

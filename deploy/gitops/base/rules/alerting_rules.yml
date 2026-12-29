@@ -1627,17 +1627,19 @@ groups:
       # Retry-After, for every workspace alike: there is no per-workspace
       # share, as Render documents no cap on a sandbox URL. A refusal means new
       # visitors of every sandbox URL are being turned away, so any refusal
-      # held for five minutes warns; the open requests by namespace name who
-      # holds the slots.
+      # held for five minutes pages: the ceiling's sign-off (w22/061) counts
+      # on an operator freeing a full edge within minutes, and a warning
+      # reaches the daily digest only. The open requests by namespace name
+      # whose URLs hold the slots, which is not always who opened them.
       - alert: SandboxPortsEdgeAtCapacity
         expr: |
           sum(increase(bex_sandbox_ports_requests_total{result="over_capacity"}[5m])) > 0
         for: 5m
         labels:
-          severity: warning
+          severity: critical
         annotations:
           summary: "The sandbox-ports edge refused {{ $value | humanize }} requests past its ceiling in 5 minutes"
-          description: "An edge replica's open requests reached BEX_SANDBOX_PORTS_MAX_OPEN, so it answers new visitors of every public sandbox URL with 503 and Retry-After while what is open keeps serving. Find who holds the slots with topk(5, sum by (namespace) (bex_sandbox_ports_open_requests)); hold an abusive sandbox or workspace, which ends its open requests, or add replicas. Runbook: docs/runbooks/sandbox-port-abuse.md"
+          description: "An edge replica's open requests reached BEX_SANDBOX_PORTS_MAX_OPEN, so it answers new visitors of every public sandbox URL with 503 and Retry-After while what is open keeps serving. topk(5, sum by (namespace) (bex_sandbox_ports_open_requests)) names the workspaces whose URLs hold the slots. That is the URLs' owner, and a visitor can hold slots on a URL that is not theirs: a hold takes every URL it names offline for all their visitors, so read the runbook before holding. Legitimate load takes replicas. Runbook: docs/runbooks/sandbox-port-abuse.md#the-edge-is-full"
 
       - alert: WebSocketEgressMeterUnavailable
         expr: |
@@ -1996,6 +1998,37 @@ groups:
         annotations:
           summary: "The SSH gateway is refusing connections: one of its listeners is full"
           description: "For ten minutes bex-ssh-gateway has reset new connections because a listener had every place taken. By port: 8080 the browser Shell, 8081 sandbox exec and files, 8082 agents' Git, 8083 the live session view, 8084 agents' model calls, 8085 agents' egress, 8086 and 8087 the sandbox credential broker. To see which one, run kubectl -n bex-system port-forward pod/<gateway pod> <port> for each and curl localhost:<port>/healthz: the full one closes the connection with no answer. The broker answers it even when full: the counter's scope is then sandbox_broker_global (8086) or sandbox_broker_transparent_global (8087). The places are auxListenerCaps in lego/backend/cmd/ssh-gateway/main.go and, for the broker, BEX_SANDBOX_BROKER_MAX_CONNS and BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS. Runbook: docs/ADR035-ssh.md#places-on-the-gateways-listeners"
+      # ADR104 D7: each gateway replica holds every caller's sandbox commands,
+      # run sessions and file transfers in one pool (BEX_SANDBOX_MAX_STREAMS)
+      # with no share per user below it (signed off 2026-12-06, w22/035), and
+      # refuses past it with 429 for every workspace alike. The per-identity
+      # bound equals the pool unless it is lowered, so a full pool counts as
+      # sandbox_global; sandbox_identity is one caller at a lowered share of
+      # its own and pages nobody. Five minutes of refusals pages, as a full
+      # sandbox-ports edge does.
+      - alert: SandboxStreamsAtCapacity
+        expr: |
+          sum(increase(bex_ssh_gateway_limit_rejections_total{scope="sandbox_global"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The SSH gateway refused {{ $value | humanize }} sandbox commands and file transfers in 5 minutes: a replica's pool is full"
+          description: "An ssh-gateway replica holds BEX_SANDBOX_MAX_STREAMS sandbox commands, run sessions and file transfers at once, shared by every caller, so it answers every workspace's next one with 429 rate_limited while the running ones go on. sum by (pod) (bex_ssh_gateway_active_sandbox_streams{pool=\"caller\"}) shows which replica is full; the open rows of sandbox_executions name the workspaces and users that hold it. Legitimate load takes replicas. Runbook: docs/runbooks/sandbox-stream-pools.md#the-caller-pool-is-full"
+      # w1/223: an exec whose client left gives its caller slot up for one of
+      # BEX_SANDBOX_MAX_DETACHED_STREAMS, where the gateway reads it to the
+      # command's end. Past that pool the stream ends instead, and the command
+      # runs on until its output fills its pipes, where it waits. Only
+      # commands whose client already left stall, so this warns.
+      - alert: SandboxDetachedStreamsAtCapacity
+        expr: |
+          sum(increase(bex_ssh_gateway_limit_rejections_total{scope="sandbox_detached"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The SSH gateway stopped reading {{ $value | humanize }} sandbox commands whose client left in 5 minutes: a replica's detached pool is full"
+          description: "An ssh-gateway replica reads at most BEX_SANDBOX_MAX_DETACHED_STREAMS commands whose client disconnected on to their end, shared by every caller. Past it a command whose client leaves is no longer read: it runs on, and once it has written about 128 KiB more its output stops reaching the sandbox's log and it waits. sum by (pod) (bex_ssh_gateway_active_sandbox_streams{pool=\"detached\"}) shows which replica is full. Runbook: docs/runbooks/sandbox-stream-pools.md#the-detached-pool-is-full"
       # w3-routine/252. The 2026-12-18 rebuild lost the ConfigMap BEX_SSH_HOST
       # came from: for days no paid service had sshAddress and every
       # Shell tab read unavailable, while ssh-edge-liveness.yml stayed green

@@ -1,5 +1,7 @@
 # w6/101: sustained drain-buffer fallbacks warn; a single burst does not. The
-# same holds for a full listener's refusals.
+# same holds for a full listener's refusals, for a full pool of sandbox
+# commands and transfers (which pages) and for a full detached pool (which
+# warns).
 rule_files:
 - alerting_rules.yml
 evaluation_interval: 1m
@@ -80,4 +82,75 @@ tests:
     exp_alerts: []
   - eval_time: 40m
     alertname: SSHGatewayListenerFull
+    exp_alerts: []
+- name: a full pool of sandbox commands and transfers pages after five minutes, whichever replica it is on
+  interval: 1m
+  input_series:
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-1",scope="sandbox_global"}
+    values: 0x5 0+6x40
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-2",scope="sandbox_global"}
+    values: 0x45
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: SandboxStreamsAtCapacity
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: SandboxStreamsAtCapacity
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+      exp_annotations:
+        summary: "The SSH gateway refused 30 sandbox commands and file transfers in 5 minutes: a replica's pool is full"
+        description: "An ssh-gateway replica holds BEX_SANDBOX_MAX_STREAMS sandbox commands, run sessions and file transfers at once, shared by every caller, so it answers every workspace's next one with 429 rate_limited while the running ones go on. sum by (pod) (bex_ssh_gateway_active_sandbox_streams{pool=\"caller\"}) shows which replica is full; the open rows of sandbox_executions name the workspaces and users that hold it. Legitimate load takes replicas. Runbook: docs/runbooks/sandbox-stream-pools.md#the-caller-pool-is-full"
+- name: a gateway that refuses no sandbox stream, a short burst, one caller at its own share and the other pools stay quiet
+  interval: 1m
+  input_series:
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-1",scope="sandbox_global"}
+    values: 0x5 50x40
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-2",scope="sandbox_global"}
+    values: 0x45
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-1",scope="sandbox_identity"}
+    values: 0+30x45
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-1",scope="sandbox_platform_global"}
+    values: 0+30x45
+  alert_rule_test:
+  - eval_time: 9m
+    alertname: SandboxStreamsAtCapacity
+    exp_alerts: []
+  - eval_time: 15m
+    alertname: SandboxStreamsAtCapacity
+    exp_alerts: []
+  - eval_time: 40m
+    alertname: SandboxStreamsAtCapacity
+    exp_alerts: []
+- name: a full detached pool warns after five minutes, and a full caller pool does not set it off
+  interval: 1m
+  input_series:
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-2",scope="sandbox_detached"}
+    values: 0x5 0+4x40
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-1",scope="sandbox_global"}
+    values: 0+30x45
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: SandboxDetachedStreamsAtCapacity
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: SandboxDetachedStreamsAtCapacity
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: "The SSH gateway stopped reading 20 sandbox commands whose client left in 5 minutes: a replica's detached pool is full"
+        description: "An ssh-gateway replica reads at most BEX_SANDBOX_MAX_DETACHED_STREAMS commands whose client disconnected on to their end, shared by every caller. Past it a command whose client leaves is no longer read: it runs on, and once it has written about 128 KiB more its output stops reaching the sandbox's log and it waits. sum by (pod) (bex_ssh_gateway_active_sandbox_streams{pool=\"detached\"}) shows which replica is full. Runbook: docs/runbooks/sandbox-stream-pools.md#the-detached-pool-is-full"
+- name: a short burst of detached refusals stays quiet
+  interval: 1m
+  input_series:
+  - series: bex_ssh_gateway_limit_rejections_total{job="bex-ssh-gateway",pod="gw-1",scope="sandbox_detached"}
+    values: 0x5 10x40
+  alert_rule_test:
+  - eval_time: 9m
+    alertname: SandboxDetachedStreamsAtCapacity
+    exp_alerts: []
+  - eval_time: 15m
+    alertname: SandboxDetachedStreamsAtCapacity
     exp_alerts: []
