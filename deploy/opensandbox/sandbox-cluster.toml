@@ -38,11 +38,11 @@ type = "kubernetes"
 # sessions through the shell wrapper. In a customer's own image bootstrap.sh
 # makes plain `dockerd` start (w9-routine/169), also where Docker is installed
 # later (w9-routine/179). It brings the public CAs an image with none gets in the
-# file the TLS variables name (w3-routine/310). The helper also uploads a file
-# without the image's programs; a Pod with an older one runs the file gateway's
-# scripts (w3-routine/312).
+# file the TLS variables name (w3-routine/310). The helper also copies files and
+# directories without the image's programs; a Pod with an older one runs the file
+# gateway's scripts (w3-routine/312, w3-routine/315).
 # Published by sandbox-execd-image.yml; pinned here by digest.
-execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-62c72804dd22aa419bd073c07b9b662b7ac1bc2e@sha256:ce8dbaf5d97eeadc16aa26ae5303dac07c92476869e0f81f744e195182894c09"
+execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-4d7186650c2c3d0799f2b0e40de6e0d8125840cf@sha256:5502087d550429408d1f8e8e6220f098c0c83d2d2cb74caa85a3bc0f2e0dab9f"
 
 # gVisor is the host/kernel boundary. A missing RuntimeClass fails scheduling
 # rather than falling back to runc. `gvisor-docker` is gVisor with the raw
