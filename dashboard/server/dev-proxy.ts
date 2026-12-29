@@ -90,18 +90,27 @@ function answerFailure(res: ServerResponse, proxy: string, err: unknown): void {
 }
 
 // host/connection are per-hop; undici sets its own content-length and
-// negotiates (and decompresses) encoding.
+// negotiates (and decompresses) encoding. Origin and Sec-Fetch-* describe the
+// page's relation to this dev server, which isSameOrigin has already checked;
+// bex-api would judge them against its own origin and refuse a cookie write
+// from a LAN-address page, which sends no Sec-Fetch-Site (ADR012 §5).
 const UNFORWARDED_HEADERS = [
   "host",
   "connection",
   "content-length",
   "accept-encoding",
+  "origin",
 ];
 
 function forwardedHeaders(req: IncomingMessage): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(req.headers)) {
-    if (typeof v !== "string" || UNFORWARDED_HEADERS.includes(k)) continue;
+    if (
+      typeof v !== "string" ||
+      UNFORWARDED_HEADERS.includes(k) ||
+      k.startsWith("sec-fetch-")
+    )
+      continue;
     headers[k] = v;
   }
   return headers;

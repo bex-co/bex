@@ -68,6 +68,11 @@ const introspectionTTL = 5 * time.Second
 type requestCredential struct {
 	kind  string
 	value string
+	// cookie marks a session read from the ory_kratos_session cookie, the one
+	// credential a browser attaches by itself, as opposed to an
+	// X-Session-Token its caller sets. kind is "session" for both, so the
+	// admission budgets and metrics count them alike.
+	cookie bool
 }
 
 // presentedCredential selects exactly one credential. A bearer header is
@@ -82,7 +87,7 @@ func presentedCredential(r *http.Request) requestCredential {
 		return requestCredential{kind: "session", value: token}
 	}
 	if cookie, err := r.Cookie("ory_kratos_session"); err == nil {
-		return requestCredential{kind: "session", value: cookie.Value}
+		return requestCredential{kind: "session", value: cookie.Value, cookie: true}
 	}
 	return requestCredential{}
 }
@@ -232,6 +237,12 @@ type oryAuth struct {
 	// the token endpoint is unknown, so a key-shaped bearer is introspected like
 	// any other string and refused.
 	keys *keyBearer
+
+	// crossOrigin decides where a write the session cookie signs in may come
+	// from (docs/ADR012-auth.md §5): bex-api's own origin, an origin in
+	// BEX_API_CORS_ORIGIN (trustOrigins), or no browser at all. The zero
+	// value trusts no other origin.
+	crossOrigin http.CrossOriginProtection
 }
 
 // SignInObserver is told of every authenticated Kratos session request, and
@@ -301,6 +312,29 @@ func (a *oryAuth) setPlatformClientIDs(clientIDs []string) {
 			a.platformClients[clientID] = struct{}{}
 		}
 	}
+}
+
+// trustOrigins trusts each origin of a comma-separated list (BEX_API_CORS_ORIGIN)
+// to send writes the session cookie signs in. An entry that is not a bare
+// origin (a path, a trailing slash, "*") is logged and skipped: CORS never
+// matches it either, and bex-api still starts.
+func (a *oryAuth) trustOrigins(origins string) {
+	for _, origin := range originList(origins) {
+		if err := a.crossOrigin.AddTrustedOrigin(origin); err != nil {
+			log.Printf("auth: BEX_API_CORS_ORIGIN entry skipped: %v", err)
+		}
+	}
+}
+
+// originList splits a comma-separated origin list, dropping empty entries.
+func originList(origins string) []string {
+	var out []string
+	for _, origin := range strings.Split(origins, ",") {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			out = append(out, origin)
+		}
+	}
+	return out
 }
 
 // platformClient reports membership in the operator-owned registry. ctx is
@@ -408,6 +442,12 @@ func (a *oryAuth) middleware(next http.Handler) http.Handler {
 			}
 			id, bearer, err = a.authenticateBearer(r, bearer)
 		case hasSession:
+			// A browser attaches the cookie by itself, so where the write
+			// came from is checked; a token its caller set is not.
+			if credential.cookie && a.crossOrigin.Check(r) != nil {
+				core.WriteErrStatus(w, http.StatusForbidden, crossOriginRefusal)
+				return
+			}
 			id, session, err = a.whoami(r)
 		default:
 			a.unauthorized(w, r)
@@ -476,6 +516,10 @@ func (a *oryAuth) middleware(next http.Handler) http.Handler {
 		}
 	})
 }
+
+// crossOriginRefusal is the gate's 403 for a write the session cookie signs in
+// from an origin it does not trust.
+const crossOriginRefusal = "cross-origin request refused: writes signed in with the session cookie are accepted only from the dashboard's origin"
 
 // unverified reports whether the gate refuses id for its email: a person who
 // has not verified it, or an API key such a person made.
@@ -1005,10 +1049,8 @@ func standardRESTMethod(method string) bool {
 // first-party browser code fetches either.
 func withCORS(origins string, routes corsRoutes) http.Handler {
 	allowed := map[string]bool{}
-	for _, o := range strings.Split(origins, ",") {
-		if o = strings.TrimSpace(o); o != "" {
-			allowed[o] = true
-		}
+	for _, o := range originList(origins) {
+		allowed[o] = true
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if slices.Contains(mcpEndpointPaths, r.URL.Path) {

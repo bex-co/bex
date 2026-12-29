@@ -30,6 +30,7 @@ const STORAGE_URL = "https://storage.example.test/file?signature=1";
 
 const servers: Server[] = [];
 let received: Array<{ method: string; url: string; cookie?: string }> = [];
+let receivedHeaders: IncomingHttpHeaders[] = [];
 let upstream: string;
 let dev: number;
 let deadUpstream: number;
@@ -92,6 +93,7 @@ beforeAll(async () => {
       url: req.url ?? "",
       cookie: req.headers.cookie,
     });
+    receivedHeaders.push(req.headers);
     res.setHeader("content-type", "application/json");
     if (req.url === "/v1/moved") res.writeHead(302, { location: STORAGE_URL });
     res.end('{"ok":true}');
@@ -109,6 +111,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   received = [];
+  receivedHeaders = [];
 });
 
 afterAll(() => {
@@ -133,6 +136,35 @@ describe.each(PROXIED)("a request for %s", (path, upstreamPath) => {
       { method: "POST", url: upstreamPath, cookie: "session=1" },
     ]);
   });
+
+  it.each([
+    ["this machine", () => `http://127.0.0.1:${dev}`, "same-origin"],
+    ["a LAN address", () => `http://192.168.1.20:${dev}`, undefined],
+  ])(
+    "from a page on %s reaches the upstream without the page's Origin and Sec-Fetch-Site",
+    async (_name, origin, site) => {
+      const page = origin();
+      const answer = await send(dev, path, {
+        host: new URL(page).host,
+        origin: page,
+        ...(site && {
+          "sec-fetch-site": site,
+          "sec-fetch-mode": "cors",
+          "sec-fetch-dest": "empty",
+        }),
+        cookie: "session=1",
+      });
+      expect(answer.status).toBe(200);
+      expect(received).toEqual([
+        { method: "POST", url: upstreamPath, cookie: "session=1" },
+      ]);
+      // Node's fetch adds its own Sec-Fetch-Mode; none of the page's reach
+      // the upstream.
+      for (const header of ["origin", "sec-fetch-site", "sec-fetch-dest"]) {
+        expect(receivedHeaders[0]).not.toHaveProperty(header);
+      }
+    },
+  );
 
   it("is forwarded without an Origin", async () => {
     expect((await send(dev, path, {}, "GET")).status).toBe(200);

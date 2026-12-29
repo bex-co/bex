@@ -2414,6 +2414,7 @@ func (s *Server) newAuthGate() (*oryAuth, error) {
 	gate.metrics = s.OriginMetrics
 	gate.requireVerifiedEmail = s.RequireVerifiedEmail
 	gate.emailVerification = s.EmailVerification
+	gate.trustOrigins(s.CORSOrigin)
 	if s.SignIns != nil {
 		gate.signIns = s.SignIns
 	}
