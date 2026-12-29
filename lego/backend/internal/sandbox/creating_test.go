@@ -240,26 +240,49 @@ func TestACreateAnswersCreatingAtOnceAndSettlesOnceItRuns(t *testing.T) {
 }
 
 // A create that fails after its 201 (OpenSandbox's pod-ready timeout) reads
-// errored, in the default list as on Render, gives its slot back, leaves
-// nothing in OpenSandbox and removes its allow-list policy. A retry is
-// admitted into the same group, and a terminate turns it terminated.
+// errored, with when it failed as its terminatedAt, in the default list as on
+// Render, gives its slot back, leaves nothing in OpenSandbox and removes its
+// allow-list policy. A retry is admitted into the same group, and a terminate
+// turns it terminated.
 func TestACreateThatFailsAfterItsAnswerReadsErrored(t *testing.T) {
 	f := newCreatingFixture(t)
 	g := f.setLimit(t, f.createGroup(t, "failing"), 1)
 	f.hold(t, http.StatusGatewayTimeout, podReadyTimeoutCode)
 	code, sb, body, _ := f.createBody(t, g.ID, allowList)
-	if code != http.StatusCreated || sb.Status != StatusCreating {
-		t.Fatalf("create = %d %s, want 201 creating", code, body)
+	if code != http.StatusCreated || sb.Status != StatusCreating || sb.TerminatedAt != nil {
+		t.Fatalf("create = %d %s, want 201 creating with no terminatedAt", code, body)
 	}
 	f.list(t, sb.ID)
+	f.now = f.now.Add(30 * time.Second)
 	f.run()
 
-	if code, got, body := f.getSandbox(t, "id-a", sb.ID); code != http.StatusOK || got.Status != StatusErrored || got.SandboxGroupID != g.ID {
-		t.Fatalf("GET = %d %s, want 200 errored in %s", code, body, g.ID)
+	wantAt := f.now.UTC().Format(time.RFC3339)
+	if code, got, body := f.getSandbox(t, "id-a", sb.ID); code != http.StatusOK || got.Status != StatusErrored || got.SandboxGroupID != g.ID ||
+		!strings.Contains(body, `"terminatedAt":"`+wantAt+`"`) {
+		t.Fatalf("GET = %d %s, want 200 errored in %s with terminatedAt %s", code, body, g.ID, wantAt)
 	}
 	for query, want := range map[string]bool{"": true, "&status=errored": true, "&status=creating,running": false, "&status=terminated": false} {
 		if got := slices.Contains(f.listIDs(t, query), sb.ID); got != want {
 			t.Errorf("list%s holds the errored sandbox: %v, want %v", query, got, want)
+		}
+	}
+	// Every surface that reads it names the same end.
+	gql, mcpd := newGQLDriver(t, f.svc), mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	_, listed := f.do(t, http.MethodGet, "/v1/sandboxes?ownerId="+f.ws, "")
+	for surface, answer := range map[string]any{
+		"REST list":                 json.RawMessage(listed),
+		"GraphQL sandbox":           gql.run("sandbox", `query($id: String!) { sandbox(id: $id) { status terminatedAt } }`, map[string]any{"id": sb.ID}),
+		"GraphQL sandbox endedAt":   gql.run("sandbox", `query($id: String!) { sandbox(id: $id) { status endedAt } }`, map[string]any{"id": sb.ID}),
+		"GraphQL sandboxes":         gql.run("sandboxes", `query { sandboxes(status: ["errored"]) { status terminatedAt } }`, nil),
+		"GraphQL sandboxesForGroup": gql.run("sandboxesForGroup", `query($g: String!) { sandboxesForGroup(input: {sandboxGroupId: $g}) { sandboxes { status endedAt } } }`, map[string]any{"g": g.ID}),
+		"MCP list_sandboxes":        mcpd.call("list_sandboxes", map[string]any{"status": []string{"errored"}}),
+	} {
+		body, err := json.Marshal(answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), `"errored"`) || !strings.Contains(string(body), `At":"`+wantAt+`"`) {
+			t.Errorf("%s = %s, want the errored sandbox with its end %s", surface, body, wantAt)
 		}
 	}
 	if f.os.idOf(sb.ID) != "" {
@@ -275,8 +298,8 @@ func TestACreateThatFailsAfterItsAnswerReadsErrored(t *testing.T) {
 		t.Errorf("events = %v, want created and errored", got)
 	}
 	mint := "/v1/sandboxes/" + sb.ID + "/runs/stream/token?ownerId=" + f.ws
-	if code, body := f.do(t, http.MethodPost, mint, ""); code != http.StatusConflict || errCode(body) != CodeSandboxNotRunning {
-		t.Errorf("connect-token mint = %d %s, want 409 %s", code, body, CodeSandboxNotRunning)
+	if code, body := f.do(t, http.MethodPost, mint, ""); code != http.StatusConflict || errCode(body) != CodeSandboxNotRunning || !strings.Contains(body, "errored at "+wantAt) {
+		t.Errorf("connect-token mint = %d %s, want 409 %s naming %s", code, body, CodeSandboxNotRunning, wantAt)
 	}
 	f.release()
 	if code, body := f.create(t, g.ID); code != http.StatusCreated {
@@ -377,8 +400,8 @@ func TestTheSweepSettlesACreateNoReplicaWaitsFor(t *testing.T) {
 	if r := f.record(t, running); r.CreatingUntil != nil {
 		t.Errorf("record = %+v, want it settled", r)
 	}
-	if code, got, body := f.getSandbox(t, "id-a", never); code != http.StatusOK || got.Status != StatusErrored {
-		t.Errorf("GET of the create that never ran = %d %s, want errored", code, body)
+	if code, got, body := f.getSandbox(t, "id-a", never); code != http.StatusOK || got.Status != StatusErrored || got.TerminatedAt == nil || !got.TerminatedAt.Equal(f.now) {
+		t.Errorf("GET of the create that never ran = %d %s, want errored at %s", code, body, f.now)
 	}
 	if got := f.events(t, never); !slices.Equal(got, []string{LifecycleErrored}) {
 		t.Errorf("events of the create that never ran = %v, want errored once", got)

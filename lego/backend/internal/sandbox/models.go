@@ -193,8 +193,9 @@ type Sandbox struct {
 	Owner              string         `json:"owner"`
 	Workspace          string         `json:"workspace,omitempty"`
 	CreatedAt          *time.Time     `json:"createdAt,omitempty"`
-	// TerminatedAt is when an ended sandbox ended (Render's nullable
-	// terminatedAt, w3/m318); null while it lives.
+	// TerminatedAt is when a terminated or errored sandbox ended (Render's
+	// nullable terminatedAt, w3/m318); null while it lives, and for an errored
+	// one OpenSandbox gives no time for.
 	TerminatedAt *time.Time `json:"terminatedAt"`
 	// Image is the template image the sandbox started from, or the sbb- id of
 	// the imported image it started from (w2/m358) — informational, a bex

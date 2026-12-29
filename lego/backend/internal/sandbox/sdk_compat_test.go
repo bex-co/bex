@@ -672,20 +672,22 @@ func className(s *string) string {
 
 // SandboxEndedError, as both SDKs raise it: every connect-token mint of a
 // terminated or errored sandbox answers the contract's refusal, and the
-// client's follow-up read finds the sandbox ended, with the time a terminated
-// one ended.
+// client's follow-up read finds the sandbox ended, with the time it ended.
+// Every other sandbox reads no such time.
 func TestTheSDKsReadAnEndedSandboxAsEnded(t *testing.T) {
 	c := loadSDKContract(t)
 	f := recordsFixture(t)
 	terminated := f.mustCreate(t, "")
 	f.terminate(t, terminated.ID)
 	f.addBox("os-errored", "Failed")
+	changed := f.now.Add(-15 * time.Second)
+	f.os.set("os-errored", func(b *fakeBox) { b.transitioned = &changed })
 	for _, ended := range []struct {
 		id, status string
-		at         *time.Time
+		at         time.Time
 	}{
-		{terminated.ID, string(StatusTerminated), &f.now},
-		{"os-errored", string(StatusErrored), nil},
+		{terminated.ID, string(StatusTerminated), f.now},
+		{"os-errored", string(StatusErrored), changed},
 	} {
 		vars := map[string]string{"$SANDBOX": ended.id, "$OWNER": f.ws}
 		for _, mint := range c.Ended.Mints {
@@ -702,12 +704,25 @@ func TestTheSDKsReadAnEndedSandboxAsEnded(t *testing.T) {
 		if read["status"] != ended.status || !slices.Contains(c.Ended.Read.EndedStatuses, ended.status) {
 			t.Errorf("the SDK reads status %v, want %s, one of %v", read["status"], ended.status, c.Ended.Read.EndedStatuses)
 		}
-		at, _ := read[c.Ended.Read.EndedAtField].(string)
-		switch {
-		case ended.at != nil && at != ended.at.Format(time.RFC3339):
-			t.Errorf("a terminated sandbox reads %s %q, want %s, the time the SDK names", c.Ended.Read.EndedAtField, at, ended.at.Format(time.RFC3339))
-		case ended.at == nil && at != "":
-			t.Errorf("an errored sandbox reads %s %q, want none", c.Ended.Read.EndedAtField, at)
+		wantAt := ended.at.UTC().Format(time.RFC3339)
+		if at, _ := read[c.Ended.Read.EndedAtField].(string); at != wantAt {
+			t.Errorf("the %s sandbox (%s) reads %s %q, want %s, the time the SDK names", ended.status, ended.id, c.Ended.Read.EndedAtField, at, wantAt)
+		}
+	}
+	// A live sandbox's last transition is no end, and a failed one whose
+	// server gives only its creation time has no end to name.
+	for id, state := range map[string]string{"os-running": "Running", "os-creating": "Pending", "os-suspended": "Paused", "os-undated": "Failed"} {
+		f.addBox(id, state)
+		if state != "Failed" {
+			f.os.set(id, func(b *fakeBox) { b.transitioned = &changed })
+		}
+		code, body := f.do(t, c.Ended.Read.Method, bindSDK(c.Ended.Read.Path, map[string]string{"$SANDBOX": id, "$OWNER": f.ws}), "")
+		var read map[string]any
+		if err := json.Unmarshal([]byte(body), &read); !slices.Contains(c.Ended.Read.Success, code) || err != nil {
+			t.Fatalf("the SDK's read of %s = %d %s", id, code, body)
+		}
+		if at, sent := read[c.Ended.Read.EndedAtField]; !sent || at != nil {
+			t.Errorf("%s reads %s %v (sent %v), want null", id, c.Ended.Read.EndedAtField, at, sent)
 		}
 	}
 }

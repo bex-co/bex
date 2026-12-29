@@ -1022,18 +1022,24 @@ func sandboxFromOpenSandbox(raw osSandbox) Sandbox {
 		policy = nil
 	}
 	details := sandboxDetails{lostInSuspension: lostInSuspension(raw)}
-	switch mapOpenSandboxStatus(raw.Status.State) {
+	status := mapOpenSandboxStatus(raw.Status.State)
+	var terminatedAt *time.Time
+	switch status {
 	case StatusCreating, StatusRunning, StatusResuming:
 		// Render's timeoutAt: when the running sandbox's timeout ends it.
 		if deadline, ok := lifetimeDeadline(raw); ok {
 			details.timeoutAt = &deadline
 		}
+	case StatusErrored:
+		// Render dates an errored sandbox's end in terminatedAt too. A
+		// terminated one's end is its record's (recordEnded).
+		terminatedAt = raw.transitionAt()
 	}
 	return Sandbox{
 		details:        details,
 		ID:             canonicalID(raw),
 		Plan:           Plan(raw.Metadata[metadataPlan]),
-		Status:         mapOpenSandboxStatus(raw.Status.State),
+		Status:         status,
 		TimeoutSeconds: timeoutFromMetadata(raw.Metadata[metadataTimeout]),
 		// Agent-session sandboxes carry no stamp and read 0: they never
 		// idle-suspend (their feature owns their lifecycle).
@@ -1042,6 +1048,7 @@ func sandboxFromOpenSandbox(raw osSandbox) Sandbox {
 		Owner:              raw.Metadata[metadataOwner],
 		Workspace:          raw.Metadata[metadataWorkspace],
 		CreatedAt:          raw.Created,
+		TerminatedAt:       terminatedAt,
 		Image:              displayImageFor(raw),
 		agentSession:       raw.Metadata[metadataAgentSession],
 	}

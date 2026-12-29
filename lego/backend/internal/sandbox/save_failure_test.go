@@ -118,7 +118,9 @@ func TestSandboxLostDuringItsSaveSaysSo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.ensureRunning(ctx, "key-a", "tea-a", raw); err == nil || !strings.Contains(err.Error(), "what was written since its last suspension is gone") {
+	if _, err := f.svc.ensureRunning(ctx, "key-a", "tea-a", raw); err == nil ||
+		!strings.Contains(err.Error(), "errored at "+lost.UTC().Format(time.RFC3339)+": its machine was lost") ||
+		!strings.Contains(err.Error(), "what was written since its last suspension is gone") {
 		t.Fatalf("a command answers %v, want what was lost", err)
 	}
 }

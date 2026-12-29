@@ -243,9 +243,9 @@ type GroupRunSummary struct {
 const runBuckets = 30
 
 // GroupRuns summarizes the group's runs that ended in [after, before), before
-// defaulting to now and after to the oldest end. A terminated sandbox ended
-// when it was terminated; an errored one is counted where it was created,
-// since bex does not record when it errored.
+// defaulting to now and after to the oldest end. A sandbox ended at its
+// TerminatedAt; an errored one that has none, since OpenSandbox did not say
+// when it failed, is counted where it was created.
 func (s *Service) GroupRuns(ctx context.Context, groupID string, after, before *time.Time) (GroupRunSummary, error) {
 	_, boxes, err := s.groupSandboxes(ctx, groupID)
 	if err != nil {
@@ -272,10 +272,10 @@ func (s *Service) groupRunsFetched(boxes []Sandbox, after, before *time.Time) (G
 	for _, b := range boxes {
 		r := run{errored: b.Status == StatusErrored}
 		switch {
+		case b.TerminatedAt != nil:
+			r.at = *b.TerminatedAt
 		case r.errored && b.CreatedAt != nil:
 			r.at = *b.CreatedAt
-		case !r.errored && b.TerminatedAt != nil:
-			r.at = *b.TerminatedAt
 		default:
 			continue
 		}

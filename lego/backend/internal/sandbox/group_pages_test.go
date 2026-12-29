@@ -235,6 +235,33 @@ func TestSandboxesForGroupListsFiltersPagesAndSummarizes(t *testing.T) {
 	}
 }
 
+// A run is counted when it ended, an errored one too, and an errored run with
+// no end when it was created.
+func TestARunIsCountedWhenItEnded(t *testing.T) {
+	at := func(minute int) *time.Time {
+		when := time.Date(2026, 12, 28, 10, minute, 0, 0, time.UTC)
+		return &when
+	}
+	boxes := []Sandbox{
+		{Status: StatusTerminated, CreatedAt: at(0), TerminatedAt: at(10)},
+		{Status: StatusErrored, CreatedAt: at(0), TerminatedAt: at(20)},
+		{Status: StatusErrored, CreatedAt: at(30)},
+		{Status: StatusRunning, CreatedAt: at(0)},
+	}
+	svc := &Service{Base: &core.Base{}}
+	for _, tc := range []struct{ from, to, succeeded, errored int }{
+		{0, 5, 0, 0}, {10, 11, 1, 0}, {20, 21, 0, 1}, {30, 31, 0, 1}, {0, 59, 1, 2},
+	} {
+		runs, err := svc.groupRunsFetched(boxes, at(tc.from), at(tc.to))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runs.Succeeded != tc.succeeded || runs.Errored != tc.errored || runs.Total != tc.succeeded+tc.errored {
+			t.Errorf("10:%02d to 10:%02d counts %d succeeded and %d errored of %d, want %d and %d", tc.from, tc.to, runs.Succeeded, runs.Errored, runs.Total, tc.succeeded, tc.errored)
+		}
+	}
+}
+
 func TestSandboxEventsMergeKindsNewestFirstAndPageBackwards(t *testing.T) {
 	f := newGroupPagesFixture(t)
 	g := f.createGroup(t, "events")

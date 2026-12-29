@@ -69,16 +69,16 @@ const recordWriteTimeout = 5 * time.Second
 func sandboxEndedError(box Sandbox) error {
 	details := map[string]any{"id": box.ID, "status": string(box.Status)}
 	message := fmt.Sprintf("sandbox %s errored", box.ID)
-	if box.details.lostInSuspension {
-		message += lostInSuspensionNote
-	}
 	if box.Status == StatusTerminated {
 		message = fmt.Sprintf("sandbox %s was terminated", box.ID)
-		if box.TerminatedAt != nil {
-			at := box.TerminatedAt.UTC().Format(time.RFC3339)
-			message += " at " + at
-			details["terminatedAt"] = at
-		}
+	}
+	if box.TerminatedAt != nil {
+		at := box.TerminatedAt.UTC().Format(time.RFC3339)
+		message += " at " + at
+		details["terminatedAt"] = at
+	}
+	if box.details.lostInSuspension {
+		message += lostInSuspensionNote
 	}
 	return core.NewConflictError(CodeSandboxNotRunning, message, details)
 }
@@ -249,8 +249,8 @@ func (s *Service) endedSandboxes(ctx context.Context, ws string, live []Sandbox,
 	return out, nil
 }
 
-// endedView is an ended record as Render reads it: terminated with its
-// terminatedAt, or errored when its create failed after its answer (w22/m791).
+// endedView is an ended record as Render reads it: terminated, or errored when
+// its create failed after its answer (w22/m791), either with its terminatedAt.
 // Its region is the one a live sandbox reads, not the one saved at create, so
 // it agrees with its group.
 func (s *Service) endedView(r store.SandboxRecord) (Sandbox, error) {
@@ -260,9 +260,9 @@ func (s *Service) endedView(r store.SandboxRecord) (Sandbox, error) {
 	}
 	if r.Errored {
 		box.Status = StatusErrored
-		return box, nil
+	} else {
+		box.Status = StatusTerminated
 	}
-	box.Status = StatusTerminated
 	if r.TerminatedAt != nil {
 		// In UTC, as Render writes it ("…Z") and the SDKs' SandboxEndedError
 		// repeats it, whatever the host's zone the database read used.
