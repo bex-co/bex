@@ -8,10 +8,11 @@
 #
 # --public-log (the workflow, whose log this public repository publishes;
 # w5/m501, ADR019 §Decision 5) leaves out text the tenant's service can write:
-# the App's condition messages and the namespace's event messages. The
-# workflow then pipes everything through scripts/ops/lib/public_log.py, which
-# hashes namespaces, names and node addresses. A snapshot's own backup pod
-# (exit, events, log) is the platform's disk-snapshot binary and stays.
+# the App's condition messages, the namespace's event messages, and the backup
+# pod's log, which quotes paths on the volume and prints only as words from a
+# fixed list (pod_log). The workflow then pipes everything through
+# scripts/ops/lib/public_log.py, which hashes namespaces, names and node
+# addresses. The backup pod's exit and events are platform text and stay.
 #
 # diagnose only reads. snapshot creates one Job from the App's own dskbak-
 # CronJob (the operator-authored, admission-validated template) and waits for
@@ -42,6 +43,36 @@ section() { printf '\n=== %s\n' "$*"; }
 where_pods() {
   kubectl -n "$NS" get pods -l "$1" \
     -o custom-columns='POD:.metadata.name,PHASE:.status.phase,NODE:.spec.nodeName,HOSTUSERS:.spec.hostUsers,STARTED:.status.startTime' 2>/dev/null || true
+}
+
+# What a backup pod's log may print in public, as whole matches of this list:
+# the words the disk-snapshot binary (lego/operator/cmd/disk-snapshot) opens a
+# line with, the operating system's and the network's error texts, and the
+# object store's operation, status and error code. An entry never takes in the
+# text around it, and only the status has a variable part, three digits.
+log_words='disk-snapshot: (openat|open|fdopendir|readdirent|statat|stat|readlinkat|read|wrote|pruned|upload|list|delete|archive/tar)'
+log_words+='|could not (record the failure|clear an earlier failure record)|snapshot written but retention sweep failed'
+log_words+='|AGE_PUBLIC_KEY|BEX_DISK_(SNAPSHOT_ENDPOINT|SNAPSHOT_BUCKET|WORKSPACE|ID) is required|disk mount|open backup root|finish (tar|gzip|age)|load aws config'
+log_words+='|path escapes from parent|no such file or directory|(is )?not a directory|is a directory|permission denied|operation not permitted|input/output error'
+log_words+='|structure needs cleaning|stale (NFS )?file handle|no such device( or address)?|no data available|read-only file system|no space left on device'
+log_words+='|too many open files|too many levels of symbolic links|file name too long|value too large for defined data type|invalid argument|bad file descriptor'
+log_words+='|device or resource busy|resource temporarily unavailable|interrupted system call|cannot allocate memory|out of memory|panic:|fatal error:'
+log_words+='|connection (refused|reset by peer|timed out)|no route to host|network is unreachable|no such host|i/o timeout|TLS handshake timeout|context deadline exceeded|context canceled|broken pipe|unexpected EOF|certificate (signed by unknown authority|has expired)'
+log_words+='|S3: (PutObject|CreateMultipartUpload|UploadPart|CompleteMultipartUpload|AbortMultipartUpload|ListObjectsV2|DeleteObjects?)|StatusCode: [0-9]{3}'
+log_words+='|AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch|RequestTimeTooSkewed|NoSuchBucket|NoSuchKey|NoSuchUpload|InvalidPart|EntityTooSmall|EntityTooLarge|QuotaExceeded|RequestTimeout|SlowDown|TooManyRequests|InternalError|ServiceUnavailable'
+
+# pod_log <pod> <lines> — the tail of a backup pod's log. kubectl's own error,
+# such as a container that has not started, prints either way.
+pod_log() {
+  if [ "$public" = 0 ]; then
+    kubectl -n "$NS" logs "$1" --tail="$2" 2>&1 || true
+    return
+  fi
+  local words
+  # Bytes, not characters: a path need not be valid UTF-8.
+  words="$(kubectl -n "$NS" logs "$1" --tail="$2" | LC_ALL=C grep -aoE "$log_words" | uniq || true)"
+  printf '%s\n' "${words:-(no known word in the log)}"
+  echo "(known words only; a run of this script without --public-log prints the log)"
 }
 
 diagnose() {
@@ -79,7 +110,7 @@ diagnose() {
   section "latest backup pod log (tail)"
   latest="$(kubectl -n "$NS" get pods -l "$backup_selector" --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].metadata.name}' 2>/dev/null || true)"
   if [ -n "$latest" ]; then
-    kubectl -n "$NS" logs "$latest" --tail=40 2>&1 || true
+    pod_log "$latest" 40
   else
     echo "(no backup pod exists — Jobs are kept only briefly, so a missed night may leave none)"
   fi
@@ -104,7 +135,7 @@ snapshot() {
       kubectl -n "$NS" get pod "$pod" -o jsonpath='node={.spec.nodeName}{"\n"}{range .status.containerStatuses[*]}{.name}: exit={.state.terminated.exitCode} reason={.state.terminated.reason}{"\n"}message={.state.terminated.message}{"\n"}{end}'
       kubectl -n "$NS" get events --field-selector "involvedObject.name=$pod" \
         -o custom-columns='TIME:.lastTimestamp,REASON:.reason,MESSAGE:.message' 2>/dev/null | tail -15 || true
-      kubectl -n "$NS" logs "$pod" --tail=60 2>&1 || true
+      pod_log "$pod" 60
     done
     case "$state" in
       *Complete*) break ;;

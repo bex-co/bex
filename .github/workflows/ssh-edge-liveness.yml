@@ -281,11 +281,14 @@ jobs:
       # means "the probe could not run" — see the script's header. A type with
       # no RESULT line stays `unknown`: its issue is neither opened nor closed
       # on evidence the probe never gathered, while `rc` still fails the run.
+      # This log and the issues below are public (ADR019 §Decision 5): only the
+      # redacted output leaves the runner's temp directory.
       - name: Probe the tenant log pipelines for tenant streams
         id: probe
         run: |
           rc=0
-          bash scripts/ops/request-logs-liveness.sh 6h > logs-probe.txt 2>&1 || rc=$?
+          bash scripts/ops/request-logs-liveness.sh 6h > "$RUNNER_TEMP/logs-probe.txt" 2>&1 || rc=$?
+          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/logs-probe.txt" > logs-probe.txt
           cat logs-probe.txt
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           for t in request app; do
@@ -452,20 +455,26 @@ jobs:
           cat tenant-view.txt
       - name: Open or update the tracking issue
         if: steps.probe.outputs.down == 'true'
+        env:
+          PROBE_TITLE: ${{ steps.probe.outputs.title }}
+          PROBE_STAGE: ${{ steps.probe.outputs.stage }}
+          PROBE_CODE: ${{ steps.probe.outputs.code }}
         run: |
-          body="The production canary service is not answering a tenant correctly. Failing stage: **${{ steps.probe.outputs.stage }}** (exit ${{ steps.probe.outputs.code }})."$'\n\n'
+          body="The production canary service is not answering a tenant correctly. Failing stage: **$PROBE_STAGE** (exit $PROBE_CODE)."$'\n\n'
           body+="Probe output:"$'\n\n```\n'"$(cat tenant-view.txt)"$'\n```\n\n'
           body+="Read the stage before the pipeline: stage 1 red is a hosting/activator failure, stages 2-4 red with stage 1 green mean the service IS serving and bex-api is answering wrongly — the w6/m110 class, where the series exist and the query names them wrong. Cross-check \`request-logs-liveness\` in this same workflow: green there plus red here isolates the fault to bex-api's query rather than the shipper."
           printf '%s\n' "$body" > issue-body.md
           bash scripts/ops/lib/tracking-issue.sh open --label tenant-view-down \
             --color B60205 --description "The tenant view of a running service is broken (w3/m83)" \
-            --title "${{ steps.probe.outputs.title }}" --body-file issue-body.md
+            --title "$PROBE_TITLE" --body-file issue-body.md
       - name: Close the tracking issue once the tenant view recovers
         if: steps.probe.outputs.down == 'false'
         run: |
           bash scripts/ops/lib/tracking-issue.sh close --label tenant-view-down --comment "The canary served this probe's request and bex-api reported it back through logs, metrics, and events."
       - name: Fail the run when the tenant view is broken
         if: steps.probe.outputs.down == 'true'
+        env:
+          PROBE_STAGE: ${{ steps.probe.outputs.stage }}
         run: |
-          echo "::error::tenant-view canary failed at ${{ steps.probe.outputs.stage }}" >&2
+          echo "::error::tenant-view canary failed at $PROBE_STAGE" >&2
           exit 1

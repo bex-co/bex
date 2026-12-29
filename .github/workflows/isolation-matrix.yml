@@ -186,11 +186,15 @@ jobs:
       # no control-plane forward), the same convention the sandbox leg uses: an
       # operator to-do, not an isolation breach, so it reports as a notice and
       # does not open the security label.
+      #
+      # This log and the issues below are public (ADR019 §Decision 5): only each
+      # leg's redacted output leaves the runner's temp directory.
       - name: Tenant isolation matrix (ADR043)
         id: tenant
         run: |
           code=0
-          bash scripts/ops/verify-tenant-isolation.sh > tenant-isolation.txt 2>&1 || code=$?
+          bash scripts/ops/verify-tenant-isolation.sh > "$RUNNER_TEMP/tenant-isolation.txt" 2>&1 || code=$?
+          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/tenant-isolation.txt" > tenant-isolation.txt
           echo "code=$code" >> "$GITHUB_OUTPUT"
           if [ "$code" = 0 ]; then
             echo "down=false" >> "$GITHUB_OUTPUT"
@@ -239,7 +243,8 @@ jobs:
           BEX_VERIFY_AGENT_RETENTION: ${{ inputs.verify_agent_retention && '1' || '0' }}
         run: |
           code=0
-          bash scripts/ops/verify-sandbox-isolation-live.sh > sandbox-isolation.txt 2>&1 || code=$?
+          bash scripts/ops/verify-sandbox-isolation-live.sh > "$RUNNER_TEMP/sandbox-isolation.txt" 2>&1 || code=$?
+          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/sandbox-isolation.txt" > sandbox-isolation.txt
           echo "code=$code" >> "$GITHUB_OUTPUT"
           if [ "$code" = 0 ]; then
             echo "down=false" >> "$GITHUB_OUTPUT"
@@ -276,7 +281,8 @@ jobs:
           BEX_VERIFY_PROBE: scripts/ops/verify-sandbox-credential-broker-isolation.sh
         run: |
           code=0
-          bash scripts/ops/verify-sandbox-isolation-live.sh > broker-isolation.txt 2>&1 || code=$?
+          bash scripts/ops/verify-sandbox-isolation-live.sh > "$RUNNER_TEMP/broker-isolation.txt" 2>&1 || code=$?
+          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/broker-isolation.txt" > broker-isolation.txt
           echo "code=$code" >> "$GITHUB_OUTPUT"
           if [ "$code" = 0 ]; then
             echo "down=false" >> "$GITHUB_OUTPUT"

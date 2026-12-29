@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -424,7 +425,8 @@ def main(argv: list[str]) -> int:
     # During an outage every read below would wait out its timeout; say so once.
     _, err = kubectl("get", "--raw=/readyz", json_out=False)
     if err:
-        print(f"the API server did not answer: {err}")
+        # Its key is out of reach too, so the hashes hold for this line only.
+        print(Redactor(secrets.token_bytes(16)).redact(f"the API server did not answer: {err}"))
         return 1
     key, _ = cluster_key()
     node_list, node_err = kubectl("get", "nodes")

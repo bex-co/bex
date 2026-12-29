@@ -404,11 +404,14 @@ held_awake_check() {
     end="$(jq -r '.nextEndTime' "$TMP_DIR/held.json")"
   done
   # <requests>\t<longest gap s>\t<median gap s>\t<userAgent>\t<clientIP> over
-  # every request but the probe's own (any run's /bexProbe/ line).
+  # every request but the probe's own (any run's /bexProbe/ line). The caller
+  # chooses its userAgent, and this output reaches a public log and an issue:
+  # both names print in plain characters only, at most 80 of them.
   summary="$(jq -rs --arg from "$EVENTS_START" --arg to "$end" '
     def epoch: sub("\\.[0-9]+"; "") | fromdateiso8601;
     def field($k): ((.message // "") | capture($k + "=\"(?<v>[^\"]*)\"").v) // "unknown";
     def commonest: group_by(.) | max_by(length) | .[0];
+    def plain: gsub("[^A-Za-z0-9 ._/()+:;,-]"; "") | .[0:80] | if . == "" then "unknown" else . end;
     [.[] | select(((.message // "") | contains("/bexProbe/"))
         or any(.labels[]?; .name == "path" and (.value | contains("/bexProbe/"))) | not)
       | select(.timestamp | type == "string")
@@ -417,7 +420,7 @@ held_awake_check() {
         ([$from | epoch] + ($r | map(.t)) + [$to | epoch] | sort) as $t
         | ([range(1; $t | length) as $i | $t[$i] - $t[$i - 1]] | sort) as $g
         | [($r | length), ($g | last | floor), ($g[($g | length) / 2 | floor] | floor),
-           ($r | map(.ua) | commonest), ($r | map(.ip) | commonest)] | @tsv
+           ($r | map(.ua) | commonest | plain), ($r | map(.ip) | commonest | plain)] | @tsv
       end' "$TMP_DIR/held.jsonl" 2>/dev/null)" || return 0
   [ -n "$summary" ] || return 0
   IFS=$'\t' read -r count longest median ua ip <<<"$summary"

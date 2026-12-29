@@ -17,10 +17,12 @@ one name throughout a log while the name itself stays private:
 
   - bex ids (tea-<xid>, srv-<xid>, ...) and every name built on one
     (tea-<xid>-<service>-<pod suffix>, <workspace>-sandbox, bld-tea-<xid>-...)
+  - Kubernetes object UIDs, also inside a pvc-<uid> volume name
   - the cluster's node and Machine names
   - IPv4 and IPv6 addresses
   - hostnames under the tenant domain (onbex.co)
-  - Hetzner provider ids (hcloud://<n>)
+  - Hetzner provider ids (hcloud://<n>) and volume ids (HC_Volume_<n>, a
+    volumeHandle)
 
 The key is the cluster's kube-system namespace UID (PUBLIC_LOG_KEY overrides
 it). Only a kubeconfig holder can read it, so the public cannot confirm a
@@ -42,8 +44,9 @@ import sys
 
 # bex ids are "<3-letter prefix>-<20-char xid>" (lego/backend/internal/id).
 # A name built on one keeps going in hyphenated segments: the rest of the
-# token is the tenant's service name and a pod or job suffix.
-ID_RE = re.compile(r"(?<![A-Za-z0-9])([a-z]{3})-([0-9a-v]{20})((?:-[a-z0-9]+)*)(?![A-Za-z0-9])")
+# token is the tenant's service name and a pod or job suffix, where hyphens may
+# stand in a row.
+ID_RE = re.compile(r"(?<![A-Za-z0-9])([a-z]{3})-([0-9a-v]{20})((?:-+[a-z0-9]+)*)(?![A-Za-z0-9])")
 ID_LABELS = {"tea": "ws", "srv": "srv", "dpg": "pg", "red": "kv"}
 # Suffixes the platform appends to a workspace id; kept so the namespace's
 # role stays readable.
@@ -78,7 +81,11 @@ NODE_RE = re.compile(
     r"|(?:platform|sandbox|tenant(?:-[a-z0-9]+)?)-[a-z0-9]{5}-[a-z0-9]{5})(?![A-Za-z0-9-])"
 )
 HOST_RE = re.compile(r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)+)onbex\.co(?![A-Za-z0-9-])")
+UID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 HCLOUD_RE = re.compile(r"hcloud://(\d+)")
+# A volume id is a bare number, so only where the text says it is one: the
+# device name, bex's bounded-ext4 handle, and a PersistentVolume's JSON.
+VOLUME_RE = re.compile(r'(HC_Volume_|bounded-ext4-v1:|"volumeHandle":\s*")(\d+)')
 IPV4_RE = re.compile(r"(?<![0-9.])(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
 IPV6_RE = re.compile(r"(?<![0-9A-Za-z:])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?![0-9A-Za-z:])")
 
@@ -156,10 +163,12 @@ class Redactor:
     def redact(self, text: str) -> str:
         text = HOST_RE.sub(lambda m: self.tag("host", m.group(1)) + ".onbex.co", text)
         text = ID_RE.sub(self._id, text)
+        text = UID_RE.sub(lambda m: self.tag("uid", m.group(0)), text)
         if self.node_re is not None:
             text = self.node_re.sub(lambda m: self.tag("node", m.group(0)), text)
         text = NODE_RE.sub(lambda m: self.tag("node", m.group(0)), text)
         text = HCLOUD_RE.sub(lambda m: "hcloud://" + self.tag("server", m.group(1)), text)
+        text = VOLUME_RE.sub(lambda m: m.group(1) + self.tag("vol", m.group(2)), text)
         text = IPV4_RE.sub(self._ip, text)
         return IPV6_RE.sub(self._ip, text)
 

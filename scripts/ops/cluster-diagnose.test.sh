@@ -34,7 +34,7 @@ cat >"$work/bin/kubectl" <<'STUB'
 f="$FIXTURES"
 echo "$*" >>"$KUBECTL_LOG"
 case "$*" in
-  "get --raw=/readyz"*) [ "${STUB_UNREACHABLE:-}" = 1 ] && { echo "Unable to connect to the server" >&2; exit 1; }; echo ok ;;
+  "get --raw=/readyz"*) [ "${STUB_UNREACHABLE:-}" = 1 ] && { echo "Unable to connect to the server: dial tcp 203.0.113.10:443: connect: connection refused" >&2; exit 1; }; echo ok ;;
   "get namespace kube-system -o jsonpath={.metadata.uid}"*) echo 11111111-2222-3333-4444-555555555555 ;;
   "get nodes -o jsonpath="*) jq -r '[.items[].metadata.name] | join(" ")' "$f/nodes.json" ;;
   "get machines.cluster.x-k8s.io -A -o jsonpath="*) jq -r '[.items[] | select(.kind == "Machine") | .metadata.name] | join(" ")' "$f/capi.json" ;;
@@ -143,6 +143,8 @@ if STUB_UNREACHABLE=1 KUBECTL_LOG="$work/down.log" bash scripts/ops/cluster-diag
 fi
 grep -q '^the API server did not answer' "$work/down.out" && [ "$(wc -l <"$work/down.out")" -eq 1 ] \
   || fail "an unreachable API server did not print exactly one line: $(cat "$work/down.out")"
+grep -qE 'dial tcp ip#[0-9a-f]{6}:443: connect: connection refused' "$work/down.out" \
+  || fail "the unreachable API server's line does not give the error with its address hashed: $(cat "$work/down.out")"
 [ "$(wc -l <"$work/down.log")" -eq 1 ] || fail "read on after the API server did not answer: $(tr '\n' ';' <"$work/down.log")"
 ok "an unreachable API server stops the public run with one line"
 
@@ -186,6 +188,22 @@ case "$(redact 'bld-tea-c0ffee00000000000001-secret-shop-gen-3-abcde')" in
 esac
 [ "$(redact tea-c0ffee00000000000001-secret-shop-a)" != "$(redact tea-c0ffee00000000000001-secret-shop-b)" ] \
   || fail "two pods of one workspace share a hash"
+# A run of hyphens is part of the name, like a single one.
+case "$(redact 'pod disk-tea-c0ffee00000000000001-acme--payroll-5d8f7c9b4 is up')" in
+  "pod disk-$ws~"??????" is up") ;;
+  *) fail "a name with a double hyphen keeps a part: $(redact 'pod disk-tea-c0ffee00000000000001-acme--payroll-5d8f7c9b4 is up')" ;;
+esac
+# Kubernetes object UIDs, also inside a volume name and a kubelet path.
+uid="$(redact 0a1b2c3d-1111-2222-3333-444444444444)"
+[[ "$uid" =~ ^uid#[0-9a-f]{6}$ ]] || fail "an object UID is not uid#<6 hex>: $uid"
+expect '"uid": "0a1b2c3d-1111-2222-3333-444444444444", "volumeName": "pvc-0a1b2c3d-1111-2222-3333-444444444444"' \
+  "\"uid\": \"$uid\", \"volumeName\": \"pvc-$uid\""
+expect "/var/lib/kubelet/pods/0a1b2c3d-1111-2222-3333-444444444444/volumes" "/var/lib/kubelet/pods/$uid/volumes"
+# One Hetzner volume keeps one hash in each form its id prints in.
+vol="$(redact 'scsi-0HC_Volume_104000001' | sed 's/^scsi-0HC_Volume_//')"
+[[ "$vol" =~ ^vol#[0-9a-f]{6}$ ]] || fail "a volume id is not vol#<6 hex>: $vol"
+expect '"volumeHandle": "104000001", "capacity": "10Gi"' "\"volumeHandle\": \"$vol\", \"capacity\": \"10Gi\""
+expect '"volumeHandle": "bounded-ext4-v1:104000001"' "\"volumeHandle\": \"bounded-ext4-v1:$vol\""
 case "$(redact 'srv-c0ffee0000000000000a dpg-c0ffee0000000000000b red-c0ffee0000000000000c')" in
   "srv#"??????" pg#"??????" kv#"??????) ;; *) fail "service, Postgres and KeyValue ids are not labelled" ;;
 esac
@@ -204,7 +222,7 @@ case "$(redact 'providerID hcloud://123456789')" in "providerID hcloud://server#
 expect "::add-mask::tea-c0ffee00000000000001" "::add-mask::tea-c0ffee00000000000001"
 [ "$(printf 'tea-c0ffee00000000000001\n' | PUBLIC_LOG_KEY=k2 python3 scripts/ops/lib/public_log.py)" != "$ws" ] \
   || fail "the hash does not depend on PUBLIC_LOG_KEY"
-ok "the redactor hashes ids, names built on them, nodes, addresses, tenant hosts and provider ids, and nothing else"
+ok "the redactor hashes ids, names built on them, object UIDs, nodes, addresses, tenant hosts, and server and volume ids, and nothing else"
 
 # --- mask-inputs -------------------------------------------------------------------
 printf '{"inputs": {"service_id": "srv-c0ffee0000000000000a", "namespace": "tea-c0ffee00000000000001", "confirm": "", "mode": "diagnose"}}' >"$work/event.json"

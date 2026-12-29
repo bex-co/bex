@@ -77,9 +77,12 @@ jobs:
         run: rm -rf -- "$RUNNER_TEMP/bex-ssh"
       - name: Check the alert pipeline from outside the cluster
         id: check
+        # This log and the issue below are public (ADR019 §Decision 5): only the
+        # redacted output leaves the runner's temp directory.
         run: |
           code=0
-          bash scripts/ops/alerting-heartbeat.sh > heartbeat.txt 2>&1 || code=$?
+          bash scripts/ops/alerting-heartbeat.sh > "$RUNNER_TEMP/heartbeat.txt" 2>&1 || code=$?
+          python3 scripts/ops/lib/public_log.py < "$RUNNER_TEMP/heartbeat.txt" > heartbeat.txt
           cat heartbeat.txt
           if [ "$code" -eq 2 ]; then
             exit 2 # unusable runner: never a silent pass
