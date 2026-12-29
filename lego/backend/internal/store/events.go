@@ -90,8 +90,11 @@ type ServiceEventRow struct {
 	// Deploy rows only, except that a pipeline_minutes_exhausted fact carries
 	// its refused deploy's Trigger, Caller and ClearCache (w9/m345).
 	DeployID string
-	Trigger  string // "create" (the app's first deploy) | "api"; the started phase only
-	Status   string // the deploy's terminal status; the ended phase only
+	// Trigger is the deploy's own ("create" for the app's first deploy,
+	// "api", …) on both phases, so the ended phase too can tell a first
+	// deploy, whose events name no opener (w37/070).
+	Trigger string
+	Status  string // the deploy's terminal status; the ended phase only
 	// PreDeployStatus is the deploy's pre-deploy step outcome (w1/m33): '' |
 	// 'running' | 'succeeded' | 'failed'; the ended phase only.
 	PreDeployStatus string
@@ -539,7 +542,7 @@ WITH feed AS (
            '` + EventSourceDeploy + `'::text,
            '` + EventPhaseEnded + `'::text,
            d.id,
-           ''::text,
+           d.trigger,
            d.status,
            d.pre_deploy_status,
            d.failure_reason,
@@ -1003,7 +1006,7 @@ SELECT h.event_key AS key,
            ELSE ''
        END AS deploy_id,
        CASE
-           WHEN h.source = '` + EventSourceDeploy + `' AND h.phase = '` + EventPhaseStarted + `' THEN d.trigger
+           WHEN h.source = '` + EventSourceDeploy + `' THEN d.trigger
            WHEN h.source = '` + EventSourceFact + `' AND ` + factCarriesDeployTrigger + ` THEN COALESCE(fd.trigger, '')
            ELSE ''
        END AS trigger,

@@ -359,8 +359,8 @@ func TestPGCreateServiceOnRunningFirstBuildCrossSurface(t *testing.T) {
 			t.Fatalf("%s REST deploys = %+v (count %d), want exactly 1 deploy (%s)", s.label, restDeploys, len(restDeploys), s.deployID)
 		}
 		rd := restDeploys[0].Deploy
-		if rd.ID != s.deployID || rd.Status != store.DeployLive || rd.Trigger != "other" || rd.BuildID != firstBuildID {
-			t.Errorf("%s REST deploy = %+v, want id=%s status=live trigger=other buildId=%s", s.label, rd, s.deployID, firstBuildID)
+		if rd.ID != s.deployID || rd.Status != store.DeployLive || rd.Trigger != "manual" || rd.BuildID != firstBuildID {
+			t.Errorf("%s REST deploy = %+v, want id=%s status=live trigger=manual buildId=%s", s.label, rd, s.deployID, firstBuildID)
 		}
 
 		// GraphQL deploys.
@@ -392,7 +392,7 @@ func TestPGCreateServiceOnRunningFirstBuildCrossSurface(t *testing.T) {
 		if err := json.Unmarshal([]byte(rawMCP), &mcpDeploys); err != nil {
 			t.Fatalf("%s decode MCP list_deploys: %v (%s)", s.label, err, rawMCP)
 		}
-		if len(mcpDeploys) != 1 || mcpDeploys[0].ID != s.deployID || mcpDeploys[0].Status != store.DeployLive || mcpDeploys[0].Trigger != "other" || mcpDeploys[0].BuildID != firstBuildID {
+		if len(mcpDeploys) != 1 || mcpDeploys[0].ID != s.deployID || mcpDeploys[0].Status != store.DeployLive || mcpDeploys[0].Trigger != "manual" || mcpDeploys[0].BuildID != firstBuildID {
 			t.Errorf("%s MCP list_deploys = %+v, want single live deploy %s for %s", s.label, mcpDeploys, s.deployID, firstBuildID)
 		}
 

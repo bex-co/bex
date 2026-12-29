@@ -1889,8 +1889,8 @@ func viewDeploy(ev *Event, r store.ServiceEventRow) {
 	ev.Details.StartedAt = r.StartedAt
 	ev.Details.FinishedAt = r.FinishedAt
 	// Same field server_restarted uses: the opener's identity subject
-	// (empty for unattributed git/hook triggers) — w4/072.
-	ev.Details.TriggeredByUser = r.Caller
+	// (empty for unattributed git/hook triggers and a first deploy) — w4/072.
+	ev.Details.TriggeredByUser = deployOpener(r)
 	if r.Phase == store.EventPhaseStarted {
 		ev.Type = TypeDeployStarted
 		ev.Details.Trigger = deployTrigger(r)
@@ -2210,8 +2210,19 @@ func deployTrigger(r store.ServiceEventRow) *Trigger {
 	if r.Trigger == store.TriggerSettingsChange {
 		t.UpdatedProperty = r.UpdatedProperty
 	}
-	t.User = callerRef(r.Caller)
+	t.User = callerRef(deployOpener(r))
 	return t
+}
+
+// deployOpener is the subject a deploy's events name as who opened it, ""
+// for a service's first deploy: Render's names no one on its deploy_started
+// and build_started (read live, w37/070), as bex's deploy reads name no one
+// for it (personTriggers in internal/deploys), so none of its events do.
+func deployOpener(r store.ServiceEventRow) string {
+	if r.Trigger == store.TriggerCreate {
+		return ""
+	}
+	return r.Caller
 }
 
 // callerRef is the {id, email} user a row's caller names, nil when the row
