@@ -163,3 +163,83 @@ func TestPGBlueprintAutoSyncWorkerOrderingRecoveryAndPolicy(t *testing.T) {
 		t.Fatalf("unsettled policy work=%d err=%v", open, err)
 	}
 }
+
+// A sync that stops its worker each time ends as failed, where the
+// Blueprint's owner reads its syncs, and a later push applies.
+func TestPGBlueprintAutoSyncThatStopsItsWorkerEnds(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	if err := store.Migrate(uri); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	st := store.NewPGStore(pool)
+	workspace, err := st.CreateWorkspace(ctx, "auto-stop-"+id.New(id.Owner), store.PlanHobby, "auto-stop-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(ctx, workspace.ID) })
+	bp, err := st.UpsertBlueprint(ctx, store.Blueprint{TenantID: workspace.ID, Name: "stopping", Repo: "https://github.com/acme/" + workspace.ID, Branch: "main", Path: CanonicalBlueprintFilename, AutoSync: true, Status: store.BlueprintStatusInSync, Manifest: "services: []\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := &advancingBlueprintFetcher{headSHA: shaA, byCommit: map[string]string{shaA: ownershipManifest, shaB: ownershipManifest}}
+	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"auto-stop-owner": workspace.ID}}, Store: st, Blueprints: st, GitFetcher: git, DomainTraffic: allowDomainTraffic{}}
+	push := func(commit string) {
+		t.Helper()
+		if _, err := st.EnqueueBlueprintAutoSyncIntent(ctx, store.BlueprintAutoSyncIntent{TenantID: workspace.ID, BlueprintID: bp.ID, DeliveryDigest: commit, CommitSHA: commit, Path: bp.Path}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// stopped runs a tick that the sync stops, as the end of its process
+	// would, and lets the claim lapse.
+	stopped := func() (stopped bool) {
+		defer func() {
+			stopped = recover() != nil
+			if _, err := pool.Exec(ctx, `UPDATE blueprint_auto_sync_intents SET claimed_at = now() - interval '6 minutes' WHERE blueprint_id = $1 AND state = 'claimed'`, bp.ID); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		return (&BlueprintAutoSyncWorker{Svc: svc}).tick(ctx) != nil
+	}
+	push(shaA)
+	// A deploy's shutdown ends the attempt in an orderly way: it costs none.
+	shutdown, stop := context.WithCancel(ctx)
+	git.afterFetch = stop
+	if err := (&BlueprintAutoSyncWorker{Svc: svc}).tick(shutdown); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	var unfinished int
+	if err := pool.QueryRow(ctx, `UPDATE blueprint_auto_sync_intents SET claimed_at = now() - interval '6 minutes' WHERE blueprint_id = $1 RETURNING state, unfinished_attempts`, bp.ID).Scan(&state, &unfinished); err != nil || state != store.BlueprintAutoSyncIntentClaimed || unfinished != 0 {
+		t.Fatalf("after a shutdown the intent is %s with %d unfinished attempts, %v; want it claimed with none", state, unfinished, err)
+	}
+	git.afterFetch = func() { panic("the process stops here") }
+	for attempt := range store.BlueprintAutoSyncMaxUnfinished {
+		if !stopped() {
+			t.Fatalf("attempt %d did not reach the sync", attempt+1)
+		}
+	}
+	if stopped() {
+		t.Fatal("the sync was attempted again after its last attempt")
+	}
+	syncs, err := svc.ListBlueprintSyncs(core.WithWorkspace(core.WithIdentity(ctx, core.Identity{Subject: "auto-stop-owner"}), workspace.ID), bp.ID, "", "", 10)
+	if err != nil || len(syncs) != 1 || syncs[0].ErrorMessage == nil || *syncs[0].ErrorMessage != store.BlueprintAutoSyncUnfinishedReason {
+		t.Fatalf("syncs = %+v, %v; want one that says why it stopped", syncs, err)
+	}
+	git.afterFetch, git.headSHA = nil, shaB
+	push(shaB)
+	if err := (&BlueprintAutoSyncWorker{Svc: svc}).tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := st.ListBlueprintSyncs(ctx, bp.ID, "", 10); err != nil || len(runs) != 2 || runs[0].State != store.BlueprintSyncStateSuccess {
+		t.Fatalf("runs after a later push = %+v, %v", runs, err)
+	}
+}

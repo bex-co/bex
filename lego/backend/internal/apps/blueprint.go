@@ -77,6 +77,11 @@ type BlueprintStore interface {
 	CompleteBlueprintAutoSyncIntent(ctx context.Context, id string, claimGeneration int64, reason string) error
 	FailBlueprintAutoSyncIntent(ctx context.Context, id string, claimGeneration int64, errMsg string) error
 	AssertBlueprintAutoSyncIntent(ctx context.Context, id string, claimGeneration int64) error
+	// BeginBlueprintAutoSyncAttempt and EndBlueprintAutoSyncAttempt bracket an
+	// attempt that leaves its intent claimed: the store fails an intent whose
+	// attempts keep stopping with their process.
+	BeginBlueprintAutoSyncAttempt(ctx context.Context, id string, claimGeneration int64) error
+	EndBlueprintAutoSyncAttempt(ctx context.Context, id string, claimGeneration int64) error
 	AdmitBlueprintAutoSyncRun(ctx context.Context, intent store.BlueprintAutoSyncIntent, source store.Blueprint, run store.BlueprintSync) (store.Blueprint, store.BlueprintSync, error)
 	UpdateBlueprint(ctx context.Context, id, tenantID string, name *string, autoSync *bool, path, branch *string, status *string, lastSyncAt *time.Time) (store.Blueprint, error)
 	DisconnectBlueprint(ctx context.Context, id, tenantID string) error
@@ -979,7 +984,10 @@ func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, b
 	if repo == "" {
 		ctx = context.WithValue(ctx, unresolvedRepoKey{}, true)
 	}
-	source, ir, problems := compileBlueprintIRFor(bexYAML, b.ResourceSuffix)
+	source, ir, problems, err := s.compileBlueprint(ctx, bexYAML, b.ResourceSuffix)
+	if err != nil {
+		return BlueprintValidation{}, err
+	}
 	if len(problems) > 0 {
 		return BlueprintValidation{Errors: blueprintCompilerValidationErrors(problems)}, nil
 	}
@@ -1441,20 +1449,19 @@ func blueprintDisplayPath(pointer string) string {
 	if pointer == "" || pointer == "#" {
 		return ""
 	}
-	pointer = strings.TrimPrefix(pointer, "#/")
-	var path string
-	for _, segment := range strings.Split(pointer, "/") {
+	var path strings.Builder
+	for segment := range strings.SplitSeq(strings.TrimPrefix(pointer, "#/"), "/") {
 		segment = strings.ReplaceAll(strings.ReplaceAll(segment, "~1", "/"), "~0", "~")
 		if _, err := strconv.Atoi(segment); err == nil {
-			path += "[" + segment + "]"
+			path.WriteString("[" + segment + "]")
 			continue
 		}
-		if path != "" {
-			path += "."
+		if path.Len() > 0 {
+			path.WriteString(".")
 		}
-		path += segment
+		path.WriteString(segment)
 	}
-	return path
+	return path.String()
 }
 
 // PreviewBlueprint fetches repo/branch/path from Git and dry-run validates the
@@ -1657,7 +1664,10 @@ func (s *Service) readBlueprintAtCommit(ctx context.Context, tenantID, repo, bra
 // that follows reports the first, and the create's own checks do not depend on
 // this list.
 func (s *Service) blueprintMatchedResources(ctx context.Context, manifest string, snap *workspaceSnapshot) ([]BlueprintResourceRef, error) {
-	source, ir, problems := compileBlueprintIRFor(manifest, "")
+	source, ir, problems, err := s.compileBlueprint(ctx, manifest, "")
+	if err != nil {
+		return nil, err
+	}
 	if len(problems) > 0 {
 		return nil, nil
 	}
@@ -1818,7 +1828,7 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 		Repo: req.Repo, Branch: req.Branch, ContainingSource: true, Manifest: contents,
 		EnvVarValues: req.EnvVarValues, resourceSuffix: suffix, acceptDeclaredServicePrompts: true,
 	}
-	parsed, ir, parseErr := compileStack(prepareReq)
+	parsed, ir, parseErr := s.compileStack(ctx, prepareReq)
 	if parseErr != nil {
 		return BlueprintView{}, parseErr
 	}
@@ -2101,8 +2111,8 @@ func (s *Service) GetBlueprintByID(ctx context.Context, bpID, ownerID string) (B
 		return BlueprintView{}, store.MapError(err)
 	}
 	v := s.blueprintView(ctx, b)
-	v.Resources = s.resolveBlueprintResources(ctx, b)
-	return v, nil
+	v.Resources, err = s.resolveBlueprintResources(ctx, b)
+	return v, err
 }
 
 // ListBlueprints returns all non-disconnected blueprints for a workspace.
@@ -2297,7 +2307,7 @@ const BlueprintAwaitingApprovalCode = "BLUEPRINT_AWAITING_APPROVAL"
 // It also returns the plan's actions, which the run records for its page
 // (w3/m678).
 func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, branch string, run store.BlueprintSync, manifest, confirm string, envVarValues map[string]string, snap *workspaceSnapshot) (store.Blueprint, *parsedStack, []BlueprintPlanAction, error) {
-	parsed, ir, err := compileStack(DeployRequest{
+	parsed, ir, err := s.compileStack(ctx, DeployRequest{
 		Repo: b.Repo, Branch: branch, ContainingSource: true, Manifest: manifest,
 		EnvVarValues: envVarValues, resourceSuffix: b.ResourceSuffix, blueprintUpdate: blueprintUpdate(b),
 	})
@@ -2510,7 +2520,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 	}
 	var applyErr error
 	if prepared == nil {
-		parsed, ir, err := compileStack(deployReq)
+		parsed, ir, err := s.compileStack(ctx, deployReq)
 		applyErr = err
 		if applyErr == nil {
 			prepared = &parsed
@@ -2930,7 +2940,10 @@ func (s *Service) reclaimBlueprintGroupings(ctx context.Context, tenantID, manif
 	if s.GroupingReclaim == nil || manifest == "" {
 		return nil
 	}
-	source, ir, problems := CompileBlueprintIR(manifest)
+	source, ir, problems, err := s.compileBlueprint(ctx, manifest, "")
+	if err != nil {
+		return err
+	}
 	if len(problems) > 0 {
 		log.Printf("blueprint disconnect: stored manifest no longer compiles; skipping grouping reclaim (workspace %s)", tenantID)
 		return nil
@@ -3177,15 +3190,15 @@ func (s *Service) resolveTenantID(ctx context.Context) string {
 
 // resolveBlueprintResources resolves the manifest's declared resources to their
 // current live App / Database CRs within the workspace.
-func (s *Service) resolveBlueprintResources(ctx context.Context, b store.Blueprint) []BlueprintResource {
+func (s *Service) resolveBlueprintResources(ctx context.Context, b store.Blueprint) ([]BlueprintResource, error) {
 	if b.Manifest == "" {
-		return nil
+		return nil, nil
 	}
-	_, ir, problems := compileBlueprintIRFor(b.Manifest, b.ResourceSuffix)
-	if len(problems) > 0 || len(ir.Resources) == 0 {
-		return nil
+	_, ir, problems, err := s.compileBlueprint(ctx, b.Manifest, b.ResourceSuffix)
+	if err != nil || len(problems) > 0 || len(ir.Resources) == 0 {
+		return nil, err
 	}
-	return s.resolveBlueprintResourcesFromIR(ctx, b, ir, &workspaceSnapshot{s: s, tenantID: b.TenantID})
+	return s.resolveBlueprintResourcesFromIR(ctx, b, ir, &workspaceSnapshot{s: s, tenantID: b.TenantID}), nil
 }
 
 // resolveBlueprintResourcesFromIR resolves ir's declared resources through

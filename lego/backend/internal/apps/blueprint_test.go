@@ -73,6 +73,9 @@ type fakeBlueprintStore struct {
 	updateBlueprintCalls int
 	// autoSyncIntents keys are delivery_digest|blueprint_id (w8/m38).
 	autoSyncIntents map[string]store.BlueprintAutoSyncIntent
+	// unfinishedAutoSyncs counts each intent's attempts that began and have
+	// not ended.
+	unfinishedAutoSyncs map[string]int
 	// enqueueIntentErr, when set, fails EnqueueBlueprintAutoSyncIntent.
 	enqueueIntentErr error
 	// gotSyncLimit records the limit ListBlueprintSyncs was called with, so the
@@ -418,6 +421,29 @@ func (f *fakeBlueprintStore) autoSyncIntentLocked(id string) (store.BlueprintAut
 		}
 	}
 	return store.BlueprintAutoSyncIntent{}, false
+}
+
+func (f *fakeBlueprintStore) BeginBlueprintAutoSyncAttempt(_ context.Context, id string, claimGeneration int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.assertAutoSyncIntentLocked(id, claimGeneration); err != nil {
+		return err
+	}
+	if f.unfinishedAutoSyncs == nil {
+		f.unfinishedAutoSyncs = map[string]int{}
+	}
+	f.unfinishedAutoSyncs[id]++
+	return nil
+}
+
+func (f *fakeBlueprintStore) EndBlueprintAutoSyncAttempt(_ context.Context, id string, claimGeneration int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.assertAutoSyncIntentLocked(id, claimGeneration); err != nil {
+		return err
+	}
+	f.unfinishedAutoSyncs[id] = 0
+	return nil
 }
 
 func (f *fakeBlueprintStore) CompleteBlueprintAutoSyncIntent(_ context.Context, id string, claimGeneration int64, reason string) error {
@@ -1643,7 +1669,10 @@ projects:
 	if _, problems := CompileBlueprintSource(manifest); len(problems) > 0 {
 		t.Fatalf("strict compiler rejected inventory fixture: %#v", problems)
 	}
-	resources := svc.resolveBlueprintResources(context.Background(), store.Blueprint{TenantID: "tea-test", Manifest: manifest})
+	resources, err := svc.resolveBlueprintResources(context.Background(), store.Blueprint{TenantID: "tea-test", Manifest: manifest})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got, want := len(resources), 5; got != want {
 		t.Fatalf("resource inventory = %#v, want %d resources", resources, want)
 	}
@@ -1706,7 +1735,11 @@ databases:
   - name: events
 `
 			got := map[string]string{}
-			for _, resource := range svc.resolveBlueprintResources(context.Background(), store.Blueprint{TenantID: "tea-test", Manifest: manifest}) {
+			resources, err := svc.resolveBlueprintResources(context.Background(), store.Blueprint{TenantID: "tea-test", Manifest: manifest})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, resource := range resources {
 				got[resource.Name] = resource.ID
 			}
 			want := map[string]string{"api": "api", "web": "web", "orders": "dpg-orders", "events": "dpg-events", "cache": "red-cache"}

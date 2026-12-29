@@ -27,7 +27,7 @@ package apps
 // copies of them, so they keep their names.
 
 // compileBlueprintIRFor compiles manifest as the Blueprint with suffix manages
-// it; an empty suffix is CompileBlueprintIR.
+// it. Callers go through compileBlueprint, which bounds how many run at once.
 func compileBlueprintIRFor(manifest, suffix string) (*BlueprintSource, BlueprintIR, []BlueprintSourceProblem) {
 	source, problems := CompileBlueprintSource(manifest)
 	if len(problems) > 0 {

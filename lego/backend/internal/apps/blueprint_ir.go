@@ -248,14 +248,7 @@ func NormalizeBlueprintIR(source *BlueprintSource) (BlueprintIR, []BlueprintSour
 	sort.SliceStable(ir.Resources, func(i, j int) bool {
 		return blueprintResourceOrder(ir.Resources[i], ir.Resources[j])
 	})
-	return ir, sortBlueprintSourceProblems(problems)
-}
-
-// CompileBlueprintIR is the canonical Blueprint intake boundary. It preserves
-// source locations while returning the normalized resource view required by
-// every downstream adapter.
-func CompileBlueprintIR(manifest string) (*BlueprintSource, BlueprintIR, []BlueprintSourceProblem) {
-	return compileBlueprintIRFor(manifest, "")
+	return ir, listBlueprintSourceProblems(problems, true)
 }
 
 // blueprintContainer is one object that declares resource lists: the root,

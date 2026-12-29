@@ -143,6 +143,9 @@ func assertOrderingIntentRetryable(t *testing.T, svc *Service, fs *fakeBlueprint
 	}
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
+	if attempts, began := fs.unfinishedAutoSyncs[intent.ID]; !began || attempts != 0 {
+		t.Fatalf("a retryable attempt is recorded as %d unfinished (begun %t), want it ended", attempts, began)
+	}
 	for _, current := range fs.autoSyncIntents {
 		if current.ID == intent.ID {
 			if current.State != store.BlueprintAutoSyncIntentClaimed || current.CompletedAt != nil {

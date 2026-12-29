@@ -153,6 +153,14 @@ func (f *blueprintFixtureStore) AssertBlueprintAutoSyncIntent(context.Context, s
 	return fmt.Errorf("blueprintFixtureStore: %w", store.ErrNotFound)
 }
 
+func (f *blueprintFixtureStore) BeginBlueprintAutoSyncAttempt(context.Context, string, int64) error {
+	return nil
+}
+
+func (f *blueprintFixtureStore) EndBlueprintAutoSyncAttempt(context.Context, string, int64) error {
+	return nil
+}
+
 func (f *blueprintFixtureStore) InsertBlueprintSync(_ context.Context, run store.BlueprintSync) (store.BlueprintSync, error) {
 	return run, nil
 }

@@ -102,6 +102,12 @@ func (w *BlueprintAutoSyncWorker) process(ctx context.Context, intent store.Blue
 		_ = w.Svc.Blueprints.CompleteBlueprintAutoSyncIntent(ctx, intent.ID, intent.ClaimGeneration, "Auto Sync disabled or Blueprint path changed")
 		return
 	}
+	if err := w.Svc.Blueprints.BeginBlueprintAutoSyncAttempt(ctx, intent.ID, intent.ClaimGeneration); err != nil {
+		if !errors.Is(err, store.ErrBlueprintSyncBusy) {
+			log.Printf("blueprint auto-sync: begin %s: %v", intent.ID, err)
+		}
+		return // another replica has the claim now, or its lease recovers it
+	}
 	// The worker's step is not a verb method, so the authorizations a sync makes
 	// below it name the sync (w21/093); the verbs it calls keep their own.
 	runCtx := core.WithAuditVerb(core.WithBlueprintSync(core.WithActingTenant(core.WithWorkspace(ctx, b.TenantID), b.TenantID)), AuditVerbAutoSyncBlueprint)
@@ -112,7 +118,13 @@ func (w *BlueprintAutoSyncWorker) process(ctx context.Context, intent store.Blue
 		if errors.As(syncErr, &retry) || errors.Is(syncErr, context.Canceled) || errors.Is(syncErr, context.DeadlineExceeded) ||
 			(errors.As(syncErr, &coded) && coded.Code == "BLUEPRINT_SYNC_BUSY") {
 			// Leave claimed; lease expiry lets another tick retry without
-			// marking a transient busy as terminal failure.
+			// marking a transient busy as terminal failure. A shutdown ends
+			// ctx, and the attempt ended all the same.
+			endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := w.Svc.Blueprints.EndBlueprintAutoSyncAttempt(endCtx, intent.ID, intent.ClaimGeneration); err != nil && !errors.Is(err, store.ErrBlueprintSyncBusy) {
+				log.Printf("blueprint auto-sync: end attempt %s: %v", intent.ID, err)
+			}
 			return
 		}
 		_ = w.Svc.Blueprints.FailBlueprintAutoSyncIntent(ctx, intent.ID, intent.ClaimGeneration, "Automatic Blueprint sync failed; see sync history for the failure reason.")

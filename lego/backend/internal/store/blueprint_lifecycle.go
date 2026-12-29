@@ -187,7 +187,7 @@ func (s *PGStore) admitBlueprintSyncRun(ctx context.Context, blueprintID, tenant
 				}
 				return err
 			}
-			if err := retireReclaimedBlueprintRun(ctx, tx, blueprintID); err != nil {
+			if _, err := retireReclaimedBlueprintRun(ctx, tx, blueprintID, BlueprintAutoSyncReclaimedReason); err != nil {
 				return err
 			}
 			run.AutoIntentID, run.AutoClaimGeneration = intent.ID, intent.ClaimGeneration

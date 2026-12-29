@@ -20,7 +20,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -85,13 +84,13 @@ var renderBlueprintSchemaOnce = sync.OnceValues(compileRenderBlueprintSchema)
 
 // CompileBlueprintSource parses exactly one YAML document, rejects YAML forms
 // that have no unambiguous JSON meaning, validates it against the reviewed
-// Render schema plus the local x-bex overlay, and returns every independently
-// actionable parse/schema error it can discover. It performs no auth, state
-// lookup, or mutation.
+// Render schema plus the local x-bex overlay, and returns the independently
+// actionable parse/schema errors it can discover, the first
+// blueprintMaxProblems of them. It performs no auth, state lookup, or mutation.
 func CompileBlueprintSource(manifest string) (*BlueprintSource, []BlueprintSourceProblem) {
 	source, problems := parseBlueprintSource(manifest)
 	if len(problems) > 0 {
-		return source, sortBlueprintSourceProblems(problems)
+		return source, listBlueprintSourceProblems(problems, true)
 	}
 	registry, err := RenderBlueprintCapabilityRegistry()
 	if err != nil {
@@ -102,7 +101,7 @@ func CompileBlueprintSource(manifest string) (*BlueprintSource, []BlueprintSourc
 		}}
 	}
 	if problems := normalizeBlueprintAliases(source, registry); len(problems) > 0 {
-		return source, sortBlueprintSourceProblems(problems)
+		return source, listBlueprintSourceProblems(problems, true)
 	}
 	schema, err := renderBlueprintSchemaOnce()
 	if err != nil {
@@ -112,9 +111,7 @@ func CompileBlueprintSource(manifest string) (*BlueprintSource, []BlueprintSourc
 			Message: "the reviewed Render Blueprint schema could not be loaded",
 		}}
 	}
-	if err := validateBlueprintSchema(schema, source); err != nil {
-		problems = append(problems, blueprintSchemaProblems(err, source)...)
-	}
+	problems, all := blueprintSchemaProblems(schema, source, blueprintSchemaWindow)
 	problems = append(problems, blueprintCapabilityProblems(source, registry)...)
 	for i := range problems {
 		if authored := source.authoredPath(problems[i].Path); authored != problems[i].Path {
@@ -123,7 +120,7 @@ func CompileBlueprintSource(manifest string) (*BlueprintSource, []BlueprintSourc
 			problems[i].Line, problems[i].Column = location.Line, location.Column
 		}
 	}
-	return source, sortBlueprintSourceProblems(problems)
+	return source, listBlueprintSourceProblems(problems, all)
 }
 
 // blueprintSourceProblemsError adapts compiler diagnostics to stack callers
@@ -966,7 +963,7 @@ func parseBlueprintSource(manifest string) (*BlueprintSource, []BlueprintSourceP
 		return source, []BlueprintSourceProblem{{Code: "BLUEPRINT_YAML_EMPTY", Path: "#", Message: "Blueprint must contain one YAML document"}}
 	}
 	budget := &blueprintWalkBudget{keys: map[string]BlueprintSourceLocation{}, booleans: map[string]string{}}
-	value, problems := yamlNodeToBlueprintValue(document.Content[0], nil, source.Locations, 0, budget)
+	value, problems := yamlNodeToBlueprintValue(document.Content[0], "#", "", source.Locations, 0, budget)
 	source.Value, source.keyLocations, source.booleanText = value, budget.keys, budget.booleans
 	return source, problems
 }
@@ -1001,6 +998,11 @@ const (
 	// nodes (whose count also includes mapping keys): a keyless document
 	// trips this budget first, a key-heavy one trips blueprintMaxNodes first.
 	blueprintMaxLocations = 75_000
+	// blueprintMaxTextBytes bounds the text the document spells out: every
+	// value's pointer, and every scalar once per use. A file without aliases
+	// stays under half of it: 75,000 pointers as long as the schema's longest
+	// are 6.4 MiB, and its scalars are part of the 512 KiB.
+	blueprintMaxTextBytes = 16 << 20 // 16 MiB
 )
 
 // ErrBlueprintTooLarge keeps transport refusals and compiler diagnostics on
@@ -1013,6 +1015,7 @@ var ErrBlueprintTooLarge = fmt.Errorf("Blueprint manifests are limited to %d KiB
 // document stops allocating immediately instead of after full amplification.
 type blueprintWalkBudget struct {
 	nodes     int
+	text      int
 	resources int
 	bailed    bool
 	// keys records each mapping key's position under its entry's pointer,
@@ -1041,6 +1044,25 @@ func (b *blueprintWalkBudget) countNode(pointer string, node *yaml.Node) []Bluep
 	return b.fail("BLUEPRINT_YAML_NODES", pointer, fmt.Sprintf("Blueprint contains more than %d YAML nodes", blueprintMaxNodes), node)
 }
 
+// countText charges size bytes of pointer or scalar text.
+func (b *blueprintWalkBudget) countText(size int, pointer string, node *yaml.Node) []BlueprintSourceProblem {
+	b.text += size
+	if b.text <= blueprintMaxTextBytes {
+		return nil
+	}
+	return b.fail("BLUEPRINT_YAML_TEXT", pointer, fmt.Sprintf("Blueprint spells out more than %d MiB of field paths and values, counting an aliased value once per use", blueprintMaxTextBytes>>20), node)
+}
+
+// child is the pointer to field of the value at pointer, charged before it is
+// built.
+func (b *blueprintWalkBudget) child(pointer, field string, node *yaml.Node) (string, []BlueprintSourceProblem) {
+	field = blueprintPointerEscaper.Replace(field)
+	if breach := b.countText(len(pointer)+1+len(field), pointer, node); breach != nil {
+		return "", breach
+	}
+	return pointer + "/" + field, nil
+}
+
 // countCollection checks one sequence's or mapping's entry count against the
 // per-collection budget.
 func (b *blueprintWalkBudget) countCollection(pointer string, node *yaml.Node, entries int) []BlueprintSourceProblem {
@@ -1054,11 +1076,8 @@ func (b *blueprintWalkBudget) countCollection(pointer string, node *yaml.Node, e
 // materialized into []any. Resource collections are identified by their schema
 // field name; all valid root, ungrouped, and project-environment placements use
 // one of these three names.
-func (b *blueprintWalkBudget) countResources(path []string, pointer string, node *yaml.Node, entries int) []BlueprintSourceProblem {
-	if len(path) == 0 {
-		return nil
-	}
-	switch path[len(path)-1] {
+func (b *blueprintWalkBudget) countResources(field, pointer string, node *yaml.Node, entries int) []BlueprintSourceProblem {
+	switch field {
 	case "services", "databases", "envVarGroups":
 		b.resources += entries
 		if b.resources > blueprintMaxResources {
@@ -1089,8 +1108,9 @@ func yamlSyntaxReason(err error) string {
 
 var yamlSyntaxLine = regexp.MustCompile(`(?i)line\s+(\d+)`)
 
-func yamlNodeToBlueprintValue(node *yaml.Node, path []string, locations map[string]BlueprintSourceLocation, depth int, budget *blueprintWalkBudget) (any, []BlueprintSourceProblem) {
-	pointer := renderSchemaPointer(path)
+// yamlNodeToBlueprintValue materializes node, the value at pointer and of the
+// mapping key field ("" for the root and for a list's entry).
+func yamlNodeToBlueprintValue(node *yaml.Node, pointer, field string, locations map[string]BlueprintSourceLocation, depth int, budget *blueprintWalkBudget) (any, []BlueprintSourceProblem) {
 	if budget.bailed {
 		return nil, nil
 	}
@@ -1109,16 +1129,16 @@ func yamlNodeToBlueprintValue(node *yaml.Node, path []string, locations map[stri
 		if len(node.Content) != 1 {
 			return nil, []BlueprintSourceProblem{{Code: "BLUEPRINT_YAML_EMPTY", Path: pointer, Message: "Blueprint must contain one YAML document", Line: node.Line, Column: node.Column}}
 		}
-		return yamlNodeToBlueprintValue(node.Content[0], path, locations, depth, budget)
+		return yamlNodeToBlueprintValue(node.Content[0], pointer, field, locations, depth, budget)
 	case yaml.AliasNode:
 		// An alias is its anchored node, walked in place under the same budgets,
 		// so an alias bomb fails on the node budget; locations come from the anchor.
-		return yamlNodeToBlueprintValue(node.Alias, path, locations, depth+1, budget)
+		return yamlNodeToBlueprintValue(node.Alias, pointer, field, locations, depth+1, budget)
 	case yaml.SequenceNode:
 		if breach := budget.countCollection(pointer, node, len(node.Content)); breach != nil {
 			return nil, breach
 		}
-		if breach := budget.countResources(path, pointer, node, len(node.Content)); breach != nil {
+		if breach := budget.countResources(field, pointer, node, len(node.Content)); breach != nil {
 			return nil, breach
 		}
 		values := make([]any, len(node.Content))
@@ -1127,7 +1147,12 @@ func yamlNodeToBlueprintValue(node *yaml.Node, path []string, locations map[stri
 			if budget.bailed {
 				break
 			}
-			value, childProblems := yamlNodeToBlueprintValue(child, append(path, strconv.Itoa(i)), locations, depth+1, budget)
+			childPointer, breach := budget.child(pointer, strconv.Itoa(i), child)
+			if breach != nil {
+				problems = append(problems, breach...)
+				break
+			}
+			value, childProblems := yamlNodeToBlueprintValue(child, childPointer, "", locations, depth+1, budget)
 			values[i] = value
 			problems = append(problems, childProblems...)
 		}
@@ -1167,8 +1192,11 @@ func yamlNodeToBlueprintValue(node *yaml.Node, path []string, locations map[stri
 			if blueprintEnvVarEntryPath.MatchString(pointer) && blueprintEnvVarTemplateMetadata[key.Value] {
 				continue
 			}
-			childPath := append(path, key.Value)
-			childPointer := renderSchemaPointer(childPath)
+			childPointer, breach := budget.child(pointer, key.Value, key)
+			if breach != nil {
+				problems = append(problems, breach...)
+				break
+			}
 			if first, duplicate := seen[key.Value]; duplicate {
 				problems = append(problems, BlueprintSourceProblem{
 					Code: "BLUEPRINT_DUPLICATE_KEY", Path: childPointer,
@@ -1181,7 +1209,7 @@ func yamlNodeToBlueprintValue(node *yaml.Node, path []string, locations map[stri
 			if budget.keys != nil {
 				budget.keys[childPointer] = seen[key.Value]
 			}
-			child, childProblems := yamlNodeToBlueprintValue(value, childPath, locations, depth+1, budget)
+			child, childProblems := yamlNodeToBlueprintValue(value, childPointer, key.Value, locations, depth+1, budget)
 			values[key.Value] = child
 			problems = append(problems, childProblems...)
 		}
@@ -1189,6 +1217,9 @@ func yamlNodeToBlueprintValue(node *yaml.Node, path []string, locations map[stri
 	case yaml.ScalarNode:
 		if len(node.Value) > blueprintMaxScalarBytes {
 			return nil, budget.fail("BLUEPRINT_YAML_SCALAR_SIZE", pointer, fmt.Sprintf("Blueprint scalar values are limited to %d bytes", blueprintMaxScalarBytes), node)
+		}
+		if breach := budget.countText(len(node.Value), pointer, node); breach != nil {
+			return nil, breach
 		}
 		// An environment value keeps its own refusal, which names the variable
 		// (core.EnvValueSentence).
@@ -1489,65 +1520,6 @@ func addBlueprintExtension(document, extension map[string]any) error {
 		properties["x-bex"] = extension
 	}
 	return nil
-}
-
-// validateBlueprintSchema validates source against the pinned schema. Render
-// reads an unquoted true or false as its text wherever its schema wants a
-// string, as go-yaml decodes one into a string field (w8-routine/469): each
-// boolean the schema refuses for wanting a string becomes its authored text,
-// and the document is validated again until no refusal names one. A field
-// the schema types boolean never fails, so it keeps the boolean; an enum
-// string field then fails its enum with the enum's message.
-func validateBlueprintSchema(schema *jsonschema.Schema, source *BlueprintSource) error {
-	for {
-		err := schema.Validate(source.Value)
-		var validation *jsonschema.ValidationError
-		if !errors.As(err, &validation) || !source.textBooleansWantingStrings(validation) {
-			return err
-		}
-	}
-}
-
-// textBooleansWantingStrings replaces each boolean that validation refuses
-// for wanting a string with its authored text, and reports whether it
-// replaced any. Each replacement leaves one boolean fewer, so the loop above
-// ends.
-func (source *BlueprintSource) textBooleansWantingStrings(validation *jsonschema.ValidationError) bool {
-	replaced := false
-	visitBlueprintSchemaLeaves(validation, source.Value, func(leaf *jsonschema.ValidationError) {
-		refusal, ok := leaf.ErrorKind.(*kind.Type)
-		if !ok || refusal.Got != "boolean" || !slices.Contains(refusal.Want, "string") || len(leaf.InstanceLocation) == 0 {
-			return
-		}
-		text, ok := source.booleanText[source.authoredPath(renderSchemaPointer(leaf.InstanceLocation))]
-		if !ok {
-			return
-		}
-		location := leaf.InstanceLocation
-		switch parent := blueprintInstanceAt(source.Value, location[:len(location)-1]).(type) {
-		case map[string]any:
-			parent[location[len(location)-1]] = text
-			replaced = true
-		case []any:
-			if index, err := strconv.Atoi(location[len(location)-1]); err == nil && index >= 0 && index < len(parent) {
-				parent[index] = text
-				replaced = true
-			}
-		}
-	})
-	return replaced
-}
-
-func blueprintSchemaProblems(err error, source *BlueprintSource) []BlueprintSourceProblem {
-	var validation *jsonschema.ValidationError
-	if !errors.As(err, &validation) {
-		return []BlueprintSourceProblem{{Code: "BLUEPRINT_SCHEMA_INVALID", Path: "#", Message: "Blueprint does not satisfy the reviewed Render schema"}}
-	}
-	var problems []BlueprintSourceProblem
-	visitBlueprintSchemaLeaves(validation, source.Value, func(leaf *jsonschema.ValidationError) {
-		problems = append(problems, blueprintSchemaLeafProblems(leaf, source)...)
-	})
-	return problems
 }
 
 // visitBlueprintSchemaLeaves calls leaf on each leaf refusal under
@@ -1912,6 +1884,24 @@ func lookupBlueprintLocation(path string, locations map[string]BlueprintSourceLo
 		path = path[:strings.LastIndex(path, "/")]
 	}
 	return BlueprintSourceLocation{}
+}
+
+// blueprintMaxProblems is how many problems one answer lists.
+const blueprintMaxProblems = 100
+
+// listBlueprintSourceProblems is an answer's problems: the first
+// blueprintMaxProblems in source-path order. A last one says when those, or
+// the problems found (all is false), are not every one.
+func listBlueprintSourceProblems(problems []BlueprintSourceProblem, all bool) []BlueprintSourceProblem {
+	problems = sortBlueprintSourceProblems(problems)
+	if len(problems) <= blueprintMaxProblems && all {
+		return problems
+	}
+	listed := slices.Clone(problems[:min(len(problems), blueprintMaxProblems)])
+	return append(listed, BlueprintSourceProblem{
+		Code: "BLUEPRINT_MORE_PROBLEMS", Path: "#",
+		Message: fmt.Sprintf("only the first %d problems are listed; fix them, then validate the Blueprint again", len(listed)),
+	})
 }
 
 func sortBlueprintSourceProblems(problems []BlueprintSourceProblem) []BlueprintSourceProblem {

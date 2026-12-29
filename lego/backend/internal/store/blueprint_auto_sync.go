@@ -53,6 +53,11 @@ const (
 	BlueprintAutoSyncIntentCompleted = "completed"
 	BlueprintAutoSyncIntentFailed    = "failed"
 	BlueprintAutoSyncReclaimedReason = "Automatic sync claim was reclaimed by another worker; retry uses the current branch source."
+	// BlueprintAutoSyncMaxUnfinished is how many attempts in a row may stop
+	// with their process before an intent is failed. A deploy that restarts
+	// the worker costs an intent one at most.
+	BlueprintAutoSyncMaxUnfinished    = 3
+	BlueprintAutoSyncUnfinishedReason = "Automatic sync stopped: several attempts in a row ended before they finished. Check the Blueprint file, then push a change or sync manually."
 )
 
 const blueprintAutoSyncIntentColumns = `id, tenant_id, blueprint_id, delivery_digest, commit_sha, path, state,
@@ -129,7 +134,9 @@ func (s *PGStore) EnqueueBlueprintAutoSyncIntent(ctx context.Context, intent Blu
 
 // ClaimBlueprintAutoSyncIntents leases a bounded batch of pending (or
 // stale-claimed) intents for the worker. lease is how long a claimed row stays
-// exclusive before another replica may reclaim it after process loss.
+// exclusive before another replica may reclaim it after process loss. A stale
+// one with BlueprintAutoSyncMaxUnfinished attempts is failed instead, and the
+// Blueprint's next intent is leased.
 func (s *PGStore) ClaimBlueprintAutoSyncIntents(ctx context.Context, limit int, lease time.Duration) ([]BlueprintAutoSyncIntent, error) {
 	if limit <= 0 {
 		limit = 50
@@ -170,6 +177,9 @@ func (s *PGStore) ClaimBlueprintAutoSyncIntents(ctx context.Context, limit int, 
 			return err
 		}
 		for _, blueprintID := range blueprintIDs {
+			if err := failUnfinishedBlueprintAutoSync(ctx, tx, blueprintID, staleBefore); err != nil {
+				return err
+			}
 			intent, err := scanBlueprintAutoSyncIntent(tx.QueryRow(ctx, `
 				WITH candidate AS (
 				 SELECT id FROM blueprint_auto_sync_intents i
@@ -189,7 +199,7 @@ func (s *PGStore) ClaimBlueprintAutoSyncIntents(ctx context.Context, limit int, 
 			if err != nil {
 				return err
 			}
-			if err := retireReclaimedBlueprintRun(ctx, tx, blueprintID); err != nil {
+			if _, err := retireReclaimedBlueprintRun(ctx, tx, blueprintID, BlueprintAutoSyncReclaimedReason); err != nil {
 				return err
 			}
 			out = append(out, intent)
@@ -200,6 +210,59 @@ func (s *PGStore) ClaimBlueprintAutoSyncIntents(ctx context.Context, limit int, 
 		return nil, classify("blueprint_auto_sync_intent", err)
 	}
 	return out, nil
+}
+
+// failUnfinishedBlueprintAutoSync ends the Blueprint's stale claim as failed
+// when it has used its attempts, and records why in the sync history: on the
+// run its last attempt left, or as a run of its own when that attempt stopped
+// before it had one. The caller holds the Blueprint row.
+func failUnfinishedBlueprintAutoSync(ctx context.Context, tx pgx.Tx, blueprintID string, staleBefore time.Time) error {
+	intent, err := scanBlueprintAutoSyncIntent(tx.QueryRow(ctx, `
+		UPDATE blueprint_auto_sync_intents SET state = 'failed', completed_at = now(), error_message = $3
+		 WHERE blueprint_id = $1 AND state = 'claimed' AND claimed_at < $2 AND unfinished_attempts >= $4
+		 RETURNING `+blueprintAutoSyncIntentColumns,
+		blueprintID, staleBefore, BlueprintAutoSyncUnfinishedReason, BlueprintAutoSyncMaxUnfinished))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	recorded, err := retireReclaimedBlueprintRun(ctx, tx, blueprintID, BlueprintAutoSyncUnfinishedReason)
+	if err != nil || recorded {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO blueprint_syncs (id, blueprint_id, commit_id, state, started_at, completed_at, error_message, auto_intent_id, auto_claim_generation)
+		VALUES ($1, $2, $3, 'error', $4, now(), $5, $6, $7)`,
+		ids.New(ids.BlueprintSync), blueprintID, intent.CommitSHA, intent.ClaimedAt, BlueprintAutoSyncUnfinishedReason, intent.ID, intent.ClaimGeneration)
+	return err
+}
+
+// BeginBlueprintAutoSyncAttempt counts an attempt on a claimed intent as
+// unfinished until EndBlueprintAutoSyncAttempt, or a settled intent, says it
+// ended.
+func (s *PGStore) BeginBlueprintAutoSyncAttempt(ctx context.Context, id string, claimGeneration int64) error {
+	return s.markBlueprintAutoSyncAttempt(ctx, id, claimGeneration, true)
+}
+
+// EndBlueprintAutoSyncAttempt records that an attempt ended and left its
+// intent claimed for another.
+func (s *PGStore) EndBlueprintAutoSyncAttempt(ctx context.Context, id string, claimGeneration int64) error {
+	return s.markBlueprintAutoSyncAttempt(ctx, id, claimGeneration, false)
+}
+
+func (s *PGStore) markBlueprintAutoSyncAttempt(ctx context.Context, id string, claimGeneration int64, begun bool) error {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE blueprint_auto_sync_intents SET unfinished_attempts = CASE WHEN $3 THEN unfinished_attempts + 1 ELSE 0 END
+		 WHERE id = $1 AND state = 'claimed' AND claim_generation = $2`, id, claimGeneration, begun)
+	if err != nil {
+		return classify("blueprint_auto_sync_intent", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrBlueprintSyncBusy
+	}
+	return nil
 }
 
 // CompleteBlueprintAutoSyncIntent marks a claimed intent successfully processed.
@@ -249,31 +312,33 @@ func (s *PGStore) AssertBlueprintAutoSyncIntent(ctx context.Context, id string, 
 	return classify("blueprint_auto_sync_intent", err)
 }
 
-// retireReclaimedBlueprintRun frees a stale automatic execution immediately.
+// retireReclaimedBlueprintRun frees a stale automatic execution immediately,
+// and reports whether it ended the execution's run, for reason.
 // The caller holds the Blueprint row. Do not wait for its run lock: an older
 // completion may hold that lock while waiting on the Blueprint. Bumping the
 // execution generation fences it; recovery settles any run we cannot lock.
-func retireReclaimedBlueprintRun(ctx context.Context, tx pgx.Tx, blueprintID string) error {
+func retireReclaimedBlueprintRun(ctx context.Context, tx pgx.Tx, blueprintID, reason string) (ended bool, err error) {
 	var runID string
-	err := tx.QueryRow(ctx, `SELECT b.active_run_id FROM blueprints b
+	err = tx.QueryRow(ctx, `SELECT b.active_run_id FROM blueprints b
 	 JOIN blueprint_syncs r ON r.id = b.active_run_id
 	 LEFT JOIN blueprint_auto_sync_intents i ON i.id = r.auto_intent_id
 	 WHERE b.id = $1 AND r.auto_intent_id IS NOT NULL
 	 AND (i.id IS NULL OR i.state != 'claimed' OR i.claim_generation != r.auto_claim_generation)`, blueprintID).Scan(&runID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE blueprint_syncs SET state = 'error', completed_at = now(), error_message = $2
+	tag, err := tx.Exec(ctx, `UPDATE blueprint_syncs SET state = 'error', completed_at = now(), error_message = $2
 	 WHERE id IN (SELECT id FROM blueprint_syncs WHERE id = $1 AND state = 'running' FOR UPDATE SKIP LOCKED)`,
-		runID, BlueprintAutoSyncReclaimedReason); err != nil {
-		return err
+		runID, reason)
+	if err != nil {
+		return false, err
 	}
 	_, err = tx.Exec(ctx, `UPDATE blueprints SET active_run_id = NULL,
 	 execution_generation = execution_generation + 1,
 	 status = CASE WHEN status = 'syncing' THEN CASE WHEN auto_sync THEN 'error' ELSE 'paused' END ELSE status END,
 	 updated_at = now() WHERE id = $1 AND active_run_id = $2`, blueprintID, runID)
-	return err
+	return tag.RowsAffected() > 0, err
 }

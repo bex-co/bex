@@ -29,7 +29,10 @@ import (
 // grants for a raw manifest before persisting or consulting workspace state
 // (w34-routine/066). A manifest that fails compilation reads no workspace state.
 func (s *Service) requireBlueprintManifestViewGrants(ctx context.Context, manifest, blueprintID string) error {
-	source, ir, problems := compileBlueprintIRFor(manifest, "")
+	source, ir, problems, err := s.compileBlueprint(ctx, manifest, "")
+	if err != nil {
+		return err
+	}
 	if len(problems) > 0 {
 		return s.RequireMissingKeyGrants(ctx, core.KeyBlueprintsView)
 	}

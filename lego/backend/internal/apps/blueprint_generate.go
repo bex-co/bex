@@ -329,7 +329,10 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 
 	// Self-check: a generated manifest the platform's own validator rejects
 	// is a generator bug, never a user error — fail loudly.
-	source, ir, problems := CompileBlueprintIR(manifest)
+	source, ir, problems, err := s.compileBlueprint(ctx, manifest, "")
+	if err != nil {
+		return GenerateBlueprintResult{}, err
+	}
 	if len(problems) > 0 {
 		return GenerateBlueprintResult{}, generateSelfCheckError(problems[0].Message, emitted.at(problems[0].Path))
 	}

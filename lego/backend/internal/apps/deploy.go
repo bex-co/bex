@@ -1080,7 +1080,7 @@ func (s *Service) DeployStack(ctx context.Context, req DeployRequest) (StackResu
 // deployStack is the unauthorized core; DeployStack authorizes once before
 // parsing and applying the stack.
 func (s *Service) deployStack(ctx context.Context, req DeployRequest) (StackResult, error) {
-	st, ir, err := compileStack(req)
+	st, ir, err := s.compileStack(ctx, req)
 	if err != nil {
 		return StackResult{}, err
 	}
@@ -4131,8 +4131,11 @@ func (s *Service) preflightBlueprintEnv(ctx context.Context, st parsedStack) err
 // nothing half-created). It returns both views so callers needing resource
 // inventory never recompile a manifest that has already passed the canonical
 // compiler.
-func compileStack(req DeployRequest) (parsedStack, BlueprintIR, error) {
-	source, ir, problems := compileBlueprintIRFor(req.Manifest, req.resourceSuffix)
+func (s *Service) compileStack(ctx context.Context, req DeployRequest) (parsedStack, BlueprintIR, error) {
+	source, ir, problems, err := s.compileBlueprint(ctx, req.Manifest, req.resourceSuffix)
+	if err != nil {
+		return parsedStack{}, BlueprintIR{}, err
+	}
 	if len(problems) > 0 {
 		return parsedStack{}, BlueprintIR{}, blueprintSourceProblemsError(problems)
 	}

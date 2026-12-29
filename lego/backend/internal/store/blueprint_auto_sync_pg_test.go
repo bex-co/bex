@@ -360,3 +360,108 @@ func TestPGBlueprintAutoSyncReclaimDoesNotWaitForCompletionRunLock(t *testing.T)
 		t.Fatalf("old completion regained authority after unlock: %v", err)
 	}
 }
+
+// lapseAutoSyncPG makes the Blueprint's claim older than any lease.
+func lapseAutoSyncPG(t *testing.T, st *PGStore, bp Blueprint) {
+	t.Helper()
+	if _, err := st.Pool.Exec(context.Background(), `UPDATE blueprint_auto_sync_intents SET claimed_at = now() - interval '1 hour'
+	 WHERE blueprint_id = $1 AND state = 'claimed'`, bp.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An intent whose attempts keep stopping with their process is failed after
+// BlueprintAutoSyncMaxUnfinished of them, with the reason in the sync history,
+// and the Blueprint's next intent is leased.
+func TestPGBlueprintAutoSyncFailsAfterUnfinishedAttempts(t *testing.T) {
+	for name, reachesRun := range map[string]bool{"with a run": true, "before a run": false} {
+		t.Run(name, func(t *testing.T) {
+			st, bp := autoSyncPGFixture(t)
+			ctx := context.Background()
+			commit := strings.Repeat("a", 40)
+			enqueueAutoSyncPG(t, st, bp, "unfinished", commit)
+			var intent BlueprintAutoSyncIntent
+			for attempt := range BlueprintAutoSyncMaxUnfinished {
+				intent = claimAutoSyncPG(t, st)
+				if intent.CommitSHA != commit {
+					t.Fatalf("attempt %d claimed %+v", attempt+1, intent)
+				}
+				if err := st.BeginBlueprintAutoSyncAttempt(ctx, intent.ID, intent.ClaimGeneration); err != nil {
+					t.Fatal(err)
+				}
+				if reachesRun {
+					if _, _, err := st.AdmitBlueprintAutoSyncRun(ctx, intent, bp, autoSyncRunPG()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				lapseAutoSyncPG(t, st, bp)
+			}
+			if claimed, err := st.ClaimBlueprintAutoSyncIntents(ctx, 10, time.Minute); err != nil || len(claimed) != 0 {
+				t.Fatalf("claim after %d unfinished attempts = %+v, %v", BlueprintAutoSyncMaxUnfinished, claimed, err)
+			}
+			var state, reason string
+			if err := st.Pool.QueryRow(ctx, `SELECT state, error_message FROM blueprint_auto_sync_intents WHERE id = $1`, intent.ID).Scan(&state, &reason); err != nil || state != BlueprintAutoSyncIntentFailed || reason != BlueprintAutoSyncUnfinishedReason {
+				t.Fatalf("intent = %s, %q, %v", state, reason, err)
+			}
+			history, err := st.ListBlueprintSyncs(ctx, bp.ID, "", 10)
+			wantRuns := 1
+			if reachesRun {
+				wantRuns = BlueprintAutoSyncMaxUnfinished
+			}
+			if err != nil || len(history) != wantRuns {
+				t.Fatalf("history = %+v, %v; want %d runs", history, err, wantRuns)
+			}
+			if last := history[0]; last.State != BlueprintSyncStateError || last.CompletedAt == nil || last.ErrorMessage == nil || *last.ErrorMessage != BlueprintAutoSyncUnfinishedReason {
+				t.Fatalf("last run = %+v, want the reason the sync stopped", last)
+			}
+			enqueueAutoSyncPG(t, st, bp, "later", strings.Repeat("c", 40))
+			later := claimAutoSyncPG(t, st)
+			if later.CommitSHA != strings.Repeat("c", 40) {
+				t.Fatalf("a later push claimed %+v", later)
+			}
+			if _, _, err := st.AdmitBlueprintAutoSyncRun(ctx, later, bp, autoSyncRunPG()); err != nil {
+				t.Fatalf("a later push's sync = %v", err)
+			}
+		})
+	}
+}
+
+// Only an attempt that began and never ended counts: neither one that ended
+// and left its intent for a retry, nor a claim whose attempt never began.
+func TestPGBlueprintAutoSyncEndedAttemptsDoNotCount(t *testing.T) {
+	st, bp := autoSyncPGFixture(t)
+	ctx := context.Background()
+	enqueueAutoSyncPG(t, st, bp, "retried", strings.Repeat("a", 40))
+	attempt := func(end bool) {
+		t.Helper()
+		intent := claimAutoSyncPG(t, st)
+		if err := st.BeginBlueprintAutoSyncAttempt(ctx, intent.ID, intent.ClaimGeneration); err != nil {
+			t.Fatal(err)
+		}
+		if end {
+			if err := st.EndBlueprintAutoSyncAttempt(ctx, intent.ID, intent.ClaimGeneration); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lapseAutoSyncPG(t, st, bp)
+	}
+	for range 2 * BlueprintAutoSyncMaxUnfinished {
+		claimAutoSyncPG(t, st)
+		lapseAutoSyncPG(t, st, bp)
+	}
+	for range 2 * BlueprintAutoSyncMaxUnfinished {
+		attempt(true)
+	}
+	for range BlueprintAutoSyncMaxUnfinished - 1 {
+		attempt(false)
+	}
+	attempt(true)
+	stale := claimAutoSyncPG(t, st)
+	lapseAutoSyncPG(t, st, bp)
+	claimAutoSyncPG(t, st)
+	for name, record := range map[string]func(context.Context, string, int64) error{"begin": st.BeginBlueprintAutoSyncAttempt, "end": st.EndBlueprintAutoSyncAttempt} {
+		if err := record(ctx, stale.ID, stale.ClaimGeneration); !errors.Is(err, ErrBlueprintSyncBusy) {
+			t.Errorf("%s under a reclaimed lease = %v, want busy", name, err)
+		}
+	}
+}
