@@ -1,0 +1,428 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 00:00:00 -0800
+Subject: [PATCH 17/17] server/service: end an answer that sends nothing for
+ the gap, as Render's edge does
+
+Render's edge, Cloudflare, waits 6,000 s, Render's 100 minutes, between
+two reads from the origin: an answer whose header came and that then
+sends nothing that long ends there, its chunked body unfinished, and
+the app's connection closes, while one that keeps sending is not cut,
+however long it lasts (bex w37/063 and w37/071,
+docs/render-artifacts/slow-uploads.md). bex's
+tenant edge kept such an answer open as long as the app did:
+responseHeaderTimeout stops at the header, and the forwarding timeouts'
+ReadTimeout, which only the NGINX provider sets, bounds every read of
+the backend connection, the wait for a header and an idle pooled
+connection's too.
+
+The forwarding timeouts gain responseGapTimeout, in the static
+configuration's default ServersTransport and the dynamic one: each read
+of a response's body, once its header has come, waits that long for
+the server, and when one runs out the request's context ends with
+errResponseGap, the transport closes the server's connection, and the
+proxy's copy ends where it is. Only a read's wait counts, so the time
+the proxy spends passing bytes on to a slow client does not, and an
+upgraded connection, whose body the proxy owns as a connection, keeps
+no bound. Unset, the round tripper is the one it was.
+---
+ pkg/config/dynamic/http_config.go      |   1 +
+ pkg/config/static/static_config.go     |   1 +
+ pkg/provider/traefik/internal.go       |   1 +
+ pkg/server/service/responsegap.go      |  78 +++++++++
+ pkg/server/service/responsegap_test.go | 233 +++++++++++++++++++++++++
+ pkg/server/service/transport.go        |  10 +-
+ 6 files changed, 320 insertions(+), 4 deletions(-)
+ create mode 100644 pkg/server/service/responsegap.go
+ create mode 100644 pkg/server/service/responsegap_test.go
+
+diff --git a/pkg/config/dynamic/http_config.go b/pkg/config/dynamic/http_config.go
+index d761be7..89b8dd9 100644
+--- a/pkg/config/dynamic/http_config.go
++++ b/pkg/config/dynamic/http_config.go
+@@ -605,6 +605,7 @@ type ForwardingTimeouts struct {
+ 	IdleConnTimeout       ptypes.Duration `description:"The maximum period for which an idle HTTP keep-alive connection will remain open before closing itself." json:"idleConnTimeout,omitempty" toml:"idleConnTimeout,omitempty" yaml:"idleConnTimeout,omitempty" export:"true"`
+ 	ReadIdleTimeout       ptypes.Duration `description:"The timeout after which a health check using ping frame will be carried out if no frame is received on the HTTP/2 connection. If zero, no health check is performed." json:"readIdleTimeout,omitempty" toml:"readIdleTimeout,omitempty" yaml:"readIdleTimeout,omitempty" export:"true"`
+ 	PingTimeout           ptypes.Duration `description:"The timeout after which the HTTP/2 connection will be closed if a response to ping is not received." json:"pingTimeout,omitempty" toml:"pingTimeout,omitempty" yaml:"pingTimeout,omitempty" export:"true"`
++	ResponseGapTimeout    ptypes.Duration `description:"The amount of time each read of a server's response waits for its next bytes once the response headers have come; when it runs out the response ends where it is. An upgraded connection keeps no bound. If zero, no timeout exists." json:"responseGapTimeout,omitempty" toml:"responseGapTimeout,omitempty" yaml:"responseGapTimeout,omitempty" export:"true"`
+ 
+ 	// related to NGINX provider
+ 	ReadTimeout  ptypes.Duration `description:"Defines a timeout for reading a response from the proxied server. The timeout between two successive read operations. The connection is closed if nothing is transmitted within this time." json:"-" toml:"-" yaml:"-" export:"true"`
+diff --git a/pkg/config/static/static_config.go b/pkg/config/static/static_config.go
+index 2438ad7..555f6ff 100644
+--- a/pkg/config/static/static_config.go
++++ b/pkg/config/static/static_config.go
+@@ -220,6 +220,7 @@ type ForwardingTimeouts struct {
+ 	DialTimeout           ptypes.Duration `description:"The amount of time to wait until a connection to a backend server can be established. If zero, no timeout exists." json:"dialTimeout,omitempty" toml:"dialTimeout,omitempty" yaml:"dialTimeout,omitempty" export:"true"`
+ 	ResponseHeaderTimeout ptypes.Duration `description:"The amount of time to wait for a server's response headers after fully writing the request (including its body, if any). If zero, no timeout exists." json:"responseHeaderTimeout,omitempty" toml:"responseHeaderTimeout,omitempty" yaml:"responseHeaderTimeout,omitempty" export:"true"`
+ 	IdleConnTimeout       ptypes.Duration `description:"The maximum period for which an idle HTTP keep-alive connection will remain open before closing itself" json:"idleConnTimeout,omitempty" toml:"idleConnTimeout,omitempty" yaml:"idleConnTimeout,omitempty" export:"true"`
++	ResponseGapTimeout    ptypes.Duration `description:"The amount of time each read of a server's response waits for its next bytes once the response headers have come; when it runs out the response ends where it is. An upgraded connection keeps no bound. If zero, no timeout exists." json:"responseGapTimeout,omitempty" toml:"responseGapTimeout,omitempty" yaml:"responseGapTimeout,omitempty" export:"true"`
+ }
+ 
+ // SetDefaults sets the default values.
+diff --git a/pkg/provider/traefik/internal.go b/pkg/provider/traefik/internal.go
+index 45614f6..b64ef5a 100644
+--- a/pkg/provider/traefik/internal.go
++++ b/pkg/provider/traefik/internal.go
+@@ -420,6 +420,7 @@ func (i *Provider) serverTransport(cfg *dynamic.Configuration) {
+ 			DialTimeout:           i.staticCfg.ServersTransport.ForwardingTimeouts.DialTimeout,
+ 			ResponseHeaderTimeout: i.staticCfg.ServersTransport.ForwardingTimeouts.ResponseHeaderTimeout,
+ 			IdleConnTimeout:       i.staticCfg.ServersTransport.ForwardingTimeouts.IdleConnTimeout,
++			ResponseGapTimeout:    i.staticCfg.ServersTransport.ForwardingTimeouts.ResponseGapTimeout,
+ 		}
+ 	}
+ 
+diff --git a/pkg/server/service/responsegap.go b/pkg/server/service/responsegap.go
+new file mode 100644
+index 0000000..ca51ada
+--- /dev/null
++++ b/pkg/server/service/responsegap.go
+@@ -0,0 +1,78 @@
++package service
++
++import (
++	"context"
++	"errors"
++	"io"
++	"net/http"
++	"time"
++
++	"github.com/traefik/traefik/v3/pkg/config/dynamic"
++)
++
++// errResponseGap is why a response ResponseGapTimeout cut ends: the read
++// error the proxy's copy gets, and the cause of the request's context.
++var errResponseGap = errors.New("the server sent nothing more of its response within responseGapTimeout")
++
++// withResponseGap bounds each wait for the next bytes of a server's
++// response once its header has come, when the forwarding timeouts name
++// ResponseGapTimeout, as Render's edge, Cloudflare, waits 6,000 s at most
++// between two reads from the origin: an answer that then sends nothing
++// that long ends where it is, its connection to the server closed, while
++// one that keeps sending is not cut, however long it lasts (bex w37/071,
++// docs/render-artifacts/slow-uploads.md). The
++// wait for the header is ResponseHeaderTimeout's, and an upgraded
++// connection keeps no bound.
++func withResponseGap(rt http.RoundTripper, timeouts *dynamic.ForwardingTimeouts) http.RoundTripper {
++	if timeouts == nil || timeouts.ResponseGapTimeout <= 0 {
++		return rt
++	}
++	return &responseGapRoundTripper{RoundTripper: rt, gap: time.Duration(timeouts.ResponseGapTimeout)}
++}
++
++type responseGapRoundTripper struct {
++	http.RoundTripper
++	gap time.Duration
++}
++
++// RoundTrip sends req with a context of its own, which ends the response
++// when one of its reads waits past the gap: the transport closes the
++// server's connection, and the read gets errResponseGap.
++func (r *responseGapRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
++	ctx, cancel := context.WithCancelCause(req.Context())
++	res, err := r.RoundTripper.RoundTrip(req.WithContext(ctx))
++	if err != nil || res.Body == nil || res.Body == http.NoBody || res.StatusCode == http.StatusSwitchingProtocols {
++		// The transport is done with the context, or, for an upgraded
++		// connection, handed the connection over: the proxy closes it.
++		cancel(nil)
++		return res, err
++	}
++	body := &responseGapBody{ReadCloser: res.Body, gap: r.gap, cancel: cancel}
++	body.timer = time.AfterFunc(r.gap, func() { cancel(errResponseGap) })
++	body.timer.Stop()
++	res.Body = body
++	return res, nil
++}
++
++// responseGapBody arms its timer only while a read waits for the server,
++// so the time the proxy spends writing to a slow client is not counted.
++type responseGapBody struct {
++	io.ReadCloser
++	gap    time.Duration
++	timer  *time.Timer
++	cancel context.CancelCauseFunc
++}
++
++func (b *responseGapBody) Read(p []byte) (int, error) {
++	b.timer.Reset(b.gap)
++	n, err := b.ReadCloser.Read(p)
++	b.timer.Stop()
++	return n, err
++}
++
++func (b *responseGapBody) Close() error {
++	b.timer.Stop()
++	err := b.ReadCloser.Close()
++	b.cancel(nil)
++	return err
++}
+diff --git a/pkg/server/service/responsegap_test.go b/pkg/server/service/responsegap_test.go
+new file mode 100644
+index 0000000..e0009b6
+--- /dev/null
++++ b/pkg/server/service/responsegap_test.go
+@@ -0,0 +1,233 @@
++package service
++
++import (
++	"bufio"
++	"errors"
++	"io"
++	"net"
++	"net/http"
++	"strings"
++	"testing"
++	"time"
++
++	ptypes "github.com/traefik/paerser/types"
++	"github.com/traefik/traefik/v3/pkg/config/dynamic"
++)
++
++// responseGap stands for production's 6,000 s, scaled down.
++const responseGap = 300 * time.Millisecond
++
++// gapBackend serves one connection: it reads a request's header, writes
++// what answer gives it, and reports when the connection ends, which it
++// reads until then, or for 5 s at most, so a gap not kept fails a test
++// rather than hanging it.
++func gapBackend(t *testing.T, answer func(w *bufio.Writer)) (string, <-chan time.Time) {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { ln.Close() })
++	ended := make(chan time.Time, 1)
++	go func() {
++		conn, err := ln.Accept()
++		if err != nil {
++			return
++		}
++		defer conn.Close()
++		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
++		br := bufio.NewReader(conn)
++		for {
++			line, err := br.ReadString('\n')
++			if err != nil {
++				return
++			}
++			if line == "\r\n" {
++				break
++			}
++		}
++		w := bufio.NewWriter(conn)
++		answer(w)
++		w.Flush()
++		io.Copy(io.Discard, br)
++		ended <- time.Now()
++	}()
++	return "http://" + ln.Addr().String(), ended
++}
++
++// chunks writes a chunked answer's header and then each chunk after its
++// pause, flushed.
++func chunks(pauses []time.Duration, end bool) func(w *bufio.Writer) {
++	return func(w *bufio.Writer) {
++		w.WriteString("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n")
++		w.Flush()
++		for i, p := range pauses {
++			time.Sleep(p)
++			w.WriteString("2\r\n" + string(rune('a'+i)) + "\n\r\n")
++			w.Flush()
++		}
++		if end {
++			w.WriteString("0\r\n\r\n")
++			w.Flush()
++		}
++	}
++}
++
++func gapRoundTripper(t *testing.T, gap time.Duration) http.RoundTripper {
++	t.Helper()
++	m := NewTransportManager(nil)
++	m.Update(map[string]*dynamic.ServersTransport{"gap": {
++		ForwardingTimeouts: &dynamic.ForwardingTimeouts{ResponseGapTimeout: ptypes.Duration(gap)},
++	}})
++	rt, err := m.GetRoundTripper("gap")
++	if err != nil {
++		t.Fatal(err)
++	}
++	return rt
++}
++
++func gapGet(t *testing.T, rt http.RoundTripper, url string) (*http.Response, time.Time) {
++	t.Helper()
++	req, err := http.NewRequest(http.MethodGet, url, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	start := time.Now()
++	res, err := rt.RoundTrip(req)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { res.Body.Close() })
++	return res, start
++}
++
++func near(t *testing.T, what string, got, want time.Duration) {
++	t.Helper()
++	if got < want-50*time.Millisecond || got > want+time.Second {
++		t.Errorf("%s after %v, want %v", what, got, want)
++	}
++}
++
++// An answer whose header and first bytes came and that then sends nothing
++// ends a gap after its last byte, with errResponseGap and what came before
++// it, and the server's connection closes then too.
++func TestResponseGapTimeoutEndsAnAnswerThatGoesSilent(t *testing.T) {
++	url, ended := gapBackend(t, chunks([]time.Duration{0}, false))
++	res, start := gapGet(t, gapRoundTripper(t, responseGap), url)
++	body, err := io.ReadAll(res.Body)
++	near(t, "the answer ended", time.Since(start), responseGap)
++	if !errors.Is(err, errResponseGap) {
++		t.Errorf("read error %v, want errResponseGap", err)
++	}
++	if string(body) != "a\n" {
++		t.Errorf("body %q, want the bytes that came first", body)
++	}
++	select {
++	case at := <-ended:
++		near(t, "the server's connection closed", at.Sub(start), responseGap)
++	case <-time.After(5 * time.Second):
++		t.Error("the server's connection stayed open")
++	}
++}
++
++// The gap counts from the answer's last byte, not from its header: each
++// pause shorter than the gap passes, and the silence after them ends it.
++func TestResponseGapTimeoutCountsFromTheLastByte(t *testing.T) {
++	pause := responseGap / 2
++	url, _ := gapBackend(t, chunks([]time.Duration{pause, pause, pause, pause}, false))
++	res, start := gapGet(t, gapRoundTripper(t, responseGap), url)
++	body, err := io.ReadAll(res.Body)
++	near(t, "the answer ended", time.Since(start), 4*pause+responseGap)
++	if !errors.Is(err, errResponseGap) || string(body) != "a\nb\nc\nd\n" {
++		t.Errorf("got %q and %v, want every chunk, then errResponseGap", body, err)
++	}
++}
++
++// An answer that keeps sending is not cut, however long it lasts.
++func TestResponseGapTimeoutKeepsAnAnswerThatKeepsSending(t *testing.T) {
++	pauses := make([]time.Duration, 8)
++	for i := range pauses {
++		pauses[i] = responseGap / 2
++	}
++	url, _ := gapBackend(t, chunks(pauses, true))
++	res, _ := gapGet(t, gapRoundTripper(t, responseGap), url)
++	body, err := io.ReadAll(res.Body)
++	if err != nil || len(body) != 16 {
++		t.Errorf("got %q and %v, want 8 chunks whole", body, err)
++	}
++}
++
++// The wait for the header is not the gap's: ResponseHeaderTimeout bounds
++// it, and here none does.
++func TestResponseGapTimeoutLeavesTheWaitForTheHeader(t *testing.T) {
++	url, _ := gapBackend(t, func(w *bufio.Writer) {
++		time.Sleep(2 * responseGap)
++		w.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate")
++	})
++	res, _ := gapGet(t, gapRoundTripper(t, responseGap), url)
++	body, err := io.ReadAll(res.Body)
++	if err != nil || string(body) != "late" {
++		t.Errorf("got %q and %v, want the answer whole", body, err)
++	}
++}
++
++// Only a read's wait for the server counts: the time the proxy takes to
++// pass bytes on to a slow client between two reads does not.
++func TestResponseGapTimeoutCountsOnlyTheWaitForTheServer(t *testing.T) {
++	url, _ := gapBackend(t, chunks([]time.Duration{0, responseGap / 3}, true))
++	res, _ := gapGet(t, gapRoundTripper(t, responseGap), url)
++	first := make([]byte, 2)
++	if _, err := io.ReadFull(res.Body, first); err != nil {
++		t.Fatal(err)
++	}
++	time.Sleep(3 * responseGap)
++	rest, err := io.ReadAll(res.Body)
++	if err != nil || string(first)+string(rest) != "a\nb\n" {
++		t.Errorf("got %q and %v, want the answer whole", string(first)+string(rest), err)
++	}
++}
++
++// An upgraded connection keeps no bound: a WebSocket silent past the gap
++// still carries what comes after, and its body is still the connection.
++func TestResponseGapTimeoutLeavesAnUpgradedConnection(t *testing.T) {
++	url, _ := gapBackend(t, func(w *bufio.Writer) {
++		w.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
++		w.Flush()
++		time.Sleep(3 * responseGap)
++		w.WriteString("late")
++	})
++	req, err := http.NewRequest(http.MethodGet, url, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	req.Header.Set("Connection", "Upgrade")
++	req.Header.Set("Upgrade", "websocket")
++	res, err := gapRoundTripper(t, responseGap).RoundTrip(req)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer res.Body.Close()
++	conn, ok := res.Body.(io.ReadWriteCloser)
++	if res.StatusCode != http.StatusSwitchingProtocols || !ok {
++		t.Fatalf("got %d, a ReadWriteCloser %v, want 101 and the connection", res.StatusCode, ok)
++	}
++	got := make([]byte, 4)
++	if _, err := io.ReadFull(conn, got); err != nil || string(got) != "late" {
++		t.Errorf("got %q and %v, want what came after the silence", got, err)
++	}
++}
++
++// With no ResponseGapTimeout the round tripper is the one it was.
++func TestNoResponseGapTimeoutLeavesTheRoundTripper(t *testing.T) {
++	rt := http.DefaultTransport
++	for _, timeouts := range []*dynamic.ForwardingTimeouts{nil, {}, {ResponseHeaderTimeout: ptypes.Duration(time.Second)}} {
++		if got := withResponseGap(rt, timeouts); got != rt {
++			t.Errorf("%+v wrapped the round tripper", timeouts)
++		}
++	}
++	url, _ := gapBackend(t, chunks([]time.Duration{0, 2 * responseGap}, true))
++	res, _ := gapGet(t, gapRoundTripper(t, 0), url)
++	if body, err := io.ReadAll(res.Body); err != nil || !strings.HasPrefix(string(body), "a\nb\n") {
++		t.Errorf("got %q and %v, want the answer whole", body, err)
++	}
++}
+diff --git a/pkg/server/service/transport.go b/pkg/server/service/transport.go
+index 4874101..00bc54a 100644
+--- a/pkg/server/service/transport.go
++++ b/pkg/server/service/transport.go
+@@ -332,17 +332,19 @@ func (t *TransportManager) createRoundTripper(cfg *dynamic.ServersTransport, tls
+ 		}
+ 	}
+ 
++	// bex (w37/071): the forwarding timeouts' ResponseGapTimeout bounds
++	// each wait for a response's next bytes, over either protocol.
+ 	// Return directly HTTP/1.1 transport when HTTP/2 is disabled
+ 	if cfg.DisableHTTP2 {
+-		return kerberos.NewRoundTripper(transport, func() http.RoundTripper {
++		return withResponseGap(kerberos.NewRoundTripper(transport, func() http.RoundTripper {
+ 			return transport.Clone()
+-		}), nil
++		}), cfg.ForwardingTimeouts), nil
+ 	}
+ 
+ 	rt := newSmartRoundTripper(transport)
+-	return kerberos.NewRoundTripper(rt, func() http.RoundTripper {
++	return withResponseGap(kerberos.NewRoundTripper(rt, func() http.RoundTripper {
+ 		return rt.Clone()
+-	}), nil
++	}), cfg.ForwardingTimeouts), nil
+ }
+ 
+ func createRootCACertPool(rootCAs []types.FileOrContent) *x509.CertPool {
+-- 
+2.43.0
+

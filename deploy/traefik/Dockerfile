@@ -368,6 +368,14 @@
 # wrote it, where the gzip handler held both and gzipped them by its own sniff
 # (w8-routine/552).
 #
+# traefik-patches/0017-server-service-end-an-answer-that-sends-nothing-for-the-gap-as-render-s-edge-does.patch
+# gives the forwarding timeouts responseGapTimeout: each read of a response's
+# body, once its header has come, waits that long for the app, and when one
+# runs out the answer ends where it is and the app's connection closes, as
+# Render's edge ends an answer that sends nothing for 6,000 s; an answer that
+# keeps sending is not cut, the time spent passing bytes on to a slow client
+# does not count, and an upgraded connection keeps no bound (w37/071).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
@@ -427,9 +435,10 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
       git apply --check "$patch" && git apply "$patch" || { echo "$patch does not apply" >&2; exit 1; }; \
     done
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
+    go vet ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/server/service/ ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
     && go test ./pkg/codecbudget/ ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
-    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown' ./pkg/server/ ./pkg/server/router/tcp/
+    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown' ./pkg/server/ ./pkg/server/router/tcp/ \
+    && go test -run 'ResponseGapTimeout|TestDisableHTTP2|TestKeepConnectionWhenSameConfiguration' ./pkg/server/service/
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
     && date="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$TRAEFIK_COMMIT")" \
