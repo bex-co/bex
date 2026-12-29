@@ -45,13 +45,41 @@ function freePort() {
   });
 }
 
+// The build holds the addresses of Kratos and bex-api (`VITE_*`), so the server
+// starts with a `fetch` of the check's own: Kratos knows one session, and
+// nothing else answers.
+const VISITOR_EMAIL = "visitor@example.test";
+const VISITOR_COOKIE = "ory_kratos_session=qa";
+
+function stubFetch(email) {
+  globalThis.fetch = async (input) => {
+    if (!String(input?.url ?? input).endsWith("/sessions/whoami")) {
+      throw new TypeError("fetch failed");
+    }
+    return Response.json({
+      id: "qa-session",
+      active: true,
+      identity: {
+        id: "qa-identity",
+        traits: { email },
+        verifiable_addresses: [{ value: email, via: "email", verified: true }],
+      },
+    });
+  };
+}
+
+const STUB_MODULE = `data:text/javascript,${encodeURIComponent(
+  `(${stubFetch})(${JSON.stringify(VISITOR_EMAIL)})`,
+)}`;
+
 let server;
 let origin;
 
 before(async () => {
   const port = await freePort();
   origin = `http://127.0.0.1:${port}`;
-  server = spawn("node", [`${OUTPUT}server/index.mjs`], {
+  const args = ["--import", STUB_MODULE, `${OUTPUT}server/index.mjs`];
+  server = spawn("node", args, {
     env: {
       ...process.env,
       NODE_ENV: "production",
@@ -203,6 +231,33 @@ test("a page stays private, revalidated and tied to its cookies", async () => {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "private, no-cache");
   assert.match(res.headers.get("vary") ?? "", /\bcookie\b/i);
+});
+
+// An error page holds the visitor's session as any page does, and h3 leaves the
+// route rule's headers off it, its cache policy included.
+test("a signed-in visitor's error page stays private", async () => {
+  for (const [path, status] of [
+    // An id of a kind bex has no page for.
+    ["/resource/wfl-00000000000000000000/qa.css", 404],
+    // Its guard asks bex-api, which does not answer.
+    ["/agents", 500],
+  ]) {
+    const res = await fetch(origin + path, {
+      headers: { Cookie: VISITOR_COOKIE },
+      redirect: "manual",
+    });
+    assert.equal(res.status, status, path);
+    assert.match(res.headers.get("content-type") ?? "", /^text\/html/, path);
+    assert.ok(
+      (await res.text()).includes(VISITOR_EMAIL),
+      `${path}: signed out`,
+    );
+    assert.match(
+      res.headers.get("cache-control") ?? "",
+      /^private, no-(store|cache)$/,
+      path,
+    );
+  }
 });
 
 // h3 writes the matched route rule's headers over an ok Response's own, so only
