@@ -13,6 +13,8 @@ import {
 import { AccessibilityInfo, AppState } from "react-native";
 import { installAccessCheck } from "@/common/apollo/access-link";
 import { isForbiddenError } from "@/common/apollo/error-code";
+import { isRetryableNetworkError } from "@/common/apollo/error-policy";
+import { DEFAULT_RECOVERY_BACKOFF } from "@/common/hooks/backoff";
 import { recoveryAvailable } from "@/common/hooks/recovery-coordinator";
 import { useApolloClient } from "@apollo/client/react";
 import { MobileViewerCapabilitiesDocument } from "@/generated-graphql";
@@ -78,6 +80,9 @@ const CapabilitiesContext = createContext<CapabilitiesContextValue>({
   denied: () => false,
 });
 
+/** Soon enough that an answer is renewed before it runs out. */
+const CHECK_EVERY_MS = CAPABILITY_FRESHNESS_MS - 5_000;
+
 const nothingResolved: { state: CapabilityState; generation: number } = {
   state: checkingCapabilities,
   generation: -1,
@@ -108,44 +113,42 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
   // the server refused the caller.
   const askedSince = useRef(0);
   // Dispatch can occur between a recovery event and React's next commit.
-  const eligibility = useRef({ state: checkingCapabilities, generation: -1 });
+  // `unanswered`: it still counts, but a later check got no answer.
+  const eligibility = useRef<{
+    state: CapabilityState;
+    generation: number;
+    unanswered?: boolean;
+  }>({ state: checkingCapabilities, generation: -1 });
+  const close = useCallback(() => {
+    eligibility.current = { state: unavailableCapabilities, generation: -1 };
+    setState(unavailableCapabilities);
+  }, []);
   const currentWorkspace = useRef(workspaceId);
   currentWorkspace.current = workspaceId;
 
   const recovery = useRecovery({
-    maxAttempts: 1,
-    attempt: async ({ signal, reason }) => {
-      if (!workspaceId) {
-        if (reason !== "poll") await refreshMembership();
-        return;
-      }
-      const previousEligibility = eligibility.current;
-      const fresh =
-        previousEligibility.generation === dataBoundary.getGeneration() &&
-        previousEligibility.state.status === "ready" &&
-        snapshotIsFresh(previousEligibility.state.snapshot);
-      if (reason !== "poll" || !fresh) {
+    maxAttempts: Infinity,
+    // An answer that lacks one permission still renews the others.
+    backoff: { ...DEFAULT_RECOVERY_BACKOFF, maxDelayMs: CHECK_EVERY_MS },
+    attempt: async ({ signal, reason, attempt }) => {
+      // Until one is open, WorkspaceProvider asks.
+      if (!workspaceId) return;
+      const fresh = () =>
+        eligibility.current.generation === dataBoundary.getGeneration() &&
+        eligibility.current.state.status === "ready" &&
+        snapshotIsFresh(eligibility.current.state.snapshot);
+      const repeated = reason === "poll" || attempt > 1;
+      if (!repeated || !fresh()) {
         eligibility.current = { state: checkingCapabilities, generation: -1 };
         // A check that repeats by itself can take its whole time limit: until
         // it is answered, the last failure and its Try again stay on screen.
-        setState((shown) =>
-          reason === "poll" && shown.status === "unavailable"
-            ? shown
-            : checkingCapabilities,
-        );
+        setState(attempt > 1 ? unavailableCapabilities : checkingCapabilities);
       }
       const lease = dataBoundary.begin();
       const current = () =>
         !signal.aborted &&
         lease.isCurrent() &&
         currentWorkspace.current === workspaceId;
-      const close = () => {
-        eligibility.current = {
-          state: unavailableCapabilities,
-          generation: -1,
-        };
-        setState(unavailableCapabilities);
-      };
       /** Null: the workspace is gone, or no longer the one to answer for. */
       const ask = async (membershipFirst: boolean) => {
         if (membershipFirst) {
@@ -172,6 +175,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
           receivedAt: Date.now(),
         };
       };
+      let unsure = false;
       try {
         const answer = await ask(reason !== "poll").catch((error) => {
           if (reason !== "poll" || !current() || !isForbiddenError(error))
@@ -246,12 +250,22 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
             ? shown
             : next,
         );
+        unsure = CAPABILITY_ACTIONS.some(
+          (action) => next.snapshot.grants[action] === "unavailable",
+        );
       } catch (error) {
-        if (current()) close();
+        if (current()) {
+          if (isRetryableNetworkError(error) && fresh())
+            eligibility.current.unanswered = true;
+          else close();
+        }
         throw error;
       } finally {
         lease.finish();
       }
+      // It is asked again like a check that got no answer.
+      if (unsure)
+        throw new Error("the server could not check every permission");
     },
   });
 
@@ -285,10 +299,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
       setState(checkingCapabilities);
       return;
     }
-    const interval = setInterval(
-      () => void recovery.poll(),
-      CAPABILITY_FRESHNESS_MS - 5_000,
-    );
+    const interval = setInterval(() => void recovery.poll(), CHECK_EVERY_MS);
     return () => clearInterval(interval);
   }, [available, recovery.poll]);
 
@@ -298,11 +309,14 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     if (receipt === null) return;
     const remaining = receipt + CAPABILITY_FRESHNESS_MS - Date.now();
     const timeout = setTimeout(
-      () => setReceipt((latest) => (latest === receipt ? null : latest)),
+      () => {
+        setReceipt((latest) => (latest === receipt ? null : latest));
+        if (eligibility.current.unanswered) close();
+      },
       Math.min(CAPABILITY_FRESHNESS_MS, Math.max(0, remaining)),
     );
     return () => clearTimeout(timeout);
-  }, [receipt]);
+  }, [receipt, close]);
 
   const resolved = !available
     ? unavailableCapabilities

@@ -21,9 +21,11 @@ const {
   signedIn,
   storedDiscovery,
   storedSession,
+  translations,
+  watch,
   workspaces,
 } = require("./harness");
-const { mockClock, test } = require("../harness");
+const { evenWaits, mockClock, test, unevenWaits } = require("../harness");
 const assert = require("node:assert/strict");
 const React = require("react");
 
@@ -210,6 +212,72 @@ test("a cold start still reaches the unavailable, denied and offline states", as
     const screen = await a.finish();
     assert.match(screen, /Try again/);
     assert.match(screen, /Log out/);
+  });
+});
+const READ = "MobileWorkspaceAccess";
+const UNREAD = `${translations.workspace.errorTitle} ${translations.workspace.errorBody} Try again Log out`;
+test("a start whose connection is cut for two seconds opens by itself", async (t) => {
+  mockClock(t);
+  evenWaits(t);
+  seed();
+  world.server[READ] = lost;
+  await launched(async (a) => {
+    await a.finish();
+    await watch(t, a, 2, READ);
+    assert.equal(a.screen(), UNREAD);
+    world.server[READ] = newServer()[READ];
+    await watch(t, a, 2, READ);
+    assert.equal(a.screen(), "status of tea-b loaded");
+    assert.deepEqual(a.screens, [
+      OPENING,
+      UNREAD,
+      OPENING,
+      "status of tea-b",
+      "status of tea-b loaded",
+    ]);
+    // The access came with the workspaces.
+    assert.equal(a.count("MobileViewerCapabilities"), 0);
+  });
+});
+test("a server that stays away is asked for the workspaces less and less often, and not by an app nobody uses", async (t) => {
+  mockClock(t);
+  evenWaits(t);
+  seed();
+  world.server[READ] = () => json({ errors: [{ message: "down" }] });
+  await launched(async (a) => {
+    assert.equal(await a.finish(), UNREAD);
+    a.screens.length = 0;
+    assert.deepEqual(
+      await watch(t, a, 100, READ),
+      [1, 2, 4, 8, 16, 32, 62, 92],
+    );
+    assert.deepEqual(a.screens, [UNREAD], "the message stands still");
+
+    for (const [leave, back] of [
+      [() => appState("background"), () => appState("active")],
+      [() => network("offline"), () => network("online")],
+    ]) {
+      await leave();
+      await a.finish();
+      assert.deepEqual(await watch(t, a, 120, READ), []);
+      await back();
+      const asked = world.inFlight.map(({ name }) => name);
+      assert.deepEqual(asked, [READ], "at once, and once");
+      assert.equal(await a.finish(), UNREAD);
+      unevenWaits(t);
+      const { length } = await watch(t, a, 60, READ);
+      assert.ok(length <= 7, `one loop, which asked ${length} times`);
+      evenWaits(t);
+      await a.press("Try again");
+      assert.equal(await a.finish(), UNREAD);
+    }
+
+    // The waits begin again for whoever taps.
+    assert.deepEqual(await watch(t, a, 40, READ), [1, 2, 4, 8, 16, 32]);
+    await a.press("Try again");
+    assert.equal(a.screen(), OPENING);
+    assert.equal(await a.finish(), UNREAD);
+    assert.deepEqual(await watch(t, a, 5, READ), [1, 2, 4]);
   });
 });
 test("a workspace switch keeps its own loading screen until access is known", async () => {

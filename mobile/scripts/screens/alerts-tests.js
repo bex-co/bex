@@ -532,6 +532,14 @@ test("a pull on Alerts reads the inbox at once, and first the access only while 
     await pull();
     assert.deepEqual(operations(f), ["MobileWorkspaceAccess"]);
     assert.equal(control().refreshing, true);
+    // It ends with its own question, although the app asks again later.
+    const [unanswered] = f.requests.splice(0);
+    await React.act(async () =>
+      unanswered.observer.error(new Error("offline")),
+    );
+    assert.equal(control().refreshing, false);
+    await pull();
+    assert.equal(control().refreshing, true);
     await f.reply("MobileWorkspaceAccess", accessData());
     assert.equal(control().refreshing, false);
     assert.deepEqual(operations(f), ["MobileNotificationInbox"]);

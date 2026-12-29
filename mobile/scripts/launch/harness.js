@@ -1020,6 +1020,19 @@ async function pass(t, ms) {
 }
 /** What is in flight will never be answered. */
 const silence = () => world.inFlight.splice(0);
+/** Lets the time go on, second by second, and says when `asked` was asked for. */
+async function watch(t, a, seconds, asked = "/token") {
+  const began = Date.now();
+  const at = [];
+  for (let second = 0; second < seconds; second += 1) {
+    await pass(t, 1_000);
+    if (world.inFlight.some(({ name }) => name === asked))
+      at.push((Date.now() - began) / 1_000);
+    a.waves.length = 0;
+    await a.finish();
+  }
+  return at;
+}
 // --- A request that waits for a token when what it was for ends ---
 /** Has `name` refused once: it waits until the returned UserInfo is answered. */
 async function waitsForToken(a, name) {
@@ -1146,5 +1159,6 @@ module.exports = {
   translations,
   until,
   waitsForToken,
+  watch,
   workspaces,
 };

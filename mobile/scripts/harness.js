@@ -87,6 +87,19 @@ exports.mockClock = (t, now = Date.now()) => {
   trackTimers();
 };
 
+/** The app keeps the first `Math.random` it finds, so that one has to change. */
+function chance(t, random) {
+  if (Math.random.mock) Math.random.mock.mockImplementation(random);
+  else t.mock.method(Math, "random", random);
+}
+/** The growing waits before another try, without their share of chance. */
+exports.evenWaits = (t) => chance(t, () => 0.5);
+/** Every other wait is as short as chance makes it, so two loops part. */
+exports.unevenWaits = (t) => {
+  let last = 0;
+  chance(t, () => (last = 1 - last));
+};
+
 const loaded = [];
 /** Loads the app with `adapters` (module name -> exports) in place of modules. */
 exports.loadApp = (adapters) => {

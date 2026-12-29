@@ -42,9 +42,15 @@ const {
   unconfirmed,
   workspaceData,
 } = require("./harness");
-const { enableMockTimers, test } = require("../harness");
+const {
+  enableMockTimers,
+  evenWaits,
+  test,
+  unevenWaits,
+} = require("../harness");
 const assert = require("node:assert/strict");
 const React = require("react");
+const { ServerError } = require("@apollo/client/errors");
 const { print } = require("graphql");
 const {
   useCapabilities,
@@ -1047,34 +1053,55 @@ async function openWork(t) {
   assert.equal(reads.open, 1);
   const waiting = () =>
     operations(f).filter((name) => ACCESS_READS.includes(name));
+  /** Half a second goes by, and no answer to a question about access. */
+  const halfSecond = async () => {
+    await React.act(async () => t.mock.timers.tick(500));
+    for (const request of [...f.requests]) {
+      const { operationName: name, variables } = request.operation;
+      if (!ACCESS_READS.includes(name))
+        await replyNotification(f, name, app.answers[name](variables));
+    }
+  };
+  const say = async (name, answer) => {
+    const [request] = pendingReads(f, name);
+    assert.ok(request, `Missing ${name}: ${operations(f)}`);
+    f.requests.splice(f.requests.indexOf(request), 1);
+    await React.act(async () => {
+      if (answer instanceof Error) return request.observer.error(answer);
+      request.observer.next(answer);
+      request.observer.complete();
+    });
+  };
   return {
     ...app,
     session,
     reads,
     /** The access questions that wait for an answer. */
     waiting,
-    poll: async () => {
-      // Half a second at a time, and no answer to the poll itself.
+    poll: async (asks = "MobileViewerCapabilities") => {
       for (let i = 0; !waiting().length; i += 1) {
         assert.ok(i < 60, "the access poll ran");
-        await React.act(async () => t.mock.timers.tick(500));
-        for (const request of [...f.requests]) {
-          const { operationName: name, variables } = request.operation;
-          if (!ACCESS_READS.includes(name))
-            await replyNotification(f, name, app.answers[name](variables));
-        }
+        await halfSecond();
       }
-      assert.deepEqual(waiting(), ["MobileViewerCapabilities"]);
+      assert.deepEqual(waiting(), [asks]);
     },
-    say: async (name, answer) => {
-      const [request] = pendingReads(f, name);
-      assert.ok(request, `Missing ${name}: ${operations(f)}`);
-      f.requests.splice(f.requests.indexOf(request), 1);
-      await React.act(async () => {
-        if (answer instanceof Error) return request.observer.error(answer);
-        request.observer.next(answer);
-        request.observer.complete();
-      });
+    halfSecond,
+    say,
+    /**
+     * Every question about access gets `answer` for so many seconds. Says how
+     * long each came after the one before it.
+     */
+    outage: async (seconds, answer = lost()) => {
+      const waits = [];
+      for (let half = 1, last = 0; half <= seconds * 2; half += 1) {
+        await halfSecond();
+        const [name] = waiting();
+        if (!name) continue;
+        await say(name, answer);
+        waits.push((half - last) / 2);
+        last = half;
+      }
+      return waits;
     },
   };
 }
@@ -1125,9 +1152,14 @@ test("a refused access poll reads the membership, and a workspace that is gone l
   }
 });
 test("an access poll that fails for another reason does not read the membership", async (t) => {
-  for (const answer of [
-    lost(),
-    new Error("Response not successful: Received status code 503"),
+  const gateway = new ServerError("Response not successful", {
+    response: new Response("", { status: 503 }),
+    bodyText: "",
+  });
+  for (const [answer, status] of [
+    // No answer: the one before it counts until it has run out.
+    [lost(), "ready"],
+    [gateway, "ready"],
     ...[
       "NOT_FOUND",
       "AUTHZ_UNAVAILABLE",
@@ -1135,7 +1167,7 @@ test("an access poll that fails for another reason does not read the membership"
       "WORKSPACE_GOOGLE_LOGIN_REQUIRED",
       "WORKSPACE_LOGIN_METHOD_REQUIRED",
       "insufficient_token_scope",
-    ].map((code) => accessRefused(code)),
+    ].map((code) => [accessRefused(code), "unavailable"]),
   ]) {
     const app = await openWork(t);
     const { f, session } = app;
@@ -1144,7 +1176,7 @@ test("an access poll that fails for another reason does not read the membership"
       await app.poll();
       await app.say("MobileViewerCapabilities", answer);
       assert.deepEqual(app.waiting(), []);
-      assert.equal(f.observed.access.state.status, "unavailable");
+      assert.equal(f.observed.access.state.status, status);
       assert.equal(f.observed.workspace.selected.id, "tea-a");
       assert.equal(dataBoundary.getGeneration(), generation);
       assert.equal(session.snapshot().lines.length, 1);
@@ -1152,6 +1184,165 @@ test("an access poll that fails for another reason does not read the membership"
     } finally {
       await app.close();
     }
+  }
+});
+const GRANTED = { data: everyGrant() };
+test("a check without an answer is asked again soon, and covers the page only once the last answer has run out", async (t) => {
+  evenWaits(t);
+  const app = await openWork(t);
+  const { f, reads } = app;
+  const isOpen = () => {
+    assert.equal(accessTitle(f), null);
+    assert.equal(f.observed.access.allows("can_operate"), true);
+    assert.equal(reads.open, 1);
+  };
+  try {
+    const { histories } = reads;
+    // Three seconds: nobody sees them.
+    await app.poll();
+    await app.say("MobileViewerCapabilities", lost());
+    isOpen();
+    assert.deepEqual(await app.outage(3), [0.5, 1]);
+    await app.poll();
+    isOpen();
+    await app.say("MobileViewerCapabilities", GRANTED);
+    isOpen();
+    assert.equal(reads.histories, histories, "the live log went on");
+
+    // Longer: open for the 30 seconds of the last answer, and no more.
+    await app.poll();
+    await app.say("MobileViewerCapabilities", GRANTED);
+    await app.poll();
+    await app.say("MobileViewerCapabilities", lost());
+    assert.deepEqual(await app.outage(4.5), [0.5, 1, 2]);
+    isOpen();
+    await app.outage(0.5);
+    assert.equal(accessTitle(f), unconfirmed());
+    assert.ok(treeText(f.root).includes(translate("access.unavailable")));
+    assert.equal(f.observed.access.allows("can_view"), false);
+    assert.equal(reads.open, 0);
+
+    // The server is back, and so is the page, as it was left.
+    await app.poll();
+    assert.equal(accessTitle(f), unconfirmed(), "not before the answer");
+    await app.say("MobileViewerCapabilities", GRANTED);
+    isOpen();
+    assert.equal(taskInput(f).props.value, "fix it");
+    assert.deepEqual(announcements, []);
+  } finally {
+    await app.close();
+  }
+});
+test("an app that was left in an outage waits for its own check, with the page as it was", async (t) => {
+  evenWaits(t);
+  const app = await openWork(t);
+  const { f } = app;
+  try {
+    await app.poll();
+    await app.say("MobileViewerCapabilities", lost());
+    await leaveAndReturn(f);
+    // The answer from before runs out meanwhile: that says nothing any more.
+    await React.act(async () => t.mock.timers.tick(6_000));
+    assert.equal(f.observed.access.state.status, "checking");
+    assert.equal(accessTitle(f), null);
+    assert.equal(f.observed.access.allows("can_view"), false);
+    await app.say("MobileWorkspaceAccess", lost());
+    assert.equal(accessTitle(f), unconfirmed());
+  } finally {
+    await app.close();
+  }
+});
+test("in an outage the page is covered as soon as the phone's clock calls the last answer old", async (t) => {
+  evenWaits(t);
+  const app = await openWork(t);
+  const now = Date.now;
+  try {
+    await app.poll();
+    await app.say("MobileViewerCapabilities", lost());
+    Date.now = () => now() + 10_000;
+    await app.poll();
+    assert.equal(accessTitle(app.f), unconfirmed());
+  } finally {
+    Date.now = now;
+    await app.close();
+  }
+});
+test("a server that stays away is asked about access less and less often, and not by an app nobody uses", async (t) => {
+  evenWaits(t);
+  const app = await openWork(t);
+  const { f } = app;
+  const unavailable = () =>
+    assert.equal(f.observed.access.state.status, "unavailable");
+  try {
+    await app.poll();
+    await app.say("MobileViewerCapabilities", lost());
+    assert.deepEqual(
+      await app.outage(180),
+      [0.5, 1, 2, 4, 8, 16, 25, 25, 25, 25, 25],
+    );
+    unavailable();
+
+    // Whoever taps does not wait for the next try.
+    await React.act(async () => retryButton(f).props.onPress());
+    assert.deepEqual(app.waiting(), ["MobileWorkspaceAccess"]);
+    await app.say("MobileWorkspaceAccess", lost());
+    unavailable();
+    assert.deepEqual(await app.outage(4), [0.5, 1, 2]);
+
+    for (const [leave, back] of [
+      [() => appState("background"), () => appState("active")],
+      [() => connection("offline"), () => connection("online")],
+    ]) {
+      await leave();
+      assert.deepEqual(await app.outage(120), []);
+      await back();
+      assert.deepEqual(app.waiting(), ["MobileWorkspaceAccess"]);
+      await app.say("MobileWorkspaceAccess", lost());
+      unavailable();
+      unevenWaits(t);
+      const { length } = await app.outage(60);
+      assert.ok(length <= 7, `one loop, which asked ${length} times`);
+    }
+    await app.poll("MobileWorkspaceAccess");
+    await app.say("MobileWorkspaceAccess", {
+      data: { ...workspaceData(), ...everyGrant() },
+    });
+    assert.equal(accessTitle(f), null);
+    assert.equal(taskInput(f).props.value, "fix it");
+  } finally {
+    await app.close();
+  }
+});
+test("a permission that the server could not check is asked for again soon", async (t) => {
+  evenWaits(t);
+  const app = await openWork(t);
+  const { f, reads } = app;
+  try {
+    await app.poll();
+    const partly = everyGrant();
+    partly.viewerCapabilities.grants.find(
+      ({ action }) => action === "can_view_logs",
+    ).outcome = "unavailable";
+    await app.say("MobileViewerCapabilities", { data: partly });
+    // That one is gone at once, and the others stay.
+    assert.equal(accessTitle(f), unconfirmed());
+    assert.equal(reads.open, 0);
+    assert.equal(f.observed.access.allows("can_operate"), true);
+    assert.deepEqual(await app.outage(3, { data: partly }), [0.5, 1]);
+    // However long it lasts, also with waits as long as chance makes them.
+    unevenWaits(t);
+    for (let half = 0; half < 360; half += 1) {
+      await app.halfSecond();
+      assert.equal(f.observed.access.allows("can_operate"), true);
+      if (app.waiting().length)
+        await app.say("MobileViewerCapabilities", { data: partly });
+    }
+    await app.poll();
+    await app.say("MobileViewerCapabilities", GRANTED);
+    assert.equal(accessTitle(f), null);
+    assert.equal(reads.open, 1);
+  } finally {
+    await app.close();
   }
 });
 test("a refused access poll of someone who is still a member takes nothing away, and asks once", async (t) => {
@@ -1169,7 +1360,7 @@ test("a refused access poll of someone who is still a member takes nothing away,
   };
   const member = { data: { ...workspaceData(), ...everyGrant() } };
   try {
-    // The same refusal again, or no answer at all: not before the next poll.
+    // The same refusal again, or no answer at all: not asked again at once.
     for (const answer of [accessRefused("FORBIDDEN", ["tea-a"]), lost()]) {
       await refusedPoll();
       await app.say("MobileWorkspaceAccess", answer);

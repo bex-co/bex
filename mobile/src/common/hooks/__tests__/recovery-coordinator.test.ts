@@ -184,12 +184,47 @@ describe("RecoveryCoordinator", () => {
     const second = coordinator.request("stream");
     const third = coordinator.manualRetry();
     expect(first === second).toBe(true);
-    expect(second === third).toBe(true);
     expect(attempts).toBe(1);
     release();
-    await Promise.all([first, second, third]);
+    expect(await third).toEqual(await first);
     await microtasks();
     expect(attempts).toBe(1);
+  });
+
+  it("lets a person cut the wait short, and nothing else", async () => {
+    const reasons: string[] = [];
+    let answers = false;
+    const coordinator = new RecoveryCoordinator({
+      initialEnvironment: activeOnline,
+      attempt: async ({ reason, attempt }) => {
+        reasons.push(`${reason} ${attempt}`);
+        if (!answers) throw new Error("server restarting");
+      },
+      maxAttempts: Infinity,
+      sleep: (_, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () =>
+            reject(new RecoveryCanceledError()),
+          );
+        }),
+    });
+    void coordinator.request("poll");
+    await microtasks();
+    expect(coordinator.getSnapshot().phase).toBe("backoff");
+    void coordinator.request("poll");
+    void coordinator.request("stream");
+    await microtasks();
+    expect(reasons).toEqual(["poll 1"]);
+
+    // It ends with its own attempt, and the app goes on asking.
+    expect((await coordinator.manualRetry()).status).toBe("failed");
+    expect(reasons).toEqual(["poll 1", "manual 1"]);
+    expect(coordinator.getSnapshot().phase).toBe("backoff");
+
+    answers = true;
+    expect((await coordinator.manualRetry()).status).toBe("succeeded");
+    expect(reasons).toEqual(["poll 1", "manual 1", "manual 1"]);
+    expect(coordinator.getSnapshot().phase).toBe("idle");
   });
 
   it("cancels a scheduled retry and performs no later attempt", async () => {

@@ -90,6 +90,27 @@ export function useRecovery(options: UseRecoveryOptions): UseRecoveryResult {
 }
 
 /**
+ * For a state that the app cannot go on in: while `failed`, `again` runs after
+ * waits that grow, and at once when the app is in front or online again. It
+ * rejects as long as it fails, and may be called when nothing has failed.
+ */
+export function useAskAgain(failed: boolean, again: () => Promise<void>): void {
+  const { poll, cancel } = useRecovery({
+    maxAttempts: Infinity,
+    attempt: async ({ reason, attempt }) => {
+      // A "poll" begins as the last try has just failed, so it waits first.
+      if (reason === "poll" && attempt === 1) throw new Error("not yet");
+      await again();
+    },
+  });
+  useEffect(() => {
+    if (!failed) return;
+    void poll();
+    return cancel;
+  }, [failed, poll, cancel]);
+}
+
+/**
  * Recovery for what one screen shows. Covered, it asks for nothing. In view
  * again, it refreshes once if `query` was last answered more than `everyMs`
  * ago, or if the app returned meanwhile. Pass the interval `query` polls at;

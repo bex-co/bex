@@ -23,6 +23,7 @@ import {
 } from "@/common/apollo/data-boundary";
 import { useAuth } from "@/features/auth/auth-provider";
 import { useNetworkState } from "@/common/apollo/network-state";
+import { useAskAgain } from "@/common/hooks/use-recovery";
 import {
   chooseWorkspace,
   isWorkspaceId,
@@ -219,6 +220,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       flight.current = null;
     };
   }, [refreshMembership]);
+  // Once a workspace is open, CapabilitiesProvider asks, for the access too.
+  useAskAgain(status === "error", async () => {
+    if (!selectedRef.current) await refreshMembership();
+  });
 
   useEffect(() => {
     const refresh = async () => {

@@ -254,8 +254,28 @@ export class RecoveryCoordinator {
     return run;
   }
 
+  /**
+   * A person asks: they do not sit out the wait before the next attempt. This
+   * ends with the attempt that it starts or joins, also when that one fails and
+   * is repeated later.
+   */
   manualRetry(): Promise<RecoveryResult> {
-    return this.request("manual");
+    let unsubscribe = () => {};
+    const failed = new Promise<RecoveryResult>((resolve) => {
+      unsubscribe = this.subscribe(({ phase, attempt, error }) => {
+        if (phase === "backoff")
+          resolve({ status: "failed", attempts: attempt, error });
+      });
+    });
+    const waiting = this.snapshot.phase === "backoff" ? this.active : null;
+    if (waiting) {
+      this.pendingReason = "manual";
+      this.activeAbort?.abort();
+    }
+    const run = waiting
+      ? waiting.then((ended) => this.active ?? ended)
+      : this.request("manual");
+    return Promise.race([run, failed]).finally(unsubscribe);
   }
 
   cancel(): void {

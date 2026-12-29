@@ -24,9 +24,10 @@ const {
   storedSession,
   translations,
   waitsForToken,
+  watch,
   workspaces,
 } = require("./harness");
-const { mockClock, test } = require("../harness");
+const { evenWaits, mockClock, test } = require("../harness");
 const assert = require("node:assert/strict");
 const React = require("react");
 
@@ -266,8 +267,7 @@ const texts = (a) =>
     .join("\n");
 const clock = (t) => {
   mockClock(t);
-  // The waits, without their share of chance.
-  t.mock.method(Math, "random", () => 0.5);
+  evenWaits(t);
 };
 /** Types on a page, then lets the token end while no refresh is answered. */
 async function closed(t, run, answer = noAnswer["a 500"]) {
@@ -289,19 +289,6 @@ async function closed(t, run, answer = noAnswer["a 500"]) {
     a.requests.length = 0;
     await run(a);
   });
-}
-/** Lets the time go on, second by second, and says when a token was asked for. */
-async function watch(t, a, seconds) {
-  const began = Date.now();
-  const asked = [];
-  for (let second = 0; second < seconds; second += 1) {
-    await pass(t, 1_000);
-    if (world.inFlight.some(({ name }) => name === "/token"))
-      asked.push((Date.now() - began) / 1_000);
-    a.waves.length = 0;
-    await a.finish();
-  }
-  return asked;
 }
 
 test("a refresh that fails while the token still works closes nothing", async (t) => {
