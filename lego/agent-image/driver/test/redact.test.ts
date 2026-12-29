@@ -15,6 +15,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
@@ -30,6 +31,32 @@ const joinDeltas = (parts: Record<string, unknown>[]): string =>
     .filter((p) => p.type === "text-delta")
     .map((p) => String(p.delta))
     .join("");
+
+// bex-api's redactor for structured results runs the same cases
+// (TestSecretRedactionMatchesTheDriversFixture), so a result and the
+// transcript replace exactly the same text.
+const fixture = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../backend/internal/agentsessions/testdata/secret-redaction.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+) as {
+  name: string;
+  secrets: [string, string][];
+  input: unknown;
+  want: unknown;
+}[];
+for (const c of fixture) {
+  test(`shared redaction fixture: ${c.name}`, () => {
+    const input = structuredClone(c.input);
+    const got = new SecretRedactor(new Map(c.secrets)).redactValue(input);
+    assert.deepEqual(got, c.want);
+    assert.deepEqual(input, c.input, "the input was changed in place");
+  });
+}
 
 test("secretValuesFromEnv resolves only the named, set env vars", () => {
   const got = secretValuesFromEnv({

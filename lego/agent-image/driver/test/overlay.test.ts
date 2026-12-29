@@ -367,7 +367,7 @@ test("the overlay says a session's secrets are in its environment, naming none",
     });
     assert.match(
       given,
-      /secrets this session was given are in environment variables\. Use them where the task needs them, and keep their values out of commits, pull requests, shared files and your replies\./,
+      /secrets this session was given are in environment variables\. Use them where the task needs them, and keep their values out of commits, pull requests, shared files, structured results and your replies\./,
     );
     assert.doesNotMatch(given, /There is no secret here|STRIPE_KEY|sk-value/);
   }

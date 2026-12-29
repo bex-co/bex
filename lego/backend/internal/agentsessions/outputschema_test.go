@@ -447,9 +447,14 @@ func TestResultReadsTheSameOnEverySurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	setSession(st, id, func(r *store.AgentSession) { r.Phase = PhaseCompleted })
-	want := `{"files_changed":2,"tests_passed":true}`
-	ctx := caller("alice")
+	assertResultOnEverySurface(t, svc, id, `{"files_changed":2,"tests_passed":true}`)
+}
 
+// assertResultOnEverySurface reads a finished session's final result as want
+// on REST (the session and its transcript), GraphQL, MCP and wait.
+func assertResultOnEverySurface(t *testing.T, svc *Service, id, want string) {
+	t.Helper()
+	ctx := caller("alice")
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()

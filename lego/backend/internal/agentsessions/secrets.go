@@ -681,6 +681,45 @@ func (s *Service) withSessionSecrets(ctx context.Context, record store.AgentSess
 	return s.withSecrets(ctx, record.WorkspaceID, record.SecretNames, scoped, inline, env)
 }
 
+// resultSecrets lists the secrets a submitted result is redacted of: those a
+// dispatch would apply now, resolved as withSessionSecrets resolves them, in
+// its order, then any other that the session's latest dispatch applied, which
+// a rescope or a delete since leaves in the sandbox. Both are read because a
+// failed recordAppliedSecrets write leaves AppliedSecrets short. A name with
+// no value left is skipped. A session with neither makes no secret read.
+func (s *Service) resultSecrets(ctx context.Context, record store.AgentSession) ([]secretValue, error) {
+	env, applied, err := s.withSessionSecrets(ctx, record, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]secretValue, 0, len(applied))
+	for _, secret := range applied {
+		out = append(out, secretValue{name: secret.Name, value: env[secret.Name]})
+	}
+	var earlier []string
+	for _, secret := range record.AppliedSecrets {
+		if _, ok := env[secret.Name]; !ok {
+			earlier = append(earlier, secret.Name)
+		}
+	}
+	if len(earlier) == 0 {
+		return out, nil
+	}
+	if s.ModelKeys == nil {
+		return nil, errSessionSecretUnavailable
+	}
+	values, err := s.workspaceSecretValues(ctx, record.WorkspaceID, earlier)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range earlier {
+		if values[name] != "" {
+			out = append(out, secretValue{name: name, value: values[name]})
+		}
+	}
+	return out, nil
+}
+
 // withSecrets resolves secrets into env: each attached name (its inline value
 // wins, else the workspace secret's), plus every scoped secret given
 // (scopedSecretsFor). An attached name that resolves to nothing fails

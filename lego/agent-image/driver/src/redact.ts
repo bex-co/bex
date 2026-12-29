@@ -95,8 +95,10 @@ export class SecretRedactor {
     return out;
   }
 
-  // redactValue returns value itself when nothing in it changed, so a part
-  // without a secret (most tool calls and outputs) is not copied.
+  // redactValue replaces in every string, object keys included, and returns
+  // value itself when nothing in it changed, so a part without a secret (most
+  // tool calls and outputs) is not copied. bex-api redacts a structured result
+  // the same way (agentsessions/redact.go); one fixture holds the two to it.
   redactValue(value: unknown): unknown {
     if (typeof value === "string") return this.redactString(value);
     if (Array.isArray(value)) {
@@ -104,15 +106,14 @@ export class SecretRedactor {
       return out.some((item, i) => item !== value[i]) ? out : value;
     }
     if (value && typeof value === "object") {
-      let out: Record<string, unknown> | undefined;
-      for (const [key, item] of Object.entries(value)) {
+      let changed = false;
+      const entries = Object.entries(value).map(([key, item]) => {
+        const redactedKey = this.redactString(key);
         const redacted = this.redactValue(item);
-        if (redacted !== item) {
-          out ??= { ...(value as Record<string, unknown>) };
-          out[key] = redacted;
-        }
-      }
-      return out ?? value;
+        changed ||= redactedKey !== key || redacted !== item;
+        return [redactedKey, redacted] as const;
+      });
+      return changed ? Object.fromEntries(entries) : value;
     }
     return value;
   }

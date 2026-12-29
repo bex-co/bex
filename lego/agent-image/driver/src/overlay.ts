@@ -114,7 +114,7 @@ function oauthLine(): string {
 function credentialsLine(context: OverlayContext, kinds: string): string {
   const outside = `- ${kinds} credentials are injected outside the sandbox.`;
   return context.secretValues?.size
-    ? `${outside} The secrets this session was given are in environment variables. Use them where the task needs them, and keep their values out of commits, pull requests, shared files and your replies.`
+    ? `${outside} The secrets this session was given are in environment variables. Use them where the task needs them, and keep their values out of commits, pull requests, shared files, structured results and your replies.`
     : `${outside} There is no secret here for you to protect, rotate or print.`;
 }
 

@@ -1,6 +1,6 @@
 # ADR098 — Cloud Agent secrets: workspace agent secrets and inline session secrets
 
-**Status:** Accepted, 2026-11-05. Implemented by w9-routine/m174. Amended 2026-11-13 by w9-routine/m385: [D9 — Scopes](#d9--scopes-secrets-that-apply-without-being-named). Amended 2026-12-28: a secret can leave the sandbox ([Consequences](#consequences)), and it stays set for the whole sandbox, which differs from Devin ([D5](#a-secret-is-set-for-the-whole-sandbox-not-for-one-command-divergence-from-devin-2026-12-28)).
+**Status:** Accepted, 2026-11-05. Implemented by w9-routine/m174. Amended 2026-11-13 by w9-routine/m385: [D9 — Scopes](#d9--scopes-secrets-that-apply-without-being-named). Amended 2026-12-28: a secret can leave the sandbox ([Consequences](#consequences)), and it stays set for the whole sandbox, which differs from Devin ([D5](#a-secret-is-set-for-the-whole-sandbox-not-for-one-command-divergence-from-devin-2026-12-28)). Amended 2026-12-29: bex-api redacts structured results, and both redactors replace object keys too ([D6](#d6--redaction-before-persistence)).
 
 **Source:** w9-routine/m174, the top Devin gap in ADR094's 2026-11-02 gap list. A customer has to be able to give an agent session the API keys it needs, for example for integration tests or a third-party API, without putting them in the repo or the prompt.
 
@@ -110,10 +110,16 @@ It would also break work that runs today:
 The driver redacts at its single publication choke point, before a part reaches the live stream, the gateway's durable transcript tee or the turn log:
 
 - **Which values.** The driver reads the names from `BEX_AGENT_SECRET_NAMES` and their values from its own env.
-- **What it replaces.** In every string field of a part, recursively, it replaces each value with `[redacted:NAME]`. It also replaces the value's standard base64, unpadded base64, base64url, URL encoding and JSON-escaped forms.
+- **What it replaces.** In every string of a part, recursively and object keys included, it replaces each value with `[redacted:NAME]`. It also replaces the value's standard base64, unpadded base64, base64url, URL encoding and JSON-escaped forms. The longest of these is replaced first. Numbers, booleans and null are left as they are.
 - **Text and reasoning deltas.** A value can be split across two deltas. The driver holds back any tail that could be the start of a value, and releases it at the block's end.
 - **Failure messages.** The failure message in the status file is redacted too.
 - **Short values.** A value shorter than 4 characters is not redacted, because scrubbing every `abc` would destroy the transcript and protect nothing.
+- **Structured results.** _Added 2026-12-29._ A result ([ADR094 D5](ADR094-coding-agent-mcp.md#d5--structured-output-through-the-in-sandbox-bex-mcp-server)) reaches bex-api from the `submit_result` tool, a process the coding agent starts without the secrets, so bex-api redacts it before it stores it, by the same rules. The values are those of the secrets the turn's dispatch applied and of those a dispatch would apply now, read from OpenBao when the result arrives; a session given no secret reads none. The stored row, the REST, GraphQL and MCP reads and the turn webhook then all carry the redacted copy.
+  - A result whose redacted copy no longer matches the turn's `outputSchema` is refused `schema_mismatch`, and one that grows past 256 KiB `too_large`, so the agent can submit it again without the value.
+  - When the values cannot be read, the submission is refused `unavailable` and nothing is stored.
+  - A workspace secret rotated while the turn runs is replaced by its new value only.
+  - One fixture, `lego/backend/internal/agentsessions/testdata/secret-redaction.json`, runs against both redactors, so they replace exactly the same text.
+  - Devin's public docs say nothing on whether a secret's value is kept out of `structured_output`; its `session_secrets[].sensitive` flag (default true) is undocumented (create-session reference, read 2026-12-29). bex redacts results as it redacts the transcript.
 
 Redaction is best-effort against an agent that transforms a value in some other way, for example by printing it reversed. The guarantee covers the value as the agent received it and its cheap encodings. bex-api never logs a value: dispatch logs record the session id and the failure code only.
 

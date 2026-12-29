@@ -18,6 +18,8 @@ package agentsessions
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log"
 	"strings"
 
@@ -77,7 +79,11 @@ func (s *Service) SubmitResult(ctx context.Context, envelope agentsession.Result
 	if problems := checkResult(schema, envelope.Result); len(problems) > 0 {
 		return agentsession.ResultResponse{}, agentsession.NewResultError(agentsession.ResultSchemaMismatch, strings.Join(problems, "; "))
 	}
-	stored, err := s.Store.RecordAgentSessionResult(ctx, record.ID, record.Turns, envelope.Result, envelope.Final)
+	result, err := s.redactResult(ctx, record, schema, envelope.Result)
+	if err != nil {
+		return agentsession.ResultResponse{}, err
+	}
+	stored, err := s.Store.RecordAgentSessionResult(ctx, record.ID, record.Turns, result, envelope.Final)
 	if err != nil {
 		log.Printf("agent-session result: store failed (session=%s): %v", record.ID, err)
 		return agentsession.ResultResponse{}, agentsession.NewResultError(agentsession.ResultUnavailable, "the result could not be stored")
@@ -86,4 +92,36 @@ func (s *Service) SubmitResult(ctx context.Context, envelope agentsession.Result
 		return agentsession.ResultResponse{}, agentsession.NewResultError(agentsession.ResultForbidden, "this session is no longer running this turn")
 	}
 	return agentsession.ResultResponse{Accepted: true, Final: envelope.Final}, nil
+}
+
+// redactResult replaces each session secret's value in a result with
+// [redacted:NAME], as the driver does in the transcript (ADR098 D6), so that
+// the stored row, every read and the turn webhook carry the same clean copy.
+// A result with no value in it is kept as submitted. One that changed must
+// still match the turn's schema and the size limit, or it is refused: the
+// agent can then submit it without the value. When the values cannot be
+// read, nothing is stored.
+func (s *Service) redactResult(ctx context.Context, record store.AgentSession, schema, result json.RawMessage) (json.RawMessage, error) {
+	secrets, err := s.resultSecrets(ctx, record)
+	if err != nil {
+		log.Printf("agent-session result: secrets unreadable (session=%s): %v", record.ID, err)
+		return nil, agentsession.NewResultError(agentsession.ResultUnavailable, "the session's secrets could not be read")
+	}
+	redactor := newSecretRedactor(secrets)
+	if len(redactor) == 0 {
+		return result, nil
+	}
+	redacted, changed := redactor.redact(jsonValue(result))
+	if !changed {
+		return result, nil
+	}
+	out, _ := json.Marshal(redacted) // a value decoded from JSON always encodes
+	const replaced = "with each session secret's value replaced by [redacted:NAME], "
+	if len(out) > agentsession.MaxResultBytes {
+		return nil, agentsession.NewResultError(agentsession.ResultTooLarge, fmt.Sprintf(replaced+"the result is %d bytes", len(out)))
+	}
+	if problems := checkResult(schema, out); len(problems) > 0 {
+		return nil, agentsession.NewResultError(agentsession.ResultSchemaMismatch, replaced+"the result no longer matches the output schema: "+strings.Join(problems, "; "))
+	}
+	return out, nil
 }
