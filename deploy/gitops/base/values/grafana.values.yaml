@@ -3026,7 +3026,7 @@ dashboards:
              "targets": [
                 {
                  "refId": "A",
-                 "expr": "count((certmanager_certificate_ready_status{condition=\"True\"} == 0) unless certmanager_certificate_ready_status{condition=\"True\", namespace=~\"tea-.*\", name=~\".+-tls-.+\", name!~\".*-tls-.*onbex\\\\.co.*\"}) or (count(up{job=\"cert-manager\"} == 1) * 0)",
+                 "expr": "count((certmanager_certificate_ready_status{condition=\"True\"} == 0) unless certmanager_certificate_ready_status{condition=\"True\", namespace=~\"tea-.*\", name=~\"tea-.+-tls(-.+)?\"}) or (count(up{job=\"cert-manager\"} == 1) * 0)",
                  "legendFormat": "not Ready"
                 }
               ]
@@ -3056,7 +3056,7 @@ dashboards:
              "targets": [
                 {
                  "refId": "A",
-                 "expr": "count(certmanager_certificate_ready_status{condition=\"True\", namespace=~\"tea-.*\", name=~\".+-tls-.+\", name!~\".*-tls-.*onbex\\\\.co.*\"} == 0) or (count(up{job=\"cert-manager\"} == 1) * 0)",
+                 "expr": "count(certmanager_certificate_ready_status{condition=\"True\", namespace=~\"tea-.*\", name=~\"tea-.+-tls(-.+)?\"} == 0) or (count(up{job=\"cert-manager\"} == 1) * 0)",
                  "legendFormat": "tenant certs not Ready"
                 }
               ]
@@ -4809,7 +4809,7 @@ dashboards:
              "targets": [
                 {
                  "refId": "A",
-                 "expr": "(time() - (certmanager_certificate_renewal_timestamp_seconds > 0) > 0) unless on (namespace, name) certmanager_certificate_ready_status{condition=\"True\", namespace=~\"tea-.*\", name=~\".+-tls-.+\", name!~\".*-tls-.*onbex\\\\.co.*\"}",
+                 "expr": "(time() - (certmanager_certificate_renewal_timestamp_seconds > 0) > 0) unless on (namespace, name) certmanager_certificate_ready_status{condition=\"True\", namespace=~\"tea-.*\", name=~\"tea-.+-tls(-.+)?\"}",
                  "legendFormat": "{{namespace}}/{{name}}"
                 }
               ]

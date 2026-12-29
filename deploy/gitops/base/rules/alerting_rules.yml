@@ -809,27 +809,24 @@ groups:
       # everything a not-Ready cert can be EXCEPT a tenant's own
       # custom-domain cert, which is customer-side DNS and handled by
       # the info-level (never paged) TenantCustomDomainCertNotReady
-      # below. The `unless` subtracts exactly that tenant custom-domain
-      # series set. A tenant's platform host cert is NOT subtracted, so
-      # bex still pages on its own "*.onbex.co" issuance: the operator
-      # names the first/platform host "<app>-tls" (no host suffix, so it
-      # fails the name=~".+-tls-.+" match) and a "<sub>.onbex.co" host
-      # that lands as a later cert ("<app>-tls-<sub>.onbex.co") is kept
-      # by the name!~onbex.co guard. (lego/types v1alpha1.TLSSecretName;
-      # "onbex.co" is BEX_BASE_DOMAIN — keep in sync.)
-      # A wildcard custom domain is the tenant's too, whatever its name:
-      # alone on an App it is the first host and so "<app>-tls". Only such
-      # domains use the issuer letsencrypt-dns01-delegated, and it fails
-      # when the tenant's _acme-challenge CNAME is wrong. bex's own side of
-      # it, the bexdns.com domain and its token, is what
-      # scripts/ops/wildcard-delegation-liveness.sh watches (w4/881).
+      # below. The `unless` subtracts exactly that series set: every App
+      # certificate in a tenant's namespace. An App's name starts with its
+      # workspace id (tea-…), and its certificates are "<app>-tls" for its
+      # first host and "<app>-tls-<host>" for the others (lego/types
+      # v1alpha1.TLSSecretName). None is bex's: a "<slug>.onbex.co" host
+      # takes the platform's wildcard and orders no certificate (w4/650),
+      # so even "<app>-tls" is a custom domain's (w4/883). What bex owns in
+      # those namespaces still pages: the public datastores'
+      # "dpg-…-public-tls" and "red-…-kv-tls".
+      # A wildcard custom domain fails when the tenant's _acme-challenge
+      # CNAME is wrong. bex's own side of it, the bexdns.com domain and its
+      # token, is what scripts/ops/wildcard-delegation-liveness.sh watches
+      # (w4/881).
       - alert: CertificateNotReady
         expr: |
           (certmanager_certificate_ready_status{condition="True"} == 0)
           unless
-          certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"}
-          unless
-          certmanager_certificate_ready_status{condition="True", issuer_name="letsencrypt-dns01-delegated"}
+          certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~"tea-.+-tls(-.+)?"}
         for: 15m
         labels:
           severity: warning
@@ -837,8 +834,8 @@ groups:
           summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} is not Ready"
           description: "cert-manager Certificate has been not-Ready for >15m (issuance/renewal failing). Debug: kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }}; kubectl -n {{ $labels.namespace }} get certificaterequest,order,challenge"
 
-      # A tenant's CUSTOM-domain cert (namespace tea-*, secret
-      # "<app>-tls-<host>" for a non-onbex.co host) stuck not-Ready is
+      # A tenant's CUSTOM-domain cert (namespace tea-*, secret "<app>-tls"
+      # or "<app>-tls-<host>", as above) stuck not-Ready is
       # almost always customer-actionable: the domain's DNS isn't
       # pointing at bex (e.g. the apex is proxied through Cloudflare), so
       # the ACME HTTP-01 solver is never reached (404) and issuance
@@ -851,11 +848,7 @@ groups:
       # issuance (DNS propagation + ACME) isn't flagged as stuck.
       - alert: TenantCustomDomainCertNotReady
         expr: |
-          (
-            certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"}
-            or
-            certmanager_certificate_ready_status{condition="True", issuer_name="letsencrypt-dns01-delegated"}
-          ) == 0
+          certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~"tea-.+-tls(-.+)?"} == 0
         for: 1h
         labels:
           severity: info
@@ -881,9 +874,7 @@ groups:
             and on (namespace, name) certmanager_certificate_ready_status{condition="True"} == 1
           )
           unless on (namespace, name)
-          certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"}
-          unless on (namespace, name)
-          certmanager_certificate_ready_status{condition="True", issuer_name="letsencrypt-dns01-delegated"}
+          certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~"tea-.+-tls(-.+)?"}
         for: 1h
         labels:
           severity: warning
@@ -899,9 +890,7 @@ groups:
         expr: |
           (time() - (certmanager_certificate_renewal_timestamp_seconds > 0) > 86400)
           unless on (namespace, name)
-          certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"}
-          unless on (namespace, name)
-          certmanager_certificate_ready_status{condition="True", issuer_name="letsencrypt-dns01-delegated"}
+          certmanager_certificate_ready_status{condition="True", namespace=~"tea-.*", name=~"tea-.+-tls(-.+)?"}
         for: 15m
         labels:
           severity: critical
@@ -944,11 +933,7 @@ groups:
       # visible, never paged).
       - alert: TenantCustomDomainCertExpiringSoon
         expr: |
-          (
-            certmanager_certificate_expiration_timestamp_seconds{namespace=~"tea-.*", name=~".+-tls-.+", name!~".*-tls-.*onbex\\.co.*"}
-            or
-            certmanager_certificate_expiration_timestamp_seconds{issuer_name="letsencrypt-dns01-delegated"}
-          ) - time() < (14 * 24 * 3600)
+          (certmanager_certificate_expiration_timestamp_seconds{namespace=~"tea-.*", name=~"tea-.+-tls(-.+)?"} - time()) < (14 * 24 * 3600)
           and on (namespace, name) certmanager_certificate_ready_status{condition="True"} == 1
         for: 1h
         labels:
