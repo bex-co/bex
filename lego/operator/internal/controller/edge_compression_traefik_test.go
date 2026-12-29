@@ -275,10 +275,11 @@ func startEdgeOrigin(t *testing.T, handler http.Handler) int {
 // arguments (a local plugin's mount and flags). readyPath answers
 // readyStatus, 200 when unset, once the router serves. tls adds a websecure
 // entrypoint whose TLS router carries the same chain, as Traefik's TLS
-// sibling of each Ingress rule does.
+// sibling of each Ingress rule does. other is the chain of the TLS router of
+// a second service, other.onbex.co, when a gate needs one.
 type edgeTraefikConfig struct {
 	label                   string
-	chain                   []string
+	chain, other            []string
 	middlewares             map[string]any
 	dockerArgs, traefikArgs []string
 	readyPath               string
@@ -312,14 +313,20 @@ func runWebServiceEdge(t *testing.T, label, readyPath string, origin http.Handle
 // base URL, and with cfg.tls its HTTPS one, once cfg.readyPath is routed.
 func runEdgeTraefik(t *testing.T, originPort int, cfg edgeTraefikConfig) (base, tlsBase string) {
 	t.Helper()
-	router := func(entryPoint string) map[string]any {
-		return map[string]any{"rule": "PathPrefix(`/`)", "service": "origin", "middlewares": cfg.chain, "entryPoints": []string{entryPoint}}
+	router := func(entryPoint, rule string, chain []string) map[string]any {
+		return map[string]any{"rule": rule, "service": "origin", "middlewares": chain, "entryPoints": []string{entryPoint}}
 	}
-	routers := map[string]any{"web": router("web")}
+	routers := map[string]any{"web": router("web", "PathPrefix(`/`)", cfg.chain)}
 	if cfg.tls {
-		secure := router("websecure")
-		secure["tls"] = map[string]any{}
-		routers["websecure"] = secure
+		routers["websecure"] = router("websecure", "PathPrefix(`/`)", cfg.chain)
+		if cfg.other != nil {
+			routers["other"] = router("websecure", "Host(`other.onbex.co`)", cfg.other)
+		}
+		for _, name := range []string{"websecure", "other"} {
+			if secure, ok := routers[name].(map[string]any); ok {
+				secure["tls"] = map[string]any{}
+			}
+		}
 	}
 	routing := map[string]any{
 		"routers": routers,

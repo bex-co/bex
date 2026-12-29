@@ -5731,8 +5731,10 @@ func dropsRndrID(app *appv1alpha1.App) bool {
 // redirect holds an HTTPS request's body until it is whole, as Render's
 // edge does, and the body takes that workspace's share of the edge pod's
 // room, so one workspace's uploads cannot fill it for the others
-// (w37/m1148, the plugin's hold.go). A plugin from before the field
-// ignores it, so the two roll out in either order.
+// (w37/m1148, the plugin's hold.go). The memory its answers' codecs hold
+// takes the same workspace's share of theirs (deploy/traefik/
+// traefik-patches/0013). A plugin from before the field ignores it, so the
+// two roll out in either order.
 func httpsRedirectSpecFor(app *appv1alpha1.App) map[string]any {
 	static := app.Spec.Type == appv1alpha1.TypeStaticSite
 	drop := dropsRndrID(app)
@@ -5748,8 +5750,8 @@ func httpsRedirectSpecFor(app *appv1alpha1.App) map[string]any {
 	return inWorkspace(spec, app.Namespace)
 }
 
-// inWorkspace is a redirect spec with the workspace its held bodies count
-// against.
+// inWorkspace is a redirect spec with the workspace its held bodies and its
+// answers' codecs count against.
 func inWorkspace(spec map[string]any, workspace string) map[string]any {
 	config := maps.Clone(spec[traefikPluginKey].(map[string]any)[clientIPHeadersPluginKey].(map[string]any))
 	config["workspace"] = workspace
