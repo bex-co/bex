@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n, { ensureLanguage } from "@/i18n/init";
 import { HAPanel } from "@/features/databases/components/ha-panel";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
@@ -96,6 +97,10 @@ beforeEach(() => {
   mutate.mockReset();
   mutate.mockResolvedValue({ data: {} });
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
+});
+
+afterEach(async () => {
+  await i18n.changeLanguage("en");
 });
 
 describe("HAPanel plan requirement (w8/m43)", () => {
@@ -387,6 +392,49 @@ describe("HAPanel high availability switch (w2/m171)", () => {
     expect(
       screen.queryByRole("button", { name: "Enable high availability" }),
     ).toBeNull();
+  });
+
+  // The standby runs in the primary's data center, where Render runs it in
+  // another zone: a signed-off divergence (ADR018 § Managed Postgres), so the
+  // dialog says it in every language, in the public docs' words (w6/285).
+  it.each([
+    [
+      "en",
+      "The standby then runs in the same data center as the primary, on another node.",
+    ],
+    [
+      "de",
+      "Danach läuft der Standby im selben Rechenzentrum wie der Primary, auf einem anderen Node.",
+    ],
+    [
+      "es",
+      "Después, la réplica en espera se ejecuta en el mismo centro de datos que el primario, en otro nodo.",
+    ],
+    [
+      "ja",
+      "その後、スタンバイがプライマリと同じデータセンターの別のノードで稼働します。",
+    ],
+    [
+      "ko",
+      "이후 대기 인스턴스가 프라이머리와 같은 데이터 센터의 다른 노드에서 실행됩니다.",
+    ],
+    [
+      "pt",
+      "Depois, o standby roda no mesmo centro de dados do primário, em outro nó.",
+    ],
+    [
+      "ru",
+      "Затем резервный инстанс работает в том же дата-центре, что и основной, на другом узле.",
+    ],
+    ["zh", "之后，备用实例将在与主实例同一数据中心的另一节点上运行。"],
+  ] as const)("says where the standby runs in %s", async (lng, sentence) => {
+    await ensureLanguage(lng);
+    await i18n.changeLanguage(lng);
+    render(
+      <HAPanel database={{ ...DATABASE, plan: "pro" }} refetch={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole("switch"));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(sentence);
   });
 
   // Render bills the standby with "the same compute plan and storage as your

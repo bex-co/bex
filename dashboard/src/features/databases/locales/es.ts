@@ -529,7 +529,7 @@ const esDatabases: Record<string, string> = {
     "La alta disponibilidad se está desactivando. Se está quitando la réplica en espera.",
   "databases.haEnableTitle": "¿Habilitar la alta disponibilidad en {name}?",
   "databases.haEnableBody":
-    "Habilitar HA requiere reiniciar la base de datos. Tu base de datos no estará disponible temporalmente (normalmente menos de cinco minutos). Después, la réplica en espera se ejecuta en otro nodo con el mismo plan de cómputo y almacenamiento que el primario, toma el relevo automáticamente si el primario deja de estar disponible durante 30 segundos y se factura igual que el primario.",
+    "Habilitar HA requiere reiniciar la base de datos. Tu base de datos no estará disponible temporalmente (normalmente menos de cinco minutos). Después, la réplica en espera se ejecuta en el mismo centro de datos que el primario, en otro nodo. Tiene el mismo plan de cómputo y almacenamiento que el primario, toma el relevo automáticamente si el primario deja de estar disponible durante 30 segundos y se factura igual que el primario.",
   "databases.haEnablePrice": "La réplica en espera añade {price}.",
   "databases.haEnableConfirm": "Habilitar HA",
   "databases.haDisableTitle": "¿Deshabilitar la alta disponibilidad en {name}?",

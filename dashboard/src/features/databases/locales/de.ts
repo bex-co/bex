@@ -523,7 +523,7 @@ const deDatabases: Record<string, string> = {
     "Hochverfügbarkeit wird ausgeschaltet. Der Standby wird entfernt.",
   "databases.haEnableTitle": "Hochverfügbarkeit für {name} aktivieren?",
   "databases.haEnableBody":
-    "Das Aktivieren von HA erfordert einen Neustart der Datenbank. Deine Datenbank ist vorübergehend nicht verfügbar (meist weniger als fünf Minuten). Danach läuft der Standby auf einem anderen Node mit demselben Compute-Plan und Speicher wie der Primary, übernimmt automatisch, sobald der Primary 30 Sekunden lang nicht verfügbar war, und wird wie der Primary abgerechnet.",
+    "Das Aktivieren von HA erfordert einen Neustart der Datenbank. Deine Datenbank ist vorübergehend nicht verfügbar (meist weniger als fünf Minuten). Danach läuft der Standby im selben Rechenzentrum wie der Primary, auf einem anderen Node. Er hat denselben Compute-Plan und Speicher wie der Primary, übernimmt automatisch, sobald der Primary 30 Sekunden lang nicht verfügbar war, und wird wie der Primary abgerechnet.",
   "databases.haEnablePrice": "Der Standby kostet zusätzlich {price}.",
   "databases.haEnableConfirm": "HA aktivieren",
   "databases.haDisableTitle": "Hochverfügbarkeit für {name} deaktivieren?",

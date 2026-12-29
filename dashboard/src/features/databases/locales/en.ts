@@ -1709,9 +1709,9 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haEnableBody": {
     message:
-      "Enabling HA requires a database restart. Your database will be unavailable temporarily (usually for less than five minutes). The standby then runs on another node with the same compute plan and storage as the primary, takes over automatically once the primary has been unavailable for 30 seconds, and is billed like the primary.",
+      "Enabling HA requires a database restart. Your database will be unavailable temporarily (usually for less than five minutes). The standby then runs in the same data center as the primary, on another node. It has the same compute plan and storage as the primary, takes over automatically once the primary has been unavailable for 30 seconds, and is billed like the primary.",
     description:
-      "HA enable confirmation body: Render's restart warning, then the standby's plan and storage (w6/m1093) and when it takes over (w6/m1094)",
+      "HA enable confirmation body: Render's restart warning, then where the standby runs (w6/285), its plan and storage (w6/m1093) and when it takes over (w6/m1094)",
   },
   "databases.haEnablePrice": {
     message: "The standby adds {price}.",

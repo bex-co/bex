@@ -42,7 +42,7 @@
   - A same-workspace client can no longer read a standby whose data may be stale.
 - **Why now:** HA is a paid feature, and w5/m1057 has just hardened its failover API. Waiting 30 seconds is the parity-first choice. It costs up to about 30 seconds more downtime in a real outage, which is what Render's customers get.
 - **Render parity task included (t006):** REST, GraphQL and MCP keep their shape. The behavior and any dashboard text about automatic failover must match Render.
-- **Not here:** zone separation of the standby, which needs the user's decision ([285](../../285.md)).
+- **Not here:** zone separation of the standby, which needs the user's decision ([285](../285.md)).
 
 ## Progress
 
