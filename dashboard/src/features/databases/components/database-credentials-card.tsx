@@ -353,6 +353,7 @@ function NewDefaultCredential({
             <Button
               variant="outline"
               size="sm"
+              wrap
               disabled={disabledReason !== undefined}
             >
               <Plus />

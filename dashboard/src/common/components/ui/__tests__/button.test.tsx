@@ -54,6 +54,29 @@ describe("Button", () => {
     expect(screen.getByRole("button")).toHaveClass("custom-class");
   });
 
+  // w6/488: a label wider than its card wraps instead of running past the
+  // edge, and one that fits keeps its size's height.
+  it.each([
+    ["default", "h-9", "min-h-9"],
+    ["sm", "h-8", "min-h-8"],
+    ["lg", "h-10", "min-h-10"],
+  ] as const)("wraps its label at size %s only on request", (size, h, minH) => {
+    const { rerender } = render(<Button size={size}>Click me</Button>);
+    const button = screen.getByRole("button");
+    expect(button).toHaveClass("whitespace-nowrap", "shrink-0", h);
+
+    rerender(
+      <Button size={size} wrap>
+        Click me
+      </Button>,
+    );
+    expect(button).toHaveClass("whitespace-normal", "shrink", "h-auto", minH);
+    expect(button).not.toHaveClass("whitespace-nowrap");
+    expect(button).not.toHaveClass("shrink-0");
+    expect(button).not.toHaveClass(h);
+    expect(button).not.toHaveAttribute("wrap");
+  });
+
   it("should render with variant styles", () => {
     render(<Button variant="outline">Click me</Button>);
     const button = screen.getByRole("button");

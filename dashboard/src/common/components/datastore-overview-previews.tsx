@@ -128,9 +128,9 @@ function DatabaseReadReplicasPreview() {
   const { t } = useTranslations();
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-sm font-medium">{t("databases.haReadReplicas")}</p>
-        <Button variant="outline" size="sm" disabled>
+        <Button variant="outline" size="sm" wrap disabled>
           <Plus />
           {t("databases.haAddReplica")}
         </Button>
@@ -225,12 +225,12 @@ export function DatastoreConnectionsPreview({ kind }: { kind: DatastoreKind }) {
             <p className="text-sm text-muted-foreground">
               {t("keyvalue.internalAuthOff")}
             </p>
-            <Button variant="outline" size="sm" disabled>
+            <Button variant="outline" size="sm" wrap disabled>
               {t("keyvalue.internalAuthEnable")}
             </Button>
           </div>
         ) : null}
-        <Button disabled>
+        <Button wrap disabled>
           <Eye />
           {t(copy.reveal)}
         </Button>

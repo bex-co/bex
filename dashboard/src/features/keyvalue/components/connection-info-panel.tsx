@@ -105,6 +105,7 @@ export function ConnectionInfoPanel({
         ) : (
           <PermissionTooltip reason={gate.reason}>
             <Button
+              wrap
               onClick={() => void reveal()}
               disabled={loading || gate.disabled}
             >
@@ -157,6 +158,7 @@ function InternalAuthSection({
         <Button
           variant="outline"
           size="sm"
+          wrap
           onClick={() => setOpen(true)}
           disabled={loading || !capabilities.canCreate || reason != null}
         >

@@ -108,6 +108,12 @@ const addButton = () =>
 // Credential Rotation with Render's description; the IP allow list is the
 // Networking card's, and this card reads nothing of it.
 describe("DatabaseCredentialsCard", () => {
+  // w6/488: at 320 px the Russian label is wider than the card.
+  it("wraps New default credential inside its card", () => {
+    renderPanel();
+    expect(addButton()).toHaveClass("whitespace-normal");
+  });
+
   it("is Render's Credential Rotation card, with no allow list", () => {
     credentials = [cred("shop_user", true)];
     renderPanel();

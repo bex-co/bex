@@ -112,6 +112,7 @@ export function ConnectionInfoPanel({
         ) : (
           <PermissionTooltip reason={gate.reason}>
             <Button
+              wrap
               onClick={() => {
                 readWhilePublic.current = isPublic;
                 void reveal();

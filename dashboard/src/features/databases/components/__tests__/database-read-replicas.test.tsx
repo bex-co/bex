@@ -120,6 +120,17 @@ describe("DatabaseReadReplicas", () => {
     expect(screen.getByText("No named read replicas.")).toBeInTheDocument();
   });
 
+  // w6/488: at 320 px the Russian button is wider than the card, and beside a
+  // button most languages' labels broke inside their words.
+  it("gives Add read replica its own line, wrapped inside the card", () => {
+    render(<DatabaseReadReplicas database={DATABASE} />);
+    const add = screen.getByRole("button", { name: "Add read replica" });
+    expect(add).toHaveClass("whitespace-normal");
+    expect(screen.getByText("Read replicas").parentElement).toHaveClass(
+      "flex-wrap",
+    );
+  });
+
   it("adds a replica by sending the whole set", async () => {
     render(<DatabaseReadReplicas database={WITH_REPLICA} />);
     await openAddWith("r2");

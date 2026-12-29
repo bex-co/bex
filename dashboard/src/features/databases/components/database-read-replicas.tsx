@@ -134,12 +134,15 @@ export function DatabaseReadReplicas({
   return (
     <>
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-4">
+        {/* The button takes its own line where the two do not fit: beside it,
+            the label broke inside its words at 320 px (w6/488). */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <p className="text-sm font-medium">{t("databases.haReadReplicas")}</p>
           <PermissionTooltip reason={addDisabledReason}>
             <Button
               variant="outline"
               size="sm"
+              wrap
               disabled={createDenied || addBlock != null || savingReplicas}
               onClick={() => {
                 setNewName("");

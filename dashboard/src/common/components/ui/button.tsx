@@ -28,7 +28,17 @@ const buttonVariants = cva(
         "icon-sm": "size-8",
         "icon-lg": "size-10",
       },
+      // For a label some language makes wider than its card on a phone
+      // (w6/488). The size's height is the floor, so one line keeps its box.
+      wrap: {
+        true: "h-auto shrink text-left whitespace-normal",
+      },
     },
+    compoundVariants: [
+      { wrap: true, size: "default", class: "min-h-9 py-1.5" },
+      { wrap: true, size: "sm", class: "min-h-8 py-1" },
+      { wrap: true, size: "lg", class: "min-h-10 py-2" },
+    ],
     defaultVariants: {
       variant: "default",
       size: "default",
@@ -40,6 +50,7 @@ function Button({
   className,
   variant,
   size,
+  wrap,
   asChild = false,
   loading = false,
   disabled,
@@ -57,7 +68,7 @@ function Button({
     <Comp
       data-slot="button"
       className={cn(
-        buttonVariants({ variant, size, className }),
+        buttonVariants({ variant, size, wrap, className }),
         isLoading && "relative",
       )}
       disabled={disabled || loading}

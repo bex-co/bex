@@ -267,7 +267,11 @@ describe("datastore Details and Connections previews (w4/298)", () => {
         hidden: true,
       }) as HTMLButtonElement[];
       expect(buttons.length).toBeGreaterThan(0);
-      for (const button of buttons) expect(button.disabled).toBe(true);
+      for (const button of buttons) {
+        expect(button.disabled).toBe(true);
+        // At 320 px some languages' labels are wider than the card (w6/488).
+        expect(button).toHaveClass("whitespace-normal");
+      }
     });
   }
 });
