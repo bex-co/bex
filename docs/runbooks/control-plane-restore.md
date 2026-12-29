@@ -207,18 +207,23 @@ A new cluster's Loki starts empty, so every workspace reads only what was logged
 
 2. Check in the dashboard that a service which existed before the rebuild shows log lines from before it.
 
-3. Protect the new volumes. A new volume has no delete protection, and its PersistentVolume's reclaim policy is `Delete`, so removing the claim would destroy the logs, or the metrics, with it:
+3. The new cluster needs its own `monitoring/loki-backup-s3` before its backups run ([ADR031 § Log store](../ADR031-platform-data-backup.md#log-store)). It carries on in the same bucket: what the old cluster wrote stays until it is 30 days old.
 
-   ```bash
-   for claim in storage-loki-0 prometheus-server; do
-     hcloud volume list -l "pvc-namespace=monitoring,pvc-name=$claim" -o noheader -o columns=id,name,server,protection
-   done
-   hcloud volume enable-protection <id> delete   # for each volume of the new cluster
-   ```
+## 8. Protect the log and metrics volumes
 
-   A planned removal lifts it first, with `hcloud volume disable-protection <id> delete`.
+Do this as soon as Loki and Prometheus run, whether or not step 7 can: a new volume has no delete protection, and its PersistentVolume's reclaim policy is `Delete`, so removing the claim would destroy the logs, or the metrics, with it. With `HCLOUD_TOKEN` set:
 
-4. The new cluster needs its own `monitoring/loki-backup-s3` before its backups run ([ADR031 § Log store](../ADR031-platform-data-backup.md#log-store)). It carries on in the same bucket: what the old cluster wrote stays until it is 30 days old.
+```bash
+for claim in storage-loki-0 prometheus-server; do
+  hcloud volume list -l "pvc-namespace=monitoring,pvc-name=$claim" -o noheader -o columns=id,name,server,protection
+done
+hcloud volume enable-protection <id> delete   # for each volume attached to a server of the new cluster
+```
+
+List them again: the last column of both now reads `delete`. The volume can still move to another node and grow.
+
+- **A planned removal** lifts it first, with `hcloud volume disable-protection <id> delete`.
+- **Before you delete a volume the old cluster left**, look for its id on the board: `git grep <id> -- .pm`. The protection does not say who still needs the volume. Example, 2026-12-28: the old cluster's metrics volume was deleted with its other volumes while two items still relied on it, and the last 70 minutes of the old cluster's metrics, which nobody had copied, went with it.
 
 ## A backup, or an installation, older than 2026-12-14
 

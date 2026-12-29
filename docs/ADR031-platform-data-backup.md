@@ -19,6 +19,8 @@
 
 The platform stores and paid KeyValue backups use the same Wasabi/Hetzner Object Storage bucket (`bex-tfstate`) under separate store/server prefixes. Credentials come from out-of-band Secrets (never in git), following the same pattern as `etcd-backup-s3` / `openbao-backup-s3`. Free KeyValue instances are deliberately PVC-only and have no off-cluster recovery point.
 
+**Loki's and Prometheus's production volumes are delete-protected at Hetzner** (since 2026-12-29; the claims `monitoring/storage-loki-0` and `monitoring/prometheus-server`). Until each store's first backup has run, its volume holds the only copy, and its PersistentVolume's reclaim policy is `Delete`. The protection refuses a deletion, by hand or with the claim, and nothing else. Lift it before a planned removal with `hcloud volume disable-protection <id> delete`. A new cluster's volumes start without it, so [a rebuild sets it again](runbooks/control-plane-restore.md#8-protect-the-log-and-metrics-volumes).
+
 ## Encryption + credential scoping (ADR050)
 
 [ADR050-encrypted-platform-backups.md](ADR050-encrypted-platform-backups.md) adds two orthogonal protections over everything above; both are **opt-in** (unset ⇒ byte-identical to the pre-ADR050 behavior described in this doc):
