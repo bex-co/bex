@@ -178,7 +178,8 @@ spec:
               # cross-origin GraphQL calls. Only the dashboard origin —
               # localhost:5173 was dropped (codex-security 2026-08 F10): the
               # supported "local dev against prod" workflow tunnels through
-              # vite.config.ts's same-origin /graphql proxy (dashboard/.env.example
+              # the dev server's same-origin /graphql proxy
+              # (dashboard/server/dev-proxy.ts; dashboard/.env.example
               # documents exactly this), so the loopback entry granted credentialed
               # cross-origin reads to whatever local process binds 5173 first
               # with nothing that needs it.
