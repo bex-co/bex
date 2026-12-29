@@ -18,7 +18,11 @@ export function usePreDeployCommand(): UsePreDeployCommandResult {
   const { run, busy } = useFieldMutation(
     SetPreDeployCommandDocument,
     (id: string, command: string) => ({ id, command }),
-    { success: "services.preDeploySuccess", error: "services.preDeployError" },
+    {
+      success: "services.preDeploySuccess",
+      deploying: "services.preDeployDeploying",
+      error: "services.preDeployError",
+    },
     (data) => data.setPreDeployCommand,
   );
 

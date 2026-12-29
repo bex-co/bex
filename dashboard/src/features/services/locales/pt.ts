@@ -460,7 +460,8 @@ const ptServices: Record<string, string> = {
   "services.settingsHealthCheckPathPlaceholder":
     "Vazio — verificar apenas a porta",
   "services.settingsHealthCheckPathEdit": "Editar caminho do health check",
-  "services.healthCheckPathSuccess":
+  "services.healthCheckPathSuccess": "Caminho do health check atualizado.",
+  "services.healthCheckPathDeploying":
     "Caminho do health check atualizado. Um novo deploy foi iniciado.",
   "services.healthCheckPathError":
     "Não foi possível atualizar o caminho do health check.",
@@ -1061,7 +1062,8 @@ const ptServices: Record<string, string> = {
     "O serviço passa por um novo deploy, e o novo comando é executado antes de a nova versão entrar no ar. As requisições em andamento terminam antes de as instâncias antigas serem substituídas.",
   "services.preDeployConfirmBodyNeverLive":
     "O serviço passa por deploy, e o novo comando é executado antes de a versão entrar no ar. Nada está sendo servido ainda — ele entra no ar quando um deploy for bem-sucedido.",
-  "services.preDeploySuccess":
+  "services.preDeploySuccess": "Comando de pré-deploy atualizado.",
+  "services.preDeployDeploying":
     "Comando de pré-deploy atualizado. Um novo deploy foi iniciado.",
   "services.preDeployError":
     "Não foi possível atualizar o comando de pré-deploy. Tente novamente.",
@@ -1507,7 +1509,8 @@ const ptServices: Record<string, string> = {
     "Insira um número inteiro de GB entre {min} e {max}.",
   "services.diskSizeAboveMax": "Para tamanhos maiores que 1 TB, {support}.",
   "services.diskSizeChip": "{size} GB",
-  "services.diskAddSuccess":
+  "services.diskAddSuccess": "Disco anexado.",
+  "services.diskAddDeploying":
     "Disco anexado. O serviço está sendo reimplantado.",
   "services.diskGrowAction": "Aumentar tamanho",
   "services.diskGrowHint":

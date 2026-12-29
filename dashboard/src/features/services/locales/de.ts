@@ -467,7 +467,8 @@ const deServices: Record<string, string> = {
     "Ein HTTP-Pfad, den bex abfragt, um zu entscheiden, ob dein Service fehlerfrei ist; er muss innerhalb von 5 Sekunden mit 2xx oder 3xx antworten, und 60 Sekunden aufeinanderfolgender Fehler starten die Instanz neu — verweise auf eine günstige Route. Lass das Feld leer, um nur zu prüfen, ob der Prozess an seinem Port lauscht — die richtige Wahl, wenn der Service keine günstige Route hat, die 2xx zurückgibt.",
   "services.settingsHealthCheckPathPlaceholder": "Leer — nur den Port prüfen",
   "services.settingsHealthCheckPathEdit": "Health-Check-Pfad bearbeiten",
-  "services.healthCheckPathSuccess":
+  "services.healthCheckPathSuccess": "Health-Check-Pfad aktualisiert.",
+  "services.healthCheckPathDeploying":
     "Health-Check-Pfad aktualisiert. Ein neues Deployment wurde gestartet.",
   "services.healthCheckPathError":
     "Der Health-Check-Pfad konnte nicht aktualisiert werden.",
@@ -1061,7 +1062,8 @@ const deServices: Record<string, string> = {
     "Der Service wird neu deployt, und der neue Befehl läuft, bevor das neue Release live geht. Laufende Anfragen werden beendet, bevor alte Instanzen ersetzt werden.",
   "services.preDeployConfirmBodyNeverLive":
     "Der Service wird deployt, und der neue Befehl läuft, bevor das Release live geht. Noch wird nichts ausgeliefert — er geht live, sobald ein Deployment erfolgreich ist.",
-  "services.preDeploySuccess":
+  "services.preDeploySuccess": "Pre-Deploy-Befehl aktualisiert.",
+  "services.preDeployDeploying":
     "Pre-Deploy-Befehl aktualisiert. Ein neues Deployment wurde gestartet.",
   "services.preDeployError":
     "Der Pre-Deploy-Befehl konnte nicht aktualisiert werden. Bitte versuche es erneut.",
@@ -1511,7 +1513,8 @@ const deServices: Record<string, string> = {
   "services.diskSizeRange": "Gib eine ganze Zahl von {min} bis {max} GB ein.",
   "services.diskSizeAboveMax": "Für Größen über 1 TB bitte {support}.",
   "services.diskSizeChip": "{size} GB",
-  "services.diskAddSuccess": "Disk angebunden. Der Service wird neu deployt.",
+  "services.diskAddSuccess": "Disk angebunden.",
+  "services.diskAddDeploying": "Disk angebunden. Der Service wird neu deployt.",
   "services.diskGrowAction": "Größe erhöhen",
   "services.diskGrowHint":
     "Die Vergrößerung verursacht keine Downtime, und der zusätzliche Speicher steht innerhalb weniger Sekunden zur Verfügung. Eine Disk kann nie verkleinert werden.",

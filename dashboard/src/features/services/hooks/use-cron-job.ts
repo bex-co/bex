@@ -10,7 +10,9 @@ import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { refreshServer } from "@/features/services/lib/refresh-server";
 import {
   deployToOpen,
+  savedKey,
   useOpenStartedDeploy,
+  type StartedDeploy,
 } from "@/features/services/hooks/use-open-started-deploy";
 import { useAskForProtectedConfirmation } from "@/common/providers/protected-retry-context";
 import {
@@ -112,9 +114,10 @@ export function useCronJob(): UseCronJobResult {
   const save = useCallback(
     async (
       id: string,
-      // Resolves to the deploy to open, if any.
-      write: (confirm?: string) => Promise<string | null | undefined>,
-      converging: string | null,
+      // Resolves to what the save answers of the deploy it started.
+      write: (confirm?: string) => Promise<StartedDeploy | null | undefined>,
+      // The success toast's description; null shows no toast.
+      describe: ((saved?: StartedDeploy | null) => string) | null,
     ) => {
       // A previous save for this service committed but never published:
       // the caller's sibling value may be the restored pre-save snapshot.
@@ -122,16 +125,16 @@ export function useCronJob(): UseCronJobResult {
       setBusy(true);
       const openDeploy = deployOpener();
       try {
-        let deployId: string | null | undefined;
+        let saved: StartedDeploy | null | undefined;
         try {
-          deployId = await withProtectedRetry(askForConfirmation, write);
+          saved = await withProtectedRetry(askForConfirmation, write);
         } catch (err) {
           if (err instanceof ProtectedConfirmationDismissed) return false;
           toast.error(mutationErrorMessage(err, t("services.deployError")));
           return false;
         }
-        await publish(id, converging);
-        openDeploy(id, deployId);
+        await publish(id, describe?.(saved) ?? null);
+        openDeploy(id, deployToOpen(saved));
         return true;
       } finally {
         setBusy(false);
@@ -158,13 +161,20 @@ export function useCronJob(): UseCronJobResult {
           const { data } = await mutateCron({
             variables: { id, schedule, command, confirm },
           });
-          return deployToOpen(data?.updateCronJob);
+          return data?.updateCronJob;
         },
-        t(
-          changed === "command"
-            ? "services.cronCommandSaved"
-            : "services.cronScheduleSaved",
-        ),
+        (saved) =>
+          t(
+            changed === "command"
+              ? savedKey(
+                  {
+                    success: "services.dockerCommandSuccess",
+                    deploying: "services.cronCommandSaved",
+                  },
+                  saved,
+                )
+              : "services.cronScheduleSaved",
+          ),
       ),
     [mutateCron, save, t],
   );
@@ -181,7 +191,7 @@ export function useCronJob(): UseCronJobResult {
           const { data } = await mutateStartCommand({
             variables: { id, command, confirm },
           });
-          return deployToOpen(data?.setStartCommand);
+          return data?.setStartCommand;
         },
         null,
       ),

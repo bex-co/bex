@@ -1,5 +1,6 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { ApolloProvider } from "@apollo/client/react";
+import { toast } from "sonner";
 import {
   Outlet,
   RouterProvider,
@@ -103,7 +104,7 @@ async function openPage(
         __typename: disk ? "Disk" : "Service",
         id: disk ? "dsk-1" : "srv-1",
         latestDeployId: deployId,
-        ...(disk ? {} : { latestDeployWaits: waits }),
+        latestDeployWaits: waits,
       },
     },
     Server: { server: { __typename: "Service", id: "srv-1" } },
@@ -145,6 +146,7 @@ async function openPage(
 
 let start: string;
 beforeEach(() => {
+  vi.mocked(toast.success).mockClear();
   start = window.location.href;
 });
 afterEach(() => {
@@ -219,3 +221,53 @@ it.each(OPENS)(
     expect(window.location.pathname).toBe("/services/srv-1/settings");
   },
 );
+
+/** The saves whose toast says that a deploy started, and what it says. */
+const CLAIMS: [Field, started: string, otherwise: string][] = [
+  [
+    "setHealthCheckPath",
+    "Health check path updated. A new deploy has started.",
+    "Health check path updated.",
+  ],
+  [
+    "setPreDeployCommand",
+    "Pre-Deploy Command updated. A new deploy has started.",
+    "Pre-Deploy Command updated.",
+  ],
+  [
+    "updateCronJob",
+    "A deploy is applying the new command; runs after it use it.",
+    "Docker Command updated.",
+  ],
+  ["addDisk", "Disk attached. The service is redeploying.", "Disk attached."],
+];
+
+describe("a save's toast (w7/122)", () => {
+  /** The toast's last line: a cron job's says it under its title. */
+  async function toastOf(field: Field, deployId: string | null, waits = false) {
+    const { save } = await openPage(field, deployId, "/services", waits);
+    await act(save);
+    await settle();
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    const [title, options] = vi.mocked(toast.success).mock.calls[0];
+    return options?.description ?? title;
+  }
+
+  it.each(CLAIMS)("%s says that its deploy started", async (field, started) => {
+    expect(await toastOf(field, "dep-9")).toBe(started);
+  });
+
+  it.each(CLAIMS)(
+    "%s does not when its deploy waits for the one in progress",
+    async (field, _, otherwise) => {
+      expect(await toastOf(field, "dep-9", true)).toBe(otherwise);
+    },
+  );
+
+  it.each(CLAIMS)(
+    "%s does not when it started no deploy",
+    async (field, _, otherwise) => {
+      expect(await toastOf(field, null)).toBe(otherwise);
+    },
+  );
+});

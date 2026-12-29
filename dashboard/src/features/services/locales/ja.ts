@@ -451,7 +451,8 @@ const jaServices: Record<string, string> = {
     "サービスが正常かどうかを判断するために bex がポーリングする HTTP パスです。5 秒以内に 2xx または 3xx を返す必要があり、60 秒間連続して失敗するとインスタンスが再起動されるため、負荷の小さいルートを指定してください。空欄にすると、プロセスがポートで待ち受けているかどうかだけを確認します。2xx を返す負荷の小さいルートがない場合は、こちらが適切です。",
   "services.settingsHealthCheckPathPlaceholder": "空欄: ポートのみ確認",
   "services.settingsHealthCheckPathEdit": "ヘルスチェックパスを編集",
-  "services.healthCheckPathSuccess":
+  "services.healthCheckPathSuccess": "ヘルスチェックパスを更新しました。",
+  "services.healthCheckPathDeploying":
     "ヘルスチェックパスを更新しました。新しいデプロイが開始されました。",
   "services.healthCheckPathError": "ヘルスチェックパスを更新できませんでした。",
   "services.eventsTriggerPropertyPort": "ポート",
@@ -1043,7 +1044,8 @@ const jaServices: Record<string, string> = {
     "サービスは再デプロイされ、新しいリリースが公開される前に新しいコマンドが実行されます。処理中のリクエストは、古いインスタンスが置き換えられる前に完了します。",
   "services.preDeployConfirmBodyNeverLive":
     "サービスはデプロイされ、リリースが公開される前に新しいコマンドが実行されます。まだ何も配信されておらず、デプロイが成功すると公開されます。",
-  "services.preDeploySuccess":
+  "services.preDeploySuccess": "プレデプロイコマンドを更新しました。",
+  "services.preDeployDeploying":
     "プレデプロイコマンドを更新しました。新しいデプロイが開始されました。",
   "services.preDeployError":
     "プレデプロイコマンドを更新できませんでした。もう一度お試しください。",
@@ -1478,7 +1480,8 @@ const jaServices: Record<string, string> = {
   "services.diskSizeAboveMax":
     "1 TB を超えるサイズについては、{support}ください。",
   "services.diskSizeChip": "{size} GB",
-  "services.diskAddSuccess":
+  "services.diskAddSuccess": "ディスクをアタッチしました。",
+  "services.diskAddDeploying":
     "ディスクをアタッチしました。サービスを再デプロイしています。",
   "services.diskGrowAction": "サイズを増やす",
   "services.diskGrowHint":

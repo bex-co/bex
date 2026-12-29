@@ -345,6 +345,11 @@ func TestPGASaveAnswersWhetherItWaitsForADeploy(t *testing.T) {
 				t.Errorf("%s during a deploy answers deploy %q, waiting %v, want the queued one: %s is %s", name, id, waited, row.ID, row.Status)
 			}
 		}
+		// w7/122: so does a disk's, on the plan just saved.
+		disk := gql(t, f.h, fmt.Sprintf(`mutation { addDisk(serviceId:%q, name:"data", mountPath:"/var/data", sizeGB:10) { latestDeployId latestDeployWaits } }`, s.id))["addDisk"].(map[string]any)
+		if row := s.deploys(t)[0]; disk["latestDeployId"] != row.ID || disk["latestDeployWaits"] != true || row.Status != store.DeployQueued {
+			t.Errorf("a disk added during a deploy answers %+v, want the queued one: %s is %s", disk, row.ID, row.Status)
+		}
 		_, before := newest()
 		var rest map[string]any
 		f.rest(t, http.MethodPatch, "/v1/services/"+s.id, `{"serviceDetails":{"healthCheckPath":"/rest"}}`, http.StatusOK, &rest)

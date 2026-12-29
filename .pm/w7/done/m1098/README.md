@@ -68,4 +68,4 @@ Ten deliberate breaks of the code were each caught by one of these tests.
 
 - **t005:** on production, a health check path and a plan saved with nothing deploying opened their deploy, and both stayed on the page behind another deploy, the plan with Render's words and a link to Events ([the record](done/t005.md#production-check-2026-12-29t0001z)).
 - **Definition of done:** points 1 to 3 hold through the tests named under "What shipped"; point 4 through ADR018 and that record.
-- **Filed:** a settings save that waits still says that a new deploy has started, [w7/122](../../122.md).
+- **Filed:** a settings save that waits still says that a new deploy has started, [w7/122](../122.md).

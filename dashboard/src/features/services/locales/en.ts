@@ -1625,8 +1625,13 @@ const enServices: Record<string, TranslationEntry> = {
       "Settings tab: accessible label for the health-check path edit-pencil button",
   },
   "services.healthCheckPathSuccess": {
+    message: "Health check path updated.",
+    description:
+      "Toast after setHealthCheckPath saves and no deploy starts yet: it waits for the one in progress, or the service is suspended",
+  },
+  "services.healthCheckPathDeploying": {
     message: "Health check path updated. A new deploy has started.",
-    description: "Toast after setHealthCheckPath succeeds",
+    description: "Toast after setHealthCheckPath saves and its deploy starts",
   },
   "services.healthCheckPathError": {
     message: "Couldn't update the health check path.",
@@ -3621,8 +3626,13 @@ const enServices: Record<string, TranslationEntry> = {
       "Settings: Pre-Deploy Command confirmation body for a service that has never gone live (w4/616)",
   },
   "services.preDeploySuccess": {
+    message: "Pre-Deploy Command updated.",
+    description:
+      "Toast after setPreDeployCommand saves and no deploy starts yet: it waits for the one in progress, or the service is suspended",
+  },
+  "services.preDeployDeploying": {
     message: "Pre-Deploy Command updated. A new deploy has started.",
-    description: "Toast after setPreDeployCommand succeeds",
+    description: "Toast after setPreDeployCommand saves and its deploy starts",
   },
   "services.preDeployError": {
     message: "Couldn't update the Pre-Deploy Command. Please try again.",
@@ -5168,8 +5178,13 @@ const enServices: Record<string, TranslationEntry> = {
     description: "Size quick-select chip and size display",
   },
   "services.diskAddSuccess": {
+    message: "Disk attached.",
+    description:
+      "Toast after a disk is attached and no deploy starts yet: it waits for the one in progress, or the service is suspended",
+  },
+  "services.diskAddDeploying": {
     message: "Disk attached. The service is redeploying.",
-    description: "Toast after a disk is attached",
+    description: "Toast after a disk is attached and its deploy starts",
   },
   "services.diskGrowAction": {
     message: "Increase size",

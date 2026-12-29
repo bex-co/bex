@@ -18,6 +18,7 @@ export function useHealthCheckPath(): UseHealthCheckPathResult {
     (id: string, path: string) => ({ id, path }),
     {
       success: "services.healthCheckPathSuccess",
+      deploying: "services.healthCheckPathDeploying",
       error: "services.healthCheckPathError",
     },
     (data) => data.setHealthCheckPath,

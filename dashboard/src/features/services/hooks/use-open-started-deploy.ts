@@ -19,6 +19,24 @@ export function deployToOpen(
   return saved?.latestDeployWaits ? null : (saved?.latestDeployId ?? null);
 }
 
+/** The texts of a save's toast, by locale key. */
+export interface SavedKeys {
+  success: string;
+  /** Says that a deploy started, for a setting whose toast does. */
+  deploying?: string;
+}
+
+/**
+ * The toast a save answers: only one whose deploy started may say so, not one
+ * that waits for the deploy in progress or opened none (w7/122).
+ */
+export function savedKey(
+  keys: SavedKeys,
+  saved: StartedDeploy | null | undefined,
+): string {
+  return (deployToOpen(saved) && keys.deploying) || keys.success;
+}
+
 /** Opens the deploy a save of `serviceId` started; does nothing without one. */
 export type OpenStartedDeploy = (
   serviceId: string,

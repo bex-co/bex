@@ -6,7 +6,9 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import {
   deployToOpen,
+  savedKey,
   useOpenStartedDeploy,
+  type SavedKeys,
   type StartedDeploy,
 } from "@/features/services/hooks/use-open-started-deploy";
 import { useAskForProtectedConfirmation } from "@/common/providers/protected-retry-context";
@@ -42,7 +44,7 @@ export function useFieldMutation<
 >(
   document: TypedDocumentNode<TData, TVariables>,
   toVariables: (...args: TArgs) => TVariables,
-  keys: { success: string; error: string },
+  keys: SavedKeys & { error: string },
   /**
    * The service the save answers, for a setting whose save opens the deploy it
    * started, as on Render. Left out, the page stays where it is.
@@ -79,8 +81,8 @@ export function useFieldMutation<
         const result = await withProtectedRetry(askForConfirmation, (confirm) =>
           mutate({ variables: { ...variables, confirm } }),
         );
-        toast.success(t(keys.success));
         const saved = result?.data && opensDeployOf?.(result.data);
+        toast.success(t(savedKey(keys, saved)));
         if (saved?.id) openDeploy(saved.id, deployToOpen(saved));
         return true;
       } catch (err) {

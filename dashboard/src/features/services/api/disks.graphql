@@ -42,7 +42,8 @@ query DiskSnapshotHealth($id: String!) {
 
 # Adding and removing a disk each deploy the service. latestDeployId is that
 # deploy: Render stays on the Disk page, so bex reads the service again rather
-# than open it (w7/m1098).
+# than open it (w7/m1098). latestDeployWaits is that it waits for the deploy in
+# progress, so the toast says no deploy started (w7/122).
 mutation AddDisk(
   $serviceId: String!
   $name: String!
@@ -57,6 +58,7 @@ mutation AddDisk(
   ) {
     ...DiskFields
     latestDeployId
+    latestDeployWaits
   }
 }
 
@@ -69,6 +71,7 @@ mutation UpdateDisk(
   updateDisk(id: $id, name: $name, mountPath: $mountPath, sizeGB: $sizeGB) {
     ...DiskFields
     latestDeployId
+    latestDeployWaits
   }
 }
 
@@ -76,6 +79,7 @@ mutation RemoveDisk($id: String!) {
   removeDisk(id: $id) {
     id
     latestDeployId
+    latestDeployWaits
   }
 }
 

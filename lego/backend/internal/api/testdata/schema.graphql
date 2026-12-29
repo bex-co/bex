@@ -1794,6 +1794,7 @@ type Disk {
   createdAt: String
   id: String
   latestDeployId: String
+  latestDeployWaits: Boolean
   mountPath: String
   name: String
   serviceId: String

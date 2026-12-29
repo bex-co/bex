@@ -454,6 +454,8 @@ const ruServices: Record<string, string> = {
   "services.settingsHealthCheckPathEdit":
     "Изменить путь проверки работоспособности",
   "services.healthCheckPathSuccess":
+    "Путь проверки работоспособности обновлён.",
+  "services.healthCheckPathDeploying":
     "Путь проверки работоспособности обновлён. Запущен новый деплой.",
   "services.healthCheckPathError":
     "Не удалось обновить путь проверки работоспособности.",
@@ -1040,7 +1042,8 @@ const ruServices: Record<string, string> = {
     "Сервис будет развёрнут заново, а новая команда выполнится до запуска нового релиза. Текущие запросы завершатся до замены старых инстансов.",
   "services.preDeployConfirmBodyNeverLive":
     "Сервис будет развёрнут, а новая команда выполнится до запуска релиза. Пока ничего не обслуживается — он запустится, когда деплой завершится успешно.",
-  "services.preDeploySuccess":
+  "services.preDeploySuccess": "Команда перед деплоем обновлена.",
+  "services.preDeployDeploying":
     "Команда перед деплоем обновлена. Запущен новый деплой.",
   "services.preDeployError":
     "Не удалось обновить команду перед деплоем. Попробуйте ещё раз.",
@@ -1476,7 +1479,8 @@ const ruServices: Record<string, string> = {
   "services.diskSizeRange": "Укажите целое число ГБ от {min} до {max}.",
   "services.diskSizeAboveMax": "Для размера больше 1 ТБ {support}.",
   "services.diskSizeChip": "{size} ГБ",
-  "services.diskAddSuccess": "Диск подключён. Сервис разворачивается заново.",
+  "services.diskAddSuccess": "Диск подключён.",
+  "services.diskAddDeploying": "Диск подключён. Сервис разворачивается заново.",
   "services.diskGrowAction": "Увеличить размер",
   "services.diskGrowHint":
     "Увеличение размера не вызывает простоя, а добавленное место становится доступно в течение нескольких секунд. Уменьшить диск нельзя.",

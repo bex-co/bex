@@ -459,6 +459,8 @@ const esServices: Record<string, string> = {
   "services.settingsHealthCheckPathEdit":
     "Editar ruta de comprobación de estado",
   "services.healthCheckPathSuccess":
+    "Ruta de comprobación de estado actualizada.",
+  "services.healthCheckPathDeploying":
     "Ruta de comprobación de estado actualizada. Se inició un nuevo despliegue.",
   "services.healthCheckPathError":
     "No se pudo actualizar la ruta de comprobación de estado.",
@@ -1068,7 +1070,8 @@ const esServices: Record<string, string> = {
     "El servicio se vuelve a desplegar y el nuevo comando se ejecuta antes de que la nueva versión pase a estar activa. Las solicitudes en curso terminan antes de reemplazar las instancias antiguas.",
   "services.preDeployConfirmBodyNeverLive":
     "El servicio se despliega y el nuevo comando se ejecuta antes de que la versión pase a estar activa. Aún no sirve nada: pasa a estar activo cuando un despliegue tenga éxito.",
-  "services.preDeploySuccess":
+  "services.preDeploySuccess": "Comando previo al despliegue actualizado.",
+  "services.preDeployDeploying":
     "Comando previo al despliegue actualizado. Se inició un nuevo despliegue.",
   "services.preDeployError":
     "No se pudo actualizar el comando previo al despliegue. Inténtalo de nuevo.",
@@ -1512,7 +1515,8 @@ const esServices: Record<string, string> = {
     "Introduce un número entero de GB entre {min} y {max}.",
   "services.diskSizeAboveMax": "Para tamaños superiores a 1 TB, {support}.",
   "services.diskSizeChip": "{size} GB",
-  "services.diskAddSuccess":
+  "services.diskAddSuccess": "Disco conectado.",
+  "services.diskAddDeploying":
     "Disco conectado. El servicio se está volviendo a desplegar.",
   "services.diskGrowAction": "Aumentar tamaño",
   "services.diskGrowHint":

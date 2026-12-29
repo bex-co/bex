@@ -107,12 +107,14 @@ type DiskView struct {
 	// when it opened none and on every read. GraphQL alone answers it, as
 	// Disk.latestDeployId: Render's REST disk has no such field.
 	latestDeployID string
+	// latestDeployWaits is that this deploy waits for the one in progress.
+	latestDeployWaits bool
 }
 
 // savedDiskView is d as the write that saved service answers it.
 func savedDiskView(d store.Disk, saved AppView) DiskView {
 	v := diskView(d)
-	v.latestDeployID = saved.LatestDeployID
+	v.latestDeployID, v.latestDeployWaits = saved.LatestDeployID, saved.latestDeployWaits
 	return v
 }
 
@@ -771,6 +773,8 @@ var diskGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// The deploy the mutation opened, as on Service: null on a read, and
 		// for a write that deployed nothing.
 		"latestDeployId": gqlutil.OptionalStrField(func(d DiskView) any { return d.latestDeployID }),
+		// Whether that deploy waits for the one in progress, as on Service.
+		"latestDeployWaits": gqlutil.BoolField(func(d DiskView) any { return d.latestDeployWaits }),
 	},
 })
 

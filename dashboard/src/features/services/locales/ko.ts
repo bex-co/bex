@@ -444,7 +444,8 @@ const koServices: Record<string, string> = {
     "서비스가 정상인지 판단하기 위해 bex가 확인하는 HTTP 경로입니다. 5초 이내에 2xx 또는 3xx로 응답해야 하며, 60초 동안 연속으로 실패하면 인스턴스가 다시 시작되므로 가벼운 경로를 지정하세요. 비워 두면 프로세스가 포트에서 수신 대기 중인지만 확인하며, 2xx를 반환하는 가벼운 경로가 없는 서비스에 적합합니다.",
   "services.settingsHealthCheckPathPlaceholder": "비어 있음 — 포트만 확인",
   "services.settingsHealthCheckPathEdit": "헬스 체크 경로 편집",
-  "services.healthCheckPathSuccess":
+  "services.healthCheckPathSuccess": "헬스 체크 경로를 업데이트했습니다.",
+  "services.healthCheckPathDeploying":
     "헬스 체크 경로를 업데이트했습니다. 새 배포가 시작되었습니다.",
   "services.healthCheckPathError": "헬스 체크 경로를 업데이트하지 못했습니다.",
   "services.eventsTriggerPropertyPort": "포트",
@@ -1026,7 +1027,8 @@ const koServices: Record<string, string> = {
     "서비스가 재배포되며, 새 릴리스가 라이브가 되기 전에 새 명령이 실행됩니다. 진행 중인 요청은 이전 인스턴스가 교체되기 전에 완료됩니다.",
   "services.preDeployConfirmBodyNeverLive":
     "서비스가 배포되며, 릴리스가 라이브가 되기 전에 새 명령이 실행됩니다. 아직 서비스 중인 것이 없으며, 배포가 성공하면 라이브가 됩니다.",
-  "services.preDeploySuccess":
+  "services.preDeploySuccess": "사전 배포 명령을 업데이트했습니다.",
+  "services.preDeployDeploying":
     "사전 배포 명령을 업데이트했습니다. 새 배포가 시작되었습니다.",
   "services.preDeployError":
     "사전 배포 명령을 업데이트하지 못했습니다. 다시 시도하세요.",
@@ -1453,7 +1455,8 @@ const koServices: Record<string, string> = {
   "services.diskSizeRange": "{min}~{max} 사이의 정수(GB)를 입력하세요.",
   "services.diskSizeAboveMax": "1TB보다 큰 크기는 {support}하세요.",
   "services.diskSizeChip": "{size} GB",
-  "services.diskAddSuccess":
+  "services.diskAddSuccess": "디스크를 연결했습니다.",
+  "services.diskAddDeploying":
     "디스크를 연결했습니다. 서비스를 다시 배포하는 중입니다.",
   "services.diskGrowAction": "크기 늘리기",
   "services.diskGrowHint":

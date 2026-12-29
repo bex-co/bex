@@ -82,7 +82,7 @@ describe("useCronJob", () => {
 
   // w4/593: the toast names what the save changes, never bex internals.
   it.each([
-    ["command", "A deploy is applying the new command; runs after it use it."],
+    ["command", "Docker Command updated."],
     ["schedule", "The next run follows the new schedule."],
   ] as const)(
     "describes a %s save in product terms",
