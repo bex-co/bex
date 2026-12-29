@@ -76,6 +76,10 @@ func wireBandwidthGate(appsSvc *apps.Service, d Deps) {
 		return
 	}
 	appsSvc.EgressBytesForWorkspace = meter.EgressBytesForWorkspace
+	// The create-time birth stamp suspends a newborn with the sweeper's
+	// hold only while the sweeper itself runs — under its own conditions
+	// in newBandwidth — since nothing lifts the hold without it.
+	appsSvc.BandwidthSweeperWired = d.Billing != nil && appsSvc.Payment != nil
 }
 
 // wireBuildMinutesGate has a create whose workspace no living sibling marks
