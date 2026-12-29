@@ -34,7 +34,8 @@ function keptSender(section: string): Sender | null {
 }
 
 /** The field Enter was pressed in, else the button; a section's own Save
- *  button (`method`) stands for its field. */
+ *  button (`method`) stands for its field, the first that can be typed in: the
+ *  authenticator's secret, shown above its code, is always disabled. */
 function senderOf(event: FormEvent<HTMLFormElement>, section: string) {
   const form = event.currentTarget;
   const button = (event.nativeEvent as SubmitEvent)
@@ -42,7 +43,7 @@ function senderOf(event: FormEvent<HTMLFormElement>, section: string) {
   const field =
     form.querySelector<HTMLInputElement>("input:focus") ??
     (button?.name === "method"
-      ? form.querySelector<HTMLInputElement>(FIELD)
+      ? form.querySelector<HTMLInputElement>(`${FIELD}:enabled`)
       : null);
   if (field) return { section, name: field.name };
   return button && { section, name: button.name, value: button.value };

@@ -375,6 +375,17 @@ function SettingsNodeInput(props: OryNodeInputProps) {
   );
 }
 
+const OryCodeInput = getOryComponents().Node.CodeInput;
+
+/** Ory's field for the authenticator's code, which says that it was refused and
+ *  why, as the other fields do (w28-routine/015). */
+function SettingsCodeInput(props: OryNodeInputProps) {
+  const refusal = useFieldRefusal();
+  return (
+    <OryCodeInput {...props} inputProps={{ ...props.inputProps, ...refusal }} />
+  );
+}
+
 /**
  * The account email, read-only: bex-api's settings guard refuses a changed one
  * until Kratos can confirm a new address before the switch (w7/111). It stays a
@@ -421,6 +432,7 @@ function SettingsEmailInput({ inputProps }: OryNodeInputProps) {
 export const orySettingsFormOverrides: OryFlowComponentOverrides = {
   Node: {
     Input: SettingsNodeInput,
+    CodeInput: SettingsCodeInput,
     Label: FieldLabel,
     SsoButton: SsoLinkButton,
   },

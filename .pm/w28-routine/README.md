@@ -22,4 +22,4 @@
 - [x] [012](done/012.md) — Every second Save in a row on Account Settings says nothing ← w28-routine/011, 2026-12-28
 - [x] [013](done/013.md) — Enter in the name of a new security key removes a registered one ← w28-routine/011, 2026-12-28
 - [x] [014](done/014.md) — Adding a security key without a name answers with the field's internal name ← w28-routine/013, 2026-12-28
-- [ ] [015](015.md) — After a click on Save, a refused authenticator code leaves the keyboard in no field ← w28-routine/014, 2026-12-28
+- [x] [015](done/015.md) — After a click on Save, a refused authenticator code leaves the keyboard in no field ← w28-routine/014, 2026-12-28

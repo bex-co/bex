@@ -29,6 +29,32 @@ const LINKED: [string, string][] = [
   ["unlink", "google"],
 ];
 
+/** The section that links an authenticator app, as it is before it is linked. */
+const authenticator = (messages: unknown[] = []) =>
+  kratosFlow("settings", "show_form", [
+    kratosNode("default", "csrf_token", "hidden", "csrf-1"),
+    {
+      type: "img",
+      group: "totp",
+      attributes: { node_type: "img", id: "totp_qr", src: "data:," },
+      messages: [],
+      meta: {},
+    },
+    {
+      type: "text",
+      group: "totp",
+      attributes: {
+        node_type: "text",
+        id: "totp_secret_key",
+        text: { id: 1050006, type: "info", text: "S3CRET" },
+      },
+      messages: [],
+      meta: {},
+    },
+    kratosNode("totp", "totp_code", "text", "", messages),
+    kratosNode("totp", "method", "submit", "totp"),
+  ]);
+
 const open = (given: unknown = flow(LINKED)) =>
   render(<AccountSettingsFlow flow={given as SettingsFlow} />);
 
@@ -54,7 +80,8 @@ const account = (name: string, provider: string) =>
 
 /** Types in the field and sends it by Enter, or by its section's button. */
 async function save(how: string, group: string, name: string, value: string) {
-  await userEvent.type(oryField(name), value);
+  await userEvent.click(oryField(name));
+  if (value) await userEvent.keyboard(value);
   if (how === "Enter") await userEvent.keyboard("{Enter}");
   else
     await userEvent.click(
@@ -99,6 +126,40 @@ describe.each(["Enter", "a click"])("a Save by %s", (how) => {
     await screen.findByRole("alert");
     await waitFor(() => expect(oryField("password")).toHaveFocus());
   });
+
+  // w28-routine/015: above the code is the secret, a field nobody can type in.
+  it.each([
+    [
+      "a wrong",
+      "000000",
+      { id: 4000008, type: "error", text: "Wrong code." },
+      "The provided authentication code is invalid, please try again.",
+    ],
+    [
+      "an empty",
+      "",
+      {
+        id: 4000002,
+        type: "error",
+        text: "Property totp_code is missing.",
+        context: { property: "totp_code" },
+      },
+      "Please enter the code and try again.",
+    ],
+  ])(
+    "of %s authenticator code leaves it to type again and names why",
+    async (_, code, message, words) => {
+      const submitted = kratos(authenticator([message]), 400);
+      open(authenticator());
+      await save(how, "totp", "totp_code", code);
+      await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+
+      await waitFor(() => expect(oryField("totp_code")).toHaveFocus());
+      expect(oryField("totp_code")).toHaveAttribute("aria-invalid", "true");
+      expect(oryField("totp_code")).toHaveAccessibleDescription(words);
+      expect(oryField("totp_secret_key")).toBeDisabled();
+    },
+  );
 });
 
 it("a Save leaves the focus where the person moved it meanwhile", async () => {
