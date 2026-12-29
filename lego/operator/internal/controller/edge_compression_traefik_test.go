@@ -42,7 +42,7 @@ import (
 // edgeTraefikImage is the Traefik the deployed chart runs: the `image` pin in
 // deploy/gitops/base/values/traefik.values.yaml (w8/m145), bex's own build
 // since w8-routine/m993.
-const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:0629f3160ed52d7ad9bb01b1bb1bcc994c245fb402580d756af1d1e4ab878ddb"
+const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:02a104e0bfc270a7319bc18e374056546e2337c2c8452b3f8450b5f9372a02bc"
 
 // edgeTraefikRunImage is the image the actual-proxy gates run:
 // edgeTraefikImage, or BEX_TRAEFIK_IMAGE, as scripts/test_edge_websocket.py
@@ -55,12 +55,14 @@ func edgeTraefikRunImage() string {
 // operator's own middleware chain, loaded into the deployed Traefik release,
 // gzips eligible responses that decode byte for byte, leaves partial, encoded,
 // excluded and refused responses as the origin wrote them, and does not
-// buffer a stream. The no-transform row pins a difference from Render signed
-// off in ADR018; the ETag of a web service's route is
+// buffer a stream. The ETag of a web service's route is
 // TestETagOnTheDeployedTraefik's, and this chain, with no Rndr-Id, keeps the
 // origin's. The status rows pin the
 // statuses Render's edge, Cloudflare, gzips at, 200, 403 and 404 and no
-// other (w8-routine/529), which bex.17 fails. Opt-in: needs Docker.
+// other (w8-routine/529), which bex.17 fails. The no-transform rows pin an
+// answer Cloudflare does not gzip and Render's proxy still encodes for a
+// client that takes Brotli and for a Range (w8-routine/555), which bex.43
+// fails. Opt-in: needs Docker.
 func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the chain on the deployed Traefik release")
@@ -139,7 +141,9 @@ func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 		{name: "no offer is identity", path: "/text", wantStatus: 200, want: text},
 		{name: "refused coding is identity", path: "/text", acceptEncoding: "gzip;q=0, br;q=0", wantStatus: 200, want: text},
 		{name: "strong ETag kept off a web service's route", path: "/etag", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", wantETag: `"v1"`, want: text},
-		{name: "no-transform compressed (ADR018 divergence)", path: "/no-transform", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", wantETag: `"v1"`, want: text},
+		{name: "no-transform untouched", path: "/no-transform", acceptEncoding: "gzip", wantStatus: 200, wantETag: `"v1"`, want: text},
+		{name: "no-transform to a browser offer is gzip, for Render's proxy's Brotli", path: "/no-transform", acceptEncoding: "gzip, deflate, br, zstd", wantStatus: 200, wantEncoding: "gzip", wantETag: `"v1"`, want: text},
+		{name: "no-transform to a Range the app ignores is gzip, as Render's proxy's", path: "/no-transform", acceptEncoding: "gzip", rangeHeader: "bytes=0-9", wantStatus: 200, wantEncoding: "gzip", wantETag: `"v1"`, want: text},
 		{name: "authored encoding passes through", path: "/authored", acceptEncoding: "gzip, br", wantStatus: 200, wantEncoding: "gzip", want: text},
 		{name: "event stream untouched", path: "/events", acceptEncoding: "gzip, br", wantStatus: 200, want: text},
 		{name: "image untouched", path: "/png", acceptEncoding: "gzip, br", wantStatus: 200, want: text},

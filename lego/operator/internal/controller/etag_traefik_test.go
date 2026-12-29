@@ -73,6 +73,8 @@ func TestETagOnTheDeployedTraefik(t *testing.T) {
 		{"GET", "/weak", "gzip", "", "", 200, weak, false, "Accept-Encoding", framedChunked},
 		{"GET", "/unquoted", "", "", "", 200, "", false, "Accept-Encoding", framedChunked},
 		{"GET", "/png", "gzip", "", "", 200, strong, true, "", framedLength},
+		// Cloudflare decodes under no-transform too, and gzips nothing again.
+		{"GET", "/no-transform", "gzip", "", "", 200, weak, false, "Accept-Encoding", framedChunked},
 		// A client sends the weak tag back, and the app answers by it.
 		{"GET", "/text", "gzip", "If-None-Match", weak, 304, strong, false, "", framedNone},
 		{"GET", "/text", "", "Range", "bytes=0-9", 206, strong, true, "", framedLength},
@@ -138,6 +140,8 @@ func etagProbeOrigin(t *testing.T) http.HandlerFunc {
 			h.Set("ETag", `W/"v"`)
 		case "/unquoted":
 			h.Set("ETag", "v")
+		case "/no-transform":
+			h.Set("Cache-Control", "no-transform")
 		case "/png":
 			h.Set("Content-Type", "image/png")
 		case "/no-ranges":

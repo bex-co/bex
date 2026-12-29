@@ -70,9 +70,12 @@ const edgeMinGzipBytes = 48
 // that takes br too (deploy/traefik/traefik-patches/0015, w8-routine/550), and
 // drops the Accept-Ranges and weakens the strong ETag of an answer Render's
 // edge decodes for the client, as it does
-// (deploy/traefik/traefik-patches/0014, w8-routine/548). One difference from
-// Render remains, signed off by the user in ADR018: a Cache-Control:
-// no-transform response is still compressed (w8/m83).
+// (deploy/traefik/traefik-patches/0014, w8-routine/548), and leaves an answer
+// whose Cache-Control lists no-transform uncompressed where Cloudflare would
+// encode it, as it does (deploy/traefik/traefik-patches/0019, w8-routine/555).
+// One difference from Render remains, signed off by the user in ADR018: a
+// client that takes Brotli reads this gzip where Render's proxy gives it
+// Brotli, whatever the Cache-Control (w8/m83).
 // A suspended web service's route leaves the chain out, so its 503 reads no
 // Vary, as Render's does (reconcileIngressWithMiddlewares, w8-routine/542).
 func edgeCompressionMiddlewares(app *appv1alpha1.App) (names []string, specs []map[string]any) {

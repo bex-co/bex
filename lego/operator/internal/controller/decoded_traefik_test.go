@@ -47,10 +47,12 @@ import (
 // 2026-12-29), but a gzip or deflate one to a client that takes gzip as it
 // came. A browser, which takes Brotli, reads gzip where Render's edge writes
 // br, and a client that takes br alone the bytes (ADR018 § Deploys,
-// difference (3)). Over HTTPS on HTTP/1.1 and HTTP/2. bex.28 fails it: the
-// edge decoded only the gzip its forwarder asked for itself and passed every
-// other coding on. So does bex.36, which passed every br body on to a client
-// that takes br. Opt-in: needs Docker.
+// difference (3)). Under no-transform the edge decodes as ever and encodes
+// for no client, a browser among them (w8-routine/555). Over HTTPS on HTTP/1.1
+// and HTTP/2. bex.28 fails it: the edge decoded only the gzip its forwarder
+// asked for itself and passed every other coding on. So does bex.36, which
+// passed every br body on to a client that takes br, and bex.43, which gzipped
+// under no-transform. Opt-in: needs Docker.
 func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read what the deployed Traefik build decodes")
@@ -110,6 +112,12 @@ func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 		{"GET", "/fake?ce=foo", "", "foo", asItCame, framedLength},
 		{"GET", "/fake?ce=identity", "gzip", "identity", asItCame, framedLength},
 		{"GET", "/partial", "", "deflate", asItCame, framedLength},
+		{"GET", "/deflate?cc=no-transform", "gzip", "", decoded, framedChunked},
+		{"GET", "/deflate?cc=no-transform", browser, "", decoded, framedChunked},
+		{"HEAD", "/deflate?cc=no-transform", "gzip", "", none, framedNone},
+		{"GET", "/gzip?cc=no-transform", "gzip", "gzip", asItCame, framedLength},
+		{"GET", "/fake?ce=br&cc=no-transform", "gzip", "", asItCame, framedLength},
+		{"GET", "/fake?ce=br&cc=no-transform", browser, "", asItCame, framedLength},
 	} {
 		for _, rt := range []*http.Transport{h1, h2} {
 			req, err := http.NewRequest(row.method, tlsBase+row.path, nil)
@@ -158,7 +166,8 @@ func TestDecodedOnTheDeployedTraefik(t *testing.T) {
 
 // decodedProbe is TestDecodedOnTheDeployedTraefik's app, which encodes
 // whatever the request named, as go-httpbin's /deflate and /gzip do, and
-// names a coding its body is not in, as its /response-headers does.
+// names a coding its body is not in, as its /response-headers does, with the
+// Cache-Control the query names in cc.
 type decodedProbe struct {
 	http.HandlerFunc
 	doc, png []byte
@@ -177,6 +186,9 @@ func decodedProbeOrigin(t *testing.T, doc string, png []byte) *decodedProbe {
 		h := rw.Header()
 		// The origin is a Go server, which would type an answer itself.
 		h["Content-Type"] = nil
+		if cc := req.URL.Query().Get("cc"); cc != "" {
+			h.Set("Cache-Control", cc)
+		}
 		path := strings.TrimPrefix(req.URL.Path, "/")
 		body := p.encoded[path]
 		switch path {
