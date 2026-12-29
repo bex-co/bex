@@ -802,6 +802,7 @@ These five are correctly filed and correctly blocked — they are not stale and 
 - [ ] **515** — **BLOCKED (pin must carry `96e4b78b47`; then it goes in one push with w6/514)** — [The network controls docs page names the source revision its IP rules describe](blocked/515.md) (~40m) ← from w6/513 (2026-12-29)
 - [ ] **516** — [A failover that succeeds no longer tells the customer that the WAL archive failed](516.md) (~45m) ← from w6/509 (2026-12-29)
 - [ ] **517** — [After a failover the old primary's volume comes back in seconds, not after a 2-minute wait](517.md) (~1h) ← from w6/509 (2026-12-29)
+- [ ] **518** — [A Blueprint finds a service by the name it shows, so two names that share an address stay two services](518.md) (~2h, may promote) ← from w6/m1176 (2026-12-29)
 
 - [x] **167** — **DONE 2026-12-28** — [Do the routines still need `agent-4c-8g`? Measure a week of their CPU and memory, then recommend a template per routine](done/167.md) ← all 18 automations stay on `agent-4c-8g`: the smaller size saves at most $0.67 a month and risks an out-of-memory end; decided under the user's delegation of 2026-12-28, recorded in ADR105
 - [x] **180** — **DONE 2026-12-28** — [Customers Checkout created before w6/m628 still bill the cardholder's name, not the workspace's](done/180.md) ← they keep it, and no live Customer was renamed; decided under the user's delegation of 2026-12-28
