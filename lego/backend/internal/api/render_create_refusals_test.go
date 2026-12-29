@@ -44,17 +44,20 @@ const (
 	readW6437   = "read w6/437 2026-12-27"
 	readW6439   = "read w6/439 2026-12-27"
 	readW7M1100 = "read w7/m1100 2026-12-28" // Render's MCP server's source, no call
+	readW7116   = "read w7/116 2026-12-29"
 
 	inferredW6M1169 = "inferred w6/m1169 2026-12-25"
 	inferredW6M1173 = "inferred w6/m1173 2026-12-27"
 	inferredW6436   = "inferred w6/436 2026-12-27"
 	inferredW6437   = "inferred w6/437 2026-12-27"
+	inferredW7116   = "inferred w7/116 2026-12-29"
 
 	bexRuleW6M1169 = "bex's rule w6/m1169 2026-12-25"
 	bexRuleW6436   = "bex's rule w6/436 2026-12-27"
 	bexRuleW6437   = "bex's rule w6/437 2026-12-27"
 	bexRuleW6439   = "bex's rule w6/439 2026-12-27"
 	bexRuleW7M1100 = "bex's rule w7/m1100 2026-12-28"
+	bexRuleW7116   = "bex's rule w7/116 2026-12-29"
 )
 
 var refusalSource = regexp.MustCompile(`^(read|inferred|bex's rule) w\d+/m?\d+ \d{4}-\d{2}-\d{2}$`)
@@ -108,8 +111,8 @@ func checkGraphQLRefusals(t *testing.T, h http.Handler, refusals map[string]stri
 // live read of its service create, on bodies it refuses before it writes,
 // through the composed server; each row names its read. It decodes the body
 // first (`invalid JSON`), then judges the owner, the plan, autoDeploy, the
-// type, the region, the runtime, a missing repo or image or a repo that is no
-// URL, an env var's key, the environment
+// type, the region, the runtime, a missing repo or image or a repo it does not
+// take, an env var's key, the environment
 // (TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords),
 // numInstances, the name beside numInstances' limit, a disk and then the
 // secret files, each in its own sentence, and each body below carries the
@@ -140,6 +143,9 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		return fmt.Sprintf(`"disk":{"name":"data","mountPath":%q,"sizeGB":%d}`, mountPath, sizeGB)
 	}
 	badDisk := disk("nope", 0)
+	badPathAnd := func(size string) string {
+		return "2 errors occurred:\n\t* MountPath must have leading slash: nope\n\t* " + size + "\n\n"
+	}
 	checkRenderCreateRefusals(t, h, "/v1/services", []renderCreateRefusal{
 		// A field of the wrong JSON type, before every other field.
 		{body: `{"name":7}`, want: "invalid JSON", source: readW6M1169},
@@ -184,8 +190,9 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"static_site","ownerId":"tea-cli","serviceDetails":{}}`, want: "repo is required when using service type: static_site", source: readW6M1169},
 		// A repo sent empty, which is not one left out, or one that is no URL,
 		// in the same place. The value is repeated only when it is made of an
-		// id's characters, and the formats are the ones bex takes. A URL bex
-		// does not take keeps bex's words, after the name.
+		// id's characters, and the formats are the ones bex takes. Any other
+		// repo bex does not take, and a Git host's page that is no
+		// repository, answers the same.
 		{body: `{"type":"web_service","ownerId":"tea-cli","repo":"","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + ": " + formats, source: readW6436},
 		{body: `{"type":"web_service","name":"","ownerId":"tea-cli","repo":"not-a-url","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + ": https://not-a-url" + formats, source: readW6436},
 		{body: `{"type":"static_site","ownerId":"tea-cli","repo":"","envVars":[{"key":"","value":"x"}]}`, want: badRepo + ": " + formats, source: readW6436},
@@ -193,9 +200,14 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"ghp_Secret","serviceDetails":{"runtime":"node"}}`, want: badRepo + formats, source: inferredW6436},
 		{body: `{"type":"web_service","ownerId":"tea-cli","repo":"not-a-url","serviceDetails":{"runtime":"cobol"}}`, want: "invalid runtime: cobol" + runtimes, source: readW6436},
 		{body: `{"type":"web_service","ownerId":"tea-cli","autoDeploy":"bogus","repo":"","serviceDetails":{"runtime":"docker"}}`, want: "invalid autoDeploy: bogus. Valid values are: [yes, no]", source: readW6436},
-		{body: `{"type":"web_service","ownerId":"tea-cli","repo":"https://user:ghp_Secret@github.com/acme/app","serviceDetails":{"runtime":"docker"}}`, want: "Name must not be empty", source: bexRuleW7M1100},
-		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"https://user:ghp_Secret@github.com/acme/app","serviceDetails":{"runtime":"docker"}}`, want: "bad request: " + store.RepoRule, source: bexRuleW7M1100},
-		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"git@gitlab.com:acme/app.git","serviceDetails":{"runtime":"docker"}}`, want: "bad request: " + store.RepoRule, source: bexRuleW7M1100},
+		{body: `{"type":"web_service","ownerId":"tea-cli","repo":"https://user:ghp_Secret@github.com/acme/app","serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: inferredW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"git@gitlab.com:acme/app.git","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: inferredW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"https://github.com/acme","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: readW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"https://github.com/acme/app/tree/main","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: readW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"github.com/acme/app/tree/main","serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: inferredW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli","repo":"git@github.com:acme","serviceDetails":{"runtime":"docker"}}`, want: badRepo + formats, source: inferredW7116},
+		{body: `{"type":"static_site","name":"web","ownerId":"tea-cli","repo":"https://gitlab.com/acme/app/-/tree/main"}`, want: badRepo + formats, source: inferredW7116},
+		{body: `{"type":"static_site","name":"web","ownerId":"tea-cli","repo":"https://bitbucket.org/acme/app/src/main"}`, want: badRepo + formats, source: inferredW7116},
 		// An env var with an empty key, wherever it is in the list, after a
 		// missing repo and before numInstances and the name. One left out
 		// reads the same.
@@ -216,6 +228,11 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"static_site","name":"web","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":".","value":"x"}]}`, want: badKey, source: inferredW6437},
 		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"..A","value":"x"}],"serviceDetails":{"runtime":"docker","numInstances":0}}`, want: "envVars[0].key: invalid environment variable name: must not start with '..'", source: bexRuleW7M1100},
 		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"` + strings.Repeat("A", 254) + `","value":"x"}],"serviceDetails":{"runtime":"docker","numInstances":0}}`, want: "envVars[0].key: environment variable name is longer than 253 characters", source: bexRuleW7M1100},
+		// The first bad entry answers, whichever way it is bad.
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"1 BAD=KEY","value":"x"},{"key":"","value":"x"}],"environmentId":"evm-c0000000000000000000","serviceDetails":{"runtime":"docker"}}`, want: badKey, source: readW7116},
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"","value":"x"},{"key":"1 BAD=KEY","value":"x"}],"environmentId":"evm-c0000000000000000000","serviceDetails":{"runtime":"docker"}}`, want: emptyKey, source: readW7116},
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"1A","value":"x"}],"environmentId":"evm-c0000000000000000000","serviceDetails":{"runtime":"docker"}}`, want: badKey, source: readW7116},
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"_","value":"x"}],"environmentId":"evm-c0000000000000000000","serviceDetails":{"runtime":"docker"}}`, want: badKey, source: readW7116},
 		// numInstances below 1, and any on a cron job or a static site, which
 		// judges one below 1 first, before the name.
 		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":0}}`, want: "numInstances is not positive: 0", source: readW6M1169},
@@ -229,23 +246,30 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":101}}`, want: "2 errors occurred:\n\t* Name must not be empty\n\t* " + overLimit + "\n\n", source: readW6M1173},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":101}}`, want: overLimit, source: inferredW6M1173},
 		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":100}}`, want: "Name must not be empty", source: readW6M1173},
-		// A disk beside a numInstances above the limit, alone, named or not. 2
-		// to 100 beside one, unread on Render, keep bex's words.
+		// A disk beside a numInstances above 1, alone, named or not.
 		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":101,` + badDisk + `}}`, want: notScalable, source: readW6M1173},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":101,` + badDisk + `}}`, want: notScalable, source: readW6M1173},
-		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":2,` + badDisk + `}}`, want: "bad request: a service with a disk cannot run more than one instance (currently 2)", source: bexRuleW7M1100},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":2,` + badDisk + `}}`, want: notScalable, source: inferredW7116},
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":2,` + badDisk + `}}`, want: notScalable, source: readW7116},
 		// A bad disk, after numInstances and the name and before the secret
-		// files. Render's text for a bad path beside a bad size is unread, so
-		// bex answers the path. The largest size is bex's, and its cap and its
-		// reserved paths keep its words.
+		// files, its path and its size together. The largest size is bex's, and
+		// a size between bex's largest and Render's and bex's reserved paths
+		// keep bex's words.
 		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker",` + badDisk + `}}`, want: "Name must not be empty", source: readW6M1169},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":0,` + badDisk + `}}`, want: "numInstances is not positive: 0", source: inferredW6M1169},
-		{body: `{"type":"web_service","name":" ","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + badDisk + `}}`, want: "MountPath must have leading slash: nope", source: readW6439},
+		{body: `{"type":"web_service","name":" ","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + badDisk + `}}`, want: badPathAnd("Size (0) must but between 1 and 1000"), source: readW7116},
+		{body: `{"type":"web_service","name":" ","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker",` + disk("nope", 6001) + `}}`, want: badPathAnd("Size (6001) must but between 1 and 1000"), source: readW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 6001) + `}}`, want: "Size (6001) must but between 1 and 1000", source: inferredW7116},
 		{body: `{"type":"private_service","name":"web","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("Var/data", 1) + `}}`, want: "MountPath must have leading slash", source: inferredW6M1169},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 0) + `}}`, want: "Size (0) must but between 1 and 1000", source: inferredW6M1169},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 1001) + `}}`, want: "bad request: disk size cannot exceed 1TB (1000GB)", source: bexRuleW7M1100},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("/etc", 1) + `}}`, want: `bad request: mountPath "/etc" is reserved by the platform; mount a subdirectory of it instead`, source: bexRuleW7M1100},
-		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 1) + `}}`, want: "secretFiles[0].name: invalid secret file name: use " + core.SecretFileNameRule, source: bexRuleW7M1100},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 1) + `}}`, want: emptyKey, source: readW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"secretFiles":[{"content":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: emptyKey, source: readW7116},
+		// A secret file with no name, after a missing name. One only bex
+		// refuses keeps bex's words.
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,` + badFile + `,"serviceDetails":{"runtime":"docker"}}`, want: "Name must not be empty", source: inferredW7116},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"secretFiles":[{"name":"a/b","content":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: "secretFiles[0].name: invalid secret file name: use " + core.SecretFileNameRule, source: bexRuleW7116},
 		{body: `{"type":"static_site","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{` + badDisk + `}}`, want: "bad request: a static_site cannot have a disk; disks are supported on web services, private services and background workers", source: bexRuleW7M1100},
 		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","plan":"free",` + badDisk + `}}`, want: freeDisk, source: bexRuleW7M1100},
 		// The name, left out or empty; a name of spaces passes it, and bex
@@ -267,11 +291,18 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		`createService(name: "g-web", image: "nginx:1", replicas: 101)`:                                                       "replicas must be 1-100",
 	})
 
+	// A repo of a Git host sent without a scheme is its https URL, as Render
+	// stores it (read live 2026-12-29, w7/116).
+	const noScheme = `{"type":"web_service","name":"nos","ownerId":"tea-cli","repo":"github.com/acme/app","serviceDetails":{"runtime":"docker"},"dryRun":true}`
+	if w := do(t, h, http.MethodPost, "/v1/services", testToken, noScheme); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"repo":"https://github.com/acme/app"`) {
+		t.Errorf("POST /v1/services %s = %d %s, want the https URL", noScheme, w.Code, strings.TrimSpace(w.Body.String()))
+	}
+
 	// bex's stand-ins for a runtime keep standing in for one, an empty repo
 	// beside one reading as left out, and a key Render takes creates.
 	for _, body := range []string{
 		`{"type":"web_service","name":"img","ownerId":"tea-cli","repo":"","image":{"imagePath":"nginx:alpine","ownerId":""},"dryRun":true}`,
-		`{"type":"web_service","name":"key","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"_a.B-1","value":"x"},{"key":"-","value":""}],"serviceDetails":{"runtime":"docker"},"dryRun":true}`,
+		`{"type":"web_service","name":"key","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"_a.B-1","value":"x"},{"key":"-","value":""},{"key":"__","value":""}],"serviceDetails":{"runtime":"docker"},"dryRun":true}`,
 		`{"type":"web_service","name":"dsk","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker",` + disk("/var/data", 1) + `},"dryRun":true}`,
 		`{"type":"web_service","name":"img","ownerId":"tea-cli","image":{"imagePath":"nginx:alpine","ownerId":""},"dryRun":true}`,
 		`{"type":"web_service","name":"bld","ownerId":"tea-cli",` + repo + `,"builder":"dockerfile","dryRun":true}`,

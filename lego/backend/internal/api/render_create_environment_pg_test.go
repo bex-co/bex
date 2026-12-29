@@ -59,6 +59,8 @@ func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testi
 			`{"type":"web_service","name":"web-env","ownerId":"%s",` + count("0") + `,"environmentId":%q}`,
 			`{"type":"web_service","name":"web-env","ownerId":"%s",` + count("101") + `,"environmentId":%q}`,
 			`{"type":"cron_job","ownerId":"%s",` + count(`1,"schedule":"0 * * * *"`) + `,"environmentId":%q}`,
+			// Before a secret file with no name.
+			`{"type":"web_service","name":"web-env","ownerId":"%s",` + repo + `,"environmentId":%q,"secretFiles":[{"name":"","content":"x"}]}`,
 		},
 		"/v1/postgres": {
 			`{"name":"db-env","ownerId":"%s","plan":"free","version":"16","region":"oregon","environmentId":%q}`,
@@ -126,7 +128,7 @@ func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testi
 	const badDisk = `"serviceDetails":{"runtime":"node","disk":{"name":"data","mountPath":"nope","sizeGB":0}}`
 	for environmentID, refused := range map[string]renderCreateRefusal{
 		absent: {want: "not found: environment: " + absent, source: inferredW6437, status: http.StatusNotFound},
-		found:  {want: "MountPath must have leading slash: nope", source: readW6439},
+		found:  {want: "2 errors occurred:\n\t* MountPath must have leading slash: nope\n\t* Size (0) must but between 1 and 1000\n\n", source: readW7116},
 	} {
 		refused.body = `{"type":"web_service","name":"web-env","ownerId":"` + own.ID + `","repo":"https://github.com/acme/app","environmentId":"` + environmentID + `",` + badDisk + `}`
 		checkRenderCreateRefusals(t, h, "/v1/services", []renderCreateRefusal{refused})

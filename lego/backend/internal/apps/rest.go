@@ -27,6 +27,7 @@ import (
 	"maps"
 	"mime"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -955,7 +957,7 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 		Type:                    r.Type,
 		Schedule:                schedule,
 		Command:                 command,
-		Repo:                    ptr.Deref(r.Repo, ""),
+		Repo:                    withRepoScheme(ptr.Deref(r.Repo, "")),
 		Image:                   imagePath,
 		RegistryCredentialID:    registryCredentialID,
 		Branch:                  r.Branch,
@@ -1664,7 +1666,7 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 // judgeInRendersOrder judges the fields Render's service create refuses
 // first, in its order and words (read live 2026-12-25, w6/400 and w6/m1169):
 // the plan, autoDeploy, the type, the region, the runtime, a missing repo or
-// image, a repo that is no URL and an env var's key. bex's own stand-ins for
+// image, a repo it does not take and an env var's key. bex's own stand-ins for
 // a runtime (an image, a builder, a build source) keep standing in for one,
 // and a plan or a runtime keeps bex's spellings (a tier id, "pro plus",
 // "Node"). GraphQL keeps Create's own answers; the MCP create tools relay
@@ -1707,7 +1709,7 @@ type createSource struct {
 }
 
 // refusal is Render's service create's answer to a source left out, or to a
-// repo that is no URL, judged after the runtime and before the env vars, the
+// repo it does not take, judged after the runtime and before the env vars, the
 // environment, numInstances and the name: no repo for a static site, a native
 // runtime or docker, no image for the image runtime (read live 2026-12-25,
 // w6/m1169, and through Render's MCP server 2026-12-26 and 2026-12-27,
@@ -1731,32 +1733,70 @@ func (c createSource) refusal() error {
 	switch {
 	case c.repo == nil:
 		return resourcemeta.ServiceCreateRepoRequired(builds)
-	case c.repoIsNoURL():
+	case c.repoIsRefused():
 		return resourcemeta.ServiceCreateRepoInvalid(*c.repo)
 	}
 	return nil
 }
 
-// repoIsNoURL reports whether the repo sent is empty or has neither a scheme
-// nor the SSH form's user, none of which store.ValidRepo takes. Any other
-// repo it does not take keeps bex's words (store.RepoRule) and their place in
-// Create, Render's answer being unread (w7/116).
-func (c createSource) repoIsNoURL() bool {
-	return c.repo != nil && !strings.Contains(*c.repo, "://") && !strings.HasPrefix(*c.repo, "git@")
+// repoIsRefused reports whether the repo sent is one bex cannot clone
+// (store.ValidRepo), an empty one included, or a page of a Git host that is no
+// repository. Render answers them all alike (read live 2026-12-29, w7/116).
+func (c createSource) repoIsRefused() bool {
+	if c.repo == nil {
+		return false
+	}
+	repo := withRepoScheme(*c.repo)
+	return !store.ValidRepo(repo) || namesNoRepository(repo)
 }
 
-// createEnvKeyRefusal is Render's service create's answer to an env var with
-// no key or an empty one, and then to a key that breaks Render's rule, judged
-// after the source and before the environment (read live 2026-12-26 and
-// 2026-12-27, w6/425, w6/437). A new service alone is held to that rule: one
+// repoHosts are the Git hosts whose repository URLs Render's service create
+// takes.
+var repoHosts = []string{"github.com", "gitlab.com", "bitbucket.org"}
+
+// withRepoScheme is repo with the https:// that Render's service create reads
+// into a URL of one of repoHosts sent without a scheme (read live 2026-12-29,
+// w7/116), and any other repo as it is.
+func withRepoScheme(repo string) string {
+	if host, _, found := strings.Cut(repo, "/"); found && slices.Contains(repoHosts, strings.ToLower(host)) {
+		return "https://" + repo
+	}
+	return repo
+}
+
+// namesNoRepository reports whether repo is a URL of one of repoHosts that is
+// no repository's: an account's page, or a folder or file page, which would
+// fail the first build at checkout. A GitLab project may sit in subgroups,
+// and "-" starts GitLab's own pages. Other hosts have no known shape.
+func namesNoRepository(repo string) bool {
+	u, err := url.Parse(appv1alpha1.GitHubHTTPSRepo(repo))
+	if err != nil {
+		return false
+	}
+	path := strings.Split(strings.Trim(u.Path, "/"), "/")
+	switch strings.ToLower(u.Hostname()) {
+	case "github.com", "bitbucket.org":
+		return len(path) != 2
+	case "gitlab.com":
+		return len(path) < 2 || slices.Contains(path, "-")
+	}
+	return false
+}
+
+// createEnvKeyRefusal is Render's service create's answer to the first env var
+// with no key or an empty one, or whose key breaks Render's rule, judged after
+// the source and before the environment (read live 2026-12-26 to 2026-12-29,
+// w6/425, w6/437, w7/116). A new service alone is held to that rule: one
 // that already has a key with a leading digit keeps it (core.CheckEnvKey). A
 // key only bex refuses keeps bex's words, in the same place (toEnvVars).
 func createEnvKeyRefusal(vars []envVarInput) error {
-	if slices.ContainsFunc(vars, func(v envVarInput) bool { return v.Key == "" }) {
-		return resourcemeta.ServiceCreateEnvKeyRequired()
-	}
-	if slices.ContainsFunc(vars, func(v envVarInput) bool { return !resourcemeta.ServiceCreateTakesEnvKey(v.Key) }) {
-		return resourcemeta.ServiceCreateEnvKeyInvalid()
+	for _, v := range vars {
+		switch {
+		case v.Key == "":
+			return resourcemeta.ServiceCreateEnvKeyRequired()
+		case !resourcemeta.ServiceCreateTakesEnvKey(v.Key):
+			return resourcemeta.ServiceCreateEnvKeyInvalid()
+		}
 	}
 	return nil
 }
@@ -1798,6 +1838,11 @@ func (s *Service) judgeAfterEnvironment(ctx context.Context, r createServiceRequ
 	if refusal == nil {
 		refusal = r.diskRefusal()
 	}
+	if refusal == nil && slices.ContainsFunc(r.SecretFiles, func(f secretFileInput) bool { return f.Name == "" }) {
+		// Render's words for one, though it leaves the service it began (read
+		// live 2026-12-29, w7/116); bex writes nothing.
+		refusal = resourcemeta.ServiceCreateEnvKeyRequired()
+	}
 	if refusal == nil {
 		return nil
 	}
@@ -1810,9 +1855,8 @@ func (s *Service) judgeAfterEnvironment(ctx context.Context, r createServiceRequ
 
 // countOrNameRefusal is judgeAfterEnvironment's refusal of a count or a name:
 // a cron job takes no numInstances, any other type none below 1 and a static
-// site none at all, a disk none above the limit, and then a missing name and a
-// count above the limit answer together. 2 to 100 instances beside a disk,
-// unread on Render, keep bex's words in Create (diskServiceRefusal).
+// site none at all, a disk none above 1, and then a missing name and a count
+// above the limit answer together.
 func (r createServiceRequest) countOrNameRefusal() error {
 	var refusals []error
 	if r.Name == "" {
@@ -1825,7 +1869,7 @@ func (r createServiceRequest) countOrNameRefusal() error {
 			return resourcemeta.ServiceCreateInstancesNotPositive(n)
 		case !appv1alpha1.TypeSupportsScaling(r.Type):
 			return resourcemeta.ServiceCreateInstancesNotTaken(r.Type)
-		case n > appv1alpha1.MaxReplicas && r.ServiceDetails.Disk != nil:
+		case n > 1 && r.ServiceDetails.Disk != nil:
 			return resourcemeta.ServiceCreateDiskNotScalable()
 		case n > appv1alpha1.MaxReplicas:
 			refusals = append(refusals, resourcemeta.ServiceCreateInstancesOverLimit())
@@ -1836,10 +1880,9 @@ func (r createServiceRequest) countOrNameRefusal() error {
 
 // diskRefusal is judgeAfterEnvironment's refusal of a disk on a service that
 // may have one: a mount path that is not absolute and a size below 1 GB in
-// Render's words, and bex's own rules (its size cap, its reserved paths) in
-// bex's. A disk bad in both ways answers its path, as Render's text for the
-// two together is unread (w7/116). A service that may have no disk keeps
-// Create's refusal.
+// Render's words, alone or as a list, a size above Render's largest too, and
+// bex's own rules (its smaller size cap, its reserved paths) in bex's. A
+// service that may have no disk keeps Create's refusal.
 func (r createServiceRequest) diskRefusal() error {
 	if r.ServiceDetails == nil || r.ServiceDetails.Disk == nil {
 		return nil
@@ -1853,13 +1896,17 @@ func (r createServiceRequest) diskRefusal() error {
 		return nil
 	}
 	disk := r.ServiceDetails.Disk.view()
-	_, _, _, err = validateDisk(service, disk.Name, disk.MountPath, disk.SizeGB, 0)
-	switch {
-	case errors.Is(err, errDiskMountPathRelative):
-		return resourcemeta.ServiceCreateDiskMountPathError(strings.TrimSpace(disk.MountPath))
-	case errors.Is(err, errDiskTooSmall):
-		return resourcemeta.ServiceCreateDiskSizeError(disk.SizeGB, diskMaxSizeGB)
+	var refusals []error
+	if path := strings.TrimSpace(disk.MountPath); path != "" && !strings.HasPrefix(path, "/") {
+		refusals = append(refusals, resourcemeta.ServiceCreateDiskMountPathError(path))
 	}
+	if disk.SizeGB < diskMinSizeGB || disk.SizeGB > resourcemeta.RenderMaxDiskSizeGB {
+		refusals = append(refusals, resourcemeta.ServiceCreateDiskSizeError(disk.SizeGB, diskMaxSizeGB))
+	}
+	if len(refusals) > 0 {
+		return resourcemeta.ServiceCreateRefusals(refusals...)
+	}
+	_, _, _, err = validateDisk(service, disk.Name, disk.MountPath, disk.SizeGB, 0)
 	return err
 }
 

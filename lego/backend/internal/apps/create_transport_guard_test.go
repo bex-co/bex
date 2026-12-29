@@ -657,7 +657,7 @@ func changedFields[T any](a, b T) []string {
 // restCreateTransport drives POST /v1/services' body through
 // decodeCreateService, strict decoding included.
 func restCreateTransport(svc *Service, shapes []createShape) createTransport {
-	leaves := withEnvVarPair(jsonWireLeaves(reflect.TypeFor[createServiceRequest](), "", false))
+	leaves := withListPairs(jsonWireLeaves(reflect.TypeFor[createServiceRequest](), "", false))
 	// Render's create takes no service with no type, nor one that names
 	// neither a runtime nor a stand-in for one (w6/m1169): REST spells the
 	// type out and maps no "auto" build.
@@ -711,7 +711,7 @@ func gqlCreateTransport(t *testing.T, svc *Service, shapes []createShape) create
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaves := withEnvVarPair(gqlWireLeaves(field.Args))
+	leaves := withListPairs(gqlWireLeaves(field.Args))
 	return createTransport{
 		name:   "GraphQL createService",
 		table:  "gqlCreateRules",
@@ -742,7 +742,7 @@ func mcpCreateTransport[A interface {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaves := withEnvVarPair(jsonWireLeaves(reflect.TypeFor[A](), "", true))
+	leaves := withListPairs(jsonWireLeaves(reflect.TypeFor[A](), "", true))
 	var mine []createShape
 	for _, shape := range shapes {
 		if takes(shape) {
@@ -975,22 +975,26 @@ func jsonWireLeaves(typ reflect.Type, prefix string, schema bool) []wireLeaf {
 	return out
 }
 
-// withEnvVarPair marks key+value as required siblings on every envVars[] leaf:
-// envVarInput is a oneOf (w4/m242) whose Value carries omitempty so MCP schema
-// validation allows {key, generateValue: true} (w5/m600). Filling key+value
-// lets the guard probe key/value mutations and verify the generateValue oneOf
-// refusal (while generateValue acceptance is covered by
-// TestEnvVarInputGenerateValue and TestMCPComposedInputSchemaValidation).
-func withEnvVarPair(leaves []wireLeaf) []wireLeaf {
-	var envPair []wireLeaf
-	for _, l := range leaves {
-		if l.path == "envVars[].key" || l.path == "envVars[].value" {
-			envPair = append(envPair, l)
+// withListPairs marks key+value as required siblings on every envVars[] leaf,
+// and name+content on every secretFiles[] leaf. envVarInput is a oneOf
+// (w4/m242) whose Value carries omitempty so MCP schema validation allows
+// {key, generateValue: true} (w5/m600). Filling key+value lets the guard probe
+// key/value mutations and verify the generateValue oneOf refusal (while
+// generateValue acceptance is covered by TestEnvVarInputGenerateValue and
+// TestMCPComposedInputSchemaValidation). REST refuses a secret file with no
+// name before it maps the request.
+func withListPairs(leaves []wireLeaf) []wireLeaf {
+	for list, fields := range map[string][]string{"envVars[].": {"key", "value"}, "secretFiles[].": {"name", "content"}} {
+		var pair []wireLeaf
+		for _, l := range leaves {
+			if field, found := strings.CutPrefix(l.path, list); found && slices.Contains(fields, field) {
+				pair = append(pair, l)
+			}
 		}
-	}
-	for i := range leaves {
-		if strings.HasPrefix(leaves[i].path, "envVars[].") {
-			leaves[i].required = envPair
+		for i := range leaves {
+			if strings.HasPrefix(leaves[i].path, list) {
+				leaves[i].required = pair
+			}
 		}
 	}
 	return leaves

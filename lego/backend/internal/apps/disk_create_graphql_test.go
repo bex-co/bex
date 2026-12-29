@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -87,12 +89,14 @@ func TestGraphQLCreateServiceDiskDefaultsItsSize(t *testing.T) {
 }
 
 // Every create GraphQL refuses for its disk, REST refuses with the same 400
-// message, so the two surfaces cannot drift. Autoscaling, the fifth rule,
+// message, so the two surfaces cannot drift, but for a disk beside several
+// instances, which REST refuses in Render's words (w7/116). Autoscaling, the fifth rule,
 // cannot be sent to GraphQL's createService, which takes no autoscaling.
 func TestGraphQLCreateServiceRefusesADiskAsRESTDoes(t *testing.T) {
 	const disk = `{"name":"data","mountPath":"/var/data","sizeGB":5}`
 	cases := []struct {
 		name, rest, gql, want string
+		restWant              string // when REST has words of its own
 	}{{
 		name: "static site",
 		rest: `{"name":"site","type":"static_site","repo":"https://github.com/o/r","serviceDetails":{"publishPath":"dist","disk":` + disk + `}}`,
@@ -109,10 +113,11 @@ func TestGraphQLCreateServiceRefusesADiskAsRESTDoes(t *testing.T) {
 		gql:  `name: "web", type: "web_service", repo: "https://github.com/o/r", plan: "free"`,
 		want: diskPaidPlanRefusal,
 	}, {
-		name: "two instances",
-		rest: `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter","numInstances":2,"disk":` + disk + `}}`,
-		gql:  `name: "web", type: "web_service", repo: "https://github.com/o/r", plan: "starter", replicas: 2`,
-		want: diskInstancesRefusal(2),
+		name:     "two instances",
+		rest:     `{"name":"web","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"runtime":"docker","plan":"starter","numInstances":2,"disk":` + disk + `}}`,
+		gql:      `name: "web", type: "web_service", repo: "https://github.com/o/r", plan: "starter", replicas: 2`,
+		want:     diskInstancesRefusal(2),
+		restWant: resourcemeta.ServiceCreateDiskNotScalable().Error(),
 	}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -133,8 +138,8 @@ func TestGraphQLCreateServiceRefusesADiskAsRESTDoes(t *testing.T) {
 			if len(res.Errors) != 1 {
 				t.Fatalf("GraphQL create errors = %v, want one refusal", res.Errors)
 			}
-			if got := res.Errors[0].Message; got != body.Message || !strings.Contains(got, tc.want) {
-				t.Fatalf("GraphQL refusal %q, REST %q; want both to state %q", got, body.Message, tc.want)
+			if got := res.Errors[0].Message; body.Message != cmp.Or(tc.restWant, got) || !strings.Contains(got, tc.want) {
+				t.Fatalf("GraphQL refusal %q, REST %q; want GraphQL to state %q and REST %q", got, body.Message, tc.want, cmp.Or(tc.restWant, "the same"))
 			}
 			if len(restStore.appCreates)+len(gqlStore.appCreates)+len(restStore.disks)+len(gqlStore.disks) != 0 {
 				t.Fatal("a refused create wrote a service or a disk")

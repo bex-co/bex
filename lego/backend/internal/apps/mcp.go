@@ -622,7 +622,7 @@ func checkMCPRuntime(runtime *string) error {
 
 // checkMCPSource relays the REST create's refusal of a call with no repo, or
 // of bex's image runtime with no image, `repo is required when using runtime:
-// node`, and of a repo that is no URL (createSource.refusal): Render's handler
+// node`, and of a repo it does not take (createSource.refusal): Render's handler
 // forwards a call without one, and one sent empty (read live 2026-12-26 and
 // 2026-12-27, w6/423, w6/436). It adds its repository hint to the second, and
 // bex its own.
@@ -632,7 +632,7 @@ func checkMCPSource(source createSource) error {
 		return nil
 	}
 	err = mcputil.RelayedRefusal(err)
-	if source.repoIsNoURL() {
+	if source.repoIsRefused() {
 		return &repoAccessHintError{err}
 	}
 	return err
@@ -654,7 +654,7 @@ func checkMCPEnvKeys(vars []envVarInput) error {
 // checkMCPForwarded judges rootDir, the last argument the service create
 // tools' handler checks itself, and then what it forwards, in the REST
 // create's order: autoDeploy, the region, the runtime, a missing repo or
-// image or a repo that is no URL, an env var's key. The environment, the
+// image or a repo it does not take, an env var's key. The environment, the
 // instance count and the name (createFromMCP) come after it.
 // create_static_site sends no region or runtime.
 func checkMCPForwarded(rootDir, autoDeploy, region, runtime *string, source createSource, envVars []envVarInput) error {
@@ -783,7 +783,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 		EnvironmentID:           derefString(a.EnvironmentID),
 		Name:                    a.Name,
 		Type:                    a.Type,
-		Repo:                    derefString(a.Repo),
+		Repo:                    withRepoScheme(derefString(a.Repo)),
 		Image:                   a.Image,
 		RegistryCredentialID:    clonePtr(a.RegistryCredentialID),
 		Branch:                  a.Branch,
@@ -894,7 +894,7 @@ func (a createCronJobArgs) toCreateRequest() CreateRequest {
 		Type:                 appv1alpha1.TypeCronJob,
 		Schedule:             a.Schedule,
 		Command:              command,
-		Repo:                 derefString(a.Repo),
+		Repo:                 withRepoScheme(derefString(a.Repo)),
 		Image:                a.Image,
 		RegistryCredentialID: clonePtr(a.RegistryCredentialID),
 		Branch:               a.Branch,
@@ -1139,7 +1139,7 @@ func (a createStaticSiteArgs) toCreateRequest() CreateRequest {
 		EnvironmentID: derefString(a.EnvironmentID),
 		Name:          a.Name,
 		Type:          appv1alpha1.TypeStaticSite,
-		Repo:          derefString(a.Repo),
+		Repo:          withRepoScheme(derefString(a.Repo)),
 		Branch:        a.Branch,
 		RootDir:       trimmedRootDir(a.RootDir),
 		BuildCommand:  a.BuildCommand,

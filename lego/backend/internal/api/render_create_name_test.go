@@ -100,7 +100,7 @@ func TestRenderCreatesJudgeANameOnlyBexRefusesLast(t *testing.T) {
 			{body: create(service + `}`), want: refused.want, source: bexRuleW6439},
 			{body: create(service + `},"dryRun":true`), want: refused.want, source: bexRuleW6439},
 			{body: create(service + `,"disk":{"name":"data","mountPath":"nope","sizeGB":10}}`), want: "MountPath must have leading slash: nope", source: readW6439},
-			{body: create(service + `},"secretFiles":[{"name":"","content":"x"}]`), want: file, source: bexRuleW6439},
+			{body: create(service + `},"secretFiles":[{"name":"","content":"x"}]`), want: "empty environment variable key", source: readW7116},
 		})
 		// Render's service tools take no argument judged after the name; bex's
 		// take secret files.

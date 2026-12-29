@@ -32,7 +32,7 @@ Total: **9 tasks, ~4h45m**, estimated.
 - **Goal linkage:** Render parity first (ADR008), on the API contract.
 - **Expected outcome:** a client written for Render reads the same reason for the same mistake.
 - **Why now:** the three notes touch the same few functions, and [w6/436](../../../w6/done/436.md) and [w6/437](../../../w6/done/437.md) just set the order they fit into.
-- **Decision state:** using Render's sentence for a bad repo URL is the proposal's recommendation under Render parity first, not a user decision. New live reads wait for the user's leave in [w7/116](../../116.md) and hold nothing here.
+- **Decision state:** using Render's sentence for a bad repo URL is the proposal's recommendation under Render parity first, not a user decision. New live reads wait for the user's leave in [w7/116](../116.md) and hold nothing here.
 - **Not covered:** GraphQL, `POST /disks`, [w1/317](../../../w1/blocked/317.md)'s writes and names of spaces (w6/465).
 - **Render parity:** included: REST and MCP answers change.
 
@@ -44,7 +44,7 @@ No call was sent to Render: the answers are the ones [w6/462](../../../w6/done/4
 - **Env var key:** a key that breaks Render's rule, `1A` included, and one left out answer before the environment. Only the create refuses a leading digit.
 - **MCP, a key left out:** not relayed, unlike t002's text. Render's own handler refuses the entry first, `parameter envVars is not of expected type` (`pkg/validate/params.go` `EnvVars`), which is what bex already answered.
 - **Disk:** beside `numInstances: 101` it answers before the name; a relative mount path and a size below 1 GB answer in Render's words before the secret file, the size sentence with bex's 1000 GB. A disk bad in both ways answers its path, because Render's text for the two together is unread.
-- **Surfaces:** GraphQL, and so the dashboard, keeps bex's sentences; it takes a disk on the create too, which t003 did not say. The differences are in ADR018 § API contract, and what is unread is [w7/116](../../116.md)'s.
+- **Surfaces:** GraphQL, and so the dashboard, keeps bex's sentences; it takes a disk on the create too, which t003 did not say. The differences are in ADR018 § API contract, and what is unread is [w7/116](../116.md)'s.
 
 What holds each point of the definition of done, all in `lego/backend/internal/api` through the composed server:
 

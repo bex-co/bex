@@ -1544,10 +1544,13 @@ func applyRenderSchemaCompatibility(operationID string, schema *openapi3.Schema)
 		// secret files as null lists, and Render accepts them as omitted
 		// (w9/m472 t004).
 		nullableProperties(schema, "envVars", "secretFiles")
-		// Render's create answers an env var with no key as one with an
-		// empty key, in its turn (read live 2026-12-27, w6/437).
-		if list := schema.Properties["envVars"]; list != nil && list.Value != nil {
-			schema.Properties["envVars"] = withOptionalItemKey(list.Value, "key")
+		// Render's create answers an env var with no key, and a secret file
+		// with no name, as one with an empty one, in its turn (read live
+		// 2026-12-27 and 2026-12-29, w6/437, w7/116).
+		for list, key := range map[string]string{"envVars": "key", "secretFiles": "name"} {
+			if ref := schema.Properties[list]; ref != nil && ref.Value != nil {
+				schema.Properties[list] = withOptionalItemKey(ref.Value, key)
+			}
 		}
 	}
 	details := schema.Properties["serviceDetails"]
@@ -1616,22 +1619,26 @@ func withNullableProperties(shared *openapi3.Schema, names ...string) *openapi3.
 	return &openapi3.SchemaRef{Value: &clone}
 }
 
-// withOptionalItemKey is a copy of a list schema whose object items, each one
-// of several shapes, may leave name out. The shared originals stay as they
-// are, as in nullableProperties.
+// withOptionalItemKey is a copy of a list schema whose object items, of one
+// shape or each one of several, may leave name out. The shared originals stay
+// as they are, as in nullableProperties.
 func withOptionalItemKey(shared *openapi3.Schema, name string) *openapi3.SchemaRef {
 	list := *shared
 	if shared.Items == nil || shared.Items.Value == nil {
 		return &openapi3.SchemaRef{Value: &list}
 	}
+	optional := func(required []string) []string {
+		return slices.DeleteFunc(slices.Clone(required), func(field string) bool { return field == name })
+	}
 	item := *shared.Items.Value
+	item.Required = optional(item.Required)
 	item.OneOf = slices.Clone(item.OneOf)
 	for i, ref := range item.OneOf {
 		if ref == nil || ref.Value == nil {
 			continue
 		}
 		shape := *ref.Value
-		shape.Required = slices.DeleteFunc(slices.Clone(shape.Required), func(required string) bool { return required == name })
+		shape.Required = optional(shape.Required)
 		item.OneOf[i] = &openapi3.SchemaRef{Value: &shape}
 	}
 	list.Items = &openapi3.SchemaRef{Value: &item}

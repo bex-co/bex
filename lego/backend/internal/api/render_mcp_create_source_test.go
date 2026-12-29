@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -155,7 +154,9 @@ func TestRenderMCPServiceCreateToolsRelayAMissingSource(t *testing.T) {
 		{"repo empty after autoDeploy", "create_web_service", with(native, "repo", "", "autoDeploy", "bogus"), bogus, readW6436},
 		{"repo empty after the region", "create_web_service", with(native, "repo", "", "region", "mars"), mars, readW6436},
 		{"repo empty after the runtime", "create_web_service", with(native, "repo", "", "runtime", "cobol"), cobol, readW6436},
-		{"a URL bex does not take", "create_web_service", with(docker, "repo", "git@gitlab.com:acme/app.git"), "bad request: " + store.RepoRule, bexRuleW7M1100},
+		{"a URL bex does not take", "create_web_service", with(docker, "repo", "git@gitlab.com:acme/app.git"), badRepo + formats, inferredW7116},
+		{"a folder page", "create_static_site", with(static, "repo", repo+"/tree/main"), badRepo + formats, inferredW7116},
+		{"a key of one underscore", "create_web_service", with(docker, "repo", repo, "envVars", keyed("_")), badKey, inferredW7116},
 		{"builder beside an empty repo", "create_web_service", map[string]any{"name": "w", "builder": "dockerfile", "repo": ""}, neither, bexRuleW7M1100},
 
 		{"a repo then the environment", "create_web_service", with(native, "repo", repo, "environmentId", ""), blankEnv, bexRuleW6436},
@@ -188,6 +189,7 @@ func TestRenderMCPServiceCreateToolsRelayAMissingSource(t *testing.T) {
 		{"create_web_service", with(docker, "runtime", "image", "image", "nginx:1")},
 		{"create_cron_job", with(cron, "repo", repo)},
 		{"create_static_site", with(static, "repo", repo)},
+		{"create_static_site", with(static, "repo", "github.com/acme/app")},
 	} {
 		if isError, got := callResult(t, cs, tc.tool, with(tc.args, "dryRun", true)); isError {
 			t.Errorf("%s %v = %q, want the create", tc.tool, tc.args, got)

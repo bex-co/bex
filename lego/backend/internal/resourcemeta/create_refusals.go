@@ -101,13 +101,13 @@ func ServiceCreateRepoRequired(using string) error {
 	return core.BadRequestSentence("repo is required when using " + using)
 }
 
-// ServiceCreateRepoInvalid is Render's service create's answer to a repo sent
-// empty, or one that is no URL, judged where one left out is: `passed in
-// repository URL is invalid or unfetchable: https://not-a-url. Accepted
-// formats are: …` (read live 2026-12-27 through Render's MCP server, w6/436;
-// that REST's own sentence ends before the hint the server adds is an
-// inference). Render reads a value with no scheme as an https URL. The formats
-// are the ones bex takes, so not Render's cursor.com one.
+// ServiceCreateRepoInvalid is Render's service create's answer to a repo it
+// does not take, judged where one left out is: `passed in repository URL is
+// invalid or unfetchable: https://not-a-url. Accepted formats are: …` (read
+// live 2026-12-27 and 2026-12-29, w6/436, w7/116). An empty one, one that is
+// no URL, an SSH URL, another host's, and a page of a Git host that is no
+// repository all answer it. Render reads a value with no scheme as an https
+// URL. The formats are the ones bex takes, so not Render's cursor.com one.
 func ServiceCreateRepoInvalid(repo string) error {
 	refusal := "passed in repository URL is invalid or unfetchable"
 	switch {
@@ -127,7 +127,9 @@ func ServiceCreateImageRequired() error {
 
 // ServiceCreateEnvKeyRequired is Render's service create's answer to an env
 // var with an empty key, judged after a missing repo or image and before the
-// environment (read live 2026-12-26, w6/425).
+// environment (read live 2026-12-26, w6/425), and, in the same words, to a
+// secret file with an empty name or none, judged after the disk (read live
+// 2026-12-29, w7/116).
 func ServiceCreateEnvKeyRequired() error {
 	return core.BadRequestSentence("empty environment variable key")
 }
@@ -142,10 +144,14 @@ func ServiceCreateEnvKeyInvalid() error {
 var renderEnvKey = regexp.MustCompile(`^[A-Za-z_.-][A-Za-z0-9_.-]*$`)
 
 // ServiceCreateTakesEnvKey reports whether key keeps the rule
-// ServiceCreateEnvKeyInvalid states. bex's own rule (core.CheckEnvKey) takes a
-// leading digit, and refuses a key that starts with ".." or is over 253
-// characters.
-func ServiceCreateTakesEnvKey(key string) bool { return renderEnvKey.MatchString(key) && key != "." }
+// ServiceCreateEnvKeyInvalid states, and is not a single "_", which Render
+// refuses in the same words though they do not name it; "__", "_A" and "-" it
+// takes (read live 2026-12-29, w7/116). bex's own rule (core.CheckEnvKey)
+// takes "_" and a leading digit, and refuses a key that starts with ".." or is
+// over 253 characters.
+func ServiceCreateTakesEnvKey(key string) bool {
+	return renderEnvKey.MatchString(key) && key != "." && key != "_"
+}
 
 // ServiceCreateInstancesNotPositive is Render's service create's answer to a
 // numInstances below 1, judged after the environment and before the name.
@@ -174,22 +180,28 @@ func ServiceCreateInstancesOverLimit() error {
 }
 
 // ServiceCreateDiskNotScalable is Render's service create's answer to a disk
-// beside a numInstances above its limit, alone and before the name, whatever
-// else is wrong with the disk (read live 2026-12-27, w6/m1173).
+// beside a numInstances above 1, alone and before the name, whatever else is
+// wrong with the disk (read live 2026-12-27 and 2026-12-29, w6/m1173, w7/116).
 func ServiceCreateDiskNotScalable() error {
 	return core.BadRequestSentence("Scalable disk-backed services early access feature must be enabled to enable scaling for services with a disk.")
 }
 
 // ServiceCreateDiskMountPathError is Render's service create's answer to a
 // disk whose mount path is not absolute, judged after the name and before the
-// secret files (read live 2026-12-25 and 2026-12-27, w6/m1169, w6/439).
+// secret files, in one step with the size (ServiceCreateRefusals; read live
+// 2026-12-25 to 2026-12-29, w6/m1169, w6/439, w7/116).
 func ServiceCreateDiskMountPathError(path string) error {
 	return core.BadRequestSentence(withListedValue("MountPath must have leading slash", path))
 }
 
+// RenderMaxDiskSizeGB is the largest disk Render's service create takes. bex's
+// own is smaller, and a size between the two is bex's to refuse.
+const RenderMaxDiskSizeGB = 6000
+
 // ServiceCreateDiskSizeError is Render's service create's answer to a disk
-// smaller than 1 GB, in the place of ServiceCreateDiskMountPathError: `Size
-// (0) must but between 1 and 6000`, with bex's largest size for Render's.
+// below 1 GB or above RenderMaxDiskSizeGB, beside
+// ServiceCreateDiskMountPathError: `Size (0) must but between 1 and 6000`,
+// with bex's largest size for Render's.
 func ServiceCreateDiskSizeError(sizeGB, largest int32) error {
 	return core.BadRequestSentence(fmt.Sprintf("Size (%d) must but between 1 and %d", sizeGB, largest))
 }

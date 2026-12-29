@@ -214,23 +214,26 @@ func TestCreateScaleAndEnvironmentRefusalsNameTheArgument(t *testing.T) {
 }
 
 // TestAKeyWithALeadingDigitIsRefusedOnACreateAlone is w7/m1100: Render's
-// service create takes no such key, and a service that already has one still
-// saves it, on every write that sends the list again.
+// service create takes no such key, nor a single "_" (w7/116), and a service
+// that already has one still saves it, on every write that sends the list
+// again.
 func TestAKeyWithALeadingDigitIsRefusedOnACreateAlone(t *testing.T) {
-	c := newContractHarness(t)
-	envVars := []any{map[string]any{"key": "1A", "value": "x"}}
-	for name, got := range map[string]contractOutcome{
-		"PATCH environment": c.rest("PATCH", "/v1/services/web/environment", map[string]any{"saveMode": "save_only", "envVars": envVars}),
-		"update_env_vars":   c.tool("update_env_vars", map[string]any{"serviceId": "web", "envVars": envVars}),
-		"PUT env-vars":      c.rest("PUT", "/v1/services/web/env-vars", envVars),
-	} {
-		if got.refused {
-			t.Errorf("%s with the key 1A was refused: %s", name, got.raw)
+	for _, key := range []string{"1A", "_"} {
+		c := newContractHarness(t)
+		envVars := []any{map[string]any{"key": key, "value": "x"}}
+		for name, got := range map[string]contractOutcome{
+			"PATCH environment": c.rest("PATCH", "/v1/services/web/environment", map[string]any{"saveMode": "save_only", "envVars": envVars}),
+			"update_env_vars":   c.tool("update_env_vars", map[string]any{"serviceId": "web", "envVars": envVars}),
+			"PUT env-vars":      c.rest("PUT", "/v1/services/web/env-vars", envVars),
+		} {
+			if got.refused {
+				t.Errorf("%s with the key %s was refused: %s", name, key, got.raw)
+			}
 		}
-	}
-	create := map[string]any{"type": "web_service", "name": "new", "ownerId": "tea-cli", "envVars": envVars,
-		"image": map[string]any{"imagePath": "nginx:1", "ownerId": "tea-cli"}, "serviceDetails": map[string]any{"runtime": "image"}}
-	if got := c.rest("POST", "/v1/services?dryRun=true", create); !got.refused || refusalWords(got) != resourcemeta.ServiceCreateEnvKeyInvalid().Error() {
-		t.Errorf("POST /v1/services with the key 1A answered %s, want Render's refusal", got.raw)
+		create := map[string]any{"type": "web_service", "name": "new", "ownerId": "tea-cli", "envVars": envVars,
+			"image": map[string]any{"imagePath": "nginx:1", "ownerId": "tea-cli"}, "serviceDetails": map[string]any{"runtime": "image"}}
+		if got := c.rest("POST", "/v1/services?dryRun=true", create); !got.refused || refusalWords(got) != resourcemeta.ServiceCreateEnvKeyInvalid().Error() {
+			t.Errorf("POST /v1/services with the key %s answered %s, want Render's refusal", key, got.raw)
+		}
 	}
 }
