@@ -60,7 +60,10 @@ import (
 // own Content-Encoding last, and its HEAD with that Content-Encoding after
 // cf-cache-status (w8-routine/540), which bex.28 fails: the app's deflate
 // passed on. A strong ETag Cloudflare weakens reads where the
-// Content-Encoding it took out stood (w8-routine/548), which bex.35 fails.
+// Content-Encoding it took out stood (w8-routine/548), which bex.35 fails. A
+// stream the app gives no type, which Cloudflare encodes itself, reads
+// cf-cache-status after the app's fields and then its Content-Encoding, with
+// no vary (w8-routine/552), which bex.38 fails.
 // Opt-in: needs Docker.
 func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -127,6 +130,11 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"Content-Encoding", "rndr-id", "Server", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
 		{"a stream", tlsBase, request("GET /stream HTTP/1.1", ""),
 			slices.Concat(chunked, acao, []string{"cf-cache-status", "rndr-id", "Server", "vary", "x-render-origin-server", "CF-RAY"})},
+		// httpbin.onrender.com's /stream/chars/20/10 (w8-routine/552).
+		{"a stream with no type of the app's", tlsBase, request("GET /untyped-stream HTTP/1.1", ""),
+			slices.Concat(chunked, acao, []string{"rndr-id", "Server", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
+		{"a stream with no type of the app's, gzipped", tlsBase, request("GET /untyped-stream HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat(chunked, acao, []string{"rndr-id", "Server", "x-render-origin-server", "cf-cache-status", "Content-Encoding", "CF-RAY"})},
 		// go-httpbin.onrender.com's /gzip (w8-routine/528): passed on as it
 		// came to a client that takes gzip, Cloudflare's vary after the
 		// app's fields; decoded for one that names no encoding; and the
@@ -193,7 +201,9 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 // an answer the app encoded where it decodes that, and among the app's
 // fields for a POST's, as over HTTP/1.1; Cloudflare's own answers in the
 // orders they read over HTTP/1.1. bex.24 fails it: every answer read in Go's
-// sorted order, cf-cache-status and cf-ray first and content-length last.
+// sorted order, cf-cache-status and cf-ray first and content-length last. A
+// stream the app gives no type reads as over HTTP/1.1 (w8-routine/552), which
+// bex.38 fails.
 // Opt-in: needs Docker.
 func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -246,6 +256,11 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat([]string{":status"}, typed, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
 		{"a stream", "GET", "/stream", nil,
 			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		// httpbin.onrender.com's /stream/chars/20/10 (w8-routine/552).
+		{"a stream with no type of the app's", "GET", "/untyped-stream", nil,
+			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		{"a stream with no type of the app's, gzipped", "GET", "/untyped-stream", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "content-encoding", "cf-ray"})},
 		// go-httpbin.onrender.com's /gzip: passed on as it came to a client
 		// that takes gzip, Cloudflare's vary after the app's fields, and
 		// decoded for one that names no encoding, cf-cache-status ahead of
@@ -415,6 +430,11 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 		case "/stream":
 			h.Set("Content-Type", "application/json; charset=utf-8")
 			_, _ = io.WriteString(rw, text)
+			rw.(http.Flusher).Flush()
+		case "/untyped-stream":
+			// The origin is a Go server, which would sniff the type itself.
+			h["Content-Type"] = nil
+			_, _ = io.WriteString(rw, "0123456789\n")
 			rw.(http.Flusher).Flush()
 		}
 		_, _ = io.WriteString(rw, text)
