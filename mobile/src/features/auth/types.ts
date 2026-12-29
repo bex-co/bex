@@ -98,7 +98,15 @@ export interface OAuthTransport {
   /** `chooseAccount` asks the browser for a choice of account first. */
   authorize(options?: { chooseAccount?: boolean }): Promise<OAuthTokenSet>;
   completeAuthorization(redirectUrl: string): Promise<OAuthTokenSet>;
-  refresh(refreshToken: string): Promise<OAuthTokenSet>;
+  /**
+   * `onReplaced` gets the refresh token that the server takes from now on, as
+   * soon as it came: before anyone has said whose it is, and also when it came
+   * after this call had failed.
+   */
+  refresh(
+    refreshToken: string,
+    onReplaced: (refreshToken: string) => void,
+  ): Promise<OAuthTokenSet>;
   /**
    * Resolves when the server has ended the grant. Rejects with `offline` or
    * `unavailable` when asking again can help.

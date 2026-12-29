@@ -481,7 +481,10 @@ export class ExpoOAuthTransport implements OAuthTransport {
     }
   }
 
-  async refresh(refreshToken: string): Promise<OAuthTokenSet> {
+  async refresh(
+    refreshToken: string,
+    onReplaced: (refreshToken: string) => void,
+  ): Promise<OAuthTokenSet> {
     // Only its own callback: a sign-in that replaces this session may be going on.
     for (const [callback, completion] of this.completions)
       if (completion.refreshToken === refreshToken)
@@ -490,7 +493,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
     this.replacing = refreshToken;
     const discovery = await this.knownDiscovery();
     if (this.resets !== resets) throw new AuthFailure("unavailable");
-    const token = await this.rotate(refreshToken, discovery);
+    const token = await this.rotate(refreshToken, discovery, onReplaced);
     if (this.resets !== resets) {
       // The session ended meanwhile.
       if (this.unconfirmed?.token === token) this.unconfirmed = undefined;
@@ -507,11 +510,13 @@ export class ExpoOAuthTransport implements OAuthTransport {
   /**
    * Spends the refresh token once. A rotation that UserInfo could not confirm
    * is kept, so a later attempt asks UserInfo again instead of presenting a
-   * token Hydra has already replaced.
+   * token Hydra has already replaced. Its refresh token goes to `onReplaced`,
+   * for an app that ends before that attempt.
    */
   private async rotate(
     refreshToken: string,
     discovery: DiscoveryDocument,
+    onReplaced: (refreshToken: string) => void,
   ): Promise<TokenResponse> {
     const held =
       this.unconfirmed?.replaces === refreshToken
@@ -525,6 +530,10 @@ export class ExpoOAuthTransport implements OAuthTransport {
     }
     const newest = held?.refreshToken ?? refreshToken;
     const { resets, unconfirmed } = this;
+    const keep = (token: TokenResponse) => {
+      this.unconfirmed = { replaces: refreshToken, token };
+      if (token.refreshToken) onReplaced(token.refreshToken);
+    };
     // It has replaced the refresh token all the same, so the next attempt takes
     // it up, unless another one was answered meanwhile.
     const keepLate = (late: TokenResponse) => {
@@ -533,7 +542,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
         this.replacing === refreshToken &&
         this.unconfirmed === unconfirmed
       )
-        this.unconfirmed = { replaces: refreshToken, token: late };
+        keep(late);
     };
     let token = await this.requestRotation(newest, discovery, keepLate);
     if (!token) {
@@ -543,7 +552,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
       }
     }
     if (!token) throw new AuthFailure("offline");
-    this.unconfirmed = { replaces: refreshToken, token };
+    keep(token);
     return token;
   }
 

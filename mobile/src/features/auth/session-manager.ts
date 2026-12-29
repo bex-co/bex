@@ -288,7 +288,17 @@ export class SessionManager {
     // Refreshed for this session's subject, and not in use yet.
     let unused: OAuthTokenSet | null = null;
     try {
-      const tokens = await this.transport.refresh(previous.refreshToken);
+      const tokens = await this.transport.refresh(
+        previous.refreshToken,
+        // For an app that ends before the person is confirmed. It opens nothing
+        // by itself: a start refreshes and confirms whatever is stored.
+        (refreshToken) => {
+          void this.inTurn(async () => {
+            if (!superseded())
+              await this.storage.save({ ...previous, refreshToken });
+          }).catch(() => undefined); // The write below decides.
+        },
+      );
       unused = tokens;
       if (superseded()) {
         void this.revoke(unused);

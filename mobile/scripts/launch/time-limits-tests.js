@@ -250,6 +250,9 @@ test("a rotation answered after the limit is taken up, dropped or revoked, by wh
     stored: "refresh-2",
     signOut: [revoke("access-2")],
   });
+  // The app may end before that try: the phone holds the token by then.
+  const { stored } = await outcome(async () => undefined);
+  assert.equal(stored, "refresh-2");
   // Another try was answered, and maybe confirmed too. To revoke the late token
   // would end that one as well: it is let go.
   for (const confirmed of [true, false]) {

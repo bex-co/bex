@@ -23,6 +23,7 @@ const {
   storedDiscovery,
   storedSession,
   translations,
+  until,
   waitsForToken,
   watch,
   workspaces,
@@ -111,6 +112,40 @@ test("a rotated token that expired unconfirmed is replaced with its own refresh 
     );
     assert.equal(storedSession().refreshToken, "refresh-3");
   });
+});
+test("an app that ends before UserInfo answers starts with the token it was given", async (t) => {
+  mockClock(t);
+  // It ends while it waits, or after no answer came.
+  for (const answered of [false, true]) {
+    seed();
+    const { "/userinfo": userInfo, "/token": token } = world.server;
+    let newest = 1;
+    // As Hydra does a minute after it replaced a token.
+    world.server["/token"] = ({ form }) => {
+      if (form.get("refresh_token") !== `refresh-${newest}`)
+        return json({ error: "invalid_grant" }, 400);
+      newest += 1;
+      return token();
+    };
+    world.server["/userinfo"] = lost;
+    for (const start of [1, 2])
+      await launched(async (a) => {
+        await until(a, "/userinfo");
+        if (answered) await a.finish();
+        const { accessToken, refreshToken } = storedSession();
+        assert.equal(refreshToken, `refresh-${start + 1}`);
+        assert.equal(accessToken, "access-1", "not the unconfirmed one");
+        for (const screen of a.screens)
+          assert.ok([OPENING, "redirect /sign-in"].includes(screen), screen);
+        assert.ok(!a.requests.some(({ name }) => name.startsWith("Mobile")));
+      });
+    world.server["/userinfo"] = userInfo;
+    await launched(async (a) => {
+      assert.equal(await a.finish(), "status of tea-b loaded");
+      assert.equal(storedSession().refreshToken, "refresh-4");
+      assert.equal(storedSession().accessToken, "access-4");
+    });
+  }
 });
 test("another subject from UserInfo ends the session before anything protected", async () => {
   seed();

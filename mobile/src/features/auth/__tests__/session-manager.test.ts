@@ -63,7 +63,15 @@ class FakeTransport implements OAuthTransport {
   revokeError?: Error;
   revokeGate?: Promise<void>;
   refreshGate?: Promise<void>;
-  refreshCalls = 0;
+  /** What each refresh presented. */
+  presented: string[] = [];
+  /** Holds UserInfo's answer, after the new token has come. */
+  userInfoGate?: Promise<void>;
+  /** UserInfo's own failure, after the new token has come. */
+  userInfoError?: Error;
+  get refreshCalls() {
+    return this.presented.length;
+  }
   revokeCalls = 0;
   resets = 0;
   authorizeError?: Error;
@@ -81,15 +89,22 @@ class FakeTransport implements OAuthTransport {
   async completeAuthorization() {
     return this.authorizeResult;
   }
-  async refresh(refreshToken: string) {
-    this.refreshCalls += 1;
+  async refresh(
+    refreshToken: string,
+    onReplaced: (refreshToken: string) => void,
+  ) {
+    this.presented.push(refreshToken);
     // A test-controlled pause point so a sign-out can deterministically race a
     // refresh that is parked at the token endpoint. Undefined ⇒ resolves now.
     await this.refreshGate;
     if (this.refreshError) throw this.refreshError;
     if (refreshToken === this.refused) throw new AuthFailure("invalid_grant");
     await Promise.resolve();
-    return this.refreshResult;
+    const answered = this.refreshResult;
+    onReplaced(answered.refreshToken);
+    await this.userInfoGate;
+    if (this.userInfoError) throw this.userInfoError;
+    return answered;
   }
   async revoke({ accessToken, refreshToken }: RevocableGrant) {
     this.revokeCalls += 1;
@@ -792,6 +807,151 @@ describe("SessionManager ends what the session started (w5/m1156)", () => {
     expect(transport.refreshCalls).toBe(1);
     expect(transport.revoked).toEqual([]);
     expect(storage.value?.accessToken).toBe("access-b");
+  });
+});
+
+describe("SessionManager when the app ends before UserInfo answers (w42-routine/097)", () => {
+  /** A start whose new token has come, and which waits for UserInfo. */
+  async function unconfirmed() {
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    await manager(storage, transport, () => 0).signIn();
+    const userInfo = gate();
+    transport.userInfoGate = userInfo.passed;
+    const start = () => {
+      const subject = manager(storage, transport, () => 0);
+      const shown: string[] = [];
+      subject.subscribe(({ status }) => shown.push(status));
+      return { subject, shown, restoring: subject.restore() };
+    };
+    return { storage, transport, userInfo, start };
+  }
+
+  it("the next start goes on with the new refresh token", async () => {
+    const { storage, transport, start } = await unconfirmed();
+    const { shown } = start();
+    await settle();
+    // Of what came, only this: the access token is of nobody yet.
+    expect(storage.value?.refreshToken).toBe("refresh-access-b");
+    expect(storage.value?.accessToken).toBe("access-a");
+    expect(shown).toEqual(["loading"]);
+
+    // The app has ended, and the server refuses the token it replaced.
+    transport.refused = "refresh-access-a";
+    transport.userInfoGate = undefined;
+    transport.refreshResult = tokens("access-c", 240_000);
+    const next = start();
+    await next.restoring;
+    expect(transport.presented).toEqual([
+      "refresh-access-a",
+      "refresh-access-b",
+    ]);
+    expect(next.shown).toEqual(["loading", "signedIn"]);
+    expect(storage.value?.accessToken).toBe("access-c");
+    expect(storage.value?.refreshToken).toBe("refresh-access-c");
+  });
+
+  it("a token nobody confirmed never opens the app, at any start", async () => {
+    const { storage, transport, start } = await unconfirmed();
+    start();
+    await settle();
+    transport.userInfoGate = undefined;
+    transport.userInfoError = new AuthFailure("offline");
+    for (const came of ["b", "c", "d"]) {
+      transport.refreshResult = tokens(`access-${came}`, 240_000);
+      const { subject, shown, restoring } = start();
+      await restoring;
+      expect(shown.includes("signedIn")).toBe(false);
+      expect(subject.getState()).toEqual({ status: "expired", open: null });
+      expect(await subject.getAccessToken().catch(({ code }) => code)).toBe(
+        "offline",
+      );
+      expect(storage.value?.refreshToken).toBe(`refresh-access-${came}`);
+    }
+    // Another person's ends the session that is stored.
+    transport.userInfoError = undefined;
+    transport.refreshResult = {
+      ...tokens("access-e", 240_000),
+      subject: "identity-b",
+    };
+    const { shown, restoring } = start();
+    await restoring;
+    expect(shown.includes("signedIn")).toBe(false);
+    expect(shown.at(-1)).toBe("signedOut");
+    expect(storage.value).toBe(null);
+  });
+
+  it("a Log out during the wait leaves no refresh token on the phone", async () => {
+    for (const [point, stored] of [
+      ["before the new token came", undefined],
+      ["while it is written", "refresh-access-a"],
+      ["once it is stored", "refresh-access-b"],
+    ] as const) {
+      const { storage, transport, userInfo, start } = await unconfirmed();
+      const answer = gate();
+      transport.refreshGate = answer.passed;
+      const { subject, restoring } = start();
+      await settle();
+      const write = gate();
+      if (point === "while it is written") storage.saveGate = write.passed;
+      const early = stored ? undefined : subject.signOut();
+      answer.open();
+      await settle();
+      expect([point, storage.value?.refreshToken]).toEqual([point, stored]);
+      const signingOut = early ?? subject.signOut();
+      write.open();
+      await signingOut;
+      expect([point, storage.value]).toEqual([point, null]);
+      userInfo.open();
+      await restoring;
+      await settle();
+      expect([point, storage.value]).toEqual([point, null]);
+      expect(subject.getState().status).toBe("signedOut");
+      // The server hears of it too.
+      expect(transport.revoked.includes("access-b")).toBe(true);
+    }
+  });
+
+  it("a sign-in during the wait keeps its own session in the store", async () => {
+    const { storage, transport, userInfo, start } = await unconfirmed();
+    const answer = gate();
+    transport.refreshGate = answer.passed;
+    const { subject, restoring } = start();
+    await settle();
+    transport.authorizeResult = tokens("access-new", 120_000);
+    const write = gate();
+    storage.saveGate = write.passed;
+    const signingIn = subject.signIn();
+    await settle();
+    // The old session's token comes while the new session is being written.
+    answer.open();
+    await settle();
+    write.open();
+    await signingIn;
+    await settle();
+    expect(storage.value?.refreshToken).toBe("refresh-access-new");
+    userInfo.open();
+    await restoring;
+    expect(storage.value?.refreshToken).toBe("refresh-access-new");
+  });
+
+  it("a store that refuses the early write leaves it to the last one", async () => {
+    for (const refusesBoth of [false, true]) {
+      const { storage, userInfo, start } = await unconfirmed();
+      const { subject, restoring } = start();
+      storage.saveError = new AuthFailure("storage");
+      await settle();
+      expect(subject.getState().status).toBe("loading");
+      if (!refusesBoth) storage.saveError = undefined;
+      userInfo.open();
+      await restoring;
+      expect(subject.getState().status).toBe(
+        refusesBoth ? "signedOut" : "signedIn",
+      );
+      expect(storage.value?.accessToken).toBe(
+        refusesBoth ? undefined : "access-b",
+      );
+    }
   });
 });
 
