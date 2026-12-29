@@ -1,6 +1,6 @@
 # w37 · m1153 — A request bex serves is read, and answered, as mcp-go's dispatcher reads and answers it for Render's MCP server
 
-**Worker:** worker37 **Goal:** the four methods bex serves on `/mcp` and `/mcp/cloud-agents` (`initialize`, `ping`, `tools/list`, `tools/call`) read each id, key and params as mark3labs/mcp-go v1.4.0's dispatcher reads them for `render-oss/render-mcp-server`, and answer with its status, id, code, message and bytes. **Status:** blocked (t001–t006 and t008–t010 done in `c132d402fa`; t007 waits until production's pin carries it)
+**Worker:** worker37 **Goal:** the four methods bex serves on `/mcp` and `/mcp/cloud-agents` (`initialize`, `ping`, `tools/list`, `tools/call`) read each id, key and params as mark3labs/mcp-go v1.4.0's dispatcher reads them for `render-oss/render-mcp-server`, and answer with its status, id, code, message and bytes. **Status:** done
 
 ## Tasks (in order)
 
@@ -12,11 +12,11 @@
 | [t004](done/t004.md) | Keys in another case are read as mcp-go's encoding/json reads them — **DONE** | 45m | t003 |
 | [t005](done/t005.md) | Every served answer ends with mcp-go's newline, and `tools/list`'s result carries `tools` alone — **DONE** | 45m | t001 |
 | [t006](done/t006.md) | The replay shows no served row left, and Claude Code, Codex and OpenCode still connect, list and call — **DONE** | 45m | t002, t003, t004, t005 |
-| [t007](t007.md) | Live check on production as the QA user | 30m | t006 |
+| [t007](done/t007.md) | Live check on production as the QA user — **DONE** | 30m | t006 |
 | [t008](done/t008.md) | Render parity — **DONE** | 30m | t007 |
 | [t009](done/t009.md) | Simplify — **DONE** | 20m | t008 |
 | [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008 |
-| [t011](t011.md) | Closeout | 10m | t010 |
+| [t011](done/t011.md) | Closeout — **DONE** | 10m | t010 |
 
 Total: **11 tasks, ~7h15m**.
 
@@ -42,3 +42,12 @@ Total: **11 tasks, ~7h15m**.
 - **Why now:** w37/065 settled every refusal before and around dispatch. These four methods are what is left, and ADR018 lists them as a difference with no sign-off.
 - **Render parity:** included (MCP's HTTP transport only). REST and GraphQL have no JSON-RPC layer and are unchanged.
 - **Promoted, not worked in one sitting:** the four rows are independent and each needs its own pinned test on both endpoints. The id row has to rewrite JSON and event-stream answers, and the params row needs mcp-go's own error text for four request types. Add the harness rebuild and three client checks, and the work is several hours.
+
+## Decision record
+
+- **2026-12-29, unblocked by `/loopx w37` (verified finding).** The gate held: production's pin `6bf2db0d4fd7` (`baefa155fd`) carries `c132d402fa` (`git merge-base --is-ancestor c132d402fa 6bf2db0d4fd7` succeeds). It also carries w37/073's `58ec1a6e89`, which changed the same handler since, but not w37/081's `f41e27a5c0`. No decision was needed. Next, w37/m1153/t007 walked production and compared each answer with the one `main` now gives, and w37/m1153/t011 closed the milestone.
+
+## Evidence
+
+- **Production walk (w37/m1153/t007, 2026-12-29 20:16Z, pin `6bf2db0d4fd7`).** As the QA user with a `bex-canary` key minted and revoked for the walk, each endpoint was walked in a session of its own. On `/mcp` and `/mcp/cloud-agents`, `initialize`, `ping`, `tools/list` and `tools/call` `list_workspaces` each end with a newline. `tools/list` carries `tools` alone, with no `ttlMs` or `cacheScope`, as identity and through Cloudflare's gzip, which decodes to the same bytes. `ping` answers ids `1.5` and `{"a":2,"b":1}` for `1.5` and `{"b":1,"a":2}`. `"params":[1]` answers 200 `-32600` `unparsable tools/list request: json: cannot unmarshal array into Go struct field ListToolsRequest.params of type mcp.PaginatedParams`.
+- **`main` answers the same.** At `f41e27a5c0`, which carries w37/073 and w37/081, `main`'s two handlers and mcp-go v1.4.0 with render-mcp-server's options answer each of those requests with the same bytes. So neither later change altered what the walk reads, and there is no difference to record ([t007](done/t007.md) § Outcome).
