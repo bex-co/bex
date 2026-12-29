@@ -12,6 +12,7 @@ export const ru = {
     changed: "Ваш доступ в этом рабочем пространстве изменился.",
     cannotOpen: "Этот элемент недоступен с вашим текущим доступом.",
     restrictedTitle: "Доступ ограничен",
+    unconfirmedTitle: "Доступ не подтверждён",
     backToStatus: "Назад к статусу",
   },
   navigation: {

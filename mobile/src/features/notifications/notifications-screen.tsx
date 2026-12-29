@@ -105,7 +105,12 @@ export function NotificationInboxScreen() {
               )}
             </Text>
             {inboxState === "error" ? (
-              <Button type="outline" loading={refreshing} onPress={onRefresh}>
+              <Button
+                type="outline"
+                style={{ marginTop: space.lg }}
+                loading={refreshing}
+                onPress={onRefresh}
+              >
                 {t("auth.retry")}
               </Button>
             ) : null}

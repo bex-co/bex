@@ -2,6 +2,7 @@
 const {
   world,
   accessData,
+  accessTitle,
   announcements,
   appState,
   assertLogsKept,
@@ -25,15 +26,19 @@ const {
   pendingReads,
   pushResponse,
   refusal,
+  refuse,
   replyNotification,
   restartOption,
   restricted,
+  retryButton,
   routes,
   serviceRow,
   storage,
+  styleOf,
   taskInput,
   translate,
   treeText,
+  unconfirmed,
   workspaceData,
 } = require("./harness");
 const { enableMockTimers, test } = require("../harness");
@@ -43,6 +48,9 @@ const { print } = require("graphql");
 const {
   useCapabilities,
 } = require("../../src/features/capabilities/capabilities-provider");
+const {
+  AccessBoundary,
+} = require("../../src/features/capabilities/access-required-screen");
 const { dataBoundary } = require("../../src/common/apollo/data-boundary");
 const { MobileResourceStatusDocument } = require("../../src/generated-graphql");
 const {
@@ -846,9 +854,43 @@ test("a screen whose access was lost closes after the check, and reads nothing b
     assert.equal(inputs(f).length, 0);
     assert.deepEqual(session.snapshot().lines, []);
     assert.ok(!treeText(f.root).includes("private line"));
+    assert.equal(accessTitle(f), restricted());
     assert.ok(treeText(f.root).includes(translate("access.cannotOpen")));
     assert.deepEqual(announcements, [translate("access.changed")]);
     assert.deepEqual(routes, ["/"]);
+  } finally {
+    await f.close();
+  }
+});
+test("only a refused check reads as restricted", async () => {
+  const f = await fixture(() =>
+    React.createElement(AccessBoundary, null, "private page"),
+  );
+  const shows = (key) => treeText(f.root).includes(translate(key));
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    // Opened while the server is down.
+    await refuse(f, "MobileViewerCapabilities", new Error("502"));
+    assert.equal(accessTitle(f), unconfirmed());
+    assert.ok(shows("access.unavailable"));
+    assert.ok(
+      styleOf(retryButton(f)).marginTop > 0,
+      "clear of the text above it",
+    );
+    await React.act(async () => retryButton(f).props.onPress());
+    await f.reply("MobileWorkspaceAccess", accessData("denied"));
+    assert.equal(accessTitle(f), restricted());
+    assert.ok(shows("access.cannotOpen"));
+    assert.equal(retryButton(f), undefined);
+
+    // The refusal is asked for again, and may have ended.
+    await leaveAndReturn(f);
+    assert.equal(accessTitle(f), unconfirmed());
+    assert.ok(shows("access.checking"));
+    await connection("offline");
+    assert.equal(accessTitle(f), unconfirmed());
+    assert.ok(shows("access.offline"));
+    assert.ok(!treeText(f.root).includes("private page"));
   } finally {
     await f.close();
   }
@@ -878,7 +920,7 @@ test("a check that fails covers the screen, and a later one gives it back", asyn
     f.root.container.queryAll(
       (node) =>
         node.type === "View" && node.props.accessibilityElementsHidden === true,
-    ).length === 1 && treeText(f.root).includes(restricted());
+    ).length === 1 && accessTitle(f) === unconfirmed();
   try {
     await connection("offline");
     assert.ok(covered(), "offline");
@@ -891,12 +933,7 @@ test("a check that fails covers the screen, and a later one gives it back", asyn
     assert.equal(f.observed.workspace.status, "ready");
     assert.ok(covered(), "failed");
     assert.ok(treeText(f.root).includes(translate("access.unavailable")));
-    const [retry] = f.root.container.queryAll(
-      (node) =>
-        node.props.onPress &&
-        treeText({ container: node }).trim() === translate("auth.retry"),
-    );
-    await React.act(async () => retry.props.onPress());
+    await React.act(async () => retryButton(f).props.onPress());
     assert.ok(covered(), "a retry does not flash the screen");
     assert.equal(reads.histories.length, before);
     await f.reply("MobileWorkspaceAccess", accessData());

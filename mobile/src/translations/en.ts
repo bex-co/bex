@@ -11,6 +11,7 @@ export const en = {
     changed: "Your access in this workspace has changed.",
     cannotOpen: "This item isn't available with your current access.",
     restrictedTitle: "Restricted",
+    unconfirmedTitle: "Access not confirmed",
     backToStatus: "Back to Status",
   },
   navigation: {

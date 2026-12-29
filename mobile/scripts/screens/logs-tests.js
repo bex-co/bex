@@ -2,6 +2,7 @@
 const {
   world,
   accessData,
+  accessTitle,
   adapters,
   appState,
   assertLogsKept,
@@ -17,7 +18,6 @@ const {
   openLayout,
   openLogs,
   press,
-  restricted,
   searchLogs,
   serviceRow,
   translate,
@@ -180,10 +180,10 @@ test("logs keep their search, pause and lines while access is checked again", as
     // A system prompt over the app: the screen under it is as it was.
     assertLogsKept(f);
     assert.ok(treeText(f.root).includes(`private line ${before}`));
-    assert.ok(!treeText(f.root).includes(restricted()));
+    assert.equal(accessTitle(f), null);
     assert.ok(reads.streams.every((stream) => stream.closed));
     await leaveAndReturn(f);
-    assert.ok(!treeText(f.root).includes(restricted()));
+    assert.equal(accessTitle(f), null);
     assertLogsKept(f);
     assert.equal(reads.histories.length, before, "nothing is read unconfirmed");
     await f.reply("MobileWorkspaceAccess", accessData());

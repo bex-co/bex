@@ -69,15 +69,15 @@ export function AccessRequiredCard({ action }: { action: CapabilityAction }) {
         {t(bodyKey)}
       </Text>
       {!capabilities.denied(action) && !capabilities.offline ? (
-        <Button type="outline" onPress={() => void capabilities.retry()}>
+        <Button
+          type="outline"
+          style={styles.action}
+          onPress={() => void capabilities.retry()}
+        >
           {t("auth.retry")}
         </Button>
       ) : null}
-      <Button
-        type="outline"
-        style={{ marginTop: space.lg }}
-        onPress={backToStatus}
-      >
+      <Button type="outline" style={styles.action} onPress={backToStatus}>
         {t("access.backToStatus")}
       </Button>
     </DashboardCard>
@@ -90,15 +90,18 @@ export function AccessRequiredCard({ action }: { action: CapabilityAction }) {
 export function AccessRequiredScreen({ action }: { action: CapabilityAction }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
-  const { opening } = useCapabilities();
-  // Nothing is restricted before the first answer.
+  const { opening, denied } = useCapabilities();
   if (opening) return <OpeningScreen />;
+  // Only an answer restricts: an outage must not read as a lost access.
+  const titleKey = denied(action)
+    ? "access.restrictedTitle"
+    : "access.unconfirmedTitle";
   return (
     <SafeAreaView
       edges={["top", "bottom", "left", "right"]}
       style={[styles.safe, { backgroundColor: theme.background }]}
     >
-      <DetailHeader title={t("access.restrictedTitle")} subtitle="" />
+      <DetailHeader title={t(titleKey)} subtitle="" />
       <DashboardScrollView contentContainerStyle={styles.content}>
         <AccessRequiredCard action={action} />
       </DashboardScrollView>
@@ -110,4 +113,5 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   content: { gap: space.lg },
   body: { fontSize: fontSizes.sm, lineHeight: fontSizes.sm * 1.5 },
+  action: { marginTop: space.lg },
 });

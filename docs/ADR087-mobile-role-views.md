@@ -147,6 +147,8 @@ Suggested copy is product text, not raw server errors. Implementation must use `
 | `access.unavailable` | We couldn't check your access. Try again. | 无法检查你的访问权限，请重试。 |
 | `access.changed` | Your access in this workspace has changed. | 你在此工作区的访问权限已更改。 |
 | `access.cannotOpen` | This item isn't available with your current access. | 你当前的访问权限无法查看此内容。 |
+| `access.restrictedTitle`: the page's title after a confirmed denial, and only then | Restricted | 受限内容 |
+| `access.unconfirmedTitle`: the title while access is checked, or when no answer came | Access not confirmed | 访问权限未确认 |
 | `access.requestHelp` | Ask a workspace admin to review your access. | 请联系工作区管理员确认你的访问权限。 |
 | `access.offlineAction` | Connect to the internet to continue. | 请连接网络后继续。 |
 | `access.nativeLimit` | This feature is available in the dashboard. | 此功能可在网页控制台中使用。 |

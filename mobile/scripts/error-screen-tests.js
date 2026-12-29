@@ -99,7 +99,7 @@ const adapters = {
     getItem: async (key) => storage.get(key) ?? null,
     setItem: async (key, value) => void storage.set(key, value),
   },
-  "expo-localization": { getLocales: () => [{ languageCode: locale }] },
+  "expo-localization": { useLocales: () => [{ languageCode: locale }] },
   "expo-constants": {
     __esModule: true,
     default: { expoConfig: { version: "0.3.1" } },

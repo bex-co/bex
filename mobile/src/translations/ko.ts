@@ -11,6 +11,7 @@ export const ko = {
     changed: "이 워크스페이스에 대한 접근 권한이 변경되었습니다.",
     cannotOpen: "현재 접근 권한으로는 이 항목을 사용할 수 없습니다.",
     restrictedTitle: "제한됨",
+    unconfirmedTitle: "접근 권한 확인 안 됨",
     backToStatus: "상태로 돌아가기",
   },
   navigation: {

@@ -11,6 +11,7 @@ export const zh = {
     changed: "你在此工作区的访问权限已更改。",
     cannotOpen: "你当前的访问权限无法查看此内容。",
     restrictedTitle: "受限内容",
+    unconfirmedTitle: "访问权限未确认",
     backToStatus: "返回状态页",
   },
   navigation: {

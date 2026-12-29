@@ -2,6 +2,7 @@
 const {
   world,
   accessData,
+  accessTitle,
   action,
   appState,
   button,
@@ -25,7 +26,6 @@ const {
   press,
   refuse,
   replyNotification,
-  restricted,
   routes,
   serviceRow,
   translate,
@@ -212,7 +212,7 @@ test("a service page re-reads everything once after a return, without an error",
       assert.ok(!text.includes(translate("service.partialError")), text);
       assert.ok(!text.includes(translate("access.checking")), text);
       assert.ok(!text.includes(translate("access.unavailable")), text);
-      assert.ok(!text.includes(restricted()), text);
+      assert.equal(accessTitle(f), null, text);
     };
     settled();
     // A system prompt over the app: it stays in view.

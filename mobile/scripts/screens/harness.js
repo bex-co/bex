@@ -656,6 +656,20 @@ const {
   SessionsListScreen,
 } = require("../../src/features/agent-sessions/sessions-list-screen");
 const restricted = () => translate("access.restrictedTitle");
+const unconfirmed = () => translate("access.unconfirmedTitle");
+/** The title over a page that access does not open, or null. */
+const accessTitle = (f) =>
+  [restricted(), unconfirmed()].find((title) =>
+    treeText(f.root).includes(title),
+  ) ?? null;
+/** "Try again" under a text that says what failed. */
+const retryButton = (f) =>
+  f.root.container
+    .queryAll((node) => node.type === "Pressable")
+    .find(
+      (node) =>
+        treeText({ container: node }).trim() === translate("auth.retry"),
+    );
 const inputs = (f) =>
   f.root.container.queryAll((node) => node.type === "TextInput");
 /** Where the session composer takes the task. */
@@ -1527,7 +1541,10 @@ const pageText = (app) =>
   });
 // --- Large text, long names and a turned phone (w42-routine/013) ---
 const { StyleSheet } = adapters["react-native"];
-const styleOf = (node) => StyleSheet.flatten([node.props.style]);
+const styleOf = ({ props: { style } }) =>
+  StyleSheet.flatten([
+    typeof style === "function" ? style({ pressed: false }) : style,
+  ]);
 const textsIn = (node) =>
   node.type === "Text"
     ? [node]
@@ -1795,6 +1812,7 @@ module.exports = {
   TURNED,
   UPRIGHT,
   accessData,
+  accessTitle,
   action,
   actionRows,
   adapters,
@@ -1864,6 +1882,7 @@ module.exports = {
   repoRows,
   restartOption,
   restricted,
+  retryButton,
   routes,
   rowOf,
   scansAnswer,
@@ -1885,6 +1904,7 @@ module.exports = {
   translations,
   treeText,
   turn,
+  unconfirmed,
   unread,
   untilOnlyRead,
   untilRead,

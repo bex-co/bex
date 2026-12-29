@@ -11,6 +11,7 @@ export const ja = {
     changed: "このワークスペースでのアクセス権が変更されました。",
     cannotOpen: "現在のアクセス権では、この項目を利用できません。",
     restrictedTitle: "制限されています",
+    unconfirmedTitle: "アクセス権は未確認です",
     backToStatus: "ステータスに戻る",
   },
   navigation: {

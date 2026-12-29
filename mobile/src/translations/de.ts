@@ -14,6 +14,7 @@ export const de = {
     cannotOpen:
       "Dieses Element ist mit deinem aktuellen Zugriff nicht verfügbar.",
     restrictedTitle: "Eingeschränkt",
+    unconfirmedTitle: "Zugriff nicht bestätigt",
     backToStatus: "Zurück zum Status",
   },
   navigation: {

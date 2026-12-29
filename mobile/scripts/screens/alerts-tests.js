@@ -16,10 +16,12 @@ const {
   operations,
   pushResponse,
   replyNotification,
+  retryButton,
   routes,
   sessionClearHooks,
   stops,
   storage,
+  styleOf,
   translate,
   translations,
   treeText,
@@ -511,11 +513,8 @@ test("a pull on Alerts reads the inbox at once, and first the access only while 
     await React.act(async () => lost.observer.error(new Error("offline")));
     assert.equal(control().refreshing, false);
     assert.ok(shows(failed) && shows("worker deploy failed."));
-    const [again] = f.root.container.queryAll(
-      (node) =>
-        node.type === "Pressable" &&
-        treeText({ container: node }).trim() === translate("auth.retry"),
-    );
+    const again = retryButton(f);
+    assert.ok(styleOf(again).marginTop > 0, "clear of the text above it");
     await React.act(async () => again.props.onPress());
     assert.deepEqual(operations(f), ["MobileNotificationInbox"]);
     assert.ok(shows(failed) && shows("worker deploy failed."), "reading");

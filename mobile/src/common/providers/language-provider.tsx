@@ -5,7 +5,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { getLocales } from "expo-localization";
+import { useLocales } from "expo-localization";
 import { I18n } from "i18n-js";
 import { en } from "@/translations/en";
 import { zh } from "@/translations/zh";
@@ -41,27 +41,20 @@ const CATALOGS = { en, zh, ko, ja, es, pt, ru, de } satisfies Record<
   unknown
 >;
 
-// The device's own language when the app speaks it — read synchronously so the
-// first frame is already in it — else English. An explicit choice in Settings
-// (restored below) always wins over the device.
-function deviceLanguage(): SupportedLanguage {
-  try {
-    return resolveDeviceLanguage(getLocales()) ?? "en";
-  } catch {
-    return "en";
-  }
-}
-
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguageState] =
-    useState<SupportedLanguage>(deviceLanguage);
+  // The phone's own language when the app speaks it, else English. It is read
+  // in the first render, so the first frame is already in it, and again when it
+  // changes: Android does not start an open app again for a new language.
+  const phoneLanguage = resolveDeviceLanguage(useLocales()) ?? "en";
+  // Chosen in Settings; it always wins over the phone's.
+  const [chosen, setChosen] = useState<SupportedLanguage | null>(null);
+  const language = chosen ?? phoneLanguage;
 
-  // Restore the saved language once on mount; unset/corrupt storage keeps the
-  // device language.
+  // Unset or corrupt storage chooses nothing.
   useEffect(() => {
     let active = true;
     void loadLanguage().then((stored) => {
-      if (active && stored) setLanguageState(stored);
+      if (active && stored) setChosen(stored);
     });
     return () => {
       active = false;
@@ -74,7 +67,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     i18n.defaultLocale = "en";
     i18n.locale = language;
     const setLanguage = (next: SupportedLanguage) => {
-      setLanguageState(next);
+      setChosen(next);
       void saveLanguage(next);
     };
     return {

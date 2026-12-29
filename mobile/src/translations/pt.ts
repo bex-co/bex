@@ -11,6 +11,7 @@ export const pt = {
     changed: "Seu acesso neste workspace mudou.",
     cannotOpen: "Este item não está disponível com o seu acesso atual.",
     restrictedTitle: "Restrito",
+    unconfirmedTitle: "Acesso não confirmado",
     backToStatus: "Voltar para Status",
   },
   navigation: {

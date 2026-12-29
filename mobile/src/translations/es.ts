@@ -11,6 +11,7 @@ export const es = {
     changed: "Tu acceso en este espacio de trabajo ha cambiado.",
     cannotOpen: "Este elemento no está disponible con tu acceso actual.",
     restrictedTitle: "Restringido",
+    unconfirmedTitle: "Acceso sin confirmar",
     backToStatus: "Volver a Estado",
   },
   navigation: {
