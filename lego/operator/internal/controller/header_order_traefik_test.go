@@ -73,7 +73,9 @@ import (
 // it dropped, or else after its vary, and cf-cache-status in the app's
 // Content-Encoding's; and in a stream Cloudflare encodes itself, the ETag
 // so too, and cf-cache-status in the app's ETag's (w8-routine/558), which
-// bex.45 fails.
+// bex.45 fails. An image whose app lists Accept-Encoding in a Vary of its own,
+// which Cloudflare passes on as it came, reads as any other (w8-routine/562),
+// which bex.49 fails.
 // Opt-in: needs Docker.
 func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -112,6 +114,12 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			jsonAnswer([]string{"Date", "Content-Type", "Connection"}, slices.Concat(cookies, []string{"cf-cache-status", "CF-RAY"})...)},
 		{"an image", tlsBase, request("GET /png HTTP/1.1", ""),
 			slices.Concat(sized, acao, []string{"rndr-id", "Server", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
+		// go-httpbin.onrender.com's /response-headers on image/png with a
+		// Vary of the app's own (w8-routine/562).
+		{"an image with the app's Vary", tlsBase, request("GET /png?vary HTTP/1.1", ""),
+			slices.Concat(sized, acao, []string{"rndr-id", "Server", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
+		{"an image with the app's Vary, to gzip", tlsBase, request("GET /png?vary HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat(sized, acao, []string{"rndr-id", "Server", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
 		// go-httpbin.onrender.com's /response-headers (w8-routine/538):
 		// Accept-Ranges, Age, Cache-Control, Server and Set-Cookie in
 		// Cloudflare's spelling, every other name in lower case, the one the
@@ -248,7 +256,9 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 // (w8-routine/554), which bex.42 fails. In an answer the app encoded that
 // Cloudflare decodes, the ETag it weakened reads as over HTTP/1.1, and a GET's
 // cf-cache-status in the place of the app's ETag, or else of the Accept-Ranges
-// it dropped (w8-routine/558), which bex.45 fails.
+// it dropped (w8-routine/558), which bex.45 fails. A POST's image whose app
+// lists Accept-Encoding in a Vary of its own reads cf-cache-status after the
+// app's fields (w8-routine/562), which bex.49 fails.
 // Opt-in: needs Docker.
 func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -293,6 +303,10 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			jsonAnswer(typed, slices.Concat(cookies, []string{"cf-cache-status", "cf-ray"})...)},
 		{"an image", "GET", "/png", nil,
 			slices.Concat([]string{":status"}, sized, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		// go-httpbin.onrender.com's /response-headers on image/png with a
+		// vary of the app's own (w8-routine/562).
+		{"a POST of an image with the app's vary", "POST", "/png?vary", nil,
+			slices.Concat([]string{":status"}, sized, acao, []string{"rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
 		{"a 204", "GET", "/204", nil,
 			slices.Concat([]string{":status"}, typed, acao, []string{"content-encoding", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
 		// go-httpbin.onrender.com's /response-headers with Accept-Ranges and
@@ -502,6 +516,9 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 			h.Add("Set-Cookie", "b=2")
 		case "/png":
 			h.Set("Content-Type", "image/png")
+			if req.URL.Query().Has("vary") {
+				h.Set("Vary", "Accept-Encoding")
+			}
 		case "/fields":
 			h.Set("Content-Type", "image/png")
 			h.Set("Accept-Ranges", "bytes")
