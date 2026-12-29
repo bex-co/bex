@@ -88,7 +88,9 @@ appeared since. It records the commit the worker started from too, so `outcome`
 can print the choices the worker's commits carry as `Decision:` lines even when
 the worker ended without a result block. And it warns, without refusing, when
 LABEL is not the `next` the session's last `board` named, or when no `board`
-ran since the last dispatch.
+ran since the last dispatch. Last, it ends the loop's idle window, so that the
+next `wait` starts a new one: only a `--chunk` run, or a listener started again
+with nothing dispatched in between, continues the last one's.
 
 A drained workstream may also run routines listed in
 `.pm/<wN>/routine/README.md` on origin/main. A routine is a named row holding
@@ -2029,6 +2031,12 @@ def cmd_dispatch(label: str) -> None:
         }
     if found:
         hand_over(*found.groups())
+    # A killed listener leaves its idle window behind, and the next one would
+    # count this work as idle time. One that still runs stays on record.
+    window = wait_path(str(state.get("workstream")), mark_limits(state))
+    waited = read_json(window)
+    if "since" in waited:
+        write_json(window, {k: v for k, v in waited.items() if k not in ("since", "gave_up")})
     state["blocks"] = 0
     # A pick `board` did not make may have a reason, so this only says so.
     nxt = state.pop("next", None)

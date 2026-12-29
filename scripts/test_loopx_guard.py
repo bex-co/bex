@@ -738,6 +738,24 @@ class RemoteTest(RemoteFixture):
         self.assertIn("listen window is over", final.stdout)
         self.assertTrue(self.listener()["gave_up"])
 
+    def test_a_killed_listeners_idle_window_lasts_until_the_next_dispatch(self) -> None:
+        self.run_guard("start", "w2", session=A)
+        killed = self.listen(A)
+        state = self.recorded("wait-w2.state", killed.pid)
+        reap(killed)
+        now = time.time()
+        state.write_text(json.dumps(self.listener() | {"since": now - 86400}))
+        chunk = ("wait", "w2", *FAST, "--chunk", "0.1", "--give-up")
+        # Nothing was worked in between, as after a crash: the window goes on.
+        resumed = self.run_guard(*chunk, "172800", session=A)
+        self.assertEqual(resumed.returncode, 10, resumed.stdout + resumed.stderr)
+        self.assertEqual(self.listener()["since"], now - 86400)
+        self.run_guard("dispatch", "w2/007", session=A)
+        self.run_guard("settle", session=A)
+        fresh = self.run_guard(*chunk, "600", session=A)
+        self.assertEqual(fresh.returncode, 10, fresh.stdout + fresh.stderr)  # 3 on the old window
+        self.assertGreater(self.listener()["since"], now)
+
     def test_wait_stops_when_fetch_keeps_failing(self) -> None:
         self.git(self.repo, "remote", "set-url", "origin", str(self.origin) + "-missing")
         result = self.run_guard("wait", "w2", *FAST, "--fetch-give-up", "0.3")
@@ -1025,6 +1043,15 @@ class InflightTest(GuardFixture):
         self.run_guard("settle", session=A)
         self.run_guard("board", "w2", session=A)
         self.assertNotIn("warning", dispatch("w2/m53"))
+
+    def test_dispatch_ends_its_own_loops_idle_window_and_keeps_a_live_listener_on_record(self) -> None:
+        self.run_guard("start", "w2", "--from", "5", session=A)
+        pid = self.fake_listener()
+        own = self.write_listener("w2.from-5", since=1, gave_up=True, pid=pid, session=A)
+        other = self.write_listener("w2", since=1)
+        self.run_guard("dispatch", "w2/m53", session=A)
+        self.assertEqual(json.loads(own.read_text()), {"pid": pid, "session": A})
+        self.assertEqual(json.loads(other.read_text()), {"since": 1})
 
     def test_starting_the_same_loop_again_keeps_its_running_worker(self) -> None:
         # A resumed or compacted session runs the preconditions again. Without
