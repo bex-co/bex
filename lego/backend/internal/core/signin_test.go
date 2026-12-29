@@ -18,6 +18,8 @@ package core
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"testing"
 )
 
@@ -44,29 +46,36 @@ func TestParseSignInIsClosed(t *testing.T) {
 	}
 }
 
+// signInVectorsPath is the one table of what a session's authentication methods
+// say about its sign-in. The dashboard's consent acceptor reads a session too,
+// for the access token's stamp and for the ops-role verb, and is tested against
+// the same file (dashboard/src/common/server-fn/__tests__/
+// hydra-consent.test.ts), so the two cannot disagree about one session.
+const signInVectorsPath = "testdata/sign-in-vectors.json"
+
 func TestSignInFromKratosPrefersGoogleAndNeverLeavesASessionUnrecorded(t *testing.T) {
-	m := func(method, provider string) KratosAuthMethod {
-		return KratosAuthMethod{Method: method, Provider: provider}
+	raw, err := os.ReadFile(signInVectorsPath)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, tc := range map[string]struct {
-		methods []KratosAuthMethod
-		want    SignIn
-	}{
-		"google":                            {[]KratosAuthMethod{m("oidc", "google")}, SignInGoogle},
-		"google then a second factor":       {[]KratosAuthMethod{m("oidc", "google"), m("totp", "")}, SignInGoogle},
-		"password, then google refreshed":   {[]KratosAuthMethod{m("password", ""), m("oidc", "google")}, SignInGoogle},
-		"password":                          {[]KratosAuthMethod{m("password", ""), m("webauthn", "")}, SignInPassword},
-		"github":                            {[]KratosAuthMethod{m("oidc", "github")}, SignInGitHub},
-		"github then password":              {[]KratosAuthMethod{m("oidc", "github"), m("password", "")}, SignInGitHub},
-		"another oidc provider":             {[]KratosAuthMethod{m("oidc", "gitlab")}, SignInOther},
-		"bitbucket, through Dex (w7/m468)":  {[]KratosAuthMethod{m("oidc", "bitbucket")}, SignInOther},
-		"gitlab, then google refreshed":     {[]KratosAuthMethod{m("oidc", "gitlab"), m("oidc", "google")}, SignInGoogle},
-		"a one-time code":                   {[]KratosAuthMethod{m("code", "")}, SignInOther},
-		"a provider named google, not oidc": {[]KratosAuthMethod{m("password", "google")}, SignInPassword},
-		"nothing recorded":                  {nil, SignInOther},
-	} {
-		if got := SignInFromKratos(tc.methods); got != tc.want {
-			t.Errorf("%s: SignInFromKratos = %q, want %q", name, got, tc.want)
+	var vectors []struct {
+		Name    string             `json:"name"`
+		Methods []KratosAuthMethod `json:"methods"`
+		SignIn  SignIn             `json:"signIn"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil {
+		t.Fatalf("parse %s: %v", signInVectorsPath, err)
+	}
+	seen := map[SignIn]bool{}
+	for _, v := range vectors {
+		seen[v.SignIn] = true
+		if got := SignInFromKratos(v.Methods); got != v.SignIn {
+			t.Errorf("%s: SignInFromKratos = %q, want %q", v.Name, got, v.SignIn)
+		}
+	}
+	for _, want := range []SignIn{SignInGoogle, SignInGitHub, SignInPassword, SignInOther} {
+		if !seen[want] {
+			t.Errorf("%s has no session that reads as %q", signInVectorsPath, want)
 		}
 	}
 }

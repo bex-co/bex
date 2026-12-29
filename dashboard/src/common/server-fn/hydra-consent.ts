@@ -682,13 +682,28 @@ type OpsGateResult =
    * applies. */
   | { verdict: "ungated" }
   | { verdict: "allow"; idToken: OpsIdTokenClaims }
-  | { verdict: "deny" };
+  /** `description` is the error_description when the person can do something
+   * about it (OPS_REFUSAL_DESCRIPTION). */
+  | { verdict: "deny"; description?: string };
+
+/** What a member does about each sign-in requirement of the ops workspace, by
+ * the code the role verb names it with (core.LoginRefusal in bex-api). */
+const OPS_REFUSAL_DESCRIPTION: Record<string, string> = {
+  WORKSPACE_2FA_REQUIRED:
+    "Turn on two-factor authentication in your bex account settings, then sign in again",
+  WORKSPACE_GOOGLE_LOGIN_REQUIRED:
+    "Sign in to bex with the Google account of your email address, or connect it in your bex account settings, then try again",
+  // bex-api answers this one only while email and password is allowed.
+  WORKSPACE_LOGIN_METHOD_REQUIRED:
+    "Sign out of bex, sign in with your email and password, then try again",
+};
 
 /**
  * The ops-workspace gate (docs/ADR088-platform-observability-ui.md §4). Kratos
  * is the CUSTOMER identity pool, so for an ops-gated client (OAUTH_OPS_CLIENTS
  * — today Grafana at obs.bex.co) authentication alone must never become
- * access: membership in the pinned ops workspace is resolved through bex-api's
+ * access: membership in the pinned ops workspace, and that the workspace's own
+ * sign-in requirements admit this sign-in, are resolved through bex-api's
  * server-only role verb before ANY accept.
  *
  * One shared function for both consent entry points — the pkceSatisfied
@@ -697,17 +712,19 @@ type OpsGateResult =
  * on the human-decision path would never run for it, and one that lived only
  * on the headless path would drift the moment the registration changed.
  *
- * The subject is `consent.subject` — the Kratos identity id Hydra bound at
- * login — NEVER the request's cookie session: the headless path has no
- * dashboard cookie at all (Grafana's redirect carries only the challenge).
+ * The subject is `consent.subject`, the Kratos identity id Hydra bound at login,
+ * and `signIn` is how that same person's session in this browser signed in
+ * (consentSignIn).
  *
  * Fail closed, always: a listed client with incomplete wiring (missing verb
- * URL/token), a challenge with no bound subject, a non-200, a network
- * failure/timeout, or a malformed body all yield `deny` — an ungated accept
- * would hand every authenticated bex customer the operations portal.
+ * URL/token), a challenge with no bound subject, no session of the subject's, a
+ * non-200, a network failure/timeout, or a malformed body all yield `deny` — an
+ * ungated accept would hand every authenticated bex customer the operations
+ * portal.
  */
 async function resolveOpsGate(
   consent: OAuth2ConsentRequest,
+  signIn: BexSignIn | undefined,
 ): Promise<OpsGateResult> {
   if (!opsClients().has(consent.client?.client_id ?? "")) {
     return { verdict: "ungated" };
@@ -715,13 +732,23 @@ async function resolveOpsGate(
 
   // Partial wiring, an unbound subject, or any failed/malformed answer is a
   // deny: never accept on a guess.
+  if (!signIn) return { verdict: "deny" };
   const payload = await fetchInternalVerb(
     process.env.BEX_OPS_ROLE_URL ?? "",
     consent.subject ?? "",
+    { sign_in: signIn },
   );
   if (!payload) return { verdict: "deny" };
-  const { member, role, email, name } = payload;
-  if (member !== true) return { verdict: "deny" };
+  const { member, refusal, role, email, name } = payload;
+  if (member !== true) {
+    return {
+      verdict: "deny",
+      description:
+        typeof refusal === "string"
+          ? OPS_REFUSAL_DESCRIPTION[refusal]
+          : undefined,
+    };
+  }
   const opsRole = typeof role === "string" ? OPS_ROLE_CLAIM[role] : undefined;
   // email/name ride the same response into the id_token (one round trip); a
   // member body missing them is malformed under the verb's contract, and a
@@ -733,7 +760,7 @@ async function resolveOpsGate(
 }
 
 /**
- * GET one of bex-api's internal subject verbs (`?subject=`, bearer
+ * GET one of bex-api's internal subject verbs (`?subject=` and `params`, bearer
  * `BEX_OPS_ROLE_TOKEN`) and return its JSON object body. null on every failure
  * (missing URL/token/subject, unparseable URL, network failure or timeout,
  * non-200, non-object body), which is no word about the subject: a caller
@@ -742,12 +769,15 @@ async function resolveOpsGate(
 async function fetchInternalVerb(
   verbUrl: string,
   subject: string,
+  params: Record<string, string> = {},
 ): Promise<Record<string, unknown> | null> {
   const bearer = process.env.BEX_OPS_ROLE_TOKEN ?? "";
   if (!verbUrl || !bearer || !subject) return null;
   try {
     const target = new URL(verbUrl);
-    target.searchParams.set("subject", subject);
+    for (const [name, value] of Object.entries({ ...params, subject })) {
+      target.searchParams.set(name, value);
+    }
     const res = await fetch(target.toString(), {
       headers: { Authorization: `Bearer ${bearer}` },
       signal: AbortSignal.timeout(OPS_ROLE_TIMEOUT_MS),
@@ -836,7 +866,8 @@ const UNVERIFIED_EMAIL_DESCRIPTION =
 const NOT_CHECKED_DESCRIPTION =
   "bex could not check this account just now. Try again shortly";
 
-/** The error_description a human's own deny click (and the ops gate) sends. */
+/** The error_description a human's own deny click sends, and the ops gate for
+ * whoever it refuses with no description of its own. */
 const USER_DENIED_DESCRIPTION = "The user denied the request";
 
 /** The id_token claims an accept stamps: the ops gate's for an ops-gated
@@ -857,23 +888,24 @@ function acceptedIdToken(
 type BexSignIn = "oidc:google" | "oidc:github" | "password" | "other";
 
 /**
- * The sign-in of a Kratos session, from its `authentication_methods`. A
+ * The sign-in of a Kratos session, from its `authentication_methods`, as bex-api
+ * reads the same session (core.SignInFromKratos; one table tests both). A
  * session that used Google at any point (its first factor, or a later
- * re-authentication) signed in with Google; a second factor on top does not
- * change the answer.
+ * re-authentication) signed in with Google; otherwise its first email and
+ * password or GitHub sign-in counts. A second factor on top does not change the
+ * answer.
  */
 function signInOf(session: Session): BexSignIn {
-  const methods = session.authentication_methods ?? [];
-  const used = (method: string, provider?: string) =>
-    methods.some(
-      (m) =>
-        m.method === method &&
-        (provider === undefined || m.provider === provider),
-    );
-  if (used("oidc", "google")) return "oidc:google";
-  if (used("oidc", "github")) return "oidc:github";
-  if (used("password")) return "password";
-  return "other";
+  const signIns = (session.authentication_methods ?? []).map(
+    ({ method, provider }): BexSignIn => {
+      if (method === "password") return "password";
+      if (method !== "oidc") return "other";
+      if (provider === "google") return "oidc:google";
+      return provider === "github" ? "oidc:github" : "other";
+    },
+  );
+  if (signIns.includes("oidc:google")) return "oidc:google";
+  return signIns.find((signIn) => signIn !== "other") ?? "other";
 }
 
 /**
@@ -1126,14 +1158,14 @@ export async function handleConsent(
     };
   }
 
-  // docs/ADR075 D8 revision (w2/m168) and ADR088 §4: the verified-email and
-  // ops-workspace gates run after the request-shape gates (PKCE,
-  // audience⇒scope) but BEFORE the trusted accept below — the skip_consent
-  // clients (desktop, mobile, CLI, Grafana, first-party RPs) take that headless path, so
-  // a later gate would never fire for them. A deny is a real Hydra reject
-  // (access_denied back to the client), not a rendered error page: the relying
-  // party sent this browser here and must get an answer to finish its flow.
-  // For every non-ops client resolveOpsGate is an env-lookup no-op.
+  // docs/ADR075 D8 revision (w2/m168) and ADR088 §4: the verified-email gate
+  // here, and the ops-workspace gate once the session is known, run after the
+  // request-shape gates (PKCE, audience⇒scope) but BEFORE the trusted accept
+  // below — the skip_consent clients (desktop, mobile, CLI, Grafana, first-party
+  // RPs) take that headless path, so a later gate would never fire for them. A
+  // deny is a real Hydra reject (access_denied back to the client), not a
+  // rendered error page: the relying party sent this browser here and must get
+  // an answer to finish its flow.
   const subjectGate = await resolveSubjectGate(consent);
   const unverified = subjectGate.verdict === "unverified";
   const notChecked = () =>
@@ -1167,17 +1199,9 @@ export async function handleConsent(
     }
   }
   if (subjectGate.verdict === "unknown") return notChecked();
-  const opsGate: OpsGateResult =
-    subjectGate.verdict === "pass"
-      ? await resolveOpsGate(consent)
-      : { verdict: "deny" };
-  if (opsGate.verdict === "deny") {
+  if (unverified) {
     return refuse(
-      rejectConsent(
-        hydra,
-        consentChallenge,
-        unverified ? UNVERIFIED_EMAIL_DESCRIPTION : undefined,
-      ),
+      rejectConsent(hydra, consentChallenge, UNVERIFIED_EMAIL_DESCRIPTION),
     );
   }
 
@@ -1208,6 +1232,13 @@ export async function handleConsent(
       errorCode: "wrong_user",
       switchAccountUrl: switchAccountURL(consent),
     };
+  }
+  const signIn = consentSignIn(consent, session);
+
+  // For every non-ops client this is an env-lookup no-op.
+  const opsGate = await resolveOpsGate(consent, signIn);
+  if (opsGate.verdict === "deny") {
+    return refuse(rejectConsent(hydra, consentChallenge, opsGate.description));
   }
 
   // `prompt=none` allows no page (OIDC Core §3.1.2.6).
@@ -1242,7 +1273,7 @@ export async function handleConsent(
         consentChallenge,
         grant,
         acceptedIdToken(opsGate, subjectGate),
-        consentSignIn(consent, session),
+        signIn,
       );
     } catch {
       return { errorCode: "provider_unavailable" };
@@ -1412,10 +1443,10 @@ export async function handleConsentDecision(
   // SAME resolveOpsGate the headless path runs (the pkceSatisfied precedent),
   // so the "headless and human paths grant identically" invariant survives. An
   // approve click for an ops-gated client only becomes an accept when the
-  // challenge's subject holds a qualifying ops-workspace role; otherwise the
-  // approval is converted into the same access_denied reject a deny click
-  // produces. Note the subject here is still consent.subject, already proven
-  // above to match the session's identity.
+  // challenge's subject holds a qualifying ops-workspace role in a sign-in the
+  // workspace admits; otherwise the approval is converted into the access_denied
+  // reject a deny click produces. Note the subject here is still
+  // consent.subject, already proven above to match the session's identity.
   // The verified-email gate (w2/m168) runs first, exactly as on the headless
   // path; an unverified approve becomes a reject carrying its own reason, and
   // one whose lookup failed decides nothing.
@@ -1425,29 +1456,27 @@ export async function handleConsentDecision(
       : { verdict: "pass" };
   if (subjectGate.verdict === "unknown") return retry();
   const unverified = subjectGate.verdict === "unverified";
+  const signIn = consentSignIn(consent, session);
   const opsGate: OpsGateResult =
-    decision === "approve" && subjectGate.verdict === "pass"
-      ? await resolveOpsGate(consent)
+    decision === "approve" && !unverified
+      ? await resolveOpsGate(consent, signIn)
       : { verdict: "ungated" };
 
   const refused =
-    decision === "deny" ||
-    subjectGate.verdict !== "pass" ||
-    opsGate.verdict === "deny";
+    decision === "deny" || unverified || opsGate.verdict === "deny";
+  let description: string | undefined;
+  if (unverified) description = UNVERIFIED_EMAIL_DESCRIPTION;
+  else if (opsGate.verdict === "deny") description = opsGate.description;
   let redirectTo: string;
   try {
     redirectTo = refused
-      ? await rejectConsent(
-          hydra,
-          consentChallenge,
-          unverified ? UNVERIFIED_EMAIL_DESCRIPTION : undefined,
-        )
+      ? await rejectConsent(hydra, consentChallenge, description)
       : await acceptConsent(
           hydra,
           consentChallenge,
           grant,
           acceptedIdToken(opsGate, subjectGate),
-          consentSignIn(consent, session),
+          signIn,
         );
   } catch {
     return retry();

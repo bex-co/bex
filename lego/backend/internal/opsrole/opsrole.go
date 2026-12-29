@@ -15,17 +15,20 @@ limitations under the License.
 */
 
 // Package opsrole is the ADR088 §4 server-only ops-role verb: "what is subject
-// S's role in the pinned ops workspace" — the ADR024 role tuples read from
-// OpenFGA plus a Kratos admin identity lookup, guarded by a static bearer.
+// S's role in the pinned ops workspace, signed in this way" — the ADR024 role
+// tuples read from OpenFGA, the workspace's own sign-in requirements
+// (docs/ADR012-auth.md §9a-§9c) and a Kratos admin identity lookup, guarded by a
+// static bearer.
 //
 // It mounts ONLY on bex-api's cluster-internal listener (the :8091 mux beside
 // the control-plane API), never the public :8090 mux: api.bex.co routes the
 // whole `/` prefix straight to :8090, so a public mount would leave the static
 // bearer as the route's only protection against the internet. The consent
 // acceptor (dashboard SSR) calls this verb to gate the Grafana OAuth client
-// without talking to OpenFGA itself; the verb reports the RAW role — the
-// contributor/billing deny policy lives in the acceptor, so policy stays in
-// one place (docs/ADR088-platform-observability-ui.md §4).
+// without talking to OpenFGA itself; the verb reports the RAW role of a member
+// the workspace admits — the contributor/billing deny policy lives in the
+// acceptor, so policy stays in one place
+// (docs/ADR088-platform-observability-ui.md §4).
 package opsrole
 
 import (
@@ -48,7 +51,9 @@ const Path = "/internal/ops-role"
 // must resolve to a live identity for the consent acceptor to stamp claims.
 type IdentityLookup func(ctx context.Context, subject string) (email, name string, ok bool)
 
-// Handler answers GET /internal/ops-role?subject=<kratos-identity-id>. It is
+// Handler answers GET
+// /internal/ops-role?subject=<kratos-identity-id>&sign_in=<core.SignIn>, where
+// sign_in is how the subject's browser session signed in. It is
 // machine-to-machine only: the static bearer is its whole authentication — no
 // session/IdentityFrom auth ever applies.
 type Handler struct {
@@ -63,6 +68,10 @@ type Handler struct {
 	// ride a ≤PositiveTTL cached allow (the destructive-verb pattern, round-5
 	// finding 4). nil (OpenFGA unwired) fails closed with 503.
 	Authz core.Checker
+	// TwoFactor is the sign-in gate every other surface asks (Base.TwoFactor): a
+	// member the ops workspace's own requirements refuse gets no role here
+	// either. nil fails closed with 503 for members.
+	TwoFactor core.TwoFactorGate
 	// Identity resolves a member's email/name. nil (BEX_KRATOS_ADMIN_URL
 	// unset) fails closed with 503 for members; a non-member answer never
 	// needs it.
@@ -90,12 +99,21 @@ var roleLadder = [...]string{"admin", "developer", "contributor", "billing", "vi
 
 // memberAnswer is the member wire shape — all four keys always present ("name"
 // may be the empty string). The non-member answer is exactly {"member":false}
-// with no other keys; both shapes are pinned by the consent acceptor (t005).
+// with no other keys, and refusedAnswer is the third shape. The consent acceptor
+// is tested against them (testdata/ops-role-vectors.json).
 type memberAnswer struct {
 	Member bool   `json:"member"`
 	Role   string `json:"role"`
 	Email  string `json:"email"`
 	Name   string `json:"name"`
+}
+
+// refusedAnswer is a member the workspace's sign-in requirements refuse: member
+// is false, because they may not act as one, and refusal is the gate's code
+// (core.LoginRefusal), which the consent acceptor turns into what to do next.
+type refusedAnswer struct {
+	Member  bool   `json:"member"`
+	Refusal string `json:"refusal"`
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +145,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}{Member: false})
 		return
 	}
+	if err := h.admit(r.Context(), subject, r.URL.Query().Get("sign_in")); err != nil {
+		if refusal, ok := core.LoginRefusalOf(err); ok {
+			core.WriteJSON(w, http.StatusOK, refusedAnswer{Refusal: refusal.Code})
+			return
+		}
+		core.WriteErrStatus(w, http.StatusServiceUnavailable, "sign-in requirements unavailable")
+		return
+	}
 	if h.Identity == nil {
 		core.WriteErrStatus(w, http.StatusServiceUnavailable, "identity lookup unavailable")
 		return
@@ -137,6 +163,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	core.WriteJSON(w, http.StatusOK, memberAnswer{Member: true, Role: role, Email: email, Name: name})
+}
+
+// admit asks the workspace's sign-in gate about subject, signed in as signIn
+// says. nil admits, a login refusal (core.LoginRefusalOf) refuses, and any other
+// error means the gate could not answer. The caller always speaks for a browser
+// session, and a session always has a sign-in: one that is not named is
+// SignInOther, never unrecorded, which is for principals that have none.
+func (h *Handler) admit(ctx context.Context, subject, signIn string) error {
+	if h.TwoFactor == nil {
+		return core.Err("sign-in gate not configured")
+	}
+	id := core.Identity{Subject: subject, Method: core.MethodSession, Human: true, SignIn: core.ParseSignIn(signIn)}
+	if id.SignIn == core.SignInUnrecorded {
+		id.SignIn = core.SignInOther
+	}
+	return h.TwoFactor.Check(ctx, h.Workspace, id)
 }
 
 // highestRole walks the ladder and returns the first role subject holds in the

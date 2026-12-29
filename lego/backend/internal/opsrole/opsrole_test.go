@@ -22,10 +22,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/twofactor"
 )
 
 const (
@@ -76,21 +80,78 @@ func identityFixture(email, name string) IdentityLookup {
 	}
 }
 
+// handlerWith is a handler whose workspace requires nothing of a sign-in.
 func handlerWith(authz core.Checker, id IdentityLookup) *Handler {
-	return &Handler{Workspace: testWorkspace, Token: testToken, Authz: authz, Identity: id}
+	return &Handler{Workspace: testWorkspace, Token: testToken, Authz: authz, TwoFactor: gateOver(&opsWorkspace{}), Identity: id}
+}
+
+// opsWorkspace is what the real gate reads: the ops workspace's requirements
+// and its one member's account, whose Google account is always linked and
+// matching, so only the sign-in can fail a Google requirement.
+type opsWorkspace struct {
+	required     core.LoginRequirements
+	settingsDown bool
+	enrolled     bool
+	accountsDown bool
+}
+
+var errDown = errors.New("dial tcp: refused")
+
+func (w *opsWorkspace) LoginRequirements(_ context.Context, workspaceID string) (core.LoginRequirements, error) {
+	if w.settingsDown {
+		return core.LoginRequirements{}, errDown
+	}
+	if workspaceID != testWorkspace {
+		return core.LoginRequirements{}, errors.New("asked about another workspace: " + workspaceID)
+	}
+	return w.required, nil
+}
+
+func (w *opsWorkspace) OrganizationLoginRequirements(context.Context, string) (core.LoginRequirements, error) {
+	return core.LoginRequirements{}, errors.New("the verb asks about the workspace, never the org's own objects")
+}
+
+func (w *opsWorkspace) MFAEnrolled(context.Context, string) (enrolled, human bool, err error) {
+	if w.accountsDown {
+		return false, false, errDown
+	}
+	return w.enrolled, true, nil
+}
+
+func (w *opsWorkspace) GoogleAccountMatches(context.Context, string) (matches, human bool, err error) {
+	if w.accountsDown {
+		return false, false, errDown
+	}
+	return true, true, nil
+}
+
+func gateOver(w *opsWorkspace) core.TwoFactorGate {
+	return twofactor.New(twofactor.Config{Settings: w, Enrollment: w, Google: w})
+}
+
+// memberOf is a handler for an ops-workspace admin under w's requirements.
+func memberOf(w *opsWorkspace) *Handler {
+	h := handlerWith(&fakeChecker{tuples: map[string]bool{tuple("sub-1", "admin"): true}}, identityFixture("op@example.com", "Op Erator"))
+	h.TwoFactor = gateOver(w)
+	return h
 }
 
 // get performs GET /internal/ops-role through a mux the handler was Registered
 // on — the same routing production uses on the internal listener.
 func get(t *testing.T, h *Handler, bearer, subject string) *httptest.ResponseRecorder {
 	t.Helper()
+	query := url.Values{}
+	if subject != "" {
+		query.Set("subject", subject)
+	}
+	return getQuery(t, h, bearer, query)
+}
+
+func getQuery(t *testing.T, h *Handler, bearer string, query url.Values) *httptest.ResponseRecorder {
+	t.Helper()
 	mux := http.NewServeMux()
 	Register(mux, h)
-	target := Path
-	if subject != "" {
-		target += "?subject=" + subject
-	}
-	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req := httptest.NewRequest(http.MethodGet, Path+"?"+query.Encode(), nil)
 	if bearer != "" {
 		req.Header.Set("Authorization", bearer)
 	}
@@ -227,8 +288,9 @@ func TestNonMemberAnswerIsExactlyMemberFalse(t *testing.T) {
 }
 
 // TestFailClosed503: an unreachable OpenFGA, an unreachable Kratos (member
-// path), a nil identity reader, and a nil checker all answer 503 — never a
-// false non-member.
+// path), a nil identity reader, a nil checker and a nil sign-in gate all answer
+// 503 — never a false non-member. The gate's own failures are in
+// ops-role-vectors.json.
 func TestFailClosed503(t *testing.T) {
 	cases := map[string]*Handler{
 		"openfga error": handlerWith(&fakeChecker{err: errors.New("dial tcp: refused")}, identityFixture("a@b", "")),
@@ -236,10 +298,94 @@ func TestFailClosed503(t *testing.T) {
 			func(context.Context, string) (string, string, bool) { return "", "", false }),
 		"nil identity reader": handlerWith(&fakeChecker{tuples: map[string]bool{tuple("sub-1", "admin"): true}}, nil),
 		"nil checker":         handlerWith(nil, identityFixture("a@b", "")),
+		"nil sign-in gate": {Workspace: testWorkspace, Token: testToken,
+			Authz:    &fakeChecker{tuples: map[string]bool{tuple("sub-1", "admin"): true}},
+			Identity: identityFixture("a@b", "")},
 	}
 	for name, h := range cases {
 		if rr := get(t, h, "Bearer "+testToken, "sub-1"); rr.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s: status = %d, want 503 (body %s)", name, rr.Code, rr.Body)
+		}
+	}
+}
+
+// opsRoleVectorsPath is the contract between the verb and its caller: what the
+// ops workspace requires, how the member's session signed in, and the answer.
+// Here the real gate gives the answer; the consent acceptor is tested against
+// the same rows (dashboard/src/common/server-fn/__tests__/
+// hydra-consent.test.ts), so it asks this question and acts on this answer.
+const opsRoleVectorsPath = "testdata/ops-role-vectors.json"
+
+func TestAMemberIsHeldToTheWorkspacesSignInRequirements(t *testing.T) {
+	raw, err := os.ReadFile(opsRoleVectorsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors []struct {
+		Name     string `json:"name"`
+		Requires struct {
+			TwoFactor           bool     `json:"twoFactor"`
+			GoogleLogin         bool     `json:"googleLogin"`
+			AllowedLoginMethods []string `json:"allowedLoginMethods"`
+		} `json:"requires"`
+		SettingsDown bool                    `json:"settingsDown"`
+		AccountsDown bool                    `json:"accountsDown"`
+		Enrolled     bool                    `json:"enrolled"`
+		Methods      []core.KratosAuthMethod `json:"methods"`
+		SignIn       string                  `json:"signIn"`
+		Status       int                     `json:"status"`
+		Answer       map[string]any          `json:"answer"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil {
+		t.Fatalf("parse %s: %v", opsRoleVectorsPath, err)
+	}
+	if len(vectors) == 0 {
+		t.Fatalf("%s is empty", opsRoleVectorsPath)
+	}
+	for _, v := range vectors {
+		t.Run(v.Name, func(t *testing.T) {
+			if got := core.SignInFromKratos(v.Methods); string(got) != v.SignIn {
+				t.Fatalf("bex-api reads the session as %q, the row says %q", got, v.SignIn)
+			}
+			required := core.LoginRequirements{TwoFactor: v.Requires.TwoFactor, GoogleLogin: v.Requires.GoogleLogin}.
+				WithOrganization("org-1", "Ops", false, core.LoginMethodsFromStrings(v.Requires.AllowedLoginMethods))
+			h := memberOf(&opsWorkspace{required: required, settingsDown: v.SettingsDown, accountsDown: v.AccountsDown, enrolled: v.Enrolled})
+			rr := getQuery(t, h, "Bearer "+testToken, url.Values{"subject": {"sub-1"}, "sign_in": {v.SignIn}})
+			if rr.Code != v.Status {
+				t.Fatalf("status = %d, want %d (body %s)", rr.Code, v.Status, rr.Body)
+			}
+			if v.Status != http.StatusOK {
+				return
+			}
+			var got map[string]any
+			if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if !reflect.DeepEqual(got, v.Answer) {
+				t.Fatalf("answer = %v, want %v", got, v.Answer)
+			}
+		})
+	}
+}
+
+// TestASignInThatIsNotNamedMeetsNoSignInRequirement: only an exact, known value
+// counts. The member's linked Google account matches their email, and that alone
+// is no Google sign-in.
+func TestASignInThatIsNotNamedMeetsNoSignInRequirement(t *testing.T) {
+	for _, query := range []url.Values{
+		{"subject": {"sub-1"}},
+		{"subject": {"sub-1"}, "sign_in": {""}},
+		{"subject": {"sub-1"}, "sign_in": {"google"}},
+		{"subject": {"sub-1"}, "sign_in": {"OIDC:GOOGLE"}},
+	} {
+		rr := getQuery(t, memberOf(&opsWorkspace{required: core.LoginRequirements{GoogleLogin: true}}), "Bearer "+testToken, query)
+		if body := strings.TrimSpace(rr.Body.String()); rr.Code != http.StatusOK || body != `{"member":false,"refusal":"WORKSPACE_GOOGLE_LOGIN_REQUIRED"}` {
+			t.Errorf("%v with Google required = %d %s, want the Google refusal", query, rr.Code, body)
+		}
+		// It changes nothing where no sign-in requirement is on.
+		rr = getQuery(t, memberOf(&opsWorkspace{}), "Bearer "+testToken, query)
+		if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"role":"admin"`) {
+			t.Errorf("%v with nothing required = %d %s, want the role", query, rr.Code, rr.Body)
 		}
 	}
 }

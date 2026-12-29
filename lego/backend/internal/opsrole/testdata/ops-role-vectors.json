@@ -1,0 +1,142 @@
+[
+  {
+    "name": "no requirement, signed in with a password",
+    "requires": {},
+    "enrolled": false,
+    "methods": [{ "method": "password" }],
+    "signIn": "password",
+    "status": 200,
+    "answer": {
+      "member": true,
+      "role": "admin",
+      "email": "op@example.com",
+      "name": "Op Erator"
+    }
+  },
+  {
+    "name": "two-factor required, not enrolled",
+    "requires": { "twoFactor": true },
+    "enrolled": false,
+    "methods": [{ "method": "password" }],
+    "signIn": "password",
+    "status": 200,
+    "answer": { "member": false, "refusal": "WORKSPACE_2FA_REQUIRED" }
+  },
+  {
+    "name": "two-factor required, enrolled",
+    "requires": { "twoFactor": true },
+    "enrolled": true,
+    "methods": [{ "method": "password" }, { "method": "totp" }],
+    "signIn": "password",
+    "status": 200,
+    "answer": {
+      "member": true,
+      "role": "admin",
+      "email": "op@example.com",
+      "name": "Op Erator"
+    }
+  },
+  {
+    "name": "Google required, signed in with Google",
+    "requires": { "googleLogin": true },
+    "enrolled": false,
+    "methods": [{ "method": "oidc", "provider": "google" }],
+    "signIn": "oidc:google",
+    "status": 200,
+    "answer": {
+      "member": true,
+      "role": "admin",
+      "email": "op@example.com",
+      "name": "Op Erator"
+    }
+  },
+  {
+    "name": "Google required, signed in with a password",
+    "requires": { "googleLogin": true },
+    "enrolled": true,
+    "methods": [{ "method": "password" }, { "method": "totp" }],
+    "signIn": "password",
+    "status": 200,
+    "answer": { "member": false, "refusal": "WORKSPACE_GOOGLE_LOGIN_REQUIRED" }
+  },
+  {
+    "name": "Google required, signed in with GitHub",
+    "requires": { "googleLogin": true },
+    "enrolled": false,
+    "methods": [{ "method": "oidc", "provider": "github" }],
+    "signIn": "oidc:github",
+    "status": 200,
+    "answer": { "member": false, "refusal": "WORKSPACE_GOOGLE_LOGIN_REQUIRED" }
+  },
+  {
+    "name": "Google required, no recorded method",
+    "requires": { "googleLogin": true },
+    "enrolled": false,
+    "methods": [],
+    "signIn": "other",
+    "status": 200,
+    "answer": { "member": false, "refusal": "WORKSPACE_GOOGLE_LOGIN_REQUIRED" }
+  },
+  {
+    "name": "the organization allows Google alone, signed in with a password",
+    "requires": { "allowedLoginMethods": ["google"] },
+    "enrolled": false,
+    "methods": [{ "method": "password" }],
+    "signIn": "password",
+    "status": 200,
+    "answer": { "member": false, "refusal": "WORKSPACE_GOOGLE_LOGIN_REQUIRED" }
+  },
+  {
+    "name": "the organization allows email and password, signed in with GitHub",
+    "requires": { "allowedLoginMethods": ["pwd"] },
+    "enrolled": false,
+    "methods": [{ "method": "oidc", "provider": "github" }],
+    "signIn": "oidc:github",
+    "status": 200,
+    "answer": { "member": false, "refusal": "WORKSPACE_LOGIN_METHOD_REQUIRED" }
+  },
+  {
+    "name": "the organization allows email and password, GitHub linked after it",
+    "requires": { "allowedLoginMethods": ["pwd"] },
+    "enrolled": false,
+    "methods": [
+      { "method": "password" },
+      { "method": "oidc", "provider": "github" }
+    ],
+    "signIn": "password",
+    "status": 200,
+    "answer": {
+      "member": true,
+      "role": "admin",
+      "email": "op@example.com",
+      "name": "Op Erator"
+    }
+  },
+  {
+    "name": "the workspace's settings cannot be read",
+    "requires": {},
+    "settingsDown": true,
+    "enrolled": true,
+    "methods": [{ "method": "oidc", "provider": "google" }],
+    "signIn": "oidc:google",
+    "status": 503
+  },
+  {
+    "name": "two-factor required, and enrollment cannot be read",
+    "requires": { "twoFactor": true },
+    "accountsDown": true,
+    "enrolled": true,
+    "methods": [{ "method": "password" }, { "method": "totp" }],
+    "signIn": "password",
+    "status": 503
+  },
+  {
+    "name": "Google required, and the Google account cannot be read",
+    "requires": { "googleLogin": true },
+    "accountsDown": true,
+    "enrolled": false,
+    "methods": [{ "method": "oidc", "provider": "google" }],
+    "signIn": "oidc:google",
+    "status": 503
+  }
+]

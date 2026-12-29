@@ -104,3 +104,14 @@ func TestWireTwoFactorCapsAPIKeysAtTheirCreator(t *testing.T) {
 		t.Fatalf("Base.KeyCreators = %v, want the two-factor gate's cached lookup", base.KeyCreators)
 	}
 }
+
+// The ops portals' sign-in answers by the same gate as the API: without it the
+// verb refuses every member with a 503.
+func TestOpsRoleHandlerAsksTheTwoFactorGate(t *testing.T) {
+	base := &core.Base{}
+	gate := wireTwoFactor(&api.Deps{}, base, nil, prometheus.NewRegistry())
+	h := opsRoleHandler(&Config{OpsWorkspace: "tea-ops", OpsRoleToken: "s3cret"}, nil, gate, nil)
+	if h == nil || h.TwoFactor == nil || h.TwoFactor != base.TwoFactor {
+		t.Fatalf("the ops-role handler's gate = %+v, want Base.TwoFactor", h)
+	}
+}

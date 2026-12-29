@@ -10,6 +10,7 @@ import {
   type ConsentView,
 } from "@/common/server-fn/hydra-consent";
 import { localLocation } from "@/test/local-redirect";
+import { readRepoVectors } from "@/test/repo-vectors";
 import { withholdAnswers } from "@/test/withhold-answers";
 
 const ADMIN = "http://hydra-admin.test:4445";
@@ -1915,8 +1916,8 @@ describe("PKCE S256 enforcement (w1/m66 F8)", () => {
 // docs/ADR088-platform-observability-ui.md §4: for a client listed in
 // OAUTH_OPS_CLIENTS (Grafana at obs.bex.co), authentication alone must never
 // become access — Kratos is the CUSTOMER identity pool. Membership in the
-// pinned ops workspace is resolved through bex-api's server-only role verb
-// before ANY accept, including the trusted/skip headless path the skip_consent
+// pinned ops workspace, in a sign-in that workspace admits, is resolved through
+// bex-api's server-only role verb before ANY accept, including the trusted/skip headless path the skip_consent
 // Grafana registration actually takes, and both entry points run the one
 // shared resolveOpsGate so the policy cannot drift between them.
 describe("ops-workspace gate (ADR088 §4)", () => {
@@ -2023,23 +2024,130 @@ describe("ops-workspace gate (ADR088 §4)", () => {
     });
   }
 
-  it("resolves the role from consent.subject with the static bearer — never the request cookie", async () => {
+  it("asks about consent.subject with the static bearer — never the request cookie", async () => {
     const calls = mockUpstreams({
       lookupBody: opsConsent(),
       opsBody: member("admin"),
     });
-    // No cookie at all: the headless path has none (Grafana's redirect carries
-    // only the challenge) — the verb must still be consulted, from the subject
-    // Hydra bound at login.
-    const res = await handleConsent(
-      req(`?consent_challenge=${CHALLENGE}`, null),
-    );
-    expect((res as Response).status).toBe(302);
+    await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
     const verb = opsCalls(calls)[0];
     expect(new URL(verb.url).searchParams.get("subject")).toBe(SUBJECT);
-    expect((verb.init?.headers as Record<string, string>).Authorization).toBe(
-      `Bearer ${OPS_TOKEN}`,
+    const headers = new Headers(verb.init?.headers);
+    expect(headers.get("authorization")).toBe(`Bearer ${OPS_TOKEN}`);
+    expect(headers.has("cookie")).toBe(false);
+  });
+
+  // The verb is asked about the subject's own sign-in, which only their session
+  // in this browser can tell. A member who has just signed out to sign in
+  // another way has none: they sign in first.
+  it("asks nothing without the subject's own session, and grants nothing", async () => {
+    const signedOut = mockUpstreams({
+      lookupBody: opsConsent(),
+      opsBody: member("admin"),
+    });
+    const login = localLocation(
+      (await handleConsent(
+        req(`?consent_challenge=${CHALLENGE}`, null),
+      )) as Response,
     );
+    expect(login.pathname).toBe("/auth/login");
+    expect(opsCalls(signedOut)).toHaveLength(0);
+    expect(accepts(signedOut)).toHaveLength(0);
+
+    const another = mockUpstreams({
+      lookupBody: opsConsent(),
+      opsBody: member("admin"),
+      sessionBody: session("another-identity"),
+    });
+    expect(
+      await handleConsent(req(`?consent_challenge=${CHALLENGE}`)),
+    ).toMatchObject({ errorCode: "wrong_user" });
+    await handleConsentDecision(decisionReq(approve));
+    expect(opsCalls(another)).toHaveLength(0);
+    expect(accepts(another)).toHaveLength(0);
+  });
+
+  // The verb's side of the same rows runs the real handler and sign-in gate
+  // (lego/backend/internal/opsrole/opsrole_test.go).
+  describe("the workspace's sign-in requirements", () => {
+    const VECTORS = readRepoVectors<{
+      name: string;
+      methods: { method: string; provider?: string }[];
+      signIn: string;
+      status: number;
+      answer?: { member: boolean; role?: string; refusal?: string };
+    }>("lego/backend/internal/opsrole/testdata/ops-role-vectors.json");
+    const WHAT_TO_DO: Record<string, string> = {
+      WORKSPACE_2FA_REQUIRED:
+        "Turn on two-factor authentication in your bex account settings, then sign in again",
+      WORKSPACE_GOOGLE_LOGIN_REQUIRED:
+        "Sign in to bex with the Google account of your email address, or connect it in your bex account settings, then try again",
+      WORKSPACE_LOGIN_METHOD_REQUIRED:
+        "Sign out of bex, sign in with your email and password, then try again",
+    };
+    const paths = [
+      [
+        "headless",
+        opsConsent(),
+        () => handleConsent(req(`?consent_challenge=${CHALLENGE}`)),
+      ],
+      [
+        "approved on the page",
+        opsConsentHuman(),
+        () => handleConsentDecision(decisionReq(approve)),
+      ],
+    ] as const;
+
+    describe.each(paths)("%s", (_, lookupBody, consentTo) => {
+      it.each(VECTORS.map((row) => [row.name, row] as const))(
+        "%s",
+        async (_, { methods, signIn, status, answer }) => {
+          const calls = mockUpstreams({
+            lookupBody,
+            sessionBody: session(SUBJECT, methods),
+            opsBody: answer ?? { error: "unavailable" },
+            opsStatus: status,
+          });
+          const res = (await consentTo()) as Response;
+
+          const asked = opsCalls(calls).map((c) =>
+            Object.fromEntries(new URL(c.url).searchParams),
+          );
+          expect(asked).toEqual([{ subject: SUBJECT, sign_in: signIn }]);
+          if (answer?.role) {
+            expect(rejects(calls)).toHaveLength(0);
+            expect(acceptBody(calls).session).toMatchObject({
+              id_token: { ops_role: "GrafanaAdmin" },
+              access_token: { bex_sign_in: signIn },
+            });
+            return;
+          }
+          expect(accepts(calls)).toHaveLength(0);
+          expect(res.headers.get("Location")).toBe(DENIED);
+          const description = answer?.refusal
+            ? WHAT_TO_DO[answer.refusal]
+            : "The user denied the request";
+          expect(description, `unmapped ${answer?.refusal}`).toBeDefined();
+          expect(rejectBody(calls)).toEqual({
+            error: "access_denied",
+            error_description: description,
+          });
+        },
+      );
+    });
+
+    it("denies a refusal it has no words for", async () => {
+      const calls = mockUpstreams({
+        lookupBody: opsConsent(),
+        opsBody: { member: false, refusal: "WORKSPACE_NEW_RULE" },
+      });
+      await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect(accepts(calls)).toHaveLength(0);
+      expect(rejectBody(calls)).toEqual({
+        error: "access_denied",
+        error_description: "The user denied the request",
+      });
+    });
   });
 
   // contributor and billing are real members-model roles (ADR024) that grant
@@ -2915,44 +3023,24 @@ describe("sign-in stamp (w7/m465)", () => {
     expect(whoamiCalls(calls)).toHaveLength(1);
   });
 
-  it.each([
-    ["Google at any point", GOOGLE, "oidc:google"],
-    [
-      "Google with a second factor on top",
-      [
-        { method: "oidc", provider: "google" },
-        { method: "totp", aal: "aal2" },
-      ],
-      "oidc:google",
-    ],
-    ["GitHub", [{ method: "oidc", provider: "github" }], "oidc:github"],
-    [
-      "GitHub before a password re-authentication",
-      [{ method: "password" }, { method: "oidc", provider: "github" }],
-      "oidc:github",
-    ],
-    [
-      "a password and a second factor",
-      [{ method: "password" }, { method: "webauthn", aal: "aal2" }],
-      "password",
-    ],
-    [
-      "another oidc provider",
-      [{ method: "oidc", provider: "gitlab" }],
-      "other",
-    ],
-    ["a one-time code", [{ method: "code" }], "other"],
-    ["no recorded method", [], "other"],
-  ])(
-    "reads a session that signed in with %s as %s",
-    async (_, methods, want) => {
+  // bex-api reads the same sessions the same way (core.SignInFromKratos,
+  // lego/backend/internal/core/signin_test.go).
+  it.each(
+    readRepoVectors<{
+      name: string;
+      methods: { method: string; provider?: string }[];
+      signIn: string;
+    }>("lego/backend/internal/core/testdata/sign-in-vectors.json"),
+  )(
+    "reads a session that signed in with $name as $signIn",
+    async ({ methods, signIn }) => {
       const calls = mockUpstreams({
         lookupBody: consentRequest({ skip: true }),
         sessionBody: session(SUBJECT, methods),
       });
       await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
       expect(acceptBody(calls).session).toEqual({
-        access_token: { bex_sign_in: want },
+        access_token: { bex_sign_in: signIn },
       });
     },
   );

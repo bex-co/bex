@@ -1,0 +1,86 @@
+[
+  {
+    "name": "Google",
+    "methods": [{ "method": "oidc", "provider": "google" }],
+    "signIn": "oidc:google"
+  },
+  {
+    "name": "Google, then a second factor",
+    "methods": [
+      { "method": "oidc", "provider": "google" },
+      { "method": "totp" }
+    ],
+    "signIn": "oidc:google"
+  },
+  {
+    "name": "a password, then Google",
+    "methods": [
+      { "method": "password" },
+      { "method": "oidc", "provider": "google" }
+    ],
+    "signIn": "oidc:google"
+  },
+  {
+    "name": "GitLab, then Google",
+    "methods": [
+      { "method": "oidc", "provider": "gitlab" },
+      { "method": "oidc", "provider": "google" }
+    ],
+    "signIn": "oidc:google"
+  },
+  {
+    "name": "a password, then a second factor",
+    "methods": [{ "method": "password" }, { "method": "webauthn" }],
+    "signIn": "password"
+  },
+  {
+    "name": "GitHub",
+    "methods": [{ "method": "oidc", "provider": "github" }],
+    "signIn": "oidc:github"
+  },
+  {
+    "name": "GitHub, then a password",
+    "methods": [
+      { "method": "oidc", "provider": "github" },
+      { "method": "password" }
+    ],
+    "signIn": "oidc:github"
+  },
+  {
+    "name": "a password, then GitHub",
+    "methods": [
+      { "method": "password" },
+      { "method": "oidc", "provider": "github" }
+    ],
+    "signIn": "password"
+  },
+  {
+    "name": "another provider",
+    "methods": [{ "method": "oidc", "provider": "gitlab" }],
+    "signIn": "other"
+  },
+  {
+    "name": "Bitbucket, through Dex",
+    "methods": [{ "method": "oidc", "provider": "bitbucket" }],
+    "signIn": "other"
+  },
+  {
+    "name": "another provider, then a password",
+    "methods": [
+      { "method": "oidc", "provider": "gitlab" },
+      { "method": "password" }
+    ],
+    "signIn": "password"
+  },
+  {
+    "name": "a one-time code",
+    "methods": [{ "method": "code" }],
+    "signIn": "other"
+  },
+  {
+    "name": "a method that is not oidc, with a provider named google",
+    "methods": [{ "method": "password", "provider": "google" }],
+    "signIn": "password"
+  },
+  { "name": "no recorded method", "methods": [], "signIn": "other" }
+]
