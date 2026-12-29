@@ -64,7 +64,10 @@ import (
 // Content-Encoding it took out stood (w8-routine/548), which bex.35 fails. A
 // stream the app gives no type, which Cloudflare encodes itself, reads
 // cf-cache-status after the app's fields and then its Content-Encoding, with
-// no vary (w8-routine/552), which bex.38 fails.
+// no vary (w8-routine/552), which bex.38 fails. The cf-cache-status of an
+// answer Cloudflare decodes reads in the place of the ETag it weakened or
+// dropped, or else of the Content-Encoding it took out (w8-routine/554), which
+// bex.42 fails beside a Content-Disposition.
 // Opt-in: needs Docker.
 func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -121,6 +124,14 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat(chunked, acao, []string{"content-disposition", "etag", "content-language", "cf-cache-status", "expires", "rndr-id", "Server", "vary", "x-render-origin-server", "Content-Encoding", "CF-RAY"})},
 		{"HEAD of an ETag Cloudflare weakens", tlsBase, request("HEAD /tagged HTTP/1.1", ""),
 			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "Server", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
+		// its ETag weak, and one that is no quoted tag, which Cloudflare
+		// drops (w8-routine/554).
+		{"a weak ETag", tlsBase, request("GET /tagged-weak HTTP/1.1", ""),
+			slices.Concat(chunked, acao, []string{"content-disposition", "cf-cache-status", "content-language", "etag", "expires", "rndr-id", "Server", "vary", "x-render-origin-server", "CF-RAY"})},
+		{"an ETag Cloudflare drops", tlsBase, request("GET /tagged-unquoted HTTP/1.1", ""),
+			slices.Concat(chunked, acao, []string{"content-disposition", "content-language", "cf-cache-status", "expires", "rndr-id", "Server", "vary", "x-render-origin-server", "CF-RAY"})},
+		{"HEAD of an ETag Cloudflare drops", tlsBase, request("HEAD /tagged-unquoted HTTP/1.1", ""),
+			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"content-disposition", "cf-cache-status", "content-language", "expires", "rndr-id", "Server", "vary", "x-render-origin-server", "CF-RAY"})},
 		{"an ETag to a browser", tlsBase, request("GET /tagged HTTP/1.1", "Accept-Encoding: gzip, deflate, br, zstd\r\n"),
 			slices.Concat(sized, []string{"Accept-Ranges"}, acao, []string{"content-disposition", "Content-Encoding", "content-language", "etag", "expires", "rndr-id", "Server", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
 		{"a Range the app ignores", tlsBase, request("GET /tagged HTTP/1.1", "Range: bytes=0-9\r\n"),
@@ -204,7 +215,9 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 // orders they read over HTTP/1.1. bex.24 fails it: every answer read in Go's
 // sorted order, cf-cache-status and cf-ray first and content-length last. A
 // stream the app gives no type reads as over HTTP/1.1 (w8-routine/552), which
-// bex.38 fails.
+// bex.38 fails. The cf-cache-status of a GET's and a HEAD's answer whose
+// Accept-Ranges Cloudflare drops reads in that field's place
+// (w8-routine/554), which bex.42 fails.
 // Opt-in: needs Docker.
 func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -251,10 +264,27 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat([]string{":status"}, sized, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
 		{"a 204", "GET", "/204", nil,
 			slices.Concat([]string{":status"}, typed, acao, []string{"content-encoding", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
-		// go-httpbin.onrender.com's /response-headers with a strong ETag
-		// (w8-routine/548).
+		// go-httpbin.onrender.com's /response-headers with Accept-Ranges and
+		// an ETag, strong (w8-routine/548), weak and no quoted tag: where
+		// Cloudflare drops the Accept-Ranges, cf-cache-status in its place to
+		// a GET and a HEAD, and with an ETag it drops too, in the
+		// content-encoding's and after the app's fields (w8-routine/554).
 		{"an ETag Cloudflare weakens", "GET", "/tagged", nil,
-			slices.Concat([]string{":status"}, typed, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+			slices.Concat([]string{":status"}, typed, []string{"cf-cache-status"}, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "server", "vary", "x-render-origin-server", "cf-ray"})},
+		{"an ETag Cloudflare weakens, gzipped", "GET", "/tagged", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, typed, []string{"cf-cache-status"}, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "server", "vary", "x-render-origin-server", "content-encoding", "cf-ray"})},
+		{"HEAD of an ETag Cloudflare weakens", "HEAD", "/tagged", nil,
+			slices.Concat([]string{":status"}, typed, []string{"cf-cache-status"}, acao, []string{"content-disposition", "etag", "content-language", "expires", "rndr-id", "server", "vary", "x-render-origin-server", "cf-ray"})},
+		{"a POST of an ETag Cloudflare weakens", "POST", "/tagged", nil,
+			slices.Concat([]string{":status"}, typed, acao, []string{"content-disposition", "etag", "content-language", "cf-cache-status", "expires", "rndr-id", "server", "vary", "x-render-origin-server", "cf-ray"})},
+		{"an ETag to a browser", "GET", "/tagged", []string{"accept-encoding", "gzip, deflate, br, zstd"},
+			slices.Concat([]string{":status"}, sized, []string{"accept-ranges"}, acao, []string{"content-disposition", "content-encoding", "content-language", "etag", "expires", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		{"a weak ETag", "GET", "/tagged-weak", nil,
+			slices.Concat([]string{":status"}, typed, []string{"cf-cache-status"}, acao, []string{"content-disposition", "content-language", "etag", "expires", "rndr-id", "server", "vary", "x-render-origin-server", "cf-ray"})},
+		{"an ETag Cloudflare drops", "GET", "/tagged-unquoted", nil,
+			slices.Concat([]string{":status"}, typed, acao, []string{"content-disposition", "cf-cache-status", "content-language", "expires", "rndr-id", "server", "vary", "x-render-origin-server", "cf-ray"})},
+		{"HEAD of an ETag Cloudflare drops", "HEAD", "/tagged-unquoted", nil,
+			slices.Concat([]string{":status"}, typed, acao, []string{"content-disposition", "content-language", "expires", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
 		{"a stream", "GET", "/stream", nil,
 			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
 		// httpbin.onrender.com's /stream/chars/20/10 (w8-routine/552).
@@ -422,12 +452,12 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 			h.Set("WWW-Authenticate", "Basic")
 			// Written as the app wrote it; Go's client canonicalizes it.
 			h["x-API-key"] = []string{"v"}
-		case "/tagged":
+		case "/tagged", "/tagged-weak", "/tagged-unquoted":
 			h.Set("Content-Type", "application/json; charset=utf-8")
 			h.Set("Accept-Ranges", "bytes")
 			h.Set("Content-Disposition", "inline")
 			h.Set("Content-Language", "en")
-			h.Set("ETag", `"v"`)
+			h.Set("ETag", map[string]string{"/tagged": `"v"`, "/tagged-weak": `W/"v"`, "/tagged-unquoted": "v"}[req.URL.Path])
 			h.Set("Expires", "0")
 		case "/gzip", "/gzip-vary":
 			// go-httpbin's /gzip encodes whatever the request named.
