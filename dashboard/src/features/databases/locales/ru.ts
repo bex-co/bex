@@ -305,6 +305,10 @@ const ruDatabases: Record<string, string> = {
   "databases.recoveryDownloadError":
     "Не удалось получить ссылку для скачивания. Повторите попытку.",
   "databases.recoveryExportInProgress": "Экспорт уже выполняется.",
+  "databases.recoveryExportSuspended":
+    "Эта база данных приостановлена. Возобновите её, чтобы создать экспорт.",
+  "databases.recoveryExportNotAvailable":
+    "Чтобы создать экспорт, база данных должна быть доступна.",
   "databases.recoveryExportTooLarge":
     "Экспорт отключён для баз данных с использованием диска более 1 ТБ.",
   "databases.recoveryExportPreparing": "Экспорт ещё готовится.",

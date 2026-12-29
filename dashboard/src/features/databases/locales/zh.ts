@@ -284,6 +284,8 @@ const zhDatabases: Record<string, string> = {
   "databases.recoveryDownloadUnavailable": "此导出已无法下载。",
   "databases.recoveryDownloadError": "无法获取下载链接，请重试。",
   "databases.recoveryExportInProgress": "已有导出正在进行。",
+  "databases.recoveryExportSuspended": "此数据库已暂停。恢复后即可创建导出。",
+  "databases.recoveryExportNotAvailable": "数据库可用后才能创建导出。",
   "databases.recoveryExportTooLarge":
     "已使用磁盘空间超过 1TB 的数据库已禁用导出。",
   "databases.recoveryExportPreparing": "导出仍在准备中。",

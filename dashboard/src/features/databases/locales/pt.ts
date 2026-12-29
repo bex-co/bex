@@ -315,6 +315,10 @@ const ptDatabases: Record<string, string> = {
   "databases.recoveryDownloadError":
     "Não foi possível obter o link de download. Tente novamente.",
   "databases.recoveryExportInProgress": "Já há uma exportação em andamento.",
+  "databases.recoveryExportSuspended":
+    "Este banco de dados está suspenso. Retome-o para criar uma exportação.",
+  "databases.recoveryExportNotAvailable":
+    "O banco de dados precisa estar disponível para criar uma exportação.",
   "databases.recoveryExportTooLarge":
     "As exportações estão desativadas para bancos de dados que excedem 1 TB de disco usado.",
   "databases.recoveryExportPreparing":

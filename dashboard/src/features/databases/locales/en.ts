@@ -1042,6 +1042,17 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "An export is already in progress.",
     description: "Reason the create-export button is disabled",
   },
+  "databases.recoveryExportSuspended": {
+    message: "This database is suspended. Resume it to create an export.",
+    description:
+      "Reason the create-export button is disabled while the database is suspended",
+  },
+  "databases.recoveryExportNotAvailable": {
+    message:
+      "The database has to be available before you can create an export.",
+    description:
+      "Reason the create-export button is disabled while the database is neither available nor suspended, such as one being created, restarted or upgraded",
+  },
   "databases.recoveryExportTooLarge": {
     message: "Exports are disabled for databases exceeding 1TB disk used.",
     description:

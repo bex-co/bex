@@ -315,6 +315,10 @@ const esDatabases: Record<string, string> = {
   "databases.recoveryDownloadError":
     "No se pudo obtener el enlace de descarga. Inténtalo de nuevo.",
   "databases.recoveryExportInProgress": "Ya hay una exportación en curso.",
+  "databases.recoveryExportSuspended":
+    "Esta base de datos está suspendida. Reanúdala para crear una exportación.",
+  "databases.recoveryExportNotAvailable":
+    "La base de datos debe estar disponible para poder crear una exportación.",
   "databases.recoveryExportTooLarge":
     "Las exportaciones están deshabilitadas para bases de datos que superan 1 TB de disco usado.",
   "databases.recoveryExportPreparing": "La exportación aún se está preparando.",

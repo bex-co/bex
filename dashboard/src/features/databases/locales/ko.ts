@@ -310,6 +310,10 @@ const koDatabases: Record<string, string> = {
   "databases.recoveryDownloadError":
     "다운로드 링크를 가져오지 못했습니다. 다시 시도하세요.",
   "databases.recoveryExportInProgress": "이미 내보내기가 진행 중입니다.",
+  "databases.recoveryExportSuspended":
+    "이 데이터베이스는 일시 중지되었습니다. 내보내기를 생성하려면 재개하세요.",
+  "databases.recoveryExportNotAvailable":
+    "데이터베이스가 사용 가능 상태여야 내보내기를 생성할 수 있습니다.",
   "databases.recoveryExportTooLarge":
     "사용 중인 디스크가 1TB를 초과하는 데이터베이스에서는 내보내기가 비활성화됩니다.",
   "databases.recoveryExportPreparing": "내보내기를 아직 준비하는 중입니다.",

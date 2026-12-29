@@ -32,6 +32,7 @@ import {
   type ExportItem,
   type RecoveryRetention,
 } from "@/features/databases/hooks/use-recovery";
+import type { DatabaseStatusKey } from "@/features/databases/types";
 import { workspacePlanNameKey } from "@/features/workspaces/types";
 import { RecoveryContentSkeleton } from "@/features/databases/components/recovery-panel-skeleton";
 import {
@@ -76,6 +77,7 @@ import { BACKUP_STORE_UNAVAILABLE_REASON } from "@/features/databases/lib/labels
  */
 export function RecoveryPanel({
   id,
+  status,
   databaseName,
   backupsEnabled,
   statusReasonCode,
@@ -83,6 +85,12 @@ export function RecoveryPanel({
   onRestoreClose,
 }: {
   id: string;
+  /**
+   * The database's display status. An export dumps the running database, so
+   * Render offers one only while it is available (w3-routine/307). A restore
+   * reads the backups and does not wait for it.
+   */
+  status: DatabaseStatusKey;
   /**
    * The instance's primary database. A logical export dumps this database
    * only, which the panel says now that a user can create more databases in
@@ -126,12 +134,11 @@ export function RecoveryPanel({
     recover,
   } = useRecovery(id);
   const storageUsage = useDatabaseStorage(id);
-  const exportTooLarge = exportExceedsStorageLimit(storageUsage);
-  const createExportDisabledReason = exportTooLarge
-    ? t("databases.recoveryExportTooLarge")
-    : exportInProgress
-      ? t("databases.recoveryExportInProgress")
-      : undefined;
+  const createExportBlock = createExportBlockKey({
+    tooLarge: exportExceedsStorageLimit(storageUsage),
+    status,
+    inProgress: exportInProgress,
+  });
   const [restoreOpen, setRestoreOpen] = useState(initialRestoreOpen);
   const [prevInitialRestoreOpen, setPrevInitialRestoreOpen] =
     useState(initialRestoreOpen);
@@ -260,11 +267,13 @@ export function RecoveryPanel({
                 <DatabaseBackup />
                 {t("databases.recoveryRestore")}
               </Button>
-              <PermissionTooltip reason={createExportDisabledReason}>
+              <PermissionTooltip
+                reason={createExportBlock ? t(createExportBlock) : undefined}
+              >
                 <Button
                   variant="outline"
                   onClick={() => void createExport()}
-                  disabled={exporting || exportInProgress || exportTooLarge}
+                  disabled={exporting || createExportBlock !== null}
                 >
                   {exporting ? (
                     <Loader2 className="animate-spin" />
@@ -420,6 +429,27 @@ export function RecoveryPanel({
       </Dialog>
     </Card>
   );
+}
+
+/**
+ * Why no export can be created now, or null when one can. What the user can
+ * change least comes first, so nobody resumes a database to learn that it is
+ * too large.
+ */
+function createExportBlockKey({
+  tooLarge,
+  status,
+  inProgress,
+}: {
+  tooLarge: boolean;
+  status: DatabaseStatusKey;
+  inProgress: boolean;
+}) {
+  if (tooLarge) return "databases.recoveryExportTooLarge";
+  if (status === "suspended") return "databases.recoveryExportSuspended";
+  if (status !== "available") return "databases.recoveryExportNotAvailable";
+  if (inProgress) return "databases.recoveryExportInProgress";
+  return null;
 }
 
 function ExportList({

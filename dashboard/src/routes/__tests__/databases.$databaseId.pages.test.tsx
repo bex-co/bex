@@ -203,8 +203,12 @@ vi.mock("@/features/databases/components/admin-apps-panel", () => ({
 vi.mock("@/features/databases/components/database-version-upgrade", () => ({
   DatabaseVersionUpgrade: card("version-upgrade"),
 }));
+// Recovery's marker carries the status its Create export waits for
+// (w3-routine/307).
 vi.mock("@/features/databases/components/recovery-panel", () => ({
-  RecoveryPanel: card("recovery"),
+  RecoveryPanel: ({ status }: { status: string }) => (
+    <div data-card="recovery" data-status={status} />
+  ),
 }));
 
 const ROUTES = {
@@ -703,6 +707,25 @@ describe("a failed recovery's Info page (w6/203)", () => {
         document.querySelector<HTMLElement>("[data-card=insights]")!.dataset
           .blocked,
       ).toBe(why);
+    },
+  );
+
+  it.each([
+    ["suspended", "suspended"],
+    ["config_restart", "restarting"],
+    ["available", "available"],
+  ])(
+    "tells Recovery that a database reading %s is %s (w3-routine/307)",
+    async (status, key) => {
+      db.status = status;
+      db.statusReasonCode = null;
+      await renderDatabasePages(ROUTES, "/databases/dpg-main/recovery");
+
+      await waitFor(() => expect(cards()).toEqual(["recovery"]));
+      expect(
+        document.querySelector<HTMLElement>("[data-card=recovery]")!.dataset
+          .status,
+      ).toBe(key);
     },
   );
 

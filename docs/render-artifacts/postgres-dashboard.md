@@ -108,7 +108,7 @@ Read 2026-11-25 from Render's public dashboard bundle, without sign-in: `index-D
   | otherwise | "upgrade to a compute plan with more storage" | `/d/<id>/plan` |
 
 - **Look and placement.** An inline warning. Info draws it after the clone and expiry banners, above the title "Info"; a primary's Plan draws it first, above Compute; Recovery draws it under Point-in-Time Recovery, above Export.
-- **Beside it.** Recovery's Create export is disabled when `Number(storageUsed) > 1099511627776`: "Exports are disabled for databases exceeding 1TB disk used."
+- **Beside it.** Recovery's Create export is disabled when `Number(storageUsed) > 1099511627776`: "Exports are disabled for databases exceeding 1TB disk used." It is also disabled unless the database's status is `AVAILABLE`, with no tooltip for that (read 2026-12-28).
 
 ### What bex does (w3-routine/m656)
 
@@ -119,7 +119,7 @@ Read 2026-11-25 from Render's public dashboard bundle, without sign-in: `index-D
 - The dashboard reads the three in a query of their own (`DatabaseStorage`), so a database page never waits on the usage read. The warning appears once they answer and Render's rule holds.
 - The endings: a plan whose storage is fixed (Free) gets "upgrade to a compute plan with more storage", linking `/databases/<id>/plan`. Storage already at its plan's maximum, which no plan grows further, gets "contact support to create a custom compute plan" as plain text. Any other database gets "increase its storage", linking `/databases/<id>/plan#storage`, the Plan page's Storage row. Render's `/d/<id>/plan#storage` lands there through the `/d/` alias, and so does `/databases/<id>#storage`.
 - Placement: above Info's and Plan's headings, and on Recovery under its heading, above its one card. bex's Recovery card holds both point-in-time recovery and exports, so the warning cannot sit between them.
-- Recovery's Create export reads the same `DatabaseStorage` query and disables the button when `Number(storageUsed) > 1099511627776` (1 TiB) with Render's tooltip ("Exports are disabled for databases exceeding 1TB disk used.") in all eight languages ([w3-routine/130](../../.pm/w3-routine/done/130.md)); null or smaller usage leaves it enabled. Render's REST `POST /postgres/{postgresId}/export` OpenAPI (`create-postgres-export`) and Postgres backup docs specify no 1 TB limit, so the dashboard rule is the whole parity.
+- Recovery's Create export reads the same `DatabaseStorage` query and disables the button when `Number(storageUsed) > 1099511627776` (1 TiB) with Render's tooltip ("Exports are disabled for databases exceeding 1TB disk used.") in all eight languages ([w3-routine/130](../../.pm/w3-routine/done/130.md)); null or smaller usage leaves it enabled. Render's REST `POST /postgres/{postgresId}/export` OpenAPI (`create-postgres-export`) and Postgres backup docs specify no 1 TB limit, so the dashboard rule is the whole parity. It is disabled as well while the database is not available, as on Render, and bex's tooltip says why: a suspended database has to be resumed, and any other has to be available first (w3-routine/307). Restore to new instance reads the backups and does not wait for the database.
 
 ### Still apart
 

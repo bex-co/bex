@@ -314,6 +314,10 @@ const deDatabases: Record<string, string> = {
   "databases.recoveryDownloadError":
     "Der Download-Link konnte nicht abgerufen werden. Bitte versuche es erneut.",
   "databases.recoveryExportInProgress": "Ein Export läuft bereits.",
+  "databases.recoveryExportSuspended":
+    "Diese Datenbank ist pausiert. Setze sie fort, um einen Export zu erstellen.",
+  "databases.recoveryExportNotAvailable":
+    "Die Datenbank muss verfügbar sein, bevor du einen Export erstellen kannst.",
   "databases.recoveryExportTooLarge":
     "Exporte sind für Datenbanken deaktiviert, deren genutzter Speicherplatz 1 TB überschreitet.",
   "databases.recoveryExportPreparing": "Der Export wird noch vorbereitet.",

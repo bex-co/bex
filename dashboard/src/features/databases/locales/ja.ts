@@ -314,6 +314,10 @@ const jaDatabases: Record<string, string> = {
   "databases.recoveryDownloadError":
     "ダウンロードリンクを取得できませんでした。もう一度お試しください。",
   "databases.recoveryExportInProgress": "エクスポートはすでに実行中です。",
+  "databases.recoveryExportSuspended":
+    "このデータベースは一時停止中です。エクスポートを作成するには再開してください。",
+  "databases.recoveryExportNotAvailable":
+    "エクスポートを作成するには、データベースが利用可能である必要があります。",
   "databases.recoveryExportTooLarge":
     "使用中のディスク容量が 1TB を超えるデータベースではエクスポートが無効になっています。",
   "databases.recoveryExportPreparing": "エクスポートはまだ準備中です。",

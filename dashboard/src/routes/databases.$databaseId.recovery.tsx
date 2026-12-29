@@ -7,6 +7,7 @@ import { RecoveryPanelSkeleton } from "@/features/databases/components/recovery-
 import { DatabaseStorageAlert } from "@/features/databases/components/database-storage-alert";
 import { databasePageHead } from "@/features/databases/lib/database-page-head";
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
+import { deriveStatus } from "@/features/databases/lib/status";
 import { readReplicaPrimaryId } from "@/features/databases/lib/read-replicas";
 import { ReadReplicaRecoveryNotice } from "@/features/databases/components/read-replica-pages";
 
@@ -98,6 +99,7 @@ function DatabaseRecovery() {
         >
           <RecoveryPanel
             id={database.id}
+            status={deriveStatus(database).key}
             databaseName={database.databaseName}
             backupsEnabled={database.backupsEnabled}
             statusReasonCode={database.statusReasonCode}

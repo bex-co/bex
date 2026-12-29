@@ -228,7 +228,7 @@ beforeEach(() => {
 
 describe("RecoveryPanel restore window", () => {
   it("omits a duplicate CardTitle so the database layout's h2 stays the sole Recovery heading", () => {
-    const { container } = render(<RecoveryPanel id="db" />);
+    const { container } = render(<RecoveryPanel id="db" status="available" />);
     expect(container.querySelector('[data-slot="card-title"]')).toBeNull();
     expect(
       screen.queryByRole("heading", { level: 2, name: "Recovery" }),
@@ -241,7 +241,7 @@ describe("RecoveryPanel restore window", () => {
   it("names the earliest point and how late a restore can go, never the last base backup as the latest point (w3-routine/263)", () => {
     // bex-api's latestRecoveryTime is the last base backup's end, hours old
     // between backups, while a restore replays the WAL archived after it.
-    render(<RecoveryPanel id="db" />);
+    render(<RecoveryPanel id="db" status="available" />);
 
     expect(
       screen.getByText(formatDateTime("2026-07-13T12:00:00Z")!),
@@ -262,7 +262,7 @@ describe("RecoveryPanel restore window", () => {
 
   // w3-routine/306: on a phone the value was cut before its time.
   it("wraps the earliest point instead of cutting it", () => {
-    render(<RecoveryPanel id="db" />);
+    render(<RecoveryPanel id="db" status="available" />);
     expect(
       screen.getByText(formatDateTime("2026-07-13T12:00:00Z")!).closest("dd"),
     ).not.toHaveClass("truncate");
@@ -281,7 +281,7 @@ describe("RecoveryPanel restore window", () => {
         earliestRecoveryTime: FIRST_BACKUP,
         latestRecoveryTime: FIRST_BACKUP,
       };
-      render(<RecoveryPanel id="db" />);
+      render(<RecoveryPanel id="db" status="available" />);
     }
 
     afterEach(() => {
@@ -326,7 +326,7 @@ describe("RecoveryPanel restore window", () => {
       retention: null,
       recoveryPlans: [],
     };
-    render(<RecoveryPanel id="db" />);
+    render(<RecoveryPanel id="db" status="available" />);
 
     expect(screen.getByText("Not established yet")).toBeInTheDocument();
     expect(screen.queryByText(/until ten minutes ago/)).not.toBeInTheDocument();
@@ -359,7 +359,7 @@ describe("RecoveryPanel restore window", () => {
     };
     state.error = new Error("forbidden");
 
-    render(<RecoveryPanel id="db" />);
+    render(<RecoveryPanel id="db" status="available" />);
 
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Could not read recovery information. Please try again.",
@@ -382,7 +382,11 @@ describe("RecoveryPanel restore window", () => {
     };
 
     const { rerender } = render(
-      <RecoveryPanel id="db" statusReasonCode="BackupStoreUnavailable" />,
+      <RecoveryPanel
+        id="db"
+        status="available"
+        statusReasonCode="BackupStoreUnavailable"
+      />,
     );
 
     expect(
@@ -394,7 +398,9 @@ describe("RecoveryPanel restore window", () => {
       screen.queryByText(/Backups aren't enabled for this plan/),
     ).not.toBeInTheDocument();
 
-    rerender(<RecoveryPanel id="db" statusReasonCode={null} />);
+    rerender(
+      <RecoveryPanel id="db" status="available" statusReasonCode={null} />,
+    );
     expect(
       screen.getByText(/Backups aren't enabled for this plan/),
     ).toBeInTheDocument();
@@ -415,6 +421,7 @@ describe("RecoveryPanel restore window", () => {
       render(
         <RecoveryPanel
           id="dpg-source"
+          status="available"
           initialRestoreOpen
           onRestoreClose={onRestoreClose}
         />,
@@ -441,7 +448,9 @@ describe("RecoveryPanel restore window", () => {
       retention: null,
       recoveryPlans: [],
     };
-    render(<RecoveryPanel id="dpg-source" initialRestoreOpen />);
+    render(
+      <RecoveryPanel id="dpg-source" status="available" initialRestoreOpen />,
+    );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(
       screen.getByText(
@@ -472,7 +481,7 @@ describe("RecoveryPanel plan window", () => {
         latestRecoveryTime: "2026-11-16T03:00:00Z",
         retention: hobby,
       };
-      render(<RecoveryPanel id="dpg-source" />);
+      render(<RecoveryPanel id="dpg-source" status="available" />);
       await userEvent
         .setup()
         .click(screen.getByRole("button", { name: "Restore to new instance" }));
@@ -497,7 +506,7 @@ describe("RecoveryPanel plan window", () => {
 
   it("names Hobby's three days and Pro's seven", () => {
     state.info = { ...windowInfo(), retention: hobby };
-    render(<RecoveryPanel id="dpg-source" />);
+    render(<RecoveryPanel id="dpg-source" status="available" />);
     expect(
       screen.getByText(
         "Hobby workspaces can restore to any point in the past 3 days. Pro keeps 7 days.",
@@ -510,7 +519,7 @@ describe("RecoveryPanel plan window", () => {
       ...windowInfo(),
       retention: { plan: "pro", days: 7, upgradePlan: null, upgradeDays: null },
     };
-    render(<RecoveryPanel id="dpg-source" />);
+    render(<RecoveryPanel id="dpg-source" status="available" />);
     expect(
       screen.getByText(
         "Pro workspaces can restore to any point in the past 7 days.",
@@ -520,7 +529,7 @@ describe("RecoveryPanel plan window", () => {
   });
 
   it("says nothing about a plan where none applies", () => {
-    render(<RecoveryPanel id="dpg-source" />);
+    render(<RecoveryPanel id="dpg-source" status="available" />);
     expect(
       screen.queryByText(/can restore to any point/),
     ).not.toBeInTheDocument();
@@ -536,7 +545,9 @@ describe("RecoveryPanel plan window", () => {
       retention: null,
       recoveryPlans: [],
     };
-    const { rerender } = render(<RecoveryPanel id="dpg-source" />);
+    const { rerender } = render(
+      <RecoveryPanel id="dpg-source" status="available" />,
+    );
     expect(screen.getByTestId("recovery-skeleton")).toBeInTheDocument();
     expect(
       screen.getByTestId("recovery-skeleton-retention"),
@@ -545,7 +556,13 @@ describe("RecoveryPanel plan window", () => {
       "You can restore to any time from then until ten minutes ago.",
     );
     // A database without backups resolves to one line, and so loads as one.
-    rerender(<RecoveryPanel id="dpg-source" backupsEnabled={false} />);
+    rerender(
+      <RecoveryPanel
+        id="dpg-source"
+        status="available"
+        backupsEnabled={false}
+      />,
+    );
     expect(
       screen.queryByTestId("recovery-skeleton-retention"),
     ).not.toBeInTheDocument();
@@ -562,13 +579,17 @@ describe("RecoveryPanel plan window", () => {
       recoveryPlans: [],
     };
     const { rerender } = render(
-      <RecoveryPanel id="dpg-source" databaseName="orders" />,
+      <RecoveryPanel
+        id="dpg-source"
+        status="available"
+        databaseName="orders"
+      />,
     );
     const skeleton = () => screen.getByTestId("recovery-skeleton");
     expect(skeleton()).toHaveTextContent(
       "An export contains the database orders only.",
     );
-    rerender(<RecoveryPanel id="dpg-source" />);
+    rerender(<RecoveryPanel id="dpg-source" status="available" />);
     expect(skeleton()).not.toHaveTextContent("An export contains");
   });
 });
@@ -585,7 +606,7 @@ describe("RecoveryPanel backups", () => {
         },
       ],
     };
-    render(<RecoveryPanel id="dpg-source" />);
+    render(<RecoveryPanel id="dpg-source" status="available" />);
     const id = screen.getByText("dpg-source-backup-20261125093000");
     expect(id).toHaveClass("truncate");
     // At 390 the age shrank to one character per line ("3", "5", "m"), and
@@ -613,7 +634,7 @@ describe("RecoveryPanel backups", () => {
       };
       await i18n.changeLanguage(lng);
       try {
-        render(<RecoveryPanel id="dpg-source" />);
+        render(<RecoveryPanel id="dpg-source" status="available" />);
         const badges = statuses.map(
           (status) =>
             screen
@@ -651,7 +672,7 @@ describe("RecoveryPanel logical exports", () => {
       },
     ];
 
-    render(<RecoveryPanel id="db" />);
+    render(<RecoveryPanel id="db" status="available" />);
 
     // The list holds no URL: pressing Download is what asks for one, and what
     // bex-api records as a download (w21/105). A link with an href would have
@@ -689,7 +710,7 @@ describe("RecoveryPanel logical exports", () => {
       },
     ];
 
-    render(<RecoveryPanel id="db" />);
+    render(<RecoveryPanel id="db" status="available" />);
 
     expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
   });
@@ -708,7 +729,7 @@ describe("RecoveryPanel logical exports", () => {
     ];
 
     const user = userEvent.setup();
-    render(<RecoveryPanel id="db" />);
+    render(<RecoveryPanel id="db" status="available" />);
 
     const createButton = screen.getByRole("button", { name: "Create export" });
     expect(createButton).toBeDisabled();
@@ -722,10 +743,52 @@ describe("RecoveryPanel logical exports", () => {
     ).toBeInTheDocument();
   });
 
+  // w3-routine/307: Render offers an export only while the database is
+  // available. bex-api's refusal is English and names the database's id.
+  it.each([
+    {
+      status: "suspended",
+      reason: "This database is suspended. Resume it to create an export.",
+    },
+    {
+      status: "creating",
+      reason:
+        "The database has to be available before you can create an export.",
+    },
+    {
+      status: "unavailable",
+      reason:
+        "The database has to be available before you can create an export.",
+    },
+  ] as const)(
+    "disables Create export with its reason while the database is $status, until it is available",
+    async ({ status, reason }) => {
+      const user = userEvent.setup();
+      const { rerender } = render(<RecoveryPanel id="db" status={status} />);
+
+      const button = screen.getByRole("button", { name: "Create export" });
+      expect(button).toBeDisabled();
+      await user.hover(button.parentElement!);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
+      await user.click(button);
+      expect(createExport).not.toHaveBeenCalled();
+      // A restore reads the backups, not the running database.
+      expect(
+        screen.getByRole("button", { name: "Restore to new instance" }),
+      ).toBeEnabled();
+
+      rerender(<RecoveryPanel id="db" status="available" />);
+      const enabled = screen.getByRole("button", { name: "Create export" });
+      expect(enabled).toBeEnabled();
+      await user.click(enabled);
+      expect(createExport).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("opens the recovered database by its returned immutable id", async () => {
     recover.mockResolvedValue("dpg-recovered-id");
     const user = userEvent.setup();
-    render(<RecoveryPanel id="dpg-source" />);
+    render(<RecoveryPanel id="dpg-source" status="available" />);
 
     await user.click(
       screen.getByRole("button", { name: "Restore to new instance" }),
@@ -747,7 +810,7 @@ describe("RecoveryPanel logical exports", () => {
   it("sends the instant the picked local time denotes and bounds the field", async () => {
     recover.mockResolvedValue("dpg-recovered-id");
     const user = userEvent.setup();
-    render(<RecoveryPanel id="dpg-source" />);
+    render(<RecoveryPanel id="dpg-source" status="available" />);
 
     await user.click(
       screen.getByRole("button", { name: "Restore to new instance" }),
@@ -773,7 +836,7 @@ describe("RecoveryPanel logical exports", () => {
 
   it("disables Restore for a time outside the recovery window", async () => {
     const user = userEvent.setup();
-    render(<RecoveryPanel id="dpg-source" />);
+    render(<RecoveryPanel id="dpg-source" status="available" />);
 
     await user.click(
       screen.getByRole("button", { name: "Restore to new instance" }),
@@ -793,7 +856,7 @@ describe("RecoveryPanel logical exports", () => {
   it("keeps the recovery dialog in place when recovery fails", async () => {
     recover.mockResolvedValue(null);
     const user = userEvent.setup();
-    render(<RecoveryPanel id="dpg-source" />);
+    render(<RecoveryPanel id="dpg-source" status="available" />);
 
     await user.click(
       screen.getByRole("button", { name: "Restore to new instance" }),
@@ -809,13 +872,15 @@ describe("RecoveryPanel logical exports", () => {
   // w8/258: a user can create more databases in an instance (w8/m155), and a
   // logical export dumps the primary one only. The panel says which.
   it("names the one database an export contains", () => {
-    const { rerender } = render(<RecoveryPanel id="db" databaseName="shop" />);
+    const { rerender } = render(
+      <RecoveryPanel id="db" status="available" databaseName="shop" />,
+    );
     expect(
       screen.getByText(
         "An export contains the database shop only. Other databases created in this instance are not included.",
       ),
     ).toBeInTheDocument();
-    rerender(<RecoveryPanel id="db" />);
+    rerender(<RecoveryPanel id="db" status="available" />);
     expect(screen.queryByText(/An export contains the database/)).toBeNull();
   });
 
@@ -828,7 +893,7 @@ describe("RecoveryPanel logical exports", () => {
       storageTotal: String(2 * EXPORT_MAX_STORAGE_USED_BYTES),
     };
     const user = userEvent.setup();
-    render(<RecoveryPanel id="db" />);
+    render(<RecoveryPanel id="db" status="available" />);
 
     const button = screen.getByRole("button", { name: "Create export" });
     expect(button).toBeDisabled();
@@ -871,7 +936,7 @@ describe("RecoveryPanel logical exports", () => {
     async (_label, usage: DatabaseStorageUsage | null) => {
       state.storageUsage = usage;
       const user = userEvent.setup();
-      render(<RecoveryPanel id="db" />);
+      render(<RecoveryPanel id="db" status="available" />);
 
       const button = screen.getByRole("button", { name: "Create export" });
       expect(button).toBeEnabled();
@@ -888,7 +953,7 @@ describe("RecoveryPanel logical exports", () => {
 describe("RecoveryPanel Copy Existing Settings", () => {
   async function openRestore() {
     const user = userEvent.setup();
-    render(<RecoveryPanel id="dpg-source" />);
+    render(<RecoveryPanel id="dpg-source" status="available" />);
     await user.click(
       screen.getByRole("button", { name: "Restore to new instance" }),
     );
