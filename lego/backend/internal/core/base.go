@@ -1318,14 +1318,22 @@ func (b *Base) checkAuthz(ctx context.Context, relation, object string) error {
 	}
 	allowed, err := b.Authz.Check(ctx, "user:"+id.Subject, relation, object)
 	if err != nil {
-		log.Printf("core: authorization unavailable: %v", err)
-		return ErrAuthzUnavailable
+		return authzUnavailable(ctx, err)
 	}
 	if !allowed {
 		return ErrForbidden
 	}
 	// An API key is never allowed what its creator is not (keyrole.go).
 	return b.keyCeiling(ctx, id, relation, object, b.Authz.Check)
+}
+
+// authzUnavailable is the refusal of a check that could not be made, its cause
+// logged unless the caller went away: then no one was refused and nothing is down.
+func authzUnavailable(ctx context.Context, err error) error {
+	if !CallerCanceled(ctx, err) {
+		log.Printf("core: authorization unavailable: %v", err)
+	}
+	return ErrAuthzUnavailable
 }
 
 // checkAuthzFresh is checkAuthz that bypasses the positive-check cache when the
@@ -1354,8 +1362,7 @@ func (b *Base) checkAuthzFresh(ctx context.Context, relation, object string) err
 	}
 	allowed, err := fresh.CheckFresh(ctx, "user:"+id.Subject, relation, object)
 	if err != nil {
-		log.Printf("core: authorization unavailable: %v", err)
-		return ErrAuthzUnavailable
+		return authzUnavailable(ctx, err)
 	}
 	if !allowed {
 		return ErrForbidden
@@ -1514,8 +1521,7 @@ func (b *Base) requirePlatformClient(ctx context.Context, clientID string) error
 	}
 	platform, err := b.PlatformClients.IsPlatformClientFresh(ctx, clientID)
 	if err != nil {
-		log.Printf("core: authorization unavailable: %v", err)
-		return ErrAuthzUnavailable
+		return authzUnavailable(ctx, err)
 	}
 	if !platform {
 		return errConnectedApp

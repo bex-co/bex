@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync/atomic"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -63,7 +64,7 @@ func NewMetrics(reg prometheus.Registerer, streams func() (inFlight, limit int))
 	m := &Metrics{
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "s3gw", Name: "requests_total",
-			Help: "Requests bex-s3 answered, by S3 operation, S3 error code (OK for a success) and HTTP status.",
+			Help: "Requests bex-s3 answered, by S3 operation, S3 error code (OK for a success) and HTTP status. A client that left before its answer started is not counted.",
 		}, []string{"operation", "code", "status"}),
 		authFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "s3gw", Name: "auth_failures_total",
@@ -101,10 +102,13 @@ func NewMetrics(reg prometheus.Registerer, streams func() (inFlight, limit int))
 	return m
 }
 
+// opUnauthenticated is the operation of a request that was not bound to a key.
+const opUnauthenticated = "unauthenticated"
+
 // instrument wraps a request's writer and body so what moves is counted, and returns the
-// function that records the request once it is answered. op names the operation for the
-// request counter, "unauthenticated" until the request is bound to a key.
-func (m *Metrics) instrument(w http.ResponseWriter, r *http.Request) (*countingWriter, func(op string, authStage bool, e *Error)) {
+// function that records the request once it is over. op names the operation for the
+// request counter, and left says the client was gone before e could be answered.
+func (m *Metrics) instrument(w http.ResponseWriter, r *http.Request) (*countingWriter, func(op string, left bool, e *Error)) {
 	cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
 	if m == nil {
 		return cw, func(string, bool, *Error) {}
@@ -113,21 +117,27 @@ func (m *Metrics) instrument(w http.ResponseWriter, r *http.Request) (*countingW
 	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = &countingBody{ReadCloser: r.Body, n: &in}
 	}
-	return cw, func(op string, authStage bool, e *Error) {
+	return cw, func(op string, left bool, e *Error) {
 		code, status := "OK", cw.status
 		if e != nil {
 			code, status = e.Code, e.Status
 		}
-		m.requests.WithLabelValues(op, code, strconv.Itoa(status)).Inc()
+		if !left {
+			m.requests.WithLabelValues(op, code, strconv.Itoa(status)).Inc()
+		}
 		m.bytes.WithLabelValues("in").Add(float64(in.Load()))
 		m.bytes.WithLabelValues("out").Add(float64(cw.bytes.Load()))
 		switch {
-		case e != nil && authStage:
+		case e != nil && op == opUnauthenticated:
 			reason, ok := authFailureReasons[code]
 			if !ok {
 				reason = "denied"
 			}
-			m.authFailures.WithLabelValues(reason).Inc()
+			// A bad credential is refused whether or not its client stayed; the
+			// platform failed no one who left.
+			if !left || (reason != "secret_store" && reason != "internal") {
+				m.authFailures.WithLabelValues(reason).Inc()
+			}
 		case op == "GetObject" && code == "QuotaExceeded":
 			m.egressRefusals.Inc()
 		case (op == "ListObjects" || op == "ListObjectsV2") && e == nil:
@@ -136,11 +146,13 @@ func (m *Metrics) instrument(w http.ResponseWriter, r *http.Request) (*countingW
 	}
 }
 
-// countingWriter counts the bytes written and remembers the status.
+// countingWriter counts the bytes written and remembers the status, and when the
+// gateway itself ends the connection's reads and writes.
 type countingWriter struct {
 	http.ResponseWriter
-	status int
-	bytes  atomic.Int64
+	status   int
+	bytes    atomic.Int64
+	deadline time.Time
 }
 
 func (c *countingWriter) WriteHeader(status int) {

@@ -19,7 +19,7 @@ package s3gw
 import (
 	"context"
 	"errors"
-	"log"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -33,7 +33,7 @@ import (
 // request is one authenticated S3 request on its way to a handler.
 type request struct {
 	g   *Gateway
-	w   http.ResponseWriter
+	w   *countingWriter
 	r   *http.Request
 	ctx context.Context
 	key store.ObjectAccessKey
@@ -289,8 +289,7 @@ func (rq *request) requireBilling() *Error {
 	case errors.Is(err, core.ErrBillingEnforced):
 		return errAccountProblem()
 	}
-	log.Printf("s3gw: request %s: billing state: %v", rq.w.Header().Get("x-amz-request-id"), err)
-	return errServiceUnavailable("The workspace's billing state is temporarily unavailable")
+	return errServiceUnavailable("The workspace's billing state is temporarily unavailable").causedBy(fmt.Errorf("billing state: %w", err))
 }
 
 // authzError maps a core authorization result to S3's. An unreachable checker is
@@ -300,11 +299,11 @@ func authzError(err error) *Error {
 	case err == nil:
 		return nil
 	case errors.Is(err, core.ErrAuthzUnavailable), errors.Is(err, core.ErrUnavailable):
-		return errServiceUnavailable("Authorization is temporarily unavailable")
+		return errServiceUnavailable("Authorization is temporarily unavailable").causedBy(err)
 	case errors.Is(err, core.ErrForbidden):
 		return errAccessDenied("Access Denied")
 	}
-	return errInternal()
+	return errInternal().causedBy(err)
 }
 
 // target is the audit target the path names: the bucket, or the object in it.

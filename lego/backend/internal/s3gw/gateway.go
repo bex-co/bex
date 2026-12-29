@@ -19,6 +19,7 @@ package s3gw
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
@@ -103,10 +104,7 @@ func NewDegraded() *Gateway {
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("x-amz-request-id", newRequestID())
 	w.Header().Set("Server", "bex")
-	rc := http.NewResponseController(w)
-	deadline := g.cfg.Now().Add(RequestDeadline)
-	_ = rc.SetReadDeadline(deadline)
-	_ = rc.SetWriteDeadline(deadline)
+	deadline := g.setDeadlines(w, RequestDeadline)
 	if g.degraded || !g.cfg.Service.Enabled() || !g.cfg.Keys.Enabled() {
 		writeError(w, r, errServiceUnavailable("object storage is not configured on this deployment"))
 		return
@@ -115,22 +113,57 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.preflight(w, r)
 		return
 	}
-	g.serve(w, r)
+	g.serve(w, r, deadline)
 }
 
-// serve is a configured gateway's request path: authenticate, route, authorize,
-// run. Each step refuses with S3's XML before the next costs more.
-func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
+// setDeadlines ends the request's reads and writes d from now, and returns when.
+func (g *Gateway) setDeadlines(w http.ResponseWriter, d time.Duration) time.Time {
+	rc := http.NewResponseController(w)
+	deadline := g.cfg.Now().Add(d)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+	return deadline
+}
+
+// serve is a configured gateway's request path: it runs the request, answers its
+// error and records it. For a client that left first, nothing is written, logged or
+// counted as an answer: its leaving is what failed the call, not bex.
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, deadline time.Time) {
 	cw, record := g.cfg.Metrics.instrument(w, r)
+	cw.deadline = deadline
+	op, e := g.run(cw, r)
+	left := e != nil && g.clientLeft(cw, r)
+	if e != nil && !left {
+		if e.cause != nil {
+			log.Printf("s3gw: request %s: %v", w.Header().Get("x-amz-request-id"), e.cause)
+		}
+		writeError(cw, r, e)
+	}
+	record(op, left, e)
+	if left {
+		// Returning would answer 200, which a client that closed only its sending
+		// side would read as a put that was stored.
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// clientLeft reports whether r's client hung up. An ended context alone does not say
+// so: net/http cancels it when a read of the connection fails, and the gateway's own
+// read deadline passing under a client that still waits is such a failure too.
+func (g *Gateway) clientLeft(w *countingWriter, r *http.Request) bool {
+	return r.Context().Err() != nil && g.cfg.Now().Before(w.deadline)
+}
+
+// run authenticates, routes, authorizes and runs a request, and names its operation.
+// Each step refuses before the next costs more.
+func (g *Gateway) run(w *countingWriter, r *http.Request) (op string, e *Error) {
 	client := g.clientKey(r)
-	rq, e := g.authenticate(cw, r, g.failures.exhausted(client))
+	rq, e := g.authenticate(w, r, g.failures.exhausted(client))
 	if e != nil {
 		if isAuthFailure(e) {
 			g.failures.record(client)
 		}
-		writeError(cw, r, e)
-		record("unauthenticated", true, e)
-		return
+		return opUnauthenticated, e
 	}
 	// The operation's allowed audit row waits for its answer: written when the
 	// operation succeeded, dropped when it was refused after authorization (a
@@ -138,21 +171,17 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	var held *core.HeldWrites
 	rq.ctx, held = core.WithHeldWrites(rq.ctx)
 	e = g.dispatch(rq)
-	held.Settle(e == nil && cw.status < http.StatusBadRequest)
-	if e != nil {
-		writeError(cw, r, e)
+	held.Settle(e == nil && w.status < http.StatusBadRequest)
+	if rq.route == nil {
+		return "unrouted", e
 	}
-	op := "unrouted"
-	if rq.route != nil {
-		op = rq.route.operation(rq.r)
-	}
-	record(op, false, e)
+	return rq.route.operation(rq.r), e
 }
 
 // authenticate verifies the request's SigV4 signature against its access key's
 // secret and returns the request bound to the key's workspace. An OpenBao failure
 // is a 503, never a 403.
-func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request, overBudget bool) (*request, *Error) {
+func (g *Gateway) authenticate(w *countingWriter, r *http.Request, overBudget bool) (*request, *Error) {
 	form, e := classify(r)
 	if e != nil {
 		return nil, e
@@ -183,8 +212,7 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request, overBudge
 		case errors.Is(err, objectstorage.ErrSecretStoreUnavailable):
 			return nil, errServiceUnavailable("The secret store is temporarily unavailable")
 		case err != nil:
-			log.Printf("s3gw: authenticate %s: %v", p.keyID, err)
-			return nil, errInternal()
+			return nil, errInternal().causedBy(fmt.Errorf("authenticate %s: %w", p.keyID, err))
 		}
 	}
 	if e := p.verify(r, cred.Secret); e != nil {
@@ -215,8 +243,8 @@ func (g *Gateway) creatorVerified(ctx context.Context, creator string) *Error {
 	human, verified, err := g.cfg.EmailVerification(ctx, creator)
 	switch {
 	case err != nil:
-		log.Printf("s3gw: email verification of a key's creator: %v", err)
-		return errServiceUnavailable("The access key's account could not be checked; retry later")
+		return errServiceUnavailable("The access key's account could not be checked; retry later").
+			causedBy(fmt.Errorf("email verification of a key's creator: %w", err))
 	case human && !verified:
 		return errAccessDenied("The account that created this access key has not verified its email address")
 	}

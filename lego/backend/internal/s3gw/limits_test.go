@@ -45,10 +45,15 @@ func (p *pgRig) replica() *pgRig {
 }
 
 func (p *pgRig) stores() map[objectstorage.Region]objectstorage.Store {
+	return storesAt(func(r objectstorage.Region) string { return p.Fakes[r].URL })
+}
+
+// storesAt is each region's store at the endpoint a test serves it from.
+func storesAt(endpoint func(objectstorage.Region) string) map[objectstorage.Region]objectstorage.Store {
 	out := map[objectstorage.Region]objectstorage.Store{}
 	for _, r := range objectstorage.Regions {
 		out[r] = objectstorage.NewStore(objectstorage.Config{
-			Endpoint: p.Fakes[r].URL, Region: r.WasabiRegion(), Bucket: r.Bucket(), AccessKey: "a", SecretKey: "s", MaxAttempts: 1,
+			Endpoint: endpoint(r), Region: r.WasabiRegion(), Bucket: r.Bucket(), AccessKey: "a", SecretKey: "s", MaxAttempts: 1,
 		})
 	}
 	return out

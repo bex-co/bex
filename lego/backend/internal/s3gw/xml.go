@@ -31,9 +31,16 @@ type Error struct {
 	Status  int
 	Code    string
 	Message string
+	// cause is what failed, logged with the request id and never shown.
+	cause error
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func (e *Error) causedBy(err error) *Error {
+	e.cause = err
+	return e
+}
 
 // errorBody is the XML document S3 answers with.
 type errorBody struct {

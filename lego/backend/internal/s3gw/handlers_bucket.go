@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -55,7 +54,7 @@ const s3Time = "2006-01-02T15:04:05.000Z"
 
 // serviceError maps what the object store says to S3's answers (ADR112 D3). Anything
 // it does not name is an InternalError, logged with the request id and never shown.
-func serviceError(w http.ResponseWriter, err error) *Error {
+func serviceError(err error) *Error {
 	var notOffered *objectstorage.RegionNotOfferedError
 	var quota *objectstorage.QuotaError
 	switch {
@@ -119,18 +118,15 @@ func serviceError(w http.ResponseWriter, err error) *Error {
 	case errors.Is(err, objectstorage.ErrNotConfigured):
 		return errServiceUnavailable("object storage is not configured on this deployment")
 	}
-	log.Printf("s3gw: request %s: %v", w.Header().Get("x-amz-request-id"), err)
-	return errInternal()
+	return errInternal().causedBy(err)
 }
-
-func (rq *request) fail(err error) *Error { return serviceError(rq.w, err) }
 
 // bucketRow is the key's workspace's bucket the path names. A name another workspace
 // holds is simply no bucket here, so nothing about other workspaces can be probed.
 func (rq *request) bucketRow() (store.ObjectBucket, *Error) {
 	b, err := rq.g.cfg.Service.ResolveBucket(rq.ctx, rq.workspaceID, rq.bucket)
 	if err != nil {
-		return store.ObjectBucket{}, rq.fail(err)
+		return store.ObjectBucket{}, serviceError(err)
 	}
 	return b, nil
 }
@@ -138,7 +134,7 @@ func (rq *request) bucketRow() (store.ObjectBucket, *Error) {
 func (rq *request) listBuckets() *Error {
 	rows, err := rq.g.cfg.Service.ListBuckets(rq.ctx, rq.workspaceID)
 	if err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	doc := listAllMyBucketsXML{Xmlns: s3Namespace, Owner: ownerXML{ID: rq.workspaceID, DisplayName: rq.workspaceID}}
 	for _, b := range rows {
@@ -160,11 +156,11 @@ func (rq *request) createBucket() *Error {
 	}
 	region, err := objectstorage.RegionFromLocationConstraint(cfg.LocationConstraint)
 	if err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	b, err := rq.g.cfg.Service.CreateBucket(rq.ctx, rq.workspaceID, rq.bucket, region)
 	if err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	// The allowed row is written once the bucket exists, so a create that failed
 	// (a name taken, an invalid one, the workspace at its limit) records none.
@@ -186,7 +182,7 @@ func (rq *request) headBucket() *Error {
 
 func (rq *request) deleteBucket() *Error {
 	if err := rq.g.cfg.Service.DeleteBucket(rq.ctx, rq.workspaceID, rq.bucket); err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	rq.w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -207,7 +203,7 @@ func (rq *request) getBucketCors() *Error {
 	}
 	rules, err := objectstorage.ParseCORS(b.CORS)
 	if err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	if len(rules) == 0 {
 		return newError(http.StatusNotFound, "NoSuchCORSConfiguration", "The CORS configuration does not exist")
@@ -232,7 +228,7 @@ func (rq *request) putBucketCors() *Error {
 		return errMalformedXML("A CORS configuration needs at least one CORSRule.")
 	}
 	if err := rq.g.cfg.Service.SetCORS(rq.ctx, rq.workspaceID, b, corsFromXML(doc)); err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	rq.w.WriteHeader(http.StatusOK)
 	return nil
@@ -244,7 +240,7 @@ func (rq *request) deleteBucketCors() *Error {
 		return e
 	}
 	if err := rq.g.cfg.Service.SetCORS(rq.ctx, rq.workspaceID, b, nil); err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	rq.w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -282,7 +278,7 @@ func (rq *request) getBucketLifecycle() *Error {
 	}
 	rules, err := objectstorage.ParseLifecycle(b.Lifecycle)
 	if err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	if len(rules) == 0 {
 		return newError(http.StatusNotFound, "NoSuchLifecycleConfiguration", "The lifecycle configuration does not exist")
@@ -311,7 +307,7 @@ func (rq *request) putBucketLifecycle() *Error {
 		return e
 	}
 	if err := rq.g.cfg.Service.SetLifecycle(rq.ctx, rq.workspaceID, b, rules); err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	rq.w.WriteHeader(http.StatusOK)
 	return nil
@@ -323,7 +319,7 @@ func (rq *request) deleteBucketLifecycle() *Error {
 		return e
 	}
 	if err := rq.g.cfg.Service.SetLifecycle(rq.ctx, rq.workspaceID, b, nil); err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	rq.w.WriteHeader(http.StatusNoContent)
 	return nil

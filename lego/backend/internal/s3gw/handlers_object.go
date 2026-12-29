@@ -57,10 +57,7 @@ const (
 
 // extendDeadlines gives a stream the stream deadline instead of the server's short ones.
 func (rq *request) extendDeadlines() {
-	rc := http.NewResponseController(rq.w)
-	deadline := rq.g.cfg.Now().Add(objectstorage.StreamDeadline)
-	_ = rc.SetReadDeadline(deadline)
-	_ = rc.SetWriteDeadline(deadline)
+	rq.w.deadline = rq.g.setDeadlines(rq.w, objectstorage.StreamDeadline)
 }
 
 // entityHeaders are what a put or a copy with the REPLACE directive stores: the entity
@@ -137,7 +134,7 @@ func (rq *request) putError(err error) *Error {
 	case errors.Is(err, objectstorage.ErrMissingContentLength):
 		return newError(http.StatusLengthRequired, "MissingContentLength", "You must provide the Content-Length HTTP header.")
 	}
-	return rq.fail(err)
+	return serviceError(err)
 }
 
 func (rq *request) getObject() *Error {
@@ -225,7 +222,7 @@ func (rq *request) headObject() *Error {
 	}
 	info, err := rq.g.cfg.Service.StatObject(rq.ctx, rq.workspaceID, b, rq.objectKey)
 	if err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	rq.objectHeaders(info)
 	rq.addCORS(b)
@@ -267,7 +264,7 @@ func (rq *request) deleteObject() *Error {
 	}
 	// A key that is not there is deleted, as on S3 (Render's route answers 404, ADR112 D2).
 	if err := rq.g.cfg.Service.RemoveObject(rq.ctx, rq.workspaceID, b, rq.objectKey); err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	rq.w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -324,7 +321,7 @@ func (rq *request) deleteObjects() *Error {
 	}
 	deleted, failed, err := rq.g.cfg.Service.DeleteObjects(rq.ctx, rq.workspaceID, b, keys)
 	if err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	out := deleteResultXML{Xmlns: s3Namespace}
 	if !doc.Quiet {
@@ -357,7 +354,7 @@ func (rq *request) getObjectTagging() *Error {
 		return e
 	}
 	if _, err := rq.g.cfg.Service.StatObject(rq.ctx, rq.workspaceID, b, rq.objectKey); err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	return writeXML(rq.w, http.StatusOK, taggingXML{Xmlns: s3Namespace})
 }
@@ -399,7 +396,7 @@ func (rq *request) copySource() (store.ObjectBucket, string, *Error) {
 	}
 	src, err := rq.g.cfg.Service.ResolveBucket(rq.ctx, rq.workspaceID, srcName)
 	if err != nil {
-		return store.ObjectBucket{}, "", rq.fail(err)
+		return store.ObjectBucket{}, "", serviceError(err)
 	}
 	if e := rq.authorize(core.RelCanViewSensitive, objectstorage.AuditVerbCopyObject, core.ObjectTarget(src.Name, srcKey)); e != nil {
 		return store.ObjectBucket{}, "", e

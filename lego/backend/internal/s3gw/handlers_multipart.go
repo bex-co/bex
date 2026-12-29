@@ -126,7 +126,7 @@ func (rq *request) createMultipartUpload() *Error {
 	}
 	id, err := rq.g.cfg.Service.CreateMultipartUpload(rq.ctx, rq.workspaceID, b, rq.objectKey, rq.key.ID, headers)
 	if err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	rq.addCORS(b)
 	return writeXML(rq.w, http.StatusOK, initiateMultipartXML{Xmlns: s3Namespace, Bucket: b.Name, Key: rq.objectKey, UploadID: id})
@@ -232,7 +232,7 @@ func (rq *request) abortMultipartUpload() *Error {
 		return e
 	}
 	if err := rq.g.cfg.Service.AbortMultipartUpload(rq.ctx, rq.workspaceID, b, rq.objectKey, rq.q.Get("uploadId")); err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	rq.addCORS(b)
 	rq.w.WriteHeader(http.StatusNoContent)
@@ -272,7 +272,7 @@ func (rq *request) listParts() *Error {
 	}
 	page, err := rq.g.cfg.Service.ListParts(rq.ctx, rq.workspaceID, b, rq.objectKey, rq.q.Get("uploadId"), limit, marker)
 	if err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	out := listPartsResultXML{
 		Xmlns: s3Namespace, Bucket: b.Name, Key: rq.objectKey, UploadID: rq.q.Get("uploadId"), StorageClass: "STANDARD",
@@ -315,7 +315,7 @@ func (rq *request) listMultipartUploads() *Error {
 	prefix := rq.q.Get("prefix")
 	page, err := rq.g.cfg.Service.ListMultipartUploads(rq.ctx, rq.workspaceID, b, prefix, keyMarker, idMarker, limit)
 	if err != nil {
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	out := listUploadsResultXML{
 		Xmlns: s3Namespace, Bucket: b.Name, KeyMarker: name(keyMarker), UploadIDMarker: idMarker, Prefix: name(prefix),

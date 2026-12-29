@@ -107,17 +107,13 @@ func newPGRig(t *testing.T) *pgRig {
 	g.ws = tenant.ID
 	g.authz.workspace = tenant.ID
 	p := &pgRig{rig: g, PG: pg, Pool: pool, Fakes: map[objectstorage.Region]*fakes3.Server{}, Audit: &auditLog{}}
-	stores := map[objectstorage.Region]objectstorage.Store{}
 	for _, region := range objectstorage.Regions {
 		fake := fakes3.New(region.Bucket())
 		t.Cleanup(fake.Close)
 		p.Fakes[region] = fake
-		stores[region] = objectstorage.NewStore(objectstorage.Config{
-			Endpoint: fake.URL, Region: region.WasabiRegion(), Bucket: region.Bucket(), AccessKey: "a", SecretKey: "s", MaxAttempts: 1,
-		})
 	}
-	p.Stores = stores
-	p.Svc = objectstorage.NewService(pg, stores)
+	p.Stores = p.stores()
+	p.Svc = objectstorage.NewService(pg, p.Stores)
 	p.gw.cfg.Service = p.Svc
 	p.gw.cfg.Base = &core.Base{Authz: g.authz, Audit: p.Audit}
 	p.gw.wireAudit()

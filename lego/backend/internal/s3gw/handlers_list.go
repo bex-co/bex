@@ -102,7 +102,7 @@ func (rq *request) listObjects(v2 bool) *Error {
 	case errors.Is(err, objectstorage.ErrInvalidCursor):
 		return errInvalidArgument("The continuation token or marker provided is incorrect.")
 	case err != nil:
-		return rq.fail(err)
+		return serviceError(err)
 	}
 	name := func(s string) string {
 		if encode {

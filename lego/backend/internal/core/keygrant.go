@@ -855,8 +855,7 @@ func (b *Base) SubjectHoldsFresh(ctx context.Context, subject, relation, object 
 	}
 	allowed, err := b.uncachedCheck()(ctx, "user:"+subject, relation, object)
 	if err != nil {
-		log.Printf("core: authorization unavailable: %v", err)
-		return false, ErrAuthzUnavailable
+		return false, authzUnavailable(ctx, err)
 	}
 	return allowed, nil
 }

@@ -117,8 +117,7 @@ func (b *Base) keyCeiling(ctx context.Context, id Identity, relation, object str
 		}
 		allowed, err := check(ctx, "user:"+creator, relation, object)
 		if err != nil {
-			log.Printf("core: authorization unavailable: %v", err)
-			return ErrAuthzUnavailable
+			return authzUnavailable(ctx, err)
 		}
 		if !allowed {
 			return ErrForbidden
