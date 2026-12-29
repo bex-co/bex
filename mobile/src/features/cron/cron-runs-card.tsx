@@ -12,6 +12,7 @@ import { Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
+import { LoadMore } from "@/components/load-more";
 import {
   SafeActionPanel,
   defineSafeAction,
@@ -515,16 +516,13 @@ export const CronRunsCard = forwardRef<
             <CronRunRow key={run.id} run={run} language={language} />
           ))}
           {hasMore ? (
-            <Button
-              type="outline"
-              style={styles.loadMore}
+            <LoadMore
+              label={t("cron.loadMore")}
               loading={loadingMore}
               disabled={loadingMore}
-              onPress={() => void loadMore().catch(() => undefined)}
-              accessibilityLabel={t("cron.loadMore")}
-            >
-              {t("cron.loadMore")}
-            </Button>
+              load={loadMore}
+              style={styles.loadMore}
+            />
           ) : null}
         </View>
       )}

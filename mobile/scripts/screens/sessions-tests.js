@@ -250,7 +250,8 @@ test("Load more reaches the sessions after the fiftieth, and a refresh keeps the
     // Nothing older is on the screen yet, so nothing older is read.
     assert.deepEqual(reads, [{ cursor: undefined, limit: 51 }]);
 
-    // A page that could not be read is not the end of the list.
+    // A page that could not be read is not the end of the list, and is said.
+    const failed = translate("common.olderNotLoaded");
     const read = answers.MobileAgentSessions;
     for (const failure of [
       lost,
@@ -258,8 +259,10 @@ test("Load more reaches the sessions after the fiftieth, and a refresh keeps the
     ]) {
       answers.MobileAgentSessions = failure;
       await press(f, loadMore);
+      assert.ok(!treeText(f.root).includes(failed));
       await app.run(5);
       assert.deepEqual(shown(), countdown(120, 71));
+      assert.ok(treeText(f.root).includes(`${failed} ${loadMore}`));
       assert.equal(disabled(f, loadMore), false);
     }
     answers.MobileAgentSessions = read;
@@ -269,6 +272,7 @@ test("Load more reaches the sessions after the fiftieth, and a refresh keeps the
     assert.equal(disabled(f, loadMore), true);
     await app.answer();
     assert.deepEqual(shown(), countdown(120, 21));
+    assert.ok(!treeText(f.root).includes(failed));
     assert.deepEqual(reads, [{ cursor: "ags-71", limit: 51 }]);
 
     // A new session arrives, and an older one goes on and is merged.

@@ -161,6 +161,9 @@ export function SafeActionPanel({
       return;
     const option = currentOption();
     if (!option || option.checking) return;
+    // The dialog keeps what the person confirmed while it is sent: the action
+    // changes the state that the current text speaks of.
+    setSelected({ ...option, target: selected.target });
     const confirmedBinding = binding.current;
     const confirmed = intent.confirmed ? intent : confirmSafeAction(intent);
     setIntent(confirmed);
@@ -313,7 +316,7 @@ export function SafeActionPanel({
             : t("safeActions.message")
         }
         actionLabel={selected?.label ?? ""}
-        warning={(currentOption() ?? selected)?.warning}
+        warning={(pending ? selected : (currentOption() ?? selected))?.warning}
         workspaceLabel={t("workspace.current")}
         confirmLabel={t("safeActions.confirm")}
         cancelLabel={t("safeActions.cancel")}

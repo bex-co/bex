@@ -121,7 +121,7 @@ export const de = {
       gigabytes: "%{value} GB",
       terabytes: "%{value} TB",
     },
-    empty: "Die vollständigen Daten zeigen keine Nutzung über null.",
+    empty: "Diesen Monat bisher keine Nutzung.",
     noEvidence: "Nutzungssummen sind noch nicht verfügbar.",
     through: "Gemessen bis %{time}",
     degraded: "Einige Nutzungsquellen sind verzögert: %{sources}",
@@ -136,6 +136,9 @@ export const de = {
     bodyWithoutLogs:
       "Wähle einen Service, um Deployments, Ereignisse und Metriken einzusehen.",
     bodyState: "Wähle einen Service, um seinen aktuellen Zustand zu sehen.",
+    noServices: "Keine Services",
+    noServicesBody:
+      "Services werden auf dashboard.bex.co erstellt und erscheinen dann hier.",
     timelineTitle: "Deployments und Ereignisse",
     deploy: "Deployment",
     rollbackTo: "Rollback auf %{deploy}",
@@ -164,7 +167,8 @@ export const de = {
       "Ressourcen konnten nicht geladen werden. Zieh nach unten, um es erneut zu versuchen.",
     loading: "Ressourcenzustand wird geladen…",
     emptyTitle: "Keine Ressourcen",
-    emptyBody: "Dieser Workspace hat noch keine überwachten Ressourcen.",
+    emptyBody:
+      "Services und Datenbanken werden auf dashboard.bex.co erstellt und erscheinen dann hier.",
     emptyFilter: "Keine Ressourcen passen zu diesem Filter.",
     ungrouped: "Workspace-Ressourcen",
     resourceAccessibility: "%{name}, %{type}, Status %{status}",
@@ -1136,6 +1140,7 @@ export const de = {
       "Der Fehler liegt in der App, nicht in deinen Services. Versuche es erneut.",
     backToStatus: "Zurück zum Status",
     seeAll: "Alle anzeigen",
+    olderNotLoaded: "Ältere Einträge konnten nicht geladen werden.",
     notEnoughChartData: "Nicht genügend Daten",
   },
 };

@@ -394,6 +394,51 @@ test("at the largest text size Status puts each count and each amount on its own
     }
   }
 });
+test("an empty workspace says where services come from, and usage of zero says so, whole at the largest text size", async (t) => {
+  t.after(() => (world.fontScale = 1));
+  // The other three languages break a line anywhere.
+  for (const language of ["en", "de", "es", "pt", "ru"])
+    for (const scale of [1, 3.571]) {
+      world.fontScale = scale;
+      const { usage } = usageAnswer();
+      const app = await openApp(t, {
+        changes: {
+          MobileResourceStatus: () => ({ ...statusAnswer(), services: [] }),
+          MobileUsageGlance: () => ({ usage: { ...usage, totals: [] } }),
+        },
+      });
+      try {
+        world.locale = language;
+        await app.run(31);
+        for (const [tab, keys] of [
+          [
+            "index",
+            [
+              "resources.emptyTitle",
+              "resources.emptyBody",
+              "usageGlance.empty",
+            ],
+          ],
+          // A database never shows there.
+          ["activity", ["activity.noServices", "activity.noServicesBody"]],
+        ]) {
+          await app.tab(tab);
+          await app.run(31);
+          const page = app.f.root.container
+            .queryAll((node) => node.type === "ScrollView")
+            .at(tab === "index" ? 0 : -1);
+          for (const key of keys) {
+            const { longest, size } = drawn(page, translate(key));
+            assert.ok(longest <= 326, `${translate(key)}: ${longest}`);
+            // The address is the longest word, and still twice its usual size.
+            assert.ok(scale === 1 || size > 28, `${translate(key)}: ${size}`);
+          }
+        }
+      } finally {
+        await app.close();
+      }
+    }
+});
 test("every state on Sessions keeps its words whole, and at the largest text size it stands below its session", async (t) => {
   t.after(() => (world.fontScale = 1));
   const phases = Object.keys(translations.en.agentSessions.phase);

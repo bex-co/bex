@@ -119,7 +119,7 @@ export const pt = {
       gigabytes: "%{value} GB",
       terabytes: "%{value} TB",
     },
-    empty: "Os dados completos não indicam nenhum uso diferente de zero.",
+    empty: "Nenhum uso neste mês até agora.",
     noEvidence: "Os totais de uso ainda não estão disponíveis.",
     through: "Medido até %{time}",
     degraded: "Algumas fontes de uso estão atrasadas: %{sources}",
@@ -134,6 +134,9 @@ export const pt = {
     bodyWithoutLogs:
       "Escolha um serviço para inspecionar deploys, eventos e métricas.",
     bodyState: "Escolha um serviço para ver seu estado atual.",
+    noServices: "Nenhum serviço",
+    noServicesBody:
+      "Os serviços são criados em dashboard.bex.co e depois aparecem aqui.",
     timelineTitle: "Deploys e eventos",
     deploy: "Deploy",
     rollbackTo: "Rollback para %{deploy}",
@@ -162,7 +165,8 @@ export const pt = {
       "Não foi possível carregar os recursos. Puxe para baixo para tentar novamente.",
     loading: "Carregando a saúde dos recursos…",
     emptyTitle: "Nenhum recurso",
-    emptyBody: "Este workspace ainda não tem recursos supervisionados.",
+    emptyBody:
+      "Os serviços e bancos de dados são criados em dashboard.bex.co e depois aparecem aqui.",
     emptyFilter: "Nenhum recurso corresponde a este filtro.",
     ungrouped: "Recursos do workspace",
     resourceAccessibility: "%{name}, %{type}, status %{status}",
@@ -1120,6 +1124,7 @@ export const pt = {
     crashBody: "O erro é do app, não dos seus serviços. Tente novamente.",
     backToStatus: "Voltar para Status",
     seeAll: "Ver tudo",
+    olderNotLoaded: "Não foi possível carregar as entradas anteriores.",
     notEnoughChartData: "Dados insuficientes",
   },
 };

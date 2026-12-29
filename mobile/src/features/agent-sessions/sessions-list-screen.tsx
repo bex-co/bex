@@ -13,6 +13,7 @@ import { Icon } from "@/components/icon";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
+import { LoadMore } from "@/components/load-more";
 import { TopBar } from "@/components/top-bar";
 import {
   AccessBoundary,
@@ -292,15 +293,12 @@ function SessionsList() {
               );
             })}
             {list.hasMore ? (
-              <Button
-                type="outline"
-                style={styles.loadMore}
+              <LoadMore
+                label={t("agentSessions.loadMore")}
                 loading={list.loadingMore}
-                onPress={() => void list.loadMore().catch(() => undefined)}
-                accessibilityLabel={t("agentSessions.loadMore")}
-              >
-                {t("agentSessions.loadMore")}
-              </Button>
+                load={list.loadMore}
+                style={styles.loadMore}
+              />
             ) : null}
           </DashboardCard>
         )}

@@ -9,6 +9,7 @@ import { Icon } from "@/components/icon";
 import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { DetailHeader } from "@/components/detail-header";
+import { LoadMore } from "@/components/load-more";
 import { Button } from "@/components/button";
 import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -256,19 +257,13 @@ function ServiceDetail({
               </Text>
             ) : null}
             {activity.hasMore && timeline.length ? (
-              <View style={styles.loadMore}>
-                <Button
-                  type="outline"
-                  loading={activity.loadingMore}
-                  disabled={activity.loadingMore || !activityAccess.active}
-                  onPress={() =>
-                    void activity.loadMore().catch(() => undefined)
-                  }
-                  accessibilityLabel={t("activity.loadMore")}
-                >
-                  {t("activity.loadMore")}
-                </Button>
-              </View>
+              <LoadMore
+                label={t("activity.loadMore")}
+                loading={activity.loadingMore}
+                disabled={activity.loadingMore || !activityAccess.active}
+                load={activity.loadMore}
+                style={styles.loadMore}
+              />
             ) : null}
           </DashboardCard>
         ) : null}

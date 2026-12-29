@@ -5,16 +5,19 @@ const {
   countdown,
   cronRun,
   deployRow,
+  disabled,
   eventRow,
   everyGrant,
   fixture,
   grantsWith,
   lines,
+  lost,
   minuteOf,
   openApp,
   openService,
   pageText,
   press,
+  refusal,
   refuse,
   replyNotification,
   translate,
@@ -327,6 +330,64 @@ test("earlier cron runs and activity stay on return, and no gap opens in either 
     await leaveFor(60);
     const latest = shownRuns();
     assert.deepEqual(latest, countdown(100, 101 - latest.length));
+  } finally {
+    await app.close();
+  }
+});
+test("earlier cron runs or activity that could not be loaded are said beside their own button", async (t) => {
+  const app = await openApp(t);
+  const { f, answers } = app;
+  const failed = translate("common.olderNotLoaded");
+  const lists = {
+    "cron.loadMore": [
+      "MobileCronRuns",
+      ({ cursor, limit }) => ({
+        cronJobRuns: countdown(25, 1)
+          .map((n) => cronRun(n))
+          .slice(cursor ? 10 : 0)
+          .slice(0, limit),
+      }),
+      "cronJobRuns",
+    ],
+    "activity.loadMore": [
+      "MobileServiceEvents",
+      ({ cursor, limit }) => ({
+        serviceEvents: countdown(45, 1)
+          .map((n) => eventRow(n))
+          .slice(cursor ? 20 : 0)
+          .slice(0, limit),
+      }),
+      "serviceEvents",
+    ],
+  };
+  for (const [read, page] of Object.values(lists)) answers[read] = page;
+  const page = () => lines(f.root.container);
+  try {
+    await app.push("service");
+    await app.run(1);
+    for (const [key, [read, rows, field]] of Object.entries(lists)) {
+      const more = translate(key);
+      const before = page();
+      assert.ok(!before.includes(failed), key);
+      for (const failure of [
+        lost,
+        () => ({ data: null, errors: [refusal(field, "INTERNAL")] }),
+      ]) {
+        answers[read] = failure;
+        await press(f, more);
+        // Not while the next try is on its way.
+        assert.ok(!page().includes(failed), key);
+        await app.answer();
+        const at = before.indexOf(more);
+        assert.deepEqual(page(), before.toSpliced(at, 0, failed), key);
+        assert.equal(disabled(f, more), false, key);
+      }
+      answers[read] = rows;
+      await press(f, more);
+      await app.answer();
+      assert.ok(!page().includes(failed), key);
+      assert.ok(page().length > before.length, key);
+    }
   } finally {
     await app.close();
   }

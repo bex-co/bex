@@ -238,6 +238,58 @@ test("Run now names the run it ends, as long as that one is in progress", async 
     await app.close();
   }
 });
+test("what Run now ends stays as it was confirmed until the server has answered", async (t) => {
+  const ends = (number) => translate("cron.endsRun", { run: `crr-${number}` });
+  const [done, running] = [cronRun(1), cronRun(2, "pending")];
+  const started = cronRun(3, "pending");
+  for (const [what, opened, confirmed, said] of [
+    ["no run", [done], [done], []],
+    ["a run", [running, done], [running, done], [ends(2)]],
+    ["a run that began while it asked", [done], [running, done], [ends(2)]],
+  ]) {
+    const app = await openApp(t);
+    const { f, answers } = app;
+    const warnings = () => {
+      const [dialog] = f.root.container.queryAll(
+        (node) => node.type === "Modal",
+      );
+      assert.ok(dialog, `${what}: the question is open`);
+      return lines(dialog).filter((text) => [1, 2, 3].map(ends).includes(text));
+    };
+    try {
+      answers.MobileCronRuns = () => ({ cronJobRuns: opened });
+      await app.push("service");
+      await app.run(25);
+      await press(f, translate("cron.runNow"));
+      answers.MobileCronRuns = () => ({ cronJobRuns: confirmed });
+      await app.run(30);
+      assert.deepEqual(warnings(), said, what);
+      await press(f, translate("safeActions.confirm"));
+      // The server starts the run, and is slow to answer: the page reads it first.
+      const [sent] = f.requests.splice(
+        f.requests.indexOf(pendingReads(f, "MobileRunCronJob")[0]),
+        1,
+      );
+      answers.MobileCronRuns = () => ({
+        cronJobRuns: [started, cronRun(2, "canceled"), done],
+      });
+      await app.run(10);
+      assert.ok(treeText(f.root).includes(started.id), what);
+      assert.deepEqual(warnings(), said, what);
+
+      answers.MobileRunCronJob = () => ({ runCronJob: started });
+      f.requests.push(sent);
+      await app.answer();
+      assert.equal(modals(f), 0, what);
+      assert.ok(
+        treeText(f.root).includes(translate("safeActions.feedback.success")),
+        what,
+      );
+    } finally {
+      await app.close();
+    }
+  }
+});
 test("a cron job's page speaks of Run now only where the button is", async (t) => {
   const runNow = translate("cron.runNow");
   for (const [who, grants, actions, shown] of [

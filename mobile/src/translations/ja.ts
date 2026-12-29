@@ -118,7 +118,7 @@ export const ja = {
       gigabytes: "%{value} GB",
       terabytes: "%{value} TB",
     },
-    empty: "データは完全で、ゼロ以外の使用量は報告されていません。",
+    empty: "今月はまだ使用量がありません。",
     noEvidence: "使用量の合計はまだ利用できません。",
     through: "%{time} まで計測済み",
     degraded: "一部の使用量ソースで遅延が発生しています: %{sources}",
@@ -132,6 +132,9 @@ export const ja = {
     bodyWithoutLogs:
       "サービスを選択して、デプロイ、イベント、メトリクスを確認します。",
     bodyState: "サービスを選択して、現在の状態を確認します。",
+    noServices: "サービスがありません",
+    noServicesBody:
+      "サービスは dashboard.bex.co で作成すると、ここに表示されます。",
     timelineTitle: "デプロイとイベント",
     deploy: "デプロイ",
     rollbackTo: "%{deploy} へのロールバック",
@@ -160,7 +163,8 @@ export const ja = {
       "リソースを読み込めませんでした。下に引っ張って、もう一度お試しください。",
     loading: "リソースの状態を読み込み中…",
     emptyTitle: "リソースがありません",
-    emptyBody: "このワークスペースには、監視対象のリソースがまだありません。",
+    emptyBody:
+      "サービスとデータベースは dashboard.bex.co で作成すると、ここに表示されます。",
     emptyFilter: "このフィルターに一致するリソースがありません。",
     ungrouped: "ワークスペースのリソース",
     resourceAccessibility: "%{name}、%{type}、ステータス %{status}",
@@ -1114,6 +1118,7 @@ export const ja = {
     crashBody: "サービスではなく、アプリのエラーです。もう一度お試しください。",
     backToStatus: "ステータスに戻る",
     seeAll: "すべて表示",
+    olderNotLoaded: "以前の項目を読み込めませんでした。",
     notEnoughChartData: "データが不足しています",
   },
 };

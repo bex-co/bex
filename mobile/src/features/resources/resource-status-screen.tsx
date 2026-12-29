@@ -259,6 +259,12 @@ export function ResourceStatusScreen({
           "activity.explore",
           seesLogs ? "activity.body" : "activity.bodyWithoutLogs",
         ];
+  // Activity lists no databases, so it speaks of services alone.
+  const [emptyTitleKey, emptyBodyKey] = hasFilters
+    ? ["resources.noMatches", "resources.emptyFilter"]
+    : activityOnly
+      ? ["activity.noServices", "activity.noServicesBody"]
+      : ["resources.emptyTitle", "resources.emptyBody"];
   const usageCopy = useMemo<UsageGlanceCopy>(
     () => ({
       title: t("usageGlance.title"),
@@ -493,12 +499,10 @@ export function ResourceStatusScreen({
         ) : error && !data ? null : resourceCount === 0 ? (
           <DashboardCard>
             <Label style={[styles.emptyTitle, { color: theme.foreground }]}>
-              {t(hasFilters ? "resources.noMatches" : "resources.emptyTitle")}
+              {t(emptyTitleKey)}
             </Label>
             <Label style={{ color: theme.mutedForeground }}>
-              {!hasFilters
-                ? t("resources.emptyBody")
-                : t("resources.emptyFilter")}
+              {t(emptyBodyKey)}
             </Label>
             {hasFilters ? (
               <Button

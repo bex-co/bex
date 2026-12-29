@@ -117,7 +117,7 @@ export const en = {
       gigabytes: "%{value} GB",
       terabytes: "%{value} TB",
     },
-    empty: "Complete data reports no non-zero usage.",
+    empty: "No usage so far this month.",
     noEvidence: "Usage totals are not available yet.",
     through: "Metered through %{time}",
     degraded: "Some usage sources are delayed: %{sources}",
@@ -133,6 +133,9 @@ export const en = {
     bodyWithoutLogs:
       "Choose a service to inspect deploys, events, and metrics.",
     bodyState: "Choose a service to see its current state.",
+    noServices: "No services",
+    noServicesBody:
+      "Services are created on dashboard.bex.co, then appear here.",
     timelineTitle: "Deploys and events",
     deploy: "Deploy",
     rollbackTo: "Rollback to %{deploy}",
@@ -161,7 +164,8 @@ export const en = {
     loadError: "Resources could not be loaded. Pull down to try again.",
     loading: "Loading resource health…",
     emptyTitle: "No resources",
-    emptyBody: "This workspace has no supervised resources yet.",
+    emptyBody:
+      "Services and databases are created on dashboard.bex.co, then appear here.",
     emptyFilter: "No resources match this filter.",
     ungrouped: "Workspace resources",
     resourceAccessibility: "%{name}, %{type}, status %{status}",
@@ -1098,6 +1102,7 @@ export const en = {
     crashBody: "The error is in the app, not in your services. Try again.",
     backToStatus: "Back to Status",
     seeAll: "See all",
+    olderNotLoaded: "Older entries could not be loaded.",
     notEnoughChartData: "Not enough data",
   },
 };
