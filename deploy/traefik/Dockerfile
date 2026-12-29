@@ -347,6 +347,13 @@
 # answer to a GET with a Range on with its length and, to a client that takes
 # neither gzip, br nor deflate, no Vary (w8-routine/548).
 #
+# traefik-patches/0015-proxy-httputil-check-a-br-body-before-it-passes-on-to-a-client-that-takes-br.patch
+# has the proxy read the start of a br answer for a client that takes br too,
+# before its header goes out, and pass a body that does not decode on as the
+# bytes it came with, no longer named br, which the compress middleware gzips
+# for a client that takes gzip, as Cloudflare encodes them again; a gzip body
+# to a client that takes gzip still passes on unread (w8-routine/550).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
