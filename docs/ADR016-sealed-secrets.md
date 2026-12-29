@@ -45,9 +45,9 @@ git add deploy/gitops/base/sealed/hetzner.sealedsecret.yaml   # the plaintext is
 The controller's private key is the one piece of DR-critical state it owns: **lose it and every committed SealedSecret is permanently undecryptable.** Back it up once, out-of-band, right after the controller first comes up (store it wherever `.env` / the GitHub Actions secrets live — same trust boundary):
 
 ```sh
-kubectl -n kube-system get secret \
+(umask 077 && kubectl -n kube-system get secret \
   -l sealedsecrets.bitnami.com/sealed-secrets-key=active \
-  -o yaml > sealed-secrets-key.backup.yaml     # keep OFF git, alongside .env
+  -o yaml > sealed-secrets-key.backup.yaml)    # only you can read it; keep OFF git, alongside .env
 ```
 
 To restore onto a fresh cluster: `kubectl apply` the backed-up key **before** the controller starts (it adopts an existing active key instead of generating a new one), and every previously-committed SealedSecret decrypts unchanged.

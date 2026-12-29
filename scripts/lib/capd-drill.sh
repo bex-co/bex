@@ -15,11 +15,20 @@ die() { log "error: $*"; exit 1; }
 mgmt() { kubectl --kubeconfig "$MGMT_KUBECONFIG" "$@"; }
 wl() { kubectl --kubeconfig "$WL_KUBECONFIG" --request-timeout="${WL_TIMEOUT:-10s}" "$@"; }
 
+# private_file writes what a command prints to a file that is private to its
+# owner from the first byte. A command that fails leaves the file as it was.
+private_file() ( # <file> <command...>
+  file=$1 copy=""
+  shift
+  umask 077
+  trap 'rm -f -- "$copy"' EXIT
+  copy=$(mktemp "$file.tmp.XXXXXX") && "$@" >"$copy" && mv "$copy" "$file"
+)
+
 refresh_mgmt() {
   mkdir -p "$state"
-  kind get kubeconfig --name bex-mgmt >"$state/mgmt.tmp" || die "no bex-mgmt kind cluster: run scripts/mock-cluster.sh first"
-  chmod 600 "$state/mgmt.tmp"
-  mv "$state/mgmt.tmp" "$MGMT_KUBECONFIG"
+  private_file "$MGMT_KUBECONFIG" kind get kubeconfig --name bex-mgmt ||
+    die "no bex-mgmt kind cluster: run scripts/mock-cluster.sh first"
 }
 
 # kubeconfig_of prints a CAPD cluster's kubeconfig, pointed at its load
@@ -34,8 +43,7 @@ kubeconfig_of() { # <cluster> <namespace>
 }
 
 publish_kubeconfig() {
-  (umask 077 && kubeconfig_of "$DRILL_CLUSTER" "$DRILL_NS" >"$state/workload.tmp")
-  mv "$state/workload.tmp" "$WL_KUBECONFIG"
+  private_file "$WL_KUBECONFIG" kubeconfig_of "$DRILL_CLUSTER" "$DRILL_NS"
 }
 
 wait_for() { # <seconds> <what> <command...>

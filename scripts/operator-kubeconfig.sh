@@ -49,6 +49,10 @@ if [ $# -gt 1 ] || [[ "${1:-}" == -* ]]; then
   exit 2
 fi
 OUT="${1:-$HOME/.kube/$SA.kubeconfig}"
+if [ -d "$OUT" ]; then
+  echo "error: $OUT is a directory; name the file to write" >&2
+  exit 2
+fi
 
 # Verify the SA exists — it is deployed by Argo, not created here.
 kubectl -n kube-system get serviceaccount "$SA" >/dev/null
@@ -64,8 +68,13 @@ SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}
 CA_DATA=$(kubectl config view --minify --raw \
   -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
 
+# The file is private to its owner from its first byte, and takes OUT's place
+# only once the smoke test below has passed it.
+umask 077
 mkdir -p "$(dirname "$OUT")"
-cat > "$OUT" <<EOF
+TMP=$(mktemp "$OUT.tmp.XXXXXX")
+trap 'rm -f -- "$TMP"' EXIT
+cat > "$TMP" <<EOF
 apiVersion: v1
 kind: Config
 clusters:
@@ -84,9 +93,9 @@ users:
     user:
       token: ${TOKEN}
 EOF
-chmod 600 "$OUT"
 
-# Smoke-test the credential; one that fails is not left behind.
+# Smoke-test the credential. One that fails is not left behind, nor is an
+# earlier one at OUT, which is the same ServiceAccount's.
 refuse() {
   echo "ERROR: $*" >&2
   rm -f "$OUT"
@@ -99,13 +108,13 @@ refuse() {
 # pods/exec as a Pod named "exec".
 expect() {
   local want="$1" verb="$2" resource="$3" subresource="${4:-}" answer
-  answer="$(KUBECONFIG="$OUT" kubectl auth can-i "$verb" "$resource" \
+  answer="$(KUBECONFIG="$TMP" kubectl auth can-i "$verb" "$resource" \
     --subresource="$subresource" --all-namespaces 2>/dev/null)" || true
   [ "${answer%% *}" = "$want" ] \
     || refuse "scoped credential: can it $verb $resource${subresource:+/$subresource}? want $want, got '${answer:-no answer}' — RBAC misconfigured"
 }
 
-KUBECONFIG="$OUT" kubectl -n bex-system get pods >/dev/null \
+KUBECONFIG="$TMP" kubectl -n bex-system get pods >/dev/null \
   || refuse "scoped credential cannot list Pods in bex-system"
 expect no create deployments
 expect no create clusterroles
@@ -121,6 +130,8 @@ for subresource in exec attach portforward; do
     expect "$session" "$verb" pods "$subresource"
   done
 done
+
+mv "$TMP" "$OUT"
 
 echo "Scoped operator kubeconfig ($SA, $TTL) -> $OUT"
 if [ "$SA" = bex-operator-exec ]; then

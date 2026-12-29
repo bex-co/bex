@@ -27,9 +27,9 @@ The examples below use a placeholder App `my-app` (container port 3000); substit
 Cluster API stores the workload ("app") cluster's kubeconfig as a secret on the management ("infra") cluster:
 
 ```sh
-ssh -i <ssh-key> root@<infra-ip> \
+(umask 077 && ssh -i <ssh-key> root@<infra-ip> \
   'kubectl -n bex-capi get secret bex-kubeconfig -o jsonpath="{.data.value}" | base64 -d' \
-  > bex-app.kubeconfig
+  > bex-app.kubeconfig)            # an admin credential: only you can read the file
 export KUBECONFIG=$PWD/bex-app.kubeconfig
 kubectl get app my-app -o yaml   # current image / port / host — your baseline
 ```
