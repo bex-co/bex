@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
 import { Linking, StyleSheet, View } from "react-native";
+import { Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { DashboardCard } from "@/components/dashboard-card";
@@ -216,21 +217,9 @@ function SessionDetail({
                 <Text style={[styles.body, { color: theme.mutedForeground }]}>
                   {t("agentSessions.detail.phase")}
                 </Text>
-                <Text
-                  style={[
-                    styles.phase,
-                    {
-                      color:
-                        phase.tone === "danger"
-                          ? theme.warning
-                          : phase.tone === "active"
-                            ? theme.primary
-                            : theme.foreground,
-                    },
-                  ]}
-                >
+                <Label style={[styles.phase, { color: theme[phase.color] }]}>
                   {t(phase.labelKey)}
-                </Text>
+                </Label>
               </View>
               <Text style={[styles.meta, { color: theme.mutedForeground }]}>
                 {t("agentSessions.detail.updated", {
@@ -243,7 +232,7 @@ function SessionDetail({
               <DashboardCard title={t("agentSessions.detail.failure")}>
                 <Text
                   accessibilityRole="alert"
-                  style={[styles.body, { color: theme.warning }]}
+                  style={[styles.body, { color: theme.error }]}
                 >
                   {session.failureReason}
                 </Text>
@@ -260,7 +249,13 @@ function SessionDetail({
 
             {isGitHubPrUrl(session.prUrl) ? (
               <DashboardCard title={t("agentSessions.detail.pullRequest")}>
-                <Text style={[styles.body, { color: theme.mutedForeground }]}>
+                <Text
+                  style={[
+                    styles.body,
+                    styles.pullRequest,
+                    { color: theme.mutedForeground },
+                  ]}
+                >
                   {pullRequestText(t, session) ??
                     t("agentSessions.detail.draftPr")}
                 </Text>
@@ -287,12 +282,16 @@ const styles = StyleSheet.create({
   content: { gap: space.md },
   intro: { gap: space.xs },
   name: { fontSize: fontSizes.xl, fontWeight: fontWeights.semibold },
+  // A state that does not fit beside its name goes below it.
   row: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
+    columnGap: space.md,
   },
   body: { fontSize: fontSizes.sm, lineHeight: fontSizes.sm * 1.5 },
+  pullRequest: { marginBottom: space.md },
   meta: { fontSize: fontSizes.xs, marginTop: space.xs },
   phase: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium },
   notice: { fontSize: fontSizes.sm, lineHeight: fontSizes.sm * 1.4 },

@@ -11,7 +11,6 @@ describe("agent-session lifecycle", () => {
       const view = sessionPhaseView(phase);
       expect(view.terminal).toBe(false);
       expect(view.cancelable).toBe(true);
-      expect(view.tone).toBe("active");
     }
   });
 

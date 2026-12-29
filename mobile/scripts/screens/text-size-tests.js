@@ -437,6 +437,37 @@ test("every state on Sessions keeps its words whole, and at the largest text siz
       }
     }
 });
+test("on a session's page every state keeps its words whole, and goes below its name where it has no room beside it", async (t) => {
+  t.after(() => (world.fontScale = 1));
+  world.fontScale = 3.571;
+  // The two with the longest words.
+  for (const language of ["de", "ru"])
+    for (const phase of Object.keys(translations.en.agentSessions.phase)) {
+      const session = { ...sessionRow("acme/web"), phase };
+      const app = await openApp(t, {
+        changes: { MobileAgentSession: () => ({ agentSession: session }) },
+      });
+      try {
+        world.locale = language;
+        await app.push("session");
+        await app.run(1);
+        const page = app.f.root.container
+          .queryAll((node) => node.type === "ScrollView")
+          .at(-1);
+        const state = translate(`agentSessions.phase.${phase}`);
+        const { longest, lines } = drawn(page, state);
+        assert.equal(lines, undefined, state);
+        // The card's 326 points.
+        assert.ok(longest <= 326, `${state}: ${longest}`);
+        const row = textsIn(page).find(
+          (node) => node.children.join("") === state,
+        ).parent;
+        assert.equal(styleOf(row).flexWrap, "wrap", state);
+      } finally {
+        await app.close();
+      }
+    }
+});
 /** The states' words with many narrow letters, by their width in points,
  * measured in the iPhone's font at a state's size, 13. */
 const MEASURED = { Wiederherstellung: 110.7 };

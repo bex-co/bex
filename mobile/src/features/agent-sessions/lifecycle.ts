@@ -4,11 +4,10 @@
 // the phone never invents a phase and cancel eligibility stays consistent with
 // the server's terminal states. Kept pure so a unit test can assert it.
 
-export type SessionTone = "active" | "success" | "danger" | "neutral";
-
 export interface SessionPhaseView {
   labelKey: string;
-  tone: SessionTone;
+  /** The theme's color for the phase, wherever the app shows it. */
+  color: "primary" | "success" | "error" | "mutedForeground";
   terminal: boolean;
   cancelable: boolean;
 }
@@ -20,49 +19,49 @@ export interface SessionPhaseView {
 const PHASES: Record<string, SessionPhaseView> = {
   creating: {
     labelKey: "agentSessions.phase.creating",
-    tone: "active",
+    color: "primary",
     terminal: false,
     cancelable: true,
   },
   running: {
     labelKey: "agentSessions.phase.running",
-    tone: "active",
+    color: "primary",
     terminal: false,
     cancelable: true,
   },
   resuming: {
     labelKey: "agentSessions.phase.resuming",
-    tone: "active",
+    color: "primary",
     terminal: false,
     cancelable: true,
   },
   redispatching: {
     labelKey: "agentSessions.phase.redispatching",
-    tone: "active",
+    color: "primary",
     terminal: false,
     cancelable: true,
   },
   completed: {
     labelKey: "agentSessions.phase.completed",
-    tone: "success",
+    color: "success",
     terminal: true,
     cancelable: false,
   },
   failed: {
     labelKey: "agentSessions.phase.failed",
-    tone: "danger",
+    color: "error",
     terminal: true,
     cancelable: false,
   },
   canceling: {
     labelKey: "agentSessions.phase.canceling",
-    tone: "neutral",
+    color: "mutedForeground",
     terminal: false,
     cancelable: false,
   },
   canceled: {
     labelKey: "agentSessions.phase.canceled",
-    tone: "neutral",
+    color: "mutedForeground",
     terminal: true,
     cancelable: false,
   },
@@ -70,7 +69,7 @@ const PHASES: Record<string, SessionPhaseView> = {
 
 const UNKNOWN: SessionPhaseView = {
   labelKey: "agentSessions.phase.unknown",
-  tone: "neutral",
+  color: "mutedForeground",
   terminal: false,
   cancelable: false,
 };

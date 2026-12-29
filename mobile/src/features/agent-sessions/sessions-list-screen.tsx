@@ -26,7 +26,7 @@ import { useScreenRecovery } from "@/common/hooks/use-recovery";
 import { useLargeText } from "@/common/hooks/window-fit";
 import { formatTimestamp } from "@/common/format-util";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
-import { sessionPhaseView, type SessionTone } from "./lifecycle";
+import { sessionPhaseView } from "./lifecycle";
 import { pullRequestText, sessionName } from "./session-text";
 import { useAgentSessions } from "./use-agent-sessions";
 import { SessionComposer } from "./composer/session-composer-screen";
@@ -82,19 +82,6 @@ function SessionsList() {
     query: list,
     attempt: async () => void (await list.refetch()),
   });
-
-  const toneColor = (tone: SessionTone): string => {
-    switch (tone) {
-      case "active":
-        return theme.primary;
-      case "danger":
-        return theme.error;
-      case "success":
-        return theme.success;
-      default:
-        return theme.mutedForeground;
-    }
-  };
 
   const initialLoading = list.loading && !error && !loaded;
 
@@ -226,7 +213,7 @@ function SessionsList() {
                       ? CARD_INSET + ICON + CHEVRON + 2 * space.sm
                       : width - (STATE_COLUMN - CHEVRON - space.xs)
                   }
-                  style={[styles.phase, { color: toneColor(phase.tone) }]}
+                  style={[styles.phase, { color: theme[phase.color] }]}
                 >
                   {t(phase.labelKey)}
                 </Label>

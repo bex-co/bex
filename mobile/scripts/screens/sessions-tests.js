@@ -117,6 +117,66 @@ test("a session is called by its title, or by its id, with its repository and pu
     }
   }
 });
+test("a session's state has one color, in the list and on its page", async (t) => {
+  const { colorTheme } = require("../../src/common/theme").themes.light;
+  for (const [phase, color] of [
+    ["creating", "primary"],
+    ["running", "primary"],
+    ["resuming", "primary"],
+    ["redispatching", "primary"],
+    ["completed", "success"],
+    ["failed", "error"],
+    ["canceling", "mutedForeground"],
+    ["canceled", "mutedForeground"],
+    // Of a newer server.
+    ["archived", "mutedForeground"],
+  ]) {
+    const session = {
+      ...sessionRow("acme/web"),
+      title: "Fix it",
+      phase,
+      failureReason: "Out of memory",
+      deliveryNote: "No reviewer",
+      prUrl: "https://github.com/acme/web/pull/7",
+    };
+    const app = await openApp(t, {
+      changes: {
+        MobileAgentSessions: () => ({ agentSessions: [session] }),
+        MobileAgentSession: () => ({ agentSession: session }),
+      },
+    });
+    const styleIn = (node, text) => {
+      const found = textsIn(node).find((one) => one.children[0] === text);
+      assert.ok(found, `${phase}: ${text}`);
+      return styleOf(found);
+    };
+    const words = phase === "archived" ? "unknown" : phase;
+    const state = translate(`agentSessions.phase.${words}`);
+    try {
+      await app.tab("sessions");
+      await app.run(1);
+      const listed = styleIn(rowOf(app, "Fix it"), state);
+      assert.equal(listed.color, colorTheme[color], phase);
+
+      await app.push("session");
+      await app.run(1);
+      const page = app.f.root.container
+        .queryAll((node) => node.type === "ScrollView")
+        .at(-1);
+      assert.equal(styleIn(page, state).color, colorTheme[color], phase);
+      // What went wrong has the color of the failure, and a note is a warning.
+      const [note, noteColor] =
+        phase === "failed"
+          ? ["Out of memory", "error"]
+          : ["No reviewer", "warning"];
+      assert.equal(styleIn(page, note).color, colorTheme[noteColor], phase);
+      const draft = styleIn(page, translate("agentSessions.detail.draftPr"));
+      assert.ok(draft.marginBottom > 0, "clear of the button below it");
+    } finally {
+      await app.close();
+    }
+  }
+});
 test("a session's title takes two lines, and four at the largest text size", async (t) => {
   for (const [scale, lines] of [
     [1, 2],
