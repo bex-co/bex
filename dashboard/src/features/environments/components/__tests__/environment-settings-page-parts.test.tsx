@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import { toast } from "sonner";
 import userEvent from "@testing-library/user-event";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import type { EnvGroupView } from "@/features/env-groups/types";
+import { PROTECTED_PLACEMENT_CODE } from "@/features/environments/lib/placement";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 import { environmentSettingsSections } from "@/features/environments/lib/settings";
 import { EnvironmentSettingsNavigation } from "@/features/environments/components/environment-settings-navigation";
 import { EnvironmentSettingsCardsSkeleton } from "@/features/environments/components/environment-settings-skeleton";
@@ -90,9 +93,15 @@ beforeEach(() => {
   groups.loading = false;
 });
 
+/** What an Admin, a Developer of an unprotected environment, and anyone else is
+ *  denied. */
+const ADMIN = { adminDenied: false, networkingDenied: false };
+const DEVELOPER = { adminDenied: true, networkingDenied: false };
+const NEITHER = { adminDenied: true, networkingDenied: true };
+
 describe("environment settings sections (w1/m683)", () => {
-  it("shows Permissions, Connections and Networking only to an Admin, as Render shows them to a member who may change them", () => {
-    expect(environmentSettingsSections(false)).toEqual([
+  it("shows Permissions, Connections and Networking only to a member who may change them, as Render does", () => {
+    expect(environmentSettingsSections(ADMIN)).toEqual([
       "name",
       "permissions",
       "cross-environment-connections",
@@ -100,7 +109,13 @@ describe("environment settings sections (w1/m683)", () => {
       "networking",
       "delete-environment",
     ]);
-    expect(environmentSettingsSections(true)).toEqual([
+    expect(environmentSettingsSections(DEVELOPER)).toEqual([
+      "name",
+      "environment-groups",
+      "networking",
+      "delete-environment",
+    ]);
+    expect(environmentSettingsSections(NEITHER)).toEqual([
       "name",
       "environment-groups",
       "delete-environment",
@@ -110,7 +125,7 @@ describe("environment settings sections (w1/m683)", () => {
   it("navigates to each section by Render's anchors, in page order", () => {
     render(
       <EnvironmentSettingsNavigation
-        sections={environmentSettingsSections(false)}
+        sections={environmentSettingsSections(ADMIN)}
       />,
     );
     const nav = screen.getByRole("navigation", {
@@ -130,10 +145,10 @@ describe("environment settings sections (w1/m683)", () => {
     ]);
   });
 
-  it.each([false, true])(
-    "previews exactly the sections the page shows (non-Admin: %s)",
-    (adminDenied) => {
-      const sections = environmentSettingsSections(adminDenied);
+  it.each([ADMIN, DEVELOPER, NEITHER])(
+    "previews exactly the sections the page shows (%o)",
+    (denied) => {
+      const sections = environmentSettingsSections(denied);
       const { container } = render(
         <EnvironmentSettingsCardsSkeleton
           access={{
@@ -153,7 +168,7 @@ describe("environment settings sections (w1/m683)", () => {
   );
 
   it("previews the plan gates the page is about to show", () => {
-    const sections = environmentSettingsSections(false);
+    const sections = environmentSettingsSections(ADMIN);
     const { container, rerender } = render(
       <EnvironmentSettingsCardsSkeleton
         access={{
@@ -202,6 +217,23 @@ describe("EnvironmentNetworkingCard (w1/m683)", () => {
     expect(update).toHaveBeenCalledWith("evm-staging", {
       ipAllowListEntries: [allowAll[0]],
     });
+  });
+
+  it("tells a Developer whose environment was just protected that only admins may", async () => {
+    const user = userEvent.setup();
+    update.mockResolvedValue({
+      ok: false,
+      error: codedGraphQLError(PROTECTED_PLACEMENT_CODE, {}, "forbidden"),
+    });
+    render(
+      <EnvironmentNetworkingCard environment={staging} belowScale={false} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Remove ::/0" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(toast.error).toHaveBeenCalledWith(
+      "This action is limited to admins.",
+    );
   });
 
   it("below Scale lists the rules and offers only the reset to allow all", async () => {

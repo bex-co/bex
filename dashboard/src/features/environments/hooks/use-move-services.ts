@@ -12,17 +12,11 @@ import {
   useTranslations,
   type Translate,
 } from "@/common/hooks/use-translations";
-import {
-  graphQLErrorCodes,
-  isForbiddenError,
-  isNotFoundError,
-} from "@/common/lib/graphql-error";
+import { graphQLErrorCodes, isNotFoundError } from "@/common/lib/graphql-error";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import { inEnvironment } from "@/features/environments/lib/link-id";
 import {
-  aclBearing,
   ENV_GROUP_MOVE_LINKED_SERVICES_CODE,
   placementErrorMessage,
   PROTECTED_PLACEMENT_CODE,
@@ -63,7 +57,6 @@ export function useMoveServices() {
   const client = useApolloClient();
   const { currentWorkspaceId } = useWorkspace();
   const ownerId = currentWorkspaceId ?? "";
-  const notAdmin = useCapabilities().denied("can_manage");
 
   return useCallback(
     async (
@@ -155,26 +148,18 @@ export function useMoveServices() {
       return {
         moved: selection.filter((candidate) => !failures.has(candidate)),
         refused: new Map(
-          [...failures].map(([{ key, row }, error]) => {
-            const source = environmentOf(row);
-            return [
-              key,
-              notAdmin &&
-              source &&
-              aclBearing(source) &&
-              isForbiddenError(error)
-                ? t("environments.moveNeedsAdmin", { environment: source.name })
-                : placementErrorMessage(
-                    error,
-                    t("environments.moveFailed", { count: 1 }),
-                    t,
-                  ),
-            ];
-          }),
+          [...failures].map(([{ key }, error]) => [
+            key,
+            placementErrorMessage(
+              error,
+              t("environments.moveFailed", { count: 1 }),
+              t,
+            ),
+          ]),
         ),
       };
     },
-    [client, notAdmin, ownerId, t],
+    [client, ownerId, t],
   );
 }
 

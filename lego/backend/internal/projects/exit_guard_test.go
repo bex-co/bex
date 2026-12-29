@@ -28,12 +28,12 @@ import (
 
 // w4/m232: a project membership write drops the environment of every member
 // it moves out, so each environment it leaves goes through the environments
-// feature's exit check, which refuses an ACL-bearing one without its admin. A
+// feature's exit check, which refuses a protected one without its admin. A
 // refusal changes nothing. A member arriving from another project is refused
 // before that check since w1/m764 (TestProjectMembershipRefusesAResourceInNoneOfItsEnvironments).
 
 // recordingExitGuards records every environment a move asked to leave; refuse
-// names one whose exit is refused (an ACL-bearing source).
+// names one whose exit is refused (a protected source).
 type recordingExitGuards struct {
 	exits  []string
 	refuse string

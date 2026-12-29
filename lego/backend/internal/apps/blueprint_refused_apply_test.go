@@ -192,6 +192,7 @@ type refusedApplyCase struct {
 const (
 	anAdmin      = "an Admin"
 	theCLI       = "the bex CLI"
+	aDeveloper   = "a Developer"
 	aPushOwnSync = "a push's own sync"
 )
 
@@ -340,9 +341,24 @@ func refusedApplyCases() []refusedApplyCase {
 			exempt: []string{anAdmin, aPushOwnSync},
 		},
 		{
-			// leaving an isolated environment is its Admin's action,
-			// protected or not.
-			name: "a non-Admin's move out of an isolated environment",
+			// leaving a protected environment is its Admin's action.
+			name: "a non-Admin's move out of a protected environment",
+			manifest: refusedApplyResources + `ungrouped:
+  services:
+    - {name: legacy, type: web, runtime: image, image: {url: nginx:1}, plan: starter}
+`,
+			change: func(t *testing.T, w refusedApplyWorkspace) {
+				t.Helper()
+				w.setOpsACL(t, core.ProtectedStatusProtected, false)
+				asNonAdmin(w.svc)
+			},
+			refusal: core.ProtectedPlacementCode, path: "ungrouped.services[0]",
+			exempt: []string{anAdmin},
+		},
+		{
+			// leaving one that is only isolated is a Developer's too, not an
+			// app's (w6/m1175).
+			name: "a connected app's move out of an isolated environment",
 			manifest: refusedApplyResources + `ungrouped:
   services:
     - {name: legacy, type: web, runtime: image, image: {url: nginx:1}, plan: starter}
@@ -350,10 +366,10 @@ func refusedApplyCases() []refusedApplyCase {
 			change: func(t *testing.T, w refusedApplyWorkspace) {
 				t.Helper()
 				w.setOpsACL(t, core.ProtectedStatusUnprotected, true)
-				asNonAdmin(w.svc)
+				asConnectedApp(w.svc)
 			},
-			refusal: "forbidden", path: "ungrouped.services[0]",
-			exempt: []string{anAdmin},
+			refusal: connectedAppRefusal, path: "ungrouped.services[0]",
+			exempt: []string{theCLI, aDeveloper, aPushOwnSync},
 		},
 		{
 			// an existing environment's own controls.
@@ -682,24 +698,28 @@ func (hostBoundCredentials) FindCredentialIDByName(context.Context, string, stri
 }
 
 // refusedApplyExitGuards is environments.loadExitGuard over the grouping
-// store: leaving a protected, isolated or allow-listed environment needs the
-// workspace's fresh can_manage and a credential of the export class.
+// store: leaving a protected environment needs the workspace's fresh can_manage
+// and a credential of the export class, and one that is only isolated or
+// allow-listed the credential alone.
 func refusedApplyExitGuards(svc *Service, st *blueprintGroupingTestStore) core.ExitGuardLoader {
 	return func(ctx context.Context, workspaceID string) (core.EnvironmentExitGuard, error) {
+		class := svc.AuthorizeExportClass(ctx)
 		admin := svc.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID))
 		if admin == nil {
-			admin = svc.AuthorizeExportClass(ctx)
+			admin = class
 		}
 		return func(environmentIDs ...string) error {
 			for _, id := range environmentIDs {
 				for _, e := range st.environments {
-					if e.ID != id || !e.ACLBearing() {
+					if e.ID != id {
 						continue
 					}
-					if e.ProtectedStatus == core.ProtectedStatusProtected {
+					switch e.Access().Gate() {
+					case core.EnvironmentGateAdmin:
 						return core.PlacementRefusal(id, admin)
+					case core.EnvironmentGateClass:
+						return class
 					}
-					return admin
 				}
 			}
 			return nil
@@ -935,8 +955,11 @@ func TestTheCallersABlueprintRefusalExemptsStillApply(t *testing.T) {
 				switch caller {
 				default:
 					t.Fatalf("unknown caller %q", caller)
-				case anAdmin, theCLI:
+				case anAdmin, theCLI, aDeveloper:
 					asAdmin(w.svc)
+					if caller == aDeveloper {
+						asNonAdmin(w.svc)
+					}
 					asTheCLI(w.svc)
 					if v, err := w.svc.ValidateBlueprint(ctx, "tea-a", tc.manifest, ""); err != nil || !v.Valid {
 						t.Fatalf("validate = %+v, %v; want valid", v.Errors, err)

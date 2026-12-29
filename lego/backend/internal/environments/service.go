@@ -247,7 +247,7 @@ func (s *Service) resolveForCreate(ctx context.Context, environmentID, workspace
 		WorkspaceID:             e.TenantID,
 		NetworkIsolationEnabled: e.NetworkIsolationEnabled,
 		IPAllowList:             append([]core.IPAllowListEntry(nil), e.IPAllowList...),
-		Protected:               e.ProtectedStatus == ProtectedStatusProtected,
+		Protected:               e.AdminManaged(),
 	}, nil
 }
 
@@ -260,13 +260,13 @@ func (r createResolver) ResolveForCreate(ctx context.Context, environmentID, wor
 // RequirePlacement is the protected-environment placement gate every
 // core.ResolveEnvironmentForCreate caller inherits: creating a resource in a
 // protected environment, or moving one into it, needs what changing the
-// environment's access settings needs (authorizeWorkspaceACLPolicy) — an Admin
+// environment's access settings needs (authorizeGate) — an Admin
 // or Owner, as on Render (w3/m281).
 func (r createResolver) RequirePlacement(ctx context.Context, assignment core.EnvironmentAssignment) error {
 	if !assignment.Protected || core.BlueprintSync(ctx) || core.PlacementCleared(ctx, assignment.WorkspaceID) {
 		return nil
 	}
-	return core.PlacementRefusal(assignment.ID, r.service.authorizeWorkspaceACLPolicy(ctx, assignment.WorkspaceID))
+	return core.PlacementRefusal(assignment.ID, r.service.authorizeGate(ctx, core.EnvironmentGateAdmin, assignment.WorkspaceID))
 }
 
 // SettleMember implements core.EnvironmentSettler for the creates and the
@@ -347,24 +347,16 @@ func blankProtectedStatus(status *string) error {
 		ProtectedStatusProtected, ProtectedStatusUnprotected))
 }
 
+// access is the access settings r names, a nil IPAllowList for none.
+func (r CreateEnvironmentRequest) access() core.EnvironmentAccess {
+	return core.EnvironmentAccess{ProtectedStatus: r.ProtectedStatus, NetworkIsolationEnabled: r.NetworkIsolationEnabled, IPAllowList: r.IPAllowList}
+}
+
 func (r CreateEnvironmentRequest) hasACL() bool {
 	// A non-nil empty IPAllowList is an EXPLICIT deny-all (w4/m28) — it must
 	// reach the store to overwrite its seeded allow-all default; only
 	// an absent (nil) list keeps the seed.
 	return r.ProtectedStatus != "" || r.NetworkIsolationEnabled || r.IPAllowList != nil
-}
-
-// relation is the create's one gate. round-5 finding 12: the
-// protected-environment ACL is admin-classified (model.fga: admin — "protected
-// envs"), so a create that restricts access needs can_manage. A create that
-// states the defaults (unprotected, not isolated, an allow list that admits
-// everyone), as Render's Terraform provider does for every environment, stays
-// can_create (w9/106).
-func (r CreateEnvironmentRequest) relation() string {
-	if core.EnvironmentACLBearing(r.ProtectedStatus, r.NetworkIsolationEnabled, core.EnvironmentAllowListOrSeed(r.IPAllowList)) {
-		return core.RelCanManage
-	}
-	return core.RelCanCreate
 }
 
 // EnvironmentPatch is the neutral partial-update input shared by REST PATCH,
@@ -941,7 +933,7 @@ func (s *Service) Create(ctx context.Context, projectID, name string) (Environme
 // Create is. Validation happens before the row is written, so malformed
 // status/CIDR input cannot leave an orphan environment.
 func (s *Service) CreateWithACL(ctx context.Context, req CreateEnvironmentRequest) (EnvironmentView, error) {
-	relation := req.relation()
+	relation := core.EnvironmentCreateGate(req.access()).Relation()
 	// One CreateEnvironmentEvent, once the environment exists: a create
 	// refused by validation, the quota or a name conflict records only a
 	// denial, if any (w4/m321).
@@ -958,14 +950,18 @@ func (s *Service) createWithACL(ctx context.Context, req CreateEnvironmentReques
 	if err != nil {
 		return EnvironmentView{}, "", err
 	}
-	// The verb's one gate (req.relation), so a denied developer leaves no
-	// environment behind.
+	// The verb's one gate, so a denied caller leaves no environment behind.
+	// Protecting or isolating the environment is an Admin's (round-5 finding
+	// 12); its inbound IP rules are a Developer's, as on Render (w6/m1175). A
+	// create that states the defaults, as Render's Terraform provider does for
+	// every environment, asks nothing more than a bare one (w9/106).
 	hasACL := req.hasACL()
-	relation := req.relation()
+	gate := core.EnvironmentCreateGate(req.access())
+	relation := gate.Relation()
 	if err := s.Authorize(ctx, relation); err != nil {
 		return EnvironmentView{}, "", err
 	}
-	if relation == core.RelCanManage {
+	if gate != core.EnvironmentGateNone {
 		if err := s.AuthorizeExportClass(ctx); err != nil {
 			return EnvironmentView{}, "", err
 		}
@@ -1019,7 +1015,7 @@ func (s *Service) createWithACL(ctx context.Context, req CreateEnvironmentReques
 	// An ACL without a list keeps the seeded allow-all rules: written, a nil
 	// list is an explicit deny-all, which an isolation-only create never asked
 	// for (and which would also dodge the Scale-plan rule gate above).
-	patch := store.EnvironmentACLPatch{ProtectedStatus: &req.ProtectedStatus, NetworkIsolationEnabled: &req.NetworkIsolationEnabled}
+	patch := store.EnvironmentACLPatch{ProtectedStatus: &req.ProtectedStatus, NetworkIsolationEnabled: &req.NetworkIsolationEnabled, Passed: &gate}
 	if req.IPAllowList != nil {
 		patch.IPAllowList = &req.IPAllowList
 	}
@@ -1127,7 +1123,7 @@ func (s *Service) Rename(ctx context.Context, id, name string) (EnvironmentView,
 		return s.toFullView(ctx, e)
 	}
 	relation := core.RelCanCreate
-	if e.ProtectedStatus == ProtectedStatusProtected {
+	if e.AdminManaged() {
 		relation = core.RelCanManage
 		if err := s.authorizeProtectedModify(authCtx, "environments.Rename", e); err != nil {
 			return EnvironmentView{}, err
@@ -1171,35 +1167,15 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 	if patch.Name == nil && !hasACL {
 		return EnvironmentView{}, fmt.Errorf("%w: nothing to update: set name or an access rule", core.ErrBadRequest)
 	}
+	// Every authorization check runs before input validation and before any
+	// write, so an unauthorized caller never gets 400 and a refused patch
+	// changes nothing (w31/276, w34-routine/233, w34-routine/234).
+	gate, err := s.authorizePatch(authCtx, e, patch)
+	if err != nil {
+		return EnvironmentView{}, err
+	}
+	relation := gate.Relation()
 	next := patch.acl().Apply(e)
-	// round-5 finding 12: the access settings are an administrator's, so a
-	// patch that names them takes can_manage when the environment restricts
-	// access before or after it. Re-sending the defaults to a default
-	// environment, as Render's Terraform provider does on every update, stays
-	// can_create (w9/106). Changing a protected environment's name also takes
-	// a fresh workspace-manage check, answering PROTECTED_ENVIRONMENT_ADMIN_REQUIRED
-	// (render.com/docs/team-members, w6/m815); re-sending the current name
-	// stays can_create. Every authorization check runs before input validation
-	// and before any write, so an unauthorized caller never gets 400 and a
-	// refused patch changes nothing (w31/276, w34-routine/233, w34-routine/234).
-	relation := core.RelCanCreate
-	if patch.Name != nil && strings.TrimSpace(*patch.Name) != e.Name && e.ProtectedStatus == ProtectedStatusProtected {
-		relation = core.RelCanManage
-		if err := s.authorizeProtectedModify(authCtx, "environments.Update", e); err != nil {
-			return EnvironmentView{}, err
-		}
-	}
-	if hasACL && (aclBearing(e) || aclBearing(next)) {
-		if relation != core.RelCanManage {
-			relation = core.RelCanManage
-			if err := s.Authorize(authCtx, relation); err != nil {
-				return EnvironmentView{}, err
-			}
-		}
-		if err := s.authorizeWorkspaceACLPolicy(ctx, e.TenantID); err != nil {
-			return EnvironmentView{}, err
-		}
-	}
 	name := ""
 	if patch.Name != nil {
 		trimmed, err := validateEnvironmentName(*patch.Name)
@@ -1233,15 +1209,50 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 	if !hasACL {
 		return s.toFullView(ctx, e)
 	}
-	acl := patch.acl()
-	// Without can_manage, the environment must restrict nothing when it is
-	// written, not only when it was read.
-	acl.IfOpen = relation != core.RelCanManage
-	v, err := s.applyACL(ctx, relation, e, acl)
+	v, err := s.applyACL(ctx, gate, e, patch.acl())
 	if errors.Is(err, store.ErrEnvironmentRestricted) {
 		return s.Update(ctx, id, patch) // judged again on the row as it is now
 	}
 	return v, err
+}
+
+// authorizePatch asks of a caller who holds can_create what patch asks beyond
+// it on e, and returns the gate passed. Changing a protected environment's name
+// takes the Admin check its settings take, answering
+// PROTECTED_ENVIRONMENT_ADMIN_REQUIRED (render.com/docs/team-members,
+// w6/m815); re-sending the current name asks nothing.
+func (s *Service) authorizePatch(ctx context.Context, e store.Environment, patch EnvironmentPatch) (core.EnvironmentGate, error) {
+	if patch.Name != nil && strings.TrimSpace(*patch.Name) != e.Name && e.AdminManaged() {
+		return core.EnvironmentGateAdmin, s.authorizeProtectedModify(ctx, "environments.Update", e)
+	}
+	if !patch.hasACL() {
+		return core.EnvironmentGateNone, nil
+	}
+	gate, err := s.authorizeACLChange(ctx, "environments.Update", e, patch.acl())
+	if err != nil {
+		return gate, err
+	}
+	return gate, s.authorizeGate(ctx, min(gate, core.EnvironmentGateClass), e.TenantID)
+}
+
+// authorizeACLChange asks the role that patch's change of e's access settings
+// asks beyond can_create (core.EnvironmentAccess.ChangeGate), and returns the
+// gate, whose credential class is the caller's to ask. Protection and network isolation are an Admin's, as is every setting
+// of a protected environment (round-5 finding 12); the inbound IP rules of any
+// other are a Developer's, as on Render (w6/m1175). Re-sending the settings an
+// unprotected environment has, as Render's Terraform provider does on every
+// update, needs no Admin (w9/106). A refusal records its denial under verb, and
+// on a protected environment is the one its rename answers.
+func (s *Service) authorizeACLChange(ctx context.Context, verb string, e store.Environment, patch store.EnvironmentACLPatch) (core.EnvironmentGate, error) {
+	gate := e.Access().ChangeGate(patch.Apply(e).Access())
+	if gate != core.EnvironmentGateAdmin {
+		return gate, nil
+	}
+	err := s.AuthorizeOnAs(ctx, verb, core.RelCanManage, core.WorkspaceObject(e.TenantID))
+	if e.AdminManaged() {
+		err = core.ProtectedAdminError(e.ID, core.VerbModifyEnvironment, err)
+	}
+	return gate, err
 }
 
 // ProjectMemberClearer adapts Service to the projects feature's
@@ -1292,9 +1303,9 @@ func (c *ProjectMemberClearer) ProjectSandboxGroups(ctx context.Context, project
 	return nonDefault, err
 }
 
-// ClearMembersAndDeleteSandboxGroupsForProject preflights ACL-bearing
-// environments and the default sandbox group refusal across projectID's
-// environments, deletes any non-default sandbox groups in them through
+// ClearMembersAndDeleteSandboxGroupsForProject preflights what deleting each of
+// projectID's environments asks and the default sandbox group refusal across
+// them, deletes any non-default sandbox groups in them through
 // SandboxGroupDeleter (w22/044), and then clears environment memberships.
 // Plain (non-deferred) ctx is passed in so each DeleteGroup records its own
 // audit/authz while ACL checks and member clears defer allowed writes.
@@ -1302,11 +1313,11 @@ func (c *ProjectMemberClearer) ClearMembersAndDeleteSandboxGroupsForProject(ctx 
 	return c.clearProjectMembers(ctx, projectID, true)
 }
 
-// AuthorizeProjectEnvironmentDeletes checks the uncached administrator gate
-// (RelCanManage) on every ACL-bearing environment under projectID ahead of
-// state checks such as PROJECT_NOT_EMPTY or default_sandbox_group_not_deletable,
-// recording a denied audit row under verb so a non-Admin Developer receives 403
-// instead of leaking occupancy or sandbox-group placement (w31/493).
+// AuthorizeProjectEnvironmentDeletes asks what deleting each environment under
+// projectID asks (authorizeACLBearingMutationAs) ahead of state checks such as
+// PROJECT_NOT_EMPTY or default_sandbox_group_not_deletable, recording a denied
+// audit row under verb so a Developer receives 403 for a protected one instead
+// of leaking occupancy or sandbox-group placement (w31/493).
 func (c *ProjectMemberClearer) AuthorizeProjectEnvironmentDeletes(ctx context.Context, verb, projectID string) error {
 	if c.Store == nil {
 		return nil
@@ -1413,14 +1424,14 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 }
 
 // authorizedForDelete authorizes an environment delete (workspace relation,
-// the environment's own relation, and — for an ACL-bearing environment — the
-// uncached administrator relation ahead of every 409 state check, w31/488,
-// w31/493) with allowed rows deferred, so the delete records one row once it
-// has happened (w4/m321) while any refusal records its denied row under verb
-// and leaves state unleaked. The returned context does not defer: a cascade's
-// own verbs record as usual. It then refuses a project's only environment
-// before anything is deleted, as Render does (w1/181); the store's delete
-// refuses it again under the project's lock.
+// the environment's own relation, and what its access settings ask — for a
+// protected one the uncached administrator relation — ahead of every 409 state
+// check, w31/488, w31/493) with allowed rows deferred, so the delete records
+// one row once it has happened (w4/m321) while any refusal records its denied
+// row under verb and leaves state unleaked. The returned context does not
+// defer: a cascade's own verbs record as usual. It then refuses a project's
+// only environment before anything is deleted, as Render does (w1/181); the
+// store's delete refuses it again under the project's lock.
 func (s *Service) authorizedForDelete(ctx context.Context, verb, id string) (context.Context, store.Environment, error) {
 	ctx, err := s.scopeEnvironment(ctx, id)
 	if err != nil {
@@ -1507,15 +1518,20 @@ func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, de
 	if hasDefaultSandboxGroup {
 		return core.ContainsDefaultSandboxGroup("environment", ids.EnvironmentPublicID(e.ID))
 	}
+	// The delete is judged again ahead of its first write, on the environment as
+	// it is now: an Admin may have protected it since authorizedForDelete. The
+	// membership clear below judges it itself.
+	e, err := s.Store.GetEnvironment(ctx, e.ID)
+	if err != nil {
+		return store.MapError(err)
+	}
 	if deleteServices {
-		// The administrator gate is re-checked ahead of the first irreversible
-		// delete (TOCTOU defense in depth alongside authorizedForDelete).
-		// Datastores and non-default sandbox groups go before the membership
-		// clear: a failed delete leaves them in the environment, so a retry
-		// still finds them.
 		if err := s.authorizeACLBearingMutation(core.WithDeferredAllowedWriteAudit(ctx), e); err != nil {
 			return err
 		}
+		// Datastores and non-default sandbox groups go before the membership
+		// clear: a failed delete leaves them in the environment, so a retry
+		// still finds them.
 		if err := s.deleteDatastores(ctx, doomedPostgres, doomedKeyValues); err != nil {
 			return err
 		}
@@ -1693,13 +1709,6 @@ func (s *Service) DeleteIfEmpty(ctx context.Context, id string) error {
 	return nil
 }
 
-// aclBearing reports whether an environment carries protected-environment ACL
-// state whose removal is an administrator action (codex round-9 #5), by
-// core.EnvironmentACLBearing's definition (w4/355).
-func aclBearing(e store.Environment) bool {
-	return e.ACLBearing()
-}
-
 // clearEnvironmentMembers clears environment membership and projected rules
 // from every current member of e, without touching the
 // environment row itself. Shared by Delete (the row disappears right after)
@@ -1710,9 +1719,9 @@ func aclBearing(e store.Environment) bool {
 // resource in its project without an environment (w1/m764); without it the
 // datastore keeps its project for the project's own delete to finish.
 func (s *Service) clearEnvironmentMembers(ctx context.Context, e store.Environment, ungroup bool) error {
-	// Every caller of this shared teardown inherits the administrator boundary.
-	// Keeping the gate here prevents project deletion (and future cascade paths)
-	// from bypassing Delete's ACL-bearing elevation.
+	// Every caller of this shared teardown inherits what the environment's access
+	// settings ask. Keeping the gate here prevents project deletion (and future
+	// cascade paths) from bypassing Delete's.
 	if err := s.authorizeACLBearingMutation(ctx, e); err != nil {
 		return err
 	}
@@ -1895,16 +1904,15 @@ func (s *Service) moveServices(ctx context.Context, id string, write func(contex
 		return ctx, store.Environment{}, nil, err
 	}
 	// Replacing membership can remove the projected isolation and inbound-IP
-	// layers from existing members. ACL-bearing environments are administrator-
-	// governed, so authorize before the store mutation (which is otherwise
-	// irreversible if the later CR projection fails).
+	// layers from existing members, so what the environment's access settings
+	// ask is asked before the store mutation (which is otherwise irreversible if
+	// the later CR projection fails).
 	if err := s.authorizeMembershipChange(ctx, e); err != nil {
 		return ctx, store.Environment{}, nil, err
 	}
-	// Services pulled in from another environment leave it: each ACL-bearing
-	// one needs its own fresh can_manage, checked on the diff the store holds
-	// locked, so a concurrent move cannot slip an unchecked source past
-	// (w4/m232).
+	// Services pulled in from another environment leave it: each source asks
+	// its own gate, checked on the diff the store holds locked, so a concurrent
+	// move cannot slip an unchecked source past (w4/m232).
 	exit, err := s.loadExitGuard(ctx, e.TenantID)
 	if err != nil {
 		return ctx, store.Environment{}, nil, err
@@ -2256,17 +2264,17 @@ func membershipInterrupted(environmentID string, changed []string, failed string
 }
 
 // loadExitGuard builds the check every placement writer runs for the
-// environments its write takes resources out of (w4/m232). Leaving an
-// ACL-bearing environment strips its protected status, isolation and inbound-IP
-// layer from the resource — that environment's administrator action on every
-// call path (round 9 #5, round 22 #3), whichever verb, resource or destination
-// names the move, so it takes the check a change to those settings takes
-// (authorizeWorkspaceACLPolicy). The workspace's environments and that check are
-// read here, before the write, so the guard needs neither the database, OpenFGA
-// nor Hydra while the write holds its row locks. A workspace with no ACL-bearing
-// environment skips the check. An environment the load did not see counts as
-// ACL-bearing, failing closed: with no check to answer for it, the move is
-// refused as one to try again.
+// environments its write takes resources out of (w4/m232), whichever verb,
+// resource or destination names the move. Leaving a protected environment is
+// its Admins' action on every call path (round 9 #5, round 22 #3); leaving one
+// that is only isolated or IP-restricted is a Developer's, as on Render
+// (w6/m1175), and asks the credential class alone (core.EnvironmentAccess.Gate).
+// The workspace's environments and those checks are read here, before the
+// write, so the guard needs neither the database, OpenFGA nor Hydra while the
+// write holds its row locks, and a workspace whose environments ask nothing
+// skips them. An environment the load did not see counts as protected, failing
+// closed: with no Admin check to answer for it, the move is refused as one to
+// try again.
 func (s *Service) loadExitGuard(ctx context.Context, workspaceID string) (core.EnvironmentExitGuard, error) {
 	if s.Store == nil {
 		return core.ExitGuardLoader(nil).Load(ctx, workspaceID) // CR-only mode has no environments to leave
@@ -2275,28 +2283,41 @@ func (s *Service) loadExitGuard(ctx context.Context, workspaceID string) (core.E
 	if err != nil {
 		return nil, err
 	}
-	bare := make(map[string]bool, len(environments))
-	protected := make(map[string]bool, len(environments))
+	gates := make(map[string]core.EnvironmentGate, len(environments))
+	most := core.EnvironmentGateNone
 	for _, e := range environments {
-		bare[e.ID] = !aclBearing(e)
-		protected[e.ID] = e.ProtectedStatus == ProtectedStatusProtected
+		gates[e.ID] = e.Access().Gate()
+		most = max(most, gates[e.ID])
 	}
+	class := s.authorizeGate(ctx, min(most, core.EnvironmentGateClass), workspaceID)
 	admin := errLeftUnseenEnvironment
-	if slices.ContainsFunc(environments, aclBearing) {
-		admin = s.authorizeWorkspaceACLPolicy(ctx, workspaceID)
+	if most == core.EnvironmentGateAdmin {
+		if admin = s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); admin == nil {
+			admin = class
+		}
 	}
 	return func(environmentIDs ...string) error {
 		for _, raw := range environmentIDs {
-			if eid := ids.EnvironmentStorageID(raw); eid != "" && !bare[eid] {
+			eid := ids.EnvironmentStorageID(raw)
+			if eid == "" {
+				continue
+			}
+			var err error
+			switch gate, seen := gates[eid]; {
+			case !seen:
+				err = admin
+			case gate == core.EnvironmentGateAdmin:
 				// Leaving a protected environment is a "move" Render restricts
 				// to Admins (w3/m281), refused with the placement code, also in
 				// a Blueprint's own sync, which holds no can_manage. A cleared
 				// placement (core.PlacementCleared) is not honored here: the
 				// Blueprint pre-check already covered its moves out.
-				if protected[eid] {
-					return core.PlacementRefusal(eid, admin)
-				}
-				return admin
+				err = core.PlacementRefusal(eid, admin)
+			case gate == core.EnvironmentGateClass:
+				err = class
+			}
+			if err != nil {
+				return err
 			}
 		}
 		return nil
@@ -2304,7 +2325,7 @@ func (s *Service) loadExitGuard(ctx context.Context, workspaceID string) (core.E
 }
 
 // errLeftUnseenEnvironment refuses leaving an environment that a workspace with
-// no ACL-bearing one gained after loadExitGuard read it.
+// no protected one gained after loadExitGuard read it.
 var errLeftUnseenEnvironment error = core.NewConflictError("RESOURCE_PLACEMENT_CHANGED",
 	"this resource's environment was created while the change was being made; reload and try again", nil)
 
@@ -2322,26 +2343,29 @@ func (s *Service) authorizeProtectedModify(ctx context.Context, verb string, e s
 	return core.ProtectedAdminError(e.ID, core.VerbModifyEnvironment, s.authorizeACLBearingMutationAs(ctx, verb, e))
 }
 
-// authorizeWorkspaceACLPolicy enforces the uncached Admin and export-class
-// credential checks shared by every environment ACL/security-policy mutation
-// (w31/276, w34-routine/234).
-func (s *Service) authorizeWorkspaceACLPolicy(ctx context.Context, workspaceID string) error {
-	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
-		return err
+// authorizeGate asks in workspaceID what gate asks beyond can_create, which its
+// caller has checked: the uncached Admin check, then the export-class
+// credential check every write over an environment's access settings shares
+// (w31/276, w34-routine/234). It records nothing.
+func (s *Service) authorizeGate(ctx context.Context, gate core.EnvironmentGate, workspaceID string) error {
+	if gate == core.EnvironmentGateNone {
+		return nil
+	}
+	if gate == core.EnvironmentGateAdmin {
+		if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
+			return err
+		}
 	}
 	return s.AuthorizeExportClass(ctx)
 }
 
-// authorizeACLBearingMutation protects the administrator-owned ACL boundary at
-// the shared mutation seams rather than at individual public verbs. A fresh
-// check is required immediately before destructive membership work so a stale
-// cached can_manage decision cannot dismantle protected status, network
-// isolation, or the projected inbound-IP layer.
+// authorizeACLBearingMutation asks what e's access settings ask of a teardown or
+// a membership change (core.EnvironmentAccess.Gate) at the shared mutation seams
+// rather than at individual public verbs. A fresh check is required immediately
+// before destructive membership work so a stale cached can_manage decision
+// cannot dismantle a protected environment.
 func (s *Service) authorizeACLBearingMutation(ctx context.Context, e store.Environment) error {
-	if !aclBearing(e) {
-		return nil
-	}
-	return s.authorizeWorkspaceACLPolicy(ctx, e.TenantID)
+	return s.authorizeGate(ctx, e.Access().Gate(), e.TenantID)
 }
 
 // authorizeACLBearingMutationAs is authorizeACLBearingMutation with denial
@@ -2349,13 +2373,14 @@ func (s *Service) authorizeACLBearingMutation(ctx context.Context, e store.Envir
 // checkAuthzFresh and emits a denied row on refusal, while respecting
 // WithDeferredAllowedWriteAudit on allow; w31/488, w31/493).
 func (s *Service) authorizeACLBearingMutationAs(ctx context.Context, verb string, e store.Environment) error {
-	if !aclBearing(e) {
-		return nil
+	gate := e.Access().Gate()
+	if gate == core.EnvironmentGateAdmin {
+		if err := s.AuthorizeOnAs(ctx, verb, core.RelCanManage, core.WorkspaceObject(e.TenantID)); err != nil {
+			return err
+		}
+		gate = core.EnvironmentGateClass // the role is settled, uncached
 	}
-	if err := s.AuthorizeOnAs(ctx, verb, core.RelCanManage, core.WorkspaceObject(e.TenantID)); err != nil {
-		return err
-	}
-	return s.AuthorizeExportClass(ctx)
+	return s.authorizeGate(ctx, gate, e.TenantID)
 }
 
 // authorizeMembershipChange is authorizeACLBearingMutation for the Set*
@@ -2363,7 +2388,7 @@ func (s *Service) authorizeACLBearingMutationAs(ctx context.Context, verb string
 // protected e the refusal is the placement one Render documents (w3/m281).
 func (s *Service) authorizeMembershipChange(ctx context.Context, e store.Environment) error {
 	err := s.authorizeACLBearingMutation(ctx, e)
-	if e.ProtectedStatus == ProtectedStatusProtected {
+	if e.AdminManaged() {
 		return core.PlacementRefusal(e.ID, err)
 	}
 	return err
@@ -2389,24 +2414,27 @@ func (s *Service) SetACL(ctx context.Context, id, protectedStatus string, networ
 	if err != nil {
 		return EnvironmentView{}, err
 	}
-	// round-5 finding 12: SetACL is a pure protected-environment mutation, so
-	// its gate is can_manage (admin), not the can_create a developer holds.
-	// scopeEnvironment has routed ctx to the environment's own workspace, so
-	// this is the binding check.
+	// The credential class is the whole verb's. The role is judged as Update
+	// judges it, on what the call would change: a Developer sets an unprotected
+	// environment's inbound IP rules by re-sending its other two settings
+	// (w6/m1175). scopeEnvironment has routed ctx to the environment's own
+	// workspace, so this is the binding check.
 	//
 	// Its allowed rows wait for the write, one per setting it changed (w9/m449).
 	authCtx := core.WithDeferredAllowedWriteAudit(ctx)
-	if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
+	if err := s.Authorize(authCtx, core.RelCanCreate); err != nil {
 		return EnvironmentView{}, err
 	}
 	if err := s.AuthorizeExportClass(ctx); err != nil {
 		return EnvironmentView{}, err
 	}
-	e, err := s.requireEnvironment(authCtx, core.RelCanManage, id)
+	e, err := s.requireEnvironment(authCtx, core.RelCanCreate, id)
 	if err != nil {
 		return EnvironmentView{}, err
 	}
-	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(e.TenantID)); err != nil {
+	patch := store.EnvironmentACLPatch{ProtectedStatus: &protectedStatus, NetworkIsolationEnabled: &networkIsolationEnabled, IPAllowList: &ipAllowList}
+	gate, err := s.authorizeACLChange(authCtx, "environments.SetACL", e, patch)
+	if err != nil {
 		return EnvironmentView{}, err
 	}
 	if err := validateACL(protectedStatus, ipAllowList); err != nil {
@@ -2418,9 +2446,11 @@ func (s *Service) SetACL(ctx context.Context, id, protectedStatus string, networ
 	if err := s.requireACLPlan(ctx, e, protectedStatus, networkIsolationEnabled); err != nil {
 		return EnvironmentView{}, err
 	}
-	return s.applyACL(ctx, core.RelCanManage, e, store.EnvironmentACLPatch{
-		ProtectedStatus: &protectedStatus, NetworkIsolationEnabled: &networkIsolationEnabled, IPAllowList: &ipAllowList,
-	})
+	v, err := s.applyACL(ctx, gate, e, patch)
+	if errors.Is(err, store.ErrEnvironmentRestricted) {
+		return s.SetACL(ctx, id, protectedStatus, networkIsolationEnabled, ipAllowList) // judged again on the row as it is now
+	}
+	return v, err
 }
 
 // requireACLPlan refuses a change to e that protects it or turns its network
@@ -2440,13 +2470,21 @@ func (s *Service) requireACLPlan(ctx context.Context, e store.Environment, prote
 // row per setting that changed, Render's ChangeEnvironmentProtectionEvent,
 // UpdateEnvironmentIsolatedEvent and UpdateIPAllowListEvent (w9/m449), under
 // the relation the verb checked. A call that changes nothing records none.
-func (s *Service) applyACL(ctx context.Context, relation string, e store.Environment, patch store.EnvironmentACLPatch) (EnvironmentView, error) {
+//
+// gate is the one the caller passed on e. When the change asks for more on the
+// environment as the write finds it, nothing is saved and the answer is
+// store.ErrEnvironmentRestricted.
+func (s *Service) applyACL(ctx context.Context, gate core.EnvironmentGate, e store.Environment, patch store.EnvironmentACLPatch) (EnvironmentView, error) {
+	patch.Passed = &gate
 	if protection, isolation, ipRules := aclChanges(e, patch.Apply(e)); !protection && !isolation && !ipRules {
 		// Applied again: this may be the retry of a call that saved these
 		// settings and then failed.
 		return s.enforceACL(core.WithDeferredAllowedWriteAudit(ctx), e, patch.NetworkIsolationEnabled != nil)
 	}
 	before, after, err := s.Store.UpdateEnvironmentACL(ctx, e.ID, patch)
+	if errors.Is(err, store.ErrEnvironmentRestricted) {
+		return EnvironmentView{}, err
+	}
 	if err != nil {
 		return EnvironmentView{}, store.MapError(err)
 	}
@@ -2461,7 +2499,7 @@ func (s *Service) applyACL(ctx context.Context, relation string, e store.Environ
 			{core.AuditVerbSetEnvironmentIPAllowList, ipRules},
 		} {
 			if changed.is {
-				s.RecordAllowedWrite(ctx, changed.verb, relation, after.TenantID, environmentTarget(after), after.Name)
+				s.RecordAllowedWrite(ctx, changed.verb, gate.Relation(), after.TenantID, environmentTarget(after), after.Name)
 			}
 		}
 	}

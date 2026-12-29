@@ -44,21 +44,21 @@ func apiKeyCtx(clientID string) context.Context {
 	})
 }
 
-// TestDeleteACLBearingAdminRefusalPrecedesAll409Checks (w31/488, w31/493):
-// A non-Admin Developer targeting a protected, network-isolated, or
-// IP-restricted environment must receive 403 FORBIDDEN (with a denied
+// TestDeleteProtectedAdminRefusalPrecedesAll409Checks (w31/488, w31/493):
+// A non-Admin Developer targeting a protected environment, whatever else it
+// sets, must receive 403 FORBIDDEN (with a denied
 // can_manage audit row and zero allowed rows) ahead of LAST_ENVIRONMENT,
 // ENVIRONMENT_NOT_EMPTY, and default_sandbox_group_not_deletable. An Admin
 // keeps Render's 409 precedence (LAST_ENVIRONMENT -> ENVIRONMENT_NOT_EMPTY ->
 // default_sandbox_group_not_deletable).
-func TestDeleteACLBearingAdminRefusalPrecedesAll409Checks(t *testing.T) {
+func TestDeleteProtectedAdminRefusalPrecedesAll409Checks(t *testing.T) {
 	aclCases := []struct {
 		name string
 		req  CreateEnvironmentRequest
 	}{
 		{name: "protected", req: CreateEnvironmentRequest{ProtectedStatus: ProtectedStatusProtected}},
-		{name: "network isolation", req: CreateEnvironmentRequest{NetworkIsolationEnabled: true}},
-		{name: "ip allowlist", req: CreateEnvironmentRequest{IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "10.0.0.0/8"}}}},
+		{name: "protected and isolated", req: CreateEnvironmentRequest{ProtectedStatus: ProtectedStatusProtected, NetworkIsolationEnabled: true}},
+		{name: "protected with an ip allowlist", req: CreateEnvironmentRequest{ProtectedStatus: ProtectedStatusProtected, IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "10.0.0.0/8"}}}},
 	}
 	for _, tc := range aclCases {
 		t.Run(tc.name, func(t *testing.T) {

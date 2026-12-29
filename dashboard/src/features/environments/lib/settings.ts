@@ -20,23 +20,27 @@ export type EnvironmentSettingsSection =
 
 /**
  * The sections a caller sees: Render shows Permissions, Connections and
- * Networking only to a member who may change them, which on bex is an Admin
- * (`can_manage`). While the role is unknown every section shows, and the
- * server refuses a change it does not allow.
+ * Networking only to a member who may change them. The first two are an Admin's
+ * (`adminDenied`: not one); Networking is also a Developer's on an environment
+ * that is not protected (`networkingDenied`, w6/m1175). While the role is
+ * unknown every section shows, and the server refuses a change it does not
+ * allow.
  */
-export function environmentSettingsSections(
-  adminDenied: boolean,
-): EnvironmentSettingsSection[] {
-  return adminDenied
-    ? ["name", "environment-groups", "delete-environment"]
-    : [
-        "name",
-        "permissions",
-        "cross-environment-connections",
-        "environment-groups",
-        "networking",
-        "delete-environment",
-      ];
+export function environmentSettingsSections({
+  adminDenied,
+  networkingDenied,
+}: {
+  adminDenied: boolean;
+  networkingDenied: boolean;
+}): EnvironmentSettingsSection[] {
+  const sections: EnvironmentSettingsSection[] = ["name"];
+  if (!adminDenied) {
+    sections.push("permissions", "cross-environment-connections");
+  }
+  sections.push("environment-groups");
+  if (!networkingDenied) sections.push("networking");
+  sections.push("delete-environment");
+  return sections;
 }
 
 /**

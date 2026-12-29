@@ -49,8 +49,6 @@ const esEnvironments: Record<string, string> = {
     "No se pudieron mover los servicios. Inténtalo de nuevo en un momento. ¡Lo sentimos!",
   "environments.moveFailed_many":
     "No se pudieron mover los servicios. Inténtalo de nuevo en un momento. ¡Lo sentimos!",
-  "environments.moveNeedsAdmin":
-    "Solo un administrador puede sacarlo de {environment}.",
   "environments.moveRefreshFailed":
     "No se pudo actualizar dónde están ahora los servicios. Inténtalo de nuevo o recarga antes de volver a moverlos.",
   "environments.movedServiceInto":
@@ -213,7 +211,7 @@ const esEnvironments: Record<string, string> = {
     "Este entorno contiene el grupo de sandbox predeterminado. Primero establece otro grupo como predeterminado.",
   "environments.deleteCardDenied": "Eliminación del entorno",
   "environments.protectedDeleteAdminOnly":
-    "Solo un administrador puede eliminar un entorno protegido o uno con aislamiento de red o reglas de IP de entrada.",
+    "Solo un administrador puede eliminar un entorno protegido.",
   "environments.newMenuTrigger": "Nuevo",
   "environments.newMenuCreateNew": "Crear nuevo",
   "environments.newMenuEnvGroup": "Grupo de entorno",

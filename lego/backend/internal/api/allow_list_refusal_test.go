@@ -107,8 +107,7 @@ func allowListArgs(t *testing.T, c *contractHarness) map[string][]allowListArg {
 func TestAllowListRefusalsNameTheArgumentTheCallSent(t *testing.T) {
 	c := newContractHarness(t)
 	c.anyStatus = true
-	// An environment's access rules are an admin's, which a key is through the
-	// person who made it.
+	// An environment's access rules ask a key for the person who made it.
 	c.base.KeyCreators = attributedKeys{}
 	environment := c.fixtureID(kindEnvironment)
 	// What each operation needs beside the list: a GraphQL mutation's other

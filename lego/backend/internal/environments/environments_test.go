@@ -332,7 +332,7 @@ func (f *fakeStore) UpdateEnvironmentACL(_ context.Context, id string, patch sto
 	if !ok {
 		return store.Environment{}, store.Environment{}, fmt.Errorf("environment: %w", store.ErrNotFound)
 	}
-	if patch.IfOpen && before.ACLBearing() {
+	if patch.Outgrown(before) {
 		return store.Environment{}, store.Environment{}, store.ErrEnvironmentRestricted
 	}
 	after = patch.Apply(before)

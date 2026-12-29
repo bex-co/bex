@@ -137,7 +137,7 @@ type Service struct {
 	PostgresDeleter core.PostgresDeleter
 	KeyValueDeleter core.KeyValueDeleter
 	// ExitGuards authorizes taking resources out of the environments a write
-	// leaves: each ACL-bearing one needs a fresh can_manage (w4/m232). The
+	// leaves: each protected one needs a fresh can_manage (w4/m232). The
 	// composition root wires environments.ExitGuards; nil (environments
 	// unwired) has no environment to protect.
 	ExitGuards core.ExitGuardLoader
@@ -491,38 +491,53 @@ type EnvironmentInput struct {
 	IPAllowList             []core.IPAllowListEntry `json:"ipAllowList"`
 }
 
-// aclBearing reports whether e asks for a protected-environment ACL, which
-// creating it needs the workspace's can_manage for (w31/449).
-func (e EnvironmentInput) aclBearing() bool {
-	return core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, core.EnvironmentAllowListOrSeed(e.IPAllowList))
+// gate is what creating e asks beyond the project's can_create (w31/449).
+func (e EnvironmentInput) gate() core.EnvironmentGate {
+	return core.EnvironmentCreateGate(core.EnvironmentAccess{
+		ProtectedStatus: e.ProtectedStatus, NetworkIsolationEnabled: e.NetworkIsolationEnabled, IPAllowList: e.IPAllowList,
+	})
 }
 
-// authorizeCreateWithEnvironments is CreateWithEnvironments' head for the
-// REST and MCP adapters, which must judge an argument (name/ownerId presence,
-// environmentName) before calling the verb: it runs the verb's own checks in its own order (workspace
-// can_create, then the ACL-bearing can_manage/fresh/export-class gate) so
-// an unauthorized caller reads the authz refusal, never a 400 naming the
-// missing field. The deferred audit keeps an allowed head silent — the
-// verb records the one row — while a denial is written at once under the
-// verb's own name.
-func (s *Service) authorizeCreateWithEnvironments(ctx context.Context, workspaceID string, environments []EnvironmentInput) error {
-	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "projects.CreateWithEnvironments")
-	workspaceID, err := s.AuthorizeWorkspace(ctx, core.RelCanCreate, workspaceID)
-	if err != nil {
-		return err
+// authorizeEnvironments asks in workspaceID what the most demanding of
+// environments asks, as environments.Service.CreateWithACL asks it of one: an
+// Admin to protect or isolate it, uncached, and the export-class credential for
+// any access restriction, so that non-Admins and delegated third-party OAuth
+// tokens (bex.write) fail closed with 403 (w31/449). Its inbound IP rules are a
+// Developer's, as on Render (w6/m1175), and stating the defaults, as Render's
+// Terraform provider does for every environment, asks nothing (w9/106).
+func (s *Service) authorizeEnvironments(ctx context.Context, workspaceID string, environments []EnvironmentInput) error {
+	gate := core.EnvironmentGateNone
+	for _, e := range environments {
+		gate = max(gate, e.gate())
 	}
-	if slices.ContainsFunc(environments, EnvironmentInput.aclBearing) {
+	if gate == core.EnvironmentGateNone {
+		return nil
+	}
+	if gate == core.EnvironmentGateAdmin {
 		if err := s.AuthorizeOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
 			return err
 		}
 		if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
 			return err
 		}
-		if err := s.AuthorizeExportClass(ctx); err != nil {
-			return err
-		}
 	}
-	return nil
+	return s.AuthorizeExportClass(ctx)
+}
+
+// authorizeCreateWithEnvironments is CreateWithEnvironments' head for the
+// REST and MCP adapters, which must judge an argument (name/ownerId presence,
+// environmentName) before calling the verb: it runs the verb's own checks in
+// its own order (workspace can_create, then authorizeEnvironments) so an
+// unauthorized caller reads the authz refusal, never a 400 naming the missing
+// field. The deferred audit keeps an allowed head silent — the verb records the
+// one row — while a denial is written at once under the verb's own name.
+func (s *Service) authorizeCreateWithEnvironments(ctx context.Context, workspaceID string, environments []EnvironmentInput) error {
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "projects.CreateWithEnvironments")
+	workspaceID, err := s.AuthorizeWorkspace(ctx, core.RelCanCreate, workspaceID)
+	if err != nil {
+		return err
+	}
+	return s.authorizeEnvironments(ctx, workspaceID, environments)
 }
 
 // CreateWithEnvironments creates the project and requested environments in one transaction.
@@ -540,11 +555,7 @@ func (s *Service) CreateWithEnvironments(ctx context.Context, workspaceID, name 
 	// as POST /v1/environments would record it. createWithEnvironments made
 	// them in input order and trimmed each input's name in place.
 	for i, id := range v.EnvironmentIDs {
-		relation := core.RelCanCreate
-		if environments[i].aclBearing() {
-			relation = core.RelCanManage
-		}
-		s.RecordAllowedWrite(ctx, "environments.Create", relation, workspaceID, core.EnvironmentTarget(id), environments[i].Name)
+		s.RecordAllowedWrite(ctx, "environments.Create", environments[i].gate().Relation(), workspaceID, core.EnvironmentTarget(id), environments[i].Name)
 	}
 	return v, nil
 }
@@ -554,22 +565,9 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 	if err != nil {
 		return ProjectView{}, "", err
 	}
-	// Inline ACL-bearing environments require the same uncached Admin +
-	// export-class gate as environments.Service.CreateWithACL, enforced once
-	// before input validation so non-Admins and delegated third-party OAuth
-	// tokens (bex.write) fail closed with 403 (w31/449). Stating the defaults,
-	// as Render's Terraform provider does for every environment, stays
-	// can_create (w9/106).
-	if slices.ContainsFunc(environments, EnvironmentInput.aclBearing) {
-		if err := s.AuthorizeOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
-			return ProjectView{}, "", err
-		}
-		if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
-			return ProjectView{}, "", err
-		}
-		if err := s.AuthorizeExportClass(ctx); err != nil {
-			return ProjectView{}, "", err
-		}
+	// Once, before input validation, so a refused caller never reads a 400.
+	if err := s.authorizeEnvironments(ctx, workspaceID, environments); err != nil {
+		return ProjectView{}, "", err
 	}
 	if s.Store == nil {
 		return ProjectView{}, "", ErrProjectsUnavailable
@@ -798,8 +796,8 @@ type buildSourceLinkLister interface {
 
 // projectEnvironmentDeleteAuthorizer is the optional capability on
 // s.Environments (*environments.ProjectMemberClearer satisfies it) that checks
-// every child ACL-bearing environment's uncached RelCanManage gate ahead of
-// state refusals such as PROJECT_NOT_EMPTY (w31/493).
+// what deleting every child environment asks, for a protected one the uncached
+// RelCanManage gate, ahead of state refusals such as PROJECT_NOT_EMPTY (w31/493).
 type projectEnvironmentDeleteAuthorizer interface {
 	AuthorizeProjectEnvironmentDeletes(ctx context.Context, verb, projectID string) error
 }
@@ -906,8 +904,8 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		}
 	}
 	if s.Environments != nil {
-		// Preflights every child environment's administrator gate and default
-		// sandbox group before the first write, so a refusal lands before any
+		// Preflights what deleting every child environment asks, and the default
+		// sandbox group, before the first write, so a refusal lands before any
 		// service or sandbox group is deleted.
 		if deleteServices {
 			if cascade, ok := s.Environments.(projectSandboxGroupCascade); ok {
@@ -1197,7 +1195,7 @@ func (s *Service) SetServices(ctx context.Context, id string, serviceIDs []strin
 		return ProjectView{}, err
 	}
 	// Omitted members and members arriving from another project both lose
-	// their environment; each ACL-bearing one needs its own fresh can_manage,
+	// their environment; each protected one needs its own fresh can_manage,
 	// checked on the diff the store holds locked (w4/m232).
 	exit, err := s.ExitGuards.Load(ctx, p.TenantID)
 	if err != nil {

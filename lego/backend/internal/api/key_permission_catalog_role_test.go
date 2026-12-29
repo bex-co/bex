@@ -64,10 +64,6 @@ var catalogRoleExceptions = map[catalogRoleExceptionKey]string{
 	// references' updateGroup, w2/143).
 	{"sandboxes:read_write", "*sandbox.Service.UpdateGroup"}: "Render's Sandbox lifecycle and snapshots Read & write bundles the Admin-only sandbox group update (updateGroup) alongside Developer sandbox writes",
 
-	// Render's Projects Read & write level (Developer, can_create) bundles
-	// protected-environment ACLs (Admin, can_manage; core/keygrant.go).
-	{"projects:read_write", "*environments.Service.SetACL"}: "Render's Projects Read & write bundles Admin-only protected environment ACLs alongside Developer project mutations",
-
 	// Render's Workspaces Read level (can_view: Viewer + Billing) bundles
 	// member/invite listing (Admin, can_manage; adminOnlyOnRendersRow) and
 	// bex's workspace settings/billing/usage reads (can_view_billing:

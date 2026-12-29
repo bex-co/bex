@@ -264,10 +264,10 @@ func TestSetACL_RejectsBadCIDR(t *testing.T) {
 }
 
 // developerChecker allows every relation EXCEPT can_manage — a workspace
-// developer below admin. round-5 finding 12: protected-environment ACL controls
-// (protectedStatus / networkIsolationEnabled / ipAllowList) are admin-classified,
-// so a developer must be refused on the ACL-bearing verbs while still creating
-// and renaming ordinary environments.
+// developer below admin. round-5 finding 12: protectedStatus and
+// networkIsolationEnabled are admin-classified, as is everything a protected
+// environment sets, so a developer must be refused there while still creating
+// and renaming ordinary environments, and setting their ipAllowList (w6/m1175).
 type developerChecker struct{}
 
 func (developerChecker) Check(_ context.Context, _, relation, _ string) (bool, error) {
@@ -284,15 +284,15 @@ func TestACLMutationsRequireCanManage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plain create must be allowed for a developer: %v", err)
 	}
-	// SetACL is admin-only.
+	// Protecting it is admin-only.
 	if _, err := svc.SetACL(ctxAs("user-a"), e.ID, ProtectedStatusProtected, true, nil); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("SetACL as developer = %v, want ErrForbidden", err)
 	}
-	// A create that ALSO arms an ACL is admin-only (and leaves no environment).
+	// A create that also protects it is admin-only (and leaves no environment).
 	if _, err := svc.CreateWithACL(ctxAs("user-a"), CreateEnvironmentRequest{ProjectID: "prj-1", Name: "prod", ProtectedStatus: ProtectedStatusProtected}); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("CreateWithACL(protected) as developer = %v, want ErrForbidden", err)
 	}
-	// The ACL half of Update is admin-only; a rename-only patch stays allowed.
+	// Protecting it by Update is admin-only too; a rename-only patch stays allowed.
 	protected := ProtectedStatusProtected
 	if _, err := svc.Update(ctxAs("user-a"), e.ID, EnvironmentPatch{ProtectedStatus: &protected}); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("Update(ACL) as developer = %v, want ErrForbidden", err)
@@ -303,19 +303,26 @@ func TestACLMutationsRequireCanManage(t *testing.T) {
 	}
 }
 
-// codex round-9 #5: deleting an ACL-bearing environment removes exactly the
-// administrator boundary SetACL guards — member protection, network isolation,
-// and the inbound-IP layer are cleared on the way to the row delete — so the
-// developer's can_create must not be enough, and the refusal must leave the
-// environment and its member controls untouched.
-func TestDeleteACLBearerEnvironmentRequiresCanManage(t *testing.T) {
+// codex round-9 #5, narrowed by w6/m1175 to Render's boundary: deleting a
+// protected environment takes its members out of protection, so a developer's
+// can_create is not enough and the refusal leaves the environment and its
+// member controls untouched. An unprotected one is a developer's to delete,
+// isolated or IP-restricted.
+func TestDeletingAProtectedEnvironmentRequiresCanManage(t *testing.T) {
 	cases := []struct {
-		name string
-		acl  CreateEnvironmentRequest
+		name    string
+		acl     CreateEnvironmentRequest
+		refused bool
 	}{
 		{
-			name: "protected status",
-			acl:  CreateEnvironmentRequest{ProtectedStatus: ProtectedStatusProtected},
+			name:    "protected status",
+			acl:     CreateEnvironmentRequest{ProtectedStatus: ProtectedStatusProtected},
+			refused: true,
+		},
+		{
+			name:    "protected and isolated",
+			acl:     CreateEnvironmentRequest{ProtectedStatus: ProtectedStatusProtected, NetworkIsolationEnabled: true},
+			refused: true,
 		},
 		{
 			name: "network isolation",
@@ -347,9 +354,19 @@ func TestDeleteACLBearerEnvironmentRequiresCanManage(t *testing.T) {
 				t.Fatalf("admin SetServices: %v", err)
 			}
 
+			if !tc.refused {
+				if err := dev.Delete(ctx, e.ID); err != nil {
+					t.Fatalf("developer Delete of an unprotected environment: %v", err)
+				}
+				if _, err := st.GetEnvironment(ctx, e.ID); !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("GetEnvironment after the delete = %v, want ErrNotFound", err)
+				}
+				return
+			}
+
 			// A developer (can_create, not can_manage) is refused the delete…
 			if err := dev.Delete(ctx, e.ID); !errors.Is(err, core.ErrForbidden) {
-				t.Fatalf("developer Delete of an ACL-bearing environment = %v, want ErrForbidden", err)
+				t.Fatalf("developer Delete of a protected environment = %v, want ErrForbidden", err)
 			}
 			// …and the refusal changed nothing: the row survives…
 			if _, err := st.GetEnvironment(ctx, e.ID); err != nil {
@@ -357,7 +374,7 @@ func TestDeleteACLBearerEnvironmentRequiresCanManage(t *testing.T) {
 			}
 			// …and, when isolation is armed, the member's isolation label
 			// (the environment id) survives with it.
-			if tc.name == "network isolation" {
+			if tc.acl.NetworkIsolationEnabled {
 				if got := getApp(t, cl, "web").Labels[core.LabelNetworkIsolation]; got != id.EnvironmentStorageID(e.ID) {
 					t.Fatalf("refused delete must leave member labels intact: got %q, want %q", got, id.EnvironmentStorageID(e.ID))
 				}
@@ -365,14 +382,14 @@ func TestDeleteACLBearerEnvironmentRequiresCanManage(t *testing.T) {
 
 			// An admin (can_manage) deletes the same environment cleanly.
 			if err := admin.Delete(ctx, e.ID); err != nil {
-				t.Fatalf("admin Delete of an ACL-bearing environment: %v", err)
+				t.Fatalf("admin Delete of a protected environment: %v", err)
 			}
 		})
 	}
 }
 
 // A bare environment (no ACL state) keeps the historical developer-level
-// delete — round-9 #5 elevates only ACL-bearing environments.
+// delete.
 func TestDeletePlainEnvironmentStaysDeveloperLevel(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
@@ -388,13 +405,15 @@ func TestDeletePlainEnvironmentStaysDeveloperLevel(t *testing.T) {
 	}
 }
 
-// codex security round 22 #3: every path that can dismantle an ACL-bearing
+// codex security round 22 #3: every path that can dismantle a protected
 // environment must inherit the same fresh can_manage boundary as Delete.
 // Keeping these cases together pins the shared helper across service links,
-// label-backed resource links, and the project-delete cascade seam.
-func TestACLBearingMembershipTeardownRequiresCanManage(t *testing.T) {
+// label-backed resource links, and the project-delete cascade seam, and that
+// the same paths are a developer's on one that is isolated and unprotected
+// (w6/m1175).
+func TestProtectedMembershipTeardownRequiresCanManage(t *testing.T) {
 	ctx := ctxAs("user-a")
-	newFixture := func(t *testing.T) (*fakeStore, *Service, store.Environment) {
+	newFixture := func(t *testing.T, protectedStatus string) (*fakeStore, *Service, store.Environment) {
 		t.Helper()
 		st := newFakeStore()
 		st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
@@ -402,6 +421,7 @@ func TestACLBearingMembershipTeardownRequiresCanManage(t *testing.T) {
 		view, err := admin.CreateWithACL(ctx, CreateEnvironmentRequest{
 			ProjectID:               "prj-1",
 			Name:                    "prod",
+			ProtectedStatus:         protectedStatus,
 			NetworkIsolationEnabled: true,
 		})
 		if err != nil {
@@ -414,45 +434,53 @@ func TestACLBearingMembershipTeardownRequiresCanManage(t *testing.T) {
 		return st, admin, e
 	}
 
-	t.Run("service links", func(t *testing.T) {
-		st, admin, e := newFixture(t)
-		if _, err := admin.SetServices(ctx, e.ID, []string{"web"}); err != nil {
-			t.Fatalf("admin SetServices: %v", err)
+	for _, status := range []string{ProtectedStatusProtected, ProtectedStatusUnprotected} {
+		refused := status == ProtectedStatusProtected
+		check := func(t *testing.T, what string, err error) {
+			t.Helper()
+			if errors.Is(err, core.ErrForbidden) != refused || (err != nil && !refused) {
+				t.Fatalf("developer %s on an isolated, %s environment = %v, want refused %v", what, status, err, refused)
+			}
 		}
-		dev := &Service{Base: &core.Base{Authz: developerChecker{}}, Store: st}
-		if _, err := dev.SetServices(ctx, e.ID, nil); !errors.Is(err, core.ErrForbidden) {
-			t.Fatalf("developer SetServices on ACL-bearing environment = %v, want ErrForbidden", err)
-		}
-		members, err := st.ListEnvironmentServices(ctx, e.ID, e.ProjectID)
-		if err != nil || len(members) != 1 || members[0] != "web" {
-			t.Fatalf("refused service-link mutation changed members: members=%v err=%v", members, err)
-		}
-	})
 
-	t.Run("database links", func(t *testing.T) {
-		st, admin, e := newFixture(t)
-		dbs := newDatabaseIndex()
-		dbs.add(postgres.PostgresView{ID: "dpg-one", OwnerID: "tea-a", EnvironmentID: e.ID})
-		admin.Databases = dbs
-		dev := &Service{Base: &core.Base{Authz: developerChecker{}}, Store: st, Databases: dbs}
-		if _, err := dev.SetDatabases(ctx, e.ID, nil); !errors.Is(err, core.ErrForbidden) {
-			t.Fatalf("developer SetDatabases on ACL-bearing environment = %v, want ErrForbidden", err)
-		}
-		if got := dbs.dbs["dpg-one"].EnvironmentID; got != id.EnvironmentStorageID(e.ID) {
-			t.Fatalf("refused database-link mutation changed environmentID: got %q, want %q", got, id.EnvironmentStorageID(e.ID))
-		}
-	})
+		t.Run("service links, "+status, func(t *testing.T) {
+			st, admin, e := newFixture(t, status)
+			if _, err := admin.SetServices(ctx, e.ID, []string{"web"}); err != nil {
+				t.Fatalf("admin SetServices: %v", err)
+			}
+			dev, _ := newServiceWithClient(st, sampleApp("web"))
+			dev.Authz = developerChecker{}
+			_, err := dev.SetServices(ctx, e.ID, nil)
+			check(t, "SetServices", err)
+			members, err := st.ListEnvironmentServices(ctx, e.ID, e.ProjectID)
+			if err != nil || (len(members) == 1) != refused {
+				t.Fatalf("members after the service-link mutation = %v (%v), want web kept %v", members, err, refused)
+			}
+		})
 
-	t.Run("project cascade", func(t *testing.T) {
-		st, _, e := newFixture(t)
-		dev := &Service{Base: &core.Base{Authz: developerChecker{}}, Store: st}
-		if err := (&ProjectMemberClearer{dev}).ClearMembersForProject(ctx, e.ProjectID); !errors.Is(err, core.ErrForbidden) {
-			t.Fatalf("developer project cascade on ACL-bearing environment = %v, want ErrForbidden", err)
-		}
-		if _, err := st.GetEnvironment(ctx, e.ID); err != nil {
-			t.Fatalf("refused project cascade removed environment: %v", err)
-		}
-	})
+		t.Run("database links, "+status, func(t *testing.T) {
+			st, admin, e := newFixture(t, status)
+			dbs := newDatabaseIndex()
+			dbs.add(postgres.PostgresView{ID: "dpg-one", OwnerID: "tea-a", EnvironmentID: e.ID})
+			admin.Databases = dbs
+			dev := &Service{Base: &core.Base{Authz: developerChecker{}}, Store: st, Databases: dbs}
+			_, err := dev.SetDatabases(ctx, e.ID, nil)
+			check(t, "SetDatabases", err)
+			if got := dbs.dbs["dpg-one"].EnvironmentID; (got == id.EnvironmentStorageID(e.ID)) != refused {
+				t.Fatalf("environmentID after the database-link mutation = %q, want kept %v", got, refused)
+			}
+		})
+
+		t.Run("project cascade, "+status, func(t *testing.T) {
+			st, _, e := newFixture(t, status)
+			dev, _ := newServiceWithClient(st, sampleApp("web"))
+			dev.Authz = developerChecker{}
+			check(t, "project cascade", (&ProjectMemberClearer{dev}).ClearMembersForProject(ctx, e.ProjectID))
+			if _, err := st.GetEnvironment(ctx, e.ID); refused && err != nil {
+				t.Fatalf("refused project cascade removed environment: %v", err)
+			}
+		})
+	}
 }
 
 // --- ipAllowList propagation (t006) ---
@@ -960,7 +988,7 @@ func TestACLBearingIgnoresTheAllowAllDefaultAndCountsDenyAll(t *testing.T) {
 		{"protected", store.Environment{ProtectedStatus: ProtectedStatusProtected, IPAllowList: core.DefaultEnvironmentAllowList()}, true},
 		{"isolated", store.Environment{NetworkIsolationEnabled: true, IPAllowList: core.DefaultEnvironmentAllowList()}, true},
 	} {
-		if got := aclBearing(tc.env); got != tc.want {
+		if got := tc.env.ACLBearing(); got != tc.want {
 			t.Errorf("%s: aclBearing = %v, want %v", tc.name, got, tc.want)
 		}
 	}

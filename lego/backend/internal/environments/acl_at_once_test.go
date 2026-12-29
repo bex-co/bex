@@ -19,13 +19,16 @@ package environments
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/graphql-go/graphql"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -347,36 +350,136 @@ func TestAnIsolationChangeWaitsNoLongerThanAnother(t *testing.T) {
 	})
 }
 
-// An update takes the permission that the environment needs when it is written.
-func TestAnUpdateIsJudgedOnTheEnvironmentItChanges(t *testing.T) {
-	open, notIsolated, everyone := ProtectedStatusUnprotected, false, []core.IPAllowListEntry{{CIDRBlock: "0.0.0.0/0"}}
-	patch := EnvironmentPatch{ProtectedStatus: &open, NetworkIsolationEnabled: &notIsolated, IPAllowList: &everyone}
-	for setting, restrict := range aclSettings() {
-		t.Run(setting, func(t *testing.T) {
-			for _, admin := range []bool{false, true} {
-				var st *atOnceStore
-				svc, _, _, rows, id := environmentWithMembers(t, func(f *fakeStore) EnvironmentStore {
-					st = &atOnceStore{EnvironmentStore: f}
-					return st
-				})
-				svc.Authz = roleChecker{map[string]bool{core.RelCanView: true, core.RelCanCreate: true, core.RelCanManage: admin}}
-				var restricted store.Environment
-				st.beforeWrite = sync.OnceFunc(func() {
-					var err error
-					if _, restricted, err = rows.UpdateEnvironmentACL(t.Context(), ids.EnvironmentStorageID(id), restrict.acl()); err != nil {
+// ipRulesWrites is each way to set an environment's inbound IP rules to
+// 10.0.0.0/8: one that names nothing else, and one that sends its other two
+// settings too, as Render's Terraform provider does and setEnvironmentACL must.
+func ipRulesWrites() map[string]map[string]func(t *testing.T, svc *Service, id string) error {
+	every := map[string]any{"protectedStatus": "unprotected", "networkIsolationEnabled": false, "ipAllowList": office}
+	writes := map[string]map[string]func(*testing.T, *Service, string) error{
+		"alone": {},
+		"with the other settings": {
+			"REST /acl": func(t *testing.T, svc *Service, id string) error {
+				return updateSurfaces["REST"](t, svc, id+"/acl", every)
+			},
+			"GraphQL setEnvironmentACL": func(_ *testing.T, svc *Service, id string) error {
+				_, err := svc.GraphQLMutation()["setEnvironmentACL"].Resolve(graphql.ResolveParams{Context: ctxAs("user-a"), Args: map[string]any{
+					"id": id, "protectedStatus": "unprotected", "networkIsolationEnabled": false, "ipAllowList": []any{"10.0.0.0/8"},
+				}})
+				return err
+			},
+		},
+	}
+	for surface, update := range updateSurfaces {
+		writes["alone"][surface] = func(t *testing.T, svc *Service, id string) error {
+			return update(t, svc, id, map[string]any{"ipAllowList": office})
+		}
+		writes["with the other settings"][surface] = func(t *testing.T, svc *Service, id string) error {
+			return update(t, svc, id, every)
+		}
+	}
+	return writes
+}
+
+// A write of an environment's inbound IP rules takes the permission that the
+// environment asks when it is written: an Admin's change that lands between the
+// caller's check and the write holds against a Developer when it protects the
+// environment, and when the Developer's write would undo it (w6/m1175).
+func TestAWriteOfIPRulesIsJudgedOnTheEnvironmentItChanges(t *testing.T) {
+	for sent, surfaces := range ipRulesWrites() {
+		for surface, write := range surfaces {
+			for setting, meanwhile := range aclSettings() {
+				for _, admin := range []bool{false, true} {
+					role := map[bool]string{false: "Developer", true: "Admin"}[admin]
+					t.Run(fmt.Sprintf("%s, %s, %s meanwhile, %s", surface, sent, setting, role), func(t *testing.T) {
+						var st *atOnceStore
+						svc, _, _, rows, id := environmentWithMembers(t, func(f *fakeStore) EnvironmentStore {
+							st = &atOnceStore{EnvironmentStore: f}
+							return st
+						})
+						svc.Authz = roleChecker{map[string]bool{core.RelCanView: true, core.RelCanCreate: true, core.RelCanManage: admin}}
+						row := ids.EnvironmentStorageID(id)
+						var changed store.Environment
+						st.beforeWrite = sync.OnceFunc(func() {
+							var err error
+							if _, changed, err = rows.UpdateEnvironmentACL(t.Context(), row, meanwhile.acl()); err != nil {
+								t.Error(err)
+							}
+						})
+						err := write(t, svc, id)
+						if changed.ID == "" {
+							t.Fatal("the other change did not land before the write")
+						}
+						got := rows.envs[row]
+						refused := !admin && (setting == "protection" || setting == "isolation" && sent != "alone")
+						if refused {
+							if !errors.Is(err, core.ErrForbidden) || fmt.Sprint(got) != fmt.Sprint(changed) {
+								t.Fatalf("the write = %v and left %+v, want it refused and %+v kept", err, got, changed)
+							}
+							// REST and MCP answers are reduced to the sentinel above.
+							if strings.HasPrefix(surface, "GraphQL") && placementRefused(err) != (setting == "protection") {
+								t.Fatalf("the write = %v, want %s only for a protected environment", err, core.ProtectedPlacementCode)
+							}
+							return
+						}
+						if err != nil || len(got.IPAllowList) != 1 || got.IPAllowList[0].CIDRBlock != "10.0.0.0/8" {
+							t.Fatalf("the write = %v and left %+v, want its rules saved", err, got)
+						}
+						if sent == "alone" && (got.ProtectedStatus != changed.ProtectedStatus || got.NetworkIsolationEnabled != changed.NetworkIsolationEnabled) {
+							t.Fatalf("the write left %+v, want the other change %+v kept", got, changed)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// protectsMeanwhile is a store on which an Admin protects the environment right
+// after a call has read it, before that call writes.
+type protectsMeanwhile struct {
+	*fakeStore
+	protect func()
+}
+
+func (s *protectsMeanwhile) ListEnvironments(ctx context.Context, projectID string) ([]store.Environment, error) {
+	envs, err := s.fakeStore.ListEnvironments(ctx, projectID)
+	s.protect()
+	return envs, err
+}
+
+// A Developer's delete that an Admin's protection overtakes deletes nothing,
+// whether or not the environment is isolated or IP-restricted.
+func TestADeleteIsJudgedOnTheEnvironmentItDeletes(t *testing.T) {
+	protected := ProtectedStatusProtected
+	for name, start := range map[string]EnvironmentPatch{"open": {}, "isolated": aclSettings()["isolation"], "IP-restricted": aclSettings()["IP rules"]} {
+		for verb, remove := range map[string]func(*Service, context.Context, string) error{"Delete": (*Service).Delete, "DeleteIfEmpty": (*Service).DeleteIfEmpty} {
+			t.Run(verb+" of an "+name+" one", func(t *testing.T) {
+				rows := newFakeStore()
+				rows.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+				rows.addSibling("prj-1")
+				st := &protectsMeanwhile{fakeStore: rows, protect: func() {}}
+				svc, _ := newServiceWithClient(st)
+				e, err := svc.Create(ctxAs("user-a"), "prj-1", "staging")
+				if err != nil {
+					t.Fatal(err)
+				}
+				row := ids.EnvironmentStorageID(e.ID)
+				if _, _, err := rows.UpdateEnvironmentACL(t.Context(), row, start.acl()); err != nil {
+					t.Fatal(err)
+				}
+				svc.Authz = developerChecker{}
+				st.protect = sync.OnceFunc(func() {
+					if _, _, err := rows.UpdateEnvironmentACL(t.Context(), row, store.EnvironmentACLPatch{ProtectedStatus: &protected}); err != nil {
 						t.Error(err)
 					}
 				})
-				_, err := svc.Update(ctxAs("user-a"), id, patch)
-				got := rows.envs[restricted.ID]
-				if !admin {
-					if !errors.Is(err, core.ErrForbidden) || !got.ACLBearing() {
-						t.Errorf("a developer's update = %v and left %+v, want a refusal and the restriction kept", err, got)
-					}
-				} else if err != nil || got.ACLBearing() {
-					t.Errorf("an admin's update = %v and left %+v, want it saved", err, got)
+				if err := remove(svc, ctxAs("user-a"), e.ID); !errors.Is(err, core.ErrForbidden) {
+					t.Fatalf("%s = %v, want ErrForbidden", verb, err)
 				}
-			}
-		})
+				if got, ok := rows.envs[row]; !ok || !got.AdminManaged() {
+					t.Fatalf("the refused delete left %+v, want the protected environment", got)
+				}
+			})
+		}
 	}
 }

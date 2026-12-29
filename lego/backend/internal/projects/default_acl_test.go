@@ -59,20 +59,24 @@ func (g aclRecordingGroupings) SetEnvironmentACL(_ context.Context, _, status st
 // w9/106: Render's Terraform provider creates every render_project with
 // protectedStatus and networkIsolationEnabled on each environment, "unprotected"
 // and false unless configured. A developer, and so every API key, gets the 201
-// Render answers; an environment that restricts access still needs an
-// administrator.
-func TestDeveloperCreatesAProjectWhoseEnvironmentsStateTheDefaults(t *testing.T) {
+// Render answers, inbound IP rules included (w6/m1175); one that starts
+// protected or isolated still needs an administrator.
+func TestDeveloperCreatesAProjectWithUnprotectedEnvironments(t *testing.T) {
+	office := []core.IPAllowListEntry{{CIDRBlock: "10.0.0.0/8", Description: "office"}}
 	for _, tc := range []struct {
 		name        string
 		environment string
 		want        int
+		wantList    []core.IPAllowListEntry
 	}{
-		{"the provider's defaults", `{"name":"prod","protectedStatus":"unprotected","networkIsolationEnabled":false}`, http.StatusCreated},
-		{"an allow-all list", `{"name":"prod","protectedStatus":"unprotected","networkIsolationEnabled":false,"ipAllowList":[{"cidrBlock":"0.0.0.0/0","description":"everywhere"}]}`, http.StatusCreated},
-		{"protected", `{"name":"prod","protectedStatus":"protected","networkIsolationEnabled":false}`, http.StatusForbidden},
-		{"isolated", `{"name":"prod","protectedStatus":"unprotected","networkIsolationEnabled":true}`, http.StatusForbidden},
-		{"a narrowing list", `{"name":"prod","ipAllowList":[{"cidrBlock":"10.0.0.0/8","description":"office"}]}`, http.StatusForbidden},
-		{"deny-all", `{"name":"prod","ipAllowList":[]}`, http.StatusForbidden},
+		{"the provider's defaults", `{"name":"prod","protectedStatus":"unprotected","networkIsolationEnabled":false}`, http.StatusCreated, core.DefaultEnvironmentAllowList()},
+		{"an allow-all list", `{"name":"prod","protectedStatus":"unprotected","networkIsolationEnabled":false,"ipAllowList":[{"cidrBlock":"0.0.0.0/0","description":"everywhere"}]}`, http.StatusCreated, []core.IPAllowListEntry{{CIDRBlock: "0.0.0.0/0", Description: "everywhere"}}},
+		{"protected", `{"name":"prod","protectedStatus":"protected","networkIsolationEnabled":false}`, http.StatusForbidden, nil},
+		{"isolated", `{"name":"prod","protectedStatus":"unprotected","networkIsolationEnabled":true}`, http.StatusForbidden, nil},
+		{"protected with a narrowing list", `{"name":"prod","protectedStatus":"protected","ipAllowList":[{"cidrBlock":"10.0.0.0/8","description":"office"}]}`, http.StatusForbidden, nil},
+		{"isolated with a narrowing list", `{"name":"prod","networkIsolationEnabled":true,"ipAllowList":[{"cidrBlock":"10.0.0.0/8","description":"office"}]}`, http.StatusForbidden, nil},
+		{"a narrowing list", `{"name":"prod","ipAllowList":[{"cidrBlock":"10.0.0.0/8","description":"office"}]}`, http.StatusCreated, office},
+		{"deny-all", `{"name":"prod","ipAllowList":[]}`, http.StatusCreated, []core.IPAllowListEntry{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &aclRecordingTxStore{fakeProjectStore: newFakeProjectStore()}
@@ -100,11 +104,8 @@ func TestDeveloperCreatesAProjectWhoseEnvironmentsStateTheDefaults(t *testing.T)
 				t.Fatalf("created projects %+v with settings %+v, want one of each", ps, st.saved)
 			}
 			got := st.saved[0]
-			if got.status != core.ProtectedStatusUnprotected || got.isolated || core.EnvironmentACLBearing(got.status, got.isolated, got.allowList) {
-				t.Fatalf("saved %+v, want unprotected and open", got)
-			}
-			if !strings.Contains(tc.environment, "ipAllowList") && !slices.Equal(got.allowList, core.DefaultEnvironmentAllowList()) {
-				t.Fatalf("an omitted list saved %+v, want the seeded allow-all rules", got.allowList)
+			if got.status != core.ProtectedStatusUnprotected || got.isolated || got.allowList == nil || !slices.Equal(got.allowList, tc.wantList) {
+				t.Fatalf("saved %+v, want unprotected with %+v", got, tc.wantList)
 			}
 		})
 	}

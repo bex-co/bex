@@ -83,7 +83,7 @@ func RetryPlacementClear[T client.Object](ctx context.Context, fetch func() (T, 
 // PlacementChanged refuses a move whose resource is no longer in the
 // environment the caller observed — and authorized leaving (w4/m232). The
 // caller's optimistic-lock patch makes the compare and the write one step, so
-// a concurrent move into an ACL-bearing environment is refused, not undone.
+// a concurrent move into a protected environment is refused, not undone.
 func PlacementChanged(current, expected string) error {
 	if current == expected {
 		return nil

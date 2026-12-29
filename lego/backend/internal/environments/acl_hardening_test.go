@@ -148,9 +148,10 @@ func TestEnvironmentMutationsCheckExistenceBeforeValidation(t *testing.T) {
 	})
 }
 
-// w34-routine/234: ACL-bearing CreateWithACL, Update, SetACL, and Delete must
-// use uncached AuthorizeFreshOn so a recently demoted Admin cannot unprotect
-// or destroy an environment within OpenFGA's positive cache window.
+// w34-routine/234: CreateWithACL of a protected environment, and Update, SetACL
+// and Delete of one, must use uncached AuthorizeFreshOn so a recently demoted
+// Admin cannot unprotect or destroy an environment within OpenFGA's positive
+// cache window.
 func TestEnvironmentACLMutationsUseAuthorizeFreshOn(t *testing.T) {
 	setup := func() (*Service, *fakeStore) {
 		st := newFakeStore()
@@ -184,7 +185,7 @@ func TestEnvironmentACLMutationsUseAuthorizeFreshOn(t *testing.T) {
 		}
 	})
 
-	t.Run("Update ACL-bearing refused", func(t *testing.T) {
+	t.Run("Update of a protected one refused", func(t *testing.T) {
 		svc, st := setup()
 		unprot := ProtectedStatusUnprotected
 		if _, err := svc.Update(ctxAs("user-a"), "env-prod", EnvironmentPatch{ProtectedStatus: &unprot}); !errors.Is(err, core.ErrForbidden) {
@@ -195,7 +196,7 @@ func TestEnvironmentACLMutationsUseAuthorizeFreshOn(t *testing.T) {
 		}
 	})
 
-	t.Run("CreateWithACL ACL-bearing refused", func(t *testing.T) {
+	t.Run("CreateWithACL protected refused", func(t *testing.T) {
 		svc, st := setup()
 		if _, err := svc.CreateWithACL(ctxAs("user-a"), CreateEnvironmentRequest{
 			ProjectID:       "prj-1",
@@ -209,7 +210,7 @@ func TestEnvironmentACLMutationsUseAuthorizeFreshOn(t *testing.T) {
 		}
 	})
 
-	t.Run("Delete ACL-bearing refused", func(t *testing.T) {
+	t.Run("Delete of a protected one refused", func(t *testing.T) {
 		svc, st := setup()
 		if err := svc.Delete(ctxAs("user-a"), "env-prod"); !errors.Is(err, core.ErrForbidden) {
 			t.Fatalf("Delete(protected) with stale manage = %v, want ErrForbidden", err)
@@ -260,14 +261,15 @@ func (c aclCredential) check(t *testing.T, svc *Service, what string, err error)
 	}
 }
 
-// w31/276: ACL-bearing environment mutations (SetACL, ACL-bearing Update,
-// ACL-bearing CreateWithACL, and Delete of an ACL-bearing environment) enforce
+// w31/276: writes over an environment that restricts access (SetACL, an Update
+// or CreateWithACL that restricts it, and its Delete), whatever role they ask
+// (w6/m1175), enforce
 // AuthorizeExportClass, blocking delegated third-party OAuth 2.1 bex.write
 // tokens and unattributed legacy API keys while admitting direct human
 // sessions, first-party platform OAuth clients, and attributed Admin API keys,
 // and leaving plain non-ACL mutations open. Renaming a protected environment,
-// creating in one, and taking a resource out of an ACL-bearing one ask the
-// same.
+// creating in one, and taking a resource out of one that restricts access ask
+// the same.
 func TestEnvironmentACLMutationsEnforceAuthorizeExportClass(t *testing.T) {
 	setup := func() (*Service, *fakeStore) {
 		st := newFakeStore()

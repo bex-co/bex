@@ -19,7 +19,6 @@ package environments
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/utils/ptr"
@@ -188,28 +187,28 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 	if err != nil {
 		return EnvironmentPatch{}, err
 	}
+	patch := EnvironmentPatch{
+		Name:                    in.Name,
+		ProtectedStatus:         in.ProtectedStatus,
+		NetworkIsolationEnabled: in.NetworkIsolationEnabled,
+	}
 	allowListPatch, allowErr := core.ResolveAllowListPatch(in.IPAllowList, in.IPAllowListCidrs)
 	if allowErr != nil {
-		if aclBearing(e) ||
-			(in.ProtectedStatus != nil && *in.ProtectedStatus == ProtectedStatusProtected) ||
-			(in.NetworkIsolationEnabled != nil && *in.NetworkIsolationEnabled) ||
-			(in.IPAllowList != nil && core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, *in.IPAllowList)) ||
-			(in.IPAllowListCidrs != nil && core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, core.AllowListFromCIDRs(*in.IPAllowListCidrs))) {
-			if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
-				return EnvironmentPatch{}, err
-			}
-			if err := s.authorizeWorkspaceACLPolicy(authCtx, e.TenantID); err != nil {
+		// Refused, but only to a caller who may make the change, whichever of
+		// the two lists it meant.
+		lists := []*[]core.IPAllowListEntry{in.IPAllowList}
+		if in.IPAllowListCidrs != nil {
+			lists = append(lists, new(core.AllowListFromCIDRs(*in.IPAllowListCidrs)))
+		}
+		for _, list := range lists {
+			patch.IPAllowList = list
+			if _, err := s.authorizePatch(authCtx, e, patch); err != nil {
 				return EnvironmentPatch{}, err
 			}
 		}
 		return EnvironmentPatch{}, allowErr
 	}
-	patch := EnvironmentPatch{
-		Name:                    in.Name,
-		ProtectedStatus:         in.ProtectedStatus,
-		NetworkIsolationEnabled: in.NetworkIsolationEnabled,
-		IPAllowList:             allowListPatch,
-	}
+	patch.IPAllowList = allowListPatch
 	hasUpdate := patch.Name != nil || patch.hasACL()
 	hasMembers := in.ServiceIDs != nil || in.DatabaseIDs != nil || in.KeyValueIDs != nil || in.EnvGroupIDs != nil
 	if !hasUpdate && !hasMembers {
@@ -238,29 +237,11 @@ func (s *Service) preflightEnvironmentPatchUpdate(authCtx context.Context, e sto
 	// Mirror Update's order exactly (service.go): every authorization
 	// check runs before input validation, so an unauthorized caller
 	// never gets a 400 for a name or ACL the server would refuse only
-	// after the admin requirement is judged. The protected-rename
-	// check compares the trimmed name, as Update does, so re-sending
-	// the current name stays can_create (w9/106) and an invalid new
-	// name on a protected environment is refused as admin-required,
-	// not as a bad name.
-	checkedManage := false
-	if patch.Name != nil && strings.TrimSpace(*patch.Name) != e.Name && e.ProtectedStatus == ProtectedStatusProtected {
-		checkedManage = true
-		if err := s.authorizeProtectedModify(authCtx, "environments.Update", e); err != nil {
-			return store.Environment{}, err
-		}
+	// after the admin requirement is judged.
+	if _, err := s.authorizePatch(authCtx, e, patch); err != nil {
+		return store.Environment{}, err
 	}
 	proposed := patch.acl().Apply(e)
-	if patch.hasACL() && (aclBearing(e) || aclBearing(proposed)) {
-		if !checkedManage {
-			if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
-				return store.Environment{}, err
-			}
-		}
-		if err := s.authorizeWorkspaceACLPolicy(authCtx, e.TenantID); err != nil {
-			return store.Environment{}, err
-		}
-	}
 	if patch.Name != nil {
 		trimmed, err := validateEnvironmentName(*patch.Name)
 		if err != nil {
@@ -300,7 +281,7 @@ func (s *Service) preflightEnvironmentPatchMembers(authCtx context.Context, in u
 	if err := s.authorizeMembershipChange(authCtx, e); err != nil {
 		return err
 	}
-	if aclBearing(proposed) && !aclBearing(e) {
+	if proposed.Access().Gate() > e.Access().Gate() {
 		if err := s.authorizeMembershipChange(authCtx, proposed); err != nil {
 			return err
 		}

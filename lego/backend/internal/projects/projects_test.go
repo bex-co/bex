@@ -847,7 +847,7 @@ func TestDeleteAbortsBeforeRemovingProjectIfEnvironmentClearFails(t *testing.T) 
 	}
 }
 
-// Inline ACL creation retains the admin gate of standalone environment creation.
+// An inline environment asks what creating it alone does.
 type denyManageChecker struct{}
 
 func (denyManageChecker) Check(_ context.Context, _, relation, _ string) (bool, error) {
@@ -866,7 +866,7 @@ func TestCreateInlineEnvironmentValidationAndAuthorization(t *testing.T) {
 		{"invalid CIDR", EnvironmentInput{Name: "prod", IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "invalid"}}}, false, core.ErrBadRequest},
 		{"protected", EnvironmentInput{Name: "prod", ProtectedStatus: core.ProtectedStatusProtected}, true, core.ErrForbidden},
 		{"isolated", EnvironmentInput{Name: "prod", NetworkIsolationEnabled: true}, true, core.ErrForbidden},
-		{"deny all", EnvironmentInput{Name: "prod", IPAllowList: []core.IPAllowListEntry{}}, true, core.ErrForbidden},
+		{"protected with a list", EnvironmentInput{Name: "prod", ProtectedStatus: core.ProtectedStatusProtected, IPAllowList: []core.IPAllowListEntry{}}, true, core.ErrForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeProjectStore()

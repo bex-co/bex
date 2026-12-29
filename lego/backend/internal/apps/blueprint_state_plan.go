@@ -1558,12 +1558,12 @@ func (r *blueprintActionResolver) planEnvGroupMove(ctx context.Context, action *
 
 // refuseEnvironmentExit refuses, at action's resource, a move out of
 // environmentID that the apply's exit guard refuses (environments'
-// loadExitGuard, w4/m232): leaving a protected, isolated or allow-listed
-// environment is its workspace Admin's. The plan asks the guard the writers
-// ask, so a refused exit is refused before the sync's first write rather than
-// at the resource's, after the stack's earlier resources (w22/m1210). A push's
-// move out of a protected environment is left to requireStackReach, which every
-// apply asks before its first write too and which says what an Admin does.
+// loadExitGuard, w4/m232): leaving a protected environment is its workspace
+// Admins'. The plan asks the guard the writers ask, so a refused exit is
+// refused before the sync's first write rather than at the resource's, after
+// the stack's earlier resources (w22/m1210). A push's move out of a protected
+// environment is left to requireStackReach, which every apply asks before its
+// first write too and which says what an Admin does.
 func (r *blueprintActionResolver) refuseEnvironmentExit(ctx context.Context, action *BlueprintPlanAction, environmentID string) error {
 	if environmentID == "" || r.service == nil {
 		return nil

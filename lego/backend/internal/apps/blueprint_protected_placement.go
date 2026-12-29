@@ -374,7 +374,7 @@ func (s *Service) blueprintEnvironmentPlacements(ctx context.Context, snap *work
 		if !ok {
 			continue
 		}
-		out.protected[e.ID] = e.ProtectedStatus == core.ProtectedStatusProtected
+		out.protected[e.ID] = e.AdminManaged()
 		out.envLabels[e.ID] = name + " / " + e.Name
 		byName[name][e.Name] = e
 	}

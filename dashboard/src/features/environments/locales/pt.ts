@@ -48,8 +48,6 @@ const ptEnvironments: Record<string, string> = {
     "Não foi possível mover os serviços. Tente novamente daqui a pouco. Desculpe!",
   "environments.moveFailed_many":
     "Não foi possível mover os serviços. Tente novamente daqui a pouco. Desculpe!",
-  "environments.moveNeedsAdmin":
-    "Somente um administrador pode tirá-lo de {environment}.",
   "environments.moveRefreshFailed":
     "Não foi possível atualizar onde os serviços estão agora. Tente novamente ou recarregue antes de movê-los de novo.",
   "environments.movedServiceInto":
@@ -213,7 +211,7 @@ const ptEnvironments: Record<string, string> = {
     "Este ambiente contém o grupo de sandbox padrão. Primeiro, torne outro grupo o padrão.",
   "environments.deleteCardDenied": "Exclusão do ambiente",
   "environments.protectedDeleteAdminOnly":
-    "Somente um administrador pode excluir um ambiente protegido ou um com isolamento de rede ou regras de IP de entrada.",
+    "Somente um administrador pode excluir um ambiente protegido.",
   "environments.newMenuTrigger": "Novo",
   "environments.newMenuCreateNew": "Criar novo",
   "environments.newMenuEnvGroup": "Grupo de ambiente",

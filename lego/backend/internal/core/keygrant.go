@@ -309,7 +309,8 @@ var KeyActions = []KeyActionInfo{
 // mandates a single level and the creator ceiling (I6) keeps the stronger
 // verbs to an Admin's key:
 //   - Projects Read & write needs only a Developer's can_create, while
-//     configuring protected environments / ACLs stays Admin-only (can_manage).
+//     protecting or isolating an environment, and changing a protected one,
+//     stay Admin-only (can_manage).
 //   - Sandbox lifecycle and snapshots Read & write needs only a Developer's
 //     can_create, while updating a sandbox group (its concurrency limit, or
 //     the dashboard's rename) stays Admin-only (can_manage): Render's SDK

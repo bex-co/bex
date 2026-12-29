@@ -51,7 +51,7 @@ func (c *roleMapChecker) CheckFresh(ctx context.Context, subject, relation, obje
 
 // TestProjectAndEnvironmentDeleteSafetyAcrossSurfacesPG verifies w2/m811 end
 // to end across real Postgres and composed REST, GraphQL, and MCP servers:
-//  1. A non-Admin Developer targeting an ACL-bearing environment (or project
+//  1. A non-Admin Developer targeting a protected environment (or project
 //     containing one) gets 403 FORBIDDEN with a denied can_manage audit row
 //     ahead of 409 LAST_ENVIRONMENT, ENVIRONMENT_NOT_EMPTY, PROJECT_NOT_EMPTY,
 //     and default_sandbox_group_not_deletable (w31/488, w31/493).

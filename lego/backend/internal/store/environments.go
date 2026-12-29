@@ -58,9 +58,21 @@ type Environment struct {
 
 // ACLBearing reports whether e is protected, isolated or IP-restricted
 // (core.EnvironmentACLBearing): a resource joining it would change who may
-// change it or how it is reached.
+// change it or how it is reached. Whether e is an Admin's to change is
+// AdminManaged's to say.
 func (e Environment) ACLBearing() bool {
 	return core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, e.IPAllowList)
+}
+
+// AdminManaged reports whether e is its workspace Admins' to change
+// (core.EnvironmentAdminManaged).
+func (e Environment) AdminManaged() bool {
+	return core.EnvironmentAdminManaged(e.ProtectedStatus)
+}
+
+// Access is e's access settings.
+func (e Environment) Access() core.EnvironmentAccess {
+	return core.EnvironmentAccess{ProtectedStatus: e.ProtectedStatus, NetworkIsolationEnabled: e.NetworkIsolationEnabled, IPAllowList: e.IPAllowList}
 }
 
 const environmentColumns = `id, project_id, tenant_id, name, created_at, updated_at, protected_status, network_isolation_enabled, ip_allow_list`
@@ -145,14 +157,16 @@ type EnvironmentACLPatch struct {
 	ProtectedStatus         *string
 	NetworkIsolationEnabled *bool
 	IPAllowList             *[]core.IPAllowListEntry
-	// IfOpen refuses, with ErrEnvironmentRestricted, an environment that
-	// restricts access (ACLBearing) when it is written.
-	IfOpen bool
+	// Passed is the gate the caller passed for this change to the environment as
+	// it read it. The write refuses with ErrEnvironmentRestricted when the
+	// change asks for more on the row it finds. Nil asks nothing.
+	Passed *core.EnvironmentGate
 }
 
-// ErrEnvironmentRestricted is an EnvironmentACLPatch.IfOpen that found the
-// environment restricted since the caller read it. Nothing was written.
-var ErrEnvironmentRestricted = errors.New("the environment restricts access now")
+// ErrEnvironmentRestricted is a write whose change asks for more than
+// EnvironmentACLPatch.Passed, because the environment's settings changed since
+// the caller read it. Nothing was written.
+var ErrEnvironmentRestricted = fmt.Errorf("%w: the environment's access settings changed since they were read", ErrConflict)
 
 // Apply is e with the settings p names. An empty protected status, from before
 // the column, reads as unprotected.
@@ -168,6 +182,14 @@ func (p EnvironmentACLPatch) Apply(e Environment) Environment {
 		e.IPAllowList = *p.IPAllowList
 	}
 	return e
+}
+
+// Outgrown reports whether p's change of the settings found asks for more than
+// the gate its caller passed. A write asks it under the environment's row lock,
+// so that an Admin's protection or isolation that landed since the caller was
+// judged holds against it.
+func (p EnvironmentACLPatch) Outgrown(found Environment) bool {
+	return p.Passed != nil && found.Access().ChangeGate(p.Apply(found).Access()) > *p.Passed
 }
 
 // UpdateEnvironmentACL writes the access settings patch names and no other, so
@@ -192,7 +214,7 @@ func updateEnvironmentACL(ctx context.Context, tx pgx.Tx, id string, patch Envir
 	if err != nil {
 		return Environment{}, Environment{}, err
 	}
-	if patch.IfOpen && before.ACLBearing() {
+	if patch.Outgrown(before) {
 		return Environment{}, Environment{}, ErrEnvironmentRestricted
 	}
 	next := patch.Apply(before)

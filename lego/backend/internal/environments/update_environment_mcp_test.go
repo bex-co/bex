@@ -27,6 +27,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -396,7 +397,6 @@ func TestUpdateEnvironmentMCPAuthorizesBeforeAllowListConflict(t *testing.T) {
 		}{
 			{"denied", roleChecker{allow: map[string]bool{}}},
 			{"viewer", roleChecker{allow: map[string]bool{core.RelCanView: true}}},
-			{"developer lacking can_manage on ACL-bearing conflict", roleChecker{allow: map[string]bool{core.RelCanView: true, core.RelCanCreate: true}}},
 		} {
 			_, id, cs, sink := newEnv(t, tc.authz)
 			isErr, text := callTool(t, cs, conflictArgs(id))
@@ -405,6 +405,19 @@ func TestUpdateEnvironmentMCPAuthorizesBeforeAllowListConflict(t *testing.T) {
 			}
 			assertDeniedAudit(t, sink, tc.name)
 		}
+	})
+
+	t.Run("a developer on a protected environment is refused before the conflict", func(t *testing.T) {
+		svc, id, cs, sink := newEnv(t, roleChecker{allow: map[string]bool{core.RelCanView: true, core.RelCanCreate: true}})
+		protected := ProtectedStatusProtected
+		if _, _, err := svc.Store.UpdateEnvironmentACL(ctx, ids.EnvironmentStorageID(id), store.EnvironmentACLPatch{ProtectedStatus: &protected}); err != nil {
+			t.Fatal(err)
+		}
+		isErr, text := callTool(t, cs, conflictArgs(id))
+		if !isErr || !strings.Contains(text, core.ProtectedPlacementCode) {
+			t.Errorf("developer => isErr=%v text=%q, want %s", isErr, text, core.ProtectedPlacementCode)
+		}
+		assertDeniedAudit(t, sink, "developer")
 	})
 
 	t.Run("authorized admin on nonexistent environment gets NOT_FOUND", func(t *testing.T) {

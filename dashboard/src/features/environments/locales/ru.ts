@@ -51,8 +51,6 @@ const ruEnvironments: Record<string, string> = {
     "Перенос не удался. Попробуйте ещё раз чуть позже. Извините!",
   "environments.moveFailed_few":
     "Перенос не удался. Попробуйте ещё раз чуть позже. Извините!",
-  "environments.moveNeedsAdmin":
-    "Вывести его из {environment} может только администратор.",
   "environments.moveRefreshFailed":
     "Не удалось обновить, где сейчас находятся сервисы. Повторите попытку или перезагрузите страницу, прежде чем переносить их снова.",
   "environments.movedServiceInto":
@@ -220,7 +218,7 @@ const ruEnvironments: Record<string, string> = {
     "Это окружение содержит группу песочниц по умолчанию. Сначала сделайте группой по умолчанию другую группу.",
   "environments.deleteCardDenied": "Удаление окружения",
   "environments.protectedDeleteAdminOnly":
-    "Только администратор может удалить защищённое окружение или окружение с изоляцией сети или правилами входящих IP.",
+    "Только администратор может удалить защищённое окружение.",
   "environments.newMenuTrigger": "Создать",
   "environments.newMenuCreateNew": "Создать",
   "environments.newMenuEnvGroup": "Группа окружения",

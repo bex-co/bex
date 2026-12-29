@@ -31,9 +31,9 @@ import (
 )
 
 // w4/m232: the round-22 fix gated membership changes on the environment being
-// edited, but a write on ANOTHER environment that pulls a member out of an
-// ACL-bearing one stripped its protection with no check on that source. A move
-// out of an ACL-bearing environment needs its fresh can_manage on every path.
+// edited, but a write on ANOTHER environment that pulls a member out of a
+// protected one stripped its protection with no check on that source. A move
+// out of a protected environment needs its fresh can_manage on every path.
 
 type exitFixture struct {
 	st                *fakeStore
@@ -85,7 +85,7 @@ func (f exitFixture) servicesIn(t *testing.T, e store.Environment) []string {
 	return members
 }
 
-func TestPullingAServiceOutOfAnACLBearingEnvironmentNeedsItsAdmin(t *testing.T) {
+func TestPullingAServiceOutOfAProtectedEnvironmentNeedsItsAdmin(t *testing.T) {
 	ctx := ctxAs("user-a")
 	f := newExitFixture(t)
 
@@ -112,7 +112,7 @@ func TestPullingAServiceOutOfAnACLBearingEnvironmentNeedsItsAdmin(t *testing.T) 
 	}
 }
 
-func TestPullingADatastoreOrGroupOutOfAnACLBearingEnvironmentNeedsItsAdmin(t *testing.T) {
+func TestPullingADatastoreOrGroupOutOfAProtectedEnvironmentNeedsItsAdmin(t *testing.T) {
 	ctx := ctxAs("user-a")
 	for _, kind := range []string{"database", "key value", "env group"} {
 		t.Run(kind, func(t *testing.T) {
@@ -205,7 +205,7 @@ func TestADatastoreMovedSinceItWasListedIsRefusedNotPulledOut(t *testing.T) {
 
 // TestTheExitGuardFailsClosedOnAnEnvironmentItDidNotLoad: the guard is built
 // before the write, so an environment created since is unknown to it and
-// counts as ACL-bearing; bare environments it loaded stay open.
+// counts as protected; bare environments it loaded stay open.
 func TestTheExitGuardFailsClosedOnAnEnvironmentItDidNotLoad(t *testing.T) {
 	ctx := ctxAs("user-a")
 	f := newExitFixture(t)

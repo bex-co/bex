@@ -26,6 +26,7 @@ import {
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
 import { codedGraphQLError } from "@/test/mocks/apollo";
+import { mockCapabilities } from "@/test/mocks/capabilities";
 import { a11yViolations } from "@/test/axe";
 import {
   databaseViews,
@@ -707,37 +708,20 @@ describe("a move that does not all go through", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it("tells a non-Admin that an isolated environment needs one, and an Admin what bex-api said", async () => {
+  it("moves a service out of an isolated, IP-restricted environment for a Developer", async () => {
     const user = setupUser();
     server.environments.ops.networkIsolationEnabled = true;
-    const admin = vi.mocked(useCapabilities)();
-    vi.mocked(useCapabilities).mockReturnValue({
-      ...admin,
-      denied: (action) => action === "can_manage",
-    });
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "DEVELOPER", canManage: false }),
+    );
     await renderProject();
     await open(user);
-    refuse(["cron"], "FORBIDDEN");
     await choose(user, "cron");
     await user.click(submit());
-    expect(
-      await within(modal()).findByText(
-        "cron: Only an admin can move it out of ops.",
-      ),
-    ).toBeVisible();
-
-    vi.mocked(useCapabilities).mockReturnValue(admin);
-    // A new opening reads the role again.
-    await user.keyboard("{Escape}{Escape}");
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
-    await open(user);
-    await choose(user, "cron");
-    await user.click(submit());
-    expect(
-      await within(modal()).findByText("cron: Reworded by the server"),
-    ).toBeVisible();
+    expect(toast.success).toHaveBeenCalledTimes(1);
   });
 
   it("writes nothing when it cannot read where everything is", async () => {
@@ -784,9 +768,13 @@ describe("a move that does not all go through", () => {
       op === "MoveEnvironmentResources" ? { lost: true } : undefined;
     await user.click(submit());
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
     expect(rows("staging")).toEqual(["api", "cron", "main-db"]);
-    expect(server.writes()).toEqual([["MoveEnvironmentResources", ["cron", "main-db"]]]);
+    expect(server.writes()).toEqual([
+      ["MoveEnvironmentResources", ["cron", "main-db"]],
+    ]);
     expect(toast.success).toHaveBeenCalledOnce();
   });
 

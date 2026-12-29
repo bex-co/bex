@@ -38,7 +38,6 @@ const zhEnvironments: Record<string, string> = {
   "environments.moveError": "错误：{message}",
   "environments.moveRefused": "{name}：{reason}",
   "environments.moveFailed_other": "无法移动服务。抱歉，请稍后重试！",
-  "environments.moveNeedsAdmin": "只有管理员可以将其移出 {environment}。",
   "environments.moveRefreshFailed":
     "无法刷新服务当前所在的位置。请重试或重新加载页面，然后再移动它们。",
   "environments.movedServiceInto":
@@ -177,8 +176,7 @@ const zhEnvironments: Record<string, string> = {
   "environments.deleteDefaultSandboxGroupRefused":
     "此环境包含默认沙箱组。请先将另一个组设为默认组。",
   "environments.deleteCardDenied": "环境删除",
-  "environments.protectedDeleteAdminOnly":
-    "只有管理员可以删除受保护的环境，或启用了网络隔离或入站 IP 规则的环境。",
+  "environments.protectedDeleteAdminOnly": "只有管理员可以删除受保护的环境。",
   "environments.newMenuTrigger": "新建",
   "environments.newMenuCreateNew": "新建",
   "environments.newMenuEnvGroup": "环境组",

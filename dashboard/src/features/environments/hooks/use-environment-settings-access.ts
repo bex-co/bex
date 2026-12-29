@@ -1,10 +1,7 @@
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
-import {
-  aclBearing,
-  protectedEnvironment,
-} from "@/features/environments/lib/placement";
+import { protectedEnvironment } from "@/features/environments/lib/placement";
 import {
   environmentSettingsSections,
   isolationGated,
@@ -45,22 +42,23 @@ export function useEnvironmentSettingsAccess(
   const capabilities = useCapabilities();
   const { currentWorkspace } = useWorkspace();
   const adminDenied = capabilities.denied("can_manage");
+  // What only an Admin may do to this environment, and the caller is not one.
+  const adminManaged = adminDenied && protectedEnvironment(environment);
   const createReasonKey = capabilities.reasonKey("can_create");
   const createReason = createReasonKey ? t(createReasonKey) : undefined;
   const plan = currentWorkspace?.plan;
   return {
-    sections: environmentSettingsSections(adminDenied),
+    sections: environmentSettingsSections({
+      adminDenied,
+      networkingDenied: adminManaged || capabilities.denied("can_create"),
+    }),
     createReason,
     renameReason:
       createReason ??
-      (adminDenied && protectedEnvironment(environment)
-        ? t("capabilities.actionAdminOnly")
-        : undefined),
+      (adminManaged ? t("capabilities.actionAdminOnly") : undefined),
     deleteReason:
       createReason ??
-      (adminDenied && environment !== undefined && aclBearing(environment)
-        ? t("environments.protectedDeleteAdminOnly")
-        : undefined),
+      (adminManaged ? t("environments.protectedDeleteAdminOnly") : undefined),
     permissionsGated: protectionGated(plan, protectedEnvironment(environment)),
     connectionsGated: isolationGated(
       plan,

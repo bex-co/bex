@@ -466,13 +466,18 @@ func EnvironmentAllowListOrSeed(entries []IPAllowListEntry) []IPAllowListEntry {
 	return entries
 }
 
-// EnvironmentACLBearing reports whether an environment's access settings are
-// an administrator's to set or clear (w4/355): protected, network-isolated, or
-// an inbound allow list that keeps some source out. The settings a new
-// environment starts with (unprotected, not isolated, the seeded allow-all
-// rules) restrict nothing, so a member who may create an environment may also
-// state them, as Render's Terraform provider does on every create and update
-// (w9/106). An empty list is deny-all and restricts most of all.
+// EnvironmentACLBearing reports whether an environment restricts who reaches it
+// or who may change it (w4/355): protected, network-isolated, or an inbound
+// allow list that keeps some source out. The settings a new environment starts
+// with (unprotected, not isolated, the seeded allow-all rules) restrict
+// nothing, so stating them asks nothing more than creating it does, as Render's
+// Terraform provider states them on every create and update (w9/106). An empty
+// list is deny-all and restricts most of all.
+//
+// It says which environments a Blueprint's disconnect and the startup placement
+// repair leave alone, and where the credential class is asked
+// (EnvironmentAccess.Gate). Whether an environment is an Admin's to change is
+// EnvironmentAdminManaged's to say.
 //
 // Only 0.0.0.0/0 opens the list: it admits every IPv4 source (the only family
 // service hosts publish), and datastore enforcement widens it to ::/0, so it
@@ -482,6 +487,82 @@ func EnvironmentAllowListOrSeed(entries []IPAllowListEntry) []IPAllowListEntry {
 // enforcement masks it that way.
 func EnvironmentACLBearing(protectedStatus string, networkIsolationEnabled bool, allowList []IPAllowListEntry) bool {
 	return protectedStatus == ProtectedStatusProtected || networkIsolationEnabled || !slices.ContainsFunc(allowList, admitsAllIPv4)
+}
+
+// EnvironmentAdminManaged reports whether an environment is its workspace
+// Admins' to change: its access settings, its name, its delete, and what moves
+// into or out of it. Protection alone makes it so, as on Render, where a
+// Developer changes "Non-protected environments only"
+// (render.com/docs/inbound-ip-rules, render.com/docs/team-members; w6/m1175).
+// It is the one definition for REST, GraphQL and MCP, and the dashboard's
+// protectedEnvironment (features/environments/lib/placement.ts) is its mirror.
+func EnvironmentAdminManaged(protectedStatus string) bool {
+	return protectedStatus == ProtectedStatusProtected
+}
+
+// EnvironmentAccess is an environment's access settings.
+type EnvironmentAccess struct {
+	ProtectedStatus         string
+	NetworkIsolationEnabled bool
+	IPAllowList             []IPAllowListEntry
+}
+
+// EnvironmentGate is what a write asks of its caller beyond can_create because
+// of an environment's access settings. Each gate asks what the ones before it
+// ask too.
+type EnvironmentGate int
+
+const (
+	// EnvironmentGateNone asks nothing more.
+	EnvironmentGateNone EnvironmentGate = iota
+	// EnvironmentGateClass asks the credential class, whatever the caller's role
+	// (Base.AuthorizeExportClass, ADR012 § 7): no app connected with OAuth
+	// changes what may reach an environment.
+	EnvironmentGateClass
+	// EnvironmentGateAdmin asks can_manage as well.
+	EnvironmentGateAdmin
+)
+
+// Relation is the relation a write behind g is recorded under.
+func (g EnvironmentGate) Relation() string {
+	if g == EnvironmentGateAdmin {
+		return RelCanManage
+	}
+	return RelCanCreate
+}
+
+// Gate is what moving a resource into or out of an environment with these
+// settings asks, and what deleting it asks.
+func (a EnvironmentAccess) Gate() EnvironmentGate {
+	switch {
+	case EnvironmentAdminManaged(a.ProtectedStatus):
+		return EnvironmentGateAdmin
+	case EnvironmentACLBearing(a.ProtectedStatus, a.NetworkIsolationEnabled, a.IPAllowList):
+		return EnvironmentGateClass
+	default:
+		return EnvironmentGateNone
+	}
+}
+
+// ChangeGate is what changing these settings to next asks. Turning protection
+// or network isolation on or off is an Admin's anywhere ("Designate an
+// environment as protected or network-isolated", render.com/docs/team-members),
+// and so is every setting of a protected environment. The inbound IP rules of
+// any other are a Developer's, isolated or not. (A Blueprint judges the two
+// controls it declares itself, in apps.applyBlueprintGroupingsWith.)
+func (a EnvironmentAccess) ChangeGate(next EnvironmentAccess) EnvironmentGate {
+	if a.NetworkIsolationEnabled != next.NetworkIsolationEnabled {
+		return EnvironmentGateAdmin
+	}
+	return max(a.Gate(), next.Gate())
+}
+
+// EnvironmentCreateGate is what creating an environment with settings a asks:
+// what changing the ones a new environment starts with to a would. A nil
+// IPAllowList keeps the seeded allow-all rules.
+func EnvironmentCreateGate(a EnvironmentAccess) EnvironmentGate {
+	a.IPAllowList = EnvironmentAllowListOrSeed(a.IPAllowList)
+	return EnvironmentAccess{IPAllowList: DefaultEnvironmentAllowList()}.ChangeGate(a)
 }
 
 // admitsEverySource reports whether e is one of the allow-all rules, judged

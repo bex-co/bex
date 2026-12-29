@@ -3998,13 +3998,13 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 			return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
 		}
 		aclChanged := len(desired.changed(environment)) > 0
-		// The protected-environment ACL is an admin-classified control
-		// (deploy/gitops/authz/model.fga: can_manage), enforced on the imperative
-		// path by environments.Service.SetACL against the environment's own
-		// workspace. This declarative applier reached the store seam under only
+		// Protection and network isolation, the only access settings a Blueprint
+		// declares, are admin-classified (deploy/gitops/authz/model.fga:
+		// can_manage), enforced on the imperative path by environments.Service
+		// against the environment's own workspace. This declarative applier reached the store seam under only
 		// the can_create the sync verb checks — and under NO authorization at all
 		// on the push-webhook auto-sync path — so an actual change to an EXISTING
-		// environment's ACL must clear the same can_manage gate (round-21
+		// environment's must clear the same can_manage gate (round-21
 		// finding 1). A newly created environment is exempt: establishing its
 		// initial (default or more-restrictive) state is within the create
 		// authority already held, and there is no prior control to downgrade.

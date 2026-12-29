@@ -128,30 +128,61 @@ func TestMovingADatastoreIntoAProtectedEnvironmentNeedsAnAdmin(t *testing.T) {
 	}
 }
 
-// TestLeavingAnIsolatedButUnprotectedEnvironmentKeepsItsPlainRefusal: the
-// exit guard still covers every ACL-bearing source, and only a protected one
-// answers with the placement code.
-func TestLeavingAnIsolatedButUnprotectedEnvironmentKeepsItsPlainRefusal(t *testing.T) {
+// w6/m1175: Render's boundary is protection. A developer moves resources out
+// of and into an environment that is only isolated or IP-restricted, and an
+// environment this workspace's reads have never seen still needs an Admin.
+func TestADeveloperMovesInAndOutOfAnUnprotectedEnvironment(t *testing.T) {
 	ctx := ctxAs("user-a")
-	f := newExitFixture(t)
-	isolatedView, err := f.admin.CreateWithACL(ctx, CreateEnvironmentRequest{ProjectID: "prj-1", Name: "isolated", NetworkIsolationEnabled: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	isolated, _ := f.st.GetEnvironment(ctx, isolatedView.ID)
-	exit, err := f.developer().loadExitGuard(ctx, "tea-a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := exit(isolated.ID); !errors.Is(err, core.ErrForbidden) || placementRefused(err) {
-		t.Fatalf("developer leaving isolated = %v, want plain ErrForbidden", err)
-	}
-	if err := exit(f.prod.ID); !placementRefused(err) {
-		t.Fatalf("developer leaving protected prod = %v, want %s", err, core.ProtectedPlacementCode)
-	}
-	// An isolated, unprotected target needs the admin as before, uncoded.
-	if _, err := f.developer().SetServices(ctx, isolated.ID, nil); !errors.Is(err, core.ErrForbidden) || placementRefused(err) {
-		t.Fatalf("developer membership change on isolated = %v, want plain ErrForbidden", err)
+	for name, req := range map[string]CreateEnvironmentRequest{
+		"isolated":      {NetworkIsolationEnabled: true},
+		"IP-restricted": {IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "203.0.113.7/32"}}},
+		"isolated and IP-restricted": {NetworkIsolationEnabled: true,
+			IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "203.0.113.7/32"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newExitFixture(t)
+			req.ProjectID, req.Name = "prj-1", "guarded"
+			view, err := f.admin.CreateWithACL(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			guarded, _ := f.st.GetEnvironment(ctx, view.ID)
+			if _, err := f.admin.SetServices(ctx, f.staging.ID, []string{"web"}); err != nil {
+				t.Fatal(err)
+			}
+			dev := f.developer()
+
+			if _, err := dev.SetServices(ctx, guarded.ID, []string{"web"}); err != nil {
+				t.Fatalf("developer move in = %v, want admitted", err)
+			}
+			if got := f.servicesIn(t, guarded); !slices.Equal(got, []string{"web"}) {
+				t.Fatalf("services after the move in = %v, want web", got)
+			}
+			// Into protected prod it is still the target's refusal.
+			if _, err := dev.SetServices(ctx, f.prod.ID, []string{"web"}); !placementRefused(err) {
+				t.Fatalf("developer move from guarded into prod = %v, want %s", err, core.ProtectedPlacementCode)
+			}
+			if _, err := dev.SetServices(ctx, f.staging.ID, []string{"web"}); err != nil {
+				t.Fatalf("developer move out = %v, want admitted", err)
+			}
+			if got := f.servicesIn(t, guarded); len(got) != 0 {
+				t.Fatalf("services after the move out = %v, want none", got)
+			}
+
+			exit, err := dev.loadExitGuard(ctx, "tea-a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := exit(guarded.ID); err != nil {
+				t.Fatalf("developer leaving %s = %v, want admitted", name, err)
+			}
+			if err := exit(f.prod.ID); !placementRefused(err) {
+				t.Fatalf("developer leaving protected prod = %v, want %s", err, core.ProtectedPlacementCode)
+			}
+			if err := exit("env-unseen"); !errors.Is(err, core.ErrForbidden) {
+				t.Fatalf("developer leaving an environment the guard never read = %v, want ErrForbidden", err)
+			}
+		})
 	}
 }
 
@@ -165,7 +196,8 @@ func (unavailableChecker) Check(context.Context, string, string, string) (bool, 
 // w3/m292: a Blueprint's own sync (no identity, core.WithBlueprintSync) creates
 // in and moves into a protected environment, as Render applies a pushed
 // render.yaml whoever pushed it. It takes nothing out of one, whatever else the
-// environment sets: that is an Admin's. A member's call carrying the mark is
+// environment sets: that is an Admin's. One that is not protected it leaves as a
+// Developer does (w6/m1175). A member's call carrying the mark is
 // gated both ways.
 func TestABlueprintSyncEntersAProtectedEnvironmentAndLeavesNone(t *testing.T) {
 	f := newExitFixture(t)
@@ -182,15 +214,14 @@ func TestABlueprintSyncEntersAProtectedEnvironmentAndLeavesNone(t *testing.T) {
 	rule := core.IPAllowListEntry{CIDRBlock: "203.0.113.7/32"}
 	leaves := []struct {
 		name, id string
-		refused  bool
-		coded    bool // with the placement code
+		refused  bool // with the placement code
 	}{
-		{"protected", acl("protected", ProtectedStatusProtected, false), true, true},
-		{"protected and isolated", f.prod.ID, true, true},
-		{"protected with IP rules", acl("protected-rules", ProtectedStatusProtected, false, rule), true, true},
-		{"isolated", acl("isolated", ProtectedStatusUnprotected, true), true, false},
-		{"IP rules", acl("rules", ProtectedStatusUnprotected, false, rule), true, false},
-		{"none of these", f.staging.ID, false, false},
+		{"protected", acl("protected", ProtectedStatusProtected, false), true},
+		{"protected and isolated", f.prod.ID, true},
+		{"protected with IP rules", acl("protected-rules", ProtectedStatusProtected, false, rule), true},
+		{"isolated", acl("isolated", ProtectedStatusUnprotected, true), false},
+		{"IP rules", acl("rules", ProtectedStatusUnprotected, false, rule), false},
+		{"none of these", f.staging.ID, false},
 	}
 	sync := core.WithBlueprintSync(core.WithActingTenant(context.Background(), "tea-a"))
 	if got, err := core.ResolveEnvironmentForCreate(sync, NewCreateResolver(dev), f.prod.ID, "tea-a"); err != nil || got.ID != f.prod.ID {
@@ -205,8 +236,8 @@ func TestABlueprintSyncEntersAProtectedEnvironmentAndLeavesNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, from := range leaves {
-		if err := guard(from.id); errors.Is(err, core.ErrForbidden) != from.refused || placementRefused(err) != from.coded {
-			t.Errorf("Blueprint sync leaving an environment (%s) = %v, want refused %v, coded %v", from.name, err, from.refused, from.coded)
+		if err := guard(from.id); placementRefused(err) != from.refused || (err != nil && !from.refused) {
+			t.Errorf("Blueprint sync leaving an environment (%s) = %v, want refused %v", from.name, err, from.refused)
 		}
 		if err := adminGuard(from.id); err != nil {
 			t.Errorf("an Admin leaving an environment (%s) = %v, want admitted", from.name, err)

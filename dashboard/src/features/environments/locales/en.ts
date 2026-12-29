@@ -167,11 +167,6 @@ const enEnvironments: Record<string, TranslationEntry> = {
     description:
       "Why a move failed when bex-api gives no reason (Render's words); the plural is for several resources",
   },
-  "environments.moveNeedsAdmin": {
-    message: "Only an admin can move it out of {environment}.",
-    description:
-      "Why a resource could not move: the environment it is in is isolated or restricts inbound IPs, so an admin has to move it out",
-  },
   "environments.moveRefreshFailed": {
     message:
       "Couldn't refresh where the services are now. Try again or reload before moving them again.",
@@ -743,10 +738,9 @@ const enEnvironments: Record<string, TranslationEntry> = {
       "Title of the card that replaces Delete Environment for a member who may not delete the environment (Render's words, w1/m683)",
   },
   "environments.protectedDeleteAdminOnly": {
-    message:
-      "Only an admin can delete a protected environment, or one with network isolation or inbound IP rules.",
+    message: "Only an admin can delete a protected environment.",
     description:
-      "Why a non-Admin cannot delete an environment that is protected, isolated or has inbound IP rules (w1/m683)",
+      "Why a non-Admin cannot delete an environment that is protected (w1/m683)",
   },
   "environments.newMenuTrigger": {
     message: "New",

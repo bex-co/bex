@@ -88,13 +88,16 @@ func TestPGUpdateEnvironmentACLKeepsWhatItDoesNotName(t *testing.T) {
 	want.IPAllowList = []core.IPAllowListEntry{}
 	check("the row after a deny-all", after, err)
 
-	open := EnvironmentACLPatch{ProtectedStatus: new(core.ProtectedStatusUnprotected), IfOpen: true}
-	if _, _, err := st.UpdateEnvironmentACL(ctx, env.ID, open); !errors.Is(err, ErrEnvironmentRestricted) {
-		t.Fatalf("an update only for an open environment = %v, want ErrEnvironmentRestricted", err)
+	// The environment is protected and isolated by now. A write whose caller was
+	// judged on it as it was before saves nothing.
+	class := core.EnvironmentGateClass
+	stale := EnvironmentACLPatch{IPAllowList: &office, Passed: &class}
+	if _, _, err := st.UpdateEnvironmentACL(ctx, env.ID, stale); !errors.Is(err, ErrEnvironmentRestricted) {
+		t.Fatalf("a Developer's rules on an environment protected meanwhile = %v, want ErrEnvironmentRestricted", err)
 	}
 	row, err = st.GetEnvironment(ctx, env.ID)
 	check("the row after the refusal", row, err)
-	if _, _, err := st.UpdateEnvironmentACL(ctx, "env-missing", open); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.UpdateEnvironmentACL(ctx, "env-missing", stale); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("an unknown environment = %v, want ErrNotFound", err)
 	}
 }

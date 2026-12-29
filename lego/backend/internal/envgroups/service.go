@@ -93,8 +93,8 @@ type Service struct {
 	// makes only that mode unavailable on a build source. It answers the id of
 	// the build it started.
 	BuildBuildSource func(ctx context.Context, buildSourceID string) (string, error)
-	// ExitGuards authorizes a move out of the group's current environment: an
-	// ACL-bearing one needs a fresh can_manage (w4/m232). The composition root
+	// ExitGuards authorizes a move out of the group's current environment: a
+	// protected one needs a fresh can_manage (w4/m232). The composition root
 	// wires environments.ExitGuards; nil (environments unwired) has no
 	// environment to protect.
 	ExitGuards core.ExitGuardLoader

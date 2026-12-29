@@ -326,8 +326,8 @@ type membershipWrite struct {
 // planMembership authorizes and checks a ChangeResources request on
 // environment id, changing nothing.
 func (s *Service) planMembership(ctx context.Context, id string, resourceIDs []string, add bool) (membershipWrite, error) {
-	// Write authorization and existence first (w31/360): a Viewer or non-Admin
-	// Developer on an ACL-bearing environment learns nothing about id format
+	// Write authorization and existence first (w31/360): a Viewer, or a
+	// Developer on a protected environment, learns nothing about id format
 	// rules or sandbox group existence, and deferred allowed-write auditing
 	// keeps 400/403/404 refusals from emitting "status": "success" audit rows.
 	writeCtx, e, err := s.authorizeMembershipWrite(ctx, id)

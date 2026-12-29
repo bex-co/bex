@@ -45,8 +45,6 @@ const deEnvironments: Record<string, string> = {
     "Der Service konnte nicht verschoben werden. Bitte versuche es gleich noch einmal. Entschuldigung!",
   "environments.moveFailed_other":
     "Die Services konnten nicht verschoben werden. Bitte versuche es gleich noch einmal. Entschuldigung!",
-  "environments.moveNeedsAdmin":
-    "Nur ein Admin kann sie aus {environment} verschieben.",
   "environments.moveRefreshFailed":
     "Wo die Services jetzt sind, konnte nicht aktualisiert werden. Versuche es erneut oder lade die Seite neu, bevor du sie noch einmal verschiebst.",
   "environments.movedServiceInto":
@@ -206,7 +204,7 @@ const deEnvironments: Record<string, string> = {
     "Diese Umgebung enthält die Standard-Sandbox-Gruppe. Lege zuerst eine andere Gruppe als Standard fest.",
   "environments.deleteCardDenied": "Löschen der Umgebung",
   "environments.protectedDeleteAdminOnly":
-    "Nur ein Admin kann eine geschützte Umgebung löschen oder eine mit Netzwerkisolation oder eingehenden IP-Regeln.",
+    "Nur ein Admin kann eine geschützte Umgebung löschen.",
   "environments.newMenuTrigger": "Neu",
   "environments.newMenuCreateNew": "Neu erstellen",
   "environments.newMenuEnvGroup": "Umgebungsgruppe",

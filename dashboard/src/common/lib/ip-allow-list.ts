@@ -53,7 +53,7 @@ export const ALLOW_ALL_ENTRIES: IPAllowListEntryDraft[] = [
  * allow-all (`10.0.0.1/0`) opens the list exactly as `0.0.0.0/0` does.
  * bex-api's `core` predicates mask the same way.
  */
-export function admitsAllIPv4Rule(cidrBlock: string): boolean {
+function admitsAllIPv4Rule(cidrBlock: string): boolean {
   return parseIPv4Range(cidrBlock)?.bits === 0;
 }
 

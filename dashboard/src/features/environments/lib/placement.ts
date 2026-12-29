@@ -1,5 +1,4 @@
 import type { Translate } from "@/common/hooks/use-translations";
-import { admitsAllIPv4Rule } from "@/common/lib/ip-allow-list";
 import {
   graphQLErrorExtensions,
   hasGraphQLErrorCode,
@@ -37,37 +36,16 @@ export function placementIndex(
   return (kind, id) => index.get(`${kind}:${id}`);
 }
 
-/**
- * bex-api's `aclBearing`: protected, isolated, or carrying an inbound IP
- * allow-list that restricts something (the allow-all default does not; an
- * emptied list is deny-all and does, w4/355). Taking a resource out of such an
- * environment needs its admin (w4/m232), which Move Services says when the
- * server refuses.
- */
-export function aclBearing(e: EnvironmentView): boolean {
-  return (
-    e.protectedStatus === "protected" ||
-    e.networkIsolationEnabled ||
-    restrictsInbound(e)
-  );
-}
-
-/**
- * An allow-list restricts unless some entry admits every IPv4 address, as
- * bex-api's `EnvironmentACLBearing` reads it: an entry masking to `0.0.0.0/0`
- * is the only kind that opens the list (datastore enforcement widens it to
- * `::/0`), so `::/0` alone or beside a narrow IPv4 range still bears an ACL.
- */
-function restrictsInbound(e: EnvironmentView): boolean {
-  return !e.ipAllowListEntries.some((entry) =>
-    admitsAllIPv4Rule(entry.cidrBlock),
-  );
-}
-
 /** bex-api's refusal of a non-Admin's protected placement (w3/m281). */
 export const PROTECTED_PLACEMENT_CODE = "PROTECTED_ENVIRONMENT_ADMIN_REQUIRED";
 
-/** Whether e is a protected environment (Render's `protectedStatus`). */
+/**
+ * Whether e is its workspace Admins' to change, as bex-api's
+ * `core.EnvironmentAdminManaged` says: protected, and nothing else. A Developer
+ * renames and deletes any other, moves resources into and out of it and sets
+ * its inbound IP rules, isolated or not, as on Render (w6/m1175). Turning
+ * protection or network isolation on or off is an Admin's on every environment.
+ */
 export function protectedEnvironment(
   e: { protectedStatus?: string | null } | null | undefined,
 ): boolean {

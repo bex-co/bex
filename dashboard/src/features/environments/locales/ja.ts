@@ -43,8 +43,6 @@ const jaEnvironments: Record<string, string> = {
   "environments.moveRefused": "{name}: {reason}",
   "environments.moveFailed_other":
     "サービスを移動できませんでした。申し訳ありませんが、しばらくしてからもう一度お試しください。",
-  "environments.moveNeedsAdmin":
-    "{environment} から移動できるのは管理者のみです。",
   "environments.moveRefreshFailed":
     "サービスの現在の場所を更新できませんでした。再度移動する前に、もう一度お試しいただくか、再読み込みしてください。",
   "environments.movedServiceInto":
@@ -196,7 +194,7 @@ const jaEnvironments: Record<string, string> = {
     "この環境にはデフォルトのサンドボックスグループが含まれています。先に別のグループをデフォルトにしてください。",
   "environments.deleteCardDenied": "環境の削除",
   "environments.protectedDeleteAdminOnly":
-    "保護された環境、またはネットワークの分離や受信 IP ルールが設定された環境を削除できるのは、管理者のみです。",
+    "保護された環境を削除できるのは管理者のみです。",
   "environments.newMenuTrigger": "新規",
   "environments.newMenuCreateNew": "新規作成",
   "environments.newMenuEnvGroup": "環境グループ",

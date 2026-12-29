@@ -44,12 +44,14 @@ Two real risks remain explicitly accepted: the standing `onbex.co` Public Suffix
   - Env and project datastore setters: before the first write. The label write refuses a resource that moved since it was listed (`core.PlacementChanged` under the optimistic lock).
   - `MoveEnvGroup`: under its metadata compare-and-swap.
   - Blueprint service regroups (`SetAppEnvironment`, under the row lock) and datastore regroups (an optimistically locked patch).
-- **Blueprint disconnect's grouping reclaim** used to delete an environment with no apps member even when it still held env groups. Their `ON DELETE SET NULL` foreign key moved them out unchecked. Env groups now count as members, and the environment row is locked across the count and the delete. Since 2026-12-26 the reclaim also keeps an empty environment that has access settings (protected, isolated or IP-restricted); an administrator removes it with the environment's own delete.
+- **Blueprint disconnect's grouping reclaim** used to delete an environment with no apps member even when it still held env groups. Their `ON DELETE SET NULL` foreign key moved them out unchecked. Env groups now count as members, and the environment row is locked across the count and the delete. Since 2026-12-26 the reclaim also keeps an empty environment that has access settings (protected, isolated or IP-restricted); a member removes it with the environment's own delete.
 - **Accepted residuals:**
   - The ACL state is read when the guard loads. A concurrent `SetACL` that lands before the write commits orders after the move.
   - A refused Blueprint regroup stops the apply, but writes the apply already made stay. Nothing moves out unvetted.
 
 Adding into an ACL-bearing environment stays `can_create`, except env `SetServices` on an ACL-bearing target, which was already admin-only.
+
+**Narrowed to protection (w6/m1175, 2026-12-29, decided on 2026-12-28 under the user's delegation, for Render parity).** The shared seams and the exit guard above stay, but only a protected environment asks `can_manage` there now. A Developer tears down, or moves resources into and out of, one that is only isolated or IP-restricted, as on Render ([ADR032](ADR032-environments.md#who-changes-an-unprotected-environment-w6m1175-2026-12-29)). An environment the guard did not load counts as protected.
 
 ### Findings 4, 8, 11, 12, and 13 — boundary hardening
 

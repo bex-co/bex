@@ -43,8 +43,6 @@ const koEnvironments: Record<string, string> = {
   "environments.moveRefused": "{name}: {reason}",
   "environments.moveFailed_other":
     "서비스를 옮기지 못했습니다. 잠시 후 다시 시도하세요. 죄송합니다!",
-  "environments.moveNeedsAdmin":
-    "관리자만 {environment}에서 이동할 수 있습니다.",
   "environments.moveRefreshFailed":
     "서비스의 현재 위치를 새로 고치지 못했습니다. 다시 옮기기 전에 재시도하거나 페이지를 새로 고치세요.",
   "environments.movedServiceInto":
@@ -193,7 +191,7 @@ const koEnvironments: Record<string, string> = {
     "이 환경에는 기본 샌드박스 그룹이 포함되어 있습니다. 먼저 다른 그룹을 기본값으로 설정하세요.",
   "environments.deleteCardDenied": "환경 삭제",
   "environments.protectedDeleteAdminOnly":
-    "보호된 환경 또는 네트워크 격리나 인바운드 IP 규칙이 있는 환경은 관리자만 삭제할 수 있습니다.",
+    "보호된 환경은 관리자만 삭제할 수 있습니다.",
   "environments.newMenuTrigger": "새로 만들기",
   "environments.newMenuCreateNew": "새로 만들기",
   "environments.newMenuEnvGroup": "환경 그룹",

@@ -93,11 +93,11 @@ func (r *recordingBuildSourceDeleter) DeleteBuildSource(_ context.Context, id st
 	return nil
 }
 
-// TestDeleteIfEmptyAuthorizesChildACLBearingEnvsBeforeOccupancy (w31/493):
-// DeleteIfEmpty must run child environments' ACL-bearing Admin gate ahead of
+// TestDeleteIfEmptyAuthorizesChildEnvironmentsBeforeOccupancy (w31/493):
+// DeleteIfEmpty must run child environments' own delete gate ahead of
 // OccupiedEnvironment (PROJECT_NOT_EMPTY) and ahead of default sandbox group
 // refusal.
-func TestDeleteIfEmptyAuthorizesChildACLBearingEnvsBeforeOccupancy(t *testing.T) {
+func TestDeleteIfEmptyAuthorizesChildEnvironmentsBeforeOccupancy(t *testing.T) {
 	st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
 	envIdx := &authzAwareEnvIndex{
 		occupiedEnvironmentIndex: occupiedEnvironmentIndex{occupied: "evm-1"},

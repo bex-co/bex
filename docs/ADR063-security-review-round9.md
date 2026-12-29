@@ -64,7 +64,7 @@ Test: the over-limit concurrent request from one source answers 429 **without** 
 
 `environments.Service.Delete` required only `can_create` while `SetACL` on the same protected-environment state requires `can_manage` — a developer could dismantle the administrator boundary (member protection, network-isolation labels, inbound-IP layer) by deleting the environment that carries it, since Delete clears all of those on the way to the row delete.
 
-Fix: when the environment is ACL-bearing (`protectedStatus == protected`, network isolation enabled, or a non-empty IP allowlist), Delete additionally asserts `can_manage` — **fresh** (uncached), immediately before the destructive fan-out. A bare environment keeps the historical developer-level delete. A refused delete leaves the row and every member control untouched (asserted by test across all three ACL dimensions).
+Fix: when the environment is ACL-bearing (`protectedStatus == protected`, network isolation enabled, or a non-empty IP allowlist), Delete additionally asserts `can_manage` — **fresh** (uncached), immediately before the destructive fan-out. A bare environment keeps the historical developer-level delete. A refused delete leaves the row and every member control untouched. **Narrowed (w6/m1175, 2026-12-29, decided on 2026-12-28 under the user's delegation, for Render parity):** only `protectedStatus == protected` asks `can_manage`; a Developer deletes an environment that is only isolated or IP-restricted, as on Render ([ADR032](ADR032-environments.md#who-changes-an-unprotected-environment-w6m1175-2026-12-29)).
 
 ## 6 — Established streams survive revocation (medium): fixed in place
 

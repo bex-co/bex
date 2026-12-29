@@ -453,7 +453,7 @@ type Service struct {
 	// environment's own workspace (w4/500). nil keeps the default-workspace list.
 	EnvironmentWorkspace func(ctx context.Context, environmentID string) (string, error)
 	// ExitGuards authorizes a Blueprint regroup that takes a service or
-	// datastore out of an environment: an ACL-bearing one needs a fresh
+	// datastore out of an environment: a protected one needs a fresh
 	// can_manage (w4/m232). Nil (environments unwired) has nothing to protect.
 	ExitGuards core.ExitGuardLoader
 	// pushDelivery memoizes the per-repo GitHub-grant answer behind

@@ -19,7 +19,7 @@ import {
 } from "@/common/lib/ip-allow-list";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import { useUpdateEnvironment } from "@/features/environments/hooks/use-update-environment";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 import { UpgradePlanLink } from "@/features/workspaces/components/upgrade-plan-link";
 
 /**
@@ -55,7 +55,11 @@ export function EnvironmentNetworkingCard({
       return true;
     }
     toast.error(
-      mutationErrorMessage(result.error, t("environments.settingsUpdateError")),
+      adminOnlyErrorMessage(
+        result.error,
+        t("environments.settingsUpdateError"),
+        t,
+      ),
     );
     return false;
   }
@@ -76,7 +80,7 @@ export function EnvironmentNetworkingCard({
           ownType={t("common.inboundIpLevelEnvironment")}
         />
         <IPAllowListEditor
-          // The saved list remounts the draft: a save, or another Admin's.
+          // The saved list remounts the draft: a save, or another member's.
           key={ipAllowListEntryKey(environment.ipAllowListEntries)}
           entries={environment.ipAllowListEntries}
           onDraftChange={setDraft}

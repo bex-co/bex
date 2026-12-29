@@ -31,7 +31,7 @@ import (
 )
 
 // w4/m232: a Blueprint re-apply that regroups an existing service or datastore
-// takes it out of its environment, so an ACL-bearing one needs its admin like
+// takes it out of its environment, so a protected one needs its admin like
 // every other placement writer. Regrouping into one stays open.
 
 func refuseProd(exits *[]string) core.ExitGuardLoader {
