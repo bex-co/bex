@@ -174,8 +174,8 @@ patches:
       # whole-volume variant (the filesystem keeps the provider volume's full
       # size, as on hcloud-volumes). The operator mints each claim's
       # "<pvc>-luks" passphrase (DatastoreVolumeKeyReconciler). A live claim's
-      # class is immutable, so volumes made before this stay on
-      # hcloud-volumes until they are moved. Prod-only like
+      # class is immutable, so a volume made before this stays on
+      # hcloud-volumes; the 2026-12-18 rebuild left none. Prod-only like
       # BEX_DISK_STORAGE_CLASS: the class exists only with the hcloud CSI
       # driver. Rollback: remove this; new claims return to hcloud-volumes and
       # encrypted ones keep their Secrets.
@@ -190,8 +190,8 @@ patches:
       # not Hetzner's 10 GB minimum volume, as on Render. The operator writes
       # each claim's bound into its "<pvc>-luks" Secret with the passphrase
       # and raises it before a grow. A Cluster made before this keeps the
-      # whole-volume class above for every new instance (clusterStorageClass)
-      # until w4/m714 t005 moves it. Rollback: remove this; new Clusters
+      # whole-volume class above for every new instance (clusterStorageClass);
+      # the 2026-12-18 rebuild left none. Rollback: remove this; new Clusters
       # return to BEX_DATASTORE_STORAGE_CLASS and bounded ones stay bounded.
       - op: add
         path: /spec/template/spec/containers/0/env/-

@@ -51,6 +51,9 @@
 # Postgres Clusters (w6/m729, BEX_POSTGRES_STORAGE_CLASS); Key Value, sold by
 # memory, and Postgres Clusters made before keep this whole-volume variant,
 # whose filesystem fills the provider volume as it did on hcloud-volumes.
+#
+# The registry's volume uses this class as well (zot.yaml, ADR130 D6); its
+# "zot-pvc-zot-0-luks" is minted by scripts/ops/registry-volume-secret.sh.
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:

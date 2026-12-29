@@ -93,6 +93,16 @@ This replaces ADR060 D4's "growing the PVC before it fills again is an operation
 
 `ZotRegistryFillingUp` should have been firing from about 2026-12-07, and no board item owned it. A warning that fires for a day becomes a board item ([w9-routine/m1171](../.pm/w9-routine/blocked/m1171/README.md) t003).
 
+### D6 — The volume is encrypted at rest
+
+Render promises "minimum AES-256 encryption at rest for database systems and OCI images" ([hipaa-best-practices](https://render.com/docs/hipaa-best-practices)). Hetzner does not encrypt a volume, so Zot's claim names `hcloud-volumes-luks` (`deploy/gitops/base/zot.yaml`), the LUKS class of [ADR082](ADR082-persistent-disks.md) D3: AES-256 in XTS mode.
+
+- **The passphrase** is Secret `bex-registry/zot-pvc-zot-0-luks`, 32 random bytes that `scripts/ops/registry-volume-secret.sh` mints once, in the deploy, before Zot first starts. Nothing rewrites it, since a new one would lock every image away. Without it Zot waits in `ContainerCreating`; it never falls back to a plain volume.
+- **It lives only in etcd,** as every volume's passphrase does, so it comes back with an etcd restore ([control-plane-restore](runbooks/control-plane-restore.md)). A cluster built anew mints a new one for a new, empty volume.
+- **A volume made before this** cannot be encrypted in place. It moves by [registry-volume-encryption](runbooks/registry-volume-encryption.md): a copy while Zot serves, then a pause of about a minute and a half. Argo CD ignores the class in the StatefulSet's immutable claim template until then.
+- **The mock cluster** has no hcloud driver, so it drops the class and Zot takes `local-path`.
+- `scripts/gitops-checks/datastore-luks-class-contract.sh` holds the class, the claim's name and the Secret's name together.
+
 ### Not decided here
 
 - Whether an agent session's retained image is billed: [w22/005](../.pm/w22/done/005.md) stands (absorbed). This ADR decides only who deletes it.

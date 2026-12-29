@@ -1291,12 +1291,15 @@ jobs:
           timeout 300 bash -c 'until kubectl get namespace bex-system >/dev/null 2>&1; do sleep 5; done'
           bash scripts/ops/cp-token-secret.sh
 
-      # The shared-filesystems store's LUKS passphrase (w6/m888): created once,
-      # before the store's volume is first formatted, and never rotated (a new
-      # one would lock the volume). Creates bex-sfs if Argo has not yet.
-      - name: install shared-filesystems store volume key
+      # The LUKS passphrases of the shared-filesystems store's volume (w6/m888)
+      # and the registry's (w4/m714): each created once, before its volume is
+      # first formatted, and never rotated (a new one would lock the volume).
+      # Creates bex-sfs and bex-registry if Argo has not yet.
+      - name: install platform volume keys
         if: ${{ env.SUPERSEDED != 'true' }}
-        run: bash scripts/ops/sfs-store-secret.sh
+        run: |
+          bash scripts/ops/sfs-store-secret.sh
+          bash scripts/ops/registry-volume-secret.sh
 
       # The lifecycle server presents a tenant-lookup bearer derived from the
       # internal control-plane token, through a namespace-local out-of-band

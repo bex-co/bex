@@ -542,6 +542,8 @@ check "the values are production's (NodePort 30500 behind :5000)" \
   "$(yq '.service.type + " " + (.service.port|tostring) + " " + (.service.nodePort|tostring)' <<<"$zvals")" "NodePort 5000 30500"
 check "the config and htpasswd come from the external Secrets the operator manages" \
   "$(yq '[.mountConfig, (.externalSecrets[].secretName)] | join(" ")' <<<"$zvals")" "false zot-config zot-htpasswd"
+check "the claim takes the cluster default, not production's LUKS class" \
+  "$(yq '.pvc | has("storageClassName")' <<<"$zvals") $(yq '.spec.source.helm.values | from_yaml | .pvc.storageClassName' deploy/gitops/base/zot.yaml)" "false hcloud-volumes-luks"
 check "the containerd hosts.toml on every local-capd pool points the registry name at that NodePort" \
   "$(grep -c "printf 'server = \"http://127.0.0.1:30500\"" infra/clusterapi/overlays/local-capd/cluster.yaml)" "3"
 # 25. The seeded zot-config is the operator's canonical base: same port,

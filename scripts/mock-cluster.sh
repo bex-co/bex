@@ -674,8 +674,10 @@ ZOT_APP_SOURCE=deploy/gitops/base/zot.yaml
 REGISTRY_SECRETS_SCRIPT=scripts/registry-secrets.sh
 HTPASSWD_BIN="$(command -v htpasswd || echo /usr/sbin/htpasswd)"
 
-# zot_values prints the Helm values production's Argo Application carries.
-zot_values() { yq '.spec.source.helm.values' "$ZOT_APP_SOURCE"; }
+# zot_values prints the Helm values production's Argo Application carries,
+# without its LUKS class (w4/m714): the mock has no hcloud CSI driver, so the
+# claim takes the cluster default, local-path.
+zot_values() { yq '.spec.source.helm.values | from_yaml | del(.pvc.storageClassName)' "$ZOT_APP_SOURCE"; }
 
 # zot_seed_config prints the operator's canonical base config
 # (lego/operator/internal/registry/zotconfig.go baseZotConfig): anonymous

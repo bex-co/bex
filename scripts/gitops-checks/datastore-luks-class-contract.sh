@@ -25,6 +25,19 @@ if yq -e '
   echo "FAIL: default/local operator config must not set BEX_DATASTORE_STORAGE_CLASS (the CAPD mock and dev-N have no hcloud LUKS class)" >&2
   fail=1
 fi
+# w4/m714: the registry's volume holds every service's OCI images, which Render
+# encrypts at rest. Zot's claim must name the same whole-volume LUKS class, and
+# the Secret its ${pvc.name}-luks template resolves to must be the one
+# registry-volume-secret.sh mints: the chart names the claim
+# <release>-pvc-<release>-0, which the operator's forecast reads too.
+zot_app="deploy/gitops/base/zot.yaml"
+zot_claim="$(yq -N '.metadata.name + "-pvc-" + .metadata.name + "-0"' "$zot_app")"
+zot_volume="$(yq -N '.spec.destination.namespace' "$zot_app")/$zot_claim-luks on $(yq -N '.spec.source.helm.values | from_yaml | .pvc.storageClassName' "$zot_app")"
+zot_volume_key="$(sed -n 's/^namespace="${REGISTRY_NS:-\(.*\)}"$/\1/p' scripts/ops/registry-volume-secret.sh)/$(sed -n 's/^secret_name="\(.*\)"$/\1/p' scripts/ops/registry-volume-secret.sh)"
+[ "$zot_volume" = "$zot_volume_key on $disk_sc_name" ] \
+  || { echo "FAIL: the registry's volume needs Secret '$zot_volume' (want '$zot_volume_key on $disk_sc_name' — OCI images must stay encrypted at rest, with the passphrase registry-volume-secret.sh mints)" >&2; fail=1; }
+grep -q "^	DefaultZotPVC = \"$zot_claim\"$" lego/operator/internal/registry/forecast.go \
+  || { echo "FAIL: the operator's DefaultZotPVC is not the registry's claim '$zot_claim' (lego/operator/internal/registry/forecast.go)" >&2; fail=1; }
 # w6/m729: a new Postgres's filesystem is its storage size, as on Render. The
 # operator names BEX_POSTGRES_STORAGE_CLASS on every new Cluster and writes
 # each claim's bound into "<pvc>-luks"; the class must be the bounded LUKS

@@ -43,6 +43,9 @@
 #   <build-ns>/bex-registry-pull     type dockerconfigjson (bex-builder cred for publish Job)
 #   <kpack-ns>/bex-registry-push-kpack type dockerconfigjson (ClusterBuilder push credential)
 #
+# The registry volume's LUKS passphrase is not made here: the deploy mints it once
+# with scripts/ops/registry-volume-secret.sh, which never rewrites it.
+#
 # Usage: scripts/registry-secrets.sh             # create/update the Secrets
 #        DRY_RUN=1 scripts/registry-secrets.sh   # print what would be applied (names only)
 # Requires: kubectl (respects $KUBECONFIG), htpasswd (apache2-utils; /usr/sbin/htpasswd on macOS).

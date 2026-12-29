@@ -57,8 +57,14 @@ spec:
         # online on 2026-12-15 (w9/m1170 t002), keeps occupancy under the 60-65%
         # target with room for snapshots/ and in-flight layers. ADR130 D4 owns
         # the size: it is forecast from the plans, not grown when an alert fires.
+        #
+        # The volume is LUKS-encrypted, as Render encrypts OCI images at rest
+        # (w4/m714, ADR130 D6). Its passphrase is Secret zot-pvc-zot-0-luks,
+        # which scripts/ops/registry-volume-secret.sh mints once. A volume made
+        # before this class moves by docs/runbooks/registry-volume-encryption.md.
         pvc:
           storage: 200Gi
+          storageClassName: hcloud-volumes-luks
         # Zot streams image layers to the PVC, so storage is the primary sizing
         # axis. These requests keep the registry out of BestEffort QoS while the
         # limits leave headroom for concurrent push/pull and retention/GC work.
@@ -97,7 +103,9 @@ spec:
   # defaults Kubernetes adds to the embedded PVC template. Ignoring the whole
   # requests map also prevents an empty-map diff after storage is removed by
   # Argo's normalizer, while a recreated StatefulSet still starts at the desired
-  # size above.
+  # size above. The class is ignored for the same reason: a StatefulSet made
+  # before the volume was encrypted keeps its template until the runbook above
+  # recreates it.
   ignoreDifferences:
     - group: apps
       kind: StatefulSet
@@ -107,6 +115,7 @@ spec:
         - /spec/volumeClaimTemplates/0/apiVersion
         - /spec/volumeClaimTemplates/0/kind
         - /spec/volumeClaimTemplates/0/spec/resources/requests
+        - /spec/volumeClaimTemplates/0/spec/storageClassName
   syncPolicy:
     automated: { prune: true, selfHeal: true }
     syncOptions: [CreateNamespace=true, RespectIgnoreDifferences=true]

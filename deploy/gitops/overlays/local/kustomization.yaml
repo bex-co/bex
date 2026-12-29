@@ -329,6 +329,18 @@ patches:
         path: /spec/source/helm/parameters
         value:
           - { name: singleBinary.persistence.size, value: 2Gi }
+  # Zot: the CAPD cluster has no hcloud CSI driver, so no LUKS class either: an
+  # empty class is the cluster default, local-path (w4/m714).
+  - target:
+      group: argoproj.io
+      version: v1alpha1
+      kind: Application
+      name: zot
+    patch: |-
+      - op: add
+        path: /spec/source/helm/parameters
+        value:
+          - { name: pvc.storageClassName, value: "" }
   # Prometheus: disable Alertmanager locally — the disposable CAPD cluster has no
   # SMTP cred (the `alertmanager-smtp` Secret is out-of-band, prod-only),
   # exactly as it has no backup S3 creds, so we drop the workload rather than let

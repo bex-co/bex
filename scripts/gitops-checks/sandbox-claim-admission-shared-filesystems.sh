@@ -80,8 +80,8 @@ sfs_store_claim="$(yq -N 'select(.kind == "StatefulSet" and .metadata.name == "s
 sfs_store_secret="$(sed -n 's/^namespace="${BEX_SFS_NAMESPACE:-\(.*\)}"$/\1/p' scripts/ops/sfs-store-secret.sh)/$(sed -n 's/^secret_name="\(.*\)"$/\1/p' scripts/ops/sfs-store-secret.sh)"
 [ "$sfs_store_claim" = "$sfs_store_secret:bex-sfs-store" ] \
   || { echo "FAIL: the store's claim needs Secret '$sfs_store_claim' on bex-sfs-store, but scripts/ops/sfs-store-secret.sh mints '$sfs_store_secret'" >&2; fail=1; }
-grep -qx 'key="encryption-passphrase"' scripts/ops/sfs-store-secret.sh \
-  || { echo "FAIL: scripts/ops/sfs-store-secret.sh must mint hcloud-csi's key encryption-passphrase" >&2; fail=1; }
+grep -qx 'volume_key_field="encryption-passphrase"' scripts/ops/lib/volume-key.sh \
+  || { echo "FAIL: scripts/ops/lib/volume-key.sh must mint hcloud-csi's key encryption-passphrase" >&2; fail=1; }
 # NFS only from the nodes; the agent only from bex-api and Prometheus.
 sfs_store_ingress="$(yq -N '
   (select(.kind == "CiliumNetworkPolicy" and .metadata.name == "sfs-store-nfs-ingress") |
