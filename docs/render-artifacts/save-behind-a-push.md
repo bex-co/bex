@@ -29,5 +29,5 @@
 
 - **A save behind a newer deploy, under Override:** the same. It ships that deploy's code ([ADR004](../ADR004-app-deployment.md#saved-settings-and-selected-runtime-configuration-w5m107)).
 - **Under Wait,** the default of a new workspace on both: not read on Render ([w7/117](../../.pm/w7/blocked/117.md)).
-- **`deploy_only`** picks the newest build that went live (`storedBuild`, `lego/backend/internal/deploys/deploy_only.go`), so it answers the five rows with a newer deploy differently: [w7/124](../../.pm/w7/124.md).
-- **A save after a canceled deploy or behind a rollback under Override** runs the live build on bex (w6/m1170, w6/445), by reasoning, since Render documents neither. The rows above point the other way, for the API's save only. w7/124 holds that too.
+- **`deploy_only`** ships the newest deploy's commit in all six rows since 2026-12-29 (`newestDeployCode`, `lego/backend/internal/deploys/deploy_only.go`; [w7/124](../../.pm/w7/done/124.md)). Behind a rollback it runs the stored build of A, where Render built A again.
+- **A save after a canceled deploy or behind a rollback under Override** runs the live build on bex (w6/m1170, w6/445), by reasoning, since Render documents neither. The rows above point the other way, for the API's save only. [w7/127](../../.pm/w7/blocked/127.md) asks the user.

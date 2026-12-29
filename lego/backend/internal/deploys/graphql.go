@@ -411,7 +411,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"commitId":  gqlutil.Arg(graphql.String),
 				"deployMode": &graphql.ArgumentConfig{
 					Type:        graphql.String,
-					Description: `build_and_deploy (default) or deploy_only (deploys the last successful build without rebuilding on any service that has one; cannot be combined with commitId, imageUrl, clearCache "clear", or buildId).`,
+					Description: `build_and_deploy (default) or deploy_only (deploys the code of the service's newest deploy again, even one that failed, was canceled or is in progress, not the branch's latest commit; it reuses the stored build of that commit and builds only when there is none; a service that never went live is refused; cannot be combined with commitId, imageUrl, clearCache "clear", or buildId).`,
 				},
 				"imageUrl": gqlutil.Arg(graphql.String),
 				"buildId":  gqlutil.Arg(graphql.String),

@@ -37,11 +37,10 @@ import (
 // deferringStore adds the Wait-policy capabilities PGStore has to fakeStore.
 type deferringStore struct {
 	*fakeStore
-	requests map[string]store.DeferredRequest
 }
 
 func newDeferringStore() deferringStore {
-	return deferringStore{fakeStore: newFakeStore(), requests: map[string]store.DeferredRequest{}}
+	return deferringStore{fakeStore: newFakeStore()}
 }
 
 func (f deferringStore) CreateDeferredDeploy(ctx context.Context, d store.Deploy, req store.DeferredRequest) (store.Deploy, bool, error) {
@@ -68,7 +67,7 @@ func (f deferringStore) CreateDeferredDeploy(ctx context.Context, d store.Deploy
 	if req.BuildDeployScope == "" {
 		req.BuildDeployScope = d.BuildDeployScope
 	}
-	f.requests[d.ID] = req
+	d.Request = req
 	f.byApp[d.AppID] = append([]store.Deploy{d}, f.byApp[d.AppID]...)
 	return d, true, nil
 }
@@ -88,7 +87,7 @@ func (f deferringStore) ListDeferredDeploys(_ context.Context, _ int) ([]store.D
 					ready = false
 				}
 			}
-			out = append(out, store.DeferredDeploy{Deploy: d, Request: f.requests[d.ID], Ready: ready})
+			out = append(out, store.DeferredDeploy{Deploy: d, Ready: ready})
 		}
 	}
 	return out, nil

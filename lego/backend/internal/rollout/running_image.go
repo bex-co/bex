@@ -251,6 +251,13 @@ func pickedOver(rows []store.Deploy, ran func(store.Deploy) string, reruns, stan
 	return true, ""
 }
 
+// CommitPicked reports whether someone picked the commit that the first of
+// rows, a history with the newest first, ran.
+func CommitPicked(rows []store.Deploy) bool {
+	picked, _ := pickedOver(rows, func(d store.Deploy) string { return d.Commit }, rerunsCode, func(store.Deploy) bool { return false })
+	return picked
+}
+
 func isPicked(d store.Deploy) bool { return d.RollbackOf != "" || d.CommitChosen }
 
 // ranDigest is the digest d pulled, or the one its image names while it has
@@ -325,8 +332,8 @@ func (t *Tracker) ReplacedCommit(ctx context.Context, a *appv1alpha1.App) (commi
 
 // rerunsCode reports that d, a deploy of a service built from its own
 // repository, ran the commit of a deploy before it: a Restart, a saved change,
-// the platform's own rebuild, or a deploy_only, which records no repository
-// because it built nothing.
+// the platform's own rebuild, or a deploy_only that built nothing, which records
+// no repository.
 func rerunsCode(d store.Deploy) bool {
 	return keepsImage(d) || d.Trigger == store.TriggerDeployedByRender || (d.Repo == "" && d.RollbackOf == "")
 }

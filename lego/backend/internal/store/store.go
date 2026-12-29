@@ -453,8 +453,12 @@ type Deploy struct {
 	// (Render's commitId, a deploy hook's ref) instead of the branch, false for
 	// rows written before it was recorded (w34-routine/651). Not a Render
 	// deploy field.
-	CommitChosen bool   `json:"-"`
-	Status       string `json:"status"`
+	CommitChosen bool `json:"-"`
+	// Request is what a deferred deploy asked for, kept once it ran or was
+	// canceled: a deploy canceled while it waited names its commit only here.
+	// Zero for a deploy that never waited as one.
+	Request DeferredRequest `json:"-"`
+	Status  string          `json:"status"`
 	// OverlapPending distinguishes the one latest-pending overlap slot from an
 	// active release that may itself report Render status queued while waiting
 	// for build capacity. It is store-internal and never exposed on a surface.
@@ -3881,12 +3885,11 @@ func (s *PGStore) CancelDeferredDeploy(ctx context.Context, id, reason string, b
 	return tag.RowsAffected() == 1, nil
 }
 
-// DeferredDeploy is a waiting deferred deploy and what it runs; Ready means
+// DeferredDeploy is a waiting deferred deploy, which runs its Request; Ready means
 // its app has no other deploy in flight, so it can run now.
 type DeferredDeploy struct {
 	Deploy
-	Request DeferredRequest
-	Ready   bool
+	Ready bool
 }
 
 // WaitingRequest is what appID's waiting deferred deploy runs, zero when none
@@ -3922,7 +3925,7 @@ func (s *PGStore) SavedChangesWaiting(ctx context.Context, appIDs []string) ([]s
 // ListDeferredDeploys returns every waiting deferred deploy, oldest first.
 func (s *PGStore) ListDeferredDeploys(ctx context.Context, limit int) ([]DeferredDeploy, error) {
 	rows, err := s.Pool.Query(ctx,
-		`SELECT `+deployColumns+`, COALESCE(deferred_request, '{}'), NOT EXISTS (
+		`SELECT `+deployColumns+`, NOT EXISTS (
 			SELECT 1 FROM deploys o WHERE o.app_id = deploys.app_id AND o.status = ANY($2) AND NOT o.overlap_pending AND NOT o.awaiting_build)
 		 FROM deploys WHERE restart_deferred AND status = $1
 		 ORDER BY created_at LIMIT $3`, DeployQueued, openDeployStatuses, limit)
@@ -3934,7 +3937,7 @@ func (s *PGStore) ListDeferredDeploys(ctx context.Context, limit int) ([]Deferre
 	for rows.Next() {
 		var r DeferredDeploy
 		var err error
-		if r.Deploy, err = scanDeploy(rows, &r.Request, &r.Ready); err != nil {
+		if r.Deploy, err = scanDeploy(rows, &r.Ready); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -4652,7 +4655,7 @@ func pageKeyset(query string, args []any, table, sortCol, scopeWhere, cursor str
 	return query, args
 }
 
-const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, runtime, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, app_restart_observed_at, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at, clone_checkout_output, rollback_runtime_note, triggered_with_api_key, trigger_user_agent, plan, registry_credential_name, queued_waits, unpublished_files, commit_chosen, ` + deployBuildColumns
+const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, runtime, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, app_restart_observed_at, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at, clone_checkout_output, rollback_runtime_note, triggered_with_api_key, trigger_user_agent, plan, registry_credential_name, queued_waits, unpublished_files, commit_chosen, COALESCE(deferred_request, '{}'), ` + deployBuildColumns
 
 // deployBuildColumns are Deploy.BuildImage and Deploy.BuildCredentialName,
 // from the build's own row: its id under the deploy's kind (DeployBuildID).
@@ -4668,7 +4671,7 @@ func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
 	err := row.Scan(append([]any{&d.ID, &d.AppID, &d.Trigger, &d.Image, &d.ResolvedImage, &d.Repo, &d.Branch, &d.Runtime, &d.ImageSHA, &d.RollbackOf, &d.Generation, &d.Commit, &d.CommitMessage, &d.CommitAuthorAt, &d.TriggeredBy, &d.ClearCache, &d.Status, &d.OverlapPending, &d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt, &d.PreDeployStatus, &d.FailureReason, &d.CancelReason, &d.StallReason, &d.PortScanSince, &d.PortScanUntil, &d.PortScanFound, &d.PortScanFoundAt, &d.DetectedHTTPPort, &d.BuildID, &d.Deferred, &d.BuildDeployScope, &d.AwaitingBuild, &d.End.ExitCode, &d.End.OOMKilled, &d.End.TimedOutSeconds, &d.End.EvictionReason,
 		&d.Rollout.StartedAt, &d.Rollout.AppStarts, &d.Rollout.Command, &d.Rollout.WebConcurrency, &d.Rollout.InstanceAnnounces, &d.Rollout.FirstExitAt, &d.Rollout.FirstExitCode, &restartedAt, &restartInstances, &restartObservedAt, &d.LiveURLs,
 		&d.PreDeployRun.StartedAt, &d.PreDeployRun.ContainerStartedAt, &d.PreDeployRun.FinishedAt, &d.PreDeployRun.Command, &d.PreDeployRun.Native,
-		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt, &d.CloneCheckoutOutput, &d.RollbackRuntimeNote, &d.TriggeredWithAPIKey, &d.TriggerUserAgent, &d.Plan, &d.RegistryCredentialName, &d.QueuedWaits, &d.Unpublished, &d.CommitChosen, &d.BuildImage, &d.BuildCredentialName}, extra...)...)
+		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt, &d.CloneCheckoutOutput, &d.RollbackRuntimeNote, &d.TriggeredWithAPIKey, &d.TriggerUserAgent, &d.Plan, &d.RegistryCredentialName, &d.QueuedWaits, &d.Unpublished, &d.CommitChosen, &d.Request, &d.BuildImage, &d.BuildCredentialName}, extra...)...)
 	for i := range min(len(restartedAt), len(restartInstances)) {
 		var observed time.Time
 		if i < len(restartObservedAt) && restartObservedAt[i] != nil {

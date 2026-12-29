@@ -35,16 +35,17 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w4/m991: Render's create-deploy contract, "deploy_only: Deploy the last
-// successful build without rebuilding", for a service built from its
-// repository, a static site and a service linked to a build source.
+// w4/m991, w7/124: Render's deploy_only deploys the commit of the service's
+// newest deploy, on a stored build when there is one, for a service built from
+// its repository and a static site; a service linked to a build source ships the
+// source's current build.
 
 const onlyImage = "zot.bex-registry.svc:5000/ws/web:gen-2@sha256:" +
 	"2222222222222222222222222222222222222222222222222222222222222222"
 
 // repoServiceBuiltTwice is a repository service whose generation 1 build went
-// live and was replaced, whose generation 2 build is live now, and whose
-// generation 3 build failed: deploy_only runs generation 2's.
+// live and was replaced, and whose generation 2 build is live now, its newest
+// deploy: deploy_only runs generation 2's.
 func repoServiceBuiltTwice(t *testing.T) (*fakeStore, *Service, *appv1alpha1.App, store.Deploy) {
 	t.Helper()
 	ctx := context.Background()
@@ -55,14 +56,12 @@ func repoServiceBuiltTwice(t *testing.T) (*fakeStore, *Service, *appv1alpha1.App
 	second, _ := ds.CreateDeploy(ctx, "srv-1", store.TriggerNewCommit, "", 2, store.CommitInfo{Hash: "2222222", Message: "ship it"}, "")
 	ds.CloseDeploy(ctx, second.ID, store.DeployLive, onlyImage)
 	ds.CloseDeploy(ctx, first.ID, store.DeployDeactivated, "")
-	failed, _ := ds.CreateDeploy(ctx, "srv-1", store.TriggerNewCommit, "", 3, store.CommitInfo{Hash: "3333333"}, "")
-	ds.CloseDeploy(ctx, failed.ID, store.DeployBuildFailed, "")
 	svc, _ := newService(ds, app)
 	svc.Commits = &fakeResolver{commit: store.CommitInfo{Hash: "9999999"}, ok: true}
 	return ds, svc, app, mustDeploy(t, ds, "srv-1", second.ID)
 }
 
-func TestDeployOnlyRedeploysTheLastSuccessfulBuildWithoutBuilding(t *testing.T) {
+func TestDeployOnlyRedeploysTheNewestDeploysBuildWithoutBuilding(t *testing.T) {
 	ds, svc, _, built := repoServiceBuiltTwice(t)
 	resolver := svc.Commits.(*fakeResolver)
 
@@ -70,8 +69,7 @@ func TestDeployOnlyRedeploysTheLastSuccessfulBuildWithoutBuilding(t *testing.T) 
 	if err != nil {
 		t.Fatalf("Trigger deploy_only: %v", err)
 	}
-	// The newest build that went live, not the failed one after it and not the
-	// branch head.
+	// Not the branch head.
 	if d.Trigger != store.TriggerAPI || d.CommitID != "2222222" || d.CommitMessage != "ship it" {
 		t.Fatalf("deploy = %+v, want an api deploy of %s at the build's own commit 2222222", d, built.ID)
 	}
@@ -107,8 +105,105 @@ func TestDeployOnlyIsRecordedAsTheTriggerThatAskedForIt(t *testing.T) {
 	}
 }
 
-// With no build to redeploy the trigger is refused and opens nothing: a new
-// service, and one whose only builds failed.
+// deploy_only builds the newest deploy's commit when no build of it is stored,
+// as a standard deploy of that commit, and picks its stored build whatever
+// became of that deploy (w7/124).
+func TestDeployOnlyShipsTheNewestDeploysCommit(t *testing.T) {
+	const builtImage = clusterRepo + ":gen-4@" + digestPrev
+	ctx := context.Background()
+	repo := "https://github.com/a/app"
+	open := func(ds *fakeStore, trigger, commit string, chosen bool, change func(*store.Deploy)) {
+		d, _ := ds.CreateDeploy(ctx, "srv-1", trigger, "", 4, store.CommitInfo{Hash: commit, Message: "newer", Chosen: chosen}, "")
+		for i := range ds.byApp["srv-1"] {
+			if row := &ds.byApp["srv-1"][i]; row.ID == d.ID {
+				row.Repo, row.CommitChosen = repo, chosen
+				change(row)
+			}
+		}
+	}
+	ended := func(status string) func(*store.Deploy) { return func(d *store.Deploy) { d.Status = status } }
+	// waited is a deploy canceled while it waited, which recorded no commit.
+	waited := func(req store.DeferredRequest) func(*store.Deploy) {
+		return func(d *store.Deploy) {
+			d.Status, d.Deferred, d.Commit, d.CommitMessage, d.Generation, d.Request = store.DeployCanceled, true, "", "", 0, req
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		newest func(*fakeStore, *appv1alpha1.App)
+		builds string // the commit it builds, "" for none
+		image  string // the stored build it runs
+		commit string // the commit its deploy names
+		chosen bool
+	}{
+		{name: "failed its build", newest: func(ds *fakeStore, _ *appv1alpha1.App) {
+			open(ds, store.TriggerNewCommit, "3333333", false, ended(store.DeployBuildFailed))
+		}, builds: "3333333", commit: "3333333"},
+		{name: "was canceled, its commit chosen", newest: func(ds *fakeStore, _ *appv1alpha1.App) {
+			open(ds, store.TriggerAPI, "3333333", true, ended(store.DeployCanceled))
+		}, builds: "3333333", commit: "3333333", chosen: true},
+		{name: "failed, of a commit built before", newest: func(ds *fakeStore, _ *appv1alpha1.App) {
+			open(ds, store.TriggerAPI, "1111111", true, ended(store.DeployBuildFailed))
+		}, image: clusterRepo + ":gen-1@" + digestOld, commit: "1111111"},
+		{name: "built, and then failed to roll out", newest: func(ds *fakeStore, a *appv1alpha1.App) {
+			open(ds, store.TriggerNewCommit, "3333333", false, ended(store.DeployUpdateFailed))
+			a.Status.ReleaseGeneration, a.Status.ArtifactImage = 4, builtImage
+		}, image: builtImage, commit: "3333333"},
+		{name: "built for another runtime, and then failed to roll out", newest: func(ds *fakeStore, a *appv1alpha1.App) {
+			open(ds, store.TriggerNewCommit, "3333333", false, func(d *store.Deploy) { d.Status, d.Runtime = store.DeployUpdateFailed, "node" })
+			a.Status.ReleaseGeneration, a.Status.ArtifactImage = 4, builtImage
+		}, builds: "3333333", commit: "3333333"},
+		{name: "a push canceled while it waited", newest: func(ds *fakeStore, _ *appv1alpha1.App) {
+			open(ds, store.TriggerNewCommit, "", false, waited(store.DeferredRequest{CommitID: "9999999", ShipsCode: true, Pushed: true}))
+		}, builds: "9999999", commit: "9999999"},
+		{name: "a chosen commit canceled while it waited", newest: func(ds *fakeStore, _ *appv1alpha1.App) {
+			open(ds, store.TriggerAPI, "", false, waited(store.DeferredRequest{CommitID: "9999999", ShipsCode: true}))
+		}, builds: "9999999", commit: "9999999", chosen: true},
+		{name: "a Restart canceled while it waited", newest: func(ds *fakeStore, _ *appv1alpha1.App) {
+			open(ds, store.TriggerRestart, "", false, waited(store.DeferredRequest{}))
+		}, image: onlyImage, commit: "2222222"},
+		{name: "a rollback canceled while it waited", newest: func(ds *fakeStore, _ *appv1alpha1.App) {
+			first := ds.byApp["srv-1"][len(ds.byApp["srv-1"])-1].ID
+			open(ds, store.TriggerRollback, "", false, func(d *store.Deploy) {
+				waited(store.DeferredRequest{})(d)
+				d.Repo, d.RollbackOf = "", first
+			})
+		}, image: clusterRepo + ":gen-1@" + digestOld, commit: "1111111"},
+		{name: "of a repository the service has left", newest: func(ds *fakeStore, _ *appv1alpha1.App) {
+			open(ds, store.TriggerNewCommit, "3333333", false, func(d *store.Deploy) { d.Status, d.Repo = store.DeployCanceled, "https://github.com/a/old" })
+		}, image: onlyImage, commit: "2222222"},
+		{name: "recorded no commit", newest: func(ds *fakeStore, _ *appv1alpha1.App) {
+			open(ds, store.TriggerNewCommit, "", false, ended(store.DeployBuildFailed))
+		}, image: onlyImage, commit: "2222222"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds, _, app, _ := repoServiceBuiltTwice(t)
+			app.Spec.Repo = repo
+			tc.newest(ds, app)
+			svc, cl := newService(ds, app)
+			svc.Commits = &fakeResolver{commit: store.CommitInfo{Hash: "9999999"}, ok: true}
+
+			d, err := svc.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"})
+			if err != nil {
+				t.Fatalf("deploy_only: %v", err)
+			}
+			spec, row := getApp(t, cl, "web").Spec, mustDeploy(t, ds, "srv-1", d.ID)
+			image := ""
+			if spec.ReleaseConfig != nil {
+				image = spec.ReleaseConfig.Image
+			}
+			if image != tc.image || spec.BuildCommit != tc.builds {
+				t.Errorf("it runs image %q and builds %q, want %q and %q", image, spec.BuildCommit, tc.image, tc.builds)
+			}
+			if d.CommitID != tc.commit || row.CommitChosen != tc.chosen || d.Trigger != store.TriggerAPI {
+				t.Errorf("deploy = %+v (commit chosen: %v), want an api deploy of %s, chosen: %v", d, row.CommitChosen, tc.commit, tc.chosen)
+			}
+		})
+	}
+}
+
+// A service that never went live is refused, and the trigger opens nothing: a
+// new service, and one whose only builds failed.
 func TestDeployOnlyWithNoStoredBuildIsRefusedAndOpensNoDeploy(t *testing.T) {
 	ctx := context.Background()
 	ds := newFakeStore()
@@ -132,8 +227,8 @@ func TestDeployOnlyWithNoStoredBuildIsRefusedAndOpensNoDeploy(t *testing.T) {
 	}
 }
 
-// A build the registry no longer holds cannot be redeployed; the newest one it
-// still holds is.
+// A build the registry no longer holds cannot be redeployed. With no commit
+// recorded to build again, the newest one it still holds is.
 func TestDeployOnlySkipsABuildThatIsNoLongerStored(t *testing.T) {
 	svc, _, app, _, prev, _ := storedBuildFixture(t)
 	app.Status.StoredImages = &appv1alpha1.StoredImagesStatus{Generation: 3, Digests: []string{digestPrev}}
@@ -152,8 +247,8 @@ func TestDeployOnlySkipsABuildThatIsNoLongerStored(t *testing.T) {
 
 // A build built for another runtime cannot run under the service's saved
 // settings, so deploy_only skips it exactly as the rollback verb refuses it
-// (restoreRefusal, w41/m5): the newest matching-runtime build is redeployed,
-// and with only a mismatched build the trigger is refused and opens nothing.
+// (restoreRefusal, w41/m5): its commit is built again, or with none recorded
+// the newest matching-runtime build is redeployed.
 func TestDeployOnlySkipsABuildBuiltForAnotherRuntime(t *testing.T) {
 	ctx := context.Background()
 	newRuntimeService := func(t *testing.T, builds []struct {
@@ -193,19 +288,19 @@ func TestDeployOnlySkipsABuildBuiltForAnotherRuntime(t *testing.T) {
 		}
 	})
 
-	t.Run("refused when only a build of another runtime went live", func(t *testing.T) {
+	t.Run("builds the commit again when only a build of another runtime went live", func(t *testing.T) {
 		svc, ds := newRuntimeService(t, []struct {
 			runtime string
 			gen     int64
 			image   string
 		}{{"node", 1, clusterRepo + ":gen-1@" + digestOld}})
-		before, _ := ds.ListDeploys(ctx, "srv-1", store.DeployFilter{Limit: 50})
-		_, err := svc.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"})
-		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "deploy_only") || !strings.Contains(err.Error(), "build_and_deploy") {
-			t.Fatalf("deploy_only of another runtime's build = %v, want the no-stored-build refusal", err)
+		d, err := svc.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"})
+		if err != nil {
+			t.Fatalf("deploy_only: %v", err)
 		}
-		if after, _ := ds.ListDeploys(ctx, "srv-1", store.DeployFilter{Limit: 50}); len(after) != len(before) {
-			t.Fatalf("the refused deploy_only added a deploy row: %d, was %d", len(after), len(before))
+		spec, row := getApp(t, svc.Client, "web").Spec, mustDeploy(t, ds, "srv-1", d.ID)
+		if spec.ReleaseConfig != nil || spec.BuildCommit != d.CommitID || d.CommitID == "" || row.Runtime != "docker" {
+			t.Fatalf("it builds %q, selects %+v and records runtime %q, want commit %q built for docker", spec.BuildCommit, spec.ReleaseConfig, row.Runtime, d.CommitID)
 		}
 	})
 }
@@ -240,7 +335,7 @@ func TestDeployOnlyKeepsRefusingBuildFieldMixes(t *testing.T) {
 }
 
 // A static site redeploys the publication it retained for its last live
-// deploy; with none retained it is refused.
+// deploy; with none retained it publishes that deploy's commit again.
 func TestDeployOnlyRedeploysAStaticSitesRetainedPublication(t *testing.T) {
 	ds := newFakeStore()
 	_, live := liveStaticDeploys(t, ds)
@@ -259,9 +354,12 @@ func TestDeployOnlyRedeploysAStaticSitesRetainedPublication(t *testing.T) {
 		t.Fatalf("selection = %+v, want the retained rev-2 publication", sel)
 	}
 
-	bare, _ := newService(ds, staticSite())
-	if _, err := bare.Trigger(context.Background(), "site", TriggerParams{DeployMode: "deploy_only"}); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("static site with no retained publication: err = %v, want a bad request", err)
+	bare, cl := newService(ds, staticSite())
+	if _, err := bare.Trigger(context.Background(), "site", TriggerParams{DeployMode: "deploy_only"}); err != nil {
+		t.Fatalf("static site with no retained publication: %v", err)
+	}
+	if spec := getApp(t, cl, "site").Spec; spec.ReleaseConfig != nil || spec.BuildCommit != "28aa2ab7" {
+		t.Fatalf("it selects %+v and publishes %q, want commit 28aa2ab7", spec.ReleaseConfig, spec.BuildCommit)
 	}
 }
 
@@ -309,25 +407,28 @@ func TestRESTDeployOnlyOnARepoServiceIs201(t *testing.T) {
 }
 
 // Under Render's Wait a deploy_only behind a deploy in flight leaves it to
-// finish (REST's 202 is the queued status), then runs on the build chosen when
-// it opens.
+// finish (REST's 202 is the queued status), then runs the code chosen when it
+// opens: the commit of the deploy it waited for, whether that one went live,
+// failed or was canceled.
 func TestDeployOnlyWaitsForTheDeployInFlightThenRuns(t *testing.T) {
 	ctx := context.Background()
 	ds, svc := repoServiceRollingOut(t)
 	before := getApp(t, svc.Client, "web")
 
 	d, err := svc.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"})
-	if err != nil || d.Status != store.DeployQueued || d.Trigger != store.TriggerAPI || rowOf(t, ds, d.ID).Image != onlyImage {
-		t.Fatalf("deploy_only behind a deploy = %+v (err %v), want queued showing the stored build", d, err)
+	if err != nil || d.Status != store.DeployQueued || d.Trigger != store.TriggerAPI || rowOf(t, ds, d.ID).Image != "" {
+		t.Fatalf("deploy_only behind a deploy = %+v (err %v), want queued with no build chosen", d, err)
 	}
 	if got := getApp(t, svc.Client, "web"); got.ResourceVersion != before.ResourceVersion {
 		t.Fatal("a waiting deploy_only changed the App")
 	}
 
-	settle(t, ds, svc, "dep-flight")
-	got := getApp(t, svc.Client, "web")
-	if got.Spec.ReleaseConfig == nil || got.Spec.ReleaseConfig.Image != onlyImage {
-		t.Fatalf("after the deploy settled: selection %+v, want the stored build %s", got.Spec.ReleaseConfig, onlyImage)
+	ds.set("dep-flight", func(d *store.Deploy) { d.Status = store.DeployCanceled })
+	if err := (&DeferredDeployWorker{Svc: svc}).tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if spec := getApp(t, svc.Client, "web").Spec; spec.ReleaseConfig != nil || spec.BuildCommit != "2222222" {
+		t.Fatalf("after the deploy was canceled: it selects %+v and builds %q, want its commit 2222222", spec.ReleaseConfig, spec.BuildCommit)
 	}
 	if row := rowOf(t, ds, d.ID); row.Status != store.DeployCreated || row.Deferred || row.Generation == 0 {
 		t.Fatalf("deploy_only row = %+v, want %s itself promoted to a release", row, d.ID)
@@ -590,7 +691,7 @@ func TestDeployOnlyActivatesSavedRuntimeProjectionsAndGroupLinks(t *testing.T) {
 }
 
 // w35/m1087: Git-backed web, private, background worker and cron job services
-// all accept deploy_only, select their last successful build's image digest
+// all accept deploy_only, select the image digest of their newest deploy's build
 // and skip branch-HEAD commit resolution.
 func TestDeployOnlySupportsAllGitServiceTypes(t *testing.T) {
 	for _, svcType := range []string{
@@ -744,7 +845,7 @@ func TestRESTDeployOnlyResponseMatchesRenderContract(t *testing.T) {
 
 // w35/m1087 t003: GraphQL triggerDeploy's deployMode argument description and
 // MCP tools/list for trigger_deploy both state that deploy_only deploys the
-// last successful build without rebuilding on any service that has one.
+// newest deploy's code, on its stored build when there is one.
 func TestDeployOnlyDescriptionsOnGraphQLAndMCP(t *testing.T) {
 	_, svc, _, _ := repoServiceBuiltTwice(t)
 
@@ -788,8 +889,8 @@ func TestDeployOnlyDescriptionsOnGraphQLAndMCP(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(gqlDesc, "last successful build") || !strings.Contains(gqlDesc, "any service") || strings.Contains(gqlDesc, "image-backed only") {
-		t.Fatalf("GraphQL triggerDeploy.deployMode description = %q, want last-successful-build rule for any service", gqlDesc)
+	if !strings.Contains(gqlDesc, "newest deploy") || !strings.Contains(gqlDesc, "stored build") || strings.Contains(gqlDesc, "image-backed only") {
+		t.Fatalf("GraphQL triggerDeploy.deployMode description = %q, want the newest deploy's commit and its stored build", gqlDesc)
 	}
 
 	// MCP tools/list for trigger_deploy.
@@ -822,10 +923,10 @@ func TestDeployOnlyDescriptionsOnGraphQLAndMCP(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(toolDesc, "deploy_only") || !strings.Contains(toolDesc, "last successful build") {
-		t.Fatalf("MCP trigger_deploy description = %q, want deploy_only last-successful-build wording", toolDesc)
+	if !strings.Contains(toolDesc, "deploy_only") || !strings.Contains(toolDesc, "newest deploy") {
+		t.Fatalf("MCP trigger_deploy description = %q, want deploy_only's newest-deploy wording", toolDesc)
 	}
-	if !strings.Contains(propDesc, "last successful build") || !strings.Contains(propDesc, "any service") || strings.Contains(propDesc, "image-backed only") {
-		t.Fatalf("MCP trigger_deploy deployMode schema description = %q, want last-successful-build rule for any service", propDesc)
+	if !strings.Contains(propDesc, "newest deploy") || !strings.Contains(propDesc, "stored build") || strings.Contains(propDesc, "image-backed only") {
+		t.Fatalf("MCP trigger_deploy deployMode schema description = %q, want the newest deploy's commit and its stored build", propDesc)
 	}
 }

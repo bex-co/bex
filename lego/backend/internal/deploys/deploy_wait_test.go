@@ -229,7 +229,7 @@ func TestWaitingRollbackRecordedWithoutTheSwitchOffTurnsItOffWhenItOpens(t *test
 	if err != nil || d.Status != store.DeployQueued {
 		t.Fatalf("Rollback = %+v, %v, want a queued rollback", d, err)
 	}
-	ds.requests[d.ID] = store.DeferredRequest{}
+	ds.set(d.ID, func(d *store.Deploy) { d.Request = store.DeferredRequest{} })
 	app := getApp(t, svc.Client, "web")
 	app.Spec.AutoDeploy = true
 	if err := svc.Client.Update(context.Background(), app); err != nil {

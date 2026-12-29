@@ -145,14 +145,23 @@ func (t *Tracker) shipFailedCode(ctx context.Context, before *Snapshot, a *appv1
 	if !buildsOwnRepo(a) {
 		return true, nil
 	}
-	if st := a.Status; st.ReleaseGeneration == stamped && st.ArtifactImage != "" && st.ArtifactFingerprint == st.ReleaseArtifactFingerprint {
-		SelectReleaseImage(a, st.ArtifactImage)
+	if image := BuiltImage(a, stamped); image != "" {
+		SelectReleaseImage(a, image)
 		return true, nil
 	}
 	runs := *before.runs
 	runs.SavedChange = store.SavedChangeBuilds
 	before.runs = &runs
 	return true, nil
+}
+
+// BuiltImage is the image that release generation of a, the one the operator
+// took up last, built, whether or not it went live; "" when it built none.
+func BuiltImage(a *appv1alpha1.App, generation int64) string {
+	if st := a.Status; st.ReleaseGeneration == generation && st.ArtifactFingerprint == st.ReleaseArtifactFingerprint {
+		return st.ArtifactImage
+	}
+	return ""
 }
 
 // outcomeOpen reports whether a rollback or an image deploy that still rolls

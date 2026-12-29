@@ -732,11 +732,12 @@ type TriggerParams struct {
 	// Rejected for image-backed and cron_job services. Internal restarts retain
 	// the live release's commit without accepting a caller-chosen ref.
 	CommitID string
-	// DeployMode selects the deploy strategy. "deploy_only" redeploys the last
-	// successful build without rebuilding (for repo-backed services and static
-	// sites via deployStoredBuild, for build-source-linked services via the
+	// DeployMode selects the deploy strategy. "deploy_only" deploys the commit
+	// of the service's newest deploy, on a stored build of it when there is one
+	// (for repo-backed services and static sites, deployNewestCommit, w7/124;
+	// for build-source-linked services via the
 	// source's current build, and for image-backed services by re-pulling the
-	// saved image; w4/m991, w35/m1087). Empty or "build_and_deploy" is the
+	// saved image, w4/m991, w35/m1087). Empty or "build_and_deploy" is the
 	// normal full-rebuild path. As on Render, "deploy_only" refuses CommitID,
 	// ImageURL and ClearCache "clear" (w8/377), and BuildID refuses any
 	// DeployMode.
@@ -776,6 +777,9 @@ type TriggerParams struct {
 	// build is the build a build-source fan-out ships, resolved once for
 	// every linked service; nil resolves it per deploy (BuildID or current).
 	build *sourceBuild
+	// newest is what a deploy_only trigger builds when no build of the newest
+	// deploy's commit is stored; nil for any other trigger.
+	newest *newestCommit
 	// firstBuild marks a fan-out that completes a linked service's first
 	// deploy, which waits for this very build (BuildSucceeded), so the
 	// fan-out never waits behind it.
@@ -829,10 +833,12 @@ func paramsAsSent(commitID, imageURL, buildID *string) TriggerParams {
 // p.DisableAutoDeploy in the same write (w4/m431). Restart pins the live
 // commit instead of the branch head.
 //
-// p.DeployMode "deploy_only" is an explicit request NOT to rebuild:
-//   - repo-backed service, static sites included: goes live on the last
-//     successful build with no build step (deployStoredBuild, w4/m991); with
-//     no stored build it is refused with ErrBadRequest.
+// p.DeployMode "deploy_only" deploys no newer code than the service's newest
+// deploy did:
+//   - repo-backed service, static sites included: runs the commit of its newest
+//     deploy, with no build step when a build of it is stored
+//     (deployNewestCommit, w4/m991, w7/124); a service that never went live is
+//     refused with ErrBadRequest.
 //   - build-source-linked service: accepted (it builds nothing itself; it
 //     ships the source's current build, as every deploy of it does).
 //   - image-backed service: accepted (nothing to build regardless of mode).
@@ -1303,11 +1309,17 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	if err := s.validateTrigger(service, a, p); err != nil {
 		return DeployView{}, err
 	}
-	// deploy_only on a service built from its repository redeploys its last
-	// successful build instead of building (w4/m991).
+	// deploy_only on a service built from its repository deploys its newest
+	// deploy's commit, not the branch's (w4/m991, w7/124).
 	if p.DeployMode == "deploy_only" && a.Spec.Repo != "" && !p.restart {
-		return s.deployStoredBuild(ctx, a, trigger)
+		return s.deployNewestCommit(ctx, a, trigger)
 	}
+	return s.openTriggered(ctx, a, p, trigger)
+}
+
+// openTriggered is triggerFetched past its refusals: it opens the deploy p asks
+// for, or records it as waiting.
+func (s *Service) openTriggered(ctx context.Context, a *appv1alpha1.App, p TriggerParams, trigger string) (DeployView, error) {
 	commit, err := s.triggerFetchedCommit(ctx, a, p, trigger)
 	if err != nil {
 		return DeployView{}, err
@@ -1343,7 +1355,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	// adopted selection, which the operator holds; behind a deploy it has not
 	// adopted, the fan-out waits too and then ships the build it named
 	// (w8/390).
-	if !p.restart && !p.firstBuild && p.resume == nil {
+	if !p.restart && !p.firstBuild && p.resume == nil && p.newest == nil {
 		req := store.DeferredRequest{ImageURL: p.ImageURL, CommitID: p.CommitID, BuildID: p.BuildID, BuildDeployScope: store.BuildDeployScopeFrom(ctx), DeployMode: p.DeployMode, ClearCache: p.ClearCache,
 			DisableAutoDeploy: p.DisableAutoDeploy, Rebuild: trigger == store.TriggerConfigChange, ShipsCode: true, Pushed: p.pushed || trigger == store.TriggerNewCommit}
 		waits := func(ctx context.Context, a *appv1alpha1.App) (bool, error) {
@@ -1409,6 +1421,15 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		writeRow := rowWrite
 		rowWrite = func(ctx context.Context) error {
 			if err := s.Store.SetAppSuspended(ctx, appID, false); err != nil {
+				return err
+			}
+			return writeRow(ctx)
+		}
+	}
+	if p.newest != nil {
+		writeRow := rowWrite
+		rowWrite = func(ctx context.Context) error {
+			if err := s.requireStillNewest(ctx, a, *p.newest); err != nil {
 				return err
 			}
 			return writeRow(ctx)
@@ -1507,13 +1528,16 @@ func (s *Service) triggerFetchedCommit(ctx context.Context, a *appv1alpha1.App, 
 	// fails at checkout (w8/280): Render's deploy hook answers 404, "The
 	// commit SHA specified in the ref query parameter was not found in the
 	// service's linked repository". A restart's commit is the running one.
+	if p.newest != nil && p.newest.commit.Hash != "" {
+		return p.newest.commit, nil // its deploy resolved it already
+	}
 	commit, err := s.lookupCommit(ctx, a, p.CommitID)
 	// No commit resolved: a repository that has none is refused (w4/m995). A
 	// restart runs the live release again, so it is not asked.
 	if commit.Hash == "" && !p.restart && core.AppRepoEmpty(ctx, s.Commits, a.Labels[core.LabelTenant], a) {
 		return store.CommitInfo{}, core.ErrRepoEmpty
 	}
-	if err != nil && p.CommitID != "" && !p.restart {
+	if err != nil && p.CommitID != "" && !p.restart && p.newest == nil {
 		repository := "the service's linked repository"
 		if core.IsBuildSource(a) {
 			repository = "the build source's repository"
