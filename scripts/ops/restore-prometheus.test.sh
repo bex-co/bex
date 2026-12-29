@@ -108,25 +108,52 @@ for f in "$TMP"/packed/blocks/*.tar.gz; do
     *) { echo "FAKEAGE AGE-SECRET-KEY-FIXTURE"; cat "$f"; } >"$BUCKET/prometheus-blocks/$name.age" ;;
   esac
 done
-# EVIL carries a link, and ALIEN's meta.json names another block.
+# EVIL carries a link, ALIEN's meta.json names another block, DOTDOT a file
+# named <ulid>/../escaped and ABS one named <ulid>/$TMP/abs-escaped.
 EVIL=01MA0000000000000000000007 ALIEN=01MA0000000000000000000008
-"$REAL_PYTHON" - "$BUCKET/prometheus-blocks" "$NOW_MS" "$EVIL" "$ALIEN" <<'PY'
+DOTDOT=01MA0000000000000000000009 ABS=01MA000000000000000000000A
+"$REAL_PYTHON" - "$BUCKET/prometheus-blocks" "$NOW_MS" "$EVIL" "$ALIEN" "$DOTDOT" "$ABS" "$TMP/abs-escaped" <<'PY'
 import io, json, sys, tarfile
-out, now, evil, alien = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
-def archive(ulid, days, meta_ulid, link):
+out, now, evil, alien, dotdot, absolute, escaped = sys.argv[1], int(sys.argv[2]), *sys.argv[3:]
+def archive(ulid, days, meta_ulid, extra=None):
     hi = now - days * 86_400_000
     with tarfile.open(f"{out}/{ulid}_{hi - 7_200_000}_{hi}_{ulid}.tar.gz", "w:gz") as tar:
         body = json.dumps({"ulid": meta_ulid}).encode()
         info = tarfile.TarInfo(f"{ulid}/meta.json")
         info.size = len(body)
         tar.addfile(info, io.BytesIO(body))
-        if link:
-            info = tarfile.TarInfo(f"{ulid}/index")
-            info.type, info.linkname = tarfile.SYMTYPE, "meta.json"
-            tar.addfile(info)
-archive(evil, 4, evil, True)
-archive(alien, 7, evil, False)
+        if extra:
+            tar.addfile(extra, io.BytesIO(b"x") if extra.isfile() else None)
+def member(name, link=None):
+    info = tarfile.TarInfo(name)
+    if link:
+        info.type, info.linkname = tarfile.SYMTYPE, link
+    else:
+        info.size = 1
+    return info
+archive(evil, 4, evil, member(f"{evil}/index", link="meta.json"))
+archive(alien, 7, evil)
+archive(dotdot, 6, dotdot, member(f"{dotdot}/../escaped"))
+archive(absolute, 8, absolute, member(f"{absolute}/{escaped}"))
 PY
+
+# A stand-in for a python3 whose tarfile has no extraction filter, as macOS's
+# own 3.9 has none: on a newer one, sitecustomize takes the filter away.
+NO_FILTER="$TMP/no-data-filter"
+mkdir "$NO_FILTER"
+cat >"$NO_FILTER/sitecustomize.py" <<'PY'
+import tarfile
+if hasattr(tarfile, "data_filter"):
+    del tarfile.data_filter
+    def no_filter(method):
+        def call(self, *args, numeric_owner=False):
+            return method(self, *args, numeric_owner=numeric_owner)
+        return call
+    tarfile.TarFile.extract = no_filter(tarfile.TarFile.extract)
+    tarfile.TarFile.extractall = no_filter(tarfile.TarFile.extractall)
+PY
+PYTHONPATH="$NO_FILTER" "$REAL_PYTHON" -c 'import sys, tarfile; sys.exit(hasattr(tarfile, "data_filter"))' || \
+  fail "the stand-in's tarfile still has data_filter"
 touch "$BUCKET/prometheus-blocks/notes.txt"
 
 # run <args...>: runs the restore with the reader set; $rc and $out.
@@ -138,6 +165,14 @@ run() {
 }
 whole() { # whole <dir> <ulid>: the block is there and matches its source
   [ -f "$1/$2/meta.json" ] && cmp -s "$1/$2/chunks/000001" "$TMP/data/$2/chunks/000001"
+}
+refused() { # refused <dir> <ulid>...: $out names each block as not whole, and <dir> holds none of it
+  local dir="$1" ulid
+  shift
+  for ulid in "$@"; do
+    [[ "$out" == *"error: $ulid: the archive is not a whole block"* ]] && [ ! -e "$dir/$ulid" ] && \
+      [ ! -e "$dir/$ulid.tmp-for-creation" ] || return 1
+  done
 }
 
 rc=0
@@ -156,13 +191,15 @@ ok "restores the last 30 days' blocks, encrypted and plain, and leaves older one
   fail "the block that does not decrypt (exit $rc): $out"
 ok "a block that does not decrypt is named and left out, and the run exits 1"
 
-[[ "$out" == *"error: $TRUNC: the archive is not a whole block"* ]] && [ ! -e "$DEST/$TRUNC" ] && \
-  [ ! -e "$DEST/$TRUNC.tmp-for-creation" ] || fail "the cut-short block: $out; $(ls "$DEST")"
+refused "$DEST" "$TRUNC" || fail "the cut-short block: $out; $(ls "$DEST")"
 ok "a cut-short archive is named and leaves nothing behind"
 
-[[ "$out" == *"error: $EVIL: the archive is not a whole block"* && "$out" == *"error: $ALIEN: the archive is not a whole block"* ]] && \
-  [ ! -e "$DEST/$EVIL" ] && [ ! -e "$DEST/$ALIEN" ] || fail "the link and the other block's meta.json: $out"
+refused "$DEST" "$EVIL" "$ALIEN" || fail "the link and the other block's meta.json: $out"
 ok "an archive holding a link, or whose meta.json names another block, is refused"
+
+refused "$DEST" "$DOTDOT" "$ABS" && [ ! -e "$DEST/escaped" ] && [ ! -e "$TMP/abs-escaped" ] || \
+  fail "a member named with .. or an absolute path: $out; $(ls "$DEST")"
+ok "an archive with a member named with .. or by an absolute path is refused, and nothing lands outside the block"
 
 grep -q '^reader-id .* s3 cp ' "$TEST_CALLS" && ! grep -qv '^reader-id ' "$TEST_CALLS" || \
   fail "a bucket call used another key: $(cut -d' ' -f1 "$TEST_CALLS" | sort -u)"
@@ -170,8 +207,17 @@ grep -q '^reader-id .* s3 cp ' "$TEST_CALLS" && ! grep -qv '^reader-id ' "$TEST_
   fail "the output carries a credential"
 ok "every bucket call uses the reader over TF_STATE_*, and no credential is printed"
 
+NF="$TMP/no-filter"
+rc=0
+out="$(env "${READER[@]}" PYTHONPATH="$NO_FILTER" "$HERE/restore-prometheus.sh" "$NF" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && whole "$NF" "$B1" && whole "$NF" "$B2" && refused "$NF" "$TRUNC" "$EVIL" "$ALIEN" "$DOTDOT" "$ABS" && \
+  [ ! -e "$NF/escaped" ] && [ ! -e "$TMP/abs-escaped" ] || \
+  fail "the restore on a python3 with no extraction filter (exit $rc): $out; $(ls "$NF")"
+ok "on a python3 whose tarfile has no extraction filter, the same blocks are restored and the same archives refused"
+
 rm "$BUCKET"/prometheus-blocks/"$BAD"_* "$BUCKET"/prometheus-blocks/"$TRUNC"_* \
-  "$BUCKET"/prometheus-blocks/"$EVIL"_* "$BUCKET"/prometheus-blocks/"$ALIEN"_*
+  "$BUCKET"/prometheus-blocks/"$EVIL"_* "$BUCKET"/prometheus-blocks/"$ALIEN"_* \
+  "$BUCKET"/prometheus-blocks/"$DOTDOT"_* "$BUCKET"/prometheus-blocks/"$ABS"_*
 run "$DEST"
 [ "$rc" = 0 ] && [[ "$out" == *"restored 0 block(s); 0 failed"* ]] && ! grep -q ' s3 cp ' "$TEST_CALLS" || \
   fail "a second run (exit $rc): $out"

@@ -116,11 +116,14 @@ for _, key in sorted(blocks.values(), reverse=True):
 ' "$since_ms" "$work/present" >"$work/selected"
 
 # extract <archive> <ulid> <dir>: unpack <ulid>/... into <dir>, refusing any
-# member that is not a plain file or directory under <ulid>/, and check that
-# meta.json names the block. A truncated archive fails here.
+# member that is not a plain file or directory under <ulid>/, or whose name has
+# an empty, . or .. part, and check that meta.json names the block. A truncated
+# archive fails here. It writes each file itself, with no mode or owner from the
+# archive, instead of tarfile's extract(filter="data"): macOS's python3 (3.9)
+# has no extraction filter, and this is as strict on every python3.
 extract() {
   python3 -c '
-import json, os, sys, tarfile, zlib
+import json, os, shutil, sys, tarfile, zlib
 archive, ulid, out = sys.argv[1:]
 try:
     with tarfile.open(archive, "r:gz") as tar:
@@ -128,10 +131,17 @@ try:
             name = m.name.rstrip("/")
             if name == ulid:
                 continue
-            if not name.startswith(ulid + "/") or not (m.isfile() or m.isdir()):
+            head, _, rel = name.partition("/")
+            parts = rel.split("/")
+            if head != ulid or {"", ".", ".."} & set(parts) or not (m.isfile() or m.isdir()):
                 sys.exit(f"unexpected member {m.name!r}")
-            m.name = name[len(ulid) + 1:]
-            tar.extract(m, out, filter="data")
+            path = os.path.join(out, *parts)
+            if m.isdir():
+                os.makedirs(path, 0o755, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(path), 0o755, exist_ok=True)
+            with tar.extractfile(m) as src, open(path, "xb") as dst:
+                shutil.copyfileobj(src, dst)
     with open(os.path.join(out, "meta.json")) as f:
         if json.load(f).get("ulid") != ulid:
             sys.exit("meta.json names another block")
