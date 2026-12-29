@@ -678,6 +678,11 @@ func lokiLabelFor(label string) string {
 // weeks of empty future (w8/123). A start before the workspace plan's
 // retention floor is clamped to it, never refused (w9/m389). now is passed in
 // so the source stays testable.
+//
+// Both bounds come back on the wall clock alone (Round(0)), the clock Loki
+// reads: bounds taken from two time.Now() calls would subtract and compare on
+// the monotonic clock, and a skew between the clocks moved the store start
+// sent off the start the read resolved (w22/173).
 func lokiRange(q LogQuery, now time.Time) (start, end time.Time) {
 	end = now
 	if !q.End.IsZero() {
@@ -691,7 +696,7 @@ func lokiRange(q LogQuery, now time.Time) (start, end time.Time) {
 	// plan keeps is read (w9/m389), and nothing before BEX_MAX_QUERY_HOURS's
 	// floor (capFloor). Each only ever narrows.
 	start = later(start, later(q.notBefore, later(q.retentionFloor, q.capFloor)))
-	return start, end
+	return start.Round(0), end.Round(0)
 }
 
 // lokiFutureGrace is how far past the API's clock a read still reaches: a

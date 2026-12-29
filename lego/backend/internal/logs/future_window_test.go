@@ -26,6 +26,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -208,13 +209,35 @@ func TestLogTailAnswersRendersWindowRefusalsOnEveryTransport(t *testing.T) {
 // w6/350: an endTime alone seven days back or more names an inverted window,
 // since the omitted start lies seven days back, and every surface answers the
 // order sentence without asking the store; six days back reads.
+//
+// w22/173: a clamped read asks the store from exactly the cap's floor it
+// resolved, whatever the skew between the wall and monotonic clocks, and that
+// floor is judged against the test's own clock readings on the monotonic
+// clock, so a wall-clock step cannot fail it either.
 func TestRenderLogReadsRefuseAStartBeforeTheirFloor(t *testing.T) {
 	withRenderStartFloor(t)
 	f := newFakeLoki("")
 	defer f.srv.Close()
 	svc := newService(nil, sampleApp("web"))
-	svc.History = NewLokiSource(f.srv.URL, f.srv.Client())
-	svc.LabelValues = NewLokiLabelValuesSource(f.srv.URL, f.srv.Client())
+	// Every store read carries the floor its read resolved (capFloor), with
+	// that read's monotonic reading; logLabelValues never calls History.
+	var mu sync.Mutex
+	var floor time.Time
+	resolved := func(q LogQuery) {
+		mu.Lock()
+		defer mu.Unlock()
+		floor = q.capFloor
+	}
+	history := NewLokiSource(f.srv.URL, f.srv.Client())
+	svc.History = func(ctx context.Context, namespace string, q LogQuery) ([]LogEntry, error) {
+		resolved(q)
+		return history(ctx, namespace, q)
+	}
+	labelValues := NewLokiLabelValuesSource(f.srv.URL, f.srv.Client())
+	svc.LabelValues = func(ctx context.Context, namespace, label string, q LogQuery) ([]string, error) {
+		resolved(q)
+		return labelValues(ctx, namespace, label, q)
+	}
 	svc.MaxQueryHours = 720
 	schema, err := gqlSchema(svc)
 	if err != nil {
@@ -286,15 +309,25 @@ func TestRenderLogReadsRefuseAStartBeforeTheirFloor(t *testing.T) {
 		for _, r := range graphQL {
 			f.body, f.lastPath = r.body, ""
 			f.resetReads()
+			mu.Lock()
+			floor = time.Time{}
+			mu.Unlock()
 			before := time.Now()
 			if got := r.run(tc.start, tc.end); got != tc.graphQL {
 				t.Errorf("%s, %s: refusal %q, want %q", r.name, tc.name, got, tc.graphQL)
 			}
+			after := time.Now()
 			if !tc.clamped {
 				continue
 			}
-			if from, _ := lokiWindow(t, f); from.Before(before.Add(-720*time.Hour)) || from.After(time.Now().Add(-720*time.Hour)) {
-				t.Errorf("%s, %s: store read from %s, want the 720 hours before now", r.name, tc.name, from.UTC())
+			mu.Lock()
+			read := floor
+			mu.Unlock()
+			if read.Before(before.Add(-720*time.Hour)) || read.After(after.Add(-720*time.Hour)) {
+				t.Errorf("%s, %s: resolved floor %s, want the 720 hours before now", r.name, tc.name, read)
+			}
+			if from, _ := lokiWindow(t, f); !from.Equal(read) {
+				t.Errorf("%s, %s: store read from %s, want the floor the read resolved, %s", r.name, tc.name, from.UTC(), read.UTC())
 			}
 		}
 	}

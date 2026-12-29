@@ -250,6 +250,28 @@ func TestLokiRange(t *testing.T) {
 	}
 }
 
+// w22/173: a window's bounds read from time.Now() come back on the wall clock
+// alone, the clock Loki reads, so a scan's arithmetic between them cannot
+// follow the monotonic clock away from the start the read resolved.
+func TestLokiRangeIsOnTheWallClockAlone(t *testing.T) {
+	now := time.Now()
+	monotonic := func(t time.Time) bool { return strings.Contains(t.String(), " m=") }
+	if !monotonic(now) {
+		t.Fatal("time.Now() carries no monotonic reading here; the test cannot tell")
+	}
+	for name, q := range map[string]LogQuery{
+		"no bounds":                  {},
+		"a start":                    {Since: now.Add(-time.Hour)},
+		"an end":                     {End: now.Add(-time.Minute)},
+		"a start clamped to the cap": {Since: now.Add(-1000 * time.Hour), capFloor: now.Add(-720 * time.Hour)},
+		"a start raised to the App":  {Since: now.Add(-time.Hour), notBefore: now.Add(-time.Minute)},
+	} {
+		if s, e := lokiRange(q, now); monotonic(s) || monotonic(e) {
+			t.Errorf("%s: window [%s, %s], want no monotonic reading on either bound", name, s, e)
+		}
+	}
+}
+
 func TestLokiLimit(t *testing.T) {
 	if got := lokiLimit(LogQuery{Limit: 0}); got != defaultLogTail {
 		t.Errorf("zero limit => %d, want default %d", got, defaultLogTail)
