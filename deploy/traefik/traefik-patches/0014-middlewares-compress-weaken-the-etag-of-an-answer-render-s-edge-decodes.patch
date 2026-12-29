@@ -1,0 +1,414 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Mon, 28 Dec 2026 17:45:00 -0800
+Subject: [PATCH 14/14] middlewares/compress: weaken the ETag of an answer
+ Render's edge decodes
+
+Render's proxy passes the app's ETag and Accept-Ranges on with the Brotli
+it gives an answer of a type it compresses. Where Cloudflare decodes that
+body, or one the app encoded, for the client, a HEAD's too and gzipped
+again or not, it drops Accept-Ranges and weakens a strong ETag; an ETag
+that is no quoted tag it drops, and one that is weak it keeps. A client
+that takes Brotli, an image, a 304, a 204, an app's gzip passed on and a
+body that did not decode read both as the app sent them
+(go-httpbin.onrender.com's /response-headers, /etag, /range and /gzip,
+2026-12-29 01:20-01:25 UTC, bex w8-routine/548,
+docs/render-artifacts/edge-headers.md). bex passed both on, but for the
+Accept-Ranges of an answer it gzipped, which gzhttp drops.
+
+On a GET with a Range Cloudflare asks Render's proxy for what the client
+named and no more, so the answer reaches the client as the proxy sends
+it: with the app's length, its ETag and Accept-Ranges, and with a Vary
+only when the request takes gzip, br or deflate. bex's read chunked with
+a Vary, a 206's too.
+
+varyWriter now does so for an answer through a web service's route. It
+gives the weakened ETag under a key of its own, "etag", for Go's server
+to write where Cloudflare does (patches/0029), and the gzip handler
+leaves Accept-Ranges to it.
+---
+ pkg/middlewares/compress/compress.go   |   5 +
+ pkg/middlewares/compress/etag.go       |  80 +++++++++++++
+ pkg/middlewares/compress/etag_test.go  | 154 +++++++++++++++++++++++++
+ pkg/middlewares/compress/frame.go      |  26 +++--
+ pkg/middlewares/compress/frame_test.go |   4 +-
+ pkg/middlewares/compress/vary.go       |   7 +-
+ 6 files changed, 262 insertions(+), 14 deletions(-)
+ create mode 100644 pkg/middlewares/compress/etag.go
+ create mode 100644 pkg/middlewares/compress/etag_test.go
+
+diff --git a/pkg/middlewares/compress/compress.go b/pkg/middlewares/compress/compress.go
+index e6dd9cff..4a615fc9 100644
+--- a/pkg/middlewares/compress/compress.go
++++ b/pkg/middlewares/compress/compress.go
+@@ -220,6 +220,9 @@ func (c *compress) compressible(mediaType string) bool {
+ 	return !slices.Contains(c.excludes, mediaType)
+ }
+ 
++// newGzipHandler returns the gzip handler. It leaves Accept-Ranges to
++// varyWriter, which drops it where Render's edge does (bex w8-routine/548,
++// etag.go).
+ func (c *compress) newGzipHandler() (http.Handler, error) {
+ 	var wrapper func(http.Handler) http.HandlerFunc
+ 	var err error
+@@ -230,6 +233,7 @@ func (c *compress) newGzipHandler() (http.Handler, error) {
+ 			gzhttp.Implementation(budgetedGzip),
+ 			gzhttp.ContentTypes(c.includes),
+ 			gzhttp.MinSize(c.minSize),
++			gzhttp.KeepAcceptRanges(),
+ 		)
+ 	} else {
+ 		wrapper, err = gzhttp.NewWrapper(
+@@ -237,6 +241,7 @@ func (c *compress) newGzipHandler() (http.Handler, error) {
+ 			gzhttp.Implementation(budgetedGzip),
+ 			gzhttp.ExceptContentTypes(c.excludes),
+ 			gzhttp.MinSize(c.minSize),
++			gzhttp.KeepAcceptRanges(),
+ 		)
+ 	}
+ 
+diff --git a/pkg/middlewares/compress/etag.go b/pkg/middlewares/compress/etag.go
+new file mode 100644
+index 00000000..2aa5b271
+--- /dev/null
++++ b/pkg/middlewares/compress/etag.go
+@@ -0,0 +1,80 @@
++package compress
++
++import (
++	"net/http"
++	"slices"
++	"strings"
++)
++
++// bex (w8-routine/548): Render's proxy compresses an answer of a type it
++// compresses with Brotli for Cloudflare and passes the app's ETag and
++// Accept-Ranges on with it. Where Cloudflare decodes that body, or an app's
++// own, the bytes the client reads are no longer the ones the fields describe:
++// it drops Accept-Ranges and weakens a strong ETag, as nginx does, a HEAD's
++// too, gzipped again or not, and under Cache-Control: no-transform. A client
++// that takes Brotli reads the proxy's body as it came, with both as the app
++// sent them, as does every client an image, a 206, a 304 and an app's gzip it
++// takes (go-httpbin.onrender.com's /response-headers, /etag and /range,
++// 2026-12-29).
++//
++// Cloudflare asks Render's proxy for "gzip, br" whatever the client named,
++// but on a GET with a Range, for what the client named: the proxy then
++// encodes the answer for the client itself, or leaves it as the app wrote it
++// with no Vary of its own, and Cloudflare decodes nothing.
++
++const (
++	acceptRanges = "Accept-Ranges"
++	etag         = "Etag"
++	// weakEtagKey is the key of the ETag Cloudflare writes in place of a
++	// strong one, in the spelling it writes it: Go's server writes that field
++	// where Cloudflare does, not by its name (patches/0029), and no app's
++	// answer can carry a key Go's client did not canonicalize.
++	weakEtagKey = "etag"
++)
++
++// proxyCodings are the codings Render's proxy encodes an answer in: it adds
++// its Vary to one for a request that takes any of them.
++var proxyCodings = []string{gzipName, brotliName, "deflate"}
++
++// asksAsClient reports whether Cloudflare asks Render's proxy for the codings
++// req names, and no others: a GET with a Range field, whatever it says.
++func asksAsClient(req *http.Request) bool {
++	_, ranged := req.Header["Range"]
++	return ranged && req.Method == http.MethodGet
++}
++
++// proxyEncodes reports whether Render's proxy encodes an answer of a type it
++// compresses, for Cloudflare or for the client.
++func (w *varyWriter) proxyEncodes() bool {
++	return !w.asClient || slices.ContainsFunc(proxyCodings, func(coding string) bool { return takesCoding(w.acceptEncoding, coding) })
++}
++
++// decodesProxy reports whether Cloudflare decodes the Brotli Render's proxy
++// gave an answer whose Vary lists the type's Accept-Encoding when listed.
++func (w *varyWriter) decodesProxy(h http.Header, listed bool) bool {
++	return listed && !w.asClient && len(h["Content-Range"]) == 0 && !takesCoding(w.acceptEncoding, brotliName)
++}
++
++// decodedApp reports whether an answer the app encoded, which the proxy
++// marks, was decoded: it carries the edge's coding in place of the app's, or
++// none and no length, which a body that did not decode keeps.
++func decodedApp(h http.Header) bool {
++	_, sized := h[contentLength]
++	return recoded(h) || len(h[edgeEncodedKey]) > 0 && h.Get(contentEncoding) == "" && !sized
++}
++
++// weakenETag gives an answer Cloudflare decodes the ETag and the
++// Accept-Ranges it gives it: no Accept-Ranges, and the first ETag alone,
++// weakened when it is strong and dropped when it is no quoted tag. An answer
++// whose first ETag is weak, or empty, keeps them all.
++func weakenETag(h http.Header) {
++	delete(h, acceptRanges)
++	tags := h[etag]
++	if len(tags) == 0 || tags[0] == "" || strings.HasPrefix(tags[0], "W/") {
++		return
++	}
++	delete(h, etag)
++	if strings.HasPrefix(tags[0], `"`) {
++		h[weakEtagKey] = []string{"W/" + tags[0]}
++	}
++}
+diff --git a/pkg/middlewares/compress/etag_test.go b/pkg/middlewares/compress/etag_test.go
+new file mode 100644
+index 00000000..4954fa7a
+--- /dev/null
++++ b/pkg/middlewares/compress/etag_test.go
+@@ -0,0 +1,154 @@
++package compress
++
++import (
++	"cmp"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strconv"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/testhelpers"
++)
++
++// TestETagAsRenderEdge pins the ETag, Accept-Ranges, Vary and framing of an
++// answer behind a bex web service's compress middleware to the ones
++// go-httpbin.onrender.com gave on 2026-12-29 (bex w8-routine/548): an answer
++// Render's edge decodes, a HEAD's too, reads no Accept-Ranges and its strong
++// ETag weak, and every other answer both as the app sent them, one to a
++// client that takes Brotli and one to a GET with a Range among them, which
++// Render's edge passes on as its proxy encoded it for the client.
++func TestETagAsRenderEdge(t *testing.T) {
++	const (
++		jsonType = "application/json; charset=utf-8"
++		strong   = `"v"`
++		weak     = `W/"v"`
++		browser  = "gzip, deflate, br, zstd"
++	)
++	body := strings.Repeat(`{"probe": "bex etag"}`+"\n", 20)
++	testCases := []struct {
++		desc, method, acceptEncoding string
++		ranged                       bool
++		contentType                  string
++		status                       int
++		etags                        []string
++		// appCoding marks the answer as one the app encoded, and
++		// passedCoding is the Content-Encoding the proxy left of it; decoded,
++		// whether the proxy took its length out.
++		appCoding, passedCoding string
++		decoded                 bool
++		contentRange            string
++		suspended               bool
++
++		wantETags    []string
++		wantNoRanges bool
++		wantVary     string
++		wantFraming  string
++	}{
++		{desc: "to no coding", wantETags: []string{weak}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "to gzip", acceptEncoding: "gzip", wantETags: []string{weak}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "to gzip, br refused", acceptEncoding: "gzip, br;q=0", wantETags: []string{weak}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "to br", acceptEncoding: "br", wantETags: []string{strong}, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "to a browser", acceptEncoding: browser, wantETags: []string{strong}, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "a HEAD to no coding", method: http.MethodHead, wantETags: []string{weak}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedNone},
++		{desc: "a HEAD to gzip", method: http.MethodHead, acceptEncoding: "gzip", wantETags: []string{weak}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedNone},
++		{desc: "a HEAD to br", method: http.MethodHead, acceptEncoding: "br", wantETags: []string{strong}, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "a POST", method: http.MethodPost, wantETags: []string{weak}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "a 404", status: http.StatusNotFound, wantETags: []string{weak}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++
++		{desc: "a weak ETag", etags: []string{weak}, wantETags: []string{weak}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "an unquoted ETag", etags: []string{"v"}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "an ETag of w/", etags: []string{`w/"v"`}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "an empty ETag", etags: []string{""}, wantETags: []string{""}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "two strong ETags", etags: []string{strong, `"b"`}, wantETags: []string{weak}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "a weak ETag and a strong one", etags: []string{weak, `"b"`}, wantETags: []string{weak, `"b"`}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++		{desc: "no ETag", etags: []string{}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++
++		{desc: "an image", contentType: "image/png", wantETags: []string{strong}, wantFraming: framedLength},
++		{desc: "an image to gzip", acceptEncoding: "gzip", contentType: "image/png", wantETags: []string{strong}, wantFraming: framedLength},
++		{desc: "a 304", contentType: "-", status: http.StatusNotModified, wantETags: []string{strong}, wantFraming: framedNone},
++		{desc: "a 204", status: http.StatusNoContent, wantETags: []string{strong}, wantVary: acceptEncoding, wantFraming: framedNone},
++		{desc: "a suspended service's page", suspended: true, status: http.StatusServiceUnavailable, wantETags: []string{strong}, wantVary: acceptEncoding, wantFraming: framedLength},
++
++		{desc: "a Range the app ignores", ranged: true, wantETags: []string{strong}, wantFraming: framedLength},
++		{desc: "a Range the app ignores, identity", ranged: true, acceptEncoding: "identity", wantETags: []string{strong}, wantFraming: framedLength},
++		{desc: "a Range the app ignores, zstd", ranged: true, acceptEncoding: "zstd", wantETags: []string{strong}, wantFraming: framedLength},
++		{desc: "a Range the app ignores, to gzip", ranged: true, acceptEncoding: "gzip", wantETags: []string{strong}, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "a Range the app ignores, to deflate", ranged: true, acceptEncoding: "deflate", wantETags: []string{strong}, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "a 206", ranged: true, status: http.StatusPartialContent, contentRange: "bytes 0-9/500", wantETags: []string{strong}, wantFraming: framedLength},
++		{desc: "a 206 to a browser", ranged: true, acceptEncoding: browser, status: http.StatusPartialContent, contentRange: "bytes 0-9/500", wantETags: []string{strong}, wantVary: acceptEncoding, wantFraming: framedLength},
++		{desc: "a HEAD with a Range", method: http.MethodHead, ranged: true, wantETags: []string{weak}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedNone},
++		{desc: "a POST with a Range", method: http.MethodPost, ranged: true, wantETags: []string{weak}, wantNoRanges: true, wantVary: acceptEncoding, wantFraming: framedChunked},
++
++		{desc: "the app's gzip, to gzip", acceptEncoding: "gzip", appCoding: "gzip", passedCoding: "gzip", wantETags: []string{strong}, wantVary: cloudflareVary, wantFraming: framedLength},
++		{desc: "the app's coding, decoded", appCoding: "gzip", decoded: true, wantETags: []string{weak}, wantNoRanges: true, wantVary: cloudflareVary, wantFraming: framedChunked},
++		{desc: "the app's coding, decoded for a Range", ranged: true, appCoding: "gzip", decoded: true, wantETags: []string{weak}, wantNoRanges: true, wantVary: cloudflareVary, wantFraming: framedChunked},
++		{desc: "the app's coding, decoded and gzipped again for a browser", acceptEncoding: browser, appCoding: "deflate", decoded: true, wantETags: []string{weak}, wantNoRanges: true, wantVary: cloudflareVary, wantFraming: framedChunked},
++		{desc: "the app's coding, a body that did not decode", appCoding: "gzip", wantETags: []string{strong}, wantVary: cloudflareVary, wantFraming: framedLength},
++		{desc: "the app's coding, a body that did not decode, gzipped", acceptEncoding: "gzip", appCoding: "br", wantETags: []string{weak}, wantNoRanges: true, wantVary: cloudflareVary, wantFraming: framedChunked},
++		{desc: "a HEAD of the app's coding, decoded", method: http.MethodHead, appCoding: "gzip", decoded: true, wantETags: []string{weak}, wantNoRanges: true, wantFraming: framedNone},
++		{desc: "a HEAD of the app's deflate, to gzip", method: http.MethodHead, acceptEncoding: "gzip", appCoding: "deflate", decoded: true, wantETags: []string{weak}, wantNoRanges: true, wantFraming: framedNone},
++		{desc: "a HEAD of the app's gzip, to gzip", method: http.MethodHead, acceptEncoding: "gzip", appCoding: "gzip", passedCoding: "gzip", wantETags: []string{strong}, wantFraming: framedLength},
++	}
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			t.Parallel()
++
++			next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++				h := rw.Header()
++				if test.contentType != "-" {
++					h.Set(contentType, cmp.Or(test.contentType, jsonType))
++				}
++				h.Set("Accept-Ranges", "bytes")
++				h["Etag"] = test.etags
++				if test.etags == nil {
++					h["Etag"] = []string{strong}
++				}
++				if test.appCoding != "" {
++					h[edgeEncodedKey] = []string{test.appCoding}
++				}
++				if test.passedCoding != "" {
++					h.Set(contentEncoding, test.passedCoding)
++				}
++				if test.contentRange != "" {
++					h.Set("Content-Range", test.contentRange)
++				}
++				if !test.decoded {
++					h.Set(contentLength, strconv.Itoa(len(body)))
++				}
++				rw.WriteHeader(cmp.Or(test.status, http.StatusOK))
++				_, _ = io.WriteString(rw, body)
++				if test.decoded {
++					// The proxy flushes what it decodes as it comes.
++					require.NoError(t, http.NewResponseController(rw).Flush())
++				}
++			})
++			edge := httptest.NewServer(frameEdge(t, next, func(*http.Request) bool { return test.suspended }))
++			t.Cleanup(edge.Close)
++
++			req := testhelpers.MustNewRequest(cmp.Or(test.method, http.MethodGet), edge.URL, nil)
++			if test.acceptEncoding != "" {
++				req.Header.Set(acceptEncoding, test.acceptEncoding)
++			}
++			if test.ranged {
++				req.Header.Set("Range", "bytes=0-9")
++			}
++			rt := &http.Transport{DisableCompression: true}
++			t.Cleanup(rt.CloseIdleConnections)
++			resp, err := rt.RoundTrip(req)
++			require.NoError(t, err)
++
++			assert.Equal(t, test.wantETags, resp.Header.Values("ETag"))
++			wantRanges := []string{"bytes"}
++			if test.wantNoRanges {
++				wantRanges = nil
++			}
++			assert.Equal(t, wantRanges, resp.Header.Values("Accept-Ranges"))
++			assert.Equal(t, test.wantVary, strings.Join(resp.Header.Values(vary), "|"))
++			assert.Equal(t, test.wantFraming, framing(t, resp))
++		})
++	}
++}
+diff --git a/pkg/middlewares/compress/frame.go b/pkg/middlewares/compress/frame.go
+index 29bf6918..f553181e 100644
+--- a/pkg/middlewares/compress/frame.go
++++ b/pkg/middlewares/compress/frame.go
+@@ -26,7 +26,8 @@ import (
+ // out of one the app sent with none, so that Go's server writes no length of
+ // its own, and out of an answer the app encoded that the gzip handler
+ // encoded again once the proxy had decoded it (bex w8-routine/540). A
+-// partial answer (Content-Range) keeps its length. A suspended
++// partial answer (Content-Range) keeps its length, and so does any answer to
++// a GET with a Range (bex w8-routine/548, etag.go). A suspended
+ // service's answer, which carries no Rndr-Id, as Render's carries none,
+ // keeps the activator's length, as Render's does.
+ 
+@@ -43,8 +44,13 @@ func (w *varyWriter) frame(h http.Header, code int, listed bool) {
+ 		return
+ 	}
+ 	// Cloudflare decodes the proxy's Brotli: no length reaches the client,
+-	// whatever the method or the status.
+-	decoded := listed && len(h["Content-Range"]) == 0 && !takesBrotli(w.acceptEncoding)
++	// whatever the method or the status, nor the app's strong ETag and
++	// Accept-Ranges, but on a 204, whose coding it leaves (bex
++	// w8-routine/548, etag.go).
++	decoded := w.decodesProxy(h, listed)
++	if decoded && bodyAllowed(code) || decodedApp(h) {
++		weakenETag(h)
++	}
+ 	// The app's answer of no length, which the gzip handler holds until it
+ 	// has a body, is not given the length of what it holds.
+ 	_, sized := h[contentLength]
+@@ -69,15 +75,15 @@ func bodyAllowed(code int) bool {
+ 	return code != http.StatusNoContent && code != http.StatusNotModified && (code < 100 || code > 199)
+ }
+ 
+-// takesBrotli reports whether a request's Accept-Encoding values name Brotli
+-// ("br") with a weight above zero, so that Render's edge passes its proxy's
+-// Brotli body on as it came, as bex's Go reads them (patches/0017,
+-// edgeTakesBrotli).
+-func takesBrotli(values []string) bool {
++// takesCoding reports whether a request's Accept-Encoding values name coding
++// with a weight above zero. For Brotli ("br") Render's edge then passes its
++// proxy's body on as it came, as bex's Go reads them (patches/0017,
++// EdgeTakesBrotli).
++func takesCoding(values []string, coding string) bool {
+ 	for _, v := range values {
+ 		for member := range strings.SplitSeq(v, ",") {
+-			coding, params, _ := strings.Cut(member, ";")
+-			if !strings.EqualFold(strings.Trim(coding, " \t"), brotliName) {
++			named, params, _ := strings.Cut(member, ";")
++			if !strings.EqualFold(strings.Trim(named, " \t"), coding) {
+ 				continue
+ 			}
+ 			name, weight, ok := strings.Cut(params, "=")
+diff --git a/pkg/middlewares/compress/frame_test.go b/pkg/middlewares/compress/frame_test.go
+index e7c6e64c..ae6bc130 100644
+--- a/pkg/middlewares/compress/frame_test.go
++++ b/pkg/middlewares/compress/frame_test.go
+@@ -339,7 +339,7 @@ func TestTakesBrotli(t *testing.T) {
+ 		"*":                       false,
+ 		"brotli":                  false,
+ 	} {
+-		assert.Equal(t, want, takesBrotli([]string{values}), "Accept-Encoding %q", values)
++		assert.Equal(t, want, takesCoding([]string{values}, brotliName), "Accept-Encoding %q", values)
+ 	}
+-	assert.True(t, takesBrotli([]string{"gzip", "br"}), "a second field line")
++	assert.True(t, takesCoding([]string{"gzip", "br"}, brotliName), "a second field line")
+ }
+diff --git a/pkg/middlewares/compress/vary.go b/pkg/middlewares/compress/vary.go
+index 03bde7ad..bd31cec8 100644
+--- a/pkg/middlewares/compress/vary.go
++++ b/pkg/middlewares/compress/vary.go
+@@ -47,6 +47,9 @@ type varyWriter struct {
+ 	// decodes its proxy's Brotli for the client (bex w8-routine/531,
+ 	// frame.go).
+ 	acceptEncoding []string
++	// asClient is whether Render's edge asks its proxy for no coding but
++	// those the request names (bex w8-routine/548, etag.go).
++	asClient bool
+ 	// handlerVary is where the encoding handler's value sits in Vary, -1
+ 	// when no handler took the request.
+ 	handlerVary int
+@@ -75,7 +78,7 @@ const (
+ func newVaryWriter(rw http.ResponseWriter, compressible func(string) bool, req *http.Request) *varyWriter {
+ 	return &varyWriter{
+ 		ResponseWriter: rw, compressible: compressible, head: req.Method == http.MethodHead,
+-		acceptEncoding: req.Header[acceptEncodingHeader], handlerVary: -1,
++		acceptEncoding: req.Header[acceptEncodingHeader], asClient: asksAsClient(req), handlerVary: -1,
+ 	}
+ }
+ 
+@@ -112,7 +115,7 @@ func (w *varyWriter) vary(code int) {
+ 		if w.headGzip && h.Get(contentEncoding) == "" && gzippedStatus(code) && w.typeCompressed(h) {
+ 			h.Set(contentEncoding, gzipName)
+ 		}
+-	} else if w.varies(h) {
++	} else if w.varies(h) && w.proxyEncodes() {
+ 		listed = true
+ 		values = append(values, acceptEncoding)
+ 		if code == http.StatusNoContent && h.Get(contentEncoding) == "" {

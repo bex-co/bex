@@ -228,6 +228,14 @@
 # each after the last byte of 16 MiB, where patch 0019 read 8 MiB, answered
 # and ended the connection with the rest unsent (w8-routine/545).
 #
+# patches/0029-net-http-write-a-weakened-etag-and-an-answer-to-a-range-as-render-s-edge-writes-them.patch
+# writes the weak ETag traefik-patches/0014 gives an answer Render's edge
+# decodes where Cloudflare writes it, in the place of the Content-Encoding it
+# took out, with cf-cache-status, where it sits among the app's fields, in
+# the place of the app's ETag; and reads an answer to a GET with a Range, for
+# which Cloudflare asks Render's proxy for the client's codings alone, as one
+# it passes on as it came (w8-routine/548).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -330,6 +338,14 @@
 # from one budget of 256 MiB for the process, a quarter of it a workspace's at
 # most. Past half of either an answer is gzipped by a lighter writer, and one
 # the app encoded passes on as it came; past the whole it goes uncompressed.
+#
+# traefik-patches/0014-middlewares-compress-weaken-the-etag-of-an-answer-render-s-edge-decodes.patch
+# has the compress middleware drop the Accept-Ranges and weaken the strong
+# ETag of an answer Render's edge decodes for the client, its proxy's Brotli
+# or the app's own coding, a HEAD's too, and leave both as the app sent them
+# on every other, one to a client that takes Brotli among them; and pass an
+# answer to a GET with a Range on with its length and, to a client that takes
+# neither gzip, br nor deflate, no Vary (w8-routine/548).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
