@@ -1069,6 +1069,7 @@ func TestLoadConfigOIDCIssuer(t *testing.T) {
 	for name, env := range map[string]map[string]string{
 		"a path":         {"BEX_OIDC_ISSUER_URL": "https://bex.co/oidc"},
 		"the API's host": {"BEX_OIDC_ISSUER_URL": "https://API.bex.co:8443", "BEX_API_PUBLIC_URL": "https://api.bex.co"},
+		"the API's host, one with a trailing dot": {"BEX_OIDC_ISSUER_URL": "https://api.bex.co", "BEX_API_PUBLIC_URL": "https://api.bex.co."},
 	} {
 		if _, _, err := loadFor(t, env); err == nil || !strings.Contains(err.Error(), "BEX_OIDC_ISSUER_URL") {
 			t.Errorf("%s: err = %v, want a BEX_OIDC_ISSUER_URL refusal", name, err)

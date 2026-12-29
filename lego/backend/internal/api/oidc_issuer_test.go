@@ -23,50 +23,85 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
 )
 
-// TestOIDCIssuerOwnsItsHost drives the composed handler, every wrapper
-// included: on the issuer host only the issuer answers (so /healthz is its
-// 404, and no API route is reachable there), and the issuer's paths answer
-// nothing on the API host.
-func TestOIDCIssuerOwnsItsHost(t *testing.T) {
-	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{OIDCIssuer: censusOIDCIssuer(t)})
-	srv.HydraAdminURL = fakeHydraURL(t)
-	h, err := srv.Handler()
+// oidcIssuerHost is the tests' issuer host (BEX_OIDC_ISSUER_URL's host in
+// production, oidc.bex.co).
+const oidcIssuerHost = "oidc.example"
+
+func testOIDCIssuer(t *testing.T) *oidcissuer.Issuer {
+	t.Helper()
+	iss, err := oidcissuer.New("https://"+oidcIssuerHost, &oidcissuer.KeySet{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return iss
+}
+
+// TestOIDCIssuerOwnsItsHost drives the composed handler, every wrapper
+// included: on the issuer host, however the request spells it, only the issuer
+// answers (so /healthz is its empty 200, and no API route is reachable there),
+// and the issuer's paths answer nothing on any other host.
+func TestOIDCIssuerOwnsItsHost(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{OIDCIssuer: testOIDCIssuer(t)})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	reg := prometheus.NewRegistry()
+	srv.OriginMetrics = NewOriginMetrics(reg)
+	composed, err := srv.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.OriginMetrics.Middleware(composed)
 	const discovery = "/tea-c0000000000000000000/.well-known/openid-configuration"
 	serve := func(host, path string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequest(http.MethodGet, "http://test"+path, nil)
 		req.Host = host
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		return w
 	}
 
-	// The port is not part of the routing key, as on a dev-N issuer.
-	for _, host := range []string{oidcIssuerHost, oidcIssuerHost + ":54020"} {
+	// The port, the letter case and a trailing dot are not part of the name.
+	upper := strings.ToUpper(oidcIssuerHost)
+	spellings := []string{oidcIssuerHost, oidcIssuerHost + ":443", oidcIssuerHost + ":54020", upper, upper + ":443", oidcIssuerHost + ".", upper + ".:443"}
+	for _, host := range spellings {
 		w := serve(host, discovery)
 		if w.Code != http.StatusOK || !strings.HasPrefix(w.Body.String(), `{"issuer":"https://`+oidcIssuerHost+`/tea-c0000000000000000000",`) {
 			t.Errorf("discovery on %s = %d %q", host, w.Code, w.Body.String())
 		}
-	}
-	for _, path := range []string{"/pricing", "/v1/services", "/graphql", "/agents.md"} {
-		if w := serve(oidcIssuerHost, path); w.Code != http.StatusNotFound || w.Body.String() != "404 page not found\n" {
-			t.Errorf("%s on the issuer host = %d %q, want the issuer's 404", path, w.Code, w.Body.String())
+		// The last is a path Go's router would redirect to its cleaned form.
+		for _, path := range []string{"/pricing", "/v1/services", "/graphql", "/agents.md", "/" + discovery} {
+			if w := serve(host, path); w.Code != http.StatusNotFound || w.Body.String() != "404 page not found\n" {
+				t.Errorf("%s on %s = %d %q, want the issuer's 404", path, host, w.Code, w.Body.String())
+			}
+		}
+		// /healthz is the issuer's own empty 200, as on Render, not the API's "ok".
+		if w := serve(host, "/healthz"); w.Code != http.StatusOK || w.Body.Len() != 0 {
+			t.Errorf("/healthz on %s = %d %q, want the issuer's empty 200", host, w.Code, w.Body.String())
 		}
 	}
-	// /healthz is the issuer's own empty 200, as on Render, not the API's "ok".
-	if w := serve(oidcIssuerHost, "/healthz"); w.Code != http.StatusOK || w.Body.Len() != 0 {
-		t.Errorf("/healthz on the issuer host = %d %q, want the issuer's empty 200", w.Code, w.Body.String())
+	// Every spelling is metered as the issuer's one route.
+	routes := labelValues(gatherSamples(t, reg), "bex_api_http_request_duration_seconds", "route")
+	if !slices.Equal(routes, []string{oidcIssuerHost + "/"}) {
+		t.Errorf("route labels = %v, want the issuer's alone", routes)
 	}
-	if w := serve("api.example", discovery); w.Code == http.StatusOK {
-		t.Errorf("the issuer answered on the API host: %d %q", w.Code, w.Body.String())
-	}
-	if w := serve("api.example", "/healthz"); w.Code != http.StatusOK {
-		t.Errorf("/healthz on the API host = %d", w.Code)
+
+	// The match is exact: a name that only starts or ends like the issuer's is
+	// not its host.
+	for _, host := range []string{"api.example", "API.example.:443", "x" + oidcIssuerHost, "x." + oidcIssuerHost, oidcIssuerHost + ".test", oidcIssuerHost + "..", ""} {
+		if w := serve(host, discovery); w.Code == http.StatusOK {
+			t.Errorf("the issuer answered on %q: %d %q", host, w.Code, w.Body.String())
+		}
+		if w := serve(host, "/healthz"); w.Code != http.StatusOK || w.Body.String() != "ok" {
+			t.Errorf("/healthz on %q = %d %q, want the API's", host, w.Code, w.Body.String())
+		}
+		if w := serve(host, "/v1/services"); w.Code != http.StatusUnauthorized {
+			t.Errorf("/v1/services on %q = %d, want the API's 401", host, w.Code)
+		}
 	}
 }
 
@@ -77,7 +112,7 @@ func TestOIDCIssuerOwnsItsHost(t *testing.T) {
 // X-Frame-Options, Vary: Origin or a budget. The API host keeps every wrapper.
 func TestOIDCIssuerHostAnswersBareAsRendersDoes(t *testing.T) {
 	build := func(rl *RateLimiter) http.Handler {
-		srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{OIDCIssuer: censusOIDCIssuer(t)})
+		srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{OIDCIssuer: testOIDCIssuer(t)})
 		srv.HydraAdminURL = fakeHydraURL(t)
 		srv.CORSOrigin = corsTestOrigin
 		srv.RateLimiter = rl
@@ -128,7 +163,7 @@ func TestOIDCIssuerHostAnswersBareAsRendersDoes(t *testing.T) {
 	if w := serve(oidcIssuerHost, http.MethodGet, "/healthz"); w.Code != http.StatusOK || w.Body.Len() != 0 || len(w.Result().Header) != 0 {
 		t.Errorf("GET /healthz = %d %q [%s], want an empty 200 with no header", w.Code, w.Body.String(), headers(w))
 	}
-	// The census key set is never loaded, so only discovery answers 200; the
+	// The test key set is never loaded, so only discovery answers 200; the
 	// JWKS is written by the same code.
 	w := serve(oidcIssuerHost, http.MethodGet, discovery)
 	want := "Cache-Control: public, max-age=300; Content-Encoding: gzip; Content-Type: application/json; Vary: Accept-Encoding"

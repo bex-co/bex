@@ -299,13 +299,15 @@ func TestParseBaseURLTakesAnOriginOnly(t *testing.T) {
 		"https://oidc.bex.co/":           {"https://oidc.bex.co", "oidc.bex.co"},
 		"http://oidc.localhost:54020":    {"http://oidc.localhost:54020", "oidc.localhost"},
 		"https://OIDC.Example.com:8443/": {"https://OIDC.Example.com:8443", "oidc.example.com"},
+		"https://oidc.example.com.":      {"https://oidc.example.com.", "oidc.example.com"},
+		"http://[::1]:54020":             {"http://[::1]:54020", "[::1]"},
 	} {
 		base, host, err := oidcissuer.ParseBaseURL(raw)
 		if err != nil || base != want[0] || host != want[1] {
 			t.Errorf("ParseBaseURL(%q) = %q %q %v, want %q %q", raw, base, host, err, want[0], want[1])
 		}
 	}
-	for _, raw := range []string{"", "oidc.bex.co", "ftp://oidc.bex.co", "https://oidc.bex.co/oidc", "https://oidc.bex.co?x=1", "https://u:p@oidc.bex.co", "https://"} {
+	for _, raw := range []string{"", "oidc.bex.co", "ftp://oidc.bex.co", "https://oidc.bex.co/oidc", "https://oidc.bex.co?x=1", "https://u:p@oidc.bex.co", "https://", "https://:443", "https://."} {
 		if _, _, err := oidcissuer.ParseBaseURL(raw); err == nil {
 			t.Errorf("ParseBaseURL(%q) accepted", raw)
 		}

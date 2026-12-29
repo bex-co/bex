@@ -85,6 +85,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/metricsstream"
 	"github.com/bex-co/bex/lego/backend/internal/notifications"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
+	"github.com/bex-co/bex/lego/backend/internal/objectstorage/publichost"
 	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
@@ -2059,34 +2060,40 @@ func (m serverMuxes) corsRoutes() corsRoutes {
 }
 
 func (s *Server) wrapMuxes(m serverMuxes) http.Handler {
-	// The route recorder is outermost so the telemetry label is a registered
-	// pattern of the product mux even when CORS answers a preflight itself.
-	// Outside it, every request runs under a held-rows buffer, so no route can
-	// be mounted where a refused write still records `success` (w37/m947).
+	// The route recorder is outside the API's wrappers so the telemetry label is
+	// a registered pattern of the product mux even when CORS answers a preflight
+	// itself. Outermost, every request runs under a held-rows buffer, so no
+	// route can be mounted where a refused write still records `success`
+	// (w37/m947).
 	api := withGzip(withSecurityHeaders(s.TrustedProxies, withRenderRequestID(s.TrustedProxies, withCORS(s.CORSOrigin, m.corsRoutes()))))
-	return withHeldAuditRows(recordRoutePattern(m.root, s.withBareOIDCIssuerHost(m.root, api)))
+	return withHeldAuditRows(s.withOIDCIssuerHost(recordRoutePattern(m.root, api)))
 }
 
-// withBareOIDCIssuerHost hands a request the root mux routes to the Managed
-// OIDC issuer's host straight to the mux, past the API's CORS, security-header
-// and gzip wrappers: Render's issuer answers OPTIONS with its own 405 and
-// sends none of their headers (ADR116 D1, w8-routine/436). The issuer's mount
-// carries its own limiter and compression.
-func (s *Server) withBareOIDCIssuerHost(root *http.ServeMux, api http.Handler) http.Handler {
+// withOIDCIssuerHost gives the Managed OIDC issuer (ADR116 D1, D2) its whole
+// host: on oidc.<root domain> only the issuer's documents answer, and the
+// issuer answers nowhere else. The host is matched as a name, whatever its
+// letter case, port or trailing dot, which a ServeMux host pattern does not do.
+//
+// The issuer is served past the API's CORS, security-header and gzip wrappers:
+// Render's answers OPTIONS with its own 405 and sends none of their headers
+// (w8-routine/436). Its documents are public by design (a provider fetches them
+// with no credential); the shared limiter keys them on the client address
+// without naming the budget, and the gzip says Vary only on what it compresses,
+// as Render's issuer.
+func (s *Server) withOIDCIssuerHost(api http.Handler) http.Handler {
 	if s.OIDCIssuer == nil {
 		return api
 	}
 	host := s.OIDCIssuer.Host()
-	issuer := host + "/"
+	route := host + "/"
+	issuer := withGzipVaryOnCompress(s.quietRateLimitMiddleware()(s.OIDCIssuer))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The prefix test spares API traffic the mux lookup; the mux decides.
-		if strings.HasPrefix(r.Host, host) {
-			if _, pattern := root.Handler(r); pattern == issuer {
-				root.ServeHTTP(w, r)
-				return
-			}
+		if publichost.NormalizeHost(r.Host) != host {
+			api.ServeHTTP(w, r)
+			return
 		}
-		api.ServeHTTP(w, r)
+		routeRecorderFrom(r.Context()).record(route)
+		issuer.ServeHTTP(w, r)
 	})
 }
 
@@ -2188,16 +2195,6 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// decoding or acting on any event; the limiter sheds a flood ahead of that.
 	if s.StripeWebhook != nil {
 		mux.Handle("POST /v1/webhooks/stripe", webhookLimit(bodyLimit(s.StripeWebhook)))
-	}
-	// The Managed OIDC issuer (ADR116 D1, D2) owns its whole host: a host
-	// pattern wins over every host-less one, so on oidc.<root domain> only the
-	// issuer's documents answer, and the issuer answers nowhere else. Its
-	// documents are public by design (a provider fetches them with no
-	// credential); the shared limiter keys them on the client address without
-	// naming the budget, and the gzip says Vary only on what it compresses, as
-	// Render's issuer (wrapMuxes serves this host bare, w8-routine/436).
-	if s.OIDCIssuer != nil {
-		mux.Handle(s.OIDCIssuer.Host()+"/", withGzipVaryOnCompress(s.quietRateLimitMiddleware()(s.OIDCIssuer)))
 	}
 	// Deploy hooks authenticate with the unguessable URL token itself. Mount the
 	// whole prefix outside OAuth so malformed credentials containing an extra

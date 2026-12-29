@@ -42,6 +42,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
+	"github.com/bex-co/bex/lego/backend/internal/objectstorage/publichost"
 	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
@@ -634,7 +635,7 @@ func (p *parser) coreSurface(cfg *Config) {
 		switch {
 		case err != nil:
 			p.errorf("invalid BEX_OIDC_ISSUER_URL: %v", err)
-		case apiURL != nil && strings.EqualFold(apiURL.Hostname(), host):
+		case apiURL != nil && publichost.NormalizeHost(apiURL.Host) == host:
 			p.errorf("BEX_OIDC_ISSUER_URL's host %s is BEX_API_PUBLIC_URL's: the issuer answers every request to its host, so it needs its own", host)
 		default:
 			cfg.OIDCIssuerURL = base

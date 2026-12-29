@@ -25,7 +25,6 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/avatars"
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
@@ -112,6 +111,8 @@ func TestWebhookRateLimiterShedsBeforeHandler(t *testing.T) {
 // inventory (alwaysPublicInventory). A new directly-mounted route absent here —
 // or a stale entry no longer mounted — turns TestComposedMuxAlwaysPublicInventory
 // red, forcing a classification decision rather than a silent outside-gate mount.
+// The Managed OIDC issuer's public documents are not on that mux: they have a
+// host of their own (withOIDCIssuerHost, oidc_issuer_test.go).
 var alwaysPublicInventory = map[string]string{
 	"GET /healthz":                                  "liveness probe; no credential; constant-cost, unmetered",
 	"GET /warmup":                                   "sandbox connect-host warm-up (w2/m1159, Render's SDKs' GET https://<connectHost>/warmup); 204, no body, no credential, no tenant data; IP-keyed shared limiter without RateLimit headers",
@@ -135,13 +136,8 @@ var alwaysPublicInventory = map[string]string{
 	sandbox.ConnectFileDownloadPattern:                           "sandbox file connect token (HMAC, single-use, ≤60s, bound to caller+workspace+sandbox+operation+path); IP-keyed pre-verify limiter, gateway streaming byte/time bounds",
 	avatars.UploadPattern:                                        "avatar upload slot token (256 random bits, single-use, ≤10 min, SHA-256 stored, bound to owner + exact size; minted by the gated avatarPresignedUpload); shared limiter keyed on the client address (w1/m648)",
 	avatars.DownloadPattern:                                      "avatar image by its 128-bit download key, as Render's presigned avatarDownload URL; shown wherever its owner is, so no credential; shared limiter keyed on the client address (w1/m648)",
-	oidcIssuerHost + "/":                                         "Managed OIDC issuer host (ADR116): every workspace's discovery document and JWKS, public by design (providers fetch them with no credential); no workspace lookup; shared limiter keyed on the client address",
 	"POST /v1/invites/preview":                                   "signed-out invite preview (w10/m1207, Render's teamInvite(code) on its sign-up page): a request with no credential reads a workspace invite's name and inviter by its 128-bit emailed token, in the body only; shared limiter keyed on the client address, post-admission body cap; a request with a credential goes through the gate to the signed-in preview",
 }
-
-// oidcIssuerHost is the issuer host the census mounts (BEX_OIDC_ISSUER_URL's
-// host in production, oidc.bex.co).
-const oidcIssuerHost = "oidc.example"
 
 // gatedWildcards are the three surfaces behind the OAuth gate + identity-keyed
 // RateLimiter. They are present on rootMux but are NOT always-public, so the
@@ -178,7 +174,6 @@ func fullyMountedRootMux(t *testing.T) *http.ServeMux {
 		// The sandbox feature mounts the run connect-token redeem route outside
 		// the gate (w7/m147); the client URL is never dialed by the census.
 		SandboxClient: sandbox.NewClient("http://127.0.0.1:1"),
-		OIDCIssuer:    censusOIDCIssuer(t),
 	})
 	srv.HydraAdminURL = fakeHydraURL(t)
 	// Enables the RFC 9728 discovery mount (resourceMetadataURL != "").
@@ -190,15 +185,6 @@ func fullyMountedRootMux(t *testing.T) *http.ServeMux {
 	}
 	mux := muxes.root
 	return mux
-}
-
-func censusOIDCIssuer(t *testing.T) *oidcissuer.Issuer {
-	t.Helper()
-	iss, err := oidcissuer.New("https://"+oidcIssuerHost, &oidcissuer.KeySet{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return iss
 }
 
 // TestComposedMuxAlwaysPublicInventory is w7/m60 t002 (the w7/012 fix): every

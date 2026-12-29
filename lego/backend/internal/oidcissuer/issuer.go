@@ -27,6 +27,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/objectstorage/publichost"
 )
 
 // DefaultEnvironment is the sub claim's environment segment for a service in
@@ -36,7 +37,7 @@ const DefaultEnvironment = "default"
 // Issuer signs and publishes for every workspace under one base URL.
 type Issuer struct {
 	baseURL string // scheme://host[:port], no trailing slash
-	host    string // the base URL's host without its port: the routing key
+	host    string // the base URL's host as publichost.NormalizeHost spells it: the routing key
 	keys    *KeySet
 }
 
@@ -51,17 +52,22 @@ func New(baseURL string, keys *KeySet) (*Issuer, error) {
 
 // ParseBaseURL validates an issuer base URL: an http or https origin with no
 // path, query, fragment or user info. It returns the URL without a trailing
-// slash and its host without the port.
+// slash and its host as publichost.NormalizeHost spells it: lower case, with no
+// port or trailing dot.
 func ParseBaseURL(raw string) (base, host string, err error) {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
+	if err == nil {
+		host = publichost.NormalizeHost(u.Host)
+	}
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || host == "" ||
 		u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
 		return "", "", fmt.Errorf("oidc issuer base URL %q must be an http(s) origin with no path, query or user info, e.g. https://oidc.bex.co", raw)
 	}
-	return u.Scheme + "://" + u.Host, strings.ToLower(u.Hostname()), nil
+	return u.Scheme + "://" + u.Host, host, nil
 }
 
-// Host is the host the issuer answers on, without a port.
+// Host is the host the issuer answers on, as publichost.NormalizeHost spells
+// it.
 func (i *Issuer) Host() string { return i.host }
 
 // URL is workspace's issuer: the iss claim and the discovery base.
