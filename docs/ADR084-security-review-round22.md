@@ -13,7 +13,7 @@ Two real risks remain explicitly accepted: the standing `onbex.co` Public Suffix
 | # | Finding | Report severity | Disposition |
 | --- | --- | --- | --- |
 | 1 | Shared tenant cookie scope on non-PSL `onbex.co` | medium | **Accepted residual** — standing `#PSL` decision; accepted through open signup (user decision 2026-11-21) |
-| 2 | Agent sandbox template lacks a security context | medium | **Rejected** — UID 10001 has no effective default capabilities and cannot rewrite the root-owned driver; read-only rootfs conflicts with workspace/snapshot semantics |
+| 2 | Agent sandbox template lacks a security context | medium | **Rejected** — UID 10001 has no effective default capabilities and cannot rewrite the root-owned driver; read-only rootfs conflicts with workspace/snapshot semantics. _Reason amended 2026-12-29 ([below](#amendment-2026-12-29-finding-2s-reason)); the verdict stands_ |
 | 3 | Developer can tear down protected-environment ACL state | medium | **Fixed** — fresh `can_manage` at shared ACL-bearing teardown/membership seams before mutation |
 | 4 | Delivery Git executes tenant repository hooks/config | medium | **Hardened** — finding lacks incremental privilege, but all delivery Git uses isolated config, disabled hooks/helpers, and `--no-verify` |
 | 5 | Routine operations credential can exec into platform pods | medium | **Accepted residual** — explicit cluster-wide interactive-debugging posture from ADR057; credential possession is already trusted operator access |
@@ -73,6 +73,17 @@ bex supports arbitrary self-hosted Git forges, so a fixed host allowlist would b
 
 - **Finding 1 / `#PSL`**: real cross-tenant cookie injection remains accepted. Until 2026-11-21 that held only while signup was closed; the user then accepted it through open signup, because a PSL submission needs a user count bex cannot reach without staying open. Do not unset `BEX_BASE_DOMAIN`; reopen the PSL submission when its requirements are met, chiefly the user count.
 - **Finding 5 / routine operations exec**: the scoped operator kubeconfig deliberately supports cluster-wide interactive debugging, recorded in ADR057. It is a trusted, short-lived operator credential, not a tenant role. Platform-namespace exec can be moved to break-glass later only as an explicit operations-policy change.
+
+## Amendment 2026-12-29: finding 2's reason
+
+Row 2's reason no longer holds. UID 10001 still starts with no effective capabilities, but it can now replace what starts as the driver and rewrite the driver's files:
+
+- Since 2026-11-20 the agent image puts `/opt/bex-python/bin` ahead of `/usr/local/bin` on `PATH`, as it does `/usr/local/cargo/bin`, and UID 10001 owns both. The sandbox's entrypoint names the driver `bex-agent-driver` without a path, so a program of that name written there is what starts as the driver when a sandbox boots from a snapshot or kept disk of this one.
+- Since 2026-12-24 UID 10001 starts Docker's daemon as root through `bex-dockerd-root` ([ADR104](ADR104-sandbox-render-parity.md) D6). Root here is root inside the sandbox, and a container that mounts the driver's directory writes to it.
+
+Checked on the local dev cluster: a Pod built from the agent image's Docker stage, its user, its `PATH` and its root-owned driver, run as UID 10001 with the two capabilities the `gvisor-docker` class adds. A program in `/opt/bex-python/bin` was what `bex-agent-driver` started; `dockerd` started by UID 10001 ran as UID 0; and a container that mounted `/opt/bex-agent-driver` replaced its root-owned `dist/main.js` with a file UID 10001 owns, which `bex-agent-driver` then ran. The Pod ran under runc, whose read-only cgroups stop a container from starting, so the write went through `docker cp` into the container's mount. Under gVisor a container starts.
+
+The verdict stands, on the reason rows 4 and 7 give: no incremental privilege. The driver, the agent and every program a session runs are one principal, UID 10001 in one sandbox with one environment, and nothing outside the sandbox believes the driver beyond describing that sandbox ([ADR109](ADR109-agent-repo-environment.md) D5, [ADR111](ADR111-agent-repo-environment-snapshots.md) D11). A security context that kept UID 10001 from the driver's files would stop nothing that code running as that user cannot already do. What a repository snapshot carries from a build to later sessions is recorded in ADR111 D6.
 
 ## Verification
 

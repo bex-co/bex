@@ -104,13 +104,16 @@ export function describeGitError(error: unknown, repoUrl: string): string {
   );
 }
 
-// git runs the driver's own setup-phase and read-only Git calls. The workspace
-// and its repository-local configuration are tenant-controlled, so
-// these calls never run hooks, fsmonitor helpers, credential prompts or
-// external diff commands. They run in the C locale, because describeGitError
-// and filterRefused read git's messages in English. The agent's own Git is
-// deliberately not hardened: repo hooks run for it as they would for a
-// developer.
+// git runs the driver's own setup-phase and read-only Git calls. The settings
+// below keep them predictable: no hooks, fsmonitor helper, external diff,
+// terminal prompt, or system and global configuration. They prevent accidents
+// and are no boundary: the workspace and its repository-local configuration
+// are the tenant's, and that configuration (a filter, a credential helper, an
+// include) can still run a command, as the sandbox's own user with the
+// driver's environment, which every program in the sandbox has anyway. The
+// calls run in the C locale, because describeGitError and filterRefused read
+// git's messages in English. The agent's own Git is deliberately not hardened:
+// repo hooks run for it as they would for a developer.
 export async function git(cwd: string, args: string[]): Promise<string> {
   const hardenedArgs = [
     "-c",

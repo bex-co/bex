@@ -1,6 +1,6 @@
 # ADR111 — Repository environment snapshots: sessions boot from a build of the setup steps (phase 2)
 
-**Status:** Accepted, 2026-11-14. Implemented by w9-routine/m407 and verified on production the same day (builds, snapshot boots with the latest code, rebuild on change, phase 1 fallback). Closes [ADR109](ADR109-agent-repo-environment.md) D2's divergence and amends its D3. Amended 2026-12-22 by w22/m1216: every repository a session or automation uses keeps a snapshot, a clone alone when it has no setup steps (D12), and a clone-only snapshot outlives an agent image change (D4).
+**Status:** Accepted, 2026-11-14. Implemented by w9-routine/m407 and verified on production the same day (builds, snapshot boots with the latest code, rebuild on change, phase 1 fallback). Closes [ADR109](ADR109-agent-repo-environment.md) D2's divergence and amends its D3. Amended 2026-12-22 by w22/m1216: every repository a session or automation uses keeps a snapshot, a clone alone when it has no setup steps (D12), and a clone-only snapshot outlives an agent image change (D4). Corrected 2026-12-29: a failed build leaves sessions on the success before it (D4), and a snapshot keeps the programs a step leaves, which later sessions run (D6).
 
 **Related decisions:**
 
@@ -90,7 +90,7 @@ A session reads the build it booted from as `environmentBuildId`.
 
 A build of setup steps is still rebuilt after an agent image change, as above: a step may have written over the agent image's own files, which a newer agent image's layers would then hide or contradict.
 
-With no matching build, the session runs as phase 1, exactly as before. That covers a repository that never built, a build still running, a failed newest build, an environment changed since its last success, and an image deleted. A failed build therefore never blocks sessions, and a broken setup step still fails a phase 1 turn with `AGENT_SESSION_SETUP_FAILED` (ADR109 D5).
+With no matching build, the session runs as phase 1, exactly as before. That covers a repository with no successful build yet (its first build still running or failed), an environment changed since its last success, a build of setup steps whose builder ran an older agent image, and an image deleted. A build that fails changes nothing for sessions: they keep booting from the newest success before it, however many builds fail after it, until a newer one succeeds (`NewestAgentRepoEnvironmentBuildImage`; D8 keeps that image). A failed build therefore never blocks sessions, and a broken setup step still fails a phase 1 turn with `AGENT_SESSION_SETUP_FAILED` (ADR109 D5).
 
 ### D5 — Time limits
 
@@ -102,7 +102,10 @@ A build receives the secrets a session on that repository receives unnamed (ADR0
 
 - Environment variables are not part of the image: a commit keeps files, not processes or their environment, so the image is free of the injected values, as Devin's are.
 - A file a step writes stays in the image, as Devin warns for its snapshots. The dashboard says so beside "Build now".
-- Every session on the repository receives the same secrets unnamed, so an image cannot hand a session a value it would not have received anyway.
+- **Programs are files too.** Whatever a step installs or leaves, such as a dependency and its scripts, a program in a `PATH` directory or a setting in the checkout's Git configuration, can run in every later session that boots from the image. It runs there beside that session's own secrets, including those the session names and its inline ones (ADR098), and it keeps running after the commit or package that brought it is removed, until a newer build succeeds (D4). The daily refresh (D3) gets there within about a day, or later while builds keep failing. After removing a bad dependency, an Admin presses **Build now**.
+- Every session on the repository receives the same secrets unnamed, so an image cannot hand a session a value it would not have received anyway. It can still hand a session code, as above.
+
+**User decision, 2026-12-28:** accepted. Code a setup step leaves in a repository's snapshot runs in later sessions until the next successful build. The behavior stays, and this section records it.
 
 ### D7 — The environment's version
 
