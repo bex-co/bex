@@ -555,6 +555,28 @@ func TestWindowConnCountsWhatItReads(t *testing.T) {
 	}
 }
 
+// An upstream connection ends with the sandbox's connection it was opened for,
+// though a stream on it is still ending, and gives back what it counted.
+func TestWindowConnEndsWithTheSandboxConnection(t *testing.T) {
+	var l memoryLedger
+	sandboxConn, end := context.WithCancel(t.Context())
+	near, far := net.Pipe()
+	c := newWindowConn(sandboxConn, near, l.account("tea-1", "u1"), time.Minute)
+	c.count(1 * mib)
+	go func() { _, _ = far.Write([]byte("hello")) }()
+	if _, err := io.ReadFull(c, make([]byte, 5)); err != nil || l.held() == 0 {
+		t.Fatalf("read: %v, %d bytes counted", err, l.held())
+	}
+	end()
+	_ = far.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := far.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("the upstream reads %v once the sandbox's connection has ended, want EOF", err)
+	}
+	if l.held() != 0 {
+		t.Fatalf("%d bytes stay counted", l.held())
+	}
+}
+
 func TestUploadBufferMemory(t *testing.T) {
 	for length, want := range map[int64]int64{-1: 512 * kib, 0: 1, 100: 101, 10 * mib: 512 * kib} {
 		if got := uploadBufferMemory(length); got != want {
