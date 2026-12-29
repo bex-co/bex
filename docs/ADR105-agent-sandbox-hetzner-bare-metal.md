@@ -1,12 +1,38 @@
 # ADR105 — Agent sandboxes on Hetzner bare metal: unit economics and a first production node
 
-**Status:** proposed (2026-11-11; the AX42-1 joined the cluster behind a trial taint on 2026-12-13, § The AX42-1 in the cluster; the first node is an AX42-1, ordered 2026-11-12 by user decision because the EX44 was out of stock; revised the same day — the first server is a production node, not a one-month spike, and it is an EX44; revised again the same day after a review of what joining the cluster takes, how a sandbox picks its runtime, and what the probe measured; on 2026-11-12 the AX42-1 was parked until 2026-12-12 and the options for the cloud sandbox node in the meantime were recorded, choice pending — § Until the AX42-1 arrives) · **Extends:** [ADR042](ADR042-sandbox-cluster-substrate.md) (D3 — gVisor because the cloud nodes have no KVM), [ADR044](ADR044-sandbox-runtime-comparison.md) (watch item 2 — Kata on bare metal), [ADR047](ADR047-cloud-coding-agent-sessions.md), [ADR053](ADR053-node-instance-types.md) · **Amends when accepted:** ADR042 D3, ADR053 (a bare-metal pool), [ADR002](ADR002-architecture.md) § Network (a vSwitch subnet in the `bex` network)
+**Status:** rejected on 2026-12-28 (§ Verdict: no-go). Proposed on 2026-11-11 and revised the same day. The first server was an AX42-1, ordered on 2026-11-12 by user decision because the planned EX44 was out of stock; it ran in the production cluster behind a trial taint from 2026-12-13. § Until the AX42-1 arrives, on the Cloud sandbox node, stays in force. · **Extends:** [ADR042](ADR042-sandbox-cluster-substrate.md) (D3 — gVisor because the cloud nodes have no KVM), [ADR044](ADR044-sandbox-runtime-comparison.md) (watch item 2 — Kata on bare metal), [ADR047](ADR047-cloud-coding-agent-sessions.md), [ADR053](ADR053-node-instance-types.md) · **Amends:** nothing. ADR042 D3, ADR053 and [ADR002](ADR002-architecture.md) § Network stand as they were.
+
+## Verdict (2026-12-28): no-go
+
+bex keeps gVisor on its Cloud sandbox node. No sandbox runs on bare metal or under Kata.
+
+**The measured basis** is the replay of § Decision step 3, which had to finish at least twice as fast under Kata on the AX42-1 as under gVisor on the Cloud node (§ Measured has every step):
+
+| Runtime | Replay | Cloud gVisor ÷ this |
+| --- | --- | --- |
+| gVisor, Cloud `cpx42` | 337.6 s | 1 |
+| Kata with Cloud Hypervisor, AX42-1 (the chosen VMM) | 171.0 s | **1.97** |
+| Kata with QEMU, AX42-1 | 168.4 s | 2.01 |
+| runsc (gVisor), AX42-1 | 172.3 s | 1.96 |
+
+- **The gate was missed.** The chosen VMM reached 1.97 against 2.
+- **The gain was the server's, not Kata's.** gVisor on the same server was as fast.
+- **The need was met another way.** The scheduled routines finish on the Cloud node, and Docker runs in a sandbox under gVisor (w9-routine/m1116).
+- **Going on meant starting over.** The production cluster rebuilt on 2026-12-18 has no bare-metal node, no `HetznerBareMetalHost` and no `CiliumNodeConfig`, and its private network has no vSwitch subnet.
+
+**Who decided.** The `/loopx w6` orchestrator, on 2026-12-28, under the user's delegation of that day. It applied the gate as written; the user did not choose the outcome of this item.
+
+**What it does not settle.** Render runs each sandbox in a microVM, and gVisor is the weaker boundary ([ADR042](ADR042-sandbox-cluster-substrate.md) D3). A microVM boundary comes back only as an item of its own, with its own capacity and cost.
+
+**What was removed** (w6/m331/t009): the bare-metal manifest, its two host scripts and their checks, the cloud controller's Robot support, and the Robot credentials in the workflow and the secret list. `scripts/sandbox-probe.sh` stays, because it measures any node. The removed files are in git: `git show 2833e000d8:infra/clusterapi/overlays/hetzner-caph/sandbox-metal.yaml`.
+
+**The server.** Cancelling server 3121194 and vSwitch 88064 was asked of the account owner on 2026-12-28. This record has no answer yet, so both may still be billed.
 
 ## Context
 
 ![The agent sandbox today, and the layers this ADR proposes to replace](assets/ADR105-agent-sandbox-hetzner-bare-metal.svg)
 
-The upper part of the figure is the sandbox as it runs now. The band at the bottom is the proposal: the node, the isolation layer, the file path and scheduling change; everything else stays.
+The upper part of the figure is the sandbox as it runs. The band at the bottom is the proposal, which was tried and not built (§ Verdict): the node, the isolation layer, the file path and scheduling would have changed, and everything else stayed.
 
 On 2026-11-11 all eight scheduled `rt-*` routines failed on their first day with `ACP turn exceeded 1800000ms`. Raising the production turn bound to 4h ([ADR047](ADR047-cloud-coding-agent-sessions.md), amended the same day) lets them finish, but it does not make them fast. A probe inside a live agent sandbox (`ags-dbqdl84o6rds73e87pj0`, 2 vCPU / 4 GiB, gVisor `systrap`, rootfs through the gofer) measured why:
 
@@ -181,6 +207,8 @@ Three smaller items:
 
 ## The AX42-1 in the cluster (w6/m331, 2026-12-13)
 
+This section records the trial as it ran. The manifest and scripts it names were removed on 2026-12-28 (§ Verdict), and nothing in it is still running.
+
 Hetzner delivered the AX42-1 on or before 2026-12-13 (Robot server 3121194, FSN1-DC4). It joined the production cluster the same day as `bm-bex-3121194`, tainted so that nothing but DaemonSets and hand-made benchmark Pods runs on it.
 
 ### How it joins
@@ -194,7 +222,9 @@ Hetzner delivered the AX42-1 on or before 2026-12-13 (Robot server 3121194, FSN1
 - **The public interface.** Host nftables drop every inbound port on it except SSH and ICMP. A full TCP scan from outside finds only 22; UDP to 8472 and 51871 is counted and dropped. The Robot firewall is a second, stateless layer (`scripts/metal-robot-firewall.sh`). It also filters the vSwitch, so its first rule admits `10.10.0.0/16`: a first version without that rule cut the API server off the kubelet for about eight minutes.
 - **No Cloud volumes.** The hcloud-csi node plugin stays off the node through its own chart's affinity, which excludes `instance.hetzner.cloud/provided-by=robot`.
 
-### Large packets from Cloud nodes are dropped (decision needed)
+### Large packets from Cloud nodes are dropped
+
+**No decision is needed.** The node is gone, and no MTU was changed anywhere. Whoever joins a dedicated server to the `bex` network again meets this limit first: 1,400 bytes from a Cloud node to the vSwitch, where Cloud nodes send 1,450.
 
 The vSwitch carries at most 1,400-byte packets. Hetzner's gateway between the Cloud network and the vSwitch drops anything larger arriving from a Cloud node, with or without the don't-fragment bit, and sends no ICMP back. So path MTU discovery cannot find the limit.
 
@@ -209,7 +239,7 @@ The vSwitch carries at most 1,400-byte packets. Hetzner's gateway between the Cl
 
 - **TCP works.** Each side advertises an MSS from its own route MTU, so the Cloud side sends segments that fit.
 - **What breaks.** Any packet from a Cloud node toward a Pod on the AX42-1 whose tunnelled size passes 1,400 bytes. That covers ICMP, unfragmented UDP and a DNS reply larger than about 1,230 bytes from CoreDNS. CoreDNS's default 1,232-byte EDNS buffer allows such replies.
-- **The options**, for the user (t004 step 4):
+- **The options** as they stood, none taken:
   1. **Lower Cilium's MTU cluster-wide to 1400** (`mtu: 1400` in `app-cluster.yml`). Every Pod's route MTU falls by 50 bytes, and each Cilium agent restarts once. Pods created before the change keep their old route MTU until they restart.
   2. **Keep the cluster MTU, and give every Cloud node a route to `10.10.64.0/24` with MTU 1400**, through a DaemonSet or the node bootstrap. Only traffic to the vSwitch changes: the Cloud kernel then fragments the tunnel packets, which carry no don't-fragment bit. This is not yet tested.
   3. **Accept it.** TCP works and the sandboxes' own traffic is TCP, but the DNS edge stays.
@@ -253,7 +283,7 @@ The Cloud baseline ran on the new `cpx42` sandbox node `bex-sandbox-625vp-vqhxm`
 - **The gain is the host's cores, not the runtime.** Kata on the AX42-1 is no faster than runsc on the same server (171 s against 172 s), and both are 1.27 times runc. gVisor on the `cpx42` is 2.5 times runc on the AX42-1.
 - **The step 3 gate sits on the line.** It asks for the replay at least twice as fast under Kata on the AX42-1 as under gVisor on the Cloud node. QEMU reaches 2.01 and Cloud Hypervisor 1.97; the three runs of each spread less than 1%.
   - The Kata VM gets one more vCPU than the Pod's limit, five against four, and still does not beat runsc.
-  - The gate is t009's to apply, and its threshold is the user's.
+  - It was applied as written on 2026-12-28, to the chosen VMM's 1.97: no-go (§ Verdict).
 - **The kinds of cost differ.**
   - Kata starts processes in 0.39 s, against 0.62 s for runsc and 0.18 s for runc.
   - Small-file opens and creates over virtio-fs are the slowest of all: reading 3,000 files takes 0.30 s, more than gVisor's gofer on either host.
@@ -453,7 +483,7 @@ Thirteen runs through 12:30 UTC on 2026-11-16:
 - The MachineDeployment adds the new machine before it removes the `cx33`. Removing the `cx33` ends any sandbox running on it, so the roll waits for an idle node.
 - The new machine belongs in an empty placement group: `tenant-large` holds 0 of 10 servers, `tenant-0` holds 9.
 - It boots on the kernel 6.8.0-149 image, which also closes the sandbox pool's part of w1/144.
-- When the AX42-1 joins, this node becomes the overflow node of Decision step 4. It can shrink back to a `cx` type once stock returns.
+- The AX42-1 did not stay (§ Verdict), so this node is the whole sandbox pool. It moved to a `cx53` on 2026-12-28, once stock returned (w22/m1232).
 
 ## Alternatives considered
 

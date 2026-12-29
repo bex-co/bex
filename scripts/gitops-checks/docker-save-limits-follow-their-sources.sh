@@ -16,10 +16,8 @@ if ! [ "$docker_save_gib" -ge "$sandbox_disk_gib" ] 2>/dev/null; then
   fail=1
 fi
 docker_save_free="$(sed -nE 's/^const minFreeDiskPercent = ([0-9]+)$/\1/p' "$docker_save_dir/dockerlayer.go")"
-for sandbox_pool in sandbox-pool.yaml sandbox-metal.yaml; do
-  pool_evicts="$(sed -nE 's/.*imagefs\.available<([0-9]+)%.*/\1/p' "infra/clusterapi/overlays/hetzner-caph/$sandbox_pool")"
-  if ! [ "$docker_save_free" -gt "$pool_evicts" ] 2>/dev/null; then
-    echo "FAIL: a save of Docker's data leaves '$docker_save_free'% of a node's disk free (dockerlayer.go), and $sandbox_pool evicts Pods below '$pool_evicts'%" >&2
-    fail=1
-  fi
-done
+pool_evicts="$(sed -nE 's/.*imagefs\.available<([0-9]+)%.*/\1/p' infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml)"
+if ! [ "$docker_save_free" -gt "$pool_evicts" ] 2>/dev/null; then
+  echo "FAIL: a save of Docker's data leaves '$docker_save_free'% of a node's disk free (dockerlayer.go), and sandbox-pool.yaml evicts Pods below '$pool_evicts'%" >&2
+  fail=1
+fi

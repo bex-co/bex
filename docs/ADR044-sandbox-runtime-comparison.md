@@ -91,4 +91,4 @@ Context: [ADR014-sandboxes.md](ADR014-sandboxes.md) already selected OpenSandbox
 
 - No code or deployment change: OpenSandbox remains the sandbox runtime per ADR014; this ADR only records the evaluated alternative.
 - The ADR014 docs claims about memory-preserving pause should continue to be read as Docker-runtime-only (as D5/D7 already state); this ADR adds the external evidence for why.
-- Two watch items for the sandbox roadmap: (1) k8s-native memory checkpoint/restore (containerd/CRIU) as the path to close the hibernation gap without leaving OpenSandbox; (2) RuntimeClass/Kata on the Hetzner bare-metal nodes when untrusted-code isolation becomes a shipped requirement.
+- Two watch items for the sandbox roadmap: (1) k8s-native memory checkpoint/restore (containerd/CRIU) as the path to close the hibernation gap without leaving OpenSandbox; (2) RuntimeClass/Kata on the Hetzner bare-metal nodes when untrusted-code isolation becomes a shipped requirement (tried and rejected on 2026-12-28, [ADR105](ADR105-agent-sandbox-hetzner-bare-metal.md)).

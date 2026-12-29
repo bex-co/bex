@@ -1585,10 +1585,10 @@ done
 # w9/159, w33/041, ADR134 D2: every worker node collects unused image layers well
 # before the kubelet's 15%-free imagefs eviction point (the default 85% GC
 # trigger is that same point). The templates are read from the files, not from a
-# list: the platform and sandbox pools were once left off one. The Cloud sandbox
-# pool writes its args as a list.
+# list: the platform and sandbox pools were once left off one. The sandbox pool
+# writes its args as a list.
 echo "==> every worker pool collects unused images at 70% disk use"
-for file in "$OVERLAY" "$SANDBOX_OVERLAY" "${METAL_OVERLAY_FILE:-$(dirname "$OVERLAY")/sandbox-metal.yaml}"; do
+for file in "$OVERLAY" "$SANDBOX_OVERLAY"; do
   [ -f "$file" ] || continue
   while IFS=$'\t' read -r name gc_args; do
     if [ "$gc_args" != "70/55" ]; then
@@ -1612,104 +1612,6 @@ for non_tenant in \
     fail=1
   fi
 done
-
-# w6/m331: the bare-metal sandbox pool cannot boot the Cloud snapshot, so its
-# installimage post-install script installs what the packer bake does. Every
-# pin there, and every pin its bootstrap gate checks, must equal the bake's;
-# it must install every package the bake does and write the same SSH, sysctl
-# and audit settings; its runsc digests must equal the Cloud sandbox pool's
-# (or, until w6/m331 provisions a host, stay the pair below), and Kata must be
-# pinned by a repository SHA-256 from one versioned release URL.
-METAL_OVERLAY="${METAL_OVERLAY_FILE:-infra/clusterapi/overlays/hetzner-caph/sandbox-metal.yaml}"
-if [ -f "$METAL_OVERLAY" ]; then
-  echo "==> $METAL_OVERLAY installs the packer bake's pins and gates the join on them"
-  metal_post="$(yq -N 'select(.kind=="HetznerBareMetalMachineTemplate") | .spec.template.spec.installImage.postInstallScript' "$METAL_OVERLAY")"
-  metal_prek="$(yq -N 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-sandbox-metal") | .spec.template.spec.preKubeadmCommands[]' "$METAL_OVERLAY")"
-  if [ -z "$metal_post" ] || [ -z "$metal_prek" ]; then
-    echo "FAIL: $METAL_OVERLAY must carry the HetznerBareMetalMachineTemplate post-install script and the bex-sandbox-metal KubeadmConfigTemplate" >&2
-    fail=1
-  fi
-  check_containerd_egress KubeadmConfigTemplate/bex-sandbox-metal "$metal_prek"
-  for pair in KUBERNETES_VERSION:kubernetes_version CONTAINERD:containerd_version RUNC:runc_version \
-    RUNC_AMD64_SHA256:runc_amd64_sha256 CONTAINERD_AMD64_SHA256:containerd_amd64_sha256 \
-    KUBERNETES_RELEASE_KEY_SHA256:kubernetes_release_key_sha256 KUBELET_RELEASE_TAG:kubelet_release_tag \
-    KUBELET_AMD64_SHA256:kubelet_amd64_sha256 KERNEL_VERSION:kernel_version; do
-    sh_name="${pair%%:*}"
-    pk_name="${pair#*:}"
-    metal_pin="$(grep -m1 -oE "^${sh_name}=[^[:space:]]+" <<<"$metal_post" | cut -d= -f2- || true)"
-    want="$(pk_var "$pk_name")"
-    if [ -z "$want" ] || [ "$metal_pin" != "$want" ]; then
-      echo "FAIL: $METAL_OVERLAY post-install $sh_name='$metal_pin' but $PACKER $pk_name='$want' — the metal node must install the bake's pins" >&2
-      fail=1
-    fi
-  done
-  for step in 'sha256sum --check -' 'apt-mark hold kubelet kubeadm kubectl' 'install -m 0755 /tmp/kubelet /usr/bin/kubelet' \
-    'test "$(ls /boot/vmlinuz-*-generic | sed' 'sshd -t' 'systemctl enable auditd'; do
-    if ! grep -Fq -- "$step" <<<"$metal_post"; then
-      echo "FAIL: $METAL_OVERLAY post-install must keep the bake's step: $step" >&2
-      fail=1
-    fi
-  done
-  # The bake's inline commands as its shell runs them: HCL's \\ and \" undone.
-  pk_inline="$(sed -nE 's/^[[:space:]]*"(.*)",?$/\1/p' "$PACKER" | sed -E 's/\\(["\\])/\1/g')"
-  apt_packages() { sed -nE 's/^apt-get -y install //p' | tr -d '"' | tr ' ' '\n' | sort -u; }
-  pk_packages="$(apt_packages <<<"$pk_inline")"
-  missing_packages="$(comm -23 <(printf '%s\n' "$pk_packages") <(apt_packages <<<"$metal_post") | tr '\n' ' ')"
-  if [ -z "$pk_packages" ] || [ -n "$missing_packages" ]; then
-    echo "FAIL: $METAL_OVERLAY post-install must install every package $PACKER does, and lacks: ${missing_packages:-(none read from the bake)}" >&2
-    fail=1
-  fi
-  # Every command naming one of these files, so a second write counts too.
-  for file in /etc/ssh/sshd_config.d/00-bex-hardening.conf /etc/sysctl.d/90-bex-hardening.conf \
-    /etc/audit/rules.d/50-bex-hardening.rules; do
-    want="$(grep -F -- "$file" <<<"$pk_inline" || true)"
-    if [ -z "$want" ] || [ "$(grep -F -- "$file" <<<"$metal_post" || true)" != "$want" ]; then
-      echo "FAIL: $METAL_OVERLAY post-install must write $file exactly as $PACKER does" >&2
-      fail=1
-    fi
-  done
-  pk_kernel_pin="$(pk_var kernel_version)"
-  for check in "uname -r | grep -qx '${pk_kernel_pin}-generic'" "grep -q ' v$(pk_var containerd_version) '" \
-    "grep -qx 'runc version $(pk_var runc_version)'" "KUBELET_AMD64_SHA256=$(pk_var kubelet_amd64_sha256)" \
-    "grep -qx 'Kubernetes v$(pk_var kubernetes_version)'" 'bex metal bootstrap gate failed' 'exit 1'; do
-    if ! grep -Fq -- "$check" <<<"$metal_prek"; then
-      echo "FAIL: $METAL_OVERLAY bootstrap gate must check: $check" >&2
-      fail=1
-    fi
-  done
-  metal_md_version="$(yq -N 'select(.kind=="MachineDeployment" and .metadata.name=="bex-sandbox-metal") | .spec.template.spec.version' "$METAL_OVERLAY")"
-  if [ "$metal_md_version" != "v$(pk_var kubernetes_version)" ]; then
-    echo "FAIL: MachineDeployment/bex-sandbox-metal runs '$metal_md_version', but the metal bootstrap installs the bake's v$(pk_var kubernetes_version)" >&2
-    fail=1
-  fi
-  cloud_gvisor="$(echo "$sandbox_prek" | grep -oE '\b[0-9a-f]{128}\b' | sort -u | tr '\n' ' ')"
-  metal_gvisor="$(echo "$metal_prek" | grep -oE '\b[0-9a-f]{128}\b' | sort -u | tr '\n' ' ')"
-  # w9-routine/m1116 moved the Cloud pool to release-20261102.0-bex.1; the
-  # metal template runs nowhere and waits for w6/m331's own decision, so it
-  # keeps this one older release until then. w6/m331 copies the pool's install
-  # item, Docker handler and gate before it provisions a host, and deletes this.
-  metal_waiting="github.com/bex-co/gvisor/releases/download/release-20260622.0-bex.4"
-  if [ -z "$metal_gvisor" ] || { [ "$metal_gvisor" != "$cloud_gvisor" ] && ! grep -Fq "$metal_waiting\"" <<<"$metal_prek"; }; then
-    echo "FAIL: $METAL_OVERLAY must pin the same gVisor SHA-512 digests as $SANDBOX_OVERLAY" >&2
-    fail=1
-  fi
-  kata_url="$(echo "$metal_prek" | grep -oE 'github\.com/kata-containers/kata-containers/releases/download/[0-9]+\.[0-9]+\.[0-9]+/kata-static-[0-9.]+-amd64\.tar\.zst' | sort -u || true)"
-  if [ "$(printf '%s\n' "$kata_url" | grep -c .)" -ne 1 ] || ! grep -qE 'KATA_SHA256=[0-9a-f]{64};' <<<"$metal_prek" \
-    || ! grep -Fq 'echo "$KATA_SHA256  kata-static.tar.zst" | sha256sum -c -' <<<"$metal_prek" \
-    || grep -Eq 'wget.*\.sha(256|512)' <<<"$metal_prek"; then
-    echo "FAIL: $METAL_OVERLAY must download Kata from one versioned static release and verify it against a SHA-256 pinned here (never a co-fetched checksum)" >&2
-    fail=1
-  fi
-  if [ "$(yq -o=json -N '[.. | select(has("kubeletExtraArgs"))] | .[].kubeletExtraArgs["rotate-server-certificates"]' "$METAL_OVERLAY" | tr -d '"')" != "true" ]; then
-    echo "FAIL: $METAL_OVERLAY kubelet must request a CA-signed serving certificate (w2/m81)" >&2
-    fail=1
-  fi
-  metal_taints="$(yq -N 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-sandbox-metal") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.register-with-taints' "$METAL_OVERLAY")"
-  if ! grep -q 'bex.co/sandbox=true:NoSchedule' <<<"$metal_taints"; then
-    echo "FAIL: $METAL_OVERLAY must register its node with the bex.co/sandbox NoSchedule taint" >&2
-    fail=1
-  fi
-fi
 
 # 8. w9/m1192: bex-api holds an instance whose node stopped reporting for the
 #    API server's default-unreachable-toleration-seconds; past it the pod is

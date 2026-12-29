@@ -83,7 +83,7 @@ bex is identical locally and in prod; only the **infrastructure provider overlay
 | "machine" | Docker-container node | Hetzner server |
 | infra cluster | `kind` (`infra/local`) | `infra/terraform` |
 | node-pool overlay | `infra/clusterapi/overlays/local-capd` | `…/hetzner-caph` |
-| microVMs (Kata/FC) | not available | bare-metal (Robot) |
+| microVMs (Kata/FC) | not available | none: Cloud servers have no `/dev/kvm` ([ADR105](ADR105-agent-sandbox-hetzner-bare-metal.md)) |
 
 ## The production substrate (Hetzner)
 

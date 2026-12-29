@@ -218,8 +218,8 @@ refuses $snapshots "the controller runs as system:serviceaccount:opensandbox-sys
   "($snapshot_jobs | .spec.matchConditions[0].expression) |= sub(\"-manager\"; \"\")" prod-apps
 refuses $snapshots "the controller saves to 'zot.bex-registry.svc:5000/snapshots', which is not the registry the policy lets a Job save to" \
   "($snapshot_jobs | .spec.validations[2].expression) |= sub(\"zot\"; \"registry\")" prod-apps
-refuses $snapshots "MachineDeployment bex-sandbox-metal (nodes like bm-bex-1234567): sandbox pool yes, but a sandbox node to the policy no" \
-  "($snapshot_jobs | .spec.validations[0].expression) |= sub(\"[|]bm-bex\"; \"\")" prod-apps
+refuses $snapshots "MachineDeployment bex-sandbox (nodes like bex-sandbox-abcde-fghij): sandbox pool yes, but a sandbox node to the policy no" \
+  "($snapshot_jobs | .spec.validations[0].expression) |= sub(\"bex-sandbox\"; \"bex-other\")" prod-apps
 refuses $snapshots "MachineDeployment bex-tenant-0 (nodes like bex-tenant-0-abcde-fghij): sandbox pool no, but a sandbox node to the policy yes" \
   "($snapshot_jobs | .spec.validations[0].expression) |= sub(\"bex-sandbox\"; \"bex\")" prod-apps
 refuses $snapshots "must bind bex-sandbox-snapshot-jobs with Deny,Audit, not 'bex-sandbox-snapshot-jobs Audit'" \
@@ -355,4 +355,27 @@ sourced_refuses ssh-gateway-pods-exec-isolation \
   "FAIL: lego/operator/config/rbac/role.yaml ClusterRole grants cluster-wide secrets read"
 sourced_refuses production-prometheus-receives-recorded \
   "FAIL: an egress rule in deploy/gitops/base/tenant-node-egress.yaml admits the broker's transparent entry 8087"
-echo "PASS: every independent GitOps check refuses what it guards against, and the sourced ones that grep yq's output see a violation every time"
+# save_limits MESSAGE FILE SED_EDIT: the sourced check of a Docker save's limits
+# passes in a copy of the files it reads, and says MESSAGE once FILE is changed.
+save_limits() {
+  local check="$PWD/scripts/gitops-checks/docker-save-limits-follow-their-sources.sh" tree file
+  tree="$(mktemp -d "$tmp/save.XXXXXX")"
+  for file in deploy/opensandbox/image-committer/dockerarchive.go deploy/opensandbox/image-committer/dockerlayer.go \
+    lego/backend/internal/store/namespaces.go infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml; do
+    mkdir -p "$tree/${file%/*}"
+    cp "$file" "$tree/$file"
+  done
+  # shellcheck source=/dev/null
+  run_in_tree() { (cd "$tree" && fail=0 && . "$check" && exit "$fail") >"$tmp/out" 2>&1; }
+  run_in_tree || fail "$check refuses this tree: $(cat "$tmp/out")"
+  sed "$3" "$2" >"$tree/$2"
+  ! cmp -s "$2" "$tree/$2" || fail "the edit for $check changed nothing: $3"
+  ! run_in_tree || fail "$check passes $2 with: $3"
+  grep -qF -- "$1" "$tmp/out" || fail "$check did not say '$1': $(cat "$tmp/out")"
+}
+save_limits "sandbox-pool.yaml evicts Pods below '20'%" infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml \
+  's/imagefs\.available<[0-9]*%/imagefs.available<20%/'
+save_limits "sandbox-pool.yaml evicts Pods below ''%" infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml \
+  's/,imagefs\.available<[0-9]*%//'
+save_limits "a sandbox may hold '400'" lego/backend/internal/store/namespaces.go 's/^const SandboxEphemeralMax = "[0-9]*Gi"/const SandboxEphemeralMax = "400Gi"/'
+echo "PASS: every independent GitOps check refuses what it guards against, and the sourced ones that grep yq's output see a violation every time, and a Docker save's limits follow their sources"

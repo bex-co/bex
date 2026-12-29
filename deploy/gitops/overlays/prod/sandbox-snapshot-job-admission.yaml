@@ -35,10 +35,9 @@ spec:
     - name: pod
       expression: object.spec.template.spec
   validations:
-    # Cloud sandbox nodes are named after their MachineDeployment, and Robot
-    # servers, which only the sandbox pool has, bm-bex-<server number>
-    # (infra/clusterapi/overlays/hetzner-caph).
-    - expression: variables.pod.?nodeName.orValue('').matches('^(bex-sandbox|bm-bex)-[a-z0-9-]+$')
+    # Sandbox nodes are named after their MachineDeployment
+    # (infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml).
+    - expression: variables.pod.?nodeName.orValue('').matches('^bex-sandbox-[a-z0-9-]+$')
       reason: Forbidden
       message: a sandbox snapshot Job must be bound to a sandbox node
     - expression: >-

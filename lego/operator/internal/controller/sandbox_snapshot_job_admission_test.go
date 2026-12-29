@@ -123,13 +123,10 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 		// The runbook's hand-made Jobs are an administrator's.
 		Expect(as("admin").Create(ctx, foreign.DeepCopy(), client.DryRunAll)).To(Succeed())
 
-		for _, node := range []string{"bex-sandbox-2rntg-6hhdw", "bex-sandbox-metal-abcde-fghij", "bm-bex-3121194"} {
-			job := sandboxSnapshotJob()
-			job.Spec.Template.Spec.NodeName = node
-			Expect(controller.Create(ctx, job)).To(Succeed(), node)
-			job.Annotations = map[string]string{"admission-test": "valid-update"}
-			Expect(controller.Update(ctx, job)).To(Succeed(), node)
-		}
+		valid := sandboxSnapshotJob()
+		Expect(controller.Create(ctx, valid)).To(Succeed())
+		valid.Annotations = map[string]string{"admission-test": "valid-update"}
+		Expect(controller.Update(ctx, valid)).To(Succeed())
 
 		const (
 			node    = "must be bound to a sandbox node"

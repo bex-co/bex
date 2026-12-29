@@ -119,34 +119,33 @@ func TestSnapshotJobsPassProductionAdmission(t *testing.T) {
 			snapshot.Status.Containers[i].ImageURI = r.snapshotImageURI(snapshot, sandbox, container.ContainerName)
 		}
 	}
-	for _, node := range []string{"bex-sandbox-2rntg-6hhdw", "bm-bex-3121194"} {
-		pause.Status.SourceNodeName, live.Status.SourceNodeName = node, node
-		jobs := map[string]*batchv1.Job{}
-		build := func(name string, job *batchv1.Job, err error) *batchv1.Job {
-			require.NoError(t, err)
-			jobs[name] = job
-			return job
-		}
-		job, err := r.buildCommitJob(pause)
-		build("pause", job, err)
-		job, err = r.buildCommitJob(pause)
-		addDockerData(build("pause with Docker's data", job, err), pod)
-		require.Len(t, job.Spec.Template.Spec.Volumes, 4, "the Docker volume")
-		job, err = r.buildCommitJob(live)
-		build("live snapshot", job, err)
-		for _, verb := range []settleVerb{settleThaw, settleStop} {
-			job, err = r.buildSettleJob(pause, verb)
-			build(string(verb), job, err)
-		}
+	const node = "bex-sandbox-2rntg-6hhdw"
+	pause.Status.SourceNodeName, live.Status.SourceNodeName = node, node
+	jobs := map[string]*batchv1.Job{}
+	build := func(name string, job *batchv1.Job, err error) *batchv1.Job {
+		require.NoError(t, err)
+		jobs[name] = job
+		return job
+	}
+	job, err := r.buildCommitJob(pause)
+	build("pause", job, err)
+	job, err = r.buildCommitJob(pause)
+	addDockerData(build("pause with Docker's data", job, err), pod)
+	require.Len(t, job.Spec.Template.Spec.Volumes, 4, "the Docker volume")
+	job, err = r.buildCommitJob(live)
+	build("live snapshot", job, err)
+	for _, verb := range []settleVerb{settleThaw, settleStop} {
+		job, err = r.buildSettleJob(pause, verb)
+		build(string(verb), job, err)
+	}
 
-		elsewhere := jobs["pause"].DeepCopy()
-		elsewhere.Spec.Template.Spec.NodeName = "bex-control-plane-4sf4g"
-		require.Eventually(t, func() bool {
-			err := controller.Create(ctx, elsewhere.DeepCopy(), client.DryRunAll)
-			return err != nil && strings.Contains(err.Error(), "bex-sandbox-snapshot-jobs")
-		}, 20*time.Second, 100*time.Millisecond, "the policy's binding must become active")
-		for name, job := range jobs {
-			require.NoError(t, controller.Create(ctx, job, client.DryRunAll), "%s on %s", name, node)
-		}
+	elsewhere := jobs["pause"].DeepCopy()
+	elsewhere.Spec.Template.Spec.NodeName = "bex-control-plane-4sf4g"
+	require.Eventually(t, func() bool {
+		err := controller.Create(ctx, elsewhere.DeepCopy(), client.DryRunAll)
+		return err != nil && strings.Contains(err.Error(), "bex-sandbox-snapshot-jobs")
+	}, 20*time.Second, 100*time.Millisecond, "the policy's binding must become active")
+	for name, job := range jobs {
+		require.NoError(t, controller.Create(ctx, job, client.DryRunAll), name)
 	}
 }

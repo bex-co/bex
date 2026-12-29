@@ -43,11 +43,8 @@ manifests=(infra/clusterapi/overlays/hetzner-caph/*.yaml)
 sandbox="$(yq -N 'select(.kind == "KubeadmConfigTemplate") |
   select(.spec.template.spec.joinConfiguration | @json | test("bex\\.co/pool=sandbox")) | .metadata.name' "${manifests[@]}")"
 [ -n "$sandbox" ] || { echo "FAIL: no bootstrap template labels its nodes bex.co/pool=sandbox" >&2; fail=1; }
-while read -r pool machine bootstrap; do
-  # Cluster API names a Cloud node after its pool, and CAPH a Robot server's
-  # bm-bex-<server number>.
-  node="$pool-abcde-fghij"
-  [ "$machine" != HetznerBareMetalMachineTemplate ] || node=bm-bex-1234567
+while read -r pool bootstrap; do
+  node="$pool-abcde-fghij" # Cluster API names a node after its pool.
   is=no takes=no
   ! grep -qxF -- "$bootstrap" <<<"$sandbox" || is=yes
   ! [[ $node =~ $nodes ]] || takes=yes
@@ -55,5 +52,5 @@ while read -r pool machine bootstrap; do
     echo "FAIL: MachineDeployment $pool (nodes like $node): sandbox pool $is, but a sandbox node to the policy $takes" >&2
     fail=1
   fi
-done < <(yq -N 'select(.kind == "MachineDeployment") | [.metadata.name, .spec.template.spec.infrastructureRef.kind,
+done < <(yq -N 'select(.kind == "MachineDeployment") | [.metadata.name,
   .spec.template.spec.bootstrap.configRef.name] | join(" ")' "${manifests[@]}")

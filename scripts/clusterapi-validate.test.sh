@@ -21,7 +21,6 @@ require_bash 4
 
 OVERLAY_SRC="$root/infra/clusterapi/overlays/hetzner-caph/cluster.yaml"
 SANDBOX_SRC="$root/infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
-METAL_SRC="$root/infra/clusterapi/overlays/hetzner-caph/sandbox-metal.yaml"
 PACKER_SRC="$root/infra/packer/bex-worker.pkr.hcl"
 TIERS_SRC="$root/lego/types/tiers/tiers.yaml"
 RELEASE_SRC="$root/infra/packer/release.conf"
@@ -65,7 +64,6 @@ fixture() {
   mkdir -p "$dir/gitops"
   cp "$OVERLAY_SRC" "$dir/cluster.yaml"
   cp "$SANDBOX_SRC" "$dir/sandbox-pool.yaml"
-  cp "$METAL_SRC" "$dir/sandbox-metal.yaml"
   cp "$root/deploy/gitops/base/build-image-prewarm.yaml" "$root/deploy/gitops/base/native-ready.yaml" "$root/deploy/gitops/base/log-shipper.yaml" "$dir/gitops/"
   cp "$PACKER_SRC" "$dir/bex-worker.pkr.hcl"
   cp "$TIERS_SRC" "$dir/tiers.yaml"
@@ -94,7 +92,7 @@ check_case() {
   local label="$1" want="$2" dir="$3" needle err got
   shift 3
   set +e
-  err="$(OVERLAY_FILE="$dir/cluster.yaml" SANDBOX_OVERLAY_FILE="$dir/sandbox-pool.yaml" METAL_OVERLAY_FILE="$dir/sandbox-metal.yaml" GITOPS_BASE_DIR="$dir/gitops" PACKER_FILE="$dir/bex-worker.pkr.hcl" TIERS_FILE="$dir/tiers.yaml" \
+  err="$(OVERLAY_FILE="$dir/cluster.yaml" SANDBOX_OVERLAY_FILE="$dir/sandbox-pool.yaml" GITOPS_BASE_DIR="$dir/gitops" PACKER_FILE="$dir/bex-worker.pkr.hcl" TIERS_FILE="$dir/tiers.yaml" \
     SNAPSHOT_RELEASE_FILE="$dir/release.conf" FRAMING_DIR="$dir/framing" AUTOSCALER_APP_FILE="$dir/autoscaler.yaml" \
     AUTOSCALER_VALUES_FILE="$dir/autoscaler-values.yaml" "$SCRIPT" 2>&1 >/dev/null)"
   got=$?
@@ -207,7 +205,7 @@ assert "a new tenant pool with only the link-local deny" 1 "$d" "KubeadmConfigTe
 
 d="$(fixture containerd-egress-link-local)"
 missing=()
-for case in "cluster.yaml bex-platform" "sandbox-pool.yaml bex-sandbox" "sandbox-metal.yaml bex-sandbox-metal"; do
+for case in "cluster.yaml bex-platform" "sandbox-pool.yaml bex-sandbox"; do
   read -r file name <<<"$case"
   name="$name" yq -i '(select(.kind=="KubeadmConfigTemplate" and .metadata.name==strenv(name)) | .spec.template.spec.preKubeadmCommands[] | select(test("^printf .table inet bex_containerd_egress"))) |= sub("169.254.0.0/16", "169.254.169.254")' "$d/$file"
   missing+=("KubeadmConfigTemplate/$name must deny containerd's cgroup link-local egress")
@@ -557,21 +555,6 @@ assert "raw sockets on the default runsc handler" 1 "$d" "default runsc handler 
 d="$(fixture gvisor-docker-flag-lost)"
 sed -i.bak 's|allow-packet-socket-write = "true"|allow-packet-socket-write = "false"|' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
 assert "the Docker handler without packet-socket writes (Docker 28)" 1 "$d" "runsc-docker handler must write"
-
-d="$(fixture gvisor-metal-other-release)"
-sed -i.bak 's|release-20260622.0-bex.4"|release-20260622.0-bex.3"|' "$d/sandbox-metal.yaml" && rm "$d/sandbox-metal.yaml.bak"
-assert "the metal template on a gVisor that is neither the pool's nor the one it waits on" 1 "$d" "must pin the same gVisor SHA-512 digests"
-
-# ── RED: the metal post-install script installs the bake's packages and writes
-# its SSH, sysctl and audit settings. One drift of each kind: a package and a
-# setting the template lacks, a setting only the bake has, and a later write.
-d="$(fixture metal-node-settings)"
-sed -i.bak -e '/^ *apt-get -y install wget /s/ auditd / /' -e "s/ 'MaxAuthTries 3'//" \
-  -e 's|^\( *\)systemctl enable auditd$|&\n\1echo "-D" >> /etc/audit/rules.d/50-bex-hardening.rules|' "$d/sandbox-metal.yaml" && rm "$d/sandbox-metal.yaml.bak"
-sed -i.bak "s/'fs.protected_fifos = 2'/& 'fs.protected_regular = 2'/" "$d/bex-worker.pkr.hcl" && rm "$d/bex-worker.pkr.hcl.bak"
-assert "the metal template without the bake's packages or node settings" 1 "$d" "and lacks: auditd" \
-  "must write /etc/ssh/sshd_config.d/00-bex-hardening.conf exactly" "must write /etc/sysctl.d/90-bex-hardening.conf exactly" \
-  "must write /etc/audit/rules.d/50-bex-hardening.rules exactly"
 
 d="$(fixture gvisor-arch-fail-open)"
 sed -i.bak 's|test "$ARCH" = x86_64 \&\& ||' "$d/sandbox-pool.yaml" && rm "$d/sandbox-pool.yaml.bak"
