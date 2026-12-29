@@ -49,6 +49,12 @@ func (s *Service) ListAccountAPIKeys(ctx context.Context) ([]accountAPIKey, erro
 	if !ok || identity.Subject == "" || (identity.Method != core.MethodSession && !identity.Human) {
 		return nil, core.ErrForbidden
 	}
+	// A workspace whose keys the caller may not manage is left out below. A
+	// token short of the scope is refused instead: an empty list would say the
+	// person has no keys.
+	if err := s.RequireVerbCapability(ctx, relOwnKeys); err != nil {
+		return nil, err
+	}
 	if s.APIKeys == nil {
 		return nil, core.ErrAPIKeysUnavailable
 	}

@@ -40,7 +40,9 @@ func TestCloudAgentsScopeCoversOnlyTheToolset(t *testing.T) {
 		{"REST is not covered", core.ScopeCloudAgents, "REST POST /v1/agent-sessions", false},
 		{"write still covers create", core.ScopeWrite, "MCP create_agent_session", true},
 		{"read cannot create", core.ScopeRead, "MCP create_agent_session", false},
-		{"read covers get", core.ScopeRead, "MCP get_agent_session", true},
+		{"read covers a Viewer's read", core.ScopeRead, "MCP list_services", true},
+		{"read alone cannot read a session", core.ScopeRead, "MCP get_agent_session", false},
+		{"read and write cover a session read", core.ScopeRead + " " + core.ScopeWrite, "MCP get_agent_session", true},
 	}
 	for _, c := range cases {
 		ctx := core.WithIdentity(t.Context(), oauthID(c.scopes))

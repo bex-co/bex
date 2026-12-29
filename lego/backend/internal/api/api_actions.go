@@ -34,6 +34,11 @@ type apiAction struct {
 	// OpClassWrite, OpClassSensitive (a secret's value, a customer's data, or a shell
 	// that reads them) or OpClassMint (a durable credential or membership).
 	class string
+	// writeScope marks a read whose verb asks for a role relation that also gates
+	// writes (core.RelCanOperate, RelCanCreate, RelCanManage and the like): a token
+	// needs bex.write for it beside bex.read (the user's decision of 2026-12-28,
+	// w36/050). TestReadsBehindAWriteRelationSaySo holds it to what the verbs ask.
+	writeScope bool
 	// key is every catalog action a scoped API key must hold, in the order a
 	// refusal names them, or one marker: core.KeyAnyGrant or core.KeyNoGrant.
 	key []core.KeyAction
@@ -233,7 +238,7 @@ var apiActions = []apiAction{
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAnyGrant}, ops: []string{"GQL Query.instanceTypes"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyServicesView}, ops: []string{"GQL Query.owner"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyServicesView}, ops: []string{"GQL Query.serverActions"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyServicesView}, ops: []string{"GQL Query.serviceNameAvailable"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyServicesView}, ops: []string{"GQL Query.serviceNameAvailable"}},
 
 	// --- Environment variables and secret files ---
 
@@ -740,17 +745,17 @@ var apiActions = []apiAction{
 	// --- Cloud agents ---
 
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{"REST POST /v1/agent-attachments", "MCP upload_agent_attachment"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-attachments/{id}", "REST GET /v1/agent-attachments/{id}/content", "GQL Query.agentAttachment", "MCP get_agent_attachment",
 	}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
 		"REST DELETE /v1/agent-attachments/{id}", "GQL Mutation.deleteAgentAttachment", "MCP delete_agent_attachment",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-automations", "GQL Query.agentAutomations", "MCP list_agent_automations"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-automations", "GQL Query.agentAutomations", "MCP list_agent_automations"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
 		"REST POST /v1/agent-automations", "GQL Mutation.createAgentAutomation", "MCP create_agent_automation",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-automations/{id}", "GQL Query.agentAutomation", "MCP get_agent_automation"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-automations/{id}", "GQL Query.agentAutomation", "MCP get_agent_automation"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
 		"REST PATCH /v1/agent-automations/{id}", "GQL Mutation.updateAgentAutomation", "MCP update_agent_automation",
 	}},
@@ -766,7 +771,7 @@ var apiActions = []apiAction{
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
 		"REST POST /v1/agent-automations/{id}/run", "GQL Mutation.runAgentAutomation", "MCP run_agent_automation",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-automations/{id}/runs", "GQL Query.agentAutomationRuns", "MCP list_agent_automation_runs",
 	}},
 	// Admin-only (w34-routine/069).
@@ -782,10 +787,10 @@ var apiActions = []apiAction{
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST PATCH /v1/agent-environment", "GQL Mutation.updateAgentEnvironment", "MCP update_agent_environment",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-repo-environment-builds/{buildId}", "GQL Query.agentRepoEnvironmentBuild", "MCP get_agent_repo_environment_build",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-repo-environments", "GQL Query.agentRepoEnvironments", "MCP list_agent_repo_environments",
 	}},
 	// Writing a repository environment is Admin-only, so it needs an action only an Admin
@@ -796,25 +801,25 @@ var apiActions = []apiAction{
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage, core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST DELETE /v1/agent-repo-environments/{owner}/{repo}", "GQL Mutation.deleteAgentRepoEnvironment", "MCP delete_agent_repo_environment",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-repo-environments/{owner}/{repo}/builds", "GQL Query.agentRepoEnvironmentBuilds", "MCP list_agent_repo_environment_builds",
 	}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage, core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST POST /v1/agent-repo-environments/{owner}/{repo}/builds", "GQL Mutation.buildAgentRepoEnvironment", "MCP build_agent_repo_environment",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-secrets", "GQL Query.agentSecrets", "MCP list_agent_secrets"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-secrets", "GQL Query.agentSecrets", "MCP list_agent_secrets"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsSecretsSet}, ops: []string{"REST PUT /v1/agent-secrets/{name}", "GQL Mutation.setAgentSecret", "MCP set_agent_secret"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsSecretsSet}, ops: []string{
 		"REST DELETE /v1/agent-secrets/{name}", "GQL Mutation.deleteAgentSecret", "MCP delete_agent_secret",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-sessions", "GQL Query.agentSessions", "MCP list_agent_sessions"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-sessions", "GQL Query.agentSessions", "MCP list_agent_sessions"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
 		"REST POST /v1/agent-sessions", "GQL Mutation.createAgentSession", "MCP create_agent_session", "MCP spawn_agent_session",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-sessions/capabilities", "GQL Query.agentSessionCapabilities", "MCP get_agent_session_capabilities",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-sessions/{id}", "GQL Query.agentSession", "MCP get_agent_session"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-sessions/{id}", "GQL Query.agentSession", "MCP get_agent_session"}},
 	// An update of a session's security profile, as an Admin's take-over of an automation,
 	// needs both, so neither an agents: read_write key nor a workspaces: read_write key can
 	// make it alone. Creating a session, and creating or updating an automation, stay
@@ -831,7 +836,7 @@ var apiActions = []apiAction{
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
 		"REST POST /v1/agent-sessions/{id}/attach-ticket", "GQL Mutation.attachAgentSession", "MCP attach_agent_session",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-sessions/{id}/attachments", "GQL Query.agentSessionAttachments", "MCP list_agent_session_attachments",
 	}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
@@ -840,10 +845,10 @@ var apiActions = []apiAction{
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
 		"REST POST /v1/agent-sessions/{id}/interrupt", "GQL Mutation.interruptAgentSession", "MCP interrupt_agent_session",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-sessions/{id}/model-cost", "GQL Query.agentSessionModelCost", "MCP get_agent_session_model_cost",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-sessions/{id}/queued-messages", "MCP list_agent_session_queued_messages"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-sessions/{id}/queued-messages", "MCP list_agent_session_queued_messages"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
 		"REST PATCH /v1/agent-sessions/{id}/queued-messages/{messageId}", "GQL Mutation.editQueuedAgentSessionMessage", "MCP edit_agent_session_queued_message",
 	}},
@@ -865,38 +870,38 @@ var apiActions = []apiAction{
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
 		"REST PUT /v1/agent-sessions/{id}/tags", "GQL Mutation.setAgentSessionTags", "MCP set_agent_session_tags",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-sessions/{id}/tool-outputs/{toolCallId}", "GQL Query.agentSessionToolOutput", "MCP get_agent_session_tool_output",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-sessions/{id}/transcript", "GQL Query.agentSessionTranscript", "MCP get_agent_session_transcript",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-sessions/{id}/tree", "GQL Query.agentSessionTree", "MCP get_agent_session_tree"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-sessions/{id}/tree", "GQL Query.agentSessionTree", "MCP get_agent_session_tree"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{
 		"REST POST /v1/agent-sessions/{id}/unarchive", "GQL Mutation.unarchiveAgentSession", "MCP unarchive_agent_session",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-skills", "GQL Query.agentSkills", "MCP list_agent_skills"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-skills", "GQL Query.agentSkills", "MCP list_agent_skills"}},
 	// Writing an agent skill is Admin-only, so it needs an action only an Admin can grant
 	// (w33/m974); so do its update and delete below.
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage, core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST POST /v1/agent-skills", "GQL Mutation.createAgentSkill", "MCP create_agent_skill",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-skills/{ref}", "GQL Query.agentSkill", "MCP get_agent_skill"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"REST GET /v1/agent-skills/{ref}", "GQL Query.agentSkill", "MCP get_agent_skill"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage, core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST PATCH /v1/agent-skills/{ref}", "GQL Mutation.updateAgentSkill", "MCP update_agent_skill",
 	}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage, core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST DELETE /v1/agent-skills/{ref}", "GQL Mutation.deleteAgentSkill", "MCP delete_agent_skill",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-skills/{ref}/versions", "GQL Query.agentSkillVersions", "MCP list_agent_skill_versions",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{
 		"REST GET /v1/agent-skills/{ref}/versions/{version}", "GQL Query.agentSkillVersion", "MCP get_agent_skill_version",
 	}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAgentsManage}, ops: []string{"GQL Mutation.resumeAgentSession", "MCP resume_agent_session"}},
 	// wait_ blocks on state but writes nothing (ADR094 D6).
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"MCP wait_agent_sessions"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAgentsView}, ops: []string{"MCP wait_agent_sessions"}},
 
 	// --- Sandboxes ---
 
@@ -1027,15 +1032,15 @@ var apiActions = []apiAction{
 	// sends the browser back with one; it stores a connection, so it is a write.
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST GET /v1/git/callback", "REST POST /v1/git/connect", "GQL Mutation.connectGit"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST POST /v1/git/claim", "GQL Mutation.claimGit"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST GET /v1/git/claim/selections/{id}", "GQL Query.gitClaimSelection"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST GET /v1/git/claim/selections/{id}", "GQL Query.gitClaimSelection"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST POST /v1/git/claim/selections/{id}", "GQL Mutation.selectGitClaim"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyGitManage}, ops: []string{
 		"REST DELETE /v1/git/connections/{installationId}", "GQL Mutation.disconnectGit",
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyGitView}, ops: []string{"REST GET /v1/git/connections", "GQL Query.gitConnections", "MCP list_git_connections"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyGitView}, ops: []string{"REST GET /v1/repos", "GQL Query.repos", "MCP list_repos"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyGitView}, ops: []string{"GQL Query.repoBranches", "GQL Query.repoBranchesNamed"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyGitView}, ops: []string{"GQL Query.repoRuntimeDetection"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyGitView}, ops: []string{"REST GET /v1/repos", "GQL Query.repos", "MCP list_repos"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyGitView}, ops: []string{"GQL Query.repoBranches", "GQL Query.repoBranchesNamed"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyGitView}, ops: []string{"GQL Query.repoRuntimeDetection"}},
 
 	// --- Registry credentials ---
 
@@ -1056,7 +1061,7 @@ var apiActions = []apiAction{
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceRegistry}, ops: []string{"GQL Query.isDeployableImage"}},
 	// Replacing a workspace credential also reads or changes the services bound to it.
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceRegistryManage, core.KeyServicesView}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyWorkspaceRegistryManage, core.KeyServicesView}, ops: []string{
 		"GQL Query.servicesForRegistryCredential", "GQL Query.validateRegistryCredentialUpdate",
 	}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceRegistryManage, core.KeyServicesManage}, ops: []string{"GQL Mutation.updateRegistryCredentialOnServices"}},
@@ -1131,14 +1136,14 @@ var apiActions = []apiAction{
 
 	// --- Audit logs ---
 
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, organizationKey: true, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyNoGrant}, organizationKey: true, ops: []string{
 		"REST GET /v1/organizations/{orgId}/audit-logs",
 	}, differs: difference{from: "GQL Query.organizationAuditLogs", why: "Render's organization audit-log key reads its two REST endpoints and nothing else (render.com/docs/api-keys)"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAuditLogsView}, organizationKey: true, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAuditLogsView}, organizationKey: true, ops: []string{
 		"REST GET /v1/owners/{ownerId}/audit-logs",
 	}, differs: difference{from: "GQL Query.auditLogs", why: "Render's organization audit-log key reads its two REST endpoints and nothing else (render.com/docs/api-keys)"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAuditLogsView}, ops: []string{"GQL Query.auditLogs"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.organizationAuditLogs"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyAuditLogsView}, ops: []string{"GQL Query.auditLogs"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.organizationAuditLogs"}},
 
 	// --- Workspaces and billing ---
 
@@ -1201,7 +1206,7 @@ var apiActions = []apiAction{
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST POST /v1/workspaces/{workspaceId}/billing/portal-session", "GQL Mutation.createBillingPortalSession", "MCP create_billing_portal_session",
 	}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceMembers}, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyWorkspaceMembers}, ops: []string{
 		"REST GET /v1/workspaces/{workspaceId}/invites", "GQL Query.workspaceInvites", "MCP list_workspace_invites",
 	}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceMembersManage}, ops: []string{
@@ -1259,8 +1264,8 @@ var apiActions = []apiAction{
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.setWorkspaceOverlappingDeployPolicy"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.setWorkspacePrivacy", "MCP set_workspace_privacy"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Mutation.setWorkspaceRequireGoogleLogin", "GQL Mutation.setWorkspaceRequireTwoFactor"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Query.workspaceLoginRequirementImpact", "GQL Query.workspaceNonCompliantMembers"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Query.workspacePlanChangeBlockers", "GQL Query.workspacePlanChangeEffects"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Query.workspaceLoginRequirementImpact", "GQL Query.workspaceNonCompliantMembers"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Query.workspacePlanChangeBlockers", "GQL Query.workspacePlanChangeEffects"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAnyGrant}, ops: []string{"GQL Query.workspacePlans"}},
 
 	// --- Organizations ---
@@ -1277,8 +1282,8 @@ var apiActions = []apiAction{
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.organization", "MCP get_organization"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.organizationInvitePreview", "MCP preview_organization_invite"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.organizationInvites", "MCP list_organization_invites"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.organizationLoginRequirementImpact"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.organizationInvites", "MCP list_organization_invites"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.organizationLoginRequirementImpact"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.organizationMembers", "MCP list_organization_members"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.organizations", "MCP list_organizations"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.provisionOrganizationAuditLogToken"}},
@@ -1294,10 +1299,10 @@ var apiActions = []apiAction{
 
 	// --- API keys, SSH keys and the router ---
 
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, keyWithAll: true, ops: []string{"REST GET /v1/api-keys", "GQL Query.apiKeys", "MCP list_api_keys"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyNoGrant}, keyWithAll: true, ops: []string{"REST GET /v1/api-keys", "GQL Query.apiKeys", "MCP list_api_keys"}},
 	// AuthorizeMintClass runs again at the verb.
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST POST /v1/api-keys", "GQL Mutation.createApiKey", "MCP create_api_key"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, keyWithAll: true, ops: []string{
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyNoGrant}, keyWithAll: true, ops: []string{
 		"REST GET /v1/api-keys/permissions", "GQL Query.apiKeyPermissionCatalog", "MCP list_api_key_permissions",
 	}},
 	// Changing a key's grant widens what a durable credential may do, so only a person may
@@ -1305,10 +1310,10 @@ var apiActions = []apiAction{
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST PATCH /v1/api-keys/{id}", "GQL Mutation.updateApiKeyPermissions", "MCP update_api_key_permissions"}},
 	// Revoking one is a person's too (w34-routine/258); a key still revokes itself.
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST DELETE /v1/api-keys/{id}", "GQL Mutation.revokeApiKey", "MCP revoke_api_key"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST GET /v1/ssh-keys", "GQL Query.sshKeys", "MCP list_ssh_keys"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST GET /v1/ssh-keys", "GQL Query.sshKeys", "MCP list_ssh_keys"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST POST /v1/ssh-keys", "GQL Mutation.createSSHKey", "MCP add_ssh_key"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST DELETE /v1/ssh-keys/{id}", "GQL Mutation.deleteSSHKey", "MCP delete_ssh_key"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.accountApiKeys"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.accountApiKeys"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.createRouterKey"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.deleteRouterKey", "GQL Mutation.updateRouterKey"}},
 	{class: core.OpClassSensitive, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.routerAccessKey"}},
@@ -1331,7 +1336,8 @@ var apiActions = []apiAction{
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAnyGrant}, ops: []string{"REST GET /v1/viewer/capabilities", "GQL Query.viewerCapabilities", "MCP get_viewer_capabilities"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAnyGrant}, ops: []string{"REST GET /v1/workflows"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.accountTwoFactorRequirements", "GQL Query.enforcedLoginCheck", "GQL Query.orgUserAuthStatus"}},
+	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.accountTwoFactorRequirements", "GQL Query.orgUserAuthStatus"}},
+	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.enforcedLoginCheck"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAnyGrant}, ops: []string{"GQL Query.managedOidcRecommendedProviders"}},
 }
 

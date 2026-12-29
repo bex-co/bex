@@ -101,27 +101,61 @@ func driveClassified(t *testing.T, scope string, allow bool, class string) map[s
 	return answers
 }
 
-// TestReadTokenPassesEveryReadOperation is w34-routine/229: the dispatch matrix
-// lets a bex.read token call an operation it classifies as a read, so the verb
-// behind it must not then ask for bex.write because its role relation is one
-// that also gates writes. Either the verb is a read (core's readVerbs) or the
-// operation is not (apiActions).
-func TestReadTokenPassesEveryReadOperation(t *testing.T) {
+// TestReadsBehindAWriteRelationSaySo: a read whose verb asks for a role
+// relation that also gates writes needs bex.write (the user's decision of
+// 2026-12-28, w36/050), and its row says so (apiAction.writeScope), so the
+// dispatch gate asks for what the verb does. The verb refuses such a token
+// itself, by that scope and never with an empty answer. Every other read
+// answers a bex.read token.
+func TestReadsBehindAWriteRelationSaySo(t *testing.T) {
 	answers := driveClassified(t, core.ScopeRead, true, core.OpClassRead)
+	refused := 0
 	for op, answer := range answers {
-		if strings.Contains(answer, core.InsufficientScopeCode) && strings.Contains(answer, core.ScopeWrite) {
-			t.Errorf("%s is classified read and refuses a bex.read token: %.300s", op, answer)
+		refuses := strings.Contains(answer, core.InsufficientScopeMessage) && strings.Contains(answer, core.ScopeWrite)
+		if refuses {
+			refused++
+		}
+		if refuses != actionsByOp[op].writeScope {
+			t.Errorf("%s: writeScope is %t and its verb answers a bex.read token %.300s", op, actionsByOp[op].writeScope, answer)
 		}
 	}
-	if len(answers) < 300 {
-		t.Fatalf("drove only %d read operations — the sweep went vacuous", len(answers))
+	if len(answers) < 300 || refused < 90 {
+		t.Fatalf("drove %d read operations, %d of them refused — the sweep went vacuous", len(answers), refused)
 	}
-	t.Logf("drove %d read operations", len(answers))
 }
 
-// roleGatedReads are reads whose role relation is one that also gates writes,
-// one of each family w34-routine/229 found refused: a Viewer is refused them by
-// role, a bex.read token must not be refused them by scope.
+// TestReadsBehindAWriteRelationAtDispatch: the gate in front of those reads
+// admits a token with both scopes and every caller held to no scope, and names
+// the one that is missing to any other.
+func TestReadsBehindAWriteRelationAtDispatch(t *testing.T) {
+	srv := &Server{}
+	for op, action := range actionsByOp {
+		if !action.writeScope {
+			continue
+		}
+		for _, id := range []core.Identity{
+			oauthID(core.ScopeRead + " " + core.ScopeWrite),
+			{Subject: "u", Method: core.MethodSession, Human: true},
+			{Subject: "machine", Method: core.MethodOAuth2},
+		} {
+			if err := srv.requireScopeClass(core.WithIdentity(t.Context(), id), op); err != nil {
+				t.Errorf("%s as %s with %q = %v, want it admitted", op, id.Method, id.CanonicalScopes, err)
+			}
+		}
+		for held, missing := range map[string]string{
+			core.ScopeRead:      core.ScopeWrite,
+			core.ScopeWrite:     core.ScopeRead,
+			core.ScopeSensitive: core.ScopeRead,
+		} {
+			err := srv.requireScopeClass(core.WithIdentity(t.Context(), oauthID(held)), op)
+			if !core.IsInsufficientScope(err) || !strings.Contains(err.Error(), missing) {
+				t.Errorf("%s with %s = %v, want a refusal requiring %s", op, held, err, missing)
+			}
+		}
+	}
+}
+
+// roleGatedReads is one of each family of those reads.
 var roleGatedReads = []string{
 	"MCP get_agent_session",
 	"MCP wait_agent_sessions",
@@ -141,11 +175,11 @@ var roleGatedReads = []string{
 	"GQL Query.gitClaimSelection",
 }
 
-// TestReadTokenStillNeedsTheRole pins the other half: the scope admits the read,
-// and the caller's role still decides it, refused as a role and not as a scope.
-// It also shows the sweep above reaches these verbs' gates.
-func TestReadTokenStillNeedsTheRole(t *testing.T) {
-	answers := driveClassified(t, core.ScopeRead, false, core.OpClassRead)
+// TestARoleGatedReadStillNeedsTheRole pins the other half: a token with both
+// scopes is decided by its caller's role, and refused as a role and not as a
+// scope. It also shows the sweep above reaches these verbs' gates.
+func TestARoleGatedReadStillNeedsTheRole(t *testing.T) {
+	answers := driveClassified(t, core.ScopeRead+" "+core.ScopeWrite, false, core.OpClassRead)
 	for _, op := range roleGatedReads {
 		answer, driven := answers[op]
 		if !driven {
@@ -153,15 +187,7 @@ func TestReadTokenStillNeedsTheRole(t *testing.T) {
 			continue
 		}
 		if strings.Contains(answer, core.InsufficientScopeCode) || !strings.Contains(answer, core.ErrForbidden.Error()) {
-			t.Errorf("%s with bex.read and no role answered %.300s, want the role refusal", op, answer)
-		}
-	}
-	// A token with neither read nor write is refused by scope, naming the least
-	// scope that would do.
-	answers = driveClassified(t, core.ScopeSensitive, true, core.OpClassRead)
-	for _, op := range roleGatedReads {
-		if answer := answers[op]; !strings.Contains(answer, core.InsufficientScopeCode) || !strings.Contains(answer, core.ScopeRead) {
-			t.Errorf("%s with bex.sensitive alone answered %.300s, want a refusal requiring bex.read", op, answer)
+			t.Errorf("%s with both scopes and no role answered %.300s, want the role refusal", op, answer)
 		}
 	}
 }

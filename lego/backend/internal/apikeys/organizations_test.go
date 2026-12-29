@@ -279,16 +279,15 @@ func TestOrganizationKeyRefusals(t *testing.T) {
 		})
 	}
 	var coded *core.CodedError
-	if _, err := s.ListOrganizationAPITokens(human("stranger", core.ScopeSensitive), "org-missing"); !errors.As(err, &coded) || coded.Code != core.InsufficientScopeCode {
-		t.Errorf("sensitive-only OAuth token on unknown org = %v, want %s", err, core.InsufficientScopeCode)
+	for _, scope := range []string{core.ScopeSensitive, core.ScopeRead} {
+		for _, call := range [][2]string{{"stranger", "org-missing"}, {"stranger", "org-a"}, {"owner", "org-a"}} {
+			if _, err := s.ListOrganizationAPITokens(human(call[0], scope), call[1]); !errors.As(err, &coded) || coded.Code != core.InsufficientScopeCode {
+				t.Errorf("%s token of %s on %s = %v, want %s", scope, call[0], call[1], err, core.InsufficientScopeCode)
+			}
+		}
 	}
-	// The list is a read, so bex.read is that capability (w34-routine/229): the
-	// Owner is answered, and anyone else is refused as their session is.
-	if _, err := s.ListOrganizationAPITokens(human("owner", core.ScopeRead), "org-a"); err != nil {
-		t.Errorf("read-only OAuth token of the Owner = %v, want the list", err)
-	}
-	if _, err := s.ListOrganizationAPITokens(human("stranger", core.ScopeRead), "org-a"); !notFound(err) {
-		t.Errorf("read-only OAuth token of a stranger = %v, want ORGANIZATION_NOT_FOUND", err)
+	if _, err := s.ListOrganizationAPITokens(human("owner", core.ScopeRead+" "+core.ScopeWrite), "org-a"); err != nil {
+		t.Errorf("bex.read and bex.write token of the Owner = %v, want the list", err)
 	}
 	// A write-only human OAuth token holds can_manage but lacks can_view: the
 	// view gate's capability failure is insufficient_scope too, never an

@@ -138,6 +138,9 @@ func TestActionRowsAreWellFormed(t *testing.T) {
 		if !slices.Contains(classes, row.class) {
 			t.Errorf("%v: unknown class %q", row.ops, row.class)
 		}
+		if row.writeScope && row.class != core.OpClassRead {
+			t.Errorf("%v: writeScope says nothing about a %s row", row.ops, row.class)
+		}
 		if len(row.ops) == 0 {
 			t.Errorf("a row lists no operation: %+v", row)
 		}
@@ -204,7 +207,7 @@ func sameRequirement(opA string, a apiAction, opB string, b apiAction) bool {
 	// A REST route names one kind of target; its GraphQL and MCP forms take
 	// either, and are compared by what they ask for that kind.
 	restA, restB := strings.HasPrefix(opA, "REST "), strings.HasPrefix(opB, "REST ")
-	return a.class == b.class && same(a.keyFor(isBuildSourceRoute(opB)), b.keyFor(isBuildSourceRoute(opA))) && slices.EqualFunc(a.orKey, b.orKey, same) &&
+	return a.class == b.class && a.writeScope == b.writeScope && same(a.keyFor(isBuildSourceRoute(opB)), b.keyFor(isBuildSourceRoute(opA))) && slices.EqualFunc(a.orKey, b.orKey, same) &&
 		a.keyWithAll == b.keyWithAll && a.organizationKey == b.organizationKey &&
 		(restA || restB || same(a.buildSourceKey, b.buildSourceKey))
 }

@@ -1980,9 +1980,8 @@ var freshRelations = func() map[string]bool {
 // these reads were 392 of 861 rows, every page of the log writing another.
 // Names are callerVerb's; TestReadVerbsNameServiceMethods keeps them real,
 // and api's audit verb sweeps fail a read left off the list.
-// Being here also lets a bex.read token through the OAuth half of the verb's
-// gate (checkCapability), so TestReadTokenPassesEveryReadOperation in api fails
-// a read left off it too, and a verb that writes must never be here.
+// Being here changes only what is recorded, never what a token reaches: an
+// OAuth token needs the scope of the verb's relation (checkCapability).
 // Verbs that also write (apps.PlanBlueprint persists its plan, a turn ticket
 // is a live credential) are not here.
 var readVerbs = map[string]bool{

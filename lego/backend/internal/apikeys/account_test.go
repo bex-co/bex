@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
@@ -114,13 +115,20 @@ func TestAccountAPIKeysUseCallerAndWorkspaceBindings(t *testing.T) {
 		t.Errorf("missing keys: %v", expected)
 	}
 
-	// The inventory is a read: an OAuth app's bex.read token lists the same keys
-	// (w34-routine/229), where it was told there were none.
-	readToken := core.WithIdentity(context.Background(), core.Identity{
-		Subject: "person", Method: core.MethodOAuth2, Human: true, CanonicalScopes: core.ScopeRead,
-	})
-	if got, err := svc.ListAccountAPIKeys(readToken); err != nil || len(got) != 2 {
-		t.Fatalf("account inventory for a bex.read token: got %d entries, error %v", len(got), err)
+	// An OAuth token without the scope is told so. An empty list would say the
+	// person has no keys, whether or not they are in a workspace.
+	oauth := func(subject string, scopes ...string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{
+			Subject: subject, Method: core.MethodOAuth2, Human: true, CanonicalScopes: strings.Join(scopes, " "),
+		})
+	}
+	for _, subject := range []string{"person", "in-no-workspace"} {
+		if got, err := svc.ListAccountAPIKeys(oauth(subject, core.ScopeRead)); !core.IsInsufficientScope(err) || got != nil {
+			t.Fatalf("account inventory of %s for a bex.read token: got %d entries, error %v", subject, len(got), err)
+		}
+	}
+	if got, err := svc.ListAccountAPIKeys(oauth("person", core.ScopeRead, core.ScopeWrite)); err != nil || len(got) != 2 {
+		t.Fatalf("account inventory for a bex.read and bex.write token: got %d entries, error %v", len(got), err)
 	}
 
 	delete(binder.bound, "revoked-b")

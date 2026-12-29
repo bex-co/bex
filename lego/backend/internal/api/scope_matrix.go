@@ -61,12 +61,17 @@ func (s *Server) requireScopeClass(ctx context.Context, op string) error {
 		return nil
 	}
 	action, _ := actionOf(op)
-	err := id.RequireOpClass(action.class)
+	class := action.class
+	err := id.RequireOpClass(class)
+	if err == nil && action.writeScope {
+		class = core.OpClassWrite
+		err = id.RequireOpClass(class)
+	}
 	if err != nil && cloudAgentsScopeCovers(id, op) {
 		err = nil
 	}
 	if err != nil {
-		s.recordScopeClassDenial(ctx, op, action.class)
+		s.recordScopeClassDenial(ctx, op, class)
 		return err
 	}
 	return nil
