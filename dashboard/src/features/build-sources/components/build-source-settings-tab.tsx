@@ -10,6 +10,7 @@ import {
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { CopyButton } from "@/common/components/copy-button";
 import { LabelError } from "@/common/components/label-error";
+import { ShellCommandTextarea } from "@/common/components/shell-command-textarea";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import {
   Alert,
@@ -61,6 +62,7 @@ import {
   relativePathError,
   rootDirError,
 } from "@/features/services/lib/build-settings-validation";
+import { commandText } from "@/features/services/lib/command-text";
 import {
   RUNTIME_COMMANDS,
   RUNTIME_DEFS,
@@ -241,7 +243,9 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
 
   const saved = initialDraft(source);
   const edited = (field: keyof Draft) =>
-    comparable(draft[field]) !== comparable(saved[field]);
+    field === "buildCommand"
+      ? commandText(draft.buildCommand) !== commandText(saved.buildCommand)
+      : comparable(draft[field]) !== comparable(saved[field]);
   const dirty = (Object.keys(saved) as (keyof Draft)[]).some(edited);
 
   const branchTarget = branchLookupTarget(source, draft, errors.gitRepoValid);
@@ -282,7 +286,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
       const rootDir = verified ? verified.rootDir : draft.rootDir.trim();
       const buildCommand = verified
         ? verified.buildCommand
-        : draft.buildCommand.trim();
+        : commandText(draft.buildCommand);
       const dockerfilePath = verified
         ? verified.dockerfilePath
         : draft.dockerfilePath.trim();
@@ -665,14 +669,12 @@ function GitSourceFields({
           <Label htmlFor="bds-settings-build-command">
             {t("services.createFieldBuildCommand")}
           </Label>
-          <Input
+          <ShellCommandTextarea
             id="bds-settings-build-command"
             value={draft.buildCommand}
             disabled={disabled}
             onChange={(e) => patch({ buildCommand: e.target.value })}
             placeholder={buildCommandPlaceholder}
-            className="font-mono"
-            autoComplete="off"
           />
         </div>
       ) : (

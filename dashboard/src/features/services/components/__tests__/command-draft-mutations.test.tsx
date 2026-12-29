@@ -255,6 +255,19 @@ describe.each(ROWS)("$name", ({ edit, field, document, renderRow, sent }) => {
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 
+  // An <input> drops line breaks from its value, so one character typed here
+  // saved `cd app⏎npm start` as `cd appnpm start` (w3-routine/304).
+  it("keeps a stored command's line breaks when one character is edited", async () => {
+    const user = userEvent.setup();
+    renderRow("cd app\nnpm start");
+    await user.click(screen.getByRole("button", { name: edit }));
+    const input = screen.getByRole("textbox", { name: field });
+    expect(input).toHaveValue("cd app\nnpm start");
+    await user.type(input, "s");
+    await save(user);
+    expect(await sentVariables(document)).toEqual(sent("cd app\nnpm starts"));
+  });
+
   it("offers no save for a whitespace-only draft over an unset command", async () => {
     const user = userEvent.setup();
     renderRow(null);

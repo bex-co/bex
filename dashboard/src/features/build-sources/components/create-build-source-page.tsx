@@ -10,8 +10,8 @@ import {
   CreateForm,
   CreateSection,
   CreateSelectField,
-  CreateTextField,
 } from "@/common/components/create-form";
+import { CreateTextField } from "@/common/components/create-text-field";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { LabelError } from "@/common/components/label-error";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
@@ -562,7 +562,7 @@ export function CreateBuildSourcePage({
                   id="bds-build-command"
                   label={t("services.createFieldBuildCommand")}
                   optional
-                  mono
+                  command
                   value={form.buildCommand}
                   onChange={(buildCommand) => patch({ buildCommand })}
                   placeholder={buildCommandPlaceholder}

@@ -2,7 +2,8 @@ import { useEffect, useId, useRef } from "react";
 
 import { withSupport } from "@/common/lib/with-support";
 import { Button } from "@/common/components/ui/button";
-import { CreateField, CreateTextField } from "@/common/components/create-form";
+import { CreateField } from "@/common/components/create-form";
+import { CreateTextField } from "@/common/components/create-text-field";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { en } from "@/i18n";
 import {

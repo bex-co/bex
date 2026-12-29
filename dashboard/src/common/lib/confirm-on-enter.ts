@@ -8,6 +8,15 @@ export const PressConfirmContext = createContext<(() => void) | undefined>(
   undefined,
 );
 
+/** Enter, unless it accepts the text an input method is composing (229 in Safari). */
+export function isEnterPress(event: KeyboardEvent): boolean {
+  return (
+    event.key === "Enter" &&
+    !event.nativeEvent.isComposing &&
+    event.keyCode !== 229
+  );
+}
+
 /**
  * Enter in a typed confirmation's field confirms, as it submits Render's
  * (w6/471, its ConfirmDeleteModal read 2026-12-28). Render wraps the dialog
@@ -19,14 +28,7 @@ export function confirmOnEnter(
   event: KeyboardEvent,
   confirm: (() => void) | undefined,
 ) {
-  if (
-    !confirm ||
-    event.key !== "Enter" ||
-    // Enter accepts the text an input method is composing (229 in Safari).
-    event.nativeEvent.isComposing ||
-    event.keyCode === 229
-  )
-    return;
+  if (!confirm || !isEnterPress(event)) return;
   // Handled here, so a form around the field does not submit on it too.
   event.preventDefault();
   // A held key repeats, and one press confirms once.

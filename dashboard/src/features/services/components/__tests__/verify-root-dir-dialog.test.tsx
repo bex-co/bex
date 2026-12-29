@@ -125,3 +125,56 @@ describe("VerifyRootDirDialog Docker required fields (w35/m1117)", () => {
     });
   });
 });
+
+describe("VerifyRootDirDialog commands of several lines (w3-routine/304)", () => {
+  it.each([
+    ["native-service", "Build Command", "buildCommand"],
+    ["native-service", "Start Command", "startCommand"],
+    ["native-cron", "Command", "startCommand"],
+    ["docker-service", "Docker Command", "dockerCommand"],
+    ["build-source-native", "Build Command", "buildCommand"],
+  ] as const)(
+    "%s: an edited %s keeps its line breaks, and Enter submits",
+    async (kind, label, key) => {
+      const user = userEvent.setup();
+      const onSubmit = vi.fn();
+      render(
+        <VerifyRootDirDialog
+          open
+          onOpenChange={vi.fn()}
+          kind={kind}
+          initial={{
+            buildCommand: "npm ci",
+            startCommand: "npm start",
+            [key]: "cd app\nnpm start",
+          }}
+          onSubmit={onSubmit}
+        />,
+      );
+      const field = screen.getByRole("textbox", { name: label });
+      expect(field).toHaveValue("cd app\nnpm start");
+      await user.type(field, "s{Enter}");
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(onSubmit.mock.calls[0][0][key]).toBe("cd app\nnpm starts");
+    },
+  );
+
+  it("does not submit a blank required command on Enter", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <VerifyRootDirDialog
+        open
+        onOpenChange={vi.fn()}
+        kind="native-service"
+        initial={{ buildCommand: "npm ci", startCommand: "npm start" }}
+        onSubmit={onSubmit}
+      />,
+    );
+    const field = screen.getByRole("textbox", { name: "Start Command" });
+    await user.clear(field);
+    await user.type(field, "{Enter}");
+    expect(field).toHaveValue("");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+});

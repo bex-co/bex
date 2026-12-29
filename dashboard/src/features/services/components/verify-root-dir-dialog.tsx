@@ -11,8 +11,10 @@ import {
   DialogTitle,
 } from "@/common/components/ui/dialog";
 import { Input } from "@/common/components/ui/input";
+import { ShellCommandTextarea } from "@/common/components/shell-command-textarea";
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { cn } from "@/common/lib/utils/utils";
 import {
   relativePathError,
   rootDirError,
@@ -268,6 +270,7 @@ function VerifyRootDirForm({
             label={t("services.buildCommandLabel")}
             optional={!isNativeService}
             value={draft.buildCommand}
+            command
             prefix={cmdPrefix}
             placeholder={t("services.buildCommandPlaceholder")}
             error={buildCommandErr}
@@ -297,6 +300,7 @@ function VerifyRootDirForm({
             )}
             optional={!isNativeService}
             value={draft.startCommand}
+            command
             prefix={cmdPrefix}
             placeholder={t(
               isCronCommand
@@ -337,6 +341,7 @@ function VerifyRootDirForm({
             label={t("services.dockerCommandLabel")}
             optional
             value={draft.dockerCommand}
+            command
             placeholder={t("services.dockerCommandPlaceholder")}
             disabled={busy}
             onChange={(dockerCommand) => patch({ dockerCommand })}
@@ -369,6 +374,7 @@ function VerifyField({
   prefix,
   placeholder,
   error = null,
+  command = false,
   disabled = false,
   onChange,
 }: {
@@ -378,12 +384,16 @@ function VerifyField({
   prefix?: string;
   placeholder?: string;
   error?: string | null;
+  /** A shell command, which keeps its line breaks. */
+  command?: boolean;
   disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   const { t } = useTranslations();
   const id = useId();
   const errorId = `${id}-error`;
+  const TextControl = command ? ShellCommandTextarea : Input;
+  const severalLines = command && value.includes("\n");
 
   return (
     <div className="space-y-1.5">
@@ -397,11 +407,16 @@ function VerifyField({
       </div>
       <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
         {prefix && (
-          <code className="text-muted-foreground basis-full break-all font-mono text-sm sm:basis-auto sm:shrink-0">
+          <code
+            className={cn(
+              "text-muted-foreground basis-full break-all font-mono text-sm sm:basis-auto sm:shrink-0",
+              severalLines && "sm:mt-2 sm:self-start",
+            )}
+          >
             {prefix}
           </code>
         )}
-        <Input
+        <TextControl
           id={id}
           value={value}
           placeholder={placeholder}

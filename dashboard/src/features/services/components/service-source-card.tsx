@@ -40,6 +40,7 @@ import {
   CREATE_INPUT_CLASS,
   CREATE_SELECT_CLASS,
 } from "@/common/components/create-form";
+import { CREATE_COMMAND_CLASS } from "@/common/components/create-text-field";
 import {
   useTranslations,
   type Translate,
@@ -47,6 +48,7 @@ import {
 import { isValidGitUrl, parseGitHubPage } from "@/common/lib/utils/git-url";
 import { cn } from "@/common/lib/utils/utils";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
+import { ShellCommandTextarea } from "@/common/components/shell-command-textarea";
 import { isValidDockerImageRef } from "@/common/lib/utils/docker-image";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useRegistryCredential } from "@/features/registry-credentials/hooks/use-registry-credential";
@@ -683,7 +685,7 @@ function sourceDraftDirty(
   return tab === "build-source"
     ? sourceId !== (buildSourceId ?? "") ||
         (needsStart &&
-          startCommand.trim() !== (currentStartCommand ?? "").trim())
+          commandText(startCommand) !== commandText(currentStartCommand ?? ""))
     : tab === "image"
       ? Boolean(repo) ||
         Boolean(buildSourceId) ||
@@ -1057,7 +1059,7 @@ function SourceEditDialog(props: SourceEditDialogProps) {
         ? await linkBuildSource(
             serviceId,
             sourceId,
-            needsStart ? startCommand.trim() : undefined,
+            needsStart ? commandText(startCommand) : undefined,
             true,
           )
         : tab === "image"
@@ -1348,12 +1350,11 @@ function StaticSiteBuildSettings({
         <Label htmlFor="update-source-git-build-command">
           {t("services.buildCommandLabel")}
         </Label>
-        <Input
+        <ShellCommandTextarea
           id="update-source-git-build-command"
           value={buildCommand}
           onChange={(e) => onBuildCommandChange(e.target.value)}
-          className={cn(CREATE_INPUT_CLASS, "font-mono")}
-          autoComplete="off"
+          className={CREATE_COMMAND_CLASS}
         />
         <p className="text-xs text-muted-foreground">
           {t("services.sourceBuildCommandOptionalHint")}
@@ -1444,24 +1445,22 @@ function GitBuildSettings({
             <Label htmlFor="update-source-git-build-command">
               {t("services.buildCommandLabel")}
             </Label>
-            <Input
+            <ShellCommandTextarea
               id="update-source-git-build-command"
               value={buildCommand}
               onChange={(e) => onBuildCommandChange(e.target.value)}
-              className={cn(CREATE_INPUT_CLASS, "font-mono")}
-              autoComplete="off"
+              className={CREATE_COMMAND_CLASS}
             />
           </div>
           <div className="space-y-2">
             <Label htmlFor="update-source-git-start-command">
               {t(commandLabelKey)}
             </Label>
-            <Input
+            <ShellCommandTextarea
               id="update-source-git-start-command"
               value={startCommand}
               onChange={(e) => onStartCommandChange(e.target.value)}
-              className={cn(CREATE_INPUT_CLASS, "font-mono")}
-              autoComplete="off"
+              className={CREATE_COMMAND_CLASS}
             />
           </div>
         </div>
@@ -1623,12 +1622,11 @@ function BuildSourceTab({
           <Label htmlFor="update-source-start-command">
             {t(commandLabelKey)}
           </Label>
-          <Input
+          <ShellCommandTextarea
             id="update-source-start-command"
             value={startCommand}
             onChange={(e) => onStartCommandChange(e.target.value)}
-            className={cn(CREATE_INPUT_CLASS, "font-mono")}
-            autoComplete="off"
+            className={CREATE_COMMAND_CLASS}
           />
           <p className="text-xs text-muted-foreground">
             {t("services.sourceBuildSourceStartHint")}

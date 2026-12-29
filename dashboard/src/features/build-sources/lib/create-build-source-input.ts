@@ -234,7 +234,7 @@ export function buildCreateBuildSourceParams(
       ...(nonEmpty(form.branch) ? { branch: form.branch.trim() } : {}),
       ...(nonEmpty(form.rootDir) ? { rootDir: form.rootDir.trim() } : {}),
       ...(!isDocker && nonEmpty(form.buildCommand)
-        ? { buildCommand: form.buildCommand.trim() }
+        ? { buildCommand: form.buildCommand }
         : {}),
       ...(isDocker && nonEmpty(form.dockerfilePath)
         ? { dockerfilePath: form.dockerfilePath.trim() }

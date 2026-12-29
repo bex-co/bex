@@ -1965,6 +1965,27 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     expect(screen.queryAllByRole("heading", { level: 3 })).toEqual([]);
   });
 
+  // An <input> drops line breaks from its value (w3-routine/304).
+  it("keeps the build command's line breaks and its last space when one character is edited", async () => {
+    const user = userEvent.setup();
+    const source: BuildSourceView = {
+      ...GIT_SOURCE,
+      git: { ...GIT_SOURCE.git!, buildCommand: "cd app\nnpm run build" },
+    };
+    updateMock.mockResolvedValue(source);
+    renderTab(<BuildSourceSettingsTab />, source);
+
+    const field = await screen.findByLabelText("Build Command");
+    expect(field).toHaveValue("cd app\nnpm run build");
+    await user.type(field, " ");
+    // Enter saves the form, as it does from the inputs beside it.
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
+    expect(updateMock.mock.calls[0][0].git).toMatchObject({
+      buildCommand: "cd app\nnpm run build ",
+    });
+  });
+
   // w35/m1081: changing Root Directory on a git build source opens Render's
   // Verify Settings dialog and saves root-relative fields in one write.
   it("opens Verify Settings for a native build source and saves rootDir + buildCommand together", async () => {

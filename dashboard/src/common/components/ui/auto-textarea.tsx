@@ -25,6 +25,7 @@ export function AutoTextarea({
   maxRows = AUTO_TEXTAREA_MAX_ROWS,
   value,
   onChange,
+  ref: callerRef,
   ...props
 }: Omit<React.ComponentProps<"textarea">, "rows"> & {
   /** Render the value as dots, the closest a textarea gets to `type="password"`. */
@@ -33,6 +34,7 @@ export function AutoTextarea({
   maxRows?: number;
 }) {
   const ref = React.useRef<HTMLTextAreaElement>(null);
+  React.useImperativeHandle(callerRef, () => ref.current!, []);
 
   const fit = React.useCallback(() => {
     const element = ref.current;

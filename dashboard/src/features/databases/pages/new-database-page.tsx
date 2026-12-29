@@ -16,8 +16,8 @@ import {
   CreateField,
   CreateForm,
   CreateSelectField,
-  CreateTextField,
 } from "@/common/components/create-form";
+import { CreateTextField } from "@/common/components/create-text-field";
 import {
   CREATE_PLAN_ROWS,
   ComputePlanList,

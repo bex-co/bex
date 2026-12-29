@@ -637,6 +637,61 @@ describe("EditableFieldRow", () => {
   // 26px → 316px input at 390px). Behavior must not change with it: the
   // prefix is display-only, the save carries the root-relative draft, and
   // Escape restores the read state and the pencil's focus.
+  describe("a command of several lines (w3-routine/304)", () => {
+    async function editCommand(onSave = ok()) {
+      const user = userEvent.setup();
+      render(
+        <EditableFieldRow
+          label="Start Command"
+          value={"cd app\nnpm start"}
+          editLabel="Edit start command"
+          command
+          confirm={{ title: (value) => `Change to ${value}?`, body: "Body" }}
+          onSave={onSave}
+        />,
+      );
+      await user.click(
+        screen.getByRole("button", { name: "Edit start command" }),
+      );
+      const field = screen.getByRole("textbox", { name: "Start Command" });
+      return { user, field, onSave };
+    }
+
+    it("saves on Enter, adding a line only for Shift+Enter", async () => {
+      const { user, field, onSave } = await editCommand();
+      await user.type(field, "{Shift>}{Enter}{/Shift}echo done");
+      expect(field).toHaveValue("cd app\nnpm start\necho done");
+      await user.keyboard("{Enter}");
+      const dialog = screen.getByRole("alertdialog");
+      // The title quotes the command as it will run, a line to a line.
+      expect(within(dialog).getByRole("heading").textContent).toBe(
+        "Change to cd app\nnpm start\necho done?",
+      );
+      await user.click(
+        within(dialog).getByRole("button", { name: "Save changes" }),
+      );
+      expect(onSave).toHaveBeenCalledWith("cd app\nnpm start\necho done");
+    });
+
+    it("keeps a paste's line breaks", async () => {
+      const { user, field } = await editCommand();
+      await user.clear(field);
+      await user.paste("set -e\n./migrate\n./serve");
+      expect(field).toHaveValue("set -e\n./migrate\n./serve");
+    });
+
+    it("cancels on Escape, and leaves an input method its Enter", async () => {
+      const { user, field, onSave } = await editCommand();
+      await user.type(field, "x");
+      fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(field).toBeDisabled();
+      expect(field).toHaveValue("cd app\nnpm start");
+      expect(onSave).not.toHaveBeenCalled();
+    });
+  });
+
   describe("prefixed input while editing (w4/323)", () => {
     function prefixed(onSave = ok()) {
       render(

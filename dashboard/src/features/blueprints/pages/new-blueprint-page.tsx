@@ -33,8 +33,8 @@ import {
   CreateField,
   CreateForm,
   CreateSection,
-  CreateTextField,
 } from "@/common/components/create-form";
+import { CreateTextField } from "@/common/components/create-text-field";
 import { repoNameSlug, gitUrlSlug } from "@/common/lib/utils/slug";
 import { isValidGitUrl } from "@/common/lib/utils/git-url";
 import {

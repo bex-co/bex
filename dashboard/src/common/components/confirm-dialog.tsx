@@ -102,6 +102,8 @@ export interface ConfirmDialogProps {
   confirmDisabled?: boolean;
   /** Extra classes on the dialog surface, e.g. a scroll cap for tall content. */
   contentClassName?: string;
+  /** Extra classes on the title, e.g. a scroll cap for one that quotes a value. */
+  titleClassName?: string;
   /**
    * Keep the dialog open after confirm. Radix closes on AlertDialogAction by
    * default, which is right for an action that either succeeds or reports
@@ -161,6 +163,7 @@ export function ConfirmDialog({
   children,
   confirmDisabled = false,
   contentClassName,
+  titleClassName,
   closeOnConfirm = true,
   returnFocusRef,
   initialFocusRef,
@@ -240,7 +243,7 @@ export function ConfirmDialog({
       )}
       <AlertDialogHeader>
         <AlertDialogTitle
-          className={closeButtonLabel ? "pe-8 max-sm:ps-8" : undefined}
+          className={cn(closeButtonLabel && "pe-8 max-sm:ps-8", titleClassName)}
         >
           {title}
         </AlertDialogTitle>

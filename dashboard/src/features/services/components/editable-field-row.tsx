@@ -10,6 +10,7 @@ import { Loader2, Pencil } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
+import { ShellCommandTextarea } from "@/common/components/shell-command-textarea";
 import {
   Select,
   SelectContent,
@@ -23,10 +24,12 @@ import {
   GATED_INPUT_CLASS,
   GatedControl,
 } from "@/common/components/gated-control";
+import { isEnterPress } from "@/common/lib/confirm-on-enter";
 import { cn } from "@/common/lib/utils/utils";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
 import { READ_MODE_CLASS } from "@/features/services/components/editable-field-row-preview";
+import { commandText } from "@/features/services/lib/command-text";
 
 export interface EditableFieldSelectOption {
   value: string;
@@ -74,8 +77,13 @@ export interface EditableFieldRowProps {
    *  The input/select takes its accessible name from `label`. */
   editLabel: string;
   placeholder?: string;
-  /** Monospace input text for paths / commands / schedules. */
+  /** Monospace input text for paths / schedules. */
   mono?: boolean;
+  /**
+   * The value is a shell command: drawn in a {@link ShellCommandTextarea},
+   * which keeps its line breaks, and saved verbatim ({@link commandText}).
+   */
+  command?: boolean;
   busy?: boolean;
   /** When true, the field is not editable: the input stays disabled and the
    *  pencil is hidden (e.g. a field the caller's role cannot change). */
@@ -102,8 +110,8 @@ export interface EditableFieldRowProps {
   valuePrefix?: string;
   /**
    * Maps the draft to the value that is dirty-compared and saved (default:
-   * trim). Pass the identity, or a field's own policy, where surrounding
-   * whitespace is meaningful or normalized in onSave.
+   * trim, or commandText for a `command`). Pass the identity, or a field's own
+   * policy, where surrounding whitespace is meaningful or normalized in onSave.
    */
   normalize?: (draft: string) => string;
   /** Whether the change counts as savable; default `normalized !== value`.
@@ -153,7 +161,8 @@ const trimDraft = (draft: string) => draft.trim();
  *
  * One component, three variants: pass `options` for the select variant (the
  * Notifications and Auto-Deploy rows), `comboboxOptions` for the searchable
- * combobox variant (the Branch row, w5/m54), otherwise a text input.
+ * combobox variant (the Branch row, w5/m54), otherwise a text input, which
+ * `command` draws as a textarea.
  */
 
 // eslint-disable-next-line complexity -- one row, three variants, as above: the score counts each variant's render conditions
@@ -165,6 +174,7 @@ export function EditableFieldRow({
   editLabel,
   placeholder,
   mono = false,
+  command = false,
   busy = false,
   disabled: disabledProp = false,
   disabledReason,
@@ -172,7 +182,7 @@ export function EditableFieldRow({
   options,
   comboboxOptions,
   valuePrefix,
-  normalize = trimDraft,
+  normalize = command ? commandText : trimDraft,
   dirty,
   validate,
   validating = false,
@@ -194,7 +204,7 @@ export function EditableFieldRow({
   // runs before the dialog reports itself closed.
   const draftBeforeConfirmRef = useRef<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const comboboxRef = useRef<HTMLDivElement>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
@@ -223,7 +233,14 @@ export function EditableFieldRow({
   // drop keyboard focus to <body>; hand it to this row's restored pencil once
   // it is mounted. A disabled row renders no pencil, so focus stays put.
   useEffect(() => {
-    if (editing || !restoreFocusRef.current) return;
+    if (editing) return;
+    // An input left alone shows its start again; a textarea stays where the
+    // typing scrolled it.
+    if (inputRef.current) {
+      inputRef.current.scrollTop = 0;
+      inputRef.current.scrollLeft = 0;
+    }
+    if (!restoreFocusRef.current) return;
     restoreFocusRef.current = false;
     editButtonRef.current?.focus();
   }, [editing]);
@@ -318,6 +335,8 @@ export function EditableFieldRow({
   const readModeClass = readMode ? READ_MODE_CLASS : undefined;
   // While editing, the control takes the row's first line below `sm`.
   const editingLineClass = editing && "basis-full sm:basis-0";
+  const TextControl = command ? ShellCommandTextarea : Input;
+  const severalLines = command && shown.includes("\n");
   return (
     <div className="space-y-2">
       <div>
@@ -337,6 +356,7 @@ export function EditableFieldRow({
       <div
         className={cn(
           "flex items-center gap-2",
+          severalLines && "items-start",
           // A long select label must not push the actions off a narrow
           // screen: the select wraps its label (w4/251). While editing, every
           // control takes the whole first line below `sm`, with a value
@@ -354,6 +374,8 @@ export function EditableFieldRow({
             className={cn(
               "text-muted-foreground shrink-0 font-mono text-sm",
               editing && "basis-full break-all sm:basis-auto",
+              // Beside the first line, where the prompt belongs.
+              severalLines && (editing ? "sm:mt-3 lg:mt-2" : "mt-3 lg:mt-2"),
             )}
           >
             {valuePrefix}
@@ -433,9 +455,8 @@ export function EditableFieldRow({
           </Select>
         ) : (
           <GatedControl message={gated}>
-            <Input
+            <TextControl
               ref={inputRef}
-              type="text"
               value={shown}
               disabled={disabled || !editing || busy}
               aria-label={label}
@@ -445,13 +466,18 @@ export function EditableFieldRow({
               className={cn(
                 "flex-1",
                 editingLineClass,
-                mono && "font-mono text-sm",
+                (mono || command) && "font-mono text-sm",
+                // The 44 px a touch layout gives every control on a service's
+                // page (style.css), with the command's line centred in it.
+                command &&
+                  "max-lg:[--field-height:--spacing(11)] pointer-coarse:[--field-height:--spacing(11)]",
                 readModeClass,
                 gated != null && GATED_INPUT_CLASS,
               )}
               onChange={(event) => updateDraft(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter") {
+                // Shift+Enter adds a line to a command.
+                if (isEnterPress(event) && !(command && event.shiftKey)) {
                   event.preventDefault();
                   requestSave();
                 }
@@ -538,6 +564,11 @@ export function EditableFieldRow({
           // to thousands of characters: cap the dialog to the viewport and
           // scroll inside it so Save/Cancel stay reachable on mobile (w4/219).
           contentClassName="max-h-[85dvh] overflow-y-auto [overflow-wrap:anywhere]"
+          // The title scrolls first, so the buttons under it stay on screen.
+          titleClassName={cn(
+            "max-h-[40dvh] overflow-y-auto whitespace-pre-wrap",
+            severalLines && "text-left",
+          )}
           onConfirm={() => void persist()}
         />
       )}

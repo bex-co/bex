@@ -48,7 +48,6 @@ import {
   type AutoDeployTrigger,
 } from "@/features/services/hooks/use-auto-deploy";
 import { useBuildFilter } from "@/features/services/hooks/use-build-filter";
-import { commandText } from "@/features/services/lib/command-text";
 import { commandPromptPrefix } from "@/features/services/lib/format";
 import { isDockerBuild } from "@/features/services/lib/service-type";
 import type { BuildFilterView } from "@/features/services/types";
@@ -437,8 +436,7 @@ export function BuildSection({
                 : (draft) =>
                     draft.trim() === "" ? t("services.buildCommandBlank") : null
             }
-            mono
-            normalize={commandText}
+            command
             busy={buildCommandBusy}
             confirm={{
               title: (value) =>

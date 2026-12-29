@@ -30,9 +30,9 @@ import {
   CreateField,
   CreateForm,
   CreateSelectField,
-  CreateTextField,
   PlanSummary,
 } from "@/common/components/create-form";
+import { CreateTextField } from "@/common/components/create-text-field";
 import { cn } from "@/common/lib/utils/utils";
 import {
   buildSourceDisplayLabel,
@@ -741,7 +741,7 @@ function ServiceBuildFields({
           <CreateTextField
             id="svc-build-command"
             label={t("services.createFieldBuildCommand")}
-            mono
+            command
             value={form.buildCommand}
             onChange={build.setBuildCommand}
             description={t("services.createFieldBuildCommandDescription")}
@@ -750,7 +750,7 @@ function ServiceBuildFields({
             <CreateTextField
               id="svc-start-command"
               label={t("services.createFieldStartCommand")}
-              mono
+              command
               value={form.startCommand}
               onChange={build.setStartCommand}
               description={t("services.createFieldStartCommandDescription")}
@@ -763,7 +763,7 @@ function ServiceBuildFields({
         <CreateTextField
           id="svc-build-source-start-command"
           label={t("services.createFieldStartCommand")}
-          mono
+          command
           value={form.buildSourceStartCommand ?? ""}
           onChange={(buildSourceStartCommand) =>
             set({ buildSourceStartCommand })
@@ -795,7 +795,7 @@ function ServiceBuildFields({
             <CreateTextField
               id="svc-command"
               label={t("services.createFieldCommand")}
-              mono
+              command
               valuePrefix={commandPromptPrefix(
                 shape.isGitSource ? form.rootDir : null,
               )}
@@ -813,7 +813,7 @@ function ServiceBuildFields({
           id="svc-static-build-command"
           label={t("services.createFieldBuildCommand")}
           optional
-          mono
+          command
           value={form.staticBuildCommand}
           onChange={(staticBuildCommand) => set({ staticBuildCommand })}
           placeholder={t("services.buildCommandPlaceholder")}
@@ -1041,7 +1041,7 @@ function ServiceAdvancedCard({
           <CreateTextField
             id="svc-docker-command"
             label={t("services.createFieldDockerCommand")}
-            mono
+            command
             value={form.startCommand}
             onChange={build.setStartCommand}
             placeholder={t("services.createFieldDockerCommandPlaceholder")}
@@ -1054,7 +1054,7 @@ function ServiceAdvancedCard({
         <CreateTextField
           id="svc-image-docker-command"
           label={t("services.createFieldDockerCommand")}
-          mono
+          command
           value={form.imageCommand}
           onChange={(imageCommand) => set({ imageCommand })}
           placeholder={t("services.imageCommandPlaceholder")}
@@ -1067,7 +1067,7 @@ function ServiceAdvancedCard({
           id="svc-build-source-docker-command"
           label={t("services.createFieldDockerCommand")}
           optional
-          mono
+          command
           value={form.buildSourceDockerCommand ?? ""}
           onChange={(buildSourceDockerCommand) =>
             set({ buildSourceDockerCommand })
@@ -1085,7 +1085,7 @@ function ServiceAdvancedCard({
           id="svc-pre-deploy-command"
           label={t("services.preDeployLabel")}
           optional
-          mono
+          command
           gated={
             shape.preDeployPaidOnly
               ? t("services.preDeployPaidOnly")

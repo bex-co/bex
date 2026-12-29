@@ -11,7 +11,6 @@ import { CronScheduleHelp } from "@/features/services/components/cron-schedule-h
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import { useCronJob } from "@/features/services/hooks/use-cron-job";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
-import { commandText } from "@/features/services/lib/command-text";
 import { commandPromptPrefix } from "@/features/services/lib/format";
 import {
   isCronCommandOperational,
@@ -157,13 +156,12 @@ export function CronDeploySection({
               : "services.dockerCommandEdit",
           )}
           optional={!operational}
-          mono
+          // Forwards exactly what the user left behind, "" included: it clears
+          // a container cron's override, and a native cron refuses it.
+          command
           busy={busy}
           disabled={loading || refreshStale || createDenied}
           disabledReason={refreshStaleReason ?? createReason}
-          // Forwards exactly what the user left behind, "" included: it clears
-          // a container cron's override, and a native cron refuses it.
-          normalize={commandText}
           validate={
             operational
               ? (draft) =>

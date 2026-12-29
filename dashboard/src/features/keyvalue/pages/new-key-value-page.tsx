@@ -12,9 +12,9 @@ import {
   CreateField,
   CreateForm,
   CreateSelectField,
-  CreateTextField,
   PlanSummary,
 } from "@/common/components/create-form";
+import { CreateTextField } from "@/common/components/create-text-field";
 import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { useKeyValueInstanceTypes } from "@/features/keyvalue/hooks/use-key-value-instance-types";
 import { useCreateKeyValue } from "@/features/keyvalue/hooks/use-create-key-value";

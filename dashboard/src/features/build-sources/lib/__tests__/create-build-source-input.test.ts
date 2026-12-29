@@ -90,6 +90,14 @@ describe("buildCreateBuildSourceParams", () => {
     expect(params.git?.buildCommand).toBeUndefined();
   });
 
+  it("sends a build command as typed, and none for a blank one", () => {
+    const sent = (buildCommand: string) =>
+      buildCreateBuildSourceParams(baseForm({ buildCommand })).git
+        ?.buildCommand;
+    expect(sent("cd app\ntouch a\\ ")).toBe("cd app\ntouch a\\ ");
+    expect(sent(" \n ")).toBeUndefined();
+  });
+
   // w10/m1021: the create page offers no region and states the data center
   // instead (ADR128); the create sends no region, so the source builds in
   // bex's one data center. A form a stale draft left a region on sends none.

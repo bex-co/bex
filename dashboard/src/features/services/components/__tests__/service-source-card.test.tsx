@@ -1121,6 +1121,48 @@ describe("ServiceSourceCard", () => {
     });
   });
 
+  // An <input> drops line breaks from its value (w3-routine/304).
+  it.each([
+    ["web_service", "Start Command", "startCommand"],
+    ["cron_job", "Command", "command"],
+  ])(
+    "keeps the line breaks of a %s's commands when each is edited",
+    async (serviceType, startLabel, startKey) => {
+      const user = userEvent.setup();
+      render(
+        <ServiceSourceCard
+          serviceId="srv-lines"
+          serviceType={serviceType}
+          repo="https://github.com/acme/api"
+          branch="main"
+          runtime="node"
+          builder="native"
+          buildCommand={"cd app\nnpm ci"}
+          startCommand={"cd app\nnpm start"}
+          imagePath={null}
+          registryCredentialId={null}
+          buildSourceId={null}
+          pushDeliveryMethod="github_app"
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      await user.type(screen.getByLabelText("Build Command"), " -q");
+      await user.type(screen.getByLabelText(startLabel), " -s");
+      await user.click(screen.getByRole("button", { name: "Deploy" }));
+
+      await waitFor(() =>
+        expect(setRepo).toHaveBeenCalledWith(
+          "srv-lines",
+          expect.objectContaining({
+            buildCommand: "cd app\nnpm ci -q",
+            [startKey]: "cd app\nnpm start -s",
+          }),
+        ),
+      );
+    },
+  );
+
   // w4/m593: static sites show only Git tabs, reconfirm Build Command (optional)
   // + Publish Directory (required), deploy on submit, and navigate under /static.
   it("limits static-site Update Source to Git tabs, validates Publish Directory, and deploys under /static", async () => {
@@ -1167,6 +1209,9 @@ describe("ServiceSourceCard", () => {
     expect(deploy).toBeDisabled();
 
     // Clearing Build Command is allowed (optional), clearing Publish Directory is refused.
+    await user.clear(build);
+    await user.paste("cd site\nnpm run build");
+    expect(build).toHaveValue("cd site\nnpm run build");
     await user.clear(build);
     expect(deploy).toBeEnabled();
 
@@ -1524,6 +1569,26 @@ describe("ServiceSourceCard — build sources", () => {
       to: "/services/$serviceId/deploys/$deployId",
       params: { serviceId: "srv-5", deployId: "dep-bds-1" },
     });
+  });
+
+  it("sends an edited start command with its line breaks and its last space", async () => {
+    const user = userEvent.setup();
+    render(card(null));
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("tab", { name: "Build source" }));
+    await user.click(screen.getByRole("combobox", { name: "Build source" }));
+    await user.click(screen.getByRole("option", { name: /Mono/ }));
+    await user.clear(screen.getByLabelText("Start Command"));
+    await user.paste("cd app\nprintf '%s' tail\\ ");
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    await waitFor(() =>
+      expect(linkBuildSource).toHaveBeenCalledWith(
+        "srv-5",
+        "bds-mono",
+        "cd app\nprintf '%s' tail\\ ",
+        true,
+      ),
+    );
   });
 
   it("unlinks by switching to a public Git repository", async () => {
