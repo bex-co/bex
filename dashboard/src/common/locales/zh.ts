@@ -245,6 +245,8 @@ const zhCommon: Record<string, string> = {
     "环境入站 IP 规则拦截了所有互联网流量。",
   "common.inboundIpOwnRules": "{type} 入站 IP 规则",
   "common.inboundIpTypePostgres": "PostgreSQL",
+  "common.inboundIpBlockAllTitle": "拦截所有入站 IP",
+  "common.inboundIpBlockAllBody": "此资源（{type}）将无法通过公共互联网访问。",
   "common.inboundIpLoadError":
     "无法加载同样适用的工作区和环境入站 IP 规则。请刷新后重试。",
   "common.relativeAgeNow": "刚刚",

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Loader2, Plus, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Skeleton } from "@/common/components/ui/skeleton";
@@ -91,9 +92,20 @@ export function RuleRowSkeleton({ touch = false }: { touch?: boolean }) {
   );
 }
 
-/** Shared ordered CIDR + description editor for service and datastore ACLs. */
+/**
+ * Shared ordered CIDR + description editor for every list of inbound IP rules.
+ *
+ * Save sends what is on screen: a rule still typed in the add row goes with
+ * the rest, as in Render's form, whose rows are all part of the list. A list
+ * with no rule closes the public address of what it guards, on every caller
+ * (a service answers 403, a datastore's external endpoint is withdrawn, an
+ * environment or a workspace closes its members), so saving one asks first
+ * with Render's dialog.
+ */
 export function IPAllowListEditor({
   entries,
+  ownType,
+  phraseType,
   labels,
   saving,
   onSave,
@@ -105,6 +117,16 @@ export function IPAllowListEditor({
   onDraftChange,
 }: {
   entries: IPAllowListEntryDraft[];
+  /** What the list guards, translated, as the empty list's dialog names it. */
+  ownType: string;
+  /** The same type in English (Render's `userFacingType`), typed to confirm. */
+  phraseType:
+    | "Web Service"
+    | "Static Site"
+    | "PostgreSQL"
+    | "Key Value"
+    | "Environment"
+    | "Workspace";
   labels: IPAllowListEditorLabels;
   saving: boolean;
   onSave: (entries: IPAllowListEntryDraft[]) => Promise<boolean>;
@@ -145,9 +167,9 @@ export function IPAllowListEditor({
    */
   gate?: AdminOnlyGate;
   /**
-   * Told the unsaved rows whenever they change, and the saved list on mount,
-   * so a caller can judge the draft before it is saved (Render's Validate IP
-   * address field, w4/m710). The add-row inputs are not part of it.
+   * Told what Save would send whenever it changes, and the saved list on
+   * mount, so a caller can judge the draft before it is saved (Render's
+   * Validate IP address field, w4/m710).
    */
   onDraftChange?: (entries: IPAllowListEntryDraft[]) => void;
 }) {
@@ -165,12 +187,32 @@ export function IPAllowListEditor({
     entries.map((entry, id) => ({ id, entry })),
   );
   const draftEntries = useMemo(() => draft.map((row) => row.entry), [draft]);
-  useEffect(() => {
-    onDraftChange?.(draftEntries);
-  }, [draftEntries, onDraftChange]);
   const [cidr, setCIDR] = useState("");
   const [description, setDescription] = useState("");
   const [invalid, setInvalid] = useState(false);
+  const [confirmingEmpty, setConfirmingEmpty] = useState(false);
+  // A refusal closes the dialog for good: it must not reopen by itself when the
+  // permission returns.
+  if (confirmingEmpty && (locked || fieldsOff)) setConfirmingEmpty(false);
+
+  // The rule typed in the add row, or null when it is none the list can take.
+  const typedRule = useMemo(() => {
+    const cidrBlock = cidr.trim();
+    return isValidCIDR(cidrBlock) &&
+      !draftEntries.some((entry) => entry.cidrBlock === cidrBlock)
+      ? { cidrBlock, description: description.trim() }
+      : null;
+  }, [cidr, description, draftEntries]);
+  const addRowFilled = cidr.trim() !== "" || description.trim() !== "";
+  const typedRefused = invalid && !typedRule;
+  /** What Save sends: the rows, then the rule still in the add row. */
+  const nextEntries = useMemo(
+    () => (typedRule ? [...draftEntries, typedRule] : draftEntries),
+    [draftEntries, typedRule],
+  );
+  useEffect(() => {
+    onDraftChange?.(nextEntries);
+  }, [nextEntries, onDraftChange]);
 
   const canUseMyIP =
     !pendingRows &&
@@ -199,24 +241,26 @@ export function IPAllowListEditor({
   function add() {
     // Enter in a field reaches this while the button is disabled.
     if (off) return;
-    const nextCIDR = cidr.trim();
-    if (
-      !isValidCIDR(nextCIDR) ||
-      draftEntries.some((entry) => entry.cidrBlock === nextCIDR)
-    ) {
+    if (!typedRule) {
       setInvalid(true);
       return;
     }
-    setDraft([
-      ...draft,
-      {
-        id: nextRowID.current++,
-        entry: { cidrBlock: nextCIDR, description: description.trim() },
-      },
-    ]);
+    setDraft([...draft, { id: nextRowID.current++, entry: typedRule }]);
     setCIDR("");
     setDescription("");
     setInvalid(false);
+  }
+
+  function save() {
+    if (addRowFilled) {
+      add();
+      if (!typedRule) {
+        cidrInputRef.current?.focus();
+        return;
+      }
+    }
+    if (nextEntries.length === 0) setConfirmingEmpty(true);
+    else void onSave(nextEntries);
   }
 
   function replace(
@@ -420,7 +464,7 @@ export function IPAllowListEditor({
             }
             placeholder="203.0.113.0/24"
             aria-label={labels.cidr}
-            aria-invalid={invalid}
+            aria-invalid={typedRefused}
             disabled={!!pendingRows || fieldsOff}
           />
           {canUseMyIP ? (
@@ -438,7 +482,10 @@ export function IPAllowListEditor({
         </div>
         <Input
           value={description}
-          onChange={(event) => setDescription(event.target.value)}
+          onChange={(event) => {
+            setDescription(event.target.value);
+            if (!cidr.trim()) setInvalid(false);
+          }}
           onKeyDown={(event) =>
             event.key === "Enter" && (event.preventDefault(), add())
           }
@@ -474,19 +521,34 @@ export function IPAllowListEditor({
           <Button
             type="button"
             size="sm"
-            onClick={() => void onSave(draftEntries)}
-            disabled={off || !dirty || saving || draftInvalid}
+            onClick={save}
+            disabled={
+              off ||
+              saving ||
+              draftInvalid ||
+              (addRowFilled ? typedRefused : !dirty)
+            }
           >
             {saving ? <Loader2 className="animate-spin" /> : null}
             {labels.save}
           </Button>
         </PermissionTooltip>
       </div>
-      {invalid || draftInvalid ? (
+      {typedRefused || draftInvalid ? (
         <p role="alert" className="text-xs text-destructive">
           {labels.invalid}
         </p>
       ) : null}
+      <ConfirmDialog
+        open={confirmingEmpty}
+        onOpenChange={setConfirmingEmpty}
+        title={t("common.inboundIpBlockAllTitle")}
+        description={t("common.inboundIpBlockAllBody", { type: ownType })}
+        phrase={`block all internet traffic to ${phraseType}`}
+        confirmLabel={t("common.inboundIpBlockAllTitle")}
+        confirmDisabled={off}
+        onConfirm={() => void onSave([])}
+      />
     </section>
   );
 }

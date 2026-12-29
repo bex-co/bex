@@ -270,6 +270,9 @@ const jaCommon: Record<string, string> = {
     "環境のインバウンド IP ルールにより、すべてのインターネットトラフィックがブロックされています。",
   "common.inboundIpOwnRules": "{type} のインバウンド IP ルール",
   "common.inboundIpTypePostgres": "PostgreSQL",
+  "common.inboundIpBlockAllTitle": "すべてのインバウンド IP をブロック",
+  "common.inboundIpBlockAllBody":
+    "このリソース（{type}）はパブリックインターネットから到達できなくなります。",
   "common.inboundIpLoadError":
     "あわせて適用されるワークスペースと環境のインバウンド IP ルールを読み込めませんでした。再読み込みしてもう一度お試しください。",
   "common.relativeAgeNow": "今",

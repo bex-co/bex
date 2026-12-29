@@ -1123,6 +1123,16 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "A Postgres database's type as the inbound IP rules heading and refusal name it (Render's userFacingType, w4/m710)",
   },
+  "common.inboundIpBlockAllTitle": {
+    message: "Block All Inbound IPs",
+    description:
+      "Title and confirm button of the dialog that asks before a list of inbound IP rules is saved with no rule (Render's, w3-routine/316)",
+  },
+  "common.inboundIpBlockAllBody": {
+    message: "This {type} will not be reachable over the public internet.",
+    description:
+      "The dialog's sentence; {type} is what the rules guard: Web Service, Static Site, PostgreSQL, Key Value, Environment or Workspace (Render's, w3-routine/316)",
+  },
   "common.inboundIpLoadError": {
     message:
       "Couldn't load the workspace and environment inbound IP rules that also apply. Refresh to try again.",

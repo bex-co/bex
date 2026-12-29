@@ -86,6 +86,7 @@ function AllowListContent({
   const { t } = useTranslations();
   const [draft, setDraft] = useState<IPAllowListEntryDraft[] | null>(null);
   const allowList = access.allowList ?? [];
+  const ownType = t("common.inboundIpTypePostgres");
   return (
     <CardContent className="space-y-2">
       {access.isPublic === false ? (
@@ -96,20 +97,19 @@ function AllowListContent({
       {/* Render's Networking view: the workspace's and the environment's
           rules also apply, a primary's only (w4/m710). */}
       {access.allowListPending ? (
-        <InboundIPLevelsSkeleton
-          environment={false}
-          ownType={t("common.inboundIpTypePostgres")}
-        />
+        <InboundIPLevelsSkeleton environment={false} ownType={ownType} />
       ) : (
         <InboundIPLevels
           environmentId={access.environmentId}
           saved={allowList}
           draft={draft ?? allowList}
-          ownType={t("common.inboundIpTypePostgres")}
+          ownType={ownType}
         />
       )}
       <IPAllowListEditor
         entries={allowList}
+        ownType={ownType}
+        phraseType="PostgreSQL"
         onDraftChange={setDraft}
         // A dashboard-created database is public by default, so its unknown
         // list previews the effective allow-all pair (0.0.0.0/0, ::/0).

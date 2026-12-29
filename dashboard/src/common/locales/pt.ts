@@ -289,6 +289,9 @@ const ptCommon: Record<string, string> = {
     "As regras de IP de entrada do ambiente bloqueiam todo o tráfego da internet.",
   "common.inboundIpOwnRules": "Regras de IP de entrada de {type}",
   "common.inboundIpTypePostgres": "PostgreSQL",
+  "common.inboundIpBlockAllTitle": "Bloquear todos os IPs de entrada",
+  "common.inboundIpBlockAllBody":
+    "Este recurso ({type}) ficará inacessível pela internet pública.",
   "common.inboundIpLoadError":
     "Não foi possível carregar as regras de IP de entrada do workspace e do ambiente que também se aplicam. Atualize a página para tentar de novo.",
   "common.relativeAgeNow": "agora",

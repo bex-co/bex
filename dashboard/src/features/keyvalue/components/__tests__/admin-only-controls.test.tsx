@@ -162,6 +162,10 @@ describe("a protected Key Value's admin-only controls", () => {
       screen.getByRole("button", { name: /remove 203.0.113.0/i }),
     );
     await user.click(screen.getByRole("button", { name: "Save allowlist" }));
+    await user.type(
+      screen.getByRole("textbox", { name: /^To continue, type/ }),
+      "block all internet traffic to Key Value{Enter}",
+    );
     expect(saveAllowList).toHaveBeenCalledWith([]);
   });
 });

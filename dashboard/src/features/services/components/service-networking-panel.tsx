@@ -73,6 +73,8 @@ export function ServiceNetworkingPanel({
   // blocked, so nothing is claimed until the list is known.
   const saved = toIPAllowListDrafts(currentAllowList);
   const [draft, setDraft] = useState<IPAllowListEntryDraft[] | null>(null);
+  const isStatic = isStaticSiteType(serviceType);
+  const ownType = t(isStatic ? "services.typeStatic" : "services.typeWeb");
 
   return (
     <Card>
@@ -87,11 +89,7 @@ export function ServiceNetworkingPanel({
             environmentId={environmentId}
             saved={saved}
             draft={draft ?? saved}
-            ownType={t(
-              isStaticSiteType(serviceType)
-                ? "services.typeStatic"
-                : "services.typeWeb",
-            )}
+            ownType={ownType}
           />
         ) : null}
         {/* key remounts the editable draft whenever the server list changes */}
@@ -99,6 +97,8 @@ export function ServiceNetworkingPanel({
           <IPAllowListEditor
             key={ipAllowListEntryKey(saved)}
             entries={saved}
+            ownType={ownType}
+            phraseType={isStatic ? "Static Site" : "Web Service"}
             onDraftChange={setDraft}
             saving={networking.saving}
             gate={adminOnly("update_ip_allow_list")}

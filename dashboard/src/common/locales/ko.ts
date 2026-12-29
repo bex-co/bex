@@ -263,6 +263,9 @@ const koCommon: Record<string, string> = {
     "환경 인바운드 IP 규칙이 모든 인터넷 트래픽을 차단합니다.",
   "common.inboundIpOwnRules": "{type} 인바운드 IP 규칙",
   "common.inboundIpTypePostgres": "PostgreSQL",
+  "common.inboundIpBlockAllTitle": "모든 인바운드 IP 차단",
+  "common.inboundIpBlockAllBody":
+    "이 {type}에 공용 인터넷으로 접근할 수 없게 됩니다.",
   "common.inboundIpLoadError":
     "함께 적용되는 워크스페이스 및 환경 인바운드 IP 규칙을 불러오지 못했습니다. 새로고침한 뒤 다시 시도하세요.",
   "common.relativeAgeNow": "지금",

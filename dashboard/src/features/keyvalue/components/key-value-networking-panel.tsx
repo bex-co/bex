@@ -26,7 +26,7 @@ import { useAdminOnlyGates } from "@/features/capabilities/hooks/use-admin-only-
  * allowlist section of databases' AccessControlPanel. The list is the store's
  * effective access, so a public store with no saved rules lists 0.0.0.0/0 and
  * ::/0 (w4/m315). Saving rules enables external access; saving an empty list
- * disables it. Only a store's first
+ * disables it, which the editor asks about first. Only a store's first
  * enable restarts it (w4/m233): the hint says so before Save, and when bex-api
  * refuses that save because the restart would empty a Persistence Off store,
  * the panel asks for the phrase the refusal names and saves once more with it.
@@ -114,6 +114,8 @@ export function KeyValueNetworkingPanel({ id }: { id: string }) {
         <IPAllowListEditor
           key={ipAllowListEntryKey(allowList)}
           entries={allowList}
+          ownType={t("keyvalue.resourceType")}
+          phraseType="Key Value"
           onDraftChange={setDraft}
           saving={networking.savingAllowList}
           onSave={requestSave}

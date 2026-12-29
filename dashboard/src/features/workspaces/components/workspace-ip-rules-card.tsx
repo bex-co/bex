@@ -130,6 +130,8 @@ function WorkspaceIPRulesForm({
           <IPAllowListEditor
             key={ipAllowListEntryKey(entries)}
             entries={entries}
+            ownType={t("common.inboundIpLevelWorkspace")}
+            phraseType="Workspace"
             saving={saving}
             onSave={(next) => save(workspace.id, next)}
             clearOnly={clearOnly}

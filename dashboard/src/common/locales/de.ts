@@ -284,6 +284,9 @@ const deCommon: Record<string, string> = {
     "Die eingehenden IP-Regeln der Umgebung blockieren den gesamten Internet-Traffic.",
   "common.inboundIpOwnRules": "Eingehende IP-Regeln: {type}",
   "common.inboundIpTypePostgres": "PostgreSQL",
+  "common.inboundIpBlockAllTitle": "Alle eingehenden IPs blockieren",
+  "common.inboundIpBlockAllBody":
+    "Diese Ressource ({type}) ist dann nicht mehr über das öffentliche Internet erreichbar.",
   "common.inboundIpLoadError":
     "Die ebenfalls geltenden eingehenden IP-Regeln von Workspace und Umgebung konnten nicht geladen werden. Lade die Seite neu und versuche es noch einmal.",
   "common.relativeAgeNow": "jetzt",

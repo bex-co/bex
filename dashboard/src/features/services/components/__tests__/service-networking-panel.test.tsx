@@ -278,7 +278,12 @@ describe("ServiceNetworkingPanel", () => {
     expect(screen.getByText(blocked)).toBeVisible();
     expect(mocks.saveAllowList).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Save allowlist" }));
-    expect(mocks.saveAllowList).toHaveBeenCalledWith("srv-web", []);
+    expect(mocks.saveAllowList).not.toHaveBeenCalled();
+    await user.type(
+      screen.getByRole("textbox", { name: /^To continue, type/ }),
+      "block all internet traffic to Web Service{Enter}",
+    );
+    expect(mocks.saveAllowList).toHaveBeenCalledExactlyOnceWith("srv-web", []);
   });
 
   it("names the Cloudflare-proxied domains the allowlist cannot filter (w1/m171)", () => {

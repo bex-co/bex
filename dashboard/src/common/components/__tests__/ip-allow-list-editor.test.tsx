@@ -25,6 +25,8 @@ const labels = {
   moveDown: (cidr: string) => `Move down ${cidr}`,
 };
 
+const guarded = { ownType: "Web Service", phraseType: "Web Service" } as const;
+
 describe("IPAllowListEditor", () => {
   // w8/m137: below the Scale plan existing rules stay visible and clearable, and
   // nothing can be added or edited.
@@ -33,6 +35,7 @@ describe("IPAllowListEditor", () => {
     const onSave = vi.fn(async () => true);
     render(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
         labels={labels}
         saving={false}
@@ -59,6 +62,7 @@ describe("IPAllowListEditor", () => {
     const onSave = vi.fn(async () => true);
     const { rerender } = render(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
         labels={labels}
         saving={false}
@@ -75,6 +79,7 @@ describe("IPAllowListEditor", () => {
 
     rerender(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "0.0.0.0/0", description: "everywhere" }]}
         labels={labels}
         saving={false}
@@ -92,6 +97,7 @@ describe("IPAllowListEditor", () => {
     // listed, with the button that opens it (w8/284).
     rerender(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "::/0", description: "" }]}
         labels={labels}
         saving={false}
@@ -118,6 +124,7 @@ describe("IPAllowListEditor", () => {
     ];
     render(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
         labels={labels}
         saving={false}
@@ -137,6 +144,7 @@ describe("IPAllowListEditor", () => {
   it("lists the rules with no write in readOnly mode", () => {
     render(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
         labels={labels}
         saving={false}
@@ -159,6 +167,7 @@ describe("IPAllowListEditor", () => {
     const onSave = vi.fn(async () => true);
     render(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
         labels={{ ...labels, cancel: "Cancel" }}
         saving={false}
@@ -203,7 +212,12 @@ describe("IPAllowListEditor", () => {
   // At 1440 px Move up ended one line and Move down and Remove began the next.
   it("wraps a rule's three buttons as one group, after its fields have shrunk, loading or ready (w3-routine/290)", () => {
     const entry = { cidrBlock: "10.0.0.0/8", description: "corp" };
-    const props = { labels, saving: false, onSave: vi.fn(async () => true) };
+    const props = {
+      ...guarded,
+      labels,
+      saving: false,
+      onSave: vi.fn(async () => true),
+    };
     render(<IPAllowListEditor {...props} entries={[entry]} />);
     const { container: loading } = render(
       <IPAllowListEditor {...props} entries={[]} pendingRows={1} />,
@@ -241,6 +255,7 @@ describe("IPAllowListEditor", () => {
   it("names add-row and existing-row inputs (not by placeholder example) (m101/t010)", () => {
     render(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
         labels={labels}
         saving={false}
@@ -284,6 +299,7 @@ describe("IPAllowListEditor row identity", () => {
   ) {
     render(
       <IPAllowListEditor
+        {...guarded}
         entries={entries}
         labels={labels}
         saving={false}
@@ -450,8 +466,12 @@ describe("IPAllowListEditor row identity", () => {
 
     await user.click(screen.getByRole("button", { name: "Remove 10.0.0.0/8" }));
     await user.click(screen.getByRole("button", { name: "Save allowlist" }));
+    await user.type(
+      screen.getByRole("textbox", { name: /^To continue, type/ }),
+      "block all internet traffic to Web Service{Enter}",
+    );
 
-    expect(onSave).toHaveBeenCalledWith([]);
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([]);
   });
 
   // bex-api's ValidateCIDRs is exact (netip.ParsePrefix, no trim), so a
@@ -518,6 +538,7 @@ describe("IPAllowListEditor row identity", () => {
     const onSave = vi.fn(async () => false);
     const { rerender } = render(
       <IPAllowListEditor
+        {...guarded}
         key="initial"
         entries={[original]}
         labels={labels}
@@ -535,6 +556,7 @@ describe("IPAllowListEditor row identity", () => {
     expect(input).toHaveValue(edited.cidrBlock);
     rerender(
       <IPAllowListEditor
+        {...guarded}
         key="initial"
         entries={[{ ...original }]}
         labels={labels}
@@ -547,6 +569,7 @@ describe("IPAllowListEditor row identity", () => {
     expect(saveButton()).toBeDisabled();
     rerender(
       <IPAllowListEditor
+        {...guarded}
         key="initial"
         entries={[original]}
         labels={labels}
@@ -557,6 +580,7 @@ describe("IPAllowListEditor row identity", () => {
     expect(saveButton()).toBeEnabled();
     rerender(
       <IPAllowListEditor
+        {...guarded}
         key="accepted"
         entries={[edited]}
         labels={labels}
@@ -605,6 +629,7 @@ describe("IPAllowListEditor row identity", () => {
     const onSave = vi.fn(async () => true);
     const editor = (gate: AdminOnlyGate) => (
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
         labels={labels}
         saving={false}
@@ -640,6 +665,171 @@ describe("IPAllowListEditor row identity", () => {
   });
 });
 
+// w3-routine/316: a rule typed in the add row was dropped by Save, which still
+// said the list was updated, and with no rule left the service closed to
+// everyone unasked. Render's form has no separate add row, so its Save checks
+// and sends whatever is typed, and an empty list asks first.
+describe("IPAllowListEditor Save (w3-routine/316)", () => {
+  const corp = { cidrBlock: "10.0.0.0/8", description: "corp" };
+  const office = { cidrBlock: "203.0.113.0/24", description: "office" };
+  const field = (name: string) => screen.getByRole("textbox", { name });
+  const button = (name: string) => screen.getByRole("button", { name });
+  const save = () => button("Save allowlist");
+
+  function setup(entries: IPAllowListEntryDraft[] = [corp]) {
+    const onSave = vi.fn(async () => true);
+    const onDraftChange = vi.fn();
+    const editor = (gate?: AdminOnlyGate) => (
+      <IPAllowListEditor
+        {...guarded}
+        entries={entries}
+        labels={{ ...labels, cancel: "Discard" }}
+        saving={false}
+        gate={gate}
+        onSave={onSave}
+        onDraftChange={onDraftChange}
+      />
+    );
+    const { rerender } = render(editor());
+    return {
+      user: userEvent.setup(),
+      onSave,
+      onDraftChange,
+      withGate: (gate: AdminOnlyGate) => rerender(editor(gate)),
+    };
+  }
+
+  it("sends a typed rule that was never added, as the list's last, and lists it", async () => {
+    const { user, onSave, onDraftChange } = setup();
+    expect(save()).toBeDisabled();
+    await user.type(field("New CIDR block"), " 203.0.113.0/24 ");
+    await user.type(field("New rule description"), "office");
+    // The Validate IP address field judges what Save would send.
+    expect(onDraftChange).toHaveBeenLastCalledWith([corp, office]);
+
+    await user.click(save());
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([corp, office]);
+    expect(field("CIDR block for rule 2")).toHaveValue("203.0.113.0/24");
+    expect(field("New CIDR block")).toHaveValue("");
+    expect(field("New rule description")).toHaveValue("");
+  });
+
+  it("sends the typed rule alone, unasked, when every other one was removed", async () => {
+    const { user, onSave } = setup();
+    await user.click(button("Remove 10.0.0.0/8"));
+    await user.type(field("New CIDR block"), "203.0.113.0/24");
+    await user.click(save());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([
+      { cidrBlock: "203.0.113.0/24", description: "" },
+    ]);
+  });
+
+  it.each([
+    ["not a CIDR block", "203.0.113.0"],
+    ["already listed", "10.0.0.0/8"],
+  ])("marks a typed rule that is %s and saves nothing", async (_why, typed) => {
+    const { user, onSave } = setup();
+    // Another change is waiting, which must not be saved without the rule.
+    await user.type(field("Description for rule 1"), " vpn");
+    const cidr = field("New CIDR block");
+    await user.type(cidr, typed);
+    expect(cidr).toBeValid();
+    await user.click(save());
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(cidr).toHaveValue(typed);
+    expect(cidr).toBeInvalid();
+    expect(cidr).toHaveFocus();
+    expect(screen.getByRole("alert")).toHaveTextContent(labels.invalid);
+    expect(save()).toBeDisabled();
+
+    await user.clear(cidr);
+    expect(cidr).toBeValid();
+    await user.type(cidr, "203.0.113.0/24");
+    await user.click(save());
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([
+      { cidrBlock: "10.0.0.0/8", description: "corp vpn" },
+      { cidrBlock: "203.0.113.0/24", description: "" },
+    ]);
+  });
+
+  it("asks for the CIDR block of a typed description instead of dropping it", async () => {
+    const { user, onSave } = setup();
+    await user.click(button("Remove 10.0.0.0/8"));
+    const description = field("New rule description");
+    await user.type(description, "office");
+    await user.click(save());
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(field("New CIDR block")).toBeInvalid();
+    expect(field("New CIDR block")).toHaveFocus();
+
+    await user.clear(description);
+    expect(field("New CIDR block")).toBeValid();
+    expect(save()).toBeEnabled();
+  });
+
+  it("asks with Render's command before it saves an empty list", async () => {
+    const { user, onSave } = setup();
+    const openDialog = async () => {
+      await user.click(save());
+      return screen.getByRole("alertdialog", { name: "Block All Inbound IPs" });
+    };
+    await user.click(button("Remove 10.0.0.0/8"));
+    const dialog = await openDialog();
+    expect(dialog).toHaveAccessibleDescription(
+      "This Web Service will not be reachable over the public internet.",
+    );
+    const confirm = within(dialog).getByRole("button", {
+      name: "Block All Inbound IPs",
+    });
+    expect(confirm).toBeDisabled();
+    await user.type(
+      within(dialog).getByRole("textbox"),
+      "block all internet traffic",
+    );
+    expect(confirm).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
+
+    // The draft is as it was, and the phrase starts over.
+    const again = await openDialog();
+    const phrase = within(again).getByRole("textbox", {
+      name: "To continue, type block all internet traffic to Web Service",
+    });
+    expect(phrase).toHaveValue("");
+    await user.type(phrase, "block all internet traffic to Web Service");
+    await user.click(
+      within(again).getByRole("button", { name: "Block All Inbound IPs" }),
+    );
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("holds the dialog through a permission check, and closes it for good on a refusal", async () => {
+    const { user, onSave, withGate } = setup();
+    await user.click(button("Remove 10.0.0.0/8"));
+    await user.click(save());
+    const phrase = screen.getByRole("textbox", { name: /^To continue, type/ });
+    await user.type(phrase, "block all internet traffic to Web Service");
+
+    withGate(CHECKING);
+    const confirm = button("Block All Inbound IPs");
+    expect(confirm).toBeDisabled();
+    await user.type(phrase, "{Enter}");
+    expect(onSave).not.toHaveBeenCalled();
+
+    withGate({ reason: "Admin only", refused: true });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    withGate({ reason: undefined, refused: false });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});
+
 // w4/759: Render's "Use my IP address" shortcut inside the add row's CIDR
 // field fills `<address>/32` and the signed-in user's `name (email)` (or
 // `email` alone) whenever the viewer's IPv4 is known and not already listed.
@@ -658,6 +848,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
     vi.mocked(useViewerIPRule).mockReturnValue(VIEWER);
     render(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "0.0.0.0/0", description: "everywhere" }]}
         labels={{ ...labels, cancel: "Cancel" }}
         saving={false}
@@ -708,6 +899,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
     });
     render(
       <IPAllowListEditor
+        {...guarded}
         entries={[]}
         labels={labels}
         saving={false}
@@ -728,6 +920,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
     vi.mocked(useViewerIPRule).mockReturnValue(VIEWER);
     const { rerender } = render(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "203.0.113.4/24", description: "office" }]}
         labels={labels}
         saving={false}
@@ -742,6 +935,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
     // but is a different address, so the shortcut must stay available.
     rerender(
       <IPAllowListEditor
+        {...guarded}
         key="prefix-distinct"
         entries={[{ cidrBlock: "203.0.113.42/32", description: "other" }]}
         labels={labels}
@@ -759,6 +953,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
     vi.mocked(useViewerIPRule).mockReturnValue(VIEWER);
     render(
       <IPAllowListEditor
+        {...guarded}
         entries={[]}
         labels={labels}
         saving={false}
@@ -782,6 +977,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
     vi.mocked(useViewerIPRule).mockReturnValue(null);
     const { rerender } = render(
       <IPAllowListEditor
+        {...guarded}
         entries={[]}
         labels={labels}
         saving={false}
@@ -795,6 +991,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
     vi.mocked(useViewerIPRule).mockReturnValue(VIEWER);
     rerender(
       <IPAllowListEditor
+        {...guarded}
         entries={[]}
         labels={labels}
         saving={false}
@@ -808,6 +1005,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
 
     rerender(
       <IPAllowListEditor
+        {...guarded}
         entries={[]}
         labels={labels}
         saving={false}
@@ -821,6 +1019,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
 
     rerender(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
         labels={labels}
         saving={false}
@@ -834,6 +1033,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
 
     rerender(
       <IPAllowListEditor
+        {...guarded}
         entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
         labels={labels}
         saving={false}
@@ -856,6 +1056,7 @@ describe("IPAllowListEditor Use my IP address (w4/759)", () => {
 
       render(
         <IPAllowListEditor
+          {...guarded}
           entries={[]}
           labels={labels}
           saving={false}

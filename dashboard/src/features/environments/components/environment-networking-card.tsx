@@ -83,6 +83,8 @@ export function EnvironmentNetworkingCard({
           // The saved list remounts the draft: a save, or another member's.
           key={ipAllowListEntryKey(environment.ipAllowListEntries)}
           entries={environment.ipAllowListEntries}
+          ownType={t("common.inboundIpLevelEnvironment")}
+          phraseType="Environment"
           onDraftChange={setDraft}
           saving={saving}
           onSave={save}

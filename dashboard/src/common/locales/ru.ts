@@ -297,6 +297,9 @@ const ruCommon: Record<string, string> = {
     "Правила входящих IP окружения блокируют весь интернет-трафик.",
   "common.inboundIpOwnRules": "Правила входящих IP: {type}",
   "common.inboundIpTypePostgres": "PostgreSQL",
+  "common.inboundIpBlockAllTitle": "Заблокировать все входящие IP",
+  "common.inboundIpBlockAllBody":
+    "Этот ресурс ({type}) станет недоступен из публичного интернета.",
   "common.inboundIpLoadError":
     "Не удалось загрузить правила входящих IP рабочего пространства и окружения, которые тоже действуют. Обновите страницу и попробуйте снова.",
   "common.relativeAgeNow": "сейчас",

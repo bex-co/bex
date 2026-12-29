@@ -139,7 +139,7 @@ describe("WorkspaceIPRulesCard (w9/m388)", () => {
   });
 
   // An empty list is deny-all, as on Render: the warning shows on the draft
-  // before Save, and the empty list is still what Save sends.
+  // before Save, and the empty list is what Save sends once it is confirmed.
   it("warns that an empty list blocks everything before it is saved", async () => {
     const { user } = setup(workspace("scale"));
     expect(screen.queryByText(/No rules: all inbound traffic/)).toBeNull();
@@ -152,6 +152,11 @@ describe("WorkspaceIPRulesCard (w9/m388)", () => {
     );
     expect(warning).toHaveClass("text-destructive");
     await user.click(screen.getByRole("button", { name: "Save rules" }));
+    expect(sent()).toEqual([]);
+    await user.type(
+      screen.getByRole("textbox", { name: /^To continue, type/ }),
+      "block all internet traffic to Workspace{Enter}",
+    );
     expect(sent()).toEqual([{ id: "tea-1", ipAllowList: [] }]);
   });
 

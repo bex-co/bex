@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseNetworkingCard } from "@/features/databases/components/database-networking-card";
@@ -35,7 +35,10 @@ vi.mock("@/features/services/hooks/use-service-networking", () => ({
   useServiceNetworking: () => ({ saving: false, saveAllowList: state.save }),
 }));
 vi.mock("@/features/environments/hooks/use-update-environment", () => ({
-  useUpdateEnvironment: () => ({ update: vi.fn(), saving: false }),
+  useUpdateEnvironment: () => ({
+    update: async (...args: unknown[]) => ({ ok: await state.save(...args) }),
+    saving: false,
+  }),
 }));
 vi.mock("@/features/workspaces/hooks/use-workspace-ip-allow-list", () => ({
   useWorkspaceIPAllowList: () => ({ entries: state.entries, loading: false }),
@@ -54,10 +57,12 @@ vi.mock("@/features/workspaces/context", () => ({
 const datastoreConsumers = [
   {
     name: "Postgres",
+    phraseType: "PostgreSQL",
     panel: () => <DatabaseNetworkingCard databaseId="dpg-source" />,
   },
   {
     name: "Key Value",
+    phraseType: "Key Value",
     panel: () => <KeyValueNetworkingPanel id="kv-source" />,
   },
 ];
@@ -72,6 +77,27 @@ const serviceConsumer = {
   ),
 };
 const consumers = [...datastoreConsumers, serviceConsumer];
+
+/** Types the empty list's command and confirms, checking it names the type. */
+async function confirmBlockAll(
+  user: ReturnType<typeof userEvent.setup>,
+  phraseType: string,
+) {
+  const dialog = screen.getByRole("alertdialog", {
+    name: "Block All Inbound IPs",
+  });
+  expect(dialog).toHaveAccessibleDescription(
+    `This ${phraseType} will not be reachable over the public internet.`,
+  );
+  expect(state.save).not.toHaveBeenCalled();
+  await user.type(
+    within(dialog).getByRole("textbox"),
+    `block all internet traffic to ${phraseType}`,
+  );
+  await user.click(
+    within(dialog).getByRole("button", { name: "Block All Inbound IPs" }),
+  );
+}
 
 beforeEach(() => {
   state.isPublic = true;
@@ -131,7 +157,7 @@ describe.each(consumers)("$name IP allowlist draft", ({ name, panel }) => {
 
 describe.each(datastoreConsumers)(
   "$name datastore external access",
-  ({ panel }) => {
+  ({ panel, phraseType }) => {
     // w4/m315: bex-api reads a public store with no saved rules as the
     // unrestricted pair, Render's own spelling of open access.
     it("lists a public store's unrestricted access as rule rows, and clearing them disables it", async () => {
@@ -159,7 +185,8 @@ describe.each(datastoreConsumers)(
       );
       await user.click(screen.getByRole("button", { name: "Remove ::/0" }));
       await user.click(save);
-      expect(state.save).toHaveBeenCalledWith([]);
+      await confirmBlockAll(user, phraseType);
+      expect(state.save).toHaveBeenCalledExactlyOnceWith([]);
     });
 
     it("reads a private store as disabled with no rules, and saving a rule enables it", async () => {
@@ -202,7 +229,8 @@ describe.each(datastoreConsumers)(
       ).toBeVisible();
       expect(screen.queryByText("Open to all source IPs.")).toBeNull();
       await user.click(screen.getByRole("button", { name: "Save allowlist" }));
-      expect(state.save).toHaveBeenCalledWith([]);
+      await confirmBlockAll(user, phraseType);
+      expect(state.save).toHaveBeenCalledExactlyOnceWith([]);
     });
   },
 );
@@ -218,12 +246,19 @@ it("reads a service with no rule as blocked and keeps the unchanged-save guard",
   expect(screen.getByRole("button", { name: /^Save/ })).toBeDisabled();
 });
 
-// w4/759: every inbound IP rules surface mounts IPAllowListEditor and therefore
-// offers "Use my IP address" in its add row without prefilling Validate IP address.
-describe.each([
-  { name: "web service", panel: serviceConsumer.panel, hasValidate: true },
+/** Every surface that edits a list of inbound IP rules, and what its save sends. */
+const surfaces = [
+  {
+    name: "web service",
+    phraseType: "Web Service",
+    sent: (entries: unknown) => ["srv-source", entries],
+    panel: serviceConsumer.panel,
+    hasValidate: true,
+  },
   {
     name: "static site",
+    phraseType: "Static Site",
+    sent: (entries: unknown) => ["srv-static", entries],
     panel: () => (
       <ServiceNetworkingPanel
         serviceId="srv-static"
@@ -233,10 +268,15 @@ describe.each([
     ),
     hasValidate: true,
   },
-  { ...datastoreConsumers[0], hasValidate: true },
-  { ...datastoreConsumers[1], hasValidate: true },
+  ...datastoreConsumers.map((consumer) => ({
+    ...consumer,
+    sent: (entries: unknown) => [entries],
+    hasValidate: true,
+  })),
   {
     name: "environment",
+    phraseType: "Environment",
+    sent: (entries: unknown) => ["evm-1", { ipAllowListEntries: entries }],
     panel: () => (
       <EnvironmentNetworkingCard
         environment={{
@@ -261,6 +301,8 @@ describe.each([
   },
   {
     name: "workspace",
+    phraseType: "Workspace",
+    sent: (entries: unknown) => ["tea-1", entries],
     panel: () => (
       <WorkspaceIPRulesCard
         workspace={{
@@ -281,30 +323,76 @@ describe.each([
     ),
     hasValidate: false,
   },
-])("$name Use my IP address (w4/759)", ({ panel, hasValidate }) => {
-  it("fills the add row with <address>/32 and Render's description and leaves Validate IP address empty", async () => {
-    const user = userEvent.setup();
-    vi.mocked(useViewerIPRule).mockReturnValue({
-      address: "198.51.100.9",
-      description: "Ada Lovelace (ada@example.com)",
-    });
-    vi.mocked(useInboundIPLevels).mockReturnValue({
-      state: "ready",
-      workspace: [{ cidrBlock: "0.0.0.0/0", description: "Allow all" }],
+];
+
+// w3-routine/316: saving no rule closes the public address on every surface: a
+// service and an environment or a workspace above it deny every source
+// (core.DenyAllCIDR), and a datastore's external endpoint is withdrawn.
+describe.each(surfaces)(
+  "$name Save (w3-routine/316)",
+  ({ panel, phraseType, sent }) => {
+    it("sends a rule that was typed but not added", async () => {
+      const user = userEvent.setup();
+      render(panel());
+      const save = screen.getByRole("button", { name: /^Save/ });
+      expect(save).toBeDisabled();
+      await user.type(
+        screen.getByPlaceholderText("203.0.113.0/24"),
+        "198.51.100.0/24",
+      );
+      await user.click(save);
+      expect(state.save.mock.calls).toEqual([
+        sent([
+          { cidrBlock: "203.0.113.0/24", description: "office" },
+          { cidrBlock: "198.51.100.0/24", description: "" },
+        ]),
+      ]);
     });
 
-    render(panel());
-    if (hasValidate) {
+    it("asks before it saves no rule", async () => {
+      const user = userEvent.setup();
+      render(panel());
+      await user.click(
+        screen.getByRole("button", { name: "Remove 203.0.113.0/24" }),
+      );
+      await user.click(screen.getByRole("button", { name: /^Save/ }));
+      await confirmBlockAll(user, phraseType);
+      expect(state.save.mock.calls).toEqual([sent([])]);
+    });
+  },
+);
+
+// w4/759: every inbound IP rules surface mounts IPAllowListEditor and therefore
+// offers "Use my IP address" in its add row without prefilling Validate IP address.
+describe.each(surfaces)(
+  "$name Use my IP address (w4/759)",
+  ({ panel, hasValidate }) => {
+    it("fills the add row with <address>/32 and Render's description and leaves Validate IP address empty", async () => {
+      const user = userEvent.setup();
+      vi.mocked(useViewerIPRule).mockReturnValue({
+        address: "198.51.100.9",
+        description: "Ada Lovelace (ada@example.com)",
+      });
+      vi.mocked(useInboundIPLevels).mockReturnValue({
+        state: "ready",
+        workspace: [{ cidrBlock: "0.0.0.0/0", description: "Allow all" }],
+      });
+
+      render(panel());
+      if (hasValidate) {
+        expect(
+          screen.getByRole("textbox", { name: "Validate IP address" }),
+        ).toHaveValue("");
+      }
+      await user.click(
+        screen.getByRole("button", { name: "Use my IP address" }),
+      );
+      expect(screen.getByPlaceholderText("203.0.113.0/24")).toHaveValue(
+        "198.51.100.9/32",
+      );
       expect(
-        screen.getByRole("textbox", { name: "Validate IP address" }),
-      ).toHaveValue("");
-    }
-    await user.click(screen.getByRole("button", { name: "Use my IP address" }));
-    expect(screen.getByPlaceholderText("203.0.113.0/24")).toHaveValue(
-      "198.51.100.9/32",
-    );
-    expect(
-      screen.getByDisplayValue("Ada Lovelace (ada@example.com)"),
-    ).toBeInTheDocument();
-  });
-});
+        screen.getByDisplayValue("Ada Lovelace (ada@example.com)"),
+      ).toBeInTheDocument();
+    });
+  },
+);

@@ -291,6 +291,9 @@ const esCommon: Record<string, string> = {
     "Las reglas de IP de entrada del entorno bloquean todo el tráfico de internet.",
   "common.inboundIpOwnRules": "Reglas de IP de entrada de {type}",
   "common.inboundIpTypePostgres": "PostgreSQL",
+  "common.inboundIpBlockAllTitle": "Bloquear todas las IP de entrada",
+  "common.inboundIpBlockAllBody":
+    "Este recurso ({type}) dejará de ser accesible desde la internet pública.",
   "common.inboundIpLoadError":
     "No se pudieron cargar las reglas de IP de entrada del espacio de trabajo y del entorno que también se aplican. Actualiza la página para volver a intentarlo.",
   "common.relativeAgeNow": "ahora",
