@@ -40,6 +40,7 @@ type fakeRegistry struct {
 	host      string
 	blobs     map[string][]byte
 	manifests map[string][]byte // by tag
+	stored    map[string][]byte // every manifest ever tagged, by digest
 	mediaType string
 	uploads   map[string][]byte
 	calls     []string
@@ -50,7 +51,7 @@ type fakeRegistry struct {
 
 func newFakeRegistry(t *testing.T, mediaType string) *fakeRegistry {
 	t.Helper()
-	f := &fakeRegistry{blobs: map[string][]byte{}, manifests: map[string][]byte{}, uploads: map[string][]byte{}, fail: map[string]int{}, mediaType: mediaType}
+	f := &fakeRegistry{blobs: map[string][]byte{}, manifests: map[string][]byte{}, stored: map[string][]byte{}, uploads: map[string][]byte{}, fail: map[string]int{}, mediaType: mediaType}
 	server := httptest.NewServer(f)
 	t.Cleanup(server.Close)
 	f.host = strings.TrimPrefix(server.URL, "http://")
@@ -82,19 +83,23 @@ func (f *fakeRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, _ := io.ReadAll(r.Body)
+	manifest := f.manifests[name]
+	if manifest == nil {
+		manifest = f.stored[name]
+	}
 	upload, isUpload := strings.CutPrefix(name, "uploads/")
 	switch {
 	case f.elsewhere[call] != "" && r.Method != http.MethodPost && r.Method != http.MethodPatch:
 		http.Redirect(w, r, f.elsewhere[call]+r.URL.RequestURI(), http.StatusTemporaryRedirect)
-	case kind == "manifests" && r.Method == http.MethodGet && f.manifests[name] != nil:
+	case kind == "manifests" && r.Method == http.MethodGet && manifest != nil:
 		w.Header().Set("Content-Type", f.mediaType)
-		w.Write(f.manifests[name])
+		w.Write(manifest)
 	case kind == "manifests" && r.Method == http.MethodPut:
 		if missing := f.missing(body); missing != "" || r.Header.Get("Content-Type") != f.mediaType {
 			http.Error(w, "BLOB_UNKNOWN "+missing, http.StatusNotFound)
 			return
 		}
-		f.manifests[name] = body
+		f.manifests[name], f.stored[sha256Digest(body)] = body, body
 		w.WriteHeader(http.StatusCreated)
 	case kind == "manifests" && r.Method == http.MethodDelete && f.manifests[name] != nil:
 		delete(f.manifests, name)
@@ -156,8 +161,8 @@ func (f *fakeRegistry) missing(manifest []byte) string {
 }
 
 // commit does what `nerdctl commit` and `nerdctl push` do: the image from,
-// "" for a base image, with one more layer.
-func (f *fakeRegistry) commit(t *testing.T, from, to, text string) {
+// "" for a base image, with one more layer. It returns the manifest's digest.
+func (f *fakeRegistry) commit(t *testing.T, from, to, text string) string {
 	t.Helper()
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -179,8 +184,10 @@ func (f *fakeRegistry) commit(t *testing.T, from, to, text string) {
 	config, err := json.Marshal(c)
 	must(t, err)
 	m.Config = put("application/vnd.oci.image.config.v1+json", config)
-	f.manifests[to], err = json.Marshal(m)
+	manifest, err := json.Marshal(m)
 	must(t, err)
+	f.manifests[to], f.stored[sha256Digest(manifest)] = manifest, manifest
+	return sha256Digest(manifest)
 }
 
 // image describes a tag's layers, one of Docker's data by the files in it.
@@ -242,6 +249,7 @@ type saveJob struct {
 	from, tag string
 	live      bool // a snapshot of a sandbox that runs on
 	retries   []time.Duration
+	pushed    func() // runs once the committed image is pushed
 }
 
 func (j saveJob) run(t *testing.T, f *fakeRegistry, c *fakeContainerd) (snapshotContainerResult, error) {
@@ -252,8 +260,8 @@ func (j saveJob) run(t *testing.T, f *fakeRegistry, c *fakeContainerd) (snapshot
 		t.Setenv("SNAPSHOT_KEEP_PAUSED", "")
 		t.Setenv("SNAPSHOT_FROZEN_MARKER", "")
 	}
-	nerdctl := commandCombinedOutput
-	var local string // the image commit made
+	nerdctl, stdout := commandCombinedOutput, commandStdout
+	var local, manifest string // the image commit made
 	commandCombinedOutput = func(name string, args ...string) ([]byte, error) {
 		out, err := nerdctl(name, args...)
 		target := args[len(args)-1]
@@ -264,7 +272,17 @@ func (j saveJob) run(t *testing.T, f *fakeRegistry, c *fakeContainerd) (snapshot
 		case args[4] == "push" && target != local:
 			return []byte("no such image"), errors.New("exit status 1")
 		case args[4] == "push":
-			f.commit(t, j.from, target[strings.LastIndex(target, ":")+1:], "files of "+j.tag)
+			manifest = f.commit(t, j.from, target[strings.LastIndex(target, ":")+1:], "files of "+j.tag)
+			if j.pushed != nil {
+				j.pushed()
+			}
+		}
+		return out, err
+	}
+	commandStdout = func(name string, args ...string) ([]byte, error) {
+		out, err := stdout(name, args...)
+		if err == nil && strings.HasPrefix(string(out), testManifest) {
+			return []byte(manifest + "\n"), nil
 		}
 		return out, err
 	}
@@ -337,11 +355,27 @@ func TestDockerSaveTable(t *testing.T) {
 				if saved := strings.HasPrefix(tc.want[len(tc.want)-1], "docker"); saved != (result.DockerLayerBytes > 0) {
 					t.Fatalf("the result reports %d bytes", result.DockerLayerBytes)
 				}
+				if digest := sha256Digest(f.manifests["new"]); result.Digest != digest || result.Image != f.uri("new")+"@"+digest {
+					t.Fatalf("the result names %s (%s), want the manifest %s", result.Image, result.Digest, digest)
+				}
 				if tags := f.tags(); len(tags) != 3 {
 					t.Fatalf("tags left: %q", tags)
 				}
 			}
 		})
+	}
+}
+
+// The pending tag may name another image by the time the save is published.
+func TestDockerSavePublishesTheImageItCommitted(t *testing.T) {
+	f := newFakeRegistry(t, ociManifestType)
+	f.commit(t, "", "base", "base")
+	_, err := saveJob{volume: dockerVolume(t, "none", "image/db"), from: "base", tag: "new", pushed: func() {
+		f.commit(t, "", "pending-new", "another image")
+	}}.run(t, f, &fakeContainerd{status: "running"})
+	must(t, err)
+	if got, _ := f.image(t, "new"); !reflect.DeepEqual(got, []string{"base", "files of new", "docker: image/db"}) {
+		t.Fatalf("the save holds %q", got)
 	}
 }
 

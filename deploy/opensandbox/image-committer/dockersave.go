@@ -226,6 +226,11 @@ func (d *dockerSave) publish(uri string) error {
 		}
 	}
 	pending := pendingTagPrefix + tag
+	// By digest: the pending tag may name another image by the time it is read.
+	committed, err := getImageDigest(d.commitTarget(d.container, uri))
+	if err != nil {
+		return err
+	}
 	started := time.Now()
 	err = retryPush(func() (err error) {
 		if d.layer != nil {
@@ -233,7 +238,7 @@ func (d *dockerSave) publish(uri string) error {
 				return fmt.Errorf("failed to push Docker's data: %w", err)
 			}
 		}
-		if d.published, err = registry.replaceDockerLayer(pending, tag, d.layer); err != nil {
+		if d.published, err = registry.replaceDockerLayer(committed, tag, d.layer); err != nil {
 			return fmt.Errorf("failed to push the manifest of %s: %w", uri, err)
 		}
 		return nil

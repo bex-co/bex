@@ -6,7 +6,8 @@
 # internal BatchSandbox pause snapshots under --freeze-first-pause) while keeping
 # live snapshot behavior unchanged. patches/image-committer-docker-data.patch
 # and image-committer/ save Docker's data with the sandbox (w9-routine/m1196,
-# ADR104 D6).
+# ADR104 D6). patches/image-committer-manifest-digest.patch reports the pushed
+# manifest's digest, which a resume starts from.
 #
 # Stage 1 cross-compiles the stdlib-only Go binary and verifies the pinned
 # nerdctl release tarball for TARGETARCH on the build host; Stage 2 only copies
@@ -38,9 +39,11 @@ RUN git init -q opensandbox \
 
 COPY patches/image-committer-freeze-first.patch /tmp/image-committer-freeze-first.patch
 COPY patches/image-committer-docker-data.patch /tmp/image-committer-docker-data.patch
+COPY patches/image-committer-manifest-digest.patch /tmp/image-committer-manifest-digest.patch
 RUN cd opensandbox \
     && git apply --stat --apply /tmp/image-committer-freeze-first.patch \
-    && git apply --stat --apply /tmp/image-committer-docker-data.patch
+    && git apply --stat --apply /tmp/image-committer-docker-data.patch \
+    && git apply --stat --apply /tmp/image-committer-manifest-digest.patch
 COPY image-committer/ opensandbox/kubernetes/cmd/image-committer/
 
 WORKDIR /src/opensandbox/kubernetes

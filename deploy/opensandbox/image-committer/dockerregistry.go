@@ -199,11 +199,11 @@ type layerDescriptor struct {
 	Size      int64  `json:"size"`
 }
 
-// replaceDockerLayer tags the image under pending as tag, without the Docker
-// layers it has and with layer last, when there is one. Fields it does not
-// know stay as they are. It returns the new manifest's digest.
-func (r *registryRepository) replaceDockerLayer(pending, tag string, layer *dockerLayer) (string, error) {
-	body, header, err := r.read(r.url("manifests", url.PathEscape(pending)), map[string]string{"Accept": dockerManifestType + ", " + ociManifestType}, http.StatusOK)
+// replaceDockerLayer tags the image whose manifest is committed as tag, without
+// the Docker layers it has and with layer last, when there is one. Fields it
+// does not know stay as they are. It returns the new manifest's digest.
+func (r *registryRepository) replaceDockerLayer(committed, tag string, layer *dockerLayer) (string, error) {
+	body, header, err := r.read(r.url("manifests", committed), map[string]string{"Accept": dockerManifestType + ", " + ociManifestType}, http.StatusOK)
 	if err != nil {
 		return "", err
 	}

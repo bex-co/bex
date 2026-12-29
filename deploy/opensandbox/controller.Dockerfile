@@ -38,6 +38,7 @@ COPY patches/controller-pause-generation-race.patch /tmp/pause-generation-race.p
 COPY patches/controller-save-failure.patch /tmp/save-failure.patch
 COPY patches/controller-docker-data.patch /tmp/docker-data.patch
 COPY patches/controller-snapshot-job-placement.patch /tmp/snapshot-job-placement.patch
+COPY patches/controller-resume-digest.patch /tmp/resume-digest.patch
 RUN cd opensandbox \
     && git apply --stat --apply /tmp/snapshot-job-namespace.patch \
     && git apply --stat --apply /tmp/terminal-pod-status.patch \
@@ -45,7 +46,8 @@ RUN cd opensandbox \
     && git apply --stat --apply /tmp/pause-generation-race.patch \
     && git apply --stat --apply /tmp/save-failure.patch \
     && git apply --stat --apply /tmp/docker-data.patch \
-    && git apply --stat --apply /tmp/snapshot-job-placement.patch
+    && git apply --stat --apply /tmp/snapshot-job-placement.patch \
+    && git apply --stat --apply /tmp/resume-digest.patch
 
 WORKDIR /src/opensandbox/kubernetes
 # go mod download retries (3 attempts, backoff): a single proxy.golang.org TLS
@@ -66,7 +68,7 @@ ENV GOMAXPROCS=${GOMAXPROCS}
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH}" \
     go build -trimpath -buildvcs=false \
-    -ldflags "-buildid= -B none -X main.commitID=${OPENSANDBOX_COMMIT}-bex-snapshot-job-ns-terminal-pod-fast-pause-pause-gen-race-save-failure-docker-data-job-placement" \
+    -ldflags "-buildid= -B none -X main.commitID=${OPENSANDBOX_COMMIT}-bex-snapshot-job-ns-terminal-pod-fast-pause-pause-gen-race-save-failure-docker-data-job-placement-resume-digest" \
     -o server ./cmd/controller
 
 # Upstream ships the runtime on golang:alpine (nsenter via util-linux

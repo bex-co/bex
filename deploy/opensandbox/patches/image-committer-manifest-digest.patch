@@ -1,0 +1,226 @@
+# Carried patch: image-committer reports the digest of the manifest it pushed.
+#
+# Upstream: https://github.com/alibaba/OpenSandbox
+# Base commit: e95681e791b33b3893033940cbeaa5ab192bf21b, with
+# image-committer-freeze-first.patch and image-committer-docker-data.patch
+# applied first.
+# Why: upstream reports `nerdctl inspect`'s Id, which is the digest of the
+# image's config: `repository@Id` cannot be pulled. The result now names the
+# pushed reference with its manifest's digest, `<tag reference>@<digest>`, for
+# controller-resume-digest.patch to resume from. The digest is read from
+# containerd, which holds what was committed, and not from the registry's tag.
+# An image whose digest cannot be read is a save that fails, as before.
+# Upstreaming: intended as a PR to alibaba/OpenSandbox; drop this file when a
+# release containing it is pinned.
+#
+# git apply runs from the upstream repo root (paths are kubernetes/...).
+diff --git a/kubernetes/cmd/image-committer/main.go b/kubernetes/cmd/image-committer/main.go
+index d301c2a..23f1e0d 100644
+--- a/kubernetes/cmd/image-committer/main.go
++++ b/kubernetes/cmd/image-committer/main.go
+@@ -24,6 +24,7 @@ import (
+ 	"os/exec"
+ 	"os/signal"
+ 	"path/filepath"
++	"regexp"
+ 	"strconv"
+ 	"strings"
+ 	"sync"
+@@ -139,7 +140,9 @@ type snapshotResult struct {
+ }
+ 
+ type snapshotContainerResult struct {
+-	Name   string `json:"name"`
++	Name string `json:"name"`
++	// Image is the pushed reference with its digest: the image this save wrote,
++	// whatever its tag comes to name.
+ 	Image  string `json:"image"`
+ 	Digest string `json:"digest"`
+ 	// DockerLayerBytes is the size of the layer of Docker's data that this save
+@@ -636,7 +639,7 @@ func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]stri
+ 		}
+ 		result.Containers = append(result.Containers, snapshotContainerResult{
+ 			Name:             spec.Name,
+-			Image:            spec.URI,
++			Image:            spec.URI + "@" + digest,
+ 			Digest:           digest,
+ 			DockerLayerBytes: docker.layerBytes(spec.Name),
+ 		})
+@@ -1096,16 +1099,26 @@ func isPrivate172Registry(registryHost string) bool {
+ 	return secondOctet >= 16 && secondOctet <= 31
+ }
+ 
+-// getImageDigest uses nerdctl to get the digest of the image
++// manifestDigest is a digest a registry serves an image by.
++var manifestDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
++
++// getImageDigest is the digest of the manifest imageRef names in containerd,
++// which is the one a push of it sends. `inspect`'s Id is the digest of the
++// image's config, which no registry serves as an image.
+ func getImageDigest(imageRef string) (string, error) {
+-	args := append(nerdctlBaseArgs(), "inspect", "--format", "{{.Id}}", imageRef)
+-	output, err := commandCombinedOutput("nerdctl", args...)
++	args := append(nerdctlBaseArgs(), "inspect", "--type=image", "--mode=native", "--format", "{{.Image.Target.Digest}}", imageRef)
++	output, err := commandStdout("nerdctl", args...)
+ 	if err != nil {
+-		return "", fmt.Errorf("nerdctl inspect failed for image %s: %w, output: %s", imageRef, err, strings.TrimSpace(string(output)))
++		var exit *exec.ExitError
++		if errors.As(err, &exit) {
++			err = fmt.Errorf("%w, output: %s", err, strings.TrimSpace(string(exit.Stderr)))
++		}
++		return "", fmt.Errorf("nerdctl inspect failed for image %s: %w", imageRef, err)
+ 	}
+-	digest := strings.TrimSpace(string(output))
+-	if digest == "" {
+-		return "", fmt.Errorf("nerdctl inspect returned empty digest for image %s", imageRef)
++	// One line for each name containerd has for this manifest.
++	digest, _, _ := strings.Cut(strings.TrimSpace(string(output)), "\n")
++	if !manifestDigest.MatchString(digest) {
++		return "", fmt.Errorf("nerdctl inspect returned %q for image %s, not a digest", digest, imageRef)
+ 	}
+ 	return digest, nil
+ }
+diff --git a/kubernetes/cmd/image-committer/main_test.go b/kubernetes/cmd/image-committer/main_test.go
+index a49b3cc..15fe724 100644
+--- a/kubernetes/cmd/image-committer/main_test.go
++++ b/kubernetes/cmd/image-committer/main_test.go
+@@ -27,10 +27,13 @@ import (
+ 	"time"
+ )
+ 
++// testManifest is the digest of the manifest a fake containerd committed.
++const testManifest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
++
+ func TestGetImageDigestReturnsErrorOnInspectFailure(t *testing.T) {
+-	original := commandCombinedOutput
+-	t.Cleanup(func() { commandCombinedOutput = original })
+-	commandCombinedOutput = func(_ string, _ ...string) ([]byte, error) {
++	original := commandStdout
++	t.Cleanup(func() { commandStdout = original })
++	commandStdout = func(_ string, _ ...string) ([]byte, error) {
+ 		return []byte("inspect failed"), errors.New("exit status 1")
+ 	}
+ 
+@@ -48,9 +51,9 @@ func TestGetImageDigestReturnsErrorOnInspectFailure(t *testing.T) {
+ }
+ 
+ func TestGetImageDigestReturnsErrorOnEmptyInspectOutput(t *testing.T) {
+-	original := commandCombinedOutput
+-	t.Cleanup(func() { commandCombinedOutput = original })
+-	commandCombinedOutput = func(_ string, _ ...string) ([]byte, error) {
++	original := commandStdout
++	t.Cleanup(func() { commandStdout = original })
++	commandStdout = func(_ string, _ ...string) ([]byte, error) {
+ 		return []byte(" \n"), nil
+ 	}
+ 
+@@ -65,10 +68,10 @@ func TestGetImageDigestReturnsErrorOnEmptyInspectOutput(t *testing.T) {
+ }
+ 
+ func TestGetImageDigestReturnsDigest(t *testing.T) {
+-	original := commandCombinedOutput
+-	t.Cleanup(func() { commandCombinedOutput = original })
+-	commandCombinedOutput = func(_ string, _ ...string) ([]byte, error) {
+-		return []byte("sha256:abc123\n"), nil
++	original := commandStdout
++	t.Cleanup(func() { commandStdout = original })
++	commandStdout = func(_ string, _ ...string) ([]byte, error) {
++		return []byte(testManifest + "\n"), nil
+ 	}
+ 
+ 	digest, err := getImageDigest("registry.example.com/test/image:snap")
+@@ -76,7 +79,7 @@ func TestGetImageDigestReturnsDigest(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatalf("expected digest extraction to succeed, got %v", err)
+ 	}
+-	if digest != "sha256:abc123" {
++	if digest != testManifest {
+ 		t.Fatalf("unexpected digest %q", digest)
+ 	}
+ }
+@@ -254,7 +257,7 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
+ 	if len(result.Containers) != 2 {
+ 		t.Fatalf("expected 2 container results, got %d", len(result.Containers))
+ 	}
+-	if result.Containers[0].Name != "main" || result.Containers[0].Digest != "sha256:main" {
++	if result.Containers[0].Name != "main" || result.Containers[0].Digest != "sha256:main" || result.Containers[0].Image != "registry.example.com/main:snap@sha256:main" {
+ 		t.Fatalf("unexpected first result: %#v", result.Containers[0])
+ 	}
+ 	if result.Containers[1].Name != "sidecar" || result.Containers[1].Digest != "sha256:sidecar" {
+@@ -320,7 +323,7 @@ func TestRunCommitKeepPausedStaysPausedThroughPushThenStopsBeforeExit(t *testing
+ 			if contains(args, "{{.State.Status}}") {
+ 				return []byte("paused\n"), nil
+ 			}
+-			return []byte("sha256:deadbeef\n"), nil
++			return []byte(testManifest + "\n"), nil
+ 		default:
+ 			t.Fatalf("unexpected nerdctl subcommand %q: %v", subcmd, args)
+ 			return nil, nil
+@@ -344,9 +347,11 @@ func TestRunCommitKeepPausedStaysPausedThroughPushThenStopsBeforeExit(t *testing
+ 
+ func TestRunCommitLiveSnapshotUnpausesBeforePush(t *testing.T) {
+ 	originalCmd := commandCombinedOutput
++	originalStdout := commandStdout
+ 	originalTerm := terminationMessagePath
+ 	t.Cleanup(func() {
+ 		commandCombinedOutput = originalCmd
++		commandStdout = originalStdout
+ 		terminationMessagePath = originalTerm
+ 	})
+ 	terminationMessagePath = filepath.Join(t.TempDir(), "termination.log")
+@@ -364,13 +369,15 @@ func TestRunCommitLiveSnapshotUnpausesBeforePush(t *testing.T) {
+ 		case "exec", "pause", "commit", "unpause", "push":
+ 			return nil, nil
+ 		case "inspect":
+-			return []byte("sha256:cafebabe\n"), nil
++			return []byte(testManifest + "\n"), nil
+ 		default:
+ 			t.Fatalf("unexpected nerdctl subcommand %q", subcmd)
+ 			return nil, nil
+ 		}
+ 	}
+ 
++	commandStdout = commandCombinedOutput
++
+ 	err := runCommit("pod-1", "tenant-a", []ContainerSpec{{Name: "sandbox", URI: "zot.svc:5000/snapshots/tenant-a/sbx-sandbox:snap-1"}})
+ 	if err != nil {
+ 		t.Fatalf("runCommit failed: %v", err)
+@@ -414,7 +421,7 @@ func TestRunCommitRetryOnAlreadyPausedContainerWritesFrozenMarkerAndStopsAfterPu
+ 			if contains(args, "{{.State.Status}}") {
+ 				return []byte("paused\n"), nil
+ 			}
+-			return []byte("sha256:retryok\n"), nil
++			return []byte(testManifest + "\n"), nil
+ 		case "commit":
+ 			return nil, nil
+ 		case "push":
+@@ -472,7 +479,7 @@ func TestRunCommitDoesNotWriteFrozenMarkerIfContainerStillRunningAfterPauseError
+ 			if contains(args, "{{.State.Status}}") {
+ 				return []byte("running\n"), nil
+ 			}
+-			return []byte("sha256:fallback\n"), nil
++			return []byte(testManifest + "\n"), nil
+ 		case "commit", "push":
+ 			return nil, nil
+ 		default:
+@@ -560,7 +567,10 @@ func (f *fakeContainerd) run(_ string, args ...string) ([]byte, error) {
+ 			}
+ 			return []byte(f.status + "\n"), nil
+ 		}
+-		return []byte("sha256:ok\n"), nil
++		if contains(args, "{{.Image.Target.Digest}}") && contains(args, "--type=image") {
++			return []byte(testManifest + "\n" + testManifest + "\n"), nil // the image has two names
++		}
++		return []byte("sha256:the-config\n"), nil
+ 	case "exec":
+ 		if f.status != "running" {
+ 			return []byte("container is not running"), failed
+@@ -709,7 +719,7 @@ func TestRunCommitLeavesTheContainerFrozenNearTheDeadline(t *testing.T) {
+ 		if f.status != want {
+ 			t.Errorf("%s before the deadline: status = %q, want %q", left, f.status, want)
+ 		}
+-		if result, err := os.ReadFile(terminationMessagePath); err != nil || !strings.Contains(string(result), "sha256:ok") {
++		if result, err := os.ReadFile(terminationMessagePath); err != nil || !strings.Contains(string(result), testManifest) {
+ 			t.Errorf("%s before the deadline: result = %q, %v, want the digest", left, result, err)
+ 		}
+ 	}

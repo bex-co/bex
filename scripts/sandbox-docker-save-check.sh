@@ -290,12 +290,23 @@ suspend() {
   fail "$1 was not suspended"
 }
 
-resume() {
-  local started
+resume() { # the sandbox $1, last suspended as $tag
+  local started image
   started=$(date +%s)
   kubectl -n "$ns" patch batchsandbox "$1" --type merge -p '{"spec":{"pause":false}}' >/dev/null
   running "$1"
+  image="$(kubectl -n "$ns" get pod "$pod" -o jsonpath='{.spec.containers[0].image}')"
+  [[ "$image" =~ /$1-sandbox:$tag@sha256:[0-9a-f]{64}$ ]] || fail "$1 resumed from $image, which does not pin what $tag was"
   echo "     resumed in $(($(date +%s) - started)) s"
+}
+
+# overwrite NAME TAG: writes another image, one that cannot start, under a tag of
+# sandbox $1.
+overwrite() {
+  local manifest type='application/vnd.docker.distribution.manifest.v2+json'
+  manifest="$registry/v2/snapshots/$ns/$1-sandbox/manifests/$2"
+  zot_get -H "Accept: $type" "$manifest" | jq -c '.layers |= .[:-1]' |
+    zot_get -o /dev/null -X PUT -H "Content-Type: $type" --data-binary @- "$manifest"
 }
 
 # refused NAME [stop|pause]: a save that fails leaves the same sandbox running
@@ -517,10 +528,11 @@ sandbox plain docker.io/bex-docker-save/base:latest
 run plain 'echo kept >/root/kept'
 suspend plain
 no_layer plain "$tag" "a sandbox without Docker has a layer of its data"
+overwrite plain "$tag"
 resume plain
 [ "$(run plain 'cat /root/kept')" = kept ] || fail "the sandbox lost a file"
 delete plain
-ok "a sandbox without Docker is saved as ever"
+ok "a sandbox without Docker is saved as ever, and resumes from its own image whatever the tag names"
 sandbox unmarked "docker.io/bex-docker-save/default:${versions%% *}" no-mark
 in_docker unmarked 'docker volume create facts >/dev/null'
 suspend unmarked
