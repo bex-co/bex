@@ -1037,6 +1037,13 @@ const ptServices: Record<string, string> = {
   "services.buildFilterUnclosedClass": "Um [ nunca é fechado por um ]",
   "services.healthCheckPathSlash":
     "Deve começar com /, ou ficar vazio para verificar apenas a porta",
+  "services.healthCheckPathDoubleSlash":
+    "Deve começar com uma única /, não com //",
+  "services.healthCheckPathSpace":
+    "Não pode conter espaços: escreva-os como %20",
+  "services.healthCheckPathFragment": "Não pode conter #",
+  "services.healthCheckPathEscape":
+    "Depois de % deve haver dois dígitos hexadecimais, como em %20",
   "services.buildFilterSave": "Salvar filtros de build",
   "services.buildFilterSuccess": "Filtros de build atualizados.",
   "services.buildFilterError":

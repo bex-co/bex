@@ -126,4 +126,56 @@ describe("HealthCheckPathRow", () => {
     ).toBeDisabled();
     expect(setHealthCheckPath).not.toHaveBeenCalled();
   });
+
+  // w3-routine/302: this path used to pass the row, open the redeploy dialog and
+  // come back as a toast naming the wire field.
+  it("marks a path with a space as it is typed and opens no dialog", async () => {
+    const user = userEvent.setup();
+    render(<HealthCheckPathRow serviceId="web" healthCheckPath="/healthz" />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit Health Check Path" }),
+    );
+    const input = screen.getByRole("textbox", { name: "Health Check Path" });
+    await user.clear(input);
+    await user.type(input, "/a ");
+    // A trailing space is trimmed on save, so it is not an error yet.
+    expect(input).not.toHaveAttribute("aria-invalid");
+    await user.type(input, "b");
+
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(
+      "Must not contain a space: write it as %20",
+    );
+    const save = screen.getByRole("button", { name: /save changes/i });
+    expect(save).toBeDisabled();
+    await user.type(input, "{Enter}");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(setHealthCheckPath).not.toHaveBeenCalled();
+  });
+
+  it("saves the trimmed path, and treats added surrounding space as no change", async () => {
+    const user = userEvent.setup();
+    render(<HealthCheckPathRow serviceId="web" healthCheckPath="/healthz" />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit Health Check Path" }),
+    );
+    const input = screen.getByRole("textbox", { name: "Health Check Path" });
+    await user.type(input, "  ");
+    const save = screen.getByRole("button", { name: /save changes/i });
+    expect(save).toBeDisabled();
+
+    await user.clear(input);
+    await user.type(input, " /ready ");
+    await user.click(save);
+    const dialog = screen.getByRole("alertdialog");
+    expect(
+      within(dialog).getByText("Change the Health Check Path to /ready?"),
+    ).toBeInTheDocument();
+    await user.click(
+      within(dialog).getByRole("button", { name: /save changes/i }),
+    );
+    expect(setHealthCheckPath).toHaveBeenCalledWith("web", "/ready");
+  });
 });

@@ -1045,6 +1045,13 @@ const esServices: Record<string, string> = {
   "services.buildFilterUnclosedClass": "Un [ nunca se cierra con un ]",
   "services.healthCheckPathSlash":
     "Debe empezar con /, o estar vacía para una comprobación solo del puerto",
+  "services.healthCheckPathDoubleSlash":
+    "Debe empezar con una sola /, no con //",
+  "services.healthCheckPathSpace":
+    "No debe contener espacios: escríbelos como %20",
+  "services.healthCheckPathFragment": "No debe contener #",
+  "services.healthCheckPathEscape":
+    "Después de % deben ir dos dígitos hexadecimales, como en %20",
   "services.buildFilterSave": "Guardar filtros de build",
   "services.buildFilterSuccess": "Filtros de build actualizados.",
   "services.buildFilterError":

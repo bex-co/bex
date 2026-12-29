@@ -41,3 +41,14 @@ func TestCustomDomainCorpus(t *testing.T) {
 		return err
 	})
 }
+
+// TestHealthCheckPathCorpus pins a web service's Health Check Path, which
+// Settings and New Web Service both trim before they send it:
+// normalizeHealthCheckPath, which create and update share.
+func TestHealthCheckPathCorpus(t *testing.T) {
+	t.Parallel()
+	validationcorpus.Check(t, "health-check-path", func(c validationcorpus.Case) error {
+		_, err := normalizeHealthCheckPath(validationcorpus.FormTrim(c.Text()))
+		return err
+	})
+}

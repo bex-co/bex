@@ -1180,12 +1180,15 @@ describe("Advanced fields at create (w4/m651)", () => {
     expect(set.preDeployCommand).toBe("printf '%s' tail\\ ");
   });
 
-  it("holds Submit on a Health Check Path that does not start with /, with Settings' reason", () => {
-    const bad = form({ healthCheckPath: "healthz" });
-    expect(createFormErrors(bad).healthCheckPath).toBe(
-      "services.healthCheckPathSlash",
-    );
-    expect(isSubmittable(bad)).toBe(false);
+  it("holds Submit on a Health Check Path the server refuses, with Settings' reason", () => {
+    for (const [healthCheckPath, reason] of [
+      ["healthz", "services.healthCheckPathSlash"],
+      ["/a b", "services.healthCheckPathSpace"],
+    ]) {
+      const bad = form({ healthCheckPath });
+      expect(createFormErrors(bad).healthCheckPath).toBe(reason);
+      expect(isSubmittable(bad)).toBe(false);
+    }
     expect(isSubmittable(form({ healthCheckPath: "/healthz" }))).toBe(true);
     // A draft left under a type with no HTTP check is never judged.
     const worker = form({

@@ -45,11 +45,10 @@ export function HealthCheckPathRow({
       busy={busy}
       disabled={createDenied}
       disabledReason={createReason}
-      // A path may carry meaningful characters, so compare the raw draft.
-      // Empty is passed through, not coerced: it clears the path and selects
-      // the TCP check.
-      normalize={(draft) => draft}
-      // The server trims and refuses a path with no leading / (w21/045).
+      // The draft is trimmed, as the server does and as New Web Service sends
+      // it. An empty one is passed through, not coerced: it clears the path and
+      // selects the TCP check. A path the server refuses is marked here, before
+      // the redeploy dialog (w21/045, w3-routine/302).
       validate={(draft) => {
         const reason = healthCheckPathError(draft);
         return reason ? t(reason) : null;

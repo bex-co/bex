@@ -86,10 +86,30 @@ export function buildFilterPatternError(raw: string): Reason | null {
   return null;
 }
 
-/** The Health Check Path: empty (the TCP check) or rooted at `/`, after a trim. */
+const MAX_HEALTH_CHECK_PATH_BYTES = 2048;
+
+/**
+ * The Health Check Path (normalizeHealthCheckPath), judged after the trim both
+ * forms send it with: empty (the TCP check), or an HTTP request path rooted at
+ * one `/`, with an optional query string. The two sides share the cases in
+ * lego/backend/testdata/validation/health-check-path.json.
+ */
 export function healthCheckPathError(raw: string): Reason | null {
   const value = raw.trim();
-  return value !== "" && !value.startsWith("/")
-    ? "services.healthCheckPathSlash"
-    : null;
+  if (value === "") return null;
+  // The server refuses C0 and DEL here, more than it does in a build path.
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f]/.test(value)) return "services.buildPathControlChar";
+  if (!value.startsWith("/")) return "services.healthCheckPathSlash";
+  if (value.startsWith("//")) return "services.healthCheckPathDoubleSlash";
+  if (utf8.encode(value).length > MAX_HEALTH_CHECK_PATH_BYTES) {
+    return "services.staticRulePathTooLong";
+  }
+  // Go's unicode.IsSpace is this property; `\s` would add the byte order mark.
+  if (/\p{White_Space}/u.test(value)) return "services.healthCheckPathSpace";
+  if (value.includes("#")) return "services.healthCheckPathFragment";
+  // In the path or the query, a bad escape is all that Go's URL parser refuses
+  // in a value that got this far.
+  if (/%(?![0-9a-f]{2})/i.test(value)) return "services.healthCheckPathEscape";
+  return null;
 }

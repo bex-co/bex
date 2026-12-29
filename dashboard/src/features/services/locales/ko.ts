@@ -1002,6 +1002,12 @@ const koServices: Record<string, string> = {
   "services.buildFilterUnclosedClass": "[가 ]로 닫히지 않았습니다",
   "services.healthCheckPathSlash":
     "/로 시작해야 하며, 포트만 확인하려면 비워 두세요",
+  "services.healthCheckPathDoubleSlash":
+    "/ 하나로 시작해야 하며 //로 시작할 수 없습니다",
+  "services.healthCheckPathSpace": "공백을 포함할 수 없습니다. %20으로 쓰세요",
+  "services.healthCheckPathFragment": "#을 포함할 수 없습니다",
+  "services.healthCheckPathEscape":
+    "% 뒤에는 %20처럼 16진수 두 자리가 와야 합니다",
   "services.buildFilterSave": "빌드 필터 저장",
   "services.buildFilterSuccess": "빌드 필터를 업데이트했습니다.",
   "services.buildFilterError":

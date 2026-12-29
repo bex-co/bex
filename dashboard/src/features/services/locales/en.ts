@@ -3514,7 +3514,7 @@ const enServices: Record<string, TranslationEntry> = {
   "services.buildPathControlChar": {
     message: "Must not contain a control character or a tab",
     description:
-      "Inline error under a build path or Build Filter pattern with a control character (w21/045)",
+      "Inline error under a build path, Build Filter pattern or Health Check Path with a control character (w21/045)",
   },
   "services.buildPathBackslash": {
     message: "Use / as the path separator, not \\",
@@ -3545,6 +3545,26 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Must start with /, or be empty for a port-only check",
     description:
       "Inline error under a Health Check Path that does not start with / (w21/045)",
+  },
+  "services.healthCheckPathDoubleSlash": {
+    message: "Must start with a single /, not //",
+    description:
+      "Inline error under a Health Check Path that starts with // (w3-routine/302)",
+  },
+  "services.healthCheckPathSpace": {
+    message: "Must not contain a space: write it as %20",
+    description:
+      "Inline error under a Health Check Path with a space, or another whitespace character, inside it (w3-routine/302)",
+  },
+  "services.healthCheckPathFragment": {
+    message: "Must not contain #",
+    description:
+      "Inline error under a Health Check Path with a # (w3-routine/302)",
+  },
+  "services.healthCheckPathEscape": {
+    message: "% must be followed by two hex digits, as in %20",
+    description:
+      "Inline error under a Health Check Path whose path or query has a % that starts no valid escape, such as /a%2 (w3-routine/302)",
   },
   "services.buildFilterSave": {
     message: "Save Build Filters",
@@ -3971,7 +3991,7 @@ const enServices: Record<string, TranslationEntry> = {
   "services.staticRulePathTooLong": {
     message: "At most 2048 bytes",
     description:
-      "Inline error under an over-long static-site rule path; the server counts UTF-8 bytes, so a Chinese character is 3 (w4/402, w21/043)",
+      "Inline error under an over-long static-site rule path or Health Check Path; the server counts UTF-8 bytes, so a Chinese character is 3 (w4/402, w21/043)",
   },
   "services.staticRuleSourceRepeatsPlaceholder": {
     message: "Each :name can appear only once in the source",

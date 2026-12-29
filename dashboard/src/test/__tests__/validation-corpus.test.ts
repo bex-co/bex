@@ -6,6 +6,7 @@ import { isValidGitUrl } from "@/common/lib/utils/git-url";
 import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { envValueRuleError } from "@/features/services/lib/environment-draft";
 import {
+  healthCheckPathError,
   relativePathError,
   rootDirError,
 } from "@/features/services/lib/build-settings-validation";
@@ -31,6 +32,7 @@ const CLIENTS: Record<string, Client> = {
   cidr: isValidCIDR,
   "root-dir": (text) => rootDirError(text) === null,
   "build-path": (text) => relativePathError(text) === null,
+  "health-check-path": (text) => healthCheckPathError(text) === null,
   "env-value": (text, c) => envValueRuleError(c.key ?? "", text) === null,
   "repo-url": isValidGitUrl,
   "docker-image": isValidDockerImageRef,

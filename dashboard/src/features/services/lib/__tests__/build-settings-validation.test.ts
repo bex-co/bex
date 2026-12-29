@@ -104,15 +104,52 @@ describe("Build Filter patterns", () => {
   });
 });
 
+// The verdicts are pinned against bex-api in
+// lego/backend/testdata/validation/health-check-path.json; these pin the reason
+// each refusal shows (w3-routine/302).
 describe("Health Check Path", () => {
-  it.each(["", "   ", "/", "/healthz", "/h?x=1", "/with space", "//host/x"])(
-    "accepts %j",
-    (value) => {
-      expect(healthCheckPathError(value)).toBeNull();
-    },
-  );
+  const SLASH = "services.healthCheckPathSlash";
+  const DOUBLE_SLASH = "services.healthCheckPathDoubleSlash";
+  const SPACE = "services.healthCheckPathSpace";
+  const FRAGMENT = "services.healthCheckPathFragment";
+  const ESCAPE = "services.healthCheckPathEscape";
 
-  it.each(["healthz", "  healthz", "h/z"])("refuses %j", (value) => {
-    expect(healthCheckPathError(value)).toBe("services.healthCheckPathSlash");
+  it.each([
+    "",
+    "   ",
+    "/",
+    "/healthz",
+    "  /healthz  ",
+    "/healthz?ready=1",
+    "/health%20check?msg=ok%21",
+    "/a//b",
+  ])("accepts %j", (value) => {
+    expect(healthCheckPathError(value)).toBeNull();
+  });
+
+  it.each([
+    ["healthz", SLASH],
+    ["  healthz", SLASH],
+    ["h/z", SLASH],
+    ["//host/x", DOUBLE_SLASH],
+    ["/a b", SPACE],
+    ["/healthz?q=a b", SPACE],
+    ["/a\u3000b", SPACE],
+    ["/a\tb", CONTROL],
+    ["/a\u0000", CONTROL],
+    ["/a\u007f", CONTROL],
+    ["/healthz#ready", FRAGMENT],
+    ["/a%2", ESCAPE],
+    ["/healthz?q=%zz", ESCAPE],
+  ])("refuses %j", (value, reason) => {
+    expect(healthCheckPathError(value)).toBe(reason);
+  });
+
+  it("refuses a path over 2048 bytes, and accepts one of exactly that", () => {
+    const tooLong = "services.staticRulePathTooLong";
+    expect(healthCheckPathError("/" + "a".repeat(2047))).toBeNull();
+    expect(healthCheckPathError("/" + "a".repeat(2048))).toBe(tooLong);
+    // 684 characters, 2050 bytes.
+    expect(healthCheckPathError("/" + "中".repeat(683))).toBe(tooLong);
   });
 });

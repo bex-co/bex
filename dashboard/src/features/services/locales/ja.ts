@@ -1019,6 +1019,13 @@ const jaServices: Record<string, string> = {
   "services.buildFilterUnclosedClass": "[ が ] で閉じられていません",
   "services.healthCheckPathSlash":
     "/ で始めるか、ポートのみの確認にする場合は空にしてください",
+  "services.healthCheckPathDoubleSlash":
+    "先頭の / は 1 つだけにしてください。// で始めることはできません",
+  "services.healthCheckPathSpace":
+    "空白は使用できません。%20 と入力してください",
+  "services.healthCheckPathFragment": "# は使用できません",
+  "services.healthCheckPathEscape":
+    "% の後には %20 のように 2 桁の 16 進数が必要です",
   "services.buildFilterSave": "ビルドフィルターを保存",
   "services.buildFilterSuccess": "ビルドフィルターを更新しました。",
   "services.buildFilterError":

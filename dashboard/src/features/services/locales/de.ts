@@ -1038,6 +1038,13 @@ const deServices: Record<string, string> = {
     "Eine [ wird nie durch ein ] geschlossen",
   "services.healthCheckPathSlash":
     "Muss mit / beginnen oder für eine reine Port-Prüfung leer sein",
+  "services.healthCheckPathDoubleSlash":
+    "Muss mit einem einzelnen / beginnen, nicht mit //",
+  "services.healthCheckPathSpace":
+    "Darf kein Leerzeichen enthalten: schreibe es als %20",
+  "services.healthCheckPathFragment": "Darf kein # enthalten",
+  "services.healthCheckPathEscape":
+    "Auf % müssen zwei Hexadezimalziffern folgen, wie in %20",
   "services.buildFilterSave": "Build-Filter speichern",
   "services.buildFilterSuccess": "Build-Filter aktualisiert.",
   "services.buildFilterError":

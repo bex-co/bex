@@ -1018,6 +1018,13 @@ const ruServices: Record<string, string> = {
   "services.buildFilterUnclosedClass": "Символ [ нигде не закрыт символом ]",
   "services.healthCheckPathSlash":
     "Должен начинаться с / или быть пустым для проверки только порта",
+  "services.healthCheckPathDoubleSlash":
+    "Должен начинаться с одного символа /, а не с //",
+  "services.healthCheckPathSpace":
+    "Не должен содержать пробелов: пишите их как %20",
+  "services.healthCheckPathFragment": "Не должен содержать символ #",
+  "services.healthCheckPathEscape":
+    "После % должны идти две шестнадцатеричные цифры, как в %20",
   "services.buildFilterSave": "Сохранить фильтры сборки",
   "services.buildFilterSuccess": "Фильтры сборки обновлены.",
   "services.buildFilterError":
