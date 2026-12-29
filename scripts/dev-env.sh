@@ -764,6 +764,10 @@ start_api() {
     # calls to refuse unverified subjects (ADR075 D8 revision, w2/m168). A
     # fixed local-only bearer; the printed dashboard command passes the same.
     BEX_OPS_ROLE_TOKEN="dev-$N-internal"
+    # Production's value (lego/operator/config/api/deployment.yaml). Without it
+    # bex-api refuses the mobile app what only bex's own clients may do, such as
+    # accepting an invitation (w42-routine/082).
+    BEX_OAUTH_PLATFORM_CLIENTS="429024F5E608930E2A65EF92591A25CC,bex-mobile,bex-desktop"
     # The Managed OIDC issuer (ADR116), routed by host on bex-api's own port:
     # http://oidc.localhost:<port>/<tea-…>/.well-known/openid-configuration.
     # *.localhost resolves to loopback, and the API keeps answering on
@@ -1073,36 +1077,56 @@ status: bash scripts/dev-env.sh $N status   |   tear down: bash scripts/dev-env.
 EOF
 }
 
+# workspace_namespaces prints the namespace of each workspace made on this stack,
+# one per line: those its bex-api labelled with its identity (BEX_CP_IDENTITY).
+# The names tell nothing: every stack's are tea-…, and the cluster is shared.
+workspace_namespaces() {
+  kubectl get namespaces -o name \
+    -l "app.kubernetes.io/managed-by=bex-controlplane,app.bex.co/control-plane=$DEV_NS" | sed 's#^namespace/##'
+}
+
 cmd_down() {
-  local dry_run="${1:-}"
+  local dry_run="${1:-}" pidfile workspaces kinds
   if [ "$dry_run" = "--dry-run" ]; then
     echo "would kill pids:"
-    local pidfile
     for pidfile in $(pid_files); do echo "  $pidfile ($(cat "$pidfile"))"; done
+  else
+    echo "==> killing local processes (bex-api, port-forwards)"
+    # Each is waited for: a bex-api still running makes its namespaces again.
+    for pidfile in $(pid_files); do kill_if_running "$pidfile"; done
+  fi
+
+  if [ ! -f "$KUBECONFIG_FILE" ]; then
+    echo "no kubeconfig at $KUBECONFIG_FILE — nothing to delete in-cluster"
+    return
+  fi
+  export KUBECONFIG="$PWD/$KUBECONFIG_FILE"
+  # Only this environment's own namespaces, never the shared cluster's
+  # auth/bex-system, never another workstream's dev-M or its workspaces.
+  workspaces="$(workspace_namespaces)"
+  if [ "$dry_run" = "--dry-run" ]; then
     echo "would helm uninstall: kratos hydra (namespace $DEV_AUTH_NS)"
     echo "would delete namespaces: $DEV_AUTH_NS $DEV_NS"
+    echo "would delete workspace namespaces, the services and datastores in them first:"
+    printf '%s\n' "${workspaces:-none}" | sed 's/^/  /'
     return
   fi
 
-  echo "==> killing local processes (bex-api, port-forwards)"
-  local pidfile pid
-  for pidfile in $(pid_files); do
-    pid="$(cat "$pidfile")"
-    pkill -P "$pid" 2>/dev/null || true # forward()'s loop's current kubectl child
-    kill "$pid" 2>/dev/null || true
-    rm -f "$pidfile"
-  done
+  echo "==> helm uninstall kratos/hydra"
+  helm uninstall kratos hydra -n "$DEV_AUTH_NS" >/dev/null 2>&1 || true
+  kubectl delete namespace "$DEV_AUTH_NS" --ignore-not-found --wait=false
 
-  if [ -f "$KUBECONFIG_FILE" ]; then
-    export KUBECONFIG="$PWD/$KUBECONFIG_FILE"
-    echo "==> helm uninstall kratos/hydra"
-    helm uninstall kratos hydra -n "$DEV_AUTH_NS" >/dev/null 2>&1 || true
-    echo "==> deleting namespaces $DEV_AUTH_NS $DEV_NS"
-    # Only this environment's own two namespaces, never the shared cluster's
-    # auth/bex-system, never another workstream's dev-M.
-    kubectl delete namespace "$DEV_AUTH_NS" "$DEV_NS" --ignore-not-found --wait=false
-  else
-    echo "no kubeconfig at $KUBECONFIG_FILE — nothing to delete in-cluster"
+  echo "==> deleting $DEV_NS and the stack's workspace namespaces, the services and datastores in them first"
+  # The operator clears up after each resource (builds, images, certificates) and
+  # may do so only while the RoleBindings of its namespace are there. So a
+  # namespace goes once its resources are gone, and one that is stuck stays.
+  kinds="$(kubectl get crd -o jsonpath='{range .items[?(@.spec.group=="app.bex.co")]}{.metadata.name},{end}')"
+  # shellcheck disable=SC2016 # expanded by the inner shell
+  if ! printf '%s\n' "$DEV_NS" "$workspaces" | xargs -P 8 -n 1 sh -c '
+    kubectl -n "$2" delete "$1" --all --timeout=180s >/dev/null &&
+      kubectl delete namespace "$2" --ignore-not-found --wait=false' _ "${kinds%,}"; then
+    echo "error: a namespace still holds resources that the operator has not cleared up; run 'bash scripts/dev-env.sh $N down' again" >&2
+    exit 1
   fi
 
   echo "dev-$N down. Namespace deletion continues in the background (kubectl get ns to watch)."

@@ -56,7 +56,7 @@ bash scripts/dev-env.sh 1 up      # idempotent: creates namespaces, CNPG Cluster
                                # mailpit, kratos+hydra (helm), port-forwards,
                                # and a local bex-api
 bash scripts/dev-env.sh 1 status  # pod status + http health checks
-bash scripts/dev-env.sh 1 down    # kills local processes, deletes both namespaces
+bash scripts/dev-env.sh 1 down    # kills local processes, deletes both namespaces and those of this stack's workspaces
 ```
 
 Then start the dashboard separately (kept out of `dev-env.sh 1 up` so it stays in the

@@ -42,9 +42,10 @@ tools/expo-mcp (`npm ci --prefix tools/expo-mcp --ignore-scripts`).
 In the simulator, type and key post events through macOS, which needs the
 terminal's Accessibility permission. They bring the device's window and
 Simulator.app to the front, stop as soon as another app takes it, and exit 1 when
-the device has no window there. Keys go to the Simulator process alone, so a
-password can never land in another window. On a locked Mac, or behind a password
-dialog, they exit 1: unlocking it or answering the dialog is the user's to do.
+the device has no window there or its I/O > Keyboard > Connect Hardware Keyboard
+is off. Keys go to the Simulator process alone, so a password can never land in
+another window. On a locked Mac, or behind a password dialog, they exit 1:
+unlocking it or answering the dialog is the user's to do.
 
 With QA_ANDROID_SERIAL=emulator-PORT, type goes to that Android emulator instead,
 through adb, so on a locked Mac too. It first turns off the emulator's setting
@@ -295,7 +296,21 @@ def require_keyboard():
                       "the user must answer or close the dialog, or turn that off")
 
 
+def require_hardware_keyboard(device):
+    """With this setting of the device off, the Simulator drops our keys without an error."""
+    # From `defaults`, which follows the menu at once: the preferences file lags, and so does the menu's check mark while
+    # another app is in front. A device whose setting was never changed has no entry, and it is on.
+    result = run("defaults", "export", "com.apple.iphonesimulator", "-")
+    if result.returncode:
+        raise Failure("defaults could not read the Simulator's settings")
+    preferences = plistlib.loads(result.stdout).get("DevicePreferences", {}).get(device["udid"], {})
+    if preferences.get("ConnectHardwareKeyboard") is False:
+        raise Failure(f"the hardware keyboard of {device['name']} is off, so nothing was typed; turn on I/O > Keyboard > "
+                      "Connect Hardware Keyboard in Simulator.app")
+
+
 def post_events(device, keys):
+    require_hardware_keyboard(device)
     # -e carries the script and stdin the events, so argv holds no typed text.
     job = json.dumps({"device": device["name"], "keys": keys})
     result = run("osascript", "-l", "JavaScript", "-e", JXA, input=job.encode())

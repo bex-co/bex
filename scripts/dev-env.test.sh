@@ -101,6 +101,9 @@ done
 assert "bex-api answers the per-N dashboard's origin" \
   "sed -n '/^start_api()/,/^}/p' scripts/dev-env.sh | grep -q 'BEX_API_CORS_ORIGIN=\"http://localhost:\$DASHBOARD_PORT\"'"
 
+assert "bex-api trusts the same clients of bex's own as in production" \
+  "[ \"\$(sed -n 's/^ *BEX_OAUTH_PLATFORM_CLIENTS=\"\(.*\)\"\$/\1/p' scripts/dev-env.sh)\" = \"\$(yq -r '.. | select(.name? == \"BEX_OAUTH_PLATFORM_CLIENTS\") | .value' lego/operator/config/api/deployment.yaml)\" ]"
+
 echo "==> what up writes in a new dev-N directory is never committable"
 # dev-1 to dev-10 carry a .gitignore of their own; a directory up creates does not.
 for f in .kubeconfig .pids/bex-api.pid logs/bex-api.log bin/bex-api .agent/ssh_host_ed25519_key \
@@ -300,33 +303,104 @@ done
 assert "the usage names the range that is accepted" \
   "devenv --help | grep -q 'workstream number 1-$max_n '"
 
-echo "==> down targets only its own N"
+# A throwaway copy of the harness for the subcommands that delete, never this
+# checkout's own dev-N: that one is often a live stack.
+fake_repo="$tmp/repo"
+mkdir -p "$fake_repo/scripts" "$fake_repo/bin"
+cp -R scripts/dev-env.sh scripts/lib "$fake_repo/scripts/"
+fake_devenv() { PATH="$fake_repo/bin:$PATH" FAKE="$fake_repo" bash "$fake_repo/scripts/dev-env.sh" "$@"; }
+
+echo "==> down takes its own stack's namespaces and no other's"
+# The shared cluster's workspaces, one "<namespace> <stack that labelled it>" a
+# line. Each delete is noted in calls.
+cat >"$fake_repo/bin/kubectl" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+args="$*"
+case "$args" in
+  "get namespaces -o name -l app.kubernetes.io/managed-by=bex-controlplane,app.bex.co/control-plane="*)
+    [ ! -f "$FAKE/unreachable" ] || { echo "connection refused" >&2; exit 1; }
+    awk -v stack="${args##*=}" '$2 == stack {print "namespace/" $1}' "$FAKE/namespaces" ;;
+  "get crd "*) printf 'apps.app.bex.co,databases.app.bex.co,' ;;
+  "-n "*" delete apps.app.bex.co,databases.app.bex.co --all "*)
+    echo "resources $2" >>"$FAKE/calls"
+    [ "$2" != "$(cat "$FAKE/stuck" 2>/dev/null)" ] || { echo "timed out waiting for the condition on apps/web" >&2; exit 1; } ;;
+  "delete namespace "*)
+    echo "namespace $3" >>"$FAKE/calls" ;;
+  *) echo "unexpected: kubectl $*" >&2; exit 64 ;;
+esac
+FAKE
+printf '#!/bin/sh\nexit 0\n' >"$fake_repo/bin/helm"
+chmod +x "$fake_repo/bin/kubectl" "$fake_repo/bin/helm"
+fake_stack() { # N  -> a stack that is up, on a cluster it shares with others
+  mkdir -p "$fake_repo/.pm/w$1/dev-$1/.pids"
+  : >"$fake_repo/.pm/w$1/dev-$1/.kubeconfig"
+  rm -f "$fake_repo"/{calls,stuck,unreachable}
+  : >"$fake_repo/calls"
+  for other in 1 2 3 6 7 10 36; do
+    printf 'tea-%s dev-%s\ntea-%s-sandbox dev-%s\n' "$other" "$other" "$other" "$other"
+  done >"$fake_repo/namespaces"
+  echo "tea-unlabelled" >>"$fake_repo/namespaces"
+}
+deleted() { sed -n 's/^namespace //p' "$fake_repo/calls" | sort | tr '\n' ' '; }
 for n in 2 7 36; do
+  fake_stack "$n"
   # shellcheck disable=SC2034 # read inside the eval'd assert conditions below
-  plan="$(devenv "$n" down --dry-run)"
+  plan="$(fake_devenv "$n" down --dry-run)"
   assert "dev-$n down names its own namespaces" "printf '%s' \"\$plan\" | grep -q 'would delete namespaces: dev-$n-auth dev-$n$'"
   # Nothing shared, and no other workstream's namespace, may appear anywhere in
   # the plan — this is the cross-N leakage guard.
+  assert "dev-$n down names its two workspace namespaces and no other's" \
+    "[ \"\$(grep -oE 'tea-.*' <<<\"\$plan\" | tr '\n' ' ')\" = 'tea-$n tea-$n-sandbox ' ]"
   for other in 1 3 5 6 9 10; do
-    [ "$other" = "$n" ] && continue
     assert "dev-$n down does not mention dev-$other" "! printf '%s' \"\$plan\" | grep -qE '(^| )dev-$other( |-auth|$)'"
   done
   # The shared cluster's own `auth` namespace, as a bare word — dev-N-auth must
   # not trip this, which is why the boundary is explicit.
   assert "dev-$n down does not mention the shared auth namespace" "! printf '%s' \"\$plan\" | grep -qE '(^| )auth( |$)'"
   assert "dev-$n down does not mention bex-system" "! printf '%s' \"\$plan\" | grep -q 'bex-system'"
+  assert "dev-$n down --dry-run deletes nothing" "[ ! -s '$fake_repo/calls' ]"
+
+  sleep 60 &
+  api=$!
+  echo "$api" >"$fake_repo/.pm/w$n/dev-$n/.pids/bex-api.pid"
+  fake_devenv "$n" down >/dev/null
+  assert "dev-$n down stops its bex-api" "! kill -0 $api 2>/dev/null"
+  assert "dev-$n down deletes its own namespaces and its workspaces'" \
+    "[ \"\$(deleted)\" = 'dev-$n dev-$n-auth tea-$n tea-$n-sandbox ' ]"
+  for ns in "dev-$n" "tea-$n" "tea-$n-sandbox"; do
+    assert "$ns goes after the resources in it" \
+      "[ \"\$(grep -E ' $ns\$' '$fake_repo/calls' | tr '\n' ' ')\" = 'resources $ns namespace $ns ' ]"
+  done
 done
+
+fake_stack 7
+echo tea-7 >"$fake_repo/stuck"
+rc=0
+out="$(fake_devenv 7 down 2>&1)" || rc=$?
+assert "a namespace whose resources are stuck stays, and only that one" \
+  "[ $rc -eq 1 ] && [ \"\$(deleted)\" = 'dev-7 dev-7-auth tea-7-sandbox ' ]"
+assert "the failure names the resource and the next step" \
+  "[[ \$out == *'apps/web'*\"run 'bash scripts/dev-env.sh 7 down' again\"* ]]"
+fake_stack 7
+: >"$fake_repo/unreachable"
+for arg in "" --dry-run; do
+  rc=0
+  # shellcheck disable=SC2086 # no argument when empty
+  out="$(fake_devenv 7 down $arg 2>&1)" || rc=$?
+  assert "down $arg fails when the workspaces cannot be listed, and deletes nothing" \
+    "[ $rc -ne 0 ] && [[ \$out == *'connection refused'* ]] && [ ! -s '$fake_repo/calls' ]"
+done
+rm "$fake_repo/.pm/w7/dev-7/.kubeconfig" "$fake_repo/unreachable"
+out="$(fake_devenv 7 down)"
+assert "a stack that never came up has nothing to delete" \
+  "[[ \$out == *'nothing to delete in-cluster'* ]] && [ ! -s '$fake_repo/calls' ]"
 
 echo "==> clean refuses while the environment is up"
 # Stand in for a live environment: a pid file pointing at a real running process
-# (this shell), in a throwaway dev-N tree: a copy of the harness under $tmp,
-# never this checkout's own .pm/w10/dev-10. That one is often a live stack,
-# which failed this test, or a stopped one, whose logs clean then deleted.
-fake_repo="$tmp/repo"
-mkdir -p "$fake_repo/scripts" "$fake_repo/.pm/w10/dev-10/.pids"
-cp -R scripts/dev-env.sh scripts/lib "$fake_repo/scripts/"
+# (this shell).
 fake_env="$fake_repo/.pm/w10/dev-10"
-fake_devenv() { bash "$fake_repo/scripts/dev-env.sh" "$@"; }
+mkdir -p "$fake_env/.pids"
 echo $$ >"$fake_env/.pids/test-fixture.pid"
 set +e
 out="$(fake_devenv 10 clean 2>&1)"

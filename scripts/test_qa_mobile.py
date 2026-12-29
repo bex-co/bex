@@ -77,6 +77,15 @@ import os, pathlib, sys
 assert sys.argv[1:] == ["-o", "comm=", "-p", "99994"], sys.argv
 print((pathlib.Path(os.environ["FAKE"]) / "holder").read_text())
 '''
+# Settings of the Simulator: another device's keyboard is off, and FAKE_KEYBOARD is this one's setting.
+DEFAULTS = r'''#!/usr/bin/env python3
+import os, plistlib, sys
+assert sys.argv[1:] == ["export", "com.apple.iphonesimulator", "-"], sys.argv
+devices = {"UDID-2": {"ConnectHardwareKeyboard": False}}
+if "FAKE_KEYBOARD" in os.environ:
+    devices["UDID-1"] = {"ConnectHardwareKeyboard": os.environ["FAKE_KEYBOARD"] == "on"}
+sys.stdout.buffer.write(plistlib.dumps({"DevicePreferences": devices}))
+'''
 LSOF = r'''#!/usr/bin/env python3
 import os, sys
 assert sys.argv[1:4] == ["-a", "-U", "-p"], sys.argv
@@ -190,8 +199,8 @@ class QAMobileTest(unittest.TestCase):
         (self.root / "type/Contents/Resources/profile.plist").write_text(
             '<?xml version="1.0"?><plist version="1.0"><dict><key>mainScreenScale</key><real>3</real></dict></plist>')
         for name, body in {"xcrun": XCRUN, "osascript": RECORDER, "sips": RECORDER, "node": NODE,
-                           "ioreg": IOREG, "ps": PS, "lsof": LSOF, "xcodebuild": XCODEBUILD, "adb": ADB,
-                           "../android/input": ANDROID, "../android/settings": ANDROID}.items():
+                           "ioreg": IOREG, "ps": PS, "lsof": LSOF, "defaults": DEFAULTS, "xcodebuild": XCODEBUILD,
+                           "adb": ADB, "../android/input": ANDROID, "../android/settings": ANDROID}.items():
             stub = self.root / "bin" / name
             stub.write_text(body)
             stub.chmod(0o755)
@@ -470,6 +479,17 @@ class QAMobileTest(unittest.TestCase):
             self.assertEqual(result.returncode, code, meanwhile)
             self.assertEqual("iTerm2 shows a password dialog or has secure" in result.stderr, bool(code))
             self.assertEqual("typed" in result.stdout, not code)
+
+    def test_a_simulator_whose_hardware_keyboard_is_off_gets_no_events_and_the_menu_item_is_named(self):
+        for command in (("type", "x"), ("key", "return")):
+            result = self.helper(*command, FAKE_KEYBOARD="off")
+            self.assertEqual(result.returncode, 1, command)
+            self.assertIn("turn on I/O > Keyboard > Connect Hardware Keyboard", result.stderr)
+            self.assertNotIn("typed", result.stdout)
+        self.assertFalse((self.root / "osascript.json").exists())
+        self.assertEqual(self.helper("tap", "1", "2", FAKE_KEYBOARD="off").returncode, 0)
+        for env in ({"FAKE_KEYBOARD": "on"}, {}):  # no entry until the setting is first changed
+            self.assertEqual(self.helper("type", "x", **env).returncode, 0, env)
 
     def test_a_lock_or_a_dialog_that_comes_while_typing_is_named(self):
         (self.root / "front").write_text(OTHER)

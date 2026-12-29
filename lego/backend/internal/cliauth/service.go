@@ -360,7 +360,7 @@ func (s *Service) revoke(w http.ResponseWriter, r *http.Request) {
 
 // isPlatformHumanClient reports whether clientID is one of bex's own apps, whose
 // logout ends its grant here. They are the clients of the deployed registry
-// (BEX_OAUTH_PLATFORM_CLIENTS), written out because a local stack sets none.
+// (BEX_OAUTH_PLATFORM_CLIENTS), written out because a server may set none.
 func isPlatformHumanClient(clientID string) bool {
 	switch clientID {
 	case RenderCLIClientID, MobileClientID, DesktopClientID:
