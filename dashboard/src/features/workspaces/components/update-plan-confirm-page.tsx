@@ -66,7 +66,8 @@ export function UpdatePlanConfirmPage({
   const navigate = useNavigate();
   const { currentWorkspace, loading } = useWorkspace();
   const capabilities = useCapabilities();
-  const { billing, change, apply } = useUpdatePlanPage(
+  const { returnPath, billing, change, apply } = useUpdatePlanPage(
+    "/billing/update-plan-confirm",
     search.next,
     t("workspaces.updatePlanError"),
   );
@@ -86,7 +87,7 @@ export function UpdatePlanConfirmPage({
     void navigate({
       to: "/billing/update-plan",
       search: { next: search.next },
-      state: (prev) => prev,
+      state: (prev) => ({ ...prev, afterPlanUpdate: returnPath }),
     });
 
   if (!currentWorkspace) {

@@ -62,6 +62,7 @@ export function UpdatePlanPage({ search }: { search: UpdatePlanSearch }) {
   const { currentWorkspace, workspaces, loading } = useWorkspace();
   const capabilities = useCapabilities();
   const { returnPath, billing, change, leave, apply } = useUpdatePlanPage(
+    "/billing/update-plan",
     search.next,
     t("workspaces.updatePlanServerError"),
   );

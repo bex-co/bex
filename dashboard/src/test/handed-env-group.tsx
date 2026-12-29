@@ -11,7 +11,7 @@ import { useHandedEnvGroupContents } from "@/features/env-groups/hooks/use-hande
 /** What New Environment Group reads when opened with a navigation's `state`. */
 export function handedFor(state: HistoryState) {
   const history = createMemoryHistory();
-  history.replace("/", state);
+  history.replace("/new/env-group", state);
   const router = createRouter({ routeTree: createRootRoute(), history });
   return renderHook(() => useHandedEnvGroupContents(), {
     wrapper: ({ children }) => (

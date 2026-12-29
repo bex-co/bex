@@ -1,6 +1,5 @@
 import { useMemo } from "react";
-import { useRouterState } from "@tanstack/react-router";
-import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import { useOwnHistoryState } from "@/common/hooks/use-own-history-state";
 import type { DotenvEntry } from "@/features/services/lib/dotenv-import";
 
 /** A secret file handed to New Environment Group. */
@@ -57,22 +56,19 @@ export function newEnvGroupWith({
 }
 
 /**
- * The contents handed to New Environment Group, or null when there are none: a
- * pasted link, a reload, or contents since forgotten. The state lives in the
- * browser's history, which the server render cannot see, so until the page has
- * hydrated it is `undefined` (not yet known).
+ * The contents handed to New Environment Group, null when there are none (a
+ * pasted link, a reload, or contents since forgotten), or `undefined` while
+ * that is not yet known.
  */
 export function useHandedEnvGroupContents():
   HandedEnvGroupContents | null | undefined {
-  const hydrated = useIsHydrated();
-  const handoff = useRouterState({
-    select: (s) => s.location.state.envGroupHandoff,
-  });
+  const state = useOwnHistoryState("/new/env-group");
+  const handoff = state?.envGroupHandoff;
   const handed = useMemo(() => {
     const contents = handoff ? handedContents.get(handoff) : undefined;
     return contents && contents.envVars.length + contents.secretFiles.length > 0
       ? contents
       : null;
   }, [handoff]);
-  return hydrated ? handed : undefined;
+  return state && handed;
 }

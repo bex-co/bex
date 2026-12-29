@@ -14,8 +14,13 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useRouterState: ({
     select,
   }: {
-    select: (state: { location: { state: unknown } }) => unknown;
-  }) => select({ location: { state: historyState.current } }),
+    select: (state: {
+      location: { pathname: string; state: unknown };
+    }) => unknown;
+  }) =>
+    select({
+      location: { pathname: "/new/env-group", state: historyState.current },
+    }),
 }));
 
 const query = vi.hoisted(() => vi.fn(async () => ({ data: {} })));

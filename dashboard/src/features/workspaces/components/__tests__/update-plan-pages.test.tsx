@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -224,7 +224,13 @@ import {
 /** The plan pages' validated search, as their routes hand it over. */
 const useRouteSearch = () => useSearch({ strict: false }) as UpdatePlanSearch;
 
-async function renderAt(href: string, state?: HistoryState) {
+/** The plan pages and the pages they are left for; `/webhooks` finishes
+ *  loading when `webhooksLoad` does. */
+async function renderAt(
+  href: string,
+  state?: HistoryState,
+  webhooksLoad?: Promise<void>,
+) {
   const rootRoute = createRootRoute();
   const planRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -250,6 +256,7 @@ async function renderAt(href: string, state?: HistoryState) {
     createRoute({
       getParentRoute: () => rootRoute,
       path,
+      loader: () => (path === "/webhooks" ? webhooksLoad : undefined),
       component: () => <p>landed on {path}</p>,
     }),
   );
@@ -503,6 +510,41 @@ describe("/billing/update-plan", () => {
 
     await user.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(router.state.location.pathname).toBe(landing));
+  });
+
+  it("still cancels back to what the link handed over while another page loads", async () => {
+    const user = userEvent.setup();
+    const router = await renderAt(
+      "/billing/update-plan",
+      { afterPlanUpdate: "/billing" },
+      new Promise(() => {}),
+    );
+    await screen.findByRole("button", { name: "Cancel" });
+
+    act(() => void router.navigate({ to: "/webhooks" }));
+    expect(router.state.location.pathname).toBe("/webhooks");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/billing"),
+    );
+  });
+
+  it("cancels back to it too after the confirmation's Back was pressed while another page loads", async () => {
+    const user = userEvent.setup();
+    const router = await renderAt(
+      "/billing/update-plan-confirm?plan=hobby",
+      { afterPlanUpdate: "/billing" },
+      new Promise(() => {}),
+    );
+    await screen.findByRole("button", { name: "Back" });
+
+    act(() => void router.navigate({ to: "/webhooks" }));
+    expect(router.state.location.pathname).toBe("/webhooks");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/billing"),
+    );
   });
 
   it("tells a member who cannot change the plan why, and lets them choose nothing", async () => {

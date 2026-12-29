@@ -38,7 +38,10 @@ export function NewEnvGroupPage({
 }) {
   // The handed contents are known only once the page has hydrated, so the
   // form starts again with them if they arrive after a server render.
-  const handed = useHandedEnvGroupContents();
+  const contents = useHandedEnvGroupContents();
+  // Never those of the workspace page an environment's page was opened from,
+  // which the router still names as the last one shown.
+  const handed = scope ? null : contents;
   return (
     <NewEnvGroupForm
       key={handed ? "handed" : "blank"}
