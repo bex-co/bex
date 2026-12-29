@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
@@ -16,21 +16,30 @@ import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useUnsavedFieldWarning } from "@/common/providers/unsaved-changes-context";
 import { disabledReasonText } from "@/features/webhooks/lib/disabled-reason";
 import { editablePickerEventTypes } from "@/features/webhooks/event-catalog";
 import { WebhookEventPickerField } from "@/features/webhooks/components/webhook-event-picker-field";
+import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import { useDeleteWebhook } from "@/features/webhooks/hooks/use-delete-webhook";
 import { useSetWebhookEnabled } from "@/features/webhooks/hooks/use-set-webhook-enabled";
-import { useUpdateWebhook } from "@/features/webhooks/hooks/use-update-webhook";
+import {
+  useUpdateWebhook,
+  type WebhookUpdate,
+} from "@/features/webhooks/hooks/use-update-webhook";
 import { useWebhookEventTypes } from "@/features/webhooks/hooks/use-webhook-event-types";
 import { useWebhookSigningSecret } from "@/features/webhooks/hooks/use-webhook-signing-secret";
-import { useWebhookFormFeedback } from "@/features/webhooks/hooks/use-webhook-form-feedback";
-import { hasFieldErrors } from "@/features/webhooks/lib/validation";
+import {
+  useWebhookMutationFeedback,
+  useWebhookValidationMessages,
+} from "@/features/webhooks/hooks/use-webhook-form-feedback";
+import {
+  webhookNameError,
+  webhookUrlError,
+} from "@/features/webhooks/lib/validation";
 import { useWebhooks } from "@/features/webhooks/hooks/use-webhooks";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { WebhookUrlNotice } from "@/features/webhooks/components/webhook-url-notice";
 import { isUnreachableWebhookDestination } from "@/features/webhooks/lib/unreachable-destination";
+import type { WebhookFormField } from "@/features/webhooks/lib/errors";
 import type { WebhookEndpointView } from "@/features/webhooks/types";
 
 const MASKED_SECRET = "••••••••••••••••••••••••••••••••";
@@ -104,6 +113,21 @@ function sameSet(a: Set<string>, b: string[]): boolean {
   return a.size === b.length && b.every((item) => a.has(item));
 }
 
+/** The picker's choice: every event (saved as `[]`), or the checked ones. */
+interface EventsChoice {
+  all: boolean;
+  checked: Set<string>;
+}
+
+type SavedField = Exclude<WebhookFormField, "form">;
+
+/**
+ * Render's webhook Settings: Status saves on its switch, Name and Endpoint
+ * URL are `RowInput`s that each save alone (w22/162), and Subscribed Events
+ * is an open picker with its own Save changes. Every untouched field follows
+ * the saved webhook, so a page left open never offers to write an old value
+ * back, and each save sends only its own field.
+ */
 export function WebhookSettingsCard({
   endpoint,
 }: {
@@ -130,85 +154,80 @@ export function WebhookSettingsCard({
   const { canManage, loaded: capabilitiesLoaded } = useCapabilities();
   // Fail-closed: confirmed denial keeps manageRequired; unknown never enables writes.
 
-  const [name, setName] = useState(endpoint.name);
-  const [url, setUrl] = useState(endpoint.url);
-  const [checked, setChecked] = useState<Set<string>>(
-    () => new Set(endpoint.eventTypes),
-  );
-  const [allEvents, setAllEvents] = useState(
-    () => endpoint.eventTypes.length === 0,
-  );
-  const {
-    errors,
-    nameRef,
-    urlRef,
-    eventsRef,
-    formErrorRef,
-    validate,
-    clearField,
-  } = useWebhookFormFeedback({
+  const messages = useWebhookValidationMessages();
+  // A refusal belongs to the field whose save drew it.
+  const [lastSaved, setLastSaved] = useState<SavedField | null>(null);
+  const refusal = useWebhookMutationFeedback(
     mutationError,
-    fallbackMessage: t("webhooks.updateError"),
-    clearMutationError: clearError,
-  });
+    t("webhooks.updateError"),
+  );
+  const refusedFor = (field: SavedField) =>
+    lastSaved === field ? (refusal?.message ?? null) : null;
+
+  // null follows the saved events, so an untouched picker shows a change
+  // made elsewhere and is never sent.
+  const [eventsDraft, setEventsDraft] = useState<EventsChoice | null>(null);
+  const [eventsRequired, setEventsRequired] = useState(false);
+  const eventsRef = useRef<HTMLDivElement>(null);
+  const events = useMemo<EventsChoice>(
+    () =>
+      eventsDraft ?? {
+        all: endpoint.eventTypes.length === 0,
+        checked: new Set(endpoint.eventTypes),
+      },
+    [endpoint.eventTypes, eventsDraft],
+  );
   const editableEventTypes = useMemo(
     () => editablePickerEventTypes(eventTypes, endpoint.eventTypes),
     [endpoint.eventTypes, eventTypes],
   );
   const pickerValue = useMemo(
-    () => (allEvents ? new Set(editableEventTypes) : checked),
-    [allEvents, checked, editableEventTypes],
+    () => (events.all ? new Set(editableEventTypes) : events.checked),
+    [events, editableEventTypes],
   );
-  const targetEventTypes = allEvents ? [] : [...checked];
-
-  const nameChanged = name !== endpoint.name;
-  const urlChanged = url !== endpoint.url;
-  // Render asks before leaving an edited Name or Endpoint URL, not after a
-  // change to Subscribed Events (w39/m4).
-  useUnsavedFieldWarning(
-    nameChanged && !saving,
-    t("webhooks.fieldName"),
-    "webhook-settings-name",
+  const eventsDirty = !sameSet(
+    events.all ? new Set<string>() : events.checked,
+    endpoint.eventTypes,
   );
-  useUnsavedFieldWarning(
-    urlChanged && !saving,
-    t("webhooks.fieldUrl"),
-    "webhook-settings-url",
-  );
-
-  const dirty =
-    nameChanged ||
-    urlChanged ||
-    !sameSet(new Set(targetEventTypes), endpoint.eventTypes);
   const catalogReady = !typesLoading && !typesError && eventTypes.length > 0;
-  const canSave = dirty && catalogReady && canManage && !saving;
+  const canSaveEvents = eventsDirty && catalogReady && canManage && !saving;
+  // An events save's refusal sits under the picker when it names the events,
+  // and under Save changes when it is about the whole webhook.
+  const eventsRefusal = lastSaved === "events" ? refusal : null;
+  const eventsError = eventsRequired
+    ? messages.eventsRequired
+    : eventsRefusal?.field === "events"
+      ? eventsRefusal.message
+      : null;
+  const eventsFormError =
+    eventsRefusal && eventsRefusal.field !== "events"
+      ? eventsRefusal.message
+      : null;
 
-  async function handleSave() {
-    const valid = validate({
-      name,
-      url,
-      selectedEventCount: allEvents ? editableEventTypes.length : checked.size,
-      existingNames: endpoints
-        .filter((candidate) => candidate.id !== endpoint.id)
-        .map((candidate) => candidate.name),
-      currentName: endpoint.name,
-    });
-    if (!valid) return;
-    if (!canSave) return;
-    // Send only what changed — the backend's Update keeps omitted fields
-    // (service.Update's merge), same semantics as REST PATCH.
-    const accepted = await update(endpoint.id, {
-      ...(nameChanged ? { name: name.trim() } : {}),
-      ...(urlChanged ? { url: url.trim() } : {}),
-      ...(!sameSet(new Set(targetEventTypes), endpoint.eventTypes)
-        ? { eventTypes: targetEventTypes }
-        : {}),
-    });
-    if (!accepted) return;
-    // Show what the server stored (it trims), so a padded draft goes clean —
-    // but never over an edit typed while the save was in flight (w4/271).
-    setName((current) => (current === name ? accepted.name : current));
-    setUrl((current) => (current === url ? accepted.url : current));
+  /** Saves one field; true once the server stored it. */
+  async function save(field: SavedField, patch: WebhookUpdate) {
+    setLastSaved(field);
+    return (await update(endpoint.id, patch)) !== null;
+  }
+
+  async function saveEvents() {
+    if (!events.all && events.checked.size === 0) {
+      setEventsRequired(true);
+      eventsRef.current?.focus();
+      return;
+    }
+    if (!canSaveEvents) return;
+    const eventTypes = events.all ? [] : [...events.checked];
+    if (await save("events", { eventTypes })) {
+      setEventsDraft(null);
+    }
+  }
+
+  /** A row's Cancel, or its save landing, ends what its last save said. */
+  function rowClosed(field: SavedField) {
+    return (draft: string | null) => {
+      if (draft === null && lastSaved === field) clearError();
+    };
   }
 
   async function handleDelete() {
@@ -224,11 +243,6 @@ export function WebhookSettingsCard({
       {!canManage && capabilitiesLoaded ? (
         <p className="text-muted-foreground text-sm" role="status">
           {t("webhooks.manageRequired")}
-        </p>
-      ) : null}
-      {hasFieldErrors(errors) ? (
-        <p className="text-destructive text-sm" role="alert">
-          {t("webhooks.formErrorsSummary")}
         </p>
       ) : null}
       <Card>
@@ -257,75 +271,47 @@ export function WebhookSettingsCard({
               }
             />
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="webhook-settings-name">
-              {t("webhooks.fieldName")}
-            </Label>
-            <p className="text-muted-foreground text-sm">
-              {t("webhooks.fieldNameHelp")}
-            </p>
-            <Input
-              id="webhook-settings-name"
-              ref={nameRef}
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                clearField("name");
-              }}
-              autoComplete="off"
-              disabled={!canManage}
-              aria-invalid={!!errors.name}
-              aria-describedby={
-                errors.name ? "webhook-settings-name-error" : undefined
-              }
-            />
-            {errors.name ? (
-              <p
-                id="webhook-settings-name-error"
-                className="text-destructive text-sm"
-              >
-                {errors.name}
-              </p>
-            ) : null}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="webhook-settings-url">
-              {t("webhooks.fieldUrl")}
-            </Label>
-            <p className="text-muted-foreground text-sm">
-              {t("webhooks.fieldUrlHelp")}
-            </p>
-            <Input
-              id="webhook-settings-url"
-              ref={urlRef}
-              value={url}
-              onChange={(e) => {
-                setUrl(e.target.value);
-                clearField("url");
-              }}
-              autoComplete="off"
-              inputMode="url"
-              disabled={!canManage}
-              aria-invalid={!!errors.url}
-              aria-describedby={
-                errors.url
-                  ? "webhook-settings-url-error"
-                  : isUnreachableWebhookDestination(url)
-                    ? "webhook-settings-url-notice"
-                    : undefined
-              }
-            />
-            {errors.url ? (
-              <p
-                id="webhook-settings-url-error"
-                className="text-destructive text-sm"
-              >
-                {errors.url}
-              </p>
-            ) : isUnreachableWebhookDestination(url) ? (
-              <WebhookUrlNotice id="webhook-settings-url-notice" />
-            ) : null}
-          </div>
+          <EditableFieldRow
+            label={t("webhooks.fieldName")}
+            hint={t("webhooks.fieldNameHelp")}
+            value={endpoint.name}
+            editLabel={t("webhooks.nameEdit")}
+            busy={saving}
+            disabled={!canManage}
+            validate={(draft) =>
+              webhookNameError(
+                {
+                  name: draft,
+                  existingNames: endpoints
+                    .filter((candidate) => candidate.id !== endpoint.id)
+                    .map((candidate) => candidate.name),
+                  currentName: endpoint.name,
+                },
+                messages,
+              )
+            }
+            saveError={refusedFor("name")}
+            onDraftChange={rowClosed("name")}
+            onSave={(name) => save("name", { name })}
+          />
+          <EditableFieldRow
+            label={t("webhooks.fieldUrl")}
+            hint={t("webhooks.fieldUrlHelp")}
+            value={endpoint.url}
+            editLabel={t("webhooks.urlEdit")}
+            busy={saving}
+            disabled={!canManage}
+            validate={(draft) => webhookUrlError(draft, messages)}
+            // w21/046: an unreachable destination is noted, and still saves.
+            describe={(url) =>
+              isUnreachableWebhookDestination(url)
+                ? t("webhooks.destinationUnreachableNotice")
+                : null
+            }
+            saveError={refusedFor("url")}
+            onDraftChange={rowClosed("url")}
+            onSave={(url) => save("url", { url })}
+          />
           <WebhookSecretField webhookId={endpoint.id} />
         </CardContent>
       </Card>
@@ -336,7 +322,7 @@ export function WebhookSettingsCard({
           <CardDescription>{t("webhooks.fieldEventsHelp")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div ref={eventsRef} tabIndex={-1} aria-invalid={!!errors.events}>
+          <div ref={eventsRef} tabIndex={-1} aria-invalid={!!eventsError}>
             <WebhookEventPickerField
               eventTypes={editableEventTypes}
               loading={typesLoading}
@@ -344,43 +330,43 @@ export function WebhookSettingsCard({
               retry={retryTypes}
               value={pickerValue}
               onChange={(next) => {
-                const selectedAll =
+                const all =
                   editableEventTypes.length > 0 &&
                   editableEventTypes.every((type) => next.has(type));
-                setAllEvents(selectedAll);
-                setChecked(selectedAll ? new Set() : next);
-                clearField("events");
+                setEventsDraft({ all, checked: all ? new Set() : next });
+                setEventsRequired(false);
+                if (lastSaved === "events") clearError();
               }}
               disabled={saving || !canManage}
               describedBy={
-                errors.events ? "webhook-settings-events-error" : undefined
+                eventsError ? "webhook-settings-events-error" : undefined
               }
             />
           </div>
-          {errors.events ? (
+          {eventsError ? (
             <p
               id="webhook-settings-events-error"
               className="text-destructive text-sm"
             >
-              {errors.events}
+              {eventsError}
             </p>
           ) : null}
           {canManage ? (
             <div className="flex justify-end">
-              <Button onClick={() => void handleSave()} disabled={!canSave}>
-                {saving ? <Loader2 className="animate-spin" /> : null}
+              <Button
+                onClick={() => void saveEvents()}
+                disabled={!canSaveEvents}
+              >
+                {saving && lastSaved === "events" ? (
+                  <Loader2 className="animate-spin" />
+                ) : null}
                 {t("webhooks.saveChanges")}
               </Button>
             </div>
           ) : null}
-          {errors.form ? (
-            <p
-              ref={formErrorRef}
-              tabIndex={-1}
-              className="text-destructive text-sm"
-              role="alert"
-            >
-              {errors.form}
+          {eventsFormError ? (
+            <p className="text-destructive text-sm" role="alert">
+              {eventsFormError}
             </p>
           ) : null}
         </CardContent>

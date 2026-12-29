@@ -88,12 +88,12 @@ const deOrganizations: Record<string, string> = {
   "organizations.nameTitle": "Name der Organisation",
   "organizations.nameDescription":
     "Erscheint für alle in der Organisation im Workspace-Menü.",
-  "organizations.nameSave": "Speichern",
   "organizations.nameSaved": "Die Organisation heißt jetzt {name}.",
   "organizations.renameFailed":
     "Die Organisation konnte nicht umbenannt werden.",
   "organizations.nameOwnerOnly":
     "Nur Inhaber können die Organisation umbenennen.",
+  "organizations.nameEdit": "Namen der Organisation bearbeiten",
   "organizations.auditTitle": "Audit-Logs",
   "organizations.auditDescription":
     "Exportiere die eigenen Ereignisse der Organisation, etwa zu Mitgliedern, Workspaces und Einstellungen, als CSV. Sie stehen in keinem Workspace-Log, und jeder Export umfasst höchstens {days} Tage.",

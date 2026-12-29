@@ -335,9 +335,6 @@ export function OrganizationSecurityOwnerOnly() {
   );
 }
 
-/** The name row: the field and, for an Owner, Save beside it. */
-export const NAME_ROW_CLASS = "flex flex-col gap-3 sm:flex-row sm:items-end";
-
 /** The org API keys table's columns (Render's Name, Key, Created, Last used). */
 const ORGANIZATION_KEY_COLUMNS = [
   "organizations.auditKeysColName",

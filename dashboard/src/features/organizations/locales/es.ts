@@ -87,12 +87,12 @@ const esOrganizations: Record<string, string> = {
   "organizations.nameTitle": "Nombre de la organización",
   "organizations.nameDescription":
     "Aparece en el menú de espacios de trabajo para todas las personas de la organización.",
-  "organizations.nameSave": "Guardar",
   "organizations.nameSaved": "La organización ahora se llama {name}.",
   "organizations.renameFailed":
     "No se pudo cambiar el nombre de la organización.",
   "organizations.nameOwnerOnly":
     "Solo los propietarios pueden cambiar el nombre de la organización.",
+  "organizations.nameEdit": "Editar el nombre de la organización",
   "organizations.auditTitle": "Registros de auditoría",
   "organizations.auditDescription":
     "Exporta como CSV los eventos propios de la organización, como miembros, espacios de trabajo y configuración. No están en el registro de ningún espacio de trabajo, y cada exportación abarca como máximo {days} días.",

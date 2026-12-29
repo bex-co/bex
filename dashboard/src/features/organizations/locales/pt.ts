@@ -85,11 +85,11 @@ const ptOrganizations: Record<string, string> = {
   "organizations.nameTitle": "Nome da organização",
   "organizations.nameDescription":
     "Aparece no menu de workspaces para todas as pessoas da organização.",
-  "organizations.nameSave": "Salvar",
   "organizations.nameSaved": "A organização agora se chama {name}.",
   "organizations.renameFailed": "Não foi possível renomear a organização.",
   "organizations.nameOwnerOnly":
     "Só proprietários podem renomear a organização.",
+  "organizations.nameEdit": "Editar o nome da organização",
   "organizations.auditTitle": "Logs de auditoria",
   "organizations.auditDescription":
     "Exporte como CSV os eventos da própria organização, como membros, workspaces e configurações. Eles não estão no log de nenhum workspace, e cada exportação cobre no máximo {days} dias.",

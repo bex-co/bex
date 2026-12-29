@@ -84,11 +84,11 @@ const ruOrganizations: Record<string, string> = {
   "organizations.nameTitle": "Название организации",
   "organizations.nameDescription":
     "Отображается в списке рабочих пространств у всех участников организации.",
-  "organizations.nameSave": "Сохранить",
   "organizations.nameSaved": "Организация переименована в {name}.",
   "organizations.renameFailed": "Не удалось переименовать организацию.",
   "organizations.nameOwnerOnly":
     "Переименовать организацию могут только владельцы.",
+  "organizations.nameEdit": "Изменить название организации",
   "organizations.auditTitle": "Журналы аудита",
   "organizations.auditDescription":
     "Экспортируйте в CSV события самой организации: участники, рабочие пространства, настройки. Их нет в журнале ни одного рабочего пространства, а один экспорт охватывает не более {days} дней.",

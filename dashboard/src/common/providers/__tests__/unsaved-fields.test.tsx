@@ -181,6 +181,7 @@ vi.mock("@/features/workspaces/hooks/use-workspace-email", async () => {
         loading: false,
         busy,
         error: null,
+        clearError: () => {},
         save: async (email: string) => {
           await save(email);
           workspaceEmail.email = email;
@@ -345,6 +346,15 @@ const choose =
   };
 const press = (name: string) => (user: User) =>
   user.click(screen.getByRole("button", { name }));
+/** Opens an editable row with its pencil, then types into it (w22/162). */
+const editRow =
+  (pencil: string, name: string, text: string) => async (user: User) => {
+    await press(pencil)(user);
+    await type(name, text)(user);
+  };
+/** An open row's Save changes, before any other card's of that name. */
+const saveRow = (user: User) =>
+  user.click(screen.getAllByRole("button", { name: "Save changes" })[0]!);
 
 interface Row {
   row: string;
@@ -362,18 +372,22 @@ const GUARDED: Row[] = [
     row: "webhook Name",
     ui: webhook,
     label: "Name",
-    edit: type("Name", "pager"),
+    edit: editRow("Edit webhook name", "Name", "pager"),
     revert: type("Name", WEBHOOK.name),
-    save: press("Save changes"),
+    save: saveRow,
   },
   {
     // Render calls it Endpoint URL; the dialog says what the page does.
     row: "webhook Endpoint URL",
     ui: webhook,
     label: "Endpoint URL",
-    edit: type("Endpoint URL", "https://example.com/new"),
+    edit: editRow(
+      "Edit endpoint URL",
+      "Endpoint URL",
+      "https://example.com/new",
+    ),
     revert: type("Endpoint URL", WEBHOOK.url),
-    save: press("Save changes"),
+    save: saveRow,
   },
   {
     row: "build source Name",
@@ -476,11 +490,9 @@ const GUARDED: Row[] = [
       </Stored>
     ),
     label: "Name",
-    edit: type("Name", "globex"),
-    revert: type("Name", WORKSPACE.name),
-    // The first Save is the name's; the Email row has the other.
-    save: (user) =>
-      user.click(screen.getAllByRole("button", { name: "Save" })[0]!),
+    edit: editRow("Edit workspace name", "Name", "globex"),
+    revert: press("Cancel"),
+    save: saveRow,
   },
   {
     row: "workspace email",
@@ -490,9 +502,9 @@ const GUARDED: Row[] = [
       </Stored>
     ),
     label: "Email",
-    edit: type("Email", "team@example.com"),
+    edit: editRow("Edit workspace email", "Email", "team@example.com"),
     revert: type("Email", "owner@example.com"),
-    save: press("Save"),
+    save: saveRow,
   },
   {
     row: "organization name",
@@ -504,9 +516,9 @@ const GUARDED: Row[] = [
       </Stored>
     ),
     label: "Name",
-    edit: type("Name", "Globex"),
+    edit: editRow("Edit organization name", "Name", "Globex"),
     revert: type("Name", "Acme"),
-    save: press("Save"),
+    save: saveRow,
   },
   {
     row: "billing email",
@@ -669,23 +681,35 @@ it("no form Render leaves unguarded registers a field", () => {
 
 describe("deleting what an edited field belongs to", () => {
   it.each([
-    ["webhook", webhook, "Delete", "sudo delete webhook slack-bot"],
+    [
+      "webhook",
+      webhook,
+      editRow("Edit webhook name", "Name", "renamed"),
+      "Delete",
+      "sudo delete webhook slack-bot",
+    ],
     [
       "build source",
       node,
+      type("Name", "renamed"),
       "Delete Build Source",
       "sudo delete build source shared-api",
     ],
-  ])("leaves a deleted %s without asking", async (_, ui, button, phrase) => {
-    const page = await renderGuarded(ui());
-    await type("Name", "renamed")(page.user);
-    await page.user.click(screen.getByRole("button", { name: button }));
-    const dialog = await screen.findByRole("alertdialog");
-    await page.user.type(within(dialog).getByRole("textbox"), phrase);
-    await page.user.click(within(dialog).getByRole("button", { name: button }));
-    expect(
-      await screen.findByRole("heading", { name: "Elsewhere" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Discard unsaved changes?")).toBeNull();
-  });
+  ])(
+    "leaves a deleted %s without asking",
+    async (_, ui, edit, button, phrase) => {
+      const page = await renderGuarded(ui());
+      await edit(page.user);
+      await page.user.click(screen.getByRole("button", { name: button }));
+      const dialog = await screen.findByRole("alertdialog");
+      await page.user.type(within(dialog).getByRole("textbox"), phrase);
+      await page.user.click(
+        within(dialog).getByRole("button", { name: button }),
+      );
+      expect(
+        await screen.findByRole("heading", { name: "Elsewhere" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Discard unsaved changes?")).toBeNull();
+    },
+  );
 });

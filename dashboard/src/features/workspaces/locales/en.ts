@@ -233,6 +233,16 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     message: "Enter a name of 1–100 characters without line breaks.",
     description: "Workspace name validation error",
   },
+  "workspaces.nameEdit": {
+    message: "Edit workspace name",
+    description:
+      "Accessible label for the workspace name row's pencil (w22/162)",
+  },
+  "workspaces.nameNoPermission": {
+    message: "Only workspace admins can rename the workspace.",
+    description:
+      "Why the workspace name is read-only for a member who is not an admin",
+  },
   "workspaces.fieldPlan": {
     message: "Plan",
     description: "Workspace plan field label (create picker + settings badge)",
@@ -304,6 +314,15 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the workspace email is disabled for a member who is not an admin",
   },
+  "workspaces.emailEdit": {
+    message: "Edit workspace email",
+    description:
+      "Accessible label for the workspace email row's pencil (w22/162)",
+  },
+  "workspaces.fieldEmailInvalid": {
+    message: "Please enter a valid email address",
+    description: "Workspace email row: the typed address is malformed",
+  },
   "workspaces.emailSaved": {
     message: "Workspace email set to {email}",
     description:
@@ -316,10 +335,6 @@ const enWorkspaces: Record<string, TranslationEntry> = {
   "workspaces.emailUnreadable": {
     message: "The workspace email could not be loaded.",
     description: "Shown when the workspace email could not be read",
-  },
-  "workspaces.renameSubmit": {
-    message: "Save",
-    description: "Workspace rename form submit button",
   },
   "workspaces.renameErrorTitle": {
     message: "Couldn't rename workspace",

@@ -84,10 +84,10 @@ const koOrganizations: Record<string, string> = {
   "organizations.nameTitle": "조직 이름",
   "organizations.nameDescription":
     "조직의 모든 사람에게 워크스페이스 드롭다운에 표시됩니다.",
-  "organizations.nameSave": "저장",
   "organizations.nameSaved": "조직 이름을 {name}(으)로 변경했습니다.",
   "organizations.renameFailed": "조직 이름을 변경하지 못했습니다.",
   "organizations.nameOwnerOnly": "소유자만 조직 이름을 변경할 수 있습니다.",
+  "organizations.nameEdit": "조직 이름 편집",
   "organizations.auditTitle": "감사 로그",
   "organizations.auditDescription":
     "멤버, 워크스페이스, 설정 등 조직 자체의 이벤트를 CSV로 내보냅니다. 이 이벤트는 어떤 워크스페이스 로그에도 없으며, 한 번에 최대 {days}일까지 내보낼 수 있습니다.",

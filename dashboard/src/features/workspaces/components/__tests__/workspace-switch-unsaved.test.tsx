@@ -300,8 +300,15 @@ const PAGES: {
   {
     page: "Workspace Settings",
     path: "/workspace/settings",
-    edit: async (user) =>
-      user.type(screen.getByRole("textbox", { name: "Name" }), "-edited"),
+    edit: async (user) => {
+      await user.click(
+        screen.getByRole("button", { name: "Edit workspace name" }),
+      );
+      await user.type(
+        screen.getByRole("textbox", { name: "Name" }),
+        "{End}-edited",
+      );
+    },
     edited: () => {
       const name = screen.getByRole("textbox", { name: "Name" });
       expect(name).toHaveValue("alpha-edited");
@@ -312,11 +319,15 @@ const PAGES: {
   {
     page: "a webhook",
     path: "/webhook/whk-1/settings",
-    edit: async (user) =>
-      user.type(
-        await screen.findByRole("textbox", { name: "Name" }),
-        "-edited",
-      ),
+    edit: async (user) => {
+      await user.click(
+        await screen.findByRole("button", { name: "Edit webhook name" }),
+      );
+      await user.type(
+        screen.getByRole("textbox", { name: "Name" }),
+        "{End}-edited",
+      );
+    },
     edited: () => {
       const name = screen.getByRole("textbox", { name: "Name" });
       expect(name).toHaveValue("deploys-edited");

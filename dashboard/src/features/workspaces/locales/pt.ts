@@ -71,6 +71,9 @@ const ptWorkspaces: Record<string, string> = {
   "workspaces.fieldNamePlaceholder": "ex.: acme-staging",
   "workspaces.fieldNameError":
     "Informe um nome de 1 a 100 caracteres, sem quebras de linha.",
+  "workspaces.nameEdit": "Editar o nome do workspace",
+  "workspaces.nameNoPermission":
+    "Somente administradores do workspace podem renomeá-lo.",
   "workspaces.fieldPlan": "Plano",
   "workspaces.createErrorTitle": "Não foi possível criar o workspace",
   "workspaces.createCancel": "Cancelar",
@@ -93,11 +96,12 @@ const ptWorkspaces: Record<string, string> = {
     "Os avisos são enviados apenas a um endereço verificado por um membro do workspace.",
   "workspaces.emailNoPermission":
     "Somente administradores do workspace podem alterar o e-mail dele.",
+  "workspaces.emailEdit": "Editar o e-mail do workspace",
+  "workspaces.fieldEmailInvalid": "Informe um endereço de e-mail válido",
   "workspaces.emailSaved": "O e-mail do workspace agora é {email}",
   "workspaces.emailError": "Não foi possível atualizar o e-mail do workspace",
   "workspaces.emailUnreadable":
     "Não foi possível carregar o e-mail do workspace.",
-  "workspaces.renameSubmit": "Salvar",
   "workspaces.renameErrorTitle": "Não foi possível renomear o workspace",
   "workspaces.renameSuccess": "Renomeado para {name}",
   "workspaces.renameError": "Não foi possível renomear o workspace",

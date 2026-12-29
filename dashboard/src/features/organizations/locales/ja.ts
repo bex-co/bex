@@ -85,10 +85,10 @@ const jaOrganizations: Record<string, string> = {
   "organizations.nameTitle": "組織名",
   "organizations.nameDescription":
     "組織のすべての人のワークスペースのドロップダウンに表示されます。",
-  "organizations.nameSave": "保存",
   "organizations.nameSaved": "組織名を {name} に変更しました。",
   "organizations.renameFailed": "組織名を変更できませんでした。",
   "organizations.nameOwnerOnly": "組織名を変更できるのはオーナーだけです。",
+  "organizations.nameEdit": "組織名を編集",
   "organizations.auditTitle": "監査ログ",
   "organizations.auditDescription":
     "メンバー、ワークスペース、設定など、組織そのもののイベントを CSV でエクスポートします。これらはどのワークスペースのログにも含まれず、1 回のエクスポートは最大 {days} 日分です。",

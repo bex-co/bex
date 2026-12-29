@@ -14,32 +14,13 @@ import {
   type WebhookValidationInput,
 } from "@/features/webhooks/lib/validation";
 
-export function useWebhookFormFeedback({
-  mutationError,
-  fallbackMessage,
-  clearMutationError,
-}: {
-  mutationError: Error | null;
-  fallbackMessage: string;
-  clearMutationError: () => void;
-}) {
+/** What a refused create or update says, and the field it belongs to. */
+export function useWebhookMutationFeedback(
+  mutationError: Error | null,
+  fallbackMessage: string,
+): { field: WebhookFormField; message: string } | null {
   const { t } = useTranslations();
-  const [errors, setErrors] = useState<WebhookFormErrors>({});
-  const nameRef = useRef<HTMLInputElement>(null);
-  const urlRef = useRef<HTMLInputElement>(null);
-  const eventsRef = useRef<HTMLDivElement>(null);
-  // A form-level refusal (plan, quota, stale state) focuses its own alert,
-  // never a field it says nothing about (w4/425).
-  const formErrorRef = useRef<HTMLParagraphElement>(null);
-
-  const focusField = useCallback((field: WebhookFormField) => {
-    if (field === "name") nameRef.current?.focus();
-    else if (field === "url") urlRef.current?.focus();
-    else if (field === "events") eventsRef.current?.focus();
-    else formErrorRef.current?.focus();
-  }, []);
-
-  const mutationFeedback = useMemo(() => {
+  return useMemo(() => {
     if (!mutationError) return null;
     const field =
       mutationError instanceof WebhookMutationError
@@ -62,6 +43,52 @@ export function useWebhookFormFeedback({
     const key = webhookErrorMessageKey(mutationError);
     return { field, message: key ? t(key) : fallbackMessage };
   }, [fallbackMessage, mutationError, t]);
+}
+
+/** The client-side refusals {@link validateWebhookForm} names. */
+export function useWebhookValidationMessages() {
+  const { t } = useTranslations();
+  return useMemo(
+    () => ({
+      nameRequired: t("webhooks.validation.nameRequired"),
+      nameInvalid: t("common.labelInvalid"),
+      nameDuplicate: t("webhooks.validation.nameDuplicate"),
+      urlRequired: t("webhooks.validation.urlRequired"),
+      urlHTTPS: t("webhooks.validation.urlHTTPS"),
+      eventsRequired: t("webhooks.validation.eventsRequired"),
+    }),
+    [t],
+  );
+}
+
+export function useWebhookFormFeedback({
+  mutationError,
+  fallbackMessage,
+  clearMutationError,
+}: {
+  mutationError: Error | null;
+  fallbackMessage: string;
+  clearMutationError: () => void;
+}) {
+  const [errors, setErrors] = useState<WebhookFormErrors>({});
+  const nameRef = useRef<HTMLInputElement>(null);
+  const urlRef = useRef<HTMLInputElement>(null);
+  const eventsRef = useRef<HTMLDivElement>(null);
+  // A form-level refusal (plan, quota, stale state) focuses its own alert,
+  // never a field it says nothing about (w4/425).
+  const formErrorRef = useRef<HTMLParagraphElement>(null);
+
+  const focusField = useCallback((field: WebhookFormField) => {
+    if (field === "name") nameRef.current?.focus();
+    else if (field === "url") urlRef.current?.focus();
+    else if (field === "events") eventsRef.current?.focus();
+    else formErrorRef.current?.focus();
+  }, []);
+
+  const mutationFeedback = useWebhookMutationFeedback(
+    mutationError,
+    fallbackMessage,
+  );
 
   useEffect(() => {
     if (mutationFeedback) focusField(mutationFeedback.field);
@@ -75,17 +102,7 @@ export function useWebhookFormFeedback({
     [errors, mutationFeedback],
   );
 
-  const validationMessages = useMemo(
-    () => ({
-      nameRequired: t("webhooks.validation.nameRequired"),
-      nameInvalid: t("common.labelInvalid"),
-      nameDuplicate: t("webhooks.validation.nameDuplicate"),
-      urlRequired: t("webhooks.validation.urlRequired"),
-      urlHTTPS: t("webhooks.validation.urlHTTPS"),
-      eventsRequired: t("webhooks.validation.eventsRequired"),
-    }),
-    [t],
-  );
+  const validationMessages = useWebhookValidationMessages();
 
   const validate = useCallback(
     (input: WebhookValidationInput) => {

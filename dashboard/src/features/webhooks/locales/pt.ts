@@ -27,6 +27,8 @@ const ptWebhooks: Record<string, string> = {
   "webhooks.fieldName": "Nome",
   "webhooks.fieldNamePlaceholder": "ex.: deploy-alerts-slack-bot",
   "webhooks.fieldUrl": "URL do endpoint",
+  "webhooks.nameEdit": "Editar o nome do webhook",
+  "webhooks.urlEdit": "Editar a URL do endpoint",
   "webhooks.fieldEvents": "Eventos a enviar",
   "webhooks.eventsLoading": "Carregando tipos de evento…",
   "webhooks.eventsLoadError":

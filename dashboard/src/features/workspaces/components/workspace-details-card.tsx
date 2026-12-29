@@ -1,18 +1,11 @@
-import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import {
-  MAX_LABEL_LENGTH,
-  isValidLabel,
-} from "@/common/lib/utils/resource-label";
-import { Loader2 } from "lucide-react";
+import { isValidLabel } from "@/common/lib/utils/resource-label";
 import {
   Card,
   CardHeader,
   CardTitle,
   CardContent,
 } from "@/common/components/ui/card";
-import { Input } from "@/common/components/ui/input";
-import { Label } from "@/common/components/ui/label";
 import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -21,8 +14,8 @@ import {
   AlertDescription,
 } from "@/common/components/ui/alert";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useUnsavedFieldWarning } from "@/common/providers/unsaved-changes-context";
 import { LocalDate } from "@/common/components/local-time";
+import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import { useRenameWorkspace } from "@/features/workspaces/hooks/use-rename-workspace";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -54,6 +47,10 @@ export interface WorkspaceDetailsCardProps {
  * A secondary workspace of an organization (w7/m464) has no plan of its own to
  * change: its plan is the org's, managed on the primary, so it shows that with
  * a link there instead of the change-plan link, as on Render.
+ *
+ * The name is Render's `RowInput` (w22/162): the saved name, read-only until
+ * Edit, then Cancel and Save changes. Closed, it always shows the saved name,
+ * so a page left open never offers to write an old one back.
  */
 export function WorkspaceDetailsCard({ workspace }: WorkspaceDetailsCardProps) {
   const { t } = useTranslations();
@@ -61,39 +58,6 @@ export function WorkspaceDetailsCard({ workspace }: WorkspaceDetailsCardProps) {
   const { refetch, workspaces } = useWorkspace();
   const capabilities = useCapabilities();
   const planOwner = organizationPlanOwner(workspace, workspaces);
-
-  // Re-seed the draft when the card is pointed at a DIFFERENT workspace
-  // (w5/059). The switcher swaps the prop without remounting this component, so
-  // a useState initializer alone kept the previous workspace's name in the
-  // input while Plan/ID/Created updated around it — and Save sits right next to
-  // it, so pressing it would have renamed the newly selected workspace to the
-  // previous one's name. Keyed on the id, not the name, so an in-flight edit of
-  // the SAME workspace is never clobbered (including by the refetch that
-  // follows a successful rename).
-  const [name, setName] = useState(workspace.name);
-  const [seededFor, setSeededFor] = useState(workspace.id);
-  if (seededFor !== workspace.id) {
-    setSeededFor(workspace.id);
-    setName(workspace.name);
-  }
-
-  // Render's freeform name; bex-api applies the same rule (w3/m246).
-  const nameValid = isValidLabel(name);
-  const showNameError = name.length > 0 && !nameValid;
-  const nameChanged = name.trim() !== workspace.name;
-  const canSave = nameValid && nameChanged && !busy;
-  useUnsavedFieldWarning(
-    nameChanged && !busy,
-    t("workspaces.fieldName"),
-    "workspace-settings-name",
-  );
-
-  async function handleSave() {
-    if (!canSave) return;
-    const ok = await rename(workspace.id, name.trim());
-    if (ok) await refetch();
-  }
-
   const planNameKey = workspacePlanNameKey(workspace.plan);
 
   return (
@@ -102,38 +66,29 @@ export function WorkspaceDetailsCard({ workspace }: WorkspaceDetailsCardProps) {
         <CardTitle>{t("workspaces.generalTitle")}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="space-y-2">
-          <Label htmlFor="workspace-settings-name">
-            {t("workspaces.fieldName")}
-          </Label>
-          <div className="flex gap-2">
-            <Input
-              id="workspace-settings-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={MAX_LABEL_LENGTH}
-              autoComplete="off"
-              aria-invalid={showNameError}
-              aria-describedby={
-                showNameError ? "workspace-settings-name-error" : undefined
-              }
-              className="max-w-sm"
-            />
-            <Button onClick={() => void handleSave()} disabled={!canSave}>
-              {busy ? <Loader2 className="animate-spin" /> : null}
-              {t("workspaces.renameSubmit")}
-            </Button>
-          </div>
-          {showNameError ? (
-            <p
-              id="workspace-settings-name-error"
-              role="alert"
-              className="text-sm text-destructive"
-            >
-              {t("workspaces.fieldNameError")}
-            </p>
-          ) : null}
-        </div>
+        {/* Keyed on the workspace (w5/059): the switcher swaps this card's
+            workspace without remounting it, and an edit open on the previous
+            one must close rather than save its name onto the new one. */}
+        <EditableFieldRow
+          key={`name:${workspace.id}`}
+          label={t("workspaces.fieldName")}
+          value={workspace.name}
+          editLabel={t("workspaces.nameEdit")}
+          busy={busy}
+          disabled={!capabilities.canManage}
+          disabledReason={t("workspaces.nameNoPermission")}
+          // Render's freeform name; bex-api applies the same rule (w3/m246).
+          validate={(draft) =>
+            isValidLabel(draft) ? null : t("workspaces.fieldNameError")
+          }
+          // The rename's answer updates the cached name, so the row closes on
+          // it and the list's refetch lands behind.
+          onSave={async (name) => {
+            const ok = await rename(workspace.id, name);
+            if (ok) void refetch();
+            return ok;
+          }}
+        />
 
         {error ? (
           <Alert variant="destructive">

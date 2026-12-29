@@ -27,6 +27,8 @@ const jaWebhooks: Record<string, string> = {
   "webhooks.fieldName": "名前",
   "webhooks.fieldNamePlaceholder": "例: deploy-alerts-slack-bot",
   "webhooks.fieldUrl": "エンドポイント URL",
+  "webhooks.nameEdit": "Webhook 名を編集",
+  "webhooks.urlEdit": "エンドポイント URL を編集",
   "webhooks.fieldEvents": "送信するイベント",
   "webhooks.eventsLoading": "イベントタイプを読み込み中…",
   "webhooks.eventsLoadError":

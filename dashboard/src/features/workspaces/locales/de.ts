@@ -72,6 +72,9 @@ const deWorkspaces: Record<string, string> = {
   "workspaces.fieldNamePlaceholder": "z. B. acme-staging",
   "workspaces.fieldNameError":
     "Gib einen Namen mit 1–100 Zeichen ohne Zeilenumbrüche ein.",
+  "workspaces.nameEdit": "Workspace-Namen bearbeiten",
+  "workspaces.nameNoPermission":
+    "Nur Workspace-Admins können den Workspace umbenennen.",
   "workspaces.fieldPlan": "Tarif",
   "workspaces.createErrorTitle": "Workspace konnte nicht erstellt werden",
   "workspaces.createCancel": "Abbrechen",
@@ -94,12 +97,13 @@ const deWorkspaces: Record<string, string> = {
     "Benachrichtigungen gehen nur an eine Adresse, die ein Workspace-Mitglied bestätigt hat.",
   "workspaces.emailNoPermission":
     "Nur Workspace-Admins können die E-Mail-Adresse des Workspace ändern.",
+  "workspaces.emailEdit": "E-Mail-Adresse des Workspace bearbeiten",
+  "workspaces.fieldEmailInvalid": "Bitte gib eine gültige E-Mail-Adresse ein",
   "workspaces.emailSaved": "E-Mail-Adresse des Workspace ist jetzt {email}",
   "workspaces.emailError":
     "Die E-Mail-Adresse des Workspace konnte nicht geändert werden",
   "workspaces.emailUnreadable":
     "Die E-Mail-Adresse des Workspace konnte nicht geladen werden.",
-  "workspaces.renameSubmit": "Speichern",
   "workspaces.renameErrorTitle": "Workspace konnte nicht umbenannt werden",
   "workspaces.renameSuccess": "Umbenannt in {name}",
   "workspaces.renameError": "Der Workspace konnte nicht umbenannt werden",

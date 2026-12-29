@@ -72,6 +72,9 @@ const ruWorkspaces: Record<string, string> = {
   "workspaces.fieldNamePlaceholder": "напр. acme-staging",
   "workspaces.fieldNameError":
     "Введите название длиной 1–100 символов без переводов строки.",
+  "workspaces.nameEdit": "Изменить название рабочего пространства",
+  "workspaces.nameNoPermission":
+    "Переименовать рабочее пространство могут только его администраторы.",
   "workspaces.fieldPlan": "Тариф",
   "workspaces.createErrorTitle": "Не удалось создать рабочее пространство",
   "workspaces.createCancel": "Отмена",
@@ -94,11 +97,12 @@ const ruWorkspaces: Record<string, string> = {
     "Уведомления отправляются только на адрес, подтверждённый участником рабочего пространства.",
   "workspaces.emailNoPermission":
     "Изменить адрес рабочего пространства могут только его администраторы.",
+  "workspaces.emailEdit": "Изменить адрес рабочего пространства",
+  "workspaces.fieldEmailInvalid": "Введите корректный адрес email",
   "workspaces.emailSaved": "Адрес рабочего пространства: {email}",
   "workspaces.emailError": "Не удалось изменить адрес рабочего пространства",
   "workspaces.emailUnreadable":
     "Не удалось загрузить адрес рабочего пространства.",
-  "workspaces.renameSubmit": "Сохранить",
   "workspaces.renameErrorTitle":
     "Не удалось переименовать рабочее пространство",
   "workspaces.renameSuccess": "Переименовано в {name}",

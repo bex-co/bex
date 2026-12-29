@@ -79,10 +79,10 @@ const zhOrganizations: Record<string, string> = {
   "organizations.nameTitle": "组织名称",
   "organizations.nameDescription":
     "组织中的每个人都会在工作区下拉菜单中看到它。",
-  "organizations.nameSave": "保存",
   "organizations.nameSaved": "组织已重命名为 {name}。",
   "organizations.renameFailed": "无法重命名该组织。",
   "organizations.nameOwnerOnly": "只有所有者可以重命名组织。",
+  "organizations.nameEdit": "编辑组织名称",
   "organizations.auditTitle": "审计日志",
   "organizations.auditDescription":
     "将组织自身的事件（如成员、工作区和设置的变更）导出为 CSV。这些事件不在任何工作区的日志中，每次导出最多涵盖 {days} 天。",

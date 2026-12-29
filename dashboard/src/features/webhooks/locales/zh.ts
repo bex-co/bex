@@ -23,6 +23,8 @@ const zhWebhooks: Record<string, string> = {
   "webhooks.fieldName": "名称",
   "webhooks.fieldNamePlaceholder": "例如 deploy-alerts-slack-bot",
   "webhooks.fieldUrl": "端点 URL",
+  "webhooks.nameEdit": "编辑 Webhook 名称",
+  "webhooks.urlEdit": "编辑端点 URL",
   "webhooks.fieldEvents": "发送的事件",
   "webhooks.eventsLoading": "正在加载事件类型…",
   "webhooks.eventsLoadError": "无法加载事件类型。请重试后再保存。",

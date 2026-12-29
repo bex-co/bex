@@ -43,6 +43,7 @@ export function useWorkspaceEmail(workspaceId: string) {
     loading: loading && !data?.workspace,
     busy,
     error,
+    clearError: () => setError(null),
     save,
   };
 }

@@ -99,7 +99,7 @@ Where a switch lands, read 2026-12-24 from Render's public dashboard bundle (ent
 
 | Render (captured live) | bex today (`w6/m3`) | Verdict |
 | --- | --- | --- |
-| Rename = inline pencil → textbox + **Cancel** / **Save changes** | Separate **Name** input + **Rename** button in a card | Minor drift (labelled button vs inline). Acceptable; see t002. |
+| Rename = inline pencil → textbox + **Cancel** / **Save changes** | The same: the saved name read-only until the pencil, then **Cancel** / **Save changes**; the Email row too | **Match** since w22/162 (2026-12-29). |
 | Delete confirm phrase = **`sudo delete workspace <name>`** | Type the **bare workspace name** | **Real drift** — bex's guard is weaker/different copy. Reconcile in t002. |
 | Delete consequence copy names **services, datastores, environment groups** | Generic "danger zone" description | Copy drift — align wording in t002. |
 | Delete only on **Hobby/free**; hidden on paid (superseded: always drawn, disabled for a non-admin, an org's primary, and an only Hobby workspace) | Since w10/074, the same three disabled reasons; before it, Delete only for a caller with another workspace | **Match** since w10/074 (2026-12-14). |

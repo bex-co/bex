@@ -105,17 +105,33 @@ describe("WorkspaceDetailsCard", () => {
     );
     const order = [
       ...container.querySelectorAll(
-        "#workspace-settings-name, [data-testid=workspace-email-field], [data-skeleton-region=workspace-email], p",
+        "input[aria-label=Name], [data-testid=workspace-email-field], [data-skeleton-region=workspace-email] input, p",
       ),
-    ].map((el) => el.id || (el.getAttribute("data-testid") ?? el.textContent));
+    ].map(
+      (el) =>
+        el.getAttribute("aria-label") ??
+        el.getAttribute("data-testid") ??
+        el.textContent,
+    );
     expect(order).toEqual([
-      "workspace-settings-name",
+      "Name",
       "workspace-email-field",
       "Avatar",
-      expect.stringMatching(/^Email/),
-      expect.stringMatching(/^Email address for workspace updates/),
+      "Name",
+      "Email",
       "Avatar",
     ]);
+  });
+
+  // w22/162: the name row's shape while the page loads is the ready row's.
+  it("previews the name row as the ready row draws it", () => {
+    const { container: ready } = render(
+      <WorkspaceDetailsCard workspace={workspace} />,
+    );
+    const { container: pending } = render(<WorkspaceDetailsCardSkeleton />);
+    const row = (root: HTMLElement) =>
+      root.querySelector("input[aria-label=Name]")!.closest(".space-y-2")!;
+    expect(shape(row(pending))).toBe(shape(row(ready)));
   });
 
   // Render's Settings links its Plan row to the plan page, which returns to
@@ -164,26 +180,54 @@ describe("WorkspaceDetailsCard — switching workspaces (w5/059)", () => {
     primary: false,
     privacy: null,
   };
+  const name = () => screen.getByRole("textbox", { name: "Name" });
+  const edit = () =>
+    userEvent.click(
+      screen.getByRole("button", { name: "Edit workspace name" }),
+    );
 
-  it("re-seeds the name input when pointed at a different workspace", () => {
+  it("shows the new workspace's name when pointed at a different workspace", () => {
     const { rerender } = render(<WorkspaceDetailsCard workspace={workspace} />);
-    expect(screen.getByDisplayValue("acme")).toBeInTheDocument();
+    expect(name()).toHaveValue("acme");
 
     rerender(<WorkspaceDetailsCard workspace={other} />);
-    expect(screen.getByDisplayValue("beta")).toBeInTheDocument();
-    expect(screen.queryByDisplayValue("acme")).not.toBeInTheDocument();
+    expect(name()).toHaveValue("beta");
+  });
+
+  it("closes an edit left open on the previous workspace", async () => {
+    const { rerender } = render(<WorkspaceDetailsCard workspace={workspace} />);
+    await edit();
+    await userEvent.type(name(), "-renamed");
+
+    rerender(<WorkspaceDetailsCard workspace={other} />);
+    expect(name()).toHaveValue("beta");
+    expect(name()).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
   });
 
   it("does not clobber an in-progress edit of the same workspace", async () => {
     // The rename flow refetches on success, which re-renders this card with the
     // same workspace — a name-keyed reset would wipe whatever is being typed.
     const { rerender } = render(<WorkspaceDetailsCard workspace={workspace} />);
-    const input = screen.getByDisplayValue("acme");
-    await userEvent.clear(input);
-    await userEvent.type(input, "acme-renamed");
+    await edit();
+    await userEvent.clear(name());
+    await userEvent.type(name(), "acme-renamed");
 
     rerender(<WorkspaceDetailsCard workspace={workspace} />);
-    expect(screen.getByDisplayValue("acme-renamed")).toBeInTheDocument();
+    expect(name()).toHaveValue("acme-renamed");
+  });
+
+  // w22/162: a page left open follows a rename made elsewhere, and nothing
+  // on it offers to write the old name back.
+  it("shows a name saved elsewhere and offers nothing to save", () => {
+    const { rerender } = render(<WorkspaceDetailsCard workspace={workspace} />);
+    rerender(
+      <WorkspaceDetailsCard workspace={{ ...workspace, name: "globex" }} />,
+    );
+    expect(name()).toHaveValue("globex");
+    expect(name()).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 
   // w3/m246: the name is Render's freeform display name; the slug is shown
@@ -195,20 +239,41 @@ describe("WorkspaceDetailsCard — switching workspaces (w5/059)", () => {
       <WorkspaceDetailsCard workspace={{ ...workspace, slug: "acme-key" }} />,
     );
     expect(screen.getByText("acme-key")).toBeInTheDocument();
-    const input = screen.getByDisplayValue("acme");
-    await userEvent.clear(input);
-    await userEvent.type(input, "  Tian Pan's Workspace ");
-    expect(input).toHaveValue("  Tian Pan's Workspace ");
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await edit();
+    await userEvent.clear(name());
+    await userEvent.type(name(), "  Tian Pan's Workspace ");
+    expect(name()).toHaveValue("  Tian Pan's Workspace ");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(rename).toHaveBeenCalledWith("tea-1", "Tian Pan's Workspace");
+    // Saved, the row closes on the stored name.
+    expect(
+      screen.getByRole("button", { name: "Edit workspace name" }),
+    ).toBeInTheDocument();
   });
 
   it("refuses a blank name", async () => {
     render(<WorkspaceDetailsCard workspace={workspace} />);
-    const input = screen.getByDisplayValue("acme");
-    await userEvent.clear(input);
-    await userEvent.type(input, "   ");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await edit();
+    await userEvent.clear(name());
+    await userEvent.type(name(), "   ");
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Enter a name of 1–100 characters without line breaks.",
+    );
+  });
+
+  it("shows every other member the name read-only with the reason", () => {
+    canManage.value = false;
+    render(<WorkspaceDetailsCard workspace={workspace} />);
+    expect(name()).toHaveValue("acme");
+    expect(name()).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Edit workspace name" }),
+    ).toBeNull();
+    expect(
+      screen.getByText("Only workspace admins can rename the workspace."),
+    ).toBeInTheDocument();
+    canManage.value = true;
   });
 });
 

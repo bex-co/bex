@@ -72,6 +72,9 @@ const esWorkspaces: Record<string, string> = {
   "workspaces.fieldNamePlaceholder": "p. ej. acme-staging",
   "workspaces.fieldNameError":
     "Introduce un nombre de 1 a 100 caracteres sin saltos de línea.",
+  "workspaces.nameEdit": "Editar el nombre del espacio de trabajo",
+  "workspaces.nameNoPermission":
+    "Solo los administradores del espacio de trabajo pueden cambiar su nombre.",
   "workspaces.fieldPlan": "Plan",
   "workspaces.createErrorTitle": "No se pudo crear el espacio de trabajo",
   "workspaces.createCancel": "Cancelar",
@@ -94,12 +97,14 @@ const esWorkspaces: Record<string, string> = {
     "Los avisos se envían solo a una dirección que un miembro del espacio de trabajo haya verificado.",
   "workspaces.emailNoPermission":
     "Solo los administradores del espacio de trabajo pueden cambiar su correo.",
+  "workspaces.emailEdit": "Editar el correo del espacio de trabajo",
+  "workspaces.fieldEmailInvalid":
+    "Introduce una dirección de correo electrónico válida",
   "workspaces.emailSaved": "El correo del espacio de trabajo ahora es {email}",
   "workspaces.emailError":
     "No se pudo actualizar el correo del espacio de trabajo",
   "workspaces.emailUnreadable":
     "No se pudo cargar el correo del espacio de trabajo.",
-  "workspaces.renameSubmit": "Guardar",
   "workspaces.renameErrorTitle":
     "No se pudo cambiar el nombre del espacio de trabajo",
   "workspaces.renameSuccess": "Nombre cambiado a {name}",

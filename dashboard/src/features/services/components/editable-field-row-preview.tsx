@@ -11,6 +11,14 @@ import { cn } from "@/common/lib/utils/utils";
 export const READ_MODE_CLASS =
   "disabled:cursor-default disabled:opacity-100 bg-muted/40";
 
+/** A read-only row keeps the pencil's column, so every field in a card ends
+ *  on the same right edge (Region ran 44px past its editable neighbours). */
+export function PencilSpacer() {
+  return (
+    <span aria-hidden="true" data-touch-spacer="" className="size-9 shrink-0" />
+  );
+}
+
 /**
  * An `EditableFieldRow` before its value is known: the real label and
  * hint (static copy, so they wrap exactly as the ready row does), then the
@@ -24,15 +32,19 @@ export const READ_MODE_CLASS =
  * `select` previews the select variant, whose value label wraps: it reserves
  * `narrowLines` 20px lines below `sm` (a long option label such as the
  * recommended maxmemory policy wraps there) and one line from `sm`.
+ * `readOnly` previews a row the caller may not edit: the disabled look and
+ * the pencil's empty column, as the loaded row draws them.
  */
 export function EditableFieldRowPreview({
   label,
   hint,
   select,
+  readOnly = false,
 }: {
   label: string;
   hint?: ReactNode;
   select?: { narrowLines: 1 | 2 };
+  readOnly?: boolean;
 }) {
   return (
     <div className="space-y-2" data-slot="editable-field-row-preview">
@@ -72,12 +84,16 @@ export function EditableFieldRowPreview({
           <Input
             disabled
             aria-label={label}
-            className={cn("flex-1", READ_MODE_CLASS)}
+            className={cn("flex-1", !readOnly && READ_MODE_CLASS)}
           />
         )}
-        <Button size="icon" variant="ghost" disabled aria-hidden="true">
-          <Pencil />
-        </Button>
+        {readOnly ? (
+          <PencilSpacer />
+        ) : (
+          <Button size="icon" variant="ghost" disabled aria-hidden="true">
+            <Pencil />
+          </Button>
+        )}
       </div>
     </div>
   );

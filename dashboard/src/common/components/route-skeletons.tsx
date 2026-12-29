@@ -3014,9 +3014,10 @@ function ReservedHelp({
 
 /**
  * Mirrors `WebhookSettingsCard` (w4/295): the plain status row (label + help
- * beside the switch), Name, Endpoint URL and the masked signing secret as
- * label → help → input (w3/m282) — each static string reserved with its own
- * translated copy so it wraps as the ready page does. No endpoint value shows.
+ * beside the switch), the Name and Endpoint URL rows with their pencils
+ * (w22/162), and the masked signing secret as label → help → input (w3/m282)
+ * — each static string with its own translated copy so it wraps as the ready
+ * page does. No endpoint value shows.
  */
 export function WebhookSettingsSkeleton() {
   const { t } = useTranslations();
@@ -3040,22 +3041,14 @@ export function WebhookSettingsSkeleton() {
               </div>
               <Skeleton className="h-5 w-9 shrink-0 rounded-full" />
             </div>
-            {(
-              [
-                ["webhooks.fieldName", "webhooks.fieldNameHelp"],
-                ["webhooks.fieldUrl", "webhooks.fieldUrlHelp"],
-              ] as const
-            ).map(([label, help]) => (
-              <div
-                key={label}
-                data-skeleton-region="settings-field"
-                className="space-y-2"
-              >
-                <ReservedLabel>{t(label)}</ReservedLabel>
-                <ReservedHelp>{t(help)}</ReservedHelp>
-                <Skeleton className="h-9 w-full" />
-              </div>
-            ))}
+            <EditableFieldRowPreview
+              label={t("webhooks.fieldName")}
+              hint={t("webhooks.fieldNameHelp")}
+            />
+            <EditableFieldRowPreview
+              label={t("webhooks.fieldUrl")}
+              hint={t("webhooks.fieldUrlHelp")}
+            />
             <div data-skeleton-region="settings-secret" className="space-y-2">
               <ReservedLabel>{t("webhooks.secretLabel")}</ReservedLabel>
               <ReservedHelp>{t("webhooks.secretHelp")}</ReservedHelp>

@@ -17,6 +17,7 @@ import { WebhookSettingsSkeleton } from "@/common/components/route-skeletons";
 import i18n from "@/i18n/init";
 import { fakeBexApi, settle, type Answers } from "@/test/fake-bex-api";
 import type { WebhookEndpointView } from "@/features/webhooks/types";
+import { WebhookMutationError } from "@/features/webhooks/lib/errors";
 import type {
   AcceptedWebhookFields,
   WebhookUpdate,
@@ -24,12 +25,15 @@ import type {
 
 const update = vi.fn();
 let canManage = true;
+// The refusal the hook holds after a failed save.
+let mutationError: Error | null = null;
+const clearError = vi.fn();
 vi.mock("@/features/webhooks/hooks/use-update-webhook", () => ({
   useUpdateWebhook: () => ({
     update,
     busy: false,
-    error: null,
-    clearError: vi.fn(),
+    error: mutationError,
+    clearError,
   }),
 }));
 
@@ -133,8 +137,18 @@ function renderCard(
   return { ...view, api };
 }
 
+/** Opens a row's edit with its pencil. */
+const editRow = (user: ReturnType<typeof userEvent.setup>, pencil: string) =>
+  user.click(screen.getByRole("button", { name: pencil }));
+const editName = (user: ReturnType<typeof userEvent.setup>) =>
+  editRow(user, "Edit webhook name");
+const editUrl = (user: ReturnType<typeof userEvent.setup>) =>
+  editRow(user, "Edit endpoint URL");
+
 beforeEach(() => {
   canManage = true;
+  mutationError = null;
+  clearError.mockReset();
   update.mockReset();
   update.mockImplementation(async (_id: string, patch: WebhookUpdate) =>
     storeAccepted(patch),
@@ -173,25 +187,36 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
     const notice = /not reachable from the internet/;
     expect(screen.queryByText(notice)).toBeNull();
 
+    await editUrl(user);
     await user.clear(url);
     await user.type(url, "https://10.0.0.5/hook");
     expect(screen.getByText(notice)).toBeInTheDocument();
     expect(url).not.toHaveAttribute("aria-invalid", "true");
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(
+      screen.getAllByRole("button", { name: "Save changes" })[0]!,
+    );
     expect(update).toHaveBeenCalledWith("whk-1", {
       url: "https://10.0.0.5/hook",
     });
+    // The saved destination keeps its note.
+    expect(url).toBeDisabled();
+    expect(screen.getByText(notice)).toBeInTheDocument();
 
+    await editUrl(user);
     await user.clear(url);
     await user.type(url, "https://example.com/hook");
     expect(screen.queryByText(notice)).toBeNull();
   });
 
-  it("renaming sends the name; reverting an edit disables Save again", async () => {
+  // w22/162: Render's RowInput. Name and Endpoint URL read as the saved
+  // values until Edit, and each saves alone.
+  it("renaming sends the name alone; reverting an edit disables Save again", async () => {
     const user = userEvent.setup();
     renderCard();
-    const save = await screen.findByRole("button", { name: "Save changes" });
-    const name = screen.getByLabelText("Name");
+    const name = await screen.findByLabelText("Name");
+    expect(name).toBeDisabled();
+    await editName(user);
+    const save = screen.getAllByRole("button", { name: "Save changes" })[0]!;
 
     await user.type(name, "-2");
     expect(save).toBeEnabled();
@@ -202,28 +227,128 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
     await user.type(name, "-two");
     await user.click(save);
     expect(update).toHaveBeenCalledWith("whk-1", { name: "slack-bot-two" });
+    expect(name).toHaveValue("slack-bot-two");
+    expect(name).toBeDisabled();
   });
 
-  it("an empty URL or event set renders an inline error and focuses it", async () => {
+  it("refuses a blank, taken or non-HTTPS value under its row without a request", async () => {
+    const user = userEvent.setup();
+    renderCard();
+    const name = await screen.findByLabelText("Name");
+    const url = screen.getByLabelText("Endpoint URL");
+
+    await editName(user);
+    await user.clear(name);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Enter a webhook name.",
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await editUrl(user);
+    await user.clear(url);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Enter an endpoint URL.",
+    );
+    await user.type(url, "http://example.com/hook");
+    expect(screen.getByRole("alert")).toHaveTextContent(/HTTPS/);
+    await user.click(
+      screen.getAllByRole("button", { name: "Save changes" })[0]!,
+    );
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("an empty event set renders an inline error and focuses it", async () => {
     const user = userEvent.setup();
     renderCard();
     const save = await screen.findByRole("button", { name: "Save changes" });
-    const url = screen.getByLabelText("Endpoint URL");
-
-    await user.clear(url);
-    expect(save).toBeEnabled();
-    await user.click(save);
-    expect(screen.getByText("Enter an endpoint URL.")).toBeInTheDocument();
-    expect(url).toHaveFocus();
-
-    await user.type(url, "https://example.com/hook2");
-    expect(save).toBeEnabled();
-
     // Unchecking the only subscribed event zeroes the set → blocked.
     await user.click(screen.getByRole("checkbox", { name: "Deploy Started" }));
+    expect(save).toBeEnabled();
     await user.click(save);
     expect(screen.getByText("Select at least one event.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Select at least one event.").previousElementSibling,
+    ).toHaveFocus();
     expect(update).not.toHaveBeenCalled();
+  });
+
+  // w22/162: a page left open follows a change saved elsewhere (another tab,
+  // another member, the API), and nothing on it offers to write the old
+  // webhook back.
+  it("shows a webhook saved elsewhere and offers nothing to save", async () => {
+    renderCard();
+    const save = await screen.findByRole("button", { name: "Save changes" });
+    act(() =>
+      publishEndpoint({
+        ...ENDPOINT,
+        name: "pager",
+        url: "https://example.com/pager",
+        eventTypes: ["deploy_ended"],
+      }),
+    );
+    expect(screen.getByLabelText("Name")).toHaveValue("pager");
+    expect(screen.getByLabelText("Endpoint URL")).toHaveValue(
+      "https://example.com/pager",
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Deploy Ended" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Deploy Started" }),
+    ).not.toBeChecked();
+    expect(save).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: "Save changes" })).toEqual([
+      save,
+    ]);
+  });
+
+  it("keeps a picked event through a save of the name", async () => {
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Deploy Ended" }),
+    );
+    await editName(user);
+    await user.type(screen.getByLabelText("Name"), "-2");
+    await user.click(
+      screen.getAllByRole("button", { name: "Save changes" })[0]!,
+    );
+    expect(update).toHaveBeenLastCalledWith("whk-1", { name: "slack-bot-2" });
+
+    expect(
+      screen.getByRole("checkbox", { name: "Deploy Ended" }),
+    ).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(update).toHaveBeenLastCalledWith("whk-1", {
+      eventTypes: expect.arrayContaining(["deploy_started", "deploy_ended"]),
+    });
+  });
+
+  it("shows a refused save under the row that made it, and Cancel clears it", async () => {
+    const user = userEvent.setup();
+    mutationError = new WebhookMutationError(
+      "WEBHOOK_NAME_CONFLICT",
+      "name taken",
+      "name",
+    );
+    update.mockResolvedValue(null);
+    renderCard();
+    const name = await screen.findByLabelText("Name");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await editName(user);
+    await user.type(name, "-2");
+    await user.click(
+      screen.getAllByRole("button", { name: "Save changes" })[0]!,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "A webhook with this name already exists.",
+    );
+    expect(name).toHaveValue("slack-bot-2");
+    // Not under the URL, nor under the events.
+    await editUrl(user);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    await user.click(screen.getAllByRole("button", { name: "Cancel" })[0]!);
+    expect(clearError).toHaveBeenCalled();
   });
 
   it("compacts All events to an empty future-inclusive filter and reloads it selected", async () => {
@@ -358,6 +483,11 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Name")).toBeDisabled();
     expect(screen.getByLabelText("Endpoint URL")).toBeDisabled();
+    expect(
+      screen.queryByRole("button", {
+        name: /^Edit (webhook name|endpoint URL)$/,
+      }),
+    ).toBeNull();
     expect(screen.getByRole("switch", { name: "Status" })).toBeDisabled();
     expect(
       screen.queryByRole("button", { name: "Save changes" }),
@@ -438,8 +568,8 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
   });
 });
 
-// w4/271: the form shows the Name/URL the server stored (trimmed) once a save
-// is accepted, without overwriting later edits.
+// w4/271: a row shows the Name/URL the server stored (trimmed) once a save is
+// accepted.
 describe("WebhookSettingsCard — accepted save (w4/271)", () => {
   type Accepted = AcceptedWebhookFields | null;
   function deferredUpdate() {
@@ -453,66 +583,68 @@ describe("WebhookSettingsCard — accepted save (w4/271)", () => {
     return (respond: () => Accepted) => act(async () => settle(respond()));
   }
 
-  it("shows the trimmed accepted Name/URL and goes clean after a padded save", async () => {
+  it("closes each row on the stored value after a padded save", async () => {
     const user = userEvent.setup();
     renderCard();
-    const save = await screen.findByRole("button", { name: "Save changes" });
-    const name = screen.getByLabelText("Name");
+    const name = await screen.findByLabelText("Name");
     const url = screen.getByLabelText("Endpoint URL");
 
+    await editName(user);
     await user.clear(name);
     await user.type(name, "  renamed  ");
+    await user.click(
+      screen.getAllByRole("button", { name: "Save changes" })[0]!,
+    );
+    expect(update).toHaveBeenLastCalledWith("whk-1", { name: "renamed" });
+    expect(name).toHaveValue("renamed");
+    expect(name).toBeDisabled();
+
+    await editUrl(user);
     await user.clear(url);
     await user.type(url, "  https://example.com/trimmed  ");
-    await user.click(save);
-
-    expect(update).toHaveBeenCalledWith("whk-1", {
-      name: "renamed",
+    await user.click(
+      screen.getAllByRole("button", { name: "Save changes" })[0]!,
+    );
+    expect(update).toHaveBeenLastCalledWith("whk-1", {
       url: "https://example.com/trimmed",
     });
-    expect(name).toHaveValue("renamed");
     expect(url).toHaveValue("https://example.com/trimmed");
-    expect(save).toBeDisabled();
-    await user.click(save);
-    expect(update).toHaveBeenCalledTimes(1);
+    expect(url).toBeDisabled();
+    expect(update).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps an edit typed while the save was in flight, adopting only the untouched field", async () => {
+  it("holds the draft while the save is in flight, then shows what was stored", async () => {
     const user = userEvent.setup();
     const settle = deferredUpdate();
     renderCard();
-    const save = await screen.findByRole("button", { name: "Save changes" });
-    const name = screen.getByLabelText("Name");
-    const url = screen.getByLabelText("Endpoint URL");
+    const name = await screen.findByLabelText("Name");
 
-    await user.type(name, "  ");
-    await user.type(url, "  ");
-    await user.click(save);
+    await editName(user);
     await user.type(name, "-next");
-    await settle(() =>
-      storeAccepted({ name: "slack-bot  ", url: `${ENDPOINT.url}  ` }),
+    await user.click(
+      screen.getAllByRole("button", { name: "Save changes" })[0]!,
     );
+    expect(name).toHaveValue("slack-bot-next");
+    await settle(() => storeAccepted({ name: "slack-bot-next" }));
 
-    expect(name).toHaveValue("slack-bot  -next");
-    expect(url).toHaveValue(ENDPOINT.url);
-    expect(save).toBeEnabled();
+    expect(name).toHaveValue("slack-bot-next");
+    expect(name).toBeDisabled();
   });
 
-  it("a failed save keeps both padded drafts", async () => {
+  it("a failed save keeps the row open with its draft", async () => {
     const user = userEvent.setup();
     const settle = deferredUpdate();
     renderCard();
-    const save = await screen.findByRole("button", { name: "Save changes" });
-    const name = screen.getByLabelText("Name");
-    const url = screen.getByLabelText("Endpoint URL");
+    const url = await screen.findByLabelText("Endpoint URL");
 
-    await user.type(name, "  ");
-    await user.type(url, "  ");
+    await editUrl(user);
+    await user.type(url, "/v2");
+    const save = screen.getAllByRole("button", { name: "Save changes" })[0]!;
     await user.click(save);
     await settle(() => null);
 
-    expect(name).toHaveValue("slack-bot  ");
-    expect(url).toHaveValue(`${ENDPOINT.url}  `);
+    expect(url).toHaveValue(`${ENDPOINT.url}/v2`);
+    expect(url).toBeEnabled();
     expect(save).toBeEnabled();
   });
 
@@ -541,8 +673,15 @@ function stripReserve(classes: string) {
 
 /** A form part's kind and static copy, ready element or reserved slot alike. */
 function part(element: Element): (string | null)[] | null {
-  if (element.matches('[data-slot="label"], .leading-none.font-medium'))
+  // An editable row's label line is a div (w22/162).
+  if (
+    element.matches(
+      '[data-slot="label"], .leading-none.font-medium, div.text-sm.font-medium',
+    )
+  )
     return ["label", element.textContent];
+  if (element.matches("div.mt-1.text-muted-foreground"))
+    return ["help", element.textContent];
   // A reserved help line is a positioned <div>: a <p> would eject its bar.
   if (
     element.matches(
@@ -551,6 +690,7 @@ function part(element: Element): (string | null)[] | null {
   )
     return ["help", element.textContent];
   if (element.matches('input, [data-slot="skeleton"].h-9')) return ["input"];
+  if (element.matches("button:has(svg.lucide-pencil)")) return ["edit"];
   if (element.matches('[data-slot="switch"], [data-slot="skeleton"].w-9'))
     return ["switch"];
   return null;
@@ -617,16 +757,21 @@ describe("WebhookSettingsSkeleton (w4/295)", () => {
       const readyAnatomy = settingsAnatomy(ready.container);
       expect(readyAnatomy).toHaveLength(3);
       expect(settingsAnatomy(pending.container)).toEqual(readyAnatomy);
-      // What w4/295 measured: help sits between the label and the input.
+      // What w4/295 measured: help sits between the label and the input,
+      // and the row's pencil follows it (w22/162).
       expect(readyAnatomy[0].rows?.[1].parts.map(([kind]) => kind)).toEqual([
         "label",
         "help",
         "input",
+        "edit",
       ]);
 
       const frame = pending.container.querySelector("[data-skeleton-frame]")!;
       expect(frame).toHaveAttribute("aria-hidden", "true");
-      expect(frame.querySelector("button, input")).toBeNull();
+      // The rows' previews draw their input and pencil, never usable.
+      const controls = [...frame.querySelectorAll("button, input")];
+      expect(controls).toHaveLength(4);
+      for (const control of controls) expect(control).toBeDisabled();
       expect(frame.textContent).not.toContain(ENDPOINT.name);
       expect(frame.textContent).not.toContain(ENDPOINT.url);
     },

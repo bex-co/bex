@@ -62,7 +62,7 @@ Render's root provider asks only about a field that registers itself (`useUnsave
 | New service, new Blueprint | no | no | the new-service `RowInput`s are `inputOnly`, which registers nothing |
 | New and edited automation | no counterpart found | no | — |
 
-Before w39/m4 none of the rows marked "since w39/m4", nor the webhook and build source settings, asked in bex: none called the hook, directly or through a wrapper. bex's rows on those pages are always open, with no **Edit** step, so a field registers as soon as its value differs. Deleting the webhook, build source, service or workspace that an edited field belongs to leaves without asking.
+Before w39/m4 none of the rows marked "since w39/m4", nor the webhook and build source settings, asked in bex: none called the hook, directly or through a wrapper. Since w22/162 the workspace name and email, the organization name and a webhook's Name and Endpoint URL are `RowInput`s as on Render: the saved value, read-only until **Edit**, then **Cancel** and **Save changes**, and the field registers only while it is open and differs. A closed row always shows the saved value, so a page left open never offers to write an old one back. The build source settings stay always open, with no **Edit** step, so a field there registers as soon as its value differs. Deleting the webhook, build source, service or workspace that an edited field belongs to leaves without asking.
 
 ### High Contrast's twins
 

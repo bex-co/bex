@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { GraphQLError } from "graphql";
-import type { MockLink } from "@apollo/client/testing";
-import { MockedProvider } from "@apollo/client/testing/react";
+import { ApolloClient, InMemoryCache } from "@apollo/client";
+import { MockLink } from "@apollo/client/testing";
+import { ApolloProvider } from "@apollo/client/react";
 import {
   SetWorkspaceEmailDocument,
   WorkspaceEmailDocument,
@@ -42,15 +43,25 @@ const refusal = (message: string, code: string) => ({
 
 async function field(mocks: MockedResponse[], canEdit = true) {
   const user = userEvent.setup();
+  const client = new ApolloClient({
+    link: new MockLink(mocks),
+    cache: new InMemoryCache(),
+  });
   render(
-    <MockedProvider mocks={mocks}>
+    <ApolloProvider client={client}>
       <WorkspaceEmailField workspaceId="tea-1" canEdit={canEdit} />
-    </MockedProvider>,
+    </ApolloProvider>,
   );
-  return { user, input: await screen.findByRole("textbox", { name: "Email" }) };
+  return {
+    user,
+    client,
+    input: await screen.findByRole("textbox", { name: "Email" }),
+  };
 }
 
-const save = () => screen.getByRole("button", { name: "Save" });
+const save = () => screen.getByRole("button", { name: "Save changes" });
+const edit = (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(screen.getByRole("button", { name: "Edit workspace email" }));
 
 // w39/m6: Render's Workspace Settings → Email.
 describe("WorkspaceEmailField", () => {
@@ -61,18 +72,27 @@ describe("WorkspaceEmailField", () => {
         data: { setWorkspaceEmail: answer("team@example.com") },
       }),
     ]);
+    // Render's RowInput (w22/162): the stored address, read-only until Edit.
     expect(input).toHaveValue("owner@example.com");
+    expect(input).toBeDisabled();
+    await edit(user);
     expect(save()).toBeDisabled();
     await user.clear(input);
     await user.type(input, "Team");
     expect(save()).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Please enter a valid email address",
+    );
     await user.type(input, "@example.com");
     await user.click(save());
     await waitFor(() => expect(input).toHaveValue("team@example.com"));
-    expect(save()).toBeDisabled();
-    expect(input).toHaveAccessibleDescription(
-      "Email address for workspace updates, such as system notifications. Notices are sent only to an address a workspace member has verified.",
-    );
+    expect(input).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    expect(
+      screen.getByText(
+        "Email address for workspace updates, such as system notifications. Notices are sent only to an address a workspace member has verified.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("keeps the edit when a save fails", async () => {
@@ -80,6 +100,7 @@ describe("WorkspaceEmailField", () => {
       read("owner@example.com"),
       set("team@example.com", refusal("nope", "BAD_REQUEST")),
     ]);
+    await edit(user);
     await user.clear(input);
     await user.type(input, "team@example.com");
     await user.click(save());
@@ -88,16 +109,47 @@ describe("WorkspaceEmailField", () => {
     expect(save()).toBeEnabled();
   });
 
+  it("drops a refused save's message once its edit is cancelled", async () => {
+    const { user, input } = await field([
+      read("owner@example.com"),
+      set("team@example.com", refusal("nope", "BAD_REQUEST")),
+    ]);
+    await edit(user);
+    await user.clear(input);
+    await user.type(input, "team@example.com");
+    await user.click(save());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nope");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(input).toHaveValue("owner@example.com");
+    await edit(user);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // w22/162: a page left open follows an address saved elsewhere.
+  it("shows an address saved elsewhere and offers nothing to save", async () => {
+    const { client, input } = await field([read("owner@example.com")]);
+    act(() =>
+      client.writeQuery({
+        query: WorkspaceEmailDocument,
+        variables: { id: "tea-1" },
+        data: { workspace: answer("ops@example.com") },
+      }),
+    );
+    await waitFor(() => expect(input).toHaveValue("ops@example.com"));
+    expect(input).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  });
+
   it("shows every other member the address, disabled with the reason", async () => {
-    const { user, input } = await field([read("team@example.com")], false);
+    const { input } = await field([read("team@example.com")], false);
     expect(input).toHaveValue("team@example.com");
     expect(input).toBeDisabled();
-    await user.hover(save().parentElement!);
     expect(
-      await screen.findAllByText(
-        "Only workspace admins can change the workspace email.",
-      ),
-    ).not.toHaveLength(0);
+      screen.queryByRole("button", { name: "Edit workspace email" }),
+    ).toBeNull();
+    expect(
+      screen.getByText("Only workspace admins can change the workspace email."),
+    ).toBeInTheDocument();
   });
 
   it("says a failed read is not an empty address", async () => {
@@ -111,6 +163,9 @@ describe("WorkspaceEmailField", () => {
       "The workspace email could not be loaded.",
     );
     expect(input).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Edit workspace email" }),
+    ).toBeNull();
   });
 
   it("reserves the row's lines while it loads", async () => {
@@ -118,12 +173,9 @@ describe("WorkspaceEmailField", () => {
     await field([read("owner@example.com")]);
     const ready = screen
       .getByRole("textbox", { name: "Email" })
-      .closest("div")!;
+      .closest(".space-y-2")!.parentElement!;
     const reserved = pending.firstElementChild!;
     expect(reserved.className).toBe(ready.className);
-    expect(reserved.childElementCount).toBe(ready.childElementCount);
-    expect(shape(reserved.lastElementChild!)).toBe(
-      shape(ready.lastElementChild!),
-    );
+    expect(shape(reserved)).toBe(shape(ready));
   });
 });

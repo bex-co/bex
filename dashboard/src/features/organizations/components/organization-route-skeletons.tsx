@@ -24,6 +24,7 @@ import {
 } from "@/common/components/reserved-skeleton";
 import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row-preview";
 import {
   DEFAULT_WORKSPACE_PRIVACY,
   WORKSPACE_PRIVACY_KEYS,
@@ -53,7 +54,6 @@ import {
 } from "@/features/organizations/components/organization-members-frame";
 import { DEFAULT_MEMBER_SORT } from "@/features/organizations/lib/member-sort";
 import {
-  NAME_ROW_CLASS,
   OrganizationApiKeysFrame,
   OrganizationAuditLogKeysSection,
   OrganizationAuditLogsCardHeader,
@@ -300,11 +300,12 @@ export function OrganizationMembersCardSkeleton({
 }
 
 /**
- * The Settings cards while the org loads: the name card (Save for an Owner,
- * the Owners-only note otherwise), Security (w1/m792) and Audit Logs: for an
- * Owner the export row's frame and the API keys table's (w1/m657), for anyone
- * else Render's no-permission texts. Security draws, for an Owner or a role
- * not yet known, both of Render's settings as themselves (headings,
+ * The Settings cards while the org loads: the name card (its row's pencil
+ * for an Owner or a role not yet known, the Owners-only note otherwise),
+ * Security (w1/m792) and Audit Logs: for an Owner the export row's frame
+ * and the API keys table's (w1/m657), for anyone else Render's
+ * no-permission texts. Security draws, for an Owner or a role not yet known,
+ * both of Render's settings as themselves (headings,
  * descriptions, the checkboxes and the dropdown read-only, with the cached
  * org's values when it is known, and Edit); for a Member or Guest the one
  * notice they read in its place.
@@ -323,17 +324,10 @@ export function OrganizationSettingsSkeleton({
         <Card aria-hidden="true" data-testid="organization-name-skeleton">
           <OrganizationNameCardHeader />
           <CardContent className="space-y-2">
-            <div className={NAME_ROW_CLASS}>
-              <div className="min-w-0 flex-1 space-y-2">
-                <Label>{t("organizations.fieldName")}</Label>
-                <Skeleton className="h-9 w-full" />
-              </div>
-              {role === "OWNER" ? (
-                <ReservedButton variant="default">
-                  {t("organizations.nameSave")}
-                </ReservedButton>
-              ) : null}
-            </div>
+            <EditableFieldRowPreview
+              label={t("organizations.fieldName")}
+              readOnly={readOnly}
+            />
             {readOnly ? (
               <p className="text-xs text-muted-foreground">
                 {t("organizations.nameOwnerOnly")}

@@ -61,9 +61,8 @@ vi.mock("@/features/organizations/hooks/use-rename-organization", () => ({
 vi.mock(
   "@/features/organizations/hooks/use-organization-login-methods",
   async () => {
-    const { selectionOf } = await import(
-      "@/features/organizations/lib/organization-login-methods"
-    );
+    const { selectionOf } =
+      await import("@/features/organizations/lib/organization-login-methods");
     return {
       useOrganizationLoginMethods: (org: { allowedLoginMethods: string[] }) => {
         const saved = selectionOf(org.allowedLoginMethods);
@@ -163,15 +162,21 @@ const field = (label: string) =>
   screen.getByLabelText(`${label} (UTC)`) as HTMLInputElement;
 
 describe("OrganizationSettingsPage (w7/m464)", () => {
+  // Render's RowInput (w22/162): read-only until Edit.
   it("lets an Owner rename the org", async () => {
     await renderPage("OWNER");
     const user = userEvent.setup();
     const name = screen.getByLabelText("Name");
     expect(name).toHaveValue("Acme");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(name).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: "Edit organization name" }),
+    );
+    const save = screen.getByRole("button", { name: "Save changes" });
+    expect(save).toBeDisabled();
     await user.clear(name);
     await user.type(name, " Acme Labs ");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(save);
     expect(rename).toHaveBeenCalledWith("Acme Labs");
   });
 
@@ -200,7 +205,9 @@ describe("OrganizationSettingsPage (w7/m464)", () => {
       ).toBeInTheDocument();
       expect(tokensHook).toHaveBeenLastCalledWith("org-1", false);
       expect(screen.getByLabelText("Name")).toBeDisabled();
-      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Edit organization name" }),
+      ).toBeNull();
       expect(
         screen.getByText("Only Owners can rename the organization."),
       ).toBeInTheDocument();
@@ -317,7 +324,7 @@ describe("OrganizationSettingsPage (w7/m464)", () => {
   );
 
   // The route's pending frame is the ready page's structure: the name card
-  // (Save for an Owner, the Owners-only note otherwise), Security (each
+  // (its row's pencil for an Owner, the Owners-only note otherwise), Security (each
   // setting's label, description and control box; the Owners-only note for
   // a Member or Guest) and Audit Logs: an Owner's export row and API keys
   // table, anyone else's no-permission texts (w1/m657).

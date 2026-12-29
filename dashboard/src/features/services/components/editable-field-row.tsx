@@ -28,7 +28,10 @@ import { isEnterPress } from "@/common/lib/confirm-on-enter";
 import { cn } from "@/common/lib/utils/utils";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
-import { READ_MODE_CLASS } from "@/features/services/components/editable-field-row-preview";
+import {
+  PencilSpacer,
+  READ_MODE_CLASS,
+} from "@/features/services/components/editable-field-row-preview";
 import { commandText } from "@/features/services/lib/command-text";
 
 export interface EditableFieldSelectOption {
@@ -508,14 +511,7 @@ export function EditableFieldRow({
             <Pencil />
           </Button>
         ) : (
-          // A read-only row keeps the pencil's column, so every field in a
-          // card ends on the same right edge (Region ran 44px past its
-          // editable neighbours).
-          <span
-            aria-hidden="true"
-            data-touch-spacer=""
-            className="size-9 shrink-0"
-          />
+          <PencilSpacer />
         )}
       </div>
 

@@ -72,6 +72,9 @@ const jaWorkspaces: Record<string, string> = {
   "workspaces.fieldNamePlaceholder": "例: acme-staging",
   "workspaces.fieldNameError":
     "改行を含まない、1～100 文字の名前を入力してください。",
+  "workspaces.nameEdit": "ワークスペース名を編集",
+  "workspaces.nameNoPermission":
+    "ワークスペース名を変更できるのはワークスペース管理者のみです。",
   "workspaces.fieldPlan": "プラン",
   "workspaces.createErrorTitle": "ワークスペースを作成できませんでした",
   "workspaces.createCancel": "キャンセル",
@@ -94,11 +97,12 @@ const jaWorkspaces: Record<string, string> = {
     "通知は、ワークスペースのメンバーが確認済みのアドレスにのみ届きます。",
   "workspaces.emailNoPermission":
     "ワークスペースのメールを変更できるのはワークスペース管理者のみです。",
+  "workspaces.emailEdit": "ワークスペースのメールを編集",
+  "workspaces.fieldEmailInvalid": "有効なメールアドレスを入力してください",
   "workspaces.emailSaved": "ワークスペースのメールを {email} に設定しました",
   "workspaces.emailError": "ワークスペースのメールを更新できませんでした",
   "workspaces.emailUnreadable":
     "ワークスペースのメールを読み込めませんでした。",
-  "workspaces.renameSubmit": "保存",
   "workspaces.renameErrorTitle": "ワークスペースの名前を変更できませんでした",
   "workspaces.renameSuccess": "名前を {name} に変更しました",
   "workspaces.renameError": "ワークスペースの名前を変更できませんでした",

@@ -310,10 +310,6 @@ const enOrganizations: Record<string, TranslationEntry> = {
     message: "Shown in the workspace dropdown to everyone in the organization.",
     description: "Org Settings page: the name card description",
   },
-  "organizations.nameSave": {
-    message: "Save",
-    description: "Org Settings page: save the new name",
-  },
   "organizations.nameSaved": {
     message: "Renamed the organization to {name}.",
     description: "Toast after renaming the org",
@@ -326,6 +322,10 @@ const enOrganizations: Record<string, TranslationEntry> = {
     message: "Only Owners can rename the organization.",
     description:
       "Org Settings page: why the name is read-only for a Member or Guest",
+  },
+  "organizations.nameEdit": {
+    message: "Edit organization name",
+    description: "Accessible label for the org name row's pencil (w22/162)",
   },
   "organizations.auditTitle": {
     message: "Audit Logs",

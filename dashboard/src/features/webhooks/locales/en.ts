@@ -94,6 +94,16 @@ const enWebhooks: Record<string, TranslationEntry> = {
     message: "Endpoint URL",
     description: "Create dialog URL field label",
   },
+  "webhooks.nameEdit": {
+    message: "Edit webhook name",
+    description:
+      "Accessible label for the webhook Settings Name row's pencil (w22/162)",
+  },
+  "webhooks.urlEdit": {
+    message: "Edit endpoint URL",
+    description:
+      "Accessible label for the webhook Settings Endpoint URL row's pencil (w22/162)",
+  },
   "webhooks.fieldEvents": {
     message: "Events to send",
     description: "Create dialog event-type checklist label",

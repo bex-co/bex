@@ -67,6 +67,9 @@ const koWorkspaces: Record<string, string> = {
   "workspaces.fieldDisplayNamePlaceholder": "예: Acme Staging",
   "workspaces.fieldNamePlaceholder": "예: acme-staging",
   "workspaces.fieldNameError": "줄 바꿈 없이 1~100자의 이름을 입력하세요.",
+  "workspaces.nameEdit": "워크스페이스 이름 편집",
+  "workspaces.nameNoPermission":
+    "워크스페이스 관리자만 워크스페이스 이름을 변경할 수 있습니다.",
   "workspaces.fieldPlan": "요금제",
   "workspaces.createErrorTitle": "워크스페이스를 만들지 못했습니다",
   "workspaces.createCancel": "취소",
@@ -89,10 +92,11 @@ const koWorkspaces: Record<string, string> = {
     "알림은 워크스페이스 멤버가 인증한 주소로만 전송됩니다.",
   "workspaces.emailNoPermission":
     "워크스페이스 관리자만 워크스페이스 이메일을 변경할 수 있습니다.",
+  "workspaces.emailEdit": "워크스페이스 이메일 편집",
+  "workspaces.fieldEmailInvalid": "올바른 이메일 주소를 입력하세요",
   "workspaces.emailSaved": "워크스페이스 이메일을 {email}(으)로 설정했습니다",
   "workspaces.emailError": "워크스페이스 이메일을 업데이트할 수 없습니다",
   "workspaces.emailUnreadable": "워크스페이스 이메일을 불러올 수 없습니다.",
-  "workspaces.renameSubmit": "저장",
   "workspaces.renameErrorTitle": "워크스페이스 이름을 변경하지 못했습니다",
   "workspaces.renameSuccess": "이름을 {name}(으)로 변경했습니다",
   "workspaces.renameError": "워크스페이스 이름을 변경하지 못했습니다",

@@ -26,6 +26,8 @@ const koWebhooks: Record<string, string> = {
   "webhooks.fieldName": "이름",
   "webhooks.fieldNamePlaceholder": "예: deploy-alerts-slack-bot",
   "webhooks.fieldUrl": "엔드포인트 URL",
+  "webhooks.nameEdit": "웹훅 이름 편집",
+  "webhooks.urlEdit": "엔드포인트 URL 편집",
   "webhooks.fieldEvents": "전송할 이벤트",
   "webhooks.eventsLoading": "이벤트 유형을 불러오는 중…",
   "webhooks.eventsLoadError":

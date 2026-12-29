@@ -29,6 +29,8 @@ const ruWebhooks: Record<string, string> = {
   "webhooks.fieldName": "Название",
   "webhooks.fieldNamePlaceholder": "напр. deploy-alerts-slack-bot",
   "webhooks.fieldUrl": "URL эндпоинта",
+  "webhooks.nameEdit": "Изменить название вебхука",
+  "webhooks.urlEdit": "Изменить URL эндпоинта",
   "webhooks.fieldEvents": "События для отправки",
   "webhooks.eventsLoading": "Загрузка типов событий…",
   "webhooks.eventsLoadError":
