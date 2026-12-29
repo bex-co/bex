@@ -85,7 +85,7 @@ export function MetricsFilters({
         bound={rangeBound}
         presets={presets}
         customLink={customLink}
-        triggerClassName="max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
+        triggerClassName="max-sm:min-w-0 max-sm:flex-1"
       />
 
       <div className="ml-auto flex shrink-0 items-center gap-3 max-sm:gap-2">

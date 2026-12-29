@@ -8,6 +8,7 @@ import {
   SelectValue,
 } from "@/common/components/ui/select.tsx";
 import { Input } from "@/common/components/ui/input.tsx";
+import { cn } from "@/common/lib/utils/utils";
 import { XIcon } from "lucide-react";
 import {
   Sheet,
@@ -20,10 +21,13 @@ import {
 } from "@/common/components/ui/sheet";
 import { useIsMobile } from "@/common/hooks/use-mobile";
 import {
+  LOG_CUSTOM_RANGE_CLASS,
   LOG_FILTER_BAR_CLASS,
   LOG_FILTERS_BUTTON_CLASS,
+  LOG_RANGE_ROW_CLASS,
+  LOG_RANGE_WIDTH_CLASS,
   LOG_SEARCH_ALONE_CLASS,
-  LOG_SELECT_WIDTH_CLASS,
+  LOG_TYPE_WIDTH_CLASS,
 } from "./log-toolbar-layout";
 import {
   Tooltip,
@@ -40,7 +44,11 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import type { en } from "@/i18n";
 import { Button } from "@/common/components/ui/button";
-import { DEFAULT_LOG_RANGE, type LogRange } from "../lib/log-range";
+import {
+  DEFAULT_LOG_RANGE,
+  isCustomLogRange,
+  type LogRange,
+} from "../lib/log-range";
 import { LogRangeSelect } from "./log-range-select";
 import { LogSearchBox } from "./log-search-box";
 import { UpdatePlanLink } from "./update-plan-link";
@@ -379,7 +387,7 @@ export function LogFilterBar({
         >
           <SelectTrigger
             size="sm"
-            className={LOG_SELECT_WIDTH_CLASS}
+            className={LOG_TYPE_WIDTH_CLASS}
             aria-label={t("logs.typeLabel")}
           >
             <SelectValue />
@@ -426,74 +434,79 @@ export function LogFilterBar({
         className={servesRequests ? undefined : LOG_SEARCH_ALONE_CLASS}
       />
 
-      <LogRangeSelect
-        range={range}
-        onRangeChange={onRangeChange}
-        ariaLabel={t("logs.rangeLabel")}
-        bound={rangeBound}
-        triggerClassName={LOG_SELECT_WIDTH_CLASS}
-        liveTailDisabled={liveTailDisabled}
-        liveTailReasonId={liveTailReasonId}
-        metricsPath={metricsPath}
-      />
+      <div className={LOG_RANGE_ROW_CLASS}>
+        <LogRangeSelect
+          range={range}
+          onRangeChange={onRangeChange}
+          ariaLabel={t("logs.rangeLabel")}
+          bound={rangeBound}
+          triggerClassName={cn(
+            LOG_RANGE_WIDTH_CLASS,
+            isCustomLogRange(range) && LOG_CUSTOM_RANGE_CLASS,
+          )}
+          liveTailDisabled={liveTailDisabled}
+          liveTailReasonId={liveTailReasonId}
+          metricsPath={metricsPath}
+        />
 
-      {isPhone ? (
-        // A phone gets a bottom sheet: every field in view at once, rather
-        // than a popover under a low trigger that showed three of six.
-        <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
-          <SheetTrigger asChild>{filtersTrigger}</SheetTrigger>
-          <SheetContent
-            side="bottom"
-            data-touch-region=""
-            aria-describedby={undefined}
-            // The sheet's built-in close sits apart from the title; ours shares
-            // the title's row.
-            className="max-h-[85dvh] gap-0 rounded-t-xl p-0 [&>button:last-child]:hidden"
-          >
-            <SheetHeader className="flex-row items-center justify-between border-b px-4 py-2">
-              <SheetTitle>{t("logs.filtersButton")}</SheetTitle>
-              <SheetClose asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("common.close")}
-                >
-                  <XIcon className="size-4" />
-                </Button>
-              </SheetClose>
-            </SheetHeader>
-            <div className="space-y-3 overflow-y-auto overscroll-contain px-4 py-4">
+        {isPhone ? (
+          // A phone gets a bottom sheet: every field in view at once, rather
+          // than a popover under a low trigger that showed three of six.
+          <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+            <SheetTrigger asChild>{filtersTrigger}</SheetTrigger>
+            <SheetContent
+              side="bottom"
+              data-touch-region=""
+              aria-describedby={undefined}
+              // The sheet's built-in close sits apart from the title; ours shares
+              // the title's row.
+              className="max-h-[85dvh] gap-0 rounded-t-xl p-0 [&>button:last-child]:hidden"
+            >
+              <SheetHeader className="flex-row items-center justify-between border-b px-4 py-2">
+                <SheetTitle>{t("logs.filtersButton")}</SheetTitle>
+                <SheetClose asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t("common.close")}
+                  >
+                    <XIcon className="size-4" />
+                  </Button>
+                </SheetClose>
+              </SheetHeader>
+              <div className="space-y-3 overflow-y-auto overscroll-contain px-4 py-4">
+                {filterFields}
+              </div>
+              <SheetFooter className="flex-row border-t px-4 py-3">
+                {clearButton}
+                {doneButton}
+              </SheetFooter>
+            </SheetContent>
+          </Sheet>
+        ) : (
+          <Popover open={filtersOpen} onOpenChange={setFiltersOpen}>
+            <PopoverTrigger asChild>{filtersTrigger}</PopoverTrigger>
+            <PopoverContent
+              align="end"
+              // A touch region of its own (it is portalled outside the
+              // page's): its selects and fields take the touch height on a
+              // touch screen.
+              data-touch-region=""
+              className="max-h-[var(--radix-popover-content-available-height)] w-72 space-y-3 overflow-y-auto overscroll-contain pb-0"
+              aria-label={t("logs.filtersButton")}
+            >
+              <p className="text-sm font-medium">{t("logs.filtersButton")}</p>
               {filterFields}
-            </div>
-            <SheetFooter className="flex-row border-t px-4 py-3">
-              {clearButton}
-              {doneButton}
-            </SheetFooter>
-          </SheetContent>
-        </Sheet>
-      ) : (
-        <Popover open={filtersOpen} onOpenChange={setFiltersOpen}>
-          <PopoverTrigger asChild>{filtersTrigger}</PopoverTrigger>
-          <PopoverContent
-            align="end"
-            // A touch region of its own (it is portalled outside the
-            // page's): its selects and fields take the touch height on a
-            // touch screen.
-            data-touch-region=""
-            className="max-h-[var(--radix-popover-content-available-height)] w-72 space-y-3 overflow-y-auto overscroll-contain pb-0"
-            aria-label={t("logs.filtersButton")}
-          >
-            <p className="text-sm font-medium">{t("logs.filtersButton")}</p>
-            {filterFields}
-            {/* A way out that is always in reach, however far the fields
-                run: pinned under them, over the fields scrolling past. */}
-            <div className="sticky bottom-0 -mx-4 flex gap-2 border-t bg-popover px-4 py-3">
-              {clearButton}
-              {doneButton}
-            </div>
-          </PopoverContent>
-        </Popover>
-      )}
+              {/* A way out that is always in reach, however far the fields
+                  run: pinned under them, over the fields scrolling past. */}
+              <div className="sticky bottom-0 -mx-4 flex gap-2 border-t bg-popover px-4 py-3">
+                {clearButton}
+                {doneButton}
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
+      </div>
 
       {actions}
     </div>

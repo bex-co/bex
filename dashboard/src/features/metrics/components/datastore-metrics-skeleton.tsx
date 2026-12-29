@@ -21,6 +21,7 @@ import {
   MetricsStreamBannerSkeleton,
   MetricsStreamFooterSkeleton,
 } from "@/features/metrics/components/metrics-stream-prompt";
+import { RangeSelectFrame } from "@/features/metrics/components/range-select-frame";
 import { DATABASE_CHARTS } from "@/features/metrics/lib/database-charts";
 import { DATASTORE_METRICS_SECTIONS } from "@/features/metrics/lib/datastore-metrics-sections";
 import {
@@ -131,7 +132,7 @@ function DatastoreMetricsCardSkeleton({
           name="metrics-range"
           className="flex flex-wrap items-center gap-3"
         >
-          <Skeleton className="h-8 w-40" />
+          <RangeSelectFrame />
           <ReservedSegments
             labels={[t("metrics.filterPercentage"), t("metrics.filterTotal")]}
           />

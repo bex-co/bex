@@ -23,6 +23,7 @@ import {
   LOG_READ_FAILURES,
 } from "@/test/log-read-failures";
 import userEvent from "@testing-library/user-event";
+import { parseRangePreset } from "@/features/metrics/lib/range";
 import { LogViewer } from "../log-viewer";
 import { useMostRecentLog } from "../../hooks/use-most-recent-log";
 import { useDownloadLogs } from "../../hooks/use-download-logs";
@@ -1603,8 +1604,9 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
   });
 
   // Live tail is a range (w3/m537): no Live switch in the bar or its pending
-  // frame, and the Filters slot spans a phone's second row as the button does.
-  it("holds no Live switch, and gives Filters the ready button's phone columns", async () => {
+  // frame. On a phone the range has a row of its own with Filters, wide enough
+  // for its label, and Filters takes the rest (w3-routine/306).
+  it("holds no Live switch, and the ready bar's range and Filters row", async () => {
     const { ServiceLogsBodySkeleton } =
       await import("@/common/components/route-skeletons");
     const ready = render(<LogViewer resource="web" />).container;
@@ -1612,17 +1614,44 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
     for (const root of [ready, pending]) {
       expect(root.querySelector('[role="switch"]')).toBeNull();
     }
-    const filters = ready.querySelector<HTMLElement>(
-      '[data-log-dock] > button[aria-haspopup="dialog"]',
-    )!;
+    const row = (root: HTMLElement) =>
+      root.querySelector<HTMLElement>("[data-log-dock] > .contents")!;
+    expect(row(pending).className).toBe(row(ready).className);
+    expect(row(ready)).toHaveClass("max-sm:col-span-3", "max-sm:flex");
+    const [range, filters] = row(ready).children;
+    const [rangeSlot, filtersSlot] = row(pending).children;
+    expect(range).toHaveAttribute("role", "combobox");
+    expect(rangeSlot.textContent).toBe(range.textContent);
+    for (const el of [range, rangeSlot]) {
+      expect(el).toHaveClass("w-auto", "max-sm:min-w-[calc(50%-30px)]");
+    }
     expect(filters).toHaveTextContent("Filters");
-    expect(filters.className).toContain("max-sm:col-span-2");
-    const slots = pending.querySelectorAll<HTMLElement>(
-      "[data-log-dock] > [data-slot=skeleton]",
-    );
-    expect(slots[3].className).toContain("max-sm:col-span-2");
-    // Its fixed desktop width gives way to the grid's columns on a phone.
-    expect(slots[3].className).toContain("max-sm:w-auto");
+    // The slot's fixed desktop width gives way to the row on a phone.
+    for (const el of [filters, filtersSlot]) {
+      expect(el).toHaveClass("max-sm:w-auto", "max-sm:flex-1");
+    }
+  });
+
+  // A custom window's text would push Maximize and Options to a second line at
+  // 1280 px; a phone, whose range row wraps, shows it whole.
+  it("caps a custom window past a phone, and never a preset", () => {
+    const trigger = (range: LogRange) => {
+      cleanup();
+      return render(
+        <LogViewer resource="web" range={range} />,
+      ).container.querySelector(
+        '[data-log-dock] > .contents > [role="combobox"]',
+      )!;
+    };
+    expect(trigger(parseRangePreset("30d")!).className).not.toMatch(/max-w-/);
+    expect(
+      trigger({
+        id: "custom",
+        startTime: "2026-12-01T10:00:00Z",
+        endTime: "2026-12-03T12:30:00Z",
+        resolutionSeconds: 60,
+      }),
+    ).toHaveClass("max-w-80", "sm:max-w-40");
   });
 
   // w3/122: a one-type service's bar has no type dropdown, and its search
@@ -1639,9 +1668,10 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
     const dock = (root: HTMLElement) =>
       [...root.querySelector("[data-log-dock]")!.children] as HTMLElement[];
     expect(ready.querySelector('[aria-label="Log type"]')).toBeNull();
-    // Search, range, Filters and the actions, in that order, in both.
-    expect(dock(ready)).toHaveLength(4);
-    expect(dock(pending)).toHaveLength(4);
+    // Search, the range and Filters row, and the actions, in that order, in
+    // both.
+    expect(dock(ready)).toHaveLength(3);
+    expect(dock(pending)).toHaveLength(3);
     const search = ready
       .querySelector<HTMLElement>(
         '[data-log-dock] input[aria-label="Search logs"]',
@@ -1653,7 +1683,7 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
       expect(slot.className).toContain("flex-1");
     }
     const withType = render(<ServiceLogsBodySkeleton />).container;
-    expect(dock(withType)).toHaveLength(5);
+    expect(dock(withType)).toHaveLength(4);
     expect(dock(withType)[1].className).not.toContain("max-sm:col-span-2");
   });
 });

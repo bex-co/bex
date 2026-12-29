@@ -44,6 +44,10 @@ export const RANGE_LABEL_KEYS: Record<RangePreset["id"], keyof typeof en> = {
   "30d": "metrics.rangeLast30Days",
 };
 
+/** The range picker's width, ready or in a loading frame: it grows with its
+ *  label, which German and Russian write longer (w3-routine/306). */
+export const RANGE_SELECT_WIDTH_CLASS = "w-auto min-w-40";
+
 export const DEFAULT_RANGE_PRESET = RANGE_PRESETS[3]; // "12h" — Render's own default
 
 // Render's "Recent Metrics" cards, the Scaling page's and the Disk tab's, read

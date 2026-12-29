@@ -260,6 +260,14 @@ describe("RecoveryPanel restore window", () => {
     ).toBeEnabled();
   });
 
+  // w3-routine/306: on a phone the value was cut before its time.
+  it("wraps the earliest point instead of cutting it", () => {
+    render(<RecoveryPanel id="db" />);
+    expect(
+      screen.getByText(formatDateTime("2026-07-13T12:00:00Z")!).closest("dd"),
+    ).not.toHaveClass("truncate");
+  });
+
   // The first backup's end is the earliest point, and a target must be ten
   // minutes old, so for ten minutes the range is empty (w3-routine/275).
   describe("after the first backup", () => {

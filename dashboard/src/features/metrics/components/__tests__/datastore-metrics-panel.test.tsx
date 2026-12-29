@@ -1558,7 +1558,7 @@ describe("DatastoreMetricsPanel", () => {
       ).toBe(1);
 
       // Both open with the range row, and the skeleton's slot is the small
-      // w-40 trigger's size (h-8 is the trigger's sm size).
+      // trigger's height (h-8 is its sm size) and grows with the same label.
       const rangeRow = (root: HTMLElement) =>
         root.querySelector("[data-slot=card-content]")!.firstElementChild!;
       expect(rangeRow(pending.container).className).toBe(
@@ -1567,11 +1567,11 @@ describe("DatastoreMetricsPanel", () => {
       const trigger = rangeRow(ready.container).querySelector(
         "[role=combobox]",
       );
-      expect(trigger).toHaveClass("w-40");
+      expect(trigger).toHaveClass("w-auto", "min-w-40");
       expect(trigger).toHaveAttribute("data-size", "sm");
-      expect(
-        rangeRow(pending.container).querySelector("[data-slot=skeleton]"),
-      ).toHaveClass("h-8", "w-40");
+      const slot = rangeRow(pending.container).firstElementChild!;
+      expect(slot).toHaveClass("h-8", "w-auto", "min-w-40");
+      expect(slot.textContent).toBe(trigger!.textContent);
     },
   );
 });

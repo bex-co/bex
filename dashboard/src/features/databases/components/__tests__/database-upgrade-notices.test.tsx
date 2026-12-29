@@ -6,6 +6,7 @@ import { memoryStorage } from "@/test/mocks/storage";
 import {
   DatabaseUpgradeAvailableBanner,
   DatabaseUpgradeCloneBanner,
+  DatabaseUpgradeFailedBanner,
   DatabaseVersionValue,
 } from "@/features/databases/components/database-upgrade-notices";
 import { rememberUpgradeClone } from "@/features/databases/lib/version-upgrade";
@@ -127,6 +128,47 @@ describe("Info's newer-major banner", () => {
       />,
     );
     expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+// w3-routine/306: beside the buttons at 390 px the text was a column 38 px
+// wide in German, broken after four letters.
+describe("a notice on a phone", () => {
+  it.each([
+    [
+      "the newer-major one",
+      <DatabaseUpgradeAvailableBanner key="a" database={DATABASE} />,
+      "PostgreSQL 18 is available.",
+      "View upgrade options",
+    ],
+    [
+      "the failed upgrade one",
+      <DatabaseUpgradeFailedBanner
+        key="f"
+        database={{
+          ...DATABASE,
+          lastUpgradeRun: {
+            runId: "pgu-1",
+            startedAt: "2026-11-26T10:00:00Z",
+            state: "FAILED",
+            toVersion: "18",
+            acknowledged: false,
+          },
+        }}
+      />,
+      "Upgrade failed.",
+      "Dismiss error",
+    ],
+  ])("stacks its buttons under its text: %s", (_, notice, title, action) => {
+    render(notice);
+    const text = screen.getByText(title).parentElement!;
+    const body = text.parentElement!;
+    expect(body).toHaveClass("flex-col", "sm:flex-row");
+    expect(text).toHaveClass("sm:flex-1");
+    expect(text).not.toHaveClass("flex-1");
+    const button = screen.getByText(action);
+    expect(body).toContainElement(button);
+    expect(text).not.toContainElement(button);
   });
 });
 

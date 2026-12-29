@@ -156,11 +156,17 @@ describe("a Postgres's Metrics page and its loading frame", () => {
     ]);
   });
 
-  it("draw the same toolbar, whose range the frame does not read", async () => {
-    const [range, ...controls] = toolbar(await drawPage());
-    expect(range).toBe("Last 12 hours");
-    expect(controls).toEqual(["PercentageTotal", "Charts", "Events 32", ""]);
-    expect(toolbar(await drawFrame())).toEqual(["", ...controls]);
+  // The range's own label too: its trigger is as wide as it (w3-routine/306).
+  it("draw the same toolbar", async () => {
+    const ready = toolbar(await drawPage());
+    expect(ready).toEqual([
+      "Last 12 hours",
+      "PercentageTotal",
+      "Charts",
+      "Events 32",
+      "",
+    ]);
+    expect(toolbar(await drawFrame())).toEqual(ready);
   });
 
   // The page's own chunk loads after the database does, behind this frame.

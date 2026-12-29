@@ -1136,7 +1136,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
       '[data-slot="skeleton"]',
     );
     expect(toolbar).toHaveLength(1);
-    expect(toolbar[0]).toHaveClass("h-8", "w-40");
+    expect(toolbar[0].parentElement).toHaveClass("h-8", "min-w-40");
     const plots = [
       ...region("network-metrics").querySelectorAll('[data-slot="skeleton"]'),
     ].filter((el) => (el as HTMLElement).style.aspectRatio !== "");
@@ -1150,9 +1150,9 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     ).toHaveLength(9);
   });
 
-  // w3/106, w37/020: MetricsFilters' row has the 160 px range select on the
-  // left and the events picker + 38 px timeline toggle grouped on the right,
-  // each 44 px tall below lg (the touch rule).
+  // w3/106, w37/020: MetricsFilters' row has the range select, 160 px or as
+  // wide as its label, on the left and the events picker + 38 px timeline
+  // toggle grouped on the right, each 44 px tall below lg (the touch rule).
   it("draws a service's metrics toolbar at the ready row's sizes", () => {
     const { container } = render(<ServiceMetricsSkeleton />);
     const toolbar = container.querySelector(
@@ -1162,7 +1162,12 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     const [range, events, toggle] = toolbar.querySelectorAll(
       '[data-slot="skeleton"]',
     );
-    expect(range).toHaveClass("h-8", "w-40", "max-lg:h-11", "max-sm:flex-1");
+    expect(range.parentElement).toHaveClass(
+      "h-8",
+      "min-w-40",
+      "max-lg:h-11",
+      "max-sm:flex-1",
+    );
     expect(events).toHaveClass("h-8", "w-36", "max-lg:h-11", "max-sm:size-11");
     expect(toggle).toHaveClass("h-8", "w-[38px]", "max-lg:size-11");
     expect(events.parentElement).toHaveClass("ml-auto");

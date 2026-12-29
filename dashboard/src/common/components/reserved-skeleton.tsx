@@ -53,6 +53,38 @@ export function ReservedButton({
 }
 
 /**
+ * A ready `Select` trigger's box (`size="sm"`: 32 px) around its label, value
+ * and chevron laid out invisibly, so it is as wide as the ready one in every
+ * language and wraps where it does (w3/124). In a touch region the caller adds
+ * its taller height.
+ */
+export function ReservedSelect({
+  label,
+  value,
+  className,
+}: {
+  /** The name drawn before the value, where the trigger draws one. */
+  label?: string;
+  value: string;
+  /** The ready trigger's own width, height and flex classes. */
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "relative flex h-8 w-fit items-center justify-between gap-2 rounded-md border border-transparent px-3 py-2 text-sm whitespace-nowrap",
+        className,
+      )}
+    >
+      {label ? <span className="invisible">{label}</span> : null}
+      <span className="invisible">{value}</span>
+      <span className="size-4 shrink-0" />
+      <SkeletonSpan />
+    </span>
+  );
+}
+
+/**
  * An Ory submit button's exact box at the dashboard's h-9 scale (`style.css`)
  * as a bar: at least 36 px around its 14 px medium label, capped at 488 px and
  * clipping its overflow as Ory's does, so the label wraps as the ready one's

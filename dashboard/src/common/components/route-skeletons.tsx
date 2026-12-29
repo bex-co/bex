@@ -157,6 +157,7 @@ import {
   DEFAULT_SERVICE_TYPE,
   serviceTypeFromCreatePath,
 } from "@/features/services/lib/create-context";
+import { RangeSelectFrame } from "@/features/metrics/components/range-select-frame";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
 import { DEFAULT_DATASTORE_LOG_RANGE } from "@/features/logs/lib/datastore-log-range";
 import { parseDatastoreLogSearch } from "@/features/logs/lib/datastore-log-search";
@@ -184,8 +185,10 @@ import {
   LOG_FILTER_BAR_CLASS,
   LOG_FILTERS_BUTTON_CLASS,
   LOG_ICON_BUTTON_CLASS,
+  LOG_RANGE_ROW_CLASS,
+  LOG_RANGE_WIDTH_CLASS,
   LOG_SEARCH_ALONE_CLASS,
-  LOG_SELECT_WIDTH_CLASS,
+  LOG_TYPE_WIDTH_CLASS,
 } from "@/features/logs/components/log-toolbar-layout";
 import { useOpenDocked } from "@/features/logs/hooks/use-open-docked";
 import { SourcePickerFrame } from "@/features/services/components/source-picker-frame";
@@ -1899,11 +1902,9 @@ export function ProjectLogViewPageSkeleton() {
               TOUCH_TARGET_HEIGHT,
             )}
           />
-          <Skeleton
-            className={cn(
-              "h-8 w-40 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1",
-              TOUCH_TARGET_HEIGHT,
-            )}
+          <RangeSelectFrame
+            logs
+            className={cn(TOUCH_TARGET_HEIGHT, "max-sm:min-w-0 max-sm:flex-1")}
           />
           <div className={LOG_ACTIONS_CLASS}>
             <Skeleton className={LOG_ICON_BUTTON_CLASS} />
@@ -1973,7 +1974,7 @@ export function ProjectMetricsViewPageSkeleton() {
           name="metrics-toolbar"
           className="flex flex-wrap items-center gap-3"
         >
-          <Skeleton className={cn("h-8 w-40", TOUCH_TARGET_HEIGHT)} />
+          <RangeSelectFrame className={TOUCH_TARGET_HEIGHT} />
           <Skeleton className={cn("h-8 w-44", TOUCH_TARGET_HEIGHT)} />
         </Region>
         {cards.map((card) => (
@@ -2709,7 +2710,7 @@ export function ServiceLogsBodySkeleton({
         className={LOG_FILTER_BAR_CLASS}
       >
         {servesRequests ? (
-          <Skeleton className={cn(LOG_SELECT_WIDTH_CLASS, LOG_CONTROL)} />
+          <Skeleton className={cn(LOG_TYPE_WIDTH_CLASS, LOG_CONTROL)} />
         ) : null}
         <Skeleton
           className={cn(
@@ -2718,10 +2719,15 @@ export function ServiceLogsBodySkeleton({
             LOG_CONTROL,
           )}
         />
-        <Skeleton className={cn(LOG_SELECT_WIDTH_CLASS, LOG_CONTROL)} />
-        <Skeleton
-          className={cn("w-[5.25rem]", LOG_FILTERS_BUTTON_CLASS, LOG_CONTROL)}
-        />
+        <div className={LOG_RANGE_ROW_CLASS}>
+          <RangeSelectFrame
+            logs
+            className={cn(LOG_RANGE_WIDTH_CLASS, LOG_CONTROL)}
+          />
+          <Skeleton
+            className={cn("w-[5.25rem]", LOG_FILTERS_BUTTON_CLASS, LOG_CONTROL)}
+          />
+        </div>
         {/* Maximize (inside Options on a phone), then Options. */}
         <div className={LOG_FILTER_ACTIONS_CLASS}>
           <Skeleton className={cn(LOG_ICON_BUTTON_CLASS, "max-sm:hidden")} />
@@ -3359,7 +3365,7 @@ function DatastoreLogsSkeletonFrame({ live }: { live: boolean }) {
           grow on a touch layout. */}
       <Region name="log-filters" className="flex flex-wrap items-center gap-3">
         <Skeleton className="h-9 min-w-56 flex-1 max-sm:basis-full" />
-        <Skeleton className="h-8 w-40 max-sm:order-first" />
+        <RangeSelectFrame logs className="max-sm:order-first" />
         <div className={DATASTORE_LOG_ACTIONS_CLASS}>
           <Skeleton className={LOG_ICON_BUTTON_CLASS} />
           <Skeleton className={LOG_ICON_BUTTON_CLASS} />

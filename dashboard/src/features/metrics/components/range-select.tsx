@@ -23,6 +23,7 @@ import { Label } from "@/common/components/ui/label.tsx";
 import {
   RANGE_LABEL_KEYS,
   RANGE_PRESETS,
+  RANGE_SELECT_WIDTH_CLASS,
   boundFloorMs,
   isCustomRange,
   makeCustomRange,
@@ -126,6 +127,14 @@ export function RangeSelect({
     hydrated && custom
       ? formatTimeWindow(range.startTime, range.endTime, i18n.language)
       : null;
+  // The trigger's label. Its own children, not the text Radix copies from the
+  // picked item one render later: the trigger is as wide as its label, so it
+  // would draw narrow and then grow (w3-routine/306).
+  const label = liveTail?.selected
+    ? liveTail.label
+    : isCustomRange(range)
+      ? (customWindow ?? t("metrics.rangeCustom"))
+      : t(RANGE_LABEL_KEYS[range.id]);
   const [pickerOpen, setPickerOpen] = useState(false);
   // Seeded when the picker opens (in the handler, not an effect) so it prefills
   // the active custom range, else the last 24 hours.
@@ -172,22 +181,18 @@ export function RangeSelect({
         <SelectTrigger
           size="sm"
           className={cn(
-            customWindow ? "w-auto min-w-40 max-w-80" : "w-40",
+            RANGE_SELECT_WIDTH_CLASS,
+            customWindow && "max-w-80",
             triggerClassName,
           )}
           aria-label={ariaLabel ?? t("metrics.rangeLabel")}
           title={customWindow ?? undefined}
         >
-          {/* Radix portals the selected item's label into the trigger only
-              when SelectValue has no children at all — even `false` counts
-              (w4/698) — so a preset renders a childless SelectValue. */}
-          {customWindow ? (
-            <SelectValue>
-              <span className="truncate tabular-nums">{customWindow}</span>
-            </SelectValue>
-          ) : (
-            <SelectValue />
-          )}
+          <SelectValue>
+            <span className={cn("truncate", customWindow && "tabular-nums")}>
+              {label}
+            </span>
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           {liveTail ? (

@@ -426,7 +426,7 @@ export function ProjectLogViewer({
           onRangeChange={onRangeChange}
           ariaLabel={t("logs.rangeLabel")}
           bound={rangeBound}
-          triggerClassName="max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
+          triggerClassName="max-sm:min-w-0 max-sm:flex-1"
           liveTailDisabled={planRefused}
         />
         <LogExplorerActions

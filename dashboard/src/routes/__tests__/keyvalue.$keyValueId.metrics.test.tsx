@@ -185,14 +185,13 @@ describe("a Key Value's Metrics page and its loading frames", () => {
     }
   });
 
-  it("draw the same toolbar, whose range the frame does not read", async () => {
+  // The range's own label too: its trigger is as wide as it (w3-routine/306).
+  it("draw the same toolbar", async () => {
     const toolbar = (root: Element) =>
       [...part(root, "metrics-range").children].map((slot) => slot.textContent);
-    expect(toolbar(await drawPage())).toEqual([
-      "Last 12 hours",
-      "PercentageTotal",
-    ]);
-    expect(toolbar(await drawFrame())).toEqual(["", "PercentageTotal"]);
+    const ready = toolbar(await drawPage());
+    expect(ready).toEqual(["Last 12 hours", "PercentageTotal"]);
+    expect(toolbar(await drawFrame())).toEqual(ready);
   });
 
   it("stand in one with a disk until the instance is known", async () => {

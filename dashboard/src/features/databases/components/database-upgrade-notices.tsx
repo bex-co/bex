@@ -30,6 +30,13 @@ import type { DatabaseDetailView } from "@/features/databases/types";
 // newer major and a failed upgrade, and a clone made for a test upgrade says
 // so on every page.
 
+// A notice beside its icon: its buttons take a line of their own under the
+// text on a phone, where beside it they leave a column a word wide
+// (w3-routine/306).
+const NOTICE_BODY =
+  "flex min-w-0 flex-1 flex-col items-start gap-2 sm:flex-row sm:gap-3";
+const NOTICE_TEXT = "min-w-0 space-y-0.5 sm:flex-1";
+
 /**
  * Info's Version value: the major, then Render's link to the guided page —
  * Upgrade version while a newer major exists, View upgrade while one runs,
@@ -99,30 +106,32 @@ function UpgradeFailedBanner({
   return (
     <div
       role="alert"
-      className="flex flex-wrap items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm"
+      className="flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm"
     >
       <CircleAlert
         aria-hidden="true"
         className="mt-0.5 size-4 shrink-0 text-destructive"
       />
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <p className="font-medium">
-          {t("databases.versionUpgradeFailedBannerTitle")}
-        </p>
-        <p>{t("databases.versionUpgradeFailedBody")}</p>
+      <div className={NOTICE_BODY}>
+        <div className={NOTICE_TEXT}>
+          <p className="font-medium">
+            {t("databases.versionUpgradeFailedBannerTitle")}
+          </p>
+          <p>{t("databases.versionUpgradeFailedBody")}</p>
+        </div>
+        <PermissionTooltip reason={reason}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy || denied}
+            onClick={() => void acknowledge(databaseId, runId)}
+          >
+            {busy ? <Loader2 className="animate-spin" /> : null}
+            {t("databases.versionUpgradeDismiss")}
+          </Button>
+        </PermissionTooltip>
       </div>
-      <PermissionTooltip reason={reason}>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={busy || denied}
-          onClick={() => void acknowledge(databaseId, runId)}
-        >
-          {busy ? <Loader2 className="animate-spin" /> : null}
-          {t("databases.versionUpgradeDismiss")}
-        </Button>
-      </PermissionTooltip>
     </div>
   );
 }
@@ -149,39 +158,41 @@ export function DatabaseUpgradeAvailableBanner({
   return (
     <div
       role="status"
-      className="flex flex-wrap items-start gap-3 rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm"
+      className="flex items-start gap-3 rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm"
     >
       <Info
         aria-hidden="true"
         className="mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-400"
       />
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <p className="font-medium">
-          {t("databases.versionUpgradeAvailableTitle", {
-            version: database.versionUpgradeAvailable ?? "",
-          })}
-        </p>
-        <p>{t("databases.versionUpgradeAvailableBody")}</p>
-      </div>
-      <div className="flex items-center gap-1">
-        <Button asChild size="sm" variant="outline">
-          <Link
-            to="/databases/$databaseId/version-upgrade"
-            params={{ databaseId: database.id }}
+      <div className={NOTICE_BODY}>
+        <div className={NOTICE_TEXT}>
+          <p className="font-medium">
+            {t("databases.versionUpgradeAvailableTitle", {
+              version: database.versionUpgradeAvailable ?? "",
+            })}
+          </p>
+          <p>{t("databases.versionUpgradeAvailableBody")}</p>
+        </div>
+        <div className="flex items-center gap-1">
+          <Button asChild size="sm" variant="outline">
+            <Link
+              to="/databases/$databaseId/version-upgrade"
+              params={{ databaseId: database.id }}
+            >
+              {t("databases.versionUpgradeViewOptions")}
+            </Link>
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="size-8"
+            aria-label={t("databases.versionUpgradeAvailableDismiss")}
+            onClick={() => dismissUpgradeAvailable(database.id)}
           >
-            {t("databases.versionUpgradeViewOptions")}
-          </Link>
-        </Button>
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          className="size-8"
-          aria-label={t("databases.versionUpgradeAvailableDismiss")}
-          onClick={() => dismissUpgradeAvailable(database.id)}
-        >
-          <X aria-hidden="true" />
-        </Button>
+            <X aria-hidden="true" />
+          </Button>
+        </div>
       </div>
     </div>
   );

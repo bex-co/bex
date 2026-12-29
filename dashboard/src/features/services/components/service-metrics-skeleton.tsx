@@ -6,11 +6,17 @@ import {
   CardHeader,
 } from "@/common/components/ui/card";
 import { PageSectionsSkeleton } from "@/common/components/page-sections";
-import { ReservedText } from "@/common/components/reserved-skeleton";
+import {
+  ReservedSelect,
+  ReservedText,
+} from "@/common/components/reserved-skeleton";
 import { PendingFrame } from "@/common/components/skeleton-frame";
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
+import {
+  TOUCH_TARGET_HEIGHT,
+  TOUCH_TARGET_MIN_HEIGHT,
+} from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
 import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
 import { ChartsRowSkeleton } from "@/features/metrics/components/event-timeline-skeleton";
@@ -19,6 +25,7 @@ import {
   MetricsStreamBannerSkeleton,
   MetricsStreamFooterSkeleton,
 } from "@/features/metrics/components/metrics-stream-prompt";
+import { RangeSelectFrame } from "@/features/metrics/components/range-select-frame";
 import { NETWORK_FILTER_CLASS } from "@/features/metrics/lib/network-filters";
 import { MonthToDateUsageSkeleton } from "@/features/metrics/components/month-to-date-usage";
 import { showsRequestMetrics } from "@/features/metrics/lib/free-plan";
@@ -33,43 +40,6 @@ import {
   isStaticSiteType,
 } from "@/features/services/lib/service-type";
 
-// A ready control's touch rule (style.css): below lg or on a coarse pointer a
-// select, button or input in the service layout's touch region is at least
-// 44 px tall, and a segmented control's tabs grow to 44 px (the Application
-// card's own TOUCH_SEGMENTS_CLASS).
-const TOUCH_MIN_HEIGHT = "max-lg:min-h-11 pointer-coarse:min-h-11";
-
-/**
- * A ready `Select` trigger's box (`size="sm"`: 32 px, 44 px under the touch
- * rule) around its label, value and chevron laid out invisibly, so it is as
- * wide as the ready one in every language and wraps where it does (w3/124).
- */
-function ReservedSelect({
-  label,
-  value,
-  className,
-}: {
-  label: string;
-  value: string;
-  /** The ready trigger's own width and flex classes. */
-  className?: string;
-}) {
-  return (
-    <span
-      className={cn(
-        "relative flex h-8 w-fit items-center justify-between gap-2 rounded-md border border-transparent px-3 py-2 text-sm whitespace-nowrap",
-        TOUCH_MIN_HEIGHT,
-        className,
-      )}
-    >
-      <span className="invisible">{label}</span>
-      <span className="invisible">{value}</span>
-      <span className="size-4 shrink-0" />
-      <SkeletonSpan />
-    </span>
-  );
-}
-
 /**
  * A ready segmented control (`TabsList` of `TabsTrigger`s) as one bar: its
  * 3 px padding around each tab's label laid out invisibly, 36 px tall, and
@@ -83,7 +53,7 @@ export function ReservedSegments({ labels }: { labels: readonly string[] }) {
           key={label}
           className={cn(
             "invisible inline-flex h-[calc(100%-1px)] items-center justify-center border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap",
-            TOUCH_MIN_HEIGHT,
+            TOUCH_TARGET_MIN_HEIGHT,
           )}
         >
           {label}
@@ -225,7 +195,7 @@ function NetworkMetricsCardSkeleton({
                 key={label}
                 label={t(label)}
                 value={t(value)}
-                className={NETWORK_FILTER_CLASS}
+                className={cn(TOUCH_TARGET_MIN_HEIGHT, NETWORK_FILTER_CLASS)}
               />
             ))}
           </div>
@@ -242,7 +212,7 @@ function NetworkMetricsCardSkeleton({
                   <ReservedSelect
                     label={t("metrics.groupBy")}
                     value={t("metrics.groupByAllRequests")}
-                    className="min-w-40"
+                    className={cn(TOUCH_TARGET_MIN_HEIGHT, "min-w-40")}
                   />
                 </div>
               }
@@ -253,7 +223,7 @@ function NetworkMetricsCardSkeleton({
                 <ReservedSelect
                   label={t("metrics.percentile")}
                   value="p90"
-                  className="min-w-36"
+                  className={cn(TOUCH_TARGET_MIN_HEIGHT, "min-w-36")}
                 />
               }
             />
@@ -272,13 +242,15 @@ function MetricsFiltersSkeleton({ events }: { events: boolean }) {
   if (!events) {
     return (
       <div className="flex items-center">
-        <Skeleton className="h-8 w-40 max-lg:h-11 pointer-coarse:h-11" />
+        <RangeSelectFrame className={TOUCH_TARGET_HEIGHT} />
       </div>
     );
   }
   return (
     <div className="flex flex-wrap items-center gap-3 max-sm:flex-nowrap max-sm:gap-2">
-      <Skeleton className="h-8 w-40 max-lg:h-11 pointer-coarse:h-11 max-sm:w-auto max-sm:flex-1" />
+      <RangeSelectFrame
+        className={cn(TOUCH_TARGET_HEIGHT, "max-sm:min-w-0 max-sm:flex-1")}
+      />
       <div className="ml-auto flex shrink-0 items-center gap-3 max-sm:gap-2">
         <Skeleton className="h-8 w-36 max-lg:h-11 pointer-coarse:h-11 max-sm:size-11" />
         <Skeleton className="h-8 w-[38px] max-lg:size-11 pointer-coarse:size-11" />

@@ -2,7 +2,16 @@ import { describe, it, expect, vi, beforeAll } from "vitest";
 import { useState } from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import {
+  RouterContextProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+} from "@tanstack/react-router";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import { RangeSelect } from "../range-select";
+import { RangeSelectFrame } from "../range-select-frame";
 import {
   DEFAULT_RANGE_PRESET,
   parseRangePreset,
@@ -432,6 +441,69 @@ describe("RangeSelect names the custom window it covers", () => {
     } finally {
       await i18n.changeLanguage("en");
     }
+  });
+});
+
+// w3-routine/306: the trigger was 160 px in every language, which cut the end
+// off "Последние 12 часов" and "Letzte 12 Stunden".
+describe("RangeSelect is as wide as its label (w3-routine/306)", () => {
+  const widths = (el: Element | null) =>
+    [...el!.classList].filter((name) => /(^|:)(min-|max-)?w-/.test(name));
+
+  it.each(SUPPORTED_LANGUAGES)(
+    "grows from 160 px with the %s label, and its frame holds the same",
+    async (language) => {
+      const i18n = (await import("@/i18n/init")).default;
+      await i18n.changeLanguage(language);
+      try {
+        render(
+          <RangeSelect range={DEFAULT_RANGE_PRESET} onRangeChange={() => {}} />,
+        );
+        const trigger = screen.getByRole("combobox");
+        const frame = render(<RangeSelectFrame />).container.firstElementChild;
+        expect(widths(trigger)).toEqual(["w-auto", "min-w-40"]);
+        expect(widths(frame)).toEqual(["w-auto", "min-w-40"]);
+        expect(trigger.textContent).not.toBe("");
+        expect(frame!.textContent).toBe(trigger.textContent);
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    },
+  );
+
+  // Radix copies the picked item's text into a childless SelectValue one
+  // render late, so the server's trigger would be empty, then grow.
+  it("has its label in the server's markup", () => {
+    expect(
+      renderToStaticMarkup(
+        <RangeSelect range={DEFAULT_RANGE_PRESET} onRangeChange={() => {}} />,
+      ),
+    ).toContain("Last 12 hours");
+  });
+
+  it.each([
+    ["/", false, "Last 12 hours"],
+    ["/?range=30d", false, "Last 30 days"],
+    ["/?t=7d", false, "Last 7 days"],
+    ["/", true, "Last hour"],
+    ["/?range=live", true, "Live tail"],
+    ["/?r=24h", true, "Last 24 hours"],
+    [
+      "/?range=custom&rangeStart=2026-11-12T15:39:00Z&rangeEnd=2026-11-12T16:39:00Z",
+      true,
+      "Last hour",
+    ],
+  ])("frames the range %s opens on (logs: %s)", (url, logs, label) => {
+    const router = createRouter({
+      routeTree: createRootRoute(),
+      history: createMemoryHistory({ initialEntries: [url] }),
+    });
+    const { container } = render(
+      <RouterContextProvider router={router}>
+        <RangeSelectFrame logs={logs} />
+      </RouterContextProvider>,
+    );
+    expect(container).toHaveTextContent(label);
   });
 });
 

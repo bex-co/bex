@@ -596,7 +596,7 @@ function Field({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex justify-between gap-4 border-b pb-2">
       <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="truncate text-sm font-medium">{value}</dd>
+      <dd className="text-right text-sm font-medium">{value}</dd>
     </div>
   );
 }
