@@ -263,17 +263,29 @@ func storageRef(raw osSandbox) string {
 // Observe records one request-path phase sample. Metering failure is logged but
 // never changes an already-successful OpenSandbox lifecycle operation into an
 // API failure (which would invite a duplicate create or hide a successful stop).
-func (m *Meter) Observe(ctx context.Context, raw osSandbox) {
+// It reports whether a terminate ended the sandbox during its create, so that
+// raw only waits to be removed (store.ErrSandboxCreateEnded).
+func (m *Meter) Observe(ctx context.Context, raw osSandbox) (ended bool) {
 	if m == nil || m.Store == nil {
-		return
+		return false
 	}
 	obs, ok := meterObservation(raw, m.now())
 	if !ok {
-		return
+		return false
 	}
-	if err := m.Store.ObserveSandboxMeter(ctx, obs); err != nil {
+	return m.record(ctx, obs)
+}
+
+// record writes one sample, and reports what Observe does.
+func (m *Meter) record(ctx context.Context, obs store.SandboxMeterObservation) (ended bool) {
+	err := m.Store.ObserveSandboxMeter(ctx, obs)
+	if errors.Is(err, store.ErrSandboxCreateEnded) {
+		return true
+	}
+	if err != nil {
 		log.Printf("sandbox meter: observe workspace=%s sandbox=%s: %v", obs.WorkspaceID, obs.SandboxID, err)
 	}
+	return false
 }
 
 // Label retains a `plan · image` display name for a sandbox at create (w1/112).
@@ -369,9 +381,7 @@ func (m *Meter) poll(ctx context.Context) {
 			}
 			seen = append(seen, obs.SandboxID)
 			obs.Polled = true // the authoritative list, not a request-path sample
-			if err := m.Store.ObserveSandboxMeter(ctx, obs); err != nil {
-				log.Printf("sandbox meter: observe workspace=%s sandbox=%s: %v", obs.WorkspaceID, obs.SandboxID, err)
-			}
+			m.record(ctx, obs)
 		}
 		if err := m.Store.TerminateMissingSandboxMeters(ctx, key.WorkspaceID, seen, at); err != nil {
 			log.Printf("sandbox meter: close missing workspace=%s: %v", key.WorkspaceID, err)

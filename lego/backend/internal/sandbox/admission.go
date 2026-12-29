@@ -80,8 +80,9 @@ type slotLedger struct {
 // lease (an admission took its slot and the list has not caught up). A sandbox
 // with no binding belongs to the workspace's default group. Agent-session
 // sandboxes are not Render sandboxes and are never counted: their feature has
-// its own cap (BEX_AGENT_MAX_LIVE_SANDBOXES_PER_WORKSPACE).
-func countSlots(live []osSandbox, workspace string, members map[string]store.SandboxGroupMember, defaultGroup string, now time.Time) slotLedger {
+// its own cap (BEX_AGENT_MAX_LIVE_SANDBOXES_PER_WORKSPACE). One in ended, which a
+// terminate ended during its create, holds none however OpenSandbox lists it.
+func countSlots(live []osSandbox, workspace string, members map[string]store.SandboxGroupMember, ended map[string]bool, defaultGroup string, now time.Time) slotLedger {
 	ledger := slotLedger{byGroup: map[string]int{}, holders: map[string]bool{}}
 	leased := func(m store.SandboxGroupMember) bool { return m.LeaseUntil != nil && m.LeaseUntil.After(now) }
 	hold := func(id, group string) {
@@ -96,6 +97,9 @@ func countSlots(live []osSandbox, workspace string, members map[string]store.San
 		}
 		id := canonicalID(raw)
 		seen[id] = true
+		if ended[id] {
+			continue
+		}
 		member, bound := members[id]
 		group := defaultGroup
 		if bound {
@@ -107,7 +111,7 @@ func countSlots(live []osSandbox, workspace string, members map[string]store.San
 		}
 	}
 	for id, member := range members {
-		if !seen[id] && leased(member) {
+		if !seen[id] && !ended[id] && leased(member) {
 			hold(id, member.GroupID)
 		}
 	}
@@ -168,6 +172,11 @@ func (s *Service) admit(ctx context.Context, key, workspace, sandboxID, op strin
 		return false, store.SandboxGroup{}, err
 	}
 	err = s.Groups.WithSandboxAdmission(ctx, workspace, func(adm store.SandboxAdmission) error {
+		// Before the list, as createsInFlight says.
+		ended, err := adm.EndedCreates(ctx)
+		if err != nil {
+			return err
+		}
 		listCtx, cancel := context.WithTimeout(ctx, admissionListTimeout)
 		defer cancel()
 		// Sent once: the workspace's admission lock, its transaction and a
@@ -190,7 +199,7 @@ func (s *Service) admit(ctx context.Context, key, workspace, sandboxID, op strin
 		}
 		boundGroup = group
 		now := s.Now()
-		ledger := countSlots(live, workspace, members, defaultGroup.ID, now)
+		ledger := countSlots(live, workspace, members, ended, defaultGroup.ID, now)
 		if !ledger.holders[sandboxID] {
 			if limit, active := s.effectiveLimit(group, groupCap), ledger.byGroup[group.ID]; active >= limit {
 				s.Metrics.observeRefusal("group", op)

@@ -955,6 +955,9 @@ type fakeAdmission struct{ f *fakeGroupStore }
 func (a *fakeAdmission) Members(context.Context) (map[string]store.SandboxGroupMember, error) {
 	return a.f.members, nil
 }
+func (a *fakeAdmission) EndedCreates(context.Context) (map[string]bool, error) {
+	return nil, nil
+}
 func (a *fakeAdmission) EnsureDefault(context.Context, int) (store.SandboxGroup, error) {
 	return a.f.defaultGroup, nil
 }

@@ -961,6 +961,11 @@ func (s *Service) resolveSandbox(ctx context.Context, key, idStr string) (osSand
 // owner/admin boundary used by reads, lifecycle verbs, and exec. Returning the
 // same named not-found for absent, foreign, legacy, or incompletely hardened
 // objects prevents every adapter from becoming an existence oracle.
+//
+// A sandbox that a terminate ended during its create is not found either while
+// OpenSandbox still lists what that create made: its record answers for it
+// (liveOrRecorded). The meter's sample, which every lookup writes, tells, and
+// reads no record for a sandbox it has seen running (w6/485).
 func (s *Service) ownedSandbox(ctx context.Context, key, workspace, id string) (osSandbox, error) {
 	raw, err := s.resolveSandbox(ctx, key, id)
 	if err != nil {
@@ -976,7 +981,9 @@ func (s *Service) ownedSandbox(ctx context.Context, key, workspace, id string) (
 	if !allowed {
 		return osSandbox{}, sandboxNotFound(id)
 	}
-	s.Meter.Observe(ctx, raw)
+	if s.Meter.Observe(ctx, raw) {
+		return osSandbox{}, sandboxNotFound(id)
+	}
 	return raw, nil
 }
 
@@ -2100,15 +2107,20 @@ func (s *Service) list(ctx context.Context, rules bool, gate agentSessionGate) (
 		return nil, err
 	}
 	ws := s.WorkspaceOrDefault(ctx)
+	creating, err := s.createsInFlight(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
 	raw, err := s.Client.List(ctx, key)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Sandbox, 0, len(raw))
 	kept := make([]osSandbox, 0, len(raw))
+	ended := endedCreates(creating)
 	visible := s.ownerCheck(ctx, ws)
 	for _, r := range raw {
-		if !validOwnedSandbox(r, ws) {
+		if !validOwnedSandbox(r, ws) || ended[canonicalID(r)] {
 			continue
 		}
 		if ok, err := visible(r.Metadata[metadataOwner]); err != nil {
@@ -2132,7 +2144,7 @@ func (s *Service) list(ctx context.Context, rules bool, gate agentSessionGate) (
 			return nil, err
 		}
 	}
-	if out, err = s.withCreating(ctx, ws, out, gate); err != nil {
+	if out, err = s.withCreating(ctx, ws, out, creating, gate); err != nil {
 		return nil, err
 	}
 	named, err := s.withNames(ctx, ws, out)

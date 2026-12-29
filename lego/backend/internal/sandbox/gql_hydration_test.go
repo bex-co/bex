@@ -208,6 +208,10 @@ func (a *mutableMemAdmission) Members(context.Context) (map[string]store.Sandbox
 	return maps.Clone(a.s.members), nil
 }
 
+func (a *mutableMemAdmission) EndedCreates(context.Context) (map[string]bool, error) {
+	return nil, nil
+}
+
 func (a *mutableMemAdmission) EnsureDefault(ctx context.Context, limit int) (store.SandboxGroup, error) {
 	return a.s.EnsureDefaultSandboxGroup(ctx, a.ws, limit)
 }

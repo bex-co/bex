@@ -453,7 +453,8 @@ func (s *Service) settleCreates(ctx context.Context, key store.SandboxTenantKey,
 }
 
 // liveOrRecorded resolves a sandbox by id for a by-id verb: the live one,
-// or, when OpenSandbox does not list it, a nil live sandbox and its record's
+// or, when OpenSandbox does not list it or lists only what the create of an
+// ended one still makes (ownedSandbox), a nil live sandbox and its record's
 // view, whose status says whether it is creating or ended. A create can settle
 // between the live lookup and the record read, which leaves a record that is
 // neither: the live lookup then runs once more. A sandbox the caller may not
@@ -515,23 +516,45 @@ func (s *Service) creatingView(ctx context.Context, ws string, r *store.SandboxR
 	return box, true, nil
 }
 
-// withCreating adds to a list the sandboxes the caller may see whose create
-// answered and that OpenSandbox does not list yet, less any agent session's
-// that gate hides, as creatingView does for one.
-func (s *Service) withCreating(ctx context.Context, ws string, live []Sandbox, gate agentSessionGate) ([]Sandbox, error) {
+// createsInFlight are ws's records whose create is in flight, those a terminate
+// ended during it included; none without a record store. A caller that also
+// lists OpenSandbox reads them first: a create that settles between the two is
+// then in the list, and an ended one's record keeps creating_until until
+// OpenSandbox no longer holds what it made (endCreate).
+func (s *Service) createsInFlight(ctx context.Context, ws string) ([]store.SandboxRecord, error) {
 	if s.Records == nil {
-		return live, nil
+		return nil, nil
 	}
-	records, err := s.Records.CreatingSandboxes(ctx, ws)
-	if err != nil || len(records) == 0 {
-		return live, err
+	return s.Records.CreatingSandboxes(ctx, ws)
+}
+
+// endedCreates are the ids, among creates in flight, that a terminate ended.
+// OpenSandbox goes on with such a create, and what it lists of it, in whatever
+// state, only waits to be removed (endCreate): the sandbox has ended, and its
+// record answers for it (w6/485).
+func endedCreates(creating []store.SandboxRecord) map[string]bool {
+	ended := map[string]bool{}
+	for _, r := range creating {
+		if r.TerminatedAt != nil {
+			ended[r.SandboxID] = true
+		}
+	}
+	return ended
+}
+
+// withCreating adds to a list the sandboxes of creating the caller may see that
+// OpenSandbox does not list yet, less any agent session's that gate hides, as
+// creatingView does for one.
+func (s *Service) withCreating(ctx context.Context, ws string, live []Sandbox, creating []store.SandboxRecord, gate agentSessionGate) ([]Sandbox, error) {
+	if len(creating) == 0 {
+		return live, nil
 	}
 	listed := make(map[string]bool, len(live))
 	for _, box := range live {
 		listed[box.ID] = true
 	}
 	visible := s.ownerCheck(ctx, ws)
-	for _, r := range records {
+	for _, r := range creating {
 		if r.TerminatedAt != nil || listed[r.SandboxID] {
 			continue
 		}

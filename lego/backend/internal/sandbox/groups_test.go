@@ -925,6 +925,7 @@ func TestCountSlots(t *testing.T) {
 		"sbx-err":      {GroupID: "g1", LeaseUntil: &future}, // errored never counts
 		"sbx-pending":  {GroupID: "g2", LeaseUntil: &future}, // reserved, not listed yet
 		"sbx-vanished": {GroupID: "g2", LeaseUntil: &past},
+		"sbx-dropped":  {GroupID: "g2", LeaseUntil: &future}, // ended during its create, its lease left behind
 	}
 	live := []osSandbox{
 		box("sbx-run", "Running", nil),
@@ -937,13 +938,15 @@ func TestCountSlots(t *testing.T) {
 		box("sbx-resuming", "Resuming", nil),                                      // in flight
 		box("sbx-agent", "Running", map[string]string{metadataAgentSession: "x"}), // never counted
 		box("sbx-foreign", "Running", map[string]string{metadataWorkspace: "tea-b"}),
+		box("sbx-ended", "Pending", nil), // ended during its create, which goes on
 	}
-	got := countSlots(live, "tea-a", members, "gdef", now)
+	ended := map[string]bool{"sbx-ended": true, "sbx-dropped": true}
+	got := countSlots(live, "tea-a", members, ended, "gdef", now)
 	// g1: run + woken. g2: pending. gdef: creating + suspending + resuming.
 	if got.byGroup["g1"] != 2 || got.byGroup["g2"] != 1 || got.byGroup["gdef"] != 3 || got.workspace != 6 {
 		t.Fatalf("ledger = %+v, want g1=2 g2=1 gdef=3 across 6", got)
 	}
-	for _, id := range []string{"sbx-asleep", "sbx-stale", "sbx-err", "sbx-vanished", "sbx-agent", "sbx-foreign"} {
+	for _, id := range []string{"sbx-asleep", "sbx-stale", "sbx-err", "sbx-vanished", "sbx-agent", "sbx-foreign", "sbx-ended", "sbx-dropped"} {
 		if got.holders[id] {
 			t.Errorf("%s holds a slot", id)
 		}

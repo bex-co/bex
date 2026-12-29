@@ -942,7 +942,11 @@ func (s *Service) buildDependents(ctx context.Context, ws, buildID string) (imag
 		}
 		return nil
 	}
-	seen := map[string]bool{}
+	creating, err := s.createsInFlight(ctx, ws)
+	if err != nil {
+		return d, store.MapError(err)
+	}
+	seen := endedCreates(creating) // these hold no image, however they are listed
 	if s.enabled() {
 		key, err := s.workspaceKey(ctx)
 		if err != nil {
@@ -977,10 +981,10 @@ func (s *Service) buildDependents(ctx context.Context, ws, buildID string) (imag
 			if d.count() == maxImageDependents {
 				break
 			}
-			if !validOwnedSandbox(r, ws) {
+			id := canonicalID(r)
+			if !validOwnedSandbox(r, ws) || seen[id] {
 				continue
 			}
-			id := canonicalID(r)
 			seen[id] = true
 			if endedLive(r) {
 				continue
@@ -999,28 +1003,22 @@ func (s *Service) buildDependents(ctx context.Context, ws, buildID string) (imag
 	}
 	// Include in-flight async creates (w22/m791) that OpenSandbox does not list
 	// yet so delete-sandbox-build cannot remove the registry image mid-pull.
-	if d.count() < maxImageDependents && s.Records != nil {
-		creating, err := s.Records.CreatingSandboxes(ctx, ws)
-		if err != nil {
-			return d, store.MapError(err)
+	for _, r := range creating {
+		if d.count() == maxImageDependents {
+			break
 		}
-		for _, r := range creating {
-			if d.count() == maxImageDependents {
-				break
-			}
-			if r.TerminatedAt != nil || seen[r.SandboxID] {
-				continue
-			}
-			box, err := s.recordView(r)
-			if err != nil {
-				return d, err
-			}
-			if !origins[box.Image] {
-				continue
-			}
-			if err := addSandbox(r.SandboxID, r.Owner); err != nil {
-				return d, err
-			}
+		if seen[r.SandboxID] {
+			continue
+		}
+		box, err := s.recordView(r)
+		if err != nil {
+			return d, err
+		}
+		if !origins[box.Image] {
+			continue
+		}
+		if err := addSandbox(r.SandboxID, r.Owner); err != nil {
+			return d, err
 		}
 	}
 	d.snapshots = held[:min(len(held), maxImageDependents-d.count())]

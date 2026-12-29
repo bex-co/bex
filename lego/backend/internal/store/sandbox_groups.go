@@ -613,6 +613,10 @@ func (s *PGStore) PruneSandboxGroupMembers(ctx context.Context, workspaceID stri
 type SandboxAdmission interface {
 	// Members returns the workspace's sandbox-to-group bindings and their leases.
 	Members(ctx context.Context) (map[string]SandboxGroupMember, error)
+	// EndedCreates returns the ids of the workspace's sandboxes a terminate
+	// ended during their create while what that create makes is still to be
+	// removed: those of CreatingSandboxes that have ended.
+	EndedCreates(ctx context.Context) (map[string]bool, error)
 	// EnsureDefault returns the workspace's default group, creating or
 	// promoting it in this transaction (see EnsureDefaultSandboxGroup).
 	EnsureDefault(ctx context.Context, concurrencyLimit int) (SandboxGroup, error)
@@ -660,6 +664,25 @@ type admissionTx struct {
 
 func (a admissionTx) Members(ctx context.Context) (map[string]SandboxGroupMember, error) {
 	return sandboxGroupMembers(ctx, a.tx, a.workspaceID)
+}
+
+func (a admissionTx) EndedCreates(ctx context.Context) (map[string]bool, error) {
+	rows, err := a.tx.Query(ctx, `
+		SELECT sandbox_id FROM sandbox_records
+		WHERE workspace_id = $1 AND creating_until IS NOT NULL AND terminated_at IS NOT NULL`, a.workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 func (a admissionTx) EnsureDefault(ctx context.Context, concurrencyLimit int) (SandboxGroup, error) {

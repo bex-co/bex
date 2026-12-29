@@ -432,6 +432,10 @@ func (a conformSandboxAdmission) Members(context.Context) (map[string]store.Sand
 	return maps.Clone(a.s.members), nil
 }
 
+func (conformSandboxAdmission) EndedCreates(context.Context) (map[string]bool, error) {
+	return nil, nil
+}
+
 // The store lock is held across fn by WithSandboxAdmission, so these read
 // the maps directly, as Members and Bind do.
 func (a conformSandboxAdmission) EnsureDefault(context.Context, int) (store.SandboxGroup, error) {

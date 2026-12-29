@@ -51,7 +51,26 @@ func newCreatingFixture(t *testing.T) *creatingFixture {
 	t.Helper()
 	f := &creatingFixture{groupFixture: recordsFixture(t), egress: &fakeSandboxEgress{}}
 	f.svc.Lifecycle, f.svc.SandboxEgress = f.st, f.egress
+	f.svc.Meter.Store = storedMeter{f.meter, f.st}
 	return f
+}
+
+// storedMeter writes the fake meter's samples to the store too, which knows a
+// sandbox a terminate ended during its create. The fake keeps those it took.
+type storedMeter struct {
+	*fakeMeterStore
+	st *store.PGStore
+}
+
+func (m storedMeter) ObserveSandboxMeter(ctx context.Context, obs store.SandboxMeterObservation) error {
+	if err := m.st.ObserveSandboxMeter(ctx, obs); err != nil {
+		return err
+	}
+	return m.fakeMeterStore.ObserveSandboxMeter(ctx, obs)
+}
+
+func (m storedMeter) TerminateMissingSandboxMeters(ctx context.Context, ws string, seen []string, at time.Time) error {
+	return m.st.TerminateMissingSandboxMeters(ctx, ws, seen, at)
 }
 
 // hold makes the next creates wait, unlisted, until list, and then listed
@@ -801,10 +820,11 @@ func TestDeleteImageRefusesWithImageInUseDuringAnUnlistedCreate(t *testing.T) {
 		if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/terminate?ownerId="+f.ws, ""); code != http.StatusNoContent {
 			t.Fatalf("terminate creating %s = %d %s", sb.ID, code, body)
 		}
-		cf.run()
+		cf.list(t, sb.ID) // OpenSandbox goes on creating it (w6/485)
 		if code, body := f.do(t, http.MethodDelete, buildPath, ""); code != http.StatusNoContent {
 			t.Fatalf("delete after all creating sandboxes terminated = %d %s, want 204", code, body)
 		}
+		cf.run()
 	})
 }
 
@@ -1054,6 +1074,7 @@ func newWindowFixture(t *testing.T) (*creatingFixture, Sandbox, *settleBeforeRec
 	captures := newSnapshotFixture(t)
 	f := &creatingFixture{groupFixture: captures.groupFixture, egress: &fakeSandboxEgress{}}
 	f.svc.Names, f.svc.Executions, f.svc.Lifecycle, f.svc.SandboxEgress = f.st, f.st, f.st, f.egress
+	f.svc.Meter.Store = storedMeter{f.meter, f.st}
 	f.svc.Base.Workspace = fakeWorkspace{"id-a": f.ws, "id-b": f.ws, "key-1": f.ws}
 	f.hold(t, 0, "")
 	window := &settleBeforeRecordRead{RecordStore: f.st, settle: f.run}
@@ -1261,25 +1282,289 @@ func TestATerminateAsTheCreateSettlesLeavesTheMeterClosed(t *testing.T) {
 	}
 }
 
+// terminateUnlisted creates a sandbox in groupID and terminates it before
+// OpenSandbox lists it.
+func (f *creatingFixture) terminateUnlisted(t *testing.T, groupID, fields string) Sandbox {
+	t.Helper()
+	code, sb, body, _ := f.createBody(t, groupID, fields)
+	if code != http.StatusCreated || f.os.idOf(sb.ID) != "" {
+		t.Fatalf("create = %d %s, listed as %q, want it answered and unlisted", code, body, f.os.idOf(sb.ID))
+	}
+	f.terminate(t, sb.ID)
+	return sb
+}
+
+func (f *creatingFixture) terminate(t *testing.T, id string) {
+	t.Helper()
+	if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+id+"/terminate?ownerId="+f.ws, ""); code != http.StatusNoContent {
+		t.Fatalf("terminate = %d %s, want 204", code, body)
+	}
+}
+
+// A sandbox terminated before OpenSandbox lists it stays terminated (w6/485)
+// while OpenSandbox goes on creating it, in whatever state it lists it: its
+// reads and lists say so, a second terminate adds no event, and the slot it
+// gave back is one slot, which the next create takes and keeps once the first
+// one's create or the sweep has removed what was made.
+func TestASandboxTerminatedBeforeItIsListedStaysTerminated(t *testing.T) {
+	for _, state := range []string{"Pending", "Running", "Failed"} {
+		for _, swept := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, swept=%v", state, swept), func(t *testing.T) {
+				f := newCreatingFixture(t)
+				// Two events of one instant are one: a second end must not hide.
+				var ticks atomic.Int64
+				f.svc.Clock = func() time.Time { return f.now.Add(time.Duration(ticks.Add(1)) * time.Millisecond) }
+				g := f.setLimit(t, f.createGroup(t, "ended"), 1)
+				f.hold(t, 0, "")
+				sb := f.terminateUnlisted(t, g.ID, allowList)
+				_, first, _ := f.getSandbox(t, "id-a", sb.ID)
+				f.list(t, sb.ID)
+				f.os.set(f.os.idOf(sb.ID), func(b *fakeBox) { b.state = state })
+
+				ended := func(when string) {
+					t.Helper()
+					code, got, body := f.getSandbox(t, "id-a", sb.ID)
+					if code != http.StatusOK || got.Status != StatusTerminated || got.TerminatedAt == nil || !got.TerminatedAt.Equal(*first.TerminatedAt) {
+						t.Errorf("GET %s = %d %s, want it terminated at %s", when, code, body, first.TerminatedAt)
+					}
+					for query, want := range map[string]int{
+						"": 0, "&status=creating,running,errored": 0, "&sandboxGroupId=" + g.ID: 0,
+						"&status=terminated": 1, "&status=terminated&sandboxGroupId=" + g.ID: 1,
+					} {
+						held := core.Filter(f.listIDs(t, query), func(id string) bool { return id == sb.ID })
+						if len(held) != want {
+							t.Errorf("list%s %s holds it %d times, want %d", query, when, len(held), want)
+						}
+					}
+					f.terminate(t, sb.ID)
+					if got := f.events(t, sb.ID); !slices.Equal(got, []string{LifecycleCreated, LifecycleTerminated}) {
+						t.Errorf("events after a second terminate %s = %v, want created and terminated", when, got)
+					}
+				}
+				ended("once OpenSandbox lists it")
+
+				code, next, body, _ := f.createBody(t, g.ID, "")
+				if code != http.StatusCreated {
+					t.Fatalf("a create in the one-slot group = %d %s, want 201: the terminate gave the slot back", code, body)
+				}
+				full := func(when string) {
+					t.Helper()
+					if code, body := f.create(t, g.ID); code != http.StatusTooManyRequests {
+						t.Errorf("a third create %s = %d %s, want 429: the second holds the only slot", when, code, body)
+					}
+				}
+				full("while the first is still listed")
+				if swept {
+					(&IdleSuspender{Service: f.svc, Tenants: f.meter}).Sweep(context.Background())
+					if f.os.idOf(sb.ID) != "" || f.record(t, sb.ID).CreatingUntil != nil {
+						t.Errorf("after the sweep OpenSandbox holds %q, record %+v, want it removed and its create forgotten", f.os.idOf(sb.ID), f.record(t, sb.ID))
+					}
+				}
+				f.run()
+				if f.os.idOf(sb.ID) != "" || f.record(t, sb.ID).CreatingUntil != nil {
+					t.Errorf("once its create ended OpenSandbox holds %q, record %+v, want it removed and its create forgotten", f.os.idOf(sb.ID), f.record(t, sb.ID))
+				}
+				ended("once it is removed")
+				if code, got, body := f.getSandbox(t, "id-a", next.ID); code != http.StatusOK || got.Status != StatusRunning || got.SandboxGroupID != g.ID {
+					t.Errorf("GET of the second = %d %s, want it running in %s", code, body, g.ID)
+				}
+				full("once the first is removed")
+			})
+		}
+	}
+}
+
+// Every by-id verb answers for a sandbox terminated before OpenSandbox lists it
+// as it does once what its create made is removed, and none of them acts on it.
+func TestVerbsOnWhatATerminatedCreateMakes(t *testing.T) {
+	for _, v := range byIDVerbs {
+		t.Run(v.name, func(t *testing.T) {
+			f, sb, window := newRoutedFixture(t)
+			window.settled = true // held until run below
+			f.terminate(t, sb.ID)
+			f.list(t, sb.ID)
+			answers := map[string]string{}
+			for _, state := range []string{"Pending", "Running"} {
+				f.os.set(f.os.idOf(sb.ID), func(b *fakeBox) { b.state = state })
+				acted := len(f.os.lifecycleCalls())
+				code, body := v.call(identityCtx("id-a"), f, sb.ID)
+				answers[state] = fmt.Sprintf("%d %s", code, body)
+				if calls := f.os.lifecycleCalls(); len(calls) != acted {
+					t.Errorf("%s: the verb reached OpenSandbox: %v", state, calls[acted:])
+				}
+			}
+			f.run()
+			code, body := v.call(identityCtx("id-a"), f, sb.ID)
+			want := fmt.Sprintf("%d %s", code, body)
+			for state, got := range answers {
+				if got != want {
+					t.Errorf("while listed %s = %s, want %s", state, got, want)
+				}
+			}
+			if len(f.gwArgv) != 0 {
+				t.Errorf("commands run in it = %v, want none", f.gwArgv)
+			}
+		})
+	}
+}
+
+// What a verb on a running sandbox reads is unchanged: OpenSandbox, and never
+// the sandbox's record.
+func TestVerbsOnARunningSandboxReadNoRecord(t *testing.T) {
+	for _, v := range byIDVerbs {
+		t.Run(v.name, func(t *testing.T) {
+			f, sb, window := newRoutedFixture(t)
+			window.settled = true
+			f.run()
+			window.reads = nil
+			if code, body := v.call(identityCtx("id-a"), f, sb.ID); code != v.want {
+				t.Fatalf("%d %s, want %d", code, body, v.want)
+			}
+			if len(window.reads) != 0 {
+				t.Errorf("record reads = %q, want none", window.reads)
+			}
+		})
+	}
+}
+
+// atCreatesRead runs around once, before or after a list reads the creates in
+// flight.
+type atCreatesRead struct {
+	RecordStore
+	before, after func()
+}
+
+func (r *atCreatesRead) CreatingSandboxes(ctx context.Context, ws string) ([]store.SandboxRecord, error) {
+	before, after := r.before, r.after
+	r.before, r.after = nil, nil
+	if before != nil {
+		before()
+	}
+	records, err := r.RecordStore.CreatingSandboxes(ctx, ws)
+	if after != nil {
+		after()
+	}
+	return records, err
+}
+
+// A list made as a create ends holds the sandbox once, in the state the create
+// left it: running when it settled, terminated when a terminate ended it.
+func TestAListAcrossTheEndOfACreate(t *testing.T) {
+	for _, terminated := range []bool{false, true} {
+		for _, before := range []bool{false, true} {
+			t.Run(fmt.Sprintf("terminated=%v, before the read=%v", terminated, before), func(t *testing.T) {
+				f := newCreatingFixture(t)
+				f.hold(t, 0, "")
+				window := &atCreatesRead{RecordStore: f.st}
+				f.svc.Records = window
+				_, sb, _, _ := f.createBody(t, "", "")
+				want := StatusRunning
+				if terminated {
+					want = StatusTerminated
+					f.terminate(t, sb.ID)
+					f.list(t, sb.ID)
+				}
+				if before {
+					window.before = f.run
+				} else {
+					window.after = f.run
+				}
+				boxes, err := f.svc.listFiltered(core.WithWorkspace(identityCtx("id-a"), f.ws), renderListStatuses, "", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(boxes) != 1 || boxes[0].ID != sb.ID || boxes[0].Status != want {
+					t.Errorf("list = %+v, want %s once, %s", boxes, sb.ID, want)
+				}
+			})
+		}
+	}
+}
+
+// afterAdmissionList runs listed once an admission has read OpenSandbox's list.
+type afterAdmissionList struct {
+	GroupStore
+	listed func()
+}
+
+type listedAdmission struct {
+	store.SandboxAdmission
+	listed func()
+}
+
+func (g *afterAdmissionList) WithSandboxAdmission(ctx context.Context, ws string, fn func(store.SandboxAdmission) error) error {
+	return g.GroupStore.WithSandboxAdmission(ctx, ws, func(adm store.SandboxAdmission) error { return fn(listedAdmission{adm, g.listed}) })
+}
+
+func (a listedAdmission) EnsureDefault(ctx context.Context, limit int) (store.SandboxGroup, error) {
+	a.listed()
+	return a.SandboxAdmission.EnsureDefault(ctx, limit)
+}
+
+// A create in a full group is admitted into the slot of a sandbox terminated
+// before OpenSandbox listed it, also when what that sandbox's create made is
+// removed just after the admission read the list that still holds it.
+func TestAnAdmissionAcrossTheRemovalOfATerminatedCreate(t *testing.T) {
+	f := newCreatingFixture(t)
+	g := f.setLimit(t, f.createGroup(t, "removed"), 1)
+	f.hold(t, 0, "")
+	sb := f.terminateUnlisted(t, g.ID, "")
+	f.list(t, sb.ID)
+	f.svc.Groups = &afterAdmissionList{GroupStore: f.svc.Groups, listed: f.run}
+	if code, body := f.create(t, g.ID); code != http.StatusCreated || f.os.idOf(sb.ID) != "" {
+		t.Errorf("create = %d %s, OpenSandbox holds the first as %q, want 201 and it removed", code, body, f.os.idOf(sb.ID))
+	}
+	f.settleCreates()
+}
+
 // A poll or a read can find running what the create of a terminated sandbox
-// made, before that create removes it. Its removal closes the meter.
-func TestRemovingWhatATerminatedCreateMadeClosesItsMeter(t *testing.T) {
+// made, before that create removes it. It is charged for none of that time,
+// while a sandbox created beside it and left alone is.
+func TestATerminatedCreateIsChargedForNothing(t *testing.T) {
+	ctx := context.Background()
 	f := newCreatingFixture(t)
 	f.hold(t, 0, "")
-	_, sb, _, _ := f.createBody(t, "", "")
-	if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/terminate?ownerId="+f.ws, ""); code != http.StatusNoContent {
-		t.Fatalf("terminate during the create = %d %s, want 204", code, body)
-	}
-	f.list(t, sb.ID)
-	f.os.set(f.os.idOf(sb.ID), func(b *fakeBox) { b.state = "Running" })
+	ended := f.terminateUnlisted(t, "", "")
+	_, left, _, _ := f.createBody(t, "", "")
 	f.svc.Meter.Client = f.svc.Client
-	f.svc.Meter.poll(context.Background())
-	if phases := f.phases(sb.ID); !slices.Equal(phases, []string{string(StatusRunning)}) {
-		t.Fatalf("meter phases after the poll = %v, want running", phases)
+	for _, id := range []string{ended.ID, left.ID} {
+		f.list(t, id)
 	}
+	step := func() {
+		f.svc.Meter.poll(ctx)
+		for _, id := range []string{ended.ID, left.ID} {
+			f.getSandbox(t, "id-a", id)
+		}
+		f.now = f.now.Add(MeterInterval)
+	}
+	step() // both listed Pending
+	for _, id := range []string{ended.ID, left.ID} {
+		f.os.set(f.os.idOf(id), func(b *fakeBox) { b.state = "Running" })
+	}
+	step()
+	step()
 	f.run()
-	if phases := f.phases(sb.ID); f.os.idOf(sb.ID) != "" || phases[len(phases)-1] != string(StatusTerminated) {
-		t.Errorf("OpenSandbox still holds %q, meter phases = %v, want it removed and its meter closed", f.os.idOf(sb.ID), phases)
+	step()
+	step()
+
+	charged := func(id string) (quantity, intervals int64) {
+		t.Helper()
+		if err := f.st.Pool.QueryRow(ctx, `SELECT
+			(SELECT COALESCE(sum(quantity), 0)::bigint FROM usage_hourly WHERE workspace_id = $1 AND service_id = $2),
+			(SELECT count(*) FROM sandbox_running_intervals WHERE workspace_id = $1 AND sandbox_id = $2)`,
+			f.ws, id).Scan(&quantity, &intervals); err != nil {
+			t.Fatal(err)
+		}
+		return quantity, intervals
+	}
+	if quantity, intervals := charged(ended.ID); quantity != 0 || intervals != 0 {
+		t.Errorf("the terminated sandbox has %d of usage over %d running intervals, want none", quantity, intervals)
+	}
+	if quantity, intervals := charged(left.ID); quantity == 0 || intervals != 1 {
+		t.Errorf("the sandbox left alone has %d of usage over %d running intervals, want some over one", quantity, intervals)
+	}
+	if phases := f.phases(ended.ID); slices.Contains(phases, string(StatusRunning)) || f.os.idOf(ended.ID) != "" {
+		t.Errorf("meter phases = %v, OpenSandbox holds %q, want it never running and removed", phases, f.os.idOf(ended.ID))
 	}
 }
 

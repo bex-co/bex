@@ -149,11 +149,36 @@ func loadSandboxMeterState(ctx context.Context, tx pgx.Tx, workspaceID, sandboxI
 	return st, err == nil, err
 }
 
+// ErrSandboxCreateEnded is ObserveSandboxMeter's answer to a sample of what the
+// create of a sandbox went on to make after a terminate ended it
+// (EndSandboxCreate) and that is still to be removed. The sample is recorded as
+// terminated, whatever phase it saw, so the sandbox is charged for nothing.
+var ErrSandboxCreateEnded = errors.New("the sandbox was terminated during its create")
+
+// phaseAfterRunning reports whether a cursor's phase is one that only a sandbox
+// that has run reaches, so no terminate ended it during its create.
+func phaseAfterRunning(phase string) bool {
+	return phase == "running" || phase == "resuming" || retainsImage(phase)
+}
+
+// sandboxCreateEnded reports whether a terminate ended the sandbox during its
+// create and what that create makes is still to be removed.
+func sandboxCreateEnded(ctx context.Context, tx pgx.Tx, workspaceID, sandboxID string) (bool, error) {
+	var ended bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sandbox_records
+		WHERE workspace_id = $1 AND sandbox_id = $2 AND creating_until IS NOT NULL AND terminated_at IS NOT NULL)`,
+		workspaceID, sandboxID).Scan(&ended)
+	return ended, err
+}
+
 // ObserveSandboxMeter atomically advances one sandbox cursor and accrues the
 // non-overlapping interval since its previous observation. Only an interval
 // whose previous phase was running is charged; creating/resuming/suspended/
 // errored/terminated intervals are zero. Replaying or racing an older sample is
-// a no-op, which is the restart/retry no-double-count guarantee.
+// a no-op, which is the restart/retry no-double-count guarantee. A sample of a
+// sandbox a terminate ended during its create answers ErrSandboxCreateEnded;
+// the record that says so is read only until the sandbox has been seen running.
 func (s *PGStore) ObserveSandboxMeter(ctx context.Context, obs SandboxMeterObservation) error {
 	if obs.WorkspaceID == "" || obs.SandboxID == "" || obs.Phase == "" || obs.WeightMilli <= 0 || obs.WeightMilli > 1_000_000 ||
 		obs.MemoryMiB < 0 || obs.MemoryMiB > 1_000_000 || obs.ObservedAt.IsZero() {
@@ -175,8 +200,32 @@ func (s *PGStore) ObserveSandboxMeter(ctx context.Context, obs SandboxMeterObser
 	if err != nil {
 		return err
 	}
+	ended := false
+	if obs.Phase != "terminated" && !phaseAfterRunning(prior.phase) {
+		if ended, err = sandboxCreateEnded(ctx, tx, obs.WorkspaceID, obs.SandboxID); err != nil {
+			return err
+		}
+	}
+	if ended {
+		obs.Phase = "terminated"
+	}
+	if err := s.advanceSandboxMeterTx(ctx, tx, obs, prior, found); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if ended {
+		return ErrSandboxCreateEnded
+	}
+	return nil
+}
+
+// advanceSandboxMeterTx moves the cursor prior (none when found is false) to
+// obs in the caller's transaction, which holds the sandbox's advisory lock.
+func (s *PGStore) advanceSandboxMeterTx(ctx context.Context, tx pgx.Tx, obs SandboxMeterObservation, prior sandboxMeterState, found bool) error {
 	if !found {
-		_, err = tx.Exec(ctx, `
+		_, err := tx.Exec(ctx, `
 			INSERT INTO sandbox_meter_states
 			    (workspace_id, sandbox_id, phase, tier, weight_milli, memory_mib, usage_billed, observed_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -187,13 +236,10 @@ func (s *PGStore) ObserveSandboxMeter(ctx context.Context, obs SandboxMeterObser
 		if err := syncSandboxInterval(ctx, tx, obs); err != nil {
 			return err
 		}
-		if err := syncSandboxStorage(ctx, tx, obs, ""); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
+		return syncSandboxStorage(ctx, tx, obs, "")
 	}
 	if !obs.ObservedAt.After(prior.observedAt) {
-		return tx.Commit(ctx)
+		return nil
 	}
 
 	if prior.phase == "running" {
@@ -201,7 +247,7 @@ func (s *PGStore) ObserveSandboxMeter(ctx context.Context, obs SandboxMeterObser
 			return err
 		}
 	}
-	_, err = tx.Exec(ctx, `
+	_, err := tx.Exec(ctx, `
 		UPDATE sandbox_meter_states
 		SET phase = $3, tier = $4, weight_milli = $5, memory_mib = $6, observed_at = $7,
 		    remainder_nanos = $8, memory_remainder = $9, usage_billed = $10
@@ -214,10 +260,7 @@ func (s *PGStore) ObserveSandboxMeter(ctx context.Context, obs SandboxMeterObser
 	if err := syncSandboxInterval(ctx, tx, obs); err != nil {
 		return err
 	}
-	if err := syncSandboxStorage(ctx, tx, obs, prior.phase); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return syncSandboxStorage(ctx, tx, obs, prior.phase)
 }
 
 // TerminateMissingSandboxMeters closes active cursors absent from one complete

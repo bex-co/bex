@@ -18,6 +18,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -122,6 +124,87 @@ func TestSandboxMeterPG(t *testing.T) {
 	rows, err = s.UsageMonthToDate(ctx, tenant.ID, t0.Add(5*time.Hour))
 	if err != nil || len(rows) != 1 || rows[0].Total != want {
 		t.Fatalf("compacted sandbox usage = %+v err=%v, want total %d", rows, err, want)
+	}
+}
+
+// TestSandboxMeterEndedCreatePG (w6/485): a sample of what the create of a
+// sandbox goes on to make after a terminate ended it answers
+// ErrSandboxCreateEnded and charges nothing, whatever phase it saw. Every other
+// sample is recorded as it is: of a create in flight, of a sandbox seen
+// running, whose record is not asked about, and of one that OpenSandbox lists
+// though its settled record has ended.
+func TestSandboxMeterEndedCreatePG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-ended-create").ID
+	t0 := time.Date(2026, 8, 1, 0, 15, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		// settled and ended are what happened to the create before the samples.
+		settled, ended bool
+		// seen, when set, is a sample taken before that.
+		seen    string
+		phase   string
+		refused bool
+	}{
+		{"ended, listed creating", false, true, "", "creating", true},
+		{"ended, listed running", false, true, "", "running", true},
+		{"ended, listed errored", false, true, "", "errored", true},
+		{"ended, listed creating before", false, true, "creating", "running", true},
+		{"ended, its meter closed before", false, true, "terminated", "running", true},
+		{"in flight", false, false, "creating", "running", false},
+		{"seen running", false, true, "running", "running", false},
+		{"settled and ended", true, true, "", "running", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := fmt.Sprintf("sbx-%d", time.Now().UnixNano())
+			until := t0.Add(7 * time.Minute)
+			if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: id, Owner: "usr-1", View: []byte(`{}`), CreatingUntil: &until}); err != nil {
+				t.Fatal(err)
+			}
+			observe := func(phase string, at time.Time) error {
+				return st.ObserveSandboxMeter(ctx, SandboxMeterObservation{
+					WorkspaceID: ws, SandboxID: id, Phase: phase, Tier: "starter", WeightMilli: 553, MemoryMiB: 512,
+					PodName: id + "-0", UsageBilled: true, ObservedAt: at,
+				})
+			}
+			if tc.seen != "" {
+				if err := observe(tc.seen, t0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.settled {
+				if ok, err := st.SettleSandboxCreate(ctx, ws, id); err != nil || !ok {
+					t.Fatalf("settle = %v, %v", ok, err)
+				}
+			}
+			if tc.ended {
+				at := t0.Add(time.Second)
+				if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: id, Owner: "usr-1", View: []byte(`{}`), TerminatedAt: &at}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, after := range []time.Duration{time.Minute, 2 * time.Minute} {
+				if err := observe(tc.phase, t0.Add(after)); errors.Is(err, ErrSandboxCreateEnded) != tc.refused || !tc.refused && err != nil {
+					t.Fatalf("sample after %s = %v, want refused %v", after, err, tc.refused)
+				}
+			}
+			var phase string
+			var used, intervals int64
+			if err := st.Pool.QueryRow(ctx, `SELECT phase,
+				(SELECT COALESCE(sum(quantity), 0)::bigint FROM usage_hourly WHERE workspace_id = $1 AND service_id = $2),
+				(SELECT count(*) FROM sandbox_running_intervals WHERE workspace_id = $1 AND sandbox_id = $2)
+				FROM sandbox_meter_states WHERE workspace_id = $1 AND sandbox_id = $2`, ws, id).Scan(&phase, &used, &intervals); err != nil {
+				t.Fatal(err)
+			}
+			want := tc.phase
+			if tc.refused {
+				want = "terminated"
+			}
+			if phase != want || (used == 0) != tc.refused || (intervals == 0) != tc.refused {
+				t.Errorf("meter = %s with %d of usage over %d running intervals, want %s, charged %v", phase, used, intervals, want, !tc.refused)
+			}
+		})
 	}
 }
 
