@@ -1065,6 +1065,10 @@ type admittedConn struct {
 	release func()
 }
 
+// NetConn returns the accepted connection, whose socket sshgateway.BoundUnsent
+// sets.
+func (c *admittedConn) NetConn() net.Conn { return c.Conn }
+
 // CloseWrite gives the place back and half-closes the connection. net/http
 // calls it once it has answered a request whose body it did not read, then
 // keeps the socket for half a second so that the client can read the answer.

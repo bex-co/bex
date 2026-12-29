@@ -43,10 +43,9 @@ import (
 )
 
 const (
-	defaultIdleTimeout            = 5 * time.Minute
-	defaultDialTimeout            = 10 * time.Second
-	defaultTLSHandshakeTimeout    = 10 * time.Second
-	defaultMaxResponseHeaderBytes = 1 << 20
+	defaultIdleTimeout         = 5 * time.Minute
+	defaultDialTimeout         = 10 * time.Second
+	defaultTLSHandshakeTimeout = 10 * time.Second
 	// serverFirstGrace is how long a transparent connection Envoy read no
 	// host for waits for its client's first bytes before the broker dials its
 	// destination anyway, so that a server that speaks first is heard
@@ -54,6 +53,9 @@ const (
 	// when the tunnel opens, so it arrives well within it and its connection
 	// is decided without a dial it would not use.
 	serverFirstGrace = 100 * time.Millisecond
+	// uploadPatience is how long an HTTP/2 request with a body waits for room
+	// in its sandbox's memory.
+	uploadPatience = 30 * time.Second
 	// allowListHelloTimeout is how long an allow-list sandbox's proxy tunnel
 	// waits for its ClientHello, as long as its direct connection does
 	// (sandbox-https's listener_filters_timeout,
@@ -149,6 +151,8 @@ type Broker struct {
 	Logf func(format string, args ...any)
 
 	proxyConns, transparentConns connCounter
+	// memory counts what both entries' connections may hold.
+	memory memoryLedger
 }
 
 // Enabled reports whether all required broker dependencies are wired.
@@ -321,9 +325,13 @@ func (b *Broker) serveTransparent(w http.ResponseWriter, r *http.Request) {
 // admit counts a verified sandbox's connection against its entry's limits and
 // returns its release, or answers the CONNECT itself when one has no room.
 func (b *Broker) admit(w http.ResponseWriter, entry string, conns *connCounter, limits ConnLimits, pod SandboxPod, podIP string) (release func(), ok bool) {
-	release, full := conns.acquire(limits, pod.Workspace, podIP)
-	if release != nil {
-		return release, true
+	releaseConn, full := conns.acquire(limits, pod.Workspace, podIP)
+	if releaseConn != nil {
+		releaseMemory := b.memory.account(pod.Workspace, pod.UID).hold()
+		return func() {
+			releaseMemory()
+			releaseConn()
+		}, true
 	}
 	scope := "sandbox_broker_"
 	if entry == entryTransparent {
@@ -538,10 +546,20 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, entry string,
 // clientReader is the sandbox's side of the established tunnel, client the
 // connection it reads.
 func (b *Broker) terminate(ctx context.Context, client net.Conn, clientReader io.Reader, entry string, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddr netip.AddrPort) {
-	var sniMismatch bool
+	sshgateway.BoundUnsent(client)
+	account := b.memory.account(lookupReq.WorkspaceID, lookupReq.PodUID)
+	var (
+		sniMismatch  bool
+		share        h2Share
+		releaseShare func()
+	)
+	defer func() {
+		if releaseShare != nil {
+			releaseShare()
+		}
+	}()
 	tlsCfg := &tls.Config{
 		MinVersion: tls.VersionTLS12,
-		NextProtos: mitmNextProtos,
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			if hello.ServerName != "" && NormalizeHost(hello.ServerName) != connectHost {
 				sniMismatch = true
@@ -551,9 +569,18 @@ func (b *Broker) terminate(ctx context.Context, client net.Conn, clientReader io
 			if certErr != nil {
 				return nil, certErr
 			}
+			protos := mitmNextProtos
+			if slices.Contains(hello.SupportedProtos, "h2") {
+				var room bool
+				if share, releaseShare, room = account.takeH2(); !room {
+					// The client still has HTTP/1.1, one request at a time.
+					b.Metrics.LimitRejected("sandbox_broker_memory_h2")
+					protos = mitmNextProtos[1:]
+				}
+			}
 			return &tls.Config{
 				MinVersion:   tls.VersionTLS12,
-				NextProtos:   mitmNextProtos,
+				NextProtos:   protos,
 				Certificates: []tls.Certificate{*leaf},
 			}, nil
 		},
@@ -574,19 +601,43 @@ func (b *Broker) terminate(ctx context.Context, client net.Conn, clientReader io
 	}
 	_ = tlsConn.SetDeadline(time.Time{})
 
-	h2 := tlsConn.ConnectionState().NegotiatedProtocol == "h2"
-	m := &mitmConn{b: b, entry: entry, lookupReq: lookupReq, connectHost: connectHost, transport: b.upstreamTransport(connectHost, checkedAddr, h2)}
-	defer m.transport.CloseIdleConnections()
-	if h2 {
-		m.serveH2(ctx, tlsConn)
+	m := &mitmConn{b: b, entry: entry, lookupReq: lookupReq, connectHost: connectHost, account: account}
+	if tlsConn.ConnectionState().NegotiatedProtocol == "h2" {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		m.transport = b.upstreamH2Transport(ctx, connectHost, checkedAddr, share, account)
+		defer m.transport.CloseIdleConnections()
+		m.serveH2(ctx, tlsConn, share)
 		return
 	}
+	if releaseShare != nil {
+		releaseShare()
+	}
+	respHeader, releaseH1 := account.takeH1()
+	releaseShare = releaseH1
+	m.transport = b.upstreamTransport(connectHost, checkedAddr, respHeader)
+	defer m.transport.CloseIdleConnections()
 
-	br := bufio.NewReader(tlsConn)
+	headers := &headerReader{r: tlsConn, account: account}
+	defer headers.release()
+	br := bufio.NewReader(headers)
 	idle := b.idleTimeout()
 	for {
 		_ = tlsConn.SetReadDeadline(time.Now().Add(idle))
+		headers.begin()
 		inReq, err := http.ReadRequest(br)
+		headers.end()
+		if errors.Is(err, errHeaderTooLarge) {
+			b.Metrics.LimitRejected("sandbox_broker_memory_headers")
+			b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
+			headers.release()
+			writeSimpleError(tlsConn, http.StatusRequestHeaderFieldsTooLarge, "bex sandbox broker: request headers too large")
+			// Closing with bytes unread resets the connection, and the answer
+			// with it.
+			_ = tlsConn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+			_, _ = io.Copy(io.Discard, tlsConn)
+			return
+		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 				b.Metrics.SandboxBrokerRequest(entry, outcomeError)
@@ -810,13 +861,11 @@ func (c *helloConn) Close() error                { return nil }
 // first, so gRPC and other h2-only clients complete their handshake.
 var mitmNextProtos = []string{"h2", "http/1.1"}
 
-// upstreamTransport forwards one terminated connection's requests to the
-// resolve-once checked address. It bounds the time to response headers by
+// upstreamTransport forwards one terminated HTTP/1.1 connection's requests to
+// the resolve-once checked address. It bounds the time to response headers by
 // nothing but the request's own life, which lasts until the sandbox ends it
-// (w8-routine/m970, w8-routine/445). An h2 sandbox connection gets an
-// h2-capable transport, which falls back to HTTP/1.1 when the upstream does
-// not offer h2.
-func (b *Broker) upstreamTransport(connectHost string, checkedAddr netip.AddrPort, h2 bool) *http.Transport {
+// (w8-routine/m970, w8-routine/445).
+func (b *Broker) upstreamTransport(connectHost string, checkedAddr netip.AddrPort, respHeader int64) *http.Transport {
 	return &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -827,14 +876,47 @@ func (b *Broker) upstreamTransport(connectHost string, checkedAddr netip.AddrPor
 			MinVersion: tls.VersionTLS12,
 			RootCAs:    b.UpstreamRootCAs,
 		},
-		ForceAttemptHTTP2:  h2,
-		DisableCompression: true,
-		// An h2 connection multiplexes many streams; against an HTTP/1.1
-		// upstream each would dial its own connection. Cap them at what one
-		// Pod may open to the broker, the bound before h2.
+		DisableCompression:     true,
 		MaxConnsPerHost:        DefaultMaxConnsPerPod,
-		MaxResponseHeaderBytes: defaultMaxResponseHeaderBytes,
+		MaxResponseHeaderBytes: respHeader,
 	}
+}
+
+// upstreamH2Transport is upstreamTransport for a terminated HTTP/2 connection:
+// h2-capable, falling back to HTTP/1.1 when the upstream does not offer h2.
+// Against an HTTP/1.1 upstream each stream dials its own connection, so share
+// caps them. share counts one connection's response window; each further
+// HTTP/2 connection to the upstream counts its own (windowConn). Its
+// connections end with sandboxConn: a transport closes only the idle ones, and
+// a stream may still be ending when the sandbox's connection has.
+func (b *Broker) upstreamH2Transport(sandboxConn context.Context, connectHost string, checkedAddr netip.AddrPort, share h2Share, account memoryAccount) *http.Transport {
+	t := b.upstreamTransport(connectHost, checkedAddr, share.header)
+	t.MaxConnsPerHost = share.upstreamConns
+	t.ForceAttemptHTTP2 = true
+	t.HTTP2 = &http.HTTP2Config{
+		MaxReceiveBufferPerConnection: int(share.download),
+		MaxReceiveBufferPerStream:     int(share.downloadStream),
+	}
+	tlsCfg := t.TLSClientConfig
+	tlsCfg.NextProtos = mitmNextProtos
+	var first atomic.Bool
+	t.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		raw, err := b.dial(ctx, checkedAddr)
+		if err != nil {
+			return nil, err
+		}
+		conn := newWindowConn(sandboxConn, raw, account, b.idleTimeout())
+		tlsConn := tls.Client(conn, tlsCfg)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		if tlsConn.ConnectionState().NegotiatedProtocol == "h2" && !first.CompareAndSwap(false, true) {
+			conn.count(share.download)
+		}
+		return tlsConn, nil
+	}
+	return t
 }
 
 // mitmConn is one selectively terminated TLS connection to a credentialed
@@ -844,6 +926,7 @@ type mitmConn struct {
 	entry       string
 	lookupReq   sandbox.BrokerLookupRequest
 	connectHost string
+	account     memoryAccount
 	transport   *http.Transport
 }
 
@@ -890,6 +973,12 @@ func (m *mitmConn) serveH1(ctx context.Context, tlsConn net.Conn, br *bufio.Read
 		return false
 	}
 	defer resp.Body.Close()
+	releaseHeaders, ok := m.takeResponseHeaders(resp)
+	if !ok {
+		writeSimpleError(tlsConn, http.StatusBadGateway, "bex sandbox broker: upstream response headers too large")
+		return false
+	}
+	defer releaseHeaders()
 	if injected {
 		scrubResponse(resp, *cred)
 	}
@@ -1027,6 +1116,19 @@ func (m *mitmConn) matchCredential(creds []sandbox.BrokerCredential, outReq *htt
 	return matched
 }
 
+// takeResponseHeaders counts resp's headers against the sandbox's memory, or
+// ends the response when there is no room for them.
+func (m *mitmConn) takeResponseHeaders(resp *http.Response) (release func(), ok bool) {
+	release, ok = m.account.takeHeaders(resp.Header, 0)
+	if !ok {
+		_ = resp.Body.Close()
+		resp.Header = nil
+		m.b.Metrics.LimitRejected("sandbox_broker_memory_headers")
+		m.b.Metrics.SandboxBrokerRequest(m.entry, outcomeError)
+	}
+	return release, ok
+}
+
 func (m *mitmConn) logRoundTripFailure(err error) {
 	// Never log err.Error() directly: *url.Error contains outReq.URL, which
 	// may carry an injected query-parameter secret.
@@ -1093,13 +1195,20 @@ func pipeUpgraded(client net.Conn, clientReader io.Reader, upstream io.ReadWrite
 // serveH2 serves an h2-negotiated terminated connection with net/http's own
 // HTTP/2 server. Every stream goes through upstreamRequest like an HTTP/1.1
 // request; responses stream back with their trailers (gRPC's grpc-status).
-func (m *mitmConn) serveH2(ctx context.Context, tlsConn *tls.Conn) {
+// share bounds what the connection has in flight.
+func (m *mitmConn) serveH2(ctx context.Context, tlsConn *tls.Conn, share h2Share) {
 	idle := m.b.idleTimeout()
 	ln := newOneConnListener(tlsConn)
 	srv := &http.Server{
-		Handler:     http.HandlerFunc(m.serveH2Stream),
-		IdleTimeout: idle,
-		HTTP2:       &http.HTTP2Config{WriteByteTimeout: idle},
+		Handler:        http.HandlerFunc(m.serveH2Stream),
+		IdleTimeout:    idle,
+		MaxHeaderBytes: int(share.header),
+		HTTP2: &http.HTTP2Config{
+			WriteByteTimeout:              idle,
+			MaxConcurrentStreams:          share.streams,
+			MaxReceiveBufferPerConnection: int(share.uploadConn),
+			MaxReceiveBufferPerStream:     int(share.uploadStream),
+		},
 		BaseContext: func(net.Listener) context.Context { return ctx },
 		ConnState: func(_ net.Conn, state http.ConnState) {
 			if state == http.StateClosed || state == http.StateHijacked {
@@ -1114,6 +1223,29 @@ func (m *mitmConn) serveH2(ctx context.Context, tlsConn *tls.Conn) {
 
 func (m *mitmConn) serveH2Stream(w http.ResponseWriter, inReq *http.Request) {
 	b := m.b
+	releaseRequest, ok := m.account.takeHeaders(inReq.Header, len(inReq.RequestURI))
+	if !ok {
+		b.Metrics.LimitRejected("sandbox_broker_memory_headers")
+		b.Metrics.SandboxBrokerRequest(m.entry, outcomeDenied)
+		// net/http keeps the request until the client has read the answer.
+		clear(inReq.Header)
+		inReq.RequestURI, inReq.URL = "", &url.URL{}
+		http.Error(w, "bex sandbox broker: request headers too large", http.StatusRequestHeaderFieldsTooLarge)
+		return
+	}
+	defer releaseRequest()
+	if inReq.ContentLength != 0 {
+		ctx, cancel := context.WithTimeout(inReq.Context(), uploadPatience)
+		releaseBuffer, err := m.account.await(ctx, uploadBufferMemory(inReq.ContentLength))
+		cancel()
+		if err != nil {
+			b.Metrics.LimitRejected("sandbox_broker_memory_uploads")
+			b.Metrics.SandboxBrokerRequest(m.entry, outcomeDenied)
+			http.Error(w, "bex sandbox broker: too many uploads at once", http.StatusServiceUnavailable)
+			return
+		}
+		defer releaseBuffer()
+	}
 	// A stream lives until the sandbox resets it or its connection ends,
 	// which cancels inReq's context (w8-routine/445).
 	outReq, cred, refusal := m.upstreamRequest(inReq.Context(), inReq)
@@ -1131,6 +1263,12 @@ func (m *mitmConn) serveH2Stream(w http.ResponseWriter, inReq *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	releaseHeaders, ok := m.takeResponseHeaders(resp)
+	if !ok {
+		http.Error(w, "bex sandbox broker: upstream response headers too large", http.StatusBadGateway)
+		return
+	}
+	defer releaseHeaders()
 	if injected {
 		scrubResponse(resp, *cred)
 	}
@@ -1139,7 +1277,14 @@ func (m *mitmConn) serveH2Stream(w http.ResponseWriter, inReq *http.Request) {
 	maps.Copy(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	rc := http.NewResponseController(w)
-	buf := make([]byte, 32<<10)
+	if resp.ContentLength != 0 && resp.Body != http.NoBody {
+		// The body may be long in coming, or wait for the sandbox to read
+		// another. An empty one ends with its headers, which gRPC needs.
+		_ = rc.Flush()
+	}
+	size, releaseCopyBuffer := m.account.takeCopyBuffer()
+	defer releaseCopyBuffer()
+	buf := make([]byte, size)
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
@@ -1411,11 +1556,16 @@ func scrubErrorCause(err error) string {
 func (b *Broker) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultDialTimeout)
 	defer cancel()
-	if b.Dial != nil {
-		return b.Dial(ctx, "tcp", addr.String())
+	dial := b.Dial
+	if dial == nil {
+		dial = new(net.Dialer).DialContext
 	}
-	var dialer net.Dialer
-	return dialer.DialContext(ctx, "tcp", addr.String())
+	conn, err := dial(ctx, "tcp", addr.String())
+	if err != nil {
+		return nil, err
+	}
+	sshgateway.BoundUnsent(conn)
+	return conn, nil
 }
 
 func (b *Broker) idleTimeout() time.Duration {

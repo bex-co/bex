@@ -19,8 +19,10 @@ package sshgateway
 import (
 	"io"
 	"net"
+	"runtime"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -30,8 +32,11 @@ import (
 // fails, or once nothing has moved either way for idle (IdleWatch). A client
 // that finishes sending half-closes the upstream, so the response can still
 // drain. The tunnel has no lifetime of its own; a caller that wants one
-// closes the connections.
+// closes the connections. A side that pauses holds back the other's sender
+// (BoundUnsent) and loses nothing.
 func Splice(client net.Conn, clientReader io.Reader, upstream net.Conn, upstreamReader io.Reader, idle time.Duration) {
+	BoundUnsent(client)
+	BoundUnsent(upstream)
 	closeBoth := func() {
 		_ = client.Close()
 		_ = upstream.Close()
@@ -51,6 +56,37 @@ func Splice(client net.Conn, clientReader io.Reader, upstream net.Conn, upstream
 	_, _ = io.Copy(client, watch.Reader(upstreamReader))
 	closeBoth()
 	<-sent
+}
+
+// maxUnsent is about how many bytes a relayed connection leaves waiting in the
+// gateway's kernel memory for a peer that has paused; the rest stays with its
+// sender. It is no cap on the send buffer, which still grows with what is in
+// flight, so a distant peer keeps its throughput. The database proxies do the
+// same (docs/ADR009-postgresql-management.md § Memory for what a proxy admits).
+const maxUnsent = 32 << 10
+
+// tcpNotsentLowat is Linux's TCP_NOTSENT_LOWAT, which package syscall lacks.
+const tcpNotsentLowat = 0x19
+
+// BoundUnsent applies maxUnsent to the TCP socket under conn, through the
+// layers over it that have a NetConn method. A conn with no TCP socket, such
+// as a test's pipe, is left as it is.
+func BoundUnsent(conn net.Conn) {
+	for runtime.GOOS == "linux" {
+		switch c := conn.(type) {
+		case *net.TCPConn:
+			if raw, err := c.SyscallConn(); err == nil {
+				_ = raw.Control(func(fd uintptr) {
+					_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, tcpNotsentLowat, maxUnsent)
+				})
+			}
+			return
+		case interface{ NetConn() net.Conn }:
+			conn = c.NetConn()
+		default:
+			return
+		}
+	}
 }
 
 // IdleWatch ends a relayed byte stream once nothing has moved either way for

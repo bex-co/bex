@@ -465,6 +465,18 @@ func openTunnel(conn net.Conn, headers string) (int, error) {
 	return response.StatusCode, nil
 }
 
+// What bounds a socket reaches the one under an auxiliary listener's
+// connection.
+func TestAdmittedConnGivesItsSocket(t *testing.T) {
+	near, far := net.Pipe()
+	defer far.Close()
+	var conn net.Conn = &admittedConn{Conn: near, release: func() {}}
+	defer conn.Close()
+	if under, ok := conn.(interface{ NetConn() net.Conn }); !ok || under.NetConn() != near {
+		t.Fatal("an accepted connection does not give the one it wraps")
+	}
+}
+
 // On the broker's proxy entry, with its own limits, the sandboxes of one
 // workspace hold every connection they can, tunnels and idle ones alike, and
 // another workspace's sandbox still opens all of its tunnels.

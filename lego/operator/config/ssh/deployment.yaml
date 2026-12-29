@@ -66,7 +66,9 @@ spec:
             # streams and 100 detached streams at their bounds hold about
             # 382 MiB live alongside those buffers. The broker's transparent
             # entry at its 12,288 connections holds about 1,080 MiB more, 90 KiB
-            # a passthrough tunnel (w8-routine/m987, ADR122 D6 item 8 Caps).
+            # a passthrough tunnel (w8-routine/m987, ADR122 D6 item 8 Caps). The
+            # broker counts what its connections may hold and gives out no more
+            # than 1280 MiB (ADR122 D6 item 8 Memory).
             - name: GOMEMLIMIT
               value: 1750MiB
             - name: BEX_SSH_ADDR
