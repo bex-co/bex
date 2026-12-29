@@ -1,18 +1,18 @@
 # w33 · m1200 — A cached native build downloads its service's own cache, not the platform layers its node already holds
 
-**Worker:** worker33 **Goal:** a cached native build stops fetching about 1 GB of base, runtime and tool layers that the [ready copy](../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w33m984--a-native-build-starts-from-a-ready-copy) on its node holds unpacked. That is 7 to 8 s of every cached native build, between the checkout and the build command. **Status:** in progress (t001: a go on direction 2)
+**Worker:** worker33 **Goal:** a cached native build stops fetching about 1 GB of base, runtime and tool layers that the [ready copy](../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w33m984--a-native-build-starts-from-a-ready-copy) on its node holds unpacked. That is 7 to 8 s of every cached native build, between the checkout and the build command. **Status:** in progress (t001 to t007 done; t008 walks production once its pin carries the change and the build nodes hold the copy made for it)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Choose by measurement: the three directions against today's build, in the operator's own pod; a go or a no-go, recorded in ADR060 D3 — **DONE** | 2h | — |
-| [t002](t002.md) | What a build that starts from the copy stores: the chosen direction's save half | 1h30m | t001 |
-| [t003](t003.md) | What the next build fetches, and every short or lost cache builds clean: the restore half | 1h30m | t002 |
-| [t004](t004.md) | Build test: a cached build in pod order, against a store that takes time per byte, held to the budget | 45m | t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005, t006 |
+| [t002](done/t002.md) | What a build that starts from the copy stores: the chosen direction's save half — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | What the next build fetches, and every short or lost cache builds clean: the restore half — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | Build test: a cached build in pod order, against a store that takes time per byte, held to the budget — **DONE** | 45m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
 | [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t007 |
 
 Total: **8 tasks, about 8h05m**. Estimates are not measured.

@@ -44,10 +44,11 @@ const testReadyImage = "ghcr.io/bex-co/bex-cnb-run@" + exactDigest
 // images into an empty state, about what production's builds spent.
 const fakeLoadSeconds = "30"
 
-// writeReadyCopy writes a copy of snapshots and blobs at root, as
-// scripts/lib/native_ready.py packs one.
-func writeReadyCopy(t *testing.T, root, buildkitImage string, snapshots, blobs int) {
+// writeReadyCopy writes a copy of three snapshots and two blobs that holds the
+// toolchains of prefixes at root, as scripts/lib/native_ready.py packs one.
+func writeReadyCopy(t *testing.T, root, buildkitImage string, prefixes ...string) {
 	t.Helper()
+	const snapshots, blobs = 3, 2
 	for _, name := range []string{"cache.db", "runc-overlayfs/containerdmeta.db", "runc-overlayfs/metadata_v2.db", "runc-overlayfs/workerid", "runc-overlayfs/snapshots/metadata.db"} {
 		writeFile(t, filepath.Join(root, name), name)
 	}
@@ -57,6 +58,11 @@ func writeReadyCopy(t *testing.T, root, buildkitImage string, snapshots, blobs i
 	for i := range blobs {
 		writeFile(t, filepath.Join(root, "runc-overlayfs/content/blobs/sha256", fmt.Sprintf("%064d", i)), "a blob")
 	}
+	var held strings.Builder
+	for _, prefix := range prefixes {
+		held.WriteString(nativeToolchainKey(prefix) + "\n")
+	}
+	writeFile(t, filepath.Join(root, filepath.Base(nativeReadyToolchains)), held.String())
 	writeFile(t, filepath.Join(root, filepath.Base(nativeReadyMarker)),
 		fmt.Sprintf("%s %s %d %d\n", nativeReadyFormat, buildkitImage, snapshots, blobs))
 }
@@ -137,7 +143,7 @@ func TestTheBuildStartsFromAReadyCopyThatIsWhole(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			from, state, report := filepath.Join(dir, "native-ready"), filepath.Join(dir, "buildkit"), filepath.Join(dir, "report")
-			writeReadyCopy(t, from, image, 3, 2)
+			writeReadyCopy(t, from, image)
 			tc.damage(t, from)
 			if err := os.Mkdir(state, 0o755); err != nil {
 				t.Fatal(err)
@@ -254,6 +260,13 @@ func TestTheReadyCopyHoldsTheToolchainARealBuildRuns(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The build finds itself on the copy's list, with its source added
+			// as an archive or copied.
+			for _, source := range []string{nativeSourceCopyLine, nativeSourceAddLine} {
+				if !copyServes(t, strings.Replace(string(resolved), "\n"+nativeSourceCopyLine+"\n", "\n"+source+"\n", 1), files["toolchains"]) {
+					t.Errorf("with %q, the build is not on the copy's list:\n%s", source, files["toolchains"])
+				}
+			}
 			toolchain, _, found := strings.Cut(string(resolved), nativeSourceCopyLine+"\n")
 			// The stage's name is no part of a step BuildKit looks up.
 			toolchain = strings.Replace(toolchain, nativeStaticBuildAlias+"\n", "\n", 1)
@@ -266,9 +279,23 @@ func TestTheReadyCopyHoldsTheToolchainARealBuildRuns(t *testing.T) {
 			}
 		})
 	}
-	if len(files) != len(ran)+4 {
-		t.Errorf("the copy is made from %d files, want the %d toolchains builds run, the images, the seed and the key", len(files), len(ran))
+	if len(files) != len(ran)+5 {
+		t.Errorf("the copy is made from %d files, want the %d toolchains builds run, their list, the images, the seed and the key", len(files), len(ran))
 	}
+}
+
+// copyServes reports whether a build of dockerfile, started from a copy whose
+// list is held, exports no layer cache.
+func copyServes(t *testing.T, dockerfile, held string) bool {
+	t.Helper()
+	r := newWrapperRig(t, dockerfile)
+	r.opts.NativeReadyImage = testReadyImage
+	writeFile(t, r.readyFile(), "ready yes\n")
+	writeFile(t, r.toolchains(), held)
+	if out, err := r.run(wrapperBuildArgs); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return !slices.ContainsFunc(r.calls(), func(c string) bool { return callTarget(c) == "cache" })
 }
 
 // A runtime pin that moves, an official image rebuilt under an exact
@@ -315,67 +342,70 @@ func TestTheReadyCopysKeyFollowsThePins(t *testing.T) {
 }
 
 // The build log reaches the command within the budget (w33/m984 README, from
-// `Checking out commit`): run in pod order against a BuildKit that takes 30 s
-// to load the platform's images into an empty state, the phases never spend
-// those seconds when the node holds the copy. Without it, or with one that
-// fails its check, they do, and the build goes on to the same log.
+// `Checking out commit`): the phases run in pod order against a BuildKit that
+// takes 30 s to load the platform's images into an empty state, and a store
+// that sends a layout of them at production's rate. With the copy on the node,
+// no build spends either's seconds. Without it, or with one that fails its
+// check, a build does, and goes on to the same log.
 func TestANativeBuildReachesItsCommandWithinItsBudget(t *testing.T) {
-	const budget = 20 * time.Second
-	repo, _ := cloneFixture(t)
-	narration := nodeNarration(t)
+	const (
+		budget = 20 * time.Second
+		// rest is what the stretch takes besides, on production's cores: the
+		// pods' containers starting, the source's archive and the copy of it
+		// (w33/m1200/t001).
+		rest = 14 * time.Second
+		// A layer of 11 kB at 1,400 bytes a second stands for the
+		// platform's 1.1 GB at the 140 MB a second production's store sends.
+		platformBytes, storeRate = 11_000, 1_400
+	)
 	for _, shape := range []struct {
 		name           string
 		cached, purged bool
-	}{{"first", false, false}, {"cached, with no dependency archive", true, false}, {"clear-cache", false, true}} {
+	}{{"first", false, false}, {"cached, with no dependency archive", true, false}, {"clear-cache", true, true}} {
 		for _, copied := range []struct {
 			name     string
 			buildkit string // whose copy the node holds, "" for none
 			ready    bool
 		}{{"with the copy", defaultBuildkitImage, true}, {"without it", "", false}, {"with another BuildKit's", "moby/buildkit:v0.1.0@sha256:01", false}} {
 			t.Run(shape.name+"/"+copied.name, func(t *testing.T) {
-				o := cachedNativeOptions(repo)
-				o.SkipCacheImport, o.NativeReadyImage = shape.purged, testReadyImage
-				cache := newCacheScriptRig(t)
-				if shape.cached {
-					spec := s3Spec(o)
-					cache.writeLayout(cache.out)
-					if out, err := cache.run(cachePhaseIn(&spec, cacheSavePhase)); err != nil {
-						t.Fatalf("an earlier build's cache-save: %v\n%s", err, out)
+				bothOrders(t, func(t *testing.T, p *servicePods) {
+					p.narration = nodeNarration(t)
+					writeFile(t, filepath.Join(p.exported, "blobs/sha256", strings.Repeat("1", 64)), strings.Repeat("x", platformBytes))
+					node := func(root string) {
+						if copied.buildkit != "" {
+							writeReadyCopy(t, root, copied.buildkit, podToolchain)
+						}
 					}
-				}
-				dir := t.TempDir()
-				if err := os.Mkdir(filepath.Join(dir, "buildkit"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if copied.buildkit != "" {
-					writeReadyCopy(t, filepath.Join(dir, "native-ready"), copied.buildkit, 3, 2)
-				}
-				clock := filepath.Join(dir, "clock")
-				log, exit := nativePodLogIn(t, dir, o, cache, narration, "", nativeTranscript(o.BuildCommand, ""), "FAKE_CLOCK="+clock)
-				if exit != 0 {
-					t.Fatalf("buildkit phase exited %d:\n%s", exit, log)
-				}
-				_, stretch, checkedOut := strings.Cut(log, "Checking out commit ")
-				if !checkedOut || !strings.Contains(stretch, "Running build command '"+o.BuildCommand+"'...") || !strings.Contains(stretch, "Uploading build...") {
-					t.Fatalf("the build did not run its command:\n%s", log)
-				}
-				var waited time.Duration
-				if body, err := os.ReadFile(clock); err == nil {
-					waited, err = time.ParseDuration(strings.TrimSpace(string(body)) + "s")
-					if err != nil {
-						t.Fatal(err)
+					if shape.cached {
+						p.build(p.o, node)
 					}
-				}
-				if (waited <= budget) != copied.ready {
-					t.Errorf("the command waited %s for the platform's images, budget %s", waited, budget)
-				}
-				message, err := os.ReadFile(filepath.Join(dir, "termination-log"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if want := map[bool]string{true: "\nready yes\n", false: "\nready no\n"}[copied.ready]; !strings.Contains(string(message), want) {
-					t.Errorf("the phase reported:\n%s\nwant %q", message, want)
-				}
+					clock := filepath.Join(t.TempDir(), "clock")
+					p.cache.env = []string{"FAKE_CLOCK=" + clock, "FAKE_S3_RATE=" + strconv.Itoa(storeRate)}
+					o := p.o
+					o.SkipCacheImport = shape.purged
+					log := p.build(o, node, "FAKE_CLOCK="+clock)
+					_, stretch, checkedOut := strings.Cut(log, "Checking out commit ")
+					if !checkedOut || !strings.Contains(stretch, "Running build command '"+o.BuildCommand+"'...") || !strings.Contains(stretch, "Uploading build...") {
+						t.Fatalf("the build did not run its command:\n%s", log)
+					}
+					if restored := shape.cached && !shape.purged; strings.Contains(stretch, "Downloaded ") != restored {
+						t.Errorf("the log shows a restored cache: %t, want %t:\n%s", !restored, restored, log)
+					}
+					took := rest
+					if counted, err := os.ReadFile(clock); err == nil {
+						for seconds := range strings.FieldsSeq(string(counted)) {
+							s, err := time.ParseDuration(seconds + "s")
+							must(t, err)
+							took += s
+						}
+					}
+					if (took <= budget) != copied.ready {
+						t.Errorf("the command came after %s, budget %s", took, budget)
+					}
+					if want := map[bool]string{true: "\nready yes\n", false: "\nready no\n"}[copied.ready]; !strings.Contains(p.message, want) {
+						t.Errorf("the phase reported:\n%s\nwant %q", p.message, want)
+					}
+				})
 			})
 		}
 	}

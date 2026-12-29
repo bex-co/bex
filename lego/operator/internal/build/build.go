@@ -2277,7 +2277,7 @@ func BuildJob(o Options, image string) *batchv1.Job {
 		// pointing --import-cache at an empty layout is an error. Appending to
 		// "$@" keeps every value a discrete positional parameter, so nothing is
 		// spliced into shell text (the rule classifyPrelude documents).
-		buildkitScript = `if [ -s ` + cacheInMount + `/index.json ]; then
+		buildkitScript = `if ` + layerCacheToImport(o) + `; then
   set -- "$@" --import-cache "type=local,src=` + cacheInMount + `"
 fi
 ` + buildkitScript

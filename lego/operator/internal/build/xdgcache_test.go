@@ -538,11 +538,31 @@ func TestXDGCachePurgeDeletesTheArchiveBesideTheLayout(t *testing.T) {
 const fakeBuildctl = `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_BUILDCTL_LOG"
 # A solve on the platform's images first loads them, once a daemon: FAKE_CLOCK
-# gets the seconds that takes (fakeLoadSeconds), unless BuildKit's state
+# counts the seconds that takes (fakeLoadSeconds), unless BuildKit's state
 # already holds their snapshot.
 load() {
-  [ -z "$FAKE_CLOCK" ] || [ -e "$FAKE_CLOCK" ] || [ -e "$FAKE_STATE/runc-overlayfs/snapshots/snapshots/1/fs/base" ] ||
-    echo ` + fakeLoadSeconds + ` > "$FAKE_CLOCK"
+  [ -z "$FAKE_CLOCK" ] || [ -e "$FAKE_CLOCK.loaded" ] || [ -e "$FAKE_STATE/runc-overlayfs/snapshots/snapshots/1/fs/base" ] || {
+    : > "$FAKE_CLOCK.loaded"
+    echo ` + fakeLoadSeconds + ` >> "$FAKE_CLOCK"
+  }
+}
+# A layout to import fails the build when a blob its manifest names is not
+# there. One whose manifest is missing imports nothing and says so, and one
+# that names none imports nothing: all as BuildKit v0.30.0 (TestBuildKitAndALayerCacheThatIsNotWhole).
+digests() { grep -o '"digest":"sha256:[0-9a-f]*"' "$1" 2>/dev/null | grep -o '[0-9a-f]\{64\}'; }
+imported() {
+  layout=$(printf '%s\n' "$*" | sed -n 's/.*--import-cache type=local,src=\([^ ]*\).*/\1/p')
+  [ -n "$layout" ] || return 0
+  for manifest in $(digests "$layout/index.json"); do
+    [ -f "$layout/blobs/sha256/$manifest" ] ||
+      echo "time=\"2026-12-29T01:35:54Z\" level=warning msg=\"local cache import at $layout skipped: digest sha256:$manifest unavailable\""
+    for blob in $(digests "$layout/blobs/sha256/$manifest"); do
+      [ -f "$layout/blobs/sha256/$blob" ] || {
+        echo "error: failed to solve: failed to compute cache key: content sha256:$blob: not found"
+        exit 1
+      }
+    done
+  done
 }
 case " $* " in
 *" debug workers -v "*)
@@ -573,12 +593,14 @@ case " $* " in
   [ -z "$FAKE_CACHE_SLEEP" ] || sleep "$FAKE_CACHE_SLEEP"
   [ -z "$FAKE_OUTPUT" ] || ls "$FAKE_OUTPUT" > "$FAKE_OUTPUT.at-cache"
   [ -z "$FAKE_CACHE_OUT" ] || echo partial > "$FAKE_CACHE_OUT/index.json"
+  [ -z "$FAKE_CACHE_LAYOUT" ] || cp -R "$FAKE_CACHE_LAYOUT/." "$FAKE_CACHE_OUT/"
   printf '%s\n' '#26 exporting cache to client directory' '#26 preparing build cache for export' \
     '#26 writing layer sha256:77aa01 3.1s done' '#26 DONE 12.3s'
   [ -z "$FAKE_CACHE_FAIL" ] || { echo 'error: failed to solve: no space left on device'; exit 1; }
   ;;
 *" build "*)
   load
+  imported "$@"
   if [ -n "$FAKE_TRANSCRIPT" ]; then cat "$FAKE_TRANSCRIPT"; else echo "#9 the image's solve"; fi
   exit "${FAKE_BUILD_RC:-0}"
   ;;
@@ -634,7 +656,8 @@ func (r *wrapperRig) run(args []string, env ...string) (string, error) {
 	r.t.Helper()
 	script := strings.NewReplacer("/native/Dockerfile", filepath.Join(r.dir, "native", "Dockerfile"),
 		xdgInMount, r.xin, xdgOutMount, r.xout, cacheOutMount, r.cacheOut, outputMount+"/", r.output+"/",
-		pushStateMount+"/", r.pushState+"/", snapshotterFile, r.snapshotterFile()).Replace(buildctlWrapper(r.opts))
+		pushStateMount+"/", r.pushState+"/", snapshotterFile, r.snapshotterFile(), nativeReadyFile, r.readyFile(),
+		nativeReadyToolchains, r.toolchains()).Replace(buildctlWrapper(r.opts))
 	_ = os.Remove(r.log)
 	// Bound to the test, so a wrapper that never ends does not outlive it.
 	cmd := exec.CommandContext(r.t.Context(), "sh", append([]string{"-c", script, "bex-buildctl", "--addr=unix:///run/buildkit/buildkitd.sock"}, args...)...)
@@ -648,6 +671,11 @@ func (r *wrapperRig) run(args []string, env ...string) (string, error) {
 // snapshotter (snapshotterReport), which snapshotterQueries returns.
 // snapshotterFile is where the rig's wrapper leaves the snapshotter.
 func (r *wrapperRig) snapshotterFile() string { return filepath.Join(r.dir, "snapshotter") }
+
+// readyFile is where nativeReadySeed says whether the rig's build started from
+// the ready copy, and toolchains the list that copy carries.
+func (r *wrapperRig) readyFile() string  { return filepath.Join(r.dir, "ready") }
+func (r *wrapperRig) toolchains() string { return filepath.Join(r.dir, "native-ready", "toolchains") }
 
 func (r *wrapperRig) calls() []string {
 	return slices.DeleteFunc(r.allCalls(), isSnapshotterQuery)

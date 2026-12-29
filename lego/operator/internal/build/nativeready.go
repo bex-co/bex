@@ -70,8 +70,13 @@ const (
 	// nativeReadyMarker says the copy is whole: "<format> <BuildKit image>
 	// <snapshots> <blobs>", the layer's last member.
 	nativeReadyMarker = nativeReadyMount + "/bex-ready"
-	// nativeReadyFile is where nativeReadySeed says, for the phase's report,
-	// whether the build started from the copy.
+	// nativeReadyToolchains names the toolchains the copy holds whole, one
+	// nativeToolchainKey to a line. A copy made before there was such a list
+	// has none, and names no toolchain.
+	nativeReadyToolchains = nativeReadyMount + "/bex-toolchains"
+	// nativeReadyFile is where nativeReadySeed says, for the phase's report
+	// and the layer cache's export (copyHoldsToolchain), whether the
+	// build started from the copy.
 	nativeReadyFile = "/tmp/bex-ready"
 	// buildkitState is BuildKit's root in its image, a volume of the pod's.
 	buildkitState = "/var/lib/buildkit"
@@ -122,8 +127,9 @@ func nativeReadyShapes() []nativeReadyShape {
 // by file name: <shape>.Dockerfile for each toolchain it holds, resolved as a
 // build of such a service would be at now; buildkit-image, the BuildKit that
 // makes it and that every build reads it with; tools-image, the pinned image
-// it is made in; seed, the script a build starts from it with; and key, which
-// names the lot. The copy is made again when the key changes.
+// it is made in; seed, the script a build starts from it with; toolchains,
+// the list the copy carries of what it holds (nativeReadyToolchains); and key,
+// which names the lot. The copy is made again when the key changes.
 //
 // It fails when a registry read does. A build then goes on with its line's
 // reviewed image, but a copy made of that would hold what no other build runs.
@@ -135,7 +141,8 @@ func NativeReadyFiles(ctx context.Context, exact ExactImageResolver, now time.Ti
 	defer func() { _ = os.RemoveAll(dir) }()
 	files, seen := map[string]string{}, map[string]bool{}
 	key := sha256.New()
-	_, _ = fmt.Fprintf(key, "%s\n%s\n", nativeReadyFormat, defaultBuildkitImage)
+	// The list's name is in it, so a copy from before the list is made again.
+	_, _ = fmt.Fprintf(key, "%s\n%s\n%s\n", nativeReadyFormat, nativeReadyToolchains, defaultBuildkitImage)
 	for _, shape := range nativeReadyShapes() {
 		prefix, err := shape.prefix(ctx, exact, now, filepath.Join(dir, shape.name))
 		if err != nil {
@@ -146,6 +153,7 @@ func NativeReadyFiles(ctx context.Context, exact ExactImageResolver, now time.Ti
 		}
 		seen[prefix] = true
 		files[shape.name+".Dockerfile"] = prefix
+		files["toolchains"] += nativeToolchainKey(prefix) + "\n"
 		_, _ = fmt.Fprintf(key, "%s %d\n%s", shape.name, len(prefix), prefix)
 	}
 	files["key"] = hex.EncodeToString(key.Sum(nil)) + "\n"
@@ -200,6 +208,14 @@ func (s nativeReadyShape) prefix(ctx context.Context, exact ExactImageResolver, 
 		return "", fmt.Errorf("its Dockerfile has no %q line", nativeSourceCopyLine)
 	}
 	return prefix + "\n", nil
+}
+
+// nativeToolchainKey names the toolchain whose Dockerfile is prefix, all that
+// precedes the source copy, as the buildkit phase names the one it built with
+// (bex_deps_key in xdgSeed, without the machine).
+func nativeToolchainKey(prefix string) string {
+	sum := sha256.Sum256([]byte(prefix + nativeSourceCopyLine + "\n"))
+	return hex.EncodeToString(sum[:])
 }
 
 // failedReads is an ExactImageResolver that keeps its first error.
@@ -288,3 +304,8 @@ func withNativeReady(o Options, buildkit *corev1.Container, volumes []corev1.Vol
 func (o Options) nativeReady() bool {
 	return o.Builder == BuilderNative && nativeReadyImage.MatchString(o.NativeReadyImage)
 }
+
+// mayHoldLayerCache reports whether the ready copy may hold what o's layer
+// cache would (copyHoldsToolchain): a native build that is given a copy and
+// keeps its caches in the S3 store.
+func (o Options) mayHoldLayerCache() bool { return o.nativeReady() && o.xdgCache() }

@@ -28,6 +28,9 @@ def write(path, body=b"x", mtime=1_700_000_000):
     os.utime(path, (mtime, mtime))
 
 
+TOOLCHAINS = b"1" * 64 + b"\n" + b"2" * 64 + b"\n"
+
+
 class Pack(unittest.TestCase):
     """Whiteouts are character devices, which only root makes: the tests name
     the files that stand for one, and native_ready sees those as devices."""
@@ -65,10 +68,10 @@ class Pack(unittest.TestCase):
         write(path, b"")
         self.whiteouts.add(str(path))
 
-    def pack(self):
+    def pack(self, toolchains=TOOLCHAINS):
         out = io.BytesIO()
         with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as tar:
-            native_ready.Packer(self.state, tar).pack("moby/buildkit:v1@sha256:1")
+            native_ready.Packer(self.state, tar).pack("moby/buildkit:v1@sha256:1", toolchains)
         out.seek(0)
         with tarfile.open(fileobj=out) as tar:
             members = tar.getmembers()
@@ -119,11 +122,19 @@ class Pack(unittest.TestCase):
         write(self.state / "buildkitd.lock")
         write(self.state / "history.db")
         members = self.pack()
-        self.assertEqual(self.order[-1], "bex-ready")
+        self.assertEqual(self.order[-2:], ["bex-toolchains", "bex-ready"])
+        self.assertEqual(self.bodies["bex-toolchains"], TOOLCHAINS)
         self.assertEqual(self.bodies["bex-ready"], b"1 moby/buildkit:v1@sha256:1 2 1\n")
         self.assertNotIn("history.db", members)
         for name in native_ready.STATE:
             self.assertIn(name, members)
+
+    def test_a_list_that_names_no_toolchain_is_refused(self):
+        """A build on a toolchain it is listed for keeps no cache of its own."""
+        write(self.snapshots / "1/fs/file")
+        for bad in (b"", b"\n", TOOLCHAINS[:-1], b"node\n"):
+            with self.assertRaises(SystemExit):
+                self.pack(bad)
 
     def test_a_state_with_nothing_in_it_is_refused(self):
         self.snapshots.mkdir(parents=True)
@@ -191,7 +202,8 @@ class Lockstep(unittest.TestCase):
 
     def test_the_layout_and_the_marker_are_the_seeds(self):
         self.assertEqual(self.constant("nativeReadyFormat"), native_ready.FORMAT)
-        self.assertIn(f'nativeReadyMount + "/{native_ready.MARKER}"', self.source("lego/operator/internal/build/nativeready.go"))
+        for name in (native_ready.MARKER, native_ready.TOOLCHAINS):
+            self.assertIn(f'nativeReadyMount + "/{name}"', self.source("lego/operator/internal/build/nativeready.go"))
 
     def test_the_daemonset_mounts_what_builds_mount(self):
         manifest = self.source("deploy/gitops/base/native-ready.yaml")

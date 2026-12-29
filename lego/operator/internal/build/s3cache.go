@@ -220,7 +220,17 @@ fi
 // It runs in a subshell of its own, so its early exits end only its half, and
 // it says nothing: what the restore came to is said once both halves are in
 // (s3CacheRestored, xdgCacheRestored).
-const s3CacheRestoreLayer = `bex_cold() {
+//
+// A build that may start from the ready copy takes the index of a build whose
+// layers the copy holds (heldLayerCache) for a whole layout, and its buildkit
+// phase imports no such layout (layerCacheToImport). Any other build refuses
+// it.
+func s3CacheRestoreLayer(o Options) string {
+	held := ""
+	if o.mayHoldLayerCache() {
+		held = layerCacheIsHeld + " ||\n"
+	}
+	return `bex_cold() {
   rm -rf ` + cacheInMount + `/* ` + cacheInMount + `/.[!.]*
   bex_outcome "$1"
   exit 0
@@ -230,7 +240,7 @@ const s3CacheRestoreLayer = `bex_cold() {
 bex_s3 sync "$BEX_CACHE_URI" ` + cacheInMount + ` --no-progress || bex_cold ` + CacheError + `
 [ -s ` + cacheInMount + `/index.json ] || bex_cold ` + CacheMiss + `
 bex_digests() { grep -ao '"digest": *"sha256:[0-9a-f]\{64\}"' "$1" | grep -o '[0-9a-f]\{64\}'; }
-for bex_ref in $(bex_digests ` + cacheInMount + `/index.json); do
+` + held + `for bex_ref in $(bex_digests ` + cacheInMount + `/index.json); do
   [ -f ` + cacheInMount + `/blobs/sha256/$bex_ref ] || bex_cold ` + CacheIncomplete + `
   for bex_dep in $(bex_digests ` + cacheInMount + `/blobs/sha256/$bex_ref); do
     [ -f ` + cacheInMount + `/blobs/sha256/$bex_dep ] || bex_cold ` + CacheIncomplete + `
@@ -238,6 +248,21 @@ for bex_ref in $(bex_digests ` + cacheInMount + `/index.json); do
 done
 bex_outcome ` + CacheHit + ` "$(du -sb ` + cacheInMount + ` | cut -f1)"
 `
+}
+
+// layerCacheIsHeld is the shell's test of a restored layout for
+// heldLayerCache.
+var layerCacheIsHeld = `grep -qxF '` + heldLayerCache + `' ` + cacheInMount + `/index.json`
+
+// layerCacheToImport is the buildkit phase's test for a restored layout with
+// layers to import.
+func layerCacheToImport(o Options) string {
+	restored := `[ -s ` + cacheInMount + `/index.json ]`
+	if o.mayHoldLayerCache() {
+		return restored + " && ! " + layerCacheIsHeld
+	}
+	return restored
+}
 
 // cacheSizeFunc defines bex_size, which spells a byte count as Render's
 // restore line does: bytes, then KB, MB, GB or TB in steps of 1000, with one
@@ -326,7 +351,7 @@ func s3CacheRestoreScript(o Options) string {
 			"else\n" +
 			s3CacheListLayer + s3CacheDownloading +
 			"fi\n" +
-			"(\n" + s3CacheRestoreLayer + ")\n" + s3CacheRestored
+			"(\n" + s3CacheRestoreLayer(o) + ")\n" + s3CacheRestored
 	}
 	return s3CachePrelude + "bex_t0=$(date +%s)\n" + xdgCacheOutcome + s3CacheDualRestoreConfig +
 		"if [ -f " + cacheProbeFile + " ]; then\n" +
@@ -343,7 +368,7 @@ func s3CacheRestoreScript(o Options) string {
 		xdgCacheClassify +
 		"if [ -z \"$bex_probed\" ]; then\n" + s3CacheDownloading + "fi\n" +
 		xdgCacheFetch +
-		"(\n" + s3CacheRestoreLayer + ")\nwait\n" + xdgCacheRestored
+		"(\n" + s3CacheRestoreLayer(o) + ")\nwait\n" + xdgCacheRestored
 }
 
 // s3CachePurgeLayer deletes the App's layer cache before a clear-cache rebuild,

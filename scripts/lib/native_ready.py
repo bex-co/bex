@@ -2,7 +2,7 @@
 """Make the native builds' ready copy (docs/ADR060 D3 amendment (w33/m984)).
 
   native_ready.py date <cache layout> <RFC 3339 time>
-  native_ready.py pack <BuildKit state> <OCI layout> <BuildKit image> <platform>
+  native_ready.py pack <BuildKit state> <OCI layout> <BuildKit image> <platform> <toolchains>
   native_ready.py cat <OCI layout>        # its layer as a plain tar, to stdout
   native_ready.py pin <DaemonSet manifest> <image> <digest> <key>
   native_ready.py inside <command> ...    # run it in a user and mount namespace
@@ -25,6 +25,10 @@ import tarfile
 # lego/operator/internal/build/nativeready.go).
 FORMAT = "1"
 MARKER = "bex-ready"
+# The toolchains the copy holds whole, one hash to a line
+# (nativeReadyToolchains, the same file). A build on one of them stores no
+# layer cache.
+TOOLCHAINS = "bex-toolchains"
 SNAPSHOTS = "runc-overlayfs/snapshots/snapshots"
 BLOBS = "runc-overlayfs/content/blobs/sha256"
 # What the seed reads of BuildKit's state; the rest (its lock, its build
@@ -186,7 +190,9 @@ class Packer:
         }
         self.tar.addfile(info, body)
 
-    def pack(self, buildkit_image):
+    def pack(self, buildkit_image, toolchains):
+        if not re.fullmatch(rb"([0-9a-f]{64}\n)+", toolchains):
+            raise SystemExit("not a list of toolchains")
         self.find_whiteouts()
         for path in directories(STATE):
             info = tarfile.TarInfo(path)
@@ -194,6 +200,7 @@ class Packer:
             self.write(info, {})
         for path in STATE:
             self.add(os.path.join(self.state, path), path)
+        self.write_text(TOOLCHAINS, toolchains)
         self.mark(buildkit_image)
 
     def mark(self, buildkit_image):
@@ -201,11 +208,13 @@ class Packer:
         snapshots, blobs = (len(os.listdir(os.path.join(self.state, path))) for path in (SNAPSHOTS, BLOBS))
         if not snapshots or not blobs:
             raise SystemExit("the BuildKit state is empty")
-        body = f"{FORMAT} {buildkit_image} {snapshots} {blobs}\n".encode()
-        info = tarfile.TarInfo(MARKER)
+        self.write_text(MARKER, f"{FORMAT} {buildkit_image} {snapshots} {blobs}\n".encode())
+        self.counts.update(snapshots=snapshots, blobs=blobs)
+
+    def write_text(self, name, body):
+        info = tarfile.TarInfo(name)
         info.mode, info.size = 0o644, len(body)
         self.tar.addfile(info, io.BytesIO(body))
-        self.counts.update(snapshots=snapshots, blobs=blobs)
 
 
 class Hashed:
@@ -240,13 +249,15 @@ def directories(paths):
     return [d for d in out if d not in paths]
 
 
-def pack(state, layout, buildkit_image, platform):
+def pack(state, layout, buildkit_image, platform, toolchains):
     from compression import zstd  # Python 3.14
 
     if os.lstat(state).st_mode & stat.S_ISGID:
         # A new directory inherits it, so the copy's images would differ from
         # the ones a build unpacks for itself.
         raise SystemExit(f"{state} is setgid")
+    with open(toolchains, "rb") as f:
+        held = f.read()
     blobs = os.path.join(layout, "blobs", "sha256")
     os.makedirs(blobs)
     part = os.path.join(layout, "layer")
@@ -260,7 +271,7 @@ def pack(state, layout, buildkit_image, platform):
             plain = Hashed(z)
             with tarfile.open(fileobj=plain, mode="w|", format=tarfile.PAX_FORMAT) as tar:
                 packer = Packer(state, tar)
-                packer.pack(buildkit_image)
+                packer.pack(buildkit_image, held)
     os.rename(part, os.path.join(blobs, stored.sha.hexdigest()))
     system, architecture = platform.split("/")
     config = write_blob(layout, {
@@ -341,7 +352,7 @@ def inside(command):
 def main(argv):
     if len(argv) == 4 and argv[1] == "date":
         print(f"dated {date_cache(argv[2], argv[3])} steps {argv[3]}")
-    elif len(argv) == 6 and argv[1] == "pack":
+    elif len(argv) == 7 and argv[1] == "pack":
         print(json.dumps(pack(*argv[2:])))
     elif len(argv) == 3 and argv[1] == "cat":
         cat(argv[2], sys.stdout.buffer)

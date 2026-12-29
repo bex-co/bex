@@ -43,6 +43,10 @@ func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, pip
 	return nativePodLogIn(t, t.TempDir(), o, cache, narration, pip, transcript, env...)
 }
 
+// podToolchain is the Dockerfile nativePodLogIn's builds have, up to their
+// source.
+const podToolchain = "# syntax=docker/dockerfile:1.7\nFROM " + wrapperBase + "\n"
+
 // nativePodLogIn is nativePodLog with the buildkit phase's volumes and state
 // in dir, where a test can put a ready copy (dir/native-ready) first.
 func nativePodLogIn(t *testing.T, dir string, o Options, cache *cacheScriptRig, narration, pip, transcript string, env ...string) (string, int) {
@@ -77,7 +81,7 @@ func nativePodLogIn(t *testing.T, dir string, o Options, cache *cacheScriptRig, 
 	}
 
 	native, output, bin := filepath.Join(dir, "native"), filepath.Join(dir, "output"), filepath.Join(dir, "bin")
-	writeFile(t, filepath.Join(native, "Dockerfile"), "# syntax=docker/dockerfile:1.7\nFROM "+wrapperBase+"\nCOPY . .\n")
+	writeFile(t, filepath.Join(native, "Dockerfile"), podToolchain+nativeSourceAddLine+"\n")
 	writeFile(t, filepath.Join(output, ".keep"), "")
 	// The push beside BuildKit has ended (fakeTimeout).
 	pushState := filepath.Join(dir, "push-state")
@@ -116,7 +120,7 @@ func nativePodLogIn(t *testing.T, dir string, o Options, cache *cacheScriptRig, 
 	}
 	cmd := exec.Command("sh", append([]string{"-eu", "-c", script, bk.Name}, bk.Args...)...)
 	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "FAKE_BUILDCTL_LOG=" + filepath.Join(dir, "calls"),
-		"FAKE_XDG_OUT=" + cache.xout, "FAKE_TRANSCRIPT=" + filepath.Join(dir, "transcript"), "FAKE_STATE=" + filepath.Join(dir, "buildkit")}, env...)
+		"FAKE_XDG_OUT=" + cache.xout, "FAKE_CACHE_OUT=" + cache.out, "FAKE_TRANSCRIPT=" + filepath.Join(dir, "transcript"), "FAKE_STATE=" + filepath.Join(dir, "buildkit")}, env...)
 	values := expandedBuildValues(bk.Env)
 	for _, e := range bk.Env {
 		if e.ValueFrom == nil {

@@ -214,6 +214,33 @@ const cacheSolve = `bex_cache() {
 }
 `
 
+// copyHoldsToolchain is the wrapper's test of whether the ready copy this
+// build started from holds the whole toolchain it built with
+// (nativeReadyToolchains). The layer cache is then of no use to the next
+// build: the toolchain's steps are all it can serve one, as the source's
+// archive differs on every checkout and every release runs its build command
+// (nativeReleaseRevision). Those steps' layers were 1 GB of a layout, exported,
+// stored and fetched again on every build of the service, on a node that has
+// them unpacked (w33/m1200).
+//
+// It asks this build's own copy about this build's own toolchain, so nothing
+// an earlier build stored or left out enters into it. No copy, one that failed
+// its check, one without the list and a toolchain that is not on it all export
+// the cache as before.
+const copyHoldsToolchain = `{ grep -qx 'ready yes' ` + nativeReadyFile + ` && [ -n "$bex_deps_key" ] &&
+  grep -qxF "${bex_deps_key%-*}" ` + nativeReadyToolchains + `; } 2>/dev/null`
+
+// heldLayerCache is the index such a build exports in place of its layout. It
+// names one blob, which no store holds. cache-save stores it as it does any
+// layout's, and prunes the layers an earlier build stored. A build that may
+// start from the copy knows it (layerCacheIsHeld), fetches nothing else and
+// keeps Render's two restore lines. To every other build, an earlier
+// operator's among them, it is a layout whose blob is missing, which
+// s3CacheRestoreLayer has always refused before BuildKit sees it: given a
+// layout with a missing layer, BuildKit v0.30.0 fails the build.
+var heldLayerCache = `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:` +
+	strings.Repeat("0", 64) + `","size":0}]}`
+
 // dropCacheExport empties /cache-out after a cache solve that failed, so
 // cache-save stores nothing and the store keeps the cache it had.
 const dropCacheExport = `rm -rf ` + cacheOutMount + `/* ` + cacheOutMount + `/.[!.]*`
@@ -248,7 +275,9 @@ const cacheExportSeconds = `awk '
 //   - with the layer cache on, the cache's solve (cacheSolve). Every step is
 //     the daemon's own by then (noBuildkitGC), so it costs the export alone.
 //     Only its seconds reach the native build's display. One that fails
-//     leaves nothing to store (dropCacheExport);
+//     leaves nothing to store (dropCacheExport). A native build whose
+//     toolchain the ready copy holds runs none and leaves an index alone
+//     (copyHoldsToolchain, heldLayerCache);
 //   - on a native build that keeps $XDG_CACHE_HOME, the archive (xdgExport);
 //   - with the layer cache on, cacheReadyFile.
 //
@@ -280,7 +309,14 @@ exit 0
 		b.WriteString(awaitPush)
 	}
 	if cache {
-		b.WriteString(cacheSolve + `{ bex_cache "$@" || ` + dropCacheExport + `; } | ` + cacheExportSeconds + "\n")
+		solve := `{ bex_cache "$@" || ` + dropCacheExport + `; } | ` + cacheExportSeconds + "\n"
+		if o.mayHoldLayerCache() {
+			solve = "if " + copyHoldsToolchain + `; then
+  printf '%s\n' '` + heldLayerCache + `' > ` + cacheOutMount + `/index.json || ` + dropCacheExport + `
+else
+` + solve + "fi\n"
+		}
+		b.WriteString(cacheSolve + solve)
 	}
 	if o.xdgCache() {
 		b.WriteString(xdgExport)

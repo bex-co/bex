@@ -82,7 +82,7 @@ stop
 rm -rf /state/cache
 
 rm -rf /work/image
-python3 /work/native_ready.py pack /state/copy /work/image "$BUILDKIT_IMAGE" "$PLATFORM"
+python3 /work/native_ready.py pack /state/copy /work/image "$BUILDKIT_IMAGE" "$PLATFORM" /work/toolchains
 rm -rf /state/copy
 
 # 4. Start a build's state from the image as the buildkit phase does, and see
@@ -109,6 +109,11 @@ for shape in "${shapes[@]}"; do
   if grep -q ' extracting ' "/state/$shape.log" || [ "$ran" -gt $((cached + 1)) ]; then
     cat "/state/$shape.log" >&2
     echo "native-ready-image: $shape is not whole in the copy ($cached of $((ran - 1)) steps cached)" >&2
+    exit 1
+  fi
+  # The build reads it off the list by this hash, and stores no layer cache.
+  if ! { cat "/work/$shape.Dockerfile" && echo 'COPY . .'; } | sha256sum | cut -c1-64 | grep -qxFf - /native-ready/bex-toolchains; then
+    echo "native-ready-image: the copy's list does not name $shape" >&2
     exit 1
   fi
   echo "native-ready-image: $shape starts from the copy, $cached steps"

@@ -540,6 +540,9 @@ sync)
     [ -d "$(local_of "$src")" ] || exit 0
     mkdir -p "$dst"
     cp -R "$(local_of "$src")/." "$dst/"
+    # FAKE_CLOCK counts what that took a store that sends FAKE_S3_RATE bytes a
+    # second.
+    [ -z "$FAKE_S3_RATE" ] || echo $(( $(find "$dst" -type f -exec cat {} + | wc -c) / FAKE_S3_RATE )) >> "$FAKE_CLOCK"
     ;;
   *)
     follow=-L
@@ -569,6 +572,7 @@ type cacheScriptRig struct {
 	in, out, outcome string
 	xin, xout        string
 	bin, output      string
+	env              []string             // what every aws-cli phase gets besides its own
 	s3               *cachesavetest.Store // cache-save's endpoint, once it runs
 }
 
@@ -628,7 +632,7 @@ func (r *cacheScriptRig) command(phase *corev1.Container, extraEnv ...string) *e
 	for _, e := range phase.Env {
 		cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
 	}
-	cmd.Env = append(cmd.Env, extraEnv...)
+	cmd.Env = append(append(cmd.Env, r.env...), extraEnv...)
 	return cmd
 }
 
@@ -752,8 +756,13 @@ func (r *cacheScriptRig) writeLayout(dir string) (layer string) {
 	return layer
 }
 
+// layerCache is where the store keeps the App's layer cache.
+func (r *cacheScriptRig) layerCache(rel string) string {
+	return filepath.Join(r.store, "bex-build-cache", "bc-tea-w1", "uid-hello", "layer-cache", rel)
+}
+
 func (r *cacheScriptRig) stored(rel string) bool {
-	_, err := os.Stat(filepath.Join(r.store, "bex-build-cache", "bc-tea-w1", "uid-hello", "layer-cache", rel))
+	_, err := os.Stat(r.layerCache(rel))
 	return err == nil
 }
 
