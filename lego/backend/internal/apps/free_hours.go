@@ -305,9 +305,39 @@ func (w BillingSuspensionWorker) Suspend(ctx context.Context, a *appv1alpha1.App
 	return w.Svc.suspendForBilling(ctx, a, w.Annotation, value)
 }
 
-// Resume lifts the hold.
+// Resume lifts the hold. A service that never served — its first deploy
+// still rolling when a hold landed, which ended that rollout and stamped
+// its release canceled — cannot come back on the plain lift: nothing
+// re-requests the release, so it would read resumed and answer no-deploy
+// until deployed by hand (#700). When this lift is the last hold keeping
+// it down, it comes back through the deploy its resume opens (w5/m773),
+// lifting the hold once that deploy is live, as a user's Resume does. A
+// served service plain-lifts, rescales on its kept template, as before.
 func (w BillingSuspensionWorker) Resume(ctx context.Context, a *appv1alpha1.App) error {
+	if w.Svc.billingLiftOpensDeploy(a, w.Annotation) {
+		deployID, _, err := w.Svc.ResumeDeploy(ctx, core.DisplayedAppName(a), a, func(a *appv1alpha1.App) {
+			markResumeLifts(a, []string{w.Annotation})
+		})
+		if err != nil {
+			return err
+		}
+		if deployID != "" { // opened, or a resume already in flight
+			return nil
+		}
+		// No deploy opened (an empty repository): the plain lift.
+	}
 	return w.Svc.resumeFromBilling(ctx, a, w.Annotation)
+}
+
+// billingLiftOpensDeploy reports whether lifting annotation alone would
+// fully unsuspend a, a has never served, and a resume deploy can open for
+// it: store-managed, a deploys verb wired, and a revision-serving type — a
+// cron job serves no revision, carriers are never listed here, and both
+// keep the plain lift.
+func (s *Service) billingLiftOpensDeploy(a *appv1alpha1.App, annotation string) bool {
+	return s.ResumeDeploy != nil && s.Store != nil && managedAppID(a) != "" &&
+		a.Status.ActiveRevision == "" && a.Spec.Type != appv1alpha1.TypeCronJob &&
+		!core.IsBuildSource(a) && a.HeldByAny(annotation) && !a.SuspensionHeldWithout(annotation)
 }
 
 // List returns every service App in the cluster.
