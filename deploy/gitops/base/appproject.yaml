@@ -19,6 +19,9 @@ spec:
     - oci://ghcr.io/bex-co/bex-charts/*
   destinations:
     - { server: https://kubernetes.default.svc, namespace: auth }
+    # kpack's controller creates its build Pods here, through a Role its chart
+    # carries (deploy/gitops/charts/kpack/controller-roles.yaml).
+    - { server: https://kubernetes.default.svc, namespace: bex-build }
     - { server: https://kubernetes.default.svc, namespace: bex-capi }
     - { server: https://kubernetes.default.svc, namespace: bex-registry }
     # The shared-filesystems store (lego/operator/config/sfs-store, w6/m888);

@@ -1,0 +1,56 @@
+# kpack's controller, cluster-wide: its own resources, and reads of what its
+# informers and builds look up. It reads Secrets and writes Pods only through
+# the Roles in controller-roles.yaml.
+#
+# This replaces every rule of the upstream v0.18.0 ClusterRole, so a kpack
+# upgrade compares the two: the controller's calls are in cmd/controller,
+# pkg/buildpod, pkg/secret and pkg/reconciler of its source.
+# scripts/gitops-checks/kpack-controller-holds-only-build-rights.sh pins the
+# result, and kpack_build_pod_admission_test.go runs as it.
+#
+# Upstream also lets it write PersistentVolumeClaims, for a volume build cache.
+# bex caches in the registry (KpackImage) and bex-kpack-build-pods admits no
+# claim, so no rule grants that.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kpack-controller-admin
+rules:
+  - apiGroups: ["kpack.io"]
+    resources:
+      - builds
+      - builds/status
+      - builds/finalizers
+      - images
+      - images/status
+      - images/finalizers
+      - builders
+      - builders/status
+      - buildpacks
+      - buildpacks/status
+      - clusterbuilders
+      - clusterbuilders/status
+      - clusterbuildpacks
+      - clusterbuildpacks/status
+      - clusterlifecycles
+      - clusterlifecycles/status
+      - clusterstores
+      - clusterstores/status
+      - clusterstacks
+      - clusterstacks/status
+      - sourceresolvers
+      - sourceresolvers/status
+    verbs: ["get", "list", "create", "update", "delete", "patch", "watch"]
+  # The Pod and PersistentVolumeClaim informers watch every namespace.
+  - apiGroups: [""]
+    resources: ["pods", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]

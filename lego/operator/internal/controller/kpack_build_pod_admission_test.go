@@ -27,6 +27,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -42,6 +43,7 @@ import (
 const (
 	kpackBuildPodsPolicy = "bex-kpack-build-pods"
 	kpackControllerUser  = "system:serviceaccount:kpack:controller"
+	kpackChart           = "../../../../deploy/gitops/charts/kpack/"
 )
 
 // kpackAdmissionImage is the Image the operator writes for a signed buildpack
@@ -204,12 +206,25 @@ var _ = Describe("kpack build Pod admission", func() {
 		for _, object := range yamlObjects("../../../../deploy/gitops/base/kpack-build-pod-admission.yaml") {
 			Expect(admin.Create(ctx, object)).To(Succeed())
 		}
-		// kpack's controller with its upstream ClusterRoles, and with any right
-		// at all: the policy holds whatever that Role grows into.
-		for _, object := range yamlObjects("../../../../deploy/gitops/charts/kpack/upstream/release-0.18.0.yaml") {
-			if kind := object.GetKind(); (kind == "ClusterRole" || kind == "ClusterRoleBinding") && strings.HasPrefix(object.GetName(), "kpack-controller") {
+		for _, object := range yamlObjects("../../../../deploy/gitops/base/build-boundary.yaml") {
+			if object.GetKind() == "Namespace" {
 				Expect(admin.Create(ctx, object)).To(Succeed())
 			}
+		}
+		for _, name := range []string{"argocd", "bex-system"} {
+			Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}})).To(Succeed())
+		}
+		// kpack's controller with the rights its chart gives it (the upstream
+		// bindings, the ClusterRole that replaces upstream's, and the Roles),
+		// and with any right at all: the policy holds whatever those grow into.
+		rbac := slices.DeleteFunc(yamlObjects(kpackChart+"upstream/release-0.18.0.yaml"), func(object *unstructured.Unstructured) bool {
+			return !strings.HasPrefix(object.GetKind(), "ClusterRole") || !strings.HasPrefix(object.GetName(), "kpack-controller") ||
+				object.GetKind() == "ClusterRole" && object.GetName() == "kpack-controller-admin"
+		})
+		rbac = append(rbac, yamlObjects(kpackChart+"controller-cluster-role.yaml")...)
+		rbac = append(rbac, yamlObjects(kpackChart+"controller-roles.yaml")...)
+		for _, object := range rbac {
+			Expect(admin.Create(ctx, object)).To(Succeed(), object.GetName())
 		}
 		as := func(groups ...string) client.Client {
 			conf := rest.CopyConfig(config)
@@ -225,12 +240,6 @@ var _ = Describe("kpack build Pod admission", func() {
 		buildPod := func() *corev1.Pod { return kpackBuildPod(image, false) }
 		account := buildPod().Spec.ServiceAccountName
 		Expect(account).To(HavePrefix("bex-kpack-"))
-		for _, object := range yamlObjects("../../../../deploy/gitops/base/build-boundary.yaml") {
-			if object.GetKind() == "Namespace" {
-				Expect(admin.Create(ctx, object)).To(Succeed())
-			}
-		}
-		Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "argocd"}})).To(Succeed())
 		for _, sa := range []string{"bex-build/" + account, "bex-build/default", "kube-system/" + account, "kube-system/default",
 			"argocd/argocd-application-controller"} {
 			namespace, name, _ := strings.Cut(sa, "/")
@@ -267,7 +276,7 @@ var _ = Describe("kpack build Pod admission", func() {
 		Eventually(func() string { return kpackRefusal(anyRight.Create(ctx, nodeAgent("kube-system"), client.DryRunAll)) },
 			20*time.Second, 100*time.Millisecond).Should(Equal(place), "the binding must become active")
 
-		// kpack's own writes, with its own ClusterRole: the build Pod, and once
+		// kpack's own writes, with its own rights: the build Pod, and once
 		// the scheduler has bound it, the two patches the controller makes
 		// (pkg/reconciler/build/build.go: setBuildReady, cleanupIfNeeded).
 		Expect(kpack.Create(ctx, kpackBuildPod(image, true), client.DryRunAll)).To(Succeed(), "the rebase Pod")
@@ -282,6 +291,38 @@ var _ = Describe("kpack build Pod admission", func() {
 			`{"spec":{"activeDeadlineSeconds":1}}`,
 		} {
 			Expect(kpack.Patch(ctx, running.DeepCopy(), client.RawPatch(types.MergePatchType, []byte(patch)))).To(Succeed(), patch)
+		}
+
+		// What else its rights reach: its builds' Secrets and logs, the
+		// builder's credential, and what its informers list, across namespaces.
+		// Nothing else there or in any other namespace.
+		type access struct{ verb, resource, namespace, name string }
+		for ask, allowed := range map[access]bool{
+			{"get", "secrets", "bex-build", "bld-web-kpack-registry"}:   true,
+			{"get", "secrets", "bex-build", "sign-web"}:                 true,
+			{"get", "secrets", "bex-system", "bex-registry-push-kpack"}: true,
+			{"get", "pods/log", "bex-build", running.Name}:              true,
+			{"watch", "pods", "", ""}:                                   true,
+			{"watch", "persistentvolumeclaims", "", ""}:                 true,
+
+			{"list", "secrets", "bex-build", ""}:                   false,
+			{"get", "secrets", "bex-system", "another"}:            false,
+			{"get", "secrets", "argocd", "another"}:                false,
+			{"get", "pods/log", "argocd", "another"}:               false,
+			{"create", "pods", "argocd", ""}:                       false,
+			{"patch", "pods", "argocd", "another"}:                 false,
+			{"delete", "pods", "argocd", "another"}:                false,
+			{"delete", "pods", "bex-build", running.Name}:          false,
+			{"create", "pods/exec", "bex-build", running.Name}:     false,
+			{"create", "persistentvolumeclaims", "bex-build", ""}:  false,
+			{"delete", "persistentvolumeclaims", "argocd", "data"}: false,
+		} {
+			resource, subresource, _ := strings.Cut(ask.resource, "/")
+			review := &authorizationv1.SelfSubjectAccessReview{Spec: authorizationv1.SelfSubjectAccessReviewSpec{
+				ResourceAttributes: &authorizationv1.ResourceAttributes{Verb: ask.verb, Resource: resource, Subresource: subresource,
+					Namespace: ask.namespace, Name: ask.name}}}
+			Expect(kpack.Create(ctx, review)).To(Succeed())
+			Expect(review.Status.Allowed).To(Equal(allowed), "%+v", ask)
 		}
 
 		// Pods the controller did not make: a node agent and a BuildKit build.

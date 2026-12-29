@@ -235,6 +235,21 @@ refuses $argocd "StatefulSet/argocd-application-controller renders without the p
 refuses $argocd "DaemonSet/argocd-server renders without the platform pool's" \
   '(select(.kind == "Deployment" and .metadata.name == "argocd-server") | .kind) = "DaemonSet" | del(select(.kind == "DaemonSet") | .spec.template.spec.nodeSelector)' argocd-install
 refuses $argocd "renders no workload" 'select(.kind != "Deployment" and .kind != "StatefulSet")' argocd-install
+rights=kpack-controller-holds-only-build-rights
+refuses $rights "> cluster-wide /secrets: get" "$(grant kpack-controller-admin "" secrets get)" argo-sources
+refuses $rights "> cluster-wide /pods: create,get,list,watch" "$(grant kpack-controller-admin "" pods create)" argo-sources
+refuses $rights "> cluster-wide /persistentvolumeclaims: delete,get,list,watch" \
+  "$(grant kpack-controller-admin "" persistentvolumeclaims delete)" argo-sources
+refuses $rights "> cluster-wide */*: *" "$(grant kpack-controller-admin "*" "*" "*")" argo-sources
+refuses $rights "> bex-system /secrets: get" \
+  'del(select(.kind == "Role" and .metadata.name == "kpack-controller-builder-credential") | .rules[0].resourceNames)' argo-sources
+refuses $rights "< bex-build /pods/log: get" \
+  'del(select(.kind == "Role" and .metadata.name == "kpack-controller-builds") | .rules[1].resources[0])' argo-sources
+# Through the upstream ClusterRole that aggregates others by label, and through a group.
+refuses $rights "> cluster-wide /secrets: get" \
+  "$(grant bex-operator-day-to-day "" secrets get) | (select(.kind == \"ClusterRole\" and .metadata.name == \"bex-operator-day-to-day\") | .metadata.labels) = {\"servicebinding.io/controller\": \"true\"}" prod-apps
+refuses $rights "no render holds ClusterRole cluster-admin" \
+  '(select(.kind == "ClusterRoleBinding" and .metadata.name == "bex-operator-day-to-day")) |= (.subjects = [{"kind": "Group", "name": "system:serviceaccounts"}] | .roleRef.name = "cluster-admin")' prod-apps
 # refuses_workflow MESSAGE SED_EDIT: the same check with deploy.yml changed by SED_EDIT.
 refuses_workflow() {
   sed "$2" .github/workflows/deploy.yml >"$tmp/deploy.yml"

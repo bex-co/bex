@@ -4,7 +4,10 @@ resources:
   # Exact upstream v0.18.0 release manifest. Its SHA-256 is recorded in README.
   - upstream/release-0.18.0.yaml
   - platform.yaml
+  - controller-roles.yaml
 patches:
+  # The controller reads and writes only what its builds need: see the file.
+  - path: controller-cluster-role.yaml
   # Control-plane components belong on the platform pool. Build pods themselves
   # intentionally remain schedulable on ordinary app workers.
   - target:
