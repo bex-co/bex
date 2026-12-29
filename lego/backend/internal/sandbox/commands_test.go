@@ -35,6 +35,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxtest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -255,6 +256,165 @@ func testTheExitLogRotatesAndBothHalvesAreRead(t *testing.T) {
 	got := probeRegistry(t, dir, "exe-7", "exe-8")
 	if !strings.Contains(got, "exited exe-7 0 ") || !strings.Contains(got, "exited exe-8 0 ") {
 		t.Fatalf("probe = %q, want both commands from both halves", got)
+	}
+}
+
+// w3-routine/m765: an image with only Render's six utilities (no bash, so
+// /bin/sh runs the command) runs a command as any image does: its output, its
+// exit code, and nothing of the wrapper's own on stderr.
+func TestACommandRunsWithOnlyRendersUtilities(t *testing.T) {
+	onBothPaths(t, testACommandRunsWithOnlyRendersUtilities)
+}
+func testACommandRunsWithOnlyRendersUtilities(t *testing.T) {
+	needSh(t)
+	useStartDirRecord(t, nil)
+	path, dir := sandboxtest.MinimalPath(t), t.TempDir()
+	for id, c := range map[string]struct {
+		command, stdout, stderr string
+		exit                    int
+	}{
+		"exe-ok":    {"echo ok", "ok\n", "", 0},
+		"exe-seven": {"exit 7", "", "", 7},
+		"exe-shell": {`echo "$0"; echo err >&2; exit 3`, "/bin/sh\n", "err\n", 3},
+	} {
+		cmd, out, errOut := minimalCommand(t, path, filepath.Join(dir, id), c.command)
+		if code := commandExitCode(t, cmd.Run()); code != c.exit || out.String() != c.stdout || errOut.String() != c.stderr {
+			t.Errorf("%s: %q = exit %d, stdout %q, stderr %q; want exit %d, stdout %q, stderr %q", id, c.command, code, out, errOut, c.exit, c.stdout, c.stderr)
+		}
+	}
+}
+
+// minimalCommand is registeredCommand in a session of its own, with path, a
+// sandboxtest.MinimalPath, as the image's whole PATH.
+func minimalCommand(t *testing.T, path, registry, command string) (*exec.Cmd, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	cmd, out, errOut := registeredCommand(t, registry, command)
+	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=" + path}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd, out, errOut
+}
+
+// onMinimalPath runs one of the registry's scripts with path as the image's
+// whole PATH and returns its report, failing unless it ends within limit and
+// prints nothing else.
+func onMinimalPath(t *testing.T, path string, limit time.Duration, script string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("/bin/sh", append([]string{"-c", script, "bex-registry"}, args...)...)
+	cmd.Env = []string{"PATH=" + path}
+	out, err := sandboxtest.Output(t, cmd, limit)
+	if err != nil {
+		t.Fatalf("registry script: %v: %s", err, out)
+	}
+	return string(out)
+}
+
+// holdOpen is a command that runs until it is killed, in an image with no
+// sleep (KeepRunning).
+const holdOpen = ": | cat 0<>/proc/self/fd/0"
+
+// w3-routine/m765: in an image with only Render's six utilities the registry
+// answers as in any other, with no awk to read its log and neither date nor
+// sleep to wait with. Every pod such an image can start in has the exec
+// helper, which writes the log.
+func TestTheRegistryWorksWithOnlyRendersUtilities(t *testing.T) {
+	needProc(t)
+	useStartDirRecord(t, nil)
+	useExecHelper(t, builtExecHelper(t, ""))
+	path := sandboxtest.MinimalPath(t)
+	start := func(t *testing.T, dir, id, command string) *exec.Cmd {
+		t.Helper()
+		cmd, _, _ := minimalCommand(t, path, filepath.Join(dir, id), command)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+		return cmd
+	}
+
+	t.Run("probe", func(t *testing.T) {
+		dir := t.TempDir()
+		before := time.Now().Unix()
+		if code := commandExitCode(t, start(t, dir, "exe-m1", "exit 7").Wait()); code != 7 {
+			t.Fatalf("exit %d, want 7", code)
+		}
+		cmd := start(t, dir, "exe-m2", holdOpen)
+		pid := strings.Fields(waitForContent(t, filepath.Join(dir, "exe-m2.run")))[0]
+		killLater(t, pid)
+		got := onMinimalPath(t, path, 20*time.Second, commandProbe, dir, "exe-m1", "exe-m2", "exe-unknown")
+		var at int64
+		if _, err := fmt.Sscanf(got, "running exe-m2\nexited exe-m1 7 %d\n", &at); err != nil || at < before || at > time.Now().Unix() || strings.Count(got, "\n") != 2 {
+			t.Fatalf("probe = %q, want exe-m2 running and exe-m1 exited 7 between %d and now", got, before)
+		}
+		onMinimalPath(t, path, 20*time.Second, commandSignal, dir, "TERM", "exe-m2")
+		_ = cmd.Wait()
+		if got := onMinimalPath(t, path, 20*time.Second, commandProbe, dir, "exe-m2"); !strings.HasPrefix(got, "exited exe-m2 143 ") {
+			t.Fatalf("after its SIGTERM, probe = %q; want exe-m2 exited 143", got)
+		}
+	})
+
+	// The stop's grace ends though nothing in the image tells the time or
+	// waits: without a clock, the script would spin in the sandbox for as
+	// long as the command ignored its SIGTERM.
+	t.Run("stop of a command that ignores SIGTERM", func(t *testing.T) {
+		dir := t.TempDir()
+		cmd := start(t, dir, "exe-m3", `trap '' TERM; echo set >trap-set; `+holdOpen)
+		pid := strings.Fields(waitForContent(t, filepath.Join(dir, "exe-m3.run")))[0]
+		killLater(t, pid)
+		waitForContent(t, filepath.Join(strings.TrimPrefix(cmd.Env[0], "HOME="), "trap-set"))
+		waited := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(waited) }()
+		started := time.Now()
+		if got := onMinimalPath(t, path, 30*time.Second, commandStop, dir, "1", "exe-m3"); !strings.HasPrefix(got, "exited exe-m3 137 ") {
+			t.Fatalf("stop = %q, want exe-m3 exited 137", got)
+		}
+		if took := time.Since(started); took < time.Second {
+			t.Fatalf("the stop took %s, less than the command's 1 s grace", took)
+		}
+		<-waited
+		waitGone(t, "stop", pid)
+	})
+
+	// A session's signal may come before its command is registered, and waits
+	// for it.
+	t.Run("signal sent before the command is registered", func(t *testing.T) {
+		dir := t.TempDir()
+		signalled := make(chan string, 1)
+		script := exec.Command("/bin/sh", "-c", commandSignal, "bex-signal", dir, "TERM", "exe-m4")
+		script.Env = []string{"PATH=" + path}
+		go func() {
+			out, err := script.CombinedOutput()
+			signalled <- fmt.Sprintf("%s%v", out, err)
+		}()
+		time.Sleep(300 * time.Millisecond)
+		cmd := start(t, dir, "exe-m4", holdOpen)
+		if got := <-signalled; got != "<nil>" {
+			t.Fatalf("signal = %q, want it to end quietly", got)
+		}
+		waited := make(chan error, 1)
+		go func() { waited <- cmd.Wait() }()
+		select {
+		case err := <-waited:
+			if code := commandExitCode(t, err); code != 143 {
+				t.Fatalf("exit %d, want 143", code)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the command still runs: its signal did not wait for it to be registered")
+		}
+	})
+}
+
+// clock reads the time where the image has no date, or one that answers
+// something else, from /proc.
+func TestTheRegistryScriptsTellTheTimeWithoutDate(t *testing.T) {
+	needProc(t)
+	bare, broken := sandboxtest.MinimalPath(t), sandboxtest.MinimalPath(t)
+	sandboxtest.AddProgram(t, broken, "date", "echo +%s")
+	for name, path := range map[string]string{"date": "/usr/bin:/bin", "no date": bare, "a date that knows no %s": broken} {
+		got := strings.TrimSpace(onMinimalPath(t, path, 20*time.Second, clockFuncs+`clock; echo "$t"`))
+		now := time.Now().Unix()
+		if at, err := strconv.ParseInt(got, 10, 64); err != nil || at < now-3 || at > now+2 {
+			t.Errorf("%s: clock = %q, want about %d", name, got, now)
+		}
 	}
 }
 

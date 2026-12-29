@@ -367,6 +367,81 @@ func TestSandboxBuildWorkingDirPG(t *testing.T) {
 	}
 }
 
+// w3-routine/m765: an import stores its image with the USER ignored and says
+// so. A build from before does not, whichever release settled it, until a
+// create records the image it wrote; a build that is not there to use records
+// nothing.
+func TestSandboxBuildUserIgnoredPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-build-user").ID
+	group, err := st.EnsureDefaultSandboxGroup(ctx, ws, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := func(name string) SandboxBuild {
+		t.Helper()
+		b, created, err := st.CreateSandboxBuild(ctx, NewSandboxBuild{
+			WorkspaceID: ws, SandboxGroupID: group.ID, Name: name,
+			SourceRepository: "docker.io", SourceImage: "library/" + name, SourceReference: "1", SourceDigest: "sha256:" + name,
+		}, 0)
+		if err != nil || !created || b.UserIgnored {
+			t.Fatalf("create = %+v, created %v, %v; want a new build that ignores nothing yet", b, created, err)
+		}
+		if ok, err := st.StartSandboxBuild(ctx, b.ID); err != nil || !ok {
+			t.Fatalf("start = %v, %v", ok, err)
+		}
+		return b
+	}
+	read := func(id string) SandboxBuild {
+		t.Helper()
+		b, err := st.SandboxBuild(ctx, ws, group.ID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	b := running("imported")
+	if ok, err := st.IgnoreSandboxBuildUser(ctx, b.ID, "sha256:early"); err != nil || ok {
+		t.Fatalf("ignore on a running build = %v, %v; want nothing recorded", ok, err)
+	}
+	if ok, err := st.SucceedSandboxBuild(ctx, b.ID, "sha256:stored", 128); err != nil || !ok {
+		t.Fatalf("succeed = %v, %v", ok, err)
+	}
+	if got := read(b.ID); !got.UserIgnored || *got.ImageDigest != "sha256:stored" {
+		t.Fatalf("imported build = %+v, want its USER ignored", got)
+	}
+
+	// What a replica of the release before settles names no such column.
+	old := running("before")
+	if _, err := st.Pool.Exec(ctx, `UPDATE sandbox_builds SET status = 'succeeded', image_digest = 'sha256:source', size_bytes = 128,
+		updated_at = now(), finished_at = now() WHERE id = $1`, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	was := read(old.ID)
+	if was.UserIgnored {
+		t.Fatalf("a build from before = %+v, want its USER still to be ignored", was)
+	}
+	if ok, err := st.IgnoreSandboxBuildUser(ctx, old.ID, "sha256:rooted"); err != nil || !ok {
+		t.Fatalf("ignore = %v, %v", ok, err)
+	}
+	got := read(old.ID)
+	if !got.UserIgnored || *got.ImageDigest != "sha256:rooted" || got.SourceDigest != was.SourceDigest || *got.SizeBytes != 128 || !got.FinishedAt.Equal(*was.FinishedAt) {
+		t.Fatalf("after = %+v, want the new image and the rest as it was: %+v", got, was)
+	}
+	if newest, err := st.NewestSucceededSandboxBuild(ctx, ws, group.ID, "before"); err != nil || !newest.UserIgnored {
+		t.Fatalf("by name = %+v, %v; want the same row", newest, err)
+	}
+
+	if ok, err := st.DeleteSandboxBuild(ctx, ws, group.ID, old.ID); err != nil || !ok {
+		t.Fatalf("delete = %v, %v", ok, err)
+	}
+	if ok, err := st.IgnoreSandboxBuildUser(ctx, old.ID, "sha256:late"); err != nil || ok {
+		t.Fatalf("ignore on a deleted build = %v, %v; want nothing recorded", ok, err)
+	}
+}
+
 // w5/214: a build records the compressed size its manifest declares past
 // 2^31 bytes. The insert's NULLIF($9, 0) typed the size int4, so every import
 // of an image over about 2.1 GB compressed answered 500 before it started.

@@ -31,6 +31,9 @@ set -euo pipefail
 #                                       import, with a WORKDIR it holds
 #                                       (default docker.io/library/caddy:2-alpine)
 #   SDK_COMPAT_IMAGE_WORKDIR            that image's WORKDIR (default /srv)
+#   SDK_COMPAT_USER_IMAGE               public linux/amd64 image whose config
+#                                       names a USER (default
+#                                       docker.io/curlimages/curl:8.11.1)
 #   SDK_COMPAT_SUSPEND=1                also wait out an idle suspension (~6 min)
 #                                       and resume through the Python SDK
 #   SDK_COMPAT_TRACE=1                  print each failure's traceback
@@ -60,9 +63,10 @@ set -euo pipefail
 #                                       workspace with no free Postgres yet.
 #
 # Walks every sandbox method of both SDKs and every typed error bex can raise
-# (see the scenario files): creates short-lived deny-all sandboxes, two sandbox
-# groups, two imported images, snapshots, credentials and a project with two
-# environments, and removes them all at the end. It also creates the shared
+# (see the scenario files): creates short-lived deny-all sandboxes (and one with
+# the default policy, from the image with a USER), two sandbox groups, three
+# imported images, snapshots, credentials and a project with two environments,
+# and removes them all at the end. It also creates the shared
 # filesystem `sdk-compat-sfs` twice, lists it, and mounts it in two sandboxes
 # that share a file (w6/m888). A shared filesystem cannot be deleted, so that
 # one stays in the fixture workspace and every run reuses it; use a disposable

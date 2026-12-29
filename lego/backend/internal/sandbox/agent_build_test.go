@@ -161,10 +161,10 @@ func newCommitFixture(t *testing.T) *commitFixture {
 	f.sink = httptest.NewServer(registry.New())
 	t.Cleanup(f.sink.Close)
 	host := strings.TrimPrefix(f.sink.URL, "http://")
-	img, err := random.Image(512, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A builder's committed image carries the agent image's USER, which an
+	// agent session must keep (uid 10001): only an imported image is stored
+	// with its USER ignored (w3-routine/m765).
+	img := userImage(t, "10001:10001")
 	for _, tag := range []string{"snap-gen1", "snap-gen2"} {
 		ref, err := name.ParseReference(host + "/snapshots/tea-a-sandbox/builder-1-sandbox:" + tag)
 		if err != nil {
@@ -269,6 +269,14 @@ func TestCommitAgentBuildSandboxCopiesTheSnapshot(t *testing.T) {
 	desc, err := remote.Head(ref)
 	if err != nil || desc.Digest.String() != f.snapshot {
 		t.Fatalf("the build's image = %+v / %v", desc, err)
+	}
+	// It is the builder's image as committed, the agent's USER included.
+	stored, err := remote.Image(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := stored.ConfigFile(); err != nil || cfg.Config.User != "10001:10001" {
+		t.Fatalf("the build's image config = %+v (%v), want the agent image's USER 10001:10001", cfg, err)
 	}
 	// Terminating the builder drops its pause images, which no storage object
 	// would ever reap, and keeps the build's copy.

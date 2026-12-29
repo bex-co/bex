@@ -109,9 +109,15 @@ import (
 // baseEntrypoint links /bin/bash to /usr/local/bin/bash where an image has
 // only the latter (the official bash image, which sandboxes ran before
 // w22/m447 and a user may import), so a script with a `#!/bin/bash` line runs
-// as it would on Render (w32/m348), then sleeps. An image that already has
-// /bin/bash, as the default does, or has no /usr/local/bin/bash, is left
-// alone.
+// as it would on Render (w32/m348), then keeps the sandbox running
+// (sandbox.KeepRunning: `sleep infinity` where the image has sleep). An image
+// that already has /bin/bash, as the default does, or has no
+// /usr/local/bin/bash, is left alone.
+//
+// It needs no program beyond the six utilities Render requires of an image
+// (/bin/sh, cat, mkdir, mount, pivot_root, umount; w3-routine/m765): ln runs
+// only where there is a bash to link, ls and chmod may be missing, and the
+// wait at its end falls back from sleep to cat.
 //
 // Before anything else touches the filesystem it decides the sandbox's
 // starting directory and records it (sandboxdir.Decide, w3/m761): Render's
@@ -129,7 +135,7 @@ if [ ! -e /bin/bash ] && [ -x /usr/local/bin/bash ]; then ln -s /usr/local/bin/b
 mkdir /tmp 2>/dev/null
 case "$(ls -A /tmp 2>/dev/null)" in ''|` + tmpKeep + `) chmod 1777 /tmp 2>/dev/null ;; esac
 mkdir -p -- /root ` + baseHome + ` "${HOME:-/root}"
-exec sleep infinity`
+` + sandbox.KeepRunning
 
 // tmpKeep is the empty, read-only mount the BatchSandbox template puts in /tmp
 // (deploy/opensandbox/batchsandbox-template.yaml) so that gVisor leaves /tmp

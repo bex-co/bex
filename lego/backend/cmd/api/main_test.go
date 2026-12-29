@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"bytes"
 	"errors"
 	"net"
 	"net/http"
@@ -25,7 +26,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -35,6 +38,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxtest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -158,10 +162,13 @@ func TestSandboxTemplateRegistryIncludesPluggableAgentDriver(t *testing.T) {
 	if base.Image != "alpine:3" {
 		t.Fatalf("base template image = %q", base.Image)
 	}
-	// w32/m348: the base entrypoint links /bin/bash, then sleeps. OpenSandbox's
+	// w32/m348: the base entrypoint links /bin/bash, then keeps the sandbox
+	// running: with `sleep infinity` where the image has sleep, and otherwise
+	// with what Render's six utilities give (w3-routine/m765). OpenSandbox's
 	// bootstrap runs a multi-word entrypoint as argv, so it must be one sh -c
 	// script that parses.
-	if !slices.Equal(base.Entrypoint, []string{"/bin/sh", "-c", baseEntrypoint}) || !strings.HasSuffix(baseEntrypoint, "\nexec sleep infinity") {
+	if !slices.Equal(base.Entrypoint, []string{"/bin/sh", "-c", baseEntrypoint}) || !strings.HasSuffix(baseEntrypoint, "\n"+sandbox.KeepRunning) ||
+		!strings.HasPrefix(sandbox.KeepRunning, "if command -v sleep >/dev/null 2>&1; then exec sleep infinity; fi\n") {
 		t.Fatalf("base template entrypoint = %q", base.Entrypoint)
 	}
 	if out, err := exec.Command("/bin/sh", "-n", "-c", baseEntrypoint).CombinedOutput(); err != nil {
@@ -194,6 +201,19 @@ func TestSandboxTemplateRegistryIncludesPluggableAgentDriver(t *testing.T) {
 	}
 }
 
+// baseEntrypointUnder is the base template's entrypoint with its absolute
+// paths moved under root.
+func baseEntrypointUnder(root string) string {
+	return strings.NewReplacer(
+		"/etc/bex", filepath.Join(root, "etc", "bex"),
+		"/usr/local/bin/bash", filepath.Join(root, "usr", "local", "bin", "bash"),
+		"/bin/bash", filepath.Join(root, "bin", "bash"),
+		"/root", filepath.Join(root, "root"),
+		"/home/render", filepath.Join(root, "home", "render"),
+		"/tmp", filepath.Join(root, "tmp"),
+	).Replace(baseEntrypoint)
+}
+
 // runBaseEntrypoint runs the base template's entrypoint under this host's
 // /bin/sh from dir, with its absolute paths moved under root and its final
 // sleep replaced by an exit, as a sandbox's first or later boot.
@@ -204,19 +224,11 @@ func runBaseEntrypoint(t *testing.T, root, dir string, env ...string) {
 
 func runBaseEntrypointArgs(t *testing.T, root, dir string, env []string, args ...string) {
 	t.Helper()
-	script := strings.NewReplacer(
-		"/etc/bex", filepath.Join(root, "etc", "bex"),
-		"/usr/local/bin/bash", filepath.Join(root, "usr", "local", "bin", "bash"),
-		"/bin/bash", filepath.Join(root, "bin", "bash"),
-		"/root", filepath.Join(root, "root"),
-		"/home/render", filepath.Join(root, "home", "render"),
-		"/tmp", filepath.Join(root, "tmp"),
-		"exec sleep infinity", "exit 0",
-	).Replace(baseEntrypoint)
+	script := strings.Replace(baseEntrypointUnder(root), "exec sleep infinity", "exit 0", 1)
 	cmd := exec.Command("/bin/sh", append([]string{"-c", script}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(env, "PATH="+os.Getenv("PATH"))
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := sandboxtest.Output(t, cmd, 20*time.Second); err != nil {
 		t.Fatalf("base entrypoint failed: %v: %s", err, out)
 	}
 }
@@ -404,6 +416,151 @@ func TestTmpKeepIsTheTemplatesMount(t *testing.T) {
 	if !strings.Contains(string(template), "mountPath: /tmp/"+tmpKeep+"\n") {
 		t.Fatalf("deploy/opensandbox/batchsandbox-template.yaml mounts nothing at /tmp/%s", tmpKeep)
 	}
+}
+
+// w3-routine/m765: an image that has sleep still ends its entrypoint in `sleep
+// infinity`, as every image did before, whatever else it lacks: the
+// entrypoint becomes that sleep, and nothing it ran was missing.
+func TestBaseEntrypointEndsInSleepWhereTheImageHasOne(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh on this host")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, ran := sandboxtest.MinimalPath(t), filepath.Join(root, "sleep-ran")
+	sandboxtest.AddProgram(t, path, "sleep", `echo "$$ $*" >'`+ran+`'`)
+	cmd := exec.Command("/bin/sh", "-c", baseEntrypointUnder(root))
+	cmd.Dir, cmd.Env = "/", []string{"PATH=" + path}
+	out, err := sandboxtest.Output(t, cmd, 20*time.Second)
+	if err != nil || len(out) != 0 {
+		t.Fatalf("entrypoint = %v, output %q; want it to end quietly in the image's sleep", err, out)
+	}
+	if got, want := readFile(t, ran), strconv.Itoa(cmd.Process.Pid)+" infinity\n"; got != want {
+		t.Fatalf("sleep ran as %q, want %q: the entrypoint's own process, with infinity", got, want)
+	}
+	if got, want := readFile(t, filepath.Join(root, "etc", "bex", "start-directory")), filepath.Join(root, "root")+"\n"; got != want {
+		t.Fatalf("record = %q, want %q", got, want)
+	}
+}
+
+// w3-routine/m765: Render requires six utilities of an image and sleep is not one of
+// them. With only those the entrypoint still records the starting directory
+// and creates its directories, then waits without using a CPU, and ends as
+// soon as it is told to: OpenSandbox's bootstrap forwards the Pod's SIGTERM
+// to it and waits for it.
+func TestBaseEntrypointKeepsRunningWithOnlyRendersUtilities(t *testing.T) {
+	if _, err := os.Stat("/proc/self/fd/0"); err != nil {
+		t.Skip("no /proc on this host; runs on Linux CI")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	cmd := exec.Command("/bin/sh", "-c", baseEntrypointUnder(root))
+	cmd.Dir, cmd.Env = "/", []string{"PATH=" + sandboxtest.MinimalPath(t)}
+	cmd.Stdout, cmd.Stderr = &out, &out
+	// A group of its own, so the test can tell that nothing of it is left.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+
+	// The wait is a cat that is the entrypoint's child: once it is there the
+	// entrypoint has done everything else.
+	var cat string
+	for deadline := time.Now().Add(10 * time.Second); cat == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		cat = childNamed(cmd.Process.Pid, "cat")
+	}
+	if cat == "" {
+		t.Fatalf("the entrypoint started no cat to wait on; output %q", out.String())
+	}
+	if got, want := readFile(t, filepath.Join(root, "etc", "bex", "start-directory")), filepath.Join(root, "root")+"\n"; got != want {
+		t.Fatalf("record = %q, want %q", got, want)
+	}
+	for _, dir := range []string{"root", filepath.Join("home", "render")} {
+		if info, err := os.Stat(filepath.Join(root, dir)); err != nil || !info.IsDir() {
+			t.Errorf("/%s was not created: %v", dir, err)
+		}
+	}
+	select {
+	case err := <-ended:
+		t.Fatalf("the entrypoint ended by itself (%v), which ends the sandbox; output %q", err, out.String())
+	case <-time.After(time.Second):
+	}
+	// Asleep on its read, having used no CPU beyond its own start.
+	if state, ticks := procStateAndTicks(t, cat); state != "S" || ticks > 2 {
+		t.Fatalf("the waiting cat is in state %s after %d ticks of CPU; want it asleep, having used none", state, ticks)
+	}
+
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the entrypoint was still running 5 s after SIGTERM: a terminate would wait out the Pod's grace period")
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		// The cat goes with it. Until its new parent reaps it, it is a zombie.
+		stat, err := os.ReadFile("/proc/" + cat + "/stat")
+		if err != nil || strings.Contains(string(stat), ") Z ") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the cat outlived the entrypoint")
+		}
+	}
+	if strings.Contains(out.String(), "not found") || out.Len() != 0 {
+		t.Fatalf("the entrypoint printed %q; want nothing, with every program it runs among Render's six", out.String())
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(got)
+}
+
+// childNamed is the PID of parent's child process whose command is name, from
+// /proc, or "" when it has none.
+func childNamed(parent int, name string) string {
+	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+	for _, path := range stats {
+		stat, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		// pid (comm) state ppid ...
+		if after, ok := strings.CutPrefix(string(stat[bytes.IndexByte(stat, ' ')+1:]), "("+name+") "); ok {
+			if f := strings.Fields(after); len(f) > 1 && f[1] == strconv.Itoa(parent) {
+				return filepath.Base(filepath.Dir(path))
+			}
+		}
+	}
+	return ""
+}
+
+// procStateAndTicks is a process's state and the CPU time it has used, user
+// and system, in clock ticks.
+func procStateAndTicks(t *testing.T, pid string) (string, int) {
+	t.Helper()
+	stat := readFile(t, "/proc/"+pid+"/stat")
+	f := strings.Fields(stat[strings.LastIndex(stat, ") ")+2:])
+	if len(f) < 13 {
+		t.Fatalf("/proc/%s/stat = %q", pid, stat)
+	}
+	user, _ := strconv.Atoi(f[11])
+	system, _ := strconv.Atoi(f[12])
+	return f[0], user + system
 }
 
 // requireCPAuth is the w1/m53 fail-closed gate on the internal control-plane

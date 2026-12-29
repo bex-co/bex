@@ -64,9 +64,14 @@ type SandboxBuild struct {
 	// parse, "" for a parsed image with no WORKDIR, or the raw config value
 	// (such as "/" or "/app").
 	WorkingDir *string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	FinishedAt *time.Time
+	// UserIgnored says the image at ImageDigest names no USER, so a sandbox
+	// from it runs as root, as on Render (w3-routine/m765). It is false for a
+	// build imported before the import emptied it, until the first create from
+	// the build sees to it (IgnoreSandboxBuildUser).
+	UserIgnored bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	FinishedAt  *time.Time
 }
 
 // ErrSandboxImportBudget is a new import refused because the imported image
@@ -121,13 +126,14 @@ func (e *SandboxStorageLimitError) Error() string {
 }
 
 const sandboxBuildColumns = `id, workspace_id, sandbox_group_id, name, source_repository, source_image,
-	source_reference, source_digest, status, failure_reason, failure_code, image_digest, size_bytes, working_dir, created_at, updated_at, finished_at`
+	source_reference, source_digest, status, failure_reason, failure_code, image_digest, size_bytes, working_dir, user_ignored,
+	created_at, updated_at, finished_at`
 
 func scanSandboxBuild(row pgx.Row) (SandboxBuild, error) {
 	var b SandboxBuild
 	err := row.Scan(&b.ID, &b.WorkspaceID, &b.SandboxGroupID, &b.Name, &b.SourceRepository, &b.SourceImage,
 		&b.SourceReference, &b.SourceDigest, &b.Status, &b.FailureReason, &b.FailureCode, &b.ImageDigest, &b.SizeBytes,
-		&b.WorkingDir, &b.CreatedAt, &b.UpdatedAt, &b.FinishedAt)
+		&b.WorkingDir, &b.UserIgnored, &b.CreatedAt, &b.UpdatedAt, &b.FinishedAt)
 	return b, err
 }
 
@@ -276,13 +282,24 @@ func (s *PGStore) TouchSandboxBuild(ctx context.Context, id string) (bool, error
 	return tag.RowsAffected() == 1, err
 }
 
-// SucceedSandboxBuild settles a running build with its stored image; false
-// when the build was settled or deleted meanwhile (its group was deleted,
-// say), so the caller deletes the image nothing names.
+// SucceedSandboxBuild settles a running build with its stored image, which
+// the import wrote with its USER ignored; false when the build was settled or
+// deleted meanwhile (its group was deleted, say), so the caller deletes the
+// image nothing names.
 func (s *PGStore) SucceedSandboxBuild(ctx context.Context, id, imageDigest string, sizeBytes int64) (bool, error) {
 	tag, err := s.Pool.Exec(ctx, `UPDATE sandbox_builds
-		SET status = 'succeeded', image_digest = $2, size_bytes = $3, updated_at = now(), finished_at = now()
+		SET status = 'succeeded', image_digest = $2, size_bytes = $3, user_ignored = true, updated_at = now(), finished_at = now()
 		WHERE id = $1 AND status IN ('pending', 'running') AND deleted_at IS NULL`, id, imageDigest, sizeBytes)
+	return tag.RowsAffected() == 1, err
+}
+
+// IgnoreSandboxBuildUser records the image, imageDigest, that a succeeded
+// build's sandboxes start from now that its USER is ignored
+// (w3-routine/m765); false when the build was deleted meanwhile.
+func (s *PGStore) IgnoreSandboxBuildUser(ctx context.Context, id, imageDigest string) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `UPDATE sandbox_builds
+		SET image_digest = $2, user_ignored = true, updated_at = now()
+		WHERE id = $1 AND status = 'succeeded' AND deleted_at IS NULL`, id, imageDigest)
 	return tag.RowsAffected() == 1, err
 }
 

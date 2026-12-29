@@ -13,7 +13,8 @@ workspace, and removes the files it wrote there.
 Reads RENDER_API_KEY (a bex bearer token), RENDER_WORKSPACE_ID, BEX_API_URL
 (the bare origin; the SDK appends /v1 itself) and, optionally,
 SDK_COMPAT_IMAGE (a public linux/amd64 Alpine image to import, whose WORKDIR
-is SDK_COMPAT_IMAGE_WORKDIR) and SDK_COMPAT_SUSPEND (set to also wait out an
+is SDK_COMPAT_IMAGE_WORKDIR), SDK_COMPAT_USER_IMAGE (a public linux/amd64
+image whose config names a USER), SDK_COMPAT_SUSPEND (set to also wait out an
 idle suspension, about six minutes, and resume), and SDK_COMPAT_PORTS_DIAL
 (host:port to dial a public sandbox URL at, for a dev stack whose sandbox
 hosts do not resolve; its certificate is then not checked). The audit-log
@@ -109,6 +110,11 @@ started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minu
 image_source = os.environ.get("SDK_COMPAT_IMAGE", "docker.io/library/caddy:2-alpine")
 image_workdir = os.environ.get("SDK_COMPAT_IMAGE_WORKDIR", "/srv")
 image_name = f"sdk-compat-{run}"
+# A second image names a USER and a TLS variable of its own
+# (w3-routine/m765): Render ignores the first ("All commands you execute in a
+# sandbox start as root") and overrides the second at boot. curl's image is
+# USER curl_user (uid 100) with ENV CURL_CA_BUNDLE=/cacert.pem.
+user_image_source = os.environ.get("SDK_COMPAT_USER_IMAGE", "docker.io/curlimages/curl:8.11.1")
 missing_snapshot = "snp-d0000000000000000000"
 missing_sandbox = "sbx-d0000000000000000000"
 missing_image = "sbb-d0000000000000000000"
@@ -1009,6 +1015,28 @@ def image_in_use():
     return said
 
 
+def create_from_user_image():
+    name = f"{image_name}-user"
+    image = sandboxes.images.import_(sandbox_group_id=state["group"], name=name, source=user_image_source)
+    sandboxes.images.wait_until_ready(sandbox_group_id=state["group"], image_id=image.id, timeout_seconds=600)
+    # The default network policy, so the sandbox reaches the credential broker
+    # where the deployment has one and gets the TLS variables.
+    box = sandboxes.create(sandbox_group_id=state["group"], image=name, plan="1c-2g", timeout_seconds=600, wait=True)
+    created.append(box.id)
+    try:
+        out, code = run_command(box.id, 'id -u; echo "$SSL_CERT_FILE"; echo "$CURL_CA_BUNDLE"; [ -s "$CURL_CA_BUNDLE" ] && echo held')
+    finally:
+        # The group's concurrency limit is 3 (update_group): make room again.
+        sandboxes.terminate(box.id)
+    uid, brokered, bundle, *held = out.split("\n")
+    assert uid == "0", f"the command ran as uid {uid}, the image's USER"
+    if not brokered:
+        return "root; no credential broker on this deployment"
+    # The image's own CURL_CA_BUNDLE is replaced by a bundle the sandbox holds.
+    assert bundle == brokered and held[:1] == ["held"] and code == 0, (out, code)
+    return f"root, CURL_CA_BUNDLE={bundle}"
+
+
 def builds_deprecated():
     # The same import again returns the image the group already has.
     with warnings.catch_warnings():
@@ -1482,6 +1510,7 @@ if "id" in state:
             step("create from image", create_from_image)
             if "image_box" in state:
                 step("images.delete of an image in use", image_in_use)
+            step("create from an image with a USER", create_from_user_image)
             step("builds.create / builds.from_id (deprecated)", builds_deprecated)
         step("create / images.from_id with unknown image", unknown_image)
         if "grouped" in state:

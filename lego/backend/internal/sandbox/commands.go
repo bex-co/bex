@@ -100,7 +100,8 @@ const probeFuncs = f20 + `alive() {
 // probeReport answers `running <id>` for each execution id in "$@" whose
 // command or wrapper is alive, and `exited <id> <exit code> <unix seconds>`
 // for each one whose end is logged, in one pass over the log. It runs in the
-// registry directory.
+// registry directory. An image without awk (Render requires none,
+// w3-routine/m765) has the shell read the log, a line at a time.
 const probeReport = `for id; do
   pid= start= ppid= pstart=
   read -r pid start ppid pstart 2>/dev/null <"$id.run" || continue
@@ -108,8 +109,38 @@ const probeReport = `for id; do
 done
 logs=
 for log in exits.1 exits; do [ -f "$log" ] && logs="$logs $log"; done
-[ -z "$logs" ] || awk -v ids=" $* " 'index(ids, " " $1 " ") { last[$1] = $0 } END { for (id in last) print "exited " last[id] }' $logs
+if [ -z "$logs" ]; then exit 0; fi
+if command -v awk >/dev/null 2>&1; then
+  awk -v ids=" $* " 'index(ids, " " $1 " ") { last[$1] = $0 } END { for (id in last) print "exited " last[id] }' $logs
+else
+  ids=" $* "
+  for log in $logs; do
+    while read -r id end; do
+      case $ids in *" $id "*) echo "exited $id $end" ;; esac
+    done <"$log"
+  done
+fi
 exit 0`
+
+// clockFuncs are what the stop and the signal wait with. clock sets t to the
+// time in whole seconds: date's, or, in an image without date, the boot time
+// in /proc/stat plus /proc/uptime (within a second of date's under gVisor and
+// on runc, 2026-12-04). Render requires neither date nor sleep of an image
+// (w3-routine/m765), and a wait whose clock stood still would never end.
+// Without sleep, nap returns at once and the wait is a busy one, for the few
+// seconds its caller allows.
+const clockFuncs = `clock() {
+  t=$(date +%s 2>/dev/null)
+  case $t in '' | *[!0-9]*) ;; *) return 0 ;; esac
+  t=0 up=0
+  read -r up k 2>/dev/null </proc/uptime
+  while read -r k v; do
+    if [ "$k" = btime ]; then t=$v; break; fi
+  done 2>/dev/null </proc/stat
+  t=$((t + ${up%%.*}))
+}
+nap() { sleep 0.1 2>/dev/null || sleep 1 2>/dev/null; }
+`
 
 // commandProbe reports on the execution ids after the registry ($1).
 const commandProbe = `cd "$1" 2>/dev/null || exit 0
@@ -167,7 +198,6 @@ target() {
     *) group= ;;
   esac
 }
-nap() { sleep 0.1 2>/dev/null || sleep 1; }
 `
 
 // commandStop ends the command of one execution ($3) in the registry ($1)
@@ -186,22 +216,24 @@ nap() { sleep 0.1 2>/dev/null || sleep 1; }
 const commandStop = `cd "$1" 2>/dev/null || exit 0
 grace=$2
 shift 2
-` + probeFuncs + groupFuncs + `if target "$1"; then
+` + probeFuncs + groupFuncs + clockFuncs + `if target "$1"; then
   members
   [ -z "$m" ] || kill -s TERM $m 2>/dev/null
-  end=$(( $(date +%s) + grace + 1 ))
+  clock
+  end=$((t + grace + 1))
   while members; [ -n "$m" ]; do
-    now=$(date +%s)
-    if [ "$now" -ge "$end" ]; then
-      [ "$now" -lt $(( end + 3 )) ] || break
+    clock
+    if [ "$t" -ge "$end" ]; then
+      [ "$t" -lt $((end + 3)) ] || break
       kill -s KILL $m 2>/dev/null
     fi
     nap
   done
 fi
 if [ -n "$pid" ]; then
-  end=$(( $(date +%s) + 2 ))
-  while [ -e "$1.run" ] && alive "$ppid" "$pstart" && [ "$(date +%s)" -lt "$end" ]; do nap; done
+  clock
+  end=$((t + 2))
+  while [ -e "$1.run" ] && alive "$ppid" "$pstart" && [ "$t" -lt "$end" ]; do nap; clock; done
 fi
 ` + probeReport
 
@@ -215,9 +247,10 @@ fi
 const commandSignal = `cd "$1" 2>/dev/null || exit 0
 sig=$2
 shift 2
-` + probeFuncs + groupFuncs + `if [ ! -s "$1.run" ]; then
-  end=$(( $(date +%s) + 5 ))
-  while [ ! -s "$1.run" ] && [ "$(date +%s)" -lt "$end" ]; do nap; done
+` + probeFuncs + groupFuncs + clockFuncs + `if [ ! -s "$1.run" ]; then
+  clock
+  end=$((t + 5))
+  while [ ! -s "$1.run" ] && [ "$t" -lt "$end" ]; do nap; clock; done
 fi
 if target "$1"; then
   members

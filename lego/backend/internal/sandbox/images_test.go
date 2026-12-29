@@ -437,29 +437,43 @@ func TestImportRefusesSourcesItWouldNotCopy(t *testing.T) {
 // the copy hands it plain layers (uploadOnly) and every blob is uploaded.
 func TestImportNeverAsksTheSandboxRegistryToMount(t *testing.T) {
 	f := newImageFixture(t)
+	mounts := f.watchSink(t, isMount)
+	pushImage(t, hostOf(f.source)+"/acme/mountless:1", linuxAMD64, 512)
+	b := f.waitBuild(t, f.mustImport(t, fmt.Sprintf(`{"name":"mountless","sourceImage":%q}`, hostOf(f.source)+"/acme/mountless:1")).ID)
+	if b.Status != store.SandboxBuildSucceeded {
+		t.Fatalf("import = %+v", b)
+	}
+	if got := mounts(); len(got) != 0 {
+		t.Fatalf("the import asked the sandbox registry to mount blobs: %v", got)
+	}
+}
+
+// watchSink puts a recorder in front of the sandbox registry and returns a
+// read of the requests match has picked so far, each as "METHOD path?query".
+func (f *imageFixture) watchSink(t *testing.T, match func(*http.Request) bool) func() []string {
+	t.Helper()
 	var mu sync.Mutex
-	var mounts []string
+	var seen []string
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Has("mount") {
+		if match(r) {
 			mu.Lock()
-			mounts = append(mounts, r.URL.String())
+			seen = append(seen, r.Method+" "+r.URL.String())
 			mu.Unlock()
 		}
 		f.sink.Config.Handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(sink.Close)
 	f.svc.Images.Registry.BaseURL = sink.URL
-	pushImage(t, hostOf(f.source)+"/acme/mountless:1", linuxAMD64, 512)
-	b := f.waitBuild(t, f.mustImport(t, fmt.Sprintf(`{"name":"mountless","sourceImage":%q}`, hostOf(f.source)+"/acme/mountless:1")).ID)
-	if b.Status != store.SandboxBuildSucceeded {
-		t.Fatalf("import = %+v", b)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(mounts) != 0 {
-		t.Fatalf("the import asked the sandbox registry to mount blobs: %v", mounts)
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(seen)
 	}
 }
+
+// isMount picks a request that asks the registry to mount a blob from
+// another repository (w5/192).
+func isMount(r *http.Request) bool { return r.URL.Query().Has("mount") }
 
 // w5/m383: the copy writes only the image resolveSource checked. A registry
 // labels a manifest by header, so the same bytes could read as an image at

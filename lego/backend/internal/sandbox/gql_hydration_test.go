@@ -582,6 +582,7 @@ func TestGraphQLSandboxesAndCreateSandboxHydrateDetails(t *testing.T) {
 				Name:           "python-ml",
 				Status:         store.SandboxBuildSucceeded,
 				ImageDigest:    &digest,
+				UserIgnored:    true,
 				WorkingDir:     &wd,
 			}},
 		}}

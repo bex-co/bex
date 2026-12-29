@@ -325,6 +325,14 @@ func brokerCAEnv() map[string]string {
 // system bundle files so tools that ignore SSL_CERT_FILE also trust both public
 // CAs and the Sandbox Broker CA.
 //
+// It needs no program beyond /bin/sh, mkdir and cat, which Render requires of
+// every image (render.com/docs/sandboxes-creating § Image requirements, read
+// 2026-12-29; w3-routine/m765): a copy is cat into a redirection. A new file
+// is written beside its path and moved into place, so a command that starts
+// while a resumed sandbox's entrypoint still runs reads the whole bundle its
+// suspend kept, never half of the new one. An image without mv gets the file
+// written in place.
+//
 // caPEM MUST already be canonical PEM produced by ValidatePublicBrokerCAPEM
 // (ASCII base64 + BEGIN/END CERTIFICATE only — never arbitrary untrusted text).
 func brokerCABootstrapScript(caPEM []byte) string {
@@ -335,34 +343,31 @@ _bex_cert=%s
 _bex_bundle=%s
 _bex_orig=/etc/bex/system-ca-bundle.orig.crt
 _bex_sys_cas="/etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem"
+_bex_put() {
+  if command -v mv >/dev/null 2>&1; then cat >"$1.tmp" && mv -f "$1.tmp" "$1"; else cat >"$1"; fi
+}
 mkdir -p /etc/bex
-cat <<'BEX_SANDBOX_BROKER_CA_EOF' >"$_bex_cert.tmp"
+_bex_put "$_bex_cert" <<'BEX_SANDBOX_BROKER_CA_EOF'
 %s
 BEX_SANDBOX_BROKER_CA_EOF
-mv -f "$_bex_cert.tmp" "$_bex_cert"
 if [ ! -s "$_bex_orig" ]; then
   for _bex_ca in $_bex_sys_cas; do
     if [ -s "$_bex_ca" ]; then
-      cp "$_bex_ca" "$_bex_orig"
+      _bex_put "$_bex_orig" <"$_bex_ca"
       break
     fi
   done
   if [ ! -s "$_bex_orig" ] && command -v python3 >/dev/null 2>&1; then
     _bex_cf="$(python3 -c 'import certifi; print(certifi.where())' 2>/dev/null || true)"
     if [ -n "$_bex_cf" ] && [ -s "$_bex_cf" ]; then
-      cp "$_bex_cf" "$_bex_orig"
+      _bex_put "$_bex_orig" <"$_bex_cf"
     fi
   fi
 fi
-if [ -s "$_bex_orig" ]; then
-  { cat "$_bex_orig"; printf '\n'; cat "$_bex_cert"; } >"$_bex_bundle.tmp"
-else
-  cp "$_bex_cert" "$_bex_bundle.tmp"
-fi
-mv -f "$_bex_bundle.tmp" "$_bex_bundle"
+{ if [ -s "$_bex_orig" ]; then cat "$_bex_orig"; echo; fi; cat "$_bex_cert"; } | _bex_put "$_bex_bundle"
 for _bex_ca in $_bex_sys_cas; do
   if [ -f "$_bex_ca" ] && [ ! -L "$_bex_ca" ] && [ -w "$_bex_ca" ]; then
-    cp "$_bex_bundle" "$_bex_ca"
+    cat "$_bex_bundle" >"$_bex_ca"
   fi
 done
 )`,
@@ -372,10 +377,27 @@ done
 	)
 }
 
+// KeepRunning is how a sandbox's entrypoint ends: with the process that keeps
+// the container up until the sandbox is terminated. An image that has sleep
+// gets `exec sleep infinity`. Render requires no sleep of an image, only
+// /bin/sh, cat, mkdir, mount, pivot_root and umount
+// (render.com/docs/sandboxes-creating § Image requirements, read 2026-12-29),
+// so an image without it waits on a cat whose input is a pipe the cat itself
+// holds open for writing: it never reads the pipe's end and uses no CPU (seen
+// on runc and under gVisor, w3-routine/m765).
+//
+// The shell stays as that cat's parent and hands on the SIGTERM bex's
+// bootstrap.sh forwards to the entrypoint, so terminating the sandbox does
+// not wait out the Pod's grace period.
+const KeepRunning = `if command -v sleep >/dev/null 2>&1; then exec sleep infinity; fi
+trap 'kill "$!" 2>/dev/null' TERM
+: | cat 0<>/proc/self/fd/0 &
+wait "$!"`
+
 func wrapEntrypointWithBrokerCA(entry []string, caPEM []byte) []string {
 	bootstrap := brokerCABootstrapScript(caPEM)
 	if len(entry) == 0 {
-		return []string{"/bin/sh", "-c", bootstrap + "\nexec sleep infinity"}
+		return []string{"/bin/sh", "-c", bootstrap + "\n" + KeepRunning}
 	}
 	if len(entry) >= 3 && (entry[0] == "/bin/sh" || entry[0] == "sh") && entry[1] == "-c" {
 		out := make([]string, 0, len(entry))

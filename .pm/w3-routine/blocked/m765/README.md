@@ -77,6 +77,11 @@ The six utilities include no program that waits. Measured on the local cluster (
 - It needs `/proc`, which every sandbox has, and the kernel's reopening of a pipe through `/proc/self/fd`. gVisor's handling of that has not been seen. It needs none of this milestone's code to check: t003 first runs the same line in a default sandbox on production, and chooses its fallback from what it sees.
 - The entrypoint keeps `exec sleep infinity` wherever the image has `sleep`, so no existing image changes (definition of done, line 6). t003 may pick another fallback if it finds a better one; the requirement is the definition of done's line 5.
 
+## Unblocked (2026-12-29, `/loopx w3-routine`)
+
+- **The gate held for "the user's ruling on whether a worker may push after a clean rebase", and that ruling exists.** The user decision of 2026-12-20 is recorded in [the land skill](../../../../.claude/skills/land/SKILL.md), Step 6, and `scripts/ship-gates.sh` implements it: a rebase that leaves the push's own change as it was reruns only the fast gates, in seconds. `w3-routine/192`, `197` and `202` shipped that way.
+- **What stays gated:** t005, t006 and t009 need production to run the change, so the milestone stays in `blocked/` and is parked again on the pushed commit.
+
 ## Where the code is, and how to land it (2026-12-04)
 
 **Nothing of this milestone's code is on `main`.** The tasks marked done below are done in a working copy: built, tested and gated, and never pushed.

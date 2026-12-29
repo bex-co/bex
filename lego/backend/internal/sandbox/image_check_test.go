@@ -212,13 +212,13 @@ func TestImagePath(t *testing.T) {
 }
 
 // pushTo writes img at ref on the source registry and returns its digest.
-func pushTo(t *testing.T, ref string, img v1.Image) string {
+func pushTo(t *testing.T, ref string, img v1.Image, opts ...remote.Option) string {
 	t.Helper()
 	r, err := name.ParseReference(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := remote.Write(r, img); err != nil {
+	if err := remote.Write(r, img, opts...); err != nil {
 		t.Fatal(err)
 	}
 	d, _ := img.Digest()

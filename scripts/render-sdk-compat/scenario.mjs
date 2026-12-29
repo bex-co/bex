@@ -11,9 +11,10 @@
 // Reads RENDER_API_KEY,
 // RENDER_WORKSPACE_ID, BEX_API_URL (bare origin) and, optionally,
 // SDK_COMPAT_IMAGE (a public linux/amd64 Alpine image to import, whose
-// WORKDIR is SDK_COMPAT_IMAGE_WORKDIR) and SDK_COMPAT_PORTS_DIAL (host:port to
-// dial a public sandbox URL at, for a dev stack whose sandbox hosts do not
-// resolve; its certificate is then not checked).
+// WORKDIR is SDK_COMPAT_IMAGE_WORKDIR), SDK_COMPAT_USER_IMAGE (a public
+// linux/amd64 image whose config names a USER) and SDK_COMPAT_PORTS_DIAL
+// (host:port to dial a public sandbox URL at, for a dev stack whose sandbox
+// hosts do not resolve; its certificate is then not checked).
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -78,6 +79,12 @@ const imageSource =
   process.env.SDK_COMPAT_IMAGE || "docker.io/library/caddy:2-alpine";
 const imageWorkdir = process.env.SDK_COMPAT_IMAGE_WORKDIR || "/srv";
 const imageName = `sdk-compat-${run}`;
+// A second image names a USER and a TLS variable of its own
+// (w3-routine/m765): Render ignores the first ("All commands you execute in a
+// sandbox start as root") and overrides the second at boot. curl's image is
+// USER curl_user (uid 100) with ENV CURL_CA_BUNDLE=/cacert.pem.
+const userImageSource =
+  process.env.SDK_COMPAT_USER_IMAGE || "docker.io/curlimages/curl:8.11.1";
 const denyAll = { type: "deny-all" };
 const missingSandbox = "sbx-d0000000000000000000";
 const missingImage = "sbb-d0000000000000000000";
@@ -921,6 +928,42 @@ if (state.id) {
           throw new Error("an image in use was deleted");
         });
       }
+      await step("create from an image with a USER", async () => {
+        const name = `${imageName}-user`;
+        const image = await sandboxes.images.import({
+          sandboxGroupId: state.group,
+          name,
+          source: userImageSource,
+        });
+        await sandboxes.images.waitUntilReady(
+          { sandboxGroupId: state.group, imageId: image.id },
+          { timeoutMs: 600_000 },
+        );
+        // The default network policy, so the sandbox reaches the credential
+        // broker where the deployment has one and gets the TLS variables.
+        const box = await sandboxes.create({
+          sandboxGroupId: state.group,
+          image: name,
+          plan: "1c-2g",
+          timeoutSeconds: 600,
+          wait: true,
+        });
+        created.add(box.id);
+        const { out, code } = await runCommand(
+          box.id,
+          'id -u; echo "$SSL_CERT_FILE"; echo "$CURL_CA_BUNDLE"; [ -s "$CURL_CA_BUNDLE" ] && echo held',
+        ).finally(() => sandboxes.terminate(box.id)); // the group's concurrency limit is 3 (updateGroup): make room again
+        const [uid, brokered, bundle, held] = out.split("\n");
+        assert(uid === "0", `the command ran as uid ${uid}, the image's USER`);
+        if (!brokered) return "root; no credential broker on this deployment";
+        // The image's own CURL_CA_BUNDLE is replaced by a bundle the sandbox
+        // holds.
+        assert(bundle === brokered && held === "held" && code === 0, {
+          out,
+          code,
+        });
+        return `root, CURL_CA_BUNDLE=${bundle}`;
+      });
       await step("builds.create / builds.get (deprecated)", async () => {
         // The same import again returns the image the group already has.
         const again = await sandboxes.builds.create({

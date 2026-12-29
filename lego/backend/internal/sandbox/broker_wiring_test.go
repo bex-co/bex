@@ -27,12 +27,14 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -42,6 +44,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxtest"
 	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -468,6 +471,165 @@ func TestBrokerCABootstrapScriptExecution(t *testing.T) {
 		t.Fatalf("minimal bootstrap failed: %v\n%s", err, string(out))
 	}
 	verifyPool(filepath.Join(minimalRoot, "etc", "bex", "sandbox-broker-ca-bundle.crt"), "api.example.com", broker1Leaf, true)
+}
+
+// w3-routine/m765: the CA script needs no program beyond Render's six utilities. In
+// an image with only those it leaves both files, the image's public CAs and
+// the broker's in the bundle and in the image's own bundle, at the first boot
+// and again at a resume, where the broker's CA may have rotated. An image
+// with no bundle of its own gets the broker's certificate alone.
+func TestBrokerCAScriptNeedsOnlyRendersUtilities(t *testing.T) {
+	needSh(t)
+	now := time.Now().UTC()
+	publicPEM, _, _, _ := generateTestCA(t, "public-root-ca", true, now.Add(-time.Hour), now.Add(24*time.Hour))
+	broker1, _, _, _ := generateTestCA(t, "broker-ca-v1", true, now.Add(-time.Hour), now.Add(24*time.Hour))
+	broker2, _, _, _ := generateTestCA(t, "broker-ca-v2", true, now.Add(-time.Hour), now.Add(24*time.Hour))
+	trim := func(pem []byte) string { return string(bytes.TrimRight(pem, "\n")) }
+	path := sandboxtest.MinimalPath(t)
+
+	boot := func(root string, caPEM []byte) {
+		t.Helper()
+		script := brokerCABootstrapScript(caPEM)
+		for _, dir := range []string{"bex", "ssl", "pki"} {
+			script = strings.ReplaceAll(script, "/etc/"+dir, filepath.Join(root, "etc", dir))
+		}
+		cmd := exec.Command("/bin/sh", "-c", script)
+		cmd.Env = []string{"PATH=" + path}
+		if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Fatalf("CA script = %v, output %q; want it to run quietly with Render's six utilities", err, out)
+		}
+	}
+	files := func(root string) map[string]string {
+		t.Helper()
+		got := map[string]string{}
+		_ = filepath.WalkDir(filepath.Join(root, "etc"), func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				rel, _ := filepath.Rel(root, p)
+				got[rel] = readTestFile(t, p)
+			}
+			return nil
+		})
+		return got
+	}
+
+	// An Alpine-shaped image: its bundle is a file, with no newline at its
+	// end, and /etc/ssl/cert.pem links to it.
+	root := t.TempDir()
+	system := filepath.Join(root, "etc", "ssl", "certs", "ca-certificates.crt")
+	if err := os.MkdirAll(filepath.Dir(system), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(system, []byte(trim(publicPEM)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(system, filepath.Join(root, "etc", "ssl", "cert.pem")); err != nil {
+		t.Fatal(err)
+	}
+	for _, broker := range [][]byte{broker1, broker1, broker2} { // create, resume, resume after a rotation
+		boot(root, broker)
+		bundle := trim(publicPEM) + "\n" + trim(broker) + "\n"
+		want := map[string]string{
+			"etc/bex/sandbox-broker-ca.crt":        trim(broker) + "\n",
+			"etc/bex/sandbox-broker-ca-bundle.crt": bundle,
+			"etc/bex/system-ca-bundle.orig.crt":    trim(publicPEM),
+			"etc/ssl/certs/ca-certificates.crt":    bundle,
+			"etc/ssl/cert.pem":                     bundle, // the link, still a link
+		}
+		sameFiles(t, files(root), want)
+	}
+	if target, err := os.Readlink(filepath.Join(root, "etc", "ssl", "cert.pem")); err != nil || target != system {
+		t.Fatalf("/etc/ssl/cert.pem = %q, %v; want the image's link left as it was", target, err)
+	}
+
+	// No bundle in the image, and no python3 on PATH for certifi.
+	bare := t.TempDir()
+	boot(bare, broker1)
+	boot(bare, broker1)
+	sameFiles(t, files(bare), map[string]string{
+		"etc/bex/sandbox-broker-ca.crt":        trim(broker1) + "\n",
+		"etc/bex/sandbox-broker-ca-bundle.crt": trim(broker1) + "\n",
+	})
+}
+
+// sameFiles fails unless got holds exactly want's files with want's contents.
+func sameFiles(t *testing.T, got, want map[string]string) {
+	t.Helper()
+	if !slices.Equal(slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want))) {
+		t.Fatalf("files = %v, want %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+	}
+	for name, content := range want {
+		if got[name] != content {
+			t.Errorf("%s = %q\nwant %q", name, got[name], content)
+		}
+	}
+}
+
+// w3-routine/m765: where the image has mv, a file is still written beside its path
+// and moved into place, so a command that starts while a resumed sandbox's
+// entrypoint runs reads the whole bundle its suspend kept. Nothing is left
+// beside the files.
+func TestBrokerCAScriptMovesItsFilesIntoPlaceWhereTheImageHasMv(t *testing.T) {
+	needSh(t)
+	mv, err := exec.LookPath("mv")
+	if err != nil {
+		t.Skip("no mv on this host")
+	}
+	now := time.Now().UTC()
+	caPEM, _, _, _ := generateTestCA(t, "broker-ca", true, now.Add(-time.Hour), now.Add(24*time.Hour))
+	root, path := t.TempDir(), sandboxtest.MinimalPath(t)
+	moved := filepath.Join(root, "moved")
+	sandboxtest.AddProgram(t, path, "mv", `echo "$2 $3" >>'`+moved+`'; exec '`+mv+`' "$@"`)
+	script := strings.ReplaceAll(brokerCABootstrapScript(caPEM), "/etc/", filepath.Join(root, "etc")+"/")
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Env = []string{"PATH=" + path}
+	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatalf("CA script = %v, output %q", err, out)
+	}
+	bex := filepath.Join(root, "etc", "bex")
+	want := fmt.Sprintf("%[1]s/sandbox-broker-ca.crt.tmp %[1]s/sandbox-broker-ca.crt\n%[1]s/sandbox-broker-ca-bundle.crt.tmp %[1]s/sandbox-broker-ca-bundle.crt\n", bex)
+	if got := readTestFile(t, moved); got != want {
+		t.Fatalf("moves = %q, want %q", got, want)
+	}
+	entries, err := os.ReadDir(bex)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("/etc/bex holds %v, %v; want the two CA files and nothing beside them", entries, err)
+	}
+}
+
+// w3-routine/m765: a template with no entrypoint of its own is kept running the way
+// the base entrypoint is, behind the CA script: `sleep infinity` where the
+// image has sleep.
+func TestAnEmptyEntrypointBehindTheCAScriptKeepsRunning(t *testing.T) {
+	needSh(t)
+	now := time.Now().UTC()
+	caPEM, _, _, _ := generateTestCA(t, "broker-ca", true, now.Add(-time.Hour), now.Add(24*time.Hour))
+	entry := wrapEntrypointWithBrokerCA(nil, caPEM)
+	if len(entry) != 3 || entry[0] != "/bin/sh" || entry[1] != "-c" || !strings.HasSuffix(entry[2], ")\n"+KeepRunning) {
+		t.Fatalf("wrapped empty entrypoint = %q, want the CA script and then KeepRunning", entry)
+	}
+	root, path := t.TempDir(), sandboxtest.MinimalPath(t)
+	ran := filepath.Join(root, "sleep-ran")
+	sandboxtest.AddProgram(t, path, "sleep", `echo "$*" >'`+ran+`'`)
+	cmd := exec.Command(entry[0], entry[1], strings.ReplaceAll(entry[2], "/etc/", filepath.Join(root, "etc")+"/"))
+	cmd.Env = []string{"PATH=" + path}
+	if out, err := sandboxtest.Output(t, cmd, 20*time.Second); err != nil || len(out) != 0 {
+		t.Fatalf("wrapped empty entrypoint = %v, output %q", err, out)
+	}
+	if got := readTestFile(t, ran); got != "infinity\n" {
+		t.Fatalf("sleep ran with %q, want infinity", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, "etc", "bex", "sandbox-broker-ca-bundle.crt")); err != nil {
+		t.Fatalf("the CA script did not run first: %v", err)
+	}
+}
+
+func readTestFile(t *testing.T, path string) string {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(got)
 }
 
 // w3/m761: a sandbox that reaches the broker gets the CA script in front of

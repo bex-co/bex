@@ -52,8 +52,10 @@ const Record = "/etc/bex/start-directory"
 // missing, a regular file, a symlink to a file, relative, or containing a
 // newline — records "/root".
 //
-// A record that cannot be written (an image whose USER is not root) leaves the
-// sandbox without one, and Resolve then follows $HOME.
+// A record that cannot be written leaves the sandbox without one, and Resolve
+// then follows $HOME: a sandbox created before w3-routine/m765 from an image
+// whose USER is not root. Since then an imported image's USER is ignored, so
+// the entrypoint is root.
 const Decide = `decide_start_dir() {
   if [ -e "$1" ] || [ -L "$1" ]; then return 0; fi
   start=

@@ -35,6 +35,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/google/go-containerregistry/pkg/v1/types"
@@ -89,9 +90,12 @@ const (
 	// maxImageDependents is how many dependents an image_in_use names, as Render.
 	maxImageDependents = 10
 	maxImageName       = 255
-	// imageTag is the one tag a build's repository holds; registry retention
-	// reaps untagged manifests, so the copy needs one.
+	// imageTag is the tag an import writes in its build's repository; registry
+	// retention reaps untagged manifests, so the copy needs one.
 	imageTag = "image"
+	// rootImageTag is the image of a build imported before w3-routine/m765
+	// with its USER ignored (ignoreStoredUser).
+	rootImageTag = "image-root"
 	// importTimeout bounds one copy.
 	importTimeout = 30 * time.Minute
 	// importHeartbeat is how often a running import says it is alive, and
@@ -182,6 +186,7 @@ type ImageStore interface {
 	TouchSandboxBuild(ctx context.Context, id string) (bool, error)
 	SucceedSandboxBuild(ctx context.Context, id, imageDigest string, sizeBytes int64) (bool, error)
 	SetSandboxBuildWorkingDir(ctx context.Context, id, workingDir string) error
+	IgnoreSandboxBuildUser(ctx context.Context, id, imageDigest string) (bool, error)
 	FailSandboxBuild(ctx context.Context, id, code, reason string) error
 	DeleteSandboxBuild(ctx context.Context, workspaceID, groupID, id string) (bool, error)
 	RestoreSandboxBuild(ctx context.Context, workspaceID, groupID, id string) error
@@ -1106,7 +1111,13 @@ func (s *Service) createImage(ctx context.Context, workspace, groupID, buildID, 
 	if err != nil {
 		return "", nil, err
 	}
-	ref := repo.Digest(*b.ImageDigest)
+	digest := *b.ImageDigest
+	if !b.UserIgnored {
+		if digest, err = s.Images.ignoreStoredUser(ctx, b, repo); err != nil {
+			return "", nil, err
+		}
+	}
+	ref := repo.Digest(digest)
 	workingDir := b.WorkingDir
 	// Pre-m828 builds have working_dir IS NULL. Because the patched
 	// opensandbox-server forces the main container's workingDir to "/",
@@ -1128,6 +1139,100 @@ func (s *Service) createImage(ctx context.Context, workspace, groupID, buildID, 
 	return ref.String(), workingDir, nil
 }
 
+// asRoot is img with its config's User emptied, and whether it named one.
+// Render: "An image's USER instruction is ignored. All commands you execute
+// in a sandbox start as root" (render.com/docs/sandboxes-creating § Image
+// runtime behavior, read 2026-12-29). Nothing sets a sandbox Pod's user, so
+// the container runtime takes the image's, and the one place a Pod's could be
+// set, the BatchSandbox template, also serves agent sessions, whose image
+// must keep its own (w3-routine/m765). So the image a sandbox starts from is
+// stored without one. Only its config and the manifest naming that config
+// change; the layers are the source's.
+func asRoot(img v1.Image) (v1.Image, bool, error) {
+	cfg, err := img.ConfigFile()
+	if err != nil {
+		return nil, false, err
+	}
+	if cfg.Config.User == "" {
+		return img, false, nil
+	}
+	cfg = cfg.DeepCopy()
+	cfg.Config.User = ""
+	rooted, err := mutate.ConfigFile(img, cfg)
+	return rooted, true, err
+}
+
+// ignoreUserTimeout bounds what ignoreStoredUser asks of the sandbox registry:
+// two small reads and two small writes, inside the create's own response time.
+const ignoreUserTimeout = 15 * time.Second
+
+// ignoreStoredUser returns the digest a sandbox starts from for a build
+// imported before w3-routine/m765, whose stored image may still name a USER.
+// The first create from such a build pays for it, once: the config and the
+// manifest are written again under a tag of their own (rootImageTag), beside
+// the layers already there, and the build then names that image. The image as
+// it was imported stays, for a sandbox that started from it. Two creates at
+// once write the same bytes, and a rewrite that was never recorded is written
+// again by the next create.
+func (im *Images) ignoreStoredUser(ctx context.Context, b store.SandboxBuild, repo name.Repository) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, ignoreUserTimeout)
+	defer cancel()
+	digest, err := im.writeAsRoot(ctx, repo, *b.ImageDigest)
+	if err != nil {
+		log.Printf("sandbox images: ignore the USER of %s: %v", b.ID, err)
+		return "", core.NewUnavailableError(CodeSandboxImagesUnavailable,
+			fmt.Sprintf("image %s could not be read from the sandbox registry; try again", b.ID), map[string]any{"buildId": b.ID})
+	}
+	recorded, err := im.Store.IgnoreSandboxBuildUser(ctx, b.ID, digest)
+	if err != nil {
+		return "", store.MapError(err)
+	}
+	if !recorded {
+		// The build was deleted while its image was rewritten, so what was
+		// just written is named by nothing.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if err := im.deleteImported(cleanup, b.WorkspaceID, []string{b.ID}); err != nil {
+			log.Printf("sandbox images: delete the orphaned image of %s: %v", b.ID, err)
+		}
+		return "", buildNotFound(b.ID)
+	}
+	return digest, nil
+}
+
+// writeAsRoot returns the digest of the image repo holds at digest with its
+// USER ignored, which it writes under rootImageTag; digest itself when the
+// image names none.
+func (im *Images) writeAsRoot(ctx context.Context, repo name.Repository, digest string) (string, error) {
+	opts, err := im.registryOptions(ctx)
+	if err != nil {
+		return "", err
+	}
+	img, err := readStoredImage(repo.Digest(digest), opts)
+	if err != nil {
+		return "", err
+	}
+	rooted, named, err := asRoot(img)
+	if err != nil || !named {
+		return digest, err
+	}
+	if err := remote.Write(repo.Tag(rootImageTag), uploadOnly{rooted}, opts...); err != nil {
+		return "", err
+	}
+	stored, err := rooted.Digest()
+	return stored.String(), err
+}
+
+// readStoredImage is an image the sandbox registry holds, once its config is
+// known to be small enough to read.
+func readStoredImage(ref name.Digest, opts []remote.Option) (v1.Image, error) {
+	img, err := remote.Image(ref, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return img, registryread.CheckConfigSize(img)
+}
+
 // readImportedWorkingDir reads OCI Config.WorkingDir from a build already
 // stored in the sandbox registry (for pre-m828 rows whose working_dir is NULL).
 func (im *Images) readImportedWorkingDir(ctx context.Context, ref name.Digest) (string, error) {
@@ -1135,11 +1240,8 @@ func (im *Images) readImportedWorkingDir(ctx context.Context, ref name.Digest) (
 	if err != nil {
 		return "", err
 	}
-	img, err := remote.Image(ref, opts...)
+	img, err := readStoredImage(ref, opts)
 	if err != nil {
-		return "", err
-	}
-	if err := registryread.CheckConfigSize(img); err != nil {
 		return "", err
 	}
 	raw, err := img.RawConfigFile()
@@ -1438,10 +1540,11 @@ func buildFailureOf(err error) (code, reason string) {
 }
 
 // copy writes the linux/amd64 image at ref to the build's repository under
-// imageTag and returns the stored manifest's digest and its compressed size.
-// It writes only image, the one resolveSource checked: a registry labels a
-// manifest by header, so the same bytes could read as an image then and as an
-// index now and pick another child (w5/m383).
+// imageTag, with its USER ignored (asRoot), and returns the stored manifest's
+// digest and its compressed size. It writes only image, the one resolveSource
+// checked: a registry labels a manifest by header, so the same bytes could
+// read as an image then and as an index now and pick another child (w5/m383).
+// The check is on the source's own image, before its config changes.
 func (im *Images) copy(ctx context.Context, b store.SandboxBuild, ref name.Digest, image v1.Hash, cred *RegistryCredential) (string, int64, error) {
 	repo, err := im.imageRepository(b.WorkspaceID, b.ID)
 	if err != nil {
@@ -1457,6 +1560,9 @@ func (im *Images) copy(ctx context.Context, b store.SandboxBuild, ref name.Diges
 	}
 	if got, err := img.Digest(); err != nil || got != image {
 		return "", 0, sourceError{fmt.Errorf("the source served image %s, not the %s it was checked as", got, image)}
+	}
+	if img, _, err = asRoot(img); err != nil {
+		return "", 0, sourceError{err}
 	}
 	opts, err := im.registryOptions(ctx)
 	if err != nil {
