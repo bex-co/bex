@@ -174,9 +174,11 @@ test("an answer breaks off as often as it is told to, once it is carried out", (
         }),
       }).then((response) => response.text());
     server.breakOff("Restart", 1);
-    await assert.rejects(restart());
+    await assert.rejects(restart(), /terminated/);
+    server.breakOff("Restart", 1, { unanswered: true });
+    await assert.rejects(restart(), /fetch failed/);
     assert.match(await restart(), /srv-fixture/);
-    assert.equal(server.asked("Restart"), 2);
+    assert.equal(server.asked("Restart"), 3);
     assert.equal(server.asked("Suspend"), 0);
     assert.deepEqual(problems, []);
   }));

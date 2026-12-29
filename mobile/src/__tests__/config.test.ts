@@ -38,6 +38,31 @@ describe("mobile configuration", () => {
       ]);
   });
 
+  it("builds its own HTTP client into the Android app", () => {
+    // Found by a `*Package.kt` that names Expo's interface. What the client does
+    // is tested beside it, and by the nightly run on an emulator.
+    const { modules } = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "node_modules/expo/bin/autolinking",
+          "resolve",
+          "--platform=android",
+          "--json",
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as {
+      modules: { packageName: string; projects?: { packages: string[] }[] }[];
+    };
+    const linked = modules.find(
+      ({ packageName }) => packageName === "bex-http",
+    );
+    expect(linked?.projects?.map(({ packages }) => packages)).toEqual([
+      ["co.bex.http.BexHttpPackage"],
+    ]);
+  });
+
   it("claims only the verified production invite URLs", () => {
     expect(appConfig.expo.ios.associatedDomains).toEqual([
       "applinks:dashboard.bex.co",

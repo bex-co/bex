@@ -60,14 +60,15 @@ jobs:
         id: apk
         with:
           path: ${{ env.APK }}
-          key: mobile-debug-apk-${{ hashFiles('mobile/yarn.lock', 'mobile/package.json', 'mobile/app.json', 'mobile/google-services.json', 'mobile/src/assets/**', '.github/workflows/mobile-android.yml') }}
-      - name: build the debug app
+          key: mobile-debug-apk-${{ hashFiles('mobile/yarn.lock', 'mobile/package.json', 'mobile/app.json', 'mobile/google-services.json', 'mobile/src/assets/**', 'mobile/modules/**', '.github/workflows/mobile-android.yml') }}
+      - name: test the app's own native code and build the debug app
         if: steps.apk.outputs.cache-hit != 'true'
         working-directory: mobile
         run: |
           CI=1 EXPO_OFFLINE=1 yarn expo prebuild --platform android --no-install
           cd android
-          ./gradlew --no-daemon --console=plain -PreactNativeArchitectures=x86_64 :app:assembleDebug \
+          ./gradlew --no-daemon --console=plain -PreactNativeArchitectures=x86_64 \
+            :bex-http:testDebugUnitTest :app:assembleDebug \
             >"$EVIDENCE/gradle.log" 2>&1 || { tail -n 80 "$EVIDENCE/gradle.log"; exit 1; }
           mv app/build/outputs/apk/debug/app-debug.apk "$APK"
       - name: boot the emulator

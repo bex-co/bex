@@ -501,8 +501,10 @@ function createServer({ origin, onProblem = () => undefined }) {
           onProblem(`${operation.operationName}: ${message}`);
         const { operationName } = operation;
         asked[operationName] = (asked[operationName] ?? 0) + 1;
-        if (!breaking[operationName]) return json(200, result);
-        breaking[operationName] -= 1;
+        const broken = breaking[operationName];
+        if (!broken?.times) return json(200, result);
+        broken.times -= 1;
+        if (broken.unanswered) return request.socket.destroy();
         const body = Buffer.from(JSON.stringify(result));
         response.writeHead(200, {
           "content-type": "application/json",
@@ -544,13 +546,17 @@ function createServer({ origin, onProblem = () => undefined }) {
       response.end();
     });
   });
+  // Longer than the app is quiet, as production keeps one: a phone sends a request
+  // again by itself only when a connection breaks that it had used before.
+  server.keepAliveTimeout = 60_000;
   return Object.assign(server, {
     asked: (operationName) => asked[operationName] ?? 0,
     /**
      * Carries the operation out, and ends the connection in the middle of the
-     * answer. Before an answer, Android's HTTP client would ask again by itself.
+     * answer, or before any of it.
      */
-    breakOff: (operationName, times) => (breaking[operationName] = times),
+    breakOff: (operationName, times, { unanswered = false } = {}) =>
+      (breaking[operationName] = { times, unanswered }),
   });
 }
 

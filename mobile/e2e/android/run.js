@@ -40,10 +40,11 @@ const journeys = {
     await reach("Serve the fixture page");
     await back();
   },
-  // On 2026-12-29 Android handed over the half that came as if it were whole.
+  // On 2026-12-29 Android handed over the half that came as if it were whole, and
+  // its HTTP client sent one restart five times (modules/bex-http).
   "broken answers": async () => {
     server.breakOff("MobileServiceSupervision", 2);
-    server.breakOff("MobileRestartService", 1);
+    server.breakOff("MobileRestartService", Infinity, { unanswered: true });
     const before = server.asked("MobileServiceSupervision");
     await tapAt(await reach(SERVICE_ROW));
     await see("Current state");

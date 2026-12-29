@@ -74,6 +74,7 @@ expo-env.d.ts
 
 /ios
 /android
+/modules/*/android/build
 !fastlane/metadata/android
 dist
 

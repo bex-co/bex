@@ -80,12 +80,26 @@ test fails after a minute. Run one file with
 **The app on a real Android, every night.** `.github/workflows/mobile-android.yml`
 builds the debug app, signs in through its own flow and opens the main screens
 against the fixture API in `e2e/fixtures/server.js`, which also breaks off some
-answers in the middle. It holds no release back. A
+answers in the middle or before they begin. It holds no release back. A
 failed run keeps a screenshot, the screen's text and the logs as an artifact. To
 run it against an emulator of your own, with a debug build of the app:
 
 ```bash
 node e2e/android/run.js <app-debug.apk>
+```
+
+## Native code
+
+`android/` and `ios/` are generated and not in Git. The app's own native code is
+an Expo module in `modules/`, which `expo prebuild` and EAS find by themselves,
+so a change there reaches customers only with a new build.
+
+- `modules/bex-http`: the HTTP client on Android
+  ([ADR048](../docs/ADR048-mobile.md)). Its Kotlin tests run in the nightly
+  workflow above. Here, after `yarn expo prebuild --platform android`:
+
+```bash
+(cd android && ./gradlew :bex-http:testDebugUnitTest)
 ```
 
 ## Release
