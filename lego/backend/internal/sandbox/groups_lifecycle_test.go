@@ -19,14 +19,17 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -439,4 +442,177 @@ func TestConcurrencyRefusalEnvelope(t *testing.T) {
 		envelope.Params.SandboxGroupID != g.ID || envelope.Params.ConcurrencyLimit != 1 || envelope.Params.Active != 1 {
 		t.Fatalf("429 envelope = %s", rec.Body)
 	}
+}
+
+// parallelCodes runs n copies of one request against the fixture's handler and
+// returns how many answers of each status came back.
+func (f *groupFixture) parallelCodes(t *testing.T, n int, method, path, body string) map[int]int {
+	t.Helper()
+	codes := make([]int, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i] = f.record("id-a", method, path, body).Code
+		}()
+	}
+	wg.Wait()
+	out := map[int]int{}
+	for _, code := range codes {
+		out[code]++
+	}
+	return out
+}
+
+func (f *groupFixture) noDefaultGroup(t *testing.T) {
+	t.Helper()
+	if _, err := f.st.DefaultSandboxGroup(context.Background(), f.ws); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("DefaultSandboxGroup = %v, want not found: no default group may exist", err)
+	}
+}
+
+// pricedGroupInEnv creates a group of limit in an environment directly in the
+// store, so the workspace has a real group but no default one: a group in an
+// environment never becomes the default.
+func (f *groupFixture) groupInEnv(t *testing.T, name string, limit int) store.SandboxGroup {
+	t.Helper()
+	env := f.environment(t, name+"-env", false)
+	g, err := f.st.CreateSandboxGroup(context.Background(), f.ws, name, store.SandboxGroupRegion, ids.EnvironmentStorageID(env), limit, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func (f *groupFixture) bindBox(t *testing.T, id string, g store.SandboxGroup, lease time.Time) {
+	t.Helper()
+	err := f.st.WithSandboxAdmission(context.Background(), f.ws, func(adm store.SandboxAdmission) error {
+		return adm.Bind(context.Background(), id, g.ID, lease)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// #711's redo: parallel first creates in a workspace with no default group
+// admit exactly the limit. Resolving the default before the admission lock
+// counted every racer against a prospective empty group id, so all of them
+// passed and bound to the real group afterwards.
+func TestParallelFirstCreatesWithNoDefaultGroupAdmitExactlyTheLimit(t *testing.T) {
+	f := newGroupFixture(t)
+	f.noDefaultGroup(t)
+	const limit = 3
+	f.svc.MaxGroupConcurrency = limit
+
+	codes := f.parallelCodes(t, 16, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q}`, f.ws))
+	if codes[http.StatusCreated] != limit || codes[http.StatusTooManyRequests] != 16-limit {
+		t.Fatalf("16 parallel first creates = %v, want %d created and %d refused", codes, limit, 16-limit)
+	}
+	groups, err := f.st.SandboxGroups(context.Background(), f.ws)
+	if err != nil || len(groups) != 1 || !groups[0].IsDefault {
+		t.Fatalf("groups after parallel creates = %+v (%v), want the one default group", groups, err)
+	}
+	members, err := f.st.SandboxGroupMembers(context.Background(), f.ws)
+	if err != nil || len(members) != limit {
+		t.Fatalf("bound sandboxes = %v (%v), want exactly %d", members, err, limit)
+	}
+	for id, m := range members {
+		if m.GroupID != groups[0].ID {
+			t.Fatalf("%s bound to %s, want the default group %s", id, m.GroupID, groups[0].ID)
+		}
+	}
+}
+
+// The resume sibling: parallel resumes of unbound sandboxes in a workspace
+// with no default group admit exactly the limit.
+func TestParallelResumesWithNoDefaultGroupAdmitExactlyTheLimit(t *testing.T) {
+	f := newGroupFixture(t)
+	f.noDefaultGroup(t)
+	const limit = 3
+	f.svc.MaxGroupConcurrency = limit
+	for i := range 16 {
+		f.addBox(fmt.Sprintf("os-resume-%02d", i), "Paused")
+	}
+
+	codes := map[int]int{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			path := fmt.Sprintf("/v1/sandboxes/os-resume-%02d/resume?ownerId=%s", i, f.ws)
+			code := f.record("id-a", http.MethodPost, path, "").Code
+			mu.Lock()
+			codes[code]++
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if codes[http.StatusNoContent] != limit || codes[http.StatusTooManyRequests] != 16-limit {
+		t.Fatalf("16 parallel resumes = %v, want %d resumed and %d refused", codes, limit, 16-limit)
+	}
+	groups, err := f.st.SandboxGroups(context.Background(), f.ws)
+	if err != nil || len(groups) != 1 || !groups[0].IsDefault {
+		t.Fatalf("groups after parallel resumes = %+v (%v), want the one default group", groups, err)
+	}
+	members, err := f.st.SandboxGroupMembers(context.Background(), f.ws)
+	if err != nil || len(members) != limit {
+		t.Fatalf("bound sandboxes = %v (%v), want exactly %d", members, err, limit)
+	}
+	for id, m := range members {
+		if m.GroupID != groups[0].ID {
+			t.Fatalf("%s bound to %s, want the default group %s", id, m.GroupID, groups[0].ID)
+		}
+	}
+}
+
+// A refused admission changes nothing, checked against stored state: the
+// default group it ensured inside its transaction rolls back with the
+// refusal. Cases: a named group at its limit, the workspace ceiling, and a
+// resume into a full bound group.
+func TestRefusedAdmissionLeavesNoDefaultGroup(t *testing.T) {
+	t.Run("a create naming a full group", func(t *testing.T) {
+		f := newGroupFixture(t)
+		g := f.groupInEnv(t, "full", 1)
+		f.addBox("os-holder", "Running")
+		f.bindBox(t, "os-holder", g, f.now.Add(time.Hour))
+		f.noDefaultGroup(t)
+
+		code, body := f.create(t, g.ID)
+		if code != http.StatusTooManyRequests || errCode(body) != CodeSandboxGroupConcurrencyLimit {
+			t.Fatalf("create in a full named group = %d %s, want 429 %s", code, body, CodeSandboxGroupConcurrencyLimit)
+		}
+		f.noDefaultGroup(t)
+	})
+
+	t.Run("a create at the workspace ceiling", func(t *testing.T) {
+		f := newGroupFixture(t)
+		f.svc.MaxActive = 1
+		f.addBox("os-holder", "Running")
+		f.noDefaultGroup(t)
+
+		code, body := f.create(t, "")
+		if code != http.StatusTooManyRequests || errCode(body) != CodeSandboxWorkspaceConcurrencyLimit {
+			t.Fatalf("create at the workspace ceiling = %d %s, want 429 %s", code, body, CodeSandboxWorkspaceConcurrencyLimit)
+		}
+		f.noDefaultGroup(t)
+	})
+
+	t.Run("a resume into a full bound group", func(t *testing.T) {
+		f := newGroupFixture(t)
+		g := f.groupInEnv(t, "full", 1)
+		f.addBox("os-holder", "Running")
+		f.bindBox(t, "os-holder", g, f.now.Add(time.Hour))
+		f.addBox("os-asleep", "Paused")
+		f.bindBox(t, "os-asleep", g, f.now.Add(-time.Hour))
+		f.noDefaultGroup(t)
+
+		code, body := f.do(t, http.MethodPost, "/v1/sandboxes/os-asleep/resume?ownerId="+f.ws, "")
+		if code != http.StatusTooManyRequests || errCode(body) != CodeSandboxGroupConcurrencyLimit {
+			t.Fatalf("resume into a full bound group = %d %s, want 429 %s", code, body, CodeSandboxGroupConcurrencyLimit)
+		}
+		f.noDefaultGroup(t)
+	})
 }

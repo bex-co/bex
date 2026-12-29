@@ -955,6 +955,18 @@ type fakeAdmission struct{ f *fakeGroupStore }
 func (a *fakeAdmission) Members(context.Context) (map[string]store.SandboxGroupMember, error) {
 	return a.f.members, nil
 }
+func (a *fakeAdmission) EnsureDefault(context.Context, int) (store.SandboxGroup, error) {
+	return a.f.defaultGroup, nil
+}
+func (a *fakeAdmission) Group(_ context.Context, id string) (store.SandboxGroup, error) {
+	if g, ok := a.f.groups[id]; ok {
+		return g, nil
+	}
+	if a.f.defaultGroup.ID == id && id != "" {
+		return a.f.defaultGroup, nil
+	}
+	return store.SandboxGroup{}, store.ErrNotFound
+}
 func (a *fakeAdmission) Bind(_ context.Context, sandboxID, groupID string, _ time.Time) error {
 	if a.f.members == nil {
 		a.f.members = map[string]store.SandboxGroupMember{}

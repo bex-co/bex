@@ -186,8 +186,8 @@ func (s *mutableMemGroupStore) SandboxGroupMembers(context.Context, string) (map
 	defer s.mu.Unlock()
 	return maps.Clone(s.members), nil
 }
-func (s *mutableMemGroupStore) WithSandboxAdmission(_ context.Context, _ string, fn func(store.SandboxAdmission) error) error {
-	return fn(&mutableMemAdmission{s: s})
+func (s *mutableMemGroupStore) WithSandboxAdmission(_ context.Context, ws string, fn func(store.SandboxAdmission) error) error {
+	return fn(&mutableMemAdmission{s: s, ws: ws})
 }
 func (s *mutableMemGroupStore) SetSandboxSlotLease(context.Context, string, string, *time.Time) error {
 	return nil
@@ -197,12 +197,23 @@ func (s *mutableMemGroupStore) PruneSandboxGroupMembers(context.Context, string,
 	return nil
 }
 
-type mutableMemAdmission struct{ s *mutableMemGroupStore }
+type mutableMemAdmission struct {
+	s  *mutableMemGroupStore
+	ws string
+}
 
 func (a *mutableMemAdmission) Members(context.Context) (map[string]store.SandboxGroupMember, error) {
 	a.s.mu.Lock()
 	defer a.s.mu.Unlock()
 	return maps.Clone(a.s.members), nil
+}
+
+func (a *mutableMemAdmission) EnsureDefault(ctx context.Context, limit int) (store.SandboxGroup, error) {
+	return a.s.EnsureDefaultSandboxGroup(ctx, a.ws, limit)
+}
+
+func (a *mutableMemAdmission) Group(ctx context.Context, id string) (store.SandboxGroup, error) {
+	return a.s.SandboxGroup(ctx, a.ws, id)
 }
 
 func (a *mutableMemAdmission) Bind(_ context.Context, sandboxID, groupID string, _ time.Time) error {
