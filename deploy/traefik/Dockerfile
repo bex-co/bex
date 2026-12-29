@@ -183,8 +183,9 @@
 # case, as Render's proxy names them whatever case the app wrote, but for
 # those Cloudflare spells itself (Date, Content-Type, the framing,
 # Connection, Server, Set-Cookie, Content-Encoding, Age, Accept-Ranges and
-# CF-RAY), and Cache-Control too unless Cloudflare's cache holds the copy.
-# Cloudflare's own answers keep their spelling (w8-routine/538).
+# CF-RAY), and Cache-Control too unless Cloudflare's cache answers from a
+# copy it held, a HIT, where a MISS reads Cache-Control. Cloudflare's own
+# answers keep their spelling (w8-routine/538, w8-routine/551).
 #
 # patches/0024-net-http-httputil-answer-a-backend-that-starts-no-answer-in-time-as-render-s-edge-does.patch
 # answers a backend that has started no answer when the transport's

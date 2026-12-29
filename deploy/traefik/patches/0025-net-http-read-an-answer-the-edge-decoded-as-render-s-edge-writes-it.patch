@@ -61,7 +61,7 @@ index 8963d9bd..5dcdf766 100644
  		for _, v := range f.Values {
  			bw.WriteString(f.Key)
 diff --git a/src/net/http/edgeorder_test.go b/src/net/http/edgeorder_test.go
-index 87ef9a31..347ece8e 100644
+index 0a27bf64..409edb9c 100644
 --- a/src/net/http/edgeorder_test.go
 +++ b/src/net/http/edgeorder_test.go
 @@ -34,7 +34,10 @@ import (
@@ -94,7 +94,7 @@ index 87ef9a31..347ece8e 100644
  		case "/204":
  			h.Set("Vary", "Accept-Encoding")
  			w.WriteHeader(StatusNoContent)
-@@ -204,6 +218,22 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+@@ -207,6 +221,22 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
  		// its own beside it.
  		{"an answer the app encoded, with its own Vary", "GET /app-gzip-vary HTTP/1.1\r\nAccept-Encoding: gzip",
  			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"vary", "vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
@@ -117,7 +117,7 @@ index 87ef9a31..347ece8e 100644
  		{"HTTP/1.0", "GET /json HTTP/1.0",
  			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "CF-RAY"})},
  		// Nothing to decode: HEAD, a 204, a type Render's proxy leaves as it is.
-@@ -280,7 +310,7 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+@@ -290,7 +320,7 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
  			strings.Contains(lower, "x-bex-edge-order") != slices.Contains(row.want, "x-bex-edge-order") {
  			t.Errorf("%s: %q: %q; want no line of the Handler's order or mark", row.what, row.request, answer)
  		}
@@ -235,10 +235,10 @@ index 823b2259..b3f2b1c0 100644
  
  func encKV(enc *hpack.Encoder, k, v string) {
 diff --git a/src/net/http/internal/httpcommon/edgeorder.go b/src/net/http/internal/httpcommon/edgeorder.go
-index 79427512..93d211c9 100644
+index acb2ee3e..3c75b377 100644
 --- a/src/net/http/internal/httpcommon/edgeorder.go
 +++ b/src/net/http/internal/httpcommon/edgeorder.go
-@@ -276,19 +276,40 @@ func edgeCompareFold(a, b string) int {
+@@ -278,19 +278,40 @@ func edgeCompareFold(a, b string) int {
  // decodes it for a client that does not take Brotli (takesBrotli), gzipping
  // it again for one that takes gzip (bex w8-routine/526). An answer the app
  // encoded (EdgeEncodedKey) Render's proxy passes on as it came, and
