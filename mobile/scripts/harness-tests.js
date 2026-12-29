@@ -17,6 +17,13 @@ function ownRun() {
   return env;
 }
 
+/** The flags of `yarn test:unit`, with a report that is easy to read here. */
+const FLAGS = require("../package.json")
+  .scripts["test:unit"].split(" $(")[0]
+  .replace("=spec", "=tap")
+  .split(" ")
+  .slice(1);
+
 /**
  * Runs `files` (name -> source) with Node's runner, as `yarn test:unit` does.
  * A file requires the harness as HARNESS, and a package with `need`.
@@ -34,15 +41,15 @@ function run(files, env = {}) {
     const started = Date.now();
     const result = spawnSync(
       process.execPath,
-      [
-        "--test",
-        "--test-force-exit",
-        "--test-reporter=tap",
-        "--require",
-        require.resolve("./node-test-setup"),
-        ...Object.keys(files).map((name) => path.join(dir, name)),
-      ],
-      { encoding: "utf8", env: { ...ownRun(), ...env }, timeout: 30_000 },
+      [...FLAGS, ...Object.keys(files).map((name) => path.join(dir, name))],
+      {
+        cwd: path.dirname(__dirname),
+        encoding: "utf8",
+        env: { ...ownRun(), ...env },
+        timeout: 30_000,
+        // A runner that is stopped, or never leaves a loop, ends by no other.
+        killSignal: "SIGKILL",
+      },
     );
     assert.equal(result.signal, null, "the run did not end by itself");
     return { ...result, ms: Date.now() - started };
@@ -162,6 +169,45 @@ test("a rendered test runs after it", () => {});
   // At the line of its file that declared it (two lines of `run`'s first).
   assert.match(stdout, /^ {2}location: '.*\/pending\.test\.js:3:1'$/m);
   assert.match(stdout, /^ {2}location: '.*\/pending-tests\.js:5:1'$/m);
+});
+
+// What the pipe to the runner cannot hold yet stays in the file's process, up to
+// a limit. On Node 22, 120 reports are between the two on macOS, 200 on Linux.
+for (const count of [120, 200])
+  test(`the last of ${count} tests is reported also when the runner was too busy to read`, () => {
+    const { status, stdout, stderr } = run({
+      "held.test.js": `
+const { spawn } = require("node:child_process");
+// The runner stands still until a second after the last test.
+process.kill(process.ppid, "SIGSTOP");
+for (let i = 1; i <= ${count}; i++)
+  it("case " + i, () => {
+    if (i < ${count}) return;
+    const goOn = "sleep 1; kill -CONT " + process.ppid;
+    spawn("sh", ["-c", goOn], { detached: true, stdio: "ignore" }).unref();
+    throw new Error("failed on purpose");
+  });
+`,
+    });
+    const reported = stdout.match(/^(not )?ok \d+ - case \d+$/gm);
+    assert.equal(reported?.length, count);
+    assert.equal(reported.at(-1), `not ok ${count} - case ${count}`);
+    assert.equal(status, 1, stdout);
+    assert.doesNotMatch(stderr, /held\.test\.js/);
+  });
+
+test("a file that ends before its report does fails the run by name", () => {
+  const { status, stdout, stderr } = run({
+    "leaves.test.js": `
+it("is reported", () => {});
+it("ends the process", () => process.exit(0));
+it("never runs", () => {});
+`,
+    "whole.test.js": `it("is reported too", () => {});`,
+  });
+  assert.equal(status, 1, stdout);
+  assert.match(stderr, /leaves\.test\.js/);
+  assert.doesNotMatch(stderr, /whole\.test\.js/);
 });
 
 // An rxjs action ends from inside its own timer, as the app's time limit does

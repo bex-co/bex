@@ -6,6 +6,13 @@ const vm = require("node:vm");
 const { expect } = require("expect");
 const { loadAppWith } = require("./load-app");
 
+// A file's process reports its tests through this pipe, and --test-force-exit
+// ends the process without waiting for what the pipe did not take yet: with a
+// runner too busy to read, the last tests are lost and the run still passes, or
+// Node 22's runner waits forever for half a message (nodejs/node#64833). A
+// blocking pipe takes all of it. In the runner itself stdout is not that pipe.
+if (process.env.NODE_TEST_CONTEXT) process.stdout._handle?.setBlocking?.(true);
+
 /**
  * How long one test may run. A test that never ends fails by name at this
  * limit, and --test-force-exit then ends a process that a timer of its keeps
