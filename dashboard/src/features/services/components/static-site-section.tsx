@@ -33,6 +33,7 @@ import {
   MAX_STATIC_ROUTES,
   headerErrors,
   routeErrors,
+  unpairedWildcard,
   type RuleFieldErrors,
 } from "@/features/services/lib/static-rule-validation";
 import type { en } from "@/i18n";
@@ -45,6 +46,8 @@ import type {
 interface DraftRow<T> {
   _key: string;
   value: T;
+  /** Added in this editor, so its first field takes focus, as on Render. */
+  added?: boolean;
 }
 
 let nextDraftRowKey = 0;
@@ -172,7 +175,9 @@ function useEdgeRuleEditor<T extends { id?: string }>({
   }
   function addRow() {
     setDraft((d) =>
-      d.length >= max ? d : [...d, { _key: mintDraftKey(), value: emptyRow() }],
+      d.length >= max
+        ? d
+        : [...d, { _key: mintDraftKey(), value: emptyRow(), added: true }],
     );
   }
   function moveRow(from: number, to: number) {
@@ -299,11 +304,23 @@ export function RoutesEditor({
     busy,
     onSave,
     toEditable: toRouteFields,
-    emptyRow: () => ({ type: "rewrite", source: "", destination: "" }),
+    emptyRow: () => ({ type: "redirect", source: "", destination: "" }),
   });
-  const errors = values.map(routeErrors);
+  const serverErrors = values.map(routeErrors);
+  const errors = serverErrors.map((e, i) =>
+    !e.destination && unpairedWildcard(values[i])
+      ? { ...e, destination: "services.staticRuleNoSourceWildcard" as const }
+      : e,
+  );
+  // bex-api accepts an unpaired `*`, so a rule already saved with one is marked
+  // but, while unchanged, holds no other row's save (w3-routine/317).
+  const savedRules = new Set(
+    routes.map((r) => JSON.stringify(toRouteFields(r))),
+  );
   const blocked = rulesBlocked(
-    errors,
+    errors.map((e, i) =>
+      savedRules.has(JSON.stringify(values[i])) ? serverErrors[i] : e,
+    ),
     values,
     (r) => !!(r.source || r.destination),
   );
@@ -371,7 +388,8 @@ export function RoutesEditor({
                       label={t("services.routeSourceAria", {
                         n: String(i + 1),
                       })}
-                      placeholder="/old/*"
+                      placeholder="/:bar/foo"
+                      autoFocus={row.added}
                       error={
                         r.source || r.destination ? errors[i].source : undefined
                       }
@@ -386,7 +404,7 @@ export function RoutesEditor({
                       label={t("services.routeDestinationAria", {
                         n: String(i + 1),
                       })}
-                      placeholder="/index.html"
+                      placeholder="/foo/:bar"
                       error={
                         r.source || r.destination
                           ? errors[i].destination
@@ -409,11 +427,11 @@ export function RoutesEditor({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="rewrite">
-                          {t("services.routeRewrite")}
-                        </SelectItem>
                         <SelectItem value="redirect">
                           {t("services.routeRedirect")}
+                        </SelectItem>
+                        <SelectItem value="rewrite">
+                          {t("services.routeRewrite")}
                         </SelectItem>
                       </SelectContent>
                     </Select>
@@ -588,6 +606,7 @@ export function HeadersEditor({
                       disabled={denied}
                       label={t("services.headerPathAria", { n: String(i + 1) })}
                       placeholder="/*"
+                      autoFocus={row.added}
                       error={errors[i].path}
                     />
                   </TableCell>
@@ -724,6 +743,7 @@ function RuleInput({
   placeholder,
   error,
   disabled,
+  autoFocus,
 }: {
   id: string;
   value: string;
@@ -732,6 +752,7 @@ function RuleInput({
   placeholder: string;
   error: keyof typeof en | undefined;
   disabled: boolean;
+  autoFocus?: boolean;
 }) {
   const { t } = useTranslations();
   return (
@@ -744,6 +765,7 @@ function RuleInput({
         aria-describedby={error ? `${id}-error` : undefined}
         placeholder={placeholder}
         disabled={disabled}
+        autoFocus={autoFocus}
         className="font-mono text-xs"
       />
       {error ? (

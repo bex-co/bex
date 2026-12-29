@@ -1154,6 +1154,8 @@ const jaServices: Record<string, string> = {
     "各 :name はソース内で 1 回だけ使用できます",
   "services.staticRuleUndeclaredPlaceholder":
     "ソースで宣言されていない :name を使用しています",
+  "services.staticRuleNoSourceWildcard":
+    "末尾が * ですが、ソースの末尾は * ではありません",
   "services.staticRuleHeaderNameTooLong": "256 文字以内で入力してください",
   "services.staticRuleHeaderNameInvalid":
     "有効な HTTP ヘッダー名ではありません",

@@ -1149,6 +1149,7 @@ const ruServices: Record<string, string> = {
     "Каждый :name может встречаться в источнике только один раз",
   "services.staticRuleUndeclaredPlaceholder":
     "Использует :name, который не объявлен в источнике",
+  "services.staticRuleNoSourceWildcard": "Заканчивается на *, а источник — нет",
   "services.staticRuleHeaderNameTooLong": "Не более 256 символов",
   "services.staticRuleHeaderNameInvalid": "Недопустимое имя HTTP-заголовка",
   "services.staticRuleHeaderNameReserved":

@@ -1176,6 +1176,7 @@ const deServices: Record<string, string> = {
     "Jeder :name darf in der Quelle nur einmal vorkommen",
   "services.staticRuleUndeclaredPlaceholder":
     "Verwendet einen :name, den die Quelle nicht deklariert",
+  "services.staticRuleNoSourceWildcard": "Endet auf *, die Quelle aber nicht",
   "services.staticRuleHeaderNameTooLong": "Höchstens 256 Zeichen",
   "services.staticRuleHeaderNameInvalid": "Kein gültiger HTTP-Header-Name",
   "services.staticRuleHeaderNameReserved":

@@ -124,15 +124,15 @@ describe("dedicated Redirects/Rewrites + Headers pages (w5/m48)", () => {
     expect(screen.getByDisplayValue("/index.html")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Add rule" }));
-    const sources = screen.getAllByPlaceholderText("/old/*");
+    const sources = screen.getAllByPlaceholderText("/:bar/foo");
     await user.type(sources[sources.length - 1], "/legacy/*");
-    const destinations = screen.getAllByPlaceholderText("/index.html");
+    const destinations = screen.getAllByPlaceholderText("/foo/:bar");
     await user.type(destinations[destinations.length - 1], "/new");
     await user.click(screen.getByRole("button", { name: "Save routes" }));
 
     expect(setRoutes).toHaveBeenCalledWith([
       { type: "rewrite", source: "/*", destination: "/index.html" },
-      { type: "rewrite", source: "/legacy/*", destination: "/new" },
+      { type: "redirect", source: "/legacy/*", destination: "/new" },
     ]);
   });
 
@@ -157,6 +157,23 @@ describe("dedicated Redirects/Rewrites + Headers pages (w5/m48)", () => {
       { path: "/*", name: "Cache-Control", value: "no-store" },
     ]);
   });
+
+  // w3-routine/317: Render's two forms focus the row they add.
+  it.each([
+    ["redirects", "Add rule", "Rule 1 source", "Rule 2 source"],
+    ["headers", "Add header", "Header 1 path", "Header 2 path"],
+  ] as const)(
+    "moves focus to the first field of a row added on %s, and to no saved row",
+    async (page, add, savedField, addedField) => {
+      const user = userEvent.setup();
+      renderPage(page);
+      expect(
+        await screen.findByRole("textbox", { name: savedField }),
+      ).not.toHaveFocus();
+      await user.click(screen.getByRole("button", { name: add }));
+      expect(screen.getByRole("textbox", { name: addedField })).toHaveFocus();
+    },
+  );
 
   it("redirects a non-static service to Settings (the pages only exist for static sites)", async () => {
     serverState.service = staticSvc({ type: "web_service" });

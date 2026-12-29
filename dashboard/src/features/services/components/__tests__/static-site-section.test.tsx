@@ -58,8 +58,8 @@ describe("RoutesEditor accessibility", () => {
     });
     expect(destination).toHaveValue("/new");
     // Placeholders stay literal path-syntax examples, not names.
-    expect(source).toHaveAttribute("placeholder", "/old/*");
-    expect(destination).toHaveAttribute("placeholder", "/index.html");
+    expect(source).toHaveAttribute("placeholder", "/:bar/foo");
+    expect(destination).toHaveAttribute("placeholder", "/foo/:bar");
     expect(
       screen.getByRole("button", { name: "Move rule 1 up" }),
     ).toBeDisabled();
@@ -372,7 +372,7 @@ describe("edge-rule editors adopt the accepted rows (w4/136)", () => {
     expect(onSave).toHaveBeenCalledWith([
       { type: "rewrite", source: "/a/*", destination: "/1" },
       { type: "redirect", source: "/b/*", destination: "/2" },
-      { type: "rewrite", source: "/c/*", destination: "/3" },
+      { type: "redirect", source: "/c/*", destination: "/3" },
     ]);
 
     // A further edit, then Cancel, still restores the saved-props baseline.
@@ -598,6 +598,104 @@ describe("edge-rule length and placeholder rows (w21/043)", () => {
     expect(path).toHaveAttribute("aria-invalid", "true");
     expect(path).toHaveAccessibleDescription("At most 2048 bytes");
     expect(screen.getByRole("button", { name: "Save headers" })).toBeDisabled();
+  });
+});
+
+// w3-routine/317: Render's form adds a rule as a 301 Redirect, lists Redirect
+// before Rewrite, and refuses a destination ending in `*` under a source that
+// does not.
+describe("a new rule and its wildcard follow Render (w3-routine/317)", () => {
+  function renderRules(routes: StaticRouteView[]) {
+    const onSave = vi.fn(async () => ({ ok: true }));
+    render(<RoutesEditor routes={routes} onSave={onSave} busy={false} />);
+    return {
+      user: userEvent.setup(),
+      onSave,
+      save: screen.getByRole("button", { name: "Save routes" }),
+      field: (n: number, name: "source" | "destination") =>
+        screen.getByRole("textbox", { name: `Rule ${n} ${name}` }),
+    };
+  }
+  const WILDCARD_MESSAGE = "Ends in * but the source does not";
+  const unpaired = {
+    id: "rte-saved",
+    type: "redirect",
+    source: "/plain",
+    destination: "/target/*",
+  };
+
+  it("saves a rule whose action was left alone as a redirect", async () => {
+    const { user, onSave, save, field } = renderRules([]);
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    await user.type(field(1, "source"), "/old/:id");
+    await user.type(field(1, "destination"), "/new/:id");
+    await user.click(save);
+    expect(onSave).toHaveBeenCalledWith([
+      { type: "redirect", source: "/old/:id", destination: "/new/:id" },
+    ]);
+  });
+
+  it("lists Redirect, then Rewrite", async () => {
+    const { user } = renderRules([]);
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    await user.click(screen.getByRole("combobox", { name: "Rule 1 action" }));
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Redirect", "Rewrite"]);
+  });
+
+  it("marks an unpaired * in the destination and holds Save until the source has one", async () => {
+    const { user, onSave, save, field } = renderRules([]);
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    await user.type(field(1, "source"), "/plain");
+    await user.type(field(1, "destination"), "/target/*");
+    expect(field(1, "destination")).toHaveAttribute("aria-invalid", "true");
+    expect(field(1, "destination")).toHaveAccessibleDescription(
+      WILDCARD_MESSAGE,
+    );
+    expect(field(1, "source")).not.toHaveAttribute("aria-invalid");
+    expect(save).toBeDisabled();
+
+    await user.type(field(1, "source"), "/*");
+    expect(field(1, "destination")).not.toHaveAttribute("aria-invalid");
+    await user.click(save);
+    expect(onSave).toHaveBeenCalledWith([
+      { type: "redirect", source: "/plain/*", destination: "/target/*" },
+    ]);
+  });
+
+  it("keeps a saved unpaired rule marked without holding the other rows' save", async () => {
+    const { user, onSave, save, field } = renderRules([
+      unpaired,
+      { type: "redirect", source: "/a", destination: "/b" },
+    ]);
+    expect(field(1, "destination")).toHaveAccessibleDescription(
+      WILDCARD_MESSAGE,
+    );
+    await user.type(field(2, "destination"), "2");
+    expect(screen.queryByText("Fix the marked rows to save.")).toBeNull();
+    await user.click(save);
+    expect(onSave).toHaveBeenCalledWith([
+      { type: "redirect", source: "/plain", destination: "/target/*" },
+      { type: "redirect", source: "/a", destination: "/b2" },
+    ]);
+
+    // Another row's own error still holds it.
+    await user.type(field(2, "destination"), "/*");
+    expect(save).toBeDisabled();
+  });
+
+  it("holds Save once a saved unpaired rule is edited, and lets it be removed", async () => {
+    const { user, onSave, save, field } = renderRules([unpaired]);
+    await user.type(field(1, "source"), "er");
+    expect(save).toBeDisabled();
+    expect(
+      screen.getByText("Fix the marked rows to save."),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Remove rule 1" }));
+    await user.click(save);
+    expect(onSave).toHaveBeenCalledWith([]);
   });
 });
 

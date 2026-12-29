@@ -3994,6 +3994,11 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Inline error under a redirect/rewrite destination whose :name placeholder (other than :splat) the source never declares (w21/043)",
   },
+  "services.staticRuleNoSourceWildcard": {
+    message: "Ends in * but the source does not",
+    description:
+      "Inline error under a redirect/rewrite destination ending in * whose source does not end in one, as Render's form refuses (w3-routine/317)",
+  },
   "services.staticRuleHeaderNameTooLong": {
     message: "At most 256 characters",
     description: "Inline error under an over-long header name (w4/402)",

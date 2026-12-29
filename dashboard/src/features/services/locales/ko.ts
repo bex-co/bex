@@ -1133,6 +1133,8 @@ const koServices: Record<string, string> = {
     "각 :name은 소스에 한 번만 나올 수 있습니다",
   "services.staticRuleUndeclaredPlaceholder":
     "소스에 선언되지 않은 :name을 사용했습니다",
+  "services.staticRuleNoSourceWildcard":
+    "*로 끝나지만 소스는 *로 끝나지 않습니다",
   "services.staticRuleHeaderNameTooLong": "최대 256자",
   "services.staticRuleHeaderNameInvalid": "올바른 HTTP 헤더 이름이 아닙니다",
   "services.staticRuleHeaderNameReserved":

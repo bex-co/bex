@@ -6,6 +6,7 @@ import {
   headerErrors,
   humanizeRuleError,
   routeErrors,
+  unpairedWildcard,
 } from "../static-rule-validation";
 
 // w4/145: the rules bex-api enforces, checked in the row before Save.
@@ -373,6 +374,26 @@ describe("static-site route length and placeholders (w21/043)", () => {
 // w33/m1112: 100-rule caps and ADR103 #4 canonical non-public external-rewrite
 // host checks (strictly scoped to type === "rewrite" so redirects to local dev
 // hosts remain allowed).
+describe("a destination's final * needs one ending the source (w3-routine/317)", () => {
+  it.each([
+    ["/plain", "/target/*", true],
+    ["/plain", "https://example.org/*", true],
+    // Render reads only the last character of each side.
+    ["/*/feed", "/rss/*", true],
+    [" /old/* ", " /new/* ", false],
+    ["/old-*", "/new-*", false],
+    ["/*", "/*/index.html", false],
+    ["/plain", "/a/*/b", false],
+    ["/plain", "/target", false],
+  ])("%s to %s: %s", (source, destination, unpaired) => {
+    expect(unpairedWildcard({ type: "redirect", source, destination })).toBe(
+      unpaired,
+    );
+    // bex-api accepts every one of these, so it is no `routeErrors` finding.
+    expect(routeErrors({ type: "redirect", source, destination })).toEqual({});
+  });
+});
+
 describe("static-site rule caps and external rewrite host validation (w33/m1112)", () => {
   it("exports the server's 100-rule caps", () => {
     expect(MAX_STATIC_ROUTES).toBe(100);

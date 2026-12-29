@@ -305,6 +305,18 @@ function undeclaredPlaceholder(
   return false;
 }
 
+/**
+ * A destination that ends in `*` under a source that does not, which Render's
+ * form refuses ("No wildcard in source", w3-routine/317). Kept out of
+ * `routeErrors` because bex-api accepts it: the rule may already be saved.
+ */
+export function unpairedWildcard({
+  source,
+  destination,
+}: StaticRouteView): boolean {
+  return destination.trim().endsWith("*") && !source.trim().endsWith("*");
+}
+
 export function routeErrors(
   route: StaticRouteView,
 ): RuleFieldErrors<StaticRouteView> {

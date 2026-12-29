@@ -1174,6 +1174,7 @@ const ptServices: Record<string, string> = {
     "Cada :name pode aparecer apenas uma vez na origem",
   "services.staticRuleUndeclaredPlaceholder":
     "Usa um :name que a origem não declara",
+  "services.staticRuleNoSourceWildcard": "Termina em *, mas a origem não",
   "services.staticRuleHeaderNameTooLong": "No máximo 256 caracteres",
   "services.staticRuleHeaderNameInvalid":
     "Não é um nome de cabeçalho HTTP válido",

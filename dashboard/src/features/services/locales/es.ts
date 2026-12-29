@@ -1179,6 +1179,7 @@ const esServices: Record<string, string> = {
     "Cada :name solo puede aparecer una vez en el origen",
   "services.staticRuleUndeclaredPlaceholder":
     "Usa un :name que el origen no declara",
+  "services.staticRuleNoSourceWildcard": "Termina en *, pero el origen no",
   "services.staticRuleHeaderNameTooLong": "Máximo 256 caracteres",
   "services.staticRuleHeaderNameInvalid":
     "No es un nombre de encabezado HTTP válido",

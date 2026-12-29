@@ -1013,6 +1013,7 @@ const zhServices: Record<string, string> = {
   "services.staticRuleSourceRepeatsPlaceholder":
     "来源路径中同一个 :name 只能出现一次",
   "services.staticRuleUndeclaredPlaceholder": "使用了来源路径中未声明的 :name",
+  "services.staticRuleNoSourceWildcard": "以 * 结尾，但来源路径不以 * 结尾",
   "services.staticRuleHeaderNameTooLong": "最多 256 个字符",
   "services.staticRuleHeaderNameInvalid": "不是有效的 HTTP 标头名称",
   "services.staticRuleHeaderNameReserved": "此标头由服务器设置，无法覆盖",
