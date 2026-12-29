@@ -1,6 +1,6 @@
 # w7 · m873 — Replace in-use registry credentials from Workspace Settings
 
-**Worker:** worker7 **Goal:** A workspace admin can replace a private registry credential across all services that use it and remove the old credential in one flow. **Status:** blocked (t001–t006 done, t007 and t008 pending the live private-image walk)
+**Worker:** worker7 **Goal:** A workspace admin can replace a private registry credential across all services that use it and remove the old credential in one flow. **Status:** todo (t001–t006 done; t007, the live private-image walk, is next, then t008)
 
 ## Tasks (in order)
 
@@ -23,10 +23,10 @@
 
 ## Source + Goal linkage
 
-- **Source:** Promoted [w1/264](../../../w1/done/264.md) into w7 on 2026-12-09. Render's current [Workspace Settings bundle](https://dashboard.render.com/assets/WorkspaceSettings-CAJN3IXD.js), read as text, lists services, validates the selected or new replacement, and calls `updateRegistryCredentialOnServices` before `deleteRegistryCredential`. The [Render docs](https://render.com/docs/deploying-an-image#managing-credentials) confirm the reassignment prerequisite. At `origin/main` `da581cc735`, bex's `registrycreds.Service.Delete` still returns `REGISTRY_CREDENTIAL_IN_USE` for a bound credential, and the focused deletion test passes. The three replacement operations are absent from bex's GraphQL code.
-- **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first) and [ADR018 Registry credentials (private images), difference 7](../../../../docs/ADR018/deployment-sources-iac.md). Render parity applies because the feature changes what workspace admins can do in the dashboard and through its GraphQL operations.
+- **Source:** Promoted [w1/264](../../w1/done/264.md) into w7 on 2026-12-09. Render's current [Workspace Settings bundle](https://dashboard.render.com/assets/WorkspaceSettings-CAJN3IXD.js), read as text, lists services, validates the selected or new replacement, and calls `updateRegistryCredentialOnServices` before `deleteRegistryCredential`. The [Render docs](https://render.com/docs/deploying-an-image#managing-credentials) confirm the reassignment prerequisite. At `origin/main` `da581cc735`, bex's `registrycreds.Service.Delete` still returns `REGISTRY_CREDENTIAL_IN_USE` for a bound credential, and the focused deletion test passes. The three replacement operations are absent from bex's GraphQL code.
+- **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first) and [ADR018 Registry credentials (private images), difference 7](../../../docs/ADR018/deployment-sources-iac.md). Render parity applies because the feature changes what workspace admins can do in the dashboard and through its GraphQL operations.
 - **Expected outcome:** A workspace admin can replace a shared registry credential and retire the original from one dialog. Running services retain access to the images they already serve, and subsequent deploys use the replacement.
-- **Why now:** The credential table and its Remove dialog shipped in [w1/222](../../../w1/done/222.md). Closing the remaining flow prevents a service from being missed when a shared token expires or is revoked.
+- **Why now:** The credential table and its Remove dialog shipped in [w1/222](../../w1/done/222.md). Closing the remaining flow prevents a service from being missed when a shared token expires or is revoked.
 
 ## Progress (2026-12-09)
 
@@ -36,3 +36,10 @@
 - A credential also used by a build source requires changing the build source's credential before the service replacement. The service workflow keeps the existing build-source dependency check and identifies it before any service binding changes.
 - The local mock cluster API recovered and authenticated Zot answered 401 anonymously and 200 with its own builder credentials. Zot is an internal build registry. The external image checks deny its host, so it cannot exercise the customer private-image path. Workstream acceptance still needs a reachable external private image and two test credentials. The authenticated in-process registry and dashboard tests exercise the replacement and retry paths before this live walk.
 - **For the live walk (from w27/m1136, 2026-12-23):** if the private images are on ECR or Google Artifact Registry, also walk a credential created without a host. Replace it with another one without a host, then pull images of two regions or locations with the replacement. No real ECR or Google image has been pulled with one yet.
+
+## 复核结论（2026-12-28，`/unblock w7`）
+
+- **来源：** 复核证据，不是用户决定。这一项不需要用户提供资源。
+- **路径：** worker 在 `bex-canary` 把一个要求密码的临时镜像仓库部署成 Web 服务，用它的公网 HTTPS 地址当外部仓库，并在其中建两组只读账号。这条路没有试过；若 bex 拒绝这个地址，写明原文，换一个 worker 自己能建的外部仓库，仍不行再停放。
+- **注意：** 密码随机生成，不写进仓库、board 或日志。只动自己新建的资源，走查后全部删除。
+- **下一步：** 做 t007 的走查（替换、重新部署、删除旧凭据后重新拉取镜像），再由 t008 关闭。

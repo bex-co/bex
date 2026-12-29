@@ -33,14 +33,14 @@ Total: **9 tasks, ~5h40m**, estimated.
 - **Goal linkage:** Render parity first (ADR008).
 - **Expected outcome:** an owner who saves a setting sees its deploy at once. Until now the page could lag by up to one 25 s poll; that figure comes from reading the code, not from a reproduction.
 - **Why now:** [w3-routine/280](../../../w3-routine/done/280.md) and [w3-routine/283](../../../w3-routine/done/283.md) fixed this one save at a time.
-- **Open sign-off:** keeping the undeployed-changes notice. The proposal recommends keeping it; the user has not answered. [w7/120](../../blocked/120.md) puts it to the user.
+- **Open sign-off:** keeping the undeployed-changes notice. The proposal recommends keeping it; the user has not answered. [w7/120](../../120.md) puts it to the user.
 - **Render parity:** included: GraphQL and the dashboard change.
 
 ## What shipped (2026-12-28)
 
 - **Backend:** `patchFetchedLocked`, which every settings save goes through, answers the deploy its patch opened and that it applies the save (`rollout.Tracker.SettleOpenedChange`). GraphQL gains `Disk.latestDeployId` and `removeDisk`; `deleteDisk` is deprecated.
 - **Dashboard:** `useOpenStartedDeploy` opens the deploy after a health check path, start, Docker, build and pre-deploy command, root and publish directory, container cron command and plan save. Dockerfile Path, Docker Build Context Directory and disks stay, with fresh state, and so does any save whose deploy waits for the one in progress (`latestDeployWaits`), a plan's with Render's toast. The table is in [service-settings-page.md](../../../../docs/render-artifacts/service-settings-page.md#which-saves-open-their-deploy).
-- **Parity:** on the composed test server, a GraphQL save names the deploy that REST lists first; a REST or MCP save opens none and has no such field. What differs from Render awaits the user in [w7/120](../../blocked/120.md); a source save behind another deploy is filed as [w7/121](../121.md).
+- **Parity:** on the composed test server, a GraphQL save names the deploy that REST lists first; a REST or MCP save opens none and has no such field. What differs from Render awaits the user in [w7/120](../../120.md); a source save behind another deploy is filed as [w7/121](../121.md).
 
 What holds each point of the definition of done:
 
@@ -55,7 +55,7 @@ Ten deliberate breaks of the code were each caught by one of these tests.
 
 - **Gate cleared (verified):** the date gate 2026-12-28T11:56Z passed and the disk had 48 GiB free.
 - **Changed from the first version:** a save whose deploy waits for another opened that deploy's page. Render's public bundle, read again on 2026-12-28, stays: a plan save that answers `deploy: null` toasts "Deploy will start after the current deploy completes. View service events.", and the other rows open a deploy only when one is answered. No sign-off covered the difference, so bex now does the same.
-- **Renumbered:** the sign-off note is [w7/120](../../blocked/120.md); w7/119 is another item.
+- **Renumbered:** the sign-off note is [w7/120](../../120.md); w7/119 is another item.
 - **Left:** the shipped code is `41a7ba9def`. Once production runs it, a worker does w7/m1098/t005's step 2, then w7/m1098/t009.
 
 ## Unblocked 2026-12-28
