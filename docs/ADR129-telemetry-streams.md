@@ -125,7 +125,7 @@ Production ran pin `84d77a001cb5`. No other workspace had a stream, so the forwa
 - **The forwarder reaches a public address of bex's own from inside the cluster.** A `send` override to the edge's port 443 counted 20 lines sent for 20 written, over TLS checked against the system roots.
 - **A destination that is down keeps its lines up to the bound and holds up no other.** With `send` to a closed port, 13,016 lines queued: 3,016 were counted as `overflow` and exactly 10,000 were in the queue when the override was deleted (`closed`). The other destination was sent its line every 5 seconds throughout.
 - **`drop` and a static site send nothing.** Under a workspace default, 200 lines of a dropped web service, 18 of a dropped worker and 50 requests to a static site added nothing; the 28 lines another service wrote were all counted.
-- **The 6,000-line cap comes first.** Of 9,000 lines written at once Loki kept 6,000. The forwarder sent fewer still, the loss D5a ends.
+- **The 6,000-line cap comes first.** Of 9,000 lines written at once Loki kept 6,000. The forwarder sent fewer still, the loss D5a ends. With D5a's fix, on pin `d5e57e0cee5b` the same day, it took all 6,000 (w6/507).
 - **No read returns a token:** the owner and resource `GET`, the override list, GraphQL (`hasToken` alone) and the audit log held neither made-up token. A setting took effect within 35 seconds.
 
 ## Not verified against Render
