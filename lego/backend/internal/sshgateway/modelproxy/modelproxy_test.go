@@ -262,6 +262,9 @@ func TestProxyRefusesForeignOrMislabeledPod(t *testing.T) {
 			if resp.StatusCode != http.StatusForbidden {
 				t.Fatalf("status = %d, want 403", resp.StatusCode)
 			}
+			if got := bare(t, proxy, http.MethodHead, "/api/hello"); got != http.StatusForbidden {
+				t.Fatalf("HEAD = %d, want 403", got)
+			}
 			if capture.last != nil {
 				t.Fatal("a refused request must never reach the vendor")
 			}
@@ -673,16 +676,18 @@ func TestProxyConcurrencyLimitPrecedesPodAndCredentialLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, path+"/v1/responses", strings.NewReader(`{}`))
-	req.RemoteAddr = "10.0.0.7:12345"
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	broker.Handler().ServeHTTP(w, req)
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503", w.Code)
-	}
-	if pods.calls != 0 {
-		t.Fatalf("over-limit request performed %d Pod lookups", pods.calls)
+	for _, method := range []string{http.MethodPost, http.MethodHead} {
+		req := httptest.NewRequest(method, path+"/v1/responses", strings.NewReader(`{}`))
+		req.RemoteAddr = "10.0.0.7:12345"
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		broker.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s = %d, want 503", method, w.Code)
+		}
+		if pods.calls != 0 {
+			t.Fatalf("over-limit %s performed %d Pod lookups", method, pods.calls)
+		}
 	}
 }
 

@@ -139,6 +139,78 @@ func TestProxyWorkspaceRequestBudget(t *testing.T) {
 	}
 }
 
+// bare sends a request with no body or headers of its own, as Claude Code's
+// connection warm-up is, and returns the status.
+func bare(t *testing.T, proxy *httptest.Server, method, subpath string) int {
+	t.Helper()
+	base, err := agentsession.ModelProxyURL(proxy.URL, "tea-a-sandbox", "ags-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(method, base+subpath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := proxy.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// w6/490: each start of Claude Code sends HEAD <base URL>/api/hello twice. A
+// HEAD costs no request of either budget and no mint, and its answer is the
+// same for every path, before and after the budget is spent.
+func TestProxyAnswersAHeadWithoutACharge(t *testing.T) {
+	proxy, mints := budgetHarness(t, 1, 1)
+	heads := func(when string) {
+		t.Helper()
+		for _, path := range []string{"/api/hello", "/api/hello", "/v1/messages", "/v1/files"} {
+			if got := bare(t, proxy, http.MethodHead, path); got != http.StatusNoContent {
+				t.Fatalf("HEAD %s %s = %d, want 204", path, when, got)
+			}
+		}
+	}
+	heads("before the first call")
+	if got := mints.Load(); got != 0 {
+		t.Fatalf("credential mints = %d, want 0 for a HEAD", got)
+	}
+	for i, want := range []int{http.StatusOK, http.StatusBadRequest} {
+		resp := request(t, proxy, "ags-one", "/v1/messages", "X-Api-Key", "placeholder")
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("model call #%d = %d, want %d under a budget of 1", i+1, resp.StatusCode, want)
+		}
+	}
+	heads("after the budget is spent")
+	if got := mints.Load(); got != 1 {
+		t.Fatalf("credential mints = %d, want 1, the model call's", got)
+	}
+}
+
+// Every other refused operation still uses the budget up, so that a loop
+// cannot probe for free.
+func TestProxyChargesARefusedOperation(t *testing.T) {
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/v1/files"},
+		{http.MethodGet, "/v1/messages"},
+		{http.MethodGet, "/api/hello"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			proxy, _ := budgetHarness(t, 1, 0)
+			if got := bare(t, proxy, tc.method, tc.path); got != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403", got)
+			}
+			resp := request(t, proxy, "ags-one", "/v1/messages", "X-Api-Key", "placeholder")
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("the model call after it = %d, want 400 (session budget exhausted)", resp.StatusCode)
+			}
+		})
+	}
+}
+
 // 0 disables a dimension: the pre-round-13 behavior, byte-identical.
 func TestProxyBudgetDisabled(t *testing.T) {
 	proxy, mints := budgetHarness(t, 0, 0)

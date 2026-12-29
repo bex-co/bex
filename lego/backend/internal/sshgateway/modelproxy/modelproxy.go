@@ -197,10 +197,21 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	// A HEAD runs no model: Claude Code sends HEAD /api/hello as it starts, to
+	// have a connection open for its first call (w6/490). It is answered here,
+	// uncharged, with no mint and nothing sent on. A loop of them learns nothing,
+	// since the answer is the same for every path, session state and key, and it
+	// is bounded as a loop past the budget is: by the calls at once, each with
+	// one Pod lookup. 204, because Claude Code drops the connection after a 200
+	// without a Content-Length.
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	// Cumulative budget (round-13 #8), charged before the mint so an exhausted
 	// session is refused before any credential is attached or the provider hit.
-	// The counter is atomic under the broker's budget; a request later
-	// refused by the operation allowlist still consumes its charge (conservative
+	// The counter is atomic under the broker's budget. Every request but a HEAD is
+	// charged, one the operation allowlist refuses below included (conservative
 	// by design — refunds would let a loop probe forever).
 	if !b.budgets().ChargeSession(namespace, sessionID) {
 		b.Metrics.LimitRejected("model_session_budget")
