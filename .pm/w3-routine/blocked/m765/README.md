@@ -1,6 +1,6 @@
 # w3-routine · m765 — A sandbox from a custom image runs as Render documents: `USER` ignored, the eight TLS variables set, and Render's six utilities enough to start it and run a command
 
-**Worker:** worker3 **Goal:** a sandbox created from an imported image behaves as Render's "Image runtime behavior" and "Image requirements" sections say. Its commands run as `root` whatever the image's `USER`, the eight TLS variables Render names point at the bundle that trusts bex's credential broker, and an image that holds only the six utilities Render requires starts and runs a command. **Status:** blocked (the code of t001–t004, t007 and t008 is complete, and was gated green, but is not on `main`: see [Where the code is](#where-the-code-is-and-how-to-land-it-2026-12-04); the production check t005, the parity walk t006 and the closeout t009 follow it)
+**Worker:** worker3 **Goal:** a sandbox created from an imported image behaves as Render's "Image runtime behavior" and "Image requirements" sections say. Its commands run as `root` whatever the image's `USER`, the eight TLS variables Render names point at the bundle that trusts bex's credential broker, and an image that holds only the six utilities Render requires starts and runs a command. **Status:** blocked (pin must carry `16ab0c70b0`, which ships t001–t004, t007 and t008; the production check t005, the parity walk t006 and the closeout t009 follow it)
 
 ## Tasks (in order)
 
@@ -17,8 +17,6 @@
 | [t009](t009.md) | Closeout | 10m | t008 |
 
 Total: **9 tasks, about 5h20m**.
-
-**DONE above means done in a working copy, not on `main`:** see [Where the code is, and how to land it](#where-the-code-is-and-how-to-land-it-2026-12-04). The documents the done tasks say they changed (ADR104, ADR122, ADR018, the SDK checklist, the docs-pages row) are in that working copy too.
 
 ## Definition of done
 
@@ -77,23 +75,26 @@ The six utilities include no program that waits. Measured on the local cluster (
 - It needs `/proc`, which every sandbox has, and the kernel's reopening of a pipe through `/proc/self/fd`. gVisor's handling of that has not been seen. It needs none of this milestone's code to check: t003 first runs the same line in a default sandbox on production, and chooses its fallback from what it sees.
 - The entrypoint keeps `exec sleep infinity` wherever the image has `sleep`, so no existing image changes (definition of done, line 6). t003 may pick another fallback if it finds a better one; the requirement is the definition of done's line 5.
 
-## Unblocked (2026-12-29, `/loopx w3-routine`)
+## Landed, and parked for production (2026-12-29, `/loopx w3-routine`)
 
-- **The gate held for "the user's ruling on whether a worker may push after a clean rebase", and that ruling exists.** The user decision of 2026-12-20 is recorded in [the land skill](../../../../.claude/skills/land/SKILL.md), Step 6, and `scripts/ship-gates.sh` implements it: a rebase that leaves the push's own change as it was reruns only the fast gates, in seconds. `w3-routine/192`, `197` and `202` shipped that way.
-- **What stays gated:** t005, t006 and t009 need production to run the change, so the milestone stays in `blocked/` and is parked again on the pushed commit.
+- **The code is on `main`: `16ab0c70b0`.** The gate this milestone waited on ("the user's ruling on whether a worker may push after a clean rebase") held: the user decision of 2026-12-20 is in [the land skill](../../../../.claude/skills/land/SKILL.md), Step 6, and `scripts/ship-gates.sh` implements it.
+- **What stays gated:** t005, t006 and t009 need production to run `16ab0c70b0`.
+- **The design still holds.** Render's page (`sandboxes-creating`, hash `aff11c6a6f09`, read 2026-12-29) says the same three things, and no ADR, `DO_NOT_DO` entry or security commit since 2026-12-04 rules out root: a tenant is root in the default image already, and gVisor is the boundary.
+- **What `main` had done meanwhile, so the 25-day-old copy's version was dropped:**
+  - The eight TLS variables (t002) shipped with w4/859 (`e64cb0f409`), where `DENO_CERT` names the combined bundle and only `NODE_EXTRA_CA_CERTS` the certificate alone.
+  - The exec wrapper's end-of-command record (part of t003) is written by the exec helper since w22/m790, which every new pod carries.
+- **What differs from the records of 2026-12-04 below:**
+  - A build imported before the change is rewritten under a tag of its own, `image-root`. The first version overwrote the import's own tag. The registry collects an untagged manifest, so a rewrite the database had not recorded would have lost the build's image for good.
+  - Stopping a command, and a session's signal, now work with only the six utilities. Without `date` the stop's loop would never have ended for a command that ignores SIGTERM.
+  - The migration is `0473`, not `0363`.
+  - A new sandbox carries no `HTTPS_PROXY` since `1140d9c39c`: tell brokered egress by `SSL_CERT_FILE`.
+  - The SDK replays' step has no allowance for uid 100: it fails until production runs `16ab0c70b0`.
+- **The push:** the suites ran once and were green (a first start had stopped after 8 seconds at a docs guard); `main` moved twice after them, and each time the fast gates alone ran again.
+- **Checked before the push:** each behavior was broken in turn (22 ways) and its test failed; `internal/sandbox` and `cmd/api` also ran on Linux, where the scripts' process tests do not skip.
 
-## Where the code is, and how to land it (2026-12-04)
+## What was built first (2026-12-04, `/loopx w3-routine`)
 
-**Nothing of this milestone's code is on `main`.** The tasks marked done below are done in a working copy: built, tested and gated, and never pushed.
-
-- **Where:** a git stash named `loopx/w3/m765` in the loop's checkout (`/Volumes/nvme4tbfish/projects/bex3`, `git stash list`): the backend code and tests, migration `0363_sandbox_build_user_ignored`, the SDK replay scenarios and the documents (ADR104, ADR122, ADR018's two rows, the SDK checklist, the docs-pages row, `lego/backend/AGENTS.md`). The task records and this README are on the board; everything else is in the stash.
-- **Why it is not pushed.** The land skill runs the pre-push gate on the commit that is pushed, and again after every rebase. For a backend change that gate took 12 to 50 minutes on the loop's machine on 2026-12-04 (host load 20 to 125), and `main` moved every 3 to 15 minutes. Thirteen gate runs were started in two sessions, and none ended with `main` where it began. The gate was green twice on the whole change (the runs that ended at about 14:40 and 15:10 local time, on rebased commits that never reached `main`), before a teammate's migration took number `0362`. With the migration renumbered, `internal/store` (which applies every migration to a fresh database), `internal/sandbox` and `cmd/api` pass by themselves against the gate's real dependencies and the migration-order guard passes; no full gate run has ended on that content. On `main` as of 16:26, which carries w5/m773's backend change, it builds and vets and was not tested again.
-- **What the runs met on the way:** a teammate's migration took `0362` while this one was unpushed, so it is `0363` now (the gate's migration-order guard is what catches that, and a rebase that "applied cleanly" had left two `0362`s); one rebase conflicted in `docs/ADR018/render-operation-omissions.md` with w22/m447's close and was resolved keeping both rows; three runs went red under load, on Go's 10-minute package watchdog in `internal/agentsessions` (twice) and `internal/store` (once), one of them also on a timing test in `internal/s3gw`; `agentsessions` and `s3gw` passed by themselves afterwards, and `store` had passed by itself on the same content an hour before.
-- **Go's test cache does not shorten a re-gate.** `scripts/backend-test-deps.sh up` lets Docker pick new host ports on every run, so `BEX_TEST_DB_URI` and the other dependency variables differ each time and every package that reads them runs again; only the pure unit packages answer `(cached)`.
-- **How to land it:** `git fetch && git pull --rebase origin main`, `git stash pop` that stash, check that the migration still numbers above `origin/main`'s highest (rename the pair if not), commit it as `feat(sandbox): … (w3-routine/m765)` (its message can be written from "What is built" below), run `bash scripts/ship-gates.sh origin/main` and push the moment it is green, rebasing and gating again if the push is refused. Then park the milestone again on the pushed commit, in the checkable form, for t005.
-- **What clears this block:** a `main` that stays still for one gate run, or the user's ruling on whether a worker may push after a clean rebase once the gate was green on the same change (`/unblock w3-routine`). The orchestrator declined to rule on 2026-12-04 and passed the question on.
-
-## What is built (2026-12-04, `/loopx w3-routine`)
+Read it with [what differs since](#landed-and-parked-for-production-2026-12-29-loopx-w3-routine).
 
 t001 to t004, the simplify pass and the tests are one change; the three open tasks need production to run it. Each task's file has its result.
 
