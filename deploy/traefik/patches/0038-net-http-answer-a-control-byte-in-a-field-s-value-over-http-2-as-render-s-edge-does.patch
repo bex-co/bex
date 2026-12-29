@@ -1,0 +1,920 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Tue, 29 Dec 2026 14:27:24 -0800
+Subject: [PATCH 38/38] net/http: answer a control byte in a field's value over
+ HTTP/2, as Render's edge does
+
+Render's edge, Cloudflare, resets the stream of an HTTP/2 request with a NUL,
+a CR or an LF in a field's value, and reads any other control byte but a tab as
+its front does over HTTP/1: the empty 400, after the front's 400 page, TRACE's
+405 and the 501 page, and ahead of PURGE, a CDN-Loop past 16, too many header
+fields and a cut-short escape. One in the :path gets it too, a tab included, and
+so does a space in the query. One in the method, the scheme, the host or the
+Content-Length gets the front's 400 page, one in a Transfer-Encoding its 501
+page, and one in Expect, TE, Keep-Alive or Upgrade, which Cloudflare drops
+unread, nothing. Whichever it is, the connection serves its other streams, and
+the rest of the request's body, sent with the header or 0.8 s later, draws no
+frame (httpbin.onrender.com, 2026-12-29 22:13-22:19 UTC, bex w8-routine/566,
+docs/render-artifacts/edge-headers.md).
+
+The framer refused each such request with a stream error before the server had
+seen the stream's id, so the server reset the stream, then read the DATA, the
+RST_STREAM or the WINDOW_UPDATE that followed as one on an idle stream and
+ended the connection, with every other stream on it. A CONTINUATION after the
+field ended the connection too.
+
+The server's framer now passes such a value on, marked, and the server reads
+the fields as the front does and answers in place of the Handler, in the order
+it has over HTTP/1. No Handler sees such a value: one in a trailer still has
+its stream reset. For a request the framer still refuses, a NUL in a value or
+an upper-case field name among them, the server notes the stream's id, and the
+rest of its header block is read within the limits a valid one has. The client
+reads an answer's fields as it did.
+
+Over HTTP/1 a control byte in Expect, TE or Keep-Alive now leaves the field out
+too, as Render's edge does, where it got the empty 400.
+
+TestEdgeEndsALingeredConnection allows for a linger that starts a little before
+its answer is read: it failed at 999.5 ms of 1 s.
+---
+ src/net/http/edgeread.go                      |   6 +-
+ src/net/http/edgeread_test.go                 |   7 +-
+ src/net/http/edgerefusal.go                   |   6 +
+ src/net/http/edgerequest.go                   |  35 +--
+ src/net/http/edgereset_test.go                |   3 +-
+ src/net/http/http2.go                         |   2 +
+ src/net/http/internal/http2/api.go            |   3 +
+ src/net/http/internal/http2/edgevalue.go      |  86 ++++++
+ src/net/http/internal/http2/frame.go          |  32 ++-
+ src/net/http/internal/http2/server.go         |  24 +-
+ src/net/http/internal/http2/server_test.go    | 269 ++++++++++++++++--
+ .../http/internal/httpcommon/edgerefusal.go   |   3 +
+ .../http/internal/httpcommon/edgetarget.go    |  41 +++
+ .../http/internal/httpcommon/httpcommon.go    |   6 +
+ src/net/http/request.go                       |   2 +-
+ 15 files changed, 460 insertions(+), 65 deletions(-)
+ create mode 100644 src/net/http/internal/http2/edgevalue.go
+ create mode 100644 src/net/http/internal/httpcommon/edgetarget.go
+
+diff --git a/src/net/http/edgeread.go b/src/net/http/edgeread.go
+index cf3551bf..487ff19c 100644
+--- a/src/net/http/edgeread.go
++++ b/src/net/http/edgeread.go
+@@ -100,7 +100,9 @@ func edgeHTTP09Target(target string) bool {
+ //   - A NUL or a bare CR anywhere in a line gets the 400 page.
+ //   - A value holding any other control byte but a tab is left out, and
+ //     badValue reports it: Cloudflare answers the request with an empty 400
+-//     and keeps the connection (edgeRefuse).
++//     and keeps the connection (edgeRefuse). It drops Expect, TE and
++//     Keep-Alive unread, so one in their value is left out alone (bex
++//     w8-routine/566).
+ //   - A second line of a field the front reads once
+ //     (httpcommon.EdgeReadsOnce) gets the 400 page, a line whose value is
+ //     left out and a line with no colon counted, a line left out not
+@@ -156,6 +158,8 @@ func readEdgeHeader(tp *textproto.Reader, maxHeaders int64) (h Header, badValue
+ 				return nil, false, &unsupportedTEError{"unsupported transfer encoding: " + strconv.Quote(value)}
+ 			case "Connection":
+ 				h[key] = []string{"close"}
++			case "Expect", "Te", "Keep-Alive":
++				continue
+ 			}
+ 			badValue = true
+ 			continue
+diff --git a/src/net/http/edgeread_test.go b/src/net/http/edgeread_test.go
+index e1a0e382..62f6cce9 100644
+--- a/src/net/http/edgeread_test.go
++++ b/src/net/http/edgeread_test.go
+@@ -254,6 +254,7 @@ func TestEdgeReadsWhatCloudflareReads(t *testing.T) {
+ 		{"a space in a name", "GET / HTTP/1.1\r\nHost: a.example\r\nX Y: z\r\nX-After: 1\r\n\r\n", "a.example", Header{"X-After": {"1"}}},
+ 		{"a space before the colon", "GET / HTTP/1.1\r\nHost: a.example\r\nX-Foo : bar\r\nX-Foo\t: bar\r\n\r\n", "a.example", Header{}},
+ 		{"bytes a name may not hold", "GET / HTTP/1.1\r\nHost: a.example\r\nX@Y: z\r\nX(Y: z\r\nX\x01Y: z\r\nfoo\xffbar: z\r\n: empty\r\n\r\n", "a.example", Header{}},
++		{"a control byte in a field Cloudflare drops", "GET / HTTP/1.1\r\nHost: a.example\r\nExpect: 100-continue\x01\r\nTE: trailers\x7f\r\nKeep-Alive: \x01\r\nX-After: 1\r\n\r\n", "a.example", Header{"X-After": {"1"}}},
+ 		{"a line with no colon", "GET / HTTP/1.1\r\nHost: a.example\r\nXnocolon\r\nX bad\r\n\r\n", "a.example", Header{"Xnocolon": {""}}},
+ 		{"a folded line", "GET / HTTP/1.1\r\nHost: a.example\r\nX-V: a\r\n folded\r\n\tmore\r\n\r\n", "a.example", Header{"X-V": {"a"}}},
+ 		{"a first line that begins with a space", "GET / HTTP/1.1\r\n X-Lead: 1\r\nHost: a.example\r\n\r\n", "a.example", Header{}},
+@@ -300,6 +301,8 @@ func TestEdgeAnswersControlByteInValue(t *testing.T) {
+ 			{edgeRequestLine("GET / HTTP/1.1", "X-V: a\x01b"), ""},
+ 			{edgeRequestLine("GET / HTTP/1.1", "X-V: a\x7fb"), ""},
+ 			{edgeRequestLine("GET / HTTP/1.1", "X-V: a\x1bb", "X-After: 1"), ""},
++			{edgeRequestLine("GET / HTTP/1.1", "TE: trailers\x01", "X-V: a\x01b"), ""},
++			{edgeRequestLine("GET / HTTP/1.1", "Upgrade: a\x01"), ""},
+ 			{edgeRequestLine("PURGE / HTTP/1.1", "X-V: a\x01b"), ""},
+ 			{edgeRequestLine("GET /%e HTTP/1.1", "X-V: a\x01b"), ""},
+ 			{edgeRequestLine("GET / HTTP/1.1", "X-V: a\x01b", "CDN-Loop: cloudflare; loops=16"), ""},
+@@ -334,8 +337,8 @@ func TestEdgeAnswersControlByteInValue(t *testing.T) {
+ 			}
+ 			conn.Close()
+ 		}
+-		if n := served.Swap(0); n != 6 {
+-			t.Errorf("%s: the Handler served %d requests, want only the 6 that came next", l.name, n)
++		if n := served.Swap(0); n != 8 {
++			t.Errorf("%s: the Handler served %d requests, want only the 8 that came next", l.name, n)
+ 		}
+ 	}
+ 	addr := edgeReadServer(t, edgeReadListeners[1], h)
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index b3853146..78a745f7 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -112,6 +112,8 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	case front:
+ 	case r.Method == "TRACE":
+ 		code, body, front = StatusMethodNotAllowed, edgeNotAllowedPage, true
++	case refusal == httpcommon.BadCoding:
++		code, body, front = StatusNotImplemented, edgeNotImplementedPage, true
+ 	case r.edgeHTTPSPort:
+ 		body, front, teardown = edgePlainHTTPPage, true, edgeLinger
+ 	case r.edgeBothLengths:
+@@ -139,6 +141,7 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	case r.edgeBadValue:
+ 		body = ""
+ 		h.Del("Server")
++		order = edgeBadValueOrder
+ 		if r.edgeFramed {
+ 			h.Set("Connection", "close")
+ 			teardown = edgeCloseNow
+@@ -222,6 +225,9 @@ var (
+ 	edgeNoHostOrder = []string{"Date", "Content-Length", "Connection", "Cache-Control", "Referrer-Policy", "Expires", "CF-RAY"}
+ 	edgePurgeOrder  = []string{"Date", "Content-Type", "Content-Length", "Connection", "X-Frame-Options", "Cache-Control", "Expires", "Referrer-Policy", "Server", "CF-RAY"}
+ 	edgeFieldsOrder = []string{"Date", "Content-Length", "Connection", "Server", "Cache-Control", "CF-RAY"}
++	// The empty 400 of a control byte, whose order says over HTTP/2 that it
++	// comes before the request's body has ended (bex w8-routine/566).
++	edgeBadValueOrder = []string{"Date", "Content-Length", "Connection", "CF-RAY"}
+ )
+ 
+ // edgeOriginError replaces h, the header the handlers set for an answer
+diff --git a/src/net/http/edgerequest.go b/src/net/http/edgerequest.go
+index 36e651ee..0861b7bf 100644
+--- a/src/net/http/edgerequest.go
++++ b/src/net/http/edgerequest.go
+@@ -6,6 +6,7 @@ package http
+ 
+ import (
+ 	"net/http/internal/ascii"
++	"net/http/internal/httpcommon"
+ 	"strconv"
+ 	"strings"
+ )
+@@ -46,8 +47,8 @@ func edgeRequestLine(line string) (method, target, proto string, minor int, unre
+ 		case next == len(rest):
+ 			// No version: HTTP/0.9, a control byte in its target read
+ 			// as Cloudflare's front reads one.
+-			target, _ := edgeTarget(rest[:sp])
+-			return "", "", "", 0, &edgeUnread{http09: true, silent: strings.ContainsFunc(rest[:sp], isCTL),
++			target, _ := httpcommon.EdgeTarget(rest[:sp])
++			return "", "", "", 0, &edgeUnread{http09: true, silent: strings.ContainsFunc(rest[:sp], httpcommon.EdgeControl),
+ 				refused: method != "GET" || !edgeHTTP09Target(target)}
+ 		case rest[next] == 'H':
+ 			minor, code := edgeVersion(rest[next:])
+@@ -98,36 +99,6 @@ func edgeVersion(vers string) (minor, code int) {
+ 
+ func isDigit(c byte) bool { return '0' <= c && c <= '9' }
+ 
+-// isCTL reports whether r is a control byte Cloudflare's front reads in a
+-// target, one but a NUL or a CR.
+-func isCTL(r rune) bool { return r < ' ' && r != 0 && r != '\r' || r == 0x7f }
+-
+-// edgeTarget is target as Render's app receives it, a space in its path
+-// sent on as %20, and reports whether Cloudflare refuses it once its front
+-// has read it, with the empty 400 it gives a control byte in a header
+-// field's value: a space in the query, or a control byte anywhere. Such a
+-// byte is escaped too, so the target parses, and no Handler sees it.
+-func edgeTarget(target string) (string, bool) {
+-	if !strings.ContainsFunc(target, func(r rune) bool { return r == ' ' || isCTL(r) }) {
+-		return target, false
+-	}
+-	var b strings.Builder
+-	refused, query := false, false
+-	for i := 0; i < len(target); i++ {
+-		switch c := target[i]; {
+-		case c == ' ' && !query:
+-			b.WriteString("%20")
+-		case c == ' ' || isCTL(rune(c)):
+-			refused = true
+-			b.WriteString("%" + strconv.FormatUint(uint64(c)|0x100, 16)[1:])
+-		default:
+-			query = query || c == '?'
+-			b.WriteByte(c)
+-		}
+-	}
+-	return b.String(), refused
+-}
+-
+ // edgeFrame frames req, read by the edge, as Cloudflare's front frames a
+ // request body. Its first Transfer-Encoding field decides, the others left
+ // out: "chunked", in any case, a chunked body on HTTP/1.0 too, where Go's
+diff --git a/src/net/http/edgereset_test.go b/src/net/http/edgereset_test.go
+index 3c96aa6f..0edcc53f 100644
+--- a/src/net/http/edgereset_test.go
++++ b/src/net/http/edgereset_test.go
+@@ -134,7 +134,8 @@ func TestEdgeEndsALingeredConnection(t *testing.T) {
+ 			if row.later != "" {
+ 				took += linger / 2
+ 			}
+-			if end != row.end || row.lingers != (took >= linger) || took > 3*linger {
++			// The linger starts a little before the answer is read.
++			if end != row.end || row.lingers != (took >= linger*9/10) || took > 3*linger {
+ 				t.Errorf("%s: ended with %s after %v, want %s %s", what, end, took, row.end, map[bool]string{true: "after the linger", false: "before it"}[row.lingers])
+ 			}
+ 		}
+diff --git a/src/net/http/http2.go b/src/net/http/http2.go
+index b80b5064..a17fcff5 100644
+--- a/src/net/http/http2.go
++++ b/src/net/http/http2.go
+@@ -128,6 +128,7 @@ func http2ServerRequestFromRequest(req *Request) *http2.ServerRequest {
+ 		TLS:           req.TLS,
+ 		MultipartForm: req.MultipartForm,
+ 		EdgeRefusal:   req.edgeRefusal,
++		EdgeBadValue:  req.edgeBadValue,
+ 	}
+ }
+ 
+@@ -154,6 +155,7 @@ func (h http2Handler) ServeHTTP(w *http2.ResponseWriter, req *http2.ServerReques
+ 		TLS:           req.TLS,
+ 		MultipartForm: req.MultipartForm,
+ 		edgeRefusal:   req.EdgeRefusal,
++		edgeBadValue:  req.EdgeBadValue,
+ 	})
+ }
+ 
+diff --git a/src/net/http/internal/http2/api.go b/src/net/http/internal/http2/api.go
+index 141acf1c..9c11617c 100644
+--- a/src/net/http/internal/http2/api.go
++++ b/src/net/http/internal/http2/api.go
+@@ -153,6 +153,9 @@ type ServerRequest struct {
+ 	// EdgeRefusal is how the server answers a :path that does not parse
+ 	// (bex, w8-routine/m993).
+ 	EdgeRefusal httpcommon.EdgeRefusal
++	// EdgeBadValue reports that a field's value holds a control byte, or
++	// the :path one or a space in its query (bex, w8-routine/566).
++	EdgeBadValue bool
+ }
+ 
+ // ConnState is identical to net/http.ConnState.
+diff --git a/src/net/http/internal/http2/edgevalue.go b/src/net/http/internal/http2/edgevalue.go
+new file mode 100644
+index 00000000..95d188c1
+--- /dev/null
++++ b/src/net/http/internal/http2/edgevalue.go
+@@ -0,0 +1,86 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2
++
++import (
++	"net/http/internal/httpcommon"
++	"strings"
++
++	"golang.org/x/net/http/httpguts"
++)
++
++// bex: Render's edge, Cloudflare, resets the stream of a request with a NUL,
++// a CR or an LF in a field's value and reads any other control byte as its
++// front does over HTTP/1, so the request gets an answer and its connection
++// serves on. Go's framer reset the stream for every one, before the server had
++// seen the stream's id, so the DATA of the request's body then ended the
++// connection, and the other requests on it (bex w8-routine/566,
++// docs/render-artifacts/edge-headers.md).
++
++// edgeControls reports whether value, one that is no valid field value, holds
++// no fault but control bytes Cloudflare's front reads.
++func edgeControls(value string) bool { return !strings.ContainsAny(value, "\x00\r\n") }
++
++// edgeReadControls reads the fields of f, one of whose values holds a control
++// byte, as Cloudflare's front reads them, and returns how the edge answers the
++// request in place of the Handler, if it does: with the front's 400 page for a
++// control byte in the method, the scheme, the host or the Content-Length, its
++// 501 page for one in a Transfer-Encoding, and, badValue, the empty 400 for one
++// in any other field. Expect, TE, Keep-Alive and Upgrade it leaves out, as
++// Cloudflare drops them unread over HTTP/2. No control byte is left in f's
++// fields but in the :path, which httpcommon.EdgeTarget reads. A field with an
++// empty value stays where one held a control byte, to count among those the
++// front reads once (httpcommon.EdgeReadsOnce).
++func edgeReadControls(f *MetaHeadersFrame) (refusal httpcommon.EdgeRefusal, badValue bool) {
++	fields := f.Fields[:0]
++	for _, hf := range f.Fields {
++		if httpguts.ValidHeaderFieldValue(hf.Value) {
++			fields = append(fields, hf)
++			continue
++		}
++		switch hf.Name {
++		case ":path":
++		// Any valid value will do for these three: the page is the answer.
++		case ":method":
++			refusal, hf.Value = httpcommon.BadTarget, "GET"
++		case ":scheme":
++			refusal, hf.Value = httpcommon.BadTarget, "https"
++		case ":authority":
++			refusal, hf.Value = httpcommon.BadTarget, ""
++		case "host", "content-length":
++			refusal = httpcommon.BadTarget
++			continue
++		case "transfer-encoding":
++			if refusal != httpcommon.BadTarget {
++				refusal = httpcommon.BadCoding
++			}
++			continue
++		case "expect", "te", "keep-alive", "upgrade":
++			continue
++		default:
++			badValue = true
++			hf.Value = ""
++		}
++		fields = append(fields, hf)
++	}
++	f.Fields = fields
++	return refusal, badValue
++}
++
++// edgeOpened notes that the client has opened the stream of f, whose fields
++// the framer refused, so that what it sends on the stream after the reset is
++// read as on any other that is closed.
++func (sc *serverConn) edgeOpened(f *MetaHeadersFrame) {
++	sc.serveG.check()
++	if id := f.StreamID; id%2 == 1 && id > sc.maxClientStreamID {
++		sc.maxClientStreamID = id
++	}
++}
++
++// edgeRefuses reports whether the edge answers req in place of the Handler,
++// and so whatever connection-specific fields it has.
++func edgeRefuses(req *ServerRequest) bool {
++	return req.EdgeBadValue || req.EdgeRefusal != httpcommon.NoEdgeRefusal
++}
+diff --git a/src/net/http/internal/http2/frame.go b/src/net/http/internal/http2/frame.go
+index d96472dc..24025f51 100644
+--- a/src/net/http/internal/http2/frame.go
++++ b/src/net/http/internal/http2/frame.go
+@@ -339,6 +339,13 @@ type Framer struct {
+ 	// If the limit is hit, MetaHeadersFrame.Truncated is set true.
+ 	MaxHeaderValueCount int
+ 
++	// edgeServer has ReadFrame read a request's fields as bex's edge does
++	// (bex, edgevalue.go): a value may hold a control byte but a NUL, a CR
++	// or an LF, which MetaHeadersFrame.edgeControls reports, and the rest
++	// of a block with a field the framer refuses is read, within the
++	// limits, and not a connection error.
++	edgeServer bool
++
+ 	// TODO: track which type of frame & with which flags was sent
+ 	// last. Then return an error (unless AllowIllegalWrites) if
+ 	// we're in the middle of a header block and a
+@@ -1622,6 +1629,10 @@ type MetaHeadersFrame struct {
+ 	// and Fields is incomplete. The hpack decoder state is still
+ 	// valid, however.
+ 	Truncated bool
++
++	// edgeControls reports that a value in Fields holds a control byte
++	// (bex, Framer.edgeServer).
++	edgeControls bool
+ }
+ 
+ // PseudoValue returns the given pseudo header field's value.
+@@ -1740,8 +1751,12 @@ func (fr *Framer) readMetaFrame(hf *HeadersFrame) (Frame, error) {
+ 			fr.debugReadLoggerf("http2: decoded hpack field %+v", hf)
+ 		}
+ 		if !httpguts.ValidHeaderFieldValue(hf.Value) {
+-			// Don't include the value in the error, because it may be sensitive.
+-			invalid = headerFieldValueError(hf.Name)
++			if fr.edgeServer && edgeControls(hf.Value) {
++				mh.edgeControls = true // bex
++			} else {
++				// Don't include the value in the error, because it may be sensitive.
++				invalid = headerFieldValueError(hf.Name)
++			}
+ 		}
+ 		isPseudo := strings.HasPrefix(hf.Name, ":")
+ 		if isPseudo {
+@@ -1755,7 +1770,7 @@ func (fr *Framer) readMetaFrame(hf *HeadersFrame) (Frame, error) {
+ 			}
+ 		}
+ 
+-		if invalid != nil {
++		if invalid != nil && !fr.edgeServer {
+ 			hdec.SetEmitEnabled(false)
+ 			return
+ 		}
+@@ -1785,6 +1800,9 @@ func (fr *Framer) readMetaFrame(hf *HeadersFrame) (Frame, error) {
+ 			return
+ 		}
+ 		budget.remainSize -= size
++		if invalid != nil {
++			return // bex: counted, for the block's size
++		}
+ 
+ 		mh.Fields = append(mh.Fields, hf)
+ 	})
+@@ -1814,8 +1832,8 @@ func (fr *Framer) readMetaFrame(hf *HeadersFrame) (Frame, error) {
+ 
+ 		// Also close the connection after any CONTINUATION frame following an
+ 		// invalid header, since we stop tracking the size of the headers after
+-		// an invalid one.
+-		if invalid != nil {
++		// an invalid one. bex: the edge's server tracks it still.
++		if invalid != nil && !fr.edgeServer {
+ 			if VerboseLogs {
+ 				log.Printf("http2: invalid header: %v", invalid)
+ 			}
+@@ -1849,14 +1867,14 @@ func (fr *Framer) readMetaFrame(hf *HeadersFrame) (Frame, error) {
+ 		if VerboseLogs {
+ 			log.Printf("http2: invalid header: %v", invalid)
+ 		}
+-		return nil, StreamError{mh.StreamID, ErrCodeProtocol, invalid}
++		return mh, StreamError{mh.StreamID, ErrCodeProtocol, invalid}
+ 	}
+ 	if err := mh.checkPseudos(); err != nil {
+ 		fr.errDetail = err
+ 		if VerboseLogs {
+ 			log.Printf("http2: invalid pseudo headers: %v", err)
+ 		}
+-		return nil, StreamError{mh.StreamID, ErrCodeProtocol, err}
++		return mh, StreamError{mh.StreamID, ErrCodeProtocol, err}
+ 	}
+ 	return mh, nil
+ }
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index 938478ab..533e4cbb 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -312,6 +312,7 @@ func (s *Server) serveConn(c net.Conn, opts *ServeConnOpts, newf func(*serverCon
+ 	fr.ReadMetaHeaders = hpack.NewDecoder(uint32(conf.MaxDecoderHeaderTableSize), nil)
+ 	fr.MaxHeaderListSize = sc.maxHeaderListSize()
+ 	fr.MaxHeaderValueCount = sc.hs.MaxHeaderValueCount()
++	fr.edgeServer = true // bex
+ 	fr.SetMaxReadFrameSize(uint32(conf.MaxReadFrameSize))
+ 	sc.framer = fr
+ 
+@@ -1419,6 +1420,9 @@ func (sc *serverConn) processFrameFromReader(res readFrameResult) bool {
+ 
+ 	switch ev := err.(type) {
+ 	case StreamError:
++		if mh, ok := res.f.(*MetaHeadersFrame); ok && res.err != nil {
++			sc.edgeOpened(mh) // bex
++		}
+ 		sc.resetStream(ev)
+ 		return true
+ 	case goAwayFlowError:
+@@ -1994,7 +1998,7 @@ func (sc *serverConn) processHeaders(f *MetaHeadersFrame) error {
+ 	if f.Truncated {
+ 		// Their header list was too long. Send a 431 error.
+ 		handler = handleHeaderListTooLong
+-	} else if err := checkValidHTTP2RequestHeaders(req.Header); err != nil {
++	} else if err := checkValidHTTP2RequestHeaders(req.Header); err != nil && !edgeRefuses(req) {
+ 		handler = serve400Handler{err}.ServeHTTP
+ 	}
+ 
+@@ -2042,6 +2046,9 @@ func (st *stream) processTrailerHeaders(f *MetaHeadersFrame) error {
+ 	if len(f.PseudoFields()) > 0 {
+ 		return sc.countError("trailers_pseudo", streamError(st.id, ErrCodeProtocol))
+ 	}
++	if f.edgeControls { // bex: none reaches a Handler
++		return sc.countError("trailers_control", streamError(st.id, ErrCodeProtocol))
++	}
+ 	if f.Truncated {
+ 		return sc.countError("trailers_too_large", streamError(st.id, ErrCodeProtocol))
+ 	}
+@@ -2139,6 +2146,12 @@ func (sc *serverConn) newStream(id, pusherID uint32, state streamState, priority
+ func (sc *serverConn) newWriterAndRequest(st *stream, f *MetaHeadersFrame) (*responseWriter, *ServerRequest, error) {
+ 	sc.serveG.check()
+ 
++	var refusal httpcommon.EdgeRefusal
++	var badValue bool
++	if f.edgeControls {
++		refusal, badValue = edgeReadControls(f) // bex
++	}
++
+ 	rp := httpcommon.ServerRequestParam{
+ 		Method:    f.PseudoValue("method"),
+ 		Scheme:    f.PseudoValue("scheme"),
+@@ -2187,6 +2200,12 @@ func (sc *serverConn) newWriterAndRequest(st *stream, f *MetaHeadersFrame) (*res
+ 	if err != nil {
+ 		return nil, nil, err
+ 	}
++	// bex: the front's 400 page, for a path it refuses too, comes ahead of
++	// its 501 page, and both ahead of the empty 400.
++	if refusal != httpcommon.NoEdgeRefusal && req.EdgeRefusal != httpcommon.BadTarget {
++		req.EdgeRefusal = refusal
++	}
++	req.EdgeBadValue = req.EdgeBadValue || badValue
+ 	bodyOpen := !f.StreamEnded()
+ 	if clens, ok := rp.Header["Content-Length"]; ok {
+ 		if cl, err := strconv.ParseUint(clens[0], 10, 63); err == nil {
+@@ -2248,7 +2267,8 @@ func (sc *serverConn) newWriterAndRequestNoBody(st *stream, rp httpcommon.Server
+ 		Body:       st.reqBody,
+ 		Trailer:    res.Trailer,
+ 
+-		EdgeRefusal: res.EdgeRefusal,
++		EdgeRefusal:  res.EdgeRefusal,
++		EdgeBadValue: res.EdgeBadValue,
+ 	}
+ 	return rw, &rw.rws.req, nil
+ }
+diff --git a/src/net/http/internal/http2/server_test.go b/src/net/http/internal/http2/server_test.go
+index ea003c22..03d746ba 100644
+--- a/src/net/http/internal/http2/server_test.go
++++ b/src/net/http/internal/http2/server_test.go
+@@ -1037,10 +1037,6 @@ func TestServer_Request_Reject_HeaderFieldValueCR(t *testing.T) {
+ 	testRejectRequest(t, func(st *serverTester) { st.bodylessReq1("foo", "has\rcarriage") })
+ }
+ 
+-func TestServer_Request_Reject_HeaderFieldValueDEL(t *testing.T) {
+-	testRejectRequest(t, func(st *serverTester) { st.bodylessReq1("foo", "has\x7fdel") })
+-}
+-
+ func TestServer_Request_Reject_Pseudo_Missing_method(t *testing.T) {
+ 	testRejectRequest(t, func(st *serverTester) { st.bodylessReq1(":method", "") })
+ }
+@@ -4772,23 +4768,25 @@ func testServerContinuationAfterInvalidHeader(t *testing.T) {
+ 	st.fr.WriteContinuation(1, true, st.encodeHeaderRaw(
+ 		"x-valid-header", "1",
+ 	))
++	st.sync()
+ 
+-	var sawGoAway bool
+-	for {
+-		f := st.readFrame()
+-		if f == nil {
+-			break
+-		}
+-		switch f.(type) {
+-		case *GoAwayFrame:
+-			sawGoAway = true
+-		case *HeadersFrame:
+-			t.Fatalf("received HEADERS frame; want GOAWAY")
+-		}
+-	}
+-	if !sawGoAway {
+-		t.Errorf("connection closed with no GOAWAY frame; want one")
++	// bex: the size of the rest of the block is still tracked, so the stream
++	// is reset, as on Render's edge, where Go ended the connection
++	// (w8-routine/566).
++	st.wantRSTStream(1, ErrCodeProtocol)
++	st.wantIdle()
++
++	// A block past the limit ends the connection, as a valid one does.
++	st.writeHeaders(HeadersFrameParam{
++		StreamID:      3,
++		BlockFragment: st.encodeHeader("x-invalid-header", "\x00"),
++		EndStream:     true,
++	})
++	for range 200 {
++		st.fr.WriteContinuation(3, false, st.encodeHeaderRaw("x-valid-header", strings.Repeat("a", 16000)))
+ 	}
++	st.sync()
++	st.wantGoAway(3, ErrCodeProtocol)
+ }
+ 
+ // Issue 67036: A stream error should result in the handler's request context being canceled.
+@@ -5598,6 +5596,239 @@ func testServerResetsDataPastTheBody(t *testing.T) {
+ 	}
+ }
+ 
++// A control byte but a NUL, a CR or an LF in a field's value gets Cloudflare's
++// empty 400 over HTTP/2 as over HTTP/1.1, after the front's 400 page, TRACE's
++// 405 and the 501 page and ahead of PURGE, a CDN-Loop past 16 and a cut-short
++// escape, as do one in the :path, a tab too, and a space in its query. One in
++// the method, the scheme, the host or the Content-Length gets the front's 400
++// page, one in a Transfer-Encoding its 501 page, and one in a field Cloudflare
++// drops is left out. Each comes ahead of the request's body, whose stream then
++// takes the rest of it in silence, and the connection serves its other streams
++// (bex, w8-routine/566).
++func TestServerAnswersAControlByteInAValue(t *testing.T) {
++	synctest.Test(t, testServerAnswersAControlByteInAValue)
++}
++func testServerAnswersAControlByteInAValue(t *testing.T) {
++	var got http.Header
++	hold := make(chan bool)
++	release := sync.OnceFunc(func() { close(hold) })
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path == "/held" {
++			<-hold
++			return
++		}
++		got = r.Header.Clone()
++		got.Set("Path", r.RequestURI)
++	})
++	defer st.Close()
++	defer release()
++	st.greet()
++	id := uint32(1)
++	request := func(end bool, header ...string) {
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeader(header...),
++			EndStream:     end,
++			EndHeaders:    true,
++		})
++	}
++	// The server gives a few bytes back to the connection's window with the
++	// next frame that has more.
++	owed := uint32(0)
++	// A request in flight on the connection throughout.
++	request(true, ":path", "/held")
++	st.wantIdle()
++	const ctl = "a\x01b"
++	for _, tt := range []struct {
++		name, status string // status "400" for the empty 400, "400 page" for the front's
++		header       []string
++	}{
++		{"0x01", "400", []string{"x-v", ctl}},
++		{"0x7f", "400", []string{"x-v", "a\x7fb"}},
++		{"0x1f alone", "400", []string{"x-v", "\x1f"}},
++		{"two", "400", []string{"x-v", ctl, "x-w", ctl}},
++		{"in the cookie", "400", []string{"cookie", ctl}},
++		{"in a Connection", "400", []string{"connection", "close\x01"}},
++		{"in a Trailer", "400", []string{"trailer", ctl}},
++		{"beside a Connection", "400", []string{"connection", "close", "x-v", ctl}},
++		{"beside a TE that holds one", "400", []string{"te", "trailers\x01", "x-v", ctl}},
++		{"HEAD", "400", []string{":method", "HEAD", "x-v", ctl}},
++		{"PURGE", "400", []string{":method", "PURGE", "x-v", ctl}},
++		{"a CDN-Loop past 16", "400", []string{"cdn-loop", "cloudflare; loops=16", "x-v", ctl}},
++		{"a cut-short escape", "400", []string{":path", "/%e", "x-v", ctl}},
++		{"TRACE", "405", []string{":method", "TRACE", "x-v", ctl}},
++		{"a method the front refuses", "400 page", []string{":method", "get", "x-v", ctl}},
++		{"a bad escape", "400 page", []string{":path", "/%zz", "x-v", ctl}},
++		{"a NUL in the path", "400 page", []string{":path", "/a%00b", "x-v", ctl}},
++		{"a field read once, twice", "400 page", []string{"if-none-match", "a", "if-none-match", "b", "x-v", ctl}},
++		{"a field read once, twice, one with it", "400 page", []string{"if-none-match", "a", "if-none-match", ctl}},
++		{"in the path", "400", []string{":path", "/a\x01b"}},
++		{"in the query", "400", []string{":path", "/a?\x7f"}},
++		{"a tab in the path", "400", []string{":path", "/a\tb"}},
++		{"a space in the query", "400", []string{":path", "/a?b c"}},
++		{"in the path of a PURGE", "400", []string{":method", "PURGE", ":path", "/a\x01b"}},
++		{"in a path with a NUL", "400 page", []string{":path", "/a%00b\x01"}},
++		{"in a path that climbs", "400 page", []string{":path", "/../a\x01"}},
++		{"in a path with a bad escape", "400 page", []string{":path", "/%zz\x01"}},
++		{"in a path that is none", "400 page", []string{":path", "\x01"}},
++		{"in the path of a TRACE", "405", []string{":method", "TRACE", ":path", "/a\x01b"}},
++		{"in the method", "400 page", []string{":method", "GE\x01T"}},
++		{"in HEAD", "400 page", []string{":method", "HEAD\x01"}},
++		{"in the scheme", "400 page", []string{":scheme", "https\x01"}},
++		{"in the authority", "400 page", []string{":authority", "example.com\x01"}},
++		{"in the authority of a TRACE", "400 page", []string{":method", "TRACE", ":authority", "example.com\x01"}},
++		{"in a Host", "400 page", []string{"host", "example.com\x01"}},
++		{"in a Content-Length", "400 page", []string{"content-length", "3\x01"}},
++		{"in a Transfer-Encoding", "501", []string{"transfer-encoding", "chunked\x01"}},
++		{"in a Transfer-Encoding of a PURGE", "501", []string{":method", "PURGE", "transfer-encoding", "chunked\x01", "x-v", ctl}},
++		{"in a Transfer-Encoding of a TRACE", "405", []string{":method", "TRACE", "transfer-encoding", "chunked\x01"}},
++		{"in a Transfer-Encoding beside a bad escape", "400 page", []string{":path", "/%zz", "transfer-encoding", "chunked\x01"}},
++		{"in a Transfer-Encoding after a Host with one", "400 page", []string{"host", "a\x01", "transfer-encoding", "chunked\x01"}},
++	} {
++		page := map[string]int{"400 page": 155, "405": 155, "501": 163}[tt.status]
++		for _, body := range []bool{false, true} {
++			t.Logf("%s, body %v", tt.name, body)
++			id += 2
++			request(!body, tt.header...)
++			want := http.Header{":status": {tt.status[:3]}, "content-length": {strconv.Itoa(page)}, "server": nil, "content-type": nil}
++			if page > 0 {
++				want["server"], want["content-type"], want["cf-ray"] = []string{"cloudflare"}, []string{"text/html"}, []string{"-"}
++			}
++			st.wantHeaders(wantHeader{streamID: id, endStream: page == 0, header: want})
++			if page > 0 {
++				st.wantData(wantData{streamID: id, endStream: true, size: page})
++			}
++			if body {
++				st.wantWindowUpdate(id, 1<<31-1-1<<20)
++				st.writeData(id, false, make([]byte, 16384))
++				st.wantWindowUpdate(0, 16384+owed)
++				st.writeData(id, true, []byte("abc"))
++				owed = 3
++			}
++			st.wantIdle()
++		}
++		if got != nil {
++			t.Fatalf("%s: the Handler served %v", tt.name, got)
++		}
++		id += 2
++		request(true, ":path", "/next")
++		st.wantHeaders(wantHeader{streamID: id, endStream: true, header: http.Header{":status": {"200"}}})
++		got = nil
++	}
++	// Fields Cloudflare drops.
++	id += 2
++	request(true, ":path", "/a b", "te", "trailers\x01", "expect", "100-continue\x01", "keep-alive", ctl, "upgrade", ctl, "x-v", "a\tb")
++	st.wantHeaders(wantHeader{streamID: id, endStream: true, header: http.Header{":status": {"200"}}})
++	if want := (http.Header{"X-V": {"a\tb"}, "Path": {"/a%20b"}}); !reflect.DeepEqual(got, want) {
++		t.Errorf("the Handler read %q, want %q", got, want)
++	}
++	release()
++	st.wantHeaders(wantHeader{streamID: 1, endStream: true, header: http.Header{":status": {"200"}}})
++}
++
++// A control byte in a trailer's value reaches no Handler: the stream is reset,
++// as Go's server resets it (bex, w8-routine/566).
++func TestServerResetsAControlByteInATrailer(t *testing.T) {
++	synctest.Test(t, testServerResetsAControlByteInATrailer)
++}
++func testServerResetsAControlByteInATrailer(t *testing.T) {
++	var trailer http.Header
++	var readErr error
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		_, readErr = io.Copy(io.Discard, r.Body)
++		trailer = r.Trailer
++	})
++	defer st.Close()
++	st.greet()
++	st.writeHeaders(HeadersFrameParam{
++		StreamID:      1,
++		BlockFragment: st.encodeHeader(":method", "POST", "trailer", "x-t"),
++		EndHeaders:    true,
++	})
++	st.writeData(1, false, []byte("abc"))
++	st.writeHeaders(HeadersFrameParam{
++		StreamID:      1,
++		BlockFragment: st.encodeHeaderRaw("x-t", "a\x01b"),
++		EndStream:     true,
++		EndHeaders:    true,
++	})
++	st.wantRSTStream(1, ErrCodeProtocol)
++	st.wantIdle()
++	if readErr == nil || len(trailer["X-T"]) != 0 {
++		t.Errorf("the Handler read the trailer %q, and its body's end with %v", trailer, readErr)
++	}
++}
++
++// A request whose fields the server cannot read, such as one with a NUL or a
++// line end in a value, has its stream reset with PROTOCOL_ERROR, and what the
++// client sends on that stream after it, the body among it, draws no frame, as
++// on Render's edge, where it ended the connection and its other streams with
++// it: the server had not noted the stream. A new request on that stream, or a
++// lower one, ends the connection, as on Render's edge (bex, w8-routine/566).
++func TestServerNotesTheStreamOfFieldsItCannotRead(t *testing.T) {
++	synctest.Test(t, testServerNotesTheStreamOfFieldsItCannotRead)
++}
++func testServerNotesTheStreamOfFieldsItCannotRead(t *testing.T) {
++	hold := make(chan bool)
++	release := sync.OnceFunc(func() { close(hold) })
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path == "/held" {
++			<-hold
++		}
++	})
++	defer st.Close()
++	defer release()
++	st.greet()
++	id := uint32(1)
++	request := func(end bool, header ...string) {
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeader(header...),
++			EndStream:     end,
++			EndHeaders:    true,
++		})
++	}
++	request(true, ":path", "/held")
++	owed := uint32(0) // given back to the connection's window with the next frame
++	for _, header := range [][]string{
++		{"x-v", "a\x00b"},
++		{"x-v", "a\nb"},
++		{"x-v", "a\rb"},
++		{"x-v", "a\x01b", "x-w", "a\x00b"},
++		{"x-v", "a\x00b", "x-w", "a\x01b"},
++		{"x-v", "a\x01\x00"},
++		{"x-v", "a\x01b", "X-Upper", "a"},
++		{":path", "/a\nb"},
++		{":method", "GE\x00T"},
++		{":unknown", "a"},
++	} {
++		t.Logf("%q", header)
++		for range 2 {
++			id += 2
++			request(false, header...)
++			st.wantRSTStream(id, ErrCodeProtocol)
++			st.writeData(id, false, make([]byte, 16384))
++			st.wantWindowUpdate(0, 16384+owed)
++			st.writeData(id, true, []byte("abc"))
++			owed = 3
++			st.writeWindowUpdate(id, 1)
++			st.writeRSTStream(id, ErrCodeCancel)
++			st.wantIdle()
++		}
++		id += 2
++		request(true)
++		st.wantHeaders(wantHeader{streamID: id, endStream: true, header: http.Header{":status": {"200"}}})
++	}
++	release()
++	st.wantHeaders(wantHeader{streamID: 1, endStream: true, header: http.Header{":status": {"200"}}})
++	id += 4
++	request(true, "x-v", "a\x00b")
++	st.wantRSTStream(id, ErrCodeProtocol)
++	id -= 2
++	request(true)
++	st.wantGoAway(id+2, ErrCodeProtocol)
++}
++
+ // Render's edge writes no 100 Continue over HTTP/2, ahead of an app's answer
+ // either. A Handler that calls the function the server gives a request that
+ // asks for one, under "Edge No Continue" in its context, reads the body with
+diff --git a/src/net/http/internal/httpcommon/edgerefusal.go b/src/net/http/internal/httpcommon/edgerefusal.go
+index 742aab62..4d55d361 100644
+--- a/src/net/http/internal/httpcommon/edgerefusal.go
++++ b/src/net/http/internal/httpcommon/edgerefusal.go
+@@ -20,6 +20,9 @@ const (
+ 	// short, as in /100% or /%e. Cloudflare passes such a target on, and
+ 	// Render's proxy cannot parse it either.
+ 	CutEscape
++	// BadCoding: Cloudflare's own 501 page, for a transfer coding it does
++	// not know. Over HTTP/1 the server answers it as it reads the request.
++	BadCoding
+ )
+ 
+ // UnparsedTarget is the refusal for target, which url.ParseRequestURI
+diff --git a/src/net/http/internal/httpcommon/edgetarget.go b/src/net/http/internal/httpcommon/edgetarget.go
+new file mode 100644
+index 00000000..044b3f2c
+--- /dev/null
++++ b/src/net/http/internal/httpcommon/edgetarget.go
+@@ -0,0 +1,41 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httpcommon
++
++import (
++	"strconv"
++	"strings"
++)
++
++// EdgeControl reports whether r is a control byte Cloudflare's front reads in
++// a request, one but a NUL or a CR.
++func EdgeControl(r rune) bool { return r < ' ' && r != 0 && r != '\r' || r == 0x7f }
++
++// EdgeTarget is target as Render's app receives it, a space in its path
++// sent on as %20, and reports whether Cloudflare refuses it once its front
++// has read it, with the empty 400 it gives a control byte in a header
++// field's value: a space in the query, or a control byte anywhere. Such a
++// byte is escaped too, so the target parses, and no Handler sees it (bex
++// w8-routine/m997, and over HTTP/2 w8-routine/566).
++func EdgeTarget(target string) (string, bool) {
++	if !strings.ContainsFunc(target, func(r rune) bool { return r == ' ' || EdgeControl(r) }) {
++		return target, false
++	}
++	var b strings.Builder
++	refused, query := false, false
++	for i := 0; i < len(target); i++ {
++		switch c := target[i]; {
++		case c == ' ' && !query:
++			b.WriteString("%20")
++		case c == ' ' || EdgeControl(rune(c)):
++			refused = true
++			b.WriteString("%" + strconv.FormatUint(uint64(c)|0x100, 16)[1:])
++		default:
++			query = query || c == '?'
++			b.WriteByte(c)
++		}
++	}
++	return b.String(), refused
++}
+diff --git a/src/net/http/internal/httpcommon/httpcommon.go b/src/net/http/internal/httpcommon/httpcommon.go
+index 3c7a7330..a445f85f 100644
+--- a/src/net/http/internal/httpcommon/httpcommon.go
++++ b/src/net/http/internal/httpcommon/httpcommon.go
+@@ -553,6 +553,9 @@ type ServerRequestResult struct {
+ 	// and a request that repeats a field the edge reads once: BadTarget
+ 	// (bex, w8-routine/544).
+ 	EdgeRefusal EdgeRefusal
++	// EdgeBadValue reports that Cloudflare refuses the :path once its front
++	// has read it (EdgeTarget; bex, w8-routine/566).
++	EdgeBadValue bool
+ 
+ 	// If the request should be rejected, this is a short string suitable for passing
+ 	// to the http2 package's CountError function.
+@@ -611,6 +614,7 @@ func NewServerRequest(rp ServerRequestParam) ServerRequestResult {
+ 	var url_ *url.URL
+ 	var requestURI string
+ 	var refusal EdgeRefusal
++	var badValue bool
+ 	if rp.Method == "CONNECT" && rp.Protocol == "" {
+ 		url_ = &url.URL{Host: rp.Authority}
+ 		requestURI = rp.Authority // mimic HTTP/1 server behavior
+@@ -624,6 +628,7 @@ func NewServerRequest(rp ServerRequestParam) ServerRequestResult {
+ 		}
+ 
+ 		var err error
++		rp.Path, badValue = EdgeTarget(rp.Path) // bex: as over HTTP/1
+ 		url_, err = url.ParseRequestURI(rp.Path)
+ 		switch {
+ 		case rp.Path[0] != '/' && rp.Path != "*":
+@@ -643,5 +648,6 @@ func NewServerRequest(rp ServerRequestParam) ServerRequestResult {
+ 		RequestURI:    requestURI,
+ 		Trailer:       trailer,
+ 		EdgeRefusal:   refusal,
++		EdgeBadValue:  badValue,
+ 	}
+ }
+diff --git a/src/net/http/request.go b/src/net/http/request.go
+index a8c54391..67b6cbd6 100644
+--- a/src/net/http/request.go
++++ b/src/net/http/request.go
+@@ -1187,7 +1187,7 @@ func readRequestLimit(b *bufio.Reader, maxHeaders int64, edge bool) (req *Reques
+ 	method = req.Method
+ 	if edge {
+ 		// bex: the target as Render's app receives it (w8-routine/m997).
+-		req.RequestURI, req.edgeBadValue = edgeTarget(req.RequestURI)
++		req.RequestURI, req.edgeBadValue = httpcommon.EdgeTarget(req.RequestURI)
+ 	}
+ 	rawurl := req.RequestURI
+ 	if !edge {

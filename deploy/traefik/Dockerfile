@@ -294,6 +294,16 @@
 # places they read there, by whether the app named a length, which
 # traefik-patches/0023 marks (w8-routine/563).
 #
+# patches/0038-net-http-answer-a-control-byte-in-a-field-s-value-over-http-2-as-render-s-edge-does.patch
+# has Go's HTTP/2 server read a control byte in a field's value as it does over
+# HTTP/1, where it reset the stream before it had noted the stream's id, so the
+# request's body then ended the connection and the other requests on it: the
+# empty 400, for a tab in the path and a space in the query too, or the front's
+# 400 page for one in the method, the scheme, the host or the Content-Length
+# and its 501 page for one in a Transfer-Encoding. A NUL, a CR and an LF still
+# reset the stream, whose id the server now notes. A control byte in Expect, TE
+# or Keep-Alive leaves the field out, over HTTP/1 too (w8-routine/566).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
