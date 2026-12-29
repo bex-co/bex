@@ -95,8 +95,14 @@ func (r *KeyValueReconciler) setKeyValuePublicCertificate(ctx context.Context, k
 		cond.Status = metav1.ConditionFalse
 		cert := &unstructured.Unstructured{}
 		cert.SetGroupVersionKind(certManagerCertificateGVK)
+		key := client.ObjectKey{Namespace: kv.Namespace, Name: keyValueTLSName(kv)}
 		// A Certificate not in the cache yet reads as still issuing.
-		if err := r.Get(ctx, client.ObjectKey{Namespace: kv.Namespace, Name: keyValueTLSName(kv)}, cert); err == nil && certificateReady(cert) {
+		issued := r.Get(ctx, key, cert) == nil && certificateReady(cert)
+		if !issued && r.WildcardTLSSecret.Name != "" {
+			// A read error reads as still issuing too.
+			_, issued, _ = holdsWildcardTLS(ctx, r.secretClient(), key)
+		}
+		if issued {
 			cond.Reason, cond.Message = "ListenerStarting", "the certificate is issued; the external TLS listener is opening"
 		} else {
 			cond.Reason, cond.Message = certificateIssuance(cert)

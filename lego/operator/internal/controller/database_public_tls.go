@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -85,12 +86,14 @@ import (
 // certificates in the 168h before 02:23, then one per refill), and every
 // database created into the empty bucket kept CNPG's private CA for hours,
 // because cert-manager backs a failed Certificate off 1h, 2h, 4h … up to 32h.
-// The lasting fix is one *.db.bex.co wildcard over DNS-01, which needs a
-// Cloudflare token with DNS edit on the bex.co zone (ADR009 § Publicly trusted
-// server certificates). Meanwhile the PublicCertificateReady condition names a
-// rate-limited or failed issuance, bex-api reports it as externalCertificate
-// "failed", and bex_datastore_public_certificate_pending_seconds feeds the
+// The PublicCertificateReady condition names a rate-limited or failed issuance,
+// bex-api reports it as externalCertificate "failed", and
+// bex_datastore_public_certificate_pending_seconds feeds the
 // PublicCertificatePendingTooLong alert.
+//
+// With WildcardTLSSecret set, a public Database orders nothing: its Secret is a
+// copy of the platform's *.db.bex.co wildcard (wildcard_tls.go) and everything
+// after the Secret is the same.
 const (
 	dbPublicTLSSuffix = "-public-tls"
 	dbPublicCASuffix  = "-public-ca"
@@ -119,7 +122,8 @@ func clusterIssuerRef(name string) map[string]any {
 
 // databasePublicTLS is what one reconcile resolved about the public certificate.
 type databasePublicTLS struct {
-	// wanted: the Database is public and an issuer is configured.
+	// wanted: the Database is public and publicly trusted certificates are
+	// configured.
 	wanted bool
 	// wired: the Cluster spec should name the public TLS + CA Secrets.
 	wired   bool
@@ -141,6 +145,12 @@ func databasePublicCertificateSpec(db *appv1alpha1.Database, names []string, iss
 	}
 }
 
+// publicCertificatesConfigured reports whether public Databases get publicly
+// trusted certificates on this cluster, whichever way they come.
+func (r *DatabaseReconciler) publicCertificatesConfigured() bool {
+	return r.PublicCertIssuer != "" || r.WildcardTLSSecret.Name != ""
+}
+
 // clusterNamesPublicTLS reports whether the live Cluster's spec or CNPG's
 // observed status names this Database's public TLS Secret.
 func clusterNamesPublicTLS(db *appv1alpha1.Database, cluster *unstructured.Unstructured, field ...string) bool {
@@ -156,7 +166,7 @@ func clusterNamesPublicTLS(db *appv1alpha1.Database, cluster *unstructured.Unstr
 // certificate the Cluster already uses, and the PublicCertificateReady
 // condition says why.
 func (r *DatabaseReconciler) preparePublicTLS(ctx context.Context, db *appv1alpha1.Database, cluster *unstructured.Unstructured, names []string) databasePublicTLS {
-	if len(names) == 0 || r.PublicCertIssuer == "" {
+	if len(names) == 0 || !r.publicCertificatesConfigured() {
 		return databasePublicTLS{}
 	}
 	state := databasePublicTLS{wanted: true, requeue: publicTLSPendingRequeue}
@@ -171,25 +181,34 @@ func (r *DatabaseReconciler) preparePublicTLS(ctx context.Context, db *appv1alph
 		return state
 	}
 
+	// With the wildcard there is no Certificate: cert stays empty, which reads
+	// as neither ready nor failed.
 	cert := &unstructured.Unstructured{}
-	cert.SetGroupVersionKind(certManagerCertificateGVK)
-	cert.SetName(databasePublicTLSName(db))
-	cert.SetNamespace(db.Namespace)
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, cert, func() error {
-		if cert.GetResourceVersion() != "" && !metav1.IsControlledBy(cert, db) {
-			return fmt.Errorf("refusing to adopt Certificate %s/%s owned by another object", cert.GetNamespace(), cert.GetName())
+	settled := time.Duration(0)
+	if r.WildcardTLSSecret.Name != "" {
+		settled = wildcardTLSSyncInterval
+		if err := r.copyDatabaseWildcardTLS(ctx, db, names); err != nil {
+			if !liveWired {
+				reason := "CertificateFailed"
+				if errors.Is(err, errWildcardUnavailable) {
+					reason = appv1alpha1.ReasonPublicCertificateIssuing
+				}
+				return keep(reason, err)
+			}
+			// What it serves is judged below, and stays while it is valid.
+			logf.FromContext(ctx).Info("wildcard certificate not copied", "database", db.Name, "err", err)
+			settled = publicTLSPendingRequeue
 		}
-		if err := projectUnstructuredSpec(cert, databasePublicCertificateSpec(db, names, r.PublicCertIssuer)); err != nil {
-			return err
+	} else {
+		var err error
+		if cert, err = r.requestPublicCertificate(ctx, db, names); err != nil {
+			return keep("CertificateFailed", err)
 		}
-		return controllerutil.SetControllerReference(db, cert, r.Scheme)
-	}); err != nil {
-		return keep("CertificateFailed", err)
-	}
-	if !certificateReady(cert) && !liveWired {
-		reason, message := certificateIssuance(cert)
-		setPublicCertificateCondition(db, metav1.ConditionFalse, reason, message)
-		return state
+		if !certificateReady(cert) && !liveWired {
+			reason, message := certificateIssuance(cert)
+			setPublicCertificateCondition(db, metav1.ConditionFalse, reason, message)
+			return state
+		}
 	}
 
 	secret := &corev1.Secret{}
@@ -227,11 +246,41 @@ func (r *DatabaseReconciler) preparePublicTLS(ctx context.Context, db *appv1alph
 	}
 	// Every name is served. A re-issue still in flight (a smaller name set)
 	// will write a new Secret, so the reconcile keeps looking for it.
-	if certificateReady(cert) {
-		state.requeue = 0
+	if r.WildcardTLSSecret.Name != "" || certificateReady(cert) {
+		state.requeue = settled
 	}
 	setPublicCertificateCondition(db, metav1.ConditionTrue, appv1alpha1.ReasonPublicCertificateIssued, "the external endpoints serve a publicly trusted certificate")
 	return state
+}
+
+// requestPublicCertificate converges the Database's own cert-manager
+// Certificate for names.
+func (r *DatabaseReconciler) requestPublicCertificate(ctx context.Context, db *appv1alpha1.Database, names []string) (*unstructured.Unstructured, error) {
+	cert := &unstructured.Unstructured{}
+	cert.SetGroupVersionKind(certManagerCertificateGVK)
+	cert.SetName(databasePublicTLSName(db))
+	cert.SetNamespace(db.Namespace)
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cert, func() error {
+		if cert.GetResourceVersion() != "" && !metav1.IsControlledBy(cert, db) {
+			return fmt.Errorf("refusing to adopt Certificate %s/%s owned by another object", cert.GetNamespace(), cert.GetName())
+		}
+		if err := projectUnstructuredSpec(cert, databasePublicCertificateSpec(db, names, r.PublicCertIssuer)); err != nil {
+			return err
+		}
+		return controllerutil.SetControllerReference(db, cert, r.Scheme)
+	})
+	return cert, err
+}
+
+// copyDatabaseWildcardTLS makes the Database's public TLS Secret a copy of the
+// platform's wildcard once its own certificate, if it has one, is due.
+func (r *DatabaseReconciler) copyDatabaseWildcardTLS(ctx context.Context, db *appv1alpha1.Database, names []string) error {
+	return wildcardTLS{
+		secrets: r.secretClient(), scheme: r.Scheme, source: r.WildcardTLSSecret,
+		uidLabel: labelDatabaseUID, labels: map[string]string{cnpgReloadLabel: ""},
+		roots: r.PublicCertRoots, now: r.exportNow(),
+	}.copyTo(ctx, db, databasePublicTLSName(db), names,
+		func(ctx context.Context) error { return r.deletePublicCertificate(ctx, db) })
 }
 
 func setPublicCertificateCondition(db *appv1alpha1.Database, status metav1.ConditionStatus, reason, message string) {
@@ -259,15 +308,9 @@ func certificateReady(cert *unstructured.Unstructured) bool {
 	return false
 }
 
-// publicCertificateRoots verifies the issued kubernetes.io/tls Secret against
-// the trusted roots (nil = the system pool) for the primary's host, names[0],
-// and returns the PEM of every root that anchors it, deduplicated and in a
-// stable order, with the other names its certificate does not cover yet. That
-// bundle is what CNPG's verify-ca replication and pooler connections trust.
-func publicCertificateRoots(secret *corev1.Secret, names []string, roots *x509.CertPool, now time.Time) ([]byte, []string, error) {
-	if len(secret.Data[corev1.TLSPrivateKeyKey]) == 0 {
-		return nil, nil, fmt.Errorf("secret %s has no private key", secret.Name)
-	}
+// certificateChain parses the certificates of a kubernetes.io/tls Secret, the
+// leaf first. A nil error means there is at least one.
+func certificateChain(secret *corev1.Secret) ([]*x509.Certificate, error) {
 	var chain []*x509.Certificate
 	rest := secret.Data[corev1.TLSCertKey]
 	for {
@@ -281,12 +324,27 @@ func publicCertificateRoots(secret *corev1.Secret, names []string, roots *x509.C
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
-			return nil, nil, fmt.Errorf("secret %s: %w", secret.Name, err)
+			return nil, fmt.Errorf("secret %s: %w", secret.Name, err)
 		}
 		chain = append(chain, cert)
 	}
 	if len(chain) == 0 {
-		return nil, nil, fmt.Errorf("secret %s has no certificate", secret.Name)
+		return nil, fmt.Errorf("secret %s has no certificate", secret.Name)
+	}
+	return chain, nil
+}
+
+// verifyPublicCertificate verifies a kubernetes.io/tls Secret against the
+// trusted roots (nil = the system pool) for the datastore's first host,
+// names[0]. It returns every chain found, each from the leaf to a root, and
+// the other names the certificate does not cover.
+func verifyPublicCertificate(secret *corev1.Secret, names []string, roots *x509.CertPool, now time.Time) ([][]*x509.Certificate, []string, error) {
+	if len(secret.Data[corev1.TLSPrivateKeyKey]) == 0 {
+		return nil, nil, fmt.Errorf("secret %s has no private key", secret.Name)
+	}
+	chain, err := certificateChain(secret)
+	if err != nil {
+		return nil, nil, err
 	}
 	intermediates := x509.NewCertPool()
 	for _, cert := range chain[1:] {
@@ -304,6 +362,18 @@ func publicCertificateRoots(secret *corev1.Secret, names []string, roots *x509.C
 		if chain[0].VerifyHostname(name) != nil {
 			missing = append(missing, name)
 		}
+	}
+	return chains, missing, nil
+}
+
+// publicCertificateRoots verifies the issued Secret (verifyPublicCertificate)
+// and returns the PEM of every root that anchors it, deduplicated and in a
+// stable order, with the names its certificate does not cover yet. That
+// bundle is what CNPG's verify-ca replication and pooler connections trust.
+func publicCertificateRoots(secret *corev1.Secret, names []string, roots *x509.CertPool, now time.Time) ([]byte, []string, error) {
+	chains, missing, err := verifyPublicCertificate(secret, names, roots, now)
+	if err != nil {
+		return nil, nil, err
 	}
 	var anchors []*x509.Certificate
 	for _, c := range chains {
@@ -417,7 +487,8 @@ func (r *DatabaseReconciler) deletePublicCertificate(ctx context.Context, db *ap
 // deletePublicTLSSecrets deletes the issued key pair and the derived CA bundle,
 // each only when it provably belongs to this Database's lifetime: cert-manager
 // writes no owner reference, so the key pair is matched by the UID label its
-// secretTemplate stamps; the CA bundle is controller-owned.
+// secretTemplate, or the wildcard's copy, stamps; the CA bundle is
+// controller-owned.
 func (r *DatabaseReconciler) deletePublicTLSSecrets(ctx context.Context, db *appv1alpha1.Database) error {
 	for _, name := range []string{databasePublicTLSName(db), databasePublicCAName(db)} {
 		secret := &corev1.Secret{}

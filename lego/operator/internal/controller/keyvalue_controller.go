@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/x509"
 	"fmt"
 	"slices"
 	"strconv"
@@ -407,8 +408,19 @@ type KeyValueReconciler struct {
 	// Empty => public KeyValues get no external route.
 	KvDomain string
 	// ClusterIssuer signs the end-to-end Valkey server certificate used only by
-	// the proxy-facing TLS port. Public endpoints fail closed when it is empty.
+	// the proxy-facing TLS port. Public endpoints fail closed when it is empty
+	// and WildcardTLSSecret is too.
 	ClusterIssuer string
+	// WildcardTLSSecret is the platform's *.<KvDomain> key pair
+	// (BEX_KV_WILDCARD_TLS_SECRET), which every public store then serves a copy
+	// of instead of ordering its own certificate (wildcard_tls.go). An empty
+	// Name => each orders its own from ClusterIssuer.
+	WildcardTLSSecret client.ObjectKey
+	// PublicCertRoots are the roots the wildcard must chain to. Nil uses the
+	// system pool; tests inject their own CA.
+	PublicCertRoots *x509.CertPool
+	// Now is a test clock. Nil uses time.Now.
+	Now func() time.Time
 	// StorageClass is the class a new instance's volume claims
 	// (BEX_DATASTORE_STORAGE_CLASS; empty is datastoreStorageClass's default).
 	StorageClass string
@@ -506,7 +518,7 @@ func (r *KeyValueReconciler) reconcileKeyValueTLS(
 	public, listener bool,
 	tlsSecretName string,
 ) (string, error) {
-	if public && r.ClusterIssuer == "" {
+	if public && r.ClusterIssuer == "" && r.WildcardTLSSecret.Name == "" {
 		kv.Status.ExternalHost = ""
 		return appv1alpha1.ReasonTLSIssuerMissing, fmt.Errorf("BEX_CLUSTER_ISSUER is required for a public Key Value endpoint")
 	}
@@ -515,6 +527,9 @@ func (r *KeyValueReconciler) reconcileKeyValueTLS(
 	certificate.SetName(tlsSecretName)
 	certificate.SetNamespace(kv.Namespace)
 	if !listener {
+		if err := r.withdrawKeyValueWildcardTLS(ctx, kv); err != nil {
+			return appv1alpha1.ReasonCertificateCleanupFailed, err
+		}
 		if err := cmp.Or(r.APIReader, client.Reader(r.Client)).Get(ctx, client.ObjectKeyFromObject(certificate), certificate); err != nil {
 			return appv1alpha1.ReasonCertificateCleanupFailed, client.IgnoreNotFound(err)
 		}
@@ -566,6 +581,9 @@ func (r *KeyValueReconciler) reconcileKeyValueTLS(
 		return appv1alpha1.ReasonCertificateFailed, err
 	}
 	host := fmt.Sprintf("%s.%s", kv.Name, r.KvDomain)
+	if r.WildcardTLSSecret.Name != "" {
+		return appv1alpha1.ReasonCertificateFailed, r.copyKeyValueWildcardTLS(ctx, kv, certificate, host)
+	}
 	spec := map[string]any{
 		"secretName":     tlsSecretName,
 		"secretTemplate": map[string]any{"labels": map[string]any{execution.LabelKeyValueUID: string(kv.UID)}},

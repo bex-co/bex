@@ -1586,6 +1586,7 @@ spec:
                       or label_replace(vector(1), "name", "cluster-autoscaler", "", "")
                       or label_replace(vector(1), "name", "cnpg-operator", "", "")
                       or label_replace(vector(1), "name", "cx-return", "", "")
+                      or label_replace(vector(1), "name", "datastore-wildcard-tls", "", "")
                       or label_replace(vector(1), "name", "dex", "", "")
                       or label_replace(vector(1), "name", "etcd-backup", "", "")
                       or label_replace(vector(1), "name", "etcd-metrics", "", "")

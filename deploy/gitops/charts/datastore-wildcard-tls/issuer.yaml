@@ -1,0 +1,25 @@
+# ADR009 § Publicly trusted server certificates (w4/m357): the DNS-01 Issuer
+# for the two datastore wildcards. bex.co's own zone is not written to:
+# _acme-challenge.db.bex.co and _acme-challenge.kv.bex.co are CNAMEs into
+# onbex.co, cnameStrategy Follow makes cert-manager write the challenge TXT
+# there, and the onbex.co token (ADR093 D2) is enough. It lives in traefik
+# because that is where the token is; being namespaced, only Certificates in
+# traefik can spend it.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: datastore-dns01
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: datastore-dns01-account-key
+    solvers:
+      - selector:
+          dnsZones: ["db.bex.co", "kv.bex.co"]
+        dns01:
+          cnameStrategy: Follow
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-dns-token
+              key: api-token

@@ -127,13 +127,16 @@ if [ "$(yq -N 'select(.kind == "ClusterIssuer") | .spec.acme.solvers[0].http01.i
   echo "FAIL: existing staging/prod HTTP-01 ClusterIssuers drifted while adding fallback TLS" >&2
   fail=1
 fi
-# ADR093 D3: bex may call Cloudflare only to renew, never to serve. The token
-# is consumed by the onbex-dns01 Issuer alone; nothing else may reference it.
+# ADR093 D3: bex may call Cloudflare only to renew, never to serve. Two Issuers
+# spend the token, onbex-dns01 and datastore-dns01 (w4/m357, whose shape
+# datastore-wildcards-stay-in-traefik.sh holds); nothing else may reference it.
 stray_token_refs="$(git grep -lF 'cloudflare-dns-token' -- deploy lego scripts .github \
   | grep -vxF -e deploy/gitops/charts/onbex-default-tls/issuer.yaml \
+    -e deploy/gitops/charts/datastore-wildcard-tls/issuer.yaml \
+    -e scripts/gitops-checks/datastore-wildcards-stay-in-traefik.sh \
     -e scripts/ops/onbex-dns01-token-secret.sh -e scripts/ops/dns01-token-secret.test.sh \
     -e scripts/gitops-checks/production-onbex-co-wildcard-default-tls.sh -e .github/workflows/ssh-edge-liveness.yml || true)"
 if [ -n "$stray_token_refs" ]; then
-  echo "FAIL: traefik/cloudflare-dns-token is referenced outside the onbex DNS-01 renewal path (docs/ADR093 D3): $stray_token_refs" >&2
+  echo "FAIL: traefik/cloudflare-dns-token is referenced outside the DNS-01 renewal path (docs/ADR093 D3): $stray_token_refs" >&2
   fail=1
 fi

@@ -290,6 +290,23 @@ for edit in \
   's/secrets.BEX_ACME_DELEGATION_DNS_TOKEN/secrets.BEX_CLOUDFLARE_DNS_TOKEN/'; do
   refuses_workflow $delegated "must check the ACME delegation token before the write-back and install it after" "$edit"
 done
+wildcards=datastore-wildcards-stay-in-traefik
+wildcard_issuer='(select(.kind == "Issuer" and .metadata.name == "datastore-dns01"))'
+wildcard_cert='(select(.kind == "Certificate" and .metadata.name == "db-wildcard"))'
+for edit in \
+  "del($wildcard_issuer.spec.acme.solvers[0].dns01.cnameStrategy)" \
+  "del($wildcard_issuer.spec.acme.solvers[0].selector)" \
+  "$wildcard_issuer.metadata.namespace = \"default\""; do
+  refuses $wildcards "Issuer traefik/datastore-dns01 is" "$edit" argo-sources
+done
+for edit in \
+  "$wildcard_cert.metadata.namespace = \"default\"" \
+  "$wildcard_cert.spec.dnsNames += [\"*.bex.co\"]" \
+  "$wildcard_cert.spec.privateKey.rotationPolicy = \"Never\""; do
+  refuses $wildcards "the Certificates datastore-dns01 issues are" "$edit" argo-sources
+done
+refuses $wildcards "copies a datastore wildcard into tenant namespaces" \
+  "(select(.kind == \"Deployment\" and .metadata.name == \"bex-controller-manager\") | .spec.template.spec.containers[0].env) += [{\"name\": \"BEX_KV_WILDCARD_TLS_SECRET\", \"value\": \"traefik/kv-wildcard-tls\"}]"
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"

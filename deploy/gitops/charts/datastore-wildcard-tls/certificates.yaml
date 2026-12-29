@@ -1,0 +1,35 @@
+# One wildcard per datastore domain (w4/m357), so that a new public Postgres or
+# Key Value needs no Let's Encrypt order of its own. Each Secret holds a
+# private key that is good for every customer's host of its kind. It stays in
+# traefik, where no tenant has access, until the operator is told to copy it
+# beside public datastores (BEX_DB_WILDCARD_TLS_SECRET and
+# BEX_KV_WILDCARD_TLS_SECRET). Neither is set: that waits for the user's
+# decision in docs/ADR009 § Publicly trusted server certificates.
+#
+# Renewal starts at cert-manager's default of one third of the lifetime.
+# CertificateNotReady and CertificateExpiringSoon cover both.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: db-wildcard
+spec:
+  secretName: db-wildcard-tls
+  dnsNames: ["*.db.bex.co"]
+  issuerRef:
+    kind: Issuer
+    name: datastore-dns01
+  privateKey:
+    rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: kv-wildcard
+spec:
+  secretName: kv-wildcard-tls
+  dnsNames: ["*.kv.bex.co"]
+  issuerRef:
+    kind: Issuer
+    name: datastore-dns01
+  privateKey:
+    rotationPolicy: Always

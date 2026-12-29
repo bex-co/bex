@@ -894,11 +894,33 @@ func setupTenantBackupMinter(
 	return datastores, disks
 }
 
+// wildcardTLSSecret reads the "<namespace>/<name>" of a platform wildcard key
+// pair from the environment variable k. Unset is no wildcard; anything else
+// malformed is an error, since falling back would order a Let's Encrypt
+// certificate for every public datastore at once (w4/m357).
+func wildcardTLSSecret(k string) (client.ObjectKey, error) {
+	value := os.Getenv(k)
+	if value == "" {
+		return client.ObjectKey{}, nil
+	}
+	namespace, name, ok := strings.Cut(value, "/")
+	if !ok || namespace == "" || name == "" || strings.Contains(name, "/") {
+		return client.ObjectKey{}, fmt.Errorf("%s must be <namespace>/<name>, got %q", k, value)
+	}
+	return client.ObjectKey{Namespace: namespace, Name: name}, nil
+}
+
 func setupDatastoreReconcilers(
 	mgr ctrl.Manager, uncachedClient client.Client, appsNamespace string,
 	workspaceBackupKeys *controller.TenantBackupCredentials,
 ) {
 	postgresBackup, keyvalueBackup := datastoreBackupStores()
+	postgresWildcard, postgresErr := wildcardTLSSecret("BEX_DB_WILDCARD_TLS_SECRET")
+	keyvalueWildcard, keyvalueErr := wildcardTLSSecret("BEX_KV_WILDCARD_TLS_SECRET")
+	if err := errors.Join(postgresErr, keyvalueErr); err != nil {
+		setupLog.Error(err, "refusing to start with an unusable datastore wildcard certificate setting")
+		os.Exit(1)
+	}
 	// Key Value volumes claim this class (w4/m714), and Postgres ones when
 	// BEX_POSTGRES_STORAGE_CLASS is unset. Production names the whole-volume
 	// LUKS class; unset keeps hcloud-volumes, which dev-N aliases onto
@@ -940,6 +962,7 @@ func setupDatastoreReconcilers(
 		// for production *.db.bex.co names would only fail validation and
 		// spend the shared rate limit.
 		PublicCertIssuer:    env.Or("BEX_DB_CLUSTER_ISSUER", ""),
+		WildcardTLSSecret:   postgresWildcard,
 		Backup:              postgresBackup,
 		WorkspaceBackupKeys: workspaceBackupKeys,
 	}
@@ -984,6 +1007,7 @@ func setupDatastoreReconcilers(
 		BackupHelperImage:     internalProxyImage,
 		KvDomain:              env.Or("BEX_KV_DOMAIN", ""),
 		ClusterIssuer:         env.Or("BEX_CLUSTER_ISSUER", ""),
+		WildcardTLSSecret:     keyvalueWildcard,
 		Backup:                keyvalueBackup,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "keyvalue")

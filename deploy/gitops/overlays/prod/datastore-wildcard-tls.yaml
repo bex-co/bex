@@ -1,0 +1,22 @@
+# Production-only: the *.db.bex.co and *.kv.bex.co wildcards and their DNS-01
+# Issuer (docs/ADR009 § Publicly trusted server certificates). It reads the
+# Cloudflare token deploy.yml installs for onbex-default-tls; local/CAPD never
+# need production credentials.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: datastore-wildcard-tls
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  project: bex-platform
+  source:
+    repoURL: git@github.com:bex-co/bex.git
+    targetRevision: main
+    path: deploy/gitops/charts/datastore-wildcard-tls
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }

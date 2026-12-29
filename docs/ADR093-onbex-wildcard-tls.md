@@ -4,6 +4,8 @@
 
 **Amended 2026-11-14 (w4/650):** the wildcard is now the only certificate for platform hosts. A single label under `BEX_BASE_DOMAIN` gets no per-host certificate; its Ingress TLS entry names no Secret, and an Ingress with only such hosts has no cluster-issuer annotation. Every new service's per-host order spent the shared 50-per-week Let's Encrypt budget for `onbex.co`, which ran out on 2026-11-14 and left customers' orders `rateLimited`. Custom domains and deeper names keep per-host HTTP-01. See [ADR005](ADR005-custom-domain.md) § Projection and certificates.
 
+**Amended 2026-12-28 (w4/m357):** the D2 token also issues `*.db.bex.co` and `*.kv.bex.co`, through CNAMEs into `onbex.co` (user decision, 2026-12-27). See D2 and Consequences.
+
 **Related decisions:** [ADR005](ADR005-custom-domain.md) owns per-host certificates for custom domains (HTTP-01, unchanged here); platform hosts use only this wildcard (w4/650). [ADR019](ADR019-infra-credentials.md) is the credential inventory this ADR adds to and removes from. The fallback itself was built in w2/m85 (`.pm/w2/done/m85`), and D3 amends that milestone's certificate-ownership decision.
 
 ![Architecture: cert-manager writes the challenge TXT through the Cloudflare API, Let's Encrypt validates it, and the issued wildcard lands in the Secret that Traefik's default TLSStore serves](assets/ADR093-onbex-wildcard-tls.svg)
@@ -48,13 +50,15 @@ One `Certificate` in `traefik`:
 - **Zone resources:** only `onbex.co` ("Specified Domains"). The guide shows `All zones`, which in this account would grant 11 zones including `bex.co`. Widening the token beyond `onbex.co` needs a new decision.
 - **Created 2026-10-31** as the account API token `bex-cert-manager-dns01-onbex` (owned by the Cloudflare account, not a person). Verified the same day: the token is active, lists only `onbex.co` (`bex.co` is invisible to it), and created then deleted a probe TXT `_bex-token-probe.onbex.co`. So the single-zone scope is enough for cert-manager's write/delete.
 - **Storage:** `BEX_CLOUDFLARE_DNS_TOKEN` in `.env.example`, `gh-secrets.sh`/`production-secrets.txt` and the `production-deploy` environment. The deploy checks its shape before GitOps write-back and installs it by stdin as `traefik/cloudflare-dns-token` (`scripts/ops/onbex-dns01-token-secret.sh`), following the existing pattern for out-of-band Secrets. Tenant namespaces have no RBAC on `traefik`, and `gitops-validate.sh` fails any reference to the Secret outside this renewal path.
+- **Second use since 2026-12-28 (w4/m357).** `_acme-challenge.db.bex.co` and `_acme-challenge.kv.bex.co` are CNAMEs to `db._acme-challenge.onbex.co` and `kv._acme-challenge.onbex.co`. `Issuer traefik/datastore-dns01` (`deploy/gitops/charts/datastore-wildcard-tls`, `cnameStrategy: Follow`) writes the datastore wildcards' challenges there with this same token. Its permissions and zone are unchanged. The wildcards themselves are [ADR009](ADR009-postgresql-management.md#publicly-trusted-server-certificates-w2m245)'s.
+- **Still valid on 2026-12-28.** The installed token verified as active, listed `onbex.co` and not `bex.co`, and Let's Encrypt staging issued `*.db.bex.co` with it on the production cluster in about 90 seconds. `*.kv.bex.co` was not part of that test.
 - **No client-IP filter for now.** Cloudflare can restrict a token to source IPs, but constraint 4 means a node roll would lock cert-manager out. The filter becomes worth enabling once there is a fixed egress (see Follow-ups).
 
 The token does not expire, so unlike the certificate it cannot turn main red on a schedule.
 
 ### D3 — bex calls Cloudflare, only to renew
 
-Today traffic depends on Cloudflare (DNS sends tenants to the Hetzner LB), and bex never calls Cloudflare. This ADR adds one call in the other direction: cert-manager writes and deletes the challenge TXT through the Cloudflare API once per certificate lifetime. m85's "bex does not call Cloudflare to issue or renew" is amended to this narrower rule: **serving never depends on the Cloudflare API; only certificate renewal may call it.**
+Today traffic depends on Cloudflare (DNS sends tenants to the Hetzner LB), and bex never calls Cloudflare. This ADR adds one call in the other direction: cert-manager writes and deletes the challenge TXT through the Cloudflare API once per certificate lifetime (three certificates since w4/m357). m85's "bex does not call Cloudflare to issue or renew" is amended to this narrower rule: **serving never depends on the Cloudflare API; only certificate renewal may call it.**
 
 This back-edge cannot deadlock or take traffic down:
 
@@ -97,6 +101,7 @@ No manual renewal is needed for w4/441. The commit replaces the deploy's certifi
 ## Consequences
 
 - **Residual risk:** a leaked token can edit any `onbex.co` record from anywhere, including the `*` A record that carries all tenant traffic. Mitigations: zone-only scope, storage limited to the protected production environment and one cluster namespace, and Cloudflare's audit log. The token is revocable in seconds without affecting serving.
+- **The datastore CNAMEs widen that risk (w4/m357).** Whoever can write `db._acme-challenge.onbex.co` or `kv._acme-challenge.onbex.co` can obtain a publicly trusted certificate for any customer's datastore host, so a leaked token now reaches `*.db.bex.co` and `*.kv.bex.co` as well as `*.onbex.co`. It still cannot change a `bex.co` record, so using such a certificate also needs a position on the client's network path. Deleting the two CNAMEs ends it without touching the token.
 - One credential is added and two are removed from the ADR019 inventory, and none of the remaining ones expires on a schedule.
 
 ## Follow-ups (not required for this decision)

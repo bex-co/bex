@@ -218,14 +218,14 @@ Create a Cloudflare API token, **Zone → DNS → Edit** and **Zone → Zone →
 
 ## 验证记录 2026-12-28（worker，`/loopx w4`）
 
-t002 的三个前置验证（§ 剩余步骤 2026-12-27 的第 1–3 步的 staging 部分）都已通过；实现本身还没做。
+t002 的前置验证（§ 剩余步骤 2026-12-27 的第 1–3 步的 staging 部分）：② 和 ③ 通过，① 未证明。
 
-- **① 私钥边界：未证明（2026-12-28 更正，此前误记为“通过”）。** ADR092 D3 第 2 条的剩余风险未解决，下面的“结论”不成立；Postgres 只在本地 PG 16 镜像上测过，Key Value 与同命名空间两项只读了代码和 ADR。 通配符私钥进入每个公网数据库/Key Value 的租户命名空间，所以要确认租户读不到它。三条路径都读不到：
-  - **Postgres（owner）。** 在数据库 operand 镜像（`bex-pg16-operand:repro`，PG 16）里以 owner 身份实测：owner 不是 superuser，没有 `pg_read_server_files`/`pg_write_server_files`/`CREATEROLE`。`pg_read_file(<server key>)` → `permission denied for function pg_read_file`；`COPY (…) TO '<file>'` → `permission denied to COPY to a file`；`postgis.gdal_enabled_drivers` 是 `PGC_SUSET`，owner 的 `SET` 被拒。读文件的扩展也都够不到（[ADR092](../../../docs/ADR092-postgres-extension-supply.md)：`file_fdw` 要 `pg_read_server_files`，`dblink` 要口令，`pg_duckdb` 的 `LocalFileSystem` 对无 `pg_read_server_files` 的角色禁用）。
-  - **Key Value（tenant）。** 租户用户的 ACL 是 `+@all -@admin` 加几个只读 introspection（`valkeyTenantUserRule`，`keyvalue_controller.go`）：`CONFIG SET`、`MODULE`、`DEBUG`、`REPLICAOF`、`ACL SETUSER` 全是 `@admin`、被拒；`CONFIG GET` 只回配置值、不回文件内容；Valkey 没有租户够得到的「读任意文件」命令（Lua/`FUNCTION` 沙箱无文件系统访问）。私钥只挂进数据存储 Pod。
-  - **同命名空间的 service/Shell/Job。** 租户 App Pod 以 `automountServiceAccountToken: false` 运行（[ADR043](../../../docs/ADR043-tenant-namespace-isolation.md) D8，w7/m2），拿不到读 Secret 的 API 权限；TLS Secret 只挂进数据存储 Pod，不挂进 App Pod；租户不写原始 Pod spec（operator 写、admission 约束），也进不了受管数据存储 Pod 的 Shell（Render parity）。
-  - **结论：** 通配符相比「每库一证」没有新增任何租户可达的读取路径——今天每个租户命名空间里就已经有一把（自己库的）私钥且租户读不到；通配符只扩大泄露后的影响面，不改变可达性。因此不把本任务放回 `blocked/`「私钥可读」这条，也不改用 SNI proxy 终止 TLS（w8-routine/m87 已被用户否决）。
-- **② 现有 token：有效、仍只限 `onbex.co`。** 从 `traefik/cloudflare-dns-token`（2026-12-19 轮换过的那把）取出 token，不打印其值：Cloudflare `/user/tokens/verify` 回 `active`；`zones?name=onbex.co` 可见、`zones?name=bex.co` 不可见。所以轮换后的 token 仍有 `onbex.co` 的 DNS 编辑权，`*.onbex.co` 的 2027-02 续期不会因 token 失效而失败。（ADR093 D2 的更新与签发实现一起落，见 § 剩余步骤 第 6 步。）
+- **① 私钥边界：未证明（2026-12-28 更正，此前误记为“通过”）。** ADR092 D3 第 2 条的剩余风险未解决。通配符私钥会进入每个公网数据库和 Key Value 的租户命名空间，所以要确认租户读不到它。查过的部分：
+  - **Postgres（owner），只在本地 PG 16 镜像上实测，没有测生产镜像。** 在数据库 operand 镜像（`bex-pg16-operand:repro`，PG 16）里以 owner 身份实测：owner 不是 superuser，没有 `pg_read_server_files`/`pg_write_server_files`/`CREATEROLE`。`pg_read_file(<server key>)` → `permission denied for function pg_read_file`；`COPY (…) TO '<file>'` → `permission denied to COPY to a file`；`postgis.gdal_enabled_drivers` 是 `PGC_SUSET`，owner 的 `SET` 被拒。读文件的扩展按 ADR092 的记录也够不到，本次没有实测（[ADR092](../../../docs/ADR092-postgres-extension-supply.md)：`file_fdw` 要 `pg_read_server_files`，`dblink` 要口令，`pg_duckdb` 的 `LocalFileSystem` 对无 `pg_read_server_files` 的角色禁用）。
+  - **Key Value（tenant），只读了代码，没有实测。** 租户用户的 ACL 是 `+@all -@admin` 加几个只读 introspection（`valkeyTenantUserRule`，`keyvalue_controller.go`）：`CONFIG SET`、`MODULE`、`DEBUG`、`REPLICAOF`、`ACL SETUSER` 全是 `@admin`、被拒；`CONFIG GET` 只回配置值、不回文件内容；Valkey 没有租户够得到的「读任意文件」命令（Lua/`FUNCTION` 沙箱无文件系统访问）。私钥只挂进数据存储 Pod。
+  - **同命名空间的 service/Shell/Job，只读了 ADR043，没有实测。** 租户 App Pod 以 `automountServiceAccountToken: false` 运行（[ADR043](../../../docs/ADR043-tenant-namespace-isolation.md) D8，w7/m2），拿不到读 Secret 的 API 权限；TLS Secret 只挂进数据存储 Pod，不挂进 App Pod；租户不写原始 Pod spec（operator 写、admission 约束），受管数据存储 Pod 没有提供给租户的 Shell，这一点是推断。
+  - **结论：** 不能说租户读不到。没有解决的是 ADR092 D3 第 2 条：允许列表里的扩展，其安装脚本以 superuser 身份在 owner 能控制的 schema 里运行。这个风险当初被接受时，每个 Pod 里只有自己那个数据库的私钥；换成通配符后，一次泄露就能冒充所有客户的数据库地址。是否接受由用户决定。
+- **② 现有 token：有效、仍只限 `onbex.co`。** 从 `traefik/cloudflare-dns-token`（2026-12-19 轮换过的那把）取出 token，不打印其值：Cloudflare `/user/tokens/verify` 回 `active`；`zones?name=onbex.co` 可见、`zones?name=bex.co` 不可见。所以轮换后的 token 仍有 `onbex.co` 的 DNS 编辑权，`*.onbex.co` 的 2027-02 续期不会因 token 失效而失败。（已写入 ADR093 D2。）
 - **③ 签发路径：Let's Encrypt staging 实测签通。** 在生产集群 `traefik` 里临时建了一个 staging Issuer（`selector.dnsZones: [db.bex.co, kv.bex.co]`、`dns01.cnameStrategy: Follow`、用现有 `cloudflare-dns-token`）加一张 `*.db.bex.co` 的 Certificate：约 90 秒达到 Ready，签发者 `(STAGING) Let's Encrypt`、`subject=CN=*.db.bex.co`、SAN `DNS:*.db.bex.co`。cert-manager 跟随 CNAME 把 TXT 写到 `db._acme-challenge.onbex.co`（用 onbex token），校验后自动清掉。全部临时对象（Issuer、Certificate、两个 Secret）已删除、确认不存在。`kv.bex.co` 走完全相同的机制（其 CNAME `_acme-challenge.kv.bex.co` → `kv._acme-challenge.onbex.co` 已解析）。
   - 这证明了签发机制：token 的 `onbex.co` DNS 写权、CNAME 委托、`cnameStrategy: Follow` 和这套 Issuer 配置都成立。接下来换正式环境只需把 server 换成 LE prod。
 
@@ -236,3 +236,13 @@ t002 的三个前置验证（§ 剩余步骤 2026-12-27 的第 1–3 步的 stag
 - **worker 下一步：** 完成 t002 第 3–6 步。Issuer 和两张 Certificate 只在 `traefik` 命名空间，可以直接上线。operator 复制通配符 Secret 的功能默认关闭，关闭时每个数据存储照旧使用自己的证书。
 - **剩余门槛（用户决定）：** 是否接受 ADR092 D3 第 2 条的剩余风险延伸到通配符私钥。决定之前不打开复制开关。
 - **与 w4/m326 的关系：** 没有先后依赖，不动 stash `loopx/w4/m326`。
+
+## 实现记录 2026-12-28（worker，`/loopx w4`）
+
+t002 第 3–6 步的代码已写完，复制开关在生产上是关的：
+
+- **签发。** `deploy/gitops/charts/datastore-wildcard-tls`：`traefik/datastore-dns01` Issuer 和 `db-wildcard`、`kv-wildcard` 两张 Certificate，只有生产 overlay 引用。
+- **复制（默认关闭）。** `lego/operator/internal/controller/wildcard_tls.go`，由 `BEX_DB_WILDCARD_TLS_SECRET`、`BEX_KV_WILDCARD_TLS_SECRET` 分别打开。不设置时行为与今天相同，所以配置先于 operator 镜像同步也不会让任何数据存储丢证书。
+- **门禁。** 原检查允许新的 Issuer 使用该 token，其余引用仍然拒绝；新增 `datastore-wildcards-stay-in-traefik.sh`，生产上一旦打开任一开关就失败，直到用户决定。
+- **文档。** ADR009 写明打开和关闭的步骤、ADR021、ADR093 D2 与影响面。
+- **打开之前还缺：** 用户的决定（上面 ①）；给 operator 在 `traefik` 里读那个 Secret 的 Role，今天没有这个权限；Key Value 还要先修 [w4/882](../882.md)。

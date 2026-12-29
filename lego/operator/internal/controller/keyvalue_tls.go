@@ -20,8 +20,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -29,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -163,6 +166,51 @@ func (r *KeyValueReconciler) rememberKeyValueTLSCertificate(ctx context.Context,
 		return true, nil
 	}
 	return false, nil
+}
+
+// copyKeyValueWildcardTLS makes the store's TLS Secret a copy of the platform's
+// wildcard once its own certificate, if it has one, is due. certificate names
+// the store's own cert-manager Certificate. Until the wildcard can be served
+// the store waits as it does for its own certificate: the listener stays
+// closed, or keeps the one it has.
+func (r *KeyValueReconciler) copyKeyValueWildcardTLS(ctx context.Context, kv *appv1alpha1.KeyValue, certificate *unstructured.Unstructured, host string) error {
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	err := wildcardTLS{
+		secrets: r.secretClient(), scheme: r.Scheme, source: r.WildcardTLSSecret,
+		uidLabel: execution.LabelKeyValueUID, roots: r.PublicCertRoots, now: now(),
+	}.copyTo(ctx, kv, keyValueTLSName(kv), []string{host},
+		func(ctx context.Context) error {
+			if err := cmp.Or(r.APIReader, client.Reader(r.Client)).Get(ctx, client.ObjectKeyFromObject(certificate), certificate); err != nil {
+				return client.IgnoreNotFound(err)
+			}
+			if !metav1.IsControlledBy(certificate, kv) {
+				return fmt.Errorf("refusing foreign KeyValue TLS Certificate")
+			}
+			return deleteKeyValueTLSObject(ctx, r.Client, certificate)
+		})
+	if errors.Is(err, errWildcardUnavailable) {
+		logf.FromContext(ctx).Info("wildcard certificate not copied", "name", kv.Name, "err", err)
+		return nil
+	}
+	return err
+}
+
+// withdrawKeyValueWildcardTLS deletes a store's copy of the wildcard once no
+// listener serves it, so the key that covers every store's host stays only
+// where it is used. A store's own issued Secret is kept, as a later enable
+// then needs no new order.
+func (r *KeyValueReconciler) withdrawKeyValueWildcardTLS(ctx context.Context, kv *appv1alpha1.KeyValue) error {
+	if r.WildcardTLSSecret.Name == "" {
+		return nil
+	}
+	secret, wildcard, err := holdsWildcardTLS(ctx, r.secretClient(), client.ObjectKey{Namespace: kv.Namespace, Name: keyValueTLSName(kv)})
+	if err != nil || !wildcard || kv.UID == "" || secret.Labels[execution.LabelKeyValueUID] != string(kv.UID) {
+		return err
+	}
+	return deleteKeyValueTLSObject(ctx, r.secretClient(), secret)
 }
 
 func deleteKeyValueTLSObject(ctx context.Context, cl client.Client, obj client.Object) error {

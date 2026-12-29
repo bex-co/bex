@@ -6,6 +6,7 @@ kind: Kustomization
 resources:
   - ../../base
   - onbex-default-tls.yaml
+  - datastore-wildcard-tls.yaml # the *.db.bex.co and *.kv.bex.co wildcards (ADR009, w4/m357)
   - openfga-pdb.yaml
   - coredns-spread.yaml # CoreDNS's two replicas on two nodes, plus its PodDisruptionBudget (w9-routine/164)
   - grafana-cli-analytics.sealedsecret.yaml

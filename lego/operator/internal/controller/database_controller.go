@@ -931,6 +931,11 @@ type DatabaseReconciler struct {
 	// (database_public_tls.go). Empty => public endpoints keep CNPG's generated
 	// certificate, verified against the cluster's own CA.
 	PublicCertIssuer string
+	// WildcardTLSSecret is the platform's *.<DBDomain> key pair
+	// (BEX_DB_WILDCARD_TLS_SECRET), which every public Database then serves a
+	// copy of instead of ordering its own certificate (wildcard_tls.go). An
+	// empty Name => each orders its own from PublicCertIssuer.
+	WildcardTLSSecret client.ObjectKey
 	// PublicCertRoots are the roots an issued public certificate must chain to.
 	// Nil uses the system pool; tests inject their own CA.
 	PublicCertRoots *x509.CertPool
@@ -2942,7 +2947,7 @@ func (r *DatabaseReconciler) handleDBDeletion(ctx context.Context, req ctrl.Requ
 		// Certificate before its Secret, or cert-manager would order a fresh
 		// one (against the Let's Encrypt budget) for a database being deleted;
 		// the key pair has no owner reference for GC to follow.
-		if r.PublicCertIssuer != "" || db.Status.ExternalCertificate != "" {
+		if r.publicCertificatesConfigured() || db.Status.ExternalCertificate != "" {
 			if err := r.deletePublicCertificate(ctx, db); err != nil {
 				return ctrl.Result{}, err
 			}

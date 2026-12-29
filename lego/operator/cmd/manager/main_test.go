@@ -256,3 +256,29 @@ func TestTenantBackupMinterServesTheConfiguredModes(t *testing.T) {
 		})
 	}
 }
+
+// w4/m357: a mistyped wildcard setting stops the manager. Read as unset, it
+// would order a certificate for every public datastore at once.
+func TestWildcardTLSSecret(t *testing.T) {
+	const k = "BEX_DB_WILDCARD_TLS_SECRET"
+	for value, want := range map[string]string{
+		"":                        "/",
+		"traefik/db-wildcard-tls": "traefik/db-wildcard-tls",
+		"db-wildcard-tls":         "",
+		"/db-wildcard-tls":        "",
+		"traefik/":                "",
+		"traefik/db/tls":          "",
+	} {
+		t.Setenv(k, value)
+		got, err := wildcardTLSSecret(k)
+		if want == "" {
+			if err == nil || !strings.Contains(err.Error(), k) {
+				t.Errorf("%q: err = %v, want one naming %s", value, err, k)
+			}
+			continue
+		}
+		if err != nil || got.String() != want {
+			t.Errorf("%q = %q, %v; want %q", value, got, err, want)
+		}
+	}
+}
