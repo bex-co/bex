@@ -710,6 +710,7 @@ The groups carry actionable descriptions and links to diagnosis procedures:
 | `bex` | `DashboardPolicyRefusals` | dashboard.bex.co's content security policy refused what the dashboard itself asked for at least 3 times in 25h ([dashboard policy refusals](#dashboard-policy-refusals)) | warning |
 | `bex` | `ClientErrorsReported` | browsers or phones reported at least 3 crashes of the dashboard or of the mobile app in 25h, by platform ([client errors](#client-errors)) | warning |
 | `bex` | `AdmissionPolicyRefusals` | one of bex's admission policies refused a request of the operator, opensandbox, bex-api, the node fence or the drain guard in the last 25h ([admission policy refusals](#admission-policy-refusals)) | warning |
+| `bex` | `BexOperatorRequestRefused` | the API server refused a request of the operator, by any kind of refusal but a workspace quota, and a customer's deploy, database or Key Value failed for it: one is enough, and it stays open for 25h ([platform refusals](#platform-refusals)) | warning |
 | `log-delivery` | `LogDeliveryEntriesDropped` | final Alloy writer drops were observed within 15m | warning |
 | `log-delivery` | `LogDeliveryLokiRejected` | Loki rejected ingestion attempts in every 15m window for 20m | warning |
 | `log-delivery` | `LogDeliveryRetriesPersistent` | retry activity appears in every rolling 5m window for 10m | warning |
@@ -891,6 +892,18 @@ The log shipper's `admission_refusal_metrics` branch counts those lines in `bex_
 ```
 
 Each names the object, the policy and, after `denied request:`, the rule. If the write is one the controller should make, one of the two changed without the other: correct the policy's manifest (`deploy/gitops/`, `grep -rl 'name: <policy>'`) or what the controller writes, and add the case to that policy's admission test. If the controller should never make it, find out what asked for it before allowing anything.
+
+#### Platform refusals
+
+When the API server refuses the operator's own request, a customer's deploy, database or Key Value fails on the platform's side: an admission policy or webhook denied it, a webhook could not be reached, RBAC forbade it, or a schema check found it invalid. The customer of a service reads a platform error with a reference ([ADR004](ADR004-app-deployment.md#a-platform-refusal-reads-as-a-support-reference-w9-routine090-2026-11-12)), and the customer of a database or a Key Value sees it fail.
+
+The operator writes one error line for each refusal, not one for each retry, and counts it in `bex_platform_refusals_total` by `controller` (`app`, `database`, `keyvalue`) and the `reason` that the status records. A workspace quota is the customer's own limit and is never counted. `BexOperatorRequestRefused` puts the first one in the morning digest and holds it for 25h. Find the lines:
+
+```logql
+{type="platform", service="operator", level="error"} |= "the API server refused the operator's request"
+```
+
+Each names the object, the raw refusal and the reason, and for a service the `reference` that its customer is told to quote. When a customer quotes one, add `|= "<reference>"`. Then correct what refuses or what the operator writes; the operator retries by itself. If one of bex's own policies refused, `AdmissionPolicyRefusals` fires too, and [its section](#admission-policy-refusals) says how to correct it. The two differ in what they see: that one counts bex's own policies, for every platform controller and whether or not a customer notices; this one counts every kind of refusal, for the operator and only where something of a customer's failed.
 
 #### Durable log ingestion
 

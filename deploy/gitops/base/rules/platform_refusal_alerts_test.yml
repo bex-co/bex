@@ -1,0 +1,83 @@
+# BexOperatorRequestRefused: one request of the operator that the API server
+# refused alerts, and the next morning's digest still lists it. The operator's
+# series keep one instance across its restarts, because Prometheus scrapes its
+# Service, so a restart is a counter reset.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 5m
+tests:
+  - name: one refusal alerts for its controller and reason, and stays a day
+    interval: 5m
+    input_series:
+      - series: bex_platform_refusals_total{job="bex-operator",instance="metrics:8080",controller="app",reason="DeployFailed"}
+        values: 0x11 1x400
+      - series: bex_platform_refusals_total{job="bex-operator",instance="metrics:8080",controller="database",reason="ClusterFailed"}
+        values: 0x411
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: BexOperatorRequestRefused
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: BexOperatorRequestRefused
+        exp_alerts: &deploy
+          - exp_labels: { severity: warning, controller: app, reason: DeployFailed }
+            exp_annotations:
+              summary: "The API server refused what the operator's app controller asked for (DeployFailed)"
+              description: "A customer's deploy, database or Key Value failed because the API server refused the operator's own request: an admission policy or webhook, RBAC or a schema check, never a workspace quota. The customer cannot fix it. Find it in Loki: {type=\"platform\", service=\"operator\", level=\"error\"} |= \"the API server refused the operator's request\". The line names the object and the raw refusal, and for a service the reference that its customer is told to quote to support. Runbook: docs/ADR010-observability.md#platform-refusals"
+      - eval_time: 25h
+        alertname: BexOperatorRequestRefused
+        exp_alerts: *deploy
+      - eval_time: 27h
+        alertname: BexOperatorRequestRefused
+        exp_alerts: []
+  - name: no refusal stays quiet, and a restart does not bring back a count two days old
+    interval: 5m
+    input_series:
+      - series: bex_platform_refusals_total{job="bex-operator",instance="metrics:8080",controller="app",reason="DeployFailed"}
+        values: 0x599 _x3 0x100
+      - series: bex_platform_refusals_total{job="bex-operator",instance="metrics:8080",controller="database",reason="ClusterFailed"}
+        values: 3x599 _x3 0x100
+    alert_rule_test:
+      - eval_time: 48h
+        alertname: BexOperatorRequestRefused
+        exp_alerts: []
+      - eval_time: 50h15m
+        alertname: BexOperatorRequestRefused
+        exp_alerts: []
+      - eval_time: 55h
+        alertname: BexOperatorRequestRefused
+        exp_alerts: []
+  - name: the first refusal under a reason, whose series appears at 1, alerts
+    interval: 5m
+    input_series:
+      - series: bex_platform_refusals_total{job="bex-operator",instance="metrics:8080",controller="app",reason="DeployFailed"}
+        values: 0x100
+      - series: bex_platform_refusals_total{job="bex-operator",instance="metrics:8080",controller="app",reason="ServiceFailed"}
+        values: _x40 1x60
+    alert_rule_test:
+      - eval_time: 3h15m
+        alertname: BexOperatorRequestRefused
+        exp_alerts: []
+      - eval_time: 3h25m
+        alertname: BexOperatorRequestRefused
+        exp_alerts: &service
+          - exp_labels: { severity: warning, controller: app, reason: ServiceFailed }
+            exp_annotations:
+              summary: "The API server refused what the operator's app controller asked for (ServiceFailed)"
+              description: "A customer's deploy, database or Key Value failed because the API server refused the operator's own request: an admission policy or webhook, RBAC or a schema check, never a workspace quota. The customer cannot fix it. Find it in Loki: {type=\"platform\", service=\"operator\", level=\"error\"} |= \"the API server refused the operator's request\". The line names the object and the raw refusal, and for a service the reference that its customer is told to quote to support. Runbook: docs/ADR010-observability.md#platform-refusals"
+  - name: a refusal that a restarted operator meets before its first scrape alerts
+    interval: 1m
+    input_series:
+      - series: bex_platform_refusals_total{job="bex-operator",instance="metrics:8080",controller="database",reason="ClusterFailed"}
+        values: 0x60 _x2 1x60
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BexOperatorRequestRefused
+        exp_alerts: []
+      - eval_time: 1h5m
+        alertname: BexOperatorRequestRefused
+        exp_alerts: &database
+          - exp_labels: { severity: warning, controller: database, reason: ClusterFailed }
+            exp_annotations:
+              summary: "The API server refused what the operator's database controller asked for (ClusterFailed)"
+              description: "A customer's deploy, database or Key Value failed because the API server refused the operator's own request: an admission policy or webhook, RBAC or a schema check, never a workspace quota. The customer cannot fix it. Find it in Loki: {type=\"platform\", service=\"operator\", level=\"error\"} |= \"the API server refused the operator's request\". The line names the object and the raw refusal, and for a service the reference that its customer is told to quote to support. Runbook: docs/ADR010-observability.md#platform-refusals"

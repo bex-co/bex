@@ -25,11 +25,42 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/prometheus/client_golang/prometheus"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+// The controllers whose refusals platformRefusalsTotal counts, by the names
+// controller-runtime's own metrics give them.
+const (
+	refusedByApp      = "app"
+	refusedByDatabase = "database"
+	refusedByKeyValue = "keyvalue"
+)
+
+// platformRefusalsTotal counts the refusals that fail a deploy, a database or
+// a Key Value: one each, however often the operator retries the request
+// (logPlatformRefusal, logDatastoreRefusal). It names no customer; the error
+// line written with each count does.
+var platformRefusalsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "bex_platform_refusals_total",
+	Help: "Requests of the operator that the API server refused (an admission policy or webhook, RBAC or a schema check, never a workspace quota) and that failed a deploy, a database or a Key Value, by controller (app, database, keyvalue) and the reason its status records. Retries of one refusal count once.",
+}, []string{"controller", "reason"})
+
+func init() {
+	ctrlmetrics.Registry.MustRegister(platformRefusalsTotal)
+	// Each controller's most likely series, a refused workload, is there at 0
+	// from the start, so that no series at all means a lost scrape.
+	platformRefusalsTotal.WithLabelValues(refusedByApp, "DeployFailed")
+	platformRefusalsTotal.WithLabelValues(refusedByDatabase, appv1alpha1.ReasonClusterFailed)
+	platformRefusalsTotal.WithLabelValues(refusedByKeyValue, appv1alpha1.ReasonStatefulSetFailed)
+}
 
 // admissionDenial matches an admission webhook's or admission policy's denial,
 // or a webhook the API server could not reach, in an API status message. A
@@ -90,6 +121,7 @@ func platformRefusalReference(app *appv1alpha1.App, raw string) string {
 // logPlatformRefusal logs the raw refusal under ref: at error level when the
 // App's status does not show ref yet, and at V(1) on a retry whose status
 // already does, so each backoff retry of one refusal is not another error line.
+// Each error line is one count in platformRefusalsTotal.
 func logPlatformRefusal(ctx context.Context, app *appv1alpha1.App, reason, ref string, refusal error) {
 	log := logf.FromContext(ctx).WithValues("reference", ref, "app", app.Name, "namespace", app.Namespace,
 		"generation", app.Generation, "releaseGeneration", releaseGeneration(app), "reason", reason)
@@ -98,6 +130,25 @@ func logPlatformRefusal(ctx context.Context, app *appv1alpha1.App, reason, ref s
 		return
 	}
 	log.Error(refusal, "the API server refused the operator's request; the customer sees a platform error with this reference")
+	platformRefusalsTotal.WithLabelValues(refusedByApp, reason).Inc()
+}
+
+// logDatastoreRefusal is logPlatformRefusal for err, a failure that dbFail or
+// kvFail is about to record on obj's Ready condition; an err that is no
+// platform refusal is left alone. It needs no reference: bex-api never
+// publishes that condition's message, only a fixed sentence for its reason. So
+// the message keeps the raw text, which is how a retry is told from a new
+// refusal.
+func logDatastoreRefusal(ctx context.Context, controller string, obj client.Object, conditions []metav1.Condition, reason string, err error) {
+	if !platformRefusal(err) {
+		return
+	}
+	if ready := meta.FindStatusCondition(conditions, appv1alpha1.ConditionReady); ready != nil && ready.Message == err.Error() {
+		return
+	}
+	logf.FromContext(ctx).Error(err, "the API server refused the operator's request; the customer sees the datastore fail",
+		"name", obj.GetName(), "namespace", obj.GetNamespace(), "reason", reason)
+	platformRefusalsTotal.WithLabelValues(controller, reason).Inc()
 }
 
 // statusShows reports whether a condition or the pre-deploy verdict on app's

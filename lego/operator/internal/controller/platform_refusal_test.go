@@ -27,16 +27,20 @@ import (
 	"testing"
 
 	"github.com/go-logr/logr/funcr"
+	"github.com/prometheus/client_golang/prometheus"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -360,5 +364,158 @@ func TestServedReleasePodsRefusedByAdmissionReadAsAPlatformError(t *testing.T) {
 	}
 	if ready := startingServedCondition(context.Background(), app, served(quota)); !strings.Contains(ready.Message, quota) {
 		t.Fatalf("a quota refusal lost its own wording: %q", ready.Message)
+	}
+}
+
+// refusalCounts is every platformRefusalsTotal series g exports, by
+// "controller/reason".
+func refusalCounts(t *testing.T, g prometheus.Gatherer) map[string]float64 {
+	t.Helper()
+	families, err := g.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]float64{}
+	for _, family := range families {
+		if family.GetName() != "bex_platform_refusals_total" {
+			continue
+		}
+		for _, m := range family.GetMetric() {
+			var controller, reason string
+			for _, l := range m.GetLabel() {
+				switch l.GetName() {
+				case "controller":
+					controller = l.GetValue()
+				case "reason":
+					reason = l.GetValue()
+				default:
+					t.Fatalf("bex_platform_refusals_total has label %q=%q; it names no customer", l.GetName(), l.GetValue())
+				}
+			}
+			counts[controller+"/"+reason] = m.GetCounter().GetValue()
+		}
+	}
+	return counts
+}
+
+// TestARefusalIsCountedOnceOverItsRetries: a refused write of the operator
+// fails a deploy, a database or a Key Value and is retried with backoff for as
+// long as it is refused. It is one count and one error line, and a refusal
+// with another text is a new one. A quota refusal is the customer's own limit
+// and is neither.
+func TestARefusalIsCountedOnceOverItsRetries(t *testing.T) {
+	deployments := schema.GroupResource{Group: "apps", Resource: "deployments"}
+	statefulSets := schema.GroupResource{Group: "apps", Resource: "statefulsets"}
+	clusters := schema.GroupResource{Group: cnpgClusterGVK.Group, Resource: "clusters"}
+
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(platformRefusalsTotal)
+
+	for _, tc := range []struct {
+		series   string
+		resource schema.GroupResource
+		workload func(client.Object) bool
+		// reconciler has the writes of the workload go through funcs.
+		reconciler func(t *testing.T, funcs interceptor.Funcs) (reconcile.Reconciler, types.NamespacedName)
+	}{
+		{
+			series: "app/DeployFailed", resource: deployments,
+			workload: func(obj client.Object) bool { _, ok := obj.(*appsv1.Deployment); return ok },
+			reconciler: func(t *testing.T, funcs interceptor.Funcs) (reconcile.Reconciler, types.NamespacedName) {
+				r, _, nn := lifecycleFixture(t, activeApp("tea-refusal-count"), withInterceptor(funcs))
+				return r, nn
+			},
+		},
+		{
+			series: "database/" + appv1alpha1.ReasonClusterFailed, resource: clusters,
+			workload: func(obj client.Object) bool { return obj.GetObjectKind().GroupVersionKind() == cnpgClusterGVK },
+			reconciler: func(t *testing.T, funcs interceptor.Funcs) (reconcile.Reconciler, types.NamespacedName) {
+				r, _, req := newDatabaseReconciler(t, &appv1alpha1.Database{
+					ObjectMeta: metav1.ObjectMeta{Name: "dpg-refused", Namespace: "default", UID: "uid-dpg-refused", Finalizers: []string{dbFinalizer}},
+					Spec:       appv1alpha1.DatabaseSpec{Name: "orders"},
+				}, funcs)
+				return r, req.NamespacedName
+			},
+		},
+		{
+			series: "keyvalue/" + appv1alpha1.ReasonStatefulSetFailed, resource: statefulSets,
+			workload: func(obj client.Object) bool { _, ok := obj.(*appsv1.StatefulSet); return ok },
+			reconciler: func(t *testing.T, funcs interceptor.Funcs) (reconcile.Reconciler, types.NamespacedName) {
+				kv := &appv1alpha1.KeyValue{
+					ObjectMeta: metav1.ObjectMeta{Name: "red-refused", Namespace: "default", UID: "uid-red-refused"},
+					Spec:       appv1alpha1.KeyValueSpec{Plan: "starter"},
+				}
+				cl := fake.NewClientBuilder().WithScheme(keyValueBackupTestScheme(t)).WithObjects(kv).
+					WithStatusSubresource(&appv1alpha1.KeyValue{}).WithInterceptorFuncs(funcs).Build()
+				return &KeyValueReconciler{Client: cl, Scheme: cl.Scheme()}, client.ObjectKeyFromObject(kv)
+			},
+		},
+	} {
+		t.Run(tc.series, func(t *testing.T) {
+			// refusal is what every write of the workload gets.
+			refusal, refused := "", 0
+			refuse := func(obj client.Object) error {
+				if !tc.workload(obj) {
+					return nil
+				}
+				refused++
+				return apierrors.NewForbidden(tc.resource, obj.GetName(), errors.New(refusal))
+			}
+			r, nn := tc.reconciler(t, interceptor.Funcs{
+				Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+					if err := refuse(obj); err != nil {
+						return err
+					}
+					return c.Create(ctx, obj, opts...)
+				},
+			})
+			var log capturedLog
+			// meets runs passes until the workload was refused with text four
+			// times, and returns the series that rose meanwhile.
+			meets := func(text string) map[string]float64 {
+				t.Helper()
+				before := refusalCounts(t, registry)
+				refusal, refused = text, 0
+				for pass := 0; refused < 4; pass++ {
+					if pass == 10 {
+						t.Fatalf("setup: %d of 10 passes wrote the workload, want 4", refused)
+					}
+					_, _ = r.Reconcile(log.into(context.Background()), reconcile.Request{NamespacedName: nn})
+				}
+				rose := map[string]float64{}
+				for series, count := range refusalCounts(t, registry) {
+					if count != before[series] {
+						rose[series] = count - before[series]
+					}
+				}
+				return rose
+			}
+
+			if rose := meets("exceeded quota: tenant-quota, requested: requests.cpu=1, used: requests.cpu=8, limited: requests.cpu=8"); len(rose) != 0 {
+				t.Fatalf("a quota refusal raised %v", rose)
+			}
+			for i, text := range []string{policyDenialText, `User "system:serviceaccount:bex-system:bex-controller-manager" cannot create resource`} {
+				if rose := meets(text); len(rose) != 1 || rose[tc.series] != 1 {
+					t.Fatalf("four refusals of one request raised %v, want %s once", rose, tc.series)
+				}
+				if lines := strings.Count(log.errors(), "the API server refused the operator's request"); lines != i+1 {
+					t.Fatalf("%d error lines after %d refusals, want one each:\n%s", lines, i+1, log.errors())
+				}
+			}
+		})
+	}
+}
+
+// TestPlatformRefusalsAreExportedFromTheStart: the operator's /metrics shows
+// each controller's count before anything is refused, so that a missing series
+// is a lost scrape.
+func TestPlatformRefusalsAreExportedFromTheStart(t *testing.T) {
+	counts := refusalCounts(t, ctrlmetrics.Registry)
+	for _, series := range []string{
+		"app/DeployFailed", "database/" + appv1alpha1.ReasonClusterFailed, "keyvalue/" + appv1alpha1.ReasonStatefulSetFailed,
+	} {
+		if _, ok := counts[series]; !ok {
+			t.Errorf("no %s among %v", series, counts)
+		}
 	}
 }

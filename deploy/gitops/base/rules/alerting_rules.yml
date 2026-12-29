@@ -1263,6 +1263,32 @@ groups:
           summary: "The operator's {{ $labels.controller }} controller fails {{ $value | humanizePercentage }} of its passes"
           description: "Over half of this controller's reconcile passes in the last hour returned an error or lost a write race, and it has gone on for 30 minutes, so what it manages is not converging. The error and the object are in the operator's log: kubectl -n bex-system logs deploy/bex-controller-manager, the lines with \"Reconciler error\" or \"lost a write race; trying again\" and this controller's name. The same error on many objects is a platform fault (a permission, a missing credential, an API that is down); on one object it may be that object's own spec. Context: w4/879, w6/466."
 
+      # The API server refused what the operator asked for, so a customer's
+      # deploy, database or Key Value failed on the platform's side, and the
+      # customer can do nothing about it. AdmissionPolicyRefusals sees bex's
+      # own policies refuse any controller; this one sees every kind of
+      # refusal (a webhook, RBAC and a schema check too), but only those that
+      # failed something of a customer's. The operator counts a refusal once,
+      # however often it retries, so one is enough. Held for 25h, as
+      # BexApiPanic is, for the next morning's digest.
+      # increase() cannot see a reason's first refusal: that series appears at
+      # 1. So a series that did not exist 15 minutes ago counts too, which
+      # after a Prometheus outage lists the last refusals once more.
+      - alert: BexOperatorRequestRefused
+        expr: |
+          sum by (controller, reason) (increase(bex_platform_refusals_total{job="bex-operator"}[15m])) > 0
+          or
+          sum by (controller, reason) (
+            bex_platform_refusals_total{job="bex-operator"}
+            unless bex_platform_refusals_total{job="bex-operator"} offset 15m
+          ) > 0
+        keep_firing_for: 25h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The API server refused what the operator's {{ $labels.controller }} controller asked for ({{ $labels.reason }})"
+          description: "A customer's deploy, database or Key Value failed because the API server refused the operator's own request: an admission policy or webhook, RBAC or a schema check, never a workspace quota. The customer cannot fix it. Find it in Loki: {type=\"platform\", service=\"operator\", level=\"error\"} |= \"the API server refused the operator's request\". The line names the object and the raw refusal, and for a service the reference that its customer is told to quote to support. Runbook: docs/ADR010-observability.md#platform-refusals"
+
       # A queue that stays long with fast passes (w21/m421 t001): a platform
       # container whose CPU limit is below its bursts. The operator ran at
       # limits.cpu 500m with 92-99% of its CFS periods throttled for three days

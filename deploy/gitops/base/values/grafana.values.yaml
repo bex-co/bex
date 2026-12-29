@@ -7279,6 +7279,31 @@ dashboards:
                  "legendFormat": "{{controller}}"
                 }
               ]
+            },
+            {
+             "id": 17,
+             "type": "timeseries",
+             "title": "Operator requests the API server refused",
+             "description": "Requests of the operator that the API server refused (an admission policy or webhook, RBAC or a schema check, never a workspace quota) and that failed a customer's deploy, database or Key Value, since the operator last started, by controller and reason. Retries of one refusal count once. BexOperatorRequestRefused warns at any increase and holds for 25h. Find the lines in Loki: ADR010, Platform refusals.",
+             "gridPos": { "h": 8, "w": 12, "x": 0, "y": 67 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "short",
+                 "min": 0,
+                 "decimals": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (controller, reason) (bex_platform_refusals_total{job=\"bex-operator\"})",
+                 "legendFormat": "{{controller}}: {{reason}}"
+                }
+              ]
             }
           ]
         }

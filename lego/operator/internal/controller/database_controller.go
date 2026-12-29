@@ -2861,6 +2861,7 @@ func (r *DatabaseReconciler) dbFail(ctx context.Context, db *appv1alpha1.Databas
 		return ctrl.Result{}, err
 	}
 	db.Status.Phase = appv1alpha1.DBPhaseFailed
+	logDatastoreRefusal(ctx, refusedByDatabase, db, db.Status.Conditions, reason, err)
 	setNotReadyCondition(ctx, r.Client, db, &db.Status.Conditions, reason, err)
 	return ctrl.Result{}, err
 }

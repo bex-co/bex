@@ -1645,6 +1645,7 @@ func (r *KeyValueReconciler) kvFail(ctx context.Context, kv *appv1alpha1.KeyValu
 		return ctrl.Result{}, err
 	}
 	kv.Status.Phase = appv1alpha1.KVPhaseFailed
+	logDatastoreRefusal(ctx, refusedByKeyValue, kv, kv.Status.Conditions, reason, err)
 	setNotReadyCondition(ctx, r.Client, kv, &kv.Status.Conditions, reason, err)
 	return ctrl.Result{}, err
 }
