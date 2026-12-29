@@ -167,6 +167,13 @@ shift
 // command's) and ppid and pstart (its wrapper's). When the command runs, it
 // sets group to the group a signal reaches and keep to the member spared,
 // and succeeds. members then lists the group's live members in m.
+//
+// send sends them signal $1 (TERM). A group the command leads is signalled
+// whole, in one kill: members reads /proc a process at a time and misses a
+// child forked meanwhile, which then outlived the command. Only a group the
+// wrapper is in, or a command signalled alone, goes by the list. The signal
+// is written -TERM because busybox's kill takes no --, which dash's needs
+// between -s TERM and a group.
 const groupFuncs = `pstat() {
   st= pg= line=
   read -r line 2>/dev/null </proc/$1/stat || return 1
@@ -198,6 +205,14 @@ target() {
     *) group= ;;
   esac
 }
+send() {
+  if [ -n "$group" ] && [ -z "$keep" ]; then
+    kill "-$1" "-$group" 2>/dev/null
+    return 0
+  fi
+  members
+  [ -z "$m" ] || kill "-$1" $m 2>/dev/null
+}
 `
 
 // commandStop ends the command of one execution ($3) in the registry ($1)
@@ -217,15 +232,14 @@ const commandStop = `cd "$1" 2>/dev/null || exit 0
 grace=$2
 shift 2
 ` + probeFuncs + groupFuncs + clockFuncs + `if target "$1"; then
-  members
-  [ -z "$m" ] || kill -s TERM $m 2>/dev/null
+  send TERM
   clock
   end=$((t + grace + 1))
   while members; [ -n "$m" ]; do
     clock
     if [ "$t" -ge "$end" ]; then
       [ "$t" -lt $((end + 3)) ] || break
-      kill -s KILL $m 2>/dev/null
+      send KILL
     fi
     nap
   done
@@ -237,7 +251,7 @@ if [ -n "$pid" ]; then
 fi
 ` + probeReport
 
-// commandSignal sends one signal ($2, a name kill -s takes, such as TERM) to
+// commandSignal sends one signal ($2, its name without SIG, such as TERM) to
 // the command of one execution ($3) in the registry ($1), reaching what a
 // stop's SIGTERM reaches (groupFuncs), and returns at once: a sandbox run
 // session's `signal` frame (w22/m1208). A session's command is handed to the
@@ -252,10 +266,7 @@ shift 2
   end=$((t + 5))
   while [ ! -s "$1.run" ] && [ "$t" -lt "$end" ]; do nap; clock; done
 fi
-if target "$1"; then
-  members
-  [ -z "$m" ] || kill -s "$sig" $m 2>/dev/null
-fi
+if target "$1"; then send "$sig"; fi
 exit 0`
 
 // maxProbedCommands bounds one probe's argv. The newest records are asked

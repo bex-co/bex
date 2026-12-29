@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -103,6 +104,49 @@ func testASessionSignalReachesTheCommandsProcessGroup(t *testing.T) {
 			}
 			if !helper && len(fields) != 4 {
 				t.Fatalf("probe = %q, want the shell's line, which names no signal", got)
+			}
+		})
+	}
+}
+
+// A signal, and a stop's SIGTERM, reach every process of the command's group
+// at one moment. This command's child is replaced by a child of its own again
+// and again, so a sender that lists the group's processes and then signals
+// the list names some that have ended and misses the one that has not: the
+// chain ran on and held the command's output open.
+func TestASignalReachesAChildForkedAsItIsSent(t *testing.T) {
+	onBothPaths(t, testASignalReachesAChildForkedAsItIsSent)
+}
+func testASignalReachesAChildForkedAsItIsSent(t *testing.T) {
+	needProc(t)
+	for name, send := range map[string]func(t *testing.T, dir, id string){
+		"signal": func(t *testing.T, dir, id string) { signalRegistry(t, dir, "SIGTERM", id) },
+		"stop":   func(t *testing.T, dir, id string) { stopRegistry(t, dir, 1, id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			cmd := sessionRegisteredCommand(t, filepath.Join(dir, "exe-s3"), `next() { next & }; next; echo started >"$HOME/started"; sleep 60`)
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			group, err := strconv.Atoi(strings.Fields(waitForContent(t, filepath.Join(dir, "exe-s3.run")))[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The registered command leads its group, so this ends the chain
+			// where the signal did not.
+			t.Cleanup(func() { _ = syscall.Kill(-group, syscall.SIGKILL) })
+			waitForContent(t, filepath.Join(strings.TrimPrefix(cmd.Env[0], "HOME="), "started"))
+			send(t, dir, "exe-s3")
+			waited := make(chan error, 1)
+			go func() { waited <- cmd.Wait() }()
+			select {
+			case err := <-waited:
+				if code := commandExitCode(t, err); code != 143 {
+					t.Fatalf("exit %d, want 143", code)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("a process of the command's group outlived the signal and holds its output")
 			}
 		})
 	}
