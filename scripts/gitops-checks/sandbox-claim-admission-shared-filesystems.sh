@@ -276,7 +276,7 @@ for required_probe in \
   'bex-api-session-egress' \
   'Hubble drops do not contain the unique denied DNS-exfiltration query' \
   'unix:///var/run/cilium/hubble.sock' \
-  'hubble observe'; do
+  'collect_hubble_drops'; do
   grep -qF "$required_probe" scripts/ops/verify-sandbox-isolation.sh \
     || { echo "FAIL: sandbox isolation verifier lost probe: $required_probe" >&2; fail=1; }
 done
@@ -294,6 +294,9 @@ for required_agent_probe in \
   grep -qF "$required_agent_probe" scripts/ops/verify-sandbox-isolation.sh \
     || { echo "FAIL: sandbox isolation verifier lost m37 probe: $required_agent_probe" >&2; fail=1; }
 done
+
+grep -qF 'hubble observe' scripts/ops/lib/verify-drop-record.sh \
+  || { echo "FAIL: sandbox isolation verifier's drop record no longer comes from Hubble" >&2; fail=1; }
 
 # The retention probe (ADR047 D12, w22/m413) rides the agent leg and is opt-in.
 for required_retention_probe in \

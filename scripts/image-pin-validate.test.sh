@@ -54,7 +54,7 @@ expect_red() {
 }
 
 # --- fixture -----------------------------------------------------------------
-# One tree carrying all five syntaxes, every reference pinned. Each red case
+# One tree carrying all six syntaxes, every reference pinned. Each red case
 # below copies it and de-pins exactly one line, so a failure is attributable.
 green="$tmp/green"
 mkdir -p "$green/.github/workflows" "$green/svc" "$green/scripts/ops"
@@ -116,6 +116,24 @@ IMAGE="registry.example/recovery:1.0@$DIGEST"
 HELPER_IMAGE=registry.example/helper:2.0@$DIGEST # a second default
 EOF
 
+cat >"$green/scripts/ops/verify-fixture.sh" <<EOF
+#!/usr/bin/env bash
+# PROBE_IMAGE=registry.example/a-comment:1 is no reference.
+PROBE_IMAGE="\${PROBE_IMAGE:-registry.example/probe:1.0@$DIGEST}"
+python_image='registry.example/python:3@$DIGEST'
+kubectl run a --image="\$PROBE_IMAGE" --overrides='{"spec":{"containers":[{"name":"a","image":"'"\$python_image"'"}]}}'
+kubectl run b --image registry.example/flag:1.0@$DIGEST --overrides='{"spec":{"containers":[{"image":"registry.example/json:1.0@$DIGEST","name":"b"}]}}'
+kubectl apply -f - <<YAML
+spec:
+  containers:
+    - image: registry.example/inline:1.0@$DIGEST
+    - {name: c, image: registry.example/flow:1.0@$DIGEST}
+    - image: \${python_image}
+YAML
+EOF
+cp "$green/scripts/ops/verify-fixture.sh" "$green/scripts/ops/verify-fixture.test.sh"
+echo 'IMAGE=registry.example/in-a-test:1' >>"$green/scripts/ops/verify-fixture.test.sh"
+
 expect_green "pinned tree" "$green"
 
 # --- red: one syntax at a time ----------------------------------------------
@@ -173,6 +191,21 @@ expect_red "restore script *_IMAGE default floating tag" "$tmp/red-restorehelper
 depin restoreexpansion scripts/ops/restore-fixture.sh "\"registry.example/recovery:1.0@$DIGEST\"" '"${RESTORE_IMAGE:-registry.example/recovery:1.0}"'
 expect_red "restore script expansion default is not skipped" "$tmp/red-restoreexpansion" 'RESTORE_IMAGE'
 
+# A verifier's probe pods run on production's nodes: each place a shell script
+# names an image is read.
+for ref in probe:1.0 python:3 flag:1.0 json:1.0 inline:1.0 flow:1.0; do
+  depin "verifier-${ref%%:*}" scripts/ops/verify-fixture.sh "registry.example/$ref@$DIGEST" "registry.example/$ref"
+  expect_red "verifier ${ref%%:*} image floating tag" "$tmp/red-verifier-${ref%%:*}" "registry.example/$ref	verifier probe image"
+done
+# An untagged name is as floating as a tagged one.
+depin verifieruntagged scripts/ops/verify-fixture.sh "registry.example/inline:1.0@$DIGEST" busybox
+expect_red "verifier image with no tag" "$tmp/red-verifieruntagged" "busybox	verifier probe image"
+# Only a name ending in "image" has an assignment this scan reads.
+# shellcheck disable=SC2016 # the shell expansion must remain literal
+depin verifierexpansion scripts/ops/verify-fixture.sh "registry.example/inline:1.0@$DIGEST" '$WHOAMI'
+# shellcheck disable=SC2016
+expect_red "verifier expansion of another name is not skipped" "$tmp/red-verifierexpansion" '$WHOAMI	verifier probe image'
+
 # --- red: the fail-closed properties ----------------------------------------
 
 # An unresolvable reference must FAIL, not be skipped. A build ARG is the
@@ -199,10 +232,11 @@ mkdir -p "$canonical/scripts/ops" "$canonical/deploy/native-common"
 cp "$guard" "$canonical/scripts/image-pin-validate.sh"
 # shellcheck disable=SC2016 # the Docker build argument must remain literal
 printf 'ARG COMMON_IMAGE\nFROM ${COMMON_IMAGE}\n' >"$canonical/deploy/native-common/check-local.Dockerfile"
-# The canonical scan requires at least one restore script (check 5's floor).
-cp "$green/scripts/ops/restore-fixture.sh" "$canonical/scripts/ops/restore-fixture.sh"
+# The canonical scan requires at least one restore script and one verifier (the
+# floors of scans 5 and 6).
+cp "$green/scripts/ops/restore-fixture.sh" "$green/scripts/ops/verify-fixture.sh" "$canonical/scripts/ops/"
 git -C "$canonical" init -q
-git -C "$canonical" add scripts/image-pin-validate.sh scripts/ops/restore-fixture.sh deploy/native-common/check-local.Dockerfile
+git -C "$canonical" add scripts deploy/native-common/check-local.Dockerfile
 out="$(env -u IMAGE_PIN_TREE bash "$canonical/scripts/image-pin-validate.sh" --list 2>&1)" || {
   echo "FAIL [canonical common placeholder]: $out" >&2
   failures=$((failures + 1))
@@ -234,6 +268,14 @@ if [ "$rc" -eq 0 ] || [[ "$out" != *'restore-default scan (5) has gone vacuous'*
   echo "FAIL [restore scan floor]: $out" >&2
   failures=$((failures + 1))
 fi
+git -C "$canonical" add scripts/ops/restore-fixture.sh
+git -C "$canonical" rm -q --cached scripts/ops/verify-fixture.sh
+rc=0
+out="$(env -u IMAGE_PIN_TREE bash "$canonical/scripts/image-pin-validate.sh" 2>&1)" || rc=$?
+if [ "$rc" -eq 0 ] || [[ "$out" != *'verifier scan (6) has gone vacuous'* ]]; then
+  echo "FAIL [verifier scan floor]: $out" >&2
+  failures=$((failures + 1))
+fi
 
 # --changed (ship-gates.sh gate 32) scans only the listed tracked files, with
 # the canonical exemptions and no floor a few files cannot meet; a listed
@@ -241,7 +283,7 @@ fi
 changed="$tmp/canonical-changed"
 mkdir -p "$changed/scripts/ops" "$changed/svc" "$changed/lego/operator/config/manager"
 cp "$guard" "$changed/scripts/image-pin-validate.sh"
-cp "$green/scripts/ops/restore-fixture.sh" "$changed/scripts/ops/restore-fixture.sh"
+cp "$green/scripts/ops/restore-fixture.sh" "$green/scripts/ops/verify-fixture.sh" "$changed/scripts/ops/"
 printf 'FROM alpine:3.20\n' >"$changed/svc/Dockerfile"
 printf 'FROM alpine:3.20@%s\n' "$DIGEST" >"$changed/svc/pinned.Dockerfile"
 printf 'spec:\n  containers:\n    - image: controller:latest\n' >"$changed/lego/operator/config/manager/manager.yaml"
@@ -259,6 +301,7 @@ changed_run() { # <expected rc> <name> <needle> <listed path>...
 changed_run 0 "a pinned file and an exempt one" "2 references in the listed files" svc/pinned.Dockerfile lego/operator/config/manager/manager.yaml
 changed_run 1 "an unpinned file" "svc/Dockerfile	alpine:3.20" svc/Dockerfile svc/pinned.Dockerfile
 changed_run 0 "files with no reference" "0 references in the listed files" docs/a.md svc/gone.yaml
+changed_run 0 "a verifier" "6 references in the listed files" scripts/ops/verify-fixture.sh
 changed_run 1 "the guard itself" "svc/Dockerfile	alpine:3.20" scripts/image-pin-validate.sh
 
 # A scan that matches nothing is a broken scan, not a clean tree.

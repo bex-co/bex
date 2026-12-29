@@ -218,6 +218,8 @@ fail() {
 pass() { echo "PASS: $*"; }
 # shellcheck source=lib/verify-agent-retention.sh
 . "$(dirname "$0")/lib/verify-agent-retention.sh"
+# shellcheck source=lib/verify-drop-record.sh
+. "$(dirname "$0")/lib/verify-drop-record.sh"
 
 preflight_cluster() {
   local resource namespace deployment image role_json sample_sandbox_node sample_cilium_pod
@@ -952,6 +954,7 @@ expect_denied "same-workspace peer Pod user port" exec_a /tmp/m35-netprobe tcp "
 expect_denied "same-workspace peer Service" exec_a /tmp/m35-netprobe tcp "$peer_service_ip" 18080
 
 python_image='python:3.12.13-slim-trixie@sha256:cab2dbf575e971934a81e4622f5aba17aa7929719bd7e31033a3a83b97fd0464'
+busybox_image='busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0'
 if [ "$verify_agent_driver" = 1 ]; then
   echo "==> verify the m37 agent image and gateway-only driver listeners"
   driver_ready=false
@@ -1071,7 +1074,10 @@ expect_allowed "allow-all resolves any public name" exec_a /tmp/m35-netprobe res
 expect_allowed "allow-all reaches any public HTTPS host" exec_a /tmp/m35-netprobe tls example.com 443 example.com
 expect_allowed "allow-all reaches a public non-HTTPS port" exec_a /tmp/m35-netprobe tcp 1.1.1.1 53
 expect_denied "private Kubernetes API target with approved SNI" exec_a /tmp/m35-netprobe tls "$api_server_ip" 443 api.github.com
-expect_denied "allow-all to a private-range address" exec_a /tmp/m35-netprobe tcp 10.255.255.254 443
+# Nothing listens at this address, and no name under .test exists: this cell and
+# the DNS-exfiltration ones below read the drop itself.
+expect_dropped "allow-all to a private-range address" "$namespace_a/$pod_a" '> 10\.255\.255\.254:443 .*(Policy denied|DENIED)' \
+  exec_a /tmp/m35-netprobe tcp 10.255.255.254 443
 
 # B is deny-all: no DNS and no public destination at all.
 expect_denied "deny-all DNS resolution" exec_b /tmp/m35-netprobe resolve api.github.com
@@ -1082,7 +1088,8 @@ expect_denied "deny-all public non-HTTPS port" exec_b /tmp/m35-netprobe tcp 1.1.
 # www.github.com is publicly resolvable but is intentionally absent from the
 # exact allowlist, so failure demonstrates DNS policy rather than NXDOMAIN.
 expect_denied "unapproved DNS name resolution" exec_d /tmp/m35-netprobe resolve www.github.com
-expect_denied "unique DNS-exfiltration query" exec_d /tmp/m35-netprobe resolve "${run_id}.attacker.test"
+expect_dropped "unique DNS-exfiltration query" "$namespace_a/$pod_d" "$run_id\\.attacker\\.test" \
+  exec_d /tmp/m35-netprobe resolve "$run_id.attacker.test"
 expect_allowed "approved FQDN with TLS SNI" exec_d /tmp/m35-netprobe tls api.github.com 443 api.github.com
 # m35-netprobe resolves with Go's resolver, which walks past a refused search
 # candidate, so it cannot see the base image's libc failing to (the BatchSandbox
@@ -1358,7 +1365,7 @@ expect_allowed "lifecycle-server fixed tenant-resolver DNS" \
     'import socket; socket.getaddrinfo("bex-api.bex-system.svc",8091)'
 expect_allowed "lifecycle-server tenant-resolver connection" \
   kubectl -n opensandbox-system exec "$execd_allowed_pod" -- python3 -c "$python_tcp_probe" "$bex_cp_ip" 8091
-expect_denied "lifecycle-server DNS exfiltration" \
+expect_dropped "lifecycle-server DNS exfiltration" "opensandbox-system/$execd_allowed_pod" "$run_id\\.server-attacker\\.test" \
   kubectl -n opensandbox-system exec "$execd_allowed_pod" -- python3 -c \
     'import socket,sys; socket.getaddrinfo(sys.argv[1],53)' "${run_id}.server-attacker.test"
 
@@ -1368,7 +1375,8 @@ kubectl -n opensandbox-system run "$controller_probe_pod" --image "$python_image
 kubectl -n opensandbox-system wait --for=condition=Ready "pod/$controller_probe_pod" --timeout=180s >/dev/null
 expect_allowed "controller identity to Kubernetes API" \
   kubectl -n opensandbox-system exec "$controller_probe_pod" -- python3 -c "$python_tcp_probe" "$api_server_ip" 443
-expect_denied "controller DNS exfiltration" \
+# The controller may ask no resolver at all, so its record names the port alone.
+expect_dropped "controller DNS exfiltration" "opensandbox-system/$controller_probe_pod" '> [^ ]+:53 .*(Policy denied|DENIED)' \
   kubectl -n opensandbox-system exec "$controller_probe_pod" -- python3 -c \
     'import socket,sys; socket.getaddrinfo(sys.argv[1],53)' "${run_id}.controller-attacker.test"
 
@@ -1427,7 +1435,7 @@ spec:
     bex.co/pool: sandbox
   containers:
     - name: probe
-      image: busybox:1.36
+      image: $busybox_image
       command: ["sleep", "60"]
 YAML
 then
@@ -1452,7 +1460,7 @@ spec:
     bex.co/pool: sandbox
   containers:
     - name: probe
-      image: busybox:1.36
+      image: $busybox_image
       command: ["sleep", "60"]
 YAML
 then
@@ -1476,7 +1484,7 @@ spec:
     bex.co/pool: platform
   containers:
     - name: probe
-      image: busybox:1.36
+      image: $busybox_image
       command: ["sleep", "60"]
 YAML
 then
@@ -1500,7 +1508,7 @@ spec:
     bex.co/pool: sandbox
   containers:
     - name: probe
-      image: busybox:1.36
+      image: $busybox_image
       command: ["sleep", "60"]
 YAML
 then
@@ -1522,7 +1530,7 @@ spec:
     bex.co/pool: sandbox
   containers:
     - name: probe
-      image: busybox:1.36
+      image: $busybox_image
       command: ["sleep", "60"]
 YAML
 then
@@ -1550,7 +1558,7 @@ spec:
         path: /
   containers:
     - name: probe
-      image: busybox:1.36
+      image: $busybox_image
       command: ["sleep", "60"]
       volumeMounts:
         - name: host
@@ -1576,7 +1584,7 @@ spec:
     bex.co/pool: sandbox
   containers:
     - name: sandbox
-      image: busybox:1.36
+      image: $busybox_image
       command: ["sleep", "60"]
       securityContext:
         capabilities:
@@ -1605,7 +1613,7 @@ spec:
       emptyDir: {}
   containers:
     - name: sandbox
-      image: busybox:1.36
+      image: $busybox_image
       command: ["sleep", "60"]
       securityContext:
         capabilities:
@@ -1743,31 +1751,11 @@ grep -Eq 'Forbidden|exact regime-specific tenant RoleBindings' "$fixture_dir/san
 pass "NamespaceReconciler admission denies platform/regime escalation and admits exact tenant projections"
 
 echo "==> require Hubble evidence for the denied flows"
-collect_hubble_drops() {
-  local node="$1" pod="$2" output="$3" agent_pod
-  if command -v hubble >/dev/null 2>&1 \
-    && hubble status >/dev/null 2>&1 \
-    && hubble observe --from-pod "$namespace_a/$pod" \
-      --since "$started_at" --verdict DROPPED --output compact \
-      >"$output"; then
-    return 0 # Prefer an available relay because it includes cluster-wide flow context.
-  fi
-  agent_pod="$(kubectl -n kube-system get pods -l k8s-app=cilium \
-    --field-selector "spec.nodeName=$node" -o json | jq -er '
-      first(.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name)')" \
-    || fail "no Ready Cilium agent is running on node $node"
-  kubectl -n kube-system exec "$agent_pod" -c cilium-agent -- \
-    hubble observe --server unix:///var/run/cilium/hubble.sock \
-      --from-pod "$namespace_a/$pod" \
-      --since "$started_at" --verdict DROPPED --output compact \
-      >"$output" \
-    || fail "could not collect local Hubble flows from node $node"
-}
-collect_hubble_drops "$sandbox_node" "$pod_a" "$fixture_dir/hubble-drops.txt"
+collect_hubble_drops "$namespace_a/$pod_a" "$fixture_dir/hubble-drops.txt"
 [ -s "$fixture_dir/hubble-drops.txt" ] || fail "Hubble reported no dropped workspace-A sandbox flow"
 grep -q "$pod_a" "$fixture_dir/hubble-drops.txt" \
   || fail "Hubble drops do not identify the attacker sandbox Pod $pod_a"
-collect_hubble_drops "$session_node" "$session_pod" "$fixture_dir/hubble-session-drops.txt"
+collect_hubble_drops "$namespace_a/$session_pod" "$fixture_dir/hubble-session-drops.txt"
 [ -s "$fixture_dir/hubble-session-drops.txt" ] || fail "Hubble reported no dropped agent-session sandbox flow"
 grep -q "$session_pod" "$fixture_dir/hubble-session-drops.txt" \
   || fail "Hubble drops do not identify the agent-session sandbox Pod $session_pod"

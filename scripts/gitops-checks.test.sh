@@ -136,6 +136,15 @@ refuses $edge "edge pods have a memory limit of 512Mi" "$edge_resources.limits.m
 refuses $edge "edge pods have a memory limit of 4Gi" "$edge_resources.limits.memory = \"4Gi\"" argo-sources
 refuses $edge "edge pods do not request both CPU and memory" "del($edge_resources.requests.memory)" argo-sources
 refuses $edge "edge pods have a CPU limit" "$edge_resources.limits.cpu = \"1\"" argo-sources
+nodes=workspace-pods-reach-no-node-or-metadata
+deny='select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "deny-tenant-node-and-metadata-egress")'
+for edit in "del($deny)" "($deny | .kind) = \"CiliumNetworkPolicy\"" "del($deny | .spec.egressDeny[1])" \
+  "($deny | .spec.egressDeny[0].toEntities) -= [\"remote-node\"]" \
+  "($deny | .spec.egressDeny[0].toPorts) = [{\"ports\": [{\"port\": \"443\", \"protocol\": \"TCP\"}]}]" \
+  "($deny | .spec.endpointSelector.matchExpressions) += [{\"key\": \"app.bex.co/app\", \"operator\": \"Exists\"}]" \
+  "($deny | .spec.endpointSelector.matchExpressions[0].key) = \"bex.co/workspace\""; do
+  refuses $nodes "deny-tenant-node-and-metadata-egress must be as on the left" "$edit" prod-apps
+done
 tier=edge-cache-tier-boundary
 # ccnp_edit NAME EDIT: the yq edit that changes CiliumClusterwideNetworkPolicy NAME's spec so.
 ccnp_edit() {

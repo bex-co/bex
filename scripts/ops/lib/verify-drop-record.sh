@@ -1,0 +1,54 @@
+# shellcheck shell=bash disable=SC2154 # started_at and fixture_dir are the caller's
+# A denial read from the network's own record. A probe of an address nothing
+# listens on, or of a name nobody registered, fails with the policy and without
+# it, so only Hubble's record of the drop shows that the policy refused it.
+#
+# Sourced by scripts/ops/verify-sandbox-isolation.sh, which provides pass, fail
+# (it exits), $started_at and $fixture_dir.
+
+# collect_hubble_drops <namespace>/<pod> <output>: the flows from that pod that
+# were dropped since the run started, one a line.
+collect_hubble_drops() {
+  local source="$1" output="$2" node agent_pod
+  if command -v hubble >/dev/null 2>&1 \
+    && hubble status >/dev/null 2>&1 \
+    && hubble observe --from-pod "$source" \
+      --since "$started_at" --verdict DROPPED --output compact \
+      >"$output"; then
+    return 0 # Prefer an available relay because it includes cluster-wide flow context.
+  fi
+  node="$(kubectl -n "${source%%/*}" get pod "${source#*/}" -o jsonpath='{.spec.nodeName}')" \
+    || fail "the node of $source could not be read"
+  agent_pod="$(kubectl -n kube-system get pods -l k8s-app=cilium \
+    --field-selector "spec.nodeName=$node" -o json | jq -er '
+      first(.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name)')" \
+    || fail "no Ready Cilium agent is running on node $node"
+  kubectl -n kube-system exec "$agent_pod" -c cilium-agent -- \
+    hubble observe --server unix:///var/run/cilium/hubble.sock \
+      --from-pod "$source" \
+      --since "$started_at" --verdict DROPPED --output compact \
+      >"$output" \
+    || fail "could not collect local Hubble flows from node $node"
+}
+
+# expect_dropped <cell> <namespace>/<pod> <pattern> <probe command...>: the probe
+# fails, and a drop from that pod matches the extended regular expression. An
+# agent keeps its node's last 4,095 flows, less than half a minute's on a busy
+# node, so the record is read right after the probe, which is repeated when its
+# record is not there.
+expect_dropped() {
+  local name="$1" source="$2" pattern="$3" drops="$fixture_dir/hubble-cell.txt"
+  shift 3
+  for _ in 1 2 3; do
+    if "$@" >/dev/null 2>&1; then
+      fail "$name unexpectedly succeeded"
+    fi
+    collect_hubble_drops "$source" "$drops"
+    if grep -qE -- "$pattern" "$drops"; then
+      pass "$name denied, by its drop record"
+      return
+    fi
+    sleep 1
+  done
+  fail "$name failed, but no drop of it was recorded: nothing shows that the policy refused it"
+}

@@ -19,15 +19,18 @@
 #
 # Usage:  bash scripts/verify-registry-auth.sh
 # Exit 0 on full compliance; non-zero with the failing probe on stdout.
-# Requires: kubectl, a pod image with curl (nicolaka/netshoot), .env with the
-# BEX_REGISTRY_BUILDER_PASSWORD key.
+# Requires: kubectl, .env with the BEX_REGISTRY_BUILDER_PASSWORD key. A
+# PROBE_IMAGE override needs sh and curl, and a digest: the pod is handed that
+# password.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 NS="${BUILD_NS:-bex-build}"
 REGISTRY_NS="${REGISTRY_NS:-bex-registry}"
 ZOT="zot.${REGISTRY_NS}.svc:5000"
-PROBE_IMAGE="${PROBE_IMAGE:-nicolaka/netshoot}"
+PROBE_IMAGE="${PROBE_IMAGE:-curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69}"
+[[ "$PROBE_IMAGE" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] \
+  || { echo "PROBE_IMAGE must be pinned by an @sha256 digest, got $PROBE_IMAGE" >&2; exit 2; }
 PROBE="verify-regauth"
 TIMEOUT="${TIMEOUT:-5}"
 
@@ -55,7 +58,7 @@ trap cleanup EXIT
 # — exactly the position a tenant build pod is in. Auth must still refuse it
 # without a credential.
 kubectl run "$PROBE" -n "$NS" --image="$PROBE_IMAGE" --restart=Never \
-  --overrides='{"metadata":{"labels":{"app.bex.co/component":"build"}}}' \
+  --overrides='{"metadata":{"labels":{"app.bex.co/component":"build"}},"spec":{"automountServiceAccountToken":false}}' \
   --command -- sleep 600 >/dev/null
 kubectl wait --for=condition=Ready pod/"$PROBE" -n "$NS" --timeout=120s >/dev/null \
   || fail "probe pod $PROBE never became Ready (image pull? netpol?)"

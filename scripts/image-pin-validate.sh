@@ -9,7 +9,7 @@
 # on every CI run, so a floating tag reintroduced anywhere turns the build red
 # instead of waiting for round seven.
 #
-# Five syntaxes, one policy — an image reference must carry `@sha256:<64hex>`:
+# Six syntaxes, one policy — an image reference must carry `@sha256:<64hex>`:
 #
 #   1. Dockerfile   `FROM <ref>`               (also `--from=<ref>` mounts)
 #   2. Go           string literals that are image references
@@ -17,11 +17,15 @@
 #   4. workflows    literal image references in `docker run`
 #   5. restore      the `*IMAGE=` defaults of scripts/ops/restore-*.sh, which run
 #                   over decrypted backups (scripts/ops/lib/restore.sh)
+#   6. verifiers    the shell scripts that start probe pods on production, or
+#                   hand one a credential: scripts/ops/verify-*.sh,
+#                   verify-registry-auth.sh and verify-build-isolation.sh
 #
-# Reviewed boundaries (w7/041, 2026-09-05): local fixture-only shell harnesses
-# stay outside this scan. Credential-custody helpers are not covered by that
-# rationale: disk-snapshot-secret.sh and backup-s3-credentials.sh pin their
-# AWS_CLI_IMAGE defaults and reject non-digest overrides before invoking Docker.
+# Reviewed boundaries (w7/041, 2026-09-05): shell harnesses that run only
+# against local fixtures stay outside this scan. Credential-custody helpers are
+# not covered by that rationale: disk-snapshot-secret.sh and
+# backup-s3-credentials.sh pin their AWS_CLI_IMAGE defaults and reject
+# non-digest overrides before invoking Docker.
 # The JSON toolchain inventory is covered by TestToolchainInventoryMatchesCommittedPins.
 # Static etcd/OpenBao backup jobs download age by a committed release checksum,
 # verified before execution; gitops-validate.sh enforces that separate binary
@@ -177,6 +181,7 @@ deploy/native-common/Dockerfile	${BASE_IMAGE}	publishing input: native-common/ma
 deploy/native-common/check-local.Dockerfile	${COMMON_IMAGE}	local ARM64 smoke check, never pushed: native-common-image.yml supplies the just-built local-development candidate BY DIGEST from steps.build.outputs.digest; this exact placeholder does not permit tag-only images or other paths
 deploy/pg-operand/Dockerfile	${BASE_IMAGE}	publishing input: pg-operand-image.yml supplies .base from deploy/pg-operand/matrix.json, where every base is a CNPG image pinned BY DIGEST
 deploy/pg-operand/Dockerfile	${DUCKDB_IMAGE}	publishing input: pg-operand-image.yml supplies .duckdb (else .base) from deploy/pg-operand/matrix.json, every value pinned BY DIGEST
+scripts/ops/verify-sandbox-isolation.sh	session_image=$(...)	read at run time from the run's own sandbox Pod, which bex-api started from a digest
 deploy/gitops/charts/barman-cloud-plugin/upstream/manifest-0.13.0.yaml	ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.13.0	vendored upstream v0.13.0 release, kept byte-for-byte reproducible against the SHA-256 in its README; the EXECUTED reference is digest-pinned by the kustomize patch beside it, which scripts/gitops-validate.sh asserts on the RENDERED output
 EOF
 }
@@ -372,9 +377,10 @@ scan_manifests() {
 # Narrow by design: a workflow step that starts a container is part of the same
 # supply chain as a `services:` block (backend-test.yml runs OpenFGA this way
 # precisely because a service container cannot pass its `run` subcommand), so it
-# gets the same rule. Local fixture harnesses under scripts/ are outside this
-# scan; credential-custody helpers enforce their own digest-only image contract
-# before Docker runs. See the reviewed boundaries at the top of this file.
+# gets the same rule. Harnesses under scripts/ that run only against local
+# fixtures are outside this scan; credential-custody helpers enforce their own
+# digest-only image contract before Docker runs. See the reviewed boundaries at
+# the top of this file.
 scan_workflow_containers() {
   local path ref
   while IFS= read -r path; do
@@ -420,15 +426,62 @@ scan_restore_defaults() {
   done < <(restore_scripts)
 }
 
+# --- 6. verifier probe images -----------------------------------------------
+# Each verifier starts pods on a live cluster, so the image it names is one the
+# nodes there pull. verifier_refs prints every reference in the four places a
+# shell script writes one: an assignment to a name ending in "image" (its default,
+# for ${NAME:-default}), an inline manifest's `image:`, `--image`, and a JSON
+# override's "image". An expansion of such a name is left out, since its own
+# assignment is read; every other expansion is reported as written.
+verifier_scripts() {
+  if [ "$canonical_tree" -eq 1 ]; then
+    # Written as a pattern: script_callers.py takes a script's full name for a caller.
+    git ls-files -z -- scripts | tr '\0' '\n' |
+      grep -E '^scripts/(ops/verify-[^/]+|verify-(registry-auth|build-isolation))\.sh$' | changed_only
+    return
+  fi
+  find "$tree/scripts/ops" -maxdepth 1 -type f -name 'verify-*' 2>/dev/null | LC_ALL=C sort
+}
+
+verifier_refs() {
+  perl -ne '
+    next if /^\s*#/;
+    while (/(?:^|[\s;(])(\w*image)=(\S+)|--image[ =](\S+)|(?:(?:^|[\s{,])image:\s+|"image":\s*)((?:\$\{[^}]*\}|[^\s,}])+)/gi) {
+      my ($name, $ref) = ($1, $2 // $3 // $4);
+      $ref =~ tr/\x27"\\//d;
+      $ref = $1 if $ref =~ /^\$\{\w+:-(.+)\}$/;
+      next if $ref eq "" || $ref =~ /^\$(\w*image|\{\w*image\})$/i;
+      $ref = "\$(...)" if $ref =~ /^\$\(/;
+      print $ref =~ /\$/ && defined $name ? "$name=$ref" : $ref, "\n";
+    }' "$1"
+}
+
+verifier_scripts_scanned=0
+scan_verifiers() {
+  local path ref
+  while IFS= read -r path; do
+    [ -n "$path" ] && [[ "$path" != *.test.sh ]] || continue
+    verifier_scripts_scanned=$((verifier_scripts_scanned + 1))
+    while IFS= read -r ref; do
+      record "$path" "$ref" "verifier probe image"
+    done < <(verifier_refs "$path" | sort -u)
+  done < <(verifier_scripts)
+}
+
 scan_dockerfiles
 scan_go
 scan_manifests
 scan_workflow_containers
 scan_restore_defaults
+scan_verifiers
 
 # A few listed files may hold no reference at all: only a whole scan has floors.
 if [ -z "$only" ] && [ "$canonical_tree" -eq 1 ] && [ "$restore_scripts_scanned" -eq 0 ]; then
   echo "FAIL: no scripts/ops/restore-*.sh found — the restore-default scan (5) has gone vacuous" >&2
+  exit 1
+fi
+if [ -z "$only" ] && [ "$canonical_tree" -eq 1 ] && [ "$verifier_scripts_scanned" -eq 0 ]; then
+  echo "FAIL: no scripts/ops/verify-* script found — the verifier scan (6) has gone vacuous" >&2
   exit 1
 fi
 

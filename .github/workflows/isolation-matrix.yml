@@ -185,7 +185,8 @@ jobs:
       # Exit 2 is the harness's "I was not given what I need" code (missing tool,
       # no control-plane forward), the same convention the sandbox leg uses: an
       # operator to-do, not an isolation breach, so it reports as a notice and
-      # does not open the security label.
+      # does not open the security label. A run that tested nothing recovered
+      # nothing either: down=untested leaves an open issue open, in every leg.
       #
       # This log and the issues below are public (ADR019 §Decision 5): only each
       # leg's redacted output leaves the runner's temp directory.
@@ -199,7 +200,7 @@ jobs:
           if [ "$code" = 0 ]; then
             echo "down=false" >> "$GITHUB_OUTPUT"
           elif [ "$code" = 2 ]; then
-            echo "down=false" >> "$GITHUB_OUTPUT"
+            echo "down=untested" >> "$GITHUB_OUTPUT"
             echo "::notice::tenant isolation matrix could not run (exit 2 — missing tool or unreachable control plane on this runner); see the step log. Not treated as an isolation failure."
           else
             echo "down=true" >> "$GITHUB_OUTPUT"
@@ -249,7 +250,7 @@ jobs:
           if [ "$code" = 0 ]; then
             echo "down=false" >> "$GITHUB_OUTPUT"
           elif [ "$code" = 2 ]; then
-            echo "down=false" >> "$GITHUB_OUTPUT"
+            echo "down=untested" >> "$GITHUB_OUTPUT"
             echo "::notice::sandbox isolation matrix could not run (exit 2 — missing tool or environment on this runner); see the step log. Not treated as an isolation failure."
           else
             echo "down=true" >> "$GITHUB_OUTPUT"
@@ -287,7 +288,7 @@ jobs:
           if [ "$code" = 0 ]; then
             echo "down=false" >> "$GITHUB_OUTPUT"
           elif [ "$code" = 2 ]; then
-            echo "down=false" >> "$GITHUB_OUTPUT"
+            echo "down=untested" >> "$GITHUB_OUTPUT"
             echo "::notice::sandbox credential-brokering isolation leg could not run (exit 2 — missing tool or unreachable echo host); see the step log. Not treated as an isolation failure."
           else
             echo "down=true" >> "$GITHUB_OUTPUT"

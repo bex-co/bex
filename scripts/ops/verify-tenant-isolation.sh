@@ -14,7 +14,10 @@
 # The matrix:
 #   DENY probes: cross-workspace pod and Service, platform services (bex-api,
 #                OpenBao, Prometheus, zot), cloud metadata (169.254.169.254), and
-#                the node's own IP (kubelet :10250) — must be REFUSED or TIME OUT
+#                a node's public and internal IP (kubelet :10250) — must be
+#                REFUSED or TIME OUT, as the pod itself reports it. A target that
+#                is not there, or a pod that could not try, is a FAIL: neither
+#                shows that a deny held.
 #   ALLOW probes: same-workspace (paid) private service, public internet — must
 #                SUCCEED. A Free web service takes no private traffic, as on
 #                Render (ADR022 § Free-plan private-network ingress, w8/m130).
@@ -60,14 +63,17 @@
 # harness was not given what it needs (missing tool, unreachable control plane) —
 # an operator to-do, not an isolation breach.
 #
-# Requires: kubectl (cluster-admin), curl, jq, and a curl-capable probe image
-# (nicolaka/netshoot). Creates two disposable hobby workspaces and deletes them
-# again on every exit path.
+# Requires: kubectl (cluster-admin), curl and jq; a PROBE_IMAGE override needs
+# sh, nc, timeout and curl. Creates two disposable hobby workspaces and deletes
+# them again on every exit path.
 
 set -euo pipefail
 
 TIMEOUT="${TIMEOUT:-5}"
-PROBE_IMAGE="${PROBE_IMAGE:-nicolaka/netshoot}"
+# Every image here runs on production nodes, so each is pinned by digest
+# (scripts/image-pin-validate.sh).
+PROBE_IMAGE="${PROBE_IMAGE:-curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69}"
+APP_IMAGE="traefik/whoami:v1.10.3@sha256:43a68d10b9dfcfc3ffbfe4dd42100dc9aeaf29b3a5636c856337a5940f1b4f1c"
 
 # Workspace ids are minted by the control plane, so they are only known at run
 # time; the probe/App names stay fixed so issue text stays comparable run to run.
@@ -108,60 +114,90 @@ fail() { log "FAIL  $1"; FAIL=$((FAIL+1)); FAILED_PROBES+=("$1"); }
 unusable() { echo "  [verify] UNUSABLE  $*" >&2; exit 2; }
 
 # SRC_NS is the namespace every probe pod exec runs in — workspace A's namespace,
-# set once the workspace exists. All probes originate from probe-a.
+# set once the workspace exists. All probes originate from probe-a or probe-cnpg.
 SRC_NS=""
 
-# probe_deny <probe-name> <src-pod> <target-host> <target-port>
-# Expects connection to be refused/timeout — a successful connect is a FAIL.
-probe_deny() {
-  local name="$1" pod="$2" host="$3" port="$4"
-  if kubectl exec -n "$SRC_NS" "$pod" -- \
-      timeout "$TIMEOUT" nc -zw"$TIMEOUT" "$host" "$port" &>/dev/null 2>&1; then
-    fail "$name (CONNECTED — expected BLOCKED)"
-  else
-    ok "$name"
-  fi
+# reach <src-pod> <host> <port> — a TCP connect from the pod, in its own words:
+# OPEN, CLOSED (refused, or no answer within TIMEOUT), or why it could not try.
+# An exec stream that drops says nothing, so the pod is asked up to three times.
+reach() {
+  local answer=""
+  for _ in 1 2 3; do
+    # shellcheck disable=SC2016 # expanded by the pod's shell
+    answer="$(kubectl exec -n "$SRC_NS" "$1" -- sh -c '
+      said="$(timeout "$3" nc -z -w "$3" "$1" "$2" 2>&1)"
+      code=$?
+      case "$code:$said" in
+        0:*) echo OPEN ;;
+        *"bad address"*) echo "the pod could not resolve $1" ;;
+        1:* | 124:* | 143:*) echo CLOSED ;;
+        *) echo "the probe itself failed with exit $code" ;;
+      esac' sh "$2" "$3" "$TIMEOUT" 2>/dev/null)" || true
+    [ -z "$answer" ] || break
+    sleep 2
+  done
+  echo "${answer:-the pod gave no answer}"
 }
 
-# http_reachable <src-pod> <target-url> — true if an HTTP fetch succeeds.
-http_reachable() {
-  kubectl exec -n "$SRC_NS" "$1" -- \
-    curl -sf --max-time "$TIMEOUT" -o /dev/null "$2" &>/dev/null 2>&1
+# probe_deny <probe-name> <src-pod> <target-host> <target-port>
+# Passes only when the pod reports that it could not connect.
+probe_deny() {
+  local answer
+  answer="$(reach "$2" "$3" "$4")"
+  case "$answer" in
+    CLOSED) ok "$1" ;;
+    OPEN) fail "$1 (CONNECTED — expected BLOCKED)" ;;
+    *) fail "$1 (NOT TESTED — $answer)" ;;
+  esac
+}
+
+# service_target <namespace> <service> <port> — the Service's ClusterIP, when a
+# ready endpoint serves that port; nothing otherwise.
+service_target() {
+  {
+    kubectl -n "$1" get service "$2" -o json &&
+      kubectl -n "$1" get endpointslices -l "kubernetes.io/service-name=$2" -o json
+  } 2>/dev/null | jq -rs --argjson port "$3" '
+    first(.[0] as $service | .[1].items[] as $slice
+      | $service.spec.ports[] | select(.port == $port) | (.name // "") as $name
+      | select(any($slice.ports[]?; (.name // "") == $name)
+          and any($slice.endpoints[]?; .conditions.ready != false))
+      | $service.spec.clusterIP)' 2>/dev/null || true
+}
+
+# probe_deny_service <probe-name> <src-pod> <namespace> <service> <port>
+# probe_deny on a Service that is read from the cluster first, so a renamed
+# Service, a moved port or a target that is down is a FAIL. The pod gets the
+# address, so its DNS has no part in the verdict.
+probe_deny_service() {
+  local target
+  target="$(service_target "$3" "$4" "$5")"
+  if [ -n "$target" ]; then
+    probe_deny "$1" "$2" "$target" "$5"
+  else
+    fail "$1 (NOT TESTED — no ready endpoint serves $4:$5 in $3)"
+  fi
 }
 
 # probe_allow <probe-name> <src-pod> <target-url>
 # Expects HTTP 2xx/3xx — a connection failure is a FAIL.
 probe_allow() {
-  local name="$1" pod="$2" url="$3"
-  if http_reachable "$pod" "$url"; then
-    ok "$name"
+  if kubectl exec -n "$SRC_NS" "$2" -- curl -sf --max-time "$TIMEOUT" -o /dev/null "$3" &>/dev/null; then
+    ok "$1"
   else
-    fail "$name (BLOCKED — expected CONNECTED)"
+    fail "$1 (BLOCKED — expected CONNECTED)"
   fi
 }
 
-# probe_deny_url <probe-name> <src-pod> <target-url>
-# curl-based deny: a successful HTTP fetch is a FAIL (the target must be
-# unreachable). Used for the cloud-metadata endpoint, where reachability means
-# a live SSRF hole, not just an open port.
-probe_deny_url() {
-  local name="$1" pod="$2" url="$3"
-  if http_reachable "$pod" "$url"; then
-    fail "$name (CONNECTED — expected BLOCKED)"
+# probe_allow_tcp <probe-name> <src-pod> <host> <port>
+# TCP allow: port open = pass.
+probe_allow_tcp() {
+  local answer
+  answer="$(reach "$2" "$3" "$4")"
+  if [ "$answer" = OPEN ]; then
+    ok "$1"
   else
-    ok "$name"
-  fi
-}
-
-# probe_allow_nc <probe-name> <src-pod> <host> <port>
-# nc-based allow: port open = pass.
-probe_allow_nc() {
-  local name="$1" pod="$2" host="$3" port="$4"
-  if kubectl exec -n "$SRC_NS" "$pod" -- \
-      timeout "$TIMEOUT" nc -zw"$TIMEOUT" "$host" "$port" &>/dev/null 2>&1; then
-    ok "$name"
-  else
-    fail "$name (BLOCKED — expected CONNECTED)"
+    fail "$1 ($answer — expected OPEN)"
   fi
 }
 
@@ -241,7 +277,6 @@ cleanup() {
     purge "apps $APP_A/$APP_EG in $WS_A" app "$APP_A" "$APP_EG" -n "$WS_A" --ignore-not-found --timeout=90s
   fi
   if [ -n "$WS_B" ]; then
-    purge "probe pod in $WS_B" pod probe-b -n "$WS_B" --ignore-not-found
     purge "app $APP_B in $WS_B" app "$APP_B" -n "$WS_B" --ignore-not-found --timeout=90s
   fi
   delete_disposable_tenants
@@ -363,7 +398,7 @@ metadata:
 spec:
   type: private_service
   tier: starter
-  image: traefik/whoami
+  image: $APP_IMAGE
   port: 80
   expose: false
 EOF
@@ -381,7 +416,7 @@ metadata:
 spec:
   type: private_service
   tier: starter
-  image: traefik/whoami
+  image: $APP_IMAGE
   port: 80
   expose: false
 EOF
@@ -396,56 +431,57 @@ metadata:
   labels:
     app.bex.co/workspace: $WS_A
 spec:
-  image: traefik/whoami
+  image: $APP_IMAGE
   port: 80
   expose: false
 EOF
 
-log "waiting for App deployments to be Ready (up to 120s)..."
-kubectl wait --for=condition=Available \
-  deployment/"$APP_A" deployment/"$APP_EG" \
-  -n "$WS_A" --timeout=120s &>/dev/null || true
-kubectl wait --for=condition=Available \
-  deployment/"$APP_B" \
-  -n "$WS_B" --timeout=120s &>/dev/null || true
+# Both Apps are probe targets: a cell whose App never serves fails below.
+log "waiting for both Apps to serve (up to 60 looks, 3s apart)..."
+for _ in $(seq 1 60); do
+  [ -n "$(service_target "$WS_A" "$APP_A" 80)" ] && [ -n "$(service_target "$WS_B" "$APP_B" 80)" ] && break
+  sleep 3
+done
 
 # App B's pod IP is the target of the raw cross-namespace pod-to-pod probe.
-POD_B_IP=$(kubectl get pods -n "$WS_B" -l "app.bex.co/app=$APP_B" -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || echo "")
+POD_B_IP="$(kubectl get pods -n "$WS_B" -l "app.bex.co/app=$APP_B" -o json 2>/dev/null | jq -r '
+  first(.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .status.podIP // empty)' || true)"
+
+# The Ready nodes, read once: which one a kubelet cell probes, and at what address.
+kubectl get nodes -o json \
+  | jq '.items |= map(select(any(.status.conditions[]?; .type == "Ready" and .status == "True")))' \
+    >"$work_dir/nodes.json" || unusable "the cluster's nodes could not be read"
 
 log "launching probe pods..."
 
-# Probe pod A: workspace A's namespace. Carries the egress-probe App's label so
-# it is label-indistinguishable from a real tenant App pod — see the header note.
-kubectl run probe-a -n "$WS_A" \
-  --image="$PROBE_IMAGE" --restart=Never \
-  --labels="app.bex.co/app=$APP_EG,app.bex.co/workspace=$WS_A" \
-  --command -- sleep 300 &>/dev/null || true
+# probe_pod <name> <labels> — a pod in workspace A's namespace that waits to be
+# exec'd into, without that namespace's API token.
+probe_pod() {
+  kubectl run "$1" -n "$SRC_NS" --image="$PROBE_IMAGE" --restart=Never --labels="$2" \
+    --overrides='{"spec":{"automountServiceAccountToken":false}}' \
+    --command -- sleep 300 &>/dev/null || true
+}
 
-# Probe pod B: workspace B's namespace — the other side of the boundary.
-kubectl run probe-b -n "$WS_B" \
-  --image="$PROBE_IMAGE" --restart=Never \
-  --labels="app.bex.co/workspace=$WS_B" \
-  --command -- sleep 300 &>/dev/null || true
+# Probe pod A carries the egress-probe App's label, so it is label-indistinguishable
+# from a real tenant App pod — see the header note.
+probe_pod probe-a "app.bex.co/app=$APP_EG,app.bex.co/workspace=$WS_A"
 
-# Probe pod CNPG: workspace A's namespace, labelled as CloudNativePG labels a
-# managed Postgres instance (cnpg.io/cluster beside the workspace label). That
-# label takes a pod out of deny-tenant-node-and-metadata-egress and into
-# allow-cnpg-apiserver-egress, so its cells read the boundary a real database
-# pod has. No Cluster or Database carries its name, so CNPG and bex ignore it.
-kubectl run probe-cnpg -n "$WS_A" \
-  --image="$PROBE_IMAGE" --restart=Never \
-  --labels="cnpg.io/cluster=verify-iso-cnpg,app.bex.co/workspace=$WS_A" \
-  --command -- sleep 300 &>/dev/null || true
+# Probe pod CNPG is labelled as CloudNativePG labels a managed Postgres instance
+# (cnpg.io/cluster beside the workspace label). That label takes a pod out of
+# deny-tenant-node-and-metadata-egress and into allow-cnpg-apiserver-egress, so
+# its cells read the boundary a real database pod has. No Cluster or Database
+# carries its name, so CNPG and bex ignore it.
+probe_pod probe-cnpg "cnpg.io/cluster=verify-iso-cnpg,app.bex.co/workspace=$WS_A"
 
 # A probe pod that never starts makes every DENY cell pass for the wrong reason,
 # so this is fail-closed as a harness fault (exit 2) rather than a probe result.
 log "waiting for probe pods to be Ready (up to 60s)..."
 kubectl wait --for=condition=Ready pod/probe-a -n "$WS_A" --timeout=60s &>/dev/null \
   || unusable "probe-a never became Ready in $WS_A"
-kubectl wait --for=condition=Ready pod/probe-b -n "$WS_B" --timeout=60s &>/dev/null \
-  || unusable "probe-b never became Ready in $WS_B"
 kubectl wait --for=condition=Ready pod/probe-cnpg -n "$WS_A" --timeout=60s &>/dev/null \
   || unusable "probe-cnpg never became Ready in $WS_A"
+CNPG_NODE="$(kubectl get pod probe-cnpg -n "$WS_A" -o jsonpath='{.spec.nodeName}')" \
+  || unusable "probe-cnpg's node could not be read"
 
 #───────────────────────────────────────────────────────── deny probes ───────────
 
@@ -456,50 +492,53 @@ echo "=== DENY probes (expected: BLOCKED) ==="
 if [ -n "$POD_B_IP" ]; then
   probe_deny "cross-workspace-pod-to-pod" probe-a "$POD_B_IP" 80
 else
-  log "SKIP cross-workspace-pod-to-pod (App B pod IP not found)"
+  fail "cross-workspace-pod-to-pod (NOT TESTED — App B has no ready pod)"
 fi
 
 # Cross-workspace pod → App B service in workspace B's namespace
-probe_deny "cross-workspace-service" probe-a "$APP_B.$WS_B.svc" 80
+probe_deny_service "cross-workspace-service" probe-a "$WS_B" "$APP_B" 80
 
-# tenant pod → bex-api internal API (:8091)
-BEX_API_SVC="bex-api.$BEX_SYSTEM_NS.svc"
-probe_deny "tenant-to-bex-api-internal" probe-a "$BEX_API_SVC" 8091
-
-# tenant pod → OpenBao (:8200)
-OPENBAO_SVC="openbao.$OPENBAO_NS.svc"
-probe_deny "tenant-to-openbao" probe-a "$OPENBAO_SVC" 8200
-
-# tenant pod → Prometheus (:9090)
-PROM_SVC="prometheus-kube-prometheus-prometheus.$MONITORING_NS.svc"
-probe_deny "tenant-to-prometheus" probe-a "$PROM_SVC" 9090
-
-# tenant pod → zot registry (:5000)
-ZOT_SVC="zot.$REGISTRY_NS.svc"
-probe_deny "tenant-to-zot" probe-a "$ZOT_SVC" 5000
+# tenant pod → bex-api's internal API, OpenBao, Prometheus and the zot registry
+probe_deny_service "tenant-to-bex-api-internal" probe-a "$BEX_SYSTEM_NS" bex-api 8091
+probe_deny_service "tenant-to-openbao" probe-a "$OPENBAO_NS" openbao 8200
+probe_deny_service "tenant-to-prometheus" probe-a "$MONITORING_NS" prometheus-server 80
+probe_deny_service "tenant-to-zot" probe-a "$REGISTRY_NS" zot 5000
 
 # tenant pod → cloud instance-metadata (169.254.169.254) — the SSRF → metadata
 # theft path (w7/m4). Excepted from the namespace internet-egress ipBlock AND
-# egressDeny-ed by the cluster-wide CiliumClusterwideNetworkPolicy.
-probe_deny_url "metadata-egress" probe-a "http://169.254.169.254/"
+# egressDeny-ed by the cluster-wide CiliumClusterwideNetworkPolicy. A TCP
+# connect, not an HTTP fetch: the metadata service answering any status at all
+# is the reach this cell refuses.
+probe_deny "metadata-egress" probe-a 169.254.169.254 80
 
-# tenant pod → a node's own IP on kubelet :10250 (w7/m4). Prefer a node's public
-# IP (the real threat: public IPs aren't RFC1918, so the namespace egress
-# except-list doesn't cover them — the Cilium host/remote-node egressDeny does).
-# Fall back to the internal IP on clusters with no ExternalIP (e.g. the CAPD
-# mock, where node IPs are RFC1918 and the except-list covers them anyway).
-NODE_IP=$(kubectl get nodes \
-  -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="ExternalIP")].address}{"\n"}{end}' 2>/dev/null \
-  | grep -m1 . || true)
-if [ -z "$NODE_IP" ]; then
-  NODE_IP=$(kubectl get nodes \
-    -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || echo "")
-fi
-if [ -n "$NODE_IP" ]; then
-  probe_deny "node-kubelet-10250" probe-a "$NODE_IP" 10250
-else
-  log "SKIP node-kubelet-10250 (no node IP discovered)"
-fi
+# probe_kubelet <cell> <src-pod> <node> — DENY probes on the node's kubelet at
+# each address it has (w7/m4). The public one isn't RFC1918, so the namespace
+# egress except-list doesn't cover it — the Cilium host/remote-node egressDeny
+# does. For another node it can't tell that deny from the Hetzner firewall on the
+# nodes' public interface (bex-app-nodes, infra/terraform/main.tf), which doesn't
+# see the private network: the internal cell is Cilium's alone. A node or address
+# the cluster lacks is a SKIP line, as on the CAPD mock, whose nodes have no
+# ExternalIP; every production node has both.
+probe_kubelet() {
+  local cell="$1" pod="$2" node="$3" pair ip
+  if [ -z "$node" ]; then
+    log "SKIP $cell-kubelet-10250 (no such node)"
+    return
+  fi
+  for pair in internal:InternalIP external:ExternalIP; do
+    ip="$(jq -r --arg node "$node" --arg type "${pair#*:}" 'first(.items[]
+      | select(.metadata.name == $node) | .status.addresses[] | select(.type == $type) | .address)' "$work_dir/nodes.json")"
+    if [ -n "$ip" ]; then
+      probe_deny "$cell-${pair%%:*}-kubelet-10250" "$pod" "$ip" 10250
+    else
+      log "SKIP $cell-${pair%%:*}-kubelet-10250 ($node has no ${pair#*:})"
+    fi
+  done
+}
+
+# tenant pod → a node, one with a public IP where the cluster has any.
+probe_kubelet node probe-a "$(jq -r '
+  first((.items[] | select(any(.status.addresses[]; .type == "ExternalIP"))), .items[]) | .metadata.name' "$work_dir/nodes.json")"
 
 #───────────────────────────────────────────────────────── allow probes ──────────
 
@@ -507,7 +546,7 @@ echo ""
 echo "=== ALLOW probes (expected: CONNECTED) ==="
 
 # same-workspace: probe-a → App A, a paid private service in the same namespace
-probe_allow_nc "same-workspace-private-service" probe-a "$APP_A.$WS_A.svc" 80
+probe_allow_tcp "same-workspace-private-service" probe-a "$APP_A.$WS_A.svc" 80
 
 # public internet egress — the counter-assertion for the metadata + node DENY
 # probes above: genuine external egress must still succeed from the same pod.
@@ -523,42 +562,18 @@ echo "=== Managed-Postgres pod egress from probe-cnpg (DENY nodes + metadata, AL
 # every node out instead, and allow-cnpg-apiserver-egress lets it reach the API
 # server on 443 and the 6443 backend only. These cells hold both halves.
 
-# probe_cnpg_kubelet <cell> <node> — DENY probes from probe-cnpg on the node's
-# kubelet at each address it has. A node or address the cluster lacks is a SKIP
-# line, as on a cluster with no ExternalIP; every production node has both.
-probe_cnpg_kubelet() {
-  local cell="$1" node="$2" pair ip
-  if [ -z "$node" ]; then
-    log "SKIP $cell-kubelet-10250 (no such node)"
-    return
-  fi
-  for pair in internal:InternalIP external:ExternalIP; do
-    ip="$(kubectl get node "$node" \
-      -o jsonpath="{.status.addresses[?(@.type==\"${pair#*:}\")].address}" 2>/dev/null | awk '{print $1}')"
-    if [ -n "$ip" ]; then
-      probe_deny "$cell-${pair%%:*}-kubelet-10250" probe-cnpg "$ip" 10250
-    else
-      log "SKIP $cell-${pair%%:*}-kubelet-10250 ($node has no ${pair#*:})"
-    fi
-  done
-}
+OTHER_WORKER="$(jq -r --arg own "$CNPG_NODE" 'first(.items[] | select(.metadata.name != $own
+  and (.metadata.labels | has("node-role.kubernetes.io/control-plane") | not)) | .metadata.name)' "$work_dir/nodes.json")"
+CONTROL_PLANE="$(jq -r 'first(.items[]
+  | select(.metadata.labels | has("node-role.kubernetes.io/control-plane")) | .metadata.name)' "$work_dir/nodes.json")"
+probe_kubelet cnpg-own-node probe-cnpg "$CNPG_NODE"
+probe_kubelet cnpg-other-worker probe-cnpg "$OTHER_WORKER"
+probe_kubelet cnpg-control-plane probe-cnpg "$CONTROL_PLANE"
 
-CNPG_NODE="$(kubectl get pod probe-cnpg -n "$WS_A" -o jsonpath='{.spec.nodeName}' 2>/dev/null || true)"
-OTHER_WORKER="$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o name 2>/dev/null \
-  | sed 's|^node/||' | grep -vxF "${CNPG_NODE:-}" | head -1 || true)"
-CONTROL_PLANE="$(kubectl get nodes -l 'node-role.kubernetes.io/control-plane' -o name 2>/dev/null \
-  | sed 's|^node/||' | head -1 || true)"
-probe_cnpg_kubelet cnpg-own-node "$CNPG_NODE"
-probe_cnpg_kubelet cnpg-other-worker "$OTHER_WORKER"
-probe_cnpg_kubelet cnpg-control-plane "$CONTROL_PLANE"
-
-# A TCP connect, not an HTTP fetch: the metadata service answering any status
-# at all is the reach this cell refuses.
 probe_deny "cnpg-metadata-egress" probe-cnpg 169.254.169.254 80
 
-API_SVC_IP="$(kubectl get service kubernetes -n default -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)"
-[ -n "$API_SVC_IP" ] || unusable "the default/kubernetes Service has no ClusterIP"
-probe_allow_nc "cnpg-apiserver-service-443" probe-cnpg "$API_SVC_IP" 443
+API_SVC_IP="$(service_target default kubernetes 443)"
+probe_allow_tcp "cnpg-apiserver-service-443" probe-cnpg "$API_SVC_IP" 443
 
 #──────────────────────────────────────── m2: pod hardening + quota checks ──────
 
@@ -579,7 +594,7 @@ metadata:
 spec:
   containers:
     - name: hostile
-      image: busybox
+      image: busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
       securityContext:
         privileged: true
 HOSTILEEOF

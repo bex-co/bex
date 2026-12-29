@@ -14,7 +14,7 @@
 #
 # Optional:
 #   BUILD_NS=bex-build APPS_NS=default REGISTRY_HOST=zot.bex-registry.svc
-#   REGISTRY_PORT=5000 PROBE_IMAGE=nicolaka/netshoot
+#   REGISTRY_PORT=5000 PROBE_IMAGE=<netshoot, pinned below>
 #   METADATA_FIXTURE=0      set to 1 only on a disposable cluster; temporarily
 #                           maps 169.254.169.254 to a live Service so the
 #                           metadata denial is provably non-vacuous
@@ -36,7 +36,7 @@ REGISTRY_HOST="${REGISTRY_HOST:-zot.bex-registry.svc}"
 REGISTRY_PORT="${REGISTRY_PORT:-5000}"
 PLATFORM_HOST="${PLATFORM_HOST:-bex-api.bex-system.svc}"
 PLATFORM_PORT="${PLATFORM_PORT:-8090}"
-PROBE_IMAGE="${PROBE_IMAGE:-nicolaka/netshoot}"
+PROBE_IMAGE="${PROBE_IMAGE:-nicolaka/netshoot:v0.14@sha256:7f08c4aff13ff61a35d30e30c5c1ea8396eac6ab4ce19fd02d5a4b3b5d0d09a2}"
 METADATA_FIXTURE="${METADATA_FIXTURE:-0}"
 SUFFIX="${RANDOM}${RANDOM}"
 TARGET_NS="bex-m59-probe-${SUFFIX}"
@@ -81,8 +81,9 @@ deny_nc() {
   fi
 }
 
+# shellcheck disable=SC2154 # each call sets image, where scripts/image-pin-validate.sh reads it
 server_dry_run() {
-  local name="$1" image="$2" verify_label="$3" expect="$4" rc=0
+  local name="$1" verify_label="$2" expect="$3" rc=0
   kubectl create --dry-run=server -f - >/dev/null 2>&1 <<EOF || rc=$?
 apiVersion: v1
 kind: Pod
@@ -193,7 +194,7 @@ spec:
   securityContext: {seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: server
-      image: nginxinc/nginx-unprivileged:1.27-alpine
+      image: nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0
       ports: [{containerPort: 8080}]
       securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}, runAsNonRoot: true}
 ---
@@ -206,7 +207,7 @@ spec:
   securityContext: {seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: server
-      image: nginxinc/nginx-unprivileged:1.27-alpine
+      image: nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0
       ports: [{containerPort: 8080}]
       securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}, runAsNonRoot: true}
 ---
@@ -219,7 +220,7 @@ spec:
   securityContext: {seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: server
-      image: nginxinc/nginx-unprivileged:1.27-alpine
+      image: nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0
       ports: [{containerPort: 8080}]
       securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}, runAsNonRoot: true}
 ---
@@ -410,9 +411,10 @@ echo "==> m59 tenant-image admission"
 VWC_JSON="$(kubectl get validatingwebhookconfiguration bex-validating-webhook-configuration -o json)"
 assert_eq "webhook-failure-policy-fail" "$(yq -r '.webhooks[] | select(.name == "vpod.kb.io") | .failurePolicy' <<<"$VWC_JSON")" "Fail"
 assert_eq "webhook-selects-verified-pods" "$(yq -r '.webhooks[] | select(.name == "vpod.kb.io") | .objectSelector.matchLabels."app.bex.co/verify-image"' <<<"$VWC_JSON")" "enabled"
-server_dry_run "deny-unsigned-tenant-image" "$UNSIGNED_IMAGE" "    app.bex.co/verify-image: enabled" deny
-server_dry_run "deny-tampered-tenant-image" "$TAMPERED_IMAGE" "    app.bex.co/verify-image: enabled" deny
-server_dry_run "exclude-unselected-platform-pod" "busybox:1.36" "" allow
+image=$UNSIGNED_IMAGE server_dry_run "deny-unsigned-tenant-image" "    app.bex.co/verify-image: enabled" deny
+image=$TAMPERED_IMAGE server_dry_run "deny-tampered-tenant-image" "    app.bex.co/verify-image: enabled" deny
+image=busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0 \
+  server_dry_run "exclude-unselected-platform-pod" "" allow
 pass "allow-signed-tenant-image [positive=adversarial-app-running]"
 
 echo "==> Results: $PASS passed, $FAIL failed"

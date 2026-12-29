@@ -152,6 +152,23 @@ class ProbeSteps(unittest.TestCase):
             _, log = self.work.run(step)
             self.assertIn("wildcard-certificates-down", (self.work.path / "issue-args").read_text(), log)
 
+    def test_only_a_matrix_leg_that_ran_opens_or_closes_its_issue(self):
+        for workflow, job, step_id, probe in PROBES:
+            if workflow != "isolation-matrix":
+                continue
+            self.work.script(self.work.path / "scripts/ops" / probe, PROBE)
+            every = steps(workflow, job)
+            step = next(s for s in every if s.get("id") == step_id)
+            for code, want in ((0, ["close"]), (1, ["open"]), (2, [])):
+                with self.subTest(step=step_id, code=code):
+                    _, log = self.work.run(step, STUB_CODE=str(code))
+                    down = self.work.outputs()["down"]
+                    ran = [action for s in every for action in ("open", "close")
+                           if f"tracking-issue.sh {action}" in s.get("run", "")
+                           and s["if"] == f"always() && steps.{step_id}.outputs.down == '{down}'"]
+                    self.assertEqual(ran, want)
+                    self.assertEqual("::notice::" in log, code == 2, log)
+
     def test_the_disk_inventorys_own_error_is_redacted_and_fails_the_step(self):
         self.work.script(self.work.path / "scripts/ops/service-disk-inventory.sh", PROBE)
         step = next(s for s in steps("hcloud-csi-rollout", "cluster") if "service-disk-inventory.sh" in s.get("run", ""))

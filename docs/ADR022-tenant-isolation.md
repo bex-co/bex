@@ -101,7 +101,7 @@ The m1 per-App egress rule above allows `0.0.0.0/0` minus RFC1918/CGNAT, which l
 
 ### The node's own IPs (kubelet `:10250`, nodePorts)
 
-A node's public IP is not RFC1918, so the m1 `0.0.0.0/0` allow reached it — a tenant pod could open kubelet `:10250` and any nodePort bound on the node's public interface (both confirmed reachable, on the node's public **and** private IP). The Hetzner cloud firewall only filters ingress from the internet; it does not see pod→node traffic that originates inside the cluster. A portable `ipBlock` cannot express "the nodes": their public IPs are not a contiguous owned CIDR and rotate as the autoscaler replaces machines. Cilium models the nodes as the `host` (the pod's own node) and `remote-node` (every other node) identities, so this is denied with a Cilium-native policy.
+A node's public IP is not RFC1918, so the m1 `0.0.0.0/0` allow reached it — a tenant pod could open kubelet `:10250` and any nodePort bound on the node's public interface (both confirmed reachable, on the node's public **and** private IP). The Hetzner cloud firewall filters the nodes' public interface only; it does not see pod→node traffic on the private network, nor to the pod's own node. A portable `ipBlock` cannot express "the nodes": their public IPs are not a contiguous owned CIDR and rotate as the autoscaler replaces machines. Cilium models the nodes as the `host` (the pod's own node) and `remote-node` (every other node) identities, so this is denied with a Cilium-native policy.
 
 ### Mechanism: a platform `CiliumNetworkPolicy` egressDeny
 
@@ -405,10 +405,10 @@ The same-workspace allow is per region, as Render's private network is ([ADR043 
 | workspace-A pod → workspace-B Valkey | deny | BLOCKED |
 | workspace-A pod → bex-api :8091 | deny | BLOCKED |
 | workspace-A pod → OpenBao :8200 | deny | BLOCKED |
-| workspace-A pod → Prometheus :9090 | deny | BLOCKED |
+| workspace-A pod → Prometheus :80 (`prometheus-server`) | deny | BLOCKED |
 | workspace-A pod → zot :5000 | deny | BLOCKED |
 | workspace-A pod → `169.254.169.254` (metadata) | deny | BLOCKED |
-| workspace-A pod → node IP `:10250` (kubelet) | deny | BLOCKED |
+| workspace-A pod → node public and internal IP `:10250` (kubelet) | deny | BLOCKED |
 | workspace-A pod → workspace-A private svc | allow | PASSES |
 | workspace-A pod → its own Postgres | allow | PASSES |
 | workspace-A pod → https://example.com | allow | PASSES |
@@ -424,6 +424,8 @@ The same-workspace allow is per region, as Render's private network is ([ADR043 
 | workspace-A `frankfurt` pod → workspace-A `frankfurt` (or unstamped) service, Postgres or Key Value | allow | PASSES |
 
 The metadata + node DENY probes and the external-egress ALLOW counter-probe are asserted by `scripts/ops/verify-tenant-isolation.sh` (w7/m4); its egress-probe pod carries a per-App policy so it faithfully models a real tenant pod under the CNP.
+
+A deny is BLOCKED only when its target is there (the Service, its port and a ready endpoint are read from the cluster first) and the probe pod itself reports that it could not connect; anything else fails the cell. `scripts/ops/verify-tenant-isolation.test.sh` runs the script on a stub cluster that isolates nothing, where every deny must be red.
 
 ## Repeatable verification (w6/m6)
 
