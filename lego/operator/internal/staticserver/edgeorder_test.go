@@ -162,9 +162,10 @@ func TestThe404PageListsItsOrderAsAFile(t *testing.T) {
 // hosts write the Cache-Control of a file their cache fetched, and of the copy
 // it stores, in Cloudflare's own spelling for 300 seconds, and then, the copy
 // revalidated, as the origin sent it, cache-control, whatever lifetime a
-// header rule names (57 files of eleven .onrender.com sites, captured
-// 2026-12-29; docs/render-artifacts/edge-headers.md § An answer's field
-// names). The rest of the order does not move.
+// header rule names and whether or not it forbids storing (57 files of eleven
+// .onrender.com sites, and 137 under no-store, no-cache or a zero lifetime,
+// captured 2026-12-29; docs/render-artifacts/edge-headers.md § An answer's
+// field names). The rest of the order does not move.
 func TestAStoredCopysCacheControlIsListedByItsAge(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		icon := append([]byte{0, 0, 1, 0}, bytes.Repeat([]byte{7}, 4000)...)
@@ -172,10 +173,12 @@ func TestAStoredCopysCacheControlIsListedByItsAge(t *testing.T) {
 		h, _ := newTestHandler(t, Site{NoSPAFallback: true, Headers: []StaticHeader{
 			{Path: "/hashed.css", Name: "Cache-Control", Value: "public, max-age=31536000, immutable"},
 			{Path: "/private.css", Name: "cache-control", Value: "private"},
+			{Path: "/varied.css", Name: "Vary", Value: "Origin"},
 		}}, map[string]Object{
 			key("app.css"):     {Body: css, ContentType: "text/css; charset=utf-8"},
 			key("hashed.css"):  {Body: css, ContentType: "text/css; charset=utf-8"},
 			key("private.css"): {Body: css, ContentType: "text/css; charset=utf-8"},
+			key("varied.css"):  {Body: css, ContentType: "text/css; charset=utf-8"},
 			key("favicon.ico"): {Body: icon, ContentType: "image/vnd.microsoft.icon"},
 			key("404.html"):    {Body: []byte("<p>not here</p>"), ContentType: "text/html"},
 		})
@@ -202,8 +205,9 @@ func TestAStoredCopysCacheControlIsListedByItsAge(t *testing.T) {
 			{"GET", "/favicon.ico", http.Header{"Range": {"bytes=0-9"}}, 206},
 			{"GET", "/favicon.ico", http.Header{"Range": {"bytes=9000-"}}, 416},
 			{"GET", "/hashed.css", http.Header{}, 200},
+			{"GET", "/private.css", http.Header{}, 200},
 		}
-		for _, path := range []string{"/app.css", "/favicon.ico", "/hashed.css"} {
+		for _, path := range []string{"/app.css", "/favicon.ico", "/hashed.css", "/private.css"} {
 			if got := read("GET", path, 200, nil); got.status != "MISS" || got.cacheControl != "Cache-Control" {
 				t.Errorf("%s, fetched: %+v, want MISS with Cache-Control", path, got)
 			}
@@ -229,7 +233,7 @@ func TestAStoredCopysCacheControlIsListedByItsAge(t *testing.T) {
 		// Only a stored copy's: a file no cache keeps and the 404.html page,
 		// which this server's cache holds just as long, read BYPASS.
 		for range 2 {
-			for path, code := range map[string]int{"/private.css": 200, "/missing": 404} {
+			for path, code := range map[string]int{"/varied.css": 200, "/missing": 404} {
 				if got := read("GET", path, code, nil); got.status != "BYPASS" || got.cacheControl != "Cache-Control" {
 					t.Errorf("%s: %+v, want BYPASS with Cache-Control", path, got)
 				}

@@ -107,60 +107,83 @@ func TestBareNotFoundAndSPAFallbackReadTheirStatus(t *testing.T) {
 	}
 }
 
-// w4/m703, w2/m766: a file whose final headers opt out of a CDN's cache reads
-// BYPASS, as Render's edge reports such an answer, whether or not it was
-// cached here.
-func TestAFileThatOptsOutOfCachingReadsBypass(t *testing.T) {
+// w8-routine/564: a file reads MISS, then HIT, whatever its Cache-Control
+// says, as Render's edge stores one under no-store, no-cache, private or a
+// zero lifetime too. What Render's was not read on, a Set-Cookie, a Vary past
+// Accept-Encoding, a CDN-Cache-Control that forbids storing and an expired
+// Expires no lifetime overrides, reads BYPASS both times (w4/m703, w2/m766).
+func TestAFilesCacheControlNeverOptsItOut(t *testing.T) {
+	rule := func(name, value string) StaticHeader { return StaticHeader{Path: "/*", Name: name, Value: value} }
+	const stored, bypass = "MISS,HIT,HIT,HIT", "BYPASS,BYPASS,BYPASS,BYPASS"
 	for _, tc := range []struct {
-		name    string
-		headers []StaticHeader
-		status  string
+		name     string
+		headers  []StaticHeader
+		statuses string
 	}{
-		{"no-store", []StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "no-store"}}, "BYPASS"},
-		{"private", []StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "private, max-age=600"}}, "BYPASS"},
-		{"no lifetime", []StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "public, max-age=0"}}, "BYPASS"},
-		{"a Vary past Accept-Encoding", []StaticHeader{{Path: "/*", Name: "Vary", Value: "Origin"}}, "BYPASS"},
-		{"a year", []StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "public, max-age=31536000, immutable"}}, "HIT"},
-		{"Expires 0 without max-age or s-maxage", []StaticHeader{
-			{Path: "/*", Name: "Cache-Control", Value: "public"},
-			{Path: "/*", Name: "Expires", Value: "0"},
-		}, "BYPASS"},
-		{"past Expires without max-age or s-maxage", []StaticHeader{
-			{Path: "/*", Name: "Cache-Control", Value: "public"},
-			{Path: "/*", Name: "Expires", Value: "Thu, 01 Jan 1970 00:00:00 GMT"},
-		}, "BYPASS"},
-		{"default s-maxage=300 overrides Expires 0", []StaticHeader{
-			{Path: "/*", Name: "Expires", Value: "0"},
-		}, "HIT"},
-		{"max-age overrides Expires 0", []StaticHeader{
-			{Path: "/*", Name: "Cache-Control", Value: "public, max-age=60"},
-			{Path: "/*", Name: "Expires", Value: "0"},
-		}, "HIT"},
-		{"CDN-Cache-Control no-store overrides Cache-Control", []StaticHeader{
-			{Path: "/*", Name: "CDN-Cache-Control", Value: "no-store"},
-			{Path: "/*", Name: "Cache-Control", Value: "public, max-age=3600"},
-		}, "BYPASS"},
-		{"CDN-Cache-Control public does not discard Cache-Control no-store", []StaticHeader{
-			{Path: "/*", Name: "CDN-Cache-Control", Value: "public"},
-			{Path: "/*", Name: "Cache-Control", Value: "no-store"},
-		}, "BYPASS"},
-		{"CDN-Cache-Control max-age overrides Cache-Control no-store", []StaticHeader{
-			{Path: "/*", Name: "CDN-Cache-Control", Value: "max-age=60"},
-			{Path: "/*", Name: "Cache-Control", Value: "no-store"},
-		}, "HIT"},
+		{"no rule", nil, stored},
+		{"always revalidate", []StaticHeader{rule("Cache-Control", "public, max-age=0, must-revalidate")}, stored},
+		{"no shared lifetime", []StaticHeader{rule("Cache-Control", "public, max-age=0, must-revalidate, s-maxage=0")}, stored},
+		{"no-cache", []StaticHeader{rule("Cache-Control", "no-cache")}, stored},
+		{"no-store", []StaticHeader{rule("Cache-Control", "no-store")}, stored},
+		{"no-cache, no-store", []StaticHeader{rule("Cache-Control", "no-cache, no-store, must-revalidate")}, stored},
+		{"private", []StaticHeader{rule("Cache-Control", "private, max-age=31536000")}, stored},
+		{"a year", []StaticHeader{rule("Cache-Control", "public, max-age=31536000, immutable")}, stored},
+		{"no-store beside a CDN-Cache-Control that stores", []StaticHeader{
+			rule("CDN-Cache-Control", "max-age=60"), rule("Cache-Control", "no-store"),
+		}, stored},
+		{"no-store beside a CDN-Cache-Control with no say", []StaticHeader{
+			rule("CDN-Cache-Control", "public"), rule("Cache-Control", "no-store"),
+		}, stored},
+		{"an expired Expires beside the default Cache-Control", []StaticHeader{rule("Expires", "0")}, stored},
+		{"an expired Expires beside a lifetime", []StaticHeader{
+			rule("Cache-Control", "public, max-age=60"), rule("Expires", "0"),
+		}, stored},
+
+		{"an expired Expires beside no lifetime", []StaticHeader{
+			rule("Cache-Control", "public"), rule("Expires", "Thu, 01 Jan 1970 00:00:00 GMT"),
+		}, bypass},
+		{"an expired Expires beside no-store", []StaticHeader{
+			rule("Cache-Control", "no-cache, no-store, must-revalidate"), rule("Expires", "0"),
+		}, bypass},
+		{"a CDN-Cache-Control that forbids storing", []StaticHeader{
+			rule("CDN-Cache-Control", "no-store"), rule("Cache-Control", "public, max-age=3600"),
+		}, bypass},
+		{"a CDN-Cache-Control and a Cache-Control that forbid it", []StaticHeader{
+			rule("CDN-Cache-Control", "no-store"), rule("Cache-Control", "no-store"),
+		}, bypass},
+		{"a Vary past Accept-Encoding", []StaticHeader{rule("Vary", "Origin")}, bypass},
+		{"a Vary past Accept-Encoding beside no-store", []StaticHeader{
+			rule("Vary", "Origin"), rule("Cache-Control", "no-store"),
+		}, bypass},
+		{"a Set-Cookie", []StaticHeader{rule("Set-Cookie", "a=b")}, bypass},
+		{"a Set-Cookie beside a zero lifetime", []StaticHeader{
+			rule("Set-Cookie", "a=b"), rule("Cache-Control", "public, max-age=0"),
+		}, bypass},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newTestHandler(t, Site{Headers: tc.headers}, map[string]Object{
 				key("app.js"): {Body: []byte("console.log(1)"), ContentType: "text/javascript"},
 			})
-			do(h, http.MethodGet, "/app.js")
-			if got := do(h, http.MethodGet, "/app.js").Header().Get("Cf-Cache-Status"); got != tc.status {
-				t.Errorf("%s: second read %q, want %s", tc.name, got, tc.status)
+			first := do(h, http.MethodGet, "/app.js")
+			inm := http.Header{"If-None-Match": {first.Header().Get("Etag")}}
+			var got []string
+			for _, rec := range []*httptest.ResponseRecorder{
+				first,
+				do(h, http.MethodGet, "/app.js"),
+				do(h, http.MethodHead, "/app.js"),
+				doWith(h, http.MethodGet, "/app.js", inm),
+			} {
+				got = append(got, rec.Header().Get("Cf-Cache-Status"))
+				for _, rule := range tc.headers {
+					if rule.Name == "Cache-Control" && rec.Header().Get("Cache-Control") != rule.Value {
+						t.Errorf("Cache-Control %q, want the rule's %q", rec.Header().Get("Cache-Control"), rule.Value)
+					}
+				}
+			}
+			if strings.Join(got, ",") != tc.statuses {
+				t.Errorf("read twice, with HEAD and with If-None-Match: %v, want %s", got, tc.statuses)
 			}
 		})
-	}
-	if got := fileCacheStatus(true, http.Header{"Expires": {"0"}}); got != "BYPASS" {
-		t.Errorf("bare Expires: 0 without Cache-Control = %q, want BYPASS", got)
 	}
 }
 

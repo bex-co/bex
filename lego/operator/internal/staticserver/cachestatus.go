@@ -17,6 +17,7 @@ limitations under the License.
 package staticserver
 
 import (
+	"maps"
 	"net/http"
 	"strings"
 
@@ -51,12 +52,24 @@ func defaultCacheStatus(method string) string {
 }
 
 // fileCacheStatus is a published file's status: MISS or HIT by whether it
-// came from the cache, unless its final headers opt out of a CDN's cache
-// (a no-store, private or no-cache rule, a zero lifetime, an expired Expires,
-// a Set-Cookie or a Vary past Accept-Encoding), which Render's edge reports as
-// BYPASS. A HEAD, a 304 and a 206 read as the file they answer for.
+// came from the cache, whatever its Cache-Control says. Render's edge stores
+// every file of a static site for 300 seconds, one under no-store, no-cache,
+// private or a zero lifetime too: 247 such files of 163 sites read MISS or
+// EXPIRED, then HIT, and none BYPASS (captured 2026-12-29, w8-routine/564).
+//
+// What no public site was found to send still opts a file out, by the web
+// services' rules, and reads BYPASS: a Set-Cookie, a Vary past
+// Accept-Encoding, a CDN-Cache-Control that forbids storing, and an expired
+// Expires unless the Cache-Control names a lifetime above zero. A HEAD, a 304
+// and a 206 read as the file they answer for.
 func fileCacheStatus(cached bool, hdr http.Header) string {
-	if ttl, status := cachepolicy.ResponseTTL(http.StatusOK, hdr); ttl <= 0 {
+	ttl, status := cachepolicy.ResponseTTL(http.StatusOK, hdr)
+	if ttl <= 0 { // see whether anything but the Cache-Control opts it out
+		rest := maps.Clone(hdr)
+		rest.Del("Cache-Control")
+		ttl, status = cachepolicy.ResponseTTL(http.StatusOK, rest)
+	}
+	if ttl <= 0 {
 		return status
 	}
 	if cached {
