@@ -175,7 +175,7 @@ for required in \
   'capabilities_add = ["SYS_ADMIN", "NET_ADMIN"]' \
   'data_volume = {}' \
   'save_data = true' \
-  'execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-f84af3deb9380f2ffd79320c62816c5d906b23b0@sha256:94e6c75bfe144866ab7389a7869c27a1b7d75a6c3407714fb7b2cb29fa6f66c0"' \
+  'execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-62c72804dd22aa419bd073c07b9b662b7ac1bc2e@sha256:ce8dbaf5d97eeadc16aa26ae5303dac07c92476869e0f81f744e195182894c09"' \
   '[kubernetes.execd_init_resources]' \
   'limits = { cpu = "500m" }' \
   'requests = { cpu = "100m" }' \
@@ -228,7 +228,7 @@ fi
 for legacy_config in deploy/opensandbox/sandbox.toml deploy/opensandbox/sandbox-k8s.toml; do
   legacy_execd='ghcr.io/bex-co/bex-operator:sandbox-execd-f5d392cb0355ab80f64039c2747c944dda50d258@sha256:fd36ca3618430c682788ffa902b2d061940b3b07912fad58a01d179af667eeea'
   [ "$legacy_config" = deploy/opensandbox/sandbox.toml ] \
-    || legacy_execd='ghcr.io/bex-co/bex-operator:sandbox-execd-f84af3deb9380f2ffd79320c62816c5d906b23b0@sha256:94e6c75bfe144866ab7389a7869c27a1b7d75a6c3407714fb7b2cb29fa6f66c0'
+    || legacy_execd='ghcr.io/bex-co/bex-operator:sandbox-execd-62c72804dd22aa419bd073c07b9b662b7ac1bc2e@sha256:ce8dbaf5d97eeadc16aa26ae5303dac07c92476869e0f81f744e195182894c09'
   for required in \
     'LEGACY LOCAL-DEV ONLY' \
     "execd_image = \"$legacy_execd\"" \
