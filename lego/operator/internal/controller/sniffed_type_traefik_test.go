@@ -45,11 +45,17 @@ import (
 // later parts, and it carries no Vary. A client that takes gzip reads the
 // typed one gzipped and the lagging one as the app wrote it, as Cloudflare
 // encodes the first and compresses no answer with no type (w8-routine/552).
+// A stream the app types whose first piece lags reads its header before that
+// piece to such a client too, an event stream's and a byte stream's as the app
+// wrote them and JSON's with the gzip its body gets, as Render's edge sends an
+// event stream's to every client and Render's proxy its Brotli's
+// (w8-routine/560).
 // Over plain HTTP and HTTPS on HTTP/2, with Accept-Encoding gzip and none.
 // bex.18 fails it: an answer with no type passed on with none; and so does
 // the edge plugin before w8-routine/541, which flushed a stream's header
 // before its first piece, and bex.38, which gave the typed stream its type's
-// Vary and held the lagging one's header for its first piece to gzip it.
+// Vary and held the lagging one's header for its first piece to gzip it, and
+// bex.47, which held a typed lagging one's.
 // Opt-in: needs Docker.
 func TestSniffedTypeOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -81,6 +87,9 @@ func TestSniffedTypeOnTheDeployedTraefik(t *testing.T) {
 			time.Sleep(streamGap)
 			_, _ = io.WriteString(rw, html)
 		case "/lagging":
+			if mediaType := req.URL.Query().Get("type"); mediaType != "" {
+				rw.Header().Set("Content-Type", mediaType)
+			}
 			rc := http.NewResponseController(rw)
 			_ = rc.Flush()
 			time.Sleep(streamGap)
@@ -114,6 +123,13 @@ func TestSniffedTypeOnTheDeployedTraefik(t *testing.T) {
 		{http.MethodGet, "/png", "image/png", nil, false, string(png)},
 		{http.MethodHead, "/teapot", "", nil, false, ""},
 		{http.MethodGet, "/empty", "", nil, false, ""},
+	}
+	streams := []edgeStream{
+		{path: "/stream", wantType: "text/plain; charset=utf-8", gzipped: true, body: "0123456789\n" + html},
+		{path: "/lagging", body: html},
+		{path: "/lagging?type=text/event-stream", wantType: "text/event-stream", body: html},
+		{path: "/lagging?type=application/octet-stream", wantType: "application/octet-stream", body: html},
+		{path: "/lagging?type=application/json", wantType: "application/json", wantVary: ae, gzipped: true, body: html},
 	}
 	for _, ep := range []struct {
 		name, base string
@@ -161,19 +177,28 @@ func TestSniffedTypeOnTheDeployedTraefik(t *testing.T) {
 				// A stream's header, flushed before its body, comes with the
 				// first piece right behind it, typed by it, or with none when
 				// the first piece lags, and before the origin's next part.
-				assertStream(t, ep.rt, ep.base+"/stream", acceptEncoding, "text/plain; charset=utf-8", "0123456789\n"+html, streamGap)
-				assertStream(t, ep.rt, ep.base+"/lagging", acceptEncoding, "", html, streamGap)
+				for _, stream := range streams {
+					assertStream(t, ep.rt, ep.base, acceptEncoding, stream, streamGap)
+				}
 			}
 		})
 	}
 }
 
-// assertStream reads the stream at url, which the origin gives no type, with
-// acceptEncoding: its header comes within gap, the origin's pause before its
-// next part, with wantType and no Vary, and its body, wantBody, comes gzipped
-// to a client that takes gzip when it has a type.
-func assertStream(t *testing.T, rt http.RoundTripper, url, acceptEncoding, wantType, wantBody string, gap time.Duration) {
+// edgeStream is a stream of the origin's and what its client reads: its body
+// gzipped to one that takes gzip when gzipped.
+type edgeStream struct {
+	path, wantType string
+	wantVary       []string
+	gzipped        bool
+	body           string
+}
+
+// assertStream reads the stream at base with acceptEncoding: its header comes
+// within gap, the origin's pause before its next part.
+func assertStream(t *testing.T, rt http.RoundTripper, base, acceptEncoding string, want edgeStream, gap time.Duration) {
 	t.Helper()
+	url := base + want.path
 	start := time.Now()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -190,14 +215,14 @@ func assertStream(t *testing.T, rt http.RoundTripper, url, acceptEncoding, wantT
 	if waited := time.Since(start); waited >= gap {
 		t.Errorf("%s, Accept-Encoding %q: the header came after %v, want it before the origin's next part", url, acceptEncoding, waited)
 	}
-	if got := resp.Header.Values("Content-Type"); !slices.Equal(got, typeValues(wantType)) {
-		t.Errorf("%s, Accept-Encoding %q: Content-Type %q, want %q", url, acceptEncoding, got, wantType)
+	if got := resp.Header.Values("Content-Type"); !slices.Equal(got, typeValues(want.wantType)) {
+		t.Errorf("%s, Accept-Encoding %q: Content-Type %q, want %q", url, acceptEncoding, got, want.wantType)
 	}
-	if got := resp.Header.Values("Vary"); len(got) > 0 {
-		t.Errorf("%s, Accept-Encoding %q: Vary %q, want none", url, acceptEncoding, got)
+	if got := resp.Header.Values("Vary"); !slices.Equal(got, want.wantVary) {
+		t.Errorf("%s, Accept-Encoding %q: Vary %q, want %q", url, acceptEncoding, got, want.wantVary)
 	}
 	wantEncoding := ""
-	if wantType != "" && acceptEncoding == "gzip" {
+	if want.gzipped && acceptEncoding == "gzip" {
 		wantEncoding = "gzip"
 	}
 	ce := resp.Header.Get("Content-Encoding")
@@ -208,8 +233,8 @@ func assertStream(t *testing.T, rt http.RoundTripper, url, acceptEncoding, wantT
 	if ce == "gzip" {
 		body = gunzipBytes(t, body)
 	}
-	if string(body) != wantBody {
-		t.Errorf("%s, Accept-Encoding %q: %d bytes, want the app's %d", url, acceptEncoding, len(body), len(wantBody))
+	if string(body) != want.body {
+		t.Errorf("%s, Accept-Encoding %q: %d bytes, want the app's %d", url, acceptEncoding, len(body), len(want.body))
 	}
 }
 
