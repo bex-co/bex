@@ -67,11 +67,12 @@ const (
 	appJobTTLSeconds = 3600
 	// appJobResync re-reads a job in flight even when no event arrives.
 	appJobResync = time.Minute
-	// appJobPullLimit is how long after its pod was scheduled a job's image
-	// may keep failing to pull before the job ends: a pre-deploy step's 30
-	// minutes. Counted from scheduling, so the wait for a node is free. A
-	// refusal ends the job sooner (predeploy.PermanentPullFailure).
-	appJobPullLimit = 30 * time.Minute
+	// appJobStartLimit is how long after its pod was scheduled a job may keep
+	// failing to start, on its image's pull or on a variable whose Secret does
+	// not exist, before it ends: a pre-deploy step's 30 minutes. Counted from
+	// scheduling, so the wait for a node is free. A registry's refusal ends the
+	// job sooner (predeploy.PermanentPullFailure).
+	appJobStartLimit = 30 * time.Minute
 )
 
 // AppJobReconciler reconciles AppJob objects.
@@ -204,6 +205,17 @@ func (r *AppJobReconciler) observe(ctx context.Context, job *appv1alpha1.AppJob)
 	if seen.phase.Terminal() {
 		return ctrl.Result{}, r.end(ctx, job, seen.phase, seen.reason, seen.message, &seen)
 	}
+	if seen.unconfiguredPod != nil {
+		variable, err := r.missingVariable(ctx, seen.unconfiguredPod)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("read the variables of job %s: %w", job.Name, err)
+		}
+		if variable != "" {
+			return ctrl.Result{}, r.stop(ctx, job, kj, appv1alpha1.AppJobReasonConfigUnavailable, fmt.Sprintf(
+				"The job could not start: its environment variable %s refers to a Postgres or Key Value that does not provide it. "+
+					"Point the variable at one that exists, then create the job again.", variable), &seen)
+		}
+	}
 	pullFailed := seen.failedPullPod != nil
 	if pullFailed && seen.pullTransient {
 		retrying, err := r.pullRetrying(ctx, seen.failedPullPod)
@@ -213,12 +225,7 @@ func (r *AppJobReconciler) observe(ctx context.Context, job *appv1alpha1.AppJob)
 		pullFailed = !retrying
 	}
 	if pullFailed {
-		// The failing pull would otherwise hold the job pending until its
-		// 30-day deadline.
-		if err := r.Delete(ctx, kj, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonImagePullFailed, r.Apps.appJobPullFailure(ctx, seen.failedPullPod, seen.failedPull), &seen)
+		return ctrl.Result{}, r.stop(ctx, job, kj, appv1alpha1.AppJobReasonImagePullFailed, r.Apps.appJobPullFailure(ctx, seen.failedPullPod, seen.failedPull), &seen)
 	}
 	before := job.Status.DeepCopy()
 	// Never back to Pending: the pod is read from the cache, which can lag or
@@ -238,6 +245,15 @@ func (r *AppJobReconciler) observe(ctx context.Context, job *appv1alpha1.AppJob)
 		}
 	}
 	return ctrl.Result{RequeueAfter: appJobResync}, nil
+}
+
+// stop fails a job that cannot start, whose Kubernetes Job would otherwise hold
+// it pending until its 30-day deadline.
+func (r *AppJobReconciler) stop(ctx context.Context, job *appv1alpha1.AppJob, kj *batchv1.Job, reason, message string, seen *appJobObservation) error {
+	if err := r.Delete(ctx, kj, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return r.end(ctx, job, appv1alpha1.AppJobFailed, reason, message, seen)
 }
 
 // end records a terminal phase and drops the configuration copies, which only
@@ -314,13 +330,16 @@ type appJobObservation struct {
 	exitCode                    *int32
 	podName                     string
 	// failedPull is the app container of failedPullPod, whose image can never
-	// be pulled or still could not be after appJobPullLimit; the pod is nil
+	// be pulled or still could not be after appJobStartLimit; the pod is nil
 	// otherwise.
 	failedPullPod *corev1.Pod
 	failedPull    corev1.ContainerStatus
 	// pullTransient says failedPull may still succeed on a retry, so one that
 	// is running must not be cut (pullRetrying).
 	pullTransient bool
+	// unconfiguredPod still waits, appJobStartLimit after it was scheduled, on
+	// configuration the kubelet cannot resolve; nil otherwise.
+	unconfiguredPod *corev1.Pod
 }
 
 // observeAppJob reads a job's state from its Kubernetes Job and pods: Running
@@ -347,6 +366,8 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 				seen.failedPullPod, seen.failedPull = &pods[i], cs
 			case cs.State.Waiting != nil && pullPastLimit(&pods[i], cs.State.Waiting, now):
 				seen.failedPullPod, seen.failedPull, seen.pullTransient = &pods[i], cs, true
+			case cs.State.Waiting != nil && cs.State.Waiting.Reason == createContainerConfigError && pastStartLimit(&pods[i], now):
+				seen.unconfiguredPod = &pods[i]
 			}
 		}
 	}
@@ -377,8 +398,14 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 	return seen
 }
 
+// pastStartLimit reports that pod was scheduled appJobStartLimit or more ago.
+func pastStartLimit(pod *corev1.Pod, now time.Time) bool {
+	scheduled := boundAt(pod)
+	return !scheduled.IsZero() && now.Sub(scheduled) >= appJobStartLimit
+}
+
 // pullPastLimit reports a pull attempt of pod's app container that failed
-// appJobPullLimit or more after the pod was scheduled.
+// appJobStartLimit or more after the pod was scheduled.
 //
 // Only ErrImagePull says an attempt has just ended: the kubelet shows it until
 // it next looks at the pod, 10 to 15 seconds later, and then ImagePullBackOff
@@ -389,8 +416,38 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 // limit therefore ends with its next failed attempt, which the kubelet starts
 // at most 5 minutes after the last.
 func pullPastLimit(pod *corev1.Pod, w *corev1.ContainerStateWaiting, now time.Time) bool {
-	scheduled := boundAt(pod)
-	return w.Reason == "ErrImagePull" && !scheduled.IsZero() && now.Sub(scheduled) >= appJobPullLimit
+	return w.Reason == "ErrImagePull" && pastStartLimit(pod, now)
+}
+
+// missingVariable names the first variable of pod's app container whose Secret,
+// or that Secret's key, does not exist, and is "" when every one resolves. The
+// kubelet's waiting reason alone does not say so: it is the same when the
+// kubelet failed to read a Secret that exists, which its next try may do.
+func (r *AppJobReconciler) missingVariable(ctx context.Context, pod *corev1.Pod) (string, error) {
+	secrets := r.Apps.uncachedSecretClient()
+	for i := range pod.Spec.Containers {
+		if pod.Spec.Containers[i].Name != appContainerName {
+			continue
+		}
+		for _, env := range pod.Spec.Containers[i].Env {
+			if env.ValueFrom == nil || env.ValueFrom.SecretKeyRef == nil {
+				continue
+			}
+			ref := env.ValueFrom.SecretKeyRef
+			if ref.Optional != nil && *ref.Optional {
+				continue
+			}
+			var secret corev1.Secret
+			err := secrets.Get(ctx, client.ObjectKey{Namespace: pod.Namespace, Name: ref.Name}, &secret)
+			if client.IgnoreNotFound(err) != nil {
+				return "", err
+			}
+			if _, found := secret.Data[ref.Key]; err != nil || !found {
+				return env.Name, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // pullRetrying reports whether pod's events say its app container is being

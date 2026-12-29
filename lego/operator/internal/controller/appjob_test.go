@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -25,10 +26,12 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
@@ -184,6 +187,83 @@ func TestAppJobPullLimit(t *testing.T) {
 			seen := observeAppJob(&batchv1.Job{}, []corev1.Pod{pod}, scheduled.Add(tc.after), false)
 			if seen.phase != appv1alpha1.AppJobPending || (seen.failedPullPod != nil) != tc.ended || seen.pullTransient != tc.ended {
 				t.Fatalf("observed %+v, want ended %v", seen, tc.ended)
+			}
+		})
+	}
+}
+
+// A job whose variable reads a Secret, or a key, that does not exist ends 30
+// minutes after its pod was scheduled and names the variable. One the kubelet
+// only failed to read goes on.
+func TestAppJobMissingVariable(t *testing.T) {
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{appv1alpha1.AddToScheme, corev1.AddToScheme, batchv1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scheduled := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	from := func(name, secret, key string, optional bool) corev1.EnvVar {
+		return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: secret}, Key: key, Optional: &optional,
+		}}}
+	}
+	present := from("CACHE_URL", "red-1-app", "uri", false)
+	for _, tc := range []struct {
+		name        string
+		env         []corev1.EnvVar
+		reason      string
+		after       time.Duration
+		unscheduled bool
+		want        string
+	}{
+		{name: "missing Secret at 29 minutes", env: []corev1.EnvVar{from("DATABASE_URL", "dpg-1-app", "uri", false)}, after: 29 * time.Minute},
+		{name: "missing Secret at 30 minutes", env: []corev1.EnvVar{{Name: "PORT", Value: "1"}, present, from("DATABASE_URL", "dpg-1-app", "uri", false)}, after: 30 * time.Minute, want: "DATABASE_URL"},
+		{name: "missing key", env: []corev1.EnvVar{present, from("POOL_URL", "red-1-app", "pooler-uri", false)}, after: 30 * time.Minute, want: "POOL_URL"},
+		{name: "every Secret exists", env: []corev1.EnvVar{present}, after: 24 * time.Hour},
+		{name: "only an optional one is missing", env: []corev1.EnvVar{present, from("EXTRA", "dpg-1-app", "uri", true)}, after: 24 * time.Hour},
+		{name: "not known to be scheduled", env: []corev1.EnvVar{from("DATABASE_URL", "dpg-1-app", "uri", false)}, after: 24 * time.Hour, unscheduled: true},
+		{name: "still pulling its image", env: []corev1.EnvVar{from("DATABASE_URL", "dpg-1-app", "uri", false)}, reason: "ContainerCreating", after: 24 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			appJob := &appv1alpha1.AppJob{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "job-1"},
+				Status:     appv1alpha1.AppJobStatus{Phase: appv1alpha1.AppJobPending, JobName: "job-1"},
+			}
+			kj := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "job-1"}}
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "job-1-pod", Labels: map[string]string{appv1alpha1.LabelJob: "job-1"}},
+				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: appContainerName, Env: tc.env}}},
+				Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+					Name: appContainerName, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{
+						Reason: cmp.Or(tc.reason, createContainerConfigError), Message: `secret "dpg-1-app" not found`,
+					}},
+				}}},
+			}
+			if !tc.unscheduled {
+				pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(scheduled)}}
+			}
+			datastore := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "red-1-app"}, Data: map[string][]byte{"uri": []byte("redis://")}}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(appJob).WithObjects(appJob, kj, pod, datastore).Build()
+			now := scheduled.Add(tc.after)
+			r := &AppJobReconciler{Client: c, Scheme: scheme, Apps: &AppReconciler{Client: c, Scheme: scheme}, Now: func() time.Time { return now }}
+			result, err := r.observe(context.Background(), appJob)
+			if err != nil {
+				t.Fatalf("observe: %v", err)
+			}
+			jobErr := c.Get(context.Background(), client.ObjectKeyFromObject(kj), &batchv1.Job{})
+			if tc.want == "" {
+				if appJob.Status.Phase != appv1alpha1.AppJobPending || appJob.Status.Reason+appJob.Status.Message != "" || jobErr != nil || result.RequeueAfter != appJobResync {
+					t.Fatalf("status = %+v, Job read %v, requeue %v; want the job left waiting", appJob.Status, jobErr, result.RequeueAfter)
+				}
+				return
+			}
+			if appJob.Status.Phase != appv1alpha1.AppJobFailed || appJob.Status.Reason != appv1alpha1.AppJobReasonConfigUnavailable ||
+				!strings.Contains(appJob.Status.Message, "environment variable "+tc.want+" ") || strings.Contains(appJob.Status.Message, "-app") {
+				t.Fatalf("status = %+v, want a failure naming %s and no Secret", appJob.Status, tc.want)
+			}
+			if appJob.Status.StartedAt != nil || !appJob.Status.FinishedAt.Time.Equal(now) || !apierrors.IsNotFound(jobErr) {
+				t.Fatalf("startedAt %v, finishedAt %v, Job read %v; want never started, ended now, Job deleted", appJob.Status.StartedAt, appJob.Status.FinishedAt, jobErr)
 			}
 		})
 	}
