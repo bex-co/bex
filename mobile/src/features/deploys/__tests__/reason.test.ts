@@ -70,10 +70,11 @@ describe("why a deploy failed", () => {
 });
 
 describe("the dashboard's words for a deploy's failure", () => {
-  const messages = (file: string): [string, string][] =>
-    Object.entries<string | { message: string }>(
-      require(`../../../../../dashboard/src/${file}`).default,
-    ).map(([key, entry]) => [
+  // en's entries have a description beside the message.
+  const messages = (
+    entries: Record<string, string | { message: string }>,
+  ): [string, string][] =>
+    Object.entries(entries).map(([key, entry]) => [
       key,
       typeof entry === "string" ? entry : entry.message,
     ]);
@@ -100,8 +101,15 @@ describe("the dashboard's words for a deploy's failure", () => {
   for (const language of SUPPORTED_LANGUAGES)
     it(`are the app's in ${language}`, () => {
       catalog = new Map([
-        ...messages(`common/locales/${language}.ts`),
-        ...messages(`features/deploys/locales/${language}.ts`),
+        ...messages(
+          require(`../../../../../dashboard/src/common/locales/${language}.ts`)
+            .default,
+        ),
+        ...messages(
+          require(
+            `../../../../../dashboard/src/features/deploys/locales/${language}.ts`,
+          ).default,
+        ),
       ]);
       const app = translator(language);
       const words = [...catalog.keys()]
