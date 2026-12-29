@@ -597,23 +597,53 @@ describe("handleConsent (GET)", () => {
       expect(accepts(calls)).toHaveLength(1);
     });
 
-    it("lets the member approve a loopback client's consent, and reports no grant for a platform client", async () => {
-      const calls = mockUpstreams({
-        lookupBody: native("http://127.0.0.1:54321/callback", {
-          skip_consent: true,
-        }),
-      });
-      const res = await handleConsentDecision(
-        decisionReq({
-          consent_challenge: CHALLENGE,
-          decision: "approve",
-          csrf_token: csrf(),
-        }),
-      );
-      expect(res.status).toBe(303);
-      expect(accepts(calls)).toHaveLength(1);
-      expect(grantReports(calls)).toHaveLength(0);
-    });
+    it.each(["approve", "deny"])(
+      "leaves %s of a skipped consent to the GET, which asks for it again",
+      async (decision) => {
+        const calls = mockUpstreams({
+          lookupBody: native(
+            "http://localhost:54321/callback",
+            { client_id: "some-agent" },
+            { skip: true },
+          ),
+        });
+        const res = await handleConsentDecision(
+          decisionReq({
+            consent_challenge: CHALLENGE,
+            decision,
+            csrf_token: csrf(),
+          }),
+        );
+        expect(res.status).toBe(303);
+        const { pathname, search } = localLocation(res);
+        expect(pathname).toBe("/auth/consent");
+        expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+        expectAskedAgain(await handleConsent(req(search)), calls);
+      },
+    );
+
+    it.each([false, true])(
+      "lets the member approve a loopback client's consent (skip: %s), and reports no grant for a platform client",
+      async (skip) => {
+        const calls = mockUpstreams({
+          lookupBody: native(
+            "http://127.0.0.1:54321/callback",
+            { skip_consent: true },
+            { skip },
+          ),
+        });
+        const res = await handleConsentDecision(
+          decisionReq({
+            consent_challenge: CHALLENGE,
+            decision: "approve",
+            csrf_token: csrf(),
+          }),
+        );
+        expect(res.status).toBe(303);
+        expect(accepts(calls)).toHaveLength(1);
+        expect(grantReports(calls)).toHaveLength(0);
+      },
+    );
   });
 
   it("renders the consent page for an unknown client with a live session (w4/m16)", async () => {

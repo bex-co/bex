@@ -289,11 +289,12 @@ async function sessionFor(request: Request): Promise<SessionState> {
 
 /**
  * A CSRF token a cross-site attacker cannot forge: it covers the challenge
- * together with the Kratos **session id**, which is only readable server-side
- * with the (HttpOnly, CORS-protected) session cookie. Stateless — no extra
- * cookie to set, and it verifies identically on any dashboard replica. It is
- * defense in depth behind the same-origin check and the subject↔session
- * binding, not the only thing standing between an attacker and a grant.
+ * together with the Kratos **session id**, which only a request carrying the
+ * member's own (HttpOnly, CORS-protected) session cookie can read
+ * (`/api/sessions` lists it). Stateless — no extra cookie to set, and it
+ * verifies identically on any dashboard replica. It is defense in depth behind
+ * the same-origin check and the subject↔session binding, not the only thing
+ * standing between an attacker and a grant.
  *
  * With `CONSENT_CSRF_SECRET` set (the same value on every replica) it is an
  * HMAC under that secret, so the challenge, which travels in the URL, and a
@@ -509,6 +510,13 @@ function audienceScopeSatisfied(grant: ConsentGrant): boolean {
  * and mobile apps, the ops portals). */
 function rememberedOrPlatform(consent: OAuth2ConsentRequest): boolean {
   return consent.skip === true || consent.client?.skip_consent === true;
+}
+
+/** A consent Hydra would skip, to a client that is not the platform's own. No
+ * page shows one: the GET accepts it or asks again. A platform client's consent
+ * never rests on `skip`. */
+function skippedConsent(consent: OAuth2ConsentRequest): boolean {
+  return consent.skip === true && consent.client?.skip_consent !== true;
 }
 
 /** The authorize request's URL, or undefined when Hydra sent none that parses. */
@@ -1215,10 +1223,9 @@ export async function handleConsent(
 
   // A skipped consent is accepted here or asked again, never shown: a grant
   // approved on its page would be missing from Connected agents and the audit
-  // log. A platform client's consent never rests on `skip`.
+  // log.
   if (
-    consent.skip === true &&
-    consent.client?.skip_consent !== true &&
+    skippedConsent(consent) &&
     !(
       clientIdentityAssured(consent) &&
       (await recentlyApproved(hydra, consent, grant))
@@ -1379,6 +1386,8 @@ export async function handleConsentDecision(
   if (!csrfTokenMatches(csrfToken, consentChallenge, session.id)) {
     return retry();
   }
+  // Not a decision to take here: the GET accepts it or asks again.
+  if (skippedConsent(consent)) return redirectToConsent(consentChallenge);
   if (!pkceSatisfied(consent)) {
     return redirectToConsentError(consentChallenge, "pkce_required");
   }
