@@ -44,6 +44,13 @@ for render in base prod; do
     echo "FAIL: $render Traefik must wait 6000s for an app's answer to start (serversTransport.forwardingTimeouts.responseHeaderTimeout), Render's 100 minutes (w37/063)" >&2
     fail=1
   fi
+  # Once an answer has started, Render's edge ends one that sends nothing for
+  # 6,000 s (w37/071); bex's Traefik build reads the gap from the default
+  # ServersTransport.
+  if ! grep -qxF -- "--serversTransport.forwardingTimeouts.responseGapTimeout=6000s" <<<"$traefik_args"; then
+    echo "FAIL: $render Traefik must end an answer that sends nothing for 6000s once it has started (serversTransport.forwardingTimeouts.responseGapTimeout), as Render's edge does (w37/071)" >&2
+    fail=1
+  fi
   # The edge plugin holds request bodies on its scratch volume (w37/m1148,
   # hold.go's holdDir): mounted there, with a sizeLimit above the plugin's
   # 2 GiB so the kubelet never evicts an edge pod for it.

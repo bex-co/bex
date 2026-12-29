@@ -123,14 +123,23 @@ securityContext:
 # every route: a web service's, a static site's and a sleeping Free service's
 # activator alike. bex's Traefik build answers it with Cloudflare's 524
 # (deploy/traefik patches/0024). The wait starts once the whole request, a
-# held body included, has been sent, and ends with the answer's header, so an
-# upload, a stream, a long download and a WebSocket keep no bound from it.
+# held body included, has been sent, and ends with the answer's header.
+#
+# Once an answer has started, Render's edge waits 6,000 s at most between two
+# reads from the app: an answer that then sends nothing that long ends where
+# it is, and one that keeps sending is not cut, however long it lasts
+# (w37/071). The default ServersTransport's responseGapTimeout, which bex's
+# Traefik build adds (deploy/traefik traefik-patches/0017), bounds each wait
+# for an answer's next bytes the same way on every route. Only the wait for
+# the app counts, so an upload, a stream that keeps sending, a long download
+# to a slow client and a WebSocket keep no bound from either.
 additionalArguments:
   - --entryPoints.web.transport.respondingTimeouts.readHeaderTimeout=15s
   - --entryPoints.web.transport.respondingTimeouts.readGapTimeout=15s
   - --entryPoints.websecure.transport.respondingTimeouts.readHeaderTimeout=15s
   - --entryPoints.websecure.transport.respondingTimeouts.readGapTimeout=15s
   - --serversTransport.forwardingTimeouts.responseHeaderTimeout=6000s
+  - --serversTransport.forwardingTimeouts.responseGapTimeout=6000s
 ports:
   web:
     # Bounded long uploads (w8/207): the upstream 60s default truncates slow
@@ -249,14 +258,16 @@ image:
   # app's br body that is no Brotli reaches a client that takes br as its
   # bytes, gzipped where it takes gzip (w8-routine/550), and a stream with
   # no type reads no Vary, and its header at once and its body as the app
-  # wrote it when its first piece lags (w8-routine/552)
+  # wrote it when its first piece lags (w8-routine/552), and its transport
+  # ends an answer that has started and then sends nothing for the default
+  # ServersTransport's responseGapTimeout, as Render's edge does (w37/071)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.39-a77ae9d05bb6. The chart uses the version before
+  # traefik-3.7.17-bex.40-8b38cef3a47f. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:2d86a4674c9208822758ec973b9dfc7914fbdda95f2bf1247a87df03c5914032
+  tag: v3.7.17@sha256:289200489b4ea369d7e291964ae8adc77305604a5b845fada8f352188a451142
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
