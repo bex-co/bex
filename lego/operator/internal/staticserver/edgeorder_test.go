@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -155,4 +156,85 @@ func TestThe404PageListsItsOrderAsAFile(t *testing.T) {
 			t.Errorf("offered %q: %d\n got %s\nwant %s", row.offer, rec.Code, got, row.want)
 		}
 	}
+}
+
+// TestAStoredCopysCacheControlIsListedByItsAge is w8-routine/559: Render's
+// hosts write the Cache-Control of a file their cache fetched, and of the copy
+// it stores, in Cloudflare's own spelling for 300 seconds, and then, the copy
+// revalidated, as the origin sent it, cache-control, whatever lifetime a
+// header rule names (57 files of eleven .onrender.com sites, captured
+// 2026-12-29; docs/render-artifacts/edge-headers.md § An answer's field
+// names). The rest of the order does not move.
+func TestAStoredCopysCacheControlIsListedByItsAge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		icon := append([]byte{0, 0, 1, 0}, bytes.Repeat([]byte{7}, 4000)...)
+		css := []byte(strings.Repeat("body { color: #123456; }\n", 40))
+		h, _ := newTestHandler(t, Site{NoSPAFallback: true, Headers: []StaticHeader{
+			{Path: "/hashed.css", Name: "Cache-Control", Value: "public, max-age=31536000, immutable"},
+			{Path: "/private.css", Name: "cache-control", Value: "private"},
+		}}, map[string]Object{
+			key("app.css"):     {Body: css, ContentType: "text/css; charset=utf-8"},
+			key("hashed.css"):  {Body: css, ContentType: "text/css; charset=utf-8"},
+			key("private.css"): {Body: css, ContentType: "text/css; charset=utf-8"},
+			key("favicon.ico"): {Body: icon, ContentType: "image/vnd.microsoft.icon"},
+			key("404.html"):    {Body: []byte("<p>not here</p>"), ContentType: "text/html"},
+		})
+		type answer struct{ status, cacheControl, rest string }
+		read := func(method, path string, code int, header http.Header) answer {
+			t.Helper()
+			rec := doWith(h, method, path, header)
+			if rec.Code != code {
+				t.Errorf("%s %s %v => %d, want %d", method, path, header, rec.Code, code)
+			}
+			name, rest, _ := strings.Cut(rec.Header().Get(edgeOrderHeader), ", ")
+			return answer{rec.Header().Get("Cf-Cache-Status"), name, rest}
+		}
+		shapes := []struct {
+			method, path string
+			header       http.Header
+			code         int
+		}{
+			{"GET", "/app.css", http.Header{}, 200},
+			{"GET", "/app.css", http.Header{"Accept-Encoding": {"gzip"}}, 200},
+			{"GET", "/app.css", http.Header{"Accept-Encoding": {"gzip, deflate, br, zstd"}}, 200},
+			{"HEAD", "/app.css", http.Header{}, 200},
+			{"GET", "/app.css", http.Header{"If-None-Match": {"*"}}, 304},
+			{"GET", "/favicon.ico", http.Header{"Range": {"bytes=0-9"}}, 206},
+			{"GET", "/favicon.ico", http.Header{"Range": {"bytes=9000-"}}, 416},
+			{"GET", "/hashed.css", http.Header{}, 200},
+		}
+		for _, path := range []string{"/app.css", "/favicon.ico", "/hashed.css"} {
+			if got := read("GET", path, 200, nil); got.status != "MISS" || got.cacheControl != "Cache-Control" {
+				t.Errorf("%s, fetched: %+v, want MISS with Cache-Control", path, got)
+			}
+		}
+		fresh := make([]answer, len(shapes))
+		stored := time.Now()
+		for _, age := range []time.Duration{0, 299 * time.Second, 300 * time.Second, 24 * time.Hour} {
+			time.Sleep(time.Until(stored.Add(age)))
+			want := "Cache-Control"
+			if age >= 300*time.Second {
+				want = "cache-control"
+			}
+			for i, s := range shapes {
+				got := read(s.method, s.path, s.code, s.header)
+				if age == 0 {
+					fresh[i] = got
+				}
+				if got.status != "HIT" || got.cacheControl != want || got.rest != fresh[i].rest {
+					t.Errorf("%s %s %v, %v old: %+v, want HIT with %s and then %s", s.method, s.path, s.header, age, got, want, fresh[i].rest)
+				}
+			}
+		}
+		// Only a stored copy's: a file no cache keeps and the 404.html page,
+		// which this server's cache holds just as long, read BYPASS.
+		for range 2 {
+			for path, code := range map[string]int{"/private.css": 200, "/missing": 404} {
+				if got := read("GET", path, code, nil); got.status != "BYPASS" || got.cacheControl != "Cache-Control" {
+					t.Errorf("%s: %+v, want BYPASS with Cache-Control", path, got)
+				}
+			}
+			time.Sleep(time.Hour)
+		}
+	})
 }

@@ -37,8 +37,9 @@ import (
 // A header rule cannot change it, as Cloudflare overwrites an origin's.
 //
 // A revision's objects never change, so the cache never expires one, where
-// Render's CDN revalidates a file after its s-maxage and reports EXPIRED once;
-// no answer carries the Age Render's HIT does either.
+// Render's CDN revalidates a file after 300 seconds and reports EXPIRED once;
+// only the spelling of its Cache-Control follows (edgeRevalidated). No answer
+// carries the Age Render's HIT does either.
 
 // defaultCacheStatus is the status of an answer to method that is not a
 // published file.

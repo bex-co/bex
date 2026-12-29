@@ -267,6 +267,12 @@
 # after the app's fields with none, and cf-cache-status where the app's
 # Content-Encoding did, or over HTTP/2 to a GET its ETag (w8-routine/558).
 #
+# patches/0034-net-http-write-a-static-site-s-cache-control-as-its-origin-lists-it.patch
+# names the Cache-Control of a static site's file as the order its origin
+# lists, patch 0022's, spells it: cache-control on a copy Cloudflare's cache
+# has revalidated, and Cache-Control on the copy it stored until then, which
+# read HIT alike, where patch 0023 lowered it on both (w8-routine/559).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

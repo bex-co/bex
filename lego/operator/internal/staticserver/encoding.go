@@ -527,10 +527,12 @@ type fileResponseWriter struct {
 	// refuseEmpty answers ServeContent's 200 for a live Range on an empty
 	// body with the edge's empty 416 (serveObject).
 	refuseEmpty bool
-	// r and class are the request and the file's compression, for the
-	// order of the answer's fields (listFileOrder).
-	r     *http.Request
-	class compression
+	// r, class and revalidated are the request, the file's compression and
+	// its edgeRevalidated, for the order of the answer's fields
+	// (listFileOrder).
+	r           *http.Request
+	class       compression
+	revalidated bool
 }
 
 func (w *fileResponseWriter) WriteHeader(code int) {
@@ -570,7 +572,7 @@ func (w *fileResponseWriter) WriteHeader(code int) {
 	default:
 		hdr.Del("Content-Encoding")
 	}
-	listFileOrder(hdr, w.r, code, w.class, sentCoding(hdr, w.class))
+	listFileOrder(hdr, w.r, code, w.class, sentCoding(hdr, w.class), w.revalidated)
 	w.ResponseWriter.WriteHeader(code)
 }
 

@@ -141,6 +141,9 @@ type Object struct {
 	// object is fetched (w4/341); a cached object is hashed once for all its
 	// revalidations.
 	etag string
+	// fetched is when the store sent the object (UnixNano: every entry of
+	// the cache's index holds one), a cached one's age (edgeRevalidated).
+	fetched int64
 	// cached marks an object get read from the cache rather than fetched
 	// for this request (cachestatus.go). The cache never stores it set.
 	cached bool
@@ -668,7 +671,7 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 	if framed {
 		hdr.Set("Content-Length", strconv.FormatInt(body.size(), 10))
 	}
-	listFileOrder(hdr, r, http.StatusNotFound, class, sentCoding(hdr, class))
+	listFileOrder(hdr, r, http.StatusNotFound, class, sentCoding(hdr, class), false)
 	if body.Open != nil {
 		h.streamNotFoundPage(w, r, site, body, requestPath)
 		return
@@ -808,7 +811,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// (encodeBody only weakens it, which the weak comparison ignores), so this
 	// is the 304 http.ServeContent would answer below.
 	if inm := r.Header.Values("If-None-Match"); len(inm) > 0 && cachepolicy.NoneMatch(strings.Join(inm, ","), tag) {
-		writeNotModified(w, r, class)
+		writeNotModified(w, r, class, edgeRevalidated(obj))
 		noteOutcome(r, outcomeNotModified)
 		return
 	}
@@ -854,7 +857,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 		content = body.reader()
 	}
 	fw := &fileResponseWriter{ResponseWriter: w, size: body.size(), etag: tag, lastModified: lastModified, cacheControl: hdr.Values("Cache-Control"), ranged: ranged, refuseEmpty: refuseEmpty,
-		r: r, class: class}
+		r: r, class: class, revalidated: edgeRevalidated(obj)}
 
 	// ServeContent serves byte ranges; HEAD gets headers only. The zero
 	// modtime keeps If-Modified-Since from ever answering 304, and
@@ -921,13 +924,13 @@ func (h *Handler) leaseBody(w http.ResponseWriter, r *http.Request, site Site, o
 // sites, w6/208), with Cache-Control, Vary, CF-Cache-Status and the site's
 // rules, in the order Render's hosts write a 304 for a file of class
 // (listFileOrder).
-func writeNotModified(w http.ResponseWriter, r *http.Request, class compression) {
+func writeNotModified(w http.ResponseWriter, r *http.Request, class compression, revalidated bool) {
 	hdr := w.Header()
 	hdr.Del("Content-Type")
 	hdr.Del("Content-Length")
 	hdr.Del("Content-Encoding")
 	hdr.Del("Accept-Ranges")
-	listFileOrder(hdr, r, http.StatusNotModified, class, "")
+	listFileOrder(hdr, r, http.StatusNotModified, class, "", revalidated)
 	w.WriteHeader(http.StatusNotModified)
 }
 
@@ -1207,6 +1210,7 @@ func (h *Handler) fetchKey(ctx context.Context, appID, key, ck string, size int6
 		}
 		// A streamed object caches its metadata only; its bytes stay in the
 		// store.
+		obj.fetched = time.Now().UnixNano()
 		h.cache.put(appID, ck, obj)
 		return obj, nil
 	})

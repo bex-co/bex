@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 )
@@ -68,14 +69,18 @@ var cacheStatusKey = http.CanonicalHeaderKey(cachepolicy.StatusHeader)
 
 // listEdgeOrder lists hdr's order in edgeOrderHeader: the fields head names,
 // then the others by name in lower case, Rndr-Id and Server among them, then
-// those tail names, each only if the answer carries it. CF-RAY, which the
+// those tail names, each only if the answer carries it, under its canonical
+// key but for the revalidatedCacheControl head may name. CF-RAY, which the
 // edge writes last, is never listed.
 func listEdgeOrder(hdr http.Header, head, tail []string) {
-	carried := func(key string) bool {
-		_, ok := hdr[key]
-		return ok || slices.Contains(edgeAddedFields, key)
+	carried := func(name string) bool {
+		_, ok := hdr[http.CanonicalHeaderKey(name)]
+		return ok || slices.Contains(edgeAddedFields, name)
 	}
-	placed := func(key string) bool { return slices.Contains(head, key) || slices.Contains(tail, key) }
+	placed := func(key string) bool {
+		return slices.Contains(head, key) || slices.Contains(tail, key) ||
+			key == "Cache-Control" && slices.Contains(head, revalidatedCacheControl)
+	}
 	var rest []string
 	for key := range hdr {
 		if !placed(key) && !slices.Contains(edgeLeadFields, key) && !slices.Contains(edgeAddedFields, key) &&
@@ -113,11 +118,35 @@ func listOwnOrder(hdr http.Header) {
 	listEdgeOrder(hdr, nil, []string{cacheStatusKey, "Server"})
 }
 
+// edgeCopyLife is how long Cloudflare's cache answers with a static site's
+// file before it revalidates its copy with Render's origin, whatever lifetime
+// the file's Cache-Control names: 57 files of eleven sites read HIT until 296
+// seconds after their MISS and EXPIRED from 304 on, those a header rule gives
+// max-age=86400 or 31536000 among them (captured 2026-12-29, w8-routine/559).
+const edgeCopyLife = 300 * time.Second
+
+// revalidatedCacheControl is how the list names the Cache-Control of a copy
+// Cloudflare has revalidated. Its cache then writes the name as the origin
+// sent it, where it wrote Cache-Control, its own spelling, on the MISS that
+// stored the copy and each HIT since (the same capture, 570 of 570 HITs and
+// then 171 of 171 answers). The edge writes the name as it is listed (its
+// Traefik build's patch 0034).
+const revalidatedCacheControl = "cache-control"
+
+// edgeRevalidated reports whether Cloudflare would have revalidated a copy of
+// obj stored when this server fetched it. This server never expires its own,
+// which reads HIT all along (cachestatus.go).
+func edgeRevalidated(obj Object) bool {
+	return time.Since(time.Unix(0, obj.fetched)) >= edgeCopyLife
+}
+
 // listFileOrder lists the order of the answer with code to r for a file,
 // its 404.html page included, of compression class, which this server sent in
-// coding ("" for identity), as Cloudflare's cache writes it:
+// coding ("" for identity), as Cloudflare's cache writes it, from a copy it
+// has revalidated or not (edgeRevalidated):
 //
-//   - Cache-Control first. A stored copy (HIT) then reads its Age, and its
+//   - Cache-Control first, as revalidatedCacheControl on a stored copy it has
+//     revalidated. A stored copy (HIT) then reads its Age, and its
 //     Accept-Ranges after the origin's fields; a copy fetched from the origin
 //     (MISS, EXPIRED) its Accept-Ranges after Cache-Control. A 206 reads its
 //     Age after the origin's fields.
@@ -133,10 +162,13 @@ func listOwnOrder(hdr http.Header) {
 //     X-Content-Type-Options, Vary and Age after Cache-Control, an icon Age
 //     and X-Content-Type-Options, and any other type its Age after the
 //     origin's fields.
-func listFileOrder(hdr http.Header, r *http.Request, code int, class compression, coding string) {
+func listFileOrder(hdr http.Header, r *http.Request, code int, class compression, coding string, revalidated bool) {
 	status := hdr.Get(cacheStatusKey)
 	stored := status == "HIT"
 	head := []string{"Cache-Control"}
+	if stored && revalidated {
+		head[0] = revalidatedCacheControl
+	}
 	var tail []string
 	if code == http.StatusNotModified {
 		switch class {
