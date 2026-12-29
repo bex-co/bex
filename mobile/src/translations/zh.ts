@@ -401,6 +401,210 @@ export const zh = {
       ip_allow_list_changed: "服务设置已更改",
     },
   },
+  deploys: {
+    reasons: {
+      http_port_waiting: "正在等待容器启动，然后检测其 HTTP 端口",
+      http_port_detecting: "正在检测容器的 HTTP 端口",
+      http_port_limit:
+        "检测到的 HTTP 端口超出了服务 75 个端口的上限；请显式设置 PORT",
+      http_port_detected:
+        "已在端口 %{port} 上检测到 HTTP，将通过该端口提供服务",
+      http_port_not_answering:
+        "端口 %{port} 已接受连接，但尚未响应 HTTP；容器启动期间将继续扫描",
+      http_port_none_yet: "还没有端口响应 HTTP；容器启动期间将继续扫描",
+      http_port_fallback:
+        "没有端口响应 HTTP；改用后备端口 %{port}。如果 HTTP 监听器绑定在其他端口，请设置 PORT",
+      http_port_localhost_only:
+        "在 0.0.0.0 上未检测到开放端口，但 localhost 上有开放端口（%{ports}）；请将服务器绑定到 0.0.0.0。容器启动期间继续扫描",
+      http_port_none_http:
+        "0.0.0.0 上有开放端口（%{ports}），但都还没有响应 HTTP；容器启动期间继续扫描。如果服务不需要接收公网 HTTP 流量，请改为创建私有服务",
+      image_not_found:
+        "在镜像仓库中找不到镜像 %{image}：仓库或标签不存在。请检查镜像 URL 和标签，或部署一个存在的镜像摘要",
+      image_credential_refused:
+        "%{host} 拒绝了此服务用于镜像 %{image} 的镜像仓库凭据（HTTP %{status}）。请检查凭据的用户名和令牌，或从此服务移除该凭据以匿名拉取公开镜像",
+      image_access_refused:
+        "镜像仓库拒绝访问镜像 %{image}。如果镜像是私有的，请为此服务添加 %{host} 的镜像仓库凭据",
+      image_source_credential_refused:
+        "%{host} 拒绝了此服务的构建源用于镜像 %{image} 的镜像仓库凭据（HTTP %{status}）。请检查凭据的用户名和令牌，或从构建源移除该凭据以匿名拉取公开镜像",
+      image_source_access_refused:
+        "镜像仓库拒绝访问镜像 %{image}。如果镜像是私有的，请为此服务的构建源添加 %{host} 的镜像仓库凭据",
+      image_read_refused:
+        "镜像仓库拒绝读取镜像 %{image}（HTTP %{status}）。请检查镜像 URL 和标签",
+      image_registry_unreachable:
+        "镜像仓库 %{host} 在 %{minutes} 分钟内未响应镜像 %{image} 的读取。请稍候重新部署，或查看镜像仓库服务商的状态页面",
+      image_registry_unavailable:
+        "镜像仓库 %{host} 不可用，无法提供镜像 %{image}。请稍候重新部署，或查看镜像仓库服务商的状态页面",
+      image_registry_rate_limited:
+        "镜像仓库 %{host} 因速率限制拒绝了镜像 %{image} 的拉取（HTTP 429）。请等待速率限制重置，使用速率限制更高的账号的镜像仓库凭据，或将镜像镜像到其他镜像仓库",
+      image_pull_internal_retrying:
+        "由于内部系统错误，无法拉取镜像 %{image}；这不是你的代码或设置的问题。系统会重试拉取",
+      image_pull_internal_failed:
+        "由于内部系统错误，无法拉取镜像 %{image}；这不是你的代码或设置的问题。请重新部署以重试",
+      image_too_large:
+        "镜像 %{image} 压缩后大小为 %{size} GB，超过了镜像压缩大小 10 GB 的上限。请减小镜像大小（例如使用多阶段构建或更小的基础镜像），然后重新部署",
+      image_platform_unsupported:
+        "镜像 %{image} 未针对服务运行所用的平台 %{platform} 构建。请为该平台构建镜像（例如使用 docker build --platform %{platform}），推送后重新部署",
+      image_unreadable:
+        "无法读取镜像 %{image}：%{cause}。请检查镜像及其镜像仓库，如果镜像已损坏，请重新推送，然后重新部署",
+      image_user_unknown:
+        "镜像 %{image} 配置了用户 %{user}，但在镜像的 /etc/passwd 或 /etc/group 中找不到该用户。请将 USER 设为数字 uid:gid 或镜像中定义的用户，然后重新部署",
+      image_unavailable_serving:
+        "%{cause}。正在运行的实例不受影响，但任何需要重新拉取镜像的操作（例如重启或扩容）都会失败，直到镜像再次可访问",
+      build_timed_out: "构建未在构建时限内完成；请查看构建日志",
+      build_out_of_memory:
+        "构建代码时内存不足（使用超过 %{memory}）。请减少构建使用的内存：将不需要的工作（例如类型检查）移出构建，或使用 NODE_OPTIONS=--max-old-space-size 限制 Node.js 构建的堆大小",
+      pre_deploy_timed_out: "预部署命令未在其时限内完成；请查看预部署日志",
+      health_timed_out: "部署未能在健康检查时限内通过健康检查；请查看服务日志",
+      startup_out_of_memory:
+        "实例在启动期间内存不足（其计算套餐的内存上限为 %{memory}；退出码 %{code}）— 请减少内存占用或选择更大的计算套餐",
+      startup_crash_restarting:
+        "容器在启动后不久退出，正在反复重启（最后退出码 %{code}）— 请在服务日志中查看崩溃输出。%{hint}",
+      startup_crash_stopped:
+        "容器在启动后不久退出，其实例已停止（最后退出码 %{code}）— 请在服务日志中查看崩溃输出。%{hint}",
+      startup_early_exit_restarting:
+        "容器在启动后不久退出，正在反复重启（最后退出码 0）：进程“成功”退出了，但退出得太早。服务需要持续运行，在收到 SIGTERM 之前不能退出；完成工作就结束的任务请使用 Cron 任务。请在服务日志中查看它退出的原因。%{hint}",
+      startup_early_exit_stopped:
+        "容器在启动后不久退出，其实例已停止（最后退出码 0）：进程“成功”退出了，但退出得太早。服务需要持续运行，在收到 SIGTERM 之前不能退出；完成工作就结束的任务请使用 Cron 任务。请在服务日志中查看它退出的原因。%{hint}",
+      start_program_missing:
+        "容器无法启动：此镜像中不存在启动程序“%{program}”。该程序从未运行，因此日志中没有应用输出。请检查 Docker 命令和镜像的入口点（entrypoint）。",
+      start_program_not_executable:
+        "容器无法启动：启动程序“%{program}”在此镜像中不可执行。该程序从未运行，因此日志中没有应用输出。请检查 Docker 命令和镜像的入口点（entrypoint）。",
+      start_program_not_executed:
+        "容器无法启动：容器运行时无法执行启动程序“%{program}”。该程序从未运行，因此日志中没有应用输出。请检查 Docker 命令和镜像的入口点（entrypoint）。",
+      start_shell_missing:
+        "容器无法启动：此镜像中不存在启动程序“%{program}”。该程序从未运行，因此日志中没有应用输出。Docker 命令通过 %{program} -c 运行，因此请清除 Docker 命令以使用镜像的默认程序，或使用包含 %{program} 的镜像。",
+      start_shell_not_executable:
+        "容器无法启动：启动程序“%{program}”在此镜像中不可执行。该程序从未运行，因此日志中没有应用输出。Docker 命令通过 %{program} -c 运行，因此请清除 Docker 命令以使用镜像的默认程序，或使用包含 %{program} 的镜像。",
+      start_shell_not_executed:
+        "容器无法启动：容器运行时无法执行启动程序“%{program}”。该程序从未运行，因此日志中没有应用输出。Docker 命令通过 %{program} -c 运行，因此请清除 Docker 命令以使用镜像的默认程序，或使用包含 %{program} 的镜像。",
+      start_environment_too_large:
+        "容器无法启动：环境过大，无法启动“%{program}”：单个变量最多为 128 KiB，整个环境约为 2 MiB。该程序从未运行，因此日志中没有应用输出。请将较大的值移到机密文件中，或取消关联某个环境组。",
+      start_could_not_launch:
+        "容器无法启动：容器运行时无法运行启动程序。该程序从未运行，因此日志中没有应用输出。请检查 Docker 命令和镜像的入口点（entrypoint）。",
+      probe_http_waiting:
+        "容器正在运行，但其%{kind}健康检查尚未成功，发布正在等待：端口 %{port} 上的 GET %{path}。请确认该路径在服务自身端口上返回 2xx 或 3xx 状态码。%{hint}",
+      probe_http_waiting_restarted:
+        "容器正在运行，但其%{kind}健康检查尚未成功，发布正在等待：端口 %{port} 上的 GET %{path}。存活检查已重启容器 %{restarts} 次，说明检查确实在失败，而不只是响应慢。请确认该路径在服务自身端口上返回 2xx 或 3xx 状态码。%{hint}",
+      probe_http_failed:
+        "容器正在运行，但其%{kind}健康检查在发布时限内始终未成功，部署因此失败：端口 %{port} 上的 GET %{path}。请确认该路径在服务自身端口上返回 2xx 或 3xx 状态码。%{hint}",
+      probe_http_failed_restarted:
+        "容器正在运行，但其%{kind}健康检查在发布时限内始终未成功，部署因此失败：端口 %{port} 上的 GET %{path}。存活检查已重启容器 %{restarts} 次，说明检查确实在失败，而不只是响应慢。请确认该路径在服务自身端口上返回 2xx 或 3xx 状态码。%{hint}",
+      probe_tcp_waiting:
+        "容器正在运行，但其%{kind}健康检查尚未成功，发布正在等待：到端口 %{port} 的 TCP 连接。未设置健康检查路径，因此这项检查只是一次 TCP 连接，只能确认进程是否在该端口上监听。%{hint}",
+      probe_tcp_waiting_restarted:
+        "容器正在运行，但其%{kind}健康检查尚未成功，发布正在等待：到端口 %{port} 的 TCP 连接。存活检查已重启容器 %{restarts} 次，说明检查确实在失败，而不只是响应慢。未设置健康检查路径，因此这项检查只是一次 TCP 连接，只能确认进程是否在该端口上监听。%{hint}",
+      probe_tcp_failed:
+        "容器正在运行，但其%{kind}健康检查在发布时限内始终未成功，部署因此失败：到端口 %{port} 的 TCP 连接。未设置健康检查路径，因此这项检查只是一次 TCP 连接，只能确认进程是否在该端口上监听。%{hint}",
+      probe_tcp_failed_restarted:
+        "容器正在运行，但其%{kind}健康检查在发布时限内始终未成功，部署因此失败：到端口 %{port} 的 TCP 连接。存活检查已重启容器 %{restarts} 次，说明检查确实在失败，而不只是响应慢。未设置健康检查路径，因此这项检查只是一次 TCP 连接，只能确认进程是否在该端口上监听。%{hint}",
+      rollout_deadline_exceeded: "发布未能在进度时限内进入健康状态",
+      pre_deploy_window_exceeded:
+        "预部署命令未在 %{minutes} 分钟的时限内完成；请查看预部署日志",
+      pre_deploy_out_of_memory:
+        "预部署命令内存不足（退出码 %{code}）；请查看预部署日志",
+      pre_deploy_exited: "预部署命令以退出码 %{code} 退出；请查看预部署日志",
+      pre_deploy_failed: "预部署命令失败；请查看预部署日志",
+      pre_deploy_could_not_launch:
+        "预部署命令无法启动：容器运行时无法运行其程序；该程序从未运行，因此没有预部署日志",
+      pre_deploy_program_missing:
+        "预部署命令无法启动：此镜像中不存在程序“%{program}”；该程序从未运行，因此没有预部署日志",
+      pre_deploy_program_not_executable:
+        "预部署命令无法启动：程序“%{program}”在此镜像中不可执行；该程序从未运行，因此没有预部署日志",
+      pre_deploy_program_not_executed:
+        "预部署命令无法启动：容器运行时无法执行“%{program}”；该程序从未运行，因此没有预部署日志",
+      build_never_started: "构建一直未开始：%{cause}",
+      build_abandoned:
+        "构建未在构建时限内完成，且无法读取此服务的 App 记录来说明原因",
+      deploy_abandoned:
+        "部署未在其时限内完成，且无法读取此服务的 App 记录来说明原因",
+      platform_error:
+        "由于平台错误，bex 无法应用此次发布；这不是你的代码或设置的问题。请联系支持团队并提供参考编号 %{ref}",
+      probe_other_waiting:
+        "容器正在运行，但其%{kind}健康检查尚未成功，发布正在等待：已配置的健康检查。请确认该路径在服务自身端口上返回 2xx 或 3xx 状态码。%{hint}",
+      probe_other_waiting_restarted:
+        "容器正在运行，但其%{kind}健康检查尚未成功，发布正在等待：已配置的健康检查。存活检查已重启容器 %{restarts} 次，说明检查确实在失败，而不只是响应慢。请确认该路径在服务自身端口上返回 2xx 或 3xx 状态码。%{hint}",
+      probe_other_failed:
+        "容器正在运行，但其%{kind}健康检查在发布时限内始终未成功，部署因此失败：已配置的健康检查。请确认该路径在服务自身端口上返回 2xx 或 3xx 状态码。%{hint}",
+      probe_other_failed_restarted:
+        "容器正在运行，但其%{kind}健康检查在发布时限内始终未成功，部署因此失败：已配置的健康检查。存活检查已重启容器 %{restarts} 次，说明检查确实在失败，而不只是响应慢。请确认该路径在服务自身端口上返回 2xx 或 3xx 状态码。%{hint}",
+      probe_open_port_waiting:
+        "容器正在运行，但其%{kind}健康检查尚未成功，发布正在等待：到实例上任一开放端口的 TCP 连接。未设置健康检查路径，因此这项检查只是一次 TCP 连接，只能确认进程是否至少在一个端口上监听。%{hint}",
+      probe_open_port_waiting_restarted:
+        "容器正在运行，但其%{kind}健康检查尚未成功，发布正在等待：到实例上任一开放端口的 TCP 连接。存活检查已重启容器 %{restarts} 次，说明检查确实在失败，而不只是响应慢。未设置健康检查路径，因此这项检查只是一次 TCP 连接，只能确认进程是否至少在一个端口上监听。%{hint}",
+      probe_open_port_failed:
+        "容器正在运行，但其%{kind}健康检查在发布时限内始终未成功，部署因此失败：到实例上任一开放端口的 TCP 连接。未设置健康检查路径，因此这项检查只是一次 TCP 连接，只能确认进程是否至少在一个端口上监听。%{hint}",
+      probe_open_port_failed_restarted:
+        "容器正在运行，但其%{kind}健康检查在发布时限内始终未成功，部署因此失败：到实例上任一开放端口的 TCP 连接。存活检查已重启容器 %{restarts} 次，说明检查确实在失败，而不只是响应慢。未设置健康检查路径，因此这项检查只是一次 TCP 连接，只能确认进程是否至少在一个端口上监听。%{hint}",
+      hint_image_default_port:
+        "端口 %{port} 上没有任何进程接受 TCP 连接；镜像未声明任何 TCP 端口，因此使用的是默认端口。服务器必须绑定到 0.0.0.0，并监听 PORT 环境变量指定的端口（%{port}）。",
+      hint_image_declared_ports:
+        "端口 %{port} 上没有任何进程接受 TCP 连接，它是从镜像声明的 TCP 端口（%{ports}）中选出的主端口。请让服务器在其中一个端口上绑定 0.0.0.0，或把 PORT 环境变量设为它实际监听的端口。",
+      hint_web_image_declared_ports:
+        "端口 %{port} 上没有任何进程接受 TCP 连接，它是从镜像声明的 TCP 端口（%{ports}）中选出的主端口。服务器必须绑定到 0.0.0.0，并监听 PORT 环境变量指定的端口（%{env}）或镜像声明的某个端口。",
+      hint_env_port_only:
+        "端口 %{port} 上没有任何进程接受 TCP 连接，该端口由服务的 PORT 环境变量设定；镜像未声明其他 TCP 端口。请让服务器在端口 %{port} 上绑定 0.0.0.0，或把 PORT 环境变量设为它实际监听的端口。",
+      hint_env_port_closed:
+        "端口 %{port} 上没有任何进程接受 TCP 连接，该端口由服务的 PORT 环境变量设定。请让服务器在端口 %{port} 上绑定 0.0.0.0，或把 PORT 环境变量改为它实际监听的端口。",
+      hint_last_result: "最后一次结果：%{result}。",
+      hint_configured_port_only:
+        "端口 %{port} 上没有任何进程接受 TCP 连接，该端口是服务配置的端口；镜像未声明其他 TCP 端口。请让服务器在端口 %{port} 上绑定 0.0.0.0，或把 PORT 环境变量设为它实际监听的端口。",
+      hint_env_port_declared:
+        "端口 %{port} 上没有任何进程接受 TCP 连接，该端口由服务的 PORT 环境变量设定；镜像声明了 TCP 端口（%{ports}）。请把 PORT 环境变量改为它实际监听的端口，或删除该变量以使用镜像的端口。",
+      hint_configured_port_declared:
+        "端口 %{port} 上没有任何进程接受 TCP 连接，该端口是服务配置的端口；镜像声明了 TCP 端口（%{ports}）。请把 PORT 环境变量设为它实际监听的端口。",
+      hint_background_worker:
+        "如果服务不需要在任何端口上接收流量，请改为创建后台工作进程。",
+      hint_no_http_discovered: "启动探测期间没有端口响应 HTTP。",
+      hint_listening: "进程正在端口 %{port} 上监听。",
+      hint_listening_adopted:
+        "进程正在端口 %{port} 上监听，服务现已改用该端口。",
+      hint_listening_ports:
+        "进程正在端口 %{ports} 上监听，而不是端口 %{port}；请把 PORT 环境变量设为提供 HTTP 服务的那个端口。",
+      hint_listening_primary:
+        "进程正在端口 %{port} 上监听，服务现已将其用作主端口。",
+      hint_no_open_port:
+        "实例上未检测到开放端口：服务器必须绑定到 0.0.0.0，并监听 PORT 环境变量指定的端口（%{port}）。",
+      hint_no_open_port_before:
+        "实例上未检测到开放端口：服务器必须绑定到 0.0.0.0，并监听 PORT 环境变量指定的端口（%{port}）；它之前监听的是端口 %{previous}。",
+      hint_no_open_service_port:
+        "实例上未检测到开放端口：服务器必须绑定到 0.0.0.0，并监听服务的端口（%{port}）。",
+      hint_no_open_port_localhost:
+        "在 0.0.0.0 上未检测到开放端口，但 localhost 上有开放端口（%{ports}）：服务器必须绑定到 0.0.0.0，并监听 PORT 环境变量指定的端口（%{port}）。",
+      hint_no_open_http_port:
+        "0.0.0.0 上有开放端口（%{ports}），但都不响应 HTTP：服务器必须在 PORT 环境变量指定的端口（%{port}）上提供 HTTP 服务。如果服务不需要接收公网 HTTP 流量，请改为创建私有服务。",
+      hint_reserved_port:
+        "进程在端口 %{reserved} 上提供 HTTP 服务，但该端口是保留端口：请改为将服务器绑定到 0.0.0.0 上 PORT 环境变量指定的端口（%{port}）。保留端口为 18012、18013 和 19099。",
+      hint_crash_port_bind:
+        "如果崩溃源于端口绑定：进程必须监听 $PORT（%{port}）。",
+      hint_early_exit_port:
+        "服务器必须持续监听 $PORT（%{port}），直到收到 SIGTERM。",
+      queued_build_limit:
+        "%{noun}已有 %{active}/%{limit} 个并发构建在运行；正在等待空位",
+      queued_cluster_full: "集群的构建容量已满；正在等待空位",
+      queued_slot_taken:
+        "同时发起的另一个构建占用了最后一个构建空位；正在等待空位",
+      queued_database: "正在等待关联的数据库 %{database} 可用，然后再开始构建",
+      queued_key_value:
+        "正在等待关联的 Key Value %{keyvalue} 可用，然后再开始构建",
+      queued_service: "正在等待关联的服务 %{service} 上线，然后再开始构建",
+      queued_datastore: "正在等待关联数据存储的连接信息，然后再开始构建",
+      waiting_database: "正在等待关联的数据库 %{database} 可用",
+      waiting_key_value: "正在等待关联的 Key Value %{keyvalue} 可用",
+      waiting_service: "正在等待关联的服务 %{service} 上线",
+      queued_build_credential: "正在等待镜像仓库接受此应用的构建凭据",
+      queued_pull_credential: "正在等待镜像仓库接受此应用的拉取凭据",
+      queued_capacity: "正在等待构建资源：%{detail}",
+      queued_capacity_pod:
+        "正在等待构建资源：构建任务已派发，正在等待创建其构建 Pod",
+      queued_capacity_no_node: "正在等待构建资源：暂无空闲的构建节点",
+      queued_capacity_short:
+        "正在等待构建资源：暂无空闲的构建节点（可用的 %{resources} 不足）",
+    },
+    reasonParams: {
+      kind: { startup: "启动", readiness: "就绪" },
+      noun: { workspace: "工作区" },
+    },
+  },
   datastores: {
     overview: "当前状态",
     postgres: "Postgres",

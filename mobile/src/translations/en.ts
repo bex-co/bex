@@ -417,6 +417,227 @@ export const en = {
       ip_allow_list_changed: "Service settings changed",
     },
   },
+  deploys: {
+    reasons: {
+      http_port_waiting:
+        "Waiting for the container to start before detecting its HTTP port",
+      http_port_detecting: "Detecting the container's HTTP port",
+      http_port_limit:
+        "The detected HTTP port exceeds the service's 75-port limit; set PORT explicitly",
+      http_port_detected: "Detected HTTP on port %{port}; serving it",
+      http_port_not_answering:
+        "Port %{port} accepted a connection but has not answered HTTP yet; continuing to scan while the container starts",
+      http_port_none_yet:
+        "No port answers HTTP yet; continuing to scan while the container starts",
+      http_port_fallback:
+        "No port answered HTTP; using fallback port %{port}. Set PORT to the HTTP listener if it binds elsewhere",
+      http_port_localhost_only:
+        "No open port was detected on 0.0.0.0, but ports are open on localhost (%{ports}); bind the server to host 0.0.0.0. Continuing to scan while the container starts",
+      http_port_none_http:
+        "Ports are open on 0.0.0.0 (%{ports}) but none answers HTTP yet; continuing to scan while the container starts. If the service does not need to receive public HTTP traffic, create a private service instead",
+      image_not_found:
+        "The image %{image} was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists",
+      image_credential_refused:
+        "%{host} refused this service's registry credential for the image %{image} (HTTP %{status}). Check the credential's username and token, or remove the credential from this service to pull a public image anonymously",
+      image_access_refused:
+        "The registry refused access to the image %{image}. If the image is private, add a registry credential for %{host} to this service",
+      image_source_credential_refused:
+        "%{host} refused the registry credential of this service's build source for the image %{image} (HTTP %{status}). Check the credential's username and token, or remove the credential from the build source to pull a public image anonymously",
+      image_source_access_refused:
+        "The registry refused access to the image %{image}. If the image is private, add a registry credential for %{host} to this service's build source",
+      image_read_refused:
+        "The registry refused to read the image %{image} (HTTP %{status}). Check the image URL and tag",
+      image_registry_unreachable:
+        "The registry %{host} did not answer the read of the image %{image} for %{minutes} minutes. Wait and deploy again, or check the registry provider's status page",
+      image_registry_unavailable:
+        "The registry %{host} is unavailable and could not serve the image %{image}. Wait and deploy again, or check the registry provider's status page",
+      image_registry_rate_limited:
+        "The registry %{host} rate-limited the pull of the image %{image} (HTTP 429). Wait for the rate limit to reset, use a registry credential for an account with a higher rate limit, or mirror the image to another registry",
+      image_pull_internal_retrying:
+        "The image %{image} could not be pulled because of an internal system error, not a problem with your code or settings. The pull is retried",
+      image_pull_internal_failed:
+        "The image %{image} could not be pulled because of an internal system error, not a problem with your code or settings. Deploy again to retry",
+      image_too_large:
+        "The image %{image} is %{size} GB compressed, over the 10 GB limit on an image's compressed size. Reduce the image's size, for example with a multi-stage build or a smaller base image, then deploy again",
+      image_platform_unsupported:
+        "The image %{image} is not built for %{platform}, the platform services run on. Build it for that platform, for example with docker build --platform %{platform}, push it, then deploy again",
+      image_unreadable:
+        "The image %{image} could not be read: %{cause}. Check the image and its registry, push the image again if it is damaged, then deploy again",
+      image_user_unknown:
+        "The image %{image} configures user %{user}, which could not be found in the image's /etc/passwd or /etc/group. Set USER to a numeric uid:gid or a user defined in the image, then deploy again",
+      image_unavailable_serving:
+        "%{cause}. Running instances are unaffected, but any action that pulls the image again, such as a restart or a scale-up, will fail until the image is reachable again",
+      build_timed_out:
+        "The build did not finish within the build window; check the build logs",
+      build_out_of_memory:
+        "Ran out of memory (used over %{memory}) while building your code. Reduce the memory your build uses: move work it does not need, such as type-checking, out of the build, or cap a Node.js build's heap with NODE_OPTIONS=--max-old-space-size",
+      pre_deploy_timed_out:
+        "The pre-deploy command did not finish within its window; check the pre-deploy logs",
+      health_timed_out:
+        "The deploy did not become healthy within the health-gate window; check the service logs",
+      startup_out_of_memory:
+        "The instance ran out of memory during startup (%{memory} limit on its compute plan; exit code %{code}) — reduce memory use or choose a larger compute plan",
+      startup_crash_restarting:
+        "Container exited shortly after start and is restarting repeatedly (last exit code %{code}) — check the service logs for the crash output.%{hint}",
+      startup_crash_stopped:
+        "Container exited shortly after start and its instance has stopped (last exit code %{code}) — check the service logs for the crash output.%{hint}",
+      startup_early_exit_restarting:
+        'Container exited shortly after start and is restarting repeatedly (last exit code 0): the process exited "successfully" but early. A service runs continuously and must not exit until it receives SIGTERM; use a cron job for a task that ends when its work is done. Check the service logs for why it ended.%{hint}',
+      startup_early_exit_stopped:
+        'Container exited shortly after start and its instance has stopped (last exit code 0): the process exited "successfully" but early. A service runs continuously and must not exit until it receives SIGTERM; use a cron job for a task that ends when its work is done. Check the service logs for why it ended.%{hint}',
+      start_program_missing:
+        'Container could not start: the startup program "%{program}" does not exist in this image. The program never ran, so there is no application output in the logs. Check the Docker Command and the image\'s entrypoint.',
+      start_program_not_executable:
+        'Container could not start: the startup program "%{program}" is not executable in this image. The program never ran, so there is no application output in the logs. Check the Docker Command and the image\'s entrypoint.',
+      start_program_not_executed:
+        'Container could not start: the container runtime could not execute the startup program "%{program}". The program never ran, so there is no application output in the logs. Check the Docker Command and the image\'s entrypoint.',
+      start_shell_missing:
+        'Container could not start: the startup program "%{program}" does not exist in this image. The program never ran, so there is no application output in the logs. A Docker Command runs through %{program} -c, so clear the Docker Command to use the image\'s default program, or use an image that includes %{program}.',
+      start_shell_not_executable:
+        'Container could not start: the startup program "%{program}" is not executable in this image. The program never ran, so there is no application output in the logs. A Docker Command runs through %{program} -c, so clear the Docker Command to use the image\'s default program, or use an image that includes %{program}.',
+      start_shell_not_executed:
+        'Container could not start: the container runtime could not execute the startup program "%{program}". The program never ran, so there is no application output in the logs. A Docker Command runs through %{program} -c, so clear the Docker Command to use the image\'s default program, or use an image that includes %{program}.',
+      start_environment_too_large:
+        'Container could not start: the environment is too large to start "%{program}": one variable can be at most 128 KiB and the whole environment about 2 MiB. The program never ran, so there is no application output in the logs. Move large values into secret files, or unlink an environment group.',
+      start_could_not_launch:
+        "Container could not start: the container runtime could not launch the startup program. The program never ran, so there is no application output in the logs. Check the Docker Command and the image's entrypoint.",
+      probe_http_waiting:
+        "The container is running but its %{kind} health check has not succeeded, so the rollout is waiting: GET %{path} on port %{port}. Check that the path returns a 2xx or 3xx status on the service's own port.%{hint}",
+      probe_http_waiting_restarted:
+        "The container is running but its %{kind} health check has not succeeded, so the rollout is waiting: GET %{path} on port %{port}. The liveness check has already restarted the container %{restarts} time(s), so the check is failing rather than merely slow. Check that the path returns a 2xx or 3xx status on the service's own port.%{hint}",
+      probe_http_failed:
+        "The container is running but its %{kind} health check never succeeded within the rollout window, so the deploy failed: GET %{path} on port %{port}. Check that the path returns a 2xx or 3xx status on the service's own port.%{hint}",
+      probe_http_failed_restarted:
+        "The container is running but its %{kind} health check never succeeded within the rollout window, so the deploy failed: GET %{path} on port %{port}. The liveness check has already restarted the container %{restarts} time(s), so the check is failing rather than merely slow. Check that the path returns a 2xx or 3xx status on the service's own port.%{hint}",
+      probe_tcp_waiting:
+        "The container is running but its %{kind} health check has not succeeded, so the rollout is waiting: a TCP connect to port %{port}. No Health Check Path is set, so the check is a TCP connect, which only asks whether the process is listening on that port.%{hint}",
+      probe_tcp_waiting_restarted:
+        "The container is running but its %{kind} health check has not succeeded, so the rollout is waiting: a TCP connect to port %{port}. The liveness check has already restarted the container %{restarts} time(s), so the check is failing rather than merely slow. No Health Check Path is set, so the check is a TCP connect, which only asks whether the process is listening on that port.%{hint}",
+      probe_tcp_failed:
+        "The container is running but its %{kind} health check never succeeded within the rollout window, so the deploy failed: a TCP connect to port %{port}. No Health Check Path is set, so the check is a TCP connect, which only asks whether the process is listening on that port.%{hint}",
+      probe_tcp_failed_restarted:
+        "The container is running but its %{kind} health check never succeeded within the rollout window, so the deploy failed: a TCP connect to port %{port}. The liveness check has already restarted the container %{restarts} time(s), so the check is failing rather than merely slow. No Health Check Path is set, so the check is a TCP connect, which only asks whether the process is listening on that port.%{hint}",
+      rollout_deadline_exceeded:
+        "Rollout did not become healthy within the progress deadline",
+      pre_deploy_window_exceeded:
+        "The pre-deploy command did not finish within its %{minutes}-minute window; check the pre-deploy logs",
+      pre_deploy_out_of_memory:
+        "The pre-deploy command ran out of memory (exit code %{code}); check the pre-deploy logs",
+      pre_deploy_exited:
+        "The pre-deploy command exited with code %{code}; check the pre-deploy logs",
+      pre_deploy_failed:
+        "The pre-deploy command failed; check the pre-deploy logs",
+      pre_deploy_could_not_launch:
+        "The pre-deploy command could not start: the container runtime could not launch its program; the program never ran, so there are no pre-deploy logs",
+      pre_deploy_program_missing:
+        'The pre-deploy command could not start: the program "%{program}" does not exist in this image; the program never ran, so there are no pre-deploy logs',
+      pre_deploy_program_not_executable:
+        'The pre-deploy command could not start: the program "%{program}" is not executable in this image; the program never ran, so there are no pre-deploy logs',
+      pre_deploy_program_not_executed:
+        'The pre-deploy command could not start: the container runtime could not execute "%{program}"; the program never ran, so there are no pre-deploy logs',
+      build_never_started: "The build never started: %{cause}",
+      build_abandoned:
+        "The build did not finish within the build window, and this service's App record could not be read to explain why",
+      deploy_abandoned:
+        "The deploy did not finish within its window, and this service's App record could not be read to explain why",
+      platform_error:
+        "bex could not apply this release because of a platform error, not a problem with your code or settings. Contact support with reference %{ref}",
+      probe_other_waiting:
+        "The container is running but its %{kind} health check has not succeeded, so the rollout is waiting: the configured health check. Check that the path returns a 2xx or 3xx status on the service's own port.%{hint}",
+      probe_other_waiting_restarted:
+        "The container is running but its %{kind} health check has not succeeded, so the rollout is waiting: the configured health check. The liveness check has already restarted the container %{restarts} time(s), so the check is failing rather than merely slow. Check that the path returns a 2xx or 3xx status on the service's own port.%{hint}",
+      probe_other_failed:
+        "The container is running but its %{kind} health check never succeeded within the rollout window, so the deploy failed: the configured health check. Check that the path returns a 2xx or 3xx status on the service's own port.%{hint}",
+      probe_other_failed_restarted:
+        "The container is running but its %{kind} health check never succeeded within the rollout window, so the deploy failed: the configured health check. The liveness check has already restarted the container %{restarts} time(s), so the check is failing rather than merely slow. Check that the path returns a 2xx or 3xx status on the service's own port.%{hint}",
+      probe_open_port_waiting:
+        "The container is running but its %{kind} health check has not succeeded, so the rollout is waiting: a TCP connect to any open port on the instance. No Health Check Path is set, so the check is a TCP connect, which only asks whether the process is listening on at least one port.%{hint}",
+      probe_open_port_waiting_restarted:
+        "The container is running but its %{kind} health check has not succeeded, so the rollout is waiting: a TCP connect to any open port on the instance. The liveness check has already restarted the container %{restarts} time(s), so the check is failing rather than merely slow. No Health Check Path is set, so the check is a TCP connect, which only asks whether the process is listening on at least one port.%{hint}",
+      probe_open_port_failed:
+        "The container is running but its %{kind} health check never succeeded within the rollout window, so the deploy failed: a TCP connect to any open port on the instance. No Health Check Path is set, so the check is a TCP connect, which only asks whether the process is listening on at least one port.%{hint}",
+      probe_open_port_failed_restarted:
+        "The container is running but its %{kind} health check never succeeded within the rollout window, so the deploy failed: a TCP connect to any open port on the instance. The liveness check has already restarted the container %{restarts} time(s), so the check is failing rather than merely slow. No Health Check Path is set, so the check is a TCP connect, which only asks whether the process is listening on at least one port.%{hint}",
+      hint_image_default_port:
+        " Nothing accepted a TCP connection on port %{port}, the default because the image declares no TCP ports. The server must bind host 0.0.0.0 on the port in PORT (%{port}).",
+      hint_image_declared_ports:
+        " Nothing accepted a TCP connection on port %{port}, the primary port selected from the image's declared TCP ports (%{ports}). Bind the server to 0.0.0.0 on one of those ports, or set the PORT environment variable to the port it listens on.",
+      hint_web_image_declared_ports:
+        " Nothing accepted a TCP connection on port %{port}, the primary port selected from the image's declared TCP ports (%{ports}). The server must bind host 0.0.0.0 on the port in PORT (%{env}), or on one of the image's declared ports.",
+      hint_env_port_only:
+        " Nothing accepted a TCP connection on port %{port}, set by the service's PORT environment variable; the image declares no other TCP port. Bind the server to 0.0.0.0 on port %{port}, or set the PORT environment variable to the port it listens on.",
+      hint_env_port_closed:
+        " Nothing accepted a TCP connection on port %{port}, set by the service's PORT environment variable. Bind the server to 0.0.0.0 on port %{port}, or update the PORT environment variable to the port it listens on.",
+      hint_last_result: " Last result: %{result}.",
+      hint_configured_port_only:
+        " Nothing accepted a TCP connection on port %{port}, set by the service's configured port; the image declares no other TCP port. Bind the server to 0.0.0.0 on port %{port}, or set the PORT environment variable to the port it listens on.",
+      hint_env_port_declared:
+        " Nothing accepted a TCP connection on port %{port}, set by the service's PORT environment variable; the image declares TCP ports (%{ports}). Change the PORT environment variable to the port it listens on, or remove it to use the image's port.",
+      hint_configured_port_declared:
+        " Nothing accepted a TCP connection on port %{port}, set by the service's configured port; the image declares TCP ports (%{ports}). Set the PORT environment variable to the port it listens on.",
+      hint_background_worker:
+        " If the service does not need to receive traffic on any port, create a background worker instead.",
+      hint_no_http_discovered:
+        " No port answered HTTP during startup discovery.",
+      hint_listening: " The process is listening on port %{port}.",
+      hint_listening_adopted:
+        " The process is listening on port %{port}, which the service now uses.",
+      hint_listening_ports:
+        " The process is listening on ports %{ports}, not on port %{port}; set the PORT environment variable to the one that serves HTTP.",
+      hint_listening_primary:
+        " The process is listening on port %{port}, which the service now uses as its primary port.",
+      hint_no_open_port:
+        " No open port was detected on the instance: the server must bind host 0.0.0.0 on the port in PORT (%{port}).",
+      hint_no_open_port_before:
+        " No open port was detected on the instance: the server must bind host 0.0.0.0 on the port in PORT (%{port}); it listened on port %{previous} before.",
+      hint_no_open_service_port:
+        " No open port was detected on the instance: the server must bind host 0.0.0.0 on the service's port (%{port}).",
+      hint_no_open_port_localhost:
+        " No open port was detected on 0.0.0.0, but ports are open on localhost (%{ports}): the server must bind host 0.0.0.0 on the port in PORT (%{port}).",
+      hint_no_open_http_port:
+        " Ports are open on 0.0.0.0 (%{ports}) but none answers HTTP: the server must serve HTTP on the port in PORT (%{port}). If the service does not need to receive public HTTP traffic, create a private service instead.",
+      hint_reserved_port:
+        " The process serves HTTP on port %{reserved}, which is reserved: bind the server to 0.0.0.0 on the port in PORT (%{port}) instead. The reserved ports are 18012, 18013 and 19099.",
+      hint_crash_port_bind:
+        " If the crash is a port bind: the process must listen on $PORT (%{port}).",
+      hint_early_exit_port:
+        " The server must keep listening on $PORT (%{port}) until it receives SIGTERM.",
+      queued_build_limit:
+        "%{noun} has %{active}/%{limit} concurrent builds active; waiting for a slot",
+      queued_cluster_full:
+        "The cluster's build capacity is full; waiting for a slot",
+      queued_slot_taken:
+        "A concurrent dispatch took the last build slot; waiting for a slot",
+      queued_database:
+        "Waiting for linked database %{database} to become available before building",
+      queued_key_value:
+        "Waiting for linked Key Value %{keyvalue} to become available before building",
+      queued_service:
+        "Waiting for linked service %{service} to go live before building",
+      queued_datastore:
+        "Waiting for a linked datastore's connection details before building",
+      waiting_database:
+        "Waiting for linked database %{database} to become available",
+      waiting_key_value:
+        "Waiting for linked Key Value %{keyvalue} to become available",
+      waiting_service: "Waiting for linked service %{service} to go live",
+      queued_build_credential:
+        "Waiting for the registry to accept this app's build credential",
+      queued_pull_credential:
+        "Waiting for the registry to accept this app's pull credential",
+      queued_capacity: "Waiting for build capacity: %{detail}",
+      queued_capacity_pod:
+        "Waiting for build capacity: build job dispatched; waiting for its build pod to be created",
+      queued_capacity_no_node:
+        "Waiting for build capacity: no build node has room for it yet",
+      queued_capacity_short:
+        "Waiting for build capacity: no build node has room for it yet (not enough %{resources} free)",
+    },
+    reasonParams: {
+      kind: { startup: "startup", readiness: "readiness" },
+      noun: { workspace: "workspace" },
+    },
+  },
   datastores: {
     overview: "Current state",
     postgres: "Postgres",

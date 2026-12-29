@@ -413,6 +413,229 @@ export const ko = {
       ip_allow_list_changed: "서비스 설정 변경됨",
     },
   },
+  deploys: {
+    reasons: {
+      http_port_waiting:
+        "컨테이너가 시작되기를 기다린 후 HTTP 포트를 감지합니다",
+      http_port_detecting: "컨테이너의 HTTP 포트를 감지하는 중입니다",
+      http_port_limit:
+        "감지된 HTTP 포트가 서비스의 75개 포트 한도를 초과합니다. PORT를 명시적으로 설정하세요",
+      http_port_detected:
+        "%{port} 포트에서 HTTP를 감지하여 해당 포트로 서비스합니다",
+      http_port_not_answering:
+        "%{port} 포트가 연결은 수락했지만 아직 HTTP에 응답하지 않습니다. 컨테이너가 시작되는 동안 계속 검색합니다",
+      http_port_none_yet:
+        "아직 HTTP에 응답하는 포트가 없습니다. 컨테이너가 시작되는 동안 계속 검색합니다",
+      http_port_fallback:
+        "HTTP에 응답하는 포트가 없어 대체 포트 %{port}을(를) 사용합니다. HTTP 리스너가 다른 포트에 바인딩되어 있다면 PORT를 해당 포트로 설정하세요",
+      http_port_localhost_only:
+        "0.0.0.0에서 열린 포트가 감지되지 않았지만 localhost에 열린 포트가 있습니다(%{ports}). 서버를 호스트 0.0.0.0에 바인딩하세요. 컨테이너가 시작되는 동안 계속 검색합니다",
+      http_port_none_http:
+        "0.0.0.0에 열린 포트가 있지만(%{ports}) 아직 HTTP에 응답하는 포트가 없습니다. 컨테이너가 시작되는 동안 계속 검색합니다. 서비스가 공개 HTTP 트래픽을 받을 필요가 없다면 Private Service를 대신 만드세요",
+      image_not_found:
+        "레지스트리에서 %{image} 이미지를 찾을 수 없습니다. 저장소 또는 태그가 존재하지 않습니다. 이미지 URL과 태그를 확인하거나, 존재하는 다이제스트로 배포하세요",
+      image_credential_refused:
+        "%{host}이(가) %{image} 이미지에 대한 이 서비스의 레지스트리 자격 증명을 거부했습니다(HTTP %{status}). 자격 증명의 사용자 이름과 토큰을 확인하거나, 공개 이미지를 익명으로 가져오려면 이 서비스에서 자격 증명을 제거하세요",
+      image_access_refused:
+        "레지스트리가 %{image} 이미지에 대한 액세스를 거부했습니다. 비공개 이미지라면 이 서비스에 %{host}의 레지스트리 자격 증명을 추가하세요",
+      image_source_credential_refused:
+        "%{host}이(가) %{image} 이미지에 대한 이 서비스의 빌드 소스 레지스트리 자격 증명을 거부했습니다(HTTP %{status}). 자격 증명의 사용자 이름과 토큰을 확인하거나, 공개 이미지를 익명으로 가져오려면 빌드 소스에서 자격 증명을 제거하세요",
+      image_source_access_refused:
+        "레지스트리가 %{image} 이미지에 대한 액세스를 거부했습니다. 비공개 이미지라면 이 서비스의 빌드 소스에 %{host}의 레지스트리 자격 증명을 추가하세요",
+      image_read_refused:
+        "레지스트리가 %{image} 이미지 읽기를 거부했습니다(HTTP %{status}). 이미지 URL과 태그를 확인하세요",
+      image_registry_unreachable:
+        "레지스트리 %{host}가 %{minutes}분 동안 %{image} 이미지 읽기에 응답하지 않았습니다. 잠시 기다렸다가 다시 배포하거나 레지스트리 제공업체의 상태 페이지를 확인하세요",
+      image_registry_unavailable:
+        "레지스트리 %{host}를 사용할 수 없어 %{image} 이미지를 제공하지 못했습니다. 잠시 기다렸다가 다시 배포하거나 레지스트리 제공업체의 상태 페이지를 확인하세요",
+      image_registry_rate_limited:
+        "레지스트리 %{host}가 요청 한도 때문에 %{image} 이미지 pull을 거부했습니다(HTTP 429). 요청 한도가 초기화될 때까지 기다리거나, 한도가 더 높은 계정의 레지스트리 자격 증명을 사용하거나, 이미지를 다른 레지스트리로 미러링하세요",
+      image_pull_internal_retrying:
+        "코드나 설정의 문제가 아니라 내부 시스템 오류 때문에 %{image} 이미지를 pull하지 못했습니다. pull을 다시 시도합니다",
+      image_pull_internal_failed:
+        "코드나 설정의 문제가 아니라 내부 시스템 오류 때문에 %{image} 이미지를 pull하지 못했습니다. 다시 배포하여 재시도하세요",
+      image_too_large:
+        "%{image} 이미지의 압축 크기가 %{size} GB로, 이미지 압축 크기 한도인 10 GB를 초과합니다. 멀티 스테이지 빌드나 더 작은 베이스 이미지 등으로 이미지 크기를 줄인 뒤 다시 배포하세요",
+      image_platform_unsupported:
+        "%{image} 이미지는 서비스가 실행되는 플랫폼인 %{platform}용으로 빌드되지 않았습니다. docker build --platform %{platform} 등으로 이 플랫폼용으로 빌드하고 푸시한 뒤 다시 배포하세요",
+      image_unreadable:
+        "%{image} 이미지를 읽을 수 없습니다: %{cause}. 이미지와 레지스트리를 확인하고, 이미지가 손상되었다면 다시 푸시한 뒤 다시 배포하세요",
+      image_user_unknown:
+        "%{image} 이미지에 설정된 사용자 %{user}을(를) 이미지의 /etc/passwd 또는 /etc/group에서 찾을 수 없습니다. USER를 숫자 uid:gid 또는 이미지에 정의된 사용자로 설정한 뒤 다시 배포하세요",
+      image_unavailable_serving:
+        "%{cause}. 실행 중인 인스턴스에는 영향이 없지만, 재시작이나 스케일 업처럼 이미지를 다시 pull하는 작업은 이미지에 다시 접근할 수 있을 때까지 실패합니다",
+      build_timed_out:
+        "빌드가 허용 시간 내에 끝나지 않았습니다. 빌드 로그를 확인하세요",
+      build_out_of_memory:
+        "코드를 빌드하는 동안 메모리가 부족했습니다(%{memory} 초과 사용). 빌드의 메모리 사용량을 줄이세요: 타입 검사처럼 빌드에 필요 없는 작업을 빌드 밖으로 옮기거나, NODE_OPTIONS=--max-old-space-size로 Node.js 빌드의 힙을 제한하세요",
+      pre_deploy_timed_out:
+        "사전 배포 명령이 허용 시간 내에 끝나지 않았습니다. 사전 배포 로그를 확인하세요",
+      health_timed_out:
+        "배포가 헬스 체크 허용 시간 내에 정상 상태가 되지 않았습니다. 서비스 로그를 확인하세요",
+      startup_out_of_memory:
+        "시작하는 동안 인스턴스의 메모리가 부족했습니다(컴퓨팅 플랜의 %{memory} 한도, 종료 코드 %{code}) — 메모리 사용량을 줄이거나 더 큰 컴퓨팅 플랜을 선택하세요",
+      startup_crash_restarting:
+        "컨테이너가 시작 직후 종료되어 반복해서 재시작하고 있습니다(마지막 종료 코드 %{code}) — 서비스 로그에서 크래시 출력을 확인하세요.%{hint}",
+      startup_crash_stopped:
+        "컨테이너가 시작 직후 종료되었고 해당 인스턴스는 중지되었습니다(마지막 종료 코드 %{code}) — 서비스 로그에서 크래시 출력을 확인하세요.%{hint}",
+      startup_early_exit_restarting:
+        '컨테이너가 시작 직후 종료되어 반복해서 재시작하고 있습니다(마지막 종료 코드 0): 프로세스가 "성공적으로" 종료되었지만 너무 일찍 종료되었습니다. 서비스는 계속 실행되며 SIGTERM을 받기 전에는 종료되면 안 됩니다. 작업을 마치면 끝나는 작업에는 Cron Job을 사용하세요. 서비스 로그에서 종료된 이유를 확인하세요.%{hint}',
+      startup_early_exit_stopped:
+        '컨테이너가 시작 직후 종료되었고 해당 인스턴스는 중지되었습니다(마지막 종료 코드 0): 프로세스가 "성공적으로" 종료되었지만 너무 일찍 종료되었습니다. 서비스는 계속 실행되며 SIGTERM을 받기 전에는 종료되면 안 됩니다. 작업을 마치면 끝나는 작업에는 Cron Job을 사용하세요. 서비스 로그에서 종료된 이유를 확인하세요.%{hint}',
+      start_program_missing:
+        '컨테이너를 시작할 수 없습니다: 시작 프로그램 "%{program}"이(가) 이 이미지에 없습니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령과 이미지의 엔트리포인트를 확인하세요.',
+      start_program_not_executable:
+        '컨테이너를 시작할 수 없습니다: 시작 프로그램 "%{program}"은(는) 이 이미지에서 실행할 수 없는 파일입니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령과 이미지의 엔트리포인트를 확인하세요.',
+      start_program_not_executed:
+        '컨테이너를 시작할 수 없습니다: 컨테이너 런타임이 시작 프로그램 "%{program}"을(를) 실행하지 못했습니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령과 이미지의 엔트리포인트를 확인하세요.',
+      start_shell_missing:
+        '컨테이너를 시작할 수 없습니다: 시작 프로그램 "%{program}"이(가) 이 이미지에 없습니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령은 %{program} -c를 통해 실행됩니다. Docker 명령을 지워 이미지의 기본 프로그램을 사용하거나 %{program}이(가) 포함된 이미지를 사용하세요.',
+      start_shell_not_executable:
+        '컨테이너를 시작할 수 없습니다: 시작 프로그램 "%{program}"은(는) 이 이미지에서 실행할 수 없는 파일입니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령은 %{program} -c를 통해 실행됩니다. Docker 명령을 지워 이미지의 기본 프로그램을 사용하거나 %{program}이(가) 포함된 이미지를 사용하세요.',
+      start_shell_not_executed:
+        '컨테이너를 시작할 수 없습니다: 컨테이너 런타임이 시작 프로그램 "%{program}"을(를) 실행하지 못했습니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령은 %{program} -c를 통해 실행됩니다. Docker 명령을 지워 이미지의 기본 프로그램을 사용하거나 %{program}이(가) 포함된 이미지를 사용하세요.',
+      start_environment_too_large:
+        '컨테이너를 시작할 수 없습니다: 환경이 너무 커서 "%{program}"을(를) 시작할 수 없습니다. 변수 하나는 최대 128 KiB, 전체 환경은 약 2 MiB까지 가능합니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. 큰 값을 시크릿 파일로 옮기거나 환경 그룹의 연결을 해제하세요.',
+      start_could_not_launch:
+        "컨테이너를 시작할 수 없습니다: 컨테이너 런타임이 시작 프로그램을 실행하지 못했습니다. 프로그램이 실행되지 않았으므로 로그에 애플리케이션 출력이 없습니다. Docker 명령과 이미지의 엔트리포인트를 확인하세요.",
+      probe_http_waiting:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 아직 성공하지 않아 롤아웃이 대기 중입니다. %{port} 포트의 GET %{path} 요청입니다. 해당 경로가 서비스 자체 포트에서 2xx 또는 3xx 상태를 반환하는지 확인하세요.%{hint}",
+      probe_http_waiting_restarted:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 아직 성공하지 않아 롤아웃이 대기 중입니다. %{port} 포트의 GET %{path} 요청입니다. 라이브니스 체크가 이미 컨테이너를 %{restarts}회 다시 시작했으므로, 단순히 느린 것이 아니라 체크가 실패하고 있습니다. 해당 경로가 서비스 자체 포트에서 2xx 또는 3xx 상태를 반환하는지 확인하세요.%{hint}",
+      probe_http_failed:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 롤아웃 허용 시간 내에 성공하지 않아 배포가 실패했습니다. %{port} 포트의 GET %{path} 요청입니다. 해당 경로가 서비스 자체 포트에서 2xx 또는 3xx 상태를 반환하는지 확인하세요.%{hint}",
+      probe_http_failed_restarted:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 롤아웃 허용 시간 내에 성공하지 않아 배포가 실패했습니다. %{port} 포트의 GET %{path} 요청입니다. 라이브니스 체크가 이미 컨테이너를 %{restarts}회 다시 시작했으므로, 단순히 느린 것이 아니라 체크가 실패하고 있습니다. 해당 경로가 서비스 자체 포트에서 2xx 또는 3xx 상태를 반환하는지 확인하세요.%{hint}",
+      probe_tcp_waiting:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 아직 성공하지 않아 롤아웃이 대기 중입니다. %{port} 포트로의 TCP 연결입니다. 헬스 체크 경로가 설정되지 않아 TCP 연결로 확인하며, 이는 프로세스가 해당 포트에서 수신 대기 중인지만 확인합니다.%{hint}",
+      probe_tcp_waiting_restarted:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 아직 성공하지 않아 롤아웃이 대기 중입니다. %{port} 포트로의 TCP 연결입니다. 라이브니스 체크가 이미 컨테이너를 %{restarts}회 다시 시작했으므로, 단순히 느린 것이 아니라 체크가 실패하고 있습니다. 헬스 체크 경로가 설정되지 않아 TCP 연결로 확인하며, 이는 프로세스가 해당 포트에서 수신 대기 중인지만 확인합니다.%{hint}",
+      probe_tcp_failed:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 롤아웃 허용 시간 내에 성공하지 않아 배포가 실패했습니다. %{port} 포트로의 TCP 연결입니다. 헬스 체크 경로가 설정되지 않아 TCP 연결로 확인하며, 이는 프로세스가 해당 포트에서 수신 대기 중인지만 확인합니다.%{hint}",
+      probe_tcp_failed_restarted:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 롤아웃 허용 시간 내에 성공하지 않아 배포가 실패했습니다. %{port} 포트로의 TCP 연결입니다. 라이브니스 체크가 이미 컨테이너를 %{restarts}회 다시 시작했으므로, 단순히 느린 것이 아니라 체크가 실패하고 있습니다. 헬스 체크 경로가 설정되지 않아 TCP 연결로 확인하며, 이는 프로세스가 해당 포트에서 수신 대기 중인지만 확인합니다.%{hint}",
+      rollout_deadline_exceeded:
+        "롤아웃이 진행 제한 시간 내에 정상 상태가 되지 않았습니다",
+      pre_deploy_window_exceeded:
+        "사전 배포 명령이 %{minutes}분 제한 시간 내에 끝나지 않았습니다. 사전 배포 로그를 확인하세요",
+      pre_deploy_out_of_memory:
+        "사전 배포 명령의 메모리가 부족했습니다(종료 코드 %{code}). 사전 배포 로그를 확인하세요",
+      pre_deploy_exited:
+        "사전 배포 명령이 종료 코드 %{code}(으)로 종료되었습니다. 사전 배포 로그를 확인하세요",
+      pre_deploy_failed:
+        "사전 배포 명령이 실패했습니다. 사전 배포 로그를 확인하세요",
+      pre_deploy_could_not_launch:
+        "사전 배포 명령을 시작할 수 없습니다. 컨테이너 런타임이 프로그램을 실행하지 못했으며, 프로그램이 실행되지 않았으므로 사전 배포 로그가 없습니다",
+      pre_deploy_program_missing:
+        '사전 배포 명령을 시작할 수 없습니다: 프로그램 "%{program}"이(가) 이 이미지에 없습니다. 프로그램이 실행되지 않았으므로 사전 배포 로그가 없습니다',
+      pre_deploy_program_not_executable:
+        '사전 배포 명령을 시작할 수 없습니다: 프로그램 "%{program}"은(는) 이 이미지에서 실행할 수 없는 파일입니다. 프로그램이 실행되지 않았으므로 사전 배포 로그가 없습니다',
+      pre_deploy_program_not_executed:
+        '사전 배포 명령을 시작할 수 없습니다: 컨테이너 런타임이 "%{program}"을(를) 실행하지 못했습니다. 프로그램이 실행되지 않았으므로 사전 배포 로그가 없습니다',
+      build_never_started: "빌드가 시작되지 않았습니다: %{cause}",
+      build_abandoned:
+        "빌드가 허용 시간 내에 끝나지 않았으며, 이 서비스의 App 레코드를 읽을 수 없어 원인을 설명할 수 없습니다",
+      deploy_abandoned:
+        "배포가 허용 시간 내에 끝나지 않았으며, 이 서비스의 App 레코드를 읽을 수 없어 원인을 설명할 수 없습니다",
+      platform_error:
+        "코드나 설정의 문제가 아니라 플랫폼 오류 때문에 bex가 이 릴리스를 적용하지 못했습니다. 참조 번호 %{ref}와 함께 지원팀에 문의하세요",
+      probe_other_waiting:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 아직 성공하지 않아 롤아웃이 대기 중입니다. 구성된 헬스 체크입니다. 해당 경로가 서비스 자체 포트에서 2xx 또는 3xx 상태를 반환하는지 확인하세요.%{hint}",
+      probe_other_waiting_restarted:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 아직 성공하지 않아 롤아웃이 대기 중입니다. 구성된 헬스 체크입니다. 라이브니스 체크가 이미 컨테이너를 %{restarts}회 다시 시작했으므로, 단순히 느린 것이 아니라 체크가 실패하고 있습니다. 해당 경로가 서비스 자체 포트에서 2xx 또는 3xx 상태를 반환하는지 확인하세요.%{hint}",
+      probe_other_failed:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 롤아웃 허용 시간 내에 성공하지 않아 배포가 실패했습니다. 구성된 헬스 체크입니다. 해당 경로가 서비스 자체 포트에서 2xx 또는 3xx 상태를 반환하는지 확인하세요.%{hint}",
+      probe_other_failed_restarted:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 롤아웃 허용 시간 내에 성공하지 않아 배포가 실패했습니다. 구성된 헬스 체크입니다. 라이브니스 체크가 이미 컨테이너를 %{restarts}회 다시 시작했으므로, 단순히 느린 것이 아니라 체크가 실패하고 있습니다. 해당 경로가 서비스 자체 포트에서 2xx 또는 3xx 상태를 반환하는지 확인하세요.%{hint}",
+      probe_open_port_waiting:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 아직 성공하지 않아 롤아웃이 대기 중입니다. 인스턴스에서 열려 있는 아무 포트로의 TCP 연결입니다. 헬스 체크 경로가 설정되지 않아 TCP 연결로 확인하며, 이는 프로세스가 하나 이상의 포트에서 수신 대기 중인지만 확인합니다.%{hint}",
+      probe_open_port_waiting_restarted:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 아직 성공하지 않아 롤아웃이 대기 중입니다. 인스턴스에서 열려 있는 아무 포트로의 TCP 연결입니다. 라이브니스 체크가 이미 컨테이너를 %{restarts}회 다시 시작했으므로, 단순히 느린 것이 아니라 체크가 실패하고 있습니다. 헬스 체크 경로가 설정되지 않아 TCP 연결로 확인하며, 이는 프로세스가 하나 이상의 포트에서 수신 대기 중인지만 확인합니다.%{hint}",
+      probe_open_port_failed:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 롤아웃 허용 시간 내에 성공하지 않아 배포가 실패했습니다. 인스턴스에서 열려 있는 아무 포트로의 TCP 연결입니다. 헬스 체크 경로가 설정되지 않아 TCP 연결로 확인하며, 이는 프로세스가 하나 이상의 포트에서 수신 대기 중인지만 확인합니다.%{hint}",
+      probe_open_port_failed_restarted:
+        "컨테이너는 실행 중이지만 %{kind} 헬스 체크가 롤아웃 허용 시간 내에 성공하지 않아 배포가 실패했습니다. 인스턴스에서 열려 있는 아무 포트로의 TCP 연결입니다. 라이브니스 체크가 이미 컨테이너를 %{restarts}회 다시 시작했으므로, 단순히 느린 것이 아니라 체크가 실패하고 있습니다. 헬스 체크 경로가 설정되지 않아 TCP 연결로 확인하며, 이는 프로세스가 하나 이상의 포트에서 수신 대기 중인지만 확인합니다.%{hint}",
+      hint_image_default_port:
+        " 이미지가 TCP 포트를 선언하지 않아 기본값으로 사용한 %{port} 포트에서 TCP 연결을 수락하는 곳이 없습니다. 서버는 PORT(%{port})에 지정된 포트의 호스트 0.0.0.0에 바인딩해야 합니다.",
+      hint_image_declared_ports:
+        " 이미지에 선언된 TCP 포트(%{ports}) 중 주 포트로 선택된 %{port} 포트에서 TCP 연결을 수락하는 곳이 없습니다. 서버를 해당 포트 중 하나의 0.0.0.0에 바인딩하거나, PORT 환경 변수를 서버가 수신 대기하는 포트로 설정하세요.",
+      hint_web_image_declared_ports:
+        " 이미지에 선언된 TCP 포트(%{ports}) 중 주 포트로 선택된 %{port} 포트에서 TCP 연결을 수락하는 곳이 없습니다. 서버는 PORT(%{env})에 지정된 포트 또는 이미지에 선언된 포트 중 하나의 호스트 0.0.0.0에 바인딩해야 합니다.",
+      hint_env_port_only:
+        " 서비스의 PORT 환경 변수로 설정된 %{port} 포트에서 TCP 연결을 수락하는 곳이 없으며, 이미지는 다른 TCP 포트를 선언하지 않습니다. 서버를 %{port} 포트의 0.0.0.0에 바인딩하거나, PORT 환경 변수를 서버가 수신 대기하는 포트로 설정하세요.",
+      hint_env_port_closed:
+        " 서비스의 PORT 환경 변수로 설정된 %{port} 포트에서 TCP 연결을 수락하는 곳이 없습니다. 서버를 %{port} 포트의 호스트 0.0.0.0에 바인딩하거나, PORT 환경 변수를 서버가 수신 대기하는 포트로 변경하세요.",
+      hint_last_result: " 마지막 결과: %{result}.",
+      hint_configured_port_only:
+        " 서비스에 구성된 포트로 설정된 %{port} 포트에서 TCP 연결을 수락하는 곳이 없으며, 이미지는 다른 TCP 포트를 선언하지 않습니다. 서버를 %{port} 포트의 0.0.0.0에 바인딩하거나, PORT 환경 변수를 서버가 수신 대기하는 포트로 설정하세요.",
+      hint_env_port_declared:
+        " 서비스의 PORT 환경 변수로 설정된 %{port} 포트에서 TCP 연결을 수락하는 곳이 없으며, 이미지는 TCP 포트(%{ports})를 선언하고 있습니다. PORT 환경 변수를 서버가 수신 대기하는 포트로 변경하거나, 제거하여 이미지의 포트를 사용하세요.",
+      hint_configured_port_declared:
+        " 서비스에 구성된 포트로 설정된 %{port} 포트에서 TCP 연결을 수락하는 곳이 없으며, 이미지는 TCP 포트(%{ports})를 선언하고 있습니다. PORT 환경 변수를 서버가 수신 대기하는 포트로 설정하세요.",
+      hint_background_worker:
+        " 서비스가 어떤 포트로도 트래픽을 받을 필요가 없다면 Background Worker를 대신 만드세요.",
+      hint_no_http_discovered:
+        " 시작 시 포트 검색에서 HTTP에 응답하는 포트가 없었습니다.",
+      hint_listening: " 프로세스가 %{port} 포트에서 수신 대기 중입니다.",
+      hint_listening_adopted:
+        " 프로세스가 %{port} 포트에서 수신 대기 중이며, 서비스가 이제 이 포트를 사용합니다.",
+      hint_listening_ports:
+        " 프로세스가 %{port} 포트가 아니라 %{ports} 포트에서 수신 대기 중입니다. PORT 환경 변수를 HTTP를 처리하는 포트로 설정하세요.",
+      hint_listening_primary:
+        " 프로세스가 %{port} 포트에서 수신 대기 중이며, 서비스가 이제 이 포트를 주 포트로 사용합니다.",
+      hint_no_open_port:
+        " 인스턴스에서 열린 포트가 감지되지 않았습니다. 서버는 PORT(%{port})에 지정된 포트의 호스트 0.0.0.0에 바인딩해야 합니다.",
+      hint_no_open_port_before:
+        " 인스턴스에서 열린 포트가 감지되지 않았습니다. 서버는 PORT(%{port})에 지정된 포트의 호스트 0.0.0.0에 바인딩해야 합니다. 이전에는 %{previous} 포트에서 수신 대기했습니다.",
+      hint_no_open_service_port:
+        " 인스턴스에서 열린 포트가 감지되지 않았습니다. 서버는 서비스 포트(%{port})의 호스트 0.0.0.0에 바인딩해야 합니다.",
+      hint_no_open_port_localhost:
+        " 0.0.0.0에서 열린 포트가 감지되지 않았지만 localhost에 열린 포트가 있습니다(%{ports}). 서버는 PORT(%{port})에 지정된 포트의 호스트 0.0.0.0에 바인딩해야 합니다.",
+      hint_no_open_http_port:
+        " 0.0.0.0에 열린 포트가 있지만(%{ports}) HTTP에 응답하는 포트가 없습니다. 서버는 PORT(%{port})에 지정된 포트에서 HTTP를 제공해야 합니다. 서비스가 공개 HTTP 트래픽을 받을 필요가 없다면 Private Service를 대신 만드세요.",
+      hint_reserved_port:
+        " 프로세스가 예약 포트 %{reserved}에서 HTTP를 제공하고 있습니다. 대신 PORT(%{port})에 지정된 포트에서 0.0.0.0에 서버를 바인딩하세요. 예약 포트는 18012, 18013, 19099입니다.",
+      hint_crash_port_bind:
+        " 크래시가 포트 바인딩 문제라면: 프로세스는 $PORT(%{port})에서 수신 대기해야 합니다.",
+      hint_early_exit_port:
+        " 서버는 SIGTERM을 받을 때까지 $PORT(%{port})에서 계속 수신 대기해야 합니다.",
+      queued_build_limit:
+        "%{noun}에서 동시 빌드 %{active}/%{limit}개가 활성 상태입니다. 슬롯을 기다리는 중입니다",
+      queued_cluster_full:
+        "클러스터의 빌드 용량이 가득 찼습니다. 슬롯을 기다리는 중입니다",
+      queued_slot_taken:
+        "동시에 요청된 다른 디스패치가 마지막 빌드 슬롯을 차지했습니다. 슬롯을 기다리는 중입니다",
+      queued_database:
+        "빌드하기 전에 연결된 데이터베이스 %{database}을(를) 사용할 수 있을 때까지 기다리는 중입니다",
+      queued_key_value:
+        "빌드하기 전에 연결된 Key Value %{keyvalue}을(를) 사용할 수 있을 때까지 기다리는 중입니다",
+      queued_service:
+        "빌드하기 전에 연결된 서비스 %{service}이(가) 라이브 상태가 될 때까지 기다리는 중입니다",
+      queued_datastore:
+        "빌드하기 전에 연결된 데이터 저장소의 연결 정보를 기다리는 중입니다",
+      waiting_database:
+        "연결된 데이터베이스 %{database}을(를) 사용할 수 있을 때까지 기다리는 중입니다",
+      waiting_key_value:
+        "연결된 Key Value %{keyvalue}을(를) 사용할 수 있을 때까지 기다리는 중입니다",
+      waiting_service:
+        "연결된 서비스 %{service}이(가) 라이브 상태가 될 때까지 기다리는 중입니다",
+      queued_build_credential:
+        "레지스트리가 이 앱의 빌드 자격 증명을 수락하기를 기다리는 중입니다",
+      queued_pull_credential:
+        "레지스트리가 이 앱의 풀 자격 증명을 수락하기를 기다리는 중입니다",
+      queued_capacity: "빌드 용량을 기다리는 중: %{detail}",
+      queued_capacity_pod:
+        "빌드 용량을 기다리는 중: 빌드 작업이 디스패치되었으며 빌드 파드가 생성되기를 기다립니다",
+      queued_capacity_no_node:
+        "빌드 용량을 기다리는 중: 아직 여유가 있는 빌드 노드가 없습니다",
+      queued_capacity_short:
+        "빌드 용량을 기다리는 중: 아직 여유가 있는 빌드 노드가 없습니다(%{resources} 여유 부족)",
+    },
+    reasonParams: {
+      kind: { startup: "시작(startup)", readiness: "준비 상태(readiness)" },
+      noun: { workspace: "워크스페이스" },
+    },
+  },
   datastores: {
     overview: "현재 상태",
     postgres: "Postgres",

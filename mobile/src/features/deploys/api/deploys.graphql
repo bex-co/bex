@@ -15,6 +15,22 @@ query MobileDeployHistory($serviceId: String!, $cursor: String, $limit: Int) {
     finishedAt
     preDeployStatus
     failureReason
+    failureReasonTemplate {
+      code
+      params {
+        name
+        value
+      }
+      parts {
+        code
+        params {
+          name
+          value
+        }
+        text
+      }
+      remainder
+    }
     buildAvailable
     runtimeChanged
     settingsAvailable

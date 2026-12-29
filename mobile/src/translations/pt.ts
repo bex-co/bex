@@ -423,6 +423,227 @@ export const pt = {
       ip_allow_list_changed: "Configurações do serviço alteradas",
     },
   },
+  deploys: {
+    reasons: {
+      http_port_waiting:
+        "Aguardando o contêiner iniciar antes de detectar sua porta HTTP",
+      http_port_detecting: "Detectando a porta HTTP do contêiner",
+      http_port_limit:
+        "A porta HTTP detectada excede o limite de 75 portas do serviço; defina PORT explicitamente",
+      http_port_detected: "HTTP detectado na porta %{port}; atendendo por ela",
+      http_port_not_answering:
+        "A porta %{port} aceitou uma conexão, mas ainda não respondeu HTTP; continuando a varredura enquanto o contêiner inicia",
+      http_port_none_yet:
+        "Nenhuma porta responde HTTP ainda; continuando a varredura enquanto o contêiner inicia",
+      http_port_fallback:
+        "Nenhuma porta respondeu HTTP; usando a porta de fallback %{port}. Defina PORT como o listener HTTP se ele escutar em outra porta",
+      http_port_localhost_only:
+        "Nenhuma porta aberta foi detectada em 0.0.0.0, mas há portas abertas em localhost (%{ports}); faça o servidor escutar o host 0.0.0.0. Continuando a varredura enquanto o contêiner inicia",
+      http_port_none_http:
+        "Há portas abertas em 0.0.0.0 (%{ports}), mas nenhuma responde HTTP ainda; continuando a varredura enquanto o contêiner inicia. Se o serviço não precisa receber tráfego HTTP público, crie um Private Service",
+      image_not_found:
+        "A imagem %{image} não foi encontrada no registry: o repositório ou a tag não existe. Verifique a URL e a tag da imagem, ou faça deploy de um digest que exista",
+      image_credential_refused:
+        "%{host} recusou a credencial de registro deste serviço para a imagem %{image} (HTTP %{status}). Verifique o usuário e o token da credencial, ou remova a credencial deste serviço para baixar uma imagem pública anonimamente",
+      image_access_refused:
+        "O registry recusou o acesso à imagem %{image}. Se a imagem for privada, adicione uma credencial de registro para %{host} a este serviço",
+      image_source_credential_refused:
+        "%{host} recusou a credencial de registro da fonte de build deste serviço para a imagem %{image} (HTTP %{status}). Verifique o usuário e o token da credencial, ou remova a credencial da fonte de build para baixar uma imagem pública anonimamente",
+      image_source_access_refused:
+        "O registry recusou o acesso à imagem %{image}. Se a imagem for privada, adicione uma credencial de registro para %{host} à fonte de build deste serviço",
+      image_read_refused:
+        "O registry recusou a leitura da imagem %{image} (HTTP %{status}). Verifique a URL e a tag da imagem",
+      image_registry_unreachable:
+        "O registry %{host} não respondeu à leitura da imagem %{image} por %{minutes} minutos. Aguarde e faça o deploy novamente, ou verifique a página de status do provedor do registry",
+      image_registry_unavailable:
+        "O registry %{host} está indisponível e não conseguiu servir a imagem %{image}. Aguarde e faça o deploy novamente, ou verifique a página de status do provedor do registry",
+      image_registry_rate_limited:
+        "O registry %{host} limitou o pull da imagem %{image} pelo limite de requisições (HTTP 429). Aguarde o limite ser redefinido, use uma credencial de registry de uma conta com limite maior ou espelhe a imagem em outro registry",
+      image_pull_internal_retrying:
+        "Não foi possível fazer o pull da imagem %{image} por um erro interno do sistema, não por um problema no seu código ou nas suas configurações. O pull é tentado novamente",
+      image_pull_internal_failed:
+        "Não foi possível fazer o pull da imagem %{image} por um erro interno do sistema, não por um problema no seu código ou nas suas configurações. Faça o deploy novamente para tentar outra vez",
+      image_too_large:
+        "A imagem %{image} tem %{size} GB compactada, acima do limite de 10 GB para o tamanho compactado de uma imagem. Reduza o tamanho da imagem, por exemplo com um build multiestágio ou uma imagem base menor, e faça o deploy novamente",
+      image_platform_unsupported:
+        "A imagem %{image} não foi compilada para %{platform}, a plataforma em que os serviços são executados. Compile-a para essa plataforma, por exemplo com docker build --platform %{platform}, envie-a e faça o deploy novamente",
+      image_unreadable:
+        "Não foi possível ler a imagem %{image}: %{cause}. Verifique a imagem e o registry dela, envie a imagem novamente se ela estiver danificada e faça o deploy novamente",
+      image_user_unknown:
+        "A imagem %{image} configura o usuário %{user}, que não pôde ser encontrado em /etc/passwd nem em /etc/group da imagem. Defina USER como um uid:gid numérico ou um usuário definido na imagem e faça o deploy novamente",
+      image_unavailable_serving:
+        "%{cause}. As instâncias em execução não são afetadas, mas qualquer ação que faça o pull da imagem novamente, como um reinício ou um aumento de escala, falhará até que a imagem esteja acessível de novo",
+      build_timed_out:
+        "O build não terminou dentro da janela de build; verifique os logs de build",
+      build_out_of_memory:
+        "A memória se esgotou (mais de %{memory} em uso) ao compilar seu código. Reduza a memória que seu build usa: tire dele o trabalho de que não precisa, como a verificação de tipos, ou limite o heap de um build Node.js com NODE_OPTIONS=--max-old-space-size",
+      pre_deploy_timed_out:
+        "O comando de pré-deploy não terminou dentro da janela; verifique os logs de pré-deploy",
+      health_timed_out:
+        "O deploy não ficou saudável dentro da janela do health gate; verifique os logs do serviço",
+      startup_out_of_memory:
+        "A instância ficou sem memória durante a inicialização (limite de %{memory} no plano de computação; código de saída %{code}) — reduza o uso de memória ou escolha um plano de computação maior",
+      startup_crash_restarting:
+        "O contêiner encerrou logo após iniciar e está reiniciando repetidamente (último código de saída %{code}) — verifique os logs do serviço para ver a saída da falha.%{hint}",
+      startup_crash_stopped:
+        "O contêiner encerrou logo após iniciar e sua instância parou (último código de saída %{code}) — verifique os logs do serviço para ver a saída da falha.%{hint}",
+      startup_early_exit_restarting:
+        'O contêiner encerrou logo após iniciar e está reiniciando repetidamente (último código de saída 0): o processo encerrou "com sucesso", mas cedo demais. Um serviço roda continuamente e não deve encerrar até receber SIGTERM; use um Cron Job para uma tarefa que termina quando seu trabalho acaba. Verifique nos logs do serviço por que ele encerrou.%{hint}',
+      startup_early_exit_stopped:
+        'O contêiner encerrou logo após iniciar e sua instância parou (último código de saída 0): o processo encerrou "com sucesso", mas cedo demais. Um serviço roda continuamente e não deve encerrar até receber SIGTERM; use um Cron Job para uma tarefa que termina quando seu trabalho acaba. Verifique nos logs do serviço por que ele encerrou.%{hint}',
+      start_program_missing:
+        'O contêiner não pôde iniciar: o programa de inicialização "%{program}" não existe nesta imagem. O programa nunca rodou, então não há saída da aplicação nos logs. Verifique o comando do Docker e o entrypoint da imagem.',
+      start_program_not_executable:
+        'O contêiner não pôde iniciar: o programa de inicialização "%{program}" não é executável nesta imagem. O programa nunca rodou, então não há saída da aplicação nos logs. Verifique o comando do Docker e o entrypoint da imagem.',
+      start_program_not_executed:
+        'O contêiner não pôde iniciar: o runtime de contêineres não conseguiu executar o programa de inicialização "%{program}". O programa nunca rodou, então não há saída da aplicação nos logs. Verifique o comando do Docker e o entrypoint da imagem.',
+      start_shell_missing:
+        'O contêiner não pôde iniciar: o programa de inicialização "%{program}" não existe nesta imagem. O programa nunca rodou, então não há saída da aplicação nos logs. Um comando do Docker roda por meio de %{program} -c: remova o comando do Docker para usar o programa padrão da imagem ou use uma imagem que inclua %{program}.',
+      start_shell_not_executable:
+        'O contêiner não pôde iniciar: o programa de inicialização "%{program}" não é executável nesta imagem. O programa nunca rodou, então não há saída da aplicação nos logs. Um comando do Docker roda por meio de %{program} -c: remova o comando do Docker para usar o programa padrão da imagem ou use uma imagem que inclua %{program}.',
+      start_shell_not_executed:
+        'O contêiner não pôde iniciar: o runtime de contêineres não conseguiu executar o programa de inicialização "%{program}". O programa nunca rodou, então não há saída da aplicação nos logs. Um comando do Docker roda por meio de %{program} -c: remova o comando do Docker para usar o programa padrão da imagem ou use uma imagem que inclua %{program}.',
+      start_environment_too_large:
+        'O contêiner não pôde iniciar: o ambiente é grande demais para iniciar "%{program}": uma variável pode ter no máximo 128 KiB e o ambiente inteiro, cerca de 2 MiB. O programa nunca rodou, então não há saída da aplicação nos logs. Mova os valores grandes para arquivos secretos ou desvincule um grupo de ambiente.',
+      start_could_not_launch:
+        "O contêiner não pôde iniciar: o runtime de contêineres não conseguiu iniciar o programa de inicialização. O programa nunca rodou, então não há saída da aplicação nos logs. Verifique o comando do Docker e o entrypoint da imagem.",
+      probe_http_waiting:
+        "O contêiner está em execução, mas o health check %{kind} ainda não teve sucesso, então o rollout está aguardando: GET %{path} na porta %{port}. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.%{hint}",
+      probe_http_waiting_restarted:
+        "O contêiner está em execução, mas o health check %{kind} ainda não teve sucesso, então o rollout está aguardando: GET %{path} na porta %{port}. O health check de liveness já reiniciou o contêiner %{restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.%{hint}",
+      probe_http_failed:
+        "O contêiner está em execução, mas o health check %{kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: GET %{path} na porta %{port}. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.%{hint}",
+      probe_http_failed_restarted:
+        "O contêiner está em execução, mas o health check %{kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: GET %{path} na porta %{port}. O health check de liveness já reiniciou o contêiner %{restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.%{hint}",
+      probe_tcp_waiting:
+        "O contêiner está em execução, mas o health check %{kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com a porta %{port}. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.%{hint}",
+      probe_tcp_waiting_restarted:
+        "O contêiner está em execução, mas o health check %{kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com a porta %{port}. O health check de liveness já reiniciou o contêiner %{restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.%{hint}",
+      probe_tcp_failed:
+        "O contêiner está em execução, mas o health check %{kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com a porta %{port}. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.%{hint}",
+      probe_tcp_failed_restarted:
+        "O contêiner está em execução, mas o health check %{kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com a porta %{port}. O health check de liveness já reiniciou o contêiner %{restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.%{hint}",
+      rollout_deadline_exceeded:
+        "O rollout não ficou saudável dentro do prazo de progresso",
+      pre_deploy_window_exceeded:
+        "O comando de pré-deploy não terminou dentro da janela de %{minutes} minutos; verifique os logs de pré-deploy",
+      pre_deploy_out_of_memory:
+        "O comando de pré-deploy ficou sem memória (código de saída %{code}); verifique os logs de pré-deploy",
+      pre_deploy_exited:
+        "O comando de pré-deploy terminou com o código %{code}; verifique os logs de pré-deploy",
+      pre_deploy_failed:
+        "O comando de pré-deploy falhou; verifique os logs de pré-deploy",
+      pre_deploy_could_not_launch:
+        "O comando de pré-deploy não pôde iniciar: o runtime de contêineres não conseguiu executar seu programa; o programa nunca rodou, então não há logs de pré-deploy",
+      pre_deploy_program_missing:
+        'O comando de pré-deploy não pôde iniciar: o programa "%{program}" não existe nesta imagem; o programa nunca rodou, então não há logs de pré-deploy',
+      pre_deploy_program_not_executable:
+        'O comando de pré-deploy não pôde iniciar: o programa "%{program}" não é executável nesta imagem; o programa nunca rodou, então não há logs de pré-deploy',
+      pre_deploy_program_not_executed:
+        'O comando de pré-deploy não pôde iniciar: o runtime de contêineres não conseguiu executar "%{program}"; o programa nunca rodou, então não há logs de pré-deploy',
+      build_never_started: "O build nunca iniciou: %{cause}",
+      build_abandoned:
+        "O build não terminou dentro da janela de build, e o registro App deste serviço não pôde ser lido para explicar o motivo",
+      deploy_abandoned:
+        "O deploy não terminou dentro da janela, e o registro App deste serviço não pôde ser lido para explicar o motivo",
+      platform_error:
+        "O bex não pôde aplicar esta release por um erro da plataforma, não por um problema no seu código ou nas suas configurações. Entre em contato com o suporte informando a referência %{ref}",
+      probe_other_waiting:
+        "O contêiner está em execução, mas o health check %{kind} ainda não teve sucesso, então o rollout está aguardando: o health check configurado. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.%{hint}",
+      probe_other_waiting_restarted:
+        "O contêiner está em execução, mas o health check %{kind} ainda não teve sucesso, então o rollout está aguardando: o health check configurado. O health check de liveness já reiniciou o contêiner %{restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.%{hint}",
+      probe_other_failed:
+        "O contêiner está em execução, mas o health check %{kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: o health check configurado. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.%{hint}",
+      probe_other_failed_restarted:
+        "O contêiner está em execução, mas o health check %{kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: o health check configurado. O health check de liveness já reiniciou o contêiner %{restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.%{hint}",
+      probe_open_port_waiting:
+        "O contêiner está em execução, mas o health check %{kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com qualquer porta aberta da instância. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.%{hint}",
+      probe_open_port_waiting_restarted:
+        "O contêiner está em execução, mas o health check %{kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com qualquer porta aberta da instância. O health check de liveness já reiniciou o contêiner %{restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.%{hint}",
+      probe_open_port_failed:
+        "O contêiner está em execução, mas o health check %{kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com qualquer porta aberta da instância. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.%{hint}",
+      probe_open_port_failed_restarted:
+        "O contêiner está em execução, mas o health check %{kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com qualquer porta aberta da instância. O health check de liveness já reiniciou o contêiner %{restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.%{hint}",
+      hint_image_default_port:
+        " Nada aceitou uma conexão TCP na porta %{port}, o padrão porque a imagem não declara portas TCP. O servidor deve escutar o host 0.0.0.0 na porta de PORT (%{port}).",
+      hint_image_declared_ports:
+        " Nada aceitou uma conexão TCP na porta %{port}, a porta principal escolhida entre as portas TCP declaradas pela imagem (%{ports}). Faça o servidor escutar 0.0.0.0 em uma dessas portas, ou defina a variável de ambiente PORT como a porta em que ele escuta.",
+      hint_web_image_declared_ports:
+        " Nada aceitou uma conexão TCP na porta %{port}, a porta principal escolhida entre as portas TCP declaradas pela imagem (%{ports}). O servidor deve escutar o host 0.0.0.0 na porta de PORT (%{env}) ou em uma das portas declaradas pela imagem.",
+      hint_env_port_only:
+        " Nada aceitou uma conexão TCP na porta %{port}, definida pela variável de ambiente PORT do serviço; a imagem não declara nenhuma outra porta TCP. Faça o servidor escutar 0.0.0.0 na porta %{port}, ou defina a variável de ambiente PORT como a porta em que ele escuta.",
+      hint_env_port_closed:
+        " Nada aceitou uma conexão TCP na porta %{port}, definida pela variável de ambiente PORT do serviço. Vincule o servidor a 0.0.0.0 na porta %{port} ou altere a variável de ambiente PORT para a porta em que ele escuta.",
+      hint_last_result: " Último resultado: %{result}.",
+      hint_configured_port_only:
+        " Nada aceitou uma conexão TCP na porta %{port}, definida pela porta configurada do serviço; a imagem não declara nenhuma outra porta TCP. Faça o servidor escutar 0.0.0.0 na porta %{port}, ou defina a variável de ambiente PORT como a porta em que ele escuta.",
+      hint_env_port_declared:
+        " Nada aceitou uma conexão TCP na porta %{port}, definida pela variável de ambiente PORT do serviço; a imagem declara portas TCP (%{ports}). Altere a variável de ambiente PORT para a porta em que ele escuta, ou remova-a para usar a porta da imagem.",
+      hint_configured_port_declared:
+        " Nada aceitou uma conexão TCP na porta %{port}, definida pela porta configurada do serviço; a imagem declara portas TCP (%{ports}). Defina a variável de ambiente PORT como a porta em que ele escuta.",
+      hint_background_worker:
+        " Se o serviço não precisa receber tráfego em nenhuma porta, crie um Background Worker.",
+      hint_no_http_discovered:
+        " Nenhuma porta respondeu HTTP durante a descoberta na inicialização.",
+      hint_listening: " O processo está escutando na porta %{port}.",
+      hint_listening_adopted:
+        " O processo está escutando na porta %{port}, que o serviço agora usa.",
+      hint_listening_ports:
+        " O processo está escutando nas portas %{ports}, e não na porta %{port}; defina a variável de ambiente PORT como a que atende HTTP.",
+      hint_listening_primary:
+        " O processo está escutando na porta %{port}, que o serviço agora usa como porta principal.",
+      hint_no_open_port:
+        " Nenhuma porta aberta foi detectada na instância: o servidor deve escutar o host 0.0.0.0 na porta de PORT (%{port}).",
+      hint_no_open_port_before:
+        " Nenhuma porta aberta foi detectada na instância: o servidor deve escutar o host 0.0.0.0 na porta de PORT (%{port}); antes ele escutava na porta %{previous}.",
+      hint_no_open_service_port:
+        " Nenhuma porta aberta foi detectada na instância: o servidor deve escutar o host 0.0.0.0 na porta do serviço (%{port}).",
+      hint_no_open_port_localhost:
+        " Nenhuma porta aberta foi detectada em 0.0.0.0, mas há portas abertas em localhost (%{ports}): o servidor deve escutar o host 0.0.0.0 na porta de PORT (%{port}).",
+      hint_no_open_http_port:
+        " Há portas abertas em 0.0.0.0 (%{ports}), mas nenhuma responde HTTP: o servidor deve servir HTTP na porta de PORT (%{port}). Se o serviço não precisa receber tráfego HTTP público, crie um Private Service.",
+      hint_reserved_port:
+        " O processo serve HTTP na porta %{reserved}, que é reservada: vincule o servidor a 0.0.0.0 na porta de PORT (%{port}). As portas reservadas são 18012, 18013 e 19099.",
+      hint_crash_port_bind:
+        " Se a falha for de vinculação de porta: o processo deve escutar em $PORT (%{port}).",
+      hint_early_exit_port:
+        " O servidor deve continuar escutando em $PORT (%{port}) até receber SIGTERM.",
+      queued_build_limit:
+        "%{noun} tem %{active}/%{limit} builds simultâneos ativos; aguardando uma vaga",
+      queued_cluster_full:
+        "A capacidade de build do cluster está esgotada; aguardando uma vaga",
+      queued_slot_taken:
+        "Um despacho simultâneo ocupou a última vaga de build; aguardando uma vaga",
+      queued_database:
+        "Aguardando o banco de dados vinculado %{database} ficar disponível antes do build",
+      queued_key_value:
+        "Aguardando o Key Value vinculado %{keyvalue} ficar disponível antes do build",
+      queued_service:
+        "Aguardando o serviço vinculado %{service} entrar no ar antes do build",
+      queued_datastore:
+        "Aguardando os detalhes de conexão de um datastore vinculado antes do build",
+      waiting_database:
+        "Aguardando o banco de dados vinculado %{database} ficar disponível",
+      waiting_key_value:
+        "Aguardando o Key Value vinculado %{keyvalue} ficar disponível",
+      waiting_service: "Aguardando o serviço vinculado %{service} entrar no ar",
+      queued_build_credential:
+        "Aguardando o registry aceitar a credencial de build deste app",
+      queued_pull_credential:
+        "Aguardando o registry aceitar a credencial de pull deste app",
+      queued_capacity: "Aguardando capacidade de build: %{detail}",
+      queued_capacity_pod:
+        "Aguardando capacidade de build: job de build despachado; aguardando a criação do pod de build",
+      queued_capacity_no_node:
+        "Aguardando capacidade de build: nenhum nó de build tem espaço para ele ainda",
+      queued_capacity_short:
+        "Aguardando capacidade de build: nenhum nó de build tem espaço para ele ainda (sem %{resources} livre suficiente)",
+    },
+    reasonParams: {
+      kind: { startup: "de inicialização", readiness: "de prontidão" },
+      noun: { workspace: "o workspace" },
+    },
+  },
   datastores: {
     overview: "Estado atual",
     postgres: "Postgres",

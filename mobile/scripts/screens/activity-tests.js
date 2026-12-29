@@ -167,17 +167,32 @@ test("nothing earlier means no button to load it, and a failed page keeps it", a
     await a.f.close();
   }
 });
-test("a failed deploy and its event show the server's reason, and a rollback's row says that it is one", async () => {
+test("a failed deploy and its event say why in the person's language, and a rollback's row says that it is one", async () => {
   const f = await openService(["tea-a"], ["can_view_activity"]);
-  const reason = "The container exited shortly after start (exit code 3).";
+  world.locale = "de";
+  const failed = {
+    failureReason:
+      "The pre-deploy command exited with code 3; check the pre-deploy logs",
+    failureReasonTemplate: {
+      __typename: "DeployReason",
+      code: "pre_deploy_exited",
+      params: [{ __typename: "DeployReasonParam", name: "code", value: "3" }],
+      parts: [],
+      remainder: "",
+    },
+  };
+  const why =
+    "Der Pre-Deploy-Befehl wurde mit Code 3 beendet; prüfe die Pre-Deploy-Logs";
+  const unknown = "The deploy failed in a new way.";
   const time = (minute) => formatTimestamp(minuteOf(minute), world.locale);
-  const { deploy, rollbackTo } = translations.en.activity;
-  const { status } = translations.en.vocabulary;
+  const { deploy, rollbackTo } = translations.de.activity;
+  const { status } = translations.de.vocabulary;
   try {
     await replyNotification(f, "MobileDeployHistory", {
       deploys: [
         { ...deployRow(30), rollbackOf: "dep-10" },
-        { ...deployRow(20), status: "update_failed", failureReason: reason },
+        { ...deployRow(20), status: "pre_deploy_failed", ...failed },
+        { ...deployRow(10), status: "update_failed", failureReason: unknown },
       ],
     });
     await replyNotification(f, "MobileServiceEvents", {
@@ -187,7 +202,7 @@ test("a failed deploy and its event show the server's reason, and a rollback's r
           details: {
             __typename: "ServiceEventDetails",
             deployStatus: "failed",
-            failureReason: reason,
+            ...failed,
           },
         },
       ],
@@ -202,13 +217,9 @@ test("a failed deploy and its event show the server's reason, and a rollback's r
           time(30),
           rollbackTo.replace("%{deploy}", "dep-10"),
         ],
-        [
-          translate("events.types.deploy_ended"),
-          status.failed,
-          time(21),
-          reason,
-        ],
-        [deploy, status.update_failed, time(20), reason],
+        [translate("events.types.deploy_ended"), status.failed, time(21), why],
+        [deploy, status.pre_deploy_failed, time(20), why],
+        [deploy, status.update_failed, time(10), unknown],
       ].flat(),
     );
   } finally {

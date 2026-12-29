@@ -718,6 +718,7 @@ const deployRow = (minute) => ({
   finishedAt: null,
   preDeployStatus: null,
   failureReason: null,
+  failureReasonTemplate: null,
   buildAvailable: null,
 });
 const countdown = (from, to) =>

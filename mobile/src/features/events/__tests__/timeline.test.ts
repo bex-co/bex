@@ -11,6 +11,7 @@ const deploy = {
   trigger: null,
   rollbackOf: null,
   failureReason: null,
+  failureReasonTemplate: null,
 };
 
 describe("supervision timeline", () => {

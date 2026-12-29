@@ -110,7 +110,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileDeployActions:
     "query|ownerId,serviceId|action,deployActions,outcome,precondition,reason",
   MobileDeployHistory:
-    "query|cursor,limit,serviceId|buildAvailable,commitCreatedAt,commitId,commitMessage,createdAt,deploys,failureReason,finishedAt,id,image,preDeployStatus,rollbackOf,runtimeChanged,serviceId,settingsAvailable,startedAt,status,trigger,updatedAt",
+    "query|cursor,limit,serviceId|buildAvailable,code,commitCreatedAt,commitId,commitMessage,createdAt,deploys,failureReason,failureReasonTemplate,finishedAt,id,image,name,params,parts,preDeployStatus,remainder,rollbackOf,runtimeChanged,serviceId,settingsAvailable,startedAt,status,text,trigger,updatedAt,value",
   MobileKeyValueActions:
     "query|id,ownerId|action,keyValueActions,outcome,precondition,reason",
   MobileKeyValueInsights:
@@ -154,7 +154,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileServerActions:
     "query|id,ownerId|action,outcome,precondition,reason,serverActions",
   MobileServiceEvents:
-    "query|cursor,limit,serviceId|actor,branchFrom,branchTo,commitId,commitMessage,commitUrl,cursor,deployId,deployStatus,details,evictionReason,exitCode,failureReason,finishedAt,fromCount,id,image,instanceId,memoryLimit,preDeployStatus,reasonCode,serviceEvents,startedAt,status,timestamp,toCount,triggeredByUser,type,unhealthy",
+    "query|cursor,limit,serviceId|actor,branchFrom,branchTo,code,commitId,commitMessage,commitUrl,cursor,deployId,deployStatus,details,evictionReason,exitCode,failureReason,failureReasonTemplate,finishedAt,fromCount,id,image,instanceId,memoryLimit,name,params,parts,preDeployStatus,reasonCode,remainder,serviceEvents,startedAt,status,text,timestamp,toCount,triggeredByUser,type,unhealthy,value",
   MobileServiceSupervision:
     "query|id|autoDeploy,displayName,id,name,ownerId,phase,region,replicas,revision,runningInstances,runningPlan,runtime,service,suspended,type,updatedAt",
   MobileSuspendKeyValue:

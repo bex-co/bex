@@ -17,6 +17,7 @@ on:
       - "lego/backend/internal/notifications/alert_texts.json"
       - "lego/backend/internal/store/*.go"
       - "lego/types/v1alpha1/app_types.go"
+      - "lego/types/v1alpha1/deploy_reasons.go"
       # src/features/postgres/__tests__/insights.test.ts reads this.
       - "lego/backend/internal/postgres/insights.go"
       # src/features/keyvalue/__tests__/insights.test.ts reads this.
@@ -35,6 +36,10 @@ on:
       - "dashboard/src/features/services/locales/*.ts"
       # src/features/events/__tests__/reason.test.ts runs this.
       - "dashboard/src/features/services/lib/event-reason.ts"
+      # src/features/deploys/__tests__/reason.test.ts runs these.
+      - "dashboard/src/common/locales/*.ts"
+      - "dashboard/src/features/deploys/lib/deploy-reason.ts"
+      - "dashboard/src/features/deploys/locales/*.ts"
       # src/features/logs/__tests__/search-operators.test.ts reads this.
       - "dashboard/src/features/logs/lib/__tests__/log-search-operator-vectors.json"
       # The codegen, scripts/check-production-schema-tests.js and
@@ -56,6 +61,7 @@ on:
       - "lego/backend/internal/notifications/alert_texts.json"
       - "lego/backend/internal/store/*.go"
       - "lego/types/v1alpha1/app_types.go"
+      - "lego/types/v1alpha1/deploy_reasons.go"
       # src/features/postgres/__tests__/insights.test.ts reads this.
       - "lego/backend/internal/postgres/insights.go"
       # src/features/keyvalue/__tests__/insights.test.ts reads this.
@@ -74,6 +80,10 @@ on:
       - "dashboard/src/features/services/locales/*.ts"
       # src/features/events/__tests__/reason.test.ts runs this.
       - "dashboard/src/features/services/lib/event-reason.ts"
+      # src/features/deploys/__tests__/reason.test.ts runs these.
+      - "dashboard/src/common/locales/*.ts"
+      - "dashboard/src/features/deploys/lib/deploy-reason.ts"
+      - "dashboard/src/features/deploys/locales/*.ts"
       # src/features/logs/__tests__/search-operators.test.ts reads this.
       - "dashboard/src/features/logs/lib/__tests__/log-search-operator-vectors.json"
       # The codegen, scripts/check-production-schema-tests.js and

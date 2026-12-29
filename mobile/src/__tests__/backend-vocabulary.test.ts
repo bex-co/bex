@@ -110,6 +110,19 @@ describe("backend vocabulary", () => {
     ).toEqual([]);
   });
 
+  it("words every reason why a deploy failed", () => {
+    // The rest say why a deploy was canceled, which the app does not show.
+    const reasons = constants(
+      read("types/v1alpha1/deploy_reasons.go"),
+      "DeployReason(?!Canceled|Superseded|Restart|DeployWait)",
+    );
+    expect(
+      missing(reasons.values(), 100, (reason) =>
+        Object.hasOwn(en.deploys.reasons, reason),
+      ),
+    ).toEqual([]);
+  });
+
   it("keeps English words the readable form of the token", () => {
     for (const words of Object.values(en.vocabulary))
       for (const [token, word] of Object.entries(words))

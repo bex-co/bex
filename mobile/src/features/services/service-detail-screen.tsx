@@ -33,6 +33,7 @@ import {
   type CronRunsCardHandle,
 } from "@/features/cron/cron-runs-card";
 import { cronRunStatusKey } from "@/features/cron/cron-history";
+import { deployFailure } from "@/features/deploys/reason";
 import { eventReason } from "@/features/events/reason";
 import {
   knownEventType,
@@ -345,9 +346,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
     ? item.deploy.rollbackOf &&
       t("activity.rollbackTo", { deploy: item.deploy.rollbackOf })
     : eventTransition(item.event, t);
-  const failure = isDeploy
-    ? item.deploy.failureReason
-    : item.event.details?.failureReason;
+  const failure = deployFailure(isDeploy ? item.deploy : item.event.details, t);
   return (
     <View style={[styles.timelineRow, { borderTopColor: theme.border }]}>
       <View

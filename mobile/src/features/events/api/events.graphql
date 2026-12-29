@@ -29,6 +29,22 @@ query MobileServiceEvents($serviceId: String!, $cursor: String, $limit: Int) {
       evictionReason
       unhealthy
       failureReason
+      failureReasonTemplate {
+        code
+        params {
+          name
+          value
+        }
+        parts {
+          code
+          params {
+            name
+            value
+          }
+          text
+        }
+        remainder
+      }
       instanceId
       fromCount
       toCount

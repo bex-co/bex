@@ -431,6 +431,229 @@ export const es = {
       ip_allow_list_changed: "Configuración del servicio cambiada",
     },
   },
+  deploys: {
+    reasons: {
+      http_port_waiting:
+        "Esperando a que el contenedor se inicie antes de detectar su puerto HTTP",
+      http_port_detecting: "Detectando el puerto HTTP del contenedor",
+      http_port_limit:
+        "El puerto HTTP detectado supera el límite de 75 puertos del servicio; define PORT explícitamente",
+      http_port_detected:
+        "Se detectó HTTP en el puerto %{port}; se está sirviendo",
+      http_port_not_answering:
+        "El puerto %{port} aceptó una conexión pero aún no ha respondido por HTTP; se sigue explorando mientras el contenedor se inicia",
+      http_port_none_yet:
+        "Ningún puerto responde aún por HTTP; se sigue explorando mientras el contenedor se inicia",
+      http_port_fallback:
+        "Ningún puerto respondió por HTTP; se usa el puerto alternativo %{port}. Define PORT con el listener HTTP si se enlaza en otro puerto",
+      http_port_localhost_only:
+        "No se detectó ningún puerto abierto en 0.0.0.0, pero hay puertos abiertos en localhost (%{ports}); enlaza el servidor al host 0.0.0.0. Se sigue explorando mientras el contenedor se inicia",
+      http_port_none_http:
+        "Hay puertos abiertos en 0.0.0.0 (%{ports}), pero ninguno responde aún por HTTP; se sigue explorando mientras el contenedor se inicia. Si el servicio no necesita recibir tráfico HTTP público, crea un Private Service en su lugar",
+      image_not_found:
+        "La imagen %{image} no se encontró en su registro: el repositorio o la etiqueta no existe. Comprueba la URL y la etiqueta de la imagen, o despliega un digest que exista",
+      image_credential_refused:
+        "%{host} rechazó la credencial de registro de este servicio para la imagen %{image} (HTTP %{status}). Comprueba el nombre de usuario y el token de la credencial, o quita la credencial de este servicio para descargar una imagen pública de forma anónima",
+      image_access_refused:
+        "El registro rechazó el acceso a la imagen %{image}. Si la imagen es privada, añade una credencial de registro para %{host} a este servicio",
+      image_source_credential_refused:
+        "%{host} rechazó la credencial de registro de la fuente de compilación de este servicio para la imagen %{image} (HTTP %{status}). Comprueba el nombre de usuario y el token de la credencial, o quita la credencial de la fuente de compilación para descargar una imagen pública de forma anónima",
+      image_source_access_refused:
+        "El registro rechazó el acceso a la imagen %{image}. Si la imagen es privada, añade una credencial de registro para %{host} a la fuente de compilación de este servicio",
+      image_read_refused:
+        "El registro rechazó leer la imagen %{image} (HTTP %{status}). Comprueba la URL y la etiqueta de la imagen",
+      image_registry_unreachable:
+        "El registro %{host} no respondió a la lectura de la imagen %{image} durante %{minutes} minutos. Espera y vuelve a desplegar, o consulta la página de estado del proveedor del registro",
+      image_registry_unavailable:
+        "El registro %{host} no está disponible y no pudo servir la imagen %{image}. Espera y vuelve a desplegar, o consulta la página de estado del proveedor del registro",
+      image_registry_rate_limited:
+        "El registro %{host} limitó la descarga de la imagen %{image} por su límite de solicitudes (HTTP 429). Espera a que se restablezca el límite, usa una credencial de registro de una cuenta con un límite más alto o replica la imagen en otro registro",
+      image_pull_internal_retrying:
+        "No se pudo descargar la imagen %{image} debido a un error interno del sistema, no a un problema con tu código o configuración. La descarga se reintenta",
+      image_pull_internal_failed:
+        "No se pudo descargar la imagen %{image} debido a un error interno del sistema, no a un problema con tu código o configuración. Vuelve a desplegar para reintentarlo",
+      image_too_large:
+        "La imagen %{image} ocupa %{size} GB comprimida, por encima del límite de 10 GB para el tamaño comprimido de una imagen. Reduce el tamaño de la imagen, por ejemplo con una compilación multietapa o una imagen base más pequeña, y vuelve a desplegar",
+      image_platform_unsupported:
+        "La imagen %{image} no está compilada para %{platform}, la plataforma en la que se ejecutan los servicios. Compílala para esa plataforma, por ejemplo con docker build --platform %{platform}, súbela y vuelve a desplegar",
+      image_unreadable:
+        "No se pudo leer la imagen %{image}: %{cause}. Comprueba la imagen y su registro, vuelve a subir la imagen si está dañada y vuelve a desplegar",
+      image_user_unknown:
+        "La imagen %{image} configura el usuario %{user}, que no se pudo encontrar en /etc/passwd ni en /etc/group de la imagen. Define USER como un uid:gid numérico o un usuario definido en la imagen, y vuelve a desplegar",
+      image_unavailable_serving:
+        "%{cause}. Las instancias en ejecución no se ven afectadas, pero cualquier acción que vuelva a descargar la imagen, como un reinicio o un escalado, fallará hasta que la imagen vuelva a estar accesible",
+      build_timed_out:
+        "El build no terminó dentro de su ventana de tiempo; revisa los logs de build",
+      build_out_of_memory:
+        "Se agotó la memoria (más de %{memory} en uso) al compilar tu código. Reduce la memoria que usa tu compilación: saca de ella el trabajo que no necesita, como la comprobación de tipos, o limita el heap de una compilación de Node.js con NODE_OPTIONS=--max-old-space-size",
+      pre_deploy_timed_out:
+        "El comando previo al despliegue no terminó dentro de su ventana de tiempo; revisa los logs de pre-despliegue",
+      health_timed_out:
+        "El despliegue no pasó a estado saludable dentro de la ventana de la comprobación de estado; revisa los logs del servicio",
+      startup_out_of_memory:
+        "La instancia se quedó sin memoria durante el arranque (límite de %{memory} en su plan de cómputo; código de salida %{code}): reduce el uso de memoria o elige un plan de cómputo mayor",
+      startup_crash_restarting:
+        "El contenedor terminó poco después de arrancar y se está reiniciando repetidamente (último código de salida %{code}): revisa los logs del servicio para ver la salida del fallo.%{hint}",
+      startup_crash_stopped:
+        "El contenedor terminó poco después de arrancar y su instancia se detuvo (último código de salida %{code}): revisa los logs del servicio para ver la salida del fallo.%{hint}",
+      startup_early_exit_restarting:
+        "El contenedor terminó poco después de arrancar y se está reiniciando repetidamente (último código de salida 0): el proceso terminó «correctamente», pero antes de tiempo. Un servicio se ejecuta de forma continua y no debe terminar hasta recibir SIGTERM; usa un Cron Job para una tarea que termina cuando completa su trabajo. Revisa los logs del servicio para ver por qué terminó.%{hint}",
+      startup_early_exit_stopped:
+        "El contenedor terminó poco después de arrancar y su instancia se detuvo (último código de salida 0): el proceso terminó «correctamente», pero antes de tiempo. Un servicio se ejecuta de forma continua y no debe terminar hasta recibir SIGTERM; usa un Cron Job para una tarea que termina cuando completa su trabajo. Revisa los logs del servicio para ver por qué terminó.%{hint}",
+      start_program_missing:
+        "El contenedor no pudo iniciarse: el programa de inicio «%{program}» no existe en esta imagen. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Revisa el comando de Docker y el entrypoint de la imagen.",
+      start_program_not_executable:
+        "El contenedor no pudo iniciarse: el programa de inicio «%{program}» no es ejecutable en esta imagen. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Revisa el comando de Docker y el entrypoint de la imagen.",
+      start_program_not_executed:
+        "El contenedor no pudo iniciarse: el entorno de ejecución de contenedores no pudo ejecutar el programa de inicio «%{program}». El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Revisa el comando de Docker y el entrypoint de la imagen.",
+      start_shell_missing:
+        "El contenedor no pudo iniciarse: el programa de inicio «%{program}» no existe en esta imagen. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Un comando de Docker se ejecuta mediante %{program} -c: borra el comando de Docker para usar el programa predeterminado de la imagen, o usa una imagen que incluya %{program}.",
+      start_shell_not_executable:
+        "El contenedor no pudo iniciarse: el programa de inicio «%{program}» no es ejecutable en esta imagen. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Un comando de Docker se ejecuta mediante %{program} -c: borra el comando de Docker para usar el programa predeterminado de la imagen, o usa una imagen que incluya %{program}.",
+      start_shell_not_executed:
+        "El contenedor no pudo iniciarse: el entorno de ejecución de contenedores no pudo ejecutar el programa de inicio «%{program}». El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Un comando de Docker se ejecuta mediante %{program} -c: borra el comando de Docker para usar el programa predeterminado de la imagen, o usa una imagen que incluya %{program}.",
+      start_environment_too_large:
+        "El contenedor no pudo iniciarse: el entorno es demasiado grande para iniciar «%{program}»: una variable puede tener como máximo 128 KiB y todo el entorno, unos 2 MiB. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Mueve los valores grandes a archivos secretos o desvincula un grupo de entorno.",
+      start_could_not_launch:
+        "El contenedor no pudo iniciarse: el entorno de ejecución de contenedores no pudo lanzar el programa de inicio. El programa nunca se ejecutó, por lo que no hay salida de la aplicación en los logs. Revisa el comando de Docker y el entrypoint de la imagen.",
+      probe_http_waiting:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} no ha tenido éxito, por lo que el despliegue está esperando: GET %{path} en el puerto %{port}. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.%{hint}",
+      probe_http_waiting_restarted:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} no ha tenido éxito, por lo que el despliegue está esperando: GET %{path} en el puerto %{port}. La comprobación de liveness ya ha reiniciado el contenedor %{restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.%{hint}",
+      probe_http_failed:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: GET %{path} en el puerto %{port}. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.%{hint}",
+      probe_http_failed_restarted:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: GET %{path} en el puerto %{port}. La comprobación de liveness ya ha reiniciado el contenedor %{restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.%{hint}",
+      probe_tcp_waiting:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP al puerto %{port}. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.%{hint}",
+      probe_tcp_waiting_restarted:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP al puerto %{port}. La comprobación de liveness ya ha reiniciado el contenedor %{restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.%{hint}",
+      probe_tcp_failed:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP al puerto %{port}. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.%{hint}",
+      probe_tcp_failed_restarted:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP al puerto %{port}. La comprobación de liveness ya ha reiniciado el contenedor %{restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.%{hint}",
+      rollout_deadline_exceeded:
+        "El despliegue no pasó a estado saludable dentro del plazo de progreso",
+      pre_deploy_window_exceeded:
+        "El comando previo al despliegue no terminó dentro de su ventana de %{minutes} minutos; revisa los logs de pre-despliegue",
+      pre_deploy_out_of_memory:
+        "El comando previo al despliegue se quedó sin memoria (código de salida %{code}); revisa los logs de pre-despliegue",
+      pre_deploy_exited:
+        "El comando previo al despliegue terminó con el código %{code}; revisa los logs de pre-despliegue",
+      pre_deploy_failed:
+        "El comando previo al despliegue falló; revisa los logs de pre-despliegue",
+      pre_deploy_could_not_launch:
+        "El comando previo al despliegue no pudo iniciarse: el entorno de ejecución de contenedores no pudo lanzar su programa; el programa nunca se ejecutó, por lo que no hay logs de pre-despliegue",
+      pre_deploy_program_missing:
+        "El comando previo al despliegue no pudo iniciarse: el programa «%{program}» no existe en esta imagen; el programa nunca se ejecutó, por lo que no hay logs de pre-despliegue",
+      pre_deploy_program_not_executable:
+        "El comando previo al despliegue no pudo iniciarse: el programa «%{program}» no es ejecutable en esta imagen; el programa nunca se ejecutó, por lo que no hay logs de pre-despliegue",
+      pre_deploy_program_not_executed:
+        "El comando previo al despliegue no pudo iniciarse: el entorno de ejecución de contenedores no pudo ejecutar «%{program}»; el programa nunca se ejecutó, por lo que no hay logs de pre-despliegue",
+      build_never_started: "El build nunca se inició: %{cause}",
+      build_abandoned:
+        "El build no terminó dentro de su ventana de tiempo y no se pudo leer el registro App de este servicio para explicar el motivo",
+      deploy_abandoned:
+        "El despliegue no terminó dentro de su ventana de tiempo y no se pudo leer el registro App de este servicio para explicar el motivo",
+      platform_error:
+        "bex no pudo aplicar esta versión debido a un error de la plataforma, no a un problema con tu código o configuración. Contacta con soporte con la referencia %{ref}",
+      probe_other_waiting:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} no ha tenido éxito, por lo que el despliegue está esperando: la comprobación de estado configurada. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.%{hint}",
+      probe_other_waiting_restarted:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} no ha tenido éxito, por lo que el despliegue está esperando: la comprobación de estado configurada. La comprobación de liveness ya ha reiniciado el contenedor %{restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.%{hint}",
+      probe_other_failed:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: la comprobación de estado configurada. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.%{hint}",
+      probe_other_failed_restarted:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: la comprobación de estado configurada. La comprobación de liveness ya ha reiniciado el contenedor %{restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.%{hint}",
+      probe_open_port_waiting:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP a cualquier puerto abierto de la instancia. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.%{hint}",
+      probe_open_port_waiting_restarted:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP a cualquier puerto abierto de la instancia. La comprobación de liveness ya ha reiniciado el contenedor %{restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.%{hint}",
+      probe_open_port_failed:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP a cualquier puerto abierto de la instancia. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.%{hint}",
+      probe_open_port_failed_restarted:
+        "El contenedor está en ejecución pero su comprobación de estado %{kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP a cualquier puerto abierto de la instancia. La comprobación de liveness ya ha reiniciado el contenedor %{restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.%{hint}",
+      hint_image_default_port:
+        " Nada aceptó una conexión TCP en el puerto %{port}, el predeterminado porque la imagen no declara puertos TCP. El servidor debe enlazarse al host 0.0.0.0 en el puerto indicado en PORT (%{port}).",
+      hint_image_declared_ports:
+        " Nada aceptó una conexión TCP en el puerto %{port}, el puerto principal elegido entre los puertos TCP declarados por la imagen (%{ports}). Enlaza el servidor a 0.0.0.0 en uno de esos puertos o define la variable de entorno PORT con el puerto en el que escucha.",
+      hint_web_image_declared_ports:
+        " Nada aceptó una conexión TCP en el puerto %{port}, el puerto principal elegido entre los puertos TCP declarados por la imagen (%{ports}). El servidor debe enlazarse al host 0.0.0.0 en el puerto indicado en PORT (%{env}) o en uno de los puertos declarados por la imagen.",
+      hint_env_port_only:
+        " Nada aceptó una conexión TCP en el puerto %{port}, definido por la variable de entorno PORT del servicio; la imagen no declara ningún otro puerto TCP. Enlaza el servidor a 0.0.0.0 en el puerto %{port} o define la variable de entorno PORT con el puerto en el que escucha.",
+      hint_env_port_closed:
+        " Nada aceptó una conexión TCP en el puerto %{port}, definido por la variable de entorno PORT del servicio. Enlaza el servidor a 0.0.0.0 en el puerto %{port} o cambia la variable de entorno PORT por el puerto en el que escucha.",
+      hint_last_result: " Último resultado: %{result}.",
+      hint_configured_port_only:
+        " Nada aceptó una conexión TCP en el puerto %{port}, definido por el puerto configurado del servicio; la imagen no declara ningún otro puerto TCP. Enlaza el servidor a 0.0.0.0 en el puerto %{port} o define la variable de entorno PORT con el puerto en el que escucha.",
+      hint_env_port_declared:
+        " Nada aceptó una conexión TCP en el puerto %{port}, definido por la variable de entorno PORT del servicio; la imagen declara puertos TCP (%{ports}). Cambia la variable de entorno PORT por el puerto en el que escucha o elimínala para usar el puerto de la imagen.",
+      hint_configured_port_declared:
+        " Nada aceptó una conexión TCP en el puerto %{port}, definido por el puerto configurado del servicio; la imagen declara puertos TCP (%{ports}). Define la variable de entorno PORT con el puerto en el que escucha.",
+      hint_background_worker:
+        " Si el servicio no necesita recibir tráfico en ningún puerto, crea un Background Worker en su lugar.",
+      hint_no_http_discovered:
+        " Ningún puerto respondió por HTTP durante la detección al iniciar.",
+      hint_listening: " El proceso está escuchando en el puerto %{port}.",
+      hint_listening_adopted:
+        " El proceso está escuchando en el puerto %{port}, que el servicio usa ahora.",
+      hint_listening_ports:
+        " El proceso está escuchando en los puertos %{ports}, no en el puerto %{port}; define la variable de entorno PORT con el que sirve HTTP.",
+      hint_listening_primary:
+        " El proceso está escuchando en el puerto %{port}, que el servicio usa ahora como su puerto principal.",
+      hint_no_open_port:
+        " No se detectó ningún puerto abierto en la instancia: el servidor debe enlazarse al host 0.0.0.0 en el puerto indicado en PORT (%{port}).",
+      hint_no_open_port_before:
+        " No se detectó ningún puerto abierto en la instancia: el servidor debe enlazarse al host 0.0.0.0 en el puerto indicado en PORT (%{port}); antes escuchaba en el puerto %{previous}.",
+      hint_no_open_service_port:
+        " No se detectó ningún puerto abierto en la instancia: el servidor debe enlazarse al host 0.0.0.0 en el puerto del servicio (%{port}).",
+      hint_no_open_port_localhost:
+        " No se detectó ningún puerto abierto en 0.0.0.0, pero hay puertos abiertos en localhost (%{ports}): el servidor debe enlazarse al host 0.0.0.0 en el puerto indicado en PORT (%{port}).",
+      hint_no_open_http_port:
+        " Hay puertos abiertos en 0.0.0.0 (%{ports}), pero ninguno responde por HTTP: el servidor debe servir HTTP en el puerto indicado en PORT (%{port}). Si el servicio no necesita recibir tráfico HTTP público, crea un Private Service en su lugar.",
+      hint_reserved_port:
+        " El proceso sirve HTTP en el puerto %{reserved}, que está reservado: enlaza el servidor a 0.0.0.0 en el puerto indicado en PORT (%{port}). Los puertos reservados son 18012, 18013 y 19099.",
+      hint_crash_port_bind:
+        " Si el fallo se debe al enlace del puerto: el proceso debe escuchar en $PORT (%{port}).",
+      hint_early_exit_port:
+        " El servidor debe seguir escuchando en $PORT (%{port}) hasta recibir SIGTERM.",
+      queued_build_limit:
+        "El %{noun} tiene %{active}/%{limit} builds simultáneos activos; esperando un hueco",
+      queued_cluster_full:
+        "La capacidad de build del clúster está llena; esperando un hueco",
+      queued_slot_taken:
+        "Un envío simultáneo ocupó el último hueco de build; esperando un hueco",
+      queued_database:
+        "Esperando a que la base de datos vinculada %{database} esté disponible antes de compilar",
+      queued_key_value:
+        "Esperando a que el Key Value vinculado %{keyvalue} esté disponible antes de compilar",
+      queued_service:
+        "Esperando a que el servicio vinculado %{service} esté activo antes de compilar",
+      queued_datastore:
+        "Esperando los detalles de conexión de un almacén de datos vinculado antes de compilar",
+      waiting_database:
+        "Esperando a que la base de datos vinculada %{database} esté disponible",
+      waiting_key_value:
+        "Esperando a que el Key Value vinculado %{keyvalue} esté disponible",
+      waiting_service:
+        "Esperando a que el servicio vinculado %{service} esté activo",
+      queued_build_credential:
+        "Esperando a que el registro acepte la credencial de build de esta app",
+      queued_pull_credential:
+        "Esperando a que el registro acepte la credencial de descarga de esta app",
+      queued_capacity: "Esperando capacidad de build: %{detail}",
+      queued_capacity_pod:
+        "Esperando capacidad de build: trabajo de build enviado; esperando a que se cree su pod de build",
+      queued_capacity_no_node:
+        "Esperando capacidad de build: ningún nodo de build tiene espacio todavía",
+      queued_capacity_short:
+        "Esperando capacidad de build: ningún nodo de build tiene espacio todavía (no hay suficiente %{resources} libre)",
+    },
+    reasonParams: {
+      kind: { startup: "de inicio", readiness: "de preparación" },
+      noun: { workspace: "espacio de trabajo" },
+    },
+  },
   datastores: {
     overview: "Estado actual",
     postgres: "Postgres",

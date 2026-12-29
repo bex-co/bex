@@ -1,4 +1,5 @@
 import { en } from "../../translations/en";
+import type { DeployReasonTemplate } from "../deploys/reason";
 
 export type TimelineDeploy = {
   id: string | null;
@@ -11,6 +12,7 @@ export type TimelineDeploy = {
   trigger: string | null;
   rollbackOf: string | null;
   failureReason: string | null;
+  failureReasonTemplate: DeployReasonTemplate | null;
 };
 
 export type TimelineEvent = {
@@ -35,6 +37,7 @@ export type TimelineEvent = {
     evictionReason?: string | null;
     unhealthy?: string | null;
     failureReason?: string | null;
+    failureReasonTemplate?: DeployReasonTemplate | null;
   } | null;
 };
 

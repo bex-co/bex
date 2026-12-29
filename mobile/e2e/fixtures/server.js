@@ -187,6 +187,7 @@ const queries = {
             finishedAt: ago(12),
             preDeployStatus: null,
             failureReason: null,
+            failureReasonTemplate: null,
             buildAvailable: true,
             runtimeChanged: false,
             settingsAvailable: true,
