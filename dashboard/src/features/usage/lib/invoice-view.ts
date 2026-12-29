@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { csvTextField, quoteCsvField } from "@/common/lib/csv";
+import { ENGLISH_MONTHS } from "@/common/lib/format/format-date-time";
 import type { BillingInvoice, ChargeLine } from "../hooks/use-usage";
 import { isUnnamedWorkspaceResource } from "./charge-labels";
 import { currentPeriod, type ChargeCategory } from "./charges";
@@ -28,21 +29,6 @@ import { currentPeriod, type ChargeCategory } from "./charges";
  * English month names (`January`..`December`) and serves all three through the
  * same breakdown view and CSV exporter.
  */
-
-const ENGLISH_MONTHS = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-] as const;
 
 const MONTH_NAME_TO_NUMBER: Readonly<Record<string, number>> =
   Object.fromEntries(

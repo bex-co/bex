@@ -1,3 +1,16 @@
+/** `n` in at least `width` digits: "07". */
+export const pad = (n: number, width = 2): string =>
+  String(n).padStart(width, "0");
+
+/**
+ * The runtime's calendar year in at least 4 digits. Year 0 is 1 BC, "0001", as
+ * Go's zero time reads west of UTC.
+ */
+export function calendarYear(date: Date): string {
+  const year = date.getFullYear();
+  return pad(year > 0 ? year : 1 - year, 4);
+}
+
 /**
  * Format a number, optionally with thousands separators.
  *

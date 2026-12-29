@@ -1,4 +1,5 @@
-import { parseISO, isValid, format } from "date-fns";
+import { parseISO, isValid } from "date-fns";
+import { calendarYear, pad } from "./format-number";
 
 /**
  * Format date as ISO YYYY-MM-DD
@@ -22,5 +23,5 @@ export const formatDateISO = (
     return null;
   }
 
-  return format(date, "yyyy-MM-dd");
+  return `${calendarYear(date)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };

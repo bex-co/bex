@@ -1,9 +1,13 @@
-import { formatDistanceStrict, type FormatDistanceToken } from "date-fns";
-import { enUS } from "date-fns/locale/en-US";
 import { LANGUAGE_TAGS } from "@/i18n/config";
 import { formatDateTime } from "./format-date-time";
 import { formatDuration } from "./format-duration";
-import { dashboardLanguage, dateFnsLocale, languageOptions } from "./language";
+import { pad } from "./format-number";
+import { dashboardLanguage, languageOptions } from "./language";
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+const WEEK_MS = 7 * DAY_MS;
 
 export interface TimeAgoOptions {
   /**
@@ -36,11 +40,8 @@ export function formatTimeAgo(
 ): string | null {
   const then = parseInstant(iso);
   if (then === null) return null;
-  if (now - then < 60_000) return justNow;
-  return formatDistanceStrict(then, now, {
-    addSuffix: true,
-    locale: dateFnsLocale(language),
-  });
+  if (now - then < MINUTE_MS) return justNow;
+  return roundedDistance(then, now, language);
 }
 
 /**
@@ -55,17 +56,81 @@ export function formatFromNow(
 ): string | null {
   const then = parseInstant(iso);
   if (then === null) return null;
-  if (Math.abs(now - then) < 60_000) return justNow;
-  return formatDistanceStrict(then, now, {
-    addSuffix: true,
-    locale: dateFnsLocale(language),
-  });
+  if (Math.abs(now - then) < MINUTE_MS) return justNow;
+  return roundedDistance(then, now, language);
 }
 
-const MINUTE_MS = 60_000;
-const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
-const WEEK_MS = 7 * DAY_MS;
+/**
+ * The distance between two instants at least a minute apart, in one rounded
+ * unit, as date-fns' `formatDistanceStrict` picks it: a unit runs until the
+ * next one starts, so 59.7 minutes read "60 minutes", a month is 30 days, a
+ * year 365, and 12 months read "1 year". Days and up count the viewer's
+ * calendar, so a clock change between the two adds or drops no hour. Written
+ * out because date-fns' own brings its whole en-US locale into the entry chunk.
+ */
+function roundedDistance(
+  then: number,
+  now: number,
+  language: string | undefined,
+): string {
+  const future = then > now;
+  const [from, to] = future ? [now, then] : [then, now];
+  const word = (count: number, unit: DistanceUnit) =>
+    wordDistance(count, unit, future, language);
+  const elapsed = to - from;
+  if (elapsed < HOUR_MS) return word(Math.round(elapsed / MINUTE_MS), "minute");
+  if (elapsed < DAY_MS) return word(Math.round(elapsed / HOUR_MS), "hour");
+  const zoneShift =
+    new Date(to).getTimezoneOffset() - new Date(from).getTimezoneOffset();
+  const days = (elapsed - zoneShift * MINUTE_MS) / DAY_MS;
+  if (days < 30) return word(Math.round(days), "day");
+  const months = Math.round(days / 30);
+  if (days < 365 && months < 12) return word(months, "month");
+  return word(days < 365 ? 1 : Math.round(days / 365), "year");
+}
+
+type DistanceUnit = "minute" | "hour" | "day" | "week" | "month" | "year";
+
+const ZH_DISTANCE_UNITS: Record<DistanceUnit, string> = {
+  minute: "分钟",
+  hour: "小时",
+  day: "天",
+  week: "个星期",
+  month: "个月",
+  year: "年",
+};
+
+const relativeFormats = new Map<string, Intl.RelativeTimeFormat>();
+
+/**
+ * A distance from now in the dashboard language: "2 hours ago", "in 7 days",
+ * "vor 2 Stunden". en and zh keep their fixed words, zh's spaced off the
+ * number ("2 小时前", "7 天内") where CLDR has "2小时前" and "7天后"; the
+ * runtime's own CLDR data words the rest.
+ */
+function wordDistance(
+  count: number,
+  unit: DistanceUnit,
+  future: boolean,
+  language: string | undefined,
+): string {
+  const lang = dashboardLanguage(language);
+  if (lang === "en") {
+    const amount = `${count} ${unit}${count === 1 ? "" : "s"}`;
+    return future ? `in ${amount}` : `${amount} ago`;
+  }
+  if (lang === "zh") {
+    return `${count} ${ZH_DISTANCE_UNITS[unit]}${future ? "内" : "前"}`;
+  }
+  let relative = relativeFormats.get(lang);
+  if (!relative) {
+    relative = new Intl.RelativeTimeFormat(LANGUAGE_TAGS[lang], {
+      numeric: "always",
+    });
+    relativeFormats.set(lang, relative);
+  }
+  return relative.format(future ? count : -count, unit);
+}
 
 /**
  * An elapsed time in its largest whole unit, floored, with its direction:
@@ -80,18 +145,15 @@ export function formatWholeUnitsAgo(
   language?: string,
 ): string | null {
   if (!(elapsedMs >= MINUTE_MS)) return null;
-  const [token, count]: [FormatDistanceToken, number] =
+  const [unit, unitMs]: [DistanceUnit, number] =
     elapsedMs < HOUR_MS
-      ? ["xMinutes", Math.floor(elapsedMs / MINUTE_MS)]
+      ? ["minute", MINUTE_MS]
       : elapsedMs < DAY_MS
-        ? ["xHours", Math.floor(elapsedMs / HOUR_MS)]
+        ? ["hour", HOUR_MS]
         : elapsedMs < WEEK_MS
-          ? ["xDays", Math.floor(elapsedMs / DAY_MS)]
-          : ["xWeeks", Math.floor(elapsedMs / WEEK_MS)];
-  return (dateFnsLocale(language) ?? enUS).formatDistance(token, count, {
-    addSuffix: true,
-    comparison: -1,
-  });
+          ? ["day", DAY_MS]
+          : ["week", WEEK_MS];
+  return wordDistance(Math.floor(elapsedMs / unitMs), unit, false, language);
 }
 
 export interface InstantDetails {
@@ -167,8 +229,6 @@ function zoneName(date: Date, zone: string, tag = "en-US"): string | null {
     .find((p) => p.type === "timeZoneName");
   return part?.value || null;
 }
-
-const pad = (n: number, width = 2) => String(n).padStart(width, "0");
 
 // dayjs's `YYYY-MM-DDTHH:mm:ss.SSSZ` in `zone`: the wall clock to the
 // millisecond and its offset from UTC ("+08:00", "+00:00").

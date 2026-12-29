@@ -1,10 +1,44 @@
-import { parseISO, isValid, format } from "date-fns";
-import { zhCN } from "date-fns/locale/zh-CN";
+import { parseISO, isValid } from "date-fns";
+import { calendarYear, pad } from "./format-number";
 import { dashboardLanguage, perLanguage } from "./language";
 
-// en and zh keep their fixed date-fns patterns. Every other language reads its
-// CLDR long date from Intl ("12. November 2026 um 07:06", "2026年11月12日
-// 7:06"), so no date-fns locale data ships for it.
+// en and zh keep one fixed pattern each, written out below: date-fns' `format`
+// would ship every token it knows, and its locales, in the entry chunk. Every
+// other language reads its CLDR long date from Intl ("12. November 2026 um
+// 07:06", "2026年11月12日 7:06").
+export const ENGLISH_MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+/** "July 16, 2026", "2026年7月16日", on the runtime's calendar. */
+function patternDate(date: Date, lang: "en" | "zh"): string {
+  const year = calendarYear(date);
+  return lang === "en"
+    ? `${ENGLISH_MONTHS[date.getMonth()]} ${date.getDate()}, ${year}`
+    : `${year}年${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+/** "July 16, 2026 at 12:57 AM", "2026年7月16日 上午12:57". */
+function patternDateTime(date: Date, lang: "en" | "zh"): string {
+  const hours = date.getHours();
+  const clock = `${hours % 12 || 12}:${pad(date.getMinutes())}`;
+  const day = patternDate(date, lang);
+  return lang === "en"
+    ? `${day} at ${clock} ${hours < 12 ? "AM" : "PM"}`
+    : `${day} ${hours < 12 ? "上午" : "下午"}${clock}`;
+}
+
 const longDateTime = perLanguage({ dateStyle: "long", timeStyle: "short" });
 // The same reading of a wall clock held in UTC, which formatDateTimeShapes
 // reads: an Intl formatter keeps the zone it was made in.
@@ -43,13 +77,10 @@ export const formatDateTime = (
 const formatLocalDateTime = (
   date: Date,
   lang: ReturnType<typeof dashboardLanguage>,
-): string => {
-  if (lang === "en") return format(date, "MMMM d, yyyy 'at' h:mm a");
-  if (lang === "zh") {
-    return format(date, "yyyy年M月d日 ah:mm", { locale: zhCN });
-  }
-  return longDateTime(lang).format(date);
-};
+): string =>
+  lang === "en" || lang === "zh"
+    ? patternDateTime(date, lang)
+    : longDateTime(lang).format(date);
 
 // As wide as a digit, and no digit itself.
 const FIGURE_SPACE = "\u2007";
@@ -86,7 +117,7 @@ export const formatDateTimeShapes = (
       day.getUTCDate(),
     ];
     for (const hour of [10, 22]) {
-      // date-fns reads the runtime's clock as it formats.
+      // The fixed patterns read the runtime's clock.
       const reading =
         lang === "en" || lang === "zh"
           ? formatLocalDateTime(new Date(y, m, d, hour, 59), lang)
@@ -112,9 +143,9 @@ export const formatDateLong = (
   const date = parseDate(dateString);
   if (!date) return null;
   const lang = dashboardLanguage(language);
-  if (lang === "en") return format(date, "MMMM d, yyyy");
-  if (lang === "zh") return format(date, "yyyy年M月d日");
-  return longDate(lang).format(date);
+  return lang === "en" || lang === "zh"
+    ? patternDate(date, lang)
+    : longDate(lang).format(date);
 };
 
 /**

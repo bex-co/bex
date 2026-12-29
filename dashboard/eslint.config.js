@@ -99,6 +99,26 @@ const RESTRICTED_SYNTAX = [
   },
 ];
 
+/** `no-restricted-imports` options that refuse date-fns' formatting. */
+const dateFnsFormatting = (message) => ({
+  paths: [
+    {
+      name: "date-fns",
+      importNames: [
+        "format",
+        "formatDistance",
+        "formatDistanceStrict",
+        "formatDistanceToNow",
+        "formatRelative",
+        "intlFormat",
+        "lightFormat",
+      ],
+      message,
+    },
+  ],
+  patterns: [{ group: ["date-fns/locale", "date-fns/locale/*"], message }],
+});
+
 export default tseslint.config([
   globalIgnores([
     "dist",
@@ -199,34 +219,25 @@ export default tseslint.config([
     rules: {
       "no-restricted-imports": [
         "error",
-        {
-          paths: [
-            {
-              name: "date-fns",
-              importNames: [
-                "format",
-                "formatDistance",
-                "formatDistanceStrict",
-                "formatDistanceToNow",
-                "formatRelative",
-                "intlFormat",
-                "lightFormat",
-              ],
-              message: DATE_LANGUAGE_MESSAGE,
-            },
-          ],
-          patterns: [
-            {
-              group: ["date-fns/locale", "date-fns/locale/*"],
-              message: DATE_LANGUAGE_MESSAGE,
-            },
-          ],
-        },
+        dateFnsFormatting(DATE_LANGUAGE_MESSAGE),
       ],
       "no-restricted-syntax": [
         "error",
         ...RESTRICTED_SYNTAX,
         ...GRAPHQL_ERROR_CODE_SYNTAX,
+      ],
+    },
+  },
+  // Those helpers are in the entry chunk every page waits for.
+  {
+    files: ["src/common/lib/format/**/*.ts"],
+    ignores: ["**/__tests__/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        dateFnsFormatting(
+          "date-fns' formatting brings every token and a whole locale (8 KiB gzip) into the entry chunk. Write the pattern out, or use Intl.",
+        ),
       ],
     },
   },

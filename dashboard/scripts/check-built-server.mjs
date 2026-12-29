@@ -507,6 +507,18 @@ function catalogChunks() {
 
 const kib = (bytes) => (bytes / 1024).toFixed(1);
 
+// Prints the room left under a budget on every run, so one that is nearly spent
+// is seen before it fails a deploy, then holds the size to it.
+function assertWithinBudget(t, what, bytes, budget, detail = "") {
+  t.diagnostic(
+    `${what}: ${kib(bytes)} of ${kib(budget)} KiB gz6, ${kib(budget - bytes)} KiB left`,
+  );
+  assert.ok(
+    bytes <= budget,
+    `${what} is ${kib(bytes)} KiB gz6, exceeding ${kib(budget)} KiB${detail}`,
+  );
+}
+
 /** The JS files of the manifest records `keys` and every chunk they statically import. */
 function staticJsFiles(manifest, keys) {
   const visited = new Set();
@@ -523,7 +535,7 @@ function staticJsFiles(manifest, keys) {
   return files;
 }
 
-test("client entry and eager JS stay within gzip-6 budgets", () => {
+test("client entry and eager JS stay within gzip-6 budgets", (t) => {
   const { manifest, entryKey, entry } = readClientManifest();
 
   // The entry chunk and every chunk it statically imports (the vendor-*
@@ -531,20 +543,26 @@ test("client entry and eager JS stay within gzip-6 budgets", () => {
   const eagerFiles = [...staticJsFiles(manifest, [entryKey])];
 
   const sizes = new Map(eagerFiles.map((file) => [file, gzip6Length(file)]));
-  const entryGz = sizes.get(entry.file);
-  assert.ok(
-    entryGz <= CLIENT_ENTRY_GZ6_BUDGET_BYTES,
-    `client entry ${entry.file} is ${kib(entryGz)} KiB gz6, exceeding ${kib(CLIENT_ENTRY_GZ6_BUDGET_BYTES)} KiB`,
+  assertWithinBudget(
+    t,
+    `client entry ${entry.file}`,
+    sizes.get(entry.file),
+    CLIENT_ENTRY_GZ6_BUDGET_BYTES,
   );
   const totalGz = [...sizes.values()].reduce((sum, size) => sum + size, 0);
-  assert.ok(
-    totalGz <= CLIENT_EAGER_TOTAL_GZ6_BUDGET_BYTES,
-    `total eager client JS (${eagerFiles.join(", ")}) is ${kib(totalGz)} KiB gz6, exceeding ${kib(CLIENT_EAGER_TOTAL_GZ6_BUDGET_BYTES)} KiB`,
+  assertWithinBudget(
+    t,
+    "total eager client JS",
+    totalGz,
+    CLIENT_EAGER_TOTAL_GZ6_BUDGET_BYTES,
+    ` (${eagerFiles.join(", ")})`,
   );
   const englishGz = gzip6Length(catalogChunks().en);
-  assert.ok(
-    totalGz + englishGz <= CLIENT_EAGER_WITH_ENGLISH_GZ6_BUDGET_BYTES,
-    `eager client JS plus the ${kib(englishGz)} KiB English catalog is ${kib(totalGz + englishGz)} KiB gz6, exceeding ${kib(CLIENT_EAGER_WITH_ENGLISH_GZ6_BUDGET_BYTES)} KiB`,
+  assertWithinBudget(
+    t,
+    `eager client JS plus the ${kib(englishGz)} KiB English catalog`,
+    totalGz + englishGz,
+    CLIENT_EAGER_WITH_ENGLISH_GZ6_BUDGET_BYTES,
   );
 });
 
@@ -599,7 +617,7 @@ test("OryLocales / @ory/elements-react is unreachable from entry and non-Ory rou
   }
 });
 
-test("each Ory route loads at most 200 KiB gz6 of JS beyond the eager chunks", () => {
+test("each Ory route loads at most 200 KiB gz6 of JS beyond the eager chunks", (t) => {
   const { manifest, entryKey } = readClientManifest();
   const eager = staticJsFiles(manifest, [entryKey]);
   for (const route of ORY_ROUTE_FILES) {
@@ -612,9 +630,12 @@ test("each Ory route loads at most 200 KiB gz6 of JS beyond the eager chunks", (
       .map((file) => [file, gzip6Length(file)])
       .sort((a, b) => b[1] - a[1]);
     const total = sizes.reduce((sum, [, size]) => sum + size, 0);
-    assert.ok(
-      total <= ORY_ROUTE_GZ6_BUDGET_BYTES,
-      `${route} loads ${kib(total)} KiB gz6 of JS beyond the eager chunks, exceeding ${kib(ORY_ROUTE_GZ6_BUDGET_BYTES)} KiB; largest: ${sizes
+    assertWithinBudget(
+      t,
+      `JS ${route} loads beyond the eager chunks`,
+      total,
+      ORY_ROUTE_GZ6_BUDGET_BYTES,
+      `; largest: ${sizes
         .slice(0, 3)
         .map(([file, size]) => `${file} ${kib(size)} KiB`)
         .join(
@@ -624,7 +645,7 @@ test("each Ory route loads at most 200 KiB gz6 of JS beyond the eager chunks", (
   }
 });
 
-test("client entry excludes lazy libraries, inlined CSS, and excess GraphQL operations", () => {
+test("client entry excludes lazy libraries, inlined CSS, and excess GraphQL operations", (t) => {
   const { manifest, entryKey, entry } = readClientManifest();
   const entryCode = readAsset(entry.file);
   const eagerFiles = staticJsFiles(manifest, [entryKey]);
@@ -670,7 +691,19 @@ test("client entry excludes lazy libraries, inlined CSS, and excess GraphQL oper
     );
   }
 
-  const opCount = [...entryCode.matchAll(/kind:"OperationDefinition"/g)].length;
+  // The minifier picks the quotes, so the probe takes any, and the operations
+  // in the lazy chunks prove it still matches.
+  const operationsIn = (file) =>
+    readAsset(file).match(/kind:["'`]OperationDefinition["'`]/g)?.length ?? 0;
+  assert.ok(
+    jsFiles.some((file) => file !== entry.file && operationsIn(file) > 0),
+    "expected at least one lazy JS chunk to hold a GraphQL operation (non-vacuous check)",
+  );
+  const opCount = operationsIn(entry.file);
+  const opRoom = CLIENT_ENTRY_MAX_GRAPHQL_OPS - 1 - opCount;
+  t.diagnostic(
+    `GraphQL operations in the client entry: ${opCount} (budget: < ${CLIENT_ENTRY_MAX_GRAPHQL_OPS}), ${opRoom} left`,
+  );
   assert.ok(
     opCount < CLIENT_ENTRY_MAX_GRAPHQL_OPS,
     `client entry ${entry.file} contains ${opCount} GraphQL OperationDefinitions (budget: < ${CLIENT_ENTRY_MAX_GRAPHQL_OPS})`,

@@ -96,8 +96,8 @@ describe("formatTimeAgo", () => {
     ).toBe("3 hours ago");
   });
 
-  // The other languages word date-fns' unit choice through Intl, so the bundle
-  // carries no date-fns locale for them (language.ts, intlDistanceLocale).
+  // Intl words every language but en and zh, so the bundle carries no locale
+  // data of its own (format-instant.ts, wordDistance).
   it.each([
     ["ja", "3 時間前"],
     ["ko", "3시간 전"],
@@ -112,7 +112,7 @@ describe("formatTimeAgo", () => {
   });
 
   it("keeps date-fns' strict unit choice and rounding in every language", () => {
-    // 40 days is "1 month", exactly as en reads it — date-fns still decides.
+    // 40 days is "1 month", exactly as en reads it.
     expect(
       formatTimeAgo(INSTANT, {
         ...opts,
