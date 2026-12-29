@@ -72,7 +72,9 @@ func sandboxSnapshotJob() *batchv1.Job {
 			Volumes: []corev1.Volume{
 				hostPath("containerd-sock", "/run/containerd/containerd.sock", nil),
 				hostPath("containerd-fifo", "/run/containerd/fifo", new(corev1.HostPathDirectoryOrCreate)),
-				{Name: "registry-creds", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "bex-snapshot-push"}}},
+				{Name: "registry-creds", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+					SecretName: "bex-snapshot-push", Items: []corev1.KeyToPath{{Key: ".dockerconfigjson", Path: "config.json"}},
+				}}},
 				hostPath("docker-data", "/var/lib/kubelet/pods/0b5f3a52-6a4c-4c43-9d2a-3a1f6c1f9f10/volumes/kubernetes.io~empty-dir/bex-docker-data", new(corev1.HostPathDirectory)),
 			},
 			AutomountServiceAccountToken: new(false),
@@ -153,13 +155,36 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 		onNode := func(name string) podChange { return func(p *corev1.PodSpec) { p.NodeName = name } }
 		image := func(ref string) podChange { return committer(func(c *corev1.Container) { c.Image = ref }) }
 		args := func(args ...string) podChange { return committer(func(c *corev1.Container) { c.Args = args }) }
-		dockerData := func(value string) podChange {
-			return committer(func(c *corev1.Container) { c.Env[len(c.Env)-1].Value = value })
+		// Position of each variable, mount and volume in sandboxSnapshotJob.
+		variable := func(i int, value string) podChange {
+			return committer(func(c *corev1.Container) { c.Env[i].Value = value })
+		}
+		dockerData := func(value string) podChange { return variable(5, value) }
+		mount := func(i int, change func(*corev1.VolumeMount)) podChange {
+			return committer(func(c *corev1.Container) { change(&c.VolumeMounts[i]) })
+		}
+		pushItems := func(items ...corev1.KeyToPath) podChange {
+			return func(p *corev1.PodSpec) { p.Volumes[2].Secret.Items = items }
+		}
+		// settle makes the Job that ends a save: containerd's socket and nothing else.
+		settle := func(verb string, containers ...string) podChange {
+			return func(p *corev1.PodSpec) {
+				args(append([]string{verb, "sbx-0", sandboxes}, containers...)...)(p)
+				c := &p.Containers[0]
+				c.Env, c.ReadinessProbe, c.VolumeMounts, p.Volumes = c.Env[:1], nil, c.VolumeMounts[:1], p.Volumes[:1]
+			}
+		}
+		settleWith := func(volume int) podChange {
+			return func(p *corev1.PodSpec) {
+				extra := p.Volumes[volume]
+				settle("stop", "sandbox")(p)
+				p.Volumes = append(p.Volumes, extra)
+			}
 		}
 		for name, change := range map[string]podChange{
 			"two containers":           args("sbx-0", sandboxes, "sandbox:"+snapshots+sandboxes+"/sbx-sandbox:snap-gen2", "web:"+snapshots+sandboxes+"/sbx-web:snap-gen2"),
-			"an unpause":               args("unpause", "sbx-0", sandboxes, "sandbox"),
-			"a stop":                   args("stop", "sbx-0", sandboxes, "sandbox", "web"),
+			"an unpause":               settle("unpause", "sandbox"),
+			"a stop":                   settle("stop", "sandbox", "web"),
 			"no probe":                 committer(func(c *corev1.Container) { c.ReadinessProbe = nil }),
 			"no Docker data":           committer(func(c *corev1.Container) { c.Env, c.VolumeMounts = c.Env[:len(c.Env)-1], c.VolumeMounts[:3] }),
 			"no push Secret":           committer(func(c *corev1.Container) { c.VolumeMounts = c.VolumeMounts[:2] }),
@@ -178,12 +203,16 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 			"a platform node":      {onNode("bex-platform-n6n2g-25qjp"), node},
 			"a tenant node":        {onNode("bex-tenant-0-gk6gs-57sxk"), node},
 
-			"another image":          {image("ghcr.io/bex-co/bex-operator" + committerDigest), program},
-			"another registry":       {image("example.com/ghcr.io/bex-co/opensandbox-controller" + committerDigest), program},
-			"an image by tag":        {image("ghcr.io/bex-co/opensandbox-controller:image-committer-v0.1.0-bex-freezefirst"), program},
-			"another program":        {committer(func(c *corev1.Container) { c.Command = []string{"/bin/sh", "-c", "id"} }), program},
-			"the image's entrypoint": {committer(func(c *corev1.Container) { c.Command = nil }), program},
-			"another variable":       {committer(func(c *corev1.Container) { c.Env = append(c.Env, corev1.EnvVar{Name: "PATH", Value: "/tmp"}) }), program},
+			"another image":                       {image("ghcr.io/bex-co/bex-operator" + committerDigest), program},
+			"another registry":                    {image("example.com/ghcr.io/bex-co/opensandbox-controller" + committerDigest), program},
+			"an image by tag":                     {image("ghcr.io/bex-co/opensandbox-controller:image-committer-v0.1.0-bex-freezefirst"), program},
+			"another program":                     {committer(func(c *corev1.Container) { c.Command = []string{"/bin/sh", "-c", "id"} }), program},
+			"the image's entrypoint":              {committer(func(c *corev1.Container) { c.Command = nil }), program},
+			"another variable":                    {committer(func(c *corev1.Container) { c.Env = append(c.Env, corev1.EnvVar{Name: "PATH", Value: "/tmp"}) }), program},
+			"another variable of the committer's": {committer(func(c *corev1.Container) { c.Env = append(c.Env, corev1.EnvVar{Name: "SNAPSHOT_OTHER", Value: "x"}) }), program},
+			"another containerd socket":           {variable(0, "/tmp/containerd.sock"), program},
+			"a marker elsewhere":                  {variable(3, "/run/containerd/fifo/x"), program},
+			"a deadline that is no time":          {variable(4, "/tmp/x"), program},
 			"variables from a Secret": {committer(func(c *corev1.Container) {
 				c.EnvFrom = []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "s"}}}}
 			}), program},
@@ -224,8 +253,21 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 			"another Secret":                           {volume(corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "other"}}), mounts},
 			"a claim":                                  {volume(corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "c"}}), mounts},
 			"a mount over the program":                 {committer(func(c *corev1.Container) { c.VolumeMounts[3].MountPath = "/usr/local/bin" }), mounts},
-			"the push Secret at another path":          {committer(func(c *corev1.Container) { c.VolumeMounts[3].Name = "registry-creds" }), mounts},
-			"another volume at the push Secret's path": {committer(func(c *corev1.Container) { c.VolumeMounts[2].Name = "docker-data" }), mounts},
+			"the push Secret at another path":          {mount(3, func(m *corev1.VolumeMount) { m.Name = "registry-creds" }), mounts},
+			"another volume at the push Secret's path": {mount(2, func(m *corev1.VolumeMount) { m.Name = "docker-data" }), mounts},
+			"another volume at the socket's path":      {mount(0, func(m *corev1.VolumeMount) { m.Name = "docker-data" }), mounts},
+			"another volume at the FIFO path":          {mount(1, func(m *corev1.VolumeMount) { m.Name = "docker-data" }), mounts},
+			"the socket at the Docker volume's path":   {mount(3, func(m *corev1.VolumeMount) { m.Name = "containerd-sock" }), mounts},
+			"the push Secret writable":                 {mount(2, func(m *corev1.VolumeMount) { m.ReadOnly = false }), mounts},
+			"Docker's data writable":                   {mount(3, func(m *corev1.VolumeMount) { m.ReadOnly = false }), mounts},
+			"a part of a volume":                       {mount(3, func(m *corev1.VolumeMount) { m.SubPath = "overlay2" }), mounts},
+			"a part of a volume by a variable":         {mount(3, func(m *corev1.VolumeMount) { m.SubPathExpr = "$(SNAPSHOT_KEEP_PAUSED)" }), mounts},
+			"the push Secret under every name":         {pushItems(), mounts},
+			"the push Secret under another name": {pushItems(
+				corev1.KeyToPath{Key: ".dockerconfigjson", Path: "config.json"}, corev1.KeyToPath{Key: ".dockerconfigjson", Path: "d/x"}), mounts},
+			"a settle Job with the push Secret":         {settleWith(2), mounts},
+			"a settle Job with the FIFO directory":      {settleWith(1), mounts},
+			"a settle Job with a sandbox's Docker data": {settleWith(3), mounts},
 
 			"privileged": {committer(func(c *corev1.Container) {
 				c.SecurityContext = &corev1.SecurityContext{Privileged: new(true), Capabilities: c.SecurityContext.Capabilities}
@@ -243,7 +285,15 @@ var _ = Describe("Sandbox snapshot Job admission", func() {
 				p.HostAliases = []corev1.HostAlias{{IP: "192.0.2.10", Hostnames: []string{"zot.bex-registry.svc"}}}
 			}, rights},
 			"a DNS server of its own": {func(p *corev1.PodSpec) { p.DNSConfig = &corev1.PodDNSConfig{Nameservers: []string{"192.0.2.10"}} }, rights},
-			"a port":                  {committer(func(c *corev1.Container) { c.Ports = []corev1.ContainerPort{{ContainerPort: 80}} }), rights},
+			"the node's DNS":          {func(p *corev1.PodSpec) { p.DNSPolicy = corev1.DNSDefault }, rights},
+			"kernel settings": {func(p *corev1.PodSpec) {
+				p.SecurityContext = &corev1.PodSecurityContext{Sysctls: []corev1.Sysctl{{Name: "net.ipv4.ip_unprivileged_port_start", Value: "0"}}}
+			}, rights},
+			"the whole of /proc": {func(p *corev1.PodSpec) {
+				p.HostUsers = new(false)
+				p.Containers[0].SecurityContext.ProcMount = new(corev1.UnmaskedProcMount)
+			}, rights},
+			"a port": {committer(func(c *corev1.Container) { c.Ports = []corev1.ContainerPort{{ContainerPort: 80}} }), rights},
 		} {
 			job := sandboxSnapshotJob()
 			refused.change(&job.Spec.Template.Spec)

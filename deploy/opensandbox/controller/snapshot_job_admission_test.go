@@ -49,8 +49,9 @@ func bexFile(t *testing.T, path string) io.Reader {
 	return file
 }
 
-// Every Job this controller builds under production's flags passes production's
-// admission policy. Without that, sandboxes stop being saved.
+// Every Job this controller builds under production's flags, and without
+// freeze-first or with the placement flag, passes production's admission policy.
+// Without that, sandboxes stop being saved.
 func TestSnapshotJobsPassProductionAdmission(t *testing.T) {
 	ctx := context.Background()
 	env := &envtest.Environment{BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir()}
@@ -111,33 +112,43 @@ func TestSnapshotJobsPassProductionAdmission(t *testing.T) {
 
 	// The upstream tests' snapshots, in a workspace's sandbox namespace and with
 	// the image names the controller gives them under production's registry.
-	live := jobNamespaceTestSnapshot("live", "")
-	for _, snapshot := range []*sandboxv1alpha1.SandboxSnapshot{pause, live} {
-		snapshot.Namespace = "tea-00000000000000000000-sandbox"
-		for i, container := range snapshot.Status.Containers {
-			sandbox := &sandboxv1alpha1.BatchSandbox{ObjectMeta: metav1.ObjectMeta{Name: snapshot.Spec.SandboxName, Generation: 2}}
-			snapshot.Status.Containers[i].ImageURI = r.snapshotImageURI(snapshot, sandbox, container.ContainerName)
+	live := jobNamespaceTestSnapshot("osb-snap-0123456789abcdef0123456789abcdef", "")
+	holds := func(snapshot *sandboxv1alpha1.SandboxSnapshot, containers ...string) {
+		snapshot.Namespace, snapshot.Status.SourceNodeName = "tea-00000000000000000000-sandbox", "bex-sandbox-2rntg-6hhdw"
+		sandbox := &sandboxv1alpha1.BatchSandbox{ObjectMeta: metav1.ObjectMeta{Name: snapshot.Spec.SandboxName, Generation: 2}}
+		snapshot.Status.Containers = nil
+		for _, name := range containers {
+			snapshot.Status.Containers = append(snapshot.Status.Containers,
+				sandboxv1alpha1.ContainerSnapshot{ContainerName: name, ImageURI: r.snapshotImageURI(snapshot, sandbox, name)})
 		}
 	}
-	const node = "bex-sandbox-2rntg-6hhdw"
-	pause.Status.SourceNodeName, live.Status.SourceNodeName = node, node
+	holds(pause, "sandbox")
+	holds(live, "sandbox")
 	jobs := map[string]*batchv1.Job{}
-	build := func(name string, job *batchv1.Job, err error) *batchv1.Job {
+	commit := func(name string, snapshot *sandboxv1alpha1.SandboxSnapshot) *batchv1.Job {
+		job, err := r.buildCommitJob(snapshot)
 		require.NoError(t, err)
 		jobs[name] = job
 		return job
 	}
-	job, err := r.buildCommitJob(pause)
-	build("pause", job, err)
-	job, err = r.buildCommitJob(pause)
-	addDockerData(build("pause with Docker's data", job, err), pod)
-	require.Len(t, job.Spec.Template.Spec.Volumes, 4, "the Docker volume")
-	job, err = r.buildCommitJob(live)
-	build("live snapshot", job, err)
-	for _, verb := range []settleVerb{settleThaw, settleStop} {
-		job, err = r.buildSettleJob(pause, verb)
-		build(string(verb), job, err)
+	commit("pause", pause)
+	commit("live snapshot", live)
+	for name, snapshot := range map[string]*sandboxv1alpha1.SandboxSnapshot{"pause": pause, "live snapshot": live} {
+		job := commit(name+" with Docker's data", snapshot)
+		addDockerData(job, pod)
+		require.Len(t, job.Spec.Template.Spec.Volumes, 4, "the Docker volume")
 	}
+	holds(pause, "sandbox", "web")
+	commit("pause of two containers", pause)
+	for _, verb := range []settleVerb{settleThaw, settleStop} {
+		job, err := r.buildSettleJob(pause, verb)
+		require.NoError(t, err)
+		jobs[string(verb)] = job
+	}
+	r.FreezeFirstPause = false
+	commit("pause without freeze-first", pause)
+	r.SnapshotJobNodeSelector = map[string]string{"bex.co/pool": "sandbox"}
+	commit("pause with the placement flag", pause)
 
 	elsewhere := jobs["pause"].DeepCopy()
 	elsewhere.Spec.Template.Spec.NodeName = "bex-control-plane-4sf4g"
@@ -146,6 +157,7 @@ func TestSnapshotJobsPassProductionAdmission(t *testing.T) {
 		return err != nil && strings.Contains(err.Error(), "bex-sandbox-snapshot-jobs")
 	}, 20*time.Second, 100*time.Millisecond, "the policy's binding must become active")
 	for name, job := range jobs {
-		require.NoError(t, controller.Create(ctx, job, client.DryRunAll), name)
+		require.NoError(t, controller.Create(ctx, job, client.DryRunAll),
+			"%s: production would refuse this Job; ship the policy that admits it before the controller that makes it", name)
 	}
 }
